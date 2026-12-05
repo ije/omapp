@@ -2445,6 +2445,33 @@ fn absolute_boxes_keep_the_clip_of_the_scroller_that_contains_them() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn absolute_boxes_in_sticky_boxes_keep_the_clip_of_the_scroller() {
+  // A sticky box is a stacking context, so it paints from the list of the page, outside the scroll. The absolute
+  // box in it still takes the clip of the scroller, as in Chrome.
+  let page = "<body style='margin:8px'><div id=s style='width:160px;height:120px;overflow:auto'><div style='height:900px'>\
+       <div style='position:sticky;top:0;height:300px'><div style='position:relative'>\
+       <div style='position:absolute;top:100px;width:100px;height:60px;background:rgb(0,0,255)'></div></div></div></div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('clip.html');
+            console.log('PIXELS ' + await pixel(50, 118) + ' ' + await pixel(50, 150));
+            await step('scroll', () => run("document.getElementById('s').scrollTop = 200"));
+            console.log('PIXELS ' + await pixel(50, 118) + ' ' + await pixel(50, 150));
+            "#
+    ),
+    &[("clip.html", page)],
+  );
+  // Bitmaps are BGRA: the box is at y 108 to 168 and the scroller ends at y 128.
+  let pixels: Vec<_> = text
+    .lines()
+    .filter(|line| line.starts_with("PIXELS "))
+    .collect();
+  assert_eq!(pixels, ["PIXELS 255,0,0 255,255,255"; 2], "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn links_in_mixed_text_that_moves_keep_their_hit_regions_on_the_text() {
   // Text with a bold run is measured by its hook. When a change above moves it, the cursor region of its link
   // moves with it. Debug builds also check the regions against a full prepaint.

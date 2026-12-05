@@ -193,14 +193,7 @@ impl Tree {
     let lag = slot.reuse.take_motion(index, &mut self.pending_motion);
     // A listed box comes before the listed boxes inside it, which paint above it at the same z-index.
     slot.listed = slot.style.z_index.is_some() && !self.stacks.is_empty();
-    if let Some(order) = slot.style.z_index
-      && let Some(list) = self.stacks.last_mut()
-    {
-      let mask = window.content_mask();
-      slot.cold_mut().list_mask = mask;
-      let depth = self.depths.last().map_or(0, |&(depth, _)| depth);
-      list.push((order, index, window.cut_between(mask, depth, usize::MAX)));
-    }
+    let hoisted = self.list(index, window);
     let [bounds, exact] = self.bounds(index, origin, window);
     let slot = &mut self.slots[index as usize];
     (slot.bounds, slot.exact) = (bounds, exact);
@@ -217,10 +210,35 @@ impl Tree {
     self.lags.pop();
     self.flatten(index, mark, shifting, window);
     self.reach(index, window.scale_factor());
+    if hoisted {
+      window.pop_content_mask();
+    }
     if self.slots[index as usize].escaped().is_some() {
       self.unescape(window);
     }
     self.recorded(index, [regions, touched], listed, outer, window);
+  }
+
+  // Lists a z-indexed box in its stacking context. Paint draws it from there, outside the scrolls between, so the
+  // boxes in it take that clip here too, also the containing blocks that out-of-flow boxes read. Returns whether
+  // it pushed the clip.
+  fn list(&mut self, index: u32, window: &mut Window) -> bool {
+    let (Some(order), Some(list)) = (
+      self.slots[index as usize].style.z_index,
+      self.stacks.last_mut(),
+    ) else {
+      return false;
+    };
+    let mask = window.content_mask();
+    let depth = self.depths.last().map_or(0, |&(depth, _)| depth);
+    let cut = window.cut_between(mask, depth, usize::MAX);
+    list.push((order, index, cut));
+    self.slots[index as usize].cold_mut().list_mask = mask;
+    let hoisted = depth < window.depth();
+    if hoisted {
+      window.push_content_mask(cut);
+    }
+    hoisted
   }
 
   // Pushes the mask of the containing block of an out-of-flow box, which replaces intermediate clips. Returns
@@ -988,14 +1006,7 @@ impl Tree {
       let slot = &mut self.slots[index as usize];
       (slot.bounds, slot.exact) = (bounds, exact);
     }
-    if let Some(order) = self.slots[index as usize].style.z_index
-      && let Some(list) = self.stacks.last_mut()
-    {
-      let mask = window.content_mask();
-      self.slots[index as usize].cold_mut().list_mask = mask;
-      let depth = self.depths.last().map_or(0, |&(depth, _)| depth);
-      list.push((order, index, window.cut_between(mask, depth, usize::MAX)));
-    }
+    let hoisted = self.list(index, window);
     // A box whose boxes all moved together by a scroll offset copies its regions moved, and its hooks move what
     // they gave the page. The boxes inside keep their old places until a prepaint goes through them, so paint
     // must copy the box: if it can't, the frame starts again without such moves.
@@ -1124,6 +1135,9 @@ impl Tree {
       );
       let slot = &self.slots[index as usize];
       self.shifting &= slot.reuse.flat;
+      if hoisted {
+        window.pop_content_mask();
+      }
       if slot.escaped().is_some() {
         self.unescape(window);
       }
@@ -1179,6 +1193,9 @@ impl Tree {
     // The volatile boxes inside can reach elsewhere.
     if moved || self.slots[index as usize].lively {
       self.reach(index, window.scale_factor());
+    }
+    if hoisted {
+      window.pop_content_mask();
     }
     if self.slots[index as usize].escaped().is_some() {
       self.unescape(window);
