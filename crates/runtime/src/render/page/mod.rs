@@ -59,7 +59,8 @@ impl PageState {
   // Moves the mirror for the user scrolls since the last prepaint. See `Geometry::shift_scrolls`.
   pub(crate) fn shift_scrolls(&mut self) -> bool {
     let computed = self.styles.computed.as_ref();
-    let no_top_layer = self.interaction.top_layer.is_empty();
+    let top_layer = &self.interaction.top_layer;
+    let anchored = &self.layout.anchors.boxes;
     let walk = &self.styles.walk;
     self.geometry.shift_scrolls(
       walk,
@@ -67,7 +68,8 @@ impl PageState {
       self.pixel_ratio,
       |id, nodes| {
         let computed = computed?;
-        // A transform, zoom or perspective on the scroll, around it or in it doesn't move boxes by the offset.
+        // A transform, zoom or perspective on the scroll or around it doesn't move boxes by the offset. The mirror
+        // holds window bounds, so transformed boxes in the scroll move by it like the others.
         let flat = |node: usize| {
           computed.values.get(node).is_some_and(|style| {
             [
@@ -85,24 +87,46 @@ impl PageState {
                 .is_none_or(|value| matches!(value, "normal" | "reset" | "1" | "100%"))
           })
         };
-        let contains = super::effects::establishes(&computed.values[id]).absolute;
+        let up = |node: u32| {
+          std::iter::successors(Some(node), |&node| {
+            walk
+              .parent(node as usize)
+              .filter(|&parent| parent != ABSENT)
+          })
+        };
+        // An absolute or fixed box moves with the scroll when its containing block is the scroll or in it.
+        let contained = |node: u32, fixed: bool| {
+          for parent in up(node).skip(1) {
+            let Some(style) = computed.values.get(parent as usize) else {
+              return false;
+            };
+            let establishes = super::effects::establishes(style);
+            if fixed && establishes.fixed || !fixed && establishes.absolute {
+              return true;
+            }
+            if parent as usize == id {
+              return false;
+            }
+          }
+          false
+        };
         Some(
-          no_top_layer
-            && std::iter::successors(Some(id as u32), |&node| {
-              walk
-                .parent(node as usize)
-                .filter(|&parent| parent != ABSENT)
-            })
-            .all(|node| flat(node as usize))
+          up(id as u32).all(|node| flat(node as usize))
             && nodes.iter().all(|&(node, _)| {
               let position = computed
                 .values
                 .get(node as usize)
                 .and_then(|style| style.position())
                 .unwrap_or(Position::Static);
-              !matches!(position, Position::Fixed | Position::Sticky)
-                && (contains || position != Position::Absolute)
-                && flat(node as usize)
+              let place = match position {
+                Position::Sticky => false,
+                Position::Absolute => contained(node, false),
+                Position::Fixed => contained(node, true),
+                _ => true,
+              };
+              place
+                && !anchored.contains_key(&(node as usize))
+                && !top_layer.contains(&(node as usize))
             }),
         )
       },

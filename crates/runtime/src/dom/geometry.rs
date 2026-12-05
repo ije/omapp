@@ -200,8 +200,8 @@ impl Geometry {
         continue;
       };
       // Moves the mirror of the boxes in a scroll that the user moved, so geometry reads before the next
-      // prepaint see the new offset. Not when its boxes don't move as a whole, like fixed, sticky or
-      // transformed boxes.
+      // prepaint see the new offset. Not when its boxes don't move as a whole, like sticky or anchored boxes,
+      // boxes in the top layer and boxes whose containing block is outside the scroll.
       let Some(&from) = self.mirror_offsets.get(&id).filter(|_| id != 0) else {
         shifted = false;
         continue;

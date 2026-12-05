@@ -360,6 +360,48 @@ fn positioned_boxes_follow_their_containing_block_and_scroller() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn geometry_reads_between_scroll_steps_see_the_new_offset() {
+  // Reads in animation frames come after the scroll step and before the layout of the frame, so a box that
+  // moves with the scroll is where the step put it, and other boxes stay.
+  run_hidden(
+    r#"
+        await load('rows.html');
+        await run(`globalThis.steps = [];
+            const at = id => document.getElementById(id).getBoundingClientRect().y;
+            const step = () => {
+                const top = s.scrollTop;
+                // Layout offsets snap to device pixels, and scrollTop doesn't.
+                steps.push([top, ...[at('r1') + top, at('r2') + top, at('f') + top, at('out'), at('pop')].map(Math.round)]);
+                if (top < 120) requestAnimationFrame(step);
+            };
+            s.scrollTo({ top: 120, behavior: 'smooth' });
+            requestAnimationFrame(step)`);
+        for (let i = 0; i < 200 && await run('s.scrollTop') < 120; i++) await win.webContents.capturePage();
+        await win.webContents.capturePage();
+        const got = await run('JSON.stringify(steps)');
+        const steps = JSON.parse(got);
+        if (steps.length < 3) fail('too few steps: ' + got);
+        for (const [top, ...ys] of steps)
+            if (ys.join() !== '70,110,40,300,5') fail('at ' + top + ': ' + ys.join());
+        "#,
+    &[(
+      "rows.html",
+      "<body style='margin:0'>\
+       <div id=s style='margin-top:20px;height:100px;overflow:auto'>\
+       <div style='position:relative;height:400px'>\
+       <i id=r1 style='position:absolute;top:0;width:10px;height:10px;transform:translateY(50px)'></i>\
+       <i id=r2 style='position:absolute;top:0;width:10px;height:10px;translate:0 90px'></i>\
+       <div style='transform:translateZ(0)'><i id=f style='position:fixed;top:20px;width:10px;height:10px'></i></div>\
+       </div>\
+       <i id=out style='position:absolute;top:300px;width:10px;height:10px'></i></div>\
+       <div id=pop popover style='margin:0;top:5px;left:5px;width:10px;height:10px'></div>\
+       <script>globalThis.s = document.getElementById('s'); document.getElementById('pop').showPopover()</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn drawable_elements_nest_scroll_and_go_to_workers_and_textures() {
   run_hidden(
     r#"
