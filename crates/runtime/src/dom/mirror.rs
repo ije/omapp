@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 // Match the JS buffer layout: 4 header floats (stale, capacity, layout count, moved), 8 floats per node,
-// MIRROR_* bytes, then a count of bounds changes, a count of restyles and flags for zoom and fragmented boxes.
+// MIRROR_* bytes, then a count of bounds changes, a count of restyles and flags for zoom and fragmented boxes, then a
+// wrapping count of style changes per node.
 #[derive(Default)]
 pub struct LayoutMirror {
   memory: Option<Arc<MirrorMemory>>,
@@ -98,6 +99,20 @@ impl LayoutMirror {
     }
   }
 
+  fn stamps(&self) -> *mut u8 {
+    self.changes().wrapping_add(4).cast()
+  }
+
+  // Counts the style changes of a node, for the content boxes of resize observers. Pages compare it only for
+  // equality, and a node can't change its style 256 times between two checks.
+  pub(crate) fn restamp(&mut self, id: usize) {
+    self.reserve(id);
+    unsafe {
+      let stamp = self.stamps().add(id);
+      *stamp = (*stamp).wrapping_add(1);
+    }
+  }
+
   pub(crate) fn zoomed(&mut self, on: bool) {
     if self.memory.is_some() {
       unsafe { *self.restyles().wrapping_add(1) = f32::from(u8::from(on)) };
@@ -124,7 +139,7 @@ impl LayoutMirror {
   }
 
   fn resize(&mut self, capacity: usize) {
-    let words = 4 + capacity * 8 + capacity / 4 + 4;
+    let words = 4 + capacity * 8 + capacity / 4 + 4 + capacity / 4;
     let memory = MirrorMemory::new(words);
     unsafe {
       *memory.at(1) = capacity as f32;
@@ -137,7 +152,9 @@ impl LayoutMirror {
           kept,
         );
         *memory.at(2) = *old.at(2);
-        std::ptr::copy_nonoverlapping(self.changes(), memory.at(words - 4), 4);
+        let header = 4 + capacity * 8 + capacity / 4;
+        std::ptr::copy_nonoverlapping(self.changes(), memory.at(header), 4);
+        std::ptr::copy_nonoverlapping(self.stamps(), memory.at(header + 4).cast::<u8>(), kept);
         // Pages keep reading the old buffer until they see this flag and fetch the new one.
         *old.at(0) = 1.;
       }
@@ -297,7 +314,7 @@ impl LayoutMirror {
     let memory = self.memory.clone().expect("Layout memory");
     (
       memory.at(0).cast(),
-      (4 + self.capacity * 8) * 4 + self.capacity + 16,
+      (4 + self.capacity * 8) * 4 + self.capacity * 2 + 16,
       Arc::into_raw(memory).cast_mut().cast(),
     )
   }

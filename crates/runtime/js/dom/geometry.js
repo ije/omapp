@@ -4,6 +4,7 @@ const F32 = Float32Array,
   U8 = Uint8Array;
 let geometry = new F32(1),
   marks,
+  stamps,
   moves = new F32(1),
   limit = 0,
   flagged = -1;
@@ -27,6 +28,7 @@ const layout = () => {
     geometry = new F32(buffer, 0, limit);
     marks = new U8(buffer, limit * 4, capacity);
     moves = new F32(buffer, limit * 4 + capacity, 4);
+    stamps = new U8(buffer, limit * 4 + capacity + 16, capacity);
   }
   return geometry;
 };

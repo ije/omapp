@@ -1,4 +1,4 @@
-// Besides the border box, a content box reads the styles, the width of the parent for percentages and the scroll
+// Besides the border box, a content box reads its own styles, the width of the parent for percentages and the scroll
 // range for scroll bars. A transformed box measures its layout box anew after each layout.
 const inputs = node => {
   const id = node._id,
@@ -7,7 +7,7 @@ const inputs = node => {
     j = 4 + up * 8;
   if (i >= limit || marks[id] & 128) return 'l' + geometry[2];
   return (
-    moves[1] +
+    stamps[id] +
     ':' +
     (j < limit ? geometry[j + 2] : '') +
     (marks[id] & 2 ? ':' + geometry[i + 6] + ':' + geometry[i + 7] : '')

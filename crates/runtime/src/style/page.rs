@@ -542,17 +542,20 @@ impl Styles {
     if let Some(previous) = &context.previous {
       for range in result.values.differing(&previous.values) {
         for id in range {
-          let new = &result.values[id];
-          if previous
-            .values
-            .get(id)
-            .is_some_and(|old| !Rc::ptr_eq(old, new) && old.differs_in(new, &ANCHORING_PROPS))
+          let (new, old) = (&result.values[id], previous.values.get(id));
+          if old.is_some_and(|old| Rc::ptr_eq(old, new)) {
+            continue;
+          }
+          page.bounds.restamp(id);
+          if old.is_some_and(|old| old.differs_in(new, &ANCHORING_PROPS))
             && self.unanchored.len() < 4096
           {
             self.unanchored.push(id);
           }
         }
       }
+    } else {
+      (0..result.values.len()).for_each(|id| page.bounds.restamp(id));
     }
     page.bounds.zoomed(result.lengths.zoomed);
     let result = Rc::new(result);

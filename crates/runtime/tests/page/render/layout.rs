@@ -3575,6 +3575,8 @@ fn observers_run_after_the_layout_of_their_frame_like_chrome() {
             ["go('up', () => $('c').style.width = '70px')", '0:raf,0:ro c 70,0:error ResizeObserver loop completed with undelivered notifications.,1:ro p 130'],
             ["go('', () => $('s').scrollTop = 400)", '0:raf,0:io true,0:scroll'],
             ["go('', () => new ResizeObserver(e => L('new ' + e[0].contentRect.width)).observe($('a')))", '0:raf,0:new 150'],
+            // A padding that keeps the border box changes only the content box, and the style of another box changes too.
+            ["go('', () => { $('t').style.padding = '1px'; Object.assign($('a').style, { boxSizing: 'border-box', padding: '0 10px' }); })", '0:raf,0:ro a 130,0:new 130'],
         ]) {
             await run('log.length = 0; ' + step);
             await frames(4);

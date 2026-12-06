@@ -578,6 +578,11 @@ pub(super) fn restore(
   // Animated padding and borders change content boxes that resize observers read.
   if relayouts > 0 || units {
     dom.geometry.mirror.restyled();
+    for id in
+      (restore[..relayouts].iter().map(|(id, _)| *id)).chain(lengths.iter().map(|(id, _)| *id))
+    {
+      dom.geometry.mirror.restamp(id);
+    }
   }
   if restored {
     Rc::make_mut(styles).swap_frame(&mut restore, &mut restore_pseudos, &mut lengths);
