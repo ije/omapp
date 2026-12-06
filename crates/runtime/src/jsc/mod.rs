@@ -472,6 +472,9 @@ impl JavaScriptCore {
           // This saves about 4 MB.
           (c"JSC_thresholdForJITAfterWarmUp", c"2000"),
           (c"JSC_thresholdForJITSoon", c"400"),
+          // Start the FTL JIT 10x later, so warm UI code stays in the DFG JIT. FTL compiles of such code
+          // took about 2% CPU and 17 MB while a React page scrolled. Hot loops still reach FTL.
+          (c"JSC_thresholdForFTLOptimizeAfterWarmUp", c"1000000"),
         ];
         for (name, value) in options {
           set_option(name, value);
