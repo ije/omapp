@@ -475,6 +475,7 @@ pub(super) fn forget(
     cx.view.outs.borrow_mut().remove(&id);
     cx.view.fields.borrow_mut().remove(&id);
     dom.layout.containers.remove(&id);
+    dom.layout.blocks.remove(&id);
     dom.layout.tracks.remove(&id);
     dom.layout.areas.remove(&id);
   }
@@ -495,6 +496,7 @@ pub(super) fn forget(
       .borrow_mut()
       .retain(|_, (id, _)| cx.shown(*id));
     dom.layout.containers.retain(|&id, _| cx.shown(id));
+    dom.layout.blocks.retain(|&id, _| cx.shown(id));
     dom.layout.tracks.retain(|&id, _| cx.shown(id));
     dom.layout.areas.retain(|&id, _| cx.shown(id));
   }

@@ -645,19 +645,29 @@ pub(super) fn animate(
       restore.push((id, std::mem::replace(&mut values[id], style)));
     }
   }
-  let establishes = |id: usize| cx.shown(id) && effects::establishes(&styles.values[id]).absolute;
+  // Hidden boxes leave the containing blocks in `visibility::forget`, and boxes whose new style makes no
+  // containing block here: the animated ones, now or in the last frame, and else the ones with a new style.
+  let establishes = |id: usize| effects::establishes(&styles.values[id]).absolute;
+  let mut ids: Vec<usize> = restore
+    .iter()
+    .map(|(id, _)| *id)
+    .chain(dom.styles.animating.keys().copied())
+    .collect();
   if !cx.same {
-    dom.layout.blocks.retain(|&id, _| establishes(id));
-  } else {
-    // Only animated boxes, now or in the last frame, can stop being containing blocks.
-    let ids = restore
-      .iter()
-      .map(|(id, _)| *id)
-      .chain(dom.styles.animating.keys().copied());
-    for id in ids.collect::<Vec<_>>() {
-      if !establishes(id) {
-        dom.layout.blocks.remove(&id);
-      }
+    match cx.last {
+      Some((_, _, last)) if last.values.len() == styles.values.len() => ids.extend(
+        styles
+          .values
+          .differing(&last.values)
+          .flatten()
+          .filter(|&id| !Rc::ptr_eq(&last.values[id], &styles.values[id])),
+      ),
+      _ => ids = dom.layout.blocks.keys().copied().collect(),
+    }
+  }
+  for id in ids {
+    if dom.layout.blocks.contains_key(&id) && !establishes(id) {
+      dom.layout.blocks.remove(&id);
     }
   }
   recolored.extend(&dom.styles.recolored);
