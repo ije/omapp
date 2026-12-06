@@ -187,6 +187,7 @@ impl PageState {
     self.styles.motion.trim(len);
     self.layout.trim(len);
     self.geometry.mirror.shrink(len);
+    self.geometry.flagged = None;
     if len < before {
       doc.nodes.truncate(len);
       self.styles.invalidate();

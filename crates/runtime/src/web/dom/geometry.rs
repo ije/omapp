@@ -11,7 +11,7 @@ pub(crate) fn layout_flags(doc: &mut Document, state: &mut PageState, viewport: 
   let computed = state.restyle(doc, viewport);
   state
     .geometry
-    .style_flags(computed.values.iter(), state.styles.epoch, |style| {
+    .style_flags(&computed.values, state.styles.epoch, |style| {
       let clip = style.overflow().into_iter().flatten().any(|value| {
         matches!(
           value,

@@ -49,6 +49,8 @@ pub struct Geometry {
   pub(crate) scroll_synced: u64,
   pub(crate) shiftable: rustc_hash::FxHashMap<usize, (u64, u64, bool)>,
   pub(crate) layout_epoch: u64,
+  // The styles that the clip, positioned and fixed marks of the mirror come from.
+  pub(crate) flagged: Option<crate::style::Chunked<Rc<crate::css::properties::Style>>>,
   pub(crate) drawn: rustc_hash::FxHashMap<usize, Drawn>,
   pub(crate) drawn_order: u32,
   // The room of the scroll bars of the page at the bottom and at the right.
@@ -304,9 +306,9 @@ impl Geometry {
   }
 
   // Sets the marks of the mirror that come from styles, once for each style pass `epoch`.
-  pub(crate) fn style_flags<'a>(
+  pub(crate) fn style_flags(
     &mut self,
-    styles: impl Iterator<Item = &'a Rc<crate::css::properties::Style>>,
+    styles: &crate::style::Chunked<Rc<crate::css::properties::Style>>,
     epoch: u64,
     flags: impl Fn(&crate::css::properties::Style) -> [bool; 3],
   ) {
@@ -314,17 +316,28 @@ impl Geometry {
       return;
     }
     self.layout_epoch = epoch;
+    let last = self.flagged.take().unwrap_or_default();
     let mut known = rustc_hash::FxHashMap::default();
-    for (id, style) in styles.enumerate() {
+    let changed = styles
+      .differing(&last)
+      .flatten()
+      .filter(|&id| last.get(id).is_none_or(|old| !Rc::ptr_eq(old, &styles[id])));
+    for id in changed {
+      let style = &styles[id];
       let bits = *known
         .entry(Rc::as_ptr(style))
         .or_insert_with(|| flags(style));
       self.mirror.style_flags(id, bits);
     }
+    self.flagged = Some(styles.clone());
   }
 
   pub(crate) fn forget(&mut self, id: usize) {
     self.mirror.remove(&id);
+    // A new style that no node has makes the next pass mark the node again.
+    if let Some(flagged) = self.flagged.as_mut().filter(|flagged| id < flagged.len()) {
+      flagged[id] = Rc::default();
+    }
     self.fragments.remove(&id);
     self.text_transforms.remove(&id);
     self.shapes.remove(&id);

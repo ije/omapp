@@ -341,7 +341,17 @@ fn layout_mirror_feeds_observers_offsets_and_scrolling() {
   engine.eval(r#"
         if (seen.join(';') !== 'a,true,1,0,100') throw Error(seen.join(';'));
         if (late.at(-1).getBoundingClientRect().height !== 4 || document.getElementById('c').getBoundingClientRect().x !== 30) throw Error('Grown mirror');
+        seen.length = 0;
+        document.getElementById('clip').style.overflow = 'visible';
     "#, "test").unwrap();
+  place(&[("b", [0., 200., 100., 50.])]);
+  observe("");
+  engine
+    .eval(
+      "if (seen.join(';') !== 'b,true,1,200,50') throw Error('Clip after a style change: ' + seen.join(';'))",
+      "test",
+    )
+    .unwrap();
 }
 
 #[test]
