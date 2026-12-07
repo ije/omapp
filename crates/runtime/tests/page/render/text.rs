@@ -1607,3 +1607,25 @@ fn hyphens_indents_last_lines_and_mixed_directions_lay_out_like_chrome() {
     "c and d come before b: {text}"
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn list_items_outside_a_list_draw_a_disc_like_chrome() {
+  run_hidden(
+    r#"
+        await load('items.html');
+        const left = id => run(`document.getElementById('${id}').getBoundingClientRect().left`);
+        const [inside, none] = [await left('i'), await left('n')];
+        if (!(inside > 5) || none !== 0) fail(`inside markers indent the text: ${inside} ${none}`);
+        const shot = (await win.webContents.capturePage({ x: 0, y: 40, width: 40, height: 30 })).toBitmap();
+        if (!shot.some((value, index) => index % 4 !== 3 && value < 128)) fail('an outside marker draws a disc');
+        "#,
+    &[(
+      "items.html",
+      "<body style='margin:0;background:#fff;font:20px Arial;color:#000'>\
+             <li style='list-style-position:inside'><span id=i>x</span></li>\
+             <li style='list-style:inside none'><span id=n>x</span></li>\
+             <li style='margin-left:40px'>outside</li></body>",
+    )],
+  );
+}
