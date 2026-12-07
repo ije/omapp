@@ -1,4 +1,4 @@
-globalThis.__appsFFI = (native, codec) => {
+globalThis.__omappFFI = (native, codec) => {
   const send = (request, storage = null, keep = null) => {
     const result = native(request, storage, keep);
     if (typeof result !== 'string') return result;
@@ -248,7 +248,7 @@ globalThis.__appsFFI = (native, codec) => {
       if (!ArrayBuffer.isView(source)) throw new TypeError('Expected an ArrayBuffer view');
       exportBytes(source, address, size);
     },
-    getCurrentEventLoop() { throw new Error('apps does not use a libuv event loop'); },
+    getCurrentEventLoop() { throw new Error('omapp does not use a libuv event loop'); },
   };
   for (let kind = 1; kind <= 10; kind++) {
     const name = methods[kind].replace('Big', '');

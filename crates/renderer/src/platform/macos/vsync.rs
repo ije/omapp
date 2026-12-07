@@ -97,7 +97,7 @@ impl Screen {
     let mut link = lock(&self.link);
     let link = link.get_or_insert_with(|| {
       self.make_link().unwrap_or_else(|error| {
-        eprintln!("apps: {error}, so its windows draw at 60 Hz");
+        eprintln!("omapp: {error}, so its windows draw at 60 Hz");
         Link {
           display: None,
           running: false,
@@ -111,7 +111,7 @@ impl Screen {
     let started = link.display.as_ref().map(|display| display.start());
     if let Some(code) = started.filter(|code| *code != kCVReturnSuccess) {
       eprintln!(
-        "apps: the display link of display {} did not start: error {code}, so its windows draw at 60 Hz",
+        "omapp: the display link of display {} did not start: error {code}, so its windows draw at 60 Hz",
         self.id
       );
       link.display = None;

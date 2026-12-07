@@ -170,7 +170,7 @@ pub(super) fn node(
   started: std::time::Instant,
 ) -> renderer::Child {
   let id = view.id;
-  let page = renderer::node().id(("apps-page", 0)).size_full();
+  let page = renderer::node().id(("omapp-page", 0)).size_full();
   let mut page = if viewport.scrolls[1] {
     page.overflow_y_scroll()
   } else {

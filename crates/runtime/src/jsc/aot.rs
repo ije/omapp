@@ -8,7 +8,7 @@ use std::{
   sync::OnceLock,
 };
 
-pub const AOT_PREFIX: &str = "\"apps:aot:";
+pub const AOT_PREFIX: &str = "\"omapp:aot:";
 
 pub fn source(build: &str, name: &str) -> String {
   format!("{AOT_PREFIX}{build}:{name}\";throw Error(\"Missing AOT image\");")
@@ -40,9 +40,9 @@ pub fn compiler_library(platform: &str) -> &'static str {
 
 pub fn front_end_library(platform: &str) -> &'static str {
   if platform == "linux" {
-    "libapps_aot.so"
+    "libomapp_aot.so"
   } else {
-    "libapps_aot.dylib"
+    "libomapp_aot.dylib"
   }
 }
 
@@ -80,8 +80,8 @@ fn read(jsc: &Library, path: &Path) -> Result<Option<Image>> {
   let library = unsafe { Library::new(path) }?;
   unsafe {
     let manifest = std::slice::from_raw_parts(
-      *library.get::<*const u8>(b"apps_aot_manifest\0")?,
-      **library.get::<*const usize>(b"apps_aot_manifest_size\0")?,
+      *library.get::<*const u8>(b"omapp_aot_manifest\0")?,
+      **library.get::<*const usize>(b"omapp_aot_manifest_size\0")?,
     );
     let manifest: Manifest = serde_json::from_slice(manifest).context("Invalid AOT manifest")?;
     ensure!(manifest.version == 1, "Unsupported AOT manifest version");
@@ -104,8 +104,8 @@ fn read(jsc: &Library, path: &Path) -> Result<Option<Image>> {
     let mut error = [0; 1024];
     ensure!(
       register(
-        *library.get::<*const u8>(b"apps_aot_image\0")?,
-        **library.get::<*const usize>(b"apps_aot_image_size\0")?,
+        *library.get::<*const u8>(b"omapp_aot_image\0")?,
+        **library.get::<*const usize>(b"omapp_aot_image_size\0")?,
         error.as_mut_ptr(),
         error.len(),
       ),

@@ -1,15 +1,15 @@
 [package]
-name = "apps"
+name = "omapp-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "apps"
+name = "omapp"
 path = "src/main.rs"
 
 [dependencies]
-apps-runtime = { path = "../runtime" }
+omapp-runtime = { path = "../runtime" }
 anyhow.workspace = true
 base64.workspace = true
 bbtree.workspace = true
@@ -44,6 +44,6 @@ libc.workspace = true
 windows = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects"] }
 
 [dev-dependencies]
-apps-media = { path = "../media" }
-apps-terminal = { path = "../terminal" }
-apps-webgpu = { path = "../webgpu" }
+omapp-media = { path = "../media" }
+omapp-terminal = { path = "../terminal" }
+omapp-webgpu = { path = "../webgpu" }

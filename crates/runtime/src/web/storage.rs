@@ -433,20 +433,20 @@ impl State {
       .map(|byte| format!("{byte:02x}"))
       .collect();
     self.window = window.unwrap_or(0);
-    let root = std::env::var_os("APPS_DATA_DIR")
+    let root = std::env::var_os("OMAPP_DATA_DIR")
       .map(PathBuf::from)
       .unwrap_or_else(|| {
         if cfg!(target_os = "windows") {
-          return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("apps");
+          return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("omapp");
         }
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         if cfg!(target_os = "macos") {
-          home.join("Library/Application Support/apps")
+          home.join("Library/Application Support/omapp")
         } else {
           std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"))
-            .join("apps")
+            .join("omapp")
         }
       });
     self.path = root.join(&self.namespace).join("browser.sqlite");

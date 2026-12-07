@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{
@@ -45,12 +45,12 @@ fn buffer_streams_and_files() {
         const assert=(c,m)=>{{if(!c)throw Error(m)}};
         const b=Buffer.from('Hello 世界');assert(Buffer.from(b.toString('base64'),'base64').equals(b),'base64');
         const n=Buffer.alloc(8);n.writeBigUInt64LE(12345678901234n);assert(n.readBigUInt64LE()===12345678901234n,'bigint');
-        const fs=__apps.fs;await fs.promises.writeFile({path},b);assert((await fs.promises.readFile({path})).equals(b),'file');
+        const fs=__omapp.fs;await fs.promises.writeFile({path},b);assert((await fs.promises.readFile({path})).equals(b),'file');
         const handle=await fs.promises.open({path},'r');const small=Buffer.alloc(5);await handle.read(small,0,5,0);assert(small.toString()==='Hello','handle');const first=Buffer.alloc(1);await handle.read(first,0,1,null);assert(first.toString()==='H','positioned read preserves offset');await handle.close();
         const chunks=[];for await(const chunk of fs.createReadStream({path},{{highWaterMark:4}}))chunks.push(chunk);assert(Buffer.concat(chunks).equals(b),'read stream');
-        const upper=new __apps.stream.Transform({{transform(chunk,encoding,callback){{callback(null,Buffer.from(chunk.toString().toUpperCase()));}}}});
-        const out=[];const sink=new __apps.stream.Writable({{write(chunk,encoding,callback){{out.push(chunk.toString());callback();}}}});
-        await __apps.stream.promises.pipeline(__apps.stream.Readable.from(['a','b']),upper,sink);assert(out.join('')==='AB','pipeline');
+        const upper=new __omapp.stream.Transform({{transform(chunk,encoding,callback){{callback(null,Buffer.from(chunk.toString().toUpperCase()));}}}});
+        const out=[];const sink=new __omapp.stream.Writable({{write(chunk,encoding,callback){{out.push(chunk.toString());callback();}}}});
+        await __omapp.stream.promises.pipeline(__omapp.stream.Readable.from(['a','b']),upper,sink);assert(out.join('')==='AB','pipeline');
         await fs.promises.rename({path},{path}+'.moved');assert(!fs.existsSync({path}),'rename');await fs.promises.rm({path}+'.moved');
     "#
   ));
@@ -60,7 +60,7 @@ fn buffer_streams_and_files() {
 fn node_buffer_matches_node() {
   run(
     r##"
-        const {assert,buffer:{Buffer,transcode}}=__apps;
+        const {assert,buffer:{Buffer,transcode}}=__omapp;
         const code=(fn)=>{try{fn();return 'none';}catch(error){return error.code+' '+error.message;}};
         assert.strictEqual(Buffer.from('aGk=aGk=','base64').toString('hex'),'6869');
         assert.strictEqual(Buffer.from('a!GV s\tbG8','base64').toString(),'hello');
@@ -96,7 +96,7 @@ fn node_buffer_matches_node() {
         assert.strictEqual(code(()=>transcode(Buffer.from('a'),'utf8','hex')),'U_ILLEGAL_ARGUMENT_ERROR Unable to transcode Buffer [U_ILLEGAL_ARGUMENT_ERROR]');
         assert.deepStrictEqual(Buffer.copyBytesFrom(new Uint16Array([1,2,3]),1,1),Buffer.from([2,0]));
         const statics=[];for(const key in Buffer)statics.push(key);assert.ok(['from','alloc','isBuffer','byteLength','concat','of','copyBytesFrom'].every(key=>statics.includes(key)),statics.join());
-        assert.deepStrictEqual([Buffer.alloc(0),Buffer.alloc(51)].map(b=>__apps.util.inspect(b).slice(-20)),['<Buffer >',' 00 ... 1 more byte>']);
+        assert.deepStrictEqual([Buffer.alloc(0),Buffer.alloc(51)].map(b=>__omapp.util.inspect(b).slice(-20)),['<Buffer >',' 00 ... 1 more byte>']);
     "##,
   );
 }
@@ -105,7 +105,7 @@ fn node_buffer_matches_node() {
 fn node_fast_paths_match_node() {
   run(
     r##"
-        const {assert,buffer:{Buffer},crypto,fs,util,os}=__apps;
+        const {assert,buffer:{Buffer},crypto,fs,util,os}=__omapp;
         for (const [name, size, min, max] of [['UInt8', 1, 0, 255], ['Int8', 1, -128, 127], ['UInt16', 2, 0, 65535], ['Int16', 2, -32768, 32767], ['UInt32', 4, 0, 4294967295], ['Int32', 4, -2147483648, 2147483647]])
         for (const end of size === 1 ? [''] : ['LE', 'BE']) for (const value of [min, max, 0, min + 1, max - 1, ((min + max) / 3) | 0]) {
         const b = Buffer.alloc(size + 2);
@@ -159,7 +159,7 @@ fn node_fast_paths_match_node() {
 fn node_path_matches_node_vectors() {
   run(
     r##"
-        const {posix:P,win32:W}=__apps.path;
+        const {posix:P,win32:W}=__omapp.path;
         const t=f=>{try{return f();}catch(error){return 'THROW '+error.code+' '+error.message;}};
         const cases=[
         [t(()=>[P.normalize('./'),P.normalize('//a//b/'),P.normalize('a/../../b'),P.normalize(''),P.join('/a','/b','../c'),P.join('',''),P.join()]),"[\"./\",\"/a/b/\",\"../b\",\".\",\"/a/c\",\".\",\".\"]"],
@@ -191,7 +191,7 @@ fn node_path_matches_node_vectors() {
 fn node_string_decoder_url_querystring_and_util_match_node() {
   run(
     r##"
-        const {string_decoder:{StringDecoder},util,url,querystring:qs,buffer:{Buffer}}=__apps;
+        const {string_decoder:{StringDecoder},util,url,querystring:qs,buffer:{Buffer}}=__omapp;
         const show=(d,parts)=>[...parts.map(p=>p===null?d.end():d.write(Buffer.from(p))),d.lastNeed,d.lastTotal,d.lastChar.toString('hex')];
         const t=f=>{try{return f();}catch(error){return 'THROW '+error.code+' '+error.message;}};
         const cases=[
@@ -224,8 +224,8 @@ fn node_string_decoder_url_querystring_and_util_match_node() {
         [t(()=>util.transferableAbortSignal({})),"\"THROW ERR_INVALID_ARG_TYPE The \\\"signal\\\" argument must be an instance of AbortSignal. Received an instance of Object\""],
         [t(()=>[util.types.isNativeError(Object.create(Error.prototype)),util.types.isNativeError(new TypeError()),util.types.isDate(Object.create(Date.prototype)),util.types.isMap(new (class extends Map {})()),util.types.isArgumentsObject((function(){return arguments;})()),util.types.isFloat16Array(new Float16Array(1)),util.types.isBoxedPrimitive(Object(1n)),util.types.isRegExp(RegExp.prototype),util.types.isSet(Set.prototype),util.types.isNumberObject({[Symbol.toStringTag]:'Number'})]),"[false,true,false,true,true,true,true,false,false,false]"],
         [t(()=>['isArgumentsObject','isBigInt64Array','isBigUint64Array','isExternal','isFloat16Array','isFloat32Array','isInt8Array','isKeyObject','isMapIterator','isProxy','isSetIterator','isSymbolObject','isUint8ClampedArray','isCryptoKey'].map(name=>typeof util.types[name])),"[\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\",\"function\"]"],
-        [t(()=>[()=>__apps.assert.fail(),()=>__apps.assert.fail('x'),()=>__apps.assert.ok(0),()=>__apps.assert.strictEqual(1,2),()=>__apps.assert.throws(()=>{}),()=>__apps.assert.ifError('e')].map(f=>{try{f();}catch(error){return error.generatedMessage;}})),"[true,false,true,true,false,false]"],
-        [t(()=>(({getColorDepth,hasColors})=>[typeof __apps.tty.ReadStream,getColorDepth({TERM:'xterm-256color'}),getColorDepth({}),getColorDepth({FORCE_COLOR:'3'}),getColorDepth({COLORTERM:'truecolor'}),getColorDepth({TERM:'screen'}),getColorDepth({NO_COLOR:'1',TERM:'xterm'}),getColorDepth({TERM_PROGRAM:'iTerm.app',TERM_PROGRAM_VERSION:'3.4'}),hasColors(256,{TERM:'xterm-256color'}),hasColors({TERM:'dumb'})])(__apps.tty.WriteStream.prototype)),__apps.process.platform==='win32'?"[\"function\",24,24,24,24,24,1,24,true,false]":"[\"function\",8,1,24,24,4,1,24,true,false]"]
+        [t(()=>[()=>__omapp.assert.fail(),()=>__omapp.assert.fail('x'),()=>__omapp.assert.ok(0),()=>__omapp.assert.strictEqual(1,2),()=>__omapp.assert.throws(()=>{}),()=>__omapp.assert.ifError('e')].map(f=>{try{f();}catch(error){return error.generatedMessage;}})),"[true,false,true,true,false,false]"],
+        [t(()=>(({getColorDepth,hasColors})=>[typeof __omapp.tty.ReadStream,getColorDepth({TERM:'xterm-256color'}),getColorDepth({}),getColorDepth({FORCE_COLOR:'3'}),getColorDepth({COLORTERM:'truecolor'}),getColorDepth({TERM:'screen'}),getColorDepth({NO_COLOR:'1',TERM:'xterm'}),getColorDepth({TERM_PROGRAM:'iTerm.app',TERM_PROGRAM_VERSION:'3.4'}),hasColors(256,{TERM:'xterm-256color'}),hasColors({TERM:'dumb'})])(__omapp.tty.WriteStream.prototype)),__omapp.process.platform==='win32'?"[\"function\",24,24,24,24,24,1,24,true,false]":"[\"function\",8,1,24,24,4,1,24,true,false]"]
         
         ];
         cases.forEach(([actual,expected],index)=>{if(JSON.stringify(actual)!==expected)throw Error(`case ${index}: ${JSON.stringify(actual)} !== ${expected}`);});
@@ -237,7 +237,7 @@ fn node_string_decoder_url_querystring_and_util_match_node() {
 fn node_util_inspect_matches_node() {
   run(
     r##"
-        const {util}=__apps,i=util.inspect;
+        const {util}=__omapp,i=util.inspect;
         const t=f=>{try{return f();}catch(error){return 'THROW '+error.code+' '+error.message;}};
         const cases=[
         [t(()=>i(Array.from({length:30},(_,k)=>k*7))),"\"[\\n    0,   7,  14,  21,  28,  35,  42,  49,\\n   56,  63,  70,  77,  84,  91,  98, 105,\\n  112, 119, 126, 133, 140, 147, 154, 161,\\n  168, 175, 182, 189, 196, 203\\n]\""],
@@ -291,7 +291,7 @@ fn node_util_inspect_matches_node() {
 fn node_events_match_node() {
   run(
     r##"
-        const {assert,events,util}=__apps,EventEmitter=events,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        const {assert,events,util}=__omapp,EventEmitter=events,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const seen=[];const capturing=new EventEmitter({captureRejections:true});capturing.on('x',async()=>{throw new Error('boom');});capturing.on('error',error=>seen.push(error.message));capturing.emit('x');
         const custom=new EventEmitter({captureRejections:true});custom[events.captureRejectionSymbol]=(error,name)=>seen.push(`${error.message}:${name}`);custom.on('y',async()=>{throw new Error('s');});custom.emit('y');
         await sleep(5);assert.deepStrictEqual(seen,['boom','s:y']);
@@ -309,9 +309,9 @@ fn node_events_match_node() {
         const shaped=new EventEmitter(),listener=()=>{};shaped.on('a',listener);const single=typeof shaped._events.a;shaped.on('a',listener);assert.deepStrictEqual([single,Array.isArray(shaped._events.a),shaped._eventsCount,Object.keys(new EventEmitter())],['function',true,1,['_events','_eventsCount','_maxListeners']]);
         const removed=[],emitter=new EventEmitter();emitter.on('removeListener',name=>removed.push(name));emitter.on('a',listener);emitter.on('a',listener);emitter.removeListener('a',listener);emitter.removeAllListeners('a');assert.deepStrictEqual([removed,emitter.eventNames()],[['a','a'],['removeListener']]);
         const sequence=[],prepended=new EventEmitter();prepended.on('a',()=>sequence.push(1));prepended.prependOnceListener('a',()=>sequence.push(0));prepended.emit('a');prepended.emit('a');assert.deepStrictEqual(sequence,[0,1,1]);
-        const storage=new __apps.async_hooks.AsyncLocalStorage(),scoped=storage.run(7,()=>new events.EventEmitterAsyncResource({name:'scoped'}));let store;scoped.on('a',()=>store=storage.getStore());scoped.emit('a');
+        const storage=new __omapp.async_hooks.AsyncLocalStorage(),scoped=storage.run(7,()=>new events.EventEmitterAsyncResource({name:'scoped'}));let store;scoped.on('a',()=>store=storage.getStore());scoped.emit('a');
         assert.deepStrictEqual([store,scoped.asyncResource.type,scoped.asyncResource.eventEmitter===scoped,typeof scoped.asyncId,util.types.isProxy(new Proxy({},{})),util.types.isProxy({}),util.types.isProxy(globalThis)],[7,'scoped',true,'number',true,false,false]);
-        const readable=new __apps.stream.PassThrough();readable.end('x');assert.strictEqual(String(await new Promise(resolve=>readable.once('data',resolve))),'x');
+        const readable=new __omapp.stream.PassThrough();readable.end('x');assert.strictEqual(String(await new Promise(resolve=>readable.once('data',resolve))),'x');
     "##,
   );
 }
@@ -320,7 +320,7 @@ fn node_events_match_node() {
 fn node_stream_helpers_match_node() {
   run(
     r##"
-        const {assert,stream,buffer:{Buffer}}=__apps,{Readable,Writable,Duplex,PassThrough,Transform}=stream,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        const {assert,stream,buffer:{Buffer}}=__omapp,{Readable,Writable,Duplex,PassThrough,Transform}=stream,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const order=[],w=new Writable({write(chunk,encoding,callback){callback();}});
         w.on('finish',()=>order.push('finish'));w.end('x',()=>order.push('callback'));await sleep(5);
         let again;w.end(error=>{again=error.code;});await sleep(5);assert.deepStrictEqual([order,again],[['callback','finish'],'ERR_STREAM_ALREADY_FINISHED']);
@@ -383,13 +383,13 @@ fn bridge_preload_calls_main_and_publishes_events() {
   );
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
-  main.eval("__apps.ipcMain.on('ready',e=>globalThis.preload=e);__apps.ipcMain.handle('sum',(_e,a,b)=>a+b);__apps.ipcMain.handle('double',(_e,v)=>v.map(x=>x*2));__apps.ipcMain.on('version',e=>e.returnValue='v1')","test").unwrap();
-  preload.eval("__apps.contextBridge.exposeInMainWorld('desktop',{sum:(a,b)=>__apps.ipcRenderer.invoke('sum',a,b),double:v=>__apps.ipcRenderer.invoke('double',v),version:__apps.ipcRenderer.sendSync('version'),subscribe:callback=>{const listener=(_event,data)=>callback(data);__apps.ipcRenderer.on('change',listener);return()=>__apps.ipcRenderer.off('change',listener);}});__apps.ipcRenderer.send('ready');","test").unwrap();
+  main.eval("__omapp.ipcMain.on('ready',e=>globalThis.preload=e);__omapp.ipcMain.handle('sum',(_e,a,b)=>a+b);__omapp.ipcMain.handle('double',(_e,v)=>v.map(x=>x*2));__omapp.ipcMain.on('version',e=>e.returnValue='v1')","test").unwrap();
+  preload.eval("__omapp.contextBridge.exposeInMainWorld('desktop',{sum:(a,b)=>__omapp.ipcRenderer.invoke('sum',a,b),double:v=>__omapp.ipcRenderer.invoke('double',v),version:__omapp.ipcRenderer.sendSync('version'),subscribe:callback=>{const listener=(_event,data)=>callback(data);__omapp.ipcRenderer.on('change',listener);return()=>__omapp.ipcRenderer.off('change',listener);}});__omapp.ipcRenderer.send('ready');","test").unwrap();
   for context in [&main, &preload] {
     assert_eq!(
       context
         .eval(
-          "['bindApp','poll','rpc','send'].filter(name=>name in __apps).join()",
+          "['bindApp','poll','rpc','send'].filter(name=>name in __omapp).join()",
           "test"
         )
         .unwrap(),
@@ -425,7 +425,7 @@ fn bridge_preload_calls_main_and_publishes_events() {
   assert_eq!(page.eval("observed.length", "test").unwrap(), "1");
   assert_eq!(
     page
-      .eval("typeof process+':'+typeof __apps", "test")
+      .eval("typeof process+':'+typeof __omapp", "test")
       .unwrap(),
     "undefined:undefined"
   );
@@ -433,7 +433,7 @@ fn bridge_preload_calls_main_and_publishes_events() {
 
 #[test]
 fn bridge_clones_files_and_preload_reads_dropped_paths() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let api = JavaScriptCore::load().unwrap();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
@@ -450,12 +450,12 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
     .insert(1, vec!["/tmp/first.txt".into(), "/tmp/notes.txt".into()]);
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
-  preload.eval("const {contextBridge,webUtils}=__apps;contextBridge.exposeInMainWorld('desktop',{path:file=>webUtils.getPathForFile(file),describe:file=>[file.constructor.name,file.name,file.type,file.size,file.lastModified],echo:value=>value});", "test").unwrap();
+  preload.eval("const {contextBridge,webUtils}=__omapp;contextBridge.exposeInMainWorld('desktop',{path:file=>webUtils.getPathForFile(file),describe:file=>[file.constructor.name,file.name,file.type,file.size,file.lastModified],echo:value=>value});", "test").unwrap();
   let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
-  page.eval("document.addEventListener('dragover',event=>event.preventDefault());document.addEventListener('drop',event=>globalThis.dropped=event.dataTransfer.files[0]);__appsDrag('enter',0,0,['notes.txt']);__appsDrop([{name:'notes.txt',file:1,lastModified:7}],[new Uint8Array([104,105]).buffer],0,0);", "test").unwrap();
+  page.eval("document.addEventListener('dragover',event=>event.preventDefault());document.addEventListener('drop',event=>globalThis.dropped=event.dataTransfer.files[0]);__omappDrag('enter',0,0,['notes.txt']);__omappDrop([{name:'notes.txt',file:1,lastModified:7}],[new Uint8Array([104,105]).buffer],0,0);", "test").unwrap();
   assert_eq!(
     page
-      .eval("typeof __appsFiles+':'+('path' in dropped)", "test")
+      .eval("typeof __omappFiles+':'+('path' in dropped)", "test")
       .unwrap(),
     "undefined:false"
   );
@@ -507,7 +507,7 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
   );
   assert_eq!(
     main
-      .eval("__apps.webUtils.getPathForFile(new File([],'a'))", "test")
+      .eval("__omapp.webUtils.getPathForFile(new File([],'a'))", "test")
       .unwrap(),
     ""
   );
@@ -527,8 +527,8 @@ fn bridge_capabilities_failures_and_closed_contexts() {
   );
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
-  main.eval("__apps.ipcMain.handle('wait',()=>new Promise(()=>{}));const receive=__appsBridgeReceive;__appsBridgeReceive=(...message)=>{globalThis.lastMessage=message;return receive(...message)};", "test").unwrap();
-  preload.eval("__apps.contextBridge.exposeInMainWorld('desktop',{value:()=>7,callback:fn=>fn(),fail:()=>Promise.reject(0),wait:()=>__apps.ipcRenderer.invoke('wait')});", "test").unwrap();
+  main.eval("__omapp.ipcMain.handle('wait',()=>new Promise(()=>{}));const receive=__omappBridgeReceive;__omappBridgeReceive=(...message)=>{globalThis.lastMessage=message;return receive(...message)};", "test").unwrap();
+  preload.eval("__omapp.contextBridge.exposeInMainWorld('desktop',{value:()=>7,callback:fn=>fn(),fail:()=>Promise.reject(0),wait:()=>__omapp.ipcRenderer.invoke('wait')});", "test").unwrap();
   let exposed: serde_json::Value = serde_json::from_str(
     host.borrow().bridge[&1]["desktop"].value[0]
       .as_str()
@@ -551,7 +551,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
   let denied = preload
     .eval(
       &format!(
-        "__appsBridgeReceive('renderer:2','call',0,{},'{{\"p\":[]}}')",
+        "__omappBridgeReceive('renderer:2','call',0,{},'{{\"p\":[]}}')",
         serde_json::to_string(&token).unwrap()
       ),
       "test",
@@ -581,7 +581,7 @@ fn bridge_capabilities_failures_and_closed_contexts() {
   let request = main.eval("JSON.stringify(lastMessage[2])", "test").unwrap();
   preload
     .eval(
-      &format!("__appsBridgeReceive('renderer:1','reply',{request},null,'{{\"p\":\"forged\"}}')"),
+      &format!("__omappBridgeReceive('renderer:1','reply',{request},null,'{{\"p\":\"forged\"}}')"),
       "test",
     )
     .unwrap();
@@ -633,7 +633,7 @@ fn contexts() -> (Rc<RefCell<Host>>, JsContext, JsContext) {
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   main
     .eval(
-      "__appsEvent('ready');globalThis.win=new __apps.BrowserWindow();globalThis.log=[];",
+      "__omappEvent('ready');globalThis.win=new __omapp.BrowserWindow();globalThis.log=[];",
       "test",
     )
     .unwrap();
@@ -645,11 +645,11 @@ fn contexts() -> (Rc<RefCell<Host>>, JsContext, JsContext) {
 fn ipc_is_asynchronous_and_reports_errors_like_electron() {
   let (_host, main, preload) = contexts();
   main.eval(r#"
-        const {ipcMain} = __apps;
+        const {ipcMain} = __omapp;
         process.on('uncaughtException', error => log.push('uncaught:' + error.message));
         ipcMain.on('bad', () => { throw new Error('listener bug'); });
         ipcMain.on('ping', (e, i) => { log.push('ping' + i); if (i < 3000) e.reply('pong', i + 1); });
-        ipcMain.on('sender', e => log.push([e.sender === win.webContents, __apps.BrowserWindow.fromWebContents(e.sender) === win, e.sender.id, typeof e.sender.getURL, e.processId === process.pid, e.frameId, typeof e.senderFrame.url].join()));
+        ipcMain.on('sender', e => log.push([e.sender === win.webContents, __omapp.BrowserWindow.fromWebContents(e.sender) === win, e.sender.id, typeof e.sender.getURL, e.processId === process.pid, e.frameId, typeof e.senderFrame.url].join()));
         ipcMain.on('sync', (e, v) => { e.returnValue = v * 2; });
         ipcMain.handle('throws', () => { throw new TypeError('boom'); });
         ipcMain.handle('rejects', async () => { throw new Error('async boom'); });
@@ -658,7 +658,7 @@ fn ipc_is_asynchronous_and_reports_errors_like_electron() {
   preload
     .eval(
       r#"
-        const {ipcRenderer} = __apps, order = [];
+        const {ipcRenderer} = __omapp, order = [];
         globalThis.results = order;
         ipcRenderer.on('pong', (e, i) => ipcRenderer.send('ping', i));
         ipcRenderer.send('bad');
@@ -703,12 +703,12 @@ fn ipc_is_asynchronous_and_reports_errors_like_electron() {
 fn ipc_values_follow_structured_clone() {
   let (_host, main, preload) = contexts();
   main
-    .eval("__apps.ipcMain.handle('echo',(e,v)=>v)", "test")
+    .eval("__omapp.ipcMain.handle('echo',(e,v)=>v)", "test")
     .unwrap();
   preload.eval(r#"
         globalThis.out = 'pending';
         const sent = [[1,,3], new Array(2), new TypeError('t'), new RangeError('r'), -0, new Date(5), new Map([[1, {a: 2}]]), new Set([3]), new Uint16Array([1, 2]), undefined, 10n, NaN, {nested: {list: [1, 2]}}];
-        __apps.ipcRenderer.invoke('echo', sent).then(v => {
+        __omapp.ipcRenderer.invoke('echo', sent).then(v => {
             out = [v[0].length, 1 in v[0], v[1].length, 0 in v[1], v[2] instanceof TypeError, v[2].name, v[2].message, v[3] instanceof RangeError, Object.is(v[4], -0), v[5] instanceof Date && v[5].getTime(), v[6].get(1).a, v[7].has(3), v[8] instanceof Uint16Array && v[8][1], v[9] === undefined && 9 in v, typeof v[10], Number.isNaN(v[11]), v[12].nested.list[1]].join();
         }, error => { out = error.message; });
     "#, "test").unwrap();
@@ -720,7 +720,7 @@ fn ipc_values_follow_structured_clone() {
     preload.eval("out", "test").unwrap(),
     "3,false,2,false,true,TypeError,t,true,true,5,2,true,2,true,bigint,true,2"
   );
-  preload.eval(&format!("{CLONE_CASES}globalThis.full='pending';__apps.ipcRenderer.invoke('echo',cloneCases()).then(v=>{{full=cloneCheck(v)===cloneExpected||cloneCheck(v);}},e=>{{full=e.message;}});"), "test").unwrap();
+  preload.eval(&format!("{CLONE_CASES}globalThis.full='pending';__omapp.ipcRenderer.invoke('echo',cloneCases()).then(v=>{{full=cloneCheck(v)===cloneExpected||cloneCheck(v);}},e=>{{full=e.message;}});"), "test").unwrap();
   for _ in 0..3 {
     main.tick().unwrap();
     preload.tick().unwrap();
@@ -730,16 +730,16 @@ fn ipc_values_follow_structured_clone() {
 
 #[test]
 fn context_bridge_exposes_late_values_promises_and_the_page_dom() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let (host, main, preload) = contexts();
   main
     .eval(
-      "__apps.ipcMain.on('dom', (e, text) => log.push(text))",
+      "__omapp.ipcMain.on('dom', (e, text) => log.push(text))",
       "test",
     )
     .unwrap();
   preload.eval(r#"
-        const {contextBridge, ipcRenderer} = __apps;
+        const {contextBridge, ipcRenderer} = __omapp;
         contextBridge.exposeInMainWorld('early', { ready: Promise.resolve(5), fail: () => { throw new TypeError('preload boom'); }, later: () => Promise.reject(new RangeError('no')) });
         setTimeout(() => contextBridge.exposeInMainWorld('timer', { value: 1 }), 0);
         window.addEventListener('DOMContentLoaded', () => {
@@ -750,7 +750,7 @@ fn context_bridge_exposes_late_values_promises_and_the_page_dom() {
         });
     "#, "test").unwrap();
   let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
-  page.eval("__appsSyncBridge();globalThis.out=[];early.ready.then(v=>out.push('ready:'+v));try{early.fail()}catch(e){out.push(e.name+':'+e.message)}early.later().catch(e=>out.push(e.name+':'+e.message))", "test").unwrap();
+  page.eval("__omappSyncBridge();globalThis.out=[];early.ready.then(v=>out.push('ready:'+v));try{early.fail()}catch(e){out.push(e.name+':'+e.message)}early.later().catch(e=>out.push(e.name+':'+e.message))", "test").unwrap();
   preload
     .eval("dispatchEvent(new Event('DOMContentLoaded'))", "test")
     .unwrap();
@@ -899,7 +899,7 @@ fn pages_share_one_shared_worker() {
   assert_eq!(wait(&three, 1), "page3 1 counter undefined true 1");
   three
         .eval(
-            "new SharedWorker('apps:///missing.js').onerror=e=>replies.push(e.message);new SharedWorker('apps:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
+            "new SharedWorker('omapp:///missing.js').onerror=e=>replies.push(e.message);new SharedWorker('omapp:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
             "test",
         )
         .unwrap();
@@ -929,7 +929,7 @@ fn page_workers_from_strings_need_js_execute() {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow_mut().update_app(|app| {
     app.features =
-      apps_runtime::bundle::Features::default().without(apps_runtime::bundle::Feature::JsExecute)
+      omapp_runtime::bundle::Features::default().without(omapp_runtime::bundle::Feature::JsExecute)
   });
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -948,8 +948,8 @@ fn clone_text_from_a_page_reads_no_named_globals_and_odd_channels_act_as_before(
   let (_host, main, preload) = contexts();
   preload.eval(r#"
         globalThis.ran=[];for(const name of ['probeView','probeError'])Object.defineProperty(globalThis,name,{get(){ran.push(name);return Uint8Array}});
-        for(const node of [['view','probeView',{r:1},0,0],['error','probeError','m',null]])try{__appsBridgeReceive('renderer:1','release',0,null,JSON.stringify({value:{r:0},nodes:[node,['buffer','']]}))}catch{}
-        globalThis.odd='pending';__apps.ipcRenderer.send({},1);__apps.ipcRenderer.invoke({}).then(()=>odd='resolved',e=>odd=e.message);
+        for(const node of [['view','probeView',{r:1},0,0],['error','probeError','m',null]])try{__omappBridgeReceive('renderer:1','release',0,null,JSON.stringify({value:{r:0},nodes:[node,['buffer','']]}))}catch{}
+        globalThis.odd='pending';__omapp.ipcRenderer.send({},1);__omapp.ipcRenderer.invoke({}).then(()=>odd='resolved',e=>odd=e.message);
     "#, "test").unwrap();
   for _ in 0..3 {
     main.tick().unwrap();
@@ -966,9 +966,9 @@ fn clone_text_from_a_page_reads_no_named_globals_and_odd_channels_act_as_before(
 fn messages_with_many_buffers_cross_the_bridge() {
   let (host, main, preload) = contexts();
   main
-    .eval("__apps.ipcMain.handle('echo',(e,v)=>v.length)", "test")
+    .eval("__omapp.ipcMain.handle('echo',(e,v)=>v.length)", "test")
     .unwrap();
-  preload.eval("globalThis.sent='pending';__apps.ipcRenderer.invoke('echo',Array.from({length:100000},()=>new Uint8Array(1))).then(v=>sent=v,e=>sent=e.message);__apps.contextBridge.exposeInMainWorld('api',{many:()=>Array.from({length:70000},(_,i)=>new Uint8Array([i]))})", "test").unwrap();
+  preload.eval("globalThis.sent='pending';__omapp.ipcRenderer.invoke('echo',Array.from({length:100000},()=>new Uint8Array(1))).then(v=>sent=v,e=>sent=e.message);__omapp.contextBridge.exposeInMainWorld('api',{many:()=>Array.from({length:70000},(_,i)=>new Uint8Array([i]))})", "test").unwrap();
   for _ in 0..3 {
     main.tick().unwrap();
     preload.tick().unwrap();
@@ -988,16 +988,16 @@ fn messages_with_many_buffers_cross_the_bridge() {
 
 #[test]
 fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let (host, _main, preload) = contexts();
-  preload.eval("globalThis.errors=[];__apps.contextBridge.exposeInMainWorld('early',1);try{__apps.contextBridge.exposeInMainWorld('early',2)}catch(e){errors.push(e.message)}", "test").unwrap();
+  preload.eval("globalThis.errors=[];__omapp.contextBridge.exposeInMainWorld('early',1);try{__omapp.contextBridge.exposeInMainWorld('early',2)}catch(e){errors.push(e.message)}", "test").unwrap();
   let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
-  page.eval("globalThis.released=[];const receive=__appsBridgeReceive;__appsBridgeReceive=(...message)=>{if(message[1]==='release')released.push(...JSON.parse(message[4]).p);return receive(...message)};", "test").unwrap();
+  page.eval("globalThis.released=[];const receive=__omappBridgeReceive;__omappBridgeReceive=(...message)=>{if(message[1]==='release')released.push(...JSON.parse(message[4]).p);return receive(...message)};", "test").unwrap();
   preload.eval(r#"
-        const {contextBridge} = __apps;
+        const {contextBridge} = __omapp;
         globalThis.ids = [];
-        const receive = __appsBridgeReceive;
-        __appsBridgeReceive = (...message) => { if (message[1] === 'call') ids.push(...(JSON.parse(message[4]).nodes ?? []).filter(node => node[0] === 'function').map(node => node[1])); return receive(...message); };
+        const receive = __omappBridgeReceive;
+        __omappBridgeReceive = (...message) => { if (message[1] === 'call') ids.push(...(JSON.parse(message[4]).nodes ?? []).filter(node => node[0] === 'function').map(node => node[1])); return receive(...message); };
         contextBridge.exposeInMainWorld('api', { call: fn => fn(), keep: fn => { globalThis.kept = fn; } });
         for (const name of ['api', 'fetch', 'document']) try { contextBridge.exposeInMainWorld(name, 1); } catch (error) { errors.push(error.message); }
     "#, "test").unwrap();
@@ -1029,7 +1029,7 @@ fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
   assert!(released > 100, "{released}");
   let kept = serde_json::to_string(&preload.eval("ids[0]", "test").unwrap()).unwrap();
   let call = |id: &str| {
-    page.eval(&format!("(()=>{{try{{__appsBridgeReceive('preload:1','call',0,{id},'{{\"p\":[]}}');return 'live'}}catch(e){{return e.message}}}})()"), "test").unwrap()
+    page.eval(&format!("(()=>{{try{{__omappBridgeReceive('preload:1','call',0,{id},'{{\"p\":[]}}');return 'live'}}catch(e){{return e.message}}}})()"), "test").unwrap()
   };
   assert_eq!(call(&kept), "live", "A function with a live proxy stays");
   assert!(call(&format!("released.find(id=>id!=={kept})")).contains("unavailable"));
@@ -1068,7 +1068,7 @@ fn workers_terminate_with_queued_messages() {
   run(
     r#"
         for(let n=0;n<4;n++){
-            const worker=new __apps.worker_threads.Worker(`const{parentPort}=require('node:worker_threads');parentPort.on('message',value=>parentPort.postMessage(value));`,{eval:true});
+            const worker=new __omapp.worker_threads.Worker(`const{parentPort}=require('node:worker_threads');parentPort.on('message',value=>parentPort.postMessage(value));`,{eval:true});
             let errors=0;worker.on('error',()=>errors++);
             for(let i=0;i<48;i++)worker.postMessage(i);
             const code=await worker.terminate();if(code!==1||errors)throw Error('Worker termination failed');
@@ -1083,12 +1083,12 @@ fn node_http_and_websocket_adapters() {
   run(
     r#"
         const assert=(c,m)=>{if(!c)throw Error(m)};
-        const server=__apps.http.createServer((request,response)=>{response.setHeader('content-type','text/plain');response.write('one');setTimeout(()=>response.end('two'),5);});
+        const server=__omapp.http.createServer((request,response)=>{response.setHeader('content-type','text/plain');response.write('one');setTimeout(()=>response.end('two'),5);});
         server.listen(0,'127.0.0.1');const address=server.address();
-        const body=await new Promise((resolve,reject)=>{__apps.http.get(`http://127.0.0.1:${address.port}/`,response=>{let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);response.on('end',()=>resolve(body));response.on('error',reject);}).on('error',reject);});
+        const body=await new Promise((resolve,reject)=>{__omapp.http.get(`http://127.0.0.1:${address.port}/`,response=>{let body='';response.setEncoding('utf8');response.on('data',chunk=>body+=chunk);response.on('end',()=>resolve(body));response.on('error',reject);}).on('error',reject);});
         assert(body==='onetwo','streamed HTTP');
-        const wss=new __apps.ws.WebSocketServer({server});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
-        const ws=new __apps.ws.WebSocket(`ws://127.0.0.1:${address.port}/`);
+        const wss=new __omapp.ws.WebSocketServer({server});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
+        const ws=new __omapp.ws.WebSocket(`ws://127.0.0.1:${address.port}/`);
         const result=await new Promise((resolve,reject)=>{ws.on('open',()=>ws.send('echo'));ws.on('message',data=>resolve(data.toString()));ws.on('error',reject);});
         assert(result==='echo','WebSocket adapter');ws.close();
         const seen=new Promise(resolve=>wss.once('connection',(_,request)=>resolve([request.headers['x-token'],request.headers['sec-websocket-protocol']])));
@@ -1102,7 +1102,7 @@ fn node_http_and_websocket_adapters() {
 fn node_http_classes_ports_and_errors() {
   run(
     r#"
-        const {assert,http,https,stream}=__apps,net=__apps.module.createRequire()('net');
+        const {assert,http,https,stream}=__omapp,net=__omapp.module.createRequire()('net');
         assert.ok(Object.create(http.IncomingMessage.prototype) instanceof stream.Readable&&Object.create(http.ServerResponse.prototype) instanceof http.OutgoingMessage);
         assert.ok(http.createServer() instanceof net.Server&&http.maxHeaderSize===16384&&http.STATUS_CODES[418]==="I'm a Teapot"&&Object.keys(http.STATUS_CODES).length===63&&http.METHODS.length===35);
         assert.throws(()=>http.validateHeaderName('a b'),{code:'ERR_INVALID_HTTP_TOKEN',message:'Header name must be a valid HTTP token ["a b"]'});
@@ -1157,7 +1157,7 @@ fn node_http_classes_ports_and_errors() {
 fn node_http_close_finishes_requests_and_streams_large_bodies() {
   run(
     r#"
-        const {assert,http}=__apps,listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(`http://127.0.0.1:${server.address().port}`)));
+        const {assert,http}=__omapp,listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(`http://127.0.0.1:${server.address().port}`)));
         const loopback=http.createServer((req,res)=>{res.end('<html>done</html>');loopback.close();}),events=[];
         loopback.on('close',()=>events.push('close'));
         assert.strictEqual(await fetch(await listen(loopback)+'/callback').then(r=>r.text()),'<html>done</html>');
@@ -1178,7 +1178,7 @@ fn node_http_close_finishes_requests_and_streams_large_bodies() {
 fn electron_net_requests_fetch_and_online_state() {
   run(
     r#"
-        const {assert,http,net}=__apps;
+        const {assert,http,net}=__omapp;
         const server=http.createServer((req,res)=>{
             if(req.url==='/moved'){res.writeHead(302,{Location:'/echo'});return res.end();}
             let body='';req.setEncoding('utf8');req.on('data',chunk=>body+=chunk);req.on('end',()=>res.end(req.method+' '+req.url+' '+req.headers['x-test']+' '+body));
@@ -1204,18 +1204,18 @@ fn electron_net_requests_fetch_and_online_state() {
 fn node_net_reads_while_writing_and_reuses_socket_paths() {
   run(
     r#"
-        const {assert,os,path,fs}=__apps,net=__apps.module.createRequire()('net'),size=16<<20;
+        const {assert,os,path,fs}=__omapp,net=__omapp.module.createRequire()('net'),size=16<<20;
         const echo=net.createServer(socket=>socket.pipe(socket));await new Promise(resolve=>echo.listen(0,'127.0.0.1',resolve));
         const client=net.connect(echo.address().port,'127.0.0.1');let received=0;
         client.on('data',chunk=>{received+=chunk.length;if(received===size)client.end();});client.write(Buffer.alloc(size,7));
         await new Promise(resolve=>client.on('close',resolve));assert.strictEqual(received,size);echo.close();
         if(process.platform==='win32')return;
-        const http=__apps.http.createServer(),wss=new __apps.ws.WebSocketServer({server:http});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
+        const http=__omapp.http.createServer(),wss=new __omapp.ws.WebSocketServer({server:http});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
         await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
-        const ws=new __apps.ws.WebSocket(`ws://127.0.0.1:${http.address().port}/`);let echoed=0;
+        const ws=new __omapp.ws.WebSocket(`ws://127.0.0.1:${http.address().port}/`);let echoed=0;
         await new Promise((resolve,reject)=>{ws.on('open',()=>{for(let i=0;i<16;i++)ws.send(new Uint8Array(1<<20));});ws.on('message',()=>{if(++echoed===16)resolve();});ws.on('error',reject);});
         ws.close();wss.close();http.close();
-        const file=path.join(os.tmpdir(),`apps-${process.pid}-${Date.now()}.sock`),server=net.createServer(socket=>socket.end('hi'));
+        const file=path.join(os.tmpdir(),`omapp-${process.pid}-${Date.now()}.sock`),server=net.createServer(socket=>socket.end('hi'));
         await new Promise(resolve=>server.listen(file,resolve));server.close();assert.ok(!fs.existsSync(file),'close removes the socket file');
         await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(file,resolve);});
         const text=await new Promise((resolve,reject)=>{let data='';const socket=net.connect(file);socket.setEncoding('utf8');socket.on('data',chunk=>data+=chunk);socket.on('end',()=>resolve(data));socket.on('error',reject);});
@@ -1282,7 +1282,7 @@ fn node_tls_connects_upgrades_and_verifies() {
   });
   run(&format!(
     r#"
-        const require=__apps.module.createRequire(),tls=require('tls'),net=require('net'),{{assert}}=__apps,ca=`{CERT}`,port={port};
+        const require=__omapp.module.createRequire(),tls=require('tls'),net=require('net'),{{assert}}=__omapp,ca=`{CERT}`,port={port};
         const open=options=>new Promise((resolve,reject)=>{{const socket=tls.connect({{port,host:'127.0.0.1',...options}},()=>resolve(socket));socket.once('error',reject);}});
         let socket=await open({{ca}}),received=0;
         assert.deepStrictEqual([socket.authorized,socket.authorizationError,socket.encrypted,socket.alpnProtocol,socket.getProtocol(),socket.getCipher().version,socket.remotePort],[true,null,true,false,'TLSv1.3','TLSv1.3',port]);
@@ -1313,7 +1313,7 @@ fn node_tls_connects_upgrades_and_verifies() {
 fn terminal_has_real_tty_and_can_resize() {
   run(
     r#"
-        const terminal=__apps.pty.spawn('/bin/sh',['-c','stty size; test -t 0 && printf tty'],{cols:91,rows:32});
+        const terminal=__omapp.pty.spawn('/bin/sh',['-c','stty size; test -t 0 && printf tty'],{cols:91,rows:32});
         let output='';terminal.onData(data=>output+=data);
         await new Promise(resolve=>terminal.onExit(resolve));
         if(!output.includes('32 91')||!output.includes('tty'))throw Error('Not a PTY: '+output);
@@ -1326,7 +1326,7 @@ fn terminal_has_real_tty_and_can_resize() {
 fn synchronous_child_processes_and_errors() {
   run(
     r#"
-        const child=__apps.child_process;
+        const child=__omapp.child_process;
         const result=child.spawnSync('/bin/sh',['-c','cat; printf failure >&2; exit 7'],{input:'hello',encoding:'utf8'});
         if(result.status!==7||result.stdout!=='hello'||result.stderr!=='failure')throw Error(JSON.stringify(result));
         const shell=child.spawnSync('printf shell',{shell:true,encoding:'utf8'});if(shell.stdout!=='shell')throw Error('shell option');
@@ -1334,7 +1334,7 @@ fn synchronous_child_processes_and_errors() {
         if(output!=='ok\n')throw Error('execFileSync output');
         const timeout=child.spawnSync('/bin/sleep',['10'],{timeout:20});
         if(timeout.error?.code!=='ETIMEDOUT')throw Error('missing timeout error');
-        let missing=false;try{__apps.fs.readFileSync('/does/not/exist/apps-test')}catch(e){missing=e.code==='ENOENT'}
+        let missing=false;try{__omapp.fs.readFileSync('/does/not/exist/omapp-test')}catch(e){missing=e.code==='ENOENT'}
         if(!missing)throw Error('synchronous file error code');
     "#,
   );
@@ -1344,7 +1344,7 @@ fn synchronous_child_processes_and_errors() {
 fn node_core_modules() {
   run(
     r#"
-        const {assert,util,path,os,url,querystring,events,crypto,zlib,string_decoder:{StringDecoder}}=__apps;
+        const {assert,util,path,os,url,querystring,events,crypto,zlib,string_decoder:{StringDecoder}}=__omapp;
         assert.deepStrictEqual(Buffer.concat([Buffer.alloc(0),Buffer.from('ab')]),Buffer.from('ab'));
         assert.strictEqual(Buffer.alloc(5).fill('ab').toString(),'ababa');
         assert.strictEqual(Buffer.from('abcabc').lastIndexOf('b'),4);
@@ -1375,7 +1375,7 @@ fn node_core_modules() {
         assert.strictEqual(typeof setTimeout(()=>{},0).unref().hasRef,'function');
         assert.strictEqual(await util.promisify(setTimeout)(1,'done'),'done');
         assert.ok(process.memoryUsage().rss>0&&process.cpuUsage().user>=0&&process.versions.node);
-        assert.ok(__apps.module.isBuiltin('node:readline/promises'));
+        assert.ok(__omapp.module.isBuiltin('node:readline/promises'));
     "#,
   );
 }
@@ -1387,7 +1387,7 @@ fn node_files_streams_and_processes() {
   let root = serde_json::to_string(dir.path()).unwrap();
   run(&format!(
     r#"
-        const {{assert,fs,path,stream,readline,zlib,crypto,util,child_process}}=__apps,root={root};
+        const {{assert,fs,path,stream,readline,zlib,crypto,util,child_process}}=__omapp,root={root};
         const file=path.join(root,'a','lines.txt');
         fs.mkdirSync(path.dirname(file),{{recursive:true}});fs.writeFileSync(file,'one\r\ntwo\nthree');
         try{{fs.readFileSync(path.join(root,'missing'))}}catch(error){{assert.strictEqual(error.message,`ENOENT: no such file or directory, open '${{path.join(root,'missing')}}'`);assert.strictEqual(error.syscall,'open');}}
@@ -1410,7 +1410,7 @@ fn node_files_streams_and_processes() {
         const exec=util.promisify(child_process.exec);
         const {{stdout}}=await exec('echo "$0"',{{shell:'/bin/sh'}});assert.strictEqual(stdout.trim(),'/bin/sh');
         await assert.rejects(exec('echo bad >&2; exit 3'),error=>error.code===3&&error.stderr==='bad\n');
-        process.env.APPS_ENV_TEST='inherited';assert.strictEqual((await exec('printf "$APPS_ENV_TEST"')).stdout,'inherited');assert.strictEqual(child_process.execSync('printf "$APPS_ENV_TEST"',{{encoding:'utf8'}}),'inherited');
+        process.env.OMAPP_ENV_TEST='inherited';assert.strictEqual((await exec('printf "$OMAPP_ENV_TEST"')).stdout,'inherited');assert.strictEqual(child_process.execSync('printf "$OMAPP_ENV_TEST"',{{encoding:'utf8'}}),'inherited');
     "#
   ));
 }
@@ -1421,7 +1421,7 @@ fn node_fs_remove_keeps_files_and_directories_like_node() {
   let root = serde_json::to_string(dir.path()).unwrap();
   run(&format!(
     r#"
-        const {{assert,fs,path}}=__apps,root={root},file=path.join(root,'f.txt'),empty=path.join(root,'empty');
+        const {{assert,fs,path}}=__omapp,root={root},file=path.join(root,'f.txt'),empty=path.join(root,'empty');
         fs.writeFileSync(file,'keep');fs.mkdirSync(empty);
         assert.throws(()=>fs.rmdirSync(file),{{code:'ENOTDIR',syscall:'rmdir'}});
         assert.throws(()=>fs.rmdirSync(file,{{recursive:true}}),{{code:'ENOTDIR'}});
@@ -1445,7 +1445,7 @@ fn node_fs_descriptors_handles_and_streams() {
   let root = serde_json::to_string(dir.path()).unwrap();
   run(&format!(
     r#"
-        const {{assert,fs,path}}=__apps,fsp=fs.promises,root={root},file=path.join(root,'x.txt');
+        const {{assert,fs,path}}=__omapp,fsp=fs.promises,root={root},file=path.join(root,'x.txt');
         fs.writeFileSync(file,'hello world');
         const fd=fs.openSync(file,'r+');
         assert.strictEqual(fs.readFileSync(fd,'utf8'),'hello world');
@@ -1487,7 +1487,7 @@ fn node_fs_descriptors_handles_and_streams() {
         const dir=fs.opendirSync(root);assert.ok(dir instanceof fs.Dir);dir.closeSync();
         const blob=await fs.openAsBlob(file,{{type:'text/plain'}});assert.strictEqual(blob.type,'text/plain');assert.strictEqual(await blob.text(),'hello worldHELLO!+');
         const reader=fs.createReadStream(file,{{start:2,end:6,encoding:'utf8'}}),events=[];
-        assert.ok(reader instanceof fs.ReadStream&&reader instanceof __apps.stream.Readable&&reader.pending);
+        assert.ok(reader instanceof fs.ReadStream&&reader instanceof __omapp.stream.Readable&&reader.pending);
         reader.on('open',fd=>events.push('open:'+typeof fd)).on('ready',()=>events.push('ready'));
         let text='';for await(const chunk of reader)text+=chunk;
         assert.strictEqual(text,'llo w');assert.deepStrictEqual(events,['open:number','ready']);assert.strictEqual(reader.bytesRead,5);
@@ -1527,7 +1527,7 @@ fn node_fs_watchers_share_one_thread_and_route_events() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
   let before = threads();
   engine
-    .eval(&format!("const {{fs,path}}=__apps;globalThis.folders=Array.from({{length:300}},(_,i)=>{{const folder=path.join({root},'d'+i);fs.mkdirSync(folder);return fs.watch(folder);}});"), "watch")
+    .eval(&format!("const {{fs,path}}=__omapp;globalThis.folders=Array.from({{length:300}},(_,i)=>{{const folder=path.join({root},'d'+i);fs.mkdirSync(folder);return fs.watch(folder);}});"), "watch")
     .unwrap();
   let watching = threads();
   // Other tests of this binary start threads too, so the bound is loose.
@@ -1537,7 +1537,7 @@ fn node_fs_watchers_share_one_thread_and_route_events() {
     watching - before
   );
   engine.eval(&format!(r#"globalThis.result='pending';(async()=>{{
-    const {{fs,path,assert}}=__apps,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const {{fs,path,assert}}=__omapp,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     const until=async test=>{{for(let i=0;i<500&&!test();i++)await sleep(10);assert.ok(test(),JSON.stringify(seen));}};
     const folder=path.join({root},'a'),seen={{flat:[],deep:[],closed:[]}};fs.mkdirSync(path.join(folder,'sub'),{{recursive:true}});
     const flat=fs.watch(folder,(_,name)=>seen.flat.push(name)),deep=fs.watch(folder,{{recursive:true}},(_,name)=>seen.deep.push(name)),closed=fs.watch(folder,(_,name)=>seen.closed.push(name));
@@ -1563,7 +1563,7 @@ fn node_fs_watch_changes_apply_once_per_task_and_nested_watches_keep_working() {
   let dir = tempfile::tempdir().unwrap();
   let root = serde_json::to_string(dir.path()).unwrap();
   run(&format!(
-    r#"const {{fs,path,assert}}=__apps,root=fs.realpathSync({root}),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    r#"const {{fs,path,assert}}=__omapp,root=fs.realpathSync({root}),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         for(let i=0;i<2000;i++)fs.mkdirSync(path.join(root,'d'+i));
         let start=Date.now();const many=[];for(let i=0;i<2000;i++)many.push(fs.watch(path.join(root,'d'+i)));const add=Date.now()-start;
         await sleep(0);start=Date.now();for(const watcher of many)watcher.close();await sleep(0);const close=Date.now()-start;
@@ -1591,7 +1591,7 @@ fn node_fs_watch_changes_apply_once_per_task_and_nested_watches_keep_working() {
 fn node_zlib_streams_crypto_digests_and_os_priority() {
   run(
     r#"
-        const {assert,zlib,crypto,os,readline,stream}=__apps;
+        const {assert,zlib,crypto,os,readline,stream}=__omapp;
         const gzip=zlib.createGzip(),sizes=[];gzip.on('data',chunk=>sizes.push(chunk.length));gzip.write('hello');
         await new Promise(resolve=>gzip.flush(resolve));assert.ok(sizes.length>0&&gzip.bytesWritten===5,'flush emits output');
         const deflate=zlib.createDeflate({level:1}),inflate=zlib.createInflate(),parts=[];inflate.on('data',chunk=>parts.push(chunk));deflate.pipe(inflate);
@@ -1632,7 +1632,7 @@ fn node_zlib_streams_crypto_digests_and_os_priority() {
         assert.strictEqual(crypto.createHmac('sha224','key').update('data').digest('hex'),'19424d4210e50d7a4521b5f0d54b4b0cff3060deddccfd894fda5b3b');
         assert.strictEqual(crypto.createHmac('md5','key').update('data').digest('hex'),'9d5c73ef85594d34ec4438b7c97e51d8');
         assert.deepStrictEqual(hashes.map(name=>crypto.pbkdf2Sync('pw','salt',3,40,name).toString('hex').slice(0,24)),['d684741fdc128b5679ae66b7','b095208e7496b1a485a5dbe9','26ada39be31f195500c2ef78','3c671234e386cb307220d70e','b9a2cf5af8187f5db8f65515','6a7be24f5b46c5c3769d73a6']);
-        assert.strictEqual((await __apps.util.promisify(crypto.pbkdf2)('pw','salt',1,16,'md5')).toString('hex'),'9887054ca80d1507d8b6e84a29476d04');
+        assert.strictEqual((await __omapp.util.promisify(crypto.pbkdf2)('pw','salt',1,16,'md5')).toString('hex'),'9887054ca80d1507d8b6e84a29476d04');
         assert.strictEqual(crypto.constants.RSA_PKCS1_PADDING,1);assert.deepStrictEqual(crypto.getCurves(),['prime256v1','secp384r1']);
         assert.throws(()=>crypto.timingSafeEqual(Buffer.from('a'),Buffer.from('ab')),{code:'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH'});
         if(process.platform!=='win32'){
@@ -1653,7 +1653,7 @@ fn node_zlib_streams_crypto_digests_and_os_priority() {
 fn node_zlib_streams_give_output_in_chunks_and_wait_for_readers() {
   run(
     r#"
-        const {assert,zlib,stream,crypto}=__apps;
+        const {assert,zlib,stream,crypto}=__omapp;
         const gunzip=zlib.createGunzip();let peak=0,largest=0,total=0;
         const slow=new stream.Writable({write(chunk,encoding,callback){largest=Math.max(largest,chunk.length);total+=chunk.length;peak=Math.max(peak,gunzip.readableLength);setImmediate(callback);}});
         gunzip.end(zlib.gzipSync(Buffer.alloc(32<<20)));await stream.promises.pipeline(gunzip,slow);
@@ -1672,7 +1672,7 @@ fn node_zlib_streams_give_output_in_chunks_and_wait_for_readers() {
 fn node_aes_cbc_ctr_and_streamed_aeads_match_node() {
   run(
     r##"
-        const {assert,crypto}=__apps,k=Buffer.alloc(32,1),k24=Buffer.alloc(24,5),k16=Buffer.alloc(16,9),iv=Buffer.alloc(16,2);
+        const {assert,crypto}=__omapp,k=Buffer.alloc(32,1),k24=Buffer.alloc(24,5),k16=Buffer.alloc(16,9),iv=Buffer.alloc(16,2);
         const parts=(data,size)=>{const list=[];for(let i=0;i<data.length;i+=size)list.push(data.subarray(i,i+size));return list.length?list:[data];};
         const run=(cipher,data,size)=>Buffer.concat([...parts(Buffer.from(data),size).map(part=>cipher.update(part)),cipher.final()]);
         const both=(algorithm,key,iv,data,hex,padding=true)=>{for(const size of [1,5,16,17,1000]){
@@ -1724,7 +1724,7 @@ fn node_aes_cbc_ctr_and_streamed_aeads_match_node() {
 fn node_event_targets_timerify_loop_use_and_net_addresses_match_node() {
   run(
     r#"
-        const {assert,events,util,tty,worker_threads,perf_hooks:{performance,PerformanceObserver,createHistogram}}=__apps,{BlockList,SocketAddress}=__apps.module.createRequire()('net');
+        const {assert,events,util,tty,worker_threads,perf_hooks:{performance,PerformanceObserver,createHistogram}}=__omapp,{BlockList,SocketAddress}=__omapp.module.createRequire()('net');
         const target=new EventTarget(),listener=()=>{},handler={handleEvent(){}},emitter=new events.EventEmitter(),controller=new AbortController();
         target.addEventListener('foo',listener);target.addEventListener('foo',handler);emitter.on('x',listener);controller.signal.addEventListener('abort',listener);
         assert.deepStrictEqual([events.getEventListeners(target,'foo'),events.getEventListeners(target,'bar'),events.getEventListeners(emitter,'x'),events.getEventListeners(controller.signal,'abort')],[[listener,handler],[],[listener],[listener]]);
@@ -1871,7 +1871,7 @@ fn node_dns_resolver_reads_answers_like_node() {
     }
   });
   run(&r#"
-        const {assert,dns}=__apps,resolver=new dns.promises.Resolver({timeout:2000,tries:1}),server='127.0.0.1:PORT',name='example.test';
+        const {assert,dns}=__omapp,resolver=new dns.promises.Resolver({timeout:2000,tries:1}),server='127.0.0.1:PORT',name='example.test';
         resolver.setServers([server]);assert.deepStrictEqual(resolver.getServers(),[server]);
         assert.deepStrictEqual(await resolver.resolve4(name),['192.0.2.1','192.0.2.2']);
         assert.deepStrictEqual(await resolver.resolve4(name,{ttl:true}),[{address:'192.0.2.1',ttl:300},{address:'192.0.2.2',ttl:60}]);
@@ -1912,7 +1912,7 @@ fn node_fs_vectors_statfs_and_glob_match_node() {
   let root = serde_json::to_string(&dir.path()).unwrap();
   run(&format!(
     r#"
-        const {{assert,fs,path}}=__apps,root={root},fold=process.platform!=='linux',posix=list=>list.map(file=>file.replaceAll('\\','/')),sort=list=>posix(list).sort();
+        const {{assert,fs,path}}=__omapp,root={root},fold=process.platform!=='linux',posix=list=>list.map(file=>file.replaceAll('\\','/')),sort=list=>posix(list).sort();
         for(const file of ['a.js','b.ts','.hidden.js','src/c.js','src/d.JS','src/.e.js','src/deep/f.js','src/deep/g.txt','.dot/h.js','lib/i.js']){{fs.mkdirSync(path.join(root,path.dirname(file)),{{recursive:true}});fs.writeFileSync(path.join(root,file),'');}}
         const glob=(pattern,o)=>sort(fs.globSync(pattern,{{cwd:root,...o}})),d=fold?['src/d.JS']:[];
         assert.deepStrictEqual(glob('*.js'),['a.js']);
@@ -1953,7 +1953,7 @@ fn node_fs_vectors_statfs_and_glob_match_node() {
 fn node_crypto_keys_signatures_and_kdfs_match_node() {
   run(
     r#"
-        const {assert,crypto,util}=__apps,msg=Buffer.from('hello h2o'),hash=value=>crypto.createHash('sha256').update(value).digest('hex');
+        const {assert,crypto,util}=__omapp,msg=Buffer.from('hello h2o'),hash=value=>crypto.createHash('sha256').update(value).digest('hex');
         const rsaDer='MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC1g8caNlHfV5pKM5XtVKZYhyipR8ftOOdvAKj8Nd1/AoU9cF42yGHO5PZxkCbIRYISOfLcGqyRqOp6kIPisVHvA/ixKUdGX0xEoCVhbHWMTTWiXlXXe+vnVcFbRMyMWA9sf6fDzlV1a1N75AnPzHfpbWsrLoS3gvZnsWE0TYHQeRRH5iz/VsMc62IJIhnPEhy1AiFCtKd4guycGbi5oT+HTfIy4Sw4xUrfjIB7H7Xn54mVeDR4dDEXtv/PQYtP1Wuq9NgPy0gFZ8fu7ENwyDBZY0QQ6/kzVgMua6C9DVxnFA2hTgnLO+AQLLaRN5iKWzfjQ4iz4harp0Nmze/Va7v7AgMBAAECggEAGWakr6yHU4pg+zOcg6xTZP3GY74O98mn9Wwxua2uCTk957r4VuaUGA20K8Xg734ZStn/fEFirIrnWUSCTZsZMf9WcjBVGuojdFJhjhsimKzbWGqmzPNjWqmxAnKDxLteroUaDI2CKbQzEsTMLLSv2SN976U1tFqS3IWW6pNSxcIBg4fSub9PgVwoo4SoOcr6njftKrH/U3D65TsoYshy8wEkbpIL7zOiaW3TuLceQMx9U6rEtEGza92mVKOsRTqNluOvXJr/nmQcrNxpShf9A3sXfz7TgHkAbUFwWKT8UYY0oIiFvMhirOulx14mbSOKqcUOx8QqTMxlHVuzXnVBpQKBgQD7RM2ALY7niUqjpb+/jUsfh+iexOXmdg9Cks0beiI3ZlRD4BCYkLTS55PtRqLi7vKY/nFlyPwvOVS3G1UFNiHQJJSqeu1hLR8X7vYwX3ZD/TuipAn8XaWSLu/xzZnLpEqne887QQuiVjqP3XhpUcQVIQChPFj94WaAciGfAQi5pwKBgQC47rzs4j+qPnWCoS+Vvf3bBxgVrlJM+q7ss7XLQYK26mNFPKboBeJzLzD6v83VtwlqYbynZqndgmgfKy4NrxrGyIJde34cLUPXt4qtbyhdxN6fjOP+wwBA9fpIUW7IswwlOz/yerPI9JHAMZs/MFjzKrP+nenfD6eVZy4CglANjQKBgQDmblSfxigWAnxm06yjuKo6QmN8p0nHLmIURZjAKCOU9s00ahoOMDcEa8fnhC4BO+1TjZTlKYrMrCEaw4AXBWvA/KsyJQXpZn3rbwRrnEBTXbsBDrrxq9gZ1d3KvSjb7tFgA1UrHB3VRIr0QMEapRfT4K45L6TVP47HIOPgdAxSZQKBgQCsSQXK7hB/ywZwtzd8mm6oIZjHggp8WsKiE94WSKa9P+lRtGqOGAVaZ6mKwSvCoW3tJLa7gcJYccgM2Y5jAzG/5UbGTmkzWNwuWHiikL8bdHAuVfSGACb5Xe9YdjzuTxfOi79MaBGb8nTih5RpLuJ/T9Y2K+mYfJ4UavaLMdngdQKBgQCn537D4+XAgxJKf0Z6fjSz1vUi39Tcmsn+oV7+nf7U8RfehFl69HarNpem5rfjmaUnghOSgd6gJVYPzlCI6AcyQfGdYUjeRxfl5/mWMtzSGX7rEM4wkhJVlmPAP3qth3i5zSfQ8/Mp8jX/+gn/FglHTOMOJDlncL8zJTi+FTEfuQ==';
         const rsa=crypto.createPrivateKey({key:Buffer.from(rsaDer,'base64'),format:'der',type:'pkcs8'}),rsaPublic=crypto.createPublicKey(rsa);
         const pkcs1=rsa.export({type:'pkcs1',format:'pem'});assert.strictEqual(hash(pkcs1),'d786c238780bf710c299c17e04599711a16629e2fb295f9ea39d34c2ba1ed4c2');
@@ -2079,7 +2079,7 @@ fn data_urls_load_binary_wasm_without_a_server() {
 fn node_ticks_timers_and_immediates_run_in_node_order() {
   run(
     r#"
-        const {assert,timers}=__apps;
+        const {assert,timers}=__omapp;
         const order=[];
         await new Promise(resolve=>setTimeout(()=>{
             Promise.resolve().then(()=>order.push('promise'));process.nextTick(()=>order.push('tick'));queueMicrotask(()=>order.push('micro'));
@@ -2111,11 +2111,11 @@ fn node_ticks_timers_and_immediates_run_in_node_order() {
 fn node_process_env_constants_and_worker_exit() {
   run(
     r#"
-        const {assert,module,util,worker_threads}=__apps;
-        process.env.APPS_COERCE=42;assert.strictEqual(process.env.APPS_COERCE,'42');
-        process.env.APPS_COERCE=undefined;assert.strictEqual(process.env.APPS_COERCE,'undefined');
-        delete process.env.APPS_COERCE;assert.ok(!('APPS_COERCE' in process.env));
-        assert.throws(()=>Object.defineProperty(process.env,'APPS_GETTER',{get(){}}),{code:'ERR_INVALID_OBJECT_DEFINE_PROPERTY'});
+        const {assert,module,util,worker_threads}=__omapp;
+        process.env.OMAPP_COERCE=42;assert.strictEqual(process.env.OMAPP_COERCE,'42');
+        process.env.OMAPP_COERCE=undefined;assert.strictEqual(process.env.OMAPP_COERCE,'undefined');
+        delete process.env.OMAPP_COERCE;assert.ok(!('OMAPP_COERCE' in process.env));
+        assert.throws(()=>Object.defineProperty(process.env,'OMAPP_GETTER',{get(){}}),{code:'ERR_INVALID_OBJECT_DEFINE_PROPERTY'});
         const require=module.createRequire();
         assert.strictEqual(typeof require('constants').O_RDONLY,'number');assert.strictEqual(require('sys'),util);
         const prepare=Error.prepareStackTrace,holder={};Error.prepareStackTrace=(_,stack)=>stack;(function named(){Error.captureStackTrace(holder);})();Error.prepareStackTrace=prepare;
@@ -2134,7 +2134,7 @@ fn node_process_env_constants_and_worker_exit() {
 fn node_perf_hooks_and_worker_thread_helpers() {
   run(
     r#"
-        const {assert,perf_hooks:{performance,PerformanceObserver,createHistogram,monitorEventLoopDelay},worker_threads}=__apps;
+        const {assert,perf_hooks:{performance,PerformanceObserver,createHistogram,monitorEventLoopDelay},worker_threads}=__omapp;
         const observed=new Promise(resolve=>new PerformanceObserver((list,observer)=>{observer.disconnect();resolve(list.getEntries().map(entry=>entry.entryType+':'+entry.name));}).observe({entryTypes:['mark','measure']}));
         performance.mark('a');performance.mark('b',{detail:1});const measure=performance.measure('ab','a','b');
         assert.ok(measure.entryType==='measure'&&measure.duration>=0);
@@ -2150,7 +2150,7 @@ fn node_perf_hooks_and_worker_thread_helpers() {
         const delay=monitorEventLoopDelay({resolution:1});delay.enable();await new Promise(resolve=>setTimeout(resolve,20));delay.disable();assert.ok(delay.count>0&&delay.max>0);
         const {port1,port2}=new worker_threads.MessageChannel();port1.postMessage({x:1});
         assert.deepStrictEqual(worker_threads.receiveMessageOnPort(port2),{message:{x:1}});assert.strictEqual(worker_threads.receiveMessageOnPort(port2),undefined);
-        const a=new worker_threads.BroadcastChannel('apps'),b=new worker_threads.BroadcastChannel('apps');
+        const a=new worker_threads.BroadcastChannel('omapp'),b=new worker_threads.BroadcastChannel('omapp');
         assert.strictEqual(await new Promise(resolve=>{b.onmessage=event=>resolve(event.data);a.postMessage('hi');}),'hi');a.close();b.close();
         const main=new worker_threads.BroadcastChannel('cross');
         const worker=new worker_threads.Worker(`const{BroadcastChannel,parentPort}=require('node:worker_threads');const channel=new BroadcastChannel('cross');channel.onmessage=event=>{channel.postMessage({pong:event.data});channel.close();};parentPort.postMessage('ready');`,{eval:true});
@@ -2174,7 +2174,7 @@ fn node_perf_hooks_and_worker_thread_helpers() {
 fn structured_clone_follows_chrome() {
   run(&format!(
     r#"{CLONE_CASES}
-        const {{assert,worker_threads:{{Worker}}}}=__apps;
+        const {{assert,worker_threads:{{Worker}}}}=__omapp;
         assert.strictEqual(cloneCheck(structuredClone(cloneCases())),cloneExpected);
         const echo=new Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m));`,{{eval:true}});
         const back=await new Promise(resolve=>{{echo.once('message',resolve);echo.postMessage(cloneCases());}});
@@ -2191,7 +2191,7 @@ fn structured_clone_follows_chrome() {
 fn process_rejection_events_follow_late_await() {
   run(
     r#"
-        const {assert}=__apps,seen=[],wait=()=>new Promise(resolve=>setTimeout(resolve,10));
+        const {assert}=__omapp,seen=[],wait=()=>new Promise(resolve=>setTimeout(resolve,10));
         const onUnhandled=reason=>seen.push('unhandled:'+reason),onHandled=promise=>seen.push('handled:'+(promise===rejected));
         process.on('unhandledRejection',onUnhandled);process.on('rejectionHandled',onHandled);
         const rejected=Promise.reject('late');
@@ -2244,10 +2244,10 @@ fn pending_async_wasm_keeps_scripts_and_workers_alive() {
     .iter()
     .filter(|(name, _)| name.ends_with(".js"))
     .filter(|(script, _)| {
-      let output = std::process::Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+      let output = std::process::Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
         .arg(script)
         .env("ELECTRON_RUN_AS_NODE", "1")
-        .env("APPS_DEV_BUNDLE", &bundle)
+        .env("OMAPP_DEV_BUNDLE", &bundle)
         .output()
         .unwrap();
       !output.status.success() || !String::from_utf8_lossy(&output.stdout).contains("compiled")
@@ -2261,7 +2261,7 @@ fn pending_async_wasm_keeps_scripts_and_workers_alive() {
 fn worker_finalization_registry_callbacks_run() {
   run(
     r#"
-        const {worker_threads:{Worker}}=__apps;
+        const {worker_threads:{Worker}}=__omapp;
         const worker=new Worker(`const{parentPort}=require('node:worker_threads');let released=0,rounds=0;const registry=new FinalizationRegistry(()=>released++);const step=()=>{for(let i=0;i<20000;i++)registry.register({data:new Array(16)},i);if(released>=1000||++rounds===500)parentPort.postMessage(released);else setTimeout(step,1)};step();`,{eval:true});
         const released=await new Promise(resolve=>worker.once('message',resolve));
         await worker.terminate();
@@ -2274,7 +2274,7 @@ fn worker_finalization_registry_callbacks_run() {
 fn worker_messages_ports_and_listener_errors() {
   run(
     r#"
-        const {assert,worker_threads:{Worker,MessageChannel}}=__apps;
+        const {assert,worker_threads:{Worker,MessageChannel}}=__omapp;
         const echo=new Worker(`const{parentPort}=require('node:worker_threads');parentPort.on('message',m=>parentPort.postMessage(m));`,{eval:true});
         assert.strictEqual(typeof echo.threadId,'number');
         const ask=(message,transfer)=>new Promise(resolve=>{echo.once('message',resolve);echo.postMessage(message,transfer);});
@@ -2345,7 +2345,7 @@ fn async_atomic_waits_use_the_host_deadline() {
 fn async_atomic_waits_resolve_on_timeout_and_worker_notification() {
   run(
     r#"
-    const {assert, worker_threads: {Worker}} = __apps;
+    const {assert, worker_threads: {Worker}} = __omapp;
     for (const [Type, zero, one] of [[Int32Array, 0, 1], [BigInt64Array, 0n, 1n]]) {
       const cells = new Type(new SharedArrayBuffer(16), 8);
       assert.deepStrictEqual(Atomics.waitAsync(cells, 0, one), {async: false, value: 'not-equal'});
@@ -2386,7 +2386,7 @@ fn async_atomic_waits_resolve_on_timeout_and_worker_notification() {
 fn workers_share_and_move_memory() {
   run(
     r#"
-        const {assert,worker_threads:{Worker,MessageChannel,BroadcastChannel}}=__apps;
+        const {assert,worker_threads:{Worker,MessageChannel,BroadcastChannel}}=__omapp;
         const shared=new SharedArrayBuffer(16),cells=new Int32Array(shared);cells[0]=1;
         const worker=new Worker(`const{parentPort,workerData}=require('node:worker_threads');const cells=new Int32Array(workerData.shared);
             parentPort.on('message',message=>{
@@ -2457,8 +2457,8 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
     .output()
     .is_ok_and(|output| output.status.success());
   run(&format!(
-    r#"const {{assert,child_process:{{fork,spawn}},utilityProcess,events:{{once}}}}=__apps;
-        const runtime={runtime},file={file},node={node},env={{...process.env,ELECTRON_RUN_AS_NODE:'1',APPS_DEV_BUNDLE:{bundle}}};
+    r#"const {{assert,child_process:{{fork,spawn}},utilityProcess,events:{{once}}}}=__omapp;
+        const runtime={runtime},file={file},node={node},env={{...process.env,ELECTRON_RUN_AS_NODE:'1',OMAPP_DEV_BUNDLE:{bundle}}};
         const code=fn=>{{try{{fn();}}catch(error){{return error.code;}}}};
         const script=(child,log=[])=>{{for(const name of ['message','disconnect','exit','close'])child.on(name,(...args)=>log.push(name==='message'?args[0]:name==='exit'?'exit '+args[0]:name));return log;}};
         const talk=async (child,send=m=>child.send(m))=>{{
@@ -2471,17 +2471,17 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
             child.off('message',echo);assert.deepStrictEqual(echoes,[...Array(200).keys()]);
             const log=script(child);send('bye');await once(child,child.postMessage?'exit':'close');return log;
         }};
-        const child=fork('apps:///child.js',['a','b'],{{execPath:runtime,env}});
+        const child=fork('omapp:///child.js',['a','b'],{{execPath:runtime,env}});
         assert.ok(child.connected&&child.channel&&child.stdio[3]===null&&child.stdout===null);
         assert.strictEqual(code(()=>child.send('x',{{}})),'ERR_INVALID_HANDLE_TYPE');
         assert.deepStrictEqual(await talk(child),[1,2,'disconnect','exit 3','close']);
         assert.ok(!child.connected&&child.channel===null&&child.exitCode===3);
         assert.strictEqual((await new Promise(resolve=>assert.strictEqual(child.send('late',resolve),false))).code,'ERR_IPC_CHANNEL_CLOSED');
-        const parted=fork('apps:///child.js',{{execPath:runtime,env,silent:true}});
+        const parted=fork('omapp:///child.js',{{execPath:runtime,env,silent:true}});
         await once(parted,'message');const echoed=once(parted,'message');
         assert.strictEqual(await new Promise(resolve=>parted.send('first',resolve)),null);assert.deepStrictEqual((await echoed)[0],{{echo:'first'}});const log=script(parted);parted.disconnect();assert.ok(!parted.connected);
         await once(parted,'close');assert.deepStrictEqual(log,['disconnect','exit 0','close']);
-        const noisy=fork('apps:///child.js',{{execPath:runtime,env,silent:true}});await once(noisy,'message');
+        const noisy=fork('omapp:///child.js',{{execPath:runtime,env,silent:true}});await once(noisy,'message');
         const failures=[],note=error=>failures.push(error.message),replies=[];process.on('uncaughtException',note);
         noisy.on('message',message=>{{replies.push(message.echo);if(message.echo<3)throw Error('listener '+message.echo);}});
         let sent=0;for(let index=0;index<500;index++)noisy.send(index,error=>{{assert.strictEqual(error,null);sent++;}});
@@ -2491,14 +2491,14 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
         assert.strictEqual(code(()=>fork('x',{{serialization:'advanced'}})),'ERR_INVALID_ARG_VALUE');
         assert.strictEqual(code(()=>fork('x',{{stdio:'pipe'.split()}})),'ERR_CHILD_PROCESS_IPC_REQUIRED');
         assert.strictEqual(code(()=>spawn('x',{{stdio:['pipe','pipe','pipe','ipc','ipc']}})),'ERR_IPC_ONE_PIPE');
-        const utility=utilityProcess.fork('apps:///child.js',['a','b'],{{execPath:runtime,env,stdio:'pipe'}});
+        const utility=utilityProcess.fork('omapp:///child.js',['a','b'],{{execPath:runtime,env,stdio:'pipe'}});
         assert.ok(utility.pid>0&&utility.stdout&&utility.stderr);await once(utility,'spawn');
         assert.strictEqual(code(()=>utility.postMessage('x',[{{}}])),'ERR_INVALID_ARG_VALUE');
         assert.deepStrictEqual(await talk(utility,m=>utility.postMessage(m)),[1,2,'exit 3']);
         assert.strictEqual(utility.pid,undefined);utility.postMessage('late');
         if(node){{
             assert.deepStrictEqual(await talk(fork(file,['a','b'],{{execPath:'node',env}})),[1,2,'disconnect','exit 3','close']);
-            const parent=spawn('node',['-e',`const c=require('child_process').fork('apps:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
+            const parent=spawn('node',['-e',`const c=require('child_process').fork('omapp:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
                 c.on('message',m=>{{log.push(m.big?m.big.length:m);if(m.ready)c.send('big');else if(m.big)c.send('bye');}});
                 let left=2;const end=()=>--left||console.log(JSON.stringify(log));
                 for(const name of ['disconnect','exit','close'])c.on(name,code=>log.push(name+' '+code));c.on('close',end);c.on('disconnect',end);`],{{env}});
@@ -2509,7 +2509,7 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
             assert.deepStrictEqual(log.slice(4).sort(),['close 3','disconnect undefined','exit 3']);
         }}
     "#,
-    runtime = serde_json::to_string(env!("CARGO_BIN_EXE_apps-runtime")).unwrap(),
+    runtime = serde_json::to_string(env!("CARGO_BIN_EXE_omapp-runtime")).unwrap(),
     file = serde_json::to_string(&dir.path().join("child.js")).unwrap(),
     bundle = serde_json::to_string(&bundle).unwrap(),
   ));
@@ -2544,11 +2544,11 @@ fn uv_threadpool_size_sets_the_size_of_the_file_pool() {
   )
   .unwrap();
   let state = |size: Option<&str>, set: &str| {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_apps-runtime"));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
     command
       .args(["pool.js", set])
       .env("ELECTRON_RUN_AS_NODE", "1")
-      .env("APPS_DEV_BUNDLE", &bundle)
+      .env("OMAPP_DEV_BUNDLE", &bundle)
       .env_remove("UV_THREADPOOL_SIZE");
     if let Some(size) = size {
       command.env("UV_THREADPOOL_SIZE", size);
@@ -2579,10 +2579,10 @@ fn stdin_reads_without_a_pool_thread() {
     serde_json::json!({"files":[["stdin.js",script]],"pages":[]}).to_string(),
   )
   .unwrap();
-  let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg("stdin.js")
     .env("ELECTRON_RUN_AS_NODE", "1")
-    .env("APPS_DEV_BUNDLE", &bundle)
+    .env("OMAPP_DEV_BUNDLE", &bundle)
     .env("UV_THREADPOOL_SIZE", "1")
     .stdin(std::process::Stdio::piped())
     .stdout(std::process::Stdio::piped())
@@ -2601,7 +2601,7 @@ fn stdin_reads_without_a_pool_thread() {
 fn node_unzip_waits_for_the_whole_header() {
   run(
     r#"
-        const {assert,zlib,stream}=__apps;
+        const {assert,zlib,stream}=__omapp;
         for(const packed of [zlib.gzipSync('split header'),zlib.deflateSync('split header')]){
             const unzip=zlib.createUnzip();unzip.write(packed.subarray(0,1));unzip.end(packed.subarray(1));
             assert.strictEqual(await stream.consumers.text(unzip),'split header');
@@ -2616,7 +2616,7 @@ fn node_unzip_waits_for_the_whole_header() {
 fn node_deep_equal_matches_each_object_of_sets_and_maps_once() {
   run(
     r#"
-        const {assert,util:{isDeepStrictEqual:same}}=__apps;
+        const {assert,util:{isDeepStrictEqual:same}}=__omapp;
         const c={x:1},d={x:2},shared={c:d,n:9};
         // The values are the results of Node 24.
         assert.deepStrictEqual([

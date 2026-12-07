@@ -1,9 +1,9 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
-fn page(features: apps_runtime::bundle::Features) -> (Rc<RefCell<Host>>, JsContext, String) {
+fn page(features: omapp_runtime::bundle::Features) -> (Rc<RefCell<Host>>, JsContext, String) {
   let host = Rc::new(RefCell::new(Host::default()));
   let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/");
   let base = url::Url::from_directory_path(&folder).unwrap();
@@ -53,7 +53,7 @@ const EVENTS: &str = "globalThis.events = []; for (const type of ['loadstart', '
 
 #[test]
 fn videos_decode_frames_seek_and_end() {
-  let (host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::default());
   for (file, codecs) in [
     ("clip.mp4", "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""),
     ("clip.webm", "video/webm; codecs=\"vp9, opus\""),
@@ -127,7 +127,7 @@ fn videos_decode_frames_seek_and_end() {
 
 #[test]
 fn seeking_past_the_last_frame_shows_it() {
-  let (host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
         .eval(
             &format!("globalThis.media = document.createElement('video'); document.body.replaceChildren(media); media.src = '{base}clip.mp4'"),
@@ -153,7 +153,7 @@ fn seeking_past_the_last_frame_shows_it() {
 
 #[test]
 fn audio_plays_to_the_end_and_loops() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
         .eval(
             &format!("globalThis.media = new Audio('{base}tone.mp3'); {EVENTS} globalThis.loops = 0; media.addEventListener('seeked', () => {{ if (++loops === 2) media.loop = false; }}); media.loop = true; media.play()"),
@@ -171,7 +171,7 @@ fn audio_plays_to_the_end_and_loops() {
 
 #[test]
 fn audio_params_clamp_and_periodic_waves_check_their_arrays() {
-  let (_host, engine, _base) = page(apps_runtime::bundle::Features::NONE);
+  let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
   let script = "(() => {
         const context = new OfflineAudioContext(1, 128, 8000), frequency = context.createOscillator().frequency;
         frequency.setValueAtTime(100, 0).linearRampToValueAtTime(10000, 1);
@@ -193,7 +193,7 @@ fn audio_params_clamp_and_periodic_waves_check_their_arrays() {
 
 #[test]
 fn web_audio_renders_oscillators_filters_and_automation_like_chrome() {
-  let (_host, engine, _base) = page(apps_runtime::bundle::Features::NONE);
+  let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
   let script = "(async () => {
         const offline = new OfflineAudioContext(1, 9600, 48000);
         const osc = offline.createOscillator(), gain = offline.createGain();
@@ -264,7 +264,7 @@ fn media_threads() -> usize {
         )
       };
       read == size
-        && unsafe { std::ffi::CStr::from_ptr(info.pth_name.as_ptr()) }.to_bytes() == b"apps-media"
+        && unsafe { std::ffi::CStr::from_ptr(info.pth_name.as_ptr()) }.to_bytes() == b"omapp-media"
     })
     .count()
 }
@@ -275,7 +275,7 @@ fn media_threads() -> usize {
     .unwrap()
     .filter(|task| {
       std::fs::read_to_string(task.as_ref().unwrap().path().join("comm"))
-        .is_ok_and(|name| name.trim() == "apps-media")
+        .is_ok_and(|name| name.trim() == "omapp-media")
     })
     .count()
 }
@@ -283,7 +283,7 @@ fn media_threads() -> usize {
 #[cfg(not(windows))]
 #[test]
 fn web_audio_sounds_free_their_players() {
-  let (_host, engine, _base) = page(apps_runtime::bundle::Features::NONE);
+  let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
   engine
         .eval(
             "globalThis.ended = 0; globalThis.live = new AudioContext();
@@ -315,7 +315,7 @@ fn web_audio_sounds_free_their_players() {
 #[cfg(not(windows))]
 #[test]
 fn paused_players_hold_no_threads() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
     .eval(
       &format!(
@@ -358,7 +358,7 @@ fn paused_players_hold_no_threads() {
 
 #[test]
 fn audio_survives_layout_and_rate_changes() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
     .eval(
       &format!("globalThis.media = new Audio('{base}switch.mp3'); {EVENTS} media.play()"),
@@ -376,7 +376,7 @@ fn audio_survives_layout_and_rate_changes() {
 
 #[test]
 fn absurd_pixel_aspect_ratios_fit_the_frame_size_limit() {
-  let (host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
         .eval(
             &format!("globalThis.media = document.createElement('video'); document.body.replaceChildren(media); media.src = '{base}wide.mp4'"),
@@ -404,7 +404,7 @@ fn absurd_pixel_aspect_ratios_fit_the_frame_size_limit() {
 
 #[test]
 fn videos_need_the_media_feature() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::NONE);
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
   engine
         .eval(&format!("globalThis.media = document.createElement('video'); {EVENTS} media.src = '{base}clip.mp4'; globalThis.rejected = ''; media.play().catch(error => rejected = error.name)"), "media-test")
         .unwrap();
@@ -425,7 +425,7 @@ fn videos_need_the_media_feature() {
 
 #[test]
 fn audio_plays_only_wave_files_without_the_media_feature() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::NONE);
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
   engine
         .eval(
             &format!("globalThis.media = new Audio('{base}tone.wav'); {EVENTS} media.currentTime = 0.2; media.play()"),
@@ -472,7 +472,7 @@ fn audio_plays_only_wave_files_without_the_media_feature() {
 
 #[test]
 fn broken_media_reports_an_error() {
-  let (_host, engine, _) = page(apps_runtime::bundle::Features::default());
+  let (_host, engine, _) = page(omapp_runtime::bundle::Features::default());
   engine
         .eval(&format!("globalThis.media = document.createElement('audio'); {EVENTS} media.src = 'data:audio/mpeg;base64,AAAAAAAA'"), "media-test")
         .unwrap();
@@ -487,7 +487,7 @@ fn broken_media_reports_an_error() {
 
 #[test]
 fn sources_from_inner_html_start_the_load() {
-  let (_host, engine, base) = page(apps_runtime::bundle::Features::default());
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
         .eval(&format!("globalThis.media = document.createElement('audio'); {EVENTS} media.innerHTML = '<source src=\"{base}tone.wav\">'"), "media-test")
         .unwrap();
@@ -502,13 +502,13 @@ fn sources_from_inner_html_start_the_load() {
 
 #[test]
 fn players_live_with_their_nodes_not_their_wrappers() {
-  let (host, engine, base) = page(apps_runtime::bundle::Features::NONE);
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
   let time = |id: u64| host.borrow().store.borrow().players[&1].time(id);
   let collect = || {
     for _ in 0..4 {
       engine.collect_garbage();
       engine.tick().unwrap();
-      engine.call("__appsDomSweep", &["true"]).unwrap();
+      engine.call("__omappDomSweep", &["true"]).unwrap();
     }
   };
   engine

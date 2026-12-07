@@ -643,7 +643,7 @@ impl Root {
     // remain separate modules.
     let path = match packed {
       Some(bytes) => {
-        let folder = crate::bundle::cache_folder().join(app.name.as_deref().unwrap_or("apps"));
+        let folder = crate::bundle::cache_folder().join(app.name.as_deref().unwrap_or("omapp"));
         let hash = name
           .bytes()
           .chain([0])

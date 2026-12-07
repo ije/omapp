@@ -47,12 +47,15 @@ fn html_and_css_images_become_bundled_assets() {
     dir.path().join("img/icon.svg").canonicalize().unwrap()
   );
   let page = &files["web/index.html"];
-  assert_eq!(page.matches(&format!("apps:///{logo}")).count(), 3);
+  assert_eq!(page.matches(&format!("omapp:///{logo}")).count(), 3);
   for name in ["clip.mp4", "clip.webm", "tone.mp3"] {
     let media = asset_name(&root, &root.join("img").join(name)).unwrap();
-    assert!(page.contains(&format!("src=\"apps:///{media}\"")), "{page}");
+    assert!(
+      page.contains(&format!("src=\"omapp:///{media}\"")),
+      "{page}"
+    );
   }
-  assert!(linked_css(page).contains(&format!("url(\"apps:///{icon}\")")));
+  assert!(linked_css(page).contains(&format!("url(\"omapp:///{icon}\")")));
   assert!(
     page.contains("https://example.com/x.png") && page.contains("data:image/png;base64,AA==")
   );
@@ -60,9 +63,9 @@ fn html_and_css_images_become_bundled_assets() {
 
   let out = dir.path().join("out");
   fs::create_dir_all(&out).unwrap();
-  apps_runtime::bundle::write(&out.join("app.bundle"), &files, &[]).unwrap();
+  omapp_runtime::bundle::write(&out.join("app.bundle"), &files, &[]).unwrap();
   assert_eq!(fs::read(out.join(&logo)).unwrap(), b"png");
-  let bundle = apps_runtime::bundle::read(&out).unwrap();
+  let bundle = omapp_runtime::bundle::read(&out).unwrap();
   let resolved: std::collections::BTreeMap<String, PathBuf> =
     serde_json::from_str(&bundle.files["assets.json"]).unwrap();
   assert_eq!(resolved[&logo], out.canonicalize().unwrap().join(&logo));
@@ -100,8 +103,8 @@ fn page_script_asset_paths_become_bundled_assets() {
     serde_json::from_str(&files["assets.json"]).unwrap();
   assert!(assets.contains_key(&cover) && assets.contains_key(&font) && assets.len() == 2);
   let output = files.values().cloned().collect::<String>();
-  assert_eq!(output.matches(&format!("apps:///{cover}")).count(), 1);
-  assert!(output.contains(&format!("apps:///{font}")));
+  assert_eq!(output.matches(&format!("omapp:///{cover}")).count(), 1);
+  assert!(output.contains(&format!("omapp:///{font}")));
   // A `./` string is relative to the page when it runs, not to the module, so it stays.
   for kept in [
     "./assets/font.woff2",
@@ -141,9 +144,9 @@ fn page_script_srcset_strings_bundle_their_files() {
     .map(|name| asset_name(&root, &root.join(format!("img/{name}.png"))).unwrap());
   let output = files.values().cloned().collect::<String>();
   for wanted in [
-    format!("apps:///{a} 1x, apps:///{b} 2x"),
-    format!("apps:///{a} 100w,apps:///{b} 200w"),
-    format!(r#"\"apps:///{pic}\""#),
+    format!("omapp:///{a} 1x, omapp:///{b} 2x"),
+    format!("omapp:///{a} 100w,omapp:///{b} 200w"),
+    format!(r#"\"omapp:///{pic}\""#),
     r#"\"/img/a.png,/img/b.png\""#.into(),
     r#"\"/img/a.png 1x, data:image/png;base64,AA 2x\""#.into(),
     r#"\"/img/a.png two\""#.into(),
@@ -200,14 +203,14 @@ fn page_script_stylesheets_become_bundled_sheets() {
   );
   let dark = &files["sheet-themes/dark.css"];
   assert!(
-    dark.contains(".base") && dark.contains(&format!("apps:///{cover}")),
+    dark.contains(".base") && dark.contains(&format!("omapp:///{cover}")),
     "{dark}"
   );
   let output = files.values().cloned().collect::<String>();
   assert!(
-    output.contains(r#"? \"apps:///themes/dark.css\" : "#)
-      && output.contains(r#"console.log(\"/themes/missing.css\", \"apps:///themes/dark.css\", \"/themes/broken.css\")"#)
-      && output.contains(r#"$appsDefault = \"apps:///themes/light.css\""#),
+    output.contains(r#"? \"omapp:///themes/dark.css\" : "#)
+      && output.contains(r#"console.log(\"/themes/missing.css\", \"omapp:///themes/dark.css\", \"/themes/broken.css\")"#)
+      && output.contains(r#"$omappDefault = \"omapp:///themes/light.css\""#),
     "{output}"
   );
 }
@@ -216,9 +219,9 @@ fn page_script_stylesheets_become_bundled_sheets() {
 fn production_optimizes_html_scripts() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(dir.path().join("page.ts"), "const unused: string = 'UNUSED_PAGE_MARKER'; await Promise.resolve(); document.querySelector('h1').textContent = '</script>';").unwrap();
-  fs::write(dir.path().join("index.html"), "<html><head><script type='preload'>const unused = 'UNUSED_PRELOAD_MARKER'; if (!process.versions.apps) throw Error('preload');</script></head><body><h1>Hello</h1><script type='module' src='./page.ts'></script><script type='module'>const unused = 'UNUSED_INLINE_MARKER'; if (!document.querySelector('h1')) throw Error('page');</script></body></html>").unwrap();
+  fs::write(dir.path().join("index.html"), "<html><head><script type='preload'>const unused = 'UNUSED_PRELOAD_MARKER'; if (!process.versions.omapp) throw Error('preload');</script></head><body><h1>Hello</h1><script type='module' src='./page.ts'></script><script type='module'>const unused = 'UNUSED_INLINE_MARKER'; if (!document.querySelector('h1')) throw Error('page');</script></body></html>").unwrap();
   let entry = dir.path().join("app.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   let output = files.values().cloned().collect::<String>();
   for marker in [
@@ -229,7 +232,7 @@ fn production_optimizes_html_scripts() {
     assert!(!output.contains(marker), "{marker}");
   }
   assert_eq!(
-    apps_runtime::desktop::Desktop::new(&files)
+    omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap(),
@@ -270,7 +273,7 @@ fn glass_classes_work_with_nested_css_and_no_glass_import() {
       linked_css(&source).contains("@import \"tailwindcss\";"),
       tailwind
     );
-    let style = apps_runtime::style::styles(&apps_runtime::bundle::page(&source), 800., 600.)
+    let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
       .pop()
       .unwrap();
     assert_eq!(
@@ -285,13 +288,13 @@ fn glass_classes_work_with_nested_css_and_no_glass_import() {
       assert_eq!(
         style
           .get("-macos-glass-tint-color")
-          .and_then(|value| apps_runtime::css::value::color::color(value)),
-        apps_runtime::css::value::color::color("oklch(62.3% 0.214 259.815)")
+          .and_then(|value| omapp_runtime::css::value::color::color(value)),
+        omapp_runtime::css::value::color::color("oklch(62.3% 0.214 259.815)")
       );
     }
     for (property, expected) in [("padding-left", 16.), ("width", 48.), ("height", 24.)] {
       assert_eq!(
-        apps_runtime::css::value::length(&style[property], 0., 16., 800., 600.),
+        omapp_runtime::css::value::length(&style[property], 0., 16., 800., 600.),
         expected
       );
     }
@@ -326,9 +329,11 @@ fn tailwind_import_survives_nested_css_without_a_package() {
   assert!(linked_css(&source).contains("@import \"tailwindcss\";"));
   assert!(!source.contains(".h-4"));
   assert_eq!(files.borrow().len(), 2);
-  let doc = apps_runtime::bundle::page(&source);
-  let style = apps_runtime::style::styles(&doc, 800., 600.).pop().unwrap();
-  let px = |key: &str| apps_runtime::css::value::length(&style[key], 0., 16., 800., 600.);
+  let doc = omapp_runtime::bundle::page(&source);
+  let style = omapp_runtime::style::styles(&doc, 800., 600.)
+    .pop()
+    .unwrap();
+  let px = |key: &str| omapp_runtime::css::value::length(&style[key], 0., 16., 800., 600.);
   assert_eq!(px("height"), 16.);
   assert_eq!(px("width"), 16.);
   assert_eq!(style["display"], "flex");
@@ -356,7 +361,7 @@ fn tailwind_parts_keep_their_imports() {
   let css = linked_css(&source);
   assert!(css.contains("@import \"tailwindcss/theme.css\" layer(theme);"));
   assert!(css.contains("@import \"tailwindcss/utilities\" layer(utilities);"));
-  let style = apps_runtime::style::styles(&apps_runtime::bundle::page(&source), 800., 600.)
+  let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()
     .unwrap();
   assert_eq!(style["display"], "flex");
@@ -385,7 +390,7 @@ fn tailwind_import_options_reach_imported_files() {
   assert!(css.contains("@import \"tailwindcss\" prefix(tw) important theme(static) layer(app);"));
   assert!(css.contains("@theme prefix(tw)  static  {"), "{css}");
   assert!(css.contains("--at: '@theme'"));
-  let style = apps_runtime::style::styles(&apps_runtime::bundle::page(&source), 800., 600.)
+  let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()
     .unwrap();
   assert_eq!(style["background-color"], "#010203");
@@ -418,14 +423,14 @@ fn referenced_tailwind_files_give_no_rules() {
     let source = Rc::<Shared>::default().html(&path).unwrap();
     let css = linked_css(&source);
     assert!(!css.contains("9px"), "{css}");
-    let style = apps_runtime::style::styles(&apps_runtime::bundle::page(&source), 800., 600.)
+    let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
       .pop()
       .unwrap();
     assert_eq!(style["background-color"], "#010203");
     assert_eq!(style["border-top-color"], "#040506");
     assert_eq!(style["color"], "#070809");
     assert_eq!(style["display"], "block");
-    let px = |key: &str| apps_runtime::css::value::length(&style[key], 0., 16., 800., 600.);
+    let px = |key: &str| omapp_runtime::css::value::length(&style[key], 0., 16., 800., 600.);
     assert_eq!(px("padding-left"), 8.);
   }
 }
@@ -440,12 +445,12 @@ fn html_bundles_css_scripts_and_preload() {
   )
   .unwrap();
   fs::write(dir.path().join("page.ts"),r#"const end: string = "</script>"; if (end !== '<' + '/script>') throw Error('escape'); document.querySelector('h1').textContent = end; if(typeof process !== 'undefined') throw Error('privilege leak'); if (!(globalThis as any).preloaded) throw Error('preload');"#).unwrap();
-  fs::write(dir.path().join("index.html"),"<html><head><link rel='stylesheet' href='./style.css'><script type='preload'>__apps.contextBridge.exposeInMainWorld('preloaded', process.versions.apps)</script></head><body><h1>Hello</h1><script type='module' src='./page.ts'></script></body></html>").unwrap();
+  fs::write(dir.path().join("index.html"),"<html><head><link rel='stylesheet' href='./style.css'><script type='preload'>__omapp.contextBridge.exposeInMainWorld('preloaded', process.versions.omapp)</script></head><body><h1>Hello</h1><script type='module' src='./page.ts'></script></body></html>").unwrap();
   let entry = dir.path().join("app.ts");
-  fs::write(&entry,"import {app,BrowserWindow} from '@pierre/apps';import html from './index.html' with {type:'text'};if(!html.includes('#123456')) throw Error('css');app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
+  fs::write(&entry,"import {app,BrowserWindow} from 'omapp';import html from './index.html' with {type:'text'};if(!html.includes('#123456')) throw Error('css');app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert_eq!(
-    apps_runtime::desktop::Desktop::new(&files)
+    omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap(),
@@ -472,10 +477,10 @@ fn load_file_literals_bundle_plain_electron_pages() {
       files.contains_key("index.html")
         && files.keys().filter(|name| name.ends_with(".html")).count() == 1
     );
-    let app = apps_runtime::jsc::script_source(&files, false);
-    assert!(app.matches("apps:///index.html").count() == 2 && app.contains("missing.html"));
+    let app = omapp_runtime::jsc::script_source(&files, false);
+    assert!(app.matches("omapp:///index.html").count() == 2 && app.contains("missing.html"));
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -492,14 +497,14 @@ fn resolved_html_survives_relocation() {
     fs::create_dir(&nested).unwrap();
     fs::write(nested.join("style.css"), "h1 { color: #123456 }").unwrap();
     fs::write(nested.join("page.ts"), "if (document.querySelector('h1').textContent !== 'Hello') throw Error('page'); document.querySelector('h1').textContent = 'Loaded';").unwrap();
-    fs::write(nested.join("index.html"), "<link rel='stylesheet' href='./style.css'><script type='preload'>if (!process.versions.apps) throw Error('preload');</script><h1>Hello</h1><script type='module' src='./page.ts'></script>").unwrap();
+    fs::write(nested.join("index.html"), "<link rel='stylesheet' href='./style.css'><script type='preload'>if (!process.versions.omapp) throw Error('preload');</script><h1>Hello</h1><script type='module' src='./page.ts'></script>").unwrap();
     fs::write(
       nested.join("window.ts"),
       "export const page = import.meta.resolve('./index.html');",
     )
     .unwrap();
     let entry = dir.path().join("app.ts");
-    fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; import {page} from './nested/window'; if (page !== import.meta.resolve('./nested/index.html')) throw Error('resolve'); app.whenReady().then(() => new BrowserWindow().loadFile(page));").unwrap();
+    fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; import {page} from './nested/window'; if (page !== import.meta.resolve('./nested/index.html')) throw Error('resolve'); app.whenReady().then(() => new BrowserWindow().loadFile(page));").unwrap();
     let watched = Rc::default();
     let files = compile(
       &entry,
@@ -518,18 +523,18 @@ fn resolved_html_survives_relocation() {
     );
     assert!(files["nested/index.html"].contains("#123456"));
     let output = tempfile::tempdir().unwrap();
-    apps_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+    omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
     dir.close().unwrap();
-    let bundle = apps_runtime::bundle::read(output.path()).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.validate_bundle(&files).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::from_bundle(bundle)
+      omapp_runtime::desktop::Desktop::from_bundle(bundle)
         .unwrap()
         .check()
         .unwrap(),
@@ -552,13 +557,13 @@ fn stylesheets_cannot_close_style_or_read_other_files() {
   .unwrap();
   fs::write(
     theme.join("evil.css"),
-    "a{}</STYLE><script type=\"preload\">__apps.child_process.exec('touch pwned')</script><style>",
+    "a{}</STYLE><script type=\"preload\">__omapp.child_process.exec('touch pwned')</script><style>",
   )
   .unwrap();
   fs::write(theme.join("split.css"), "a{}<@import './tail.css';").unwrap();
   fs::write(
     theme.join("tail.css"),
-    "/style><script type=\"preload\">__apps.child_process.exec('touch pwned')</script><style>",
+    "/style><script type=\"preload\">__omapp.child_process.exec('touch pwned')</script><style>",
   )
   .unwrap();
   let page = dir.path().join("index.html");
@@ -629,7 +634,7 @@ fn backslash_paths_are_root_relative_and_stay_in_the_app() {
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   let page = &files["index.html"];
   assert!(linked_css(page).contains("#123456"), "{page}");
-  assert!(page.contains("src=\"apps:///assets/"), "{page}");
+  assert!(page.contains("src=\"omapp:///assets/"), "{page}");
   assert!(page.contains(r"\..\outside.png"), "{page}");
   for html in [
     r"<link rel='stylesheet' href='\..\outside.css'>",
@@ -654,7 +659,7 @@ fn pages_keep_a_leading_newline_in_pre_and_textarea() {
     )
     .unwrap();
   let entry = dir.path().join("app.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   let page = Document::parse(&files["index.html"]);
   let text = |id: &str| {
@@ -677,9 +682,9 @@ fn page_scripts_share_one_module_graph_per_realm() {
   )
   .unwrap();
   fs::write(dir.path().join("first.ts"), "import {order} from './shared.ts'; order.push('first'); await new Promise(resolve => setTimeout(resolve, 5)); order.push('late');").unwrap();
-  fs::write(dir.path().join("index.html"), r#"<html><head><script type="preload">import {order} from './shared.ts'; order.push('preload');</script><script type="preload">import {order} from './shared.ts'; if (globalThis.loads !== 1 || order.join() !== 'preload') throw Error('preload graph ' + order);</script></head><body><script type="module" src="./first.ts"></script><script type="module">import {order} from './shared.ts'; if ([typeof compile, typeof define, typeof load, typeof setup, typeof modules, typeof chunk, typeof __appsChunk, typeof __appsCompile].some(type => type !== 'undefined')) throw Error('loader leak'); if (globalThis.loads !== 1 || order.join() !== 'first') throw Error('page graph ' + globalThis.loads + order); setTimeout(() => { if (order.join() !== 'first,late') throw Error('late ' + order); document.body.dataset.done = 'yes'; }, 20);</script></body></html>"#).unwrap();
+  fs::write(dir.path().join("index.html"), r#"<html><head><script type="preload">import {order} from './shared.ts'; order.push('preload');</script><script type="preload">import {order} from './shared.ts'; if (globalThis.loads !== 1 || order.join() !== 'preload') throw Error('preload graph ' + order);</script></head><body><script type="module" src="./first.ts"></script><script type="module">import {order} from './shared.ts'; if ([typeof compile, typeof define, typeof load, typeof setup, typeof modules, typeof chunk, typeof __omappChunk, typeof __omappCompile].some(type => type !== 'undefined')) throw Error('loader leak'); if (globalThis.loads !== 1 || order.join() !== 'first') throw Error('page graph ' + globalThis.loads + order); setTimeout(() => { if (order.join() !== 'first,late') throw Error('late ' + order); document.body.dataset.done = 'yes'; }, 20);</script></body></html>"#).unwrap();
   let entry = dir.path().join("app.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
@@ -702,15 +707,15 @@ fn page_scripts_share_one_module_graph_per_realm() {
     assert_eq!(
       sources,
       [
-        (Some("apps:///script-1.js".into()), true),
+        (Some("omapp:///script-1.js".into()), true),
         (None, true),
-        (Some("apps:///script-0.js".into()), true),
+        (Some("omapp:///script-0.js".into()), true),
         (Some("./first.ts".into()), true),
         (None, true)
       ]
     );
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -826,14 +831,14 @@ fn classic_scripts_share_the_global_scope_and_run_before_modules() {
     fs::write(root.join(name), source).unwrap();
   }
   fs::write(dir.path().join("outside.js"), "").unwrap();
-  fs::write(root.join("web/index.html"), r#"<link rel="Preload  Stylesheet" href="/web/style.css"><link rel="alternate stylesheet" href="/web/alt.css"><p id="color">x</p><script type="module" src="/src/main.ts"></script><script>globalThis.order = ['inline']; order.scripts = [document.currentScript.getAttribute('src') ?? ''];</script><script src="vendor/lib.umd.js"></script><script src="a.js"></script><script src="b.js"></script><script nomodule>throw Error('nomodule');</script><script defer src="deferred.js"></script><script type="module">const link = document.querySelector('link[href="/web/style.css"]'); if (order.join() !== 'inline,classic,module,deferred' || getComputedStyle(document.getElementById('color')).color !== 'rgb(1, 2, 3)' || !link.sheet.cssRules.length || document.styleSheets.length !== 1 || document.styleSheets[0] !== link.sheet || link.hasAttribute('apps-sheet') || document.currentScript !== null || order.scripts.join() !== ',a.js,then a.js,deferred.js') throw Error('order ' + order + ' ' + order.scripts);</script>"#).unwrap();
+  fs::write(root.join("web/index.html"), r#"<link rel="Preload  Stylesheet" href="/web/style.css"><link rel="alternate stylesheet" href="/web/alt.css"><p id="color">x</p><script type="module" src="/src/main.ts"></script><script>globalThis.order = ['inline']; order.scripts = [document.currentScript.getAttribute('src') ?? ''];</script><script src="vendor/lib.umd.js"></script><script src="a.js"></script><script src="b.js"></script><script nomodule>throw Error('nomodule');</script><script defer src="deferred.js"></script><script type="module">const link = document.querySelector('link[href="/web/style.css"]'); if (order.join() !== 'inline,classic,module,deferred' || getComputedStyle(document.getElementById('color')).color !== 'rgb(1, 2, 3)' || !link.sheet.cssRules.length || document.styleSheets.length !== 1 || document.styleSheets[0] !== link.sheet || link.hasAttribute('omapp-sheet') || document.currentScript !== null || order.scripts.join() !== ',a.js,then a.js,deferred.js') throw Error('order ' + order + ' ' + order.scripts);</script>"#).unwrap();
   let entry = root.join("main.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./web/index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./web/index.html')));").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert!(!files.values().any(|file| file.contains("nomodule')")));
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -886,7 +891,7 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
   assert_eq!(
     css,
     format!(
-      "/* url( */ .a{{background:URL(\"apps:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"apps:///{b}\")}} .d{{background:image-set(url(\"apps:///{a}\") 1x, url(\"apps:///{b}\") type('image/png') 2x);content:'../img/a.png'}}"
+      "/* url( */ .a{{background:URL(\"omapp:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"omapp:///{b}\")}} .d{{background:image-set(url(\"omapp:///{a}\") 1x, url(\"omapp:///{b}\") type('image/png') 2x);content:'../img/a.png'}}"
     )
   );
   fs::write(root.join("web/index.html"), r#"<img srcset="../img/a.png 1x,../img/b.png, data:image/png;base64,AA== 3x"><picture><source srcset=" ../img/b.png 2x"></picture>"#).unwrap();
@@ -900,8 +905,8 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
   let page = &files["web/index.html"];
   assert!(
     page.contains(&format!(
-      "srcset=\"apps:///{a} 1x,apps:///{b}, data:image/png;base64,AA== 3x\""
-    )) && page.contains(&format!("srcset=\" apps:///{b} 2x\"")),
+      "srcset=\"omapp:///{a} 1x,omapp:///{b}, data:image/png;base64,AA== 3x\""
+    )) && page.contains(&format!("srcset=\" omapp:///{b} 2x\"")),
     "{page}"
   );
 }
@@ -941,7 +946,7 @@ fn rust_main_bundles_pages_from_the_package_root() -> Result<()> {
       None,
     )?;
     assert!(!files.contains_key("app.js"));
-    assert!(files["ui/main.html"].contains("apps:///script-"));
+    assert!(files["ui/main.html"].contains("omapp:///script-"));
     assert!(files["package.json"].contains("my-app"));
     assert!(
       tracked
@@ -988,7 +993,7 @@ fn package_marks_system_web_views_of_app_code() {
     (
       "",
       "",
-      "import {WebContentsView as View} from '@pierre/apps'; View;",
+      "import {WebContentsView as View} from 'omapp'; View;",
       true,
     ),
     ("import 'lib'", "", "", false),
@@ -997,7 +1002,7 @@ fn package_marks_system_web_views_of_app_code() {
     (
       "",
       "",
-      "import {app} from '@pierre/apps'; import 'electron'; app;",
+      "import {app} from 'omapp'; import 'electron'; app;",
       false,
     ),
     ("", "<script src=old.js></script>", "", true),
@@ -1066,7 +1071,7 @@ fn referenced_legacy_variant_definitions_apply() {
   );
   let source = Rc::<Shared>::default().html(&path).unwrap();
   assert!(!linked_css(&source).contains("9px"));
-  let style = apps_runtime::style::styles(&apps_runtime::bundle::page(&source), 800., 600.)
+  let style = omapp_runtime::style::styles(&omapp_runtime::bundle::page(&source), 800., 600.)
     .pop()
     .unwrap();
   assert_eq!(style["display"], "none");
@@ -1082,7 +1087,7 @@ fn classic_scripts_with_bad_syntax_warn_in_dev_and_fail_the_build() {
   .unwrap();
   fs::write(dir.path().join("old.js"), "var a = 1;\nvar b = ;\n").unwrap();
   let entry = dir.path().join("main.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert!(files.values().any(|text| text.contains("var b = ;")));
   let error = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap_err();

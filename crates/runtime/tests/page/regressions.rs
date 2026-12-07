@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{
@@ -34,7 +34,7 @@ fn page_networks_are_public_except_own_servers() {
   let main = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Main).unwrap();
   let port = main
     .eval(
-      "globalThis.server=__apps.serve({port:0,fetch:()=>new Response('ok')});server.port",
+      "globalThis.server=__omapp.serve({port:0,fetch:()=>new Response('ok')});server.port",
       "test",
     )
     .unwrap();
@@ -75,15 +75,15 @@ fn modules_that_throw_while_loading_stay_failed() {
   .unwrap();
   let mut files = bbtree::unsync::BBTreeMap::new();
   files.insert("app.js".to_owned(), r#"
-$appsDefine({id:1,code:"throw new Error('boom')",exports:[]});
-$appsDefine({id:0,deps:[1],code:"globalThis.first=true",exports:[]});
-$appsDefine({id:2,deps:[1],code:"globalThis.second=true",exports:[]});
-$appsDefine({id:3,code:"globalThis.imports=[];const load=()=>$appsImport(4).then(()=>'loaded',error=>error.message);load().then(result=>{imports.push(result);return load()}).then(result=>imports.push(result))",exports:[]});
-$appsDefine({id:4,code:"throw new Error('dynamic')",exports:[]});
+$omappDefine({id:1,code:"throw new Error('boom')",exports:[]});
+$omappDefine({id:0,deps:[1],code:"globalThis.first=true",exports:[]});
+$omappDefine({id:2,deps:[1],code:"globalThis.second=true",exports:[]});
+$omappDefine({id:3,code:"globalThis.imports=[];const load=()=>$omappImport(4).then(()=>'loaded',error=>error.message);load().then(result=>{imports.push(result);return load()}).then(result=>imports.push(result))",exports:[]});
+$omappDefine({id:4,code:"throw new Error('dynamic')",exports:[]});
 return [[3,0,2]];
 "#.to_owned());
   let error = engine
-    .eval_page(&apps_runtime::jsc::script_source(&files, true), "app.js")
+    .eval_page(&omapp_runtime::jsc::script_source(&files, true), "app.js")
     .unwrap_err();
   assert!(error.to_string().contains("boom"), "{error}");
   engine.tick().unwrap();
@@ -126,12 +126,12 @@ fn timers_scale_with_many_pending_and_count_only_referenced() {
     "Due timers scanned every pending timer: {median:?}"
   );
   assert_eq!(
-    engine.eval("__appsAlive()", "test").unwrap(),
+    engine.eval("__omappAlive()", "test").unwrap(),
     "false",
     "Unreferenced timers kept the loop alive"
   );
   assert_eq!(
-    engine.eval("idle[1].ref();__appsAlive()", "test").unwrap(),
+    engine.eval("idle[1].ref();__omappAlive()", "test").unwrap(),
     "true"
   );
 }
@@ -157,13 +157,13 @@ fn many_due_timers_return_to_the_event_loop_between_frames() {
 
 #[test]
 fn weak_sweeps_free_detached_nodes_and_preserve_live_subtrees() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let (engine, host) = page();
   engine.eval(r#"globalThis.kept=document.createElement('section');kept.innerHTML='<b>saved</b>';kept.firstChild.addEventListener('test',()=>kept.value=42);document.body.append(kept);globalThis.live=kept.firstChild;kept.remove();"#, "test").unwrap();
   for _ in 0..15 {
     engine.eval("(()=>{for(let i=0;i<2000;i++){const item=document.createElement('div');item.innerHTML='<span>gone</span>';item.addEventListener('x',()=>item.textContent);document.body.append(item);item.remove()}})()", "test").unwrap();
     engine.collect_garbage();
-    engine.eval("__appsDomSweep(true)", "test").unwrap();
+    engine.eval("__omappDomSweep(true)", "test").unwrap();
   }
   assert!(
     host.borrow().store.borrow().pages[&1].doc.nodes.len() < 20000,
@@ -176,7 +176,7 @@ fn weak_sweeps_free_detached_nodes_and_preserve_live_subtrees() {
 #[test]
 fn finalization_registry_callbacks_run_after_gc_and_wake_the_thread_once() {
   let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-  apps_runtime::jsc::Waker::install({
+  omapp_runtime::jsc::Waker::install({
     let wakes = wakes.clone();
     move || {
       wakes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -288,7 +288,7 @@ fn binary_files_and_compression_preserve_views_and_large_data() {
       "test",
     )
     .unwrap();
-  engine.eval(r#"globalThis.done=false;globalThis.failure='';(async()=>{const fs=__apps.fs;const data=Uint8Array.from({length:8*1024*1024+4},(_,i)=>i%251);const part=data.subarray(2,-2);fs.writeFileSync(path,part);if(Buffer.compare(fs.readFileSync(path),part))throw Error('sync bytes');await fs.promises.writeFile(path,part);if(Buffer.compare(await fs.promises.readFile(path),part))throw Error('async bytes');const compressed=await new Response(new Blob([part]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();const decoded=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());if(Buffer.compare(decoded,part))throw Error('compression bytes');done=true})().catch(e=>failure=String(e))"#, "test").unwrap();
+  engine.eval(r#"globalThis.done=false;globalThis.failure='';(async()=>{const fs=__omapp.fs;const data=Uint8Array.from({length:8*1024*1024+4},(_,i)=>i%251);const part=data.subarray(2,-2);fs.writeFileSync(path,part);if(Buffer.compare(fs.readFileSync(path),part))throw Error('sync bytes');await fs.promises.writeFile(path,part);if(Buffer.compare(await fs.promises.readFile(path),part))throw Error('async bytes');const compressed=await new Response(new Blob([part]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();const decoded=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());if(Buffer.compare(decoded,part))throw Error('compression bytes');done=true})().catch(e=>failure=String(e))"#, "test").unwrap();
   let until = Instant::now() + Duration::from_secs(60);
   while Instant::now() < until && engine.eval("done||failure", "test").unwrap() == "" {
     engine.tick().unwrap();
@@ -303,7 +303,7 @@ fn node_bytes_lines_and_handles() {
   let dir = tempfile::tempdir().unwrap();
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
   engine.eval(&format!("globalThis.file={};globalThis.failure='';globalThis.handles=null;(async()=>{{{}}})().catch(e=>failure=String(e)+e.stack)", serde_json::json!(dir.path().join("file")), r#"
-        const {assert,fs,stream,readline,crypto,sqlite}=__apps;
+        const {assert,fs,stream,readline,crypto,sqlite}=__omapp;
         const input=new stream.PassThrough(),lines=[];readline.createInterface({input}).on('line',line=>lines.push(line));
         for(const chunk of ['a\r','\nb\r','c','\r','','d\n','\re\n','f\r'])input.write(chunk);input.end();await new Promise(resolve=>setTimeout(resolve,5));
         assert.deepStrictEqual(lines,['a','b','c','d','','e','f']);
@@ -324,7 +324,7 @@ fn node_bytes_lines_and_handles() {
     engine
       .eval(
         &format!(
-          "(()=>{{try{{__apps.fs.fstatSync(handles.{name});return true}}catch{{return false}}}})()"
+          "(()=>{{try{{__omapp.fs.fstatSync(handles.{name});return true}}catch{{return false}}}})()"
         ),
         "test",
       )
@@ -353,7 +353,7 @@ fn node_bytes_lines_and_handles() {
 #[test]
 fn event_emitters_support_legacy_constructors_and_prepend() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
-  assert_eq!(engine.eval(r#"(()=>{const E=__apps.events.EventEmitter;function Old(){E.call(this)}Object.setPrototypeOf(Old.prototype,E.prototype);const e=new Old(),out=[];e.setMaxListeners(20).on('x',()=>out.push('last')).prependListener('x',()=>out.push('first')).prependOnceListener('x',()=>out.push('once'));e.emit('x');e.emit('x');return e.getMaxListeners()+':'+out.join(',')})()"#, "test").unwrap(), "20:once,first,last,first,last");
+  assert_eq!(engine.eval(r#"(()=>{const E=__omapp.events.EventEmitter;function Old(){E.call(this)}Object.setPrototypeOf(Old.prototype,E.prototype);const e=new Old(),out=[];e.setMaxListeners(20).on('x',()=>out.push('last')).prependListener('x',()=>out.push('first')).prependOnceListener('x',()=>out.push('once'));e.emit('x');e.emit('x');return e.getMaxListeners()+':'+out.join(',')})()"#, "test").unwrap(), "20:once,first,last,first,last");
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn published_binary_bridge_values_survive_reload_without_aliasing() {
   let (_, host) = page();
   let api = JavaScriptCore::load().unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
-  preload.eval("__apps.contextBridge.exposeInMainWorld('first',new Uint8Array([1,2,3]).subarray(1));__apps.contextBridge.exposeInMainWorld('second',new Uint8Array([4,5]));", "test").unwrap();
+  preload.eval("__omapp.contextBridge.exposeInMainWorld('first',new Uint8Array([1,2,3]).subarray(1));__omapp.contextBridge.exposeInMainWorld('second',new Uint8Array([4,5]));", "test").unwrap();
   for _ in 0..2 {
     let page = JsContext::new(api.clone(), host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
@@ -377,14 +377,14 @@ fn page_script_errors_reach_the_error_event_like_chrome() {
   let (engine, _) = page();
   let mut files = bbtree::unsync::BBTreeMap::new();
   files.insert("app.js".to_owned(), r#"
-$appsDefine({id:0,code:"globalThis.seen=[];addEventListener('error',event=>seen.push(event.message));null.boom",exports:[]});
-$appsDefine({id:1,code:"seen.push('second ran')",exports:[]});
+$omappDefine({id:0,code:"globalThis.seen=[];addEventListener('error',event=>seen.push(event.message));null.boom",exports:[]});
+$omappDefine({id:1,code:"seen.push('second ran')",exports:[]});
 return [[0,1]];
 "#.to_owned());
   engine
-    .eval_page(&apps_runtime::jsc::script_source(&files, true), "app.js")
+    .eval_page(&omapp_runtime::jsc::script_source(&files, true), "app.js")
     .unwrap();
-  while engine.eval_page("this.__appsNext?.()", "app.js").unwrap() == "true" {}
+  while engine.eval_page("this.__omappNext?.()", "app.js").unwrap() == "true" {}
   let seen = engine.eval("seen.join('|')", "test").unwrap();
   assert!(
     seen.starts_with("Uncaught TypeError") && seen.ends_with("|second ran"),

@@ -47,13 +47,13 @@ fn binary(platform: &str, arch: &str) -> Vec<u8> {
   }
 }
 
-fn apps(entry: &Path, runtime: &Path) -> Command {
-  let mut command = Command::new(env!("CARGO_BIN_EXE_apps"));
+fn omapp(entry: &Path, runtime: &Path) -> Command {
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp"));
   command
     .arg("build")
     .arg(entry)
-    .env("APPS_RUNTIME", runtime)
-    .env("APPS_JSC_LIBRARY", runtime);
+    .env("OMAPP_RUNTIME", runtime)
+    .env("OMAPP_JSC_LIBRARY", runtime);
   command
 }
 
@@ -64,7 +64,7 @@ fn resolves_default_entries_with_build_options() {
   let out = dir.path().join("output");
   fs::write(&runtime, binary("windows", "x64")).unwrap();
   fs::write(dir.path().join("index.js"), "invalid javascript !!!").unwrap();
-  let mut command = Command::new(env!("CARGO_BIN_EXE_apps"));
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp"));
   command
     .args([
       "build",
@@ -76,8 +76,8 @@ fn resolves_default_entries_with_build_options() {
     ])
     .arg(&out)
     .current_dir(dir.path())
-    .env("APPS_RUNTIME", &runtime)
-    .env("APPS_JSC_LIBRARY", &runtime);
+    .env("OMAPP_RUNTIME", &runtime)
+    .env("OMAPP_JSC_LIBRARY", &runtime);
   for (entry, source) in [
     (
       "index.ts",
@@ -92,7 +92,7 @@ fn resolves_default_entries_with_build_options() {
       "{}",
       String::from_utf8_lossy(&result.stderr)
     );
-    let main = apps_runtime::bundle::read(&out).unwrap().main.unwrap();
+    let main = omapp_runtime::bundle::read(&out).unwrap().main.unwrap();
     assert!(std::str::from_utf8(&main).unwrap().contains("42"));
     fs::remove_file(dir.path().join(entry)).unwrap();
   }
@@ -117,7 +117,7 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
   .unwrap();
   let entry = dir.path().join("main.js");
   let build = || {
-    apps(&entry, &runtime)
+    omapp(&entry, &runtime)
       .args(["--platform", "windows", "--arch", "x64", "--out-dir"])
       .arg(&out)
       .output()
@@ -130,20 +130,20 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
     "{}",
     String::from_utf8_lossy(&result.stderr)
   );
-  let bundle = apps_runtime::bundle::read(&out).unwrap();
+  let bundle = omapp_runtime::bundle::read(&out).unwrap();
   let main = bundle.main.unwrap();
   assert!(
     std::str::from_utf8(&main)
       .unwrap()
-      .contains("apps:///index.html")
+      .contains("omapp:///index.html")
   );
-  let doc = &apps_runtime::bundle::unpack_page(&bundle.pages["index.html"]).unwrap();
+  let doc = &omapp_runtime::bundle::unpack_page(&bundle.pages["index.html"]).unwrap();
   let p = doc.nodes.iter().position(|node| node.tag == "p").unwrap();
   assert_eq!(
-    apps_runtime::style::styles(doc, 800., 600.)[p]["color"],
+    omapp_runtime::style::styles(doc, 800., 600.)[p]["color"],
     "#123456"
   );
-  assert!(doc.serialize(0).contains("apps:///script-"));
+  assert!(doc.serialize(0).contains("omapp:///script-"));
   fs::write(
     &entry,
     "import {app, crashReporter} from 'electron'; app.quit();",
@@ -173,7 +173,7 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
     for arch in ["x64", "arm64"] {
       let native = binary(platform, arch);
       fs::write(&runtime, &native).unwrap();
-      let result = apps(&entry, &runtime)
+      let result = omapp(&entry, &runtime)
         .args(["--platform", platform, "--arch", arch])
         .output()
         .unwrap();
@@ -209,7 +209,7 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
         b"asset"
       );
       assert!(out.join(format!("{resources}app.bundle")).is_file());
-      assert!(apps_runtime::bundle::read(&out).unwrap().main.is_some());
+      assert!(omapp_runtime::bundle::read(&out).unwrap().main.is_some());
       assert_eq!(
         out.join("Tea App.app/Contents/Info.plist").is_file(),
         platform == "macos"
@@ -237,7 +237,7 @@ fn rejects_wrong_runtime_addon_and_windows_names_without_replacing_output() {
   let out = dir.path().join("output");
   fs::write(&entry, "console.log('hello');").unwrap();
   fs::write(&runtime, binary("windows", "x64")).unwrap();
-  let mut command = apps(&entry, &runtime);
+  let mut command = omapp(&entry, &runtime);
   command
     .args(["--platform", "windows", "--arch", "x64", "--out-dir"])
     .arg(&out);
@@ -283,10 +283,10 @@ fn requires_matching_jsc_without_replacing_output() {
   fs::write(&runtime, binary("macos", "arm64")).unwrap();
   let native = binary("macos", "arm64");
   fs::write(&jsc, &native).unwrap();
-  let mut command = apps(&entry, &runtime);
+  let mut command = omapp(&entry, &runtime);
   command
     .args(["--platform", "macos", "--arch", "arm64"])
-    .env("APPS_JSC_LIBRARY", &jsc);
+    .env("OMAPP_JSC_LIBRARY", &jsc);
   let result = command.output().unwrap();
   assert!(
     result.status.success(),
@@ -325,7 +325,7 @@ fn rejects_invalid_options_and_missing_target_runtime() {
     (vec!["--arch"], "Expected architecture"),
     (vec!["--platform"], "Expected platform"),
   ] {
-    let result = apps(&entry, &runtime).args(args).output().unwrap();
+    let result = omapp(&entry, &runtime).args(args).output().unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains(error));
   }
@@ -334,13 +334,13 @@ fn rejects_invalid_options_and_missing_target_runtime() {
   } else {
     "macos"
   };
-  let result = apps(&entry, &runtime)
+  let result = omapp(&entry, &runtime)
     .args(["--platform", platform])
-    .env_remove("APPS_RUNTIME")
+    .env_remove("OMAPP_RUNTIME")
     .output()
     .unwrap();
   assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("Set APPS_RUNTIME"));
+  assert!(String::from_utf8_lossy(&result.stderr).contains("Set OMAPP_RUNTIME"));
 }
 
 #[test]
@@ -348,16 +348,16 @@ fn invalid_jsc_override_does_not_use_system_engine() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.js");
   fs::write(&entry, "console.log('unexpected engine');").unwrap();
-  let result = Command::new(env!("CARGO_BIN_EXE_apps"))
+  let result = Command::new(env!("CARGO_BIN_EXE_omapp"))
     .arg("run")
     .arg(entry)
-    // Any file works: `cargo test -p apps` doesn't build apps-runtime.
-    .env("APPS_RUNTIME", env!("CARGO_BIN_EXE_apps"))
-    .env("APPS_JSC_LIBRARY", dir.path().join("missing-jsc"))
+    // Any file works: `cargo test -p omapp-cli` doesn't build omapp-runtime.
+    .env("OMAPP_RUNTIME", env!("CARGO_BIN_EXE_omapp"))
+    .env("OMAPP_JSC_LIBRARY", dir.path().join("missing-jsc"))
     .output()
     .unwrap();
   assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("APPS_JSC_LIBRARY"));
+  assert!(String::from_utf8_lossy(&result.stderr).contains("OMAPP_JSC_LIBRARY"));
   assert!(!String::from_utf8_lossy(&result.stdout).contains("unexpected engine"));
 }
 
@@ -382,7 +382,7 @@ fn accepts_universal_macos_runtimes_and_target_aliases() {
   }
   fs::write(&runtime, &fat).unwrap();
   for (alias, arch) in [("x86_64", "x64"), ("aarch64", "arm64")] {
-    let result = apps(&entry, &runtime)
+    let result = omapp(&entry, &runtime)
       .args(["--platform", "darwin", "--arch", alias])
       .output()
       .unwrap();
@@ -403,7 +403,7 @@ fn accepts_universal_macos_runtimes_and_target_aliases() {
   }
   fat[4..8].copy_from_slice(&1u32.to_be_bytes());
   fs::write(&runtime, &fat).unwrap();
-  let result = apps(&entry, &runtime)
+  let result = omapp(&entry, &runtime)
     .args(["--platform", "macos", "--arch", "arm64"])
     .output()
     .unwrap();
@@ -424,8 +424,8 @@ fn packs_bytecode_by_default_for_this_machine() {
   fs::write(&entry, "console.log('hello');").unwrap();
   fs::write(&runtime, binary(std::env::consts::OS, arch)).unwrap();
   let size = |flags: &[&str]| {
-    let mut command = apps(&entry, &runtime);
-    command.env_remove("APPS_JSC_LIBRARY").args(flags);
+    let mut command = omapp(&entry, &runtime);
+    command.env_remove("OMAPP_JSC_LIBRARY").args(flags);
     let result = command.output().unwrap();
     assert!(
       result.status.success(),

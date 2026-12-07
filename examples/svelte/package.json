@@ -7,8 +7,8 @@
     ".svelte": "./svelte-loader.ts"
   },
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   },
   "dependencies": {
     "svelte": "5.57.3"

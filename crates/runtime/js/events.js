@@ -98,7 +98,7 @@
       if (error) {
         if (args[0] instanceof Error) throw args[0];
         let text;
-        try { text = (globalThis.__apps?.util.inspect ?? String)(args[0]); } catch { text = args[0]; }
+        try { text = (globalThis.__omapp?.util.inspect ?? String)(args[0]); } catch { text = args[0]; }
         throw Object.assign(new Error(`Unhandled error. (${text})`), { code: 'ERR_UNHANDLED_ERROR', context: args[0] });
       }
       const handler = events[name];
@@ -154,7 +154,7 @@
   };
   let targetListeners = () => [];
   const getEventListeners = (emitter, name) => typeof EventTarget !== 'undefined' && emitter instanceof EventTarget ? targetListeners(emitter, name) : emitter.listeners?.(name) ?? [];
-  globalThis.__appsEventTargets = listeners => { targetListeners = listeners; };
+  globalThis.__omappEventTargets = listeners => { targetListeners = listeners; };
   const getMaxListeners = target => { if (typeof target?.getMaxListeners === 'function') return target.getMaxListeners(); if (target instanceof EventTarget) return targets.get(target) ?? EventEmitter.defaultMaxListeners; throw invalid('emitter', 'an instance of EventEmitter or EventTarget', target); };
   const setMaxListeners = (value = EventEmitter.defaultMaxListeners, ...list) => {
     limit(value, 'setMaxListeners');
@@ -169,5 +169,5 @@
     return { [Symbol.dispose]() { signal.removeEventListener('abort', listener); } };
   };
   Object.defineProperty(EventEmitter, 'captureRejections', { enumerable: true, get: () => EventEmitter.prototype[capture], set: value => { if (typeof value !== 'boolean') throw invalid('EventEmitter.captureRejections', 'of type boolean', value); EventEmitter.prototype[capture] = value; } });
-  globalThis.__appsEvents = Object.assign(EventEmitter, { EventEmitter, once, on, errorMonitor, captureRejectionSymbol, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener });
+  globalThis.__omappEvents = Object.assign(EventEmitter, { EventEmitter, once, on, errorMonitor, captureRejectionSymbol, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener });
 })();

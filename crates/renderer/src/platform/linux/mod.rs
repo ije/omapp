@@ -269,7 +269,7 @@ impl Platform {
     TURN.with(|turn| turn.main.set(true));
     let (ready, wait) = mpsc::sync_channel(0);
     std::thread::Builder::new()
-      .name("apps-display".into())
+      .name("omapp-display".into())
       .spawn(move || {
         ON_DISPLAY.set(true);
         // SAFETY: eventfd takes only the counter and flags.
@@ -298,7 +298,7 @@ impl Platform {
         let prefer_x11 = PREFER_X11.load(Ordering::Relaxed);
         let display = connect(prefer_x11).or_else(|| connect(!prefer_x11));
         let Some(display) = display else {
-          eprintln!("apps: no display: {}", reasons.join("; "));
+          eprintln!("omapp: no display: {}", reasons.join("; "));
           std::process::exit(1);
         };
         DISPLAY.set(Some(display.clone()));
@@ -370,7 +370,7 @@ impl Platform {
             if let Some(failure) =
               failure.filter(|failure| failure.kind() != std::io::ErrorKind::Interrupted)
             {
-              eprintln!("apps: poll: {failure}");
+              eprintln!("omapp: poll: {failure}");
               break;
             }
             let ready = |at: usize| count > 0 && polled[at].revents != 0;
@@ -707,5 +707,5 @@ impl WindowControl {
 fn app_name() -> String {
   let executable = std::env::current_exe().ok();
   let stem = executable.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
-  stem.unwrap_or_else(|| "apps".to_owned())
+  stem.unwrap_or_else(|| "omapp".to_owned())
 }

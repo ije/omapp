@@ -1,4 +1,4 @@
-import { BrowserWindow, type AppModule } from '@pierre/apps'
+import { BrowserWindow, type AppModule } from 'omapp'
 
 function createWindow() {
   const window = new BrowserWindow({ width: 1280, height: 900, title: 'UI Sink' })

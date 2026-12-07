@@ -399,7 +399,7 @@ pub(crate) fn spawn_render(
   lock(&LIVE).push(queue);
   // Page boxes recurse as deep as the stack allows, so this matches the main thread's stack.
   let thread = std::thread::Builder::new()
-    .name("apps-render".into())
+    .name("omapp-render".into())
     .stack_size(64 << 20);
   let spawned = thread.spawn(move || {
     // SAFETY: changes only the class of this thread, which draws for the user like main.

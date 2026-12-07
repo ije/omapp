@@ -197,7 +197,7 @@ impl Link {
   pub(crate) fn event(&self, name: &str, id: u64, data: Option<Value>, url: &'static str) {
     let mut args = vec![Value::from(name).to_string(), id.to_string()];
     args.extend(data.map(|data| data.to_string()));
-    self.call("__appsEvent", args, url);
+    self.call("__omappEvent", args, url);
   }
 
   pub(crate) fn page(&self, message: ToPage) {

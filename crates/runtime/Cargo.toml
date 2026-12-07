@@ -1,11 +1,11 @@
 [package]
-name = "apps-runtime"
+name = "omapp-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-apps-abi = { path = "../abi" }
+omapp-abi = { path = "../abi" }
 anyhow.workspace = true
 base64.workspace = true
 bbtree.workspace = true
@@ -17,7 +17,7 @@ flate2.workspace = true
 futures-util = "0.3.34"
 getrandom.workspace = true
 gif = "0.14.2"
-renderer = { package = "apps-renderer", path = "../renderer" }
+renderer = { package = "omapp-renderer", path = "../renderer" }
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27.10", default-features = false }
@@ -67,13 +67,13 @@ windows.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 aes = "0.9.4"
-apps-webgpu = { path = "../webgpu" }
+omapp-webgpu = { path = "../webgpu" }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-apps-webview = { path = "../webview" }
+omapp-webview = { path = "../webview" }
 
 [[bin]]
-name = "apps-runtime"
+name = "omapp-runtime"
 path = "src/main.rs"
 
 # Tests live in folders by layer, so each one needs an entry.
@@ -162,10 +162,10 @@ name = "webgpu"
 path = "tests/web/webgpu.rs"
 
 [dev-dependencies]
-apps-devtools = { path = "../devtools" }
-apps-media = { path = "../media" }
-apps-terminal = { path = "../terminal" }
-apps-webgpu = { path = "../webgpu" }
+omapp-devtools = { path = "../devtools" }
+omapp-media = { path = "../media" }
+omapp-terminal = { path = "../terminal" }
+omapp-webgpu = { path = "../webgpu" }
 image.workspace = true
 tempfile.workspace = true
 

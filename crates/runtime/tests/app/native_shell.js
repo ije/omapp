@@ -2,7 +2,7 @@
   const assert = (value, message) => { if (!value) throw Error(message); };
   const throws = (fn, text, message) => { try { fn(); } catch (error) { assert(String(error.message).includes(text), message + ': ' + error.message); return; } throw Error(message); };
   const calls = [], events = [];
-  const shell = __appsNativeShell((op, value) => {
+  const shell = __omappNativeShell((op, value) => {
     calls.push([op, value]);
     if (op === 'native.poll') return events.splice(0);
     if (op === 'native.power.block') return 40 + calls.length;
@@ -12,7 +12,7 @@
     if (op === 'native.clipboard.read') return board[value] ?? '';
     if (op === 'native.clipboard.formats') return Object.keys(board);
     return null;
-  }, __apps.events.EventEmitter, false, { createFromBuffer: bytes => ({ bytes: Buffer.from(bytes).toString(), toPNG: () => Buffer.from('png') }) });
+  }, __omapp.events.EventEmitter, false, { createFromBuffer: bytes => ({ bytes: Buffer.from(bytes).toString(), toPNG: () => Buffer.from('png') }) });
   let board = {};
   const last = op => calls.filter(call => call[0] === op).at(-1)?.[1];
   const { powerSaveBlocker, systemPreferences } = shell;
@@ -21,7 +21,7 @@
   assert(powerSaveBlocker.isStarted(0) && powerSaveBlocker.stop(0) && !powerSaveBlocker.isStarted(0) && !powerSaveBlocker.stop(0) && powerSaveBlocker.isStarted(1), 'Stop blockers');
   assert(last('native.power.unblock') === 41, 'Release the native assertion');
   throws(() => powerSaveBlocker.start('prevent-sleep'), 'Invalid power save blocker type', 'Blocker types');
-  assert(systemPreferences instanceof __apps.events.EventEmitter && systemPreferences.getAccentColor() === '0A84FFFF', 'Accent color without #');
+  assert(systemPreferences instanceof __omapp.events.EventEmitter && systemPreferences.getAccentColor() === '0A84FFFF', 'Accent color without #');
   assert(systemPreferences.getColor('control-background') === '#FFFFFFFF' && systemPreferences.getSystemColor('blue') === '#007AFFFF', 'Named colors');
   throws(() => systemPreferences.getColor('nope'), 'Unknown color: nope', 'Unknown colors');
   throws(() => systemPreferences.getSystemColor('Bad Name'), 'Unknown system color: Bad Name', 'Invalid names');

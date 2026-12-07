@@ -665,7 +665,7 @@ impl Renderer {
     };
     let Some(drawable) = next else {
       self.forget_frames();
-      eprintln!("apps: no drawable for a {size:?} window");
+      eprintln!("omapp: no drawable for a {size:?} window");
       return capture.then(|| Err(anyhow::anyhow!("No drawable")));
     };
     let frame_texture = drawable.texture();
@@ -710,7 +710,7 @@ impl Renderer {
       Ok(commands) => commands,
       Err(error) => {
         self.forget_frames();
-        eprintln!("apps: failed to render: {error:#}");
+        eprintln!("omapp: failed to render: {error:#}");
         return capture.then(|| Err(error));
       }
     };
@@ -729,7 +729,7 @@ impl Renderer {
         let size = [region[2] as u32, region[3] as u32];
         let layer = self.frame.pooled(&self.pool, target)?;
         let read = self.read_back(&commands, layer, size, &mut copies);
-        let read = read.inspect_err(|error| eprintln!("apps: failed to read a layer: {error:#}"));
+        let read = read.inspect_err(|error| eprintln!("omapp: failed to read a layer: {error:#}"));
         Some((key, size, read.ok()?))
       })
       .collect();
@@ -1319,11 +1319,11 @@ impl Renderer {
   }
 }
 
-// Like Chrome's `--force-color-profile`, `APPS_FORCE_COLOR_PROFILE` is `srgb` or `display-p3`.
+// Like Chrome's `--force-color-profile`, `OMAPP_FORCE_COLOR_PROFILE` is `srgb` or `display-p3`.
 fn forced_p3() -> Option<bool> {
   static FORCED: OnceLock<Option<bool>> = OnceLock::new();
   *FORCED.get_or_init(
-    || match std::env::var("APPS_FORCE_COLOR_PROFILE").as_deref() {
+    || match std::env::var("OMAPP_FORCE_COLOR_PROFILE").as_deref() {
       Ok("srgb") => Some(false),
       Ok("display-p3") => Some(true),
       _ => None,

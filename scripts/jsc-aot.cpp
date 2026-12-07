@@ -38,10 +38,10 @@ static void initializeAOT()
 {
     static std::once_flag once;
     std::call_once(once, [] {
-#if OS(LINUX) && !APPS_JSC_AOT_RUNTIME
+#if OS(LINUX) && !OMAPP_JSC_AOT_RUNTIME
         // The CLI also runs libJavaScriptCore. Engines that share the default signal deadlock when they suspend threads.
         JSConfigureSignalForGC(SIGUSR2);
-#elif OS(DARWIN) && APPS_JSC_AOT_RUNTIME
+#elif OS(DARWIN) && OMAPP_JSC_AOT_RUNTIME
         // AOT removes the JIT by design. Without a host policy JSC treats that as a restriction on shared memory.
         if (Options::machExceptionHandlerSandboxPolicy == Options::SandboxPolicy::Unknown)
             Options::machExceptionHandlerSandboxPolicy = Options::SandboxPolicy::Allow;
@@ -70,7 +70,7 @@ static JSFunction* createRequire(JSGlobalObject* global)
 }
 
 namespace JSC {
-extern constinit const AOT::ModuleHost appsAOTModuleHost {
+extern constinit const AOT::ModuleHost omappAOTModuleHost {
     .createModuleObject = [](JSGlobalObject* global, JSString* path, AOT::ModuleID number, OptionSet<AOT::ModuleObjectTrait> traits, AOT::ModuleObjects& objects) {
         VM& vm = global->vm();
         auto scope = DECLARE_THROW_SCOPE(vm);
@@ -129,12 +129,12 @@ extern constinit const AOT::ModuleHost appsAOTModuleHost {
     },
     .requireNativeModule = [](JSGlobalObject* global, JSString*) -> JSValue {
         auto scope = DECLARE_THROW_SCOPE(global->vm());
-        throwTypeError(global, scope, "Native modules must use the apps module loader"_s);
+        throwTypeError(global, scope, "Native modules must use the omapp module loader"_s);
         return { };
     },
     .captureNativeModuleExports = [](JSGlobalObject* global, uint32_t, WTF::Vector<Identifier, 4>&, MarkedArgumentBuffer&) -> JSObject* {
         auto scope = DECLARE_THROW_SCOPE(global->vm());
-        throwTypeError(global, scope, "Native modules must use the apps module loader"_s);
+        throwTypeError(global, scope, "Native modules must use the omapp module loader"_s);
         return nullptr;
     },
     .createAsyncModuleRequiredError = [](JSGlobalObject* global, const String& path) -> JSObject* {
@@ -150,7 +150,7 @@ extern constinit const AOT::ModuleHost appsAOTModuleHost {
 };
 }
 
-#if !APPS_JSC_AOT_RUNTIME
+#if !OMAPP_JSC_AOT_RUNTIME
 // Match build-jsc.sh's bun_revision: Bun's IR and built-in table must match this compiler.
 extern "C" JS_EXPORT const char* JSGetAOTCompilerRevision()
 {

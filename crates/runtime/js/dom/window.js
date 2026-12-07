@@ -859,9 +859,9 @@ Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
       : null;
   }
 });
-// `apps run` swaps the text of changed sheets: page `<style>` and `<link>` elements that the parser made, by node,
+// `omapp run` swaps the text of changed sheets: page `<style>` and `<link>` elements that the parser made, by node,
 // and CSS modules by file. The hook returns false when a sheet is gone, and the page reloads.
-if (internal.__appsDev) {
+if (internal.__omappDev) {
   const parsed = new Map(),
     modules = new Map();
   for (const rec of records) if (rec?.tag === 'style' || rec?.tag === 'link') parsed.set(rec.id, rec);
@@ -881,7 +881,7 @@ if (internal.__appsDev) {
       link._sheet = null;
     }
   };
-  internal.__appsSheets = list =>
+  internal.__omappSheets = list =>
     list.every(([key, text]) => {
       if (typeof key === 'string' && key.startsWith('sheet-')) {
         linkSwap(resolved('/' + key.slice(6)), text);
@@ -893,7 +893,7 @@ if (internal.__appsDev) {
       else linkSwap(of(rec)._pageSheet ?? resolved(rec.attrs.get('href') ?? ''), text, of(rec));
       return true;
     });
-  internal.__appsStyle = ([file, text]) => {
+  internal.__omappStyle = ([file, text]) => {
     const sheet = document.createElement('style');
     sheet.textContent = text;
     document.head.append(sheet);
@@ -915,7 +915,7 @@ globalThis.Option = function Option(text = '', value, defaultSelected = false, s
   option.selected = selected;
   return option;
 };
-const handler = (target, name) => internal.__appsHandlers(target, [name]);
+const handler = (target, name) => internal.__omappHandlers(target, [name]);
 const globalHandlers =
   'abort auxclick beforeinput beforematch beforetoggle blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored copy cuechange cut dblclick drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata input invalid keydown keypress keyup load loadeddata loadedmetadata loadstart mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup paste pause play playing progress ratechange reset resize scroll scrollend scrollsnapchange scrollsnapchanging securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled submit suspend timeupdate toggle volumechange waiting wheel animationstart animationiteration animationend animationcancel transitionrun transitionstart transitionend transitioncancel gotpointercapture lostpointercapture pointerdown pointermove pointerrawupdate pointerup pointercancel pointerover pointerout pointerenter pointerleave'.split(
     ' '
@@ -955,10 +955,10 @@ for (const [name, Type] of Object.entries(globalThis))
       value: name === 'HTMLDocument' ? 'Document' : name
     });
 Object.defineProperty(globalThis, Symbol.toStringTag, { configurable: true, value: 'Window' });
-internal.__appsScript = node => {
+internal.__omappScript = node => {
   currentScript = node ?? null;
 };
-internal.__appsLoaded = () => {
+internal.__omappLoaded = () => {
   readyState = 'interactive';
   dispatch(document, trusted(new Event('readystatechange')));
   dispatch(document, trusted(new Event('DOMContentLoaded', { bubbles: true })));

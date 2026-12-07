@@ -11,7 +11,7 @@ pub mod webview;
 
 // Linux loads the system web view from this library, next to the runtime.
 pub fn webview_library(platform: &str) -> Option<&'static str> {
-  (platform == "linux").then_some("libapps_webview.so")
+  (platform == "linux").then_some("libomapp_webview.so")
 }
 
 use anyhow::{Context, Result, bail, ensure};
@@ -21,12 +21,12 @@ use std::ffi::{CStr, CString, c_char};
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-  fn apps_native_call(operation: *const c_char, arguments: *const c_char) -> *mut c_char;
-  fn apps_native_free(text: *mut c_char);
-  fn apps_theme_state() -> u32;
-  fn apps_date_patterns() -> *mut c_char;
-  fn apps_theme_observe(wake: extern "C" fn());
-  fn apps_native_image(
+  fn omapp_native_call(operation: *const c_char, arguments: *const c_char) -> *mut c_char;
+  fn omapp_native_free(text: *mut c_char);
+  fn omapp_theme_state() -> u32;
+  fn omapp_date_patterns() -> *mut c_char;
+  fn omapp_theme_observe(wake: extern "C" fn());
+  fn omapp_native_image(
     arguments: *const c_char,
     bytes: *const u8,
     length: usize,
@@ -39,7 +39,7 @@ unsafe extern "C" {
 pub(crate) fn theme_state() -> u32 {
   #[cfg(target_os = "macos")]
   unsafe {
-    apps_theme_state()
+    omapp_theme_state()
   }
   #[cfg(target_os = "linux")]
   {
@@ -55,9 +55,9 @@ pub(crate) fn theme_state() -> u32 {
 pub(crate) fn date_patterns() -> String {
   #[cfg(target_os = "macos")]
   unsafe {
-    let text = apps_date_patterns();
+    let text = omapp_date_patterns();
     let lines = CStr::from_ptr(text).to_string_lossy().into_owned();
-    apps_native_free(text);
+    omapp_native_free(text);
     lines
   }
   #[cfg(not(target_os = "macos"))]
@@ -89,7 +89,7 @@ pub(crate) fn observe() {
     }
   }
   let _ = WAKER.set(crate::jsc::Waker::current());
-  unsafe { apps_theme_observe(wake) };
+  unsafe { omapp_theme_observe(wake) };
 }
 
 fn validate_menu(template: &Value) -> Result<()> {
@@ -401,10 +401,10 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
   {
     let operation = CString::new(operation)?;
     let arguments = CString::new(arguments.to_string())?;
-    let pointer = unsafe { apps_native_call(operation.as_ptr(), arguments.as_ptr()) };
+    let pointer = unsafe { omapp_native_call(operation.as_ptr(), arguments.as_ptr()) };
     ensure!(!pointer.is_null(), "Native operation returned no response");
     let result = serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(pointer) }.to_bytes());
-    unsafe { apps_native_free(pointer) };
+    unsafe { omapp_native_free(pointer) };
     let value = result?;
     if let Some(error) = value["error"].as_str() {
       bail!("{error}");
@@ -434,7 +434,7 @@ pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32
   let (mut out, mut size) = (Vec::new(), [0; 2]);
   ensure!(
     unsafe {
-      apps_native_image(
+      omapp_native_image(
         arguments.as_ptr(),
         data.as_ptr(),
         data.len(),

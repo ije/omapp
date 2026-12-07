@@ -1,21 +1,21 @@
 ---
-name: apps-devtools
-description: Debug a running @pierre/apps app over local HTTP with curl. Screenshots, DOM, JavaScript evaluation, console, mouse and keyboard input, memory, CPU and frame profiles, and a breakpoint debugger. Use it when you run, test, or debug an app with `apps run`.
+name: omapp-devtools
+description: Debug a running omapp app over local HTTP with curl. Screenshots, DOM, JavaScript evaluation, console, mouse and keyboard input, memory, CPU and frame profiles, and a breakpoint debugger. Use it when you run, test, or debug an app with `omapp run`.
 ---
 
-# apps devtools
+# omapp devtools
 
-`apps run` can serve devtools on a local port. Call the tools with `curl`. No MCP setup is necessary.
+`omapp run` can serve devtools on a local port. Call the tools with `curl`. No MCP setup is necessary.
 
 ## Start the app
 
 Start the app in the background. Port `0` picks a free port:
 
 ```sh
-apps run --enable-devtools-mcp --devtools-mcp-port 0
+omapp run --enable-devtools-mcp --devtools-mcp-port 0
 ```
 
-Read the URL from the output line `apps: devtools MCP server at http://127.0.0.1:<port>/<token>`. The token is random for each `apps run`, and a request without it gets HTTP 403. MCP clients use `<URL>/mcp`.
+Read the URL from the output line `omapp: devtools MCP server at http://127.0.0.1:<port>/<token>`. The token is random for each `omapp run`, and a request without it gets HTTP 403. MCP clients use `<URL>/mcp`.
 Add `--watch` to restart on main code changes and reload pages on page code changes. The URL stays the same after a restart.
 Stop the app when you are done.
 

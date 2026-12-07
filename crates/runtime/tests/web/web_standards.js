@@ -4,7 +4,7 @@ globalThis.testStep = 'base64';
   const assert = (value, message) => { if (!value) throw Error(message); };
   const rejects = async (fn, name) => { try { await fn(); } catch (error) { assert(!name || error.name === name, `Expected ${name}, got ${error}`); return; } throw Error('Expected rejection'); };
   const collect = async stream => new Uint8Array(await new Response(stream).arrayBuffer());
-  assert(self === globalThis && navigator.userAgent.startsWith('apps/'), 'global identity');
+  assert(self === globalThis && navigator.userAgent.startsWith('omapp/'), 'global identity');
   assert(btoa('\0\xffhello') === 'AP9oZWxsbw==' && atob(' AP9o\tZWxsbw\n== ') === '\0\xffhello', 'Base64 binary strings');
   assert(atob('YR') === 'a' && atob('YQ') === 'a' && atob('') === '', 'forgiving Base64 decoding');
   for (const text of ['A', '=YQ', 'YQ=', 'YQ===', 'YW-J', '💧']) await rejects(() => atob(text), 'InvalidCharacterError');
@@ -48,7 +48,7 @@ globalThis.testStep = 'base64';
   let globals = 0; const globalListener = () => globals++;
   addEventListener('custom', globalListener); dispatchEvent(new CustomEvent('custom', { detail: 42 })); removeEventListener('custom', globalListener); dispatchEvent(new Event('custom'));
   assert(globals === 1, 'global event target');
-  if (typeof __appsDispatch !== 'undefined') { let resized = false; addEventListener('resize', () => { resized = true; }, { once: true }); __appsDispatch('window:resize', {}); assert(resized, 'window resize event'); }
+  if (typeof __omappDispatch !== 'undefined') { let resized = false; addEventListener('resize', () => { resized = true; }, { once: true }); __omappDispatch('window:resize', {}); assert(resized, 'window resize event'); }
   testStep = 'Intl';
   assert(new Intl.NumberFormat('en-US').format(1234.5) === '1,234.5', 'native number formatting');
   assert(new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric' }).format(new Date('2020-01-01')) === '2020', 'native date formatting');

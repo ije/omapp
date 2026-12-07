@@ -3,9 +3,9 @@
 #
 #   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh && bash scripts/build-jsc.sh
 #   bash scripts/build-npm.sh 0.1.0
-#   npm publish packages/apps-darwin-arm64 --access public
+#   npm publish packages/omapp-darwin-arm64 --access public
 #
-# Publish each platform package from its own machine, and packages/apps last.
+# Publish each platform package from its own machine, and packages/omapp last.
 # .github/workflows/release.yml does all of this for a pushed v* tag.
 set -euo pipefail
 
@@ -37,7 +37,7 @@ for (const dir of fs.readdirSync("packages")) {
   fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
 }
 let cargo = fs.readFileSync("Cargo.toml", "utf8")
-for (const pattern of [/(\[workspace\.package\]\nversion = )"[^"]*"/, /(apps-runtime = \{ version = )"[^"]*"/]) {
+for (const pattern of [/(\[workspace\.package\]\nversion = )"[^"]*"/, /(omapp-runtime = \{ version = )"[^"]*"/]) {
   if (!pattern.test(cargo)) throw new Error("Cannot find the crate version in Cargo.toml")
   cargo = cargo.replace(pattern, `$1"${version}"`)
 }
@@ -58,20 +58,20 @@ for (const root of roots) flags.push(`--remap-path-prefix=${root}=`)
 process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace
 
-bin=packages/apps-$os-$cpu/bin
-files=("apps$exe" "apps-runtime$exe" "${lib}apps_media$ext" "${lib}ffmpeg$ext" FFmpeg.LICENSE "${lib}apps_devtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
+bin=packages/omapp-$os-$cpu/bin
+files=("omapp$exe" "omapp-runtime$exe" "${lib}omapp_media$ext" "${lib}ffmpeg$ext" FFmpeg.LICENSE "${lib}omapp_devtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
 jsc=target/bun-jsc/$system-$arch
 jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 # Linux links WebGPU into the runtime.
-[[ $os != linux ]] && files+=("${lib}apps_webgpu$ext")
+[[ $os != linux ]] && files+=("${lib}omapp_webgpu$ext")
 # Linux loads the system web view from its own library.
-[[ $os == linux ]] && files+=(libapps_webview.so)
+[[ $os == linux ]] && files+=(libomapp_webview.so)
 # build-jsc.sh --aot writes these.
-[[ $os-$cpu == darwin-arm64 ]] && jscs+=(libJavaScriptCoreAOT.dylib libJavaScriptCoreCompiler.dylib libapps_aot.dylib)
-[[ $os == linux ]] && jscs+=(libJavaScriptCoreAOT.so libJavaScriptCoreCompiler.so libapps_aot.so)
+[[ $os-$cpu == darwin-arm64 ]] && jscs+=(libJavaScriptCoreAOT.dylib libJavaScriptCoreCompiler.dylib libomapp_aot.dylib)
+[[ $os == linux ]] && jscs+=(libJavaScriptCoreAOT.so libJavaScriptCoreCompiler.so libomapp_aot.so)
 rm -rf "$bin"
 mkdir -p "$bin"
 for file in "${files[@]}"; do cp "target/release/$file" "$bin/"; done
 for file in "${jscs[@]}"; do cp "$jsc/$file" "$bin/"; done
-cp README.md packages/apps/README.md
+cp README.md packages/omapp/README.md
 du -sh "$bin"

@@ -37,12 +37,12 @@ pub(crate) fn theme_state() -> u32 {
   static WATCH: Once = Once::new();
   WATCH.call_once(|| {
     let watcher = std::thread::Builder::new()
-      .name("apps-theme".into())
+      .name("omapp-theme".into())
       .stack_size(128 << 10);
     let started = watcher.spawn(|| {
       if let Err(error) = watch_theme() {
         set_system(0);
-        eprintln!("apps: theme: {error:#}");
+        eprintln!("omapp: theme: {error:#}");
       }
     });
     if started.is_err() {
@@ -146,7 +146,7 @@ fn open_uri(uri: &str) -> bool {
 fn dialog(open: bool, args: &Json) -> Result<Json> {
   static TOKENS: AtomicU32 = AtomicU32::new(0);
   let mut bus = Bus::session()?;
-  let token = format!("apps{}", TOKENS.fetch_add(1, Ordering::Relaxed));
+  let token = format!("omapp{}", TOKENS.fetch_add(1, Ordering::Relaxed));
   let sender = bus.name.trim_start_matches(':').replace('.', "_");
   let request = format!("{DESKTOP}/request/{sender}/{token}");
   bus.watch(&format!(
@@ -263,7 +263,7 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
   };
   std::thread::spawn(move || {
     let value = wait().unwrap_or_else(|error| {
-      eprintln!("apps: dialog: {error:#}");
+      eprintln!("omapp: dialog: {error:#}");
       json!({"canceled": true, "filePaths": [], "filePath": null})
     });
     emit(json!({"type": "reply", "id": id, "value": value}));

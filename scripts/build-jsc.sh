@@ -141,8 +141,8 @@ options=(
   -DENABLE_WEBGPU_SWIFT=OFF
   '-DCMAKE_INSTALL_RPATH=$ORIGIN'
   -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
-  '-DCMAKE_C_FLAGS=-DENABLE_AOT=0 -DAPPS_JSC_AOT_RUNTIME=0'
-  '-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DAPPS_JSC_AOT_RUNTIME=0'
+  '-DCMAKE_C_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0'
+  '-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0'
 )
 
 case "$system" in
@@ -159,7 +159,7 @@ case "$system" in
     )
     ;;
   windows)
-    options+=('-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DAPPS_JSC_AOT_RUNTIME=0 -DU_STATIC_IMPLEMENTATION')
+    options+=('-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 -DU_STATIC_IMPLEMENTATION')
     ;;
   linux)
     # Keep only the JS* C API exported, so --gc-sections can drop the JS_EXPORT_PRIVATE code.
@@ -176,8 +176,8 @@ case "$system" in
     # WebKit builds without C++ exceptions, so unwind tables only serve crash backtraces. They are 4 MB.
     linux_flags='-ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables'
     options+=(
-      "-DCMAKE_C_FLAGS=-DENABLE_AOT=0 -DAPPS_JSC_AOT_RUNTIME=0 $linux_flags"
-      "-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DAPPS_JSC_AOT_RUNTIME=0 $linux_flags"
+      "-DCMAKE_C_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 $linux_flags"
+      "-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 $linux_flags"
       '-DCMAKE_C_FLAGS_RELEASE=-Os -DNDEBUG'
       '-DCMAKE_CXX_FLAGS_RELEASE=-Os -DNDEBUG'
       -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
@@ -271,18 +271,18 @@ if ((aot)); then
   fi
   for runtime in 0 1; do
     build=$output/build-compiler
-    flags="-DENABLE_AOT=1 -DAPPS_JSC_AOT_RUNTIME=$runtime"
+    flags="-DENABLE_AOT=1 -DOMAPP_JSC_AOT_RUNTIME=$runtime"
     [[ $system == linux ]] && flags+=" -ffunction-sections -fdata-sections"
-    aot_options=("${options[@]}" "-DAPPS_JSC_AOT_SOURCE=$root/scripts/jsc-aot.cpp" "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags")
+    aot_options=("${options[@]}" "-DOMAPP_JSC_AOT_SOURCE=$root/scripts/jsc-aot.cpp" "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags")
     [[ $system == linux ]] && aot_options+=("-DCMAKE_C_COMPILER_LAUNCHER=$size_launcher" "-DCMAKE_CXX_COMPILER_LAUNCHER=$size_launcher")
     if ((runtime)); then
       build=$output/build-aot
       # The runtime drops the inspector and keeps the compiler's field offsets with the padding in jsc.patch.
       # macOS links the static archives by hand. Linux uses the shared library CMake already links.
       if [[ $system == macos ]]; then
-        aot_options+=(-DENABLE_STATIC_JSC=ON -DENABLE_REMOTE_INSPECTOR=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DAPPS_JSC_AOT_RUNTIME=ON)
+        aot_options+=(-DENABLE_STATIC_JSC=ON -DENABLE_REMOTE_INSPECTOR=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DOMAPP_JSC_AOT_RUNTIME=ON)
       else
-        aot_options+=(-DENABLE_REMOTE_INSPECTOR=OFF -DAPPS_JSC_AOT_RUNTIME=ON)
+        aot_options+=(-DENABLE_REMOTE_INSPECTOR=OFF -DOMAPP_JSC_AOT_RUNTIME=ON)
       fi
     fi
     # AOT sources are written for Clang 21. The runtime library above keeps the compiler this script was given.
@@ -291,7 +291,7 @@ if ((aot)); then
       aot_compiler=(-DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21)
     fi
     cmake -S "$source_dir" -B "$build" -G Ninja "${aot_options[@]}" "$@" ${aot_compiler[@]+"${aot_compiler[@]}"}
-    "${APPS_BUN:-bun}" "$root/scripts/jsc-aot-table.ts" "$bun_source" \
+    "${OMAPP_BUN:-bun}" "$root/scripts/jsc-aot-table.ts" "$bun_source" \
       "$source_dir/Source/JavaScriptCore" "$build/JavaScriptCore/DerivedSources/aot"
     cmake --build "$build" --target JavaScriptCore --parallel "$jobs"
   done
@@ -331,27 +331,27 @@ if ((aot)); then
   fi
 
   # Build the AOT front end with Bun's nightly toolchain.
-  bun=$(command -v "${APPS_BUN:-bun}")
+  bun=$(command -v "${OMAPP_BUN:-bun}")
   codegen=$(PATH="$(dirname "$bun"):$PATH" "$bun" "$root/scripts/jsc-aot-front-end.ts" "$bun_source" "$source_dir/Source/JavaScriptCore")
   # Bun's release profile adds 4 MB without a speed gain. `z` saves 3.5 MB but takes 2.5x longer. -S removes 5
   # MB of debug maps.
-  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen APPS_BUN_REVISION=$bun_revision cargo build --release -p apps_aot \
+  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
     --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
   if [[ $system == macos ]]; then
-    name=libapps_aot.dylib
+    name=libomapp_aot.dylib
     xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
-      -Wl,-dead_strip -Wl,-x -Wl,-S -Wl,-exported_symbol,_apps_aot_front_end -Wl,-exported_symbol,_apps_aot_free \
-      -Wl,-exported_symbol,_apps_aot_revision \
-      "$bun_source/target/release/libapps_aot.a" -liconv -lc -lm
+      -Wl,-dead_strip -Wl,-x -Wl,-S -Wl,-exported_symbol,_omapp_aot_front_end -Wl,-exported_symbol,_omapp_aot_free \
+      -Wl,-exported_symbol,_omapp_aot_revision \
+      "$bun_source/target/release/libomapp_aot.a" -liconv -lc -lm
   else
-    name=libapps_aot.so
+    name=libomapp_aot.so
     # -u pulls the archive members that define the exports. --gc-sections then drops the rest, with their references
     # to Bun's C++ code: the version script hides their exports.
-    version_script=$output/build-aot/apps-aot.version
-    printf '%s\n' '{ global: apps_aot_front_end; apps_aot_free; apps_aot_revision; local: *; };' > "$version_script"
+    version_script=$output/build-aot/omapp-aot.version
+    printf '%s\n' '{ global: omapp_aot_front_end; omapp_aot_free; omapp_aot_revision; local: *; };' > "$version_script"
     c++ -shared -fPIC -o "$output/.$name" -Wl,--gc-sections -Wl,-z,defs \
-      -Wl,-u,apps_aot_front_end -Wl,-u,apps_aot_free -Wl,-u,apps_aot_revision \
-      -Wl,--version-script,"$version_script" "$bun_source/target/release/libapps_aot.a" -pthread -ldl -lm
+      -Wl,-u,omapp_aot_front_end -Wl,-u,omapp_aot_free -Wl,-u,omapp_aot_revision \
+      -Wl,--version-script,"$version_script" "$bun_source/target/release/libomapp_aot.a" -pthread -ldl -lm
     strip --strip-unneeded "$output/.$name"
   fi
   mv -f "$output/.$name" "$output/$name"

@@ -377,7 +377,7 @@ mod tests {
     let doc = fs::read_to_string(&path).unwrap();
     let (before, rest) = doc.split_once("<!-- electron-platform -->\n").unwrap();
     let (old, after) = rest.split_once("<!-- /electron-platform -->").unwrap();
-    if std::env::var_os("APPS_UPDATE_ELECTRON_DOCS").is_some() {
+    if std::env::var_os("OMAPP_UPDATE_ELECTRON_DOCS").is_some() {
       fs::write(
         path,
         format!("{before}<!-- electron-platform -->\n{matrix}<!-- /electron-platform -->{after}"),
@@ -386,7 +386,7 @@ mod tests {
     } else {
       assert_eq!(
         old, matrix,
-        "Run APPS_UPDATE_ELECTRON_DOCS=1 cargo test -p apps-runtime --test desktop compatibility_matrix"
+        "Run OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix"
       );
     }
   }

@@ -28,7 +28,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         await check('console since keeps the shared cursor', 'console', {}, text => !text.includes('first') && text.includes('second'));
         await check('console read', 'console', {}, text => text === 'No console messages.');
         await run("document.body.dataset.old = '1'");
-        const listeners = "String(__apps.BrowserWindow.fromId(" + win.id + ").webContents.listenerCount('did-fail-load'))";
+        const listeners = "String(__omapp.BrowserWindow.fromId(" + win.id + ").webContents.listenerCount('did-fail-load'))";
         const before = await check('listeners', 'evaluate', { expression: listeners }, () => true);
         await check('reload', 'navigate', { window: win.id }, text => text.endsWith('page.html'));
         await check('reload again', 'navigate', { window: win.id }, text => text.endsWith('page.html'));
@@ -36,7 +36,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         const [missing, error] = await tool('navigate', { window: 999 });
         if (missing !== 400 || error !== 'Uncaught No window 999') fail('navigate error: ' + error);
         await check('reloaded', 'evaluate', { window: win.id, expression: 'document.body.dataset.old ?? "fresh"' }, text => text === 'fresh');
-        await check('navigate', 'navigate', { window: win.id, url: 'apps:///other.html' }, text => text.endsWith('other.html'));
+        await check('navigate', 'navigate', { window: win.id, url: 'omapp:///other.html' }, text => text.endsWith('other.html'));
         await check('navigated', 'evaluate', { window: win.id, expression: 'document.title' }, text => text === 'other');
         "#,
     &[
@@ -173,7 +173,7 @@ fn closed_selects_draw_only_their_selected_option() {
 fn native_overlays_stack_in_one_order() {
   let text = run_hidden(
     r#"
-        const { WebContentsView, ffi } = __apps;
+        const { WebContentsView, ffi } = __omapp;
         const path = '/usr/lib/libobjc.A.dylib', lib = new ffi.DynamicLibrary(path);
         const send = (args, result) => new ffi.DynamicLibrary(path).getFunction('objc_msgSend', { arguments: ['ptr', 'ptr', ...args], return: result });
         const [object, count, at, yes] = [send([], 'ptr'), send([], 'u64'), send(['u64'], 'ptr'), send([], 'u8')];
@@ -186,10 +186,10 @@ fn native_overlays_stack_in_one_order() {
         const web = new WebContentsView();
         win.contentView.addChildView(web);
         web.setBounds({ x: 200, y: 150, width: 100, height: 100 });
-        await win.loadFile('apps:///glass.html');
+        await win.loadFile('omapp:///glass.html');
         await win.webContents.capturePage().catch(() => {});
-        const window = list(get(named('NSApplication'), 'sharedApplication', 'windows')).find(target => kind(target) === 'AppsWindow');
-        const view = list(get(window, 'contentView', 'subviews')).find(target => kind(target) === 'AppsView');
+        const window = list(get(named('NSApplication'), 'sharedApplication', 'windows')).find(target => kind(target) === 'OmappWindow');
+        const view = list(get(window, 'contentView', 'subviews')).find(target => kind(target) === 'OmappView');
         const glass = named('NSGlassEffectView') !== 0n;
         let views = [], layers = [];
         for (let tries = 0; tries < 100; tries++) {
@@ -200,7 +200,7 @@ fn native_overlays_stack_in_one_order() {
         }
         console.log('ORDER ' + views.map(kind).join(' '));
         if (!views.every((target, k) => get(target, 'layer') === layers[k])) fail('the frame layer has sublayers of its own: ' + layers.map(kind));
-        const overlay = views.find(target => kind(target) === 'AppsOverlayView');
+        const overlay = views.find(target => kind(target) === 'OmappOverlayView');
         if (!overlay || !yes(get(overlay, 'layer'), sel('isGeometryFlipped'))) fail('the overlay layer must be flipped');
         if (glass) console.log('GLASS');
         "#,
@@ -217,9 +217,9 @@ fn native_overlays_stack_in_one_order() {
     .split(' ')
     .collect();
   let expected: &[&str] = if text.contains("GLASS") {
-    &["NSGlassEffectView", "AppsOverlayView", "WKWebView"]
+    &["NSGlassEffectView", "OmappOverlayView", "WKWebView"]
   } else {
-    &["AppsOverlayView", "WKWebView"]
+    &["OmappOverlayView", "WKWebView"]
   };
   assert_eq!(
     order, expected,
@@ -560,7 +560,7 @@ fn scrollers_take_script_and_tab_focus_like_chrome() {
         await load('a.html');
         const focus = await run("[$('s').focus(), $('n').focus(), document.activeElement.id].join()");
         if (focus !== ',,s') fail('scroller focus: ' + focus);
-        const tabs = await run("$('z').focus(), [1, 2, 3, 4].map(() => (__appsDispatch('keydown', [], { key: 'Tab', code: 'Tab' }), document.activeElement.id)).join()");
+        const tabs = await run("$('z').focus(), [1, 2, 3, 4].map(() => (__omappDispatch('keydown', [], { key: 'Tab', code: 'Tab' }), document.activeElement.id)).join()");
         if (tabs !== 's,i,y,z') fail('scroller Tab stops: ' + tabs);
         "#,
     &[(
@@ -704,7 +704,7 @@ fn terminals_draw_their_grid_and_take_input() {
                  terminal{display:block;font:16px/20px Menlo;width:20ch;height:5lh;padding:10px;color:#000}\
                  terminal::selection{background:#00ff00}</style>\
                  <terminal id=t></terminal><terminal id=p style='height:2lh'></terminal>\
-                 <script type=preload>__apps.contextBridge.exposeInMainWorld('create', options => new __apps.terminal.Session(options));</script>\
+                 <script type=preload>__omapp.contextBridge.exposeInMainWorld('create', options => new __omapp.terminal.Session(options));</script>\
                  <script>globalThis.el = document.getElementById('t'); globalThis.t = create({ manual: true }); el.session = t;\
                  globalThis.events = []; t.addEventListener('resize', () => events.push('resize'));\
                  globalThis.p = create({ command: ['/bin/sh', '-c', 'printf \"in $PWD\"; sleep 9'], cwd: '/' });\

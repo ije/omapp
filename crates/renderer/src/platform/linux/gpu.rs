@@ -232,11 +232,11 @@ impl Gpu {
     let flag = lost.clone();
     device.set_device_lost_callback(move |why, message| {
       if why != wgpu::DeviceLostReason::Destroyed {
-        eprintln!("apps: the GPU was lost: {message}");
+        eprintln!("omapp: the GPU was lost: {message}");
         flag.store(true, Relaxed);
       }
     });
-    device.on_uncaptured_error(Arc::new(|error| eprintln!("apps: GPU error: {error}")));
+    device.on_uncaptured_error(Arc::new(|error| eprintln!("omapp: GPU error: {error}")));
     let surfaces = (device.features()).contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
     super::SURFACES.store(surfaces, Relaxed);
     let sampled = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
@@ -567,7 +567,7 @@ impl Renderer {
         Ok(()) => (Drawn::Again, failed("The GPU was lost")),
         Err(error) => {
           if self.failures.0 == 0 {
-            eprintln!("apps: the GPU can't recover: {error:#}");
+            eprintln!("omapp: the GPU can't recover: {error:#}");
           }
           (self.wait(), failed("The GPU was lost"))
         }
@@ -639,7 +639,7 @@ impl Renderer {
       Ok(reads) => reads,
       Err(error) => {
         if self.failures.0 == 0 {
-          eprintln!("apps: drawing failed: {error:#}");
+          eprintln!("omapp: drawing failed: {error:#}");
         }
         // Queue writes wait for a submit, which also releases them when the frame fails.
         self.frame.clear_pool(&mut self.pool);
@@ -658,7 +658,7 @@ impl Renderer {
     for (key, size, buffer) in shots {
       match self.read(buffer, size) {
         Ok((size, pixels)) => snapshots.push(crate::Snapshot { key, size, pixels }),
-        Err(error) => eprintln!("apps: failed to read a layer: {error:#}"),
+        Err(error) => eprintln!("omapp: failed to read a layer: {error:#}"),
       }
     }
     (Drawn::Shown, read.map(|buffer| self.read(buffer?, size)))

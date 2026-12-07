@@ -107,42 +107,42 @@ impl Drop for WakeOnDrop {
 pub(crate) type Source = (&'static str, fn() -> &'static str);
 
 const NODE_SCRIPTS: [Source; 15] = [
-  ("apps:ffi", || js!("node/ffi.js")),
-  ("apps:sqlite", || js!("node/sqlite.js")),
-  ("apps:events", || js!("events.js")),
-  ("apps:child_process", || js!("node/child_process.js")),
-  ("apps:serve", || js!("web/serve.js")),
-  ("apps:node", || js!("node/index.js")),
-  ("apps:node-streams", || js!("node/stream.js")),
-  ("apps:node-io", || js!("node/io.js")),
-  ("apps:node-http", || js!("node/http.js")),
+  ("omapp:ffi", || js!("node/ffi.js")),
+  ("omapp:sqlite", || js!("node/sqlite.js")),
+  ("omapp:events", || js!("events.js")),
+  ("omapp:child_process", || js!("node/child_process.js")),
+  ("omapp:serve", || js!("web/serve.js")),
+  ("omapp:node", || js!("node/index.js")),
+  ("omapp:node-streams", || js!("node/stream.js")),
+  ("omapp:node-io", || js!("node/io.js")),
+  ("omapp:node-http", || js!("node/http.js")),
   ("node:https", || js!("node/https.js")),
-  ("apps:net", || js!("node/net.js")),
-  ("apps:pty", || js!("node/pty.js")),
-  ("apps:node-compat", || js!("node/compat.js")),
-  ("apps:browser", || js!("browser.js")),
-  ("apps:electron", || js!("electron.js")),
+  ("omapp:net", || js!("node/net.js")),
+  ("omapp:pty", || js!("node/pty.js")),
+  ("omapp:node-compat", || js!("node/compat.js")),
+  ("omapp:browser", || js!("browser.js")),
+  ("omapp:electron", || js!("electron.js")),
 ];
 const WEB_SCRIPTS: [Source; 11] = [
-  ("apps:streams", || js!("web/streams.js")),
-  ("apps:crypto", || js!("web/crypto.js")),
-  ("apps:web", || js!("web/index.js")),
-  ("apps:platform", || js!("web/platform.js")),
-  ("apps:bridge", || js!("bridge.js")),
-  ("apps:worker", || js!("web/worker.js")),
-  ("apps:browser-environment", || js!("web/environment.js")),
-  ("apps:inspect", || js!("inspect.js")),
-  ("apps:bootstrap", || js!("bootstrap.js")),
-  ("apps:wasm", || js!("web/wasm.js")),
-  ("apps:file-system", || js!("web/file_system.js")),
+  ("omapp:streams", || js!("web/streams.js")),
+  ("omapp:crypto", || js!("web/crypto.js")),
+  ("omapp:web", || js!("web/index.js")),
+  ("omapp:platform", || js!("web/platform.js")),
+  ("omapp:bridge", || js!("bridge.js")),
+  ("omapp:worker", || js!("web/worker.js")),
+  ("omapp:browser-environment", || js!("web/environment.js")),
+  ("omapp:inspect", || js!("inspect.js")),
+  ("omapp:bootstrap", || js!("bootstrap.js")),
+  ("omapp:wasm", || js!("web/wasm.js")),
+  ("omapp:file-system", || js!("web/file_system.js")),
 ];
 const PAGE_SCRIPTS: [Source; 3] = [
-  ("apps:typed-om", || js!("typed_om.js")),
-  ("apps:gpu", || js!("web/gpu.js")),
-  ("apps:dom", || js!("dom.js")),
+  ("omapp:typed-om", || js!("typed_om.js")),
+  ("omapp:gpu", || js!("web/gpu.js")),
+  ("omapp:dom", || js!("dom.js")),
 ];
 
-pub const RUNTIME_SCRIPTS: &str = env!("APPS_RUNTIME_SCRIPTS");
+pub const RUNTIME_SCRIPTS: &str = env!("OMAPP_RUNTIME_SCRIPTS");
 
 pub fn runtime_scripts() -> impl Iterator<Item = (&'static str, &'static str)> {
   NODE_SCRIPTS
@@ -308,7 +308,7 @@ pub fn library_name(platform: &str) -> Result<&'static str> {
   }
 }
 
-// Keep module code outside the loader scope to hide internals such as `compile`. Expose only `$appsDefine`.
+// Keep module code outside the loader scope to hide internals such as `compile`. Expose only `$omappDefine`.
 pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String {
   let app = files.get("app.js").map_or("", String::as_str);
   if execute && app.starts_with(aot::AOT_PREFIX) {
@@ -318,7 +318,7 @@ pub fn script_source(files: &BBTreeMap<String, String>, execute: bool) -> String
   let mut source = String::with_capacity(modules.len() + app.len() + 64);
   source.push_str("(()=>{");
   source.push_str(modules);
-  source.push_str("})()(($appsDefine)=>{\n");
+  source.push_str("})()(($omappDefine)=>{\n");
   source.push_str(app);
   source.push_str(if execute { "\n},true);" } else { "\n},false);" });
   source
@@ -347,11 +347,11 @@ pub fn library_path(executable: &Path, platform: &str) -> Result<PathBuf> {
       .find(|path| path.is_file())
       .context("The app's JavaScriptCore library is missing");
   }
-  if let Some(path) = std::env::var_os("APPS_JSC_LIBRARY") {
+  if let Some(path) = std::env::var_os("OMAPP_JSC_LIBRARY") {
     let path = PathBuf::from(path);
     anyhow::ensure!(
       path.is_file(),
-      "APPS_JSC_LIBRARY needs a standalone library file: {}",
+      "OMAPP_JSC_LIBRARY needs a standalone library file: {}",
       path.display()
     );
     return Ok(path.canonicalize()?);
@@ -361,14 +361,14 @@ pub fn library_path(executable: &Path, platform: &str) -> Result<PathBuf> {
     candidates.push(directory.join("../Frameworks").join(name));
   }
   candidates.push(directory.join(name));
-  candidates.push(Path::new(env!("APPS_JSC_BUILD_DIR")).join(name));
+  candidates.push(Path::new(env!("OMAPP_JSC_BUILD_DIR")).join(name));
   for path in &candidates {
     if path.is_file() {
       return Ok(path.canonicalize()?);
     }
   }
   bail!(
-    "Bun JavaScriptCore is unavailable. Run bash scripts/build-jsc.sh, or set APPS_JSC_LIBRARY to its shared library. Searched: {}",
+    "Bun JavaScriptCore is unavailable. Run bash scripts/build-jsc.sh, or set OMAPP_JSC_LIBRARY to its shared library. Searched: {}",
     candidates
       .iter()
       .map(|path| path.display().to_string())
@@ -688,7 +688,7 @@ impl JavaScriptCore {
     self.ticks.set((busy, ticks));
     let over = f64::from(ticks) * PAGE_TICK >= PAGE_LIMIT as f64;
     if over {
-      eprintln!("apps: stopped a page script that ran for more than {PAGE_LIMIT} seconds");
+      eprintln!("omapp: stopped a page script that ran for more than {PAGE_LIMIT} seconds");
     }
     over
   }
@@ -845,7 +845,7 @@ impl JavaScriptCore {
     let count = scripts.list.len();
     let node = NODE_SCRIPTS.into_iter().filter(|_| node);
     for (url, source) in WEB_SCRIPTS.into_iter().chain(PAGE_SCRIPTS).chain(node) {
-      if (webgpu || url != "apps:gpu") && !scripts.list.iter().any(|script| script.url == url) {
+      if (webgpu || url != "omapp:gpu") && !scripts.list.iter().any(|script| script.url == url) {
         scripts.list.push(Script {
           url,
           source: source(),
@@ -859,7 +859,7 @@ impl JavaScriptCore {
     scripts.building = true;
     drop(scripts);
     let _ = std::thread::Builder::new()
-      .name("apps-bytecode".into())
+      .name("omapp-bytecode".into())
       .spawn(build_bytecode);
   }
 }
@@ -886,7 +886,7 @@ fn runtime_bytecode(url: &'static str, source: &'static str) -> &'static [u8] {
   };
   if build {
     let _ = std::thread::Builder::new()
-      .name("apps-bytecode".into())
+      .name("omapp-bytecode".into())
       .spawn(build_bytecode);
   }
   bytecode
@@ -938,7 +938,7 @@ pub fn bytecode<'a>(
   Ok(bytecode)
 }
 
-// `apps run` keeps the bytecode of the runtime scripts in a file: a magic, the hash of these scripts, the build ID
+// `omapp run` keeps the bytecode of the runtime scripts in a file: a magic, the hash of these scripts, the build ID
 // of the JSC library, a CRC of the rest, then for each script in list order its size as 8 bytes and its bytecode,
 // padded to 8 bytes. JSC doesn't check bytecode, so a bad file would crash.
 const CACHE_MAGIC: &[u8; 8] = b"APPSBC2\0";
@@ -1323,7 +1323,7 @@ mod tests {
     assert!(
       bytecode
         .iter()
-        .any(|(name, data)| *name == "apps:web" && !data.is_empty())
+        .any(|(name, data)| *name == "omapp:web" && !data.is_empty())
     );
     assert!(
       bytecode

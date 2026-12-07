@@ -94,7 +94,7 @@ pub(crate) fn on_exit(child: Exit, done: impl FnOnce() + Send + 'static) -> std:
     }
   }
   std::thread::Builder::new()
-    .name("apps-exit".into())
+    .name("omapp-exit".into())
     .spawn(move || {
       // WNOWAIT keeps the zombie, so the PID cannot be reused while this waits.
       #[cfg(unix)]
@@ -400,7 +400,7 @@ pub(crate) fn blocking(job: impl FnOnce() + Send + 'static) -> std::io::Result<(
   }
   if pool.idle < pool.jobs.len() && pool.threads < pool.size {
     let spawned = std::thread::Builder::new()
-      .name("apps-pool".into())
+      .name("omapp-pool".into())
       .spawn(|| {
         let mut pool = POOL
           .lock()
@@ -878,7 +878,7 @@ impl State {
               libc::fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK);
             }
             std::thread::Builder::new()
-              .name("apps-signal".into())
+              .name("omapp-signal".into())
               .spawn(move || {
                 let mut byte = 0u8;
                 loop {

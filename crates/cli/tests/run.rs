@@ -6,10 +6,10 @@ fn reports_defaults_and_rejects_invalid_arguments() {
   for (args, expected) in [
     (
       vec!["--help"],
-      "apps run [entry] [--watch|-W] [--devtools|-D]",
+      "omapp run [entry] [--watch|-W] [--devtools|-D]",
     ),
     (vec!["run", "--help"], "Watching is off by default"),
-    (vec!["build", "--help"], "apps build [entry]"),
+    (vec!["build", "--help"], "omapp build [entry]"),
     (vec!["run"], "No entry found"),
     (vec!["build"], "No entry found"),
     (vec!["dev"], "Unknown command: dev"),
@@ -27,7 +27,7 @@ fn reports_defaults_and_rejects_invalid_arguments() {
       "Unexpected argument: two.js",
     ),
   ] {
-    let output = Command::new(env!("CARGO_BIN_EXE_apps"))
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
       .args(&args)
       .current_dir(directory.path())
       .output()
@@ -38,7 +38,7 @@ fn reports_defaults_and_rejects_invalid_arguments() {
       String::from_utf8_lossy(&output.stderr)
     );
     assert!(text.contains(expected), "{args:?}: {text}");
-    assert!(!text.contains("apps check"));
+    assert!(!text.contains("omapp check"));
     assert_eq!(
       output.status.success(),
       args.contains(&"--help") && args[0] != "check"
@@ -70,7 +70,7 @@ mod process {
       let root = directory.path().canonicalize().unwrap().join("project");
       fs::create_dir(&root).unwrap();
       let runtime = directory.path().join("runtime");
-      fs::write(&runtime, "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\nexit \"${APPS_RUN_EXIT:-0}\"\n").unwrap();
+      fs::write(&runtime, "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexit \"${OMAPP_RUN_EXIT:-0}\"\n").unwrap();
       fs::set_permissions(runtime, fs::Permissions::from_mode(0o755)).unwrap();
       Self {
         directory,
@@ -80,13 +80,16 @@ mod process {
     }
 
     fn command(&self) -> Command {
-      let mut command = Command::new(env!("CARGO_BIN_EXE_apps"));
+      let mut command = Command::new(env!("CARGO_BIN_EXE_omapp"));
       command
         .arg("run")
         .current_dir(&self.root)
-        .env("APPS_RUNTIME", self.directory.path().join("runtime"))
-        .env("APPS_RUN_BUNDLE", self.directory.path().join("bundle.json"))
-        .env("APPS_RUN_LOG", self.directory.path().join("launches"));
+        .env("OMAPP_RUNTIME", self.directory.path().join("runtime"))
+        .env(
+          "OMAPP_RUN_BUNDLE",
+          self.directory.path().join("bundle.json"),
+        )
+        .env("OMAPP_RUN_LOG", self.directory.path().join("launches"));
       command
     }
 
@@ -156,7 +159,7 @@ mod process {
       String::from_utf8_lossy(&output.stderr)
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("watching"));
-    let bundle: apps_runtime::bundle::Bundle =
+    let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files["app.js"].contains("42"));
     assert!(bundle.files["app.js"].contains("\"map\":"));
@@ -174,7 +177,7 @@ mod process {
       let output = app
         .command()
         .args(args)
-        .env("APPS_RUN_EXIT", "7")
+        .env("OMAPP_RUN_EXIT", "7")
         .output()
         .unwrap();
       assert_eq!(
@@ -200,7 +203,7 @@ mod process {
     // Like the devtools library: reuse the saved port and token, or save new ones.
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > /dev/null\nprintf '%s %s\\n' \"$*\" \"$(cat \"$APPS_DEVTOOLS_MCP_FILE\" 2>/dev/null)\" >> \"$APPS_RUN_LOG\"\nprintf '4242 token' > \"$APPS_DEVTOOLS_MCP_FILE\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > /dev/null\nprintf '%s %s\\n' \"$*\" \"$(cat \"$OMAPP_DEVTOOLS_MCP_FILE\" 2>/dev/null)\" >> \"$OMAPP_RUN_LOG\"\nprintf '4242 token' > \"$OMAPP_DEVTOOLS_MCP_FILE\"\n",
     )
     .unwrap();
     let entry = app.root.join("index.js");
@@ -239,7 +242,7 @@ mod process {
     let app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nhead -n 1 > \"$APPS_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$APPS_RUN_LOG\"\n",
+      "#!/bin/sh\nhead -n 1 > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("package.json"), "{}").unwrap();
@@ -271,7 +274,7 @@ mod process {
     )
     .unwrap();
     fs::set_permissions(&app.root, fs::Permissions::from_mode(0o555)).unwrap();
-    let output = app.command().env("APPS_RUNTIME", "../runtime").output();
+    let output = app.command().env("OMAPP_RUNTIME", "../runtime").output();
     fs::set_permissions(&app.root, fs::Permissions::from_mode(0o755)).unwrap();
     let output = output.unwrap();
     assert!(
@@ -279,14 +282,14 @@ mod process {
       "{}",
       String::from_utf8_lossy(&output.stderr)
     );
-    let bundle: apps_runtime::bundle::Bundle =
+    let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     let app_js = &bundle.files["app.js"];
     assert!(app_js.is_ascii());
     let module: serde_json::Value = serde_json::from_str(
       app_js
         .trim_end()
-        .strip_prefix("$appsDefine(")
+        .strip_prefix("$omappDefine(")
         .and_then(|source| source.strip_suffix(");"))
         .unwrap(),
     )
@@ -363,7 +366,7 @@ mod process {
     let reloads = app.directory.path().join("reloads");
     fs::write(
             app.directory.path().join("runtime"),
-            "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\nexec cat <&$fd > \"$APPS_RUN_RELOADS\"\n",
+            "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexec cat <&$fd > \"$OMAPP_RUN_RELOADS\"\n",
         )
         .unwrap();
     let entry = app.root.join("index.js");
@@ -391,7 +394,7 @@ mod process {
       app
         .command()
         .arg("--watch")
-        .env("APPS_RUN_RELOADS", &reloads)
+        .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
         .unwrap(),
@@ -462,7 +465,7 @@ mod process {
     let reloads = app.directory.path().join("reloads");
     fs::write(
             app.directory.path().join("runtime"),
-            "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\nexec cat <&$fd > \"$APPS_RUN_RELOADS\"\n",
+            "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexec cat <&$fd > \"$OMAPP_RUN_RELOADS\"\n",
         )
         .unwrap();
     fs::write(
@@ -488,7 +491,7 @@ mod process {
       app
         .command()
         .arg("--watch")
-        .env("APPS_RUN_RELOADS", &reloads)
+        .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
         .unwrap(),
@@ -523,7 +526,7 @@ mod process {
     let app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\ncat <&3 >> \"$APPS_RUN_LOG\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\ncat <&3 >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
@@ -545,7 +548,7 @@ mod process {
       .unwrap();
     assert!(status.success());
     assert_eq!(app.launches(), "inherited\n");
-    let bundle: apps_runtime::bundle::Bundle =
+    let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files["app.js"].contains("console.log(1)"));
   }
@@ -556,7 +559,7 @@ mod process {
     let reloads = app.directory.path().join("reloads");
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$APPS_DEV_BUNDLE\" >> \"$APPS_RUN_LOG\"\nexec cat <&$fd > \"$APPS_RUN_RELOADS\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$OMAPP_DEV_BUNDLE\" >> \"$OMAPP_RUN_LOG\"\nexec cat <&$fd > \"$OMAPP_RUN_RELOADS\"\n",
     )
     .unwrap();
     fs::write(
@@ -580,7 +583,7 @@ mod process {
       app
         .command()
         .arg("--watch")
-        .env("APPS_RUN_RELOADS", &reloads)
+        .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
         .unwrap(),
@@ -592,7 +595,7 @@ mod process {
       loop {
         let found = fs::read(&path)
           .ok()
-          .and_then(|bytes| serde_json::from_slice::<apps_runtime::bundle::Bundle>(&bytes).ok())
+          .and_then(|bytes| serde_json::from_slice::<omapp_runtime::bundle::Bundle>(&bytes).ok())
           .is_some_and(|bundle| bundle.files.values().any(|code| code.contains(text)));
         if found {
           return;
@@ -615,7 +618,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\n[ -f \"$APPS_RUN_BUNDLE.once\" ] && exec cat <&$fd > /dev/null\ntouch \"$APPS_RUN_BUNDLE.once\"\nhead -n 1 <&$fd > /dev/null\nexit 75\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\n[ -f \"$OMAPP_RUN_BUNDLE.once\" ] && exec cat <&$fd > /dev/null\ntouch \"$OMAPP_RUN_BUNDLE.once\"\nhead -n 1 <&$fd > /dev/null\nexit 75\n",
     )
     .unwrap();
     let main =
@@ -639,7 +642,7 @@ mod process {
     app.wait(1);
     fs::write(app.root.join("page.js"), "console.log('page 2');").unwrap();
     app.wait(2);
-    let bundle: apps_runtime::bundle::Bundle =
+    let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files.values().any(|code| code.contains("page 2")));
   }
@@ -650,7 +653,7 @@ mod process {
     let reloads = app.directory.path().join("reloads");
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\nexec cat <&$fd > \"$APPS_RUN_RELOADS\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexec cat <&$fd > \"$OMAPP_RUN_RELOADS\"\n",
     )
     .unwrap();
     fs::write(
@@ -674,7 +677,7 @@ mod process {
       app
         .command()
         .arg("--watch")
-        .env("APPS_RUN_RELOADS", &reloads)
+        .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
         .unwrap(),
@@ -706,7 +709,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$APPS_RUN_LOG\"\nexit 75\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexit 75\n",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
@@ -724,11 +727,11 @@ mod process {
   }
 
   #[test]
-  fn dev_apps_read_the_terminal_on_stdin() {
+  fn dev_omapp_read_the_terminal_on_stdin() {
     let app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nread line\nprintf '%s\\n' \"$line\" >> \"$APPS_RUN_LOG\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nread line\nprintf '%s\\n' \"$line\" >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
@@ -736,7 +739,7 @@ mod process {
     child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
     assert!(child.wait().unwrap().success());
     assert_eq!(app.launches(), "hello\n");
-    let bundle: apps_runtime::bundle::Bundle =
+    let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files["app.js"].contains("console.log(1)"));
   }
@@ -787,7 +790,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nprintf '%s\\n' \"$$\" >> \"$APPS_RUN_LOG\"\nexec sleep 30\n",
+      "#!/bin/sh\nprintf '%s\\n' \"$$\" >> \"$OMAPP_RUN_LOG\"\nexec sleep 30\n",
     )
     .unwrap();
     fs::write(
@@ -801,12 +804,12 @@ mod process {
   }
 
   #[test]
-  fn only_watch_restarts_running_apps_and_interrupt_stops_children() {
+  fn only_watch_restarts_running_omapp_and_interrupt_stops_children() {
     for watch in [false, true] {
       let mut app = App::new();
       fs::write(
                 app.directory.path().join("runtime"),
-                "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nprintf '%s\\n' \"$$\" >> \"$APPS_RUN_LOG\"\nexec sleep 30\n",
+                "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$$\" >> \"$OMAPP_RUN_LOG\"\nexec sleep 30\n",
             )
             .unwrap();
       let entry = app.root.join("index.js");
@@ -847,7 +850,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$APPS_RUN_BUNDLE\"\nsleep 30 &\nprintf '%s\\n' \"$!\" >> \"$APPS_RUN_LOG\"\nexec sleep 30\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nsleep 30 &\nprintf '%s\\n' \"$!\" >> \"$OMAPP_RUN_LOG\"\nexec sleep 30\n",
     )
     .unwrap();
     let entry = app.root.join("index.js");

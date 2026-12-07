@@ -1,6 +1,6 @@
-use pierre_apps::{BrowserWindow, WindowOptions, app};
+use omapp::{BrowserWindow, WindowOptions, app};
 
-fn main() -> pierre_apps::Result<()> {
+fn main() -> omapp::Result<()> {
   app::run(|app| {
     app.handle("greet", |_window, args| {
       let name = args.first().and_then(|arg| arg.as_str()).unwrap_or("world");

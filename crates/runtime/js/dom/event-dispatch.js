@@ -205,8 +205,8 @@ const report = error => {
 };
 globalThis.reportError = report;
 // In a page worker, an error that the worker does not handle goes on to its `Worker` object.
-const escalate = globalThis.__appsReport?.(report);
-delete globalThis.__appsReport;
+const escalate = globalThis.__omappReport?.(report);
+delete globalThis.__omappReport;
 // Before the first frame, the page has no boxes until a layout runs.
 const laidOut = () => {
   layout();

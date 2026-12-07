@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{
@@ -9,7 +9,7 @@ use std::{
 
 #[test]
 fn editor_selection_keyboard_and_input_events() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -56,7 +56,7 @@ fn editor_selection_keyboard_and_input_events() {
 
 #[test]
 fn page_text_selection_respects_user_select() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(1, Page {
         doc: Document::parse("<html><body><p id='first'>alpha beta</p><p id='blocked' style='user-select:none'>hidden<span id='override' style='user-select:text'>visible</span></p><p id='last'>gamma delta</p><p id='all' style='user-select:all'>whole <span>group</span></p><p id='alias' style='-webkit-user-select:none'>alias</p><button>button</button></body></html>"),
@@ -76,11 +76,11 @@ fn page_text_selection_respects_user_select() {
         const selected=getSelection();
         let hit=first;
         document.caretRangeFromPoint=x=>{const range=document.createRange();range.setStart(hit,x);return range};
-        const pointer=(type,node,x,extra={})=>{hit=node;__appsDispatch(type,[node._id],{pointerId:1,clientX:x,clientY:0,buttons:type==='pointerup'?0:1,...extra})};
+        const pointer=(type,node,x,extra={})=>{hit=node;__omappDispatch(type,[node._id],{pointerId:1,clientX:x,clientY:0,buttons:type==='pointerup'?0:1,...extra})};
         pointer('pointerdown',first,1);pointer('pointerup',first,5);
         assert(selected.toString()==='lpha','Plain text drag');
-        assert(__appsClipboard('copy')==='lpha','Plain text copy');
-        assert(__appsEditing()===null,'Plain text does not become editable');
+        assert(__omappClipboard('copy')==='lpha','Plain text copy');
+        assert(__omappEditing()===null,'Plain text does not become editable');
         pointer('pointerdown',first,7,{detail:2});pointer('pointerup',first,7);
         assert(selected.toString()==='beta','Plain text double click');
         pointer('pointerdown',first,7,{detail:3});pointer('pointerup',first,7);
@@ -113,7 +113,7 @@ fn page_text_selection_respects_user_select() {
         first.parentElement.addEventListener('selectstart',e=>e.preventDefault(),{once:true});
         pointer('pointerdown',first,7);pointer('pointerup',last,5);
         assert(selected.toString()==='alpha','Canceled selectstart preserves selection');
-        __appsDispatch('keydown',[],{key:'a',...(navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true})});
+        __omappDispatch('keydown',[],{key:'a',...(navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true})});
         assert(selected.toString()==='alpha beta\n\nvisible\n\ngamma delta\n\nwhole group','Select all excludes none and controls');
         const host=document.createElement('div');host.style.userSelect='none';document.body.append(host);
         const shadow=host.attachShadow({mode:'open'});shadow.innerHTML='<p>shadow hidden</p><p style="user-select:text">shadow visible</p>';
@@ -134,7 +134,7 @@ fn page_text_selection_respects_user_select() {
 
 #[test]
 fn selection_paint_ranges_and_native_text_offsets() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -167,7 +167,7 @@ fn selection_paint_ranges_and_native_text_offsets() {
   assert_eq!(
     engine
       .eval(
-        "JSON.stringify([__appsEditing().start,__appsEditing().end])",
+        "JSON.stringify([__omappEditing().start,__omappEditing().end])",
         "test"
       )
       .unwrap(),
@@ -184,7 +184,7 @@ fn selection_paint_ranges_and_native_text_offsets() {
       .is_empty()
   );
   engine
-    .eval("getSelection().collapse(c,1);__appsInput('x')", "test")
+    .eval("getSelection().collapse(c,1);__omappInput('x')", "test")
     .unwrap();
   assert_eq!(
     engine.eval("editor.textContent", "test").unwrap(),
@@ -288,7 +288,7 @@ fn empty_selection_fragments_are_not_carets() {
 #[test]
 fn native_ranges_respect_element_boundaries_and_utf16_offsets() {
   let mut doc = Document::parse("<div><span>A😀</span><b>BC</b><i>文D</i><em>outside</em></div>");
-  let mut state = apps_runtime::render::PageState::default();
+  let mut state = omapp_runtime::render::PageState::default();
   let parent = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
   let children = doc.nodes[parent].children.clone();
   let text: Vec<_> = children
@@ -314,7 +314,7 @@ fn native_ranges_respect_element_boundaries_and_utf16_offsets() {
       serde_json::json!([[text[1], 1, 2]]),
     ),
   ] {
-    let actual = apps_runtime::dom_call(
+    let actual = omapp_runtime::dom_call(
       "dom.rangeNodes",
       &serde_json::json!(bounds),
       &mut doc,
@@ -331,7 +331,7 @@ fn caret_hit_testing_uses_the_nearest_visible_text() {
   let mut doc = Document::parse(
     "<html><body><div contenteditable><span>first</span><span>second</span><span style='visibility:hidden'>hidden</span></div></body></html>",
   );
-  let mut state = apps_runtime::render::PageState::default();
+  let mut state = omapp_runtime::render::PageState::default();
   for (id, node) in doc.nodes.iter().enumerate() {
     let text = if node.tag == "span" {
       &doc.nodes[node.children[0]].text
@@ -356,7 +356,7 @@ fn caret_hit_testing_uses_the_nearest_visible_text() {
     ([90, 80], Some("second")),
     ([-1, 10], None),
   ] {
-    let actual = apps_runtime::dom_call(
+    let actual = omapp_runtime::dom_call(
       "dom.hitTest",
       &serde_json::json!([point[0], point[1], true, true]),
       &mut doc,
@@ -375,7 +375,7 @@ fn caret_hit_testing_uses_the_nearest_visible_text() {
 
 #[test]
 fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(1, Page {
         doc: Document::parse("<html><body><div id=a contenteditable>ab</div><div id=b contenteditable><p>one</p><p>two <i>it</i></p></div><div id=c contenteditable>x <b id=cb>bold</b></div><div id=e contenteditable>one <b id=eb>twZo</b> three</div><div id=g contenteditable>x <b>bold</b> rest</div><div id=h contenteditable><p>one</p><p>two</p></div><div id=k contenteditable>start</div><div id=m contenteditable><p>a <b>b</b></p><p>c <i>d</i></p></div><div id=n contenteditable><p id=n0>alpha one</p><p>beta</p><p>gamma</p></div><div id=r contenteditable><p>one</p><p>two</p></div><div id=t contenteditable><p>bee</p></div><div id=q contenteditable>\n<p>one</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n</div></body></html>"),
@@ -389,8 +389,8 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
   .unwrap();
   engine.eval(r#"
         const assert=(value,message)=>{if(!value)throw Error(message)};
-        const $=id=>document.getElementById(id), s=getSelection(), key=nativeKey=>__appsDispatch('keydown',[],{nativeKey});
-        const steps=(el,list)=>list.map(step=>{if(step.length===1)__appsInput(step);else key(step);return el.innerHTML;}).join('|');
+        const $=id=>document.getElementById(id), s=getSelection(), key=nativeKey=>__omappDispatch('keydown',[],{nativeKey});
+        const steps=(el,list)=>list.map(step=>{if(step.length===1)__omappInput(step);else key(step);return el.innerHTML;}).join('|');
         $('a').focus();s.collapse($('a').firstChild,2);
         let got=steps($('a'),[' ',' ','c',' ','backspace','backspace']);
         assert(got==='ab&nbsp;|ab&nbsp;&nbsp;|ab&nbsp; c|ab&nbsp; c&nbsp;|ab&nbsp; c|ab&nbsp;&nbsp;','Spaces: '+got);
@@ -404,12 +404,12 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
         assert(got==='one <b id="eb">twZ</b>&nbsp;three|one <b id="eb">twZ</b><div>&nbsp;three</div>|one <b id="eb">twZ</b><div><b>m</b> three</div>','Typing style after Enter: '+got);
         key('left');key('left');
         assert(s.focusNode===$('eb').firstChild&&s.focusOffset===3,'Left crosses to the previous block');
-        __appsDispatch('keydown',[],{nativeKey:'a',...(navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true})});__appsInput('n');
+        __omappDispatch('keydown',[],{nativeKey:'a',...(navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true})});__omappInput('n');
         assert($('e').innerHTML==='n','Typing over a selection across blocks: '+$('e').innerHTML);
         $('g').focus();s.collapse($('g').querySelector('b').firstChild,4);
         got=steps($('g'),['enter','n','backspace','backspace']);
         assert(got==='x <b>bold</b><div> rest</div>|x <b>bold</b><div>nrest</div>|x <b>bold</b><div>rest</div>|x <b>bold</b>rest','Enter moves no formatting into text after it: '+got);
-        const primary=navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true}, undo=shiftKey=>__appsDispatch('keydown',[],{nativeKey:'z',shiftKey,...primary});
+        const primary=navigator.platform.includes('Mac')?{metaKey:true}:{ctrlKey:true}, undo=shiftKey=>__omappDispatch('keydown',[],{nativeKey:'z',shiftKey,...primary});
         $('h').focus();s.collapse($('h').lastChild.firstChild,0);key('backspace');undo(false);
         assert($('h').innerHTML==='<p>one</p><p>two</p>','Undo splits joined blocks again: '+$('h').innerHTML);
         undo(true);
@@ -418,22 +418,22 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
         assert($('k').innerHTML==='start','Undo after spaces that became no-break spaces: '+$('k').innerHTML);
         undo(true);
         assert($('k').innerHTML==='start hi&nbsp;','Redo after spaces: '+$('k').innerHTML);
-        $('m').focus();s.setBaseAndExtent($('m').firstChild.firstChild,0,$('m').querySelector('i').firstChild,1);__appsInput('Z');
+        $('m').focus();s.setBaseAndExtent($('m').firstChild.firstChild,0,$('m').querySelector('i').firstChild,1);__omappInput('Z');
         assert($('m').innerHTML==='<p>Z</p>','A delete removes the inline elements it empties: '+$('m').innerHTML);
         const n0=$('n0'), word=new Range();word.setStart(n0.firstChild,6);word.setEnd(n0.firstChild,9);
-        $('n').focus();s.collapse(n0.firstChild,5);__appsInput('X');
+        $('n').focus();s.collapse(n0.firstChild,5);__omappInput('X');
         const added=document.createElement('p');added.textContent='page';$('n').prepend(added);$('n').lastChild.remove();
         undo(false);
         assert($('n').innerHTML==='<p>page</p><p id="n0">alpha one</p><p>beta</p>'&&$('n').children[1]===n0&&word.toString()==='one','Undo keeps nodes, ranges and page changes: '+$('n').innerHTML+' '+word);
-        s.collapse(n0.firstChild,9);__appsInput('Y');key('enter');__appsInput('y');key('backspace');
+        s.collapse(n0.firstChild,9);__omappInput('Y');key('enter');__omappInput('y');key('backspace');
         assert($('n').innerHTML.startsWith('<p>page</p><p id="n0">alpha oneY</p><p><br></p>'),'Backspace leaves an empty line its <br>: '+$('n').innerHTML);
         $('q').focus();s.collapse($('q').querySelector('blockquote p').firstChild,0);key('backspace');
         assert($('q').innerHTML==='\n<p>onetwo</p>\n','A join leaves no container with only spaces: '+JSON.stringify($('q').innerHTML));
         $('r').focus();s.collapse($('r').lastChild.firstChild,0);key('backspace');$('r').firstChild.firstChild.data='oneTWO';undo(false);
         assert($('r').innerHTML==='<p>oneTWO</p>','An undo that the page broke changes nothing: '+$('r').innerHTML);
-        s.collapse($('r').firstChild.firstChild,0);__appsInput('x',0,0,true);__appsInput('',0,1,true);__appsFinishComposition();
+        s.collapse($('r').firstChild.firstChild,0);__omappInput('x',0,0,true);__omappInput('',0,1,true);__omappFinishComposition();
         $('r').append(document.createElement('hr'));
-        $('t').focus();s.collapse($('t').firstChild.firstChild,3);__appsInput('X');undo(false);
+        $('t').focus();s.collapse($('t').firstChild.firstChild,3);__omappInput('X');undo(false);
         assert($('t').innerHTML==='<p>bee</p>'&&$('r').lastChild.localName==='hr','A canceled composition leaves no open step: '+$('t').innerHTML+$('r').innerHTML);
     "#, "contenteditable-editing").unwrap();
 }

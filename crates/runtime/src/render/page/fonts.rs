@@ -160,7 +160,7 @@ impl PageState {
               }
               .and_then(|bytes| self.add_font(family, bytes, rules.clone(), index));
               if let Err(error) = &result {
-                eprintln!("apps: @font-face {family}: {error}");
+                eprintln!("omapp: @font-face {family}: {error}");
               }
               let name = result.ok();
               self.fonts.files.insert(value.clone(), name.clone());
@@ -243,7 +243,7 @@ impl PageState {
       Some(b"wOFF" | b"wOF2") => {
         #[allow(improper_ctypes)]
         unsafe extern "C" {
-          fn apps_font_sfnt(
+          fn omapp_font_sfnt(
             bytes: *const u8,
             length: usize,
             allocate: extern "C" fn(&mut Vec<u8>, usize) -> *mut u8,
@@ -259,7 +259,7 @@ impl PageState {
         }
         let mut font = Vec::new();
         ensure!(
-          unsafe { apps_font_sfnt(bytes.as_ptr(), bytes.len(), allocate, &mut font) },
+          unsafe { omapp_font_sfnt(bytes.as_ptr(), bytes.len(), allocate, &mut font) },
           "Invalid or too large WOFF font"
         );
         font
@@ -383,7 +383,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system.clone());
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("apps:///index.html").ok();
+    state.base = url::Url::parse("omapp:///index.html").ok();
     let load = |doc: &mut Document, state: &mut PageState| {
       state.restyle(doc, [800., 600.]);
       (state.load_fonts(doc, &assets), state.font_faces())
@@ -463,7 +463,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system.clone());
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("apps:///index.html").ok();
+    state.base = url::Url::parse("omapp:///index.html").ok();
     state.restyle(&mut doc, [800., 600.]);
     state.load_fonts(&doc, &assets);
     for (weight, width) in [(100, 7.5), (500, 7.5), (600, 15.), (700, 15.)] {
@@ -497,7 +497,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system);
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("apps:///index.html").ok();
+    state.base = url::Url::parse("omapp:///index.html").ok();
     state.restyle(&mut doc, [800., 600.]);
     state.load_fonts(&doc, &assets);
     let style = doc

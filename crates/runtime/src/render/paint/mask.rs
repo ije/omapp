@@ -128,7 +128,7 @@ pub(crate) fn mask(
                 }
                 let source = match (&shapes, layers) {
                     (Some(shape), Some(layers)) => format!(
-                        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><defs><clipPath id=\"apps-clip\">{shape}</clipPath></defs><g clip-path=\"url(#apps-clip)\">{layers}</g></svg>"
+                        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><defs><clipPath id=\"omapp-clip\">{shape}</clipPath></defs><g clip-path=\"url(#omapp-clip)\">{layers}</g></svg>"
                     ),
                     (Some(shape), None) => format!(
                         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">{shape}</svg>"
@@ -140,7 +140,7 @@ pub(crate) fn mask(
                 };
                 let mut options = super::super::raster::svg::svg_options(false);
                 options.image_href_resolver.resolve_string = Box::new(move |href, _| {
-                    kinds.get(href.strip_prefix("apps-mask:")?.parse::<usize>().ok()?)?.clone()
+                    kinds.get(href.strip_prefix("omapp-mask:")?.parse::<usize>().ok()?)?.clone()
                 });
                 match usvg::Tree::from_str(&source, &options)
                     .map_err(anyhow::Error::from)
@@ -152,7 +152,7 @@ pub(crate) fn mask(
                     Ok(image) => Some(image),
                     // Keep the failure too, or every paint builds and reports the same mask again.
                     Err(error) => {
-                        eprintln!("apps: mask: {error}");
+                        eprintln!("omapp: mask: {error}");
                         None
                     }
                 }
@@ -257,7 +257,7 @@ pub(crate) fn mask_svg<'a>(
   scale: f32,
   base: Option<&url::Url>,
   assets: &HashMap<String, std::path::PathBuf>,
-  // The files of the `url()` layers, which the SVG names as `apps-mask:<index>`.
+  // The files of the `url()` layers, which the SVG names as `omapp-mask:<index>`.
   files: &mut Vec<std::path::PathBuf>,
 ) -> Option<String> {
   let [width, height] = border;
@@ -316,7 +316,7 @@ pub(crate) fn mask_svg<'a>(
         [x + origin[0], y + origin[1]],
         [width, height],
         &format!(
-          "<image href=\"apps-mask:{}\" width=\"{tw}\" height=\"{th}\" preserveAspectRatio=\"{aspect}\"/>",
+          "<image href=\"omapp-mask:{}\" width=\"{tw}\" height=\"{th}\" preserveAspectRatio=\"{aspect}\"/>",
           files.len() - 1
         ),
       )
@@ -352,10 +352,10 @@ pub(crate) fn mask_svg<'a>(
     let layer = match pick(&modes, index).trim() == "luminance" {
       true => {
         defs.push_str(&format!(
-          "<mask id=\"apps-light{index}\" {area}>{layer}</mask>"
+          "<mask id=\"omapp-light{index}\" {area}>{layer}</mask>"
         ));
         format!(
-          "<g mask=\"url(#apps-light{index})\"><rect width=\"{width}\" height=\"{height}\"/></g>"
+          "<g mask=\"url(#omapp-light{index})\"><rect width=\"{width}\" height=\"{height}\"/></g>"
         )
       }
       false => layer,
@@ -368,11 +368,11 @@ pub(crate) fn mask_svg<'a>(
       || matches!(op, "" | "add" | "source-over" | "destination-over");
     if boxed {
       defs.push_str(&format!(
-        "<clipPath id=\"apps-box{index}\"><path d=\"{}\"/></clipPath>",
+        "<clipPath id=\"omapp-box{index}\"><path d=\"{}\"/></clipPath>",
         css::value::shape::svg(&outline)
       ));
     }
-    let inside = |layer: &str| format!("<g clip-path=\"url(#apps-box{index})\">{layer}</g>");
+    let inside = |layer: &str| format!("<g clip-path=\"url(#omapp-box{index})\">{layer}</g>");
     let layer = match boxed && over {
       true => inside(&layer),
       false => layer,
@@ -385,10 +385,10 @@ pub(crate) fn mask_svg<'a>(
     // Like Chrome, a layer changes only what its clip covers.
     let kept = (boxed && !over).then(|| {
             defs.push_str(&format!(
-                "<clipPath id=\"apps-rest{index}\"><path clip-rule=\"evenodd\" d=\"M0 0H{width}V{height}H0Z{}\"/></clipPath>",
+                "<clipPath id=\"omapp-rest{index}\"><path clip-rule=\"evenodd\" d=\"M0 0H{width}V{height}H0Z{}\"/></clipPath>",
                 css::value::shape::svg(&outline)
             ));
-            format!("<g clip-path=\"url(#apps-rest{index})\">{under}</g>")
+            format!("<g clip-path=\"url(#omapp-rest{index})\">{under}</g>")
         });
     let joined = match op {
       "clear" => String::new(),
@@ -396,9 +396,9 @@ pub(crate) fn mask_svg<'a>(
       "source-atop" => under,
       "intersect" | "source-in" | "destination-in" => {
         defs.push_str(&format!(
-          "<mask id=\"apps-in{index}\" mask-type=\"alpha\" {area}>{under}</mask>"
+          "<mask id=\"omapp-in{index}\" mask-type=\"alpha\" {area}>{under}</mask>"
         ));
-        format!("<g mask=\"url(#apps-in{index})\">{layer}</g>")
+        format!("<g mask=\"url(#omapp-in{index})\">{layer}</g>")
       }
       op @ ("subtract" | "source-out" | "destination-out" | "exclude" | "xor") => {
         let (layer, under) = match op {
@@ -408,14 +408,14 @@ pub(crate) fn mask_svg<'a>(
         // An inverted alpha mask: white, with the shape drawn black over it.
         let out = |id: &str, shape: &str| {
           format!(
-            "<mask id=\"{id}\" {area}><rect width=\"{width}\" height=\"{height}\" fill=\"#fff\"/><g filter=\"url(#apps-black)\">{shape}</g></mask>"
+            "<mask id=\"{id}\" {area}><rect width=\"{width}\" height=\"{height}\" fill=\"#fff\"/><g filter=\"url(#omapp-black)\">{shape}</g></mask>"
           )
         };
-        defs.push_str(&out(&format!("apps-out{index}"), &under));
-        let mut joined = format!("<g mask=\"url(#apps-out{index})\">{layer}</g>");
+        defs.push_str(&out(&format!("omapp-out{index}"), &under));
+        let mut joined = format!("<g mask=\"url(#omapp-out{index})\">{layer}</g>");
         if matches!(op, "exclude" | "xor") {
-          defs.push_str(&out(&format!("apps-back{index}"), &layer));
-          joined.push_str(&format!("<g mask=\"url(#apps-back{index})\">{under}</g>"));
+          defs.push_str(&out(&format!("omapp-back{index}"), &layer));
+          joined.push_str(&format!("<g mask=\"url(#omapp-back{index})\">{under}</g>"));
         }
         joined
       }
@@ -427,8 +427,8 @@ pub(crate) fn mask_svg<'a>(
     });
   }
   let content = below?;
-  if defs.contains("apps-black") {
-    defs.push_str(&format!("<filter id=\"apps-black\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\"><feColorMatrix values=\"0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0\"/></filter>"));
+  if defs.contains("omapp-black") {
+    defs.push_str(&format!("<filter id=\"omapp-black\" filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\"><feColorMatrix values=\"0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0\"/></filter>"));
   }
   Some(if defs.is_empty() {
     content

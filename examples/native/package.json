@@ -8,8 +8,8 @@
     "./build/Release"
   ],
   "scripts": {
-    "dev": "apps run --watch",
-    "build:app": "apps build",
+    "dev": "omapp run --watch",
+    "build:app": "omapp build",
     "build:native": "node build.mjs"
   }
 }

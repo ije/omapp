@@ -1,5 +1,5 @@
 {
-  "name": "@pierre/apps",
+  "name": "omapp",
   "version": "0.0.0",
   "description": "A tiny, fast, memory-safe Electron alternative with a compatible API",
   "license": "Apache-2.0",
@@ -7,7 +7,8 @@
   "main": "index.mjs",
   "types": "types/index.d.ts",
   "bin": {
-    "apps": "bin/apps.mjs"
+    "omapp": "bin/omapp.mjs",
+    "oma": "bin/omapp.mjs"
   },
   "files": [
     "bin",
@@ -30,11 +31,11 @@
     }
   },
   "optionalDependencies": {
-    "@pierre/apps-darwin-arm64": "0.0.0",
-    "@pierre/apps-darwin-x64": "0.0.0",
-    "@pierre/apps-linux-arm64": "0.0.0",
-    "@pierre/apps-linux-x64": "0.0.0",
-    "@pierre/apps-win32-arm64": "0.0.0",
-    "@pierre/apps-win32-x64": "0.0.0"
+    "@omapp/darwin-arm64": "0.0.0",
+    "@omapp/darwin-x64": "0.0.0",
+    "@omapp/linux-arm64": "0.0.0",
+    "@omapp/linux-x64": "0.0.0",
+    "@omapp/win32-arm64": "0.0.0",
+    "@omapp/win32-x64": "0.0.0"
   }
 }

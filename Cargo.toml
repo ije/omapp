@@ -9,18 +9,18 @@ edition = "2024"
 license = "Apache-2.0"
 
 [package]
-name = "pierre-apps"
+name = "omapp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "A tiny, fast, memory-safe Electron alternative with a compatible API"
-repository = "https://github.com/ije/apps"
+repository = "https://github.com/ije/omapp"
 readme = "README.md"
 publish = ["crates-io"]
 include = ["/src/**", "/README.md", "/LICENSE.md"]
 
 [dependencies]
-apps-runtime = { version = "0.0.0", path = "crates/runtime" }
+omapp-runtime = { version = "0.0.0", path = "crates/runtime" }
 
 [workspace.dependencies]
 anyhow = "1.0.104"
@@ -132,13 +132,13 @@ strip = true
 panic = "abort"
 
 # Cargo drops the profile's `strip` for a package with its own settings.
-[profile.release.package.apps-runtime]
+[profile.release.package.omapp-runtime]
 opt-level = 2
 strip = true
 
 # Optimize these crates for size. None runs per frame.
 
-[profile.release.package.apps-webview]
+[profile.release.package.omapp-webview]
 opt-level = "s"
 
 [profile.release.package.naga]
@@ -276,7 +276,7 @@ opt-level = "s"
 [profile.release.package.coreaudio-rs]
 opt-level = "s"
 
-# build.rs of apps-runtime packs text with zopfli.
+# build.rs of omapp-runtime packs text with zopfli.
 [profile.release.package.zopfli]
 opt-level = 3
 

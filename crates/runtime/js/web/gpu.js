@@ -1,16 +1,16 @@
 'use strict';
 (() => {
-  const internal = globalThis.__appsInternal;
+  const internal = globalThis.__omappInternal;
   // `json` skips the search for bytes in the arguments. Only `binary` values hold bytes, and `wire` notes them.
-  const [call, json] = globalThis.__appsGPU, stringify = JSON.stringify.bind(JSON);
-  delete globalThis.__appsGPU;
+  const [call, json] = globalThis.__omappGPU, stringify = JSON.stringify.bind(JSON);
+  delete globalThis.__omappGPU;
   const objects = new WeakMap(), rawBytes = Symbol();
   const garbage = new FinalizationRegistry(({ device, id }) => { try { call('gpu.release', device, [id]); } catch {} });
   const adapters = new FinalizationRegistry(id => { try { call('gpu.releaseAdapter', id); } catch {} });
   const devices = new FinalizationRegistry(id => { try { call('gpu.destroyDevice', id, null); } catch {} });
   const waiting = new Map();
   const settle = (device, token) => new Promise((resolve, reject) => waiting.set(token, { device, resolve, reject }));
-  internal.__appsGPUPoll = () => {
+  internal.__omappGPUPoll = () => {
     if (waiting.size) for (const [token, value] of call('gpu.poll')) { const entry = waiting.get(token); waiting.delete(token); entry?.resolve(value); }
   };
   let raw = false;
@@ -200,7 +200,7 @@
     }
     // Draws a drawable element of a canvas, or a part of it, as large as `size`.
     drawElementImageToTexture({ source, sourceX = 0, sourceY = 0, sourceWidth, sourceHeight }, { size, ...destination }) {
-      const image = internal.__appsElementImage(source), [width, height, pixelWidth, pixelHeight] = image._size;
+      const image = internal.__omappElementImage(source), [width, height, pixelWidth, pixelHeight] = image._size;
       const canvas = new OffscreenCanvas(size?.width ?? size?.[0] ?? pixelWidth, size?.height ?? size?.[1] ?? pixelHeight);
       canvas.getContext('2d').drawElementImage(image, sourceX, sourceY, sourceWidth ?? width, sourceHeight ?? height, 0, 0, canvas.width, canvas.height);
       this.copyExternalImageToTexture({ source: canvas }, destination, [canvas.width, canvas.height]);

@@ -1,4 +1,4 @@
-use apps_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
 use std::{
   net::{TcpListener, TcpStream},
   rc::Rc,
@@ -29,7 +29,7 @@ fn serve_closes_sockets_with_context() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
   let port: u16 = engine
     .eval(
-      "__apps.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('hello') }).port",
+      "__omapp.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('hello') }).port",
       "serve-test",
     )
     .unwrap()
@@ -62,7 +62,7 @@ fn serve_is_main_only() {
   assert!(
     engine
       .eval(
-        "__apps.serve({ port: 0, fetch: () => new Response() })",
+        "__omapp.serve({ port: 0, fetch: () => new Response() })",
         "serve-test"
       )
       .unwrap_err()
@@ -79,11 +79,11 @@ fn native_events_wake_the_loop_without_polling() {
   };
   let wakes = Arc::new(AtomicUsize::new(0));
   let counter = wakes.clone();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     counter.fetch_add(1, Ordering::Relaxed);
   });
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
-  engine.eval("globalThis.done='pending';const server=__apps.serve({hostname:'127.0.0.1',port:0,fetch:async request=>new Response(await request.text()+'!')});fetch(`http://127.0.0.1:${server.port}`,{method:'POST',body:'woken'}).then(r=>r.text()).then(text=>{done=text;server.stop()},error=>done=String(error))", "wake").unwrap();
+  engine.eval("globalThis.done='pending';const server=__omapp.serve({hostname:'127.0.0.1',port:0,fetch:async request=>new Response(await request.text()+'!')});fetch(`http://127.0.0.1:${server.port}`,{method:'POST',body:'woken'}).then(r=>r.text()).then(text=>{done=text;server.stop()},error=>done=String(error))", "wake").unwrap();
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
     let seen = wakes.load(Ordering::Relaxed);
@@ -106,7 +106,7 @@ fn native_events_wake_the_loop_without_polling() {
 fn stalled_stream_responses_wait_for_the_client_without_polling() {
   use std::io::{Read, Write};
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
-  let port: u16 = engine.eval("const chunk=new Uint8Array(1<<16);globalThis.sent=0;__apps.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(new ReadableStream({pull(c){sent++;c.enqueue(chunk);}}))}).port", "stall").unwrap().parse().unwrap();
+  let port: u16 = engine.eval("const chunk=new Uint8Array(1<<16);globalThis.sent=0;__omapp.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(new ReadableStream({pull(c){sent++;c.enqueue(chunk);}}))}).port", "stall").unwrap().parse().unwrap();
   let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
   stream
     .write_all(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n")

@@ -4,7 +4,7 @@ fn run_hidden(main: &str, pages: &[(&str, &str)]) -> String {
   run_app(main, pages, false)
 }
 
-// For tests whose page code calls the native hooks, like `__appsDispatch`.
+// For tests whose page code calls the native hooks, like `__omappDispatch`.
 fn run_hidden_with_hooks(main: &str, pages: &[(&str, &str)]) -> String {
   run_app(main, pages, true)
 }
@@ -23,14 +23,14 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
       .port()
   });
   let main = format!(
-        "const {{ app, BrowserWindow }} = __apps; app.setActivationPolicy('prohibited');
+        "const {{ app, BrowserWindow }} = __omapp; app.setActivationPolicy('prohibited');
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
             setTimeout(() => fail('timeout'), 10000);
             const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
             const run = code => win.webContents.executeJavaScript(code);
-            const load = async name => {{ await win.loadFile('apps:///' + name); await win.webContents.capturePage(); }};
+            const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
             {main}
             console.log('RENDER_OK'); app.quit();
         }});",
@@ -39,32 +39,32 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
   let mut files = vec![serde_json::json!([
     "app.js",
     format!(
-      "$appsDefine({});",
+      "$omappDefine({});",
       serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main})
     )
   ])];
   for (name, html) in pages {
-    let doc = apps_runtime::dom::Document::parse(html);
+    let doc = omapp_runtime::dom::Document::parse(html);
     assert!(doc.nodes.iter().any(|node| node.tag == "body"), "{name}");
     files.push(serde_json::json!([name, html]));
   }
-  let mut command = Command::new(env!("CARGO_BIN_EXE_apps-runtime"));
-  let token_file = std::env::temp_dir().join(format!("apps-render-mcp-{}", port.unwrap_or(0)));
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
+  let token_file = std::env::temp_dir().join(format!("omapp-render-mcp-{}", port.unwrap_or(0)));
   if let Some(port) = port {
     std::fs::write(&token_file, format!("{port} test-token 0")).unwrap();
-    command.env("APPS_DEVTOOLS_MCP_FILE", &token_file);
+    command.env("OMAPP_DEVTOOLS_MCP_FILE", &token_file);
   }
   if main.contains("BUILT") {
-    command.env("APPS_TRACE_BUILDS", "1");
+    command.env("OMAPP_TRACE_BUILDS", "1");
   }
   if main.contains("LAYOUT_COUNTS") {
-    command.env("APPS_TRACE_LAYOUT", "1");
+    command.env("OMAPP_TRACE_LAYOUT", "1");
   }
   if main.contains("FORCE_P3") {
-    command.env("APPS_FORCE_COLOR_PROFILE", "display-p3");
+    command.env("OMAPP_FORCE_COLOR_PROFILE", "display-p3");
   }
   if hooks {
-    command.env("APPS_EXPOSE_HOOKS", "1");
+    command.env("OMAPP_EXPOSE_HOOKS", "1");
   }
   let mut child = command
     .arg("--bundle-fd=0")

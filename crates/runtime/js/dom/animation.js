@@ -987,4 +987,4 @@ Object.assign(globalThis, {
   CSSAnimation,
   CSSTransition
 });
-internal.__appsHandlers(Animation.prototype, ['finish', 'cancel', 'remove']);
+internal.__omappHandlers(Animation.prototype, ['finish', 'cancel', 'remove']);

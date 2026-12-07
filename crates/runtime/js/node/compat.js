@@ -1,4 +1,4 @@
-globalThis.__appsNodeCompat = (EventEmitter, stream, EventSource) => {
+globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource) => {
   // JSC cannot hook await. Stores cover synchronous run() calls and functions from bind() or snapshot().
   let current = new Map();
   const within = (context, fn, self, args) => { const saved = current; current = context; try { return Reflect.apply(fn, self, args); } finally { current = saved; } };

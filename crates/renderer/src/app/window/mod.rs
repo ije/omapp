@@ -29,9 +29,9 @@ use std::{
 };
 
 const REBARS: u8 = 4;
-// With `APPS_TRACE_FCP`, the first frame with text or images prints its Unix time in ms, for `scripts/fcp.mjs`.
+// With `OMAPP_TRACE_FCP`, the first frame with text or images prints its Unix time in ms, for `scripts/fcp.mjs`.
 static TRACE_FCP: LazyLock<AtomicBool> =
-  LazyLock::new(|| AtomicBool::new(std::env::var_os("APPS_TRACE_FCP").is_some()));
+  LazyLock::new(|| AtomicBool::new(std::env::var_os("OMAPP_TRACE_FCP").is_some()));
 
 pub(crate) mod node;
 mod paint;
@@ -1451,7 +1451,7 @@ impl Window {
     if TRACE_FCP.load(Relaxed) && self.scene.contentful() && TRACE_FCP.swap(false, Relaxed) {
       let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
       eprintln!(
-        "apps: first contentful paint at {:.3}",
+        "omapp: first contentful paint at {:.3}",
         at.unwrap_or_default().as_secs_f64() * 1000.
       );
     }

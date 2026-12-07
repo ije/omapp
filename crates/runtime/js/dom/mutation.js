@@ -443,7 +443,7 @@ const parseFragment = scoped((source, context) => {
   const fragment = document.createDocumentFragment(),
     tag = contextTag(context);
   if (tag === 'svg') fragment._svg = true;
-  if (load(json(call('dom.html', fragment._id, String(source), tag)))) internal.__appsImages(fragment);
+  if (load(json(call('dom.html', fragment._id, String(source), tag)))) internal.__omappImages(fragment);
   if (definitions.size) reactions(fragment._m);
   return fragment;
 });
@@ -461,7 +461,7 @@ const setHTML = (node, value, inert = false) =>
     if (shadows) dropSlots(node._m);
     removed();
     if (!inert) {
-      if (media) internal.__appsImages(node);
+      if (media) internal.__omappImages(node);
       if (node._select && !node._network) node._select();
       if (definitions.size) for (const kid of node._m.kids) reactions(kid);
     }

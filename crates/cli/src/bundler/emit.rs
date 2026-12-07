@@ -35,7 +35,7 @@ pub(super) fn bundle(
   let key = (
     realm,
     entries.first().map_or_else(
-      || PathBuf::from("apps:preload-graph"),
+      || PathBuf::from("omapp:preload-graph"),
       |(path, _)| path.clone(),
     ),
   );
@@ -60,11 +60,14 @@ pub(super) fn bundle(
     let ids = entries
       .into_iter()
       .map(|(path, inline)| {
-        let Some(name) = path.to_str().and_then(|path| path.strip_prefix("apps:///")) else {
+        let Some(name) = path
+          .to_str()
+          .and_then(|path| path.strip_prefix("omapp:///"))
+        else {
           return builder.visit(path, inline);
         };
         let (name, element) = name.split_once('#').context("Missing script element")?;
-        let code = format!("$appsClassic({},{element})", json!(name));
+        let code = format!("$omappClassic({},{element})", json!(name));
         classic = true;
         let id = builder.id(path);
         if production {
@@ -74,8 +77,9 @@ pub(super) fn bundle(
             ..Module::default()
           };
         } else {
-          builder.lines[id] =
-            Some(format!("$appsDefine({{id:{id},factory:function*(){{yield;{code}}}}});\n").into());
+          builder.lines[id] = Some(
+            format!("$omappDefine({{id:{id},factory:function*(){{yield;{code}}}}});\n").into(),
+          );
         }
         Ok(id)
       })
@@ -273,7 +277,7 @@ pub(super) fn bundle(
       let module = &modules[id];
       let mut source = if module.commonjs {
         format!(
-          "$appsFactory=function(exports,require,module,__filename,__dirname,$appsRequire,$appsImport){{\n{}\n}};",
+          "$omappFactory=function(exports,require,module,__filename,__dirname,$omappRequire,$omappImport){{\n{}\n}};",
           module.code
         )
       } else {
@@ -291,17 +295,15 @@ pub(super) fn bundle(
           .collect::<Vec<_>>()
           .join(",");
         let params = if module.linked {
-          module
-            .deps
-            .iter()
-            .fold(String::from(",$appsImport,$appsRequire"), |params, dep| {
-              params + ",$appsN" + &dep.to_string()
-            })
+          module.deps.iter().fold(
+            String::from(",$omappImport,$omappRequire"),
+            |params, dep| params + ",$omappN" + &dep.to_string(),
+          )
         } else {
           String::new()
         };
         format!(
-          "$appsFactory=function*($out,$appsBind{params}){{'use strict';$appsBind($out,{{{getters}}});yield;\n{}\n}};",
+          "$omappFactory=function*($out,$omappBind{params}){{'use strict';$omappBind($out,{{{getters}}});yield;\n{}\n}};",
           module.code
         )
       };
@@ -442,7 +444,7 @@ pub(super) fn bundle(
         slots.insert((id, name.clone()), (slot, live));
         let _ = write!(
           tails[id],
-          "$appsS[{slot}]={}{};",
+          "$omappS[{slot}]={}{};",
           if live { "()=>" } else { "" },
           export.code()
         );
@@ -471,11 +473,11 @@ pub(super) fn bundle(
       };
       linker.visit_program(&mut parsed.program);
       let params = linker.namespaces.iter().fold(String::new(), |params, dep| {
-        params + ",$appsN" + &dep.to_string()
+        params + ",$omappN" + &dep.to_string()
       });
       let declared = linker.namespaces.into_iter().collect::<Vec<_>>();
       let wrapper = allocator.alloc_str(&format!(
-        "$appsFactory=function($appsS,$appsImport,$appsRequire{params}){{'use strict';}};"
+        "$omappFactory=function($omappS,$omappImport,$omappRequire{params}){{'use strict';}};"
       ));
       let mut program = Parser::new(&allocator, wrapper, SourceType::cjs())
         .parse()
@@ -544,7 +546,7 @@ pub(super) fn bundle(
       .collect();
     let mut compiled = vec![false; modules.len()];
     for (id, module) in modules.iter().enumerate().filter(|&(id, _)| !pruned[id]) {
-      let mut line = format!("$appsDefine({{id:{id}");
+      let mut line = format!("$omappDefine({{id:{id}");
       let deps: Vec<_> = if flat[id] {
         linked_deps[id].iter().copied().map(Some).collect()
       } else {
@@ -705,7 +707,7 @@ pub(super) fn bundle(
     .skip(skip)
     .filter(|members| !members.is_empty())
   {
-    let mut source = String::from("(($appsDefine)=>{\n");
+    let mut source = String::from("(($omappDefine)=>{\n");
     for &id in members {
       source.push_str(builder.lines[id].as_deref().unwrap_or(""));
     }
@@ -761,7 +763,7 @@ pub(super) fn bundle(
       + 64,
   );
   if classic {
-    app.push_str("const $appsChunk=this.__appsChunk,$appsScript=this.__appsInternal.__appsScript,$appsScripts=document.getElementsByTagName('script'),$appsClassic=(name,element)=>{$appsScript($appsScripts[element]);$appsChunk(name)};\n");
+    app.push_str("const $omappChunk=this.__omappChunk,$omappScript=this.__omappInternal.__omappScript,$omappScripts=document.getElementsByTagName('script'),$omappClassic=(name,element)=>{$omappScript($omappScripts[element]);$omappChunk(name)};\n");
   }
   let mut rows = Vec::new();
   let mut row = app.matches('\n').count();
@@ -806,9 +808,9 @@ fn joined(
     let names: Vec<_> = map.get_names().map(|name| builder.add_name(name)).collect();
     for token in map.get_tokens() {
       let line = token.get_dst_line();
-      // The factory code of a map starts after `$appsFactory=`.
+      // The factory code of a map starts after `$omappFactory=`.
       let Some(at) = (if line == 0 {
-        (token.get_dst_col() + column).checked_sub("$appsFactory=".len() as u32)
+        (token.get_dst_col() + column).checked_sub("$omappFactory=".len() as u32)
       } else {
         Some(token.get_dst_col())
       }) else {
@@ -869,7 +871,7 @@ impl<'a> Slots<'a, '_> {
     if let Some(&(slot, late)) = self.slots.get(&(origin, name.clone())) {
       let read = Expression::new_computed_member_expression(
         span,
-        Expression::new_identifier(span, "$appsS", &self.ast),
+        Expression::new_identifier(span, "$omappS", &self.ast),
         Expression::new_numeric_literal(span, slot as f64, None, NumberBase::Decimal, &self.ast),
         false,
         &self.ast,
@@ -1058,7 +1060,7 @@ fn factory(
     .code
     .trim_end()
     .strip_suffix(';')
-    .and_then(|code| code.strip_prefix("$appsFactory="))
+    .and_then(|code| code.strip_prefix("$omappFactory="))
     .context("Invalid module factory")?
     .to_owned();
   // The module code starts on the second line of the factory source, or on the first for a flat module.

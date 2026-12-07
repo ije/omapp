@@ -45,7 +45,7 @@ fn font_faces_load_woff_and_list_css_faces() {
     let mut host = host.borrow_mut();
     let state = host.state(1);
     state.fonts.system = Some(Rc::new(renderer::TextSystem::new()));
-    state.base = url::Url::parse("apps:///index.html").ok();
+    state.base = url::Url::parse("omapp:///index.html").ok();
   }
   let bytes = std::fs::read(fixtures.join("test-cff.woff2")).unwrap();
   let bytes: Vec<_> = bytes.iter().map(u8::to_string).collect();

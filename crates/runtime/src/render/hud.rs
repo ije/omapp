@@ -61,7 +61,7 @@ impl Hud {
           });
           view.hud.replace(hud);
         }
-        Err(error) => eprintln!("apps: {error}"),
+        Err(error) => eprintln!("omapp: {error}"),
       }
     }
     window.refresh();
@@ -97,10 +97,10 @@ fn load() -> Result<Library> {
   let library = crate::native::devtools::load()?;
   unsafe {
     Ok(Library {
-      new: *library.get(b"apps_devtools_hud_new\0")?,
-      free: *library.get(b"apps_devtools_hud_free\0")?,
-      tick: *library.get(b"apps_devtools_hud_tick\0")?,
-      paint: *library.get(b"apps_devtools_hud_paint\0")?,
+      new: *library.get(b"omapp_devtools_hud_new\0")?,
+      free: *library.get(b"omapp_devtools_hud_free\0")?,
+      tick: *library.get(b"omapp_devtools_hud_tick\0")?,
+      paint: *library.get(b"omapp_devtools_hud_paint\0")?,
     })
   }
 }

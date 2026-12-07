@@ -251,10 +251,10 @@ impl State {
       "Page workers from data: and blob: URLs need the jsExecute feature"
     );
     if !bundled {
-      return Ok((source.to_owned().into(), "apps:worker".into()));
+      return Ok((source.to_owned().into(), "omapp:worker".into()));
     }
     let name = source
-      .strip_prefix("apps:///")
+      .strip_prefix("omapp:///")
       .context("Expected a bundled worker URL")?;
     self
       .app
@@ -275,7 +275,7 @@ impl State {
   ) -> Result<(u64, Worker)> {
     // A worker gets the bundled scripts and assets of the app, not its native addons.
     let app = crate::bundle::AppInfo {
-      name: Some(self.app.name.as_deref().unwrap_or("apps").into()),
+      name: Some(self.app.name.as_deref().unwrap_or("omapp").into()),
       packaged: self.app.packaged,
       features: self.app.features,
       scripts: self.app.scripts.clone(),
@@ -301,7 +301,7 @@ impl State {
     };
     let name = key.as_ref().map(|key| key.2.clone());
     std::thread::Builder::new()
-      .name(format!("apps-worker-{id}"))
+      .name(format!("omapp-worker-{id}"))
       .spawn(move || {
         crate::jsc::Waker::install(move || {
           let _ = own.send(Value::Null.into());
@@ -441,7 +441,7 @@ impl State {
           .split_off(2);
         let buffers = buffers(message.get(1..))?;
         for (index, item) in message.iter_mut().skip(1).enumerate() {
-          *item = json!({"$appsBytes": index});
+          *item = json!({"$omappBytes": index});
         }
         let message = Payload {
           value: Value::Array(message),
@@ -696,7 +696,7 @@ mod tests {
     for _ in 0..500 {
       woken.store(false, Relaxed);
       let poll = state.call("poll", &mut serde_json::Value::Null).unwrap();
-      let text = poll["$appsRaw"].as_str().unwrap();
+      let text = poll["$omappRaw"].as_str().unwrap();
       if text.matches(r#""kind":"message""#).count() == 64 {
         assert!(
           woken.load(Relaxed),
@@ -722,7 +722,7 @@ mod tests {
     let mut events = String::new();
     for _ in 0..500 {
       let poll = state.call("poll", &mut serde_json::Value::Null).unwrap();
-      events += poll["$appsRaw"].as_str().unwrap();
+      events += poll["$omappRaw"].as_str().unwrap();
       if events.contains(r#""kind":"exit""#) {
         break;
       }

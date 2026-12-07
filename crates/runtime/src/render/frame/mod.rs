@@ -273,7 +273,7 @@ impl ViewState {
           Ok(Some(image)) => {
             images.insert(id, image);
           }
-          Err(error) => eprintln!("apps: canvas presentation failed: {error}"),
+          Err(error) => eprintln!("omapp: canvas presentation failed: {error}"),
           _ => {}
         }
       }

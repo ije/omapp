@@ -9,7 +9,7 @@ fn window_scroll_moves_the_page() {
         scrollTo(0, 40); scrollBy({top: 10});
         if (scrollY !== 50 || pageYOffset !== 50 || document.scrollingElement.scrollTop !== 50) throw Error('Page scroll was not set');
         if (document.querySelector('main').scrollTop !== 0) throw Error('Page scroll moved an element');
-        __appsLayout();
+        __omappLayout();
         if (JSON.stringify(received) !== '[[true,true,0,50]]') throw Error(JSON.stringify(received));
         if (document.documentElement.clientHeight !== innerHeight) throw Error('Root client height is not the viewport');
         if (!CSS.supports('scroll-behavior', 'smooth')) throw Error('scroll-behavior is not supported');
@@ -24,7 +24,7 @@ fn window_scroll_moves_the_page() {
     .set_offset(renderer::point(renderer::px(0.), renderer::px(-120.)));
   engine
     .eval(
-      "__appsLayout(); if (scrollY !== 120) throw Error(String(scrollY));",
+      "__omappLayout(); if (scrollY !== 120) throw Error(String(scrollY));",
       "test",
     )
     .unwrap();
@@ -261,7 +261,10 @@ fn mirror_follows_random_mutations_and_releases() {
       );
       engine.collect_garbage();
       engine
-        .eval("__appsDomSweep(true); step(); __appsDomSweep(true)", "test")
+        .eval(
+          "__omappDomSweep(true); step(); __omappDomSweep(true)",
+          "test",
+        )
         .unwrap();
     }
   }
@@ -297,7 +300,7 @@ fn layout_mirror_feeds_observers_offsets_and_scrolling() {
   // Intersection observers note their changes after the layout of a frame, and their callbacks run in a task.
   let observe = |code: &str| {
     engine
-      .eval(&format!("{code}; __appsObserve(true)"), "test")
+      .eval(&format!("{code}; __omappObserve(true)"), "test")
       .unwrap();
     engine.tick().unwrap();
   };
@@ -432,12 +435,12 @@ fn child_node_methods_reactions_and_observers_follow_the_standard() {
         new MutationObserver(() => { seen.push(1); throw Error('observer failure'); }).observe(box, { attributes: true });
         new MutationObserver(() => seen.push(2)).observe(box, { attributes: true });
         box.setAttribute('data-x', '1');
-        __appsDispatch('pointerdown', [early._id], { pointerId: 1, pointerType: 'mouse', clientX: 0, clientY: 0, buttons: 1 });
+        __omappDispatch('pointerdown', [early._id], { pointerId: 1, pointerType: 'mouse', clientX: 0, clientY: 0, buttons: 1 });
         early.setPointerCapture(1);
         globalThis.lost = 0;
         document.addEventListener('lostpointercapture', () => lost++);
         // As in Chrome, a capture takes effect at the next pointer event.
-        const move = () => __appsDispatch('pointermove', [], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 0, buttons: 1 });
+        const move = () => __omappDispatch('pointermove', [], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 0, buttons: 1 });
         move();
         early.remove();
         check('removal releases the pointer capture', () => !early.hasPointerCapture(1) && lost === 1);
@@ -533,7 +536,7 @@ fn observers_hold_targets_weakly_and_batches_keep_split_surrogates() {
     engine.collect_garbage();
     engine
       .eval(
-        "__appsDomSweep(true); __appsLayout(); document.body.setAttribute('data-x', '1')",
+        "__omappDomSweep(true); __omappLayout(); document.body.setAttribute('data-x', '1')",
         "test",
       )
       .unwrap();
@@ -592,7 +595,7 @@ fn throwing_resize_observer_does_not_stop_layout_callbacks() {
         new ResizeObserver(() => seen.push('resize')).observe(box);
         box.addEventListener('scroll', () => seen.push('scroll'));
         box.scrollTo(0, 5);
-        __appsLayout(); __appsObserve(true);
+        __omappLayout(); __omappObserve(true);
         if (seen.join() !== 'scroll,error,resize') throw Error(seen.join());
     "#,
       "test",

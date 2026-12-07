@@ -68,7 +68,7 @@ body { -webkit-user-select: none; }
   };
   const pending = new Map();
   let next = 0, selected = null, picking = false, hud = false, docked = false;
-  const request = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); window.apps.postMessage({ id, method, params }); });
+  const request = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, { resolve, reject }); window.omapp.postMessage({ id, method, params }); });
   const caret = (shown, open, more = '') => h('i', { class: 'caret grid size-3 flex-none place-items-center text-dim transition-transform' + more + (shown ? '' : ' invisible') + (open ? ' rotate-90' : ''), innerHTML: '<svg viewBox="0 0 12 12" class="size-3"><path d="M4.5 2.5l4 3.5-4 3.5z" fill="currentColor"/></svg>' });
 
   const messages = [], history = [];
@@ -301,12 +301,12 @@ body { -webkit-user-select: none; }
       return startTree();
     },
   };
-  window.appsDevTools = { receive(message) {
+  window.omappDevTools = { receive(message) {
     if (!message.id) return void Promise.resolve(events[message.type]?.(message)).catch(error => log('error', error.message));
     const item = pending.get(message.id);
     pending.delete(message.id);
     if (message.error) item?.reject(Error(message.error)); else item?.resolve(message.value);
   } };
-  window.apps.postMessage({ id: 0, method: 'ready', params: {} });
+  window.omapp.postMessage({ id: 0, method: 'ready', params: {} });
 })();
 </script></html>

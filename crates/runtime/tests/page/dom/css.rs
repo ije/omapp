@@ -15,8 +15,8 @@ fn utility_classes_follow_dom_changes() {
       .iter()
       .position(|n| n.attrs.get("id").is_some_and(|v| v == "dot"))
       .unwrap();
-    let styles = apps_runtime::style::styles(doc, 800., 600.);
-    let px = |value: &str| apps_runtime::css::value::length(value, 0., 16., 800., 600.);
+    let styles = omapp_runtime::style::styles(doc, 800., 600.);
+    let px = |value: &str| omapp_runtime::css::value::length(value, 0., 16., 800., 600.);
     assert_eq!(px(&styles[id]["height"]), 32.);
     assert_eq!(px(&styles[id]["width"]), 32.);
     assert_eq!(styles[id]["background-color"], "#123456");
@@ -33,7 +33,7 @@ fn utility_classes_follow_dom_changes() {
     .iter()
     .position(|n| n.attrs.get("id").is_some_and(|v| v == "dot"))
     .unwrap();
-  assert!(!apps_runtime::style::styles(doc, 800., 600.)[id].contains_key("height"));
+  assert!(!omapp_runtime::style::styles(doc, 800., 600.)[id].contains_key("height"));
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn media_queries_follow_viewport_changes() {
         const listener = event => changes.push([event instanceof MediaQueryListEvent, event.media, event.matches]);
         query.addListener(listener);
         query.onchange = event => changes.push(event.matches);
-        __appsLayout();
+        __omappLayout();
         if (changes.length) throw Error('Initial media event');
     "#, "test").unwrap();
   host
@@ -84,7 +84,7 @@ fn media_queries_follow_viewport_changes() {
     .insert(1, [400., 600.]);
   engine.eval(r#"
         if (query.matches) throw Error('Media query did not resize');
-        __appsLayout(); __appsLayout();
+        __omappLayout(); __omappLayout();
         if (JSON.stringify(changes) !== '[[true,"(min-width:40em)",false],false]') throw Error('Media change event');
         if (getComputedStyle(document.getElementById('target')).color === 'rgb(255, 0, 0)') throw Error('CSS media query did not resize');
         query.removeListener(listener);
@@ -96,7 +96,7 @@ fn media_queries_follow_viewport_changes() {
     .borrow_mut()
     .viewports
     .insert(1, [1000., 600.]);
-  engine.eval("__appsLayout(); if (!query.matches || changes.length !== 2) throw Error('Media listener removal');", "test").unwrap();
+  engine.eval("__omappLayout(); if (!query.matches || changes.length !== 2) throw Error('Media listener removal');", "test").unwrap();
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn freed_shadow_roots_drop_their_adopted_sheets() {
   for _ in 0..20 {
     engine.collect_garbage();
     engine.tick().unwrap();
-    reused = engine.eval(r#"__appsDomSweep(true); (() => {
+    reused = engine.eval(r#"__omappDomSweep(true); (() => {
             const hosts = []; let root;
             for (let i = 0; i < 8 && root?._id !== old; i++) { const host = document.createElement('div'); document.body.append(host); hosts.push(host); root = host.attachShadow({ mode: 'open' }); }
             if (root._id !== old) { hosts.forEach(host => host.remove()); return ''; }
@@ -461,12 +461,12 @@ fn system_appearance_inputs_keep_their_types() {
         check('native boxes draw nothing on macOS', () => getComputedStyle($('text')).borderTopWidth === (mac ? '0px' : '2px') && getComputedStyle($('text')).paddingLeft === (mac ? '0px' : '4px'));
         check('other types keep their box', () => getComputedStyle($('radio')).borderTopWidth === '2px');
         events = '';
-        __appsNativeControl($('text')._id, 'hello', false);
-        __appsNativeControl($('text')._id, 'hello', true);
-        __appsNativeControl($('range')._id, '33.3', false);
-        __appsNativeControl($('range')._id, '33.3', true);
-        __appsNativeControl($('switch')._id, null, true);
-        __appsNativeControl($('button')._id, null, true);
+        __omappNativeControl($('text')._id, 'hello', false);
+        __omappNativeControl($('text')._id, 'hello', true);
+        __omappNativeControl($('range')._id, '33.3', false);
+        __omappNativeControl($('range')._id, '33.3', true);
+        __omappNativeControl($('switch')._id, null, true);
+        __omappNativeControl($('button')._id, null, true);
         check('native edits run as user input', () => $('text').value === 'hello' && $('text').getAttribute('value') === 'a' && $('range').value === '33' && !$('switch').checked);
         check('native events', () => events === 'text:input text:change range:input range:change switch:click switch:input switch:change button:click ');
         "#,
@@ -907,8 +907,8 @@ fn bundled_link_sheets_are_not_text() {
   host.borrow().store.borrow_mut().pages.insert(
         1,
         Page {
-            doc: apps_runtime::bundle::page(
-                "<html><head><link rel='stylesheet' href='a.css' apps-sheet='p { color: red }'></head><body><p>x</p></body></html>",
+            doc: omapp_runtime::bundle::page(
+                "<html><head><link rel='stylesheet' href='a.css' omapp-sheet='p { color: red }'></head><body><p>x</p></body></html>",
             ),
             ..Default::default()
         },
@@ -1222,11 +1222,11 @@ fn a_new_timeline_keeps_a_pending_pause() {
     "<html><body><div id='a'></div></body></html>",
     r#"
         const animation = document.getElementById('a').animate({ opacity: [0, 1] }, { duration: 100000 });
-        __appsAnimationFrame();
+        __omappAnimationFrame();
         animation.pause();
         animation.timeline = new DocumentTimeline();
         const before = [animation.playState, animation.pending].join();
-        __appsAnimationFrame();
+        __omappAnimationFrame();
         check('pending pause: ' + before, () => before === 'paused,true');
         check('settled pause: ' + [animation.playState, animation.pending], () => animation.playState === 'paused' && !animation.pending);
         "#,
@@ -1263,7 +1263,7 @@ fn keyframes_append_rule_only_appends() {
 #[test]
 fn script_links_load_bundled_sheets_and_drop_them_when_removed() {
   let host = Rc::new(RefCell::new(Host::default()));
-  let app = apps_runtime::bundle::AppInfo {
+  let app = omapp_runtime::bundle::AppInfo {
     scripts: std::sync::Arc::new(std::collections::HashMap::from([(
       "sheet-themes/dark.css".into(),
       bytes::Bytes::from_static(b".x { width: 10px }"),
@@ -1273,22 +1273,22 @@ fn script_links_load_bundled_sheets_and_drop_them_when_removed() {
   host.borrow_mut().app = Rc::new(app);
   // As the build gives it: the HTML link has its sheet in the page, and only the sheet that a script names has a file.
   let mut page = Page {
-    doc: apps_runtime::bundle::page(
-      "<html><head><link id=theme rel=stylesheet href=themes/light.css apps-sheet='.x { width: 20px }'></head><body><div id=a class=x></div></body></html>",
+    doc: omapp_runtime::bundle::page(
+      "<html><head><link id=theme rel=stylesheet href=themes/light.css omapp-sheet='.x { width: 20px }'></head><body><div id=a class=x></div></body></html>",
     ),
     ..Default::default()
   };
-  page.state.base = Some(url::Url::parse("apps:///index.html").unwrap());
+  page.state.base = Some(url::Url::parse("omapp:///index.html").unwrap());
   host.borrow().store.borrow_mut().pages.insert(1, page);
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
-      "__appsSetLocation",
-      &[&serde_json::json!("apps:///index.html").to_string()],
+      "__omappSetLocation",
+      &[&serde_json::json!("omapp:///index.html").to_string()],
     )
     .unwrap();
   // As a window does when it loads the page, before its scripts run.
-  engine.call("__appsImages", &[]).unwrap();
+  engine.call("__omappImages", &[]).unwrap();
   engine
     .eval(
       r#"globalThis.testResult = 'pending';
@@ -1357,7 +1357,7 @@ fn local_pages_link_only_regular_files_in_their_folder() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
-      "__appsSetLocation",
+      "__omappSetLocation",
       &[&serde_json::json!(base.as_str()).to_string()],
     )
     .unwrap();

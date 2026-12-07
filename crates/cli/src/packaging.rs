@@ -5,11 +5,11 @@ use std::{fs, path::Path};
 
 // Bytecode comes from the JavaScriptCore of this process, so it must be the library that the app ships.
 pub fn makes_bytecode(runtime: &Path, target: BuildTarget) -> Result<bool> {
-  let jsc = apps_runtime::jsc::library_path(runtime, target.platform)?;
+  let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
   Ok(
     target == BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?
-      && jsc == apps_runtime::jsc::library_path(&std::env::current_exe()?, std::env::consts::OS)?
-      && apps_runtime::jsc::JavaScriptCore::load().is_ok(),
+      && jsc == omapp_runtime::jsc::library_path(&std::env::current_exe()?, std::env::consts::OS)?
+      && omapp_runtime::jsc::JavaScriptCore::load().is_ok(),
   )
 }
 
@@ -24,27 +24,27 @@ pub fn package_app(
   bytecode: bool,
   aot: Option<&Path>,
 ) -> Result<usize> {
-  let apps_runtime::bundle::Package {
+  let omapp_runtime::bundle::Package {
     name,
     product_name,
     version,
     identifier,
     features,
     webview,
-  } = apps_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?;
-  let library_name = apps_runtime::jsc::library_name(target.platform)?;
+  } = omapp_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?;
+  let library_name = omapp_runtime::jsc::library_name(target.platform)?;
   let enabled = |feature| features.has(feature);
-  let webgpu = apps_runtime::gpu::library_name(target.platform)
-    .filter(|_| enabled(apps_runtime::bundle::Feature::WebGpu));
+  let webgpu = omapp_runtime::gpu::library_name(target.platform)
+    .filter(|_| enabled(omapp_runtime::bundle::Feature::WebGpu));
   // FFmpeg is LGPL, so it ships as its own library with its license, which users can replace.
-  let media = if enabled(apps_runtime::bundle::Feature::Media) {
-    let ffmpeg = apps_runtime::player::ffmpeg_name(target.platform);
+  let media = if enabled(omapp_runtime::bundle::Feature::Media) {
+    let ffmpeg = omapp_runtime::player::ffmpeg_name(target.platform);
     ensure!(
       runtime.canonicalize()?.with_file_name(ffmpeg).is_file(),
       "The media feature needs the media library and its FFmpeg next to the runtime. Run bash scripts/build-ffmpeg.sh, then cargo build --workspace --release."
     );
     vec![
-      apps_runtime::player::library_name(target.platform),
+      omapp_runtime::player::library_name(target.platform),
       ffmpeg,
       "FFmpeg.LICENSE",
     ]
@@ -52,10 +52,10 @@ pub fn package_app(
     Vec::new()
   };
   // libghostty-vt is in the terminal library, so its license ships with it.
-  let terminal = enabled(apps_runtime::bundle::Feature::Terminal).then(|| {
+  let terminal = enabled(omapp_runtime::bundle::Feature::Terminal).then(|| {
     [
-      apps_runtime::terminal::library_name(target.platform),
-      apps_runtime::terminal::LICENSE,
+      omapp_runtime::terminal::library_name(target.platform),
+      omapp_runtime::terminal::LICENSE,
     ]
   });
   if target.platform == "windows" {
@@ -82,13 +82,13 @@ pub fn package_app(
     !files.contains_key(&executable_name)
       && !matches!(
         executable_name.to_ascii_lowercase().as_str(),
-        "app.bundle" | "app.dylib" | "app.so" | ".apps-build" | "node_modules"
+        "app.bundle" | "app.dylib" | "app.so" | ".omapp-build" | "node_modules"
       ),
     "Executable name conflicts with a bundle file: {executable_name}"
   );
   ensure!(
-    !out.exists() || out.join(".apps-build").is_file() || fs::read_dir(out)?.next().is_none(),
-    "Output directory is not an apps build: {}",
+    !out.exists() || out.join(".omapp-build").is_file() || fs::read_dir(out)?.next().is_none(),
+    "Output directory is not an omapp build: {}",
     out.display()
   );
   fs::create_dir_all(out.parent().context("Missing output parent")?)?;
@@ -143,7 +143,7 @@ pub fn package_app(
     );
   }
   let stage = tempfile::Builder::new()
-    .prefix(".apps-build-")
+    .prefix(".omapp-build-")
     .tempdir_in(out.parent().unwrap())?;
   let app_directory = stage.path().join(format!("{product_name}.app"));
   let assets = if target.platform == "macos" {
@@ -152,9 +152,9 @@ pub fn package_app(
     stage.path().to_owned()
   };
   fs::create_dir_all(&assets)?;
-  let jsc = apps_runtime::jsc::library_path(runtime, target.platform)?;
+  let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
   let main = (bytecode && files.contains_key("app.js"))
-    .then(|| apps_runtime::jsc::script_source(files, true));
+    .then(|| omapp_runtime::jsc::script_source(files, true));
   let bytecode = if bytecode {
     let app: Vec<_> = files
       .iter()
@@ -162,19 +162,19 @@ pub fn package_app(
       .map(|(name, source)| (name.as_str(), source.as_str()))
       .chain(main.as_deref().map(|main| ("app.js", main)))
       .collect();
-    apps_runtime::jsc::bytecode(enabled(apps_runtime::bundle::Feature::WebGpu), &app)?
+    omapp_runtime::jsc::bytecode(enabled(omapp_runtime::bundle::Feature::WebGpu), &app)?
   } else {
     Vec::new()
   };
-  let mut bytes = apps_runtime::bundle::write(&assets.join("app.bundle"), files, &bytecode)?;
+  let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files, &bytecode)?;
   if let Some(aot) = aot {
-    let image_name = apps_runtime::jsc::aot::image_name(target.platform);
+    let image_name = omapp_runtime::jsc::aot::image_name(target.platform);
     target
       .validate_binary(aot)
       .with_context(|| format!("{image_name} does not match the build target"))?;
     bytes += fs::copy(aot, assets.join(image_name))? as usize;
   }
-  fs::write(stage.path().join(".apps-build"), b"1")?;
+  fs::write(stage.path().join(".omapp-build"), b"1")?;
   let executable = if target.platform == "macos" {
     app_directory.join("Contents/MacOS").join(&executable_name)
   } else {
@@ -182,8 +182,8 @@ pub fn package_app(
   };
   fs::create_dir_all(executable.parent().unwrap())?;
   if target.platform == "macos" {
-    let name = apps_runtime::dom::escape(&name);
-    let product_name = apps_runtime::dom::escape(&product_name);
+    let name = omapp_runtime::dom::escape(&name);
+    let product_name = omapp_runtime::dom::escape(&product_name);
     let build = version.split('-').next().unwrap();
     fs::write(
       app_directory.join("Contents/Info.plist"),
@@ -207,7 +207,7 @@ pub fn package_app(
   }
   // AOT code runs only in the JSC that its compiler was built with.
   let jsc = if aot.is_some() {
-    jsc.with_file_name(apps_runtime::jsc::aot::engine_library(target.platform))
+    jsc.with_file_name(omapp_runtime::jsc::aot::engine_library(target.platform))
   } else {
     jsc
   };
@@ -227,7 +227,7 @@ pub fn package_app(
     shipped.push((license, "JavaScriptCore.LICENSE", None));
   }
   // Web views can come from packages that the bundler doesn't check, so the library ships when it exists.
-  if let Some(name) = apps_runtime::native::webview_library(target.platform)
+  if let Some(name) = omapp_runtime::native::webview_library(target.platform)
     && (webview || folder.with_file_name(name).is_file())
   {
     shipped.push((folder.with_file_name(name), name, Some("The system web views need the web view library next to the runtime. Build the workspace first with cargo build --workspace --release.")));
@@ -239,7 +239,7 @@ pub fn package_app(
     shipped.push((folder.with_file_name(name), name, (name != "FFmpeg.LICENSE").then_some("The media feature needs its library next to the runtime. Build the workspace first with cargo build --workspace --release.")));
   }
   for name in terminal.into_iter().flatten() {
-    shipped.push((folder.with_file_name(name), name, (name != apps_runtime::terminal::LICENSE).then_some("The terminal feature needs the terminal library next to the runtime. Run bash scripts/build-ghostty.sh, then cargo build --workspace --release.")));
+    shipped.push((folder.with_file_name(name), name, (name != omapp_runtime::terminal::LICENSE).then_some("The terminal feature needs the terminal library next to the runtime. Run bash scripts/build-ghostty.sh, then cargo build --workspace --release.")));
   }
   for (source, name, context) in &shipped {
     if let Some(context) = context {
@@ -286,7 +286,7 @@ pub fn package_app(
                 | "native.json"
                 | "assets.json"
                 | "package.json"
-                | ".apps-build"
+                | ".omapp-build"
             )
           )
           && (!destination.try_exists()? || (kind.is_dir() && destination.is_dir())),
@@ -319,7 +319,7 @@ pub fn package_app(
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
       let path = entry.path();
-      if path == archive || path == stage.path().join(".apps-build") {
+      if path == archive || path == stage.path().join(".omapp-build") {
         continue;
       }
       let relative = path
@@ -353,7 +353,7 @@ pub fn package_app(
   }
   zip.finish()?;
   let backup = tempfile::Builder::new()
-    .prefix(".apps-build-")
+    .prefix(".omapp-build-")
     .tempdir_in(out.parent().unwrap())?;
   let previous = backup.path().join("previous");
   if out.exists() {
@@ -385,13 +385,19 @@ mod tests {
     }
     let out = dir.path().join("dist");
     for (package, name, product_name, version, identifier) in [
-      (serde_json::json!({}), "App", "App", "0.0.0", "com.apps.App"),
+      (
+        serde_json::json!({}),
+        "App",
+        "App",
+        "0.0.0",
+        "com.omapp.App",
+      ),
       (
         serde_json::json!({"name":"package_name","version":"1.2.3"}),
         "package_name",
         "package_name",
         "1.2.3",
-        "com.apps.package-name",
+        "com.omapp.package-name",
       ),
       (
         serde_json::json!({"name":"tea_code","productName":"Tea & Code","version":"2.3.4-beta_1","identifier":"dev.tea.Code"}),
@@ -431,7 +437,7 @@ mod tests {
       };
       assert!(zip.file_names().all(|name| {
         let name = name.unwrap();
-        name != ".apps-build" && !name.ends_with(".zip")
+        name != ".omapp-build" && !name.ends_with(".zip")
       }));
       let mut binary = zip.by_name(&binary).unwrap();
       let mut bytes = Vec::new();
@@ -439,9 +445,9 @@ mod tests {
       assert_eq!(bytes, b"runtime");
       #[cfg(unix)]
       assert_eq!(binary.unix_mode().unwrap() & 0o777, 0o755);
-      let bundle = apps_runtime::bundle::read(&out).unwrap();
+      let bundle = omapp_runtime::bundle::read(&out).unwrap();
       assert_eq!(
-        apps_runtime::bundle::Package::parse(Some(&bundle.files["package.json"]))
+        omapp_runtime::bundle::Package::parse(Some(&bundle.files["package.json"]))
           .map(|p| (p.name, p.product_name, p.version, p.identifier))
           .unwrap(),
         (
@@ -455,14 +461,14 @@ mod tests {
       {
         let app = out.join(format!("{product_name}.app"));
         let plist = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
-        let escaped = apps_runtime::dom::escape(name);
+        let escaped = omapp_runtime::dom::escape(name);
         assert!(plist.contains(&format!(
           "<key>CFBundleExecutable</key><string>{escaped}</string>"
         )));
         assert!(plist.contains(&format!(
           "<key>CFBundleIdentifier</key><string>{identifier}</string>"
         )));
-        let escaped = apps_runtime::dom::escape(product_name);
+        let escaped = omapp_runtime::dom::escape(product_name);
         for key in ["CFBundleName", "CFBundleDisplayName"] {
           assert!(plist.contains(&format!("<key>{key}</key><string>{escaped}</string>")));
         }
@@ -473,7 +479,7 @@ mod tests {
           "<key>CFBundleVersion</key><string>{}</string>",
           version.split('-').next().unwrap()
         )));
-        assert!(apps_runtime::bundle::read(&app).is_ok());
+        assert!(omapp_runtime::bundle::read(&app).is_ok());
         let resources = app.join("Contents/Resources");
         assert!(resources.join("app.bundle").is_file());
         assert!(!resources.join("package.json").exists());
@@ -539,7 +545,7 @@ mod tests {
     ] {
       let dir = tempfile::tempdir().unwrap();
       let entry = dir.path().join("app.js");
-      fs::write(&entry, format!("import {{app}} from '@pierre/apps'; if(app.getName() !== '{product_name}') throw Error('App name');")).unwrap();
+      fs::write(&entry, format!("import {{app}} from 'omapp'; if(app.getName() !== '{product_name}') throw Error('App name');")).unwrap();
       if let Some(source) = package {
         fs::write(dir.path().join("package.json"), source).unwrap();
       }
@@ -577,9 +583,9 @@ mod tests {
             .with_extension(std::env::consts::EXE_EXTENSION)
             .is_file()
         );
-        let bundle = apps_runtime::bundle::read(&out).unwrap();
+        let bundle = omapp_runtime::bundle::read(&out).unwrap();
         assert_eq!(
-          apps_runtime::desktop::Desktop::from_bundle(bundle)
+          omapp_runtime::desktop::Desktop::from_bundle(bundle)
             .unwrap()
             .check()
             .unwrap(),
@@ -623,13 +629,13 @@ mod tests {
     let error = build(r#"["media"]"#).unwrap_err();
     assert!(error.to_string().contains("FFmpeg"), "{error}");
     let names = [
-      apps_runtime::player::library_name(target.platform),
-      apps_runtime::player::ffmpeg_name(target.platform),
+      omapp_runtime::player::library_name(target.platform),
+      omapp_runtime::player::ffmpeg_name(target.platform),
       "FFmpeg.LICENSE",
     ];
     for name in &names {
       fs::copy(
-        apps_runtime::native::library::exe(name)
+        omapp_runtime::native::library::exe(name)
           .unwrap()
           .with_file_name(name),
         dir.path().join(name),
@@ -651,7 +657,7 @@ mod tests {
   #[test]
   fn webgpu_library_ships_only_with_the_feature() {
     let target = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap();
-    let Some(name) = apps_runtime::gpu::library_name(target.platform) else {
+    let Some(name) = omapp_runtime::gpu::library_name(target.platform) else {
       return;
     };
     let dir = tempfile::tempdir().unwrap();
@@ -685,7 +691,7 @@ mod tests {
     let error = build(r#"["webgpu"]"#).unwrap_err();
     assert!(error.to_string().contains("WebGPU library"), "{error}");
     fs::copy(
-      apps_runtime::native::library::exe(name)
+      omapp_runtime::native::library::exe(name)
         .unwrap()
         .with_file_name(name),
       dir.path().join(name),
@@ -737,12 +743,12 @@ mod tests {
     let error = build(r#"["terminal"]"#).unwrap_err();
     assert!(error.to_string().contains("terminal library"), "{error}");
     let names = [
-      apps_runtime::terminal::library_name(target.platform),
-      apps_runtime::terminal::LICENSE,
+      omapp_runtime::terminal::library_name(target.platform),
+      omapp_runtime::terminal::LICENSE,
     ];
     for name in names {
       fs::copy(
-        apps_runtime::native::library::exe(name)
+        omapp_runtime::native::library::exe(name)
           .unwrap()
           .with_file_name(name),
         dir.path().join(name),
@@ -802,7 +808,7 @@ mod tests {
     assert!(!assets.join("app.js").exists());
     assert!(!assets.join("page-0.html").exists());
     assert!(!assets.join("apps.json").exists());
-    assert_eq!(apps_runtime::bundle::read(&out).unwrap().pages.len(), 1);
+    assert_eq!(omapp_runtime::bundle::read(&out).unwrap().pages.len(), 1);
   }
 
   #[test]
@@ -862,7 +868,7 @@ mod tests {
       fs::read(data.join("static.js")).unwrap()
     );
     assert!(
-      !apps_runtime::bundle::read(&out)
+      !omapp_runtime::bundle::read(&out)
         .unwrap()
         .files
         .contains_key("data/static.js")
@@ -913,7 +919,7 @@ mod tests {
       "app.bundle",
       "native.json",
       "package.json",
-      ".apps-build",
+      ".omapp-build",
       executable,
     ] {
       let source = dir.path().join(name);
@@ -935,7 +941,7 @@ mod tests {
         "{error}"
       );
       assert_eq!(fs::read(out.join(executable)).unwrap(), b"runtime");
-      assert!(apps_runtime::bundle::read(&out).is_ok());
+      assert!(omapp_runtime::bundle::read(&out).is_ok());
       fs::remove_file(source).unwrap();
     }
     fs::write(&manifest, r#"{"files":["data"]}"#).unwrap();

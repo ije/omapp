@@ -1,7 +1,7 @@
 {
-  "name": "@pierre/apps-win32-arm64",
+  "name": "@omapp/linux-x64",
   "version": "0.0.0",
-  "description": "The Windows arm64 binaries of @pierre/apps",
+  "description": "The Linux x64 binaries of omapp",
   "license": "Apache-2.0",
   "type": "module",
   "main": "index.mjs",
@@ -10,9 +10,12 @@
     "index.mjs"
   ],
   "os": [
-    "win32"
+    "linux"
   ],
   "cpu": [
-    "arm64"
+    "x64"
+  ],
+  "libc": [
+    "glibc"
   ]
 }

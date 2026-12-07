@@ -1,4 +1,4 @@
-// The C ABI of libapps_webview.so. The Linux runtime loads it on the first system web view, so apps without
+// The C ABI of libomapp_webview.so. The Linux runtime loads it on the first system web view, so apps without
 // web views never load GTK and WebKitGTK.
 use crate::{Browser, wry};
 use raw_window_handle::{RawWindowHandle, XlibWindowHandle};
@@ -8,12 +8,12 @@ use std::ffi::{CStr, CString, c_char, c_ulong};
 pub const ABI: u32 = 1;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_webview_abi() -> u32 {
+pub extern "C" fn omapp_webview_abi() -> u32 {
   ABI
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_webview_on_event(wake: extern "C" fn()) {
+pub extern "C" fn omapp_webview_on_event(wake: extern "C" fn()) {
   crate::on_event(move || wake());
 }
 
@@ -36,7 +36,7 @@ fn parent(window: c_ulong) -> Option<RawWindowHandle> {
 /// # Safety
 /// `options` is a JSON C string, and `error` is writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_new(
+pub unsafe extern "C" fn omapp_webview_new(
   window: c_ulong,
   scale: f64,
   options: *const c_char,
@@ -58,9 +58,9 @@ pub unsafe extern "C" fn apps_webview_new(
 }
 
 /// # Safety
-/// `browser` comes from `apps_webview_new` and is not destroyed.
+/// `browser` comes from `omapp_webview_new` and is not destroyed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_attach(
+pub unsafe extern "C" fn omapp_webview_attach(
   browser: *const Browser,
   window: c_ulong,
   scale: f64,
@@ -73,9 +73,9 @@ pub unsafe extern "C" fn apps_webview_attach(
 }
 
 /// # Safety
-/// As in `apps_webview_attach`.
+/// As in `omapp_webview_attach`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_set_bounds(
+pub unsafe extern "C" fn omapp_webview_set_bounds(
   browser: *const Browser,
   x: f64,
   y: f64,
@@ -86,9 +86,9 @@ pub unsafe extern "C" fn apps_webview_set_bounds(
 }
 
 /// # Safety
-/// As in `apps_webview_attach`, and both texts are C strings, the arguments in JSON.
+/// As in `omapp_webview_attach`, and both texts are C strings, the arguments in JSON.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_command(
+pub unsafe extern "C" fn omapp_webview_command(
   browser: *const Browser,
   operation: *const c_char,
   arguments: *const c_char,
@@ -103,9 +103,9 @@ pub unsafe extern "C" fn apps_webview_command(
 /// Returns the new events as a JSON array, or null when there are none.
 ///
 /// # Safety
-/// As in `apps_webview_attach`.
+/// As in `omapp_webview_attach`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_poll(browser: *const Browser) -> *mut c_char {
+pub unsafe extern "C" fn omapp_webview_poll(browser: *const Browser) -> *mut c_char {
   let events = unsafe { &*browser }.poll();
   if events.is_empty() {
     return std::ptr::null_mut();
@@ -116,15 +116,15 @@ pub unsafe extern "C" fn apps_webview_poll(browser: *const Browser) -> *mut c_ch
 /// # Safety
 /// `text` comes from this library and is freed once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_free(text: *mut c_char) {
+pub unsafe extern "C" fn omapp_webview_free(text: *mut c_char) {
   if !text.is_null() {
     drop(unsafe { CString::from_raw(text) });
   }
 }
 
 /// # Safety
-/// `browser` comes from `apps_webview_new` and is destroyed once.
+/// `browser` comes from `omapp_webview_new` and is destroyed once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webview_destroy(browser: *mut Browser) {
+pub unsafe extern "C" fn omapp_webview_destroy(browser: *mut Browser) {
   drop(unsafe { Box::from_raw(browser) });
 }

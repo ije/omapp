@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from '@pierre/apps'
+import { contextBridge, ipcRenderer } from 'omapp'
 import { GET as diff } from './api/diff'
 import { GET as diffFile } from './api/github-diff-file'
 

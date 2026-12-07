@@ -5,8 +5,8 @@
   "main": "main.ts",
   "preload": "preload.ts",
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.2",

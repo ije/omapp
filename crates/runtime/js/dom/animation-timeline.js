@@ -3,7 +3,7 @@ let animationFrameId = 0,
   animationTimer,
   frameRequested = false,
   framed = false;
-internal.__appsAnimationFrame = () => {
+internal.__omappAnimationFrame = () => {
   animationTimer = undefined;
   frameRequested = false;
   const now = performance.now(),
@@ -38,7 +38,7 @@ const requestFrame = () => {
   if (!frameRequested) {
     frameRequested = true;
     if (!host('dom.requestFrame') && animationTimer === undefined)
-      animationTimer = setTimeout(internal.__appsAnimationFrame, 16);
+      animationTimer = setTimeout(internal.__omappAnimationFrame, 16);
   }
 };
 globalThis.requestAnimationFrame = fn => {

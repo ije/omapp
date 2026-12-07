@@ -31,7 +31,7 @@ fn app(code: &str, extra: &[(&str, &str)], root: std::path::PathBuf) -> Desktop 
   let mut files = BBTreeMap::from([(
     "app.js".into(),
     format!(
-      "$appsDefine({});",
+      "$omappDefine({});",
       serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":code})
     ),
   )]);
@@ -47,7 +47,7 @@ fn app(code: &str, extra: &[(&str, &str)], root: std::path::PathBuf) -> Desktop 
     false,
   )
   .unwrap();
-  desktop.js().eval("__appsEvent('ready')", "test").unwrap();
+  desktop.js().eval("__omappEvent('ready')", "test").unwrap();
   desktop.pump(None, None).unwrap();
   desktop
 }
@@ -56,13 +56,13 @@ fn app(code: &str, extra: &[(&str, &str)], root: std::path::PathBuf) -> Desktop 
 fn navigation_trust_and_optional_preloads() {
   let dir = tempfile::tempdir().unwrap();
   let (root, user) = (dir.path().join("app"), dir.path().join("user"));
-  let page = "<script type='preload'>__apps.ipcRenderer.send('pwned')</script><body>safe</body>";
+  let page = "<script type='preload'>__omapp.ipcRenderer.send('pwned')</script><body>safe</body>";
   for directory in [&root, &user] {
     std::fs::create_dir(directory).unwrap();
     std::fs::write(directory.join("page.html"), page).unwrap();
   }
   let code = format!(
-    "globalThis.pwned=0;__apps.ipcMain.on('pwned',()=>pwned++);__apps.app.whenReady().then(()=>{{globalThis.win=new __apps.BrowserWindow();win.load({})}})",
+    "globalThis.pwned=0;__omapp.ipcMain.on('pwned',()=>pwned++);__omapp.app.whenReady().then(()=>{{globalThis.win=new __omapp.BrowserWindow();win.load({})}})",
     serde_json::json!(page)
   );
   let mut desktop = app(&code, &[("bundled.html", page)], root.clone());
@@ -118,7 +118,7 @@ fn navigation_trust_and_optional_preloads() {
   );
   step(
     &mut desktop,
-    "win.loadFile('apps:///bundled.html')",
+    "win.loadFile('omapp:///bundled.html')",
     true,
     "3",
   );
@@ -129,8 +129,8 @@ fn navigation_trust_and_optional_preloads() {
 fn loads_return_promises_and_failures_never_quit() {
   let code = r#"
         globalThis.log = [];
-        __apps.app.whenReady().then(() => {
-            globalThis.win = new __apps.BrowserWindow();
+        __omapp.app.whenReady().then(() => {
+            globalThis.win = new __omapp.BrowserWindow();
             for (const name of ['did-start-loading', 'did-navigate', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'destroyed'])
                 win.webContents.on(name, (event, ...args) => log.push(name + (name === 'did-fail-load' || name === 'did-navigate' ? ':' + args.slice(0, 3).join(' ') : '')));
             win.loadFile('missing.html').then(() => log.push('resolved'), error => log.push('rejected:' + [error.message, error.code, error.errno].join(' ')));
@@ -158,7 +158,7 @@ fn loads_return_promises_and_failures_never_quit() {
   desktop.pump(None, None).unwrap();
   assert_eq!(
     eval(&desktop, "log.slice(1).join('|')"),
-    "did-start-loading|did-navigate:apps://app/ -1 |dom-ready|did-finish-load|did-stop-loading|did-start-loading|did-navigate:apps://app/ -1 |dom-ready|did-finish-load|did-stop-loading|resolved:apps://app/:false"
+    "did-start-loading|did-navigate:omapp://app/ -1 |dom-ready|did-finish-load|did-stop-loading|did-start-loading|did-navigate:omapp://app/ -1 |dom-ready|did-finish-load|did-stop-loading|resolved:omapp://app/:false"
   );
   eval(
     &desktop,
@@ -204,7 +204,7 @@ fn fatal_errors_quit_with_a_failure_code() {
 #[test]
 fn destroy_is_synchronous_and_web_contents_are_real() {
   let code = r#"
-        const {app, BrowserWindow, webContents} = __apps;
+        const {app, BrowserWindow, webContents} = __omapp;
         globalThis.log = [];
         app.on('window-all-closed', () => log.push('all-closed'));
         app.whenReady().then(() => {
@@ -242,7 +242,7 @@ fn page_navigation_stays_local_and_never_quits() {
   let path = dir.path().join("page.html");
   std::fs::write(&path, "<script type='application/json'>{}</script><script type='text/javascript'>globalThis.ran=1</script><body>ok</body>").unwrap();
   let mut desktop = app(
-    "__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.load('<body>first</body>')})",
+    "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.load('<body>first</body>')})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -254,7 +254,7 @@ fn page_navigation_stays_local_and_never_quits() {
   };
   for url in [
     "https://example.com/",
-    "apps:/../../x.html",
+    "omapp:/../../x.html",
     "file://host/share/x.html",
   ] {
     navigate(&desktop, url).unwrap();
@@ -280,7 +280,7 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__apps.app.whenReady().then(()=>{new __apps.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __apps.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __apps.BrowserWindow({webPreferences:{preload:'apps:///script-0.js'}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}})})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -305,7 +305,7 @@ fn ignored_web_preferences_warn_once() {
 #[test]
 fn pages_navigate_through_main_only_while_it_listens() {
   let mut desktop = app(
-    "__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.load('<body>first</body>')})",
+    "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.load('<body>first</body>')})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -318,13 +318,13 @@ fn pages_navigate_through_main_only_while_it_listens() {
       .call(
         Role::Renderer(1),
         "dom.navigate",
-        serde_json::json!(["apps:///x.html"]),
+        serde_json::json!(["omapp:///x.html"]),
       )
       .unwrap();
     let action = desktop
       .commands()
       .into_iter()
-      .find(|args| args[2] == "apps:///x.html")
+      .find(|args| args[2] == "omapp:///x.html")
       .unwrap()[0]
       .clone();
     desktop.pump(None, None).unwrap();
@@ -359,8 +359,8 @@ fn check_reports_page_script_errors() {
     let files = BBTreeMap::from([(
       "app.js".into(),
       format!(
-        "$appsDefine({});",
-        serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":format!("__apps.app.whenReady().then(()=>new __apps.BrowserWindow().load({}))", serde_json::json!(format!("<script>{script}</script>")))})
+        "$omappDefine({});",
+        serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":format!("__omapp.app.whenReady().then(()=>new __omapp.BrowserWindow().load({}))", serde_json::json!(format!("<script>{script}</script>")))})
       ),
     )]);
     let result = Desktop::new(&files).unwrap().check();
@@ -377,13 +377,13 @@ fn check_reports_page_script_errors() {
 
 #[test]
 fn window_errors_are_synchronous_and_closed_windows_are_ignored() {
-  let code = "__apps.app.whenReady().then(()=>{try{new __apps.BrowserWindow({unknownOption:1})}catch(e){globalThis.rejected=e.message}globalThis.win=new __apps.BrowserWindow();win.close()})";
+  let code = "__omapp.app.whenReady().then(()=>{try{new __omapp.BrowserWindow({unknownOption:1})}catch(e){globalThis.rejected=e.message}globalThis.win=new __omapp.BrowserWindow();win.close()})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   assert_eq!(
     desktop
       .js()
       .eval(
-        "rejected+':'+__apps.BrowserWindow.getAllWindows().length+':'+win.isDestroyed()",
+        "rejected+':'+__omapp.BrowserWindow.getAllWindows().length+':'+win.isDestroyed()",
         "test"
       )
       .unwrap(),
@@ -397,7 +397,7 @@ fn window_errors_are_synchronous_and_closed_windows_are_ignored() {
 #[test]
 fn pages_cannot_settle_other_windows_and_closed_errors_never_quit() {
   let code = r#"
-        const {app, BrowserWindow} = __apps;
+        const {app, BrowserWindow} = __omapp;
         globalThis.log = [];
         process.on('uncaughtException', error => log.push(error.message));
         app.on('window-all-closed', () => log.push('all-closed'));
@@ -423,7 +423,7 @@ fn pages_cannot_settle_other_windows_and_closed_errors_never_quit() {
     (1, "2", "\"own\""),
   ] {
     page(id)
-      .call("__appsExecuted", &[request, value, "false"])
+      .call("__omappExecuted", &[request, value, "false"])
       .unwrap();
   }
   desktop.pump(None, None).unwrap();
@@ -439,7 +439,7 @@ fn pages_cannot_settle_other_windows_and_closed_errors_never_quit() {
 #[test]
 fn app_lifecycle_follows_electron() {
   let code = r#"
-        const {app, BrowserWindow} = __apps;
+        const {app, BrowserWindow} = __omapp;
         globalThis.log = [];
         for (const name of ['will-finish-launching', 'ready', 'web-contents-created', 'browser-window-created', 'browser-window-focus', 'activate', 'open-url', 'open-file', 'window-all-closed', 'will-quit', 'quit'])
             app.on(name, (_event, value) => log.push(value === undefined || typeof value === 'object' ? name : name + ':' + value));
@@ -453,18 +453,18 @@ fn app_lifecycle_follows_electron() {
   let files = BBTreeMap::from([(
     "app.js".into(),
     format!(
-      "$appsDefine({});",
+      "$omappDefine({});",
       serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":code})
     ),
   )]);
   let mut desktop = Desktop::new(&files).unwrap();
-  desktop.js().eval("__appsEvent('ready')", "test").unwrap();
-  desktop.js().eval("__appsEvent('state',1,{frame:[0,0,800,600],content:[0,28,800,572],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false});__appsEvent('activate',0,true);__appsEvent('open-url',0,'myapp://x');__appsEvent('open-file',0,'/tmp/a');__appsEvent('before-quit')", "test").unwrap();
+  desktop.js().eval("__omappEvent('ready')", "test").unwrap();
+  desktop.js().eval("__omappEvent('state',1,{frame:[0,0,800,600],content:[0,28,800,572],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false});__omappEvent('activate',0,true);__omappEvent('open-url',0,'myapp://x');__omappEvent('open-file',0,'/tmp/a');__omappEvent('before-quit')", "test").unwrap();
   desktop.pump(None, None).unwrap();
   assert!(!desktop.quit);
   desktop
     .js()
-    .eval("__appsEvent('before-quit')", "test")
+    .eval("__omappEvent('before-quit')", "test")
     .unwrap();
   desktop.pump(None, None).unwrap();
   assert!(desktop.quit);
@@ -478,10 +478,10 @@ fn app_lifecycle_follows_electron() {
   );
   for (listener, quits) in [
     ("", true),
-    ("__apps.app.on('window-all-closed',()=>{});", false),
+    ("__omapp.app.on('window-all-closed',()=>{});", false),
   ] {
     let code =
-      format!("{listener}__apps.app.whenReady().then(()=>new __apps.BrowserWindow().close())");
+      format!("{listener}__omapp.app.whenReady().then(()=>new __omapp.BrowserWindow().close())");
     let desktop = app(&code, &[], std::path::PathBuf::new());
     assert_eq!(desktop.quit, quits);
   }
@@ -491,7 +491,7 @@ fn app_lifecycle_follows_electron() {
 #[cfg_attr(not(target_os = "macos"), ignore = "only macOS moves windows")]
 fn window_state_events_and_close_follow_electron() {
   let code = r#"
-        const {app, BrowserWindow} = __apps;
+        const {app, BrowserWindow} = __omapp;
         globalThis.log = [];
         app.on('window-all-closed', () => {});
         app.whenReady().then(() => {
@@ -520,7 +520,7 @@ fn window_state_events_and_close_follow_electron() {
   let state = |frame: [i32; 4], extra: &str| {
     let [x, y, width, height] = frame;
     format!(
-      "__appsEvent('state',1,{{frame:[{x},{y},{width},{height}],content:[{x},{},{width},{}],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,{extra}}})",
+      "__omappEvent('state',1,{{frame:[{x},{y},{width},{height}],content:[{x},{},{width},{}],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,{extra}}})",
       y + 28,
       height - 28
     )
@@ -552,7 +552,7 @@ fn window_state_events_and_close_follow_electron() {
   assert_eq!(
     eval(
       &desktop,
-      "JSON.stringify([win.getBounds(), win.getContentSize(), win.isFullScreen(), win.isNormal(), win.isFocused(), __apps.BrowserWindow.getFocusedWindow() === win, win.contentView.getBounds()])"
+      "JSON.stringify([win.getBounds(), win.getContentSize(), win.isFullScreen(), win.isNormal(), win.isFocused(), __omapp.BrowserWindow.getFocusedWindow() === win, win.contentView.getBounds()])"
     ),
     r#"[{"x":0,"y":0,"width":900,"height":700},[900,672],true,false,true,true,{"x":0,"y":0,"width":900,"height":672}]"#
   );
@@ -575,8 +575,8 @@ fn window_state_events_and_close_follow_electron() {
     "win.setSize('x', 1)",
     "win.setMinimumSize(-1, 0)",
     "win.setBackgroundColor('nope')",
-    "new __apps.BrowserWindow({frame: 'no'})",
-    "new __apps.BrowserWindow({x: Infinity})",
+    "new __omapp.BrowserWindow({frame: 'no'})",
+    "new __omapp.BrowserWindow({x: Infinity})",
   ] {
     assert_eq!(
       eval(
@@ -587,15 +587,15 @@ fn window_state_events_and_close_follow_electron() {
       "{script}"
     );
   }
-  eval(&desktop, "__apps.app.quit()");
-  eval(&desktop, "__appsEvent('close',1)");
+  eval(&desktop, "__omapp.app.quit()");
+  eval(&desktop, "__omappEvent('close',1)");
   desktop.pump(None, None).unwrap();
   assert!(!desktop.quit && desktop.views.contains_key(&1));
   assert_eq!(
     eval(&desktop, "log.filter(name => name === 'close').length"),
     "2"
   );
-  eval(&desktop, "allow = true; __apps.app.quit()");
+  eval(&desktop, "allow = true; __omapp.app.quit()");
   desktop.pump(None, None).unwrap();
   assert!(desktop.quit && !desktop.views.contains_key(&1));
   assert_eq!(eval(&desktop, "log.slice(-2).join()"), "close,closed");
@@ -608,7 +608,7 @@ fn window_state_events_and_close_follow_electron() {
 )]
 fn window_extras_follow_electron() {
   let code = r#"
-        const {app, BrowserWindow} = __apps;
+        const {app, BrowserWindow} = __omapp;
         app.on('window-all-closed', () => {});
         app.whenReady().then(() => {
             globalThis.parent = new BrowserWindow({width: 400, height: 300, opacity: 3, vibrancy: 'sidebar', hasShadow: false, focusable: false, skipTaskbar: true, icon: 'icon.png'});
@@ -652,19 +652,19 @@ fn window_extras_follow_electron() {
     ("child.setOpacity(NaN)", "Expected a number for opacity"),
     ("child.setMenu({})", "Invalid Menu"),
     (
-      "new __apps.BrowserWindow({vibrancy: 'nope'})",
+      "new __omapp.BrowserWindow({vibrancy: 'nope'})",
       "Invalid vibrancy type: nope",
     ),
     (
-      "new __apps.BrowserWindow({visualEffectState: 'x'})",
+      "new __omapp.BrowserWindow({visualEffectState: 'x'})",
       "Invalid visualEffectState: x",
     ),
     (
-      "new __apps.BrowserWindow({opacity: '1'})",
+      "new __omapp.BrowserWindow({opacity: '1'})",
       "Invalid BrowserWindow option opacity: \"1\"",
     ),
     (
-      "new __apps.BrowserWindow({parent: {}})",
+      "new __omapp.BrowserWindow({parent: {}})",
       "Expected a BrowserWindow for parent",
     ),
   ] {
@@ -673,7 +673,7 @@ fn window_extras_follow_electron() {
   let state = |frame: [i32; 4], extra: &str| {
     let [x, y, width, height] = frame;
     format!(
-      "__appsEvent('state',1,{{frame:[{x},{y},{width},{height}],content:[{x},{y},{width},{height}],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,{extra}}})"
+      "__omappEvent('state',1,{{frame:[{x},{y},{width},{height}],content:[{x},{y},{width},{height}],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,{extra}}})"
     )
   };
   eval(&desktop, &state([10, 20, 400, 300], ""));
@@ -715,7 +715,7 @@ fn window_extras_follow_electron() {
   assert_eq!(
     eval(
       &desktop,
-      "globalThis.seen = []; child.on('always-on-top-changed', (event, on) => seen.push(on)).on('will-resize', (event, bounds, details) => { seen.push(bounds.width, details.edge); event.preventDefault(); }); for (const args of [[true, 'screen-saver', 1], [true], [true, 'normal'], [false], [true, 'toString']]) child.setAlwaysOnTop(...args); child.setDocumentEdited(true); seen.push(__appsWillChange(2, ['right', 2, 2, 30, 40]), child.isDocumentEdited(), child.isAlwaysOnTop()); child.removeAllListeners('will-resize'); JSON.stringify(seen)"
+      "globalThis.seen = []; child.on('always-on-top-changed', (event, on) => seen.push(on)).on('will-resize', (event, bounds, details) => { seen.push(bounds.width, details.edge); event.preventDefault(); }); for (const args of [[true, 'screen-saver', 1], [true], [true, 'normal'], [false], [true, 'toString']]) child.setAlwaysOnTop(...args); child.setDocumentEdited(true); seen.push(__omappWillChange(2, ['right', 2, 2, 30, 40]), child.isDocumentEdited(), child.isAlwaysOnTop()); child.removeAllListeners('will-resize'); JSON.stringify(seen)"
     ),
     r#"[true,false,30,"right",true,true,false]"#
   );
@@ -748,7 +748,7 @@ fn window_titles_follow_the_document() {
     ),
   ] {
     let code = format!(
-      "__apps.app.whenReady().then(()=>{{new __apps.BrowserWindow().load({});new __apps.BrowserWindow().load('<title>Other</title>')}})",
+      "__omapp.app.whenReady().then(()=>{{new __omapp.BrowserWindow().load({});new __omapp.BrowserWindow().load('<title>Other</title>')}})",
       serde_json::json!(html)
     );
     let mut desktop = app(&code, &[], std::path::PathBuf::new());
@@ -816,7 +816,7 @@ fn window_titles_follow_the_document() {
 fn web_contents_zoom_css_and_edit_commands() {
   let page = "<style>p{color:red;margin:1px}</style><p id=p>x</p><input id=i value=hello><div id=e contenteditable>ab</div>";
   let code = format!(
-    "__apps.app.whenReady().then(()=>{{globalThis.win=new __apps.BrowserWindow();win.load({})}})",
+    "__omapp.app.whenReady().then(()=>{{globalThis.win=new __omapp.BrowserWindow();win.load({})}})",
     serde_json::json!(page)
   );
   let mut desktop = app(&code, &[], std::path::PathBuf::new());
@@ -888,7 +888,7 @@ fn window_open_children_of_page_files_get_no_preload() {
   for name in ["index.html", "child.html"] {
     std::fs::write(dir.path().join(name), "<body>page</body>").unwrap();
   }
-  let code = "__apps.app.whenReady().then(()=>{const webPreferences={preload:'apps:///script-0.js'};globalThis.win=new __apps.BrowserWindow({webPreferences});win.webContents.setWindowOpenHandler(()=>({action:'allow',overrideBrowserWindowOptions:{webPreferences}}));win.loadFile('index.html')})";
+  let code = "__omapp.app.whenReady().then(()=>{const webPreferences={preload:'omapp:///script-0.js'};globalThis.win=new __omapp.BrowserWindow({webPreferences});win.webContents.setWindowOpenHandler(()=>({action:'allow',overrideBrowserWindowOptions:{webPreferences}}));win.loadFile('index.html')})";
   let mut desktop = app(
     code,
     &[("script-0.js", "globalThis.ran=1")],
@@ -913,8 +913,8 @@ fn window_open_asks_the_open_handler() {
   .unwrap();
   let code = r#"
         globalThis.log = [];
-        __apps.app.whenReady().then(() => {
-            globalThis.win = new __apps.BrowserWindow();
+        __omapp.app.whenReady().then(() => {
+            globalThis.win = new __omapp.BrowserWindow();
             win.webContents.on('did-create-window', (child, details) => log.push('created:' + child.id + ':' + details.disposition + ':' + details.options.width));
             win.loadFile('index.html');
         });
@@ -961,7 +961,7 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
   let code =
-    "__apps.app.whenReady().then(() => new __apps.BrowserWindow().loadFile('index.html'));";
+    "__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('index.html'));";
   let desktop = app(code, &[], dir.path().to_path_buf());
   crate::host::context::NATIVE.set(Some(|op, args| {
     assert_eq!(op, "dialog.message");
@@ -980,7 +980,7 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
 
 #[test]
 fn main_runs_before_input_event_only_while_it_listens() {
-  let code = "__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();globalThis.contents=win.webContents;globalThis.f=e=>e.preventDefault();globalThis.calls=0;const real=__appsBeforeInput;globalThis.__appsBeforeInput=(...args)=>(calls++,real(...args));win.load('<body></body>')})";
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();globalThis.contents=win.webContents;globalThis.f=e=>e.preventDefault();globalThis.calls=0;const real=__omappBeforeInput;globalThis.__omappBeforeInput=(...args)=>(calls++,real(...args));win.load('<body></body>')})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   let main = desktop.main.clone().unwrap();
   let down = renderer::Event::KeyDown {
@@ -1035,8 +1035,8 @@ fn main_runs_before_input_event_only_while_it_listens() {
 
 #[test]
 fn closed_windows_never_reach_main() {
-  let page = "<script type='preload'>globalThis.send=()=>__apps.ipcRenderer.send('late')</script>";
-  let code = "globalThis.late=[];__apps.ipcMain.on('late',e=>late.push(e.sender===null));__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.loadFile('apps:///page.html')})";
+  let page = "<script type='preload'>globalThis.send=()=>__omapp.ipcRenderer.send('late')</script>";
+  let code = "globalThis.late=[];__omapp.ipcMain.on('late',e=>late.push(e.sender===null));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let preload = desktop.views[&1].preload.clone().unwrap();
   preload.eval("send()", "test").unwrap();
@@ -1053,12 +1053,12 @@ fn closed_windows_never_reach_main() {
 
 #[test]
 fn main_answers_pages_with_data_for_fixed_functions() {
-  let code = "__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.load('<body></body>')})";
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.load('<body></body>')})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   let renderer = desktop.views[&1].renderer.clone().unwrap();
   renderer
     .eval_page(
-      "this.__appsInternal.__appsFilesPicked=(...args)=>{globalThis.picked=args}",
+      "this.__omappInternal.__omappFilesPicked=(...args)=>{globalThis.picked=args}",
       "test",
     )
     .unwrap();
@@ -1080,7 +1080,7 @@ fn main_answers_pages_with_data_for_fixed_functions() {
 
 #[test]
 fn web_contents_load_until_their_last_load_ends() {
-  let code = "globalThis.log=[];__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.webContents.on('did-stop-loading',()=>log.push(win.webContents.isLoading()))})";
+  let code = "globalThis.log=[];__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.webContents.on('did-stop-loading',()=>log.push(win.webContents.isLoading()))})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   let eval = |desktop: &Desktop, script: &str| desktop.js().eval(script, "test").unwrap();
   eval(
@@ -1098,8 +1098,8 @@ fn web_contents_load_until_their_last_load_ends() {
 
 #[test]
 fn late_replies_never_reach_a_reloaded_preload() {
-  let page = "<script type='preload'>globalThis.ask=channel=>__apps.ipcRenderer.invoke(channel).then(value=>globalThis.answer=value)</script>";
-  let code = "globalThis.answers={};__apps.ipcMain.handle('slow',()=>new Promise(resolve=>answers.slow=resolve));__apps.ipcMain.handle('fast',()=>new Promise(resolve=>answers.fast=resolve));__apps.app.whenReady().then(()=>{globalThis.win=new __apps.BrowserWindow();win.loadFile('apps:///page.html')})";
+  let page = "<script type='preload'>globalThis.ask=channel=>__omapp.ipcRenderer.invoke(channel).then(value=>globalThis.answer=value)</script>";
+  let code = "globalThis.answers={};__omapp.ipcMain.handle('slow',()=>new Promise(resolve=>answers.slow=resolve));__omapp.ipcMain.handle('fast',()=>new Promise(resolve=>answers.fast=resolve));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let run = |desktop: &mut Desktop| {
     for _ in 0..4 {
@@ -1134,7 +1134,7 @@ fn late_replies_never_reach_a_reloaded_preload() {
 #[test]
 fn focus_ready_to_show_and_late_states_follow_electron() {
   let code = r#"
-        const {app, BrowserWindow} = __apps;
+        const {app, BrowserWindow} = __omapp;
         globalThis.shown = 0;
         app.whenReady().then(() => {
             globalThis.a = new BrowserWindow({width: 400, height: 300});
@@ -1148,7 +1148,7 @@ fn focus_ready_to_show_and_late_states_follow_electron() {
   assert_eq!(
     eval(
       &desktop,
-      "a.focus(); b.focus(); [__apps.BrowserWindow.getFocusedWindow() === b, a.isFocused()].join()"
+      "a.focus(); b.focus(); [__omapp.BrowserWindow.getFocusedWindow() === b, a.isFocused()].join()"
     ),
     "true,false"
   );
@@ -1159,7 +1159,7 @@ fn focus_ready_to_show_and_late_states_follow_electron() {
   assert_eq!(eval(&desktop, "shown"), "1");
   let state = |width: i32, sized: u64| {
     format!(
-      "__appsEvent('state',1,{{frame:[0,0,{width},300],content:[0,28,{width},272],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,sized:{sized}}})"
+      "__omappEvent('state',1,{{frame:[0,0,{width},300],content:[0,28,{width},272],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false,sized:{sized}}})"
     )
   };
   eval(&desktop, &state(400, 0));

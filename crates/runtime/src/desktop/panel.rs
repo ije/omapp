@@ -102,7 +102,7 @@ impl DevTools {
           self.closed.set(true);
         }
         if event["type"] == "message" && event["data"]["kind"] == "error" {
-          eprintln!("apps: developer tools: {}", event["data"]);
+          eprintln!("omapp: developer tools: {}", event["data"]);
         }
         if event["type"] != "message" || event["data"]["kind"] != "message" {
           return None;
@@ -115,7 +115,7 @@ impl DevTools {
         let mut events = vec![json!({"type":"init","mode":self.mode,"titlebar":self.titlebar})];
         events.append(&mut self.events.borrow_mut());
         let _ = self.evaluate(&format!(
-          "for(const event of {})window.appsDevTools.receive(event)",
+          "for(const event of {})window.omappDevTools.receive(event)",
           json!(events)
         ));
         None
@@ -161,7 +161,7 @@ impl DevTools {
     }
     if !batch.is_empty() {
       self.evaluate(&format!(
-        "for(const event of {})window.appsDevTools?.receive(event)",
+        "for(const event of {})window.omappDevTools?.receive(event)",
         json!(batch)
       ))?;
     }
@@ -222,7 +222,7 @@ impl DevTools {
       Err(error) => (Value::Null, Some(format!("{error:#}"))),
     };
     self.evaluate(&format!(
-      "window.appsDevTools?.receive({})",
+      "window.omappDevTools?.receive({})",
       json!({"id":command["id"],"value":value,"error":error})
     ))
   }
@@ -300,7 +300,7 @@ impl super::Desktop {
           if let Some(engine) = view.and_then(|view| view.renderer.as_deref())
             && let Err(error) = release(engine)
           {
-            eprintln!("apps: developer tools: {error:#}");
+            eprintln!("omapp: developer tools: {error:#}");
           }
         }
         // Refresh first: a failed message to the panel below must not keep the old picker on screen.
@@ -386,24 +386,24 @@ impl super::Desktop {
 
 // Calls the script that inspects a context from inside it. A new context gets the script on its first call.
 pub(crate) fn agent(engine: &JsContext, method: &str, params: &Value) -> Result<Value> {
-  if engine.eval_page("typeof this.__appsAgent", "apps:devtools")? != "function" {
-    let source = format!("this.__appsAgent={}", crate::native::devtools::text(true)?);
-    engine.eval_page(&source, "apps:devtools")?;
+  if engine.eval_page("typeof this.__omappAgent", "omapp:devtools")? != "function" {
+    let source = format!("this.__omappAgent={}", crate::native::devtools::text(true)?);
+    engine.eval_page(&source, "omapp:devtools")?;
   }
   let call = format!(
-    "JSON.stringify(this.__appsAgent({},{})??null)",
+    "JSON.stringify(this.__omappAgent({},{})??null)",
     json!(method),
     params
   );
   Ok(serde_json::from_str(
-    &engine.eval_page(&call, "apps:devtools")?,
+    &engine.eval_page(&call, "omapp:devtools")?,
   )?)
 }
 
 // Takes the agent out of the page when its tools close, with its observer and the logged values.
 pub(crate) fn release(engine: &JsContext) -> Result<()> {
-  let script = "this.__appsAgent?.('close');delete this.__appsAgent";
-  engine.eval_page(script, "apps:devtools").map(drop)
+  let script = "this.__omappAgent?.('close');delete this.__omappAgent";
+  engine.eval_page(script, "omapp:devtools").map(drop)
 }
 
 fn dispatch(command: &Value, engine: &JsContext, host: &Rc<RefCell<Host>>) -> Result<Value> {
@@ -422,7 +422,7 @@ fn dispatch(command: &Value, engine: &JsContext, host: &Rc<RefCell<Host>>) -> Re
         .as_str()
         .context("Expected JavaScript expression")?;
       agent(engine, "inspect", &Value::Null)?;
-      let output = engine.eval_page(&format!("(()=>{{const agent=this.__appsAgent;try{{return JSON.stringify({{value:agent('inspect',{{value:this.__appsCompile({},'apps:console')}})}})}}catch(error){{return JSON.stringify({{thrown:agent('inspect',{{value:error}})}})}}}})()", json!(expression)), "apps:devtools")?;
+      let output = engine.eval_page(&format!("(()=>{{const agent=this.__omappAgent;try{{return JSON.stringify({{value:agent('inspect',{{value:this.__omappCompile({},'omapp:console')}})}})}}catch(error){{return JSON.stringify({{thrown:agent('inspect',{{value:error}})}})}}}})()", json!(expression)), "omapp:devtools")?;
       Ok(serde_json::from_str(&output)?)
     }
     method => match method
@@ -441,7 +441,7 @@ mod tests {
   use crate::{dom::Document, jsc::JavaScriptCore, render::Page};
 
   #[test]
-  fn packaged_apps_disable_developer_tools() {
+  fn packaged_omapp_disable_developer_tools() {
     let mut host = Host::default();
     host.update_app(|app| app.packaged = true);
     let host = Rc::new(RefCell::new(host));
@@ -463,13 +463,13 @@ mod tests {
       .unwrap();
     assert!(host.borrow().commands.is_empty());
     assert_eq!(
-      engine.eval("typeof __appsCompile", "test").unwrap(),
+      engine.eval("typeof __omappCompile", "test").unwrap(),
       "undefined"
     );
     assert_eq!(
       engine
         .eval(
-          "__appsEvent('ready'); void new __apps.BrowserWindow().webContents.openDevTools()",
+          "__omappEvent('ready'); void new __omapp.BrowserWindow().webContents.openDevTools()",
           "test"
         )
         .unwrap(),
@@ -589,7 +589,7 @@ mod tests {
     assert_eq!(agent(&engine, "poll", &Value::Null).unwrap(), 1);
     assert_eq!(agent(&engine, "poll", &Value::Null).unwrap(), 0);
     release(&engine).unwrap();
-    let left = engine.eval_page("typeof this.__appsAgent + typeof __appsLogged", "page");
+    let left = engine.eval_page("typeof this.__omappAgent + typeof __omappLogged", "page");
     assert_eq!(left.unwrap(), "undefinedundefined");
     release(&engine).unwrap();
 

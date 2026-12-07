@@ -104,7 +104,7 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
       type Image = (Vec<u8>, [usize; 2]);
       #[allow(improper_ctypes)]
       unsafe extern "C" {
-        fn apps_image_decode(
+        fn omapp_image_decode(
           bytes: *const u8,
           length: usize,
           allocate: extern "C" fn(&mut Image, usize, usize) -> *mut u8,
@@ -120,7 +120,7 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
       }
       let mut image = Image::default();
       anyhow::ensure!(
-        unsafe { apps_image_decode(bytes.as_ptr(), bytes.len(), allocate, &mut image) },
+        unsafe { omapp_image_decode(bytes.as_ptr(), bytes.len(), allocate, &mut image) },
         "Unsupported or too large image"
       );
       let (mut pixels, [width, height]) = image;
@@ -181,7 +181,7 @@ pub(crate) fn decode_later(job: Box<dyn FnOnce() + Send>) {
   jobs.0.push_back(job);
   if jobs.1 < 2
     && std::thread::Builder::new()
-      .name("apps-image".into())
+      .name("omapp-image".into())
       .spawn(|| {
         while let Some(job) = {
           let mut jobs = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -214,7 +214,7 @@ pub(crate) fn url_file(
 // payload decodes on the decode thread. The most recent URLs stay, up to 256 of them and 64 MB.
 type DataUrls = (rustc_hash::FxHashMap<u64, (Arc<str>, u64)>, u64, usize);
 static DATA_URLS: Mutex<Option<DataUrls>> = Mutex::new(None);
-pub(crate) const DATA_PREFIX: &str = "apps-data:";
+pub(crate) const DATA_PREFIX: &str = "omapp-data:";
 
 pub(crate) fn data_file(url: &str) -> Option<std::path::PathBuf> {
   use std::hash::BuildHasher;

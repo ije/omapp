@@ -86,12 +86,12 @@ impl Module {
     if let Some(url) = &self.url {
       module["url"] = url.as_str().into();
     }
-    format!("$appsDefine({});\n", ascii_json(&module))
+    format!("$omappDefine({});\n", ascii_json(&module))
   }
 }
 
 pub(super) fn namespace_id(name: &str) -> Option<usize> {
-  name.strip_prefix("$appsN")?.parse().ok()
+  name.strip_prefix("$omappN")?.parse().ok()
 }
 
 // `(0, read)` keeps `this` undefined when an imported function is called.
@@ -106,9 +106,9 @@ pub(super) fn unbound<'a>(
 
 fn namespace_access(dep: usize, name: &str) -> String {
   match name {
-    "*" => format!("$appsN{dep}"),
-    _ if identifier(name) => format!("$appsN{dep}.{name}"),
-    _ => format!("$appsN{dep}[{}]", json!(name)),
+    "*" => format!("$omappN{dep}"),
+    _ if identifier(name) => format!("$omappN{dep}.{name}"),
+    _ => format!("$omappN{dep}[{}]", json!(name)),
   }
 }
 
@@ -120,7 +120,7 @@ pub(super) fn namespace_read<'a>(
   name: &str,
 ) -> Expression<'a> {
   let namespace =
-    Expression::new_identifier(span, allocator.alloc_str(&format!("$appsN{dep}")), ast);
+    Expression::new_identifier(span, allocator.alloc_str(&format!("$omappN{dep}")), ast);
   if name == "*" {
     return namespace;
   }

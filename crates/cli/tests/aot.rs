@@ -10,7 +10,7 @@ use std::{
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn run(path: &Path) -> Output {
   let mut child = Command::new(path)
-    .env_remove("APPS_JSC_LIBRARY")
+    .env_remove("OMAPP_JSC_LIBRARY")
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .spawn()
@@ -32,7 +32,7 @@ fn run(path: &Path) -> Output {
 
 #[test]
 fn rejects_unsupported_aot_targets() {
-  let output = Command::new(env!("CARGO_BIN_EXE_apps"))
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
     .args(["build", "--aot", "--platform", "windows"])
     .output()
     .unwrap();
@@ -45,7 +45,7 @@ fn rejects_unsupported_aot_targets() {
 
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[ignore = "requires an AOT-enabled APPS_JSC_LIBRARY and apps-runtime"]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn packages_and_runs_native_modules() {
   use object::{Object, ObjectSection};
 
@@ -75,7 +75,7 @@ fn packages_and_runs_native_modules() {
   .unwrap();
   fs::write(root.join("worker.js"), "import {parentPort} from 'node:worker_threads'; globalThis.workerAotMarker='worker-aot-sentinel'; parentPort.postMessage([1,2,3].map(x => x * 7).join(','));").unwrap();
   fs::write(root.join("web-worker.js"), "import {basename} from 'node:path'; globalThis.webAotMarker='web-aot-sentinel'; onmessage = event => postMessage(basename(event.data));").unwrap();
-  fs::write(root.join("page-worker.js"), "globalThis.pageAotMarker='page-aot-sentinel'; postMessage(typeof require + typeof process + typeof globalThis.__apps);").unwrap();
+  fs::write(root.join("page-worker.js"), "globalThis.pageAotMarker='page-aot-sentinel'; postMessage(typeof require + typeof process + typeof globalThis.__omapp);").unwrap();
   fs::write(root.join("page.html"), r#"<h1>AOT</h1><script>(()=>{globalThis.classicArguments=typeof arguments;})();</script><script type="preload" src="./preload.js"></script><script type="module" src="./page.js"></script>"#).unwrap();
   fs::write(root.join("preload.js"), "import {contextBridge,ipcRenderer} from 'electron'; contextBridge.exposeInMainWorld('bridge',{done:value=>ipcRenderer.invoke('aot-page',value)});").unwrap();
   fs::write(root.join("page.js"), r#"const {answer}=await import('./page-lazy.js');
@@ -179,7 +179,7 @@ setTimeout(async () => {
     }
 }, 0);
 "#).unwrap();
-  let mut build = Command::new(env!("CARGO_BIN_EXE_apps"));
+  let mut build = Command::new(env!("CARGO_BIN_EXE_omapp"));
   build.current_dir(root).args(["build", "main.js"]);
   let output = build.output().unwrap();
   assert!(
@@ -188,7 +188,7 @@ setTimeout(async () => {
     String::from_utf8_lossy(&output.stderr)
   );
   let baseline =
-    apps_runtime::bundle::read(&root.join("dist/AotTest.app/Contents/Resources")).unwrap();
+    omapp_runtime::bundle::read(&root.join("dist/AotTest.app/Contents/Resources")).unwrap();
   let [worker, web, page] = [
     "worker-aot-sentinel",
     "web-aot-sentinel",
@@ -225,8 +225,8 @@ setTimeout(async () => {
   for (bytes, prefix, names) in [
     (
       &native,
-      "_apps_aot_",
-      &["_apps_aot_image", "_apps_aot_manifest"][..],
+      "_omapp_aot_",
+      &["_omapp_aot_image", "_omapp_aot_manifest"][..],
     ),
     (
       &jsc,
@@ -291,7 +291,7 @@ setTimeout(async () => {
     2,
     "embedded and packaged Wasm must both compile"
   );
-  let bundle = apps_runtime::bundle::read(&resources).unwrap();
+  let bundle = omapp_runtime::bundle::read(&resources).unwrap();
   let start = native
     .windows(12)
     .position(|bytes| bytes == br#"{"version":1"#)
@@ -301,20 +301,20 @@ setTimeout(async () => {
     .next()
     .unwrap()
     .unwrap();
-  assert_eq!(manifest["runtime"], apps_runtime::jsc::RUNTIME_SCRIPTS);
+  assert_eq!(manifest["runtime"], omapp_runtime::jsc::RUNTIME_SCRIPTS);
   let id = manifest["build"].as_str().unwrap();
   let scripts = manifest["scripts"].as_object().unwrap();
-  for (name, _) in apps_runtime::jsc::runtime_scripts() {
-    assert_eq!(scripts.contains_key(name), name != "apps:gpu", "{name}");
+  for (name, _) in omapp_runtime::jsc::runtime_scripts() {
+    assert_eq!(scripts.contains_key(name), name != "omapp:gpu", "{name}");
   }
   for name in ["app.js", &worker, &web, &page] {
     assert!(scripts[name].as_u64().unwrap() > 0, "{name} must compile");
   }
   for name in scripts
     .keys()
-    .filter(|name| apps_runtime::jsc::runtime_scripts().all(|script| script.0 != *name))
+    .filter(|name| omapp_runtime::jsc::runtime_scripts().all(|script| script.0 != *name))
   {
-    let expected = apps_runtime::jsc::aot::source(id, name);
+    let expected = omapp_runtime::jsc::aot::source(id, name);
     if let Some(source) = bundle.files.get(name) {
       assert_eq!(source, &expected);
     } else if name == "app.js" {
@@ -378,7 +378,7 @@ setTimeout(async () => {
     serde_json::to_string(&assets).unwrap(),
   );
   for (name, page) in bundle.pages {
-    let page = apps_runtime::bundle::unpack_page(&page).unwrap();
+    let page = omapp_runtime::bundle::unpack_page(&page).unwrap();
     files.insert(name, page.serialize(0));
   }
   files.insert(
@@ -390,8 +390,8 @@ setTimeout(async () => {
   }
   for name in ["app.js", worker.as_str()] {
     let mut changed = files.clone();
-    changed.insert(name.into(), apps_runtime::jsc::aot::source("0", name));
-    apps_runtime::bundle::write(&resources.join("app.bundle"), &changed, &[]).unwrap();
+    changed.insert(name.into(), omapp_runtime::jsc::aot::source("0", name));
+    omapp_runtime::bundle::write(&resources.join("app.bundle"), &changed, &[]).unwrap();
     let output = run(&executable);
     assert!(!output.status.success());
     assert!(
@@ -402,15 +402,18 @@ setTimeout(async () => {
   }
   fs::write(resources.join("app.bundle"), &original).unwrap();
 
-  let jsc = std::path::PathBuf::from(std::env::var_os("APPS_JSC_LIBRARY").unwrap());
+  let jsc = std::path::PathBuf::from(std::env::var_os("OMAPP_JSC_LIBRARY").unwrap());
   let without_aot = root.join("without-aot").join(jsc.file_name().unwrap());
   fs::create_dir_all(without_aot.parent().unwrap()).unwrap();
   fs::copy(&jsc, &without_aot).unwrap();
-  let output = build.env("APPS_JSC_LIBRARY", without_aot).output().unwrap();
+  let output = build
+    .env("OMAPP_JSC_LIBRARY", without_aot)
+    .output()
+    .unwrap();
   assert!(!output.status.success());
   assert_eq!(fs::read(resources.join("app.bundle")).unwrap(), original);
 
-  let output = Command::new(env!("CARGO_BIN_EXE_apps"))
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
     .current_dir(root)
     .args(["build", "main.js"])
     .output()
@@ -422,11 +425,11 @@ setTimeout(async () => {
   );
   assert!(!dylib.exists());
   assert!(
-    !apps_runtime::bundle::read(&resources)
+    !omapp_runtime::bundle::read(&resources)
       .unwrap()
       .main
       .unwrap()
-      .starts_with(apps_runtime::jsc::aot::AOT_PREFIX.as_bytes())
+      .starts_with(omapp_runtime::jsc::aot::AOT_PREFIX.as_bytes())
   );
   let output = run(&executable);
   assert!(
@@ -448,7 +451,7 @@ setTimeout(async () => {
       format!(r#"{{"name":"AotTest","features":["{feature}"]}}"#),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_apps"))
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
       .current_dir(root)
       .args(["build", "main.js", "--aot"])
       .output()

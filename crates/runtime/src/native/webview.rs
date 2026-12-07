@@ -1,4 +1,4 @@
-// The system web view of Linux, from libapps_webview.so. It loads on the first browser, so apps without one
+// The system web view of Linux, from libomapp_webview.so. It loads on the first browser, so apps without one
 // never load GTK, WebKitGTK and GStreamer.
 use anyhow::{Context, Result, anyhow, bail};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -36,22 +36,22 @@ fn library() -> Result<&'static Library> {
         let library = super::library::load(
           super::webview_library("linux").unwrap(),
           "web view",
-          b"apps_webview_abi\0",
+          b"omapp_webview_abi\0",
           ABI,
           ". Build the workspace first with cargo build --workspace --release.",
         )?;
         unsafe {
           let on_event: libloading::Symbol<extern "C" fn(extern "C" fn())> =
-            library.get(b"apps_webview_on_event\0")?;
+            library.get(b"omapp_webview_on_event\0")?;
           on_event(wake);
           Ok(Library {
-            new: *library.get(b"apps_webview_new\0")?,
-            attach: *library.get(b"apps_webview_attach\0")?,
-            set_bounds: *library.get(b"apps_webview_set_bounds\0")?,
-            command: *library.get(b"apps_webview_command\0")?,
-            poll: *library.get(b"apps_webview_poll\0")?,
-            free: *library.get(b"apps_webview_free\0")?,
-            destroy: *library.get(b"apps_webview_destroy\0")?,
+            new: *library.get(b"omapp_webview_new\0")?,
+            attach: *library.get(b"omapp_webview_attach\0")?,
+            set_bounds: *library.get(b"omapp_webview_set_bounds\0")?,
+            command: *library.get(b"omapp_webview_command\0")?,
+            poll: *library.get(b"omapp_webview_poll\0")?,
+            free: *library.get(b"omapp_webview_free\0")?,
+            destroy: *library.get(b"omapp_webview_destroy\0")?,
           })
         }
       })()

@@ -33,7 +33,7 @@ struct Test(*mut Terminal);
 
 impl Drop for Test {
   fn drop(&mut self) {
-    unsafe { apps_terminal_free(self.0) };
+    unsafe { omapp_terminal_free(self.0) };
   }
 }
 
@@ -45,37 +45,37 @@ impl Test {
       drop_waker: wake,
       decode_png,
     };
-    let terminal = unsafe { apps_terminal_new(&host, cols, rows) };
+    let terminal = unsafe { omapp_terminal_new(&host, cols, rows) };
     assert!(!terminal.is_null());
     Self(terminal)
   }
 
   fn feed(&self, text: &str) {
-    unsafe { apps_terminal_write(self.0, OUTPUT, text.as_ptr(), text.len()) };
+    unsafe { omapp_terminal_write(self.0, OUTPUT, text.as_ptr(), text.len()) };
   }
 
   fn poll(&self) -> String {
     let mut out = Vec::new();
-    unsafe { apps_terminal_poll(self.0, (&raw mut out).cast(), alloc) };
+    unsafe { omapp_terminal_poll(self.0, (&raw mut out).cast(), alloc) };
     String::from_utf8(out).unwrap()
   }
 
   fn info(&self) -> String {
     let mut out = Vec::new();
-    unsafe { apps_terminal_info(self.0, true, (&raw mut out).cast(), alloc) };
+    unsafe { omapp_terminal_info(self.0, true, (&raw mut out).cast(), alloc) };
     String::from_utf8(out).unwrap()
   }
 
   fn text(&self, selected: bool) -> Option<String> {
     let mut out = Vec::new();
-    unsafe { apps_terminal_text(self.0, selected, (&raw mut out).cast(), alloc) }
+    unsafe { omapp_terminal_text(self.0, selected, (&raw mut out).cast(), alloc) }
       .then(|| String::from_utf8(out).unwrap())
   }
 
   // The changed rows as (row, cells).
   fn frame(&self) -> (Frame, Vec<(u16, Vec<Cell>)>) {
     let mut frame: Frame = unsafe { std::mem::zeroed() };
-    assert!(unsafe { apps_terminal_frame(self.0, &mut frame) });
+    assert!(unsafe { omapp_terminal_frame(self.0, &mut frame) });
     let cols = frame.cols as usize;
     let rows = (0..frame.count as usize)
       .map(|index| unsafe {
@@ -90,7 +90,7 @@ impl Test {
 
   fn key(&self, name: &str, mods: u32, text: &str) -> bool {
     unsafe {
-      apps_terminal_key(
+      omapp_terminal_key(
         self.0,
         1,
         name.as_ptr(),
@@ -106,7 +106,7 @@ impl Test {
     let argv: String = argv.iter().map(|arg| format!("{arg}\0")).collect();
     let mut error = Vec::new();
     let pid = unsafe {
-      apps_terminal_spawn(
+      omapp_terminal_spawn(
         self.0,
         argv.as_ptr(),
         argv.len(),
@@ -193,7 +193,7 @@ fn input_without_a_program_goes_to_the_page() {
   // Application cursor keys and a bracketed paste.
   test.feed("\x1b[?1h\x1b[?2004h");
   assert!(test.key("up", 0, ""));
-  unsafe { apps_terminal_write(test.0, PASTE, "a\nb".as_ptr(), 3) };
+  unsafe { omapp_terminal_write(test.0, PASTE, "a\nb".as_ptr(), 3) };
   assert_eq!(
     test.poll(),
     r#"[["data","\u001bOA"],["data","\u001b[200~a\u000ab\u001b[201~"]]"#
@@ -290,9 +290,9 @@ fn program_status_records_follow_the_protocol() {
 fn the_mouse_selects_text_or_goes_to_the_program() {
   let test = Test::new(20, 4);
   test.feed("hello world\r\nsecond line");
-  unsafe { apps_terminal_resize(test.0, 20, 4, 10, 20) };
+  unsafe { omapp_terminal_resize(test.0, 20, 4, 10, 20) };
   let mouse = |kind, button, x: f64, y: f64, held| unsafe {
-    apps_terminal_mouse(test.0, kind, button, 0, x, y, held)
+    omapp_terminal_mouse(test.0, kind, button, 0, x, y, held)
   };
   assert!(!mouse(0, 1, 2., 8., true));
   assert!(!mouse(2, 0, 46., 8., true));
@@ -306,16 +306,16 @@ fn the_mouse_selects_text_or_goes_to_the_program() {
       .count()
   };
   assert_eq!(selected(&rows[0].1), 5);
-  unsafe { apps_terminal_control(test.0, SELECT_ALL, 0.) };
+  unsafe { omapp_terminal_control(test.0, SELECT_ALL, 0.) };
   assert_eq!(test.text(true).unwrap(), "hello world\nsecond line");
-  unsafe { apps_terminal_control(test.0, SELECT_NONE, 0.) };
+  unsafe { omapp_terminal_control(test.0, SELECT_NONE, 0.) };
   assert_eq!(test.text(true), None);
   assert_eq!(test.poll(), "[]");
   // With mouse tracking, the program gets the buttons and the wheel.
   test.feed("\x1b[?1000h\x1b[?1006h");
   assert!(mouse(0, 1, 25., 30., true));
   assert!(mouse(1, 1, 25., 30., false));
-  unsafe { apps_terminal_wheel(test.0, -1, 0, 25., 30.) };
+  unsafe { omapp_terminal_wheel(test.0, -1, 0, 25., 30.) };
   assert_eq!(
     test.poll(),
     r#"[["data","\u001b[<0;3;2M"],["data","\u001b[<0;3;2m"],["data","\u001b[<64;3;2M"]]"#
@@ -328,7 +328,7 @@ fn the_wheel_scrolls_the_scrollback() {
   test.feed("1\r\n2\r\n3\r\n4");
   let top = |test: &Test| char::from_u32(test.frame().1[0].1[0].ch).unwrap();
   assert_eq!(top(&test), '3');
-  unsafe { apps_terminal_wheel(test.0, -2, 0, 0., 0.) };
+  unsafe { omapp_terminal_wheel(test.0, -2, 0, 0., 0.) };
   assert_eq!(top(&test), '1');
   assert!(
     test
@@ -340,7 +340,7 @@ fn the_wheel_scrolls_the_scrollback() {
   // Typing goes back to the newest rows.
   assert!(test.key("a", 0, "a"));
   assert_eq!(top(&test), '3');
-  unsafe { apps_terminal_control(test.0, RESET, 0.) };
+  unsafe { omapp_terminal_control(test.0, RESET, 0.) };
   assert_eq!(test.text(false).unwrap(), "");
 }
 
@@ -356,7 +356,7 @@ fn the_scrollback_keeps_thousands_of_rows() {
 #[test]
 fn frames_have_the_images_of_the_screen() {
   let test = Test::new(10, 4);
-  unsafe { apps_terminal_resize(test.0, 10, 4, 10, 20) };
+  unsafe { omapp_terminal_resize(test.0, 10, 4, 10, 20) };
   let placements = |test: &Test| {
     let frame = test.frame().0;
     (0..frame.placed as usize)
@@ -366,7 +366,7 @@ fn frames_have_the_images_of_the_screen() {
   let pixels = |placement: &Placement, generation: u64| {
     let (mut size, mut out) = ([0u32; 2], Vec::<u8>::new());
     unsafe {
-      apps_terminal_image(
+      omapp_terminal_image(
         test.0,
         placement.id,
         generation,
@@ -465,7 +465,7 @@ fn a_program_runs_in_a_pty() {
   assert!(!info.contains(r#""name":"""#), "{info}");
   let cwd = cwd.replace('\\', "\\\\");
   assert!(info.contains(&format!(r#""cwd":"{cwd}""#)), "{info}");
-  unsafe { apps_terminal_write(test.0, INPUT, "hi\r".as_ptr(), 3) };
+  unsafe { omapp_terminal_write(test.0, INPUT, "hi\r".as_ptr(), 3) };
   let mut events = String::new();
   test.wait(&mut || {
     events.push_str(&test.poll());
@@ -563,9 +563,9 @@ fn signals_end_a_program() {
         .text(false)
         .is_some_and(|text| text.contains("started"))
     });
-    unsafe { apps_terminal_control(test.0, KILL, signal) };
+    unsafe { omapp_terminal_control(test.0, KILL, signal) };
     test.wait(&mut || test.poll().contains("exit"));
-    unsafe { apps_terminal_control(test.0, RESET, 0.) };
+    unsafe { omapp_terminal_control(test.0, RESET, 0.) };
   }
   // An interrupt goes to the process in the foreground.
   let argv: &[&str] = if cfg!(windows) {
@@ -579,7 +579,7 @@ fn signals_end_a_program() {
       .text(false)
       .is_some_and(|text| text.contains("127.0.0.1"))
   });
-  unsafe { apps_terminal_control(test.0, KILL, 2.) };
+  unsafe { omapp_terminal_control(test.0, KILL, 2.) };
   test.wait(&mut || test.poll().contains("exit"));
 }
 
@@ -593,8 +593,8 @@ fn a_program_sees_a_resize() {
   };
   test.spawn(argv, "");
   test.wait(&mut || test.text(false).is_some_and(|text| text.contains("go")));
-  unsafe { apps_terminal_resize(test.0, 101, 33, 8, 16) };
-  unsafe { apps_terminal_write(test.0, INPUT, "\r".as_ptr(), 1) };
+  unsafe { omapp_terminal_resize(test.0, 101, 33, 8, 16) };
+  unsafe { omapp_terminal_write(test.0, INPUT, "\r".as_ptr(), 1) };
   test.wait(&mut || test.text(false).is_some_and(|text| text.contains("101")));
 }
 
@@ -602,7 +602,7 @@ fn a_program_sees_a_resize() {
 fn a_resize_to_more_rows_with_the_same_cells_draws_them_all() {
   let test = Test::new(80, 24);
   assert_eq!(test.frame().1.len(), 24);
-  unsafe { apps_terminal_resize(test.0, 40, 48, 8, 16) };
+  unsafe { omapp_terminal_resize(test.0, 40, 48, 8, 16) };
   test.feed("\x1b[48;1Hx");
   let (frame, rows) = test.frame();
   assert_eq!((frame.cols, frame.rows, frame.full), (40, 48, 1));
@@ -619,7 +619,7 @@ fn a_held_screen_gives_the_time_until_the_hold_ends() {
   test.frame();
   test.feed("\x1b[?2026hx");
   let mut frame: Frame = unsafe { std::mem::zeroed() };
-  assert!(!unsafe { apps_terminal_frame(test.0, &mut frame) });
+  assert!(!unsafe { omapp_terminal_frame(test.0, &mut frame) });
   assert!((1..=1001).contains(&frame.wait), "{}", frame.wait);
   test.feed("\x1b[?2026l");
   assert_eq!(test.frame().1.len(), 1);

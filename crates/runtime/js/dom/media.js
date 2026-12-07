@@ -175,7 +175,7 @@ const resource = async (source, kind) => {
       ? Uint8Array.fromBase64(payload)
       : new TextEncoder().encode(decodeURIComponent(payload));
   }
-  if (/^(apps|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
+  if (/^(omapp|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
   const response = await fetch(source);
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
@@ -188,7 +188,7 @@ const decode = (node, data, density = 1) =>
     )
   );
 const decodes = new Map();
-internal.__appsDecoded = () => {
+internal.__omappDecoded = () => {
   if (decodes.size)
     for (const [request, result] of host('dom.decoded')) {
       decodes.get(request)?.(result);
@@ -201,7 +201,7 @@ internal.__appsDecoded = () => {
       if (canvas.height !== height) canvas.setAttribute('height', height);
     }
 };
-internal.__appsImages = (root = document) => {
+internal.__omappImages = (root = document) => {
   find(root._m, rec => {
     if (rec.tag === 'img' && (rec.attrs.has('src') || rec.attrs.has('srcset'))) {
       const image = of(rec);
@@ -214,7 +214,7 @@ internal.__appsImages = (root = document) => {
 // Retain playing media after page code drops it, as browsers do.
 const players = new Map(),
   playing = new Set(),
-  mediaFeature = globalThis.__appsMedia;
+  mediaFeature = globalThis.__omappMedia;
 // Node ids can come back, so a collected element closes its player only when no live element has the id.
 const released = new FinalizationRegistry(id => {
   if (!players.get(id)?.deref()) {
@@ -222,7 +222,7 @@ const released = new FinalizationRegistry(id => {
     call('media.close', id);
   }
 });
-delete globalThis.__appsMedia;
+delete globalThis.__omappMedia;
 const [PLAY, PAUSE, SEEK, VOLUME, MUTED, SPEED] = [0, 1, 2, 3, 4, 5];
 const control = (el, op, value = 0) => {
   if (el._open) call('media.control', el._id, op, +value);
@@ -234,7 +234,7 @@ const mediaTypes = mediaFeature
   mediaCodecs = mediaFeature
     ? /^(avc[13]|hvc1|hev1|vp8|vp9|vp09|av01|mp4a|mp3|opus|vorbis|flac|alac|1)(\.|$)/
     : /^1$/;
-internal.__appsMediaPoll = () => {
+internal.__omappMediaPoll = () => {
   if (!players.size) return;
   for (const el of playing) if (el._connected && !el.isConnected) el.pause();
   for (const [id, kind, ...values] of call('media.poll')) {

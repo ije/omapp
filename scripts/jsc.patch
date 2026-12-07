@@ -50,7 +50,7 @@ index 81101c17f7a..3e8ed39c1cb 100644
  namespace JSC {
  
 +#if ENABLE(AOT)
-+extern const AOT::ModuleHost appsAOTModuleHost;
++extern const AOT::ModuleHost omappAOTModuleHost;
 +#endif
 +
  const ClassInfo JSAPIGlobalObject::s_info = { "GlobalObject"_s, &Base::s_info, nullptr, nullptr, CREATE_METHOD_TABLE(JSAPIGlobalObject) };
@@ -76,7 +76,7 @@ index 81101c17f7a..3e8ed39c1cb 100644
          nullptr, // requireBuiltinModule
          nullptr, // nativeBinding
 +#if ENABLE(AOT)
-+        &appsAOTModuleHost,
++        &omappAOTModuleHost,
 +#endif
  #endif
      };
@@ -1145,11 +1145,11 @@ index cd84122fa37..6b54c5cf028 100644
      parser/ModuleAnalyzer.h
  )
  include(aot/AOT.cmake)
-+if (NOT ENABLE_STATIC_JSC OR APPS_JSC_AOT_SOURCE)
-+    list(APPEND JavaScriptCore_SOURCES ${JavaScriptCore_AOT_PROGRAM_SOURCES} ${APPS_JSC_AOT_SOURCE})
++if (NOT ENABLE_STATIC_JSC OR OMAPP_JSC_AOT_SOURCE)
++    list(APPEND JavaScriptCore_SOURCES ${JavaScriptCore_AOT_PROGRAM_SOURCES} ${OMAPP_JSC_AOT_SOURCE})
 +    if (APPLE)
 +        list(APPEND JavaScriptCore_LIBRARIES objc)
-+        if (APPS_JSC_AOT_SOURCE)
++        if (OMAPP_JSC_AOT_SOURCE)
 +            list(APPEND JavaScriptCore_LIBRARIES compression)
 +        endif ()
 +    endif ()
@@ -1175,7 +1175,7 @@ index b493f6763b4..d1990400485 100644
  
  # A shared library has no undefined symbols.
 -if (NOT ENABLE_STATIC_JSC)
-+if (NOT ENABLE_STATIC_JSC OR APPS_JSC_AOT_SOURCE)
++if (NOT ENABLE_STATIC_JSC OR OMAPP_JSC_AOT_SOURCE)
      list(APPEND JavaScriptCore_SOURCES ${JavaScriptCore_AOT_BUILTIN_TABLE_DATA_SOURCES})
  endif ()
  
@@ -1211,7 +1211,7 @@ index 9d629a7b3ac..2a363fc2965 100644
      return collectInParallel<ClosureFunctionWithSource>(encoder.build.parallelLoops(), static_cast<unsigned>(program.functions.size()), [&](unsigned index, Vector<ClosureFunctionWithSource>& functions) {
          const Typed::Function& function = program.functions[index];
 -        if (function.sourceRange.start >= function.sourceRange.end || !shouldEmbedFunctionSource(program, function))
-+        // apps gives no source for its runtime scripts: their functions show `[native code]`, like Node's built-ins.
++        // omapp gives no source for its runtime scripts: their functions show `[native code]`, like Node's built-ins.
 +        if (function.sourceRange.start >= function.sourceRange.end || !shouldEmbedFunctionSource(program, function) || !functionSourceSizes[function.module.index()])
              return;
          FunctionID id(index);
@@ -1221,7 +1221,7 @@ index 9d629a7b3ac..2a363fc2965 100644
              continue;
          }
 -        if (!isReportable[text])
-+        // apps keeps quoted texts of up to 1 KB. Longer ones, mostly calls with JSON or Wasm in their arguments,
++        // omapp keeps quoted texts of up to 1 KB. Longer ones, mostly calls with JSON or Wasm in their arguments,
 +        // took 4.4 MB of DiffsHub's image. Errors there quote a shorter form, like `f()` for a call.
 +        if (!isReportable[text] || quoted.end - quoted.start > 1024)
              continue;
@@ -1246,7 +1246,7 @@ index fe0795999e1..9818dfdc5b3 100644
  {
 -    const LoadedObject& executable = loadedExecutable();
 -    const ProgramHeader* segment = executable.findSegment(reinterpret_cast<uintptr_t>(address));
-+    // apps keeps the image in its own shared object. Bun finds it in the engine because both are one ELF.
++    // omapp keeps the image in its own shared object. Bun finds it in the engine because both are one ELF.
 +    LoadedObjectSearch search(reinterpret_cast<uintptr_t>(address));
 +    dl_iterate_phdr([](struct dl_phdr_info* object, size_t, void* data) {
 +        size_t numberOfHeaders = object->dlpi_phdr ? object->dlpi_phnum : 0;
@@ -1391,7 +1391,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
  
  ALWAYS_INLINE bool isFeatureRemoved(RemovableFeature feature)
  {
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    if (feature == RemovableFeature::JIT)
 +        return true;
 +#endif
@@ -1403,7 +1403,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
  }
  
 -#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64))
-+#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64)) && !APPS_JSC_AOT_RUNTIME
++#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64)) && !OMAPP_JSC_AOT_RUNTIME
  
  #if OS(DARWIN)
  #define JSC_REMOVABLE_RECORD_SECTION ".pushsection __DWARF,__bun_entries,regular,debug\n"
@@ -1412,7 +1412,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
      static_assert(stub == RemovedFeatureStub::Abort || stub == RemovedFeatureStub::Throw);
      static_assert(stub == RemovedFeatureStub::Throw || !builtin);
 -#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64))
-+#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64)) && !APPS_JSC_AOT_RUNTIME
++#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64)) && !OMAPP_JSC_AOT_RUNTIME
      [[gnu::used]] static const void* const start = __builtin_function_start(function);
  #endif
      JSC_EMIT_REMOVABLE_RECORD("771:\n", "771b", __builtin_function_start(function), GuardOrigin::Definition);
@@ -1420,7 +1420,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
      static_assert(!std::is_member_pointer_v<decltype(function)>, "guard a member function at its definition");
      static_assert(RemovedFeatureStubFits<stub, function>);
      using Result = std::invoke_result_t<decltype(function), Arguments...>;
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    if constexpr (feature == RemovableFeature::JIT)
 +        return resultForRemovedFeature<feature, stub, Result, origin, builtin>(arguments...);
 +#endif
@@ -1431,7 +1431,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
      static_assert(stub != RemovedFeatureStub::Throw, "use JSC_REMOVABLE_HOST_FUNCTION_DEFINITION");
      static_assert(removedFeatureStubFitsTypes<stub, Result, Realm>);
      using EntryPoint = RemovableBody<feature, stub, Result, std::remove_reference_t<Body>>;
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    if constexpr (feature == RemovableFeature::JIT)
 +        return resultForRemovedFeature<feature, stub, Result>(realm);
 +#endif
@@ -1649,7 +1649,7 @@ index ed6fddd32c1..aa576958104 100644
      std::unique_ptr<Inspector::JSGlobalObjectInspectorController> m_inspectorController;
      // Not const as upstream has it: Bun replaces the debuggable that init() makes with one of a class of its own (Bun__ensureDebugger()).
      RefPtr<JSGlobalObjectDebuggable> m_inspectorDebuggable;
-+#elif APPS_JSC_AOT_RUNTIME
++#elif OMAPP_JSC_AOT_RUNTIME
 +    // The compiler builds with Inspector; keep subsequent field offsets identical.
 +    void* m_unusedInspector[2] { };
  #endif
@@ -1710,7 +1710,7 @@ index caeb1f5d3b4..add4e7364a4 100644
      generator->setState(static_cast<int32_t>(JSAsyncGenerator::AsyncGeneratorState::Completed));
  }
  
-+#if !ENABLE(STATIC_JSC) || APPS_JSC_AOT_RUNTIME
++#if !ENABLE(STATIC_JSC) || OMAPP_JSC_AOT_RUNTIME
 +extern "C" void Bun__reportUnhandledError(JSGlobalObject* globalObject, EncodedJSValue value)
 +{
 +    globalObject->globalObjectMethodTable()->reportUncaughtExceptionAtEventLoop(
@@ -1730,7 +1730,7 @@ index dd0150130cb..27c4d9eed40 100644
  static void applyCompiledCodeDefaults()
  {
 -#if ENABLE(AOT)
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    Options::useAOT() = true;
 +#elif ENABLE(AOT)
      if (Options::aotImagePath())
@@ -1753,7 +1753,7 @@ index 89f48d2adf2..cd906cb4243 100644
      static constexpr double sizeClassProgressionForCompiledCode = 1.1;
      JS_EXPORT_PRIVATE static double sizeClassProgressionWithAOT();
  
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    // Preserve feature layouts for the compiler's image ABI; constant options let the linker remove JIT compilers.
 +    struct DisabledJITOption {
 +        bool& storage;
@@ -1789,7 +1789,7 @@ index 89f48d2adf2..cd906cb4243 100644
  
      // What the folders outside aot/ ask. Without the ahead-of-time compiler it is a constant, so what hangs on it is not in the binary.
 -#if ENABLE(AOT)
-+#if APPS_JSC_AOT_RUNTIME
++#if OMAPP_JSC_AOT_RUNTIME
 +    static constexpr bool runsCompiledImage() { return true; }
 +#elif ENABLE(AOT)
      ALWAYS_INLINE static bool runsCompiledImage() { return useAOT(); }
@@ -1992,7 +1992,7 @@ index 236626fbf25..4ef33ef89f3 100644
  endif ()
  
 -if (USE_BUN_JSC_ADDITIONS)
-+if (USE_BUN_JSC_ADDITIONS AND ENABLE_STATIC_JSC AND NOT APPS_JSC_AOT_RUNTIME)
++if (USE_BUN_JSC_ADDITIONS AND ENABLE_STATIC_JSC AND NOT OMAPP_JSC_AOT_RUNTIME)
      set(CMAKE_POSITION_INDEPENDENT_CODE False)
  endif ()
  

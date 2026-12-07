@@ -1,4 +1,4 @@
-internal.__appsInput = (
+internal.__omappInput = (
   text,
   start,
   end,
@@ -20,7 +20,7 @@ internal.__appsInput = (
     !editable(target) &&
     !terminalOf(target) &&
     selection.rangeCount > 0;
-  const state = lazy ? { text: '', start: 0, end: 0 } : internal.__appsEditing();
+  const state = lazy ? { text: '', start: 0, end: 0 } : internal.__omappEditing();
   if (!state) return finishComposition();
   text = String(text);
   // A terminal shows the text that an input method composes at its cursor, and sends the result to its program.
@@ -375,14 +375,14 @@ const undo = redo => {
     );
     return true;
   }
-  const state = internal.__appsEditing();
+  const state = internal.__omappEditing();
   if (!entry || !state) return false;
   const [from, to] = redo ? [entry.removed, entry.inserted] : [entry.inserted, entry.removed];
   if (state.text.slice(entry.at, entry.at + from.length) !== from) {
     history.undo.length = history.redo.length = 0;
     return false;
   }
-  const done = !!internal.__appsInput(
+  const done = !!internal.__omappInput(
     to,
     entry.at,
     entry.at + from.length,
@@ -398,7 +398,7 @@ const undo = redo => {
 const editingState = () =>
   active?.isContentEditable && !editable(active) && !terminalOf(active)
     ? { text: '', start: 0, end: selection.rangeCount && !selection.isCollapsed ? 1 : 0, rich: true }
-    : internal.__appsEditing();
+    : internal.__omappEditing();
 const edit = (command, text = '') => {
   const target = active,
     state = editingState();
@@ -425,7 +425,7 @@ const edit = (command, text = '') => {
   const forward = command === 'forwardDelete',
     [start, end] = state.rich ? [] : [Math.min(state.start, state.end), Math.max(state.start, state.end)];
   if (command === 'insertText' || command === 'replace')
-    return !!internal.__appsInput(
+    return !!internal.__omappInput(
       text,
       start,
       end,
@@ -434,7 +434,7 @@ const edit = (command, text = '') => {
       command === 'replace' ? 'insertReplacementText' : 'insertText'
     );
   if (command === 'insertParagraph' || command === 'insertLineBreak')
-    return active.localName !== 'input' && !!internal.__appsInput('\n', start, end, false, null, command);
+    return active.localName !== 'input' && !!internal.__omappInput('\n', start, end, false, null, command);
   return remove(state, forward, 'character');
 };
 // Deletes the selection, or else what the same move with Shift would select. In editable content that is a
@@ -458,7 +458,7 @@ const remove = (state, forward, unit) => {
       range.setStart(...(forward ? caret : point.slice(0, 2)));
       range.setEnd(...(forward ? point.slice(0, 2) : caret));
     }
-    return !!internal.__appsInput('', null, null, false, null, type, null, range);
+    return !!internal.__omappInput('', null, null, false, null, type, null, range);
   }
   let from = start,
     to = end;
@@ -468,14 +468,14 @@ const remove = (state, forward, unit) => {
       : textBoundary(text, end, true, unit === 'word');
   else if (start === end)
     from = line ? text.lastIndexOf('\n', start - 1) + 1 : textBoundary(text, start, false, unit === 'word');
-  return !!internal.__appsInput('', from, to, false, null, type);
+  return !!internal.__omappInput('', from, to, false, null, type);
 };
 
-internal.__appsEdit = (command, text = '') =>
+internal.__omappEdit = (command, text = '') =>
   command === 'copy' || command === 'cut'
-    ? internal.__appsClipboard(command)
+    ? internal.__omappClipboard(command)
     : void (command === 'paste' || command === 'pasteAndMatchStyle'
-        ? internal.__appsClipboard('paste', text)
+        ? internal.__omappClipboard('paste', text)
         : edit(command, text));
 const editCommands = new Map(
   [
@@ -539,9 +539,9 @@ Object.assign(Document.prototype, {
   execCommand(name, _ui, value) {
     const command = editCommands.get(String(name).toLowerCase());
     if (!command || !enabled(command)) return false;
-    if (command === 'paste') internal.__appsClipboard('paste', call('dom.clipboard') ?? '');
+    if (command === 'paste') internal.__omappClipboard('paste', call('dom.clipboard') ?? '');
     else if (command === 'copy' || command === 'cut') {
-      const text = internal.__appsClipboard(command);
+      const text = internal.__omappClipboard(command);
       if (text) call('dom.clipboard', text);
     } else edit(command, value === undefined ? '' : String(value));
     return true;
@@ -552,7 +552,7 @@ Object.assign(Document.prototype, {
     return !!command && enabled(command);
   }
 });
-internal.__appsNativeControl = (id, value, done) => {
+internal.__omappNativeControl = (id, value, done) => {
   const target = wrap(id);
   if (!target || disabled(target)) return;
   if (value === null) return void fireClick(target, { detail: 1 }, true);
@@ -564,7 +564,7 @@ internal.__appsNativeControl = (id, value, done) => {
   }
   if (done) commit(target);
 };
-internal.__appsFrameEvent = (id, event) => {
+internal.__omappFrameEvent = (id, event) => {
   const target = wrap(id);
   if (event.type === 'did-finish-load') dispatch(target, new Event('load'));
   else if (event.type === 'did-fail-load') dispatch(target, new Event('error'));

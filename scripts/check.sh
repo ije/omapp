@@ -17,4 +17,4 @@ elif [[ -z ${DISPLAY-} ]]; then
   exit
 fi
 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- "${xvfb[@]}" \
-  cargo test -p apps-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1
+  cargo test -p omapp-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1

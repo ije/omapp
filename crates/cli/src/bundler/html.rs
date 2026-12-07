@@ -5,7 +5,7 @@ use super::{
   resolve::{in_packages, remote},
 };
 use anyhow::{Context, Result};
-use apps_runtime::dom::Document;
+use omapp_runtime::dom::Document;
 use std::{
   collections::HashMap,
   fs,
@@ -22,7 +22,7 @@ pub(super) struct Page {
 pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
   let mut doc = Document::parse(&fs::read_to_string(path)?);
   let parent = path.parent().context("Missing HTML directory")?;
-  let http = shared.enabled(apps_runtime::bundle::Feature::HttpImport);
+  let http = shared.enabled(omapp_runtime::bundle::Feature::HttpImport);
   let mut blocking = Vec::new();
   let mut scripts: [Vec<(usize, Entry)>; 2] = Default::default();
   if !in_packages(path)
@@ -105,7 +105,7 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
       };
       node
         .attrs
-        .insert(apps_runtime::bundle::LINK_SHEET.into(), text);
+        .insert(omapp_runtime::bundle::LINK_SHEET.into(), text);
     } else if node.tag == "link"
       && let Some(href) = node.attrs.get("href")
       && node.attrs.get("rel").is_some_and(|rel| {
@@ -187,10 +187,10 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
         if shared.production {
           return Err(error);
         }
-        eprintln!("apps: warning: {error:#}");
+        eprintln!("omapp: warning: {error:#}");
       }
       let chunk = shared.script(source);
-      let entry = (PathBuf::from(format!("apps:///script-{chunk}.js")), None);
+      let entry = (PathBuf::from(format!("omapp:///script-{chunk}.js")), None);
       if deferred {
         scripts[0].push((index, entry));
       } else {
@@ -199,7 +199,7 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
     }
     if let Some(sheet) = sheet {
       node.children = vec![child];
-      let mut text = apps_runtime::dom::Node::default();
+      let mut text = omapp_runtime::dom::Node::default();
       text.tag = "#text".into();
       text.text = sheet;
       text.parent = Some(index);
@@ -214,13 +214,13 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
       .position(|node| node.tag == "head")
       .unwrap_or(0);
     let index = doc.nodes.len();
-    let mut node = apps_runtime::dom::Node::default();
+    let mut node = omapp_runtime::dom::Node::default();
     node.tag = "script".into();
     node.attrs.insert("type".into(), "preload".into());
     node.parent = Some(parent);
     doc.nodes.push(node);
     doc.nodes[parent].children.insert(0, index);
-    scripts[1].insert(0, (index, (PathBuf::from("apps:preload"), Some(preload))));
+    scripts[1].insert(0, (index, (PathBuf::from("omapp:preload"), Some(preload))));
   }
   let mut groups = Vec::new();
   for (realm, list) in [Realm::Renderer, Realm::Preload].into_iter().zip(scripts) {
@@ -230,7 +230,7 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
     let mut order = HashMap::new();
     if realm == Realm::Renderer {
       let parent = doc.nodes[first].parent.unwrap_or(0);
-      let mut node = apps_runtime::dom::Node::default();
+      let mut node = omapp_runtime::dom::Node::default();
       node.tag = "script".into();
       node.attrs.insert("type".into(), "module".into());
       node.parent = Some(parent);
@@ -253,7 +253,7 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
     let entries = list
       .into_iter()
       .map(|(node, (path, inline))| match path.to_str() {
-        Some(name) if name.starts_with("apps:///") => {
+        Some(name) if name.starts_with("omapp:///") => {
           (PathBuf::from(format!("{name}#{}", order[&node])), inline)
         }
         _ => (path, inline),
@@ -274,7 +274,7 @@ impl Page {
       let chunk = bundle(entries, realm)?;
       self.doc.nodes[first]
         .attrs
-        .insert("src".into(), format!("apps:///script-{chunk}.js"));
+        .insert("src".into(), format!("omapp:///script-{chunk}.js"));
     }
     // The runtime parses this text again, and the parser drops one newline at the start of these elements.
     let starts: Vec<usize> = (0..self.doc.nodes.len())

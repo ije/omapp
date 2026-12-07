@@ -1,8 +1,8 @@
 'use strict';
-globalThis.__appsBrowserEnvironment = (call, task) => {
-  const internal = globalThis.__appsInternal;
-  const codec = globalThis.__appsStorageClone, retries = globalThis.__appsRetries;
-  delete globalThis.__appsStorageClone; delete globalThis.__appsRetries;
+globalThis.__omappBrowserEnvironment = (call, task) => {
+  const internal = globalThis.__omappInternal;
+  const codec = globalThis.__omappStorageClone, retries = globalThis.__omappRetries;
+  delete globalThis.__omappStorageClone; delete globalThis.__omappRetries;
   const clone = codec.clone;
   const fail = (name, message = name) => new DOMException(message, name);
   const native = (op, ...args) => {
@@ -208,9 +208,9 @@ globalThis.__appsBrowserEnvironment = (call, task) => {
       }); return request;
     }
   }
-  for (const [Type, names] of [[IDBRequest, ['success', 'error']], [IDBOpenDBRequest, ['blocked', 'upgradeneeded']], [IDBTransaction, ['abort', 'complete', 'error']], [IDBDatabase, ['abort', 'close', 'error', 'versionchange']]]) internal.__appsHandlers(Type.prototype, names);
+  for (const [Type, names] of [[IDBRequest, ['success', 'error']], [IDBOpenDBRequest, ['blocked', 'upgradeneeded']], [IDBTransaction, ['abort', 'complete', 'error']], [IDBDatabase, ['abort', 'close', 'error', 'versionchange']]]) internal.__omappHandlers(Type.prototype, names);
   Object.assign(globalThis, { Storage, IDBFactory, IDBDatabase, IDBTransaction, IDBRequest, IDBOpenDBRequest, IDBObjectStore, IDBCursor, IDBCursorWithValue: IDBCursor, IDBKeyRange, indexedDB: new IDBFactory() });
-  let current = new URL('apps://app/'), entries = [{ url: current.href, state: null }], position = 0;
+  let current = new URL('omapp://app/'), entries = [{ url: current.href, state: null }], position = 0;
   const fragment = href => href.includes('#') ? href.slice(href.indexOf('#')) : null;
   const changed = oldURL => { if (fragment(oldURL) !== fragment(current.href)) setTimeout(() => dispatchEvent(Object.assign(new (globalThis.HashChangeEvent ?? Event)('hashchange'), { oldURL, newURL: current.href })), 0); };
   const navigate = (url, replace = false, reload = false) => {
@@ -227,7 +227,7 @@ globalThis.__appsBrowserEnvironment = (call, task) => {
     } else call('dom.navigate', target.href, replace, reload);
   };
   // URL origins of non-special schemes are opaque, but code uses `location.origin` as a base URL, as with a privileged Electron scheme.
-  const originOf = url => url.protocol === 'apps:' ? 'apps://app' : url.protocol === 'file:' ? 'file://' : url.origin;
+  const originOf = url => url.protocol === 'omapp:' ? 'omapp://app' : url.protocol === 'file:' ? 'file://' : url.origin;
   class Location {
     assign(url) { navigate(url); }
     replace(url) { navigate(url, true); }
@@ -271,12 +271,12 @@ globalThis.__appsBrowserEnvironment = (call, task) => {
     traverseTo(key) { const index = entries.findIndex(entry => entry.key === key); if (index >= 0) history.go(index - position); return this.#result(); }
     updateCurrentEntry({ state }) { entries[position].state = clone(state); entryChanged(); }
   }
-  internal.__appsHandlers(Navigation.prototype, ['navigate', 'navigatesuccess', 'navigateerror', 'currententrychange']);
-  internal.__appsHandlers(NavigationHistoryEntry.prototype, ['dispose']);
+  internal.__omappHandlers(Navigation.prototype, ['navigate', 'navigatesuccess', 'navigateerror', 'currententrychange']);
+  internal.__omappHandlers(NavigationHistoryEntry.prototype, ['dispose']);
   const navigation = new Navigation();
   function entryChanged() { navigation.dispatchEvent(new Event('currententrychange')); }
   Object.assign(globalThis, { Location, History, Navigation, NavigationHistoryEntry, location: new Location(), history: new History(), navigation });
-  internal.__appsSetLocation = url => { current = new URL(String(url)); entries = [{ url: current.href, state: null }]; position = 0; };
+  internal.__omappSetLocation = url => { current = new URL(String(url)); entries = [{ url: current.href, state: null }]; position = 0; };
   // A wake from a writer brings the events. A page registers when it has a `storage` listener on `window`.
   return woken => {
     if (woken) for (const [key, oldValue, newValue, url] of native('local.events')) dispatchEvent(Object.assign(new (globalThis.StorageEvent ?? Event)('storage'), { key, oldValue, newValue, url, storageArea: localStorage }));

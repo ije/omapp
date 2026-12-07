@@ -68,7 +68,7 @@ pub struct WindowOptions {
 impl Default for WindowOptions {
   fn default() -> Self {
     Self {
-      title: "apps".into(),
+      title: "omapp".into(),
       width: 800,
       height: 600,
     }
@@ -102,7 +102,7 @@ impl BrowserWindow {
     );
     self.app.0.link.page(ToPage::Window(
       self.id,
-      json!({"op":"window","args":["loadFile", self.id, format!("apps:///{path}")]}),
+      json!({"op":"window","args":["loadFile", self.id, format!("omapp:///{path}")]}),
     ));
     Ok(())
   }
@@ -116,19 +116,19 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
   } else {
     dir.to_owned()
   };
-  let dev = std::env::var("APPS_RUST_DEV")
+  let dev = std::env::var("OMAPP_RUST_DEV")
     .ok()
     .filter(|_| !resources.join("app.bundle").is_file());
   let (bundle, input) = if let Some(fd) = &dev {
-    if let Some(path) = std::env::var_os("APPS_RUST_LIBRARIES") {
+    if let Some(path) = std::env::var_os("OMAPP_RUST_LIBRARIES") {
       crate::native::library::set_dev_path(path.into());
     }
     let (bundle, input) = crate::bundle::from_descriptor(fd.parse()?)
-      .context("Cannot read renderer bundle from apps run")?;
+      .context("Cannot read renderer bundle from omapp run")?;
     (bundle, Some(input))
   } else {
     let bundle =
-      crate::bundle::read(&resources).context("Start this app with apps run or apps build")?;
+      crate::bundle::read(&resources).context("Start this app with omapp run or omapp build")?;
     (bundle, None)
   };
   let desktop = Desktop::rust(bundle, setup)?;
@@ -136,7 +136,7 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
     desktop.reload_from(input);
   }
   let mcp = if dev.is_some() {
-    std::env::var("APPS_RUST_MCP_PORT")
+    std::env::var("OMAPP_RUST_MCP_PORT")
       .ok()
       .map(|port| port.parse())
       .transpose()?
@@ -144,7 +144,7 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
     None
   };
   let code = desktop.run(
-    dev.is_some() && std::env::var_os("APPS_RUST_DEVTOOLS").is_some(),
+    dev.is_some() && std::env::var_os("OMAPP_RUST_DEVTOOLS").is_some(),
     mcp,
   )?;
   if code != 0 {
@@ -181,7 +181,7 @@ mod tests {
   #[test]
   fn preload_invokes_rust_on_the_pool_and_threads_send_events() -> Result<()> {
     let page = r#"<h1></h1><script type="preload">
-            const {ipcRenderer,contextBridge} = __apps;
+            const {ipcRenderer,contextBridge} = __omapp;
             contextBridge.exposeInMainWorld('double', n => ipcRenderer.invoke('double', n));
             ipcRenderer.invoke('missing').catch(e => globalThis.missing = e.message);
             ipcRenderer.invoke('fails').catch(e => globalThis.failed = e.message);
@@ -230,7 +230,7 @@ mod tests {
       page.tick_all()?;
     }
     assert_eq!(
-      page.eval("typeof process + ':' + typeof __appsNative", "test")?,
+      page.eval("typeof process + ':' + typeof __omappNative", "test")?,
       "undefined:undefined"
     );
     assert!(preload.eval("missing", "test")?.contains("No Rust handler"));

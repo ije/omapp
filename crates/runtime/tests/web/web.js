@@ -201,6 +201,6 @@ globalThis.testStep = 'start';
   await ReadableStream.from(['a\ud83d', '\ude00b']).pipeThrough(new TextEncoderStream()).pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({ write(chunk) { text.push(chunk); } }));
   assert(text.join('') === 'a😀b', 'text streams retain surrogate');
   const aborted = AbortSignal.any([new AbortController().signal, AbortSignal.abort('reason')]); assert(aborted.aborted && aborted.reason === 'reason', 'AbortSignal.any');
-  assert(typeof __appsWeb === 'undefined' && typeof __appsStreamDisturbed === 'undefined', 'bridge privacy');
+  assert(typeof __omappWeb === 'undefined' && typeof __omappStreamDisturbed === 'undefined', 'bridge privacy');
   testResult = 'ok';
 })().catch(error => { testResult = testStep + ': ' + error + '\n' + error.stack; });

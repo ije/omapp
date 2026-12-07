@@ -3,18 +3,18 @@ use super::*;
 #[test]
 fn inner_text_client_box_urls_dialog_and_details() {
   let (host, engine) = checked_page(
-    "<html><head><base href='apps://app/sub/'></head><body><div id='t'>a  b<br>c<p>para</p><span style='display:none'>hidden</span>end</div><div id='box' style='border:3px solid;padding:5px'></div><a id='a' href='x.html#h'>x</a><img id='i' src='img.png'><dialog id='d'><form method='dialog'><button id='ok' value='yes'>ok</button></form></dialog><details id='det'><summary id='sum'>s</summary>body</details></body></html>",
+    "<html><head><base href='omapp://app/sub/'></head><body><div id='t'>a  b<br>c<p>para</p><span style='display:none'>hidden</span>end</div><div id='box' style='border:3px solid;padding:5px'></div><a id='a' href='x.html#h'>x</a><img id='i' src='img.png'><dialog id='d'><form method='dialog'><button id='ok' value='yes'>ok</button></form></dialog><details id='det'><summary id='sum'>s</summary>body</details></body></html>",
     r#"
         check('innerText', () => document.getElementById('t').innerText === 'a b\nc\n\npara\n\nend');
         const t = document.getElementById('t'); t.innerText = 'x\ny';
         check('innerText setter', () => t.innerHTML === 'x<br>y');
-        check('absolute urls', () => document.getElementById('a').href === 'apps://app/sub/x.html#h' && document.getElementById('a').hash === '#h' && document.getElementById('i').src === 'apps://app/sub/img.png' && document.getElementById('a').getAttribute('href') === 'x.html#h');
+        check('absolute urls', () => document.getElementById('a').href === 'omapp://app/sub/x.html#h' && document.getElementById('a').hash === '#h' && document.getElementById('i').src === 'omapp://app/sub/img.png' && document.getElementById('a').getAttribute('href') === 'x.html#h');
         const d = document.getElementById('d'), events = [];
         d.addEventListener('close', () => events.push('close:' + d.returnValue));
         d.addEventListener('cancel', () => events.push('cancel'));
         d.showModal();
         check('modal open', () => d.open && document.querySelector('dialog:modal') === d && document.activeElement === document.getElementById('ok'));
-        __appsDispatch('keydown', [], { key: 'Escape' });
+        __omappDispatch('keydown', [], { key: 'Escape' });
         check('escape cancels', () => !d.open && events.join() === 'cancel');
         d.show(); document.getElementById('ok').click();
         check('form method=dialog closes', () => !d.open && d.returnValue === 'yes');
@@ -63,7 +63,7 @@ fn popovers_follow_the_auto_stack_light_dismiss_and_invokers() {
         const $ = id => document.getElementById(id), [a, b, c, m, h, plain] = ['a', 'b', 'c', 'm', 'h', 'plain'].map($);
         const log = [];
         for (const node of [a, b, c, m, h]) for (const type of ['beforetoggle', 'toggle']) node.addEventListener(type, e => log.push(node.id + ':' + type + ':' + e.oldState + '>' + e.newState));
-        const press = target => { __appsDispatch('pointerdown', [target._id], { clientX: 1, clientY: 1, button: 0, buttons: 1 }); __appsDispatch('pointerup', [target._id], { clientX: 1, clientY: 1, button: 0, buttons: 0 }); };
+        const press = target => { __omappDispatch('pointerdown', [target._id], { clientX: 1, clientY: 1, button: 0, buttons: 1 }); __omappDispatch('pointerup', [target._id], { clientX: 1, clientY: 1, button: 0, buttons: 0 }); };
         check('attribute states', () => a.popover === 'auto' && c.popover === 'auto' && m.popover === 'manual' && h.popover === 'hint' && plain.popover === null && Object.assign(document.createElement('div'), { popover: 'bogus' }).popover === 'manual');
         check('not a popover', () => { try { plain.showPopover(); return false; } catch (e) { return e.name === 'NotSupportedError'; } });
         check('disconnected', () => { const d = document.createElement('div'); d.popover = 'auto'; try { d.showPopover(); return false; } catch (e) { return e.name === 'InvalidStateError'; } });
@@ -82,7 +82,7 @@ fn popovers_follow_the_auto_stack_light_dismiss_and_invokers() {
         a.showPopover(); b.showPopover();
         press(a);
         check('a press inside keeps the popover and closes nested ones', () => a.matches(':popover-open') && !b.matches(':popover-open'));
-        __appsDispatch('keydown', [], { key: 'Escape' });
+        __omappDispatch('keydown', [], { key: 'Escape' });
         check('escape hides the top popover', () => !a.matches(':popover-open'));
         check('toggle returns the state', () => c.togglePopover() === true && c.togglePopover() === false && c.togglePopover({ force: true }) === true && c.togglePopover(true) === true && c.togglePopover(false) === false);
         a.addEventListener('beforetoggle', e => e.preventDefault(), { once: true });
@@ -152,16 +152,16 @@ fn dialogs_close_on_requests_and_light_dismiss_by_closedby() {
         $('open').click();
         check('show-modal command', () => d.open && d.matches(':modal') && d.closedBy === 'closerequest' && log.join() === 'beforetoggle:open');
         check('backdrop style', () => getComputedStyle(d, '::backdrop').backgroundColor === 'rgba(0, 0, 0, 0.1)' && getComputedStyle($('n'), '::backdrop').backgroundColor === '');
-        check('modal tab order', () => { __appsDispatch('keydown', [], { key: 'Tab' }); return document.activeElement === $('in'); });
+        check('modal tab order', () => { __omappDispatch('keydown', [], { key: 'Tab' }); return document.activeElement === $('in'); });
         d.requestClose('x');
         check('requestClose', () => !d.open && d.returnValue === 'x' && log.slice(1).join() === 'cancel,beforetoggle:closed');
         $('n').showModal();
-        __appsDispatch('keydown', [], { key: 'Escape' });
+        __omappDispatch('keydown', [], { key: 'Escape' });
         check('closedby none ignores escape', () => $('n').open);
         $('n').close();
         $('any').showModal();
-        __appsDispatch('pointerdown', [$('any')._id], { clientX: 1, clientY: 1, button: 0, buttons: 1 });
-        __appsDispatch('pointerup', [$('any')._id], { clientX: 1, clientY: 1, button: 0, buttons: 0 });
+        __omappDispatch('pointerdown', [$('any')._id], { clientX: 1, clientY: 1, button: 0, buttons: 1 });
+        __omappDispatch('pointerup', [$('any')._id], { clientX: 1, clientY: 1, button: 0, buttons: 0 });
         check('closedby any closes on a backdrop press', () => !$('any').open);
         $('open').click();
         $('close').click();
@@ -256,7 +256,7 @@ fn fullscreen_elements_enter_the_top_layer_and_exit_on_escape() {
         .eval(
             r#"
         globalThis.done = null; failed.then(value => globalThis.done = value);
-        __appsDispatch('keydown', [], { key: 'Escape' });
+        __omappDispatch('keydown', [], { key: 'Escape' });
         if (document.fullscreenElement !== null || document.getElementById('v').matches(':fullscreen')) throw Error('escape exits');
         if (!document.getElementById('d').open) throw Error('escape closed the dialog while it left fullscreen');
     "#,
@@ -295,7 +295,7 @@ fn inert_nodes_and_modal_dialogs_take_no_hits_focus_or_selection() {
         const $ = id => document.getElementById(id);
         check('inert takes no focus', () => { $('b').focus(); return document.activeElement === document.body; });
         check('other nodes take focus', () => { $('out').focus(); return document.activeElement === $('out'); });
-        check('tab skips inert and hidden nodes', () => { const order = []; for (let n = 0; n < 3; n++) { __appsDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); } return order.join() === 'fb,u,out'; });
+        check('tab skips inert and hidden nodes', () => { const order = []; for (let n = 0; n < 3; n++) { __omappDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); } return order.join() === 'fb,u,out'; });
         check('inert text is not selected', () => { getSelection().selectAllChildren($('t')); return String(getSelection()) === ''; });
         check('other text is selected', () => { getSelection().selectAllChildren($('free')); return String(getSelection()) === 'free text'; });
         check('tailwind variant and attribute', () => $('t').matches('[inert] *') && $('wrap').inert);

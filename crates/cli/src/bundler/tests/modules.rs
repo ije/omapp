@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-#[ignore = "release bundle size measurement; set APPS_BENCH_ENTRY"]
+#[ignore = "release bundle size measurement; set OMAPP_BENCH_ENTRY"]
 fn development_bundle_size() {
-  let entry = PathBuf::from(std::env::var_os("APPS_BENCH_ENTRY").unwrap());
+  let entry = PathBuf::from(std::env::var_os("OMAPP_BENCH_ENTRY").unwrap());
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   println!(
     "development_bundle_bytes={}",
@@ -51,10 +51,10 @@ fn commonjs_star_exports_follow_linked_packages() {
   fs::write(&entry, "import {named,change} from './outer.js';if(named!==42)throw Error('star');change();if(named!==43)throw Error('live star')").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -92,10 +92,10 @@ fn oxc_transforms_typescript_and_export_declarations() {
         "#).unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -141,10 +141,10 @@ fn linked_imports_stay_live_without_a_with_scope() {
         "#).unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -170,10 +170,10 @@ fn linked_module_hot_loop() {
     let entry = dir.path().join(format!("{name}.js"));
     fs::write(&entry, format!("import {{ scale }} from './vec.js'; {extra} const run = () => {{ let s = 0; for (let i = 0; i < 2e7; i++) s += Math.sqrt(i) * scale.x; return s; }}; run(); const t = performance.now(); run(); globalThis.ms = Math.round(performance.now() - t);")).unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -196,10 +196,10 @@ fn development_maps_runtime_locations_to_original_sources() {
   let source = "import mapped from 'mapped';\ninterface Value { count: number }\nfunction esmProbe(value: Value) {\n  const text: string = '😀'; throw new Error(text);\n}\nglobalThis.esmProbe = esmProbe;\nglobalThis.cjsProbe = mapped.probe;\n";
   fs::write(&entry, source).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -210,7 +210,7 @@ fn development_maps_runtime_locations_to_original_sources() {
     .map(|line| {
       serde_json::from_str(
         line
-          .strip_prefix("$appsDefine(")
+          .strip_prefix("$omappDefine(")
           .unwrap()
           .strip_suffix(");")
           .unwrap(),
@@ -222,7 +222,7 @@ fn development_maps_runtime_locations_to_original_sources() {
     let stack = engine
       .eval(
         &format!("(()=>{{try{{{name}()}}catch(error){{return error.stack}}}})()"),
-        "apps:test",
+        "omapp:test",
       )
       .unwrap();
     let frame = stack.lines().next().unwrap();
@@ -318,10 +318,10 @@ fn production_minifies_and_shakes_modules() {
     ] {
       assert_eq!(output.contains(marker), !production, "{marker}");
     }
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "test").unwrap();
@@ -366,10 +366,10 @@ fn jsx_tsx_and_commonjs_packages() {
     fs::write(&entry, "import Label from './label'; import {mode} from 'react'; interface Props {name: string} const props: Props = {name: 'Ada'}; globalThis.tree = <><Label {...props}/><input disabled data-id=\"1\" /></>; globalThis.result = tree.children[0].type(tree.children[0].props).children.join('') + ':' + mode;").unwrap();
     let watched = Rc::default();
     let files = compile(&entry, Realm::Renderer, None, watched, production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "test").unwrap();
@@ -401,13 +401,13 @@ fn jsx_tsx_and_commonjs_packages() {
         None,
       )
       .unwrap();
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
-      engine.eval("delete globalThis.__apps", "test").unwrap();
+      engine.eval("delete globalThis.__omapp", "test").unwrap();
       assert!(engine.load_bundle(&files, "test").is_err());
     }
   }
@@ -435,10 +435,10 @@ fn commonjs_interop_patterns_of_express_dependencies() {
   )
   .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -486,10 +486,10 @@ fn commonjs_require_runtime_semantics() {
     )
     .unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -522,10 +522,10 @@ fn commonjs_cycles_and_module_exports() {
     let entry = dir.path().join("app.js");
     fs::write(&entry, "import counter,{count,seen,next} from 'counter';next();globalThis.result = [count, seen, counter.count, (await counter.load()).seen].join(':');").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "test").unwrap();
@@ -550,10 +550,10 @@ fn live_imports_typescript_and_dependencies() {
   let entry = dir.path().join("app.ts");
   fs::write(&entry,"import {count,next} from 'counter'; const x: number = 2; next(); if(count !== x) throw Error('stale import'); globalThis.result=count;").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
-    std::rc::Rc::new(std::cell::RefCell::new(apps_runtime::host::Host::default())),
-    apps_runtime::jsc::Role::Main,
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default())),
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -580,10 +580,10 @@ fn cycles_reexports_and_missing_exports() {
     "import {result as value} from './barrel.js'; globalThis.answer=value;",
   )
   .unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
-    std::rc::Rc::new(std::cell::RefCell::new(apps_runtime::host::Host::default())),
-    apps_runtime::jsc::Role::Main,
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default())),
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
@@ -616,7 +616,7 @@ fn child_process_with_top_level_await() {
   .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert_eq!(
-    apps_runtime::desktop::Desktop::new(&files)
+    omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap(),
@@ -639,7 +639,7 @@ fn wasm_with_top_level_await() {
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -667,7 +667,7 @@ fn top_level_await_waits_for_shared_dependencies_and_cycles() {
     fs::write(&entry, "import { left } from './left.js'; import { right } from './right.js'; if (left !== 42 || right !== 42 || order[0] !== 'shared' || order.length !== 3) throw Error('Async dependency order');").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -682,7 +682,7 @@ fn top_level_await_waits_for_shared_dependencies_and_cycles() {
     .unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -703,7 +703,7 @@ fn top_level_await_reports_rejections() {
     ] {
       fs::write(&entry, source).unwrap();
       let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-      let error = apps_runtime::desktop::Desktop::new(&files)
+      let error = omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap_err();
@@ -744,7 +744,7 @@ const result = [note === 'plain `text`\n', dynamic.default === note, before, laz
 if (result !== 'true:true:slow,disposed:42:7:slow,disposed,lazy,later:value') throw Error(result);"#).unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -761,10 +761,10 @@ fn production_keeps_imports_that_shadow_globals() {
   fs::write(&entry, "import {String, Boolean, Array, Math, parseInt} from './shadow.js'; export {String}; globalThis.result = [String(1), Boolean(0), Array(2), Math.PI, parseInt('7'), ({String}).String === String].join(':');").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -789,10 +789,10 @@ fn json_imports_keep_proto_keys_and_bundles_stay_ascii() {
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert!(files["app.js"].is_ascii(), "production={production}");
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -857,10 +857,10 @@ fn dynamic_imports_set_up_on_first_use_and_share_static_modules() {
         .count(),
       if production { 3 } else { 0 }
     );
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine
@@ -954,10 +954,10 @@ globalThis.later = import('./later.js').then(ns => { globalThis.result += '|' + 
       assert!(files["app.js"].contains(",flat:1"));
       assert!(!files["app.js"].contains("get:()=>\"VALUE\""));
     }
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1022,10 +1022,10 @@ globalThis.result = [globalThis.runs.join(), new Set(files).size, a.url !== b.ur
   let entry = root.join("src/app.js");
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   assert!(files["app.js"].contains("../node_modules/a/node_modules/x/index.js"));
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -1064,10 +1064,10 @@ globalThis.result = [nextId, early, viaGetter, viaMethod].join();",
   .unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1097,10 +1097,10 @@ fn production_reads_only_the_builtin_exports_that_imports_use() {
         reads,
         "{entry:?} production={production}"
       );
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "app.js").unwrap();
@@ -1164,10 +1164,10 @@ fn production_drops_unused_modules_of_side_effect_free_packages() {
     for marker in ["UNUSED_ICON", "DEEP_MARKER", "PLAIN_MARKER", "OTHER_STAR"] {
       assert_eq!(files["app.js"].contains(marker), !production, "{marker}");
     }
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1218,10 +1218,10 @@ fn exports_fall_back_to_the_next_condition_and_module_bindings_are_scoped() {
   fs::write(&entry, "import a from 'fallback'; import b from 'consumer'; const plugins = [{exports: new Set([1, 2])}]; let size = 0; for (const module of plugins) size += module.exports.size; globalThis.result = [a, b, size].join(':');").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();

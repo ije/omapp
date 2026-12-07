@@ -220,7 +220,7 @@ const mouseInit = (data, extra) => ({
   ...extra
 });
 // Queue the end event after finished-promise reactions, as browsers do.
-internal.__appsDispatch = (name, ids, data = {}) => {
+internal.__omappDispatch = (name, ids, data = {}) => {
   if (
     transition?._phase === 'animate' &&
     /^(pointer|mouse|click|dblclick|auxclick|contextmenu|wheel|drag|drop)/.test(name)
@@ -438,9 +438,9 @@ const nativeEvent = (name, ids, data) => {
         down = name === 'keydown';
       // Copy and paste are Cmd+C and Cmd+V on macOS, and Ctrl+Shift+C and Ctrl+Shift+V elsewhere, because Ctrl+C is for the program.
       if (!mac && down && event.ctrlKey && event.shiftKey && (lower === 'c' || lower === 'v')) {
-        if (lower === 'v') internal.__appsClipboard('paste', call('dom.clipboard') ?? '');
+        if (lower === 'v') internal.__omappClipboard('paste', call('dom.clipboard') ?? '');
         else {
-          const text = internal.__appsClipboard('copy');
+          const text = internal.__omappClipboard('copy');
           if (text) call('dom.clipboard', text);
         }
         return false;
@@ -508,7 +508,7 @@ const nativeEvent = (name, ids, data) => {
         }
       }
       if (event.key === 'Enter' && plain && (tag === 'textarea' || target.isContentEditable)) {
-        internal.__appsInput(
+        internal.__omappInput(
           '\n',
           state.rich ? null : start,
           state.rich ? null : end,
@@ -981,7 +981,7 @@ const nativeEvent = (name, ids, data) => {
       sliding = [focus, focus.value];
       slide(focus, data.clientX);
     } else if (button === 0 && editable(focus)) {
-      const anchor = data.shiftKey ? (internal.__appsEditing()?.start ?? offset) : offset;
+      const anchor = data.shiftKey ? (internal.__omappEditing()?.start ?? offset) : offset;
       const granularity = data.shiftKey ? 1 : Math.min(3, data.detail ?? 1);
       const [start, end] =
         granularity > 1 ? selectionExtent(focus.value, offset, granularity) : [anchor, offset];

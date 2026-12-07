@@ -18,7 +18,7 @@ interface ImportMeta {
 
 declare namespace NodeJS {
   interface ProcessVersions {
-    readonly apps: string
+    readonly omapp: string
     readonly electron: string
   }
   interface Process {
@@ -68,7 +68,7 @@ interface TerminalSessionEventMap {
 }
 
 /**
- * A terminal with its program. A preload script creates it with `new terminal.Session()` from `@pierre/apps`
+ * A terminal with its program. A preload script creates it with `new terminal.Session()` from `omapp`
  * and gives it to the page, where a `<terminal>` element shows it. The page and the preload script have
  * their own object for the same session.
  */

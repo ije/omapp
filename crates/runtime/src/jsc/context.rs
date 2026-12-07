@@ -55,15 +55,15 @@ impl Context {
     self.ctx
   }
 
-  // Makes the scope object, with a `__appsDevtools` flag and the internal object.
+  // Makes the scope object, with a `__omappDevtools` flag and the internal object.
   pub(crate) fn add_scope(&mut self, devtools: bool) {
     let api = &self.api;
     unsafe {
       self.scope = api.bare_object(self.ctx);
       (api.protect)(self.ctx, self.scope);
       for (name, value) in [
-        ("__appsDevtools", (api.boolean)(self.ctx, devtools)),
-        ("__appsInternal", self.internal),
+        ("__omappDevtools", (api.boolean)(self.ctx, devtools)),
+        ("__omappInternal", self.internal),
       ] {
         let name = api.string(name);
         (api.set)(self.ctx, self.scope, name, value, 0, ptr::null_mut());
@@ -77,7 +77,7 @@ impl Context {
   }
 
   // Makes the object that holds the functions that Rust calls by name and the values that runtime scripts share.
-  // The scripts find it as `__appsInternal` of the global object, and module code as `this.__appsInternal`. A
+  // The scripts find it as `__omappInternal` of the global object, and module code as `this.__omappInternal`. A
   // hidden object is not the global object, so page code can't see or replace these functions. Call it before
   // `add_scope`.
   pub(crate) fn add_internal(&mut self, hidden: bool) {
@@ -90,7 +90,7 @@ impl Context {
         global
       };
       (api.protect)(self.ctx, self.internal);
-      let name = api.string("__appsInternal");
+      let name = api.string("__omappInternal");
       (api.set)(self.ctx, global, name, self.internal, 0, ptr::null_mut());
       (api.string_release)(name);
     }
@@ -118,16 +118,16 @@ impl Context {
     }
   }
 
-  // The bootstrap scripts leave `__appsRejection` and `__appsModuleLoader` on the global object for this.
+  // The bootstrap scripts leave `__omappRejection` and `__omappModuleLoader` on the global object for this.
   pub(crate) fn take_hooks(&self) {
     let api = &self.api;
     unsafe {
       let global = (api.global)(self.ctx);
-      let name = api.string("__appsRejection");
+      let name = api.string("__omappRejection");
       let callback = (api.get)(self.ctx, global, name, ptr::null_mut());
       (api.rejection_callback)(self.ctx, callback, ptr::null_mut());
       (api.string_release)(name);
-      let name = api.string("__appsModuleLoader");
+      let name = api.string("__omappModuleLoader");
       (api.module_loader)(self.ctx, (api.get)(self.ctx, global, name, ptr::null_mut()));
       (api.string_release)(name);
     }
@@ -295,7 +295,7 @@ impl JavaScriptCore {
         return ptr::null_mut();
       }
     }
-    let url = self.string(&format!("apps:///{name}"));
+    let url = self.string(&format!("omapp:///{name}"));
     // JSEvaluateScript copies source and uses UTF-16 for NUL or non-ASCII input.
     let result = if source.is_ascii() {
       let bytecode = bundled(&source).unwrap_or_default();

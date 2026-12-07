@@ -73,13 +73,13 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
       .to_owned();
   } else {
     let package = fs::read_to_string(root.join("package.json"))?;
-    name = apps_runtime::bundle::Package::parse(Some(&package))?.name;
-    let sdk = std::env::var_os("APPS_RUST_SDK")
+    name = omapp_runtime::bundle::Package::parse(Some(&package))?.name;
+    let sdk = std::env::var_os("OMAPP_RUST_SDK")
       .map(PathBuf::from)
       .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let sdk = sdk
       .canonicalize()
-      .context("Set APPS_RUST_SDK to the pierre-apps crate directory")?;
+      .context("Set OMAPP_RUST_SDK to the omapp crate directory")?;
     let directory = root.join(".apps/cargo");
     fs::create_dir_all(&directory)?;
     manifest = directory.join("Cargo.toml");
@@ -87,7 +87,7 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
       .split_once("[profile.release]")
       .context("The workspace Cargo.toml has no release profile")?;
     let source = format!(
-      "[workspace]\n[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2024\"\n[[bin]]\nname = {}\npath = {}\n[dependencies]\npierre-apps = {{ path = {} }}\n[profile.release]{profiles}",
+      "[workspace]\n[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2024\"\n[[bin]]\nname = {}\npath = {}\n[dependencies]\nomapp = {{ path = {} }}\n[profile.release]{profiles}",
       json!(name),
       json!(name),
       json!(entry),

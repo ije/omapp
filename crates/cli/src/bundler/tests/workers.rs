@@ -14,7 +14,7 @@ fn import_meta_resolve_makes_a_script_chunk() {
     None,
   )
   .unwrap();
-  assert!(files["app.js"].contains("apps:///script-0.js"));
+  assert!(files["app.js"].contains("omapp:///script-0.js"));
   assert!(files.contains_key("script-0.js"));
 }
 
@@ -86,22 +86,22 @@ fn import_meta_url_in_modules_and_templates() {
         "#).unwrap();
   for production in [false, true] {
     for (realm, role) in [
-      (Realm::Main, apps_runtime::jsc::Role::Main),
-      (Realm::Preload, apps_runtime::jsc::Role::Preload(1)),
-      (Realm::Renderer, apps_runtime::jsc::Role::Renderer(1)),
+      (Realm::Main, omapp_runtime::jsc::Role::Main),
+      (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
+      (Realm::Renderer, omapp_runtime::jsc::Role::Renderer(1)),
     ] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
-      let host = Rc::new(RefCell::new(apps_runtime::host::Host::default()));
+      let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
       host.borrow().store.borrow_mut().pages.insert(
         1,
-        apps_runtime::render::Page {
+        omapp_runtime::render::Page {
           doc: Document::parse("<body></body>"),
           dirty: false,
           ..Default::default()
         },
       );
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         host,
         role,
       )
@@ -109,7 +109,7 @@ fn import_meta_url_in_modules_and_templates() {
       engine.load_bundle(&files, "app.js").unwrap();
       let result: Value = serde_json::from_str(&engine.eval("result", "test").unwrap()).unwrap();
       let base = if production {
-        "apps:///".into()
+        "omapp:///".into()
       } else {
         url::Url::from_directory_path(&root).unwrap().to_string()
       };
@@ -148,17 +148,17 @@ fn import_meta_url_preserves_non_utf8_paths() {
       None,
     )
     .unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
     assert_eq!(
       engine.eval("result", "test").unwrap(),
       if production {
-        "apps:///module-%FF.js".into()
+        "omapp:///module-%FF.js".into()
       } else {
         format!(
           "{}module-%FF.js",
@@ -175,10 +175,10 @@ fn import_meta_url_in_inline_html_scripts() {
   let root = dir.path().canonicalize().unwrap();
   let page = root.join("index.html");
   let entry = root.join("app.ts");
-  fs::write(&entry, "import {app, BrowserWindow} from '@pierre/apps'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+  fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   for production in [false, true] {
     let url = if production {
-      "\"apps:///index.html\"".into()
+      "\"omapp:///index.html\"".into()
     } else {
       serde_json::to_string(url::Url::from_file_path(&page).unwrap().as_str()).unwrap()
     };
@@ -199,7 +199,7 @@ fn import_meta_url_in_inline_html_scripts() {
     .unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -230,13 +230,13 @@ fn bundled_workers_and_dynamic_imports_in_production() {
       "export const value: number = 42;",
     )
     .unwrap();
-    fs::write(dir.path().join("worker.ts"), "import {parentPort} from 'node:worker_threads'; import {value} from './value'; if (typeof __appsStart !== 'undefined') throw Error('worker app startup'); parentPort.postMessage(value); export default { ready: false, fetch: false };").unwrap();
+    fs::write(dir.path().join("worker.ts"), "import {parentPort} from 'node:worker_threads'; import {value} from './value'; if (typeof __omappStart !== 'undefined') throw Error('worker app startup'); parentPort.postMessage(value); export default { ready: false, fetch: false };").unwrap();
     fs::write(&entry,"import {Worker} from 'node:worker_threads'; const feature=await import('fixture/features/example'); let matched;matched??=/Mac/.test('Mac');if(feature.answer!==42||!matched)throw Error('package or regexp'); const dynamic=await import('./value'); if(dynamic.value!==42||!import.meta.url.endsWith('/app.ts'))throw Error('module '+JSON.stringify(dynamic)+' url '+import.meta.url); const worker=new Worker(new URL('./worker.ts',import.meta.url)); const value=await new Promise((resolve,reject)=>{worker.on('message',resolve);worker.on('error',reject)}); if(value!==42)throw Error('worker'); await worker.terminate(); globalThis.result='ok';").unwrap();
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     if let Err(error) = engine.load_bundle(&files, "app.js") {
@@ -285,7 +285,7 @@ fn worker_cycles_and_repeated_workers_share_script_files() {
         "{source}"
       );
       assert_eq!(
-        files["app.js"].matches("apps:///script-0.js").count(),
+        files["app.js"].matches("omapp:///script-0.js").count(),
         source.matches("Worker").count()
       );
       assert!(!files["app.js"].contains("LEAF_WORKER_MARKER"));
@@ -348,7 +348,7 @@ fn main_workers_share_pages_and_skip_package_metadata() {
       files
         .iter()
         .any(|(name, source)| name.starts_with("script-")
-          && source.contains(&format!("apps:///{other}"))),
+          && source.contains(&format!("omapp:///{other}"))),
       "production={production}"
     );
     let (preload, _) = pages
@@ -359,11 +359,11 @@ fn main_workers_share_pages_and_skip_package_metadata() {
       files
         .iter()
         .any(|(name, source)| name.starts_with("script-")
-          && source.contains(&format!("apps:///{preload}"))),
+          && source.contains(&format!("omapp:///{preload}"))),
       "production={production}"
     );
     for (_, source) in &files {
-      for (at, _) in source.match_indices("apps:///page~") {
+      for (at, _) in source.match_indices("omapp:///page~") {
         let name = &source[at + 8..];
         let name = &name[..name.find(".html").unwrap() + 5];
         assert!(files.contains_key(name), "{name} production={production}");
@@ -419,10 +419,10 @@ if (threads.isMainThread) {
       2,
       "production={production}"
     );
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -468,17 +468,17 @@ if (threads.isMainThread) {
   }
   fs::write(&entry, "import {fork as start} from 'node:child_process'; import {utilityProcess} from 'electron'; import path from 'node:path'; start(path.join(__dirname, 'lib', 'worker.ts')); utilityProcess.fork(import.meta.dirname + '/lib/worker.ts', []); saga.fork(() => 1);").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-  assert_eq!(files["app.js"].matches("apps:///script-0.js").count(), 2);
+  assert_eq!(files["app.js"].matches("omapp:///script-0.js").count(), 2);
   assert!(files.contains_key("script-0.js") && !files.contains_key("script-1.js"));
 }
 
 #[test]
 fn page_workers_and_chunks_load_from_bundled_scripts() {
-  use apps_runtime::{host::Host, jsc::Role, render::Page};
+  use omapp_runtime::{host::Host, jsc::Role, render::Page};
   let dir = tempfile::tempdir().unwrap();
   fs::write(
         dir.path().join("worker.ts"),
-        "const {value} = await import('./value.ts'); postMessage(typeof require === 'undefined' && typeof process === 'undefined' && !globalThis.__apps ? value : 0);",
+        "const {value} = await import('./value.ts'); postMessage(typeof require === 'undefined' && typeof process === 'undefined' && !globalThis.__omapp ? value : 0);",
     )
     .unwrap();
   fs::write(dir.path().join("node.ts"), "import 'node:fs';").unwrap();
@@ -513,8 +513,8 @@ fn page_workers_and_chunks_load_from_bundled_scripts() {
         ..Default::default()
       },
     );
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       host,
       Role::Renderer(1),
     )
@@ -546,25 +546,25 @@ fn import_meta_filename_and_dirname_follow_node() {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();
   let entry = root.join("app.js");
-  fs::write(&entry, "globalThis.result = typeof import.meta.filename === 'string' ? JSON.stringify([import.meta.filename === globalThis.__apps.url.fileURLToPath(import.meta.url), import.meta.dirname === globalThis.__apps.path.dirname(import.meta.filename), import.meta.filename]) : typeof import.meta.dirname;").unwrap();
+  fs::write(&entry, "globalThis.result = typeof import.meta.filename === 'string' ? JSON.stringify([import.meta.filename === globalThis.__omapp.url.fileURLToPath(import.meta.url), import.meta.dirname === globalThis.__omapp.path.dirname(import.meta.filename), import.meta.filename]) : typeof import.meta.dirname;").unwrap();
   for production in [false, true] {
     for (realm, role) in [
-      (Realm::Main, apps_runtime::jsc::Role::Main),
-      (Realm::Preload, apps_runtime::jsc::Role::Preload(1)),
-      (Realm::Renderer, apps_runtime::jsc::Role::Renderer(1)),
+      (Realm::Main, omapp_runtime::jsc::Role::Main),
+      (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
+      (Realm::Renderer, omapp_runtime::jsc::Role::Renderer(1)),
     ] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
-      let host = Rc::new(RefCell::new(apps_runtime::host::Host::default()));
+      let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
       host.borrow().store.borrow_mut().pages.insert(
         1,
-        apps_runtime::render::Page {
+        omapp_runtime::render::Page {
           doc: Document::parse("<body></body>"),
           dirty: false,
           ..Default::default()
         },
       );
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         host,
         role,
       )
@@ -645,6 +645,6 @@ fn shared_workers_bundle_their_scripts() {
       .filter(|(name, _)| !name.starts_with("script-"))
       .map(|(_, source)| source.as_str())
       .collect();
-    assert_eq!(code.matches("apps:///script-").count(), 2, "{code}");
+    assert_eq!(code.matches("omapp:///script-").count(), 2, "{code}");
   }
 }

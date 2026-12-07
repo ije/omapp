@@ -1,3 +1,3 @@
-# @pierre/apps
+# omapp
 
 WIP

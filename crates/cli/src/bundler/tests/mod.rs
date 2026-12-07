@@ -8,7 +8,7 @@ fn linked_css(page: &str) -> String {
   Document::parse(page)
     .nodes
     .iter()
-    .find_map(|node| node.attrs.get(apps_runtime::bundle::LINK_SHEET).cloned())
+    .find_map(|node| node.attrs.get(omapp_runtime::bundle::LINK_SHEET).cloned())
     .unwrap_or_default()
 }
 

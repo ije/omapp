@@ -93,7 +93,7 @@ impl Window {
                     // The answer of a script comes after it.
                     let (loads, count, load) = (loads.clone(), count.clone(), count.get());
                     let page = view.clone();
-                    view.run_javascript_in_world("0", "apps", None::<&gio::Cancellable>, move |_| {
+                    view.run_javascript_in_world("0", "omapp", None::<&gio::Cancellable>, move |_| {
                         if count.get() == load {
                             loads.push(json!({"type":"did-finish-load", "url":page.uri().unwrap_or_default().as_str(), "title":page.title().unwrap_or_default().as_str(), "canGoBack":page.can_go_back(), "canGoForward":page.can_go_forward()}));
                         }
@@ -355,7 +355,7 @@ fn watch(fds: Vec<glib::ffi::GPollFD>, timeout: i32) {
       .set_nonblocking(true)
       .expect("cannot make the GLib watch socket");
     std::thread::Builder::new()
-      .name("apps-glib-watch".into())
+      .name("omapp-glib-watch".into())
       .spawn(move || run(WATCHER.wait(), cancelled))
       .expect("cannot start the GLib watch thread");
     Watcher {

@@ -25,7 +25,7 @@ fn main() {
     return;
   }
   println!("cargo:rustc-cfg=ghostty");
-  let records = PathBuf::from(env::var_os("DEP_APPS_PLUGIN_ABI_RECORDS").unwrap());
+  let records = PathBuf::from(env::var_os("DEP_OMAPP_PLUGIN_ABI_RECORDS").unwrap());
   let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
   println!("cargo:rerun-if-changed={}", records.display());
   let mut config = cbindgen::Config {
@@ -47,7 +47,7 @@ fn main() {
     .include(ghostty.join("include"))
     .define("GHOSTTY_STATIC", None)
     .warnings(false)
-    .compile("apps_ghostty");
+    .compile("omapp_ghostty");
   println!("cargo:rustc-link-search=native={}", lib.display());
   println!("cargo:rustc-link-lib=static={name}");
   // Cargo 1.100 moved the output folder one level down, so find the profile folder by name.

@@ -99,7 +99,7 @@ pub(super) fn tsconfig(file: &Path, depth: usize, read: &mut Vec<PathBuf>) -> Re
         });
       let Some(found) = found else {
         eprintln!(
-          "apps: warning: cannot find {parent}, which {} extends",
+          "omapp: warning: cannot find {parent}, which {} extends",
           file.display()
         );
         continue;
@@ -110,7 +110,7 @@ pub(super) fn tsconfig(file: &Path, depth: usize, read: &mut Vec<PathBuf>) -> Re
     let (inherited, inherited_base, inherited_options) = match tsconfig(&file, depth + 1, read) {
       Ok(inherited) => inherited,
       Err(error) => {
-        eprintln!("apps: warning: {error:#}");
+        eprintln!("omapp: warning: {error:#}");
         continue;
       }
     };
@@ -161,7 +161,7 @@ pub(super) const ELECTRON: &[&str] = &[
 ];
 
 pub(super) const BUILTINS: &str = include_str!("builtins.txt");
-pub(super) const PACKAGES: &[&str] = &["@pierre/apps", "electron", "node-pty", "ws", "undici"];
+pub(super) const PACKAGES: &[&str] = &["omapp", "electron", "node-pty", "ws", "undici"];
 
 pub(super) fn in_packages(path: &Path) -> bool {
   path
@@ -214,15 +214,15 @@ impl Builder {
       ensure!(
         self.realm == Realm::Main
           || specifier.starts_with("node:")
-          || matches!(specifier, "electron" | "@pierre/apps"),
+          || matches!(specifier, "electron" | "omapp"),
         "Window APIs are only available in the main context"
       );
-      let path = PathBuf::from(format!("apps:{specifier}"));
+      let path = PathBuf::from(format!("omapp:{specifier}"));
       if self.ids.contains_key(&path) {
         return Ok((path, None));
       }
-      let (object, names) = if matches!(specifier, "electron" | "@pierre/apps") {
-        ("globalThis.__apps", ELECTRON.to_vec())
+      let (object, names) = if matches!(specifier, "electron" | "omapp") {
+        ("globalThis.__omapp", ELECTRON.to_vec())
       } else {
         let line = match specifier.strip_prefix("node:") {
           Some(name) => builtin(name).or_else(|| builtin(specifier)),
@@ -258,7 +258,7 @@ impl Builder {
       _ => None,
     } {
       return Ok((
-        PathBuf::from(format!("apps:{specifier}")),
+        PathBuf::from(format!("omapp:{specifier}")),
         Some(source.into()),
       ));
     }
@@ -267,7 +267,7 @@ impl Builder {
       specifier,
       self
         .shared
-        .enabled(apps_runtime::bundle::Feature::HttpImport),
+        .enabled(omapp_runtime::bundle::Feature::HttpImport),
     )? {
       return Ok((path, Some(source)));
     }
@@ -550,7 +550,7 @@ impl Builder {
 }
 
 // The module of a `false` in a `browser` map.
-pub(super) const EMPTY: &str = "apps:empty";
+pub(super) const EMPTY: &str = "omapp:empty";
 
 pub(super) type BrowserMap = Vec<(String, Option<PathBuf>, Value)>;
 // The folder of a package.json and its `browser` map.
@@ -789,7 +789,7 @@ pub(super) fn remote(
   let source = match DOWNLOADS.with_borrow(|downloads| downloads.get(url.as_str()).cloned()) {
     Some(source) => source,
     None => {
-      let source = String::from_utf8(apps_runtime::download(url.as_str())?)
+      let source = String::from_utf8(omapp_runtime::download(url.as_str())?)
         .with_context(|| format!("{url} is not UTF-8"))?;
       DOWNLOADS.with_borrow_mut(|downloads| downloads.insert(url.to_string(), source.clone()));
       source

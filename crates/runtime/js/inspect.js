@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__appsInspect = (() => {
+globalThis.__omappInspect = (() => {
   const custom = Symbol.for('nodejs.util.inspect.custom');
   const tag = value => Object.prototype.toString.call(value).slice(8, -1);
   const boxed = new Set(['Number', 'String', 'Boolean', 'BigInt', 'Symbol']);

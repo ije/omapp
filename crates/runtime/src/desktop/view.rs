@@ -36,7 +36,7 @@ pub(crate) struct Input {
   id: u64,
   window: WindowId,
   queued: Cell<bool>,
-  // `__appsLayout` runs at the start of the next frame, and the scroll moves it last saw.
+  // `__omappLayout` runs at the start of the next frame, and the scroll moves it last saw.
   layout_queued: Cell<bool>,
   moves: Cell<u64>,
   buttons: Cell<u8>,
@@ -97,10 +97,10 @@ impl Input {
     self.moves.set(moves);
     if let Some(renderer) = self.try_renderer()
       && let Err(error) = scripted(cx, Some(window), || {
-        renderer.call_logged("__appsLayout", &[], "apps:layout")
+        renderer.call_logged("__omappLayout", &[], "omapp:layout")
       })
     {
-      eprintln!("apps: {error}");
+      eprintln!("omapp: {error}");
     }
     // A callback that a listener requests runs in this frame.
     if self.store.try_borrow_mut().ok().is_some_and(|mut store| {
@@ -131,7 +131,7 @@ impl Input {
   fn editing(&self) -> Option<serde_json::Value> {
     self
       .renderer()?
-      .call_value("__appsEditing", &[])
+      .call_value("__omappEditing", &[])
       .ok()
       .filter(|value| !value.is_null())
   }
@@ -149,7 +149,7 @@ impl Input {
     let end = range.as_ref().map(|r| r.end);
     let selected = selected.map(|r| [r.start, r.end]);
     self.run(
-      "__appsInput",
+      "__omappInput",
       &[
         &serde_json::json!(text).to_string(),
         &serde_json::json!(start).to_string(),
@@ -165,9 +165,9 @@ impl Input {
   fn run(&self, name: &'static str, arguments: &[&str], window: &mut Window, cx: &mut App) {
     if let Err(error) = scripted(cx, Some(window), || {
       let renderer = self.renderer().context("Page is not loaded")?;
-      renderer.call_logged(name, arguments, "apps:input")
+      renderer.call_logged(name, arguments, "omapp:input")
     }) {
-      eprintln!("apps: {error}");
+      eprintln!("omapp: {error}");
     }
     self.defer_drive(cx);
     window.refresh();
@@ -192,7 +192,7 @@ impl Input {
       })
       .collect();
     self.run(
-      "__appsDrag",
+      "__omappDrag",
       &[
         &serde_json::json!(kind).to_string(),
         &serde_json::json!(f32::from(position.x)).to_string(),
@@ -238,11 +238,11 @@ impl Input {
           files.push(file);
           buffers.push(bytes::Bytes::from(bytes));
         }
-        Err(error) => eprintln!("apps: drop: {error}"),
+        Err(error) => eprintln!("omapp: drop: {error}"),
       }
     }
     let markers: Vec<_> = (0..buffers.len())
-      .map(|index| serde_json::json!({"$appsBytes": index}))
+      .map(|index| serde_json::json!({"$omappBytes": index}))
       .collect();
     let payload = crate::jsc::payload::Payload {
       value: serde_json::json!([files, markers, f32::from(position.x), f32::from(position.y)]),
@@ -250,9 +250,9 @@ impl Input {
     };
     if let Err(error) = scripted(cx, Some(window), || {
       let renderer = self.renderer().context("Page is not loaded")?;
-      renderer.deliver("__appsDrop", payload)
+      renderer.deliver("__omappDrop", payload)
     }) {
-      eprintln!("apps: {error}");
+      eprintln!("omapp: {error}");
     }
     self.defer_drive(cx);
     window.refresh();
@@ -302,16 +302,16 @@ impl Pages for Input {
       };
       if let Some(renderer) = &renderer
         && let Err(error) = renderer.call_logged(
-          "__appsDispatch",
+          "__omappDispatch",
           &[
             &serde_json::json!(kind).to_string(),
             &format!("[{node}]"),
             &data.to_string(),
           ],
-          "apps:animation",
+          "omapp:animation",
         )
       {
-        eprintln!("apps: {error}");
+        eprintln!("omapp: {error}");
       }
     }
     Desktop::drive(self.desktop.clone(), cx);
@@ -494,7 +494,7 @@ pub(crate) fn edit(
 ) {
   let run = |text: &str| {
     let [command, text] = [command, text].map(|value| serde_json::json!(value).to_string());
-    renderer.call("__appsEdit", &[&command, &text])
+    renderer.call("__omappEdit", &[&command, &text])
   };
   let result = match app {
     Some((cx, window)) => {
@@ -512,7 +512,7 @@ pub(crate) fn edit(
     None => run(text),
   };
   if let Err(error) = result {
-    eprintln!("apps: {error}");
+    eprintln!("omapp: {error}");
   }
 }
 
@@ -571,10 +571,10 @@ fn animation_frame(input: Rc<Input>, window: &mut Window, cx: &mut App) {
   input.queued.set(false);
   if let Some(renderer) = input.try_renderer()
     && let Err(error) = scripted(cx, Some(window), || {
-      renderer.call_logged("__appsAnimationFrame", &[], "apps:frame")
+      renderer.call_logged("__omappAnimationFrame", &[], "omapp:frame")
     })
   {
-    eprintln!("apps: {error}");
+    eprintln!("omapp: {error}");
   }
   // A frame whose callbacks changed nothing draws nothing.
   if input.store.try_borrow().map_or(true, |store| {
@@ -636,11 +636,11 @@ impl renderer::View for PageView {
       return false;
     };
     match scripted(cx, Some(window), || {
-      renderer.call_logged("__appsObserve", &[&first.to_string()], "apps:observe")
+      renderer.call_logged("__omappObserve", &[&first.to_string()], "omapp:observe")
     }) {
       Ok(changed) => changed == "true",
       Err(error) => {
-        eprintln!("apps: {error}");
+        eprintln!("omapp: {error}");
         false
       }
     }
@@ -661,10 +661,10 @@ impl renderer::View for PageView {
         let renderer = input.try_renderer();
         if let Some(renderer) = renderer
           && let Err(error) = scripted(cx, Some(window), || {
-            renderer.call_logged("__appsPaint", &[&format!("{changed:?}")], "apps:paint")
+            renderer.call_logged("__omappPaint", &[&format!("{changed:?}")], "omapp:paint")
           })
         {
-          eprintln!("apps: {error}");
+          eprintln!("omapp: {error}");
         }
         let desktop = input.desktop.clone();
         cx.defer(move |cx| Desktop::drive(desktop, cx));
@@ -1092,7 +1092,7 @@ fn events(data: PageView) -> renderer::Node {
                     "input-event",
                     view.id,
                     Some(serde_json::json!({"type": kind})),
-                    "apps:input",
+                    "omapp:input",
                 );
             }
             view.clone().queue_layout(window);
@@ -1244,7 +1244,7 @@ impl Input {
       .filter(|index| select.enabled(*index))
       .map_or(-1, |index| index as i64);
     self.run(
-      "__appsSelectPicked",
+      "__omappSelectPicked",
       &[&select.id.to_string(), &index.to_string()],
       window,
       cx,

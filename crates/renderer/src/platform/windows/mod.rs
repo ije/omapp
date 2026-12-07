@@ -154,7 +154,7 @@ impl Platform {
       let class = WNDCLASSW {
         lpfnWndProc: Some(host_proc),
         hInstance: instance.into(),
-        lpszClassName: w!("AppsHost"),
+        lpszClassName: w!("OmappHost"),
         ..Default::default()
       };
       RegisterClassW(&class);

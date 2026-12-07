@@ -930,7 +930,7 @@ impl TextSystem {
     let mut runs = match library.lay_out(text, spans) {
       Ok(runs) => runs,
       Err(error) => {
-        eprintln!("apps: text layout: {error:#}");
+        eprintln!("omapp: text layout: {error:#}");
         return line;
       }
     };

@@ -10,23 +10,23 @@ fn runs_a_streamed_bundle_with_project_assets_and_metadata() {
   fs::create_dir(directory.path().join("public")).unwrap();
   fs::write(directory.path().join("public/asset.txt"), "project asset").unwrap();
   let code = r#"
-        const {app, BrowserWindow, fs} = globalThis.__apps;
+        const {app, BrowserWindow, fs} = globalThis.__omapp;
         if (app.isPackaged || app.getVersion() !== '1.2.3') throw Error('metadata');
         if (fs.readFileSync('public/asset.txt', 'utf8') !== 'project asset') throw Error('asset');
-        app.whenReady().then(() => new BrowserWindow().loadFile('apps:///page.html'));
+        app.whenReady().then(() => new BrowserWindow().loadFile('omapp:///page.html'));
     "#;
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
         files: bbtree::unsync::BBTreeMap::from([
-            ("app.js".into(), format!("$appsDefine({definition});")),
+            ("app.js".into(), format!("$omappDefine({definition});")),
             ("package.json".into(), r#"{"name":"MemoryApp","version":"1.2.3"}"#.into()),
-            ("page.html".into(), "<h1>In memory</h1><script type='preload'>if(__apps.fs.readFileSync('public/asset.txt','utf8')!=='project asset')throw Error('preload');</script><script type='module'>if(document.querySelector('h1').textContent!=='In memory')throw Error('renderer');</script>".into()),
+            ("page.html".into(), "<h1>In memory</h1><script type='preload'>if(__omapp.fs.readFileSync('public/asset.txt','utf8')!=='project asset')throw Error('preload');</script><script type='module'>if(document.querySelector('h1').textContent!=='In memory')throw Error('renderer');</script>".into()),
         ]),
         ..Default::default()
     };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args(["--bundle-fd=0", "--check"])
     .current_dir(directory.path())
     .stdin(Stdio::piped())
@@ -52,39 +52,39 @@ fn runs_runtime_scripts_and_app_code_from_bundled_bytecode() {
     let definition = serde_json::json!({
         "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
     });
-    format!("$appsDefine({definition});")
+    format!("$omappDefine({definition});")
   };
   let chunk = |code: &str| {
-    apps_runtime::jsc::script_source(
+    omapp_runtime::jsc::script_source(
       &bbtree::unsync::BBTreeMap::from([("app.js".into(), define(code))]),
       true,
     )
   };
   let files = bbtree::unsync::BBTreeMap::from([
-        ("app.js".into(), define("__apps.app.whenReady().then(() => new __apps.BrowserWindow().loadFile('apps:///page.html'));")),
-        ("page.html".into(), "<h1>Bytecode</h1><script type='preload' src='apps:///script-1.js'></script><script type='module' src='apps:///script-0.js'></script>".into()),
-        ("script-0.js".into(), chunk("if(document.querySelector('h1').textContent!=='Bytecode'||new URL('a','https://b.c/').href!=='https://b.c/a'||typeof __appsSheets+typeof __appsStyle!=='undefinedundefined')throw Error('renderer');")),
+        ("app.js".into(), define("__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('omapp:///page.html'));")),
+        ("page.html".into(), "<h1>Bytecode</h1><script type='preload' src='omapp:///script-1.js'></script><script type='module' src='omapp:///script-0.js'></script>".into()),
+        ("script-0.js".into(), chunk("if(document.querySelector('h1').textContent!=='Bytecode'||new URL('a','https://b.c/').href!=='https://b.c/a'||typeof __omappSheets+typeof __omappStyle!=='undefinedundefined')throw Error('renderer');")),
         ("script-1.js".into(), chunk("if(!new TextEncoder().encode('x').length)throw Error('preload');")),
     ]);
-  let main = apps_runtime::jsc::script_source(&files, true);
+  let main = omapp_runtime::jsc::script_source(&files, true);
   let app = [
     ("app.js", main.as_str()),
     ("script-0.js", files["script-0.js"].as_str()),
     ("script-1.js", files["script-1.js"].as_str()),
   ];
-  let bytecode = apps_runtime::jsc::bytecode(true, &app).unwrap();
+  let bytecode = omapp_runtime::jsc::bytecode(true, &app).unwrap();
   for name in [
-    "apps:bootstrap",
-    "apps:dom",
-    "apps:node",
+    "omapp:bootstrap",
+    "omapp:dom",
+    "omapp:node",
     "app.js",
     "script-0.js",
     "script-1.js",
   ] {
     assert!(bytecode.iter().any(|(script, _)| *script == name), "{name}");
   }
-  apps_runtime::bundle::write(&directory.path().join("app.bundle"), &files, &bytecode).unwrap();
-  let output = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  omapp_runtime::bundle::write(&directory.path().join("app.bundle"), &files, &bytecode).unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args([directory.path().to_str().unwrap(), "--check"])
     .output()
     .unwrap();
@@ -106,7 +106,7 @@ fn rejects_invalid_streamed_bundles_and_conflicting_arguments() {
       "Duplicate bundle key",
     ),
   ] {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
       .args(["--bundle-fd=0", "--check"])
       .stdin(Stdio::piped())
       .stderr(Stdio::piped())
@@ -126,7 +126,7 @@ fn rejects_invalid_streamed_bundles_and_conflicting_arguments() {
       String::from_utf8_lossy(&output.stderr)
     );
   }
-  let output = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args([".", "--bundle-fd=0", "--check"])
     .stdin(Stdio::null())
     .output()
@@ -140,15 +140,15 @@ fn rejects_invalid_streamed_bundles_and_conflicting_arguments() {
 #[test]
 #[ignore = "release performance measurement"]
 fn engine_launch() {
-  use apps_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
   let api = JavaScriptCore::load().unwrap();
-  let host: std::rc::Rc<std::cell::RefCell<apps_runtime::host::Host>> = std::rc::Rc::default();
+  let host: std::rc::Rc<std::cell::RefCell<omapp_runtime::host::Host>> = std::rc::Rc::default();
   let mut times = Vec::new();
   for id in 1..=9 {
     host.borrow().store.borrow_mut().pages.insert(
       id,
-      apps_runtime::render::Page {
-        doc: apps_runtime::dom::Document::parse("<body></body>"),
+      omapp_runtime::render::Page {
+        doc: omapp_runtime::dom::Document::parse("<body></body>"),
         dirty: false,
         ..Default::default()
       },
@@ -169,9 +169,9 @@ fn engine_launch() {
 #[test]
 fn process_exit_argv_and_non_utf8_environment() {
   let code = r#"
-        process.on('exit', code => process.stdout.write(`exit ${code} ${JSON.stringify(process.argv.slice(1))} ${process.env.APPS_BAD}\n`));
-        process.env.APPS_NUMBER = 42; process.env.APPS_UNDEFINED = undefined;
-        process.stdout.write([process.env.APPS_NUMBER, process.env.APPS_UNDEFINED, 'APPS_UNDEFINED' in process.env].join() + '\n');
+        process.on('exit', code => process.stdout.write(`exit ${code} ${JSON.stringify(process.argv.slice(1))} ${process.env.OMAPP_BAD}\n`));
+        process.env.OMAPP_NUMBER = 42; process.env.OMAPP_UNDEFINED = undefined;
+        process.stdout.write([process.env.OMAPP_NUMBER, process.env.OMAPP_UNDEFINED, 'OMAPP_UNDEFINED' in process.env].join() + '\n');
         setTimeout(() => process.stdout.write('timer\n'), 0);
         process.exitCode = 2;
         process.exit(3);
@@ -180,17 +180,17 @@ fn process_exit_argv_and_non_utf8_environment() {
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([(
       "app.js".into(),
-      format!("$appsDefine({definition});"),
+      format!("$omappDefine({definition});"),
     )]),
     ..Default::default()
   };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args(["--bundle-fd=0", "--", "/app/main.js", "a", "--b"])
     .env(
-      "APPS_BAD",
+      "OMAPP_BAD",
       <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"),
     )
     .stdin(Stdio::piped())
@@ -216,10 +216,10 @@ fn process_exit_argv_and_non_utf8_environment() {
 #[test]
 fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
   let code = r#"
-        const {app, BrowserWindow} = globalThis.__apps;
+        const {app, BrowserWindow} = globalThis.__omapp;
         app.whenReady().then(async () => {
             const win = new BrowserWindow({width: 900, height: 640});
-            await win.loadFile('apps:///page.html');
+            await win.loadFile('omapp:///page.html');
             const start = performance.now();
             await new Promise(resolve => setTimeout(resolve, 1000));
             console.log('TIMER ' + (performance.now() - start < 3000));
@@ -239,9 +239,9 @@ fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
         <script>globalThis.frames=0;(function frame(){{frames++;document.querySelectorAll('div').forEach((div,i)=>div.style.left=i*25+frames%50+'px');requestAnimationFrame(frame)}})();\
         const channel=new MessageChannel();channel.port1.onmessage=()=>channel.port2.postMessage(0);channel.port2.postMessage(0)</script>"
   );
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([
-      ("app.js".into(), format!("$appsDefine({definition});")),
+      ("app.js".into(), format!("$omappDefine({definition});")),
       ("package.json".into(), "{}".into()),
       ("page.html".into(), page),
     ]),
@@ -256,7 +256,7 @@ fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
       .unwrap();
     handle as usize
   };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg(format!("--bundle-fd={handle}"))
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -282,20 +282,20 @@ fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
 #[test]
 fn a_bundle_on_its_own_descriptor_leaves_stdin_to_the_app() {
   use std::os::{fd::AsRawFd, unix::process::CommandExt};
-  let code = "process.stdout.write('got ' + globalThis.__apps.fs.readFileSync(0, 'utf8'));";
+  let code = "process.stdout.write('got ' + globalThis.__omapp.fs.readFileSync(0, 'utf8'));";
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([(
       "app.js".into(),
-      format!("$appsDefine({definition});"),
+      format!("$omappDefine({definition});"),
     )]),
     ..Default::default()
   };
   let (reader, mut sender) = std::io::pipe().unwrap();
   let fd = reader.as_raw_fd();
-  let mut command = Command::new(env!("CARGO_BIN_EXE_apps-runtime"));
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
   unsafe {
     command.pre_exec(move || {
       if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
@@ -334,14 +334,14 @@ fn a_bundle_update_on_another_base_stops_the_app_for_a_restart() {
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false,"async":2
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([
-      ("app.js".into(), format!("$appsDefine({definition});")),
+      ("app.js".into(), format!("$omappDefine({definition});")),
       ("index.html".into(), "<p>one</p>".into()),
     ]),
     ..Default::default()
   };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args(["--bundle-fd=0", "--check"])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -372,14 +372,14 @@ fn checks_run_every_timer_that_is_due_at_startup() {
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([
-      ("app.js".into(), format!("$appsDefine({definition});")),
+      ("app.js".into(), format!("$omappDefine({definition});")),
       ("package.json".into(), "{}".into()),
     ]),
     ..Default::default()
   };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .args(["--bundle-fd=0", "--check"])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -398,14 +398,14 @@ fn checks_run_every_timer_that_is_due_at_startup() {
 #[test]
 fn a_damaged_bytecode_cache_is_not_used() {
   let directory = tempfile::tempdir().unwrap();
-  let library = apps_runtime::jsc::library_path(
-    std::path::Path::new(env!("CARGO_BIN_EXE_apps-runtime")),
+  let library = omapp_runtime::jsc::library_path(
+    std::path::Path::new(env!("CARGO_BIN_EXE_omapp-runtime")),
     std::env::consts::OS,
   )
   .unwrap();
-  let identity = apps_runtime::jsc::library_identity(&library).unwrap();
-  let good = apps_runtime::jsc::bytecode_cache_file(&identity).unwrap();
-  let other = apps_runtime::jsc::bytecode_cache_file(&[0; 16]).unwrap();
+  let identity = omapp_runtime::jsc::library_identity(&library).unwrap();
+  let good = omapp_runtime::jsc::bytecode_cache_file(&identity).unwrap();
+  let other = omapp_runtime::jsc::bytecode_cache_file(&[0; 16]).unwrap();
   let mut bad = good.clone();
   let mut seed = 0x2545_f491_4f6c_dd1d_u64;
   for _ in 0..256 {
@@ -415,13 +415,13 @@ fn a_damaged_bytecode_cache_is_not_used() {
     let at = 64 + seed as usize % (bad.len() - 64);
     bad[at] ^= 0x5a;
   }
-  let code = "console.log('MAIN RAN ' + typeof structuredClone); __apps.app.whenReady().then(() => new __apps.BrowserWindow().loadFile('apps:///page.html'))";
+  let code = "console.log('MAIN RAN ' + typeof structuredClone); __omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('omapp:///page.html'))";
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
   });
-  let bundle = apps_runtime::bundle::Bundle {
+  let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([
-      ("app.js".into(), format!("$appsDefine({definition});")),
+      ("app.js".into(), format!("$omappDefine({definition});")),
       ("package.json".into(), "{}".into()),
       (
         "page.html".into(),
@@ -438,9 +438,9 @@ fn a_damaged_bytecode_cache_is_not_used() {
   ] {
     let path = directory.path().join(name);
     fs::write(&path, file).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
       .args(["--bundle-fd=0", "--check"])
-      .env("APPS_BYTECODE", &path)
+      .env("OMAPP_BYTECODE", &path)
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())

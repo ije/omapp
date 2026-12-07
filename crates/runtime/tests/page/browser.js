@@ -3,11 +3,11 @@ globalThis.browserTestsDone = false;
   const assert = (value, message) => { if (!value) throw Error(message); };
   const calls = [], events = [];
   let nextId = 0;
-  const api = __appsBrowser((...args) => {
+  const api = __omappBrowser((...args) => {
     calls.push(args);
     if (args[0] === 'browser.create') return ++nextId;
     if (args[0] === 'browser.poll') return events.splice(0);
-  }, __apps.events.EventEmitter);
+  }, __omapp.events.EventEmitter);
   const first = api.contentView({ id: 1, isDestroyed: () => false }, {});
   const second = api.contentView({ id: 2, isDestroyed: () => false }, {});
   const view = new api.WebContentsView({ webPreferences: { partition: 'persist:test', javascript: false, devTools: false } });

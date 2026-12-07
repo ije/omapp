@@ -1,4 +1,4 @@
-import { BrowserWindow, type AppModule } from '@pierre/apps'
+import { BrowserWindow, type AppModule } from 'omapp'
 
 function createWindow() {
   const window = new BrowserWindow({ width: 560, height: 320 })

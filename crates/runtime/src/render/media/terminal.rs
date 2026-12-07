@@ -5,8 +5,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
 use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
 
-use apps_abi::terminal::{ABI, Host};
-pub(crate) use apps_abi::terminal::{Cell, Frame, Placement};
+use omapp_abi::terminal::{ABI, Host};
+pub(crate) use omapp_abi::terminal::{Cell, Frame, Placement};
 
 pub const LICENSE: &str = "Ghostty.LICENSE";
 
@@ -128,28 +128,28 @@ fn load() -> Result<Library> {
   let library = crate::native::library::load(
     library_name(std::env::consts::OS),
     "terminal",
-    b"apps_terminal_abi\0",
+    b"omapp_terminal_abi\0",
     ABI,
     "",
   )
   .context("The terminal library needs libghostty-vt: run bash scripts/build-ghostty.sh")?;
   unsafe {
     Ok(Library {
-      new: *library.get(b"apps_terminal_new\0")?,
-      free: *library.get(b"apps_terminal_free\0")?,
-      spawn: *library.get(b"apps_terminal_spawn\0")?,
-      write: *library.get(b"apps_terminal_write\0")?,
-      key: *library.get(b"apps_terminal_key\0")?,
-      mouse: *library.get(b"apps_terminal_mouse\0")?,
-      wheel: *library.get(b"apps_terminal_wheel\0")?,
-      control: *library.get(b"apps_terminal_control\0")?,
-      resize: *library.get(b"apps_terminal_resize\0")?,
-      theme: *library.get(b"apps_terminal_theme\0")?,
-      poll: *library.get(b"apps_terminal_poll\0")?,
-      info: *library.get(b"apps_terminal_info\0")?,
-      text: *library.get(b"apps_terminal_text\0")?,
-      frame: *library.get(b"apps_terminal_frame\0")?,
-      image: *library.get(b"apps_terminal_image\0")?,
+      new: *library.get(b"omapp_terminal_new\0")?,
+      free: *library.get(b"omapp_terminal_free\0")?,
+      spawn: *library.get(b"omapp_terminal_spawn\0")?,
+      write: *library.get(b"omapp_terminal_write\0")?,
+      key: *library.get(b"omapp_terminal_key\0")?,
+      mouse: *library.get(b"omapp_terminal_mouse\0")?,
+      wheel: *library.get(b"omapp_terminal_wheel\0")?,
+      control: *library.get(b"omapp_terminal_control\0")?,
+      resize: *library.get(b"omapp_terminal_resize\0")?,
+      theme: *library.get(b"omapp_terminal_theme\0")?,
+      poll: *library.get(b"omapp_terminal_poll\0")?,
+      info: *library.get(b"omapp_terminal_info\0")?,
+      text: *library.get(b"omapp_terminal_text\0")?,
+      frame: *library.get(b"omapp_terminal_frame\0")?,
+      image: *library.get(b"omapp_terminal_image\0")?,
     })
   }
 }

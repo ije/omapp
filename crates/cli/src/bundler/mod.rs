@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, bail, ensure};
-use apps_runtime::{
+use bbtree::unsync::BBTreeMap;
+use emit::bundle;
+use module::Module;
+use omapp_runtime::{
   dom::Document,
   host::context::JsContext,
   jsc::{JavaScriptCore, Role, Waker, script_source},
 };
-use bbtree::unsync::BBTreeMap;
-use emit::bundle;
-use module::Module;
 use oxc_ast::ast::*;
 use resolve::{entry_fields, native_specifier, remote_base, resolve_file, tsconfig};
 use serde_json::{Value, json};
@@ -56,7 +56,7 @@ struct Shared {
   preload_entries: RefCell<VecDeque<(usize, Vec<Entry>)>>,
   module_chunks: RefCell<HashMap<u64, usize>>,
   cache: Option<Rc<Cache>>,
-  features: apps_runtime::bundle::Features,
+  features: omapp_runtime::bundle::Features,
   aliases: Option<(PathBuf, Vec<String>)>,
   preload: Option<PathBuf>,
   loaders: Option<Rc<Loaders>>,
@@ -115,7 +115,7 @@ impl Shared {
   fn preload_import(&self) -> Option<String> {
     let preload = self.preload.as_ref()?;
     Some(format!(
-      "import * as api from {};globalThis.__appsPublishPreload(api);",
+      "import * as api from {};globalThis.__omappPublishPreload(api);",
       json!(preload)
     ))
   }
@@ -227,7 +227,7 @@ impl Shared {
     })
   }
 
-  // The path of a page or a style sheet in `apps:///` URLs: its app path, so that relative URLs and
+  // The path of a page or a style sheet in `omapp:///` URLs: its app path, so that relative URLs and
   // `location.pathname` work, or a made-up name when the app path can't be a URL path.
   fn app_url(&self, path: &Path, fallback: &str, extension: &str) -> String {
     path
@@ -254,13 +254,13 @@ impl Shared {
       .get(path)
       .and_then(|(name, _)| name.strip_prefix("sheet-"))
     {
-      return Some(format!("apps:///{url}"));
+      return Some(format!("omapp:///{url}"));
     }
     let text = match css::css(path, None, &mut Vec::new(), self) {
       Ok(text) => text,
       Err(error) => {
         eprintln!(
-          "apps: warning: {} is not bundled as a style sheet: {error:#}",
+          "omapp: warning: {} is not bundled as a style sheet: {error:#}",
           path.display()
         );
         return None;
@@ -271,7 +271,7 @@ impl Shared {
       .pages
       .borrow_mut()
       .insert(path.to_owned(), (format!("sheet-{url}"), text));
-    Some(format!("apps:///{url}"))
+    Some(format!("omapp:///{url}"))
   }
 
   // A sheet that the HTML of a page links is in that page, and the runtime gives it to a link that a script sets
@@ -366,7 +366,7 @@ impl Shared {
     .filter(|path| !reference.starts_with('/') || path.starts_with(root))?;
     let name = self.asset_name(&path)?;
     self.files.borrow_mut().insert(path);
-    Some(format!("apps:///{name}"))
+    Some(format!("omapp:///{name}"))
   }
 
   fn local(&self, directory: &Path, reference: &str) -> Result<PathBuf> {
@@ -422,7 +422,7 @@ impl Shared {
       };
       self.keep_map(format!("script-{index}.js"), map);
     }
-    // `apps run` keeps the chunks of main code, like the scripts of `fork()`, in a file for children.
+    // `omapp run` keeps the chunks of main code, like the scripts of `fork()`, in a file for children.
     if !self.production {
       let processes: Vec<_> = self
         .workers
@@ -510,7 +510,7 @@ impl Shared {
               if package.get(key).is_none() {
                 let mut candidate = package.clone();
                 candidate[key] = title.as_str().into();
-                if apps_runtime::bundle::Package::parse(Some(&candidate.to_string())).is_ok() {
+                if omapp_runtime::bundle::Package::parse(Some(&candidate.to_string())).is_ok() {
                   package = candidate;
                   break;
                 }
@@ -521,13 +521,13 @@ impl Shared {
         }
       }
       let source = package.to_string();
-      let apps_runtime::bundle::Package {
+      let omapp_runtime::bundle::Package {
         name,
         product_name,
         version,
         identifier,
         ..
-      } = apps_runtime::bundle::Package::parse(Some(&source))?;
+      } = omapp_runtime::bundle::Package::parse(Some(&source))?;
       let mut metadata =
         json!({"name":name,"productName":product_name,"version":version,"identifier":identifier});
       if package["type"] == "rust" {
@@ -544,7 +544,7 @@ impl Shared {
     Ok(())
   }
 
-  fn enabled(&self, feature: apps_runtime::bundle::Feature) -> bool {
+  fn enabled(&self, feature: omapp_runtime::bundle::Feature) -> bool {
     self.features.has(feature)
   }
 
@@ -583,7 +583,7 @@ impl Shared {
       }
       self.files.borrow_mut().extend(read);
       let (paths, base, options) = result.unwrap_or_else(|error| {
-        eprintln!("apps: warning: {error:#}");
+        eprintln!("omapp: warning: {error:#}");
         Default::default()
       });
       let text = |key: &str| options.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -635,12 +635,12 @@ impl Shared {
   }
 }
 
-// Never reuse module IDs: cached code embeds them in `$appsImport(N)` and `$appsN<id>`.
+// Never reuse module IDs: cached code embeds them in `$omappImport(N)` and `$omappN<id>`.
 #[derive(Default)]
 pub struct Cache {
   graphs: RefCell<HashMap<(Realm, PathBuf), Graph>>,
   loaders: RefCell<Option<Rc<Loaders>>>,
-  features: Cell<apps_runtime::bundle::Features>,
+  features: Cell<omapp_runtime::bundle::Features>,
   env: RefCell<Value>,
   pub resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
   // Cached resolutions skip the tsconfig lookup, so each build watches the configs found before.
@@ -649,7 +649,8 @@ pub struct Cache {
 
 type Resolved = (PathBuf, Option<PathBuf>, Option<PathBuf>);
 type ResolutionKey = (Realm, PathBuf, String, bool);
-pub(crate) const PRELOAD_ENTRY: &str = "(globalThis.__appsPreloadModules??=globalThis.__appsChunk";
+pub(crate) const PRELOAD_ENTRY: &str =
+  "(globalThis.__omappPreloadModules??=globalThis.__omappChunk";
 type Entry = (PathBuf, Option<String>);
 
 #[derive(Default)]
@@ -715,7 +716,7 @@ impl Builder {
       Some("js" | "mjs" | "cjs" | "ts")
     ) {
       let index = self.script_chunk(path.to_owned())?;
-      return Ok(Some(format!("apps:///script-{index}.js")));
+      return Ok(Some(format!("omapp:///script-{index}.js")));
     }
     if path.extension().is_some_and(|extension| extension == "css") {
       return Ok(self.shared.sheet(path));
@@ -724,7 +725,7 @@ impl Builder {
       return Ok(None);
     };
     self.shared.files.borrow_mut().insert(path.to_owned());
-    Ok(Some(format!("apps:///{name}")))
+    Ok(Some(format!("omapp:///{name}")))
   }
 
   fn id(&mut self, key: PathBuf) -> usize {
@@ -1002,8 +1003,8 @@ pub fn compile_with_maps(
       Some((manifest.as_ref()?.parent()?.to_owned(), keys))
     })
     .filter(|(_, keys)| !keys.is_empty());
-  let features = apps_runtime::bundle::Features::parse(package.as_deref())?;
-  if features.has(apps_runtime::bundle::Feature::ReactCompiler)
+  let features = omapp_runtime::bundle::Features::parse(package.as_deref())?;
+  if features.has(omapp_runtime::bundle::Feature::ReactCompiler)
     && let Some(react) = root.ancestors().find_map(|directory| {
       fs::read_to_string(directory.join("node_modules/react/package.json")).ok()
     })
@@ -1041,7 +1042,7 @@ pub fn compile_with_maps(
     }
     write!(
       code,
-      "const loaders=[{}];let result;globalThis.__appsLoad=(index,args)=>{{result=undefined;Promise.resolve(loaders[index]).then(loader=>{{if(typeof loader?.load!=='function')throw new TypeError('A loader must export default an object with a load() function');return loader.load(args);}}).then(value=>{{result=JSON.stringify({{value}});}},error=>{{result=JSON.stringify({{error:String(error)+(error?.stack?'\\n'+error.stack:'')}});}});}};globalThis.__appsLoaded=()=>result;",
+      "const loaders=[{}];let result;globalThis.__omappLoad=(index,args)=>{{result=undefined;Promise.resolve(loaders[index]).then(loader=>{{if(typeof loader?.load!=='function')throw new TypeError('A loader must export default an object with a load() function');return loader.load(args);}}).then(value=>{{result=JSON.stringify({{value}});}},error=>{{result=JSON.stringify({{error:String(error)+(error?.stack?'\\n'+error.stack:'')}});}});}};globalThis.__omappLoaded=()=>result;",
       (0..modules.len())
         .map(|index| format!("l{index}"))
         .collect::<Vec<_>>()
@@ -1085,7 +1086,7 @@ pub fn compile_with_maps(
         });
         let engine = JsContext::new(JavaScriptCore::load()?, Rc::default(), Role::Main)?;
         engine
-          .load_bundle(&output, "apps:loaders")
+          .load_bundle(&output, "omapp:loaders")
           .context("Cannot start the package.json loaders")?;
         Rc::new(Loaders {
           modules,

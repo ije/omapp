@@ -1,4 +1,4 @@
-import { ipcRenderer } from '@pierre/apps';
+import { ipcRenderer } from 'omapp';
 
 export const send = (channel, ...args) => ipcRenderer.send(channel, ...args);
 export const on = (channel, callback) => {

@@ -789,6 +789,6 @@ class OfflineAudioContext extends AudioContext {
     return Promise.resolve(buffer);
   }
 }
-internal.__appsHandlers(AudioScheduledSourceNode.prototype, ['ended']);
-internal.__appsHandlers(AudioContext.prototype, ['statechange']);
-internal.__appsHandlers(OfflineAudioContext.prototype, ['complete']);
+internal.__omappHandlers(AudioScheduledSourceNode.prototype, ['ended']);
+internal.__omappHandlers(AudioContext.prototype, ['statechange']);
+internal.__omappHandlers(OfflineAudioContext.prototype, ['complete']);

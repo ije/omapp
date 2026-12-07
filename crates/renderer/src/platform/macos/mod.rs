@@ -58,7 +58,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsApplicationDelegate"]
+    #[name = "OmappApplicationDelegate"]
     #[ivars = RefCell<Option<Box<dyn FnOnce()>>>]
     struct Delegate;
 

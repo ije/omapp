@@ -32,4 +32,4 @@ Object.assign(globalThis, {
   MediaQueryListEvent,
   matchMedia: query => new MediaQueryList(query)
 });
-internal.__appsHandlers(MediaQueryList.prototype, ['change']);
+internal.__omappHandlers(MediaQueryList.prototype, ['change']);

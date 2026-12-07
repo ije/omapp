@@ -53,7 +53,7 @@ thread_local! {
 }
 
 // Debug builds only: page realms that this thread makes after this call keep their hooks on the global object, for
-// tests that call them from page code. `APPS_EXPOSE_HOOKS=1` does the same for a whole debug runtime.
+// tests that call them from page code. `OMAPP_EXPOSE_HOOKS=1` does the same for a whole debug runtime.
 #[cfg(debug_assertions)]
 pub fn expose_hooks() {
   HOOKS_EXPOSED.set(true);
@@ -265,7 +265,7 @@ struct Interrupt {
 }
 
 // Bundles run one entry script per call of this source, so callers loop until it returns `false`.
-pub(crate) const NEXT: &str = "this.__appsNext?.()";
+pub(crate) const NEXT: &str = "this.__omappNext?.()";
 
 pub struct JsContext {
   engine: Engine,
@@ -287,9 +287,9 @@ impl JsContext {
     interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
   ) -> Result<Self> {
     let devtools = !host.borrow().app.packaged;
-    let mut engine = Engine::new(api.clone(), &format!("apps {role:?}"), devtools)?;
+    let mut engine = Engine::new(api.clone(), &format!("omapp {role:?}"), devtools)?;
     #[cfg(debug_assertions)]
-    let exposed = HOOKS_EXPOSED.get() || std::env::var_os("APPS_EXPOSE_HOOKS").is_some();
+    let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();
     #[cfg(not(debug_assertions))]
     let exposed = false;
     engine.add_internal(matches!(role, Role::Renderer(_)) && !exposed);
@@ -315,7 +315,7 @@ impl JsContext {
       .sqlite
       .borrow_mut()
       .set_authorizer_callback(Rc::new(move |id, action, args| {
-        let name = "__appsSqliteAuthorize";
+        let name = "__omappSqliteAuthorize";
         let function = self::binding(ctx)
           .context("The JavaScript context is closed")?
           .hook(ctx, name)?;
@@ -380,11 +380,11 @@ impl JsContext {
       ],
     );
     let natives = [
-      ("__appsNative", super::ops::call as Callback),
-      ("__appsNow", jsc::context::now),
-      ("__appsLoadAddon", crate::node::napi::load),
-      ("__appsFFINative", ffi_call),
-      ("__appsIsProxy", jsc::context::is_proxy),
+      ("__omappNative", super::ops::call as Callback),
+      ("__omappNow", jsc::context::now),
+      ("__omappLoadAddon", crate::node::napi::load),
+      ("__omappFFINative", ffi_call),
+      ("__omappIsProxy", jsc::context::is_proxy),
     ];
     let count = if role.has_node_apis() {
       natives.len()
@@ -397,9 +397,9 @@ impl JsContext {
       if matches!(role, Role::Renderer(_)) {
         engine.add_scope(devtools);
       }
-      engine.install(false, &[("__appsCompile", compile)]);
+      engine.install(false, &[("__omappCompile", compile)]);
     }
-    engine.install(false, &[("__appsChunk", chunk)]);
+    engine.install(false, &[("__omappChunk", chunk)]);
     let engine = Self {
       engine,
       binding,
@@ -415,12 +415,12 @@ impl JsContext {
       .collect();
     engine.eval(
       &format!(
-        "globalThis.__appsRole=[{},{}];globalThis.__appsDisabled={};",
+        "globalThis.__omappRole=[{},{}];globalThis.__omappDisabled={};",
         serde_json::to_string(&role)?,
         role.has_node_apis(),
         serde_json::to_string(&disabled)?
       ),
-      "apps:role",
+      "omapp:role",
     )?;
     engine.engine.api().attach_aot(ctx);
     if role.has_node_apis() {
@@ -435,10 +435,10 @@ impl JsContext {
     if matches!(role, Role::Renderer(_)) {
       let dev = crate::bundle::DEV.load(std::sync::atomic::Ordering::Relaxed);
       if dev {
-        engine.eval("globalThis.__appsInternal.__appsDev=true", "apps:dev")?;
+        engine.eval("globalThis.__omappInternal.__omappDev=true", "omapp:dev")?;
       }
       for (url, source) in runtime_sources(Runtime::Page) {
-        if *url != "apps:gpu" || features.has(crate::bundle::Feature::WebGpu) {
+        if *url != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
           engine.run(source(), url)?;
         }
       }
@@ -449,8 +449,8 @@ impl JsContext {
       }
     }
     engine.eval(
-      "delete globalThis.__appsRejection;delete globalThis.__appsModuleLoader;delete globalThis.__appsInternal",
-      "apps:internal",
+      "delete globalThis.__omappRejection;delete globalThis.__omappModuleLoader;delete globalThis.__omappInternal",
+      "omapp:internal",
     )?;
     Ok(engine)
   }
@@ -488,7 +488,7 @@ impl JsContext {
 
   // The loop of a context without frames: it runs due tasks, then gives `wait` the time to the next timer or shrink,
   // and `handle` what `wait` got, until `handle` returns false. With `ends`, it also returns once no work is left,
-  // with the exit code of `__appsFinish` when `finish`, else 0.
+  // with the exit code of `__omappFinish` when `finish`, else 0.
   pub(crate) fn run_idle<M>(
     &self,
     ends: bool,
@@ -500,11 +500,11 @@ impl JsContext {
     loop {
       let mut delay = self.tick()?;
       if ends && delay != 0 && !self.napi.as_ref().is_some_and(|napi| napi.pending()) {
-        if !api.run_deferred() && self.call("__appsAlive", &[])? != "true" {
+        if !api.run_deferred() && self.call("__omappAlive", &[])? != "true" {
           if !finish {
             return Ok(0);
           }
-          let code = self.call("__appsFinish", &[])?;
+          let code = self.call("__omappFinish", &[])?;
           if code != "-1" {
             return Ok(code.parse().unwrap_or(0));
           }
@@ -512,7 +512,7 @@ impl JsContext {
         }
         // The deferred work above can queue timers.
         delay = self
-          .call("__appsDelay", &[])?
+          .call("__omappDelay", &[])?
           .parse::<f64>()
           .map_or(-1, |next| next.ceil() as i64);
       }
@@ -597,7 +597,7 @@ impl JsContext {
 
   pub(crate) fn receive(&self, payload: payload::Payload) -> Result<payload::Payload> {
     let ctx = self.engine.ptr();
-    let receiver = self.binding.hook(ctx, "__appsBridgeReceive")?;
+    let receiver = self.binding.hook(ctx, "__omappBridgeReceive")?;
     payload::receive(self.engine.api(), ctx, receiver, payload)
   }
 
@@ -643,13 +643,13 @@ impl JsContext {
       .try_borrow()
       .is_ok_and(|web| web.events.swap(false, std::sync::atomic::Ordering::AcqRel));
     let mut arguments: &[&str] = if events { &["true"] } else { &[] };
-    // `__appsTick` runs tasks for about 1 ms and returns -2 when tasks are left. Eight of these make the slice.
+    // `__omappTick` runs tasks for about 1 ms and returns -2 when tasks are left. Eight of these make the slice.
     for _ in 0..8 {
       let delay = self
-        .call_read("__appsTick", std::mem::take(&mut arguments), |value| {
+        .call_read("__omappTick", std::mem::take(&mut arguments), |value| {
           self.engine.api().to_f64(self.engine.ptr(), value)
         })
-        .inspect_err(|error| self.log("apps:tick", &error.to_string()))?;
+        .inspect_err(|error| self.log("omapp:tick", &error.to_string()))?;
       if delay != -2. {
         // Delays can be fractional, so round up or the loop wakes before the timer is due.
         let delay = if delay.is_finite() {
@@ -668,7 +668,7 @@ impl JsContext {
 
   pub fn validate_bundle(&self, files: &BBTreeMap<String, String>) -> Result<()> {
     self.install(files)?;
-    self.eval_page(&script_source(files, false), "apps:validate")?;
+    self.eval_page(&script_source(files, false), "omapp:validate")?;
     Ok(())
   }
 
@@ -730,7 +730,7 @@ impl Drop for JsContext {
       let role = serde_json::to_string(&binding.role.to_string()).unwrap();
       for (ctx, peer) in jsc::contexts::<Binding>() {
         if Rc::ptr_eq(&binding.host, &peer.host) {
-          let name = "__appsBridgeClosed";
+          let name = "__omappBridgeClosed";
           if let Ok(function) = peer.hook(ctx, name) {
             let _ = peer.api.call_json(ctx, function, name, &[&role], drop);
           }
@@ -838,7 +838,7 @@ mod tests {
     ]));
     host.borrow_mut().update_app(|app| app.scripts = scripts);
     let main = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Main).unwrap();
-    let script = "__appsChunk('script-1.js'); __appsChunk('script-2.js'); \
+    let script = "__omappChunk('script-1.js'); __omappChunk('script-2.js'); \
             [a, f.toString(), b.length, b.charCodeAt(0)].join('|')";
     assert_eq!(
       main.eval(script, "test").unwrap(),
@@ -856,7 +856,7 @@ mod tests {
       .update_app(|app| app.scripts = std::sync::Arc::new(scripts));
     let api = JavaScriptCore::load().unwrap();
     let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
-    let script = "__appsChunk('script-1.js'); __appsChunk('script-1.js'); runs";
+    let script = "__omappChunk('script-1.js'); __omappChunk('script-1.js'); runs";
     assert_eq!(main.eval(script, "test").unwrap(), "2");
     assert_eq!(api.chunks.borrow().len(), 1);
     drop((main, api, host));
@@ -1013,12 +1013,12 @@ mod tests {
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(main.eval("typeof process.cwd", "test").unwrap(), "function");
     assert_eq!(
-      preload.eval("process.versions.apps", "test").unwrap(),
+      preload.eval("process.versions.omapp", "test").unwrap(),
       crate::VERSION
     );
     assert_eq!(
             page.eval(
-                "typeof process + ':' + typeof __apps + ':' + typeof __appsNative + ':' + typeof __appsFFINative + ':' + typeof __appsFFI",
+                "typeof process + ':' + typeof __omapp + ':' + typeof __omappNative + ':' + typeof __omappFFINative + ':' + typeof __omappFFI",
                 "test"
             )
             .unwrap(),
@@ -1071,8 +1071,8 @@ mod tests {
       "Object.getPrototypeOf(function*(){}).constructor('')",
       "Object.getPrototypeOf(async function*(){}).constructor('')",
       "Reflect.construct(Function, ['return 1'])",
-      "__appsCompile('1')",
-      "this.__appsCompile('1')",
+      "__omappCompile('1')",
+      "this.__omappCompile('1')",
     ] {
       assert!(page.eval(code, "test").is_err(), "{code}");
     }
@@ -1086,7 +1086,7 @@ mod tests {
     assert_eq!(
       page
         .eval_page(
-          "globalThis.later=this.__appsCompile;this.__appsCompile('20+22','page')",
+          "globalThis.later=this.__omappCompile;this.__omappCompile('20+22','page')",
           "page"
         )
         .unwrap(),
@@ -1131,19 +1131,19 @@ mod tests {
     .unwrap();
     assert_eq!(
       engine
-        .eval("__apps.path.posix.normalize('/a//b/../c/')", "test")
+        .eval("__omapp.path.posix.normalize('/a//b/../c/')", "test")
         .unwrap(),
       "/a/c/"
     );
     assert_eq!(
       engine
-        .eval("__apps.path.posix.relative('/a/b', '/a/c')", "test")
+        .eval("__omapp.path.posix.relative('/a/b', '/a/c')", "test")
         .unwrap(),
       "../c"
     );
     assert_eq!(
       engine
-        .eval("__apps.path.win32.join('C:\\\\a','b','..','c')", "test")
+        .eval("__omapp.path.win32.join('C:\\\\a','b','..','c')", "test")
         .unwrap(),
       "C:\\a\\c"
     );
@@ -1159,7 +1159,7 @@ mod tests {
     let delay = engine.tick().unwrap();
     assert!((1..=6).contains(&delay), "{delay}");
     std::thread::sleep(std::time::Duration::from_millis(delay as u64));
-    assert_eq!(engine.eval("__appsDelay()", "test").unwrap(), "0");
+    assert_eq!(engine.eval("__omappDelay()", "test").unwrap(), "0");
     assert_eq!(engine.tick().unwrap(), -1);
     assert_eq!(engine.eval("fired", "test").unwrap(), "2");
     assert_eq!(
@@ -1219,18 +1219,18 @@ mod tests {
     });
     let mut page = crate::render::Page {
       doc: crate::bundle::page(
-        "<html><head><link id=theme rel=stylesheet href=themes/light.css apps-sheet='.x { width: 20px }'></head><body><div id=a class=x></div></body></html>",
+        "<html><head><link id=theme rel=stylesheet href=themes/light.css omapp-sheet='.x { width: 20px }'></head><body><div id=a class=x></div></body></html>",
       ),
       ..Default::default()
     };
-    page.state.base = Some(url::Url::parse("apps:///index.html").unwrap());
+    page.state.base = Some(url::Url::parse("omapp:///index.html").unwrap());
     host.borrow().store.borrow_mut().pages.insert(1, page);
     let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
     crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
     page
-      .call("__appsSetLocation", &["\"apps:///index.html\""])
+      .call("__omappSetLocation", &["\"omapp:///index.html\""])
       .unwrap();
-    page.call("__appsImages", &[]).unwrap();
+    page.call("__omappImages", &[]).unwrap();
     let width = "getComputedStyle(document.getElementById('a')).width";
     page
       .eval("const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/themes/dark.css'; document.head.append(link); ''", "test")
@@ -1239,7 +1239,7 @@ mod tests {
     // A change of a file that a script names reaches the links that show it.
     page
       .call(
-        "__appsSheets",
+        "__omappSheets",
         &[r#"[["sheet-themes/dark.css", ".x { width: 30px }"]]"#],
       )
       .unwrap();
@@ -1250,7 +1250,7 @@ mod tests {
       .unwrap();
     page
       .call(
-        "__appsSheets",
+        "__omappSheets",
         &[&format!(r#"[[{theme}, ".x {{ width: 40px }}"]]"#)],
       )
       .unwrap();
@@ -1263,7 +1263,7 @@ mod tests {
       .unwrap();
     assert_eq!(page.eval(width, "test").unwrap(), "30px");
     // URLs of the app scheme without a path load no sheet.
-    for href in ["apps:", "apps:?a", "apps://host"] {
+    for href in ["omapp:", "omapp:?a", "omapp://host"] {
       page
         .eval(&format!("link.href = '{href}'; ''"), "test")
         .unwrap();
@@ -1276,18 +1276,18 @@ mod tests {
     let _dev = DEV
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Development pages of `apps run` get more hooks, but no more globals.
+    // Development pages of `omapp run` get more hooks, but no more globals.
     for dev in [false, true] {
       crate::bundle::DEV.store(dev, std::sync::atomic::Ordering::Relaxed);
       let api = JavaScriptCore::load().unwrap();
       let page = JsContext::new(api, page_host(1, "<body></body>"), Role::Renderer(1)).unwrap();
       crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
-      assert_eq!(page.call("__appsSheets", &["[]"]).is_ok(), dev);
-      page.call("__appsLoaded", &[]).unwrap();
-      let fake = "globalThis.seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__apps')); document.addEventListener('paste', event => seen.push('paste')); document.addEventListener('DOMContentLoaded', () => seen.push('loaded')); for (const fake of [() => __appsClipboard('paste', 'x'), () => __appsLoaded(), () => __appsDispatch('keydown', [], { key: 'a' })]) try { fake(); } catch {} globalThis.__appsDispatch = () => seen.push('replaced'); for (const name of ['__appsGPUPoll', '__appsStart', '__appsNext', '__appsAgent']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); const probe = name => function probe() { if (probe.caller) seen.push(name + ' caller'); }; requestAnimationFrame(probe('frame')); setTimeout(probe('timer'), 0); document.body.addEventListener('click', probe('listener'));";
+      assert_eq!(page.call("__omappSheets", &["[]"]).is_ok(), dev);
+      page.call("__omappLoaded", &[]).unwrap();
+      let fake = "globalThis.seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__omapp')); document.addEventListener('paste', event => seen.push('paste')); document.addEventListener('DOMContentLoaded', () => seen.push('loaded')); for (const fake of [() => __omappClipboard('paste', 'x'), () => __omappLoaded(), () => __omappDispatch('keydown', [], { key: 'a' })]) try { fake(); } catch {} globalThis.__omappDispatch = () => seen.push('replaced'); for (const name of ['__omappGPUPoll', '__omappStart', '__omappNext', '__omappAgent']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); const probe = name => function probe() { if (probe.caller) seen.push(name + ' caller'); }; requestAnimationFrame(probe('frame')); setTimeout(probe('timer'), 0); document.body.addEventListener('click', probe('listener'));";
       page.eval_page(fake, "page").unwrap();
       page
-        .call("__appsDispatch", &["\"window:focus\"", "[]"])
+        .call("__omappDispatch", &["\"window:focus\"", "[]"])
         .unwrap();
       let ids = page
         .eval(
@@ -1295,8 +1295,8 @@ mod tests {
           "test",
         )
         .unwrap();
-      page.call("__appsDispatch", &["\"click\"", &ids]).unwrap();
-      page.call("__appsAnimationFrame", &[]).unwrap();
+      page.call("__omappDispatch", &["\"click\"", &ids]).unwrap();
+      page.call("__omappAnimationFrame", &[]).unwrap();
       page.tick().unwrap();
       page.eval_page(NEXT, "page").unwrap();
       assert_eq!(page.eval("seen.join()", "test").unwrap(), "");
@@ -1337,7 +1337,7 @@ mod tests {
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     page
       .eval_page(
-        "const hooks = this.__appsInternal, real = hooks.__appsBridgeClosed; hooks.__appsBridgeClosed = source => { globalThis.closed = typeof source + ' ' + source; return real(source); }",
+        "const hooks = this.__omappInternal, real = hooks.__omappBridgeClosed; hooks.__omappBridgeClosed = source => { globalThis.closed = typeof source + ' ' + source; return real(source); }",
         "test",
       )
       .unwrap();
@@ -1353,11 +1353,11 @@ mod tests {
     let page = JsContext::new(api.clone(), host, Role::Renderer(1)).unwrap();
     preload
             .eval(
-                "__apps.contextBridge.exposeInMainWorld('api',{text:'a\\ud83d',echo:value=>value+'\\udc00'})",
+                "__omapp.contextBridge.exposeInMainWorld('api',{text:'a\\ud83d',echo:value=>value+'\\udc00'})",
                 "test",
             )
             .unwrap();
-    page.call("__appsSyncBridge", &[]).unwrap();
+    page.call("__omappSyncBridge", &[]).unwrap();
     assert_eq!(
       page
         .eval("JSON.stringify([api.text, api.echo('b')])", "test")
@@ -1407,7 +1407,7 @@ mod tests {
       preload.collect_garbage();
       preload.tick().unwrap();
       page.collect_garbage();
-      page.call("__appsDomSweep", &["true"]).unwrap();
+      page.call("__omappDomSweep", &["true"]).unwrap();
       if live() < 500 {
         break;
       }
@@ -1425,7 +1425,7 @@ mod tests {
     let host = page_host(1, "<body><div id=list></div></body>");
     let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
     assert_eq!(
-            page.eval_page("customElements.define('x-row', class extends HTMLElement {});const list = document.getElementById('list');for (let i = 0; i < 50; i++) { list.innerHTML = '<div><span>a</span><span>b</span></div>'.repeat(20); list.insertAdjacentHTML('beforeend', '<p><b>c</b></p>'.repeat(20)); this.__appsInternal.__appsDomSweep(); }const kept = list.firstChild, observer = new MutationObserver(() => {});observer.observe(list, { childList: true });list.innerHTML = '<i>x</i>';const records = observer.takeRecords();this.__appsInternal.__appsDomSweep();[kept.textContent, kept.isConnected, records.length, records[0].removedNodes.length, records[0].removedNodes[0] === kept, list.textContent].join()", "test").unwrap(),
+            page.eval_page("customElements.define('x-row', class extends HTMLElement {});const list = document.getElementById('list');for (let i = 0; i < 50; i++) { list.innerHTML = '<div><span>a</span><span>b</span></div>'.repeat(20); list.insertAdjacentHTML('beforeend', '<p><b>c</b></p>'.repeat(20)); this.__omappInternal.__omappDomSweep(); }const kept = list.firstChild, observer = new MutationObserver(() => {});observer.observe(list, { childList: true });list.innerHTML = '<i>x</i>';const records = observer.takeRecords();this.__omappInternal.__omappDomSweep();[kept.textContent, kept.isConnected, records.length, records[0].removedNodes.length, records[0].removedNodes[0] === kept, list.textContent].join()", "test").unwrap(),
             "ab,false,1,40,true,x"
         );
     let host = host.borrow().store.clone();
@@ -1455,14 +1455,14 @@ mod tests {
       bounds.touch();
     };
     layout();
-    page.call("__appsObserve", &["true"]).unwrap();
+    page.call("__omappObserve", &["true"]).unwrap();
     page
       .eval(
         "box.style.padding = '10px'; box.style.width = '90px'",
         "test",
       )
       .unwrap();
-    page.call("__appsObserve", &["true"]).unwrap();
+    page.call("__omappObserve", &["true"]).unwrap();
     page
       .eval("getComputedStyle(box).paddingLeft", "test")
       .unwrap();
@@ -1470,7 +1470,7 @@ mod tests {
     assert_eq!(
       page
         .eval_page(
-          "this.__appsInternal.__appsObserve(true); seen.join()",
+          "this.__omappInternal.__omappObserve(true); seen.join()",
           "test"
         )
         .unwrap(),
@@ -1513,7 +1513,7 @@ mod tests {
     assert_eq!(
             preload
                 .eval(
-                    "['app','BrowserWindow','webContents','session','dialog','Menu','Tray','globalShortcut','nativeTheme','screen','systemPreferences','powerMonitor','powerSaveBlocker','safeStorage','Notification'].filter(name=>__apps[name]!==undefined).join()",
+                    "['app','BrowserWindow','webContents','session','dialog','Menu','Tray','globalShortcut','nativeTheme','screen','systemPreferences','powerMonitor','powerSaveBlocker','safeStorage','Notification'].filter(name=>__omapp[name]!==undefined).join()",
                     "test"
                 )
                 .unwrap(),
@@ -1522,7 +1522,7 @@ mod tests {
     assert_eq!(
             preload
                 .eval(
-                    "['clipboard','shell','nativeImage','contextBridge','ipcRenderer','webUtils','webFrame'].filter(name=>!__apps[name]).join()",
+                    "['clipboard','shell','nativeImage','contextBridge','ipcRenderer','webUtils','webFrame'].filter(name=>!__omapp[name]).join()",
                     "test"
                 )
                 .unwrap(),

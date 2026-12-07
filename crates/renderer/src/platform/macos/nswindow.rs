@@ -56,7 +56,7 @@ type ButtonFrames = [NSRect; 4];
 
 pub(crate) struct Chrome {
   callbacks: Callbacks,
-  view: OnceCell<Retained<AppsView>>,
+  view: OnceCell<Retained<OmappView>>,
   snapshot: Shared<Snapshot>,
   pacer: Shared<Pacer>,
   pub closed: Cell<bool>,
@@ -78,11 +78,11 @@ define_class!(
     // SAFETY: NSWindow has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsWindow"]
+    #[name = "OmappWindow"]
     #[ivars = Chrome]
-    pub(crate) struct AppsWindow;
+    pub(crate) struct OmappWindow;
 
-    impl AppsWindow {
+    impl OmappWindow {
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
             self.ivars().focusable.get()
@@ -148,9 +148,9 @@ define_class!(
         }
     }
 
-    unsafe impl NSObjectProtocol for AppsWindow {}
+    unsafe impl NSObjectProtocol for OmappWindow {}
 
-    unsafe impl NSWindowDelegate for AppsWindow {
+    unsafe impl NSWindowDelegate for OmappWindow {
         // Main decides, and closes the window itself.
         #[unsafe(method(windowShouldClose:))]
         fn should_close(&self, _: &AnyObject) -> bool {
@@ -311,7 +311,7 @@ pub(crate) fn open(
   overlay: Retained<CALayer>,
   pacer: Shared<Pacer>,
   snapshot: Shared<Snapshot>,
-) -> Result<(Retained<AppsWindow>, Retained<AppsView>)> {
+) -> Result<(Retained<OmappWindow>, Retained<OmappView>)> {
   let mtm = MainThreadMarker::new().unwrap();
   let bare = options.titlebar_hidden || options.frameless;
   NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
@@ -355,9 +355,9 @@ pub(crate) fn open(
     leaving_fullscreen: Cell::new(false),
     clear_titlebar: bare,
   };
-  let window = AppsWindow::alloc(mtm).set_ivars(chrome);
+  let window = OmappWindow::alloc(mtm).set_ivars(chrome);
   // SAFETY: the designated initializer of NSWindow.
-  let window: Option<Retained<AppsWindow>> = unsafe {
+  let window: Option<Retained<OmappWindow>> = unsafe {
     msg_send![super(window), initWithContentRect: NSRect::new(corner, inner), styleMask: style, backing: NSBackingStoreType::Buffered, defer: false, screen: screen.as_deref()]
   };
   let window = window.context("AppKit did not create the window")?;
@@ -371,7 +371,7 @@ pub(crate) fn open(
   let content = window
     .contentView()
     .context("The window has no content view")?;
-  let view = AppsView::new(mtm, content.bounds(), callbacks, layer, bare);
+  let view = OmappView::new(mtm, content.bounds(), callbacks, layer, bare);
   let _ = window.ivars().view.set(view.clone());
   if options.transparent {
     window.setOpaque(false);
@@ -397,7 +397,7 @@ pub(crate) fn open(
   view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
   // AppKit reorders sublayers added by hand, so the overlay gets a view. Subviews stay in this order:
   // page frame, glass, overlay, web views.
-  let cover = AppsOverlayView::new(mtm, content.bounds());
+  let cover = OmappOverlayView::new(mtm, content.bounds());
   // SAFETY: a plain layer property.
   let () = unsafe { msg_send![&cover, setLayer: &*overlay] };
   cover.setWantsLayer(true);
@@ -442,8 +442,8 @@ pub(crate) fn detach(window: &NSWindow) {
   }
 }
 
-impl AppsWindow {
-  pub fn view(&self) -> &AppsView {
+impl OmappWindow {
+  pub fn view(&self) -> &OmappView {
     self.ivars().view.get().expect("The window has a view")
   }
 
@@ -862,11 +862,11 @@ define_class!(
     // SAFETY: NSView has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSView, NSResponder))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsView"]
+    #[name = "OmappView"]
     #[ivars = Input]
-    pub(crate) struct AppsView;
+    pub(crate) struct OmappView;
 
-    impl AppsView {
+    impl OmappView {
         #[unsafe(method(performKeyEquivalent:))]
         fn key_equivalent(&self, event: &NSEvent) -> bool {
             // AppKit offers key equivalents to every view. Keys belong to a focused web view inside this one.
@@ -1002,9 +1002,9 @@ define_class!(
         }
     }
 
-    unsafe impl NSObjectProtocol for AppsView {}
+    unsafe impl NSObjectProtocol for OmappView {}
 
-    unsafe impl CALayerDelegate for AppsView {
+    unsafe impl CALayerDelegate for OmappView {
         // Live resize. A frame that is ready in time presents inside AppKit's transaction, so the page and the
         // window frame change together; a late one waits for the commit, or it would shift the window. A
         // hidden window presents outside the transaction until it is ordered in.
@@ -1023,7 +1023,7 @@ define_class!(
         }
     }
 
-    unsafe impl NSTextInputClient for AppsView {
+    unsafe impl NSTextInputClient for OmappView {
         #[unsafe(method(hasMarkedText))]
         fn has_marked_text(&self) -> bool {
             events().composition(self.ivars().callbacks).is_some()
@@ -1116,10 +1116,10 @@ define_class!(
     // SAFETY: NSView has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSView, NSResponder))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsOverlayView"]
-    pub(crate) struct AppsOverlayView;
+    #[name = "OmappOverlayView"]
+    pub(crate) struct OmappOverlayView;
 
-    impl AppsOverlayView {
+    impl OmappOverlayView {
         // The pointer goes through to the page view below.
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, _: CGPoint) -> *mut NSView {
@@ -1133,7 +1133,7 @@ define_class!(
     }
 );
 
-impl AppsOverlayView {
+impl OmappOverlayView {
   pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
     // SAFETY: the designated initializer of NSView.
     unsafe { msg_send![super(Self::alloc(mtm).set_ivars(())), initWithFrame: frame] }
@@ -1145,7 +1145,7 @@ pub(crate) fn set_cursor(cursor: Cursor) {
   let ours = [app.keyWindow(), app.mainWindow()]
     .into_iter()
     .flatten()
-    .find_map(|window| window.downcast::<AppsWindow>().ok());
+    .find_map(|window| window.downcast::<OmappWindow>().ok());
   let Some(window) = ours.filter(|window| !window.ivars().closed.get()) else {
     return;
   };
@@ -1155,7 +1155,7 @@ pub(crate) fn set_cursor(cursor: Cursor) {
   }
 }
 
-impl AppsView {
+impl OmappView {
   pub fn new(
     mtm: MainThreadMarker,
     frame: NSRect,
@@ -1182,8 +1182,8 @@ impl AppsView {
     unsafe { msg_send![super(Self::alloc(mtm).set_ivars(input)), initWithFrame: frame] }
   }
 
-  fn host(&self) -> Option<Retained<AppsWindow>> {
-    self.window()?.downcast::<AppsWindow>().ok()
+  fn host(&self) -> Option<Retained<OmappWindow>> {
+    self.window()?.downcast::<OmappWindow>().ok()
   }
 
   // In screen coordinates.

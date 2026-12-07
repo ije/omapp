@@ -578,7 +578,7 @@ impl Renderer {
       Err(error) => {
         self.history.clear();
         self.frame.clear_pool(&mut self.pool);
-        eprintln!("apps: failed to render: {error:#}");
+        eprintln!("omapp: failed to render: {error:#}");
         // SAFETY: a plain device query.
         if unsafe { self.gpu.device.GetDeviceRemovedReason() }.is_err() {
           // The next frame makes a new device. Every window must draw again on it.
@@ -638,7 +638,7 @@ impl Renderer {
         let size = [region[2] as u32, region[3] as u32];
         let layer = frame.pooled(&self.pool, target)?;
         let copy = copy_out(&self.gpu, &layer.pixels, size, &mut spare);
-        let copy = copy.inspect_err(|error| eprintln!("apps: failed to read a layer: {error:#}"));
+        let copy = copy.inspect_err(|error| eprintln!("omapp: failed to read a layer: {error:#}"));
         Some((key, size, copy.ok()?))
       })
       .collect();
@@ -676,7 +676,7 @@ impl Renderer {
     for (key, size, copy) in shots {
       match read_out(&self.gpu, &copy, size) {
         Ok(pixels) => self.snapshots.push(crate::Snapshot { key, size, pixels }),
-        Err(error) => eprintln!("apps: failed to read a layer: {error:#}"),
+        Err(error) => eprintln!("omapp: failed to read a layer: {error:#}"),
       }
       self.staging.push(copy);
     }

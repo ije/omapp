@@ -211,7 +211,7 @@ pub(super) fn svg_box(
     let mut names = Vec::new();
     let mut counted = String::with_capacity(source.len());
     let mut rest = &*source;
-    const MARK: &str = " id=\"apps-";
+    const MARK: &str = " id=\"omapp-";
     while let Some(start) = rest.find(MARK) {
       let (before, after) = rest.split_at(start + MARK.len());
       counted.push_str(before);

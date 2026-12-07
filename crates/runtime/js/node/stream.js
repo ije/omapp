@@ -1,4 +1,4 @@
-globalThis.__appsNodeStreams = (EventEmitter, Buffer, StringDecoder) => {
+globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder) => {
   const error = (Type, code, message) => Object.assign(new Type(message), { code });
   const copy = (target, source, skip) => { for (const name of Reflect.ownKeys(source)) if (!skip.includes(name)) Object.defineProperty(target, name, { ...Object.getOwnPropertyDescriptor(source, name), enumerable: false }); };
   const define = (target, source) => { copy(target.prototype, source.prototype, ['constructor']); copy(target, source, ['length', 'name', 'prototype']); };

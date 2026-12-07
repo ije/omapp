@@ -6,7 +6,7 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   let script = argv
     .get(1)
     .context("Usage: ELECTRON_RUN_AS_NODE=1 <app> <script> [arguments]")?;
-  let name = script.strip_prefix("apps:///").unwrap_or(script);
+  let name = script.strip_prefix("omapp:///").unwrap_or(script);
   let source = match bundle.scripts.remove(name) {
     Some(source) => source,
     None => bundle
@@ -28,11 +28,11 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   }));
   let engine = JsContext::new(JavaScriptCore::load()?, host, Role::Main)?;
   engine.eval(
-    "globalThis.require = globalThis.__apps.module.createRequire();",
-    "apps:node",
+    "globalThis.require = globalThis.__omapp.module.createRequire();",
+    "omapp:node",
   )?;
-  engine.eval_page(std::str::from_utf8(&source)?, "apps:node")?;
-  while engine.eval_page(crate::host::context::NEXT, "apps:node")? == "true" {}
+  engine.eval_page(std::str::from_utf8(&source)?, "omapp:node")?;
+  while engine.eval_page(crate::host::context::NEXT, "omapp:node")? == "true" {}
   let code = engine.run_idle(
     true,
     true,

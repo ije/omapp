@@ -13,7 +13,7 @@ const inputs = node => {
     (marks[id] & 2 ? ':' + geometry[i + 6] + ':' + geometry[i + 7] : '')
   );
 };
-internal.__appsLayout = () => {
+internal.__omappLayout = () => {
   if (active) {
     observing = true;
     const lost = !focusable(active);
@@ -107,7 +107,7 @@ internal.__appsLayout = () => {
     hoverVersion = -1;
     node.dispatchEvent(new Event('scroll', { bubbles: !id }));
   }
-  internal.__appsMediaChanged();
+  internal.__omappMediaChanged();
   if (!(
     hoverCheck ||
     !last ||
@@ -129,7 +129,7 @@ const depthOf = node => {
   for (let rec = node._m.up; rec; rec = rec.up) depth++;
   return depth;
 };
-internal.__appsObserve = first => {
+internal.__omappObserve = first => {
   if (!resizeObservers.size && !intersectionObservers.size) {
     host('dom.observe', false);
     return false;

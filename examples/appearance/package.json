@@ -4,7 +4,7 @@
   "private": true,
   "main": "main.js",
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   }
 }

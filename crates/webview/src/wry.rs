@@ -124,7 +124,11 @@ impl Browser {
       let temporary = if partition.starts_with("persist:") {
         None
       } else {
-        Some(tempfile::Builder::new().prefix("apps-webview-").tempdir()?)
+        Some(
+          tempfile::Builder::new()
+            .prefix("omapp-webview-")
+            .tempdir()?,
+        )
       };
       let directory = if let Some(temporary) = &temporary {
         temporary.path().to_owned()
@@ -144,7 +148,7 @@ impl Browser {
         for byte in Sha256::digest(session_key.as_bytes()) {
           write!(hash, "{byte:02x}")?;
         }
-        root.join("apps/webview").join(hash)
+        root.join("omapp/webview").join(hash)
       };
       std::fs::create_dir_all(&directory)?;
       let session = Rc::new(Session {
@@ -442,7 +446,7 @@ mod tests {
     browser
       .command(
         "evaluate",
-        &json!({"id":4,"script":"apps.postMessage({text:'hello'})"}),
+        &json!({"id":4,"script":"omapp.postMessage({text:'hello'})"}),
       )
       .unwrap();
     assert_eq!(

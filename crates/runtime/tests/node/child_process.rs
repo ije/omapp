@@ -1,4 +1,4 @@
-use apps_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
 use std::{
   cell::RefCell,
   rc::Rc,
@@ -30,7 +30,7 @@ fn run(source: &str) {
 fn events_once_resolves_rejects_and_cleans_up() {
   run(
     r#"
-        const { EventEmitter, once } = __apps.events;
+        const { EventEmitter, once } = __omapp.events;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
         const emitter = new EventEmitter();
         let calls = 0;
@@ -74,8 +74,8 @@ fn events_once_resolves_rejects_and_cleans_up() {
 fn child_process_output_stdin_errors_and_signals() {
   run(
     r#"
-        const { spawn } = __apps.child_process;
-        const { once } = __apps.events;
+        const { spawn } = __omapp.child_process;
+        const { once } = __omapp.events;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
         const child = spawn('/bin/sh', ['-c', 'printf "output\\n"; printf "error\\n" >&2; exit 7']);
         let out = '', err = '';
@@ -102,26 +102,26 @@ fn child_process_output_stdin_errors_and_signals() {
         binary.stdout.on('data', data => chunks.push(data));
         binary.stdin.end(all);
         await once(binary, 'close');
-        assert(Buffer.concat(chunks).equals(all) && __apps.child_process.spawnSync('/bin/cat', [], { input: all }).stdout.equals(all), 'Binary stdio');
+        assert(Buffer.concat(chunks).equals(all) && __omapp.child_process.spawnSync('/bin/cat', [], { input: all }).stdout.equals(all), 'Binary stdio');
         const late = spawn('/bin/sh', ['-c', '(sleep 0.02; printf x) & exit 0']), lateOrder = [];
         late.stdout.on('data', () => {});
         late.stdout.on('end', () => lateOrder.push('end'));
         late.on('close', () => lateOrder.push('close'));
         await once(late, 'close');
         assert(lateOrder.join() === 'end,close', 'Close follows a late stream end');
-        const missing = spawn('/apps-does-not-exist');
+        const missing = spawn('/omapp-does-not-exist');
         const failureOrder = [];
         missing.on('error', () => failureOrder.push('error'));
         missing.on('close', () => failureOrder.push('close'));
         try { await once(missing, 'close'); throw Error('Missing spawn rejection'); }
-        catch (error) { assert(error.code === 'ENOENT' && error.path === '/apps-does-not-exist', 'Spawn error details'); }
+        catch (error) { assert(error.code === 'ENOENT' && error.path === '/omapp-does-not-exist', 'Spawn error details'); }
         assert(failureOrder.join(',') === 'error,close', 'Failure event order');
         const sleeper = spawn('/bin/sleep', ['30']);
         await once(sleeper, 'spawn');
         assert(sleeper.kill() && sleeper.killed, 'Kill');
         const killed = await once(sleeper, 'close');
         assert(killed[0] === null && killed[1] === 'SIGTERM', 'Signal exit');
-        const environment = spawn('/bin/sh', ['-c', 'printf "%s:%s" "$APPS_CHILD_TEST" "$PWD"'], { env: { APPS_CHILD_TEST: 'value' }, cwd: '/usr', stdio: ['ignore', 'pipe', 'ignore'] });
+        const environment = spawn('/bin/sh', ['-c', 'printf "%s:%s" "$OMAPP_CHILD_TEST" "$PWD"'], { env: { OMAPP_CHILD_TEST: 'value' }, cwd: '/usr', stdio: ['ignore', 'pipe', 'ignore'] });
         let value = '';
         environment.stdout.on('data', data => { value += data; });
         assert(environment.stdin === null && environment.stderr === null, 'Stdio options');
@@ -136,10 +136,10 @@ fn child_process_output_stdin_errors_and_signals() {
 fn file_flags_and_copies_never_lose_data() {
   run(
     r#"
-        const { fs, path, os } = __apps;
+        const { fs, path, os } = __omapp;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
         const code = action => { try { action(); } catch (error) { return error.code; } };
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-flags-')), file = path.join(dir, 'data'), text = () => fs.readFileSync(file, 'utf8');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omapp-flags-')), file = path.join(dir, 'data'), text = () => fs.readFileSync(file, 'utf8');
         fs.writeFileSync(file, 'hello world');
         fs.writeFileSync(file, 'HE', { flag: 'r+' });
         assert(text() === 'HEllo world', 'r+ overwrites without truncating: ' + text());
@@ -173,7 +173,7 @@ fn file_flags_and_copies_never_lose_data() {
 fn gcm_tags_must_be_complete() {
   run(
     r#"
-        const { crypto } = __apps;
+        const { crypto } = __omapp;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
         const code = action => { try { action(); } catch (error) { return error.code; } };
         const key = crypto.randomBytes(32), iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -198,7 +198,7 @@ fn gcm_tags_must_be_complete() {
 fn piped_sources_wait_for_every_destination() {
   run(
     r#"
-        const { Readable, Writable } = __apps.stream;
+        const { Readable, Writable } = __omapp.stream;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
         let produced = 0, release = null;
         const writes = { fast: 0, slow: 0 };
@@ -220,13 +220,13 @@ fn piped_sources_wait_for_every_destination() {
 fn child_process_streams_large_output_without_blocking_timers() {
   run(
     r#"
-        const { spawn } = __apps.child_process;
+        const { spawn } = __omapp.child_process;
         const child = spawn('/bin/sh', ['-c', 'head -c 262144 /dev/zero; head -c 131072 /dev/zero >&2; sleep 0.05']);
         let out = 0, err = 0, ticks = 0;
         const timer = setInterval(() => ticks++, 1);
         child.stdout.on('data', data => out += data.length);
         child.stderr.on('data', data => err += data.length);
-        const [code] = await __apps.events.once(child, 'close');
+        const [code] = await __omapp.events.once(child, 'close');
         clearInterval(timer);
         if (code !== 0 || out !== 262144 || err !== 131072 || ticks === 0) throw Error('Output lost or runtime blocked');
     "#,
@@ -244,7 +244,7 @@ fn child_process_context_cleanup_reaps_running_children() {
   .unwrap();
   let pid: libc::pid_t = engine
     .eval(
-      "__apps.child_process.spawn('/bin/sleep', ['30'], { stdio: 'ignore' }).pid",
+      "__omapp.child_process.spawn('/bin/sleep', ['30'], { stdio: 'ignore' }).pid",
       "child-cleanup",
     )
     .unwrap()
@@ -264,8 +264,8 @@ fn files_transfer_bytes_and_text() {
   run(
     r#"
         const assert = (condition, message) => { if (!condition) throw Error(message); };
-        const fs = __apps.fs, all = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
-        const dir = fs.mkdtempSync('/tmp/apps-files-'), file = dir + '/data';
+        const fs = __omapp.fs, all = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+        const dir = fs.mkdtempSync('/tmp/omapp-files-'), file = dir + '/data';
         fs.writeFileSync(file, all);
         assert(fs.readFileSync(file).equals(all) && fs.readFileSync(file, 'hex') === all.toString('hex'), 'Binary file');
         await fs.promises.writeFile(file, new DataView(all.buffer, 1, 3));
@@ -279,7 +279,7 @@ fn files_transfer_bytes_and_text() {
         assert((await Promise.all(Array.from({ length: 300 }, () => fs.promises.stat(file)))).length === 300, 'Many async operations');
         try { await fs.promises.rmdir(dir); throw Error('Removed a full directory'); } catch (error) { assert(error.code === 'ENOTEMPTY', 'Error code ' + error.code); }
         fs.rmSync(dir, { recursive: true });
-        const terminal = __apps.pty.spawn('/bin/sh', ['-c', 'printf "🌊é🌊é"; printf "\\377"']);
+        const terminal = __omapp.pty.spawn('/bin/sh', ['-c', 'printf "🌊é🌊é"; printf "\\377"']);
         let text = ''; terminal.onData(data => text += data);
         await new Promise(resolve => terminal.onExit(resolve));
         for (let i = 0; i < 200 && !text.endsWith('�'); i++) await new Promise(resolve => setTimeout(resolve, 5));
@@ -297,7 +297,7 @@ fn native_events_wake_the_event_loop() {
   };
   let wakes = Arc::new(AtomicUsize::new(0));
   let counter = wakes.clone();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     counter.fetch_add(1, Ordering::SeqCst);
   });
   let engine = JsContext::new(
@@ -307,12 +307,12 @@ fn native_events_wake_the_event_loop() {
   )
   .unwrap();
   for start in [
-    "__apps.child_process.spawn('/bin/sh',['-c','sleep 0.05'],{stdio:'ignore'}).on('exit',()=>done=true)",
-    "globalThis.out='';__apps.child_process.spawn('/bin/sh',['-c','sleep 0.05; printf hi']).stdout.on('data',data=>done=(out+=data)==='hi')",
-    "__apps.fs.promises.stat('/').then(()=>done=true)",
-    "__apps.zlib.gzip('wake',()=>done=true)",
-    "globalThis.out='';__apps.pty.spawn('/bin/sh',['-c','sleep 0.05; printf hi']).onData(data=>done=(out+=data).includes('hi'))",
-    "__apps.pty.spawn('/bin/sh',['-c','sleep 0.05']).onExit(()=>done=true)",
+    "__omapp.child_process.spawn('/bin/sh',['-c','sleep 0.05'],{stdio:'ignore'}).on('exit',()=>done=true)",
+    "globalThis.out='';__omapp.child_process.spawn('/bin/sh',['-c','sleep 0.05; printf hi']).stdout.on('data',data=>done=(out+=data)==='hi')",
+    "__omapp.fs.promises.stat('/').then(()=>done=true)",
+    "__omapp.zlib.gzip('wake',()=>done=true)",
+    "globalThis.out='';__omapp.pty.spawn('/bin/sh',['-c','sleep 0.05; printf hi']).onData(data=>done=(out+=data).includes('hi'))",
+    "__omapp.pty.spawn('/bin/sh',['-c','sleep 0.05']).onExit(()=>done=true)",
   ] {
     engine
       .eval(&format!("globalThis.done=false;{start}"), "wake")
@@ -343,7 +343,7 @@ fn closing_terminals_does_not_block_on_kill() {
   .unwrap();
   let pid: libc::pid_t = engine
     .eval(
-      "__apps.pty.spawn('/bin/sh',['-c','trap \"\" HUP; exec sleep 30']).pid",
+      "__omapp.pty.spawn('/bin/sh',['-c','trap \"\" HUP; exec sleep 30']).pid",
       "pty-close",
     )
     .unwrap()
@@ -371,8 +371,8 @@ fn terminals_start_in_the_current_directory_with_the_current_environment() {
   // runs tests in the crate folder, which is not the home folder that a terminal used to start in.
   run(
     r#"
-        process.env.APPS_PTY_TEST = 'set later';
-        const terminal = __apps.pty.spawn('/bin/sh', ['-c', 'pwd; echo "[$APPS_PTY_TEST]"']);
+        process.env.OMAPP_PTY_TEST = 'set later';
+        const terminal = __omapp.pty.spawn('/bin/sh', ['-c', 'pwd; echo "[$OMAPP_PTY_TEST]"']);
         let output = '';
         await new Promise(resolve => terminal.onData(data => { output += data; if (output.includes(']')) resolve(); }));
         if (!output.includes(process.cwd() + '\r\n[set later]')) throw Error('Terminal started with ' + JSON.stringify(output));
@@ -385,13 +385,13 @@ fn terminals_start_in_the_current_directory_with_the_current_environment() {
 fn child_output_applies_backpressure() {
   run(
     r#"
-        const { spawn, spawnSync } = __apps.child_process;
+        const { spawn, spawnSync } = __omapp.child_process;
         const child = spawn('/bin/sh', ['-c', 'head -c 4194304 /dev/zero']);
         await new Promise(resolve => setTimeout(resolve, 200));
         const buffered = child.stdout.readableLength;
         let total = 0;
         child.stdout.on('data', data => total += data.length);
-        await __apps.events.once(child, 'close');
+        await __omapp.events.once(child, 'close');
         if (buffered > 524288 || total !== 4194304) throw Error(`Buffered ${buffered} bytes, received ${total}`);
         const result = spawnSync('/bin/sh', ['-c', 'head -c 2097152 /dev/zero'], { maxBuffer: Infinity });
         if (result.error || result.stdout.length !== 2097152) throw Error('maxBuffer: Infinity');
@@ -404,15 +404,15 @@ fn child_output_applies_backpressure() {
 fn destroyed_child_output_closes_the_pipe() {
   run(
     r#"
-        const { spawn } = __apps.child_process;
-        const child = spawn('yes'), closed = __apps.events.once(child, 'close');
+        const { spawn } = __omapp.child_process;
+        const child = spawn('yes'), closed = __omapp.events.once(child, 'close');
         for await (const chunk of child.stdout) break;
         const [code, signal] = await closed;
         if (code !== null || signal !== 'SIGPIPE' || !child.stdout.destroyed) throw Error(`Closed with ${code} ${signal}`);
         const paused = spawn('/bin/sh', ['-c', 'exec head -c 1048576 /dev/zero']);
         await new Promise(resolve => setTimeout(resolve, 100));
         paused.stdout.destroy();
-        const [status, killed] = await __apps.events.once(paused, 'close');
+        const [status, killed] = await __omapp.events.once(paused, 'close');
         if (status !== null || killed !== 'SIGPIPE') throw Error(`Paused output closed with ${status} ${killed}`);
     "#,
   );
@@ -421,7 +421,7 @@ fn destroyed_child_output_closes_the_pipe() {
 #[test]
 fn synchronous_children_honor_stdio_modes() {
   run(
-    r#"for(const stdio of ['ignore','inherit',['ignore','ignore','ignore']]){const result=__apps.child_process.spawnSync(...process.platform==='win32'?['cmd.exe',['/c','exit 0']]:['/bin/sh',['-c','exit 0']],{stdio});if(result.status!==0||result.stdout!==null||result.stderr!==null)throw Error('sync stdio')}"#,
+    r#"for(const stdio of ['ignore','inherit',['ignore','ignore','ignore']]){const result=__omapp.child_process.spawnSync(...process.platform==='win32'?['cmd.exe',['/c','exit 0']]:['/bin/sh',['-c','exit 0']],{stdio});if(result.status!==0||result.stdout!==null||result.stderr!==null)throw Error('sync stdio')}"#,
   );
 }
 
@@ -430,11 +430,11 @@ fn synchronous_children_honor_stdio_modes() {
 fn extra_pipes_and_failed_spawns_keep_node_behavior() {
   run(
     r#"
-        const { spawn, spawnSync } = __apps.child_process;
+        const { spawn, spawnSync } = __omapp.child_process;
         const result = spawnSync('/bin/sh', ['-c', 'echo out; echo err >&2; echo extra >&3'], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
         if (String(result.stdout) !== 'out\n' || String(result.stderr) !== 'err\n') throw Error(`Extra pipe output leaked: ${result.stdout} ${result.stderr}`);
-        const missing = spawn('/apps-missing-command', [], { detached: true });
-        const failed = __apps.events.once(missing, 'error');
+        const missing = spawn('/omapp-missing-command', [], { detached: true });
+        const failed = __omapp.events.once(missing, 'error');
         if (missing.unref() !== missing || missing.ref() !== missing) throw Error('ref and unref return the child');
         const [error] = await failed;
         if (error.code !== 'ENOENT') throw Error(`Spawn failed with ${error.code}`);
@@ -447,10 +447,10 @@ fn extra_pipes_and_failed_spawns_keep_node_behavior() {
 fn child_process_options_stdio_and_sync_errors() {
   run(
     r#"
-        const { spawn, spawnSync, execFile } = __apps.child_process, { Writable } = __apps.stream, { once } = __apps.events;
+        const { spawn, spawnSync, execFile } = __omapp.child_process, { Writable } = __omapp.stream, { once } = __omapp.events;
         const assert = (condition, message) => { if (!condition) throw Error(message); };
-        const missing = spawnSync('apps-missing-command', ['a']);
-        assert(missing.status === null && missing.pid === 0 && missing.output === null && missing.error.code === 'ENOENT' && missing.error.syscall === 'spawnSync apps-missing-command' && missing.error.message === 'spawnSync apps-missing-command ENOENT' && missing.error.path === 'apps-missing-command', 'spawnSync ENOENT');
+        const missing = spawnSync('omapp-missing-command', ['a']);
+        assert(missing.status === null && missing.pid === 0 && missing.output === null && missing.error.code === 'ENOENT' && missing.error.syscall === 'spawnSync omapp-missing-command' && missing.error.message === 'spawnSync omapp-missing-command ENOENT' && missing.error.path === 'omapp-missing-command', 'spawnSync ENOENT');
         const slow = spawnSync('/bin/sleep', ['5'], { timeout: 30 });
         assert(slow.status === null && slow.signal === 'SIGTERM' && slow.error.code === 'ETIMEDOUT' && slow.error.errno < 0, 'spawnSync timeout uses SIGTERM');
         assert(spawnSync('/bin/sleep', ['5'], { timeout: 30, killSignal: 'SIGKILL' }).signal === 'SIGKILL', 'spawnSync killSignal');
@@ -475,9 +475,9 @@ fn child_process_options_stdio_and_sync_errors() {
         cat.stdin.end('b', () => order.push('end'));
         await once(cat, 'close');
         assert(echoed === 'ab' && order[0] === 'write' && order.includes('end') && order.includes('finish') && order.filter(item => item === 'stdout-close').length === 1 && order.at(-1) === 'stdout-close', 'stdin callbacks and one stdout close: ' + order);
-        const failed = spawn('apps-missing-command', ['x']);
+        const failed = spawn('omapp-missing-command', ['x']);
         const error = await once(failed, 'close').then(() => null, error => error);
-        assert(error.message === 'spawn apps-missing-command ENOENT' && error.syscall === 'spawn apps-missing-command', 'spawn error message');
+        assert(error.message === 'spawn omapp-missing-command ENOENT' && error.syscall === 'spawn omapp-missing-command', 'spawn error message');
         const sleeper = spawn('/bin/sleep', ['5']);
         sleeper.kill(9);
         assert((await once(sleeper, 'exit'))[1] === 'SIGKILL', 'numeric signal');
@@ -502,7 +502,7 @@ fn preloads_cannot_change_the_process_cwd() {
 fn detached_children_get_signals_alone_and_are_reaped() {
   run(
     r#"
-        const { spawn } = __apps.child_process, { once } = __apps.events;
+        const { spawn } = __omapp.child_process, { once } = __omapp.events;
         const child = spawn('/bin/sh', ['-c', 'sleep 30 & echo $!; wait'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
         const [line] = await once(child.stdout, 'data');
         const grandchild = Number(String(line).trim());
@@ -522,7 +522,7 @@ fn detached_children_get_signals_alone_and_are_reaped() {
   .unwrap();
   let pid: libc::pid_t = engine
         .eval(
-            "const child = __apps.child_process.spawn('/bin/sleep', ['0.05'], { stdio: 'ignore', detached: true }); child.unref(); child.pid",
+            "const child = __omapp.child_process.spawn('/bin/sleep', ['0.05'], { stdio: 'ignore', detached: true }); child.unref(); child.pid",
             "detached-reap",
         )
         .unwrap()
@@ -540,14 +540,14 @@ fn detached_children_get_signals_alone_and_are_reaped() {
 #[cfg(unix)]
 #[test]
 fn removed_signal_listener_keeps_sigpipe_ignored() {
-  if std::env::var_os("APPS_SIGPIPE_TEST").is_none() {
+  if std::env::var_os("OMAPP_SIGPIPE_TEST").is_none() {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
       .args([
         "--exact",
         "removed_signal_listener_keeps_sigpipe_ignored",
         "--test-threads=1",
       ])
-      .env("APPS_SIGPIPE_TEST", "1")
+      .env("OMAPP_SIGPIPE_TEST", "1")
       .stdout(std::process::Stdio::null())
       .status()
       .unwrap();
@@ -576,11 +576,11 @@ fn removed_signal_listener_keeps_sigpipe_ignored() {
   engine
     .eval(
       r#"globalThis.testResult = 'pending'; (async () => {
-        const { once } = __apps.events;
+        const { once } = __omapp.events;
         const listener = () => {};
         process.on('SIGPIPE', listener).off('SIGPIPE', listener);
         process.on('SIGUSR2', listener).off('SIGUSR2', listener);
-        const child = __apps.child_process.spawn('/bin/sh', ['-c', 'exec 0<&-; sleep 1']);
+        const child = __omapp.child_process.spawn('/bin/sh', ['-c', 'exec 0<&-; sleep 1']);
         await new Promise(resolve => setTimeout(resolve, 200));
         child.stdin.write('x'.repeat(65536));
         const [error] = await once(child.stdin, 'error');
@@ -609,7 +609,7 @@ fn synchronous_timeout_sends_a_numeric_kill_signal() {
   run(
     r#"
         const start = Date.now();
-        const result = __apps.child_process.spawnSync('/bin/sh', ['-c', 'trap "" TERM; sleep 5'], { timeout: 100, killSignal: 9 });
+        const result = __omapp.child_process.spawnSync('/bin/sh', ['-c', 'trap "" TERM; sleep 5'], { timeout: 100, killSignal: 9 });
         if (result.signal !== 'SIGKILL' || Date.now() - start > 3000) throw Error(`Ended by ${result.signal} after ${Date.now() - start} ms`);
     "#,
   );

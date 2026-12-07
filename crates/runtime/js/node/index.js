@@ -1,4 +1,4 @@
-globalThis.__appsNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec) => {
+globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec) => {
   const windows = info.platform === 'win32';
   // Results are new arrays. Reading `.buffer` of a new array makes JSC allocate an ArrayBuffer and move the bytes.
   const bytes = data => Object.getPrototypeOf(data) === Uint8Array.prototype ? Object.setPrototypeOf(data, Buffer.prototype) : new Buffer(data.buffer, data.byteOffset, data.byteLength);
@@ -953,7 +953,7 @@ globalThis.__appsNode = (call, EventEmitter, { inspect, format, formatWithOption
     URL, URLSearchParams,
     fileURLToPath(value) {
       const url = typeof value === 'string' ? new URL(value) : value;
-      if (url.protocol === 'apps:') return path.join(info.appPath, decodeURIComponent(url.pathname));
+      if (url.protocol === 'omapp:') return path.join(info.appPath, decodeURIComponent(url.pathname));
       if (url.protocol !== 'file:') throw Object.assign(new TypeError('The URL must be of scheme file'), { code: 'ERR_INVALID_URL_SCHEME' });
       if (/%2f/i.test(url.pathname) || (windows && /%5c/i.test(url.pathname))) throw Object.assign(new TypeError(`File URL path must not include encoded ${windows ? '\\ or /' : '/'} characters`), { code: 'ERR_INVALID_FILE_URL_PATH' });
       const pathname = decodeURIComponent(url.pathname);
@@ -1209,7 +1209,7 @@ globalThis.__appsNode = (call, EventEmitter, { inspect, format, formatWithOption
   };
   let ttyStreams;
   const ttyStream = name => (ttyStreams ??= (() => {
-    const { Readable, Writable } = streams ?? globalThis.__apps.stream, unsupported = message => error(Error, 'ERR_TTY_INIT_FAILED', `TTY initialization failed: ${message}`);
+    const { Readable, Writable } = streams ?? globalThis.__omapp.stream, unsupported = message => error(Error, 'ERR_TTY_INIT_FAILED', `TTY initialization failed: ${message}`);
     function ReadStream(fd) { throw unsupported(tty.isatty(fd) ? 'reading a terminal is not supported' : 'uv_tty_init returned EINVAL (invalid argument)'); }
     function WriteStream(fd) {
       if (!(this instanceof WriteStream)) return new WriteStream(fd);

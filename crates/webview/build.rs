@@ -3,7 +3,7 @@ fn main() {
     cc::Build::new()
       .file("src/platform/macos.m")
       .flag("-fobjc-arc")
-      .compile("apps_webview");
+      .compile("omapp_webview");
     println!("cargo:rerun-if-changed=src/platform/macos.m");
     for framework in ["AppKit", "WebKit", "Foundation"] {
       println!("cargo:rustc-link-lib=framework={framework}");

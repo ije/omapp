@@ -9,7 +9,7 @@ use std::{collections::HashMap, fs, path::Path, path::PathBuf};
 
 const HEADER: &[u8; 8] = b"APP\0\x04\0\0\0";
 
-pub const LINK_SHEET: &str = "apps-sheet";
+pub const LINK_SHEET: &str = "omapp-sheet";
 
 pub fn page(source: &str) -> Document {
   let mut doc = Document::parse(source);
@@ -155,7 +155,7 @@ impl Package {
         .as_str()
         .context("package.json identifier must be a string")?
         .to_owned(),
-      None => format!("com.apps.{}", name.replace('_', "-")),
+      None => format!("com.omapp.{}", name.replace('_', "-")),
     };
     ensure!(
       identifier.contains('.')
@@ -370,7 +370,7 @@ pub(crate) fn local_path(
   url: &url::Url,
 ) -> Option<std::path::PathBuf> {
   match url.scheme() {
-    "apps" => assets.get(url.path().trim_start_matches('/')).cloned(),
+    "omapp" => assets.get(url.path().trim_start_matches('/')).cloned(),
     "file" if base.scheme() == "file" && url.host_str().is_none_or(str::is_empty) => {
       url.to_file_path().ok()
     }
@@ -517,10 +517,10 @@ pub fn write(
   Ok(bytes.len())
 }
 
-// Pages of `apps run` get the hooks that swap sheets.
+// Pages of `omapp run` get the hooks that swap sheets.
 pub(crate) static DEV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// `apps run` sends the bundle and its updates on this descriptor, a Windows handle on Windows. Children of the
+// `omapp run` sends the bundle and its updates on this descriptor, a Windows handle on Windows. Children of the
 // app must not get it: they could read bundles or keep the pipe open.
 pub fn from_descriptor(fd: usize) -> Result<(Bundle, impl std::io::BufRead + Send + 'static)> {
   DEV.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -802,21 +802,21 @@ mod tests {
   #[test]
   fn package_metadata_uses_product_name_and_defaults() {
     for (source, name, product_name, version, identifier) in [
-      (None, "App", "App", "0.0.0", "com.apps.App"),
-      (Some("{}"), "App", "App", "0.0.0", "com.apps.App"),
+      (None, "App", "App", "0.0.0", "com.omapp.App"),
+      (Some("{}"), "App", "App", "0.0.0", "com.omapp.App"),
       (
         Some(r#"{"name":"package_name","version":"1.2.3"}"#),
         "package_name",
         "package_name",
         "1.2.3",
-        "com.apps.package-name",
+        "com.omapp.package-name",
       ),
       (
         Some(r#"{"productName":"My App","name":"package_name","version":"2.0.0"}"#),
         "package_name",
         "My App",
         "2.0.0",
-        "com.apps.package-name",
+        "com.omapp.package-name",
       ),
       (
         Some(r#"{"name":"package_name","identifier":"dev.Tea-Code.app2"}"#),
@@ -830,7 +830,7 @@ mod tests {
         "App",
         "My App",
         "0.0.0",
-        "com.apps.App",
+        "com.omapp.App",
       ),
     ] {
       assert_eq!(
@@ -1033,7 +1033,7 @@ mod tests {
         </style></head><body><div id="card" class="card active" style="height:30px !important; @apply p-4;"><span class="label">你好 &amp; hello</span></div></body></html>"#;
     let dir = tempfile::tempdir().unwrap();
     let files = BBTreeMap::from([
-      ("app.js".into(), "$appsDefine({id:0});".into()),
+      ("app.js".into(), "$omappDefine({id:0});".into()),
       ("page-0.html".into(), html.into()),
     ]);
     write(&dir.path().join("app.bundle"), &files, &[]).unwrap();
@@ -1133,7 +1133,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.bundle");
     let files = BBTreeMap::from([
-      ("app.js".into(), "$appsDefine({id:0});".into()),
+      ("app.js".into(), "$omappDefine({id:0});".into()),
       ("script-0.js".into(), "globalThis.chunk = '你好';".into()),
     ]);
     write(&path, &files, &[]).unwrap();
@@ -1206,7 +1206,7 @@ mod tests {
     let html = "<body><b><i><div>x</b></body>";
     let dir = tempfile::tempdir().unwrap();
     let files = BBTreeMap::from([
-      ("app.js".into(), "$appsDefine({id:0});".into()),
+      ("app.js".into(), "$omappDefine({id:0});".into()),
       ("page-0.html".into(), html.into()),
     ]);
     write(&dir.path().join("app.bundle"), &files, &[]).unwrap();
@@ -1246,7 +1246,7 @@ mod tests {
     let html = "<html><head><style>@scope (.card) { :is(:scope) > p { color: red } :not(:scope) > b { color: blue } }</style></head><body><div class=card><p>x</p><span><b>y</b></span></div><p>z</p></body></html>";
     let dir = tempfile::tempdir().unwrap();
     let files = BBTreeMap::from([
-      ("app.js".into(), "$appsDefine({id:0});".into()),
+      ("app.js".into(), "$omappDefine({id:0});".into()),
       ("page-0.html".into(), html.into()),
     ]);
     write(&dir.path().join("app.bundle"), &files, &[]).unwrap();

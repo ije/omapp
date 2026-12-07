@@ -59,22 +59,22 @@ fn main() {
   // Debug layout uses about 500 KB of stack per DOM level. The default 8 MB main stack is too small.
   match (target.as_str(), env::var("CARGO_CFG_TARGET_ENV").as_deref()) {
     ("macos", _) => {
-      println!("cargo:rustc-link-arg-bin=apps-runtime=-Wl,-stack_size,0x4000000");
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-stack_size,0x4000000");
       // The code of libffi and its trampoline page are 16 KB aligned. First in the section, they need no padding.
       println!(
-        "cargo:rustc-link-arg-bin=apps-runtime=-Wl,-order_file,{}",
+        "cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-order_file,{}",
         root.join("ffi.order").display()
       );
     }
     ("windows", Ok("msvc")) => {
-      println!("cargo:rustc-link-arg-bin=apps-runtime=/STACK:67108864")
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=/STACK:67108864")
     }
     ("windows", _) => {
-      println!("cargo:rustc-link-arg-bin=apps-runtime=-Wl,--stack,67108864")
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,--stack,67108864")
     }
     // Packed relative relocations (glibc 2.36) save about 850 KB.
     ("linux", Ok("gnu")) => {
-      println!("cargo:rustc-link-arg-bin=apps-runtime=-Wl,-z,pack-relative-relocs")
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-z,pack-relative-relocs")
     }
     _ => {}
   }
@@ -206,16 +206,19 @@ fn main() {
       pack(out.join(dir).join(path.file_name().unwrap()), &text);
     }
   }
-  println!("cargo:rustc-env=APPS_RUNTIME_SCRIPTS={scripts:016x}");
+  println!("cargo:rustc-env=OMAPP_RUNTIME_SCRIPTS={scripts:016x}");
   let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
   let directory = root.join(format!("../../target/bun-jsc/{target}-{arch}"));
-  println!("cargo:rustc-env=APPS_JSC_BUILD_DIR={}", directory.display());
+  println!(
+    "cargo:rustc-env=OMAPP_JSC_BUILD_DIR={}",
+    directory.display()
+  );
   if target == "macos" {
     cc::Build::new()
       .file(root.join("native/desktop.m"))
       .flag("-fobjc-arc")
       .flag("-Wno-incompatible-pointer-types")
-      .compile("apps_native");
+      .compile("omapp_native");
     println!("cargo:rerun-if-changed=native/desktop.m");
     for framework in [
       "AppKit",

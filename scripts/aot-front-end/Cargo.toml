@@ -1,6 +1,6 @@
-# Bun's AOT front end as a C library for `apps build --aot`. build-jsc.sh --aot builds it in Bun's workspace.
+# Bun's AOT front end as a C library for `omapp build --aot`. build-jsc.sh --aot builds it in Bun's workspace.
 [package]
-name = "apps_aot"
+name = "omapp_aot"
 version.workspace = true
 edition.workspace = true
 

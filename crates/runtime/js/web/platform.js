@@ -1,9 +1,9 @@
 'use strict';
-globalThis.__appsPlatform = (call, node, codec) => {
-  const codecBytes = globalThis.__appsBytes;
+globalThis.__omappPlatform = (call, node, codec) => {
+  const codecBytes = globalThis.__omappBytes;
   globalThis.self = globalThis;
-  const native = globalThis.__appsNow;
-  delete globalThis.__appsNow;
+  const native = globalThis.__omappNow;
+  delete globalThis.__omappNow;
   const clock = call('web.platform.time'), base = native() - clock.now;
   const timeline = [], observers = new Map(), illegal = Symbol(), types = node ? ['function', 'mark', 'measure'] : ['mark', 'measure'];
   class PerformanceEntry {
@@ -173,7 +173,7 @@ globalThis.__appsPlatform = (call, node, codec) => {
   }
   const rejections = new WeakMap();
   // JSC calls this when a rejection has no handler after the microtasks, and with `handled` when a rejected promise gets its first handler.
-  globalThis.__appsRejection = (promise, reason, handled) => {
+  globalThis.__omappRejection = (promise, reason, handled) => {
     if (handled) {
       const record = rejections.get(promise);
       if (!record) return;
@@ -191,6 +191,6 @@ globalThis.__appsPlatform = (call, node, codec) => {
   };
   Object.assign(globalThis, { CompressionStream, DecompressionStream, PromiseRejectionEvent });
   globalThis.navigator ??= {};
-  Object.defineProperty(navigator, 'userAgent', { value: 'apps/' + clock.version, enumerable: true });
+  Object.defineProperty(navigator, 'userAgent', { value: 'omapp/' + clock.version, enumerable: true });
   Object.defineProperty(navigator, 'platform', { value: clock.platform, enumerable: true });
 };

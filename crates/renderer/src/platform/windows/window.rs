@@ -150,7 +150,7 @@ fn register_class() -> Result<HINSTANCE> {
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
         hIcon: icon,
-        lpszClassName: w!("AppsWindow"),
+        lpszClassName: w!("OmappWindow"),
         ..Default::default()
       });
       CLASS.store(atom, Ordering::Relaxed);
@@ -200,7 +200,7 @@ impl Window {
     unsafe {
       let hwnd = CreateWindowExW(
         WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
-        w!("AppsWindow"),
+        w!("OmappWindow"),
         &HSTRING::from(options.title.as_str()),
         style,
         CW_USEDEFAULT,
@@ -569,7 +569,7 @@ fn follow_theme(hwnd: HWND) {
     let read = RegGetValueW(
       HKEY_CURRENT_USER,
       w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-      w!("AppsUseLightTheme"),
+      w!("OmappUseLightTheme"),
       RRF_RT_REG_DWORD,
       None,
       Some((&raw mut light).cast()),

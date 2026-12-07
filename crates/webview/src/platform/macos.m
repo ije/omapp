@@ -4,14 +4,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef void (*AppsCallback)(void *, const char *);
+typedef void (*OmappCallback)(void *, const char *);
 
-@interface AppsBrowser : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate>
+@interface OmappBrowser : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate>
 @property(nonatomic, strong) WKWebView *view;
 // A browser with `store` has no view: it reads and clears the data of its partition.
 @property(nonatomic, strong) WKWebsiteDataStore *store;
 @property(nonatomic, strong) NSWindow *window;
-@property(nonatomic) AppsCallback callback;
+@property(nonatomic) OmappCallback callback;
 @property(nonatomic) void *context;
 @property(nonatomic) BOOL visible;
 @property(nonatomic) BOOL gated;
@@ -23,12 +23,12 @@ typedef void (*AppsCallback)(void *, const char *);
 @property(nonatomic, weak) NSView *page;
 @end
 
-static NSString *AppsString(const char *text) { return text ? [NSString stringWithUTF8String:text] : @""; }
-static id AppsValue(const char *text) {
-    NSData *data = [AppsString(text) dataUsingEncoding:NSUTF8StringEncoding];
+static NSString *OmappString(const char *text) { return text ? [NSString stringWithUTF8String:text] : @""; }
+static id OmappValue(const char *text) {
+    NSData *data = [OmappString(text) dataUsingEncoding:NSUTF8StringEncoding];
     return [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
 }
-static void AppsEmit(AppsBrowser *owner, NSDictionary *event) {
+static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     if (!owner.callback) return;
     NSData *data = [NSJSONSerialization isValidJSONObject:event] ? [NSJSONSerialization dataWithJSONObject:event options:0 error:nil] : nil;
     if (!data || data.length > 4 * 1024 * 1024) {
@@ -38,7 +38,7 @@ static void AppsEmit(AppsBrowser *owner, NSDictionary *event) {
     owner.callback(owner.context, [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }
 
-static WKWebsiteDataStore *AppsDataStore(NSString *partition) {
+static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     if (!partition.length) return [WKWebsiteDataStore nonPersistentDataStore];
     static NSMutableDictionary *stores;
     static dispatch_once_t once;
@@ -50,7 +50,7 @@ static WKWebsiteDataStore *AppsDataStore(NSString *partition) {
         if (@available(macOS 14.0, *)) {
             NSData *name = [partition dataUsingEncoding:NSUTF8StringEncoding];
             unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-            CCHmac(kCCHmacAlgSHA256, "apps-webkit-partition", sizeof("apps-webkit-partition"), name.bytes, name.length, digest);
+            CCHmac(kCCHmacAlgSHA256, "omapp-webkit-partition", sizeof("omapp-webkit-partition"), name.bytes, name.length, digest);
             store = [WKWebsiteDataStore dataStoreForIdentifier:[[NSUUID alloc] initWithUUIDBytes:digest]];
         } else return nil;
     } else store = [WKWebsiteDataStore nonPersistentDataStore];
@@ -58,49 +58,49 @@ static WKWebsiteDataStore *AppsDataStore(NSString *partition) {
     return store;
 }
 
-@implementation AppsBrowser
-- (void)windowWillClose:(NSNotification *)notification { AppsEmit(self, @{ @"type": @"closed" }); }
+@implementation OmappBrowser
+- (void)windowWillClose:(NSNotification *)notification { OmappEmit(self, @{ @"type": @"closed" }); }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
-    if ([message.body[@"kind"] isEqual:@"dom-ready"]) { if (message.frameInfo.mainFrame) AppsEmit(self, @{ @"type": @"dom-ready" }); return; }
-    AppsEmit(self, @{ @"type": @"message", @"data": message.body, @"url": message.frameInfo.request.URL.absoluteString ?: @"", @"mainFrame": @(message.frameInfo.mainFrame) });
+    if ([message.body[@"kind"] isEqual:@"dom-ready"]) { if (message.frameInfo.mainFrame) OmappEmit(self, @{ @"type": @"dom-ready" }); return; }
+    OmappEmit(self, @{ @"type": @"message", @"data": message.body, @"url": message.frameInfo.request.URL.absoluteString ?: @"", @"mainFrame": @(message.frameInfo.mainFrame) });
 }
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     if (!self.gated || self.programmatic || !action.targetFrame.isMainFrame || action.navigationType == WKNavigationTypeBackForward || action.navigationType == WKNavigationTypeReload || !self.callback) { decisionHandler(WKNavigationActionPolicyAllow); return; }
     NSNumber *decision = @(++self.nextDecision);
     self.decisions[decision] = [decisionHandler copy];
-    AppsEmit(self, @{ @"type": @"will-navigate", @"id": decision, @"url": action.request.URL.absoluteString ?: @"" });
+    OmappEmit(self, @{ @"type": @"will-navigate", @"id": decision, @"url": action.request.URL.absoluteString ?: @"" });
 }
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
     self.provisional = YES;
-    AppsEmit(self, @{ @"type": @"did-start-loading", @"url": view.URL.absoluteString ?: @"" });
+    OmappEmit(self, @{ @"type": @"did-start-loading", @"url": view.URL.absoluteString ?: @"" });
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
     self.programmatic = NO;
     self.provisional = NO;
     self.committedURL = view.URL.absoluteString;
-    AppsEmit(self, @{ @"type": @"did-navigate", @"url": view.URL.absoluteString ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
+    OmappEmit(self, @{ @"type": @"did-navigate", @"url": view.URL.absoluteString ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(WKWebView *)view change:(NSDictionary *)change context:(void *)context {
-    if ([path isEqual:@"title"]) { if (view.title.length) AppsEmit(self, @{ @"type": @"page-title-updated", @"title": view.title }); }
-    else if ([path hasPrefix:@"can"]) AppsEmit(self, @{ @"type": @"history", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
+    if ([path isEqual:@"title"]) { if (view.title.length) OmappEmit(self, @{ @"type": @"page-title-updated", @"title": view.title }); }
+    else if ([path hasPrefix:@"can"]) OmappEmit(self, @{ @"type": @"history", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
     // Defer the check until URL and history updates settle. A load that the app started sets the URL before
     // the navigation begins, and that is no navigation inside a page.
     else dispatch_async(dispatch_get_main_queue(), ^{
         NSString *url = view.URL.absoluteString;
         if (self.provisional || self.programmatic || !url || [url isEqual:self.committedURL]) return;
         self.committedURL = url;
-        AppsEmit(self, @{ @"type": @"did-navigate-in-page", @"url": url, @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
+        OmappEmit(self, @{ @"type": @"did-navigate-in-page", @"url": url, @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
     });
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     // WebKit updates `title` just after this call, and code reads the title when the load ends.
     dispatch_async(dispatch_get_main_queue(), ^{
-        AppsEmit(self, @{ @"type": @"did-finish-load", @"url": view.URL.absoluteString ?: @"", @"title": view.title ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
+        OmappEmit(self, @{ @"type": @"did-finish-load", @"url": view.URL.absoluteString ?: @"", @"title": view.title ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
     });
 }
 - (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    AppsEmit(self, @{ @"type": @"did-fail-load", @"error": error.localizedDescription, @"code": @(error.code) });
+    OmappEmit(self, @{ @"type": @"did-fail-load", @"error": error.localizedDescription, @"code": @(error.code) });
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     self.programmatic = NO;
@@ -108,25 +108,25 @@ static WKWebsiteDataStore *AppsDataStore(NSString *partition) {
     [self webView:view didFailNavigation:navigation withError:error];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
-    AppsEmit(self, @{ @"type": @"render-process-gone" });
+    OmappEmit(self, @{ @"type": @"render-process-gone" });
 }
 - (WKWebView *)webView:(WKWebView *)view createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
-    AppsEmit(self, @{ @"type": @"window-open", @"url": action.request.URL.absoluteString ?: @"", @"frameName": action.targetFrame ? @"" : @"_blank" });
+    OmappEmit(self, @{ @"type": @"window-open", @"url": action.request.URL.absoluteString ?: @"", @"frameName": action.targetFrame ? @"" : @"_blank" });
     return nil;
 }
 @end
 
-void *apps_browser_create(void *parent, const char *optionsJSON, const char *script, AppsCallback callback, void *context) {
+void *omapp_browser_create(void *parent, const char *optionsJSON, const char *script, OmappCallback callback, void *context) {
     if (!NSApp || ![NSThread isMainThread]) return NULL;
-    NSDictionary *options = AppsValue(optionsJSON) ?: @{};
-    AppsBrowser *owner = [AppsBrowser new];
+    NSDictionary *options = OmappValue(optionsJSON) ?: @{};
+    OmappBrowser *owner = [OmappBrowser new];
     owner.visible = YES;
     owner.gated = [options[@"navigation"] boolValue];
     owner.decisions = [NSMutableDictionary new];
     owner.callback = callback;
     owner.context = context;
     WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
-    WKWebsiteDataStore *store = AppsDataStore(options[@"partition"] ?: @"");
+    WKWebsiteDataStore *store = OmappDataStore(options[@"partition"] ?: @"");
     if (!store) return NULL;
     owner.store = store;
     if ([options[@"store"] boolValue]) return (__bridge_retained void *)owner;
@@ -134,7 +134,7 @@ void *apps_browser_create(void *parent, const char *optionsJSON, const char *scr
     WKWebpagePreferences *preferences = [WKWebpagePreferences new];
     preferences.allowsContentJavaScript = options[@"javascript"] ? [options[@"javascript"] boolValue] : YES;
     configuration.defaultWebpagePreferences = preferences;
-    [configuration.userContentController addScriptMessageHandler:owner name:@"apps"];
+    [configuration.userContentController addScriptMessageHandler:owner name:@"omapp"];
     if (script) [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:@(script) injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     owner.view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) configuration:configuration];
     owner.view.navigationDelegate = owner;
@@ -157,8 +157,8 @@ void *apps_browser_create(void *parent, const char *optionsJSON, const char *scr
 
 // Puts the view at the left side of the window and the page view in the space that is left. No width takes
 // it out.
-double apps_browser_dock(void *handle, double width) {
-    AppsBrowser *owner = (__bridge AppsBrowser *)handle;
+double omapp_browser_dock(void *handle, double width) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     NSView *view = owner.view;
     if (!view) return 0;
     if (!owner.page) owner.page = view.superview;
@@ -176,10 +176,10 @@ double apps_browser_dock(void *handle, double width) {
     return content.window ? size.height - content.window.contentLayoutRect.size.height : 0;
 }
 
-void apps_browser_destroy(void *handle) {
+void omapp_browser_destroy(void *handle) {
     if (!handle) return;
-    if (((__bridge AppsBrowser *)handle).page) apps_browser_dock(handle, 0);
-    AppsBrowser *owner = (__bridge_transfer AppsBrowser *)handle;
+    if (((__bridge OmappBrowser *)handle).page) omapp_browser_dock(handle, 0);
+    OmappBrowser *owner = (__bridge_transfer OmappBrowser *)handle;
     owner.callback = NULL;
     owner.context = NULL;
     for (void (^decide)(WKNavigationActionPolicy) in owner.decisions.allValues) decide(WKNavigationActionPolicyCancel);
@@ -188,13 +188,13 @@ void apps_browser_destroy(void *handle) {
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view removeObserver:owner forKeyPath:path];
     owner.view.navigationDelegate = nil;
     owner.view.UIDelegate = nil;
-    [owner.view.configuration.userContentController removeScriptMessageHandlerForName:@"apps"];
+    [owner.view.configuration.userContentController removeScriptMessageHandlerForName:@"omapp"];
     [owner.view removeFromSuperview];
     [owner.window close];
 }
 
-void apps_browser_attach(void *handle, void *parent) {
-    AppsBrowser *owner = (__bridge AppsBrowser *)handle;
+void omapp_browser_attach(void *handle, void *parent) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     if (!owner.view) return;
     NSView *previous = owner.view.superview, *next = (__bridge NSView *)parent;
     NSRect frame = owner.view.frame;
@@ -208,20 +208,20 @@ void apps_browser_attach(void *handle, void *parent) {
     owner.window = nil;
 }
 
-void apps_browser_bounds(void *handle, double x, double y, double width, double height) {
-    AppsBrowser *owner = (__bridge AppsBrowser *)handle;
+void omapp_browser_bounds(void *handle, double x, double y, double width, double height) {
+    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
     if (!owner.view) return;
     NSView *parent = owner.view.superview;
     owner.view.hidden = !owner.visible || width <= 0 || height <= 0;
     owner.view.frame = NSMakeRect(x, parent && !parent.isFlipped ? parent.bounds.size.height - y - height : y, MAX(0, width), MAX(0, height));
 }
 
-// Returns NULL, or an error message for apps_browser_free.
-char *apps_browser_command(void *handle, const char *operation, const char *argumentsJSON) {
+// Returns NULL, or an error message for omapp_browser_free.
+char *omapp_browser_command(void *handle, const char *operation, const char *argumentsJSON) {
     // Do not retain the owner: WebKit can keep pending callbacks and leak the view and web process.
-    __weak AppsBrowser *owner = (__bridge AppsBrowser *)handle;
-    NSString *op = AppsString(operation);
-    id args = AppsValue(argumentsJSON);
+    __weak OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    NSString *op = OmappString(operation);
+    id args = OmappValue(argumentsJSON);
     WKWebView *view = owner.view;
     if (!view && ![op hasPrefix:@"cookies."] && ![op isEqualToString:@"clearStorage"]) return strdup("This browser has no view");
     if ([op isEqualToString:@"loadURL"]) {
@@ -258,11 +258,11 @@ char *apps_browser_command(void *handle, const char *operation, const char *argu
             NSMutableDictionary *event = [@{ @"type": @"evaluation", @"id": request } mutableCopy];
             if (error) event[@"error"] = error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription;
             else if (value) event[@"value"] = value;
-            AppsEmit(owner, event);
+            OmappEmit(owner, event);
         };
         // CSP can block page-world eval. The isolated world works but has separate globals.
         [view callAsyncJavaScript:@"return await (0,eval)(source)" arguments:arguments inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value, NSError *error) {
-            if ([error.userInfo[@"WKJavaScriptExceptionMessage"] hasPrefix:@"EvalError: Refused to evaluate"]) [owner.view callAsyncJavaScript:@"return await (0,eval)(source)" arguments:arguments inFrame:nil inContentWorld:[WKContentWorld worldWithName:@"apps"] completionHandler:done];
+            if ([error.userInfo[@"WKJavaScriptExceptionMessage"] hasPrefix:@"EvalError: Refused to evaluate"]) [owner.view callAsyncJavaScript:@"return await (0,eval)(source)" arguments:arguments inFrame:nil inContentWorld:[WKContentWorld worldWithName:@"omapp"] completionHandler:done];
             else done(value, error);
         }];
     } else if ([op hasPrefix:@"cookies."]) {
@@ -277,7 +277,7 @@ char *apps_browser_command(void *handle, const char *operation, const char *argu
             if (details[@"expirationDate"]) properties[NSHTTPCookieExpires] = [NSDate dateWithTimeIntervalSince1970:[details[@"expirationDate"] doubleValue]];
             NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:properties];
             if (!cookie) return strdup("Invalid cookie properties");
-            [store setCookie:cookie completionHandler:^{ AppsEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
+            [store setCookie:cookie completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
         } else {
             [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
                 NSMutableArray *matches = [NSMutableArray new];
@@ -298,12 +298,12 @@ char *apps_browser_command(void *handle, const char *operation, const char *argu
                         [store deleteCookie:cookie completionHandler:^{ dispatch_group_leave(group); }];
                     } else [matches addObject:@{ @"name": cookie.name, @"value": cookie.value, @"domain": cookie.domain, @"path": cookie.path, @"secure": @(cookie.secure), @"httpOnly": @(cookie.HTTPOnly), @"session": @(!cookie.expiresDate), @"expirationDate": cookie.expiresDate ? @(cookie.expiresDate.timeIntervalSince1970) : [NSNull null] }];
                 }
-                dispatch_group_notify(group, dispatch_get_main_queue(), ^{ AppsEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [op isEqualToString:@"cookies.remove"] ? [NSNull null] : matches }); });
+                dispatch_group_notify(group, dispatch_get_main_queue(), ^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [op isEqualToString:@"cookies.remove"] ? [NSNull null] : matches }); });
             }];
         }
     } else if ([op isEqualToString:@"clearStorage"]) {
         NSNumber *request = args[@"id"];
-        [owner.store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{ AppsEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
+        [owner.store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
     } else if ([op isEqualToString:@"capture"]) {
         NSNumber *request = args[@"id"];
         WKSnapshotConfiguration *configuration = [WKSnapshotConfiguration new];
@@ -313,10 +313,10 @@ char *apps_browser_command(void *handle, const char *operation, const char *argu
         }
         [view takeSnapshotWithConfiguration:configuration completionHandler:^(NSImage *image, NSError *error) {
             if (!owner.callback) return;
-            if (error) { AppsEmit(owner, @{ @"type": @"evaluation", @"id": request, @"error": error.localizedDescription }); return; }
+            if (error) { OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"error": error.localizedDescription }); return; }
             NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
             NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            AppsEmit(owner, data ? @{ @"type": @"evaluation", @"id": request, @"value": @{ @"png": [data base64EncodedStringWithOptions:0], @"width": @(bitmap.pixelsWide), @"height": @(bitmap.pixelsHigh) } } : @{ @"type": @"evaluation", @"id": request, @"error": @"Could not encode browser snapshot" });
+            OmappEmit(owner, data ? @{ @"type": @"evaluation", @"id": request, @"value": @{ @"png": [data base64EncodedStringWithOptions:0], @"width": @(bitmap.pixelsWide), @"height": @(bitmap.pixelsHigh) } } : @{ @"type": @"evaluation", @"id": request, @"error": @"Could not encode browser snapshot" });
         }];
     } else if ([op isEqualToString:@"inspect"]) {
         if (@available(macOS 13.3, *)) view.inspectable = YES;
@@ -334,4 +334,4 @@ char *apps_browser_command(void *handle, const char *operation, const char *argu
     return NULL;
 }
 
-void apps_browser_free(char *text) { free(text); }
+void omapp_browser_free(char *text) { free(text); }

@@ -1,4 +1,4 @@
-import { BrowserWindow, type AppModule } from '@pierre/apps'
+import { BrowserWindow, type AppModule } from 'omapp'
 
 export default {
   ready() {

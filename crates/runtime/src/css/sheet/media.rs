@@ -148,9 +148,9 @@ impl MediaQuery {
         #[cfg(target_os = "macos")]
         let p3 = {
           unsafe extern "C" {
-            fn apps_display_p3() -> bool;
+            fn omapp_display_p3() -> bool;
           }
-          theme & 64 != 0 || theme >> 16 != 0 && unsafe { apps_display_p3() }
+          theme & 64 != 0 || theme >> 16 != 0 && unsafe { omapp_display_p3() }
         };
         #[cfg(not(target_os = "macos"))]
         let p3 = theme & 64 != 0;

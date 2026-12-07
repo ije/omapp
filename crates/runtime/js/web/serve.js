@@ -1,5 +1,5 @@
-globalThis.__appsServe = call => {
-  const servers = new Map(), requests = new WeakMap(), uploads = new Map(), signals = new Map(), drains = new Map(), { decode, memory } = globalThis.__appsBytes;
+globalThis.__omappServe = call => {
+  const servers = new Map(), requests = new WeakMap(), uploads = new Map(), signals = new Map(), drains = new Map(), { decode, memory } = globalThis.__omappBytes;
   return {
     serve(options) {
       if (!options || typeof options.fetch !== 'function') throw new TypeError('Expected a fetch handler');
@@ -19,7 +19,7 @@ globalThis.__appsServe = call => {
           if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || request.headers.get('sec-websocket-version') !== '13' || !request.headers.get('connection')?.toLowerCase().split(',').some(v => v.trim() === 'upgrade')) throw new TypeError('Invalid WebSocket upgrade');
           const protocol = settings.protocol ?? '';
           if (protocol && !request.headers.get('sec-websocket-protocol')?.split(',').some(v => v.trim() === protocol)) throw new TypeError('Unrequested WebSocket protocol');
-          const socket = __appsAcceptSocket(call('web.serve.upgrade', address.id, pending.id, request.headers.get('sec-websocket-key'), protocol));
+          const socket = __omappAcceptSocket(call('web.serve.upgrade', address.id, pending.id, request.headers.get('sec-websocket-key'), protocol));
           pending.upgraded = true; socket.data = settings.data;
           socket.addEventListener('open', () => options.websocket?.open?.(socket));
           socket.addEventListener('message', event => options.websocket?.message?.(socket, event.data));

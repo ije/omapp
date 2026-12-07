@@ -1,5 +1,5 @@
 (async () => {
-  const { app, BrowserWindow, dialog, Notification, Menu, safeStorage } = __apps;
+  const { app, BrowserWindow, dialog, Notification, Menu, safeStorage } = __omapp;
   const os = process.platform;
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const message = name => name + '() is not supported on ' + os;
@@ -7,7 +7,7 @@
     try { fn(); } catch (error) { check(error instanceof Error && error.message === expected, String(error)); return; }
     throw Error('Expected ' + expected);
   };
-  __appsEvent('ready');
+  __omappEvent('ready');
   const win = new BrowserWindow({ show: false });
   check(('dock' in app) === (os === 'darwin'), 'app.dock');
   check(Notification.isSupported() === (os === 'darwin'), 'Notification.isSupported');
@@ -33,14 +33,14 @@
   let conversions = 0;
   check((await app.getFileIcon({ toString() { ++conversions; return 'missing'; } })).isEmpty() && conversions === 1, 'File icon fallback');
   if (os === 'win32') {
-    __apps.nativeTheme.themeSource = 'dark';
-    check(__apps.nativeTheme.shouldUseDarkColors && __apps.nativeTheme.themeSource === 'dark', 'Theme fallback');
+    __omapp.nativeTheme.themeSource = 'dark';
+    check(__omapp.nativeTheme.shouldUseDarkColors && __omapp.nativeTheme.themeSource === 'dark', 'Theme fallback');
     let failure;
-    try { __apps.utilityProcess.fork('probe.js'); } catch (error) { failure = error; }
+    try { __omapp.utilityProcess.fork('probe.js'); } catch (error) { failure = error; }
     check(failure?.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' && failure.message === message('utilityProcess.fork'), 'Utility process error');
     throws(() => win.setOpacity(0.5), message('BrowserWindow.setOpacity'));
-    throws(() => __apps.clipboard.readRTF(), message('clipboard.readRTF'));
-    throws(() => __apps.clipboard.writeText('test'), message('clipboard.writeText'));
+    throws(() => __omapp.clipboard.readRTF(), message('clipboard.readRTF'));
+    throws(() => __omapp.clipboard.writeText('test'), message('clipboard.writeText'));
   } else {
     win.setOpacity(0.5);
     check(win.getOpacity() === 1, 'Linux opacity');

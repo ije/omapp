@@ -12,7 +12,7 @@ A tiny, high performance, and low memory usage electron alternative with compati
 ## Important Rules
 
 - Redesign bad architecture/algorithm/api without asking, the project is under development.
-- Use devtools skill @skills/apps-devtools/SKILL.md for profile/debugger.
+- Use devtools skill @skills/omapp-devtools/SKILL.md for profile/debugger.
 - When working on renderer(dom,css,tailwind), compare with chrome rendering.
 - Don't use workaround/trick in testings/examples to make falsely the rendering look same as chrome.
 - Build npm bin for current platform after cli/runtime/libs change.

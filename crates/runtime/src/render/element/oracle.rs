@@ -50,7 +50,7 @@ pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &ren
 }
 
 pub(super) static TRACE: std::sync::LazyLock<bool> =
-  std::sync::LazyLock::new(|| std::env::var_os("APPS_TRACE_BUILDS").is_some());
+  std::sync::LazyLock::new(|| std::env::var_os("OMAPP_TRACE_BUILDS").is_some());
 
 pub(super) fn check(
   build: &Build<'_>,

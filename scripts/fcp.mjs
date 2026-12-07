@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Measures first contentful paint: the time from process start to the first frame with text or images.
 //
-//   apps build examples/react
+//   omapp build examples/react
 //   node scripts/fcp.mjs examples/react/dist/linux-arm64/react 10
 //
-// Each run starts the app with APPS_TRACE_FCP=1, waits for the runtime's line and quits the app.
+// Each run starts the app with OMAPP_TRACE_FCP=1, waits for the runtime's line and quits the app.
 // The first run fills the file cache, so it is printed but not in the median.
 import { spawn } from 'node:child_process'
 
@@ -16,7 +16,7 @@ if (!exe) {
 
 const run = () => new Promise((resolve, reject) => {
   const start = performance.timeOrigin + performance.now()
-  const child = spawn(exe, [], { env: { ...process.env, APPS_TRACE_FCP: '1' }, stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(exe, [], { env: { ...process.env, OMAPP_TRACE_FCP: '1' }, stdio: ['ignore', 'ignore', 'pipe'] })
   const timer = setTimeout(() => child.kill('SIGKILL'), 10000)
   let log = '', match
   child.stderr.on('data', data => {

@@ -1,6 +1,6 @@
 // An input method composes `text` over `start..end`. It began at `at`, where it replaced `removed`.
 const marked = () => composition && [composition.start, composition.end];
-internal.__appsEditing = () =>
+internal.__omappEditing = () =>
   terminalOf(active)
     ? {
         id: active._id,
@@ -383,4 +383,4 @@ const finishComposition = () => {
     trusted(new CompositionEvent('compositionend', { bubbles: true, composed: true, data: text }))
   );
 };
-internal.__appsFinishComposition = finishComposition;
+internal.__omappFinishComposition = finishComposition;

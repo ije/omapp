@@ -1,4 +1,4 @@
-use apps_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
 use std::{
   rc::Rc,
   time::{Duration, Instant},
@@ -30,7 +30,7 @@ fn websocket_upgrade_protocols_binary_and_streaming_http() {
     r#"
         const assert=(v,m)=>{if(!v)throw Error(m)};
         let produced=false;
-        const server=__apps.serve({hostname:'127.0.0.1',port:0,
+        const server=__omapp.serve({hostname:'127.0.0.1',port:0,
             fetch(request,server){
                 if(new URL(request.url).pathname==='/ws'){server.upgrade(request,{protocol:'chat'});return;}
                 if(new URL(request.url).pathname==='/echo')return new Response(request.body);
@@ -70,7 +70,7 @@ fn node_http_response_backpressure() {
   run(
     r#"
         let writes=0,full=0;
-        const server=__apps.http.createServer((request,response)=>{const chunk=new Uint8Array(65536);const pump=()=>{while(writes<400){writes++;if(!response.write(chunk)){full++;response.once('drain',pump);return;}}response.end();};pump();}).listen(0,'127.0.0.1');
+        const server=__omapp.http.createServer((request,response)=>{const chunk=new Uint8Array(65536);const pump=()=>{while(writes<400){writes++;if(!response.write(chunk)){full++;response.once('drain',pump);return;}}response.end();};pump();}).listen(0,'127.0.0.1');
         await new Promise(resolve=>server.once('listening',resolve));
         const reader=(await fetch('http://127.0.0.1:'+server.address().port+'/')).body.getReader();let size=(await reader.read()).value.length;
         await new Promise(resolve=>setTimeout(resolve,100));const buffered=writes;
@@ -99,7 +99,7 @@ fn signing_jwk_hmac_and_authenticated_encryption() {
         new Uint8Array(sealed)[0]^=1;denied=false;try{await crypto.subtle.decrypt(algorithm,key,sealed)}catch{denied=true}assert(denied,'Authenticated ciphertext');
         const hmac=await crypto.subtle.importKey('raw',bytes,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
         const mac=await crypto.subtle.sign('HMAC',hmac,bytes);assert(await crypto.subtle.verify('HMAC',hmac,mac,bytes),'HMAC verification');
-        assert(__apps.crypto.createHash('sha256').update('abc').digest('hex')==='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad','Node hash');
+        assert(__omapp.crypto.createHash('sha256').update('abc').digest('hex')==='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad','Node hash');
     "#,
   );
 }
@@ -109,7 +109,7 @@ fn workers_clone_sqlite_authorization_and_termination() {
   run(
     r#"
         const assert=(v,m)=>{if(!v)throw Error(m)};
-        globalThis.phase="start";const {Worker}=__apps.worker_threads;
+        globalThis.phase="start";const {Worker}=__omapp.worker_threads;
         const worker=new Worker(`const {parentPort,workerData}=require('node:worker_threads');const {DatabaseSync,constants}=require('node:sqlite');const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE test(n INTEGER);INSERT INTO test VALUES (7)');db.setAuthorizer(action=>action===constants.SQLITE_DELETE?constants.SQLITE_DENY:constants.SQLITE_OK);parentPort.on('message',data=>{let denied=false;try{db.exec('DELETE FROM test')}catch{denied=true}parentPort.postMessage({n:db.prepare('SELECT * FROM test').get().n,columns:db.prepare('SELECT n FROM test').columns(),denied,data,workerData});});`,{eval:true,workerData:new Map([['key',4n]])});
         const message=new Promise((resolve,reject)=>{worker.on('message',resolve);worker.on('error',reject)});
         const cycle={bytes:new Uint8Array([1,2,3])};cycle.self=cycle;worker.postMessage(cycle);
@@ -136,8 +136,8 @@ fn workers_clone_sqlite_authorization_and_termination() {
 fn sqlite_online_backup() {
   run(
     r#"
-        const assert=(v,m)=>{if(!v)throw Error(m)},sqlite=__apps.sqlite,fs=__apps.fs;
-        const folder=fs.mkdtempSync(__apps.os.tmpdir()+'/apps-backup-'),path=folder+'/copy.sqlite',db=new sqlite.DatabaseSync(':memory:');
+        const assert=(v,m)=>{if(!v)throw Error(m)},sqlite=__omapp.sqlite,fs=__omapp.fs;
+        const folder=fs.mkdtempSync(__omapp.os.tmpdir()+'/omapp-backup-'),path=folder+'/copy.sqlite',db=new sqlite.DatabaseSync(':memory:');
         try{
             db.exec('CREATE TABLE records(value TEXT);INSERT INTO records VALUES (\'saved\')');let progress=0;
             await sqlite.backup(db,path,{rate:1,progress:()=>progress++});
@@ -151,7 +151,7 @@ fn sqlite_online_backup() {
 fn tcp_half_close_and_peer_addresses() {
   run(
     r#"
-        const assert=(v,m)=>{if(!v)throw Error(m)},net=__apps.module.createRequire()('net');
+        const assert=(v,m)=>{if(!v)throw Error(m)},net=__omapp.module.createRequire()('net');
         assert(net.isIP('::1')===6&&net.isIP('127.0.0.1')===4&&net.isIP('invalid')===0,'IP parsing');
         const server=net.createServer({allowHalfOpen:true},socket=>{
             let data='';socket.setEncoding('utf8');socket.on('data',chunk=>data+=chunk);
@@ -166,22 +166,22 @@ fn tcp_half_close_and_peer_addresses() {
         client.setNoDelay();client.end('hello');await closed;assert(value==='HELLO','TCP half-close roundtrip');
         await new Promise(resolve=>server.close(resolve));
         if(process.platform==='win32')return;
-        const path=__apps.os.tmpdir()+'/apps-tcp-'+Date.now()+'.sock',ipc=net.createServer(socket=>socket.pipe(socket));
+        const path=__omapp.os.tmpdir()+'/omapp-tcp-'+Date.now()+'.sock',ipc=net.createServer(socket=>socket.pipe(socket));
         await new Promise((resolve,reject)=>{ipc.on('error',reject);ipc.listen(path,resolve)});
         const local=net.connect(path),payload=new Uint8Array(200000).map((_,i)=>i*13);let echoed=[];local.on('data',chunk=>echoed.push(chunk));
         await new Promise((resolve,reject)=>{local.on('error',reject);local.on('connect',resolve)});local.setNoDelay(true);local.setKeepAlive(true,1000);local.write(payload);
         for(let i=0;i<500&&echoed.reduce((n,c)=>n+c.length,0)<payload.length;i++)await new Promise(resolve=>setTimeout(resolve,2));
-        const joined=__apps.buffer.Buffer.concat(echoed);assert(joined.length===payload.length&&joined.every((v,i)=>v===payload[i]),'Unix socket options and binary echo');
-        local.destroy();await new Promise(resolve=>ipc.close(resolve));assert(!__apps.fs.existsSync(path),'Closing removes the socket file');
+        const joined=__omapp.buffer.Buffer.concat(echoed);assert(joined.length===payload.length&&joined.every((v,i)=>v===payload[i]),'Unix socket options and binary echo');
+        local.destroy();await new Promise(resolve=>ipc.close(resolve));assert(!__omapp.fs.existsSync(path),'Closing removes the socket file');
     "#,
   );
 }
 
 #[test]
 fn durable_browser_storage_crypto_keys_and_transactions() {
-  if std::env::var_os("APPS_STORAGE_TEST_CHILD").is_none() {
+  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_none() {
     let root = std::env::temp_dir().join(format!(
-      "apps-browser-storage-{}-{}",
+      "omapp-browser-storage-{}-{}",
       std::process::id(),
       std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -194,8 +194,8 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
         "durable_browser_storage_crypto_keys_and_transactions",
         "--nocapture",
       ])
-      .env("APPS_STORAGE_TEST_CHILD", "1")
-      .env("APPS_DATA_DIR", &root)
+      .env("OMAPP_STORAGE_TEST_CHILD", "1")
+      .env("OMAPP_DATA_DIR", &root)
       .output()
       .unwrap();
     let _ = std::fs::remove_dir_all(root);
@@ -236,12 +236,12 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
         tx=odb.transaction('items','readwrite');completed=done(tx);tx.objectStore('items').delete(IDBKeyRange.bound('a','é'));const left=req(tx.objectStore('items').count());await completed;
         assert(await left===12,'Range delete');
         const later=indexedDB.open('order',2);await new Promise(resolve=>later.onblocked=resolve);
-        assert(__appsDelay()===-1,'A blocked upgrade waits without polling');odb.close();assert((await req(later)).version===2,'Upgrade after close');later.result.close();
+        assert(__omappDelay()===-1,'A blocked upgrade waits without polling');odb.close();assert((await req(later)).version===2,'Upgrade after close');later.result.close();
         db.close();
-        __appsSetLocation('https://app.test/start');history.pushState({n:1},'', '/next?q=1');assert(location.pathname==='/next'&&history.state.n===1,'History push');
+        __omappSetLocation('https://app.test/start');history.pushState({n:1},'', '/next?q=1');assert(location.pathname==='/next'&&history.state.n===1,'History push');
         const popped=new Promise(resolve=>addEventListener('popstate',resolve,{once:true}));history.back();await popped;assert(location.pathname==='/start','History back');
         const changed=new Promise(resolve=>addEventListener('hashchange',resolve,{once:true}));location.hash='chat';await changed;assert(location.hash==='#chat','Hash change');
-        assert(globalThis.__appsStorageClone===undefined&&globalThis.__appsCryptoCodec===undefined&&globalThis.__appsBytes===undefined&&globalThis.__appsRetries===undefined,'Private key codecs hidden');
+        assert(globalThis.__omappStorageClone===undefined&&globalThis.__omappCryptoCodec===undefined&&globalThis.__omappBytes===undefined&&globalThis.__omappRetries===undefined,'Private key codecs hidden');
     "#,
   );
   run(
@@ -265,11 +265,11 @@ fn event_source_parses_streams_and_reconnects() {
         const assert=(v,m)=>{if(!v)throw Error(m)};
         // Like Node.js and Electron, main has no global EventSource: it comes from undici.
         assert(globalThis.EventSource===undefined,'No global EventSource in main');
-        const {EventSource}=__apps.undici;
+        const {EventSource}=__omapp.undici;
         const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)), encode=text=>new TextEncoder().encode(text);
         const seen=[];let connections=0;
         const stream=parts=>new Response(new ReadableStream({async start(c){for(const part of parts){if(typeof part==='number')await wait(part);else if(part!=='open')c.enqueue(encode(part));}if(parts.at(-1)!=='open')c.close();}}),{headers:{'content-type':'text/event-stream; charset=utf-8'}});
-        const server=__apps.serve({hostname:'127.0.0.1',port:0,fetch(request){
+        const server=__omapp.serve({hostname:'127.0.0.1',port:0,fetch(request){
           const path=new URL(request.url).pathname;
           if(path==='/wrong'){connections++;return new Response('data: x\n\n',{headers:{'content-type':'text/plain'}});}
           if(path==='/cr')return stream(['data: one\rdata: two\r\r']);
@@ -311,12 +311,12 @@ fn workers_never_block_on_post_and_own_no_process_state() {
   run(
     r#"
         const assert=(v,m)=>{if(!v)throw Error(m)};
-        const {Worker}=__apps.worker_threads,fs=__apps.fs;
+        const {Worker}=__omapp.worker_threads,fs=__omapp.fs;
         const shared=new Int32Array(new SharedArrayBuffer(4));
         const flood=new Worker(`const {parentPort,workerData}=require('node:worker_threads');for(let i=0;i<500;i++)parentPort.postMessage(i);Atomics.store(workerData,0,1);Atomics.notify(workerData,0)`,{eval:true,workerData:shared});
         assert(Atomics.wait(shared,0,0,5000)==='ok','Worker blocked on unread messages');
         await flood.terminate();
-        const dir=fs.mkdtempSync(__apps.os.tmpdir()+'/apps-fds-');fs.writeFileSync(dir+'/a','a');fs.writeFileSync(dir+'/b','b');
+        const dir=fs.mkdtempSync(__omapp.os.tmpdir()+'/omapp-fds-');fs.writeFileSync(dir+'/a','a');fs.writeFileSync(dir+'/b','b');
         const fd=fs.openSync(dir+'/a','r');
         const probe=new Worker(`const {parentPort,workerData}=require('node:worker_threads');const fs=require('node:fs');const own=fs.openSync(workerData.dir+'/b','r');let code;try{fs.readSync(workerData.fd,Buffer.alloc(1))}catch(error){code=error.code}let chdir;try{process.chdir('/')}catch(error){chdir=error.code}parentPort.postMessage({own,code,chdir})`,{eval:true,workerData:{fd,dir}});
         const reply=await new Promise((resolve,reject)=>{probe.on('message',resolve);probe.on('error',reject)});
@@ -331,16 +331,16 @@ fn workers_never_block_on_post_and_own_no_process_state() {
 // `clone-v1.json` holds IndexedDB values written by the clone codec of `main` at c61b06d.
 #[test]
 fn indexeddb_reads_values_of_the_first_clone_format() {
-  if std::env::var_os("APPS_STORAGE_TEST_CHILD").is_none() {
-    let root = std::env::temp_dir().join(format!("apps-clone-v1-{}", std::process::id()));
+  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_none() {
+    let root = std::env::temp_dir().join(format!("omapp-clone-v1-{}", std::process::id()));
     let output = std::process::Command::new(std::env::current_exe().unwrap())
       .args([
         "--exact",
         "indexeddb_reads_values_of_the_first_clone_format",
         "--nocapture",
       ])
-      .env("APPS_STORAGE_TEST_CHILD", "1")
-      .env("APPS_DATA_DIR", &root)
+      .env("OMAPP_STORAGE_TEST_CHILD", "1")
+      .env("OMAPP_DATA_DIR", &root)
       .output()
       .unwrap();
     let _ = std::fs::remove_dir_all(root);
@@ -354,13 +354,13 @@ fn indexeddb_reads_values_of_the_first_clone_format() {
   }
   run(&format!(
     r#"
-        const records={},fs=__apps.fs;
+        const records={},fs=__omapp.fs;
         const req=request=>new Promise((resolve,reject)=>{{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)}});
         const opening=indexedDB.open('old',1);opening.onupgradeneeded=()=>opening.result.createObjectStore('values');
         let db=await req(opening),tx=db.transaction('values','readwrite');
         for(const name in records)tx.objectStore('values').put(name,name);
         await new Promise(resolve=>tx.oncomplete=resolve);db.close();
-        const folder=fs.readdirSync(process.env.APPS_DATA_DIR)[0],sql=new __apps.sqlite.DatabaseSync(process.env.APPS_DATA_DIR+'/'+folder+'/browser.sqlite');
+        const folder=fs.readdirSync(process.env.OMAPP_DATA_DIR)[0],sql=new __omapp.sqlite.DatabaseSync(process.env.OMAPP_DATA_DIR+'/'+folder+'/browser.sqlite');
         for(const [name,text] of Object.entries(records))sql.prepare('UPDATE entries SET value=? WHERE value=?').run(text,JSON.stringify({{p:name}}));
         sql.close();
         db=await req(indexedDB.open('old',1));tx=db.transaction('values');

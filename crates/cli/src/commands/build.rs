@@ -20,7 +20,7 @@ pub fn run(
   let started = Instant::now();
   if rust.is_none() {
     target.validate_binary(runtime).context(
-      "Invalid runtime. Build the workspace or set APPS_RUNTIME to a matching executable",
+      "Invalid runtime. Build the workspace or set OMAPP_RUNTIME to a matching executable",
     )?;
   }
   let mut files = bundler::compile_with_maps(
@@ -58,17 +58,17 @@ pub fn run(
     target.validate_binary(path)?;
   }
   let features =
-    apps_runtime::bundle::Features::parse(files.get("package.json").map(String::as_str))?;
+    omapp_runtime::bundle::Features::parse(files.get("package.json").map(String::as_str))?;
   let dynamic = [
-    apps_runtime::bundle::Feature::JsExecute,
-    apps_runtime::bundle::Feature::HttpImport,
+    omapp_runtime::bundle::Feature::JsExecute,
+    omapp_runtime::bundle::Feature::HttpImport,
   ]
   .into_iter()
   .find(|&feature| features.has(feature))
-  .map(apps_runtime::bundle::Feature::name);
+  .map(omapp_runtime::bundle::Feature::name);
   if aot && let Some(feature) = dynamic {
     eprintln!(
-      "apps: warning: --aot is ignored, because the {feature} feature runs code that is not compiled"
+      "omapp: warning: --aot is ignored, because the {feature} feature runs code that is not compiled"
     );
   }
   let compiled = (aot && dynamic.is_none())
@@ -80,7 +80,7 @@ pub fn run(
     Some(true) => {
       ensure!(
         packaging::makes_bytecode(runtime, target)?,
-        "--bytecode needs the runtime and JavaScriptCore next to apps, built for this machine"
+        "--bytecode needs the runtime and JavaScriptCore next to omapp, built for this machine"
       );
       true
     }
@@ -99,7 +99,7 @@ pub fn run(
       .map(|directory| {
         directory
           .path()
-          .join(apps_runtime::jsc::aot::image_name(target.platform))
+          .join(omapp_runtime::jsc::aot::image_name(target.platform))
       })
       .as_deref(),
   )?;
@@ -107,7 +107,7 @@ pub fn run(
     std::fs::write(out.join(&name), map).with_context(|| format!("Cannot write {name}"))?;
   }
   println!(
-    "apps: built {} bytes in {} ms → {}",
+    "omapp: built {} bytes in {} ms → {}",
     bytes,
     started.elapsed().as_millis(),
     out.display()

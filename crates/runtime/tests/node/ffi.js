@@ -1,4 +1,4 @@
-const ffi = __apps.ffi;
+const ffi = __omapp.ffi;
 const assert = (value, message) => { if (!value) throw Error(message); };
 const throws = (fn, message) => {
   let error;
@@ -20,7 +20,7 @@ throws(() => functions.add(1, 2, 3), 'Extra arguments');
 throws(() => lib.getFunction('missing_symbol'), 'Missing symbol');
 throws(() => lib.getFunction('answer', { arguments: ['void'] }), 'Void argument');
 throws(() => lib.getFunction('answer', { return: 'struct' }), 'Unsupported type');
-throws(() => new ffi.DynamicLibrary('/apps-missing-library'), 'Missing library');
+throws(() => new ffi.DynamicLibrary('/omapp-missing-library'), 'Missing library');
 throws(() => ffi.dlopen(libraryPath, { missing_symbol: {} }), 'Failed definition cleanup');
 assert(lib.getFunction('answer', { return: 'i32' })() === 42, 'Zero arguments');
 assert(lib.getFunction('mixed', { arguments: ['i32', 'double', 'u64', 'float'], return: 'f64' })(-2, 1.5, 4n, 0.25) === 3.75, 'Mixed registers');

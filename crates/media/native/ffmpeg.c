@@ -21,7 +21,7 @@
 typedef struct {
   double duration;
   int width, height, audio;
-} AppsMediaInfo;
+} OmappMediaInfo;
 
 typedef struct {
   AVCodecContext *codec;
@@ -52,10 +52,10 @@ typedef struct {
   double speed;
   float *samples;
   int capacity;
-} AppsMedia;
+} OmappMedia;
 
 static int memory_read(void *opaque, uint8_t *buffer, int size) {
-  AppsMedia *m = opaque;
+  OmappMedia *m = opaque;
   int64_t left = m->size - m->position;
   if (left <= 0) return AVERROR_EOF;
   if (size > left) size = (int)left;
@@ -65,7 +65,7 @@ static int memory_read(void *opaque, uint8_t *buffer, int size) {
 }
 
 static int64_t memory_seek(void *opaque, int64_t offset, int whence) {
-  AppsMedia *m = opaque;
+  OmappMedia *m = opaque;
   if (whence & AVSEEK_SIZE) return m->size;
   whence &= ~AVSEEK_FORCE;
   int64_t base = whence == SEEK_CUR ? m->position : whence == SEEK_END ? m->size : 0;
@@ -75,7 +75,7 @@ static int64_t memory_seek(void *opaque, int64_t offset, int whence) {
 }
 
 static enum AVPixelFormat pick_format(AVCodecContext *codec, const enum AVPixelFormat *formats) {
-  AppsMedia *m = codec->opaque;
+  OmappMedia *m = codec->opaque;
   for (const enum AVPixelFormat *format = formats; *format != AV_PIX_FMT_NONE; format++)
     if (*format == m->hardware) return *format;
   for (const enum AVPixelFormat *format = formats; *format != AV_PIX_FMT_NONE; format++)
@@ -83,7 +83,7 @@ static enum AVPixelFormat pick_format(AVCodecContext *codec, const enum AVPixelF
   return AV_PIX_FMT_NONE;
 }
 
-static int open_track(AppsMedia *m, Track *track, enum AVMediaType type) {
+static int open_track(OmappMedia *m, Track *track, enum AVMediaType type) {
   const AVCodec *decoder = NULL;
   int index = av_find_best_stream(m->format, type, -1, -1, &decoder, 0);
   if (index < 0 || !decoder) return 0;
@@ -127,12 +127,12 @@ static int open_track(AppsMedia *m, Track *track, enum AVMediaType type) {
   return 1;
 }
 
-void apps_ffmpeg_close(AppsMedia *m);
+void omapp_ffmpeg_close(OmappMedia *m);
 
-AppsMedia *apps_ffmpeg_open(const char *path, const uint8_t *data, int64_t size, int video, int rate,
-                           int channels, AppsMediaInfo *info, char *error, int error_size) {
+OmappMedia *omapp_ffmpeg_open(const char *path, const uint8_t *data, int64_t size, int video, int rate,
+                           int channels, OmappMediaInfo *info, char *error, int error_size) {
   av_log_set_level(AV_LOG_QUIET);
-  AppsMedia *m = av_mallocz(sizeof(AppsMedia));
+  OmappMedia *m = av_mallocz(sizeof(OmappMedia));
   int status = AVERROR(ENOMEM);
   if (!m) goto fail;
   m->speed = 1;
@@ -187,7 +187,7 @@ AppsMedia *apps_ffmpeg_open(const char *path, const uint8_t *data, int64_t size,
   return m;
 fail:
   av_strerror(status, error, error_size);
-  if (m) apps_ffmpeg_close(m);
+  if (m) omapp_ffmpeg_close(m);
   return NULL;
 }
 
@@ -221,7 +221,7 @@ static int push(Track *track, AVPacket *packet) {
   return 0;
 }
 
-static int feed(AppsMedia *m, Track *track) {
+static int feed(OmappMedia *m, Track *track) {
   if (track->length) {
     AVPacket *packet = track->queue[track->head];
     int status = avcodec_send_packet(track->codec, packet);
@@ -239,13 +239,13 @@ static int feed(AppsMedia *m, Track *track) {
   return 1;
 }
 
-static double seconds(AppsMedia *m, Track *track, int64_t time) {
+static double seconds(OmappMedia *m, Track *track, int64_t time) {
   if (time == AV_NOPTS_VALUE) return NAN;
   int64_t start = m->format->start_time == AV_NOPTS_VALUE ? 0 : m->format->start_time;
   return time * av_q2d(track->stream->time_base) - start / (double)AV_TIME_BASE;
 }
 
-static int audio(AppsMedia *m, const float **samples, int *count, double *time) {
+static int audio(OmappMedia *m, const float **samples, int *count, double *time) {
   AVFrame *frame = m->frame;
   // Recreate the resampler on format changes: swr_convert reads planes using its original layout.
   if (m->resample && (frame->format != m->input_format || frame->sample_rate != m->input_rate ||
@@ -281,7 +281,7 @@ static int audio(AppsMedia *m, const float **samples, int *count, double *time) 
   return 2;
 }
 
-int apps_ffmpeg_next(AppsMedia *m, int want, double *time, int *width, int *height, const float **samples, int *count) {
+int omapp_ffmpeg_next(OmappMedia *m, int want, double *time, int *width, int *height, const float **samples, int *count) {
   for (;;) {
     int waiting = 0;
     for (int kind = 1; kind <= 2; kind++) {
@@ -360,7 +360,7 @@ typedef struct {
   int32_t fds[2];
   uint32_t offsets[2], pitches[2];
   uint64_t modifiers[2];
-} AppsSurface;
+} OmappSurface;
 
 typedef struct {
   AVFrame *frame;
@@ -368,7 +368,7 @@ typedef struct {
   int fds[2];
 } Held;
 
-void apps_ffmpeg_release(void *handle) {
+void omapp_ffmpeg_release(void *handle) {
   Held *held = handle;
 #ifdef __linux__
   for (int i = 0; i < 2; i++)
@@ -379,7 +379,7 @@ void apps_ffmpeg_release(void *handle) {
   av_free(held);
 }
 
-int apps_ffmpeg_read(void *handle, int width, int height, uint8_t *pixels) {
+int omapp_ffmpeg_read(void *handle, int width, int height, uint8_t *pixels) {
   Held *held = handle;
   struct SwsContext *scale = NULL;
   AVFrame *frame = av_frame_alloc();
@@ -392,7 +392,7 @@ int apps_ffmpeg_read(void *handle, int width, int height, uint8_t *pixels) {
 }
 
 // Returns 0 when the GPU can't read the picture in place.
-int apps_ffmpeg_surface(AppsMedia *m, AppsSurface *out) {
+int omapp_ffmpeg_surface(OmappMedia *m, OmappSurface *out) {
 #ifdef __linux__
   AVFrame *frame = m->picture;
   if (frame->format != AV_PIX_FMT_VAAPI || !frame->hw_frames_ctx) return 0;
@@ -411,7 +411,7 @@ int apps_ffmpeg_surface(AppsMedia *m, AppsSurface *out) {
   if (!held) return 0;
   *held = (Held){av_frame_clone(frame), av_buffer_ref(m->surfaces), {-1, -1}};
   if (!held->frame || !held->count) {
-    apps_ffmpeg_release(held);
+    omapp_ffmpeg_release(held);
     return 0;
   }
   VADisplay display = ((AVVAAPIDeviceContext *)frames->device_ctx->hwctx)->display;
@@ -420,11 +420,11 @@ int apps_ffmpeg_surface(AppsMedia *m, AppsSurface *out) {
   if (sync(display, id) != VA_STATUS_SUCCESS ||
       export(display, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
              VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &planes) != VA_STATUS_SUCCESS) {
-    apps_ffmpeg_release(held);
+    omapp_ffmpeg_release(held);
     return 0;
   }
   int usable = planes.num_layers == 2 && planes.layers[0].num_planes == 1 && planes.layers[1].num_planes == 1;
-  *out = (AppsSurface){held, frame->width, frame->height, color_matrix(frame), frame->color_range == AVCOL_RANGE_JPEG, {-1, -1}, {0}, {0}, {0}};
+  *out = (OmappSurface){held, frame->width, frame->height, color_matrix(frame), frame->color_range == AVCOL_RANGE_JPEG, {-1, -1}, {0}, {0}, {0}};
   for (int i = 0; usable && i < 2; i++) {
     uint32_t object = planes.layers[i].object_index[0];
     held->fds[i] = out->fds[i] = dup(planes.objects[object].fd);
@@ -434,7 +434,7 @@ int apps_ffmpeg_surface(AppsMedia *m, AppsSurface *out) {
     usable = held->fds[i] >= 0;
   }
   for (uint32_t i = 0; i < planes.num_objects; i++) close(planes.objects[i].fd);
-  if (!usable) apps_ffmpeg_release(held);
+  if (!usable) omapp_ffmpeg_release(held);
   return usable;
 #else
   return 0;
@@ -442,7 +442,7 @@ int apps_ffmpeg_surface(AppsMedia *m, AppsSurface *out) {
 }
 
 // Decodes the rest of the video in software, while the audio goes on.
-static void use_software(AppsMedia *m) {
+static void use_software(OmappMedia *m) {
   AVCodecContext *codec = m->video.codec;
   int64_t time = m->picture->best_effort_timestamp;
   m->software_only = 1;
@@ -463,7 +463,7 @@ static void use_software(AppsMedia *m) {
   m->audio_resume = m->audio_read;
 }
 
-int apps_ffmpeg_pixels(AppsMedia *m, uint8_t *pixels) {
+int omapp_ffmpeg_pixels(OmappMedia *m, uint8_t *pixels) {
   AVFrame *frame = m->picture;
   if (frame->format == m->hardware && frame->hw_frames_ctx) {
     av_frame_unref(m->software);
@@ -483,7 +483,7 @@ int apps_ffmpeg_pixels(AppsMedia *m, uint8_t *pixels) {
   return convert(&m->scale, frame, m->width, m->height, pixels);
 }
 
-int apps_ffmpeg_seek(AppsMedia *m, double time) {
+int omapp_ffmpeg_seek(OmappMedia *m, double time) {
   int64_t start = m->format->start_time == AV_NOPTS_VALUE ? 0 : m->format->start_time;
   // Guard both the double-to-int64_t conversion and signed addition against overflow.
   int64_t target = (int64_t)(fmin(fmax(time, 0), 1e9) * AV_TIME_BASE);
@@ -499,13 +499,13 @@ int apps_ffmpeg_seek(AppsMedia *m, double time) {
   return status;
 }
 
-void apps_ffmpeg_speed(AppsMedia *m, double speed) {
+void omapp_ffmpeg_speed(OmappMedia *m, double speed) {
   if (speed == m->speed) return;
   m->speed = speed;
   swr_free(&m->resample);
 }
 
-void apps_ffmpeg_close(AppsMedia *m) {
+void omapp_ffmpeg_close(OmappMedia *m) {
   clear(&m->video);
   clear(&m->audio);
   av_free(m->video.queue);

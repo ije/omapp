@@ -52,11 +52,11 @@ for (const name of ["lolhtml", "rust-argon2", "boringssl"]) {
 }
 
 // The crate is a member of Bun's workspace, so it builds with Bun's lockfile, patches and toolchain.
-const crate = join(root, "src/apps_aot");
+const crate = join(root, "src/omapp_aot");
 mkdirSync(crate, { recursive: true });
 for (const file of ["Cargo.toml", "lib.rs"]) copyFileSync(join(import.meta.dir, "aot-front-end", file), join(crate, file));
 const manifest = readFileSync(join(root, "Cargo.toml"), "utf8");
-if (!manifest.includes('"src/apps_aot"')) {
-  writeFileSync(join(root, "Cargo.toml"), manifest.replace(/^members = \[$/m, 'members = [\n  "src/apps_aot",'));
+if (!manifest.includes('"src/omapp_aot"')) {
+  writeFileSync(join(root, "Cargo.toml"), manifest.replace(/^members = \[$/m, 'members = [\n  "src/omapp_aot",'));
 }
 console.log(codegen);

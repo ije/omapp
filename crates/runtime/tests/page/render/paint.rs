@@ -97,9 +97,9 @@ fn window_focus_and_blur_reach_the_page_like_chrome() {
         await load('focus.html');
         await expect('hidden window', "[document.hasFocus(), document.activeElement.localName].join()", 'false,body');
         await expect('focus without events', "t.focus(), [document.activeElement.id, log.splice(0).join(), t.matches(':focus')].join()", 't,,false');
-        await expect('window focus', "__appsDispatch('window:focus', []), [document.hasFocus(), log.splice(0).join(), t.matches(':focus'), document.body.matches(':focus-within')].join()", 'true,focus:win,focus:t,focusin:t,true,true');
-        await run("__appsInput('か', null, null, true, [1, 1])");
-        await expect('window blur', "__appsDispatch('window:blur', []), [document.hasFocus(), document.activeElement.id, log.splice(0).join(), t.value, __appsEditing().marked, t.matches(':focus')].join()", 'false,t,compositionend:か:t,blur:t,focusout:t,blur:win,か,,false');
+        await expect('window focus', "__omappDispatch('window:focus', []), [document.hasFocus(), log.splice(0).join(), t.matches(':focus'), document.body.matches(':focus-within')].join()", 'true,focus:win,focus:t,focusin:t,true,true');
+        await run("__omappInput('か', null, null, true, [1, 1])");
+        await expect('window blur', "__omappDispatch('window:blur', []), [document.hasFocus(), document.activeElement.id, log.splice(0).join(), t.value, __omappEditing().marked, t.matches(':focus')].join()", 'false,t,compositionend:か:t,blur:t,focusout:t,blur:win,か,,false');
         await expect('blur without events', "t.blur(), [document.activeElement.localName, log.splice(0).join()].join()", 'body,');
         "#,
     &[(
@@ -2161,7 +2161,7 @@ fn broken_background_images_load_once() {
              <p id=a>a</p><p id=b>b</p></body>",
     )],
   );
-  let errors = text.matches("apps: CSS image").count();
+  let errors = text.matches("omapp: CSS image").count();
   assert_eq!(errors, 1, "{text}");
 }
 

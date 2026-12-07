@@ -9,7 +9,7 @@
     "three": "0.186.1"
   },
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   }
 }

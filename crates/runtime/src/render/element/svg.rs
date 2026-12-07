@@ -206,7 +206,7 @@ impl SvgSource<'_> {
       // resvg drops shapes without paint.
       attrs.push(("fill", "#000".into()));
       if node == element {
-        attrs.extend([("id", "apps-shape".into()), ("transform", String::new())]);
+        attrs.extend([("id", "omapp-shape".into()), ("transform", String::new())]);
         if self.doc.nodes[node].tag == "use" {
           attrs.extend([("x", String::new()), ("y", String::new())]);
         }
@@ -301,7 +301,7 @@ pub(super) fn svg_layer(
         entry.3 = boxes
           .into_iter()
           .filter_map(|(name, canvas, object)| {
-            let node = match name.strip_prefix("apps-") {
+            let node = match name.strip_prefix("omapp-") {
               Some(mark) => names.get(mark.parse::<usize>().ok()?)?.1,
               None => names.iter().find(|(other, _)| *other == name)?.1,
             };
@@ -527,7 +527,7 @@ pub(super) fn svg_layer(
             window.release_image(old);
           }
         }
-        Err(error) => eprintln!("apps: SVG: {error}"),
+        Err(error) => eprintln!("omapp: SVG: {error}"),
       }
     }
     let image = state.rasters.svgs.get(&id).map(|(_, image)| image.clone());

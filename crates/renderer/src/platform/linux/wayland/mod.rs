@@ -303,7 +303,7 @@ impl Client {
     let _ = self.conn.flush();
     Box::new(move || {
       input::read_pipe(pipe)
-        .inspect_err(|error| eprintln!("apps: clipboard: {error:#}"))
+        .inspect_err(|error| eprintln!("omapp: clipboard: {error:#}"))
         .ok()
     })
   }
@@ -432,7 +432,7 @@ impl Client {
       .borrow_mut()
       .dispatch_pending(&mut Hub(self.me.clone()));
     result
-      .inspect_err(|error| eprintln!("apps: Wayland: {error}"))
+      .inspect_err(|error| eprintln!("omapp: Wayland: {error}"))
       .is_ok()
   }
 
@@ -815,7 +815,7 @@ impl Client {
             live.keys.xkb = Some(xkb::State::new(&keymap));
             live.keys.composer = Some(Composer::new(&context));
           }
-          _ => eprintln!("apps: the Wayland keymap can't be read"),
+          _ => eprintln!("omapp: the Wayland keymap can't be read"),
         }
       }
       Kb::Enter {
@@ -1342,7 +1342,7 @@ impl Display for Client {
     match self.conn.flush() {
       Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => true,
       Err(error) => {
-        eprintln!("apps: Wayland: {error}");
+        eprintln!("omapp: Wayland: {error}");
         false
       }
       Ok(()) => true,
@@ -1358,7 +1358,7 @@ impl Display for Client {
       match guard.read() {
         Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
         Err(error) => {
-          eprintln!("apps: Wayland: {error}");
+          eprintln!("omapp: Wayland: {error}");
           return false;
         }
         Ok(_) => {}

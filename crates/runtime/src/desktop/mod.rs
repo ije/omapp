@@ -118,13 +118,13 @@ impl Desktop {
     Self::create(bundle, false)
   }
 
-  // Each line from `apps run` holds the changed files, as `[kept start, kept end, new middle, old length]` or
+  // Each line from `omapp run` holds the changed files, as `[kept start, kept end, new middle, old length]` or
   // `null` for a removed file, and what each changed page does: `"reload"`, or a list of sheets to swap.
   pub fn reload_from(&self, mut input: impl std::io::BufRead + Send + 'static) {
     let link = self.link.clone();
     let (mut pages, mut scripts) = (self.files.clone(), self.template.app.scripts.clone());
     let _ = std::thread::Builder::new()
-      .name("apps-reload".into())
+      .name("omapp-reload".into())
       .spawn(move || {
         let mut line = Vec::new();
         while input
@@ -188,9 +188,9 @@ impl Desktop {
                 serde_json::json!({"op":"reload","pages":update["pages"]}),
               ));
             }
-            // `apps run` starts the app again with the whole bundle.
+            // `omapp run` starts the app again with the whole bundle.
             None => {
-              eprintln!("apps: the bundle update does not fit the app; restarting");
+              eprintln!("omapp: the bundle update does not fit the app; restarting");
               std::process::exit(75);
             }
           }
@@ -218,7 +218,7 @@ impl Desktop {
     };
     let result = view::scripted(cx, window, || {
       renderer.call(
-        "__appsDispatch",
+        "__omappDispatch",
         &[
           &serde_json::json!(name).to_string(),
           &serde_json::json!(path).to_string(),
@@ -228,7 +228,7 @@ impl Desktop {
     });
     let allowed = result.as_ref().is_ok_and(|value| value == "true");
     if let Err(error) = result {
-      eprintln!("apps: {error}");
+      eprintln!("omapp: {error}");
     }
     let schedule = runtime
       .try_borrow_mut()
@@ -269,7 +269,7 @@ impl Desktop {
     #[cfg(target_os = "macos")]
     if windows {
       let _ = std::thread::Builder::new()
-        .name("apps-warm".into())
+        .name("omapp-warm".into())
         .spawn(|| {
           use renderer::{Font, TextRun, TextSystem};
           #[link(name = "CoreGraphics", kind = "framework")]
@@ -390,9 +390,9 @@ impl Desktop {
             match view.preload.clone() {
               Some(preload) => {
                 if let Err(error) = scripted(cx.as_deref_mut(), || {
-                  preload.deliver("__appsBridgeDeliver", message)
+                  preload.deliver("__omappBridgeDeliver", message)
                 }) {
-                  eprintln!("apps: {error:#}");
+                  eprintln!("omapp: {error:#}");
                 }
               }
               None
@@ -402,7 +402,7 @@ impl Desktop {
               {
                 view.dropped = true;
                 eprintln!(
-                  "apps: a message from main to window {id} does nothing: its page has no preload script"
+                  "omapp: a message from main to window {id} does nothing: its page has no preload script"
                 );
               }
               None => {}
@@ -424,7 +424,7 @@ impl Desktop {
                 };
                 let name = url.path().trim_start_matches('/');
                 let args = match &command["pages"][name] {
-                  _ if url.scheme() != "apps" => continue,
+                  _ if url.scheme() != "omapp" => continue,
                   serde_json::Value::Null => continue,
                   serde_json::Value::Array(sheets) => {
                     serde_json::json!(["sheets", id, url.as_str(), sheets])
@@ -458,10 +458,10 @@ impl Desktop {
           }
           "deliver" => {
             let name = match args[2].as_str() {
-              Some("webviewEvent") => "__appsWebviewEvent",
-              Some("webviewReply") => "__appsWebviewReply",
-              Some("filesPicked") => "__appsFilesPicked",
-              Some("selectPicked") => "__appsSelectPicked",
+              Some("webviewEvent") => "__omappWebviewEvent",
+              Some("webviewReply") => "__omappWebviewReply",
+              Some("filesPicked") => "__omappFilesPicked",
+              Some("selectPicked") => "__omappSelectPicked",
               _ => continue,
             };
             if let Some(renderer) = self.views[&id].renderer.clone() {
@@ -473,7 +473,7 @@ impl Desktop {
                 .collect::<Vec<_>>();
               let values = values.iter().map(String::as_str).collect::<Vec<_>>();
               if let Err(error) = scripted(cx.as_deref_mut(), || renderer.call(name, &values)) {
-                eprintln!("apps: page script: {error:#}");
+                eprintln!("omapp: page script: {error:#}");
               }
             }
           }
@@ -482,7 +482,7 @@ impl Desktop {
             let sheets = args[3].to_string();
             let swapped = renderer.is_some_and(|renderer| {
               scripted(cx.as_deref_mut(), || {
-                renderer.call("__appsSheets", &[&sheets])
+                renderer.call("__omappSheets", &[&sheets])
               })
               .is_ok_and(|swapped| swapped == "true")
             });
@@ -524,7 +524,7 @@ impl Desktop {
           }
           "devtools" | "hud" | "inspect" => {
             if let Err(error) = self.tools(action, id, args, cx.as_deref_mut()) {
-              eprintln!("apps: developer tools: {error:#}");
+              eprintln!("omapp: developer tools: {error:#}");
             }
           }
           "close" => {
@@ -551,7 +551,7 @@ impl Desktop {
               cx.update_window(handle, |window, _| {
                 window.next_frame(|window, _| {
                   window
-                    .next_frame(move |_, _| link.call("__appsInitMenu", Vec::new(), "apps:menu"))
+                    .next_frame(move |_, _| link.call("__omappInitMenu", Vec::new(), "omapp:menu"))
                 })
               });
             }
@@ -574,7 +574,7 @@ impl Desktop {
                                     };
                                     // The window is busy drawing here, so a capture requested by the reply must wait for the next drive.
                                     cx.defer(move |cx| {
-                                        link.event("captured", id, Some(data), "apps:capture");
+                                        link.event("captured", id, Some(data), "omapp:capture");
                                         Desktop::drive(runtime, cx);
                                     });
                                 });
@@ -587,9 +587,9 @@ impl Desktop {
                             ("executed", _) => Some(args[3].clone()),
                             (_, None) => Some(serde_json::json!({"error":"The window has no page"}).to_string().into()),
                             (_, Some(renderer)) => {
-                                let source = format!("(s=>{{const done=s.__appsInternal.__appsExecuted;try{{done({request},s.__appsCompile({},'apps:execute'),false)}}catch(e){{done({request},e,true)}}}})(this)", args[3]);
+                                let source = format!("(s=>{{const done=s.__omappInternal.__omappExecuted;try{{done({request},s.__omappCompile({},'omapp:execute'),false)}}catch(e){{done({request},e,true)}}}})(this)", args[3]);
                                 scripted(cx.as_deref_mut(), || {
-                                    renderer.eval_page(&source, "apps:execute")
+                                    renderer.eval_page(&source, "omapp:execute")
                                 })
                                 .err()
                             }
@@ -600,7 +600,7 @@ impl Desktop {
                 "executed",
                 id,
                 Some(serde_json::json!({"request":request,"data":data})),
-                "apps:executed",
+                "omapp:executed",
               );
             }
           }
@@ -643,7 +643,7 @@ impl Desktop {
             }
             self
               .link
-              .event("html-full-screen", id, Some(on.into()), "apps:fullscreen");
+              .event("html-full-screen", id, Some(on.into()), "omapp:fullscreen");
           }
           "background" => {
             let color = args[2]
@@ -705,7 +705,7 @@ impl Desktop {
       if !self.host.borrow().app.rust_main {
         self
           .link
-          .event("title", id, Some(text.into()), "apps:title");
+          .event("title", id, Some(text.into()), "omapp:title");
       } else if let (Some(handle), Some(cx)) = (view.handle, cx.as_deref_mut()) {
         cx.update_window(handle, |window, _| window.control().set_title(text));
       }
@@ -739,17 +739,17 @@ impl Desktop {
           .unwrap_or(1.);
         let size =
           serde_json::json!({"width": (width * zoom).round(), "height": (height * zoom).round()});
-        app.link.event("resize", id, Some(size), "apps:resize");
+        app.link.event("resize", id, Some(size), "omapp:resize");
         if let Some(renderer) = app.views.get(&id).and_then(|v| v.renderer.as_ref())
           && let Err(error) = view::scripted(cx, None, || {
             renderer.call_logged(
-              "__appsDispatch",
+              "__omappDispatch",
               &["\"window:resize\"", "[0]"],
-              "apps:resize",
+              "omapp:resize",
             )
           })
         {
-          eprintln!("apps: {error}");
+          eprintln!("omapp: {error}");
         }
       }
       let changed = std::mem::take(&mut app.host.borrow_mut().window_changes);
@@ -781,9 +781,9 @@ impl Desktop {
             "\"window:blur\""
           };
           if let Err(error) = view::scripted(cx, None, || {
-            renderer.call_logged("__appsDispatch", &[name, "[]"], "apps:focus")
+            renderer.call_logged("__omappDispatch", &[name, "[]"], "omapp:focus")
           }) {
-            eprintln!("apps: {error}");
+            eprintln!("omapp: {error}");
           }
         }
         match &mut view.fullscreen {
@@ -793,19 +793,19 @@ impl Desktop {
             if let Some(renderer) = &view.renderer
               && let Err(error) = view::scripted(cx, None, || {
                 renderer.call_logged(
-                  "__appsDispatch",
+                  "__omappDispatch",
                   &["\"fullscreen:exit\"", "[]"],
-                  "apps:fullscreen",
+                  "omapp:fullscreen",
                 )
               })
             {
-              eprintln!("apps: {error}");
+              eprintln!("omapp: {error}");
             }
             app.link.event(
               "html-full-screen",
               id,
               Some(false.into()),
-              "apps:fullscreen",
+              "omapp:fullscreen",
             );
           }
           _ => {}
@@ -816,7 +816,7 @@ impl Desktop {
         let next = match view::scripted(cx, None, || engine.tick()) {
           Ok(next) => next,
           Err(error) => {
-            eprintln!("apps: page script: {error:#}");
+            eprintln!("omapp: page script: {error:#}");
             continue;
           }
         };
@@ -839,10 +839,10 @@ impl Desktop {
         for view in app.views.values() {
           if let Some(renderer) = &view.renderer
             && let Err(error) = view::scripted(cx, None, || {
-              renderer.call_logged("__appsMediaChanged", &[], "apps:theme")
+              renderer.call_logged("__omappMediaChanged", &[], "omapp:theme")
             })
           {
-            eprintln!("apps: page script: {error:#}");
+            eprintln!("omapp: page script: {error:#}");
           }
         }
       }
@@ -883,13 +883,13 @@ impl Desktop {
             if let Some(renderer) = &view.renderer
               && let Err(error) = view::scripted(cx, None, || {
                 renderer.call_logged(
-                  "__appsFrameEvent",
+                  "__omappFrameEvent",
                   &[&node.to_string(), &event.to_string()],
-                  "apps:iframe",
+                  "omapp:iframe",
                 )
               })
             {
-              eprintln!("apps: page script: {error:#}");
+              eprintln!("omapp: page script: {error:#}");
             }
           }
           // Process native control events before the next frame acknowledges them, or stale page
@@ -900,13 +900,13 @@ impl Desktop {
             if let Some(renderer) = &view.renderer
               && let Err(error) = view::scripted(cx, None, || {
                 renderer.call_logged(
-                  "__appsNativeControl",
+                  "__omappNativeControl",
                   &[&node.to_string(), &value, &event.done.to_string()],
-                  "apps:control",
+                  "omapp:control",
                 )
               })
             {
-              eprintln!("apps: page script: {error:#}");
+              eprintln!("omapp: page script: {error:#}");
             }
           }
           if !controls.is_empty()
@@ -937,13 +937,13 @@ impl Desktop {
           Ok(())
         });
         if let Err(error) = result {
-          eprintln!("apps: developer tools: {error:#}");
+          eprintln!("omapp: developer tools: {error:#}");
           tools.closed.set(true);
         }
         if tools.is_closed()
           && let Err(error) = view::scripted(cx, None, || panel::release(engine))
         {
-          eprintln!("apps: developer tools: {error:#}");
+          eprintln!("omapp: developer tools: {error:#}");
         }
         if let Some(handle) = view.handle.filter(|_| !commands.is_empty()) {
           cx.refresh_window(handle);
@@ -958,7 +958,7 @@ impl Desktop {
         let main_logs = std::mem::take(&mut app.main_logs);
         for tools in app.devtools.values() {
           if let Err(error) = tools.events(&logs).and_then(|()| tools.events(&main_logs)) {
-            eprintln!("apps: developer tools: {error:#}");
+            eprintln!("omapp: developer tools: {error:#}");
             tools.closed.set(true);
           }
         }
@@ -976,7 +976,7 @@ impl Desktop {
       // IPC, microtasks and the scripts above can add timers after an engine's tick, so read all delays again.
       for engine in app.views.values().flat_map(View::engines) {
         if let Ok(next) = engine
-          .call("__appsDelay", &[])
+          .call("__omappDelay", &[])
           .map(|next| next.parse::<f64>().unwrap_or(-1.))
           && next >= 0.
         {
@@ -1049,7 +1049,7 @@ impl Desktop {
       }
       Ok(None) => runtime.borrow_mut().wake = None,
       Err(error) => {
-        eprintln!("apps: {error:#}");
+        eprintln!("omapp: {error:#}");
         runtime.borrow_mut().fail();
       }
     }
@@ -1074,7 +1074,7 @@ impl Desktop {
       self.pump(None, None)?;
       let mut pending = main.pending()?;
       for engine in self.views.values().flat_map(View::engines) {
-        pending |= engine.call_logged("__appsPending", &[], "apps:startup")? == "true";
+        pending |= engine.call_logged("__omappPending", &[], "omapp:startup")? == "true";
       }
       pending |= self.queue.pending() || self.link.main_pending();
       if !pending || self.quit {
@@ -1090,14 +1090,14 @@ impl Desktop {
       if let Some(engine) = &view.renderer {
         ensure!(
           engine.eval(
-            "typeof process + ':' + typeof __appsNative",
-            "apps:isolation"
+            "typeof process + ':' + typeof __omappNative",
+            "omapp:isolation"
           )? == "undefined:undefined",
           "Renderer isolation failed"
         );
       }
     }
-    println!("apps: checked {} window(s)", self.views.len());
+    println!("omapp: checked {} window(s)", self.views.len());
     Ok(self.link.exit_code())
   }
 
@@ -1160,7 +1160,7 @@ impl Desktop {
       });
       let reopen = main.clone();
       renderer::native::on_reopen(move |visible| {
-        reopen.event("activate", visible.into(), "apps:activate");
+        reopen.event("activate", visible.into(), "omapp:activate");
         reopen.drive();
       });
       let terminate = main.clone();
@@ -1182,7 +1182,7 @@ impl Desktop {
             Some(path) => ("open-file", serde_json::json!(path)),
             None => ("open-url", serde_json::json!(url)),
           };
-          opened.event(name, data, "apps:open");
+          opened.event(name, data, "omapp:open");
         }
         opened.drive();
       });
@@ -1202,7 +1202,7 @@ impl Desktop {
       #[cfg(not(windows))]
       crate::native::observe();
       if let Err(error) = main.ready() {
-        eprintln!("apps: {error}");
+        eprintln!("omapp: {error}");
         link.fail();
       }
       main.drive();
@@ -1223,7 +1223,7 @@ impl Desktop {
           id,
           serde_json::json!({"op":"window","args":["menuAfterFrame",id]}),
         )),
-        None => link.call("__appsInitMenu", Vec::new(), "apps:menu"),
+        None => link.call("__omappInitMenu", Vec::new(), "omapp:menu"),
       }
       renderer::activate(true);
       std::mem::forget(main);
@@ -1241,7 +1241,7 @@ impl Desktop {
     let api = match JavaScriptCore::load() {
       Ok(api) => api,
       Err(error) => {
-        eprintln!("apps: {error:#}");
+        eprintln!("omapp: {error:#}");
         link.fail();
         return;
       }
@@ -1348,7 +1348,7 @@ fn shrink_when_quiet(
     if let Ok(app) = runtime.try_borrow() {
       for view in app.views.values() {
         if let Some(page) = &view.renderer {
-          let _ = page.call_logged("__appsDomSweep", &["true"], "apps:trim");
+          let _ = page.call_logged("__omappDomSweep", &["true"], "omapp:trim");
         }
       }
       let host = app.host.borrow();

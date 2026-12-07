@@ -1,4 +1,4 @@
-import { BrowserWindow } from '@pierre/apps';
+import { BrowserWindow } from 'omapp';
 
 export default {
   ready() {

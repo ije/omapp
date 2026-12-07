@@ -1,8 +1,8 @@
 'use strict';
 // Keep module code outside the loader scope. Strict mode blocks access through caller.
-const devtools = this.__appsDevtools ?? globalThis.__appsCompile !== undefined;
-const compile = this.__appsCompile ?? ((source) => (0, eval)(source));
-const chunk = this.__appsChunk ?? globalThis.__appsChunk, internal = this.__appsInternal ?? globalThis;
+const devtools = this.__omappDevtools ?? globalThis.__omappCompile !== undefined;
+const compile = this.__omappCompile ?? ((source) => (0, eval)(source));
+const chunk = this.__omappChunk ?? globalThis.__omappChunk, internal = this.__omappInternal ?? globalThis;
 const definitions = new Map(), modules = new Map(), starredBy = new Map(), chunks = new Map(), loaded = new Set(), bind = Object.defineProperties, slots = [];
 const namespaceOf = module => {
   if (module.namespace) return module.namespace;
@@ -24,11 +24,11 @@ const define = definition => {
   const debug = definition.map && devtools ? `\n//# sourceURL=${definition.url}\n//# sourceMappingURL=data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(definition.map)).replaceAll("'", '%27')}\n` : '';
   // Pages compile only while their own script runs, so development modules compile here, before any of them runs.
   let source;
-  if (definition.commonjs) source = `(function(exports,require,module,__filename,__dirname,$appsRequire,$appsImport){\n${definition.code}\n})${debug}`;
+  if (definition.commonjs) source = `(function(exports,require,module,__filename,__dirname,$omappRequire,$omappImport){\n${definition.code}\n})${debug}`;
   else {
     const exports = definition.exports.map(item => `[${JSON.stringify(item.name)}]:{enumerable:true,get:()=>(${item.value})}`).join(',');
-    const params = definition.linked === false ? '' : ',$appsImport,$appsRequire' + definition.deps.map(id => ',$appsN' + id).join('');
-    const body = `(${definition.async === 2 ? 'async ' : ''}function*($out,$appsBind${params}){'use strict';$appsBind($out,{${exports}});yield;\n${definition.code}\n})`;
+    const params = definition.linked === false ? '' : ',$omappImport,$omappRequire' + definition.deps.map(id => ',$omappN' + id).join('');
+    const body = `(${definition.async === 2 ? 'async ' : ''}function*($out,$omappBind${params}){'use strict';$omappBind($out,{${exports}});yield;\n${definition.code}\n})`;
     source = definition.linked === false ? `(function($scope){with($scope){return${body}}})${debug}` : body + debug;
   }
   try { definition.factory = compile(source, definition.url ?? ''); } catch (error) { throw error instanceof SyntaxError ? new SyntaxError((definition.url ?? 'module ' + definition.id) + ': ' + error.message) : error; }
@@ -73,17 +73,17 @@ const loadAsync = (ids, visiting, seen = new Set()) => ids.flatMap(id => {
   const { definition } = modules.get(id);
   return definition.async ? [load(id, visiting)] : loadAsync([...definition.deps, ...definition.defers ?? []], visiting, seen);
 });
-const $appsImport = (id, defer) => Promise.resolve().then(() => defer ? Promise.all(loadAsync([id])) : load(id)).then(() => defer ? $appsImport.defer(id) : namespaceOf(modules.get(id)));
-// Development CSS modules add their sheet with this. `apps run` can swap its text.
-$appsImport.style = internal.__appsStyle;
-$appsImport.defer = id => deferred.get(id) ?? deferred.set(id, new Proxy(Object.create(null), {
+const $omappImport = (id, defer) => Promise.resolve().then(() => defer ? Promise.all(loadAsync([id])) : load(id)).then(() => defer ? $omappImport.defer(id) : namespaceOf(modules.get(id)));
+// Development CSS modules add their sheet with this. `omapp run` can swap its text.
+$omappImport.style = internal.__omappStyle;
+$omappImport.defer = id => deferred.get(id) ?? deferred.set(id, new Proxy(Object.create(null), {
   get: (_, key) => exported(key) ? evaluated(id)[key] : key === Symbol.toStringTag ? 'Deferred Module' : undefined,
   has: (_, key) => exported(key) ? key in evaluated(id) : key === Symbol.toStringTag,
   ownKeys: () => Reflect.ownKeys(evaluated(id)),
   getOwnPropertyDescriptor: (_, key) => exported(key) && key in evaluated(id) ? { value: evaluated(id)[key], writable: true, enumerable: true, configurable: true } : undefined,
   set: refuse, defineProperty: refuse, deleteProperty: refuse,
 })).get(id);
-const $appsRequire = target => {
+const $omappRequire = target => {
   if (load(target) instanceof Promise) throw Error('Cannot require an asynchronous module');
   const commonjs = modules.get(target).commonjs;
   if (commonjs) return commonjs.exports;
@@ -97,13 +97,13 @@ const $appsRequire = target => {
 };
 const cache = Object.create(null);
 const missing = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
-const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__apps ? __apps.path.join(__apps.app.getAppPath(), file) : '/' + file;
+const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__omapp ? __omapp.path.join(__omapp.app.getAppPath(), file) : '/' + file;
 const requireFrom = definition => Object.assign(id => {
   if (typeof id !== 'string') throw Object.assign(new TypeError(`The "id" argument must be of type string. Received ${typeof id}`), { code: 'ERR_INVALID_ARG_TYPE' });
-  if (!globalThis.__apps) throw missing(id);
-  return __apps.module.createRequire()(id);
+  if (!globalThis.__omapp) throw missing(id);
+  return __omapp.module.createRequire()(id);
 }, {
-  resolve: id => { if (globalThis.__apps?.module.isBuiltin(id)) return id; const file = definition.resolved?.[id]; if (file === undefined) throw missing(id); return absolute(file); },
+  resolve: id => { if (globalThis.__omapp?.module.isBuiltin(id)) return id; const file = definition.resolved?.[id]; if (file === undefined) throw missing(id); return absolute(file); },
   cache, main: undefined,
 });
 const definitionOf = id => {
@@ -139,13 +139,13 @@ const setup = root => {
     if (module.commonjs || definition.preload || definition.flat) continue;
     if (definition.linked === false) {
       const scope = Object.create(null);
-      scope.$appsImport = $appsImport;
+      scope.$omappImport = $omappImport;
       for (const item of definition.imports) {
         const target = modules.get(item.id);
         if (item.local) Object.defineProperty(scope, item.local, { get: () => item.name === '*' ? namespaceOf(target) : namespaceOf(target)[item.name] });
       }
       module.iterator = factory(scope)(namespace, bind);
-    } else module.iterator = factory(namespace, bind, $appsImport, $appsRequire, ...definition.deps.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
+    } else module.iterator = factory(namespace, bind, $omappImport, $omappRequire, ...definition.deps.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
     module.iterator.next();
     for (const id of definition.stars) {
       if (!starredBy.has(id)) starredBy.set(id, []);
@@ -174,17 +174,17 @@ const load = (id, ancestors = new Set()) => {
   module.state = 1;
   if (module.definition.preload) {
     const publish = api => { for (const name of Object.keys(api)) Object.defineProperty(module.namespace, name, { enumerable: true, value: api[name] }); Object.preventExtensions(module.namespace); module.state = 2; refreshStars(id); };
-    const result = internal.__appsImportPreload();
+    const result = internal.__omappImportPreload();
     if (result instanceof Promise) module.promise = result.then(publish);
     else publish(result);
     return module.promise;
   }
   if (module.commonjs) {
     const { definition } = module, filename = absolute(definition.file);
-    const dirname = filename && (globalThis.__apps?.path.dirname(filename) ?? (filename.replace(/[\\/][^\\/]*$/, '') || '/'));
+    const dirname = filename && (globalThis.__omapp?.path.dirname(filename) ?? (filename.replace(/[\\/][^\\/]*$/, '') || '/'));
     const commonjs = module.commonjs = { id: filename, path: dirname, exports: {}, filename, loaded: false, children: [], paths: [], require: requireFrom(definition) };
     if (filename !== undefined) cache[filename] = commonjs;
-    try { definition.factory.call(commonjs.exports, commonjs.exports, commonjs.require, commonjs, filename, dirname, $appsRequire, $appsImport); }
+    try { definition.factory.call(commonjs.exports, commonjs.exports, commonjs.require, commonjs, filename, dirname, $omappRequire, $omappImport); }
     catch (error) { module.state = 0; if (cache[filename] === commonjs) delete cache[filename]; throw error; }
     commonjs.loaded = true;
     module.state = 2;
@@ -200,8 +200,8 @@ const load = (id, ancestors = new Set()) => {
     if (module.definition.flat) {
       const { factory, args } = module.definition;
       module.definition.factory = null;
-      if (args) factory(slots, $appsImport, $appsRequire, ...args.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
-      else factory(slots, $appsImport, $appsRequire);
+      if (args) factory(slots, $omappImport, $omappRequire, ...args.map(id => id === null ? undefined : namespaceOf(modules.get(id))));
+      else factory(slots, $omappImport, $omappRequire);
       module.state = 2;
       return;
     }
@@ -233,17 +233,17 @@ const dispatch = (body, execute) => {
     return;
   }
   const entry = id => {
-    const start = () => { if (id === entries[0]) internal.__appsStart?.(namespaceOf(modules.get(id)).default); };
+    const start = () => { if (id === entries[0]) internal.__omappStart?.(namespaceOf(modules.get(id)).default); };
     const result = load(id);
-    if (result instanceof Promise) internal.__appsTrackModule(result.then(start));
+    if (result instanceof Promise) internal.__omappTrackModule(result.then(start));
     else start();
   };
-  // Run one entry per __appsNext call. Microtasks between scripts must still see the classic script as
+  // Run one entry per __omappNext call. Microtasks between scripts must still see the classic script as
   // document.currentScript.
   if (this !== globalThis) {
     const pending = entries.slice();
     // Like browsers, an error in one script goes to the window `error` event, and the next script still runs.
-    this.__appsNext = () => { internal.__appsScript?.(null); if (!pending.length) return false; try { entry(pending.shift()); } catch (error) { if (!globalThis.reportError) throw error; reportError(error); } return true; };
+    this.__omappNext = () => { internal.__omappScript?.(null); if (!pending.length) return false; try { entry(pending.shift()); } catch (error) { if (!globalThis.reportError) throw error; reportError(error); } return true; };
     return;
   }
   let failed = false, failure;

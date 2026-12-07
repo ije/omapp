@@ -24,15 +24,15 @@
 #include <dlfcn.h>
 #include <pwd.h>
 
-static NSString *AppsThemeSource = @"system";
-static NSDictionary *AppsAboutOptions;
-static void (*AppsWake)(void);
-static _Atomic(uint32_t) AppsThemeCache = UINT32_MAX;
+static NSString *OmappThemeSource = @"system";
+static NSDictionary *OmappAboutOptions;
+static void (*OmappWake)(void);
+static _Atomic(uint32_t) OmappThemeCache = UINT32_MAX;
 
-static uint32_t AppsReadTheme(void) {
+static uint32_t OmappReadTheme(void) {
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
     NSAppearance *appearance = NSApp.effectiveAppearance ?: NSAppearance.currentDrawingAppearance;
-    BOOL dark = [AppsThemeSource isEqual:@"dark"] || ([AppsThemeSource isEqual:@"system"] && [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]);
+    BOOL dark = [OmappThemeSource isEqual:@"dark"] || ([OmappThemeSource isEqual:@"system"] && [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]);
     return dark | (workspace.accessibilityDisplayShouldIncreaseContrast << 1)
         | (workspace.accessibilityDisplayShouldInvertColors << 2)
         | (workspace.accessibilityDisplayShouldReduceTransparency << 3)
@@ -41,14 +41,14 @@ static uint32_t AppsReadTheme(void) {
 }
 
 // Pages read this on their thread, and only the main thread can ask NSScreen.
-static _Atomic(int) AppsDisplayP3 = -1;
+static _Atomic(int) OmappDisplayP3 = -1;
 
-bool apps_display_p3(void) {
-    int p3 = atomic_load_explicit(&AppsDisplayP3, memory_order_relaxed);
+bool omapp_display_p3(void) {
+    int p3 = atomic_load_explicit(&OmappDisplayP3, memory_order_relaxed);
     return p3 < 0 ? [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3] : p3;
 }
 
-bool apps_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t, size_t), void *context) {
+bool omapp_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t, size_t), void *context) {
     @autoreleasepool {
         CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, length, kCFAllocatorNull);
         CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
@@ -71,15 +71,15 @@ bool apps_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate)
     }
 }
 
-static int AppsTagOrder(const void *a, const void *b) {
+static int OmappTagOrder(const void *a, const void *b) {
     CTFontTableTag x = *(const CTFontTableTag *)a, y = *(const CTFontTableTag *)b;
     return (x > y) - (x < y);
 }
 
-#define AppsPut16(at, value) (at)[0] = (uint8_t)((value) >> 8), (at)[1] = (uint8_t)(value)
-#define AppsPut32(at, value) AppsPut16(at, (value) >> 16), AppsPut16((at) + 2, value)
+#define OmappPut16(at, value) (at)[0] = (uint8_t)((value) >> 8), (at)[1] = (uint8_t)(value)
+#define OmappPut32(at, value) OmappPut16(at, (value) >> 16), OmappPut16((at) + 2, value)
 
-bool apps_font_sfnt(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t), void *context) {
+bool omapp_font_sfnt(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t), void *context) {
     CFDataRef data = CFDataCreate(NULL, bytes, (CFIndex)length);
     CFArrayRef descriptors = data ? CTFontManagerCreateFontDescriptorsFromData(data) : NULL;
     if (data) CFRelease(data);
@@ -93,7 +93,7 @@ bool apps_font_sfnt(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(vo
     CFDataRef *tables = malloc(count * sizeof *tables);
     for (CFIndex i = 0; i < count; i++) tags[i] = (CTFontTableTag)(uintptr_t)CFArrayGetValueAtIndex(list, i);
     if (list) CFRelease(list);
-    qsort(tags, count, sizeof *tags, AppsTagOrder);
+    qsort(tags, count, sizeof *tags, OmappTagOrder);
     uint32_t version = 0x00010000, kept = 0;
     size_t size = 0;
     for (CFIndex i = 0; i < count; i++) {
@@ -110,20 +110,20 @@ bool apps_font_sfnt(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(vo
     if (out) {
         uint32_t power = 1, shift = 0;
         while (power * 2 <= kept) power *= 2, shift++;
-        AppsPut32(out, version);
-        AppsPut16(out + 4, kept);
-        AppsPut16(out + 6, power * 16);
-        AppsPut16(out + 8, shift);
-        AppsPut16(out + 10, kept * 16 - power * 16);
+        OmappPut32(out, version);
+        OmappPut16(out + 4, kept);
+        OmappPut16(out + 6, power * 16);
+        OmappPut16(out + 8, shift);
+        OmappPut16(out + 10, kept * 16 - power * 16);
         for (uint32_t i = 0; i < kept; i++) {
             uint32_t length = (uint32_t)CFDataGetLength(tables[i]), sum = 0;
             uint8_t *record = out + 12 + 16 * i, *table = out + offset;
             memcpy(table, CFDataGetBytePtr(tables[i]), length);
             for (uint32_t at = 0; at < length; at += 4) sum += (uint32_t)table[at] << 24 | (uint32_t)table[at + 1] << 16 | (uint32_t)table[at + 2] << 8 | table[at + 3];
-            AppsPut32(record, tags[i]);
-            AppsPut32(record + 4, sum);
-            AppsPut32(record + 8, offset);
-            AppsPut32(record + 12, length);
+            OmappPut32(record, tags[i]);
+            OmappPut32(record + 4, sum);
+            OmappPut32(record + 8, offset);
+            OmappPut32(record + 12, length);
             offset += (length + 3) & ~3u;
         }
     }
@@ -133,25 +133,25 @@ bool apps_font_sfnt(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(vo
     return out;
 }
 
-uint32_t apps_theme_state(void) {
-    uint32_t state = atomic_load_explicit(&AppsThemeCache, memory_order_relaxed);
-    return state == UINT32_MAX ? AppsReadTheme() : state;
+uint32_t omapp_theme_state(void) {
+    uint32_t state = atomic_load_explicit(&OmappThemeCache, memory_order_relaxed);
+    return state == UINT32_MAX ? OmappReadTheme() : state;
 }
 
-static NSString *AppsString(const char *text) { return text ? [NSString stringWithUTF8String:text] : @""; }
-static NSString *AppsJSON(id value) {
+static NSString *OmappString(const char *text) { return text ? [NSString stringWithUTF8String:text] : @""; }
+static NSString *OmappJSON(id value) {
     if (!value) value = [NSNull null];
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingFragmentsAllowed error:nil];
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"null";
 }
-static id AppsValue(const char *text) {
-    NSData *data = [AppsString(text) dataUsingEncoding:NSUTF8StringEncoding];
+static id OmappValue(const char *text) {
+    NSData *data = [OmappString(text) dataUsingEncoding:NSUTF8StringEncoding];
     return [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
 }
 
-static NSData *AppsSecretLookup(OSStatus *status);
+static NSData *OmappSecretLookup(OSStatus *status);
 // Disable secret storage if no keychain exists, or macOS prompts for a reset. Cache the result.
-static NSData *AppsSecret(OSStatus *status) {
+static NSData *OmappSecret(OSStatus *status) {
     static NSData *secret;
     static OSStatus result;
     static BOOL done;
@@ -160,14 +160,14 @@ static NSData *AppsSecret(OSStatus *status) {
         const char *home = getenv("HOME");
         struct passwd *user = getpwuid(getuid());
         if (home && user && strcmp(home, user->pw_dir) != 0) result = errSecNoDefaultKeychain;
-        else secret = AppsSecretLookup(&result);
+        else secret = OmappSecretLookup(&result);
     }
     *status = result;
     return secret;
 }
 
-static NSData *AppsSecretLookup(OSStatus *status) {
-    NSString *service = [NSBundle.mainBundle.bundleIdentifier ?: @"org.apps.runtime" stringByAppendingString:@".safe-storage"];
+static NSData *OmappSecretLookup(OSStatus *status) {
+    NSString *service = [NSBundle.mainBundle.bundleIdentifier ?: @"org.omapp.runtime" stringByAppendingString:@".safe-storage"];
     NSDictionary *query = @{ (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword, (__bridge id)kSecAttrService: service, (__bridge id)kSecAttrAccount: @"encryption-key", (__bridge id)kSecReturnData: @YES };
     CFTypeRef existing = NULL;
     *status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &existing);
@@ -189,22 +189,22 @@ static NSData *AppsSecretLookup(OSStatus *status) {
 }
 
 // Queue events under a lock: AppKit does not serve main dispatch blocks inside nested menus or modal panels.
-static os_unfair_lock AppsEventsLock = OS_UNFAIR_LOCK_INIT;
-static NSMutableArray *AppsEvents;
-static void AppsNativeEmit(NSDictionary *event) {
-    os_unfair_lock_lock(&AppsEventsLock);
-    if (!AppsEvents) AppsEvents = [NSMutableArray new];
-    if (AppsEvents.count >= 4096) [AppsEvents removeObjectAtIndex:0];
-    [AppsEvents addObject:event];
-    os_unfair_lock_unlock(&AppsEventsLock);
-    if (AppsWake) AppsWake();
+static os_unfair_lock OmappEventsLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray *OmappEvents;
+static void OmappNativeEmit(NSDictionary *event) {
+    os_unfair_lock_lock(&OmappEventsLock);
+    if (!OmappEvents) OmappEvents = [NSMutableArray new];
+    if (OmappEvents.count >= 4096) [OmappEvents removeObjectAtIndex:0];
+    [OmappEvents addObject:event];
+    os_unfair_lock_unlock(&OmappEventsLock);
+    if (OmappWake) OmappWake();
 }
-static void AppsLater(dispatch_block_t block) {
+static void OmappLater(dispatch_block_t block) {
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
-@interface AppsNative : NSObject <UNUserNotificationCenterDelegate>
+@interface OmappNative : NSObject <UNUserNotificationCenterDelegate>
 @property(nonatomic, strong) NSMutableDictionary *hotkeys;
 @property(nonatomic) int lockFD;
 @property(nonatomic, copy) NSString *instanceNotice;
@@ -217,16 +217,16 @@ static void AppsLater(dispatch_block_t block) {
 - (void)secondInstance:(NSNotification *)notification;
 - (void)about:(id)sender;
 @end
-@implementation AppsNative
+@implementation OmappNative
 - (void)secondInstance:(NSNotification *)notification {
     if (self.lockFD < 0) return;
     NSString *message = notification.userInfo[@"message"];
     if (![message isKindOfClass:[NSString class]]) return;
-    id value = AppsValue(message.UTF8String);
-    if ([value isKindOfClass:[NSDictionary class]]) AppsNativeEmit(@{ @"type": @"app", @"event": @"second-instance", @"args": value[@"argv"] ?: @[], @"cwd": value[@"cwd"] ?: @"", @"data": value[@"data"] ?: [NSNull null] });
+    id value = OmappValue(message.UTF8String);
+    if ([value isKindOfClass:[NSDictionary class]]) OmappNativeEmit(@{ @"type": @"app", @"event": @"second-instance", @"args": value[@"argv"] ?: @[], @"cwd": value[@"cwd"] ?: @"", @"data": value[@"data"] ?: [NSNull null] });
 }
 - (void)about:(id)sender {
-    [NSApp orderFrontStandardAboutPanelWithOptions:AppsAboutOptions ?: @{}];
+    [NSApp orderFrontStandardAboutPanelWithOptions:OmappAboutOptions ?: @{}];
 }
 - (void)menuAction:(NSMenuItem *)item {
     if ([item.representedObject isEqual:@"checkbox"]) item.state = item.state == NSControlStateValueOn ? NSControlStateValueOff : NSControlStateValueOn;
@@ -238,17 +238,17 @@ static void AppsLater(dispatch_block_t block) {
         for (NSInteger i = start; i <= end; i++) [items[i] setState:items[i] == item ? NSControlStateValueOn : NSControlStateValueOff];
     }
     NSEventModifierFlags flags = NSEvent.modifierFlags;
-    AppsNativeEmit(@{ @"type": @"menu", @"id": @(item.tag), @"checked": @(item.state == NSControlStateValueOn), @"shift": @((flags & NSEventModifierFlagShift) != 0), @"control": @((flags & NSEventModifierFlagControl) != 0), @"alt": @((flags & NSEventModifierFlagOption) != 0), @"meta": @((flags & NSEventModifierFlagCommand) != 0), @"accelerator": @(NSApp.currentEvent.type == NSEventTypeKeyDown) });
+    OmappNativeEmit(@{ @"type": @"menu", @"id": @(item.tag), @"checked": @(item.state == NSControlStateValueOn), @"shift": @((flags & NSEventModifierFlagShift) != 0), @"control": @((flags & NSEventModifierFlagControl) != 0), @"alt": @((flags & NSEventModifierFlagOption) != 0), @"meta": @((flags & NSEventModifierFlagCommand) != 0), @"accelerator": @(NSApp.currentEvent.type == NSEventTypeKeyDown) });
 }
 - (void)screensChanged:(NSNotification *)notification {
-    atomic_store_explicit(&AppsDisplayP3, [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3], memory_order_relaxed);
-    AppsNativeEmit(@{ @"type": @"screen" });
+    atomic_store_explicit(&OmappDisplayP3, [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3], memory_order_relaxed);
+    OmappNativeEmit(@{ @"type": @"screen" });
 }
 - (void)keyAction:(NSMenuItem *)item {
     NSArray *command = item.representedObject;
     if ([command[0] length] && [NSApp sendAction:NSSelectorFromString(command[0]) to:nil from:item]) return;
     NSWindow *window = NSApp.keyWindow;
-    Class page = NSClassFromString(@"AppsView");
+    Class page = NSClassFromString(@"OmappView");
     NSResponder *responder = window.firstResponder;
     // The page view is a subview of the content view, next to vibrancy and web views.
     if ([command[2] boolValue]) {
@@ -262,11 +262,11 @@ static void AppsLater(dispatch_block_t block) {
     [responder performKeyEquivalent:event];
 }
 - (void)themeChanged:(NSNotification *)notification {
-    uint32_t state = AppsReadTheme();
+    uint32_t state = OmappReadTheme();
     if (state == self.themeState) return;
     self.themeState = state;
-    if (atomic_load_explicit(&AppsThemeCache, memory_order_relaxed) != UINT32_MAX) atomic_store_explicit(&AppsThemeCache, state, memory_order_relaxed);
-    AppsNativeEmit(@{ @"type": @"theme" });
+    if (atomic_load_explicit(&OmappThemeCache, memory_order_relaxed) != UINT32_MAX) atomic_store_explicit(&OmappThemeCache, state, memory_order_relaxed);
+    OmappNativeEmit(@{ @"type": @"theme" });
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     [self themeChanged:nil];
@@ -274,10 +274,10 @@ static void AppsLater(dispatch_block_t block) {
 - (void)powerChanged:(NSNotification *)notification {
     NSDictionary *events = @{ NSWorkspaceWillSleepNotification: @"suspend", NSWorkspaceDidWakeNotification: @"resume", NSWorkspaceWillPowerOffNotification: @"shutdown", NSProcessInfoThermalStateDidChangeNotification: @"thermal-state-change" };
     NSString *event = events[notification.name];
-    if (event) AppsNativeEmit(@{ @"type": @"power", @"event": event });
+    if (event) OmappNativeEmit(@{ @"type": @"power", @"event": event });
 }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))completionHandler {
-    AppsNativeEmit(@{ @"type": @"notification", @"id": response.notification.request.identifier, @"event": @"click" });
+    OmappNativeEmit(@{ @"type": @"notification", @"id": response.notification.request.identifier, @"event": @"click" });
     completionHandler();
 }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
@@ -285,10 +285,10 @@ static void AppsLater(dispatch_block_t block) {
 }
 @end
 
-@interface AppsDockProgress : NSView
+@interface OmappDockProgress : NSView
 @property double value;
 @end
-@implementation AppsDockProgress
+@implementation OmappDockProgress
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, 1, 1);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:rect.size.height / 2 yRadius:rect.size.height / 2];
@@ -303,44 +303,44 @@ static void AppsLater(dispatch_block_t block) {
 }
 @end
 
-static OSStatus AppsHotkey(EventHandlerCallRef handler, EventRef event, void *data) {
+static OSStatus OmappHotkey(EventHandlerCallRef handler, EventRef event, void *data) {
     (void)handler; (void)data;
     EventHotKeyID key;
     OSStatus status = GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(key), NULL, &key);
-    if (status == noErr) AppsNativeEmit(@{ @"type": @"shortcut", @"id": @(key.id) });
+    if (status == noErr) OmappNativeEmit(@{ @"type": @"shortcut", @"id": @(key.id) });
     return status;
 }
 
-static AppsNative *AppsNativeOwner(void) {
-    static AppsNative *owner;
+static OmappNative *OmappNativeOwner(void) {
+    static OmappNative *owner;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        owner = [AppsNative new];
+        owner = [OmappNative new];
         owner.lockFD = -1;
         owner.hotkeys = [NSMutableDictionary new];
-        owner.themeState = apps_theme_state();
+        owner.themeState = omapp_theme_state();
         [[NSDistributedNotificationCenter defaultCenter] addObserver:owner selector:@selector(themeChanged:) name:@"AppleInterfaceThemeChangedNotification" object:nil];
         [NSWorkspace.sharedWorkspace.notificationCenter addObserver:owner selector:@selector(themeChanged:) name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
         for (NSString *name in @[NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification, NSWorkspaceWillPowerOffNotification]) [[NSWorkspace sharedWorkspace].notificationCenter addObserver:owner selector:@selector(powerChanged:) name:name object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:owner selector:@selector(powerChanged:) name:NSProcessInfoThermalStateDidChangeNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:owner selector:@selector(screensChanged:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
         EventTypeSpec type = { kEventClassKeyboard, kEventHotKeyPressed };
-        InstallApplicationEventHandler(AppsHotkey, 1, &type, NULL, NULL);
+        InstallApplicationEventHandler(OmappHotkey, 1, &type, NULL, NULL);
     });
     return owner;
 }
 
-void apps_theme_observe(void (*wake)(void)) {
-    AppsWake = wake;
-    atomic_store_explicit(&AppsDisplayP3, [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3], memory_order_relaxed);
-    NSApp.appearance = [AppsThemeSource isEqual:@"system"] ? nil : [NSAppearance appearanceNamed:[AppsThemeSource isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    AppsNative *owner = AppsNativeOwner();
-    atomic_store_explicit(&AppsThemeCache, owner.themeState, memory_order_relaxed);
+void omapp_theme_observe(void (*wake)(void)) {
+    OmappWake = wake;
+    atomic_store_explicit(&OmappDisplayP3, [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3], memory_order_relaxed);
+    NSApp.appearance = [OmappThemeSource isEqual:@"system"] ? nil : [NSAppearance appearanceNamed:[OmappThemeSource isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    OmappNative *owner = OmappNativeOwner();
+    atomic_store_explicit(&OmappThemeCache, owner.themeState, memory_order_relaxed);
     [NSApp addObserver:owner forKeyPath:@"effectiveAppearance" options:0 context:NULL];
     [owner themeChanged:nil];
 }
 
-static NSArray *AppsAccelerator(NSString *accelerator) {
+static NSArray *OmappAccelerator(NSString *accelerator) {
     static NSDictionary *keys;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -374,7 +374,7 @@ static NSArray *AppsAccelerator(NSString *accelerator) {
     return key ? @[key[0], @(modifiers), key[1], key[2]] : nil;
 }
 
-static NSImage *AppsIcon(NSString *path, CGFloat maxHeight) {
+static NSImage *OmappIcon(NSString *path, CGFloat maxHeight) {
     if (!path.length) return nil;
     NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
     if (!image || !image.valid || image.size.height <= 0) return nil;
@@ -389,19 +389,19 @@ static NSImage *AppsIcon(NSString *path, CGFloat maxHeight) {
     return image;
 }
 
-static NSMenu *AppsMenu(NSArray *template) {
+static NSMenu *OmappMenu(NSArray *template) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     menu.autoenablesItems = NO;
     NSDictionary *roles = @{ @"about": @"about:", @"hide": @"hide:", @"hideothers": @"hideOtherApplications:", @"unhide": @"unhideAllApplications:", @"delete": @"delete:", @"startspeaking": @"startSpeaking:", @"stopspeaking": @"stopSpeaking:", @"front": @"arrangeInFront:", @"quit": @"terminate:", @"copy": @"copy:", @"paste": @"paste:", @"pasteandmatchstyle": @"pasteAsPlainText:", @"cut": @"cut:", @"selectall": @"selectAll:", @"undo": @"undo:", @"redo": @"redo:", @"minimize": @"performMiniaturize:", @"zoom": @"performZoom:", @"close": @"performClose:", @"togglefullscreen": @"toggleFullScreen:", @"toggledevtools": @"",
         @"toggletabbar": @"toggleTabBar:", @"selectnexttab": @"selectNextTab:", @"selectprevioustab": @"selectPreviousTab:", @"showalltabs": @"toggleTabOverview:", @"mergeallwindows": @"mergeAllWindows:", @"movetabtonewwindow": @"moveTabToNewWindow:", @"showsubstitutions": @"orderFrontSubstitutionsPanel:", @"togglesmartquotes": @"toggleAutomaticQuoteSubstitution:", @"togglesmartdashes": @"toggleAutomaticDashSubstitution:", @"toggletextreplacement": @"toggleAutomaticTextReplacement:", @"togglespellchecker": @"toggleContinuousSpellChecking:", @"clearrecentdocuments": @"clearRecentDocuments:" };
     NSDictionary *keys = @{ @"copy": @"Command+C", @"cut": @"Command+X", @"paste": @"Command+V", @"pasteandmatchstyle": @"Command+V", @"selectall": @"Command+A", @"undo": @"Command+Z", @"redo": @"Command+Shift+Z", @"delete": @"Backspace", @"toggledevtools": @"Command+Alt+I" };
-    AppsNative *owner = AppsNativeOwner();
+    OmappNative *owner = OmappNativeOwner();
     for (NSDictionary *description in template) {
         if ([description[@"type"] isEqual:@"separator"]) { [menu addItem:[NSMenuItem separatorItem]]; continue; }
         NSString *role = description[@"role"], *selector = description[@"submenu"] ? nil : roles[role];
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:description[@"label"] ?: @"" action:selector.length ? NSSelectorFromString(selector) : @selector(menuAction:) keyEquivalent:@""];
         if (!selector || [role isEqual:@"about"]) { item.target = owner; item.tag = [description[@"click"] integerValue]; }
-        NSArray *accelerator = description[@"accelerator"] ? AppsAccelerator(description[@"accelerator"]) : nil;
+        NSArray *accelerator = description[@"accelerator"] ? OmappAccelerator(description[@"accelerator"]) : nil;
         if ([accelerator[0] length]) {
             item.keyEquivalent = accelerator[0];
             item.keyEquivalentModifierMask = [accelerator[1] unsignedIntegerValue];
@@ -411,16 +411,16 @@ static NSMenu *AppsMenu(NSArray *template) {
         item.state = [description[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
         item.representedObject = description[@"type"];
         if (description[@"toolTip"]) item.toolTip = description[@"toolTip"];
-        if (description[@"icon"]) item.image = AppsIcon(description[@"icon"], 32);
+        if (description[@"icon"]) item.image = OmappIcon(description[@"icon"], 32);
         if (@available(macOS 14.4, *)) item.subtitle = description[@"sublabel"];
         if (selector && keys[role]) {
             item.target = owner;
             item.action = @selector(keyAction:);
-            item.representedObject = @[selector, AppsAccelerator(keys[role]), @([role isEqual:@"toggledevtools"])];
+            item.representedObject = @[selector, OmappAccelerator(keys[role]), @([role isEqual:@"toggledevtools"])];
         }
         if ([role isEqual:@"services"] && !description[@"submenu"]) { item.submenu = [[NSMenu alloc] initWithTitle:@"Services"]; NSApp.servicesMenu = item.submenu; }
         if (description[@"submenu"]) {
-            item.submenu = AppsMenu(description[@"submenu"]);
+            item.submenu = OmappMenu(description[@"submenu"]);
             item.submenu.title = item.title;
             if ([role isEqual:@"windowmenu"] || [role isEqual:@"window"]) NSApp.windowsMenu = item.submenu;
             if ([role isEqual:@"help"]) NSApp.helpMenu = item.submenu;
@@ -430,7 +430,7 @@ static NSMenu *AppsMenu(NSArray *template) {
     return menu;
 }
 
-@interface AppsTray : NSView <NSDraggingDestination>
+@interface OmappTray : NSView <NSDraggingDestination>
 @property(nonatomic, strong) NSStatusItem *item;
 @property(nonatomic, strong) NSNumber *trayID;
 @property(nonatomic, copy) NSString *guid;
@@ -439,7 +439,7 @@ static NSMenu *AppsMenu(NSArray *template) {
 @property(nonatomic) BOOL ignoreDoubleClick;
 @end
 
-@implementation AppsTray
+@implementation OmappTray
 - (NSDictionary *)screenBounds {
     NSRect frame = self.window.frame;
     return @{ @"x": @(NSMinX(frame)), @"y": @(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame)), @"width": @(NSWidth(frame)), @"height": @(NSHeight(frame)) };
@@ -450,7 +450,7 @@ static NSMenu *AppsMenu(NSArray *template) {
     NSMutableDictionary *message = [@{ @"type": @"tray", @"id": self.trayID, @"event": name, @"shift": @((flags & NSEventModifierFlagShift) != 0), @"control": @((flags & NSEventModifierFlagControl) != 0), @"alt": @((flags & NSEventModifierFlagOption) != 0), @"meta": @((flags & NSEventModifierFlagCommand) != 0) } mutableCopy];
     if ([name hasSuffix:@"click"]) message[@"bounds"] = self.screenBounds;
     if ([name isEqual:@"click"] || [name hasPrefix:@"mouse-"]) message[@"position"] = @{ @"x": @(floor(point.x)), @"y": @(floor(NSMaxY(NSScreen.screens.firstObject.frame) - point.y)) };
-    AppsNativeEmit(message);
+    OmappNativeEmit(message);
 }
 - (void)showMenu:(NSMenu *)menu {
     if (!menu.numberOfItems || self.item.menu) return;
@@ -491,7 +491,7 @@ static NSMenu *AppsMenu(NSArray *template) {
     NSArray *urls = [board readObjectsForClasses:@[NSURL.class] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
     id data = urls.count ? [urls valueForKey:@"path"] : [board stringForType:NSPasteboardTypeString];
     if (!data) return NO;
-    AppsNativeEmit(@{ @"type": @"tray", @"id": self.trayID, @"event": urls.count ? @"drop-files" : @"drop-text", @"data": data });
+    OmappNativeEmit(@{ @"type": @"tray", @"id": self.trayID, @"event": urls.count ? @"drop-files" : @"drop-text", @"data": data });
     [self send:@"drop" event:nil];
     return YES;
 }
@@ -499,9 +499,9 @@ static NSMenu *AppsMenu(NSArray *template) {
 
 // The image operations of nativeImage, which also run on render threads. `out` gets PNG or JPEG bytes, or the
 // premultiplied BGRA pixels of `bitmap`, and `size` their width and height.
-bool apps_native_image(const char *argumentsJSON, const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t), void *out, size_t size[2]) {
+bool omapp_native_image(const char *argumentsJSON, const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t), void *out, size_t size[2]) {
     @autoreleasepool {
-        NSDictionary *args = AppsValue(argumentsJSON);
+        NSDictionary *args = OmappValue(argumentsJSON);
         NSString *kind = args[@"op"];
         NSData *data = [kind isEqual:@"fileIcon"] ? [NSWorkspace.sharedWorkspace iconForFile:args[@"path"]].TIFFRepresentation : [NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO];
         size_t width = [args[@"width"] unsignedLongValue], height = [args[@"height"] unsignedLongValue];
@@ -546,26 +546,26 @@ bool apps_native_image(const char *argumentsJSON, const uint8_t *bytes, size_t l
     }
 }
 
-char *apps_native_call(const char *operation, const char *argumentsJSON) {
-    NSString *op = AppsString(operation);
-    id args = AppsValue(argumentsJSON);
+char *omapp_native_call(const char *operation, const char *argumentsJSON) {
+    NSString *op = OmappString(operation);
+    id args = OmappValue(argumentsJSON);
     id result = [NSNull null];
     if (![NSThread isMainThread]) return strdup("{\"error\":\"Native desktop APIs require the main thread\"}");
     if (([op hasPrefix:@"dialog."] || [op hasPrefix:@"menu."] || [op hasPrefix:@"shortcut."] || [op hasPrefix:@"tray."]) && !NSApp) return strdup("{\"error\":\"This operation requires a native app on the main thread\"}");
     if ([op isEqualToString:@"poll"]) {
-        os_unfair_lock_lock(&AppsEventsLock);
-        result = AppsEvents ?: @[];
-        AppsEvents = nil;
-        os_unfair_lock_unlock(&AppsEventsLock);
+        os_unfair_lock_lock(&OmappEventsLock);
+        result = OmappEvents ?: @[];
+        OmappEvents = nil;
+        os_unfair_lock_unlock(&OmappEventsLock);
     }
     else if ([op isEqualToString:@"app.singleInstance"]) {
-        AppsNative *owner = AppsNativeOwner();
+        OmappNative *owner = OmappNativeOwner();
         if (owner.lockFD >= 0) result = @YES;
         else {
             NSData *identifier = [args[@"id"] dataUsingEncoding:NSUTF8StringEncoding];
             unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-            CCHmac(kCCHmacAlgSHA256, "apps-instance", sizeof("apps-instance"), identifier.bytes, identifier.length, digest);
-            NSMutableString *name = [NSMutableString stringWithString:@"org.apps.instance."];
+            CCHmac(kCCHmacAlgSHA256, "omapp-instance", sizeof("omapp-instance"), identifier.bytes, identifier.length, digest);
+            NSMutableString *name = [NSMutableString stringWithString:@"org.omapp.instance."];
             for (size_t i = 0; i < sizeof(digest); i++) [name appendFormat:@"%02x", digest[i]];
             if (owner.instanceNotice) [[NSDistributedNotificationCenter defaultCenter] removeObserver:owner name:owner.instanceNotice object:nil];
             owner.instanceNotice = name;
@@ -577,15 +577,15 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
             else {
                 int failure = errno; close(fd);
                 if (failure != EWOULDBLOCK) return strdup("{\"error\":\"Cannot lock application instance\"}");
-                [[NSDistributedNotificationCenter defaultCenter] postNotificationName:name object:nil userInfo:@{ @"message": AppsJSON(args) } deliverImmediately:YES];
+                [[NSDistributedNotificationCenter defaultCenter] postNotificationName:name object:nil userInfo:@{ @"message": OmappJSON(args) } deliverImmediately:YES];
                 result = @NO;
             }
         }
     } else if ([op isEqualToString:@"app.releaseInstance"]) {
-        AppsNative *owner = AppsNativeOwner();
+        OmappNative *owner = OmappNativeOwner();
         if (owner.lockFD >= 0) { flock(owner.lockFD, LOCK_UN); close(owner.lockFD); owner.lockFD = -1; }
     }
-    else if ([op isEqualToString:@"power.init"]) AppsNativeOwner();
+    else if ([op isEqualToString:@"power.init"]) OmappNativeOwner();
     else if ([op isEqualToString:@"power.idle"]) result = @(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType));
     else if ([op isEqualToString:@"power.thermal"]) result = @[@"nominal", @"fair", @"serious", @"critical"][MIN(3, MAX(0, NSProcessInfo.processInfo.thermalState))];
     else if ([op isEqualToString:@"power.battery"]) {
@@ -594,12 +594,12 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         if (info) CFRelease(info);
     }
     else if ([op hasPrefix:@"tray."]) {
-        static NSMutableDictionary<NSNumber *, AppsTray *> *trays;
+        static NSMutableDictionary<NSNumber *, OmappTray *> *trays;
         NSNumber *identifier = args[@"id"];
-        AppsTray *tray = trays[identifier];
+        OmappTray *tray = trays[identifier];
         if (![op isEqual:@"tray.create"] && !tray) return strdup("{\"error\":\"Tray is destroyed\"}");
         if ([op isEqual:@"tray.create"] || [op isEqual:@"tray.image"] || [op isEqual:@"tray.pressedImage"]) {
-            NSImage *image = AppsIcon(args[@"image"], 18);
+            NSImage *image = OmappIcon(args[@"image"], 18);
             if ([args[@"image"] length] && !image) return strdup("{\"error\":\"Cannot load the tray image\"}");
             if ([op isEqual:@"tray.create"]) {
                 NSString *guid = args[@"guid"];
@@ -607,7 +607,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
                 if (tray) return strdup("{\"error\":\"Tray already exists\"}");
                 NSStatusItem *item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
                 if (!item.button) return strdup("{\"error\":\"Cannot create a status bar item\"}");
-                tray = [[AppsTray alloc] initWithFrame:item.button.bounds];
+                tray = [[OmappTray alloc] initWithFrame:item.button.bounds];
                 tray.item = item;
                 tray.trayID = identifier;
                 tray.guid = guid;
@@ -632,13 +632,13 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
             tray.item = nil;
             [trays removeObjectForKey:identifier];
         } else if ([op isEqual:@"tray.menu"]) {
-            tray.contextMenu = args[@"template"] == NSNull.null ? nil : AppsMenu(args[@"template"]);
+            tray.contextMenu = args[@"template"] == NSNull.null ? nil : OmappMenu(args[@"template"]);
         } else if ([op isEqual:@"tray.popup"]) {
-            NSMenu *menu = args[@"template"] == NSNull.null ? tray.contextMenu : AppsMenu(args[@"template"]);
+            NSMenu *menu = args[@"template"] == NSNull.null ? tray.contextMenu : OmappMenu(args[@"template"]);
             NSUInteger generation = ++tray.popupGeneration;
-            AppsLater(^{
+            OmappLater(^{
                 if (tray.item && tray.popupGeneration == generation) [tray showMenu:menu];
-                AppsNativeEmit(@{ @"type": @"tray", @"id": identifier, @"request": args[@"request"] });
+                OmappNativeEmit(@{ @"type": @"tray", @"id": identifier, @"request": args[@"request"] });
             });
         } else if ([op isEqual:@"tray.close"]) {
             tray.popupGeneration++;
@@ -661,34 +661,34 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         if (IOPMAssertionCreateWithName([args boolValue] ? kIOPMAssertionTypePreventUserIdleDisplaySleep : kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionLevelOn, (__bridge CFStringRef)NSProcessInfo.processInfo.processName, &assertion) != kIOReturnSuccess) return strdup("{\"error\":\"Cannot start the power save blocker\"}");
         result = @(assertion);
     } else if ([op isEqualToString:@"power.unblock"]) IOPMAssertionRelease([args unsignedIntValue]);
-    else if ([op isEqualToString:@"menu.set"]) NSApp.mainMenu = args == [NSNull null] ? nil : AppsMenu(args);
+    else if ([op isEqualToString:@"menu.set"]) NSApp.mainMenu = args == [NSNull null] ? nil : OmappMenu(args);
     else if ([op isEqualToString:@"menu.popup"]) {
-        NSMenu *menu = AppsMenu(args[@"template"]);
+        NSMenu *menu = OmappMenu(args[@"template"]);
         NSView *view = NSApp.keyWindow.contentView;
         NSPoint point = args[@"x"] && args[@"y"] ? NSMakePoint([args[@"x"] doubleValue], [args[@"y"] doubleValue]) : [view convertPoint:NSApp.keyWindow.mouseLocationOutsideOfEventStream fromView:nil];
         if (view && !view.isFlipped && args[@"y"]) point.y = view.bounds.size.height - point.y;
         NSNumber *request = args[@"request"];
         NSInteger index = args[@"positioningItem"] ? [args[@"positioningItem"] integerValue] : -1;
         menu.minimumWidth = [args[@"minWidth"] doubleValue];
-        AppsLater(^{
+        OmappLater(^{
             [menu popUpMenuPositioningItem:index >= 0 && index < menu.numberOfItems ? [menu itemAtIndex:index] : nil atLocation:point inView:view];
-            AppsNativeEmit(@{ @"type": @"popup", @"id": request });
+            OmappNativeEmit(@{ @"type": @"popup", @"id": request });
         });
     } else if ([op isEqualToString:@"shortcut.register"]) {
-        NSArray *accelerator = AppsAccelerator(args[@"accelerator"]);
+        NSArray *accelerator = OmappAccelerator(args[@"accelerator"]);
         if (!accelerator) return strdup("{\"error\":\"Unsupported shortcut accelerator\"}");
         if ([accelerator[2] intValue] < 0) return strdup("{\"value\":false}");
         NSUInteger flags = [accelerator[1] unsignedIntegerValue] | ([accelerator[3] boolValue] ? NSEventModifierFlagShift : 0);
         UInt32 modifiers = (flags & NSEventModifierFlagCommand ? cmdKey : 0) | (flags & NSEventModifierFlagControl ? controlKey : 0) | (flags & NSEventModifierFlagOption ? optionKey : 0) | (flags & NSEventModifierFlagShift ? shiftKey : 0);
         EventHotKeyRef hotkey = NULL;
-        EventHotKeyID key = { 'apps', [args[@"id"] unsignedIntValue] };
-        AppsNative *owner = AppsNativeOwner();
+        EventHotKeyID key = { 'omap', [args[@"id"] unsignedIntValue] };
+        OmappNative *owner = OmappNativeOwner();
         OSStatus status = RegisterEventHotKey([accelerator[2] unsignedIntValue], modifiers, key, GetApplicationEventTarget(), 0, &hotkey);
         if (status == noErr) owner.hotkeys[args[@"id"]] = [NSValue valueWithPointer:hotkey];
         result = @(status == noErr);
     } else if ([op isEqualToString:@"shortcut.unregister"]) {
-        NSValue *hotkey = AppsNativeOwner().hotkeys[args];
-        if (hotkey) { UnregisterEventHotKey(hotkey.pointerValue); [AppsNativeOwner().hotkeys removeObjectForKey:args]; }
+        NSValue *hotkey = OmappNativeOwner().hotkeys[args];
+        if (hotkey) { UnregisterEventHotKey(hotkey.pointerValue); [OmappNativeOwner().hotkeys removeObjectForKey:args]; }
     } else if ([op isEqualToString:@"clipboard.readText"]) result = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString] ?: @"";
     else if ([op isEqualToString:@"clipboard.readHTML"]) result = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeHTML] ?: @"";
     else if ([op isEqualToString:@"clipboard.read"]) result = [[[NSPasteboard generalPasteboard] dataForType:args] base64EncodedStringWithOptions:0] ?: @"";
@@ -709,36 +709,36 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[url]];
     }
     else if ([op isEqualToString:@"theme.get"]) {
-        AppsNativeOwner();
-        uint32_t state = apps_theme_state();
-        result = @{ @"themeSource": AppsThemeSource, @"shouldUseDarkColors": @((BOOL)((state & 1) != 0)),
+        OmappNativeOwner();
+        uint32_t state = omapp_theme_state();
+        result = @{ @"themeSource": OmappThemeSource, @"shouldUseDarkColors": @((BOOL)((state & 1) != 0)),
             @"shouldUseHighContrastColors": @((BOOL)((state & 2) != 0)), @"shouldUseInvertedColorScheme": @((BOOL)((state & 4) != 0)),
             @"shouldUseDarkColorsForSystemIntegratedUI": @((BOOL)((state & 1) != 0)), @"inForcedColorsMode": @NO,
             @"prefersReducedTransparency": @((BOOL)((state & 8) != 0)), @"shouldDifferentiateWithoutColor": @((BOOL)((state & 16) != 0)) };
     }
     else if ([op isEqualToString:@"theme.set"]) {
-        AppsNative *owner = AppsNativeOwner();
-        AppsThemeSource = [args copy];
+        OmappNative *owner = OmappNativeOwner();
+        OmappThemeSource = [args copy];
         NSApp.appearance = [args isEqual:@"system"] ? nil : [NSAppearance appearanceNamed:[args isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         [owner themeChanged:nil];
     }
     else if ([op hasPrefix:@"safeStorage."]) {
         OSStatus status;
-        NSData *secret = AppsSecret(&status);
+        NSData *secret = OmappSecret(&status);
         if ([op isEqualToString:@"safeStorage.available"]) result = @(secret.length == 64);
         else {
-            if (secret.length != 64) return strdup(AppsJSON(@{ @"error": [NSString stringWithFormat:@"Keychain access failed (%d)", (int)status] }).UTF8String);
+            if (secret.length != 64) return strdup(OmappJSON(@{ @"error": [NSString stringWithFormat:@"Keychain access failed (%d)", (int)status] }).UTF8String);
             const unsigned char *key = secret.bytes;
             if ([op isEqualToString:@"safeStorage.encrypt"]) {
                 NSData *plain = [args dataUsingEncoding:NSUTF8StringEncoding];
-                NSMutableData *encrypted = [NSMutableData dataWithLength:20 + plain.length + kCCBlockSizeAES128];
+                NSMutableData *encrypted = [NSMutableData dataWithLength:21 + plain.length + kCCBlockSizeAES128];
                 unsigned char *bytes = encrypted.mutableBytes;
-                memcpy(bytes, "APPS", 4);
-                if (SecRandomCopyBytes(kSecRandomDefault, 16, bytes + 4) != errSecSuccess) return strdup("{\"error\":\"Secure randomness failed\"}");
+                memcpy(bytes, "OMAPP", 5);
+                if (SecRandomCopyBytes(kSecRandomDefault, 16, bytes + 5) != errSecSuccess) return strdup("{\"error\":\"Secure randomness failed\"}");
                 size_t written = 0;
-                CCCryptorStatus cryptStatus = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 4, plain.bytes, plain.length, bytes + 20, encrypted.length - 20, &written);
+                CCCryptorStatus cryptStatus = CCCrypt(kCCEncrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, plain.bytes, plain.length, bytes + 21, encrypted.length - 21, &written);
                 if (cryptStatus != kCCSuccess) return strdup("{\"error\":\"Encryption failed\"}");
-                encrypted.length = 20 + written;
+                encrypted.length = 21 + written;
                 unsigned char mac[CC_SHA256_DIGEST_LENGTH];
                 CCHmac(kCCHmacAlgSHA256, key + 32, 32, encrypted.bytes, encrypted.length, mac);
                 [encrypted appendBytes:mac length:sizeof(mac)];
@@ -746,7 +746,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
             } else if ([op isEqualToString:@"safeStorage.decrypt"]) {
                 NSData *encrypted = [[NSData alloc] initWithBase64EncodedString:args options:0];
                 const unsigned char *bytes = encrypted.bytes;
-                if (encrypted.length < 68 || memcmp(bytes, "APPS", 4)) return strdup("{\"error\":\"Invalid encrypted data\"}");
+                if (encrypted.length < 69 || memcmp(bytes, "OMAPP", 5)) return strdup("{\"error\":\"Invalid encrypted data\"}");
                 unsigned char mac[CC_SHA256_DIGEST_LENGTH];
                 CCHmac(kCCHmacAlgSHA256, key + 32, 32, bytes, encrypted.length - sizeof(mac), mac);
                 unsigned char difference = 0;
@@ -754,7 +754,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
                 if (difference) return strdup("{\"error\":\"Encrypted data authentication failed\"}");
                 NSMutableData *plain = [NSMutableData dataWithLength:encrypted.length];
                 size_t written = 0;
-                CCCryptorStatus cryptStatus = CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 4, bytes + 20, encrypted.length - 52, plain.mutableBytes, plain.length, &written);
+                CCCryptorStatus cryptStatus = CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key, 32, bytes + 5, bytes + 21, encrypted.length - 53, plain.mutableBytes, plain.length, &written);
                 if (cryptStatus != kCCSuccess) return strdup("{\"error\":\"Decryption failed\"}");
                 plain.length = written;
                 result = [[NSString alloc] initWithData:plain encoding:NSUTF8StringEncoding];
@@ -765,16 +765,16 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
     else if ([op isEqualToString:@"notification.show"]) {
         if (!NSBundle.mainBundle.bundleIdentifier) return strdup("{\"error\":\"Notifications require an app bundle identifier\"}");
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-        center.delegate = AppsNativeOwner();
+        center.delegate = OmappNativeOwner();
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
         content.title = args[@"title"] ?: @"";
         content.body = args[@"body"] ?: @"";
         if (![args[@"silent"] boolValue]) content.sound = [UNNotificationSound defaultSound];
         NSString *identifier = args[@"id"] ?: NSUUID.UUID.UUIDString;
         [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL granted, NSError *error) {
-            if (!granted || error) { AppsNativeEmit(@{ @"type": @"notification", @"id": identifier, @"event": @"failed", @"error": error.localizedDescription ?: @"Notification permission denied" }); return; }
+            if (!granted || error) { OmappNativeEmit(@{ @"type": @"notification", @"id": identifier, @"event": @"failed", @"error": error.localizedDescription ?: @"Notification permission denied" }); return; }
             [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil] withCompletionHandler:^(NSError *failure) {
-                AppsNativeEmit(failure ? @{ @"type": @"notification", @"id": identifier, @"event": @"failed", @"error": failure.localizedDescription } : @{ @"type": @"notification", @"id": identifier, @"event": @"show" });
+                OmappNativeEmit(failure ? @{ @"type": @"notification", @"id": identifier, @"event": @"failed", @"error": failure.localizedDescription } : @{ @"type": @"notification", @"id": identifier, @"event": @"show" });
             }];
         }];
         result = identifier;
@@ -827,8 +827,8 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
             if (@available(macOS 10.15, *)) result = CGPreflightScreenCaptureAccess() ? @"granted" : @"denied";
         } else if (!ask) result = @[@"not-determined", @"restricted", @"denied", @"granted"][MIN(3, MAX(0, [device authorizationStatusForMediaType:media]))];
         // MacOS kills an app that asks for camera or microphone access without a usage description in its Info.plist.
-        else if (!NSBundle.mainBundle.infoDictionary[key]) return strdup(AppsJSON(@{ @"error": [NSString stringWithFormat:@"askForMediaAccess() needs %@ in the app's Info.plist", key] }).UTF8String);
-        else [device requestAccessForMediaType:media completionHandler:^(BOOL granted) { AppsNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": @(granted) }); }];
+        else if (!NSBundle.mainBundle.infoDictionary[key]) return strdup(OmappJSON(@{ @"error": [NSString stringWithFormat:@"askForMediaAccess() needs %@ in the app's Info.plist", key] }).UTF8String);
+        else [device requestAccessForMediaType:media completionHandler:^(BOOL granted) { OmappNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": @(granted) }); }];
     } else if ([op isEqualToString:@"prefs.touchID"] || [op isEqualToString:@"prefs.promptTouchID"]) {
         dlopen("/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication", RTLD_LAZY);
         LAContext *context = [NSClassFromString(@"LAContext") new];
@@ -838,7 +838,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         } else [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:args[@"reason"] reply:^(BOOL success, NSError *error) {
             // The prompt ends when its context is freed, so the reply keeps it.
             (void)context;
-            AppsNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": success ? @YES : error.localizedDescription ?: @"Authentication failed" });
+            OmappNativeEmit(@{ @"type": @"reply", @"id": args[@"async"], @"value": success ? @YES : error.localizedDescription ?: @"Authentication failed" });
         }];
     } else if ([op isEqualToString:@"prefs.getDefault"]) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -858,7 +858,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         BOOL set = [op isEqualToString:@"prefs.setDefault"], url = set && [args[@"type"] isEqual:@"url"];
         id value = url ? [NSURL URLWithString:args[@"value"]] : set ? args[@"value"] : args;
         // NSUserDefaults throws on values that are not property lists, like JSON null.
-        if (!value || (!url && ![NSPropertyListSerialization propertyList:value isValidForFormat:NSPropertyListBinaryFormat_v1_0])) return strdup(AppsJSON(@{ @"error": set ? [@"Unable to convert value to: " stringByAppendingString:args[@"type"]] : @"Invalid user defaults" }).UTF8String);
+        if (!value || (!url && ![NSPropertyListSerialization propertyList:value isValidForFormat:NSPropertyListBinaryFormat_v1_0])) return strdup(OmappJSON(@{ @"error": set ? [@"Unable to convert value to: " stringByAppendingString:args[@"type"]] : @"Invalid user defaults" }).UTF8String);
         if (!set) [NSUserDefaults.standardUserDefaults registerDefaults:value];
         else if (url) [NSUserDefaults.standardUserDefaults setURL:value forKey:args[@"key"]];
         else [NSUserDefaults.standardUserDefaults setObject:value forKey:args[@"key"]];
@@ -866,13 +866,13 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
     else if ([op isEqualToString:@"app.badge"]) NSApp.dockTile.badgeLabel = [args length] ? args : nil;
     else if ([op isEqualToString:@"app.progress"]) {
         NSDockTile *tile = NSApp.dockTile;
-        AppsDockProgress *bar = tile.contentView.subviews.lastObject;
+        OmappDockProgress *bar = tile.contentView.subviews.lastObject;
         if ([args doubleValue] < 0) tile.contentView = nil;
         else {
-            if (![bar isKindOfClass:AppsDockProgress.class]) {
+            if (![bar isKindOfClass:OmappDockProgress.class]) {
                 NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, tile.size.width, tile.size.height)];
                 icon.image = NSApp.applicationIconImage;
-                bar = [[AppsDockProgress alloc] initWithFrame:NSMakeRect(0, 0, tile.size.width, 15)];
+                bar = [[OmappDockProgress alloc] initWithFrame:NSMakeRect(0, 0, tile.size.width, 15)];
                 [icon addSubview:bar];
                 tile.contentView = icon;
             }
@@ -901,7 +901,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
         NSApp.applicationIconImage = image;
         if (NSApp.dockTile.contentView) { ((NSImageView *)NSApp.dockTile.contentView).image = NSApp.applicationIconImage; [NSApp.dockTile display]; }
     } else if ([op isEqualToString:@"app.about"]) {
-        if (args == [NSNull null]) [NSApp orderFrontStandardAboutPanelWithOptions:AppsAboutOptions ?: @{}];
+        if (args == [NSNull null]) [NSApp orderFrontStandardAboutPanelWithOptions:OmappAboutOptions ?: @{}];
         else {
             NSMutableDictionary *options = [NSMutableDictionary new];
             NSDictionary *keys = @{ @"applicationName": NSAboutPanelOptionApplicationName, @"applicationVersion": NSAboutPanelOptionApplicationVersion, @"version": NSAboutPanelOptionVersion, @"copyright": @"Copyright" };
@@ -912,7 +912,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
                 if (!image) return strdup("{\"error\":\"Cannot load the icon image\"}");
                 options[NSAboutPanelOptionApplicationIcon] = image;
             }
-            AppsAboutOptions = options;
+            OmappAboutOptions = options;
         }
     } else if ([op isEqualToString:@"app.loginItem"]) {
         if (@available(macOS 13, *)) {
@@ -925,7 +925,7 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
     }
     else if ([op hasPrefix:@"dialog."]) {
         NSNumber *request = args[@"async"];
-        void (^emit)(NSDictionary *) = ^(NSDictionary *value) { AppsNativeEmit(@{ @"type": @"reply", @"id": request, @"value": value }); };
+        void (^emit)(NSDictionary *) = ^(NSDictionary *value) { OmappNativeEmit(@{ @"type": @"reply", @"id": request, @"value": value }); };
         if ([op isEqualToString:@"dialog.open"] || [op isEqualToString:@"dialog.save"]) {
             BOOL open = [op isEqualToString:@"dialog.open"];
             NSSavePanel *panel = open ? [NSOpenPanel openPanel] : [NSSavePanel savePanel];
@@ -1004,10 +1004,10 @@ char *apps_native_call(const char *operation, const char *argumentsJSON) {
             else result = finish([alert runModal]);
         } else return strdup("{\"error\":\"Unknown native operation\"}");
     } else return strdup("{\"error\":\"Unknown native operation\"}");
-    return strdup(AppsJSON(@{ @"value": result }).UTF8String);
+    return strdup(OmappJSON(@{ @"value": result }).UTF8String);
 }
 
-char *apps_date_patterns(void) {
+char *omapp_date_patterns(void) {
     @autoreleasepool {
         NSLocale *locale = NSLocale.currentLocale;
         NSDateFormatter *formatter = [NSDateFormatter new];
@@ -1022,4 +1022,4 @@ char *apps_date_patterns(void) {
     }
 }
 
-void apps_native_free(char *text) { free(text); }
+void omapp_native_free(char *text) { free(text); }

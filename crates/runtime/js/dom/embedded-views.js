@@ -145,15 +145,15 @@ class HTMLTerminalElement extends HTMLElement {
 }
 globalThis.HTMLTerminalElement = HTMLTerminalElement;
 htmlTypes.set('terminal', HTMLTerminalElement);
-internal.__appsWebviewEvent = (id, name, detail) =>
+internal.__omappWebviewEvent = (id, name, detail) =>
   attachedWebviews.get(id)?.dispatchEvent(Object.assign(new Event(name), detail));
-internal.__appsWebviewReply = (id, value, error) => {
+internal.__omappWebviewReply = (id, value, error) => {
   const reply = webviewReplies.get(id);
   webviewReplies.delete(id);
   if (error === null) reply?.[0](value);
   else reply?.[1](new Error(error));
 };
-internal.__appsMediaChanged = () => {
+internal.__omappMediaChanged = () => {
   if (!mediaQueries.size) return;
   const viewport = host('dom.viewport').slice(0, 4).join(':');
   if (viewport === mediaViewport) return;

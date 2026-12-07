@@ -423,7 +423,7 @@ mod tests {
     assert!(
       messages
         .iter()
-        .any(|message| message.contains("apps:bootstrap"))
+        .any(|message| message.contains("omapp:bootstrap"))
     );
     assert_eq!(engine.eval("debugger; 'after'", "test").unwrap(), "after");
     drop(engine);

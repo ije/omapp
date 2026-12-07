@@ -17,7 +17,7 @@ pub struct Cell {
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Placement {
-  /// The generation of the image. It is the key of the pixels for `apps_terminal_image`, and no other
+  /// The generation of the image. It is the key of the pixels for `omapp_terminal_image`, and no other
   /// image ever has it.
   pub image: u64,
   pub id: u32,

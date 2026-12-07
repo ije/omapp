@@ -30,7 +30,7 @@ pub fn exe(name: &str) -> std::io::Result<std::path::PathBuf> {
       .next()
       .unwrap_or(name);
     let package = if package == "Ghostty" {
-      "apps-terminal"
+      "omapp-terminal"
     } else {
       package
     };

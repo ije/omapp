@@ -6,7 +6,7 @@
   "preload": "preload.ts",
   "features": ["terminal"],
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   }
 }

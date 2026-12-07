@@ -14,7 +14,7 @@ use std::{
 #[cfg_attr(unix, path = "unix.rs")]
 mod pty;
 
-pub use apps_abi::{
+pub use omapp_abi::{
   Alloc,
   terminal::{ABI, Cell, Frame, Host, Placement},
 };
@@ -519,7 +519,7 @@ impl Terminal {
     // Dropped when the reader ends, so `exit` can come after the last output.
     let (read, drained) = mpsc::channel::<()>();
     thread(
-      "apps-terminal-read",
+      "omapp-terminal-read",
       Box::new(move || {
         let _read = read;
         let mut bytes = vec![0; 65536];
@@ -540,7 +540,7 @@ impl Terminal {
       }),
     )?;
     thread(
-      "apps-terminal-write",
+      "omapp-terminal-write",
       Box::new(move || {
         while let Ok(bytes) = bytes.recv() {
           if writer.write_all(&bytes).is_err() {
@@ -551,7 +551,7 @@ impl Terminal {
     )?;
     let shared = Arc::downgrade(&self.shared);
     thread(
-      "apps-terminal-wait",
+      "omapp-terminal-wait",
       Box::new(move || {
         child.wait();
         if drained.recv_timeout(pty::DRAIN) == Err(mpsc::RecvTimeoutError::Timeout) {
@@ -662,7 +662,7 @@ unsafe fn list<'a>(ptr: *const u8, len: usize) -> Vec<&'a str> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_terminal_abi() -> u32 {
+pub extern "C" fn omapp_terminal_abi() -> u32 {
   ABI
 }
 
@@ -671,7 +671,7 @@ pub extern "C" fn apps_terminal_abi() -> u32 {
 /// # Safety
 /// `host` points to a `Host`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_new(
+pub unsafe extern "C" fn omapp_terminal_new(
   host: *const Host,
   cols: u16,
   rows: u16,
@@ -682,9 +682,9 @@ pub unsafe extern "C" fn apps_terminal_new(
 }
 
 /// # Safety
-/// `terminal` comes from `apps_terminal_new` and is not used again.
+/// `terminal` comes from `omapp_terminal_new` and is not used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_free(terminal: *mut Terminal) {
+pub unsafe extern "C" fn omapp_terminal_free(terminal: *mut Terminal) {
   drop(unsafe { Box::from_raw(terminal) });
 }
 
@@ -693,9 +693,9 @@ pub unsafe extern "C" fn apps_terminal_free(terminal: *mut Terminal) {
 /// a command line for that shell. An empty `env` is the environment of the app. Returns the process ID, or -1 with the error text in `out`.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, and the pointers hold their lengths.
+/// `terminal` comes from `omapp_terminal_new`, and the pointers hold their lengths.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_spawn(
+pub unsafe extern "C" fn omapp_terminal_spawn(
   terminal: *mut Terminal,
   argv: *const u8,
   argv_len: usize,
@@ -723,7 +723,7 @@ pub unsafe extern "C" fn apps_terminal_spawn(
   }
 }
 
-/// What `apps_terminal_write` does with the bytes.
+/// What `omapp_terminal_write` does with the bytes.
 pub const INPUT: u32 = 0;
 pub const PASTE: u32 = 1;
 pub const OUTPUT: u32 = 2;
@@ -732,9 +732,9 @@ pub const OUTPUT: u32 = 2;
 /// screen as output of the program (`OUTPUT`).
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, and `data` points to `len` bytes.
+/// `terminal` comes from `omapp_terminal_new`, and `data` points to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_write(
+pub unsafe extern "C" fn omapp_terminal_write(
   terminal: *mut Terminal,
   kind: u32,
   data: *const u8,
@@ -762,9 +762,9 @@ pub unsafe extern "C" fn apps_terminal_write(
 /// sends nothing.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, and the pointers hold their lengths.
+/// `terminal` comes from `omapp_terminal_new`, and the pointers hold their lengths.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_key(
+pub unsafe extern "C" fn omapp_terminal_key(
   terminal: *mut Terminal,
   action: u32,
   name: *const u8,
@@ -805,9 +805,9 @@ pub unsafe extern "C" fn apps_terminal_key(
 /// button is down. Returns true when the program got the event, and false when it changed the selection.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_mouse(
+pub unsafe extern "C" fn omapp_terminal_mouse(
   terminal: *mut Terminal,
   kind: u32,
   button: u32,
@@ -827,9 +827,9 @@ pub unsafe extern "C" fn apps_terminal_mouse(
 /// Scrolls by rows, down when `rows` is positive. The program gets the wheel when it tracks the mouse.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_wheel(
+pub unsafe extern "C" fn omapp_terminal_wheel(
   terminal: *mut Terminal,
   rows: i32,
   mods: u32,
@@ -855,9 +855,9 @@ pub const SCROLL_ROW: u32 = 8;
 /// scrollback, or the signal number.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_control(terminal: *mut Terminal, op: u32, value: f64) {
+pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32, value: f64) {
   let mut state = unsafe { &*terminal }.shared.state();
   let vt = state.vt;
   unsafe {
@@ -887,9 +887,9 @@ pub unsafe extern "C" fn apps_terminal_control(terminal: *mut Terminal, op: u32,
 /// Sets the grid size in cells and the cell size in pixels.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_resize(
+pub unsafe extern "C" fn omapp_terminal_resize(
   terminal: *mut Terminal,
   cols: u16,
   rows: u16,
@@ -910,9 +910,9 @@ pub unsafe extern "C" fn apps_terminal_resize(
 /// `0x01RRGGBB`. A cursor or palette color of 0 keeps the default of the terminal.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, and `colors` points to 19 colors.
+/// `terminal` comes from `omapp_terminal_new`, and `colors` points to 19 colors.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_theme(
+pub unsafe extern "C" fn omapp_terminal_theme(
   terminal: *mut Terminal,
   colors: *const u32,
   dark: bool,
@@ -928,9 +928,9 @@ pub unsafe extern "C" fn apps_terminal_theme(
 /// the screen since the last poll.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_poll(
+pub unsafe extern "C" fn omapp_terminal_poll(
   terminal: *mut Terminal,
   out: *mut c_void,
   alloc: Alloc,
@@ -946,9 +946,9 @@ pub unsafe extern "C" fn apps_terminal_poll(
 /// directory, which take longer to find.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_info(
+pub unsafe extern "C" fn omapp_terminal_info(
   terminal: *mut Terminal,
   process: bool,
   out: *mut c_void,
@@ -960,9 +960,9 @@ pub unsafe extern "C" fn apps_terminal_info(
 /// Writes the selected text, or all text with the scrollback. Returns false when there is none.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`.
+/// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_text(
+pub unsafe extern "C" fn omapp_terminal_text(
   terminal: *mut Terminal,
   selected: bool,
   out: *mut c_void,
@@ -983,9 +983,9 @@ pub unsafe extern "C" fn apps_terminal_text(
 /// the time in ms until the hold ends.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, `frame` points to a `Frame`, and only one thread calls this.
+/// `terminal` comes from `omapp_terminal_new`, `frame` points to a `Frame`, and only one thread calls this.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_frame(terminal: *mut Terminal, frame: *mut Frame) -> bool {
+pub unsafe extern "C" fn omapp_terminal_frame(terminal: *mut Terminal, frame: *mut Frame) -> bool {
   let terminal = unsafe { &*terminal };
   let state = terminal.shared.state();
   // A program that never ends its update must not freeze the screen.
@@ -1006,9 +1006,9 @@ pub unsafe extern "C" fn apps_terminal_frame(terminal: *mut Terminal, frame: *mu
 /// when the terminal no longer has the image with this generation.
 ///
 /// # Safety
-/// `terminal` comes from `apps_terminal_new`, and `size` points to two numbers.
+/// `terminal` comes from `omapp_terminal_new`, and `size` points to two numbers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_terminal_image(
+pub unsafe extern "C" fn omapp_terminal_image(
   terminal: *mut Terminal,
   id: u32,
   generation: u64,

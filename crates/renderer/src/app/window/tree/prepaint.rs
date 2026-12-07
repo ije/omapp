@@ -11,7 +11,7 @@ impl Tree {
   pub(crate) fn prepaint(&mut self, root: NodeId, window: &mut Window) {
     self.prepaints = self.prepaints.wrapping_add(1);
     // Like the restarts of release builds, some passes go through the boxes that scrolls moved. Counts of
-    // `APPS_TRACE_LAYOUT` show the work of release builds, so they turn this and the check below off.
+    // `OMAPP_TRACE_LAYOUT` show the work of release builds, so they turn this and the check below off.
     #[cfg(debug_assertions)]
     {
       self.unshift |= self.prepaints % 5 == 2 && !crate::trace::on();

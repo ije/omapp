@@ -71,7 +71,7 @@ pub struct Hud {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_hud_new() -> *mut Hud {
+pub extern "C" fn omapp_devtools_hud_new() -> *mut Hud {
   let usage = Arc::default();
   let (stop, stopped) = mpsc::channel();
   let shared = Arc::clone(&usage);
@@ -95,9 +95,9 @@ pub extern "C" fn apps_devtools_hud_new() -> *mut Hud {
 }
 
 /// # Safety
-/// `hud` comes from `apps_devtools_hud_new` and is not used again.
+/// `hud` comes from `omapp_devtools_hud_new` and is not used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_devtools_hud_free(hud: *mut Hud) {
+pub unsafe extern "C" fn omapp_devtools_hud_free(hud: *mut Hud) {
   drop(unsafe { Box::from_raw(hud) });
 }
 
@@ -105,9 +105,9 @@ pub unsafe extern "C" fn apps_devtools_hud_free(hud: *mut Hud) {
 /// draws one frame to update the readings. That frame is not a sample.
 ///
 /// # Safety
-/// `hud` comes from `apps_devtools_hud_new`.
+/// `hud` comes from `omapp_devtools_hud_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_devtools_hud_tick(hud: *mut Hud) -> bool {
+pub unsafe extern "C" fn omapp_devtools_hud_tick(hud: *mut Hud) -> bool {
   let hud = unsafe { &mut *hud };
   let idle = !std::mem::take(&mut hud.drawn);
   hud.own |= idle;
@@ -119,10 +119,10 @@ pub unsafe extern "C" fn apps_devtools_hud_tick(hud: *mut Hud) -> bool {
 /// CoreGraphics display of the window, or 0.
 ///
 /// # Safety
-/// `hud` comes from `apps_devtools_hud_new`. `paint` gets `cx` and an item that lives during the call.
+/// `hud` comes from `omapp_devtools_hud_new`. `paint` gets `cx` and an item that lives during the call.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn apps_devtools_hud_paint(
+pub unsafe extern "C" fn omapp_devtools_hud_paint(
   hud: *mut Hud,
   draw: u64,
   redrawing: bool,

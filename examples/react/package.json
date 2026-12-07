@@ -5,8 +5,8 @@
   "main": "main.ts",
   "features": ["reactCompiler"],
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   },
   "dependencies": {
     "react": "19.3.1",

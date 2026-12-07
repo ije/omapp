@@ -16,8 +16,8 @@ fn main() {
       home = home.parent().unwrap().join("Resources");
     }
     let packaged = home.join("app.bundle").is_file();
-    if let Some(path) = std::env::var_os("APPS_BYTECODE").filter(|_| !packaged) {
-      apps_runtime::jsc::load_cached_bytecode(std::path::Path::new(&path));
+    if let Some(path) = std::env::var_os("OMAPP_BYTECODE").filter(|_| !packaged) {
+      omapp_runtime::jsc::load_cached_bytecode(std::path::Path::new(&path));
     }
     if std::env::var_os("ELECTRON_RUN_AS_NODE")
       .is_some_and(|value| !value.is_empty() && value != "0")
@@ -31,14 +31,14 @@ fn main() {
       }
       argv.extend(args);
       // A built app runs only its own scripts. Otherwise anyone could run code as the app with a variable.
-      let bundle = match std::env::var_os("APPS_DEV_BUNDLE").filter(|_| !packaged) {
+      let bundle = match std::env::var_os("OMAPP_DEV_BUNDLE").filter(|_| !packaged) {
         Some(path) => {
           serde_json::from_slice(&std::fs::read(path).context("Cannot read the app bundle")?)
             .context("Cannot read the app bundle")?
         }
-        None => apps_runtime::bundle::read(&home)?,
+        None => omapp_runtime::bundle::read(&home)?,
       };
-      return apps_runtime::script::run(bundle, argv);
+      return omapp_runtime::script::run(bundle, argv);
     }
     for os in std::env::args_os().skip(1).filter(|_| !packaged) {
       let arg = os.to_string_lossy();
@@ -55,7 +55,7 @@ fn main() {
       } else {
         anyhow::ensure!(
           directory.is_none() && !arg.starts_with('-'),
-          "Usage: apps-runtime [directory | --bundle-fd=<descriptor>] [--check] [--devtools] [--devtools-mcp=<port>] [-- <arguments>]"
+          "Usage: omapp-runtime [directory | --bundle-fd=<descriptor>] [--check] [--devtools] [--devtools-mcp=<port>] [-- <arguments>]"
         );
         directory = Some(std::path::PathBuf::from(&os));
       }
@@ -66,14 +66,14 @@ fn main() {
         "Cannot use a directory with --bundle-fd"
       );
       let (bundle, input) =
-        apps_runtime::bundle::from_descriptor(fd).context("Cannot read the app bundle")?;
+        omapp_runtime::bundle::from_descriptor(fd).context("Cannot read the app bundle")?;
       anyhow::ensure!(bundle.files.contains_key("app.js"), "Missing app.js");
       (bundle, Some(input))
     } else {
       let directory = directory.unwrap_or(home);
-      (apps_runtime::bundle::read(&directory)?, None)
+      (omapp_runtime::bundle::read(&directory)?, None)
     };
-    let app = apps_runtime::desktop::Desktop::from_bundle(bundle)?;
+    let app = omapp_runtime::desktop::Desktop::from_bundle(bundle)?;
     if let Some(input) = input {
       app.reload_from(input);
     }
@@ -86,7 +86,7 @@ fn main() {
   match result {
     Ok(code) => std::process::exit(code),
     Err(error) => {
-      eprintln!("apps: {error:#}");
+      eprintln!("omapp: {error:#}");
       std::process::exit(1);
     }
   }

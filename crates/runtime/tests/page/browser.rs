@@ -1,20 +1,24 @@
 #[test]
 fn browser_window_rejects_remote_urls_and_loads_local_urls() {
-  use apps_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
-  let host = std::rc::Rc::new(std::cell::RefCell::new(apps_runtime::host::Host::default()));
+  use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  let host = std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default()));
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host.clone(), Role::Main).unwrap();
-  assert!(engine.eval("new __apps.WebContentsView()", "test").is_err());
+  assert!(
+    engine
+      .eval("new __omapp.WebContentsView()", "test")
+      .is_err()
+  );
   engine
     .eval(
-      "__appsEvent('ready'); globalThis.win = new __apps.BrowserWindow()",
+      "__omappEvent('ready'); globalThis.win = new __omapp.BrowserWindow()",
       "test",
     )
     .unwrap();
   host.borrow_mut().commands.clear();
   engine.eval(r#"
-        if (__apps.WebContentsView.name !== 'WebContentsView' || 'BrowserView' in __apps) throw Error('View exports');
-        if (!(win.contentView instanceof __apps.View) || win.contentView.children.length || 'addBrowserView' in win) throw Error('Window content view');
-        __appsEvent('resize', win.id, { width: 1000, height: 700 });
+        if (__omapp.WebContentsView.name !== 'WebContentsView' || 'BrowserView' in __omapp) throw Error('View exports');
+        if (!(win.contentView instanceof __omapp.View) || win.contentView.children.length || 'addBrowserView' in win) throw Error('Window content view');
+        __omappEvent('resize', win.id, { width: 1000, height: 700 });
         if (win.contentView.getBounds().width !== 1000 || win.contentView.getBounds().height !== 700) throw Error('Content view follows window size');
         globalThis.navigation = 'pending';
         Promise.all(['https://example.com', 'http://localhost', undefined].map(url => {
@@ -32,9 +36,9 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
   assert_eq!(engine.eval("navigation", "test").unwrap(), "done");
   assert!(host.borrow().commands.is_empty());
   for (index, (method, url)) in [
-    ("loadFile", "apps:///page.html"),
+    ("loadFile", "omapp:///page.html"),
     ("loadURL", "file:///page.html"),
-    ("loadURL", "apps:///page.html"),
+    ("loadURL", "omapp:///page.html"),
   ]
   .into_iter()
   .enumerate()
@@ -53,7 +57,7 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
     );
     engine
       .eval(
-        &format!("__appsEvent('loaded', win.id, {{ request: {request}, url: '{url}' }})"),
+        &format!("__omappEvent('loaded', win.id, {{ request: {request}, url: '{url}' }})"),
         "test",
       )
       .unwrap();
@@ -64,16 +68,16 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
 
 #[test]
 fn web_contents_view_matches_electron_api() {
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     std::rc::Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine
     .eval(
-      apps_runtime::jsc::runtime_scripts()
-        .find(|(url, _)| *url == "apps:browser")
+      omapp_runtime::jsc::runtime_scripts()
+        .find(|(url, _)| *url == "omapp:browser")
         .unwrap()
         .1,
       "browser",
@@ -100,13 +104,13 @@ fn iframe_delivers_load_after_native_layout() {
     time::{Duration, Instant},
   };
   let output = tempfile::tempdir().unwrap();
-  let app = serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"commonjs":false,"code":"__apps.app.whenReady().then(()=>{const w=new __apps.BrowserWindow({width:800,height:600});w.loadFile('apps:///index.html');setTimeout(()=>__apps.app.quit(),5000)});"});
+  let app = serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"commonjs":false,"code":"__omapp.app.whenReady().then(()=>{const w=new __omapp.BrowserWindow({width:800,height:600});w.loadFile('omapp:///index.html');setTimeout(()=>__omapp.app.quit(),5000)});"});
   let files = bbtree::unsync::BBTreeMap::from_iter([
-        ("app.js".to_owned(), format!("$appsDefine({app});")),
+        ("app.js".to_owned(), format!("$omappDefine({app});")),
         ("index.html".to_owned(), "<html><body><script type='module'>const frame=document.createElement('iframe');frame.setAttribute('srcdoc','<h1>Native iframe</h1>');frame.style.width='600px';frame.style.height='150px';frame.addEventListener('load',()=>console.log('IFRAME_NATIVE_LOAD',frame.getBoundingClientRect().width,frame.getBoundingClientRect().height));document.body.append(frame);</script></body></html>".to_owned()),
     ]);
-  apps_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg(output.path())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -142,20 +146,20 @@ fn page_error_survives_and_native_window_runs_finalizers() {
     time::{Duration, Instant},
   };
   let output = tempfile::tempdir().unwrap();
-  let main = "__apps.app.whenReady().then(()=>{const w=new __apps.BrowserWindow();__apps.ipcMain.on('probe',(_,native)=>{if(w.isDestroyed()||native<1000)throw Error('GUI cleanup failed');console.log('GUI_PROBE',native);__apps.app.quit()});w.loadFile('apps:///index.html');setTimeout(()=>__apps.app.quit(),5000)})";
-  let page = r#"<script type='preload'>__apps.contextBridge.exposeInMainWorld('probe',{done:a=>__apps.ipcRenderer.send('probe',a)})</script><script>throw Error('page failure')</script><script>let native=0,turns=0;const registry=new FinalizationRegistry(()=>native++);const timer=setInterval(()=>{for(let i=0;i<10000;i++){const object={data:'x'.repeat(100)};registry.register(object,i)}if(++turns===40){clearInterval(timer);setTimeout(()=>probe.done(native),100)}},10)</script>"#;
+  let main = "__omapp.app.whenReady().then(()=>{const w=new __omapp.BrowserWindow();__omapp.ipcMain.on('probe',(_,native)=>{if(w.isDestroyed()||native<1000)throw Error('GUI cleanup failed');console.log('GUI_PROBE',native);__omapp.app.quit()});w.loadFile('omapp:///index.html');setTimeout(()=>__omapp.app.quit(),5000)})";
+  let page = r#"<script type='preload'>__omapp.contextBridge.exposeInMainWorld('probe',{done:a=>__omapp.ipcRenderer.send('probe',a)})</script><script>throw Error('page failure')</script><script>let native=0,turns=0;const registry=new FinalizationRegistry(()=>native++);const timer=setInterval(()=>{for(let i=0;i<10000;i++){const object={data:'x'.repeat(100)};registry.register(object,i)}if(++turns===40){clearInterval(timer);setTimeout(()=>probe.done(native),100)}},10)</script>"#;
   let files = bbtree::unsync::BBTreeMap::from_iter([
     (
       "app.js".to_owned(),
       format!(
-        "$appsDefine({});",
+        "$omappDefine({});",
         serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main})
       ),
     ),
     ("index.html".to_owned(), page.to_owned()),
   ]);
-  apps_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
-  let mut child = Command::new(env!("CARGO_BIN_EXE_apps-runtime"))
+  omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg(output.path())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())

@@ -1,4 +1,4 @@
-globalThis.__appsNet = (call, EventEmitter, streams, Buffer, { decode }) => {
+globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }) => {
   const sockets = new Map(), servers = new Map();
   const fail = (code, message, Type = TypeError) => Object.assign(new Type(message), { code });
   const port = (value, name = 'Port') => {
@@ -12,7 +12,7 @@ globalThis.__appsNet = (call, EventEmitter, streams, Buffer, { decode }) => {
     const options = first !== null && typeof first === 'object' ? { ...first } : pipe(first) ? { path: first } : { port: first, ...(typeof second === 'string' ? { host: second } : {}) };
     return [options, callback];
   };
-  const errno = code => { const value = globalThis.__apps?.os.constants.errno[code]; return value === undefined ? undefined : -value; };
+  const errno = code => { const value = globalThis.__omapp?.os.constants.errno[code]; return value === undefined ? undefined : -value; };
   const descriptions = { EADDRINUSE: 'address already in use', EADDRNOTAVAIL: 'address not available', EACCES: 'permission denied' };
   const failure = event => {
     if (event.alert) return Object.assign(new Error(`SSL alert number ${event.alert}`), { code: 'ERR_SSL_' + ({ 40: 'SSLV3_ALERT_HANDSHAKE_FAILURE', 42: 'SSLV3_ALERT_BAD_CERTIFICATE', 46: 'SSLV3_ALERT_CERTIFICATE_UNKNOWN', 48: 'TLSV1_ALERT_UNKNOWN_CA', 70: 'TLSV1_ALERT_PROTOCOL_VERSION', 80: 'TLSV1_ALERT_INTERNAL_ERROR', 112: 'TLSV1_UNRECOGNIZED_NAME', 116: 'TLSV13_ALERT_CERTIFICATE_REQUIRED', 120: 'TLSV1_ALERT_NO_APPLICATION_PROTOCOL' }[event.alert] ?? 'TLS_ALERT_' + event.alert) });

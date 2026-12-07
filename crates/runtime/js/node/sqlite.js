@@ -1,4 +1,4 @@
-globalThis.__appsSQLite = native => {
+globalThis.__omappSQLite = native => {
   const token = {};
   const databases = new WeakMap(), authorizers = new Map();
   let authorizing = false;
@@ -13,7 +13,7 @@ globalThis.__appsSQLite = native => {
   };
   const fail = (Type, code, message) => Object.assign(new Type(message), { code });
   const open = database => { if (!database.isOpen) throw fail(Error, 'ERR_INVALID_STATE', 'database is not open'); };
-  globalThis.__appsSqliteAuthorize = (id, action, args) => {
+  globalThis.__omappSqliteAuthorize = (id, action, args) => {
     const callback = authorizers.get(id);
     if (!callback) return 0;
     authorizing = true;

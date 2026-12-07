@@ -26,7 +26,7 @@ fn main() {
   std::process::exit(match result {
     Ok(code) => code,
     Err(error) => {
-      eprintln!("apps: {error:#}");
+      eprintln!("omapp: {error:#}");
       1
     }
   });
@@ -50,13 +50,16 @@ fn run_cli() -> Result<i32> {
         .is_some_and(|arg| matches!(arg.as_str(), "--help" | "-h"))
   {
     println!(
-      "apps {}\n\napps run [entry] [--watch|-W] [--devtools|-D] [--enable-devtools-mcp] [--devtools-mcp-port <port>] [--] [app arguments]\napps build [entry] [--out-dir <directory>] [--platform <macos|linux|windows>] [--arch <x64|arm64>] [--bytecode|--no-bytecode] [--aot] [--sourcemap]\napps skill\n\nRun and build default to main in package.json, then index.ts, index.mts, index.mjs or index.js. Watching is off by default. Apps with type rust use Cargo for their main executable.\nOther arguments after the entry, and all arguments after --, go to the app in process.argv.\n--watch, -W       Restart when main code changes, and reload pages when only page code changes.\n--devtools, -D    Open Developer Tools.\n--enable-devtools-mcp       Serve devtools to agents at the printed URL, http://127.0.0.1:<port>/<token>, over plain HTTP and MCP (<URL>/mcp).\n--devtools-mcp-port <port>  Port of the devtools server. Default 19876, 0 picks a free port.\nCmd+Alt+I, F12    Show or hide Developer Tools. As in Chrome, Cmd+Alt+J opens the console and Cmd+Shift+C picks an element. Ctrl+Shift+I, J and C on Windows and Linux.\nCmd+Alt+F         Show or hide the FPS HUD of a window. Ctrl+Alt+F on Windows and Linux.\n--no-bytecode     Don't pack the bytecode of the app's scripts and of the runtime. Builds for this machine pack it by default, so the app starts faster and uses less memory.\n--bytecode        Pack the bytecode, and fail when this machine can't make it for the target.\n--aot             Compile the app's modules to native code in app.dylib (macOS arm64) or app.so (Linux). Ignored with the jsExecute or httpImport feature.\n--sourcemap       Write a source map for each script of the app, like app.js.map, to the output directory.\napps skill        Print the agent skill that explains the devtools server.\n\nPlatform and architecture default to this machine. Explicit targets use dist/<platform>-<arch>.\nSet APPS_RUNTIME to a matching runtime executable.\nBun JavaScriptCore is bundled with every app. Set APPS_JSC_LIBRARY to a matching shared library.",
+      "omapp {}\n\nThe npm package also installs this command as oma.\n\nomapp run [entry] [--watch|-W] [--devtools|-D] [--enable-devtools-mcp] [--devtools-mcp-port <port>] [--] [app arguments]\nomapp build [entry] [--out-dir <directory>] [--platform <macos|linux|windows>] [--arch <x64|arm64>] [--bytecode|--no-bytecode] [--aot] [--sourcemap]\nomapp skill\n\nRun and build default to main in package.json, then index.ts, index.mts, index.mjs or index.js. Watching is off by default. Apps with type rust use Cargo for their main executable.\nOther arguments after the entry, and all arguments after --, go to the app in process.argv.\n--watch, -W       Restart when main code changes, and reload pages when only page code changes.\n--devtools, -D    Open Developer Tools.\n--enable-devtools-mcp       Serve devtools to agents at the printed URL, http://127.0.0.1:<port>/<token>, over plain HTTP and MCP (<URL>/mcp).\n--devtools-mcp-port <port>  Port of the devtools server. Default 19876, 0 picks a free port.\nCmd+Alt+I, F12    Show or hide Developer Tools. As in Chrome, Cmd+Alt+J opens the console and Cmd+Shift+C picks an element. Ctrl+Shift+I, J and C on Windows and Linux.\nCmd+Alt+F         Show or hide the FPS HUD of a window. Ctrl+Alt+F on Windows and Linux.\n--no-bytecode     Don't pack the bytecode of the app's scripts and of the runtime. Builds for this machine pack it by default, so the app starts faster and uses less memory.\n--bytecode        Pack the bytecode, and fail when this machine can't make it for the target.\n--aot             Compile the app's modules to native code in app.dylib (macOS arm64) or app.so (Linux). Ignored with the jsExecute or httpImport feature.\n--sourcemap       Write a source map for each script of the app, like app.js.map, to the output directory.\nomapp skill        Print the agent skill that explains the devtools server.\n\nPlatform and architecture default to this machine. Explicit targets use dist/<platform>-<arch>.\nSet OMAPP_RUNTIME to a matching runtime executable.\nBun JavaScriptCore is bundled with every app. Set OMAPP_JSC_LIBRARY to a matching shared library.",
       env!("CARGO_PKG_VERSION")
     );
     return Ok(0);
   }
   if command == "skill" {
-    print!("{}", include_str!("../../../skills/apps-devtools/SKILL.md"));
+    print!(
+      "{}",
+      include_str!("../../../skills/omapp-devtools/SKILL.md")
+    );
     return Ok(0);
   }
   if command == "--version" {
@@ -168,24 +171,24 @@ fn run_cli() -> Result<i32> {
     .as_deref()
     .or_else(|| entry.parent())
     .context("Missing project directory")?;
-  let runtime = if let Some(path) = std::env::var_os("APPS_RUNTIME") {
+  let runtime = if let Some(path) = std::env::var_os("OMAPP_RUNTIME") {
     PathBuf::from(path)
   } else if rust.is_some() && target == host {
     std::env::current_exe()?
   } else {
     ensure!(
       target == host,
-      "Set APPS_RUNTIME to an apps-runtime executable built for {}-{}",
+      "Set OMAPP_RUNTIME to an omapp-runtime executable built for {}-{}",
       target.platform,
       target.arch
     );
-    // npm links `apps` to this file, and macOS reports the link path.
+    // npm links `omapp` to this file, and macOS reports the link path.
     std::env::current_exe()?
       .canonicalize()?
       .with_file_name(if target.platform == "windows" {
-        "apps-runtime.exe"
+        "omapp-runtime.exe"
       } else {
-        "apps-runtime"
+        "omapp-runtime"
       })
   };
   match command.as_str() {

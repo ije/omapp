@@ -4,8 +4,8 @@
   "private": true,
   "main": "main.ts",
   "scripts": {
-    "dev": "apps run --watch",
-    "build": "apps build"
+    "dev": "omapp run --watch",
+    "build": "omapp build"
   },
   "imports": {
     "shiki": "./shiki.ts",

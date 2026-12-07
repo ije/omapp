@@ -4,14 +4,14 @@
     for (const mode of ['default', 'custom', 'removed']) {
       const calls = [];
       let events = [];
-      const shell = __appsNativeShell((...args) => { calls.push(args); return args[0] === 'native.poll' ? events.splice(0) : null; }, __apps.events.EventEmitter);
-      const app = new __apps.events.EventEmitter();
+      const shell = __omappNativeShell((...args) => { calls.push(args); return args[0] === 'native.poll' ? events.splice(0) : null; }, __omapp.events.EventEmitter);
+      const app = new __omapp.events.EventEmitter();
       Object.assign(app, { getName: () => 'Menu Test', isReady: () => false, isPackaged: packaged });
       shell.bindApp(app, 'menu-test');
       const custom = shell.Menu.buildFromTemplate([{ label: 'Custom', submenu: [{ label: 'Copy', role: 'copy' }] }]);
       if (mode !== 'default') shell.Menu.setApplicationMenu(mode === 'custom' ? custom : null);
       assert(calls.length === 0, 'Menus set before startup must wait for the native app');
-      __appsInitMenu();
+      __omappInitMenu();
       assert(calls.length === 1 && calls[0][0] === 'native.menu.set', 'Install the menu once at startup');
       const menu = shell.Menu.getApplicationMenu();
       if (mode === 'removed') assert(menu === null && calls[0][1] === null, 'Respect explicit menu removal');
@@ -23,7 +23,7 @@
         assert(menu.items[3].submenu.items.some(item => item.role === 'toggleDevTools') === !packaged, 'Developer Tools are only available in development');
         if (!packaged) globalThis.menuTemplate = calls[0][1];
       }
-      __appsInitMenu();
+      __omappInitMenu();
       shell.poll();
       assert(calls.length === 1, 'Native menu roles do not need polling or repeated setup');
       shell.Menu.setApplicationMenu(custom);
@@ -38,8 +38,8 @@
     }
   }
   const calls = [], events = [];
-  const shell = __appsNativeShell((...args) => { calls.push(args); return args[0] === 'native.poll' ? events.splice(0) : null; }, __apps.events.EventEmitter);
-  const app = Object.assign(new __apps.events.EventEmitter(), { getName: () => 'Roles', isReady: () => true, isPackaged: false });
+  const shell = __omappNativeShell((...args) => { calls.push(args); return args[0] === 'native.poll' ? events.splice(0) : null; }, __omapp.events.EventEmitter);
+  const app = Object.assign(new __omapp.events.EventEmitter(), { getName: () => 'Roles', isReady: () => true, isPackaged: false });
   const reloads = [], window = { webContents: { reload: () => reloads.push('reload') } };
   shell.bindApp(app, 'roles', () => window);
   const { Menu, MenuItem } = shell;

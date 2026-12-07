@@ -81,6 +81,6 @@ globalThis.testStep = 'start';
   assert(beacons.some(item => item.body.join() === '0,255' && item.header.toLowerCase().includes('content-type: application/octet-stream')), 'beacon binary data and MIME type');
   assert(beacons.some(item => new TextDecoder().decode(new Uint8Array(item.body)) === 'q=a+b'), 'beacon form data');
   testStep = 'idle';
-  const idle = await fetch(base + '/json'); assert(__appsDelay() === -1, 'unread responses should not keep polling'); await idle.body.cancel();
+  const idle = await fetch(base + '/json'); assert(__omappDelay() === -1, 'unread responses should not keep polling'); await idle.body.cancel();
   testResult = 'ok';
 })().catch(error => { testResult = testStep + ': ' + error + '\n' + error.stack; });

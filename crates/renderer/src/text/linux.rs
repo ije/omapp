@@ -73,7 +73,7 @@ impl Default for TextSystem {
     static SCAN: Once = Once::new();
     SCAN.call_once(|| {
       let _ = std::thread::Builder::new()
-        .name("apps-fonts".into())
+        .name("omapp-fonts".into())
         .spawn(|| LazyLock::force(&INSTALLED));
     });
     Self(RefCell::new(Shelf {

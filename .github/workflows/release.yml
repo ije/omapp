@@ -38,19 +38,19 @@ jobs:
       - run: bash scripts/build-npm.sh "${GITHUB_REF_NAME#v}"
       # A broken package must not reach npm: the packed CLI must start and build an app from the packed files.
       - run: |
-          bin=packages/apps-${{ matrix.target }}/bin
-          "$bin/apps" --version
-          "$bin/apps" build examples/serve/main.ts --out-dir target/smoke
+          bin=packages/omapp-${{ matrix.target }}/bin
+          "$bin/omapp" --version
+          "$bin/omapp" build examples/serve/main.ts --out-dir target/smoke
       # The packed runtime must also start that app. CI doesn't run --check on Windows yet, so it is left out there.
       - if: runner.os != 'Windows'
-        run: packages/apps-${{ matrix.target }}/bin/apps-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
+        run: packages/omapp-${{ matrix.target }}/bin/omapp-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
       # The packed AOT libraries must compile that app.
       - if: matrix.aot
-        run: packages/apps-${{ matrix.target }}/bin/apps build examples/serve/main.ts --aot --out-dir target/smoke-aot
+        run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
       - run: |
           mkdir npm
-          npm pack ./packages/apps-${{ matrix.target }} --pack-destination npm
-          [[ ${{ matrix.target }} != linux-x64 ]] || npm pack ./packages/apps --pack-destination npm
+          npm pack ./packages/omapp-${{ matrix.target }} --pack-destination npm
+          [[ ${{ matrix.target }} != linux-x64 ]] || npm pack ./packages/omapp --pack-destination npm
       - uses: actions/upload-artifact@v7
         with:
           name: npm-${{ matrix.target }}
@@ -69,11 +69,11 @@ jobs:
         with:
           path: npm
           merge-multiple: true
-      # Publish platform packages before @pierre/apps references them.
+      # Publish platform packages before omapp references them.
       - run: |
           tag=
           [[ $GITHUB_REF_NAME == *-* ]] && tag=--tag=next
-          for file in npm/pierre-apps-{darwin,linux,win32}-*.tgz npm/pierre-apps-[0-9]*.tgz; do
+          for file in npm/omapp-{darwin,linux,win32}-*.tgz npm/omapp-[0-9]*.tgz; do
             spec=$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
             if npm view "$spec" version >/dev/null 2>&1; then echo "$spec is already published"; continue; fi
             npm publish "$file" --access public $tag

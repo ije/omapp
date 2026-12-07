@@ -72,7 +72,7 @@ impl Builder {
         id,
         Module {
           code: format!(
-            "module.exports=globalThis.__appsLoadAddon({});",
+            "module.exports=globalThis.__omappLoadAddon({});",
             json!(name)
           ),
           commonjs: true,
@@ -141,16 +141,16 @@ impl Builder {
         let args = json!({"filename": path.to_string_lossy(), "content": content});
         loaders
           .engine
-          .call("__appsLoad", &[&index.to_string(), &args.to_string()])?;
+          .call("__omappLoad", &[&index.to_string(), &args.to_string()])?;
         let mut delay = 0;
         let result = loop {
-          let result = loaders.engine.call("__appsLoaded", &[])?;
+          let result = loaders.engine.call("__omappLoaded", &[])?;
           if result != "undefined" {
             break result;
           }
           if delay < 0 {
             ensure!(
-              loaders.engine.call("__appsAlive", &[])? == "true",
+              loaders.engine.call("__omappAlive", &[])? == "true",
               "load() did not settle"
             );
             let _ = loaders.woken.recv();
@@ -201,17 +201,17 @@ impl Builder {
         }
         "css" if self.realm == Realm::Renderer => {
           let text = json!(css(&path, None, &mut Vec::new(), &self.shared)?);
-          // `apps run` finds the sheets of a page in this code, to swap their text.
+          // `omapp run` finds the sheets of a page in this code, to swap their text.
           if !self.shared.production {
             self.requests = outer;
             self.define(
               id,
               Module {
                 code: format!(
-                  "const $appsDefault=$appsImport.style({});",
+                  "const $omappDefault=$omappImport.style({});",
                   json!([path.to_string_lossy(), text])
                 ),
-                exports: vec![("default".into(), Export::Local("$appsDefault".into()))],
+                exports: vec![("default".into(), Export::Local("$omappDefault".into()))],
                 linked: true,
                 ..Module::default()
               },
@@ -232,7 +232,7 @@ impl Builder {
           )
         }
         _ if let Some(name) = self.shared.asset_name(&path) => {
-          format!("export default {};", json!(format!("apps:///{name}")))
+          format!("export default {};", json!(format!("omapp:///{name}")))
         }
         "cjs" | "cts" if !dependency => bail!(
           "CommonJS is only supported in npm packages: {}",
@@ -260,7 +260,7 @@ impl Builder {
       && !dependency
       && self
         .shared
-        .enabled(apps_runtime::bundle::Feature::ReactCompiler);
+        .enabled(omapp_runtime::bundle::Feature::ReactCompiler);
     let semantic = SemanticBuilder::new()
       .with_check_syntax_error(true)
       .with_enum_eval(true)
@@ -303,8 +303,8 @@ impl Builder {
         .map(|name| name.as_str()),
     ) {
       ensure!(
-        !name.starts_with("$apps") && !matches!(name, "$scope" | "$out"),
-        "Reserved apps identifier: {name}"
+        !name.starts_with("$omapp") && !matches!(name, "$scope" | "$out"),
+        "Reserved omapp identifier: {name}"
       );
     }
     let types: Vec<_> = program
@@ -377,7 +377,7 @@ impl Builder {
       views: Vec::new(),
       resolved: serde_json::Map::new(),
       error: None,
-      webview: (!in_packages(&path) && !path.to_string_lossy().starts_with("apps:"))
+      webview: (!in_packages(&path) && !path.to_string_lossy().starts_with("omapp:"))
         .then_some(false),
     };
     for statement in &program.body {
@@ -438,7 +438,7 @@ impl Builder {
             defers.push(dep);
             for specifier in import.unbox().specifiers.into_iter().flatten() {
               let code = allocator.alloc_str(&format!(
-                "const {}=$appsImport.defer({dep});",
+                "const {}=$omappImport.defer({dep});",
                 specifier.local().name
               ));
               let parsed = Parser::new(&allocator, code, SourceType::mjs()).parse();
@@ -461,7 +461,7 @@ impl Builder {
               ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
                 let name = specifier.imported.name().to_string();
                 ensure!(
-                  !matches!(source.as_str(), "electron" | "@pierre/apps")
+                  !matches!(source.as_str(), "electron" | "omapp")
                     || ELECTRON.contains(&name.as_str()),
                   "{source}.{name} is not supported (imported in {})",
                   path.display()
@@ -534,10 +534,10 @@ impl Builder {
             name: "*".into(),
           });
           for specifier in &export.specifiers {
-            let local = format!("$appsRe{}", imports.len());
+            let local = format!("$omappRe{}", imports.len());
             let name = specifier.local.name().to_string();
             ensure!(
-              !matches!(source.as_str(), "electron" | "@pierre/apps")
+              !matches!(source.as_str(), "electron" | "omapp")
                 || name == "default"
                 || ELECTRON.contains(&name.as_str()),
               "{source}.{name} is not supported (exported in {})",
@@ -558,7 +558,7 @@ impl Builder {
         }
         (Statement::ExportAllDeclaration(export), Some((dep, _))) => {
           if let Some(name) = &export.exported {
-            let local = format!("$appsRe{}", imports.len());
+            let local = format!("$omappRe{}", imports.len());
             let value = if linked {
               Export::Reexport(dep, "*".into())
             } else {
@@ -579,7 +579,7 @@ impl Builder {
           let expression = match export.unbox().declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(mut function) => {
               if function.id.is_none() {
-                function.id = Some(BindingIdentifier::new(span, "$appsDefault", &ast));
+                function.id = Some(BindingIdentifier::new(span, "$omappDefault", &ast));
               }
               exports.push((
                 "default".into(),
@@ -590,7 +590,7 @@ impl Builder {
             }
             ExportDefaultDeclarationKind::ClassDeclaration(mut class) => {
               if class.id.is_none() {
-                class.id = Some(BindingIdentifier::new(span, "$appsDefault", &ast));
+                class.id = Some(BindingIdentifier::new(span, "$omappDefault", &ast));
               }
               exports.push((
                 "default".into(),
@@ -601,7 +601,7 @@ impl Builder {
             }
             declaration => declaration.into_expression(),
           };
-          exports.push(("default".into(), Export::Local("$appsDefault".into())));
+          exports.push(("default".into(), Export::Local("$omappDefault".into())));
           body.push(Statement::new_variable_declaration(
             span,
             VariableDeclarationKind::Const,
@@ -610,7 +610,7 @@ impl Builder {
                 span,
                 BindingPattern::BindingIdentifier(BindingIdentifier::boxed(
                   span,
-                  "$appsDefault",
+                  "$omappDefault",
                   &ast,
                 )),
                 None,
@@ -693,7 +693,7 @@ impl Builder {
       asynchronous,
       builtin: path
         .to_str()
-        .and_then(|path| path.strip_prefix("apps:"))
+        .and_then(|path| path.strip_prefix("omapp:"))
         .is_some_and(|specifier| specifier.starts_with("node:") || PACKAGES.contains(&specifier)),
       ..Module::default()
     };
@@ -803,7 +803,7 @@ impl<'a> Linker<'a, '_> {
   fn page(&mut self, target: PathBuf) -> Result<&'a str> {
     self.cacheable = false;
     let name = self.builder.shared.page(target)?;
-    Ok(self.allocator.alloc_str(&format!("apps:///{name}")))
+    Ok(self.allocator.alloc_str(&format!("omapp:///{name}")))
   }
 
   fn global(&self, ident: &IdentifierReference<'a>) -> bool {
@@ -1162,7 +1162,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let index = self.builder.script_chunk(path)?;
         let value = self
           .allocator
-          .alloc_str(&format!("apps:///script-{index}.js"));
+          .alloc_str(&format!("omapp:///script-{index}.js"));
         arguments[0] = Expression::new_string_literal(source.span(), value, None, &self.ast).into();
       }
       fn named<'e, 'a>(
@@ -1209,7 +1209,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             let index = self.builder.shared.chunk(path, Realm::Preload)?;
             let value = self
               .allocator
-              .alloc_str(&format!("apps:///script-{index}.js"));
+              .alloc_str(&format!("omapp:///script-{index}.js"));
             *preload = Expression::new_string_literal(preload.span(), value, None, &self.ast);
           }
           Some((Err(error), path)) if app => {
@@ -1217,10 +1217,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           }
           None
             if app
-              && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("apps:///")) =>
+              && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("omapp:///")) =>
           {
             eprintln!(
-              "apps: warning: the build can't read the webPreferences.preload path in {}, so it does not run",
+              "omapp: warning: the build can't read the webPreferences.preload path in {}, so it does not run",
               self.path.display()
             )
           }
@@ -1317,7 +1317,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             self.path.to_string_lossy().trim_end_matches('#').to_owned()
           } else if self.builder.shared.production {
             let relative = self.builder.shared.app_name(self.path)?;
-            let mut url = String::from("apps:///");
+            let mut url = String::from("omapp:///");
             for &byte in relative.as_os_str().as_encoded_bytes() {
               match byte {
                 b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -1345,10 +1345,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               "void 0".to_owned()
             }
             "filename" => {
-              format!("globalThis.__apps.url.fileURLToPath({})", json!(url))
+              format!("globalThis.__omapp.url.fileURLToPath({})", json!(url))
             }
             _ => format!(
-              "globalThis.__apps.path.dirname(globalThis.__apps.url.fileURLToPath({}))",
+              "globalThis.__omapp.path.dirname(globalThis.__omapp.url.fileURLToPath({}))",
               json!(url)
             ),
           };
@@ -1404,7 +1404,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           let index = self.builder.script_chunk(target)?;
           let value = self
             .allocator
-            .alloc_str(&format!("apps:///script-{index}.js"));
+            .alloc_str(&format!("omapp:///script-{index}.js"));
           *expression = Expression::new_string_literal(span, value, None, &self.ast);
           return Ok(());
         }
@@ -1469,7 +1469,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       {
         self.cacheable = false;
         if let Ok((path, None)) = self.builder.locate(self.folder, specifier, true)
-          && !path.as_os_str().as_encoded_bytes().starts_with(b"apps:")
+          && !path.as_os_str().as_encoded_bytes().starts_with(b"omapp:")
         {
           let path = self.builder.runtime_path(&path)?;
           self.resolved.insert(specifier.to_owned(), path.into());
@@ -1503,7 +1503,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
                   Some(Expression::StringLiteral(kind)) if kind.value.as_str() == Some("text")
               );
               Some((
-                "$appsImport",
+                "$omappImport",
                 self.allocator.alloc_str(&attributed(specifier, text)),
               ))
             }
@@ -1514,8 +1514,8 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               } else {
                 "jsExecute or httpImport"
               };
-              let enabled = shared.enabled(apps_runtime::bundle::Feature::JsExecute)
-                || (!data && shared.enabled(apps_runtime::bundle::Feature::HttpImport));
+              let enabled = shared.enabled(omapp_runtime::bundle::Feature::JsExecute)
+                || (!data && shared.enabled(omapp_runtime::bundle::Feature::HttpImport));
               // Unresolved imports in node_modules fail at run time, so unused paths do not
               // break the build.
               if !enabled && in_packages(self.path) {
@@ -1544,7 +1544,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             [Argument::StringLiteral(specifier)] => specifier
               .value
               .as_str()
-              .map(|specifier| ("$appsRequire", specifier)),
+              .map(|specifier| ("$omappRequire", specifier)),
             _ => None,
           }
         }
@@ -1564,7 +1564,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               [Argument::StringLiteral(specifier)] => specifier
                 .value
                 .as_str()
-                .map(|specifier| ("$appsRequire", specifier)),
+                .map(|specifier| ("$omappRequire", specifier)),
               _ => None,
             }
           }
@@ -1578,7 +1578,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       if let Some((name, specifier)) = import {
         let base = self.folder;
         // Unresolved require() calls throw MODULE_NOT_FOUND at run time, like esbuild.
-        let dep = if name == "$appsImport" {
+        let dep = if name == "$omappImport" {
           self.builder.resolve(base, specifier, false)?
         } else if let Ok((path, inline)) = self.builder.locate(base, specifier, true) {
           self.builder.visit(path, inline)?
@@ -1590,11 +1590,11 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         self.builder.requests.push((
           base.to_owned(),
           specifier.to_owned(),
-          name == "$appsRequire",
+          name == "$omappRequire",
           dep,
         ));
         self.builder.dynamic.insert(dep);
-        if name == "$appsRequire" {
+        if name == "$omappRequire" {
           &mut self.required
         } else {
           &mut self.imported

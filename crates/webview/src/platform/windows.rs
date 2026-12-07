@@ -102,7 +102,7 @@ impl Window {
       let class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance.into(),
-        lpszClassName: w!("AppsSystemWebView"),
+        lpszClassName: w!("OmappSystemWebView"),
         hCursor: LoadCursorW(None, IDC_ARROW)?,
         ..Default::default()
       };

@@ -49,11 +49,11 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api.terminator());
   let _clear = Clear(job.running.clone());
-  engine.eval("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'localStorage', 'sessionStorage']) delete globalThis[name]; globalThis.self=globalThis;", "apps:worker-scope")?;
+  engine.eval("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'localStorage', 'sessionStorage']) delete globalThis[name]; globalThis.self=globalThis;", "omapp:worker-scope")?;
   if job.native {
     engine.eval(
-      "globalThis.require = globalThis.__apps.module.createRequire(); globalThis.onmessage = null;",
-      "apps:worker-modules",
+      "globalThis.require = globalThis.__omapp.module.createRequire(); globalThis.onmessage = null;",
+      "omapp:worker-modules",
     )?;
   }
   job.online();
@@ -86,17 +86,17 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
                   items.resize(2, Value::Null);
                   items.push(
                     (0..buffers.len())
-                      .map(|index| json!({"$appsBytes": index}))
+                      .map(|index| json!({"$omappBytes": index}))
                       .collect(),
                   );
                 }
-                engine.deliver("__appsWorkerReceive", Payload { value, buffers })?;
+                engine.deliver("__omappWorkerReceive", Payload { value, buffers })?;
               }
               Value::Number(port) => {
-                engine.call("__appsWorkerConnect", &[&port.to_string()])?;
+                engine.call("__omappWorkerConnect", &[&port.to_string()])?;
               }
               Value::Null if message.value[1].is_u64() => {
-                engine.call("__appsWorkerDisconnect", &[&port.to_string()])?;
+                engine.call("__omappWorkerDisconnect", &[&port.to_string()])?;
               }
               _ => {}
             }

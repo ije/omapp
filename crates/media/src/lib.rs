@@ -64,7 +64,7 @@ const FRAMES: usize = 3;
 static HOST: OnceLock<Host> = OnceLock::new();
 
 fn host() -> &'static Host {
-  HOST.get().expect("apps_media_new sets the host")
+  HOST.get().expect("omapp_media_new sets the host")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -101,7 +101,7 @@ unsafe impl Send for Pixels {}
 impl Drop for Pixels {
   fn drop(&mut self) {
     match self.surface {
-      Some(surface) => unsafe { apps_ffmpeg_release(surface.handle) },
+      Some(surface) => unsafe { omapp_ffmpeg_release(surface.handle) },
       None => (host().free)(self.bytes, self.width as usize * self.height as usize * 4),
     }
   }
@@ -118,7 +118,7 @@ struct Info {
 
 #[cfg(all(ffmpeg, not(test)))]
 unsafe extern "C" {
-  fn apps_ffmpeg_open(
+  fn omapp_ffmpeg_open(
     path: *const c_char,
     data: *const u8,
     size: i64,
@@ -129,7 +129,7 @@ unsafe extern "C" {
     error: *mut c_char,
     error_size: c_int,
   ) -> *mut c_void;
-  fn apps_ffmpeg_next(
+  fn omapp_ffmpeg_next(
     media: *mut c_void,
     want: c_int,
     time: *mut f64,
@@ -138,13 +138,13 @@ unsafe extern "C" {
     samples: *mut *const f32,
     count: *mut c_int,
   ) -> c_int;
-  fn apps_ffmpeg_pixels(media: *mut c_void, pixels: *mut u8) -> c_int;
-  fn apps_ffmpeg_surface(media: *mut c_void, surface: *mut Surface) -> c_int;
-  fn apps_ffmpeg_read(handle: *mut c_void, width: c_int, height: c_int, pixels: *mut u8) -> c_int;
-  fn apps_ffmpeg_release(handle: *mut c_void);
-  fn apps_ffmpeg_seek(media: *mut c_void, time: f64) -> c_int;
-  fn apps_ffmpeg_speed(media: *mut c_void, speed: f64);
-  fn apps_ffmpeg_close(media: *mut c_void);
+  fn omapp_ffmpeg_pixels(media: *mut c_void, pixels: *mut u8) -> c_int;
+  fn omapp_ffmpeg_surface(media: *mut c_void, surface: *mut Surface) -> c_int;
+  fn omapp_ffmpeg_read(handle: *mut c_void, width: c_int, height: c_int, pixels: *mut u8) -> c_int;
+  fn omapp_ffmpeg_release(handle: *mut c_void);
+  fn omapp_ffmpeg_seek(media: *mut c_void, time: f64) -> c_int;
+  fn omapp_ffmpeg_speed(media: *mut c_void, speed: f64);
+  fn omapp_ffmpeg_close(media: *mut c_void);
 }
 
 // Decodes PCM WAV files in place of `native/ffmpeg.c`, with the same functions, in builds without FFmpeg.
@@ -300,7 +300,7 @@ mod wave {
   }
 
   #[allow(clippy::too_many_arguments)]
-  pub unsafe fn apps_ffmpeg_open(
+  pub unsafe fn omapp_ffmpeg_open(
     path: *const c_char,
     data: *const u8,
     size: i64,
@@ -319,7 +319,7 @@ mod wave {
         .and_then(|path| std::fs::File::open(path).map_err(|error| error.to_string()))
         .map(|file| open(file, rate, channels))
     } else {
-      // The caller keeps the bytes until `apps_ffmpeg_close`.
+      // The caller keeps the bytes until `omapp_ffmpeg_close`.
       let bytes = unsafe { std::slice::from_raw_parts(data, size as usize) };
       Ok(open(Cursor::new(bytes), rate, channels))
     };
@@ -334,7 +334,7 @@ mod wave {
                 };
                 return Box::into_raw(Box::new(wave)).cast();
             }
-            Ok(None) if env!("CARGO_PKG_NAME") == "apps-media" => {
+            Ok(None) if env!("CARGO_PKG_NAME") == "omapp-media" => {
                 "FFmpeg is missing from this build, so only PCM WAV files play. Run bash scripts/build-ffmpeg.sh".into()
             }
             Ok(None) => {
@@ -350,7 +350,7 @@ mod wave {
     std::ptr::null_mut()
   }
 
-  pub unsafe fn apps_ffmpeg_next(
+  pub unsafe fn omapp_ffmpeg_next(
     media: *mut c_void,
     want: c_int,
     time: *mut f64,
@@ -378,30 +378,30 @@ mod wave {
     }
   }
 
-  pub unsafe fn apps_ffmpeg_pixels(_: *mut c_void, _: *mut u8) -> c_int {
+  pub unsafe fn omapp_ffmpeg_pixels(_: *mut c_void, _: *mut u8) -> c_int {
     -1
   }
 
-  pub unsafe fn apps_ffmpeg_surface(_: *mut c_void, _: *mut super::Surface) -> c_int {
+  pub unsafe fn omapp_ffmpeg_surface(_: *mut c_void, _: *mut super::Surface) -> c_int {
     0
   }
 
-  pub unsafe fn apps_ffmpeg_read(_: *mut c_void, _: c_int, _: c_int, _: *mut u8) -> c_int {
+  pub unsafe fn omapp_ffmpeg_read(_: *mut c_void, _: c_int, _: c_int, _: *mut u8) -> c_int {
     -1
   }
 
-  pub unsafe fn apps_ffmpeg_release(_: *mut c_void) {}
+  pub unsafe fn omapp_ffmpeg_release(_: *mut c_void) {}
 
-  pub unsafe fn apps_ffmpeg_seek(media: *mut c_void, time: f64) -> c_int {
+  pub unsafe fn omapp_ffmpeg_seek(media: *mut c_void, time: f64) -> c_int {
     unsafe { &mut *media.cast::<Wave>() }.seek(time);
     0
   }
 
-  pub unsafe fn apps_ffmpeg_speed(media: *mut c_void, speed: f64) {
+  pub unsafe fn omapp_ffmpeg_speed(media: *mut c_void, speed: f64) {
     unsafe { &mut *media.cast::<Wave>() }.speed = speed;
   }
 
-  pub unsafe fn apps_ffmpeg_close(media: *mut c_void) {
+  pub unsafe fn omapp_ffmpeg_close(media: *mut c_void) {
     drop(unsafe { Box::from_raw(media.cast::<Wave>()) });
   }
 }
@@ -646,7 +646,7 @@ fn mixer() -> Option<&'static Mixer> {
       let (control, commands) = mpsc::channel::<bool>();
       // cpal streams are not `Send` on every platform, so one thread owns the stream for the app's life.
       std::thread::Builder::new()
-        .name("apps-audio".into())
+        .name("omapp-audio".into())
         .spawn(move || {
           let stream = (|| -> Result<_, String> {
             let device = cpal::default_host()
@@ -669,7 +669,7 @@ fn mixer() -> Option<&'static Mixer> {
               }
               MIXING.fetch_add(1, SeqCst);
             };
-            let error = |error| eprintln!("apps: audio output: {error}");
+            let error = |error| eprintln!("omapp: audio output: {error}");
             let config = config.config();
             let stream = match format {
               cpal::SampleFormat::F32 => device.build_output_stream(
@@ -728,7 +728,7 @@ fn mixer() -> Option<&'static Mixer> {
               }
             }
             Err(error) => {
-              eprintln!("apps: audio output: {error}");
+              eprintln!("omapp: audio output: {error}");
               let _ = ready.send(None);
             }
           }
@@ -835,7 +835,7 @@ enum Source {
 // The decoder and its progress, kept while the player has no thread.
 struct Decoder {
   media: *mut c_void,
-  // FFmpeg and the WAV reader read the bytes in place, so they live until `apps_ffmpeg_close`.
+  // FFmpeg and the WAV reader read the bytes in place, so they live until `omapp_ffmpeg_close`.
   source: Source,
   waker: Waker,
   duration: f64,
@@ -865,7 +865,7 @@ unsafe impl Send for Decoder {}
 fn spawn(shared: &Arc<Shared>, state: &mut State, work: impl FnOnce(Arc<Shared>) + Send + 'static) {
   let player = shared.clone();
   if let Err(error) = std::thread::Builder::new()
-    .name("apps-media".into())
+    .name("omapp-media".into())
     .spawn(move || work(player))
   {
     state
@@ -887,7 +887,7 @@ fn open(shared: Arc<Shared>, source: Source, video: bool, waker: Waker) {
     Source::Bytes(bytes) => (std::ptr::null(), bytes.as_ptr(), bytes.len() as i64),
   };
   let media = unsafe {
-    apps_ffmpeg_open(
+    omapp_ffmpeg_open(
       path,
       data,
       size,
@@ -996,7 +996,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     if let Some(time) = state.seek.take() {
       generation = state.generation;
       drop(state);
-      unsafe { apps_ffmpeg_seek(media, time) };
+      unsafe { omapp_ffmpeg_seek(media, time) };
       (video_done, audio_done) = (!has_video, !has_audio);
       (audio_end, last_frame, target, skipped) = (time, time - 1. / 30., Some(time), None);
       (blocked, converted) = (0, f64::NEG_INFINITY);
@@ -1005,7 +1005,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     }
     if let Some(value) = state.speed.take() {
       speed = value;
-      unsafe { apps_ffmpeg_speed(media, value) };
+      unsafe { omapp_ffmpeg_speed(media, value) };
     }
     if output.is_none() || sound.unmixed.load(Relaxed) {
       sound.drop_played();
@@ -1038,7 +1038,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       let (mut time, mut width, mut height) = (0., 0, 0);
       let (mut samples, mut count) = (std::ptr::null(), 0);
       let mut kind = unsafe {
-        apps_ffmpeg_next(
+        omapp_ffmpeg_next(
           media,
           want,
           &mut time,
@@ -1073,7 +1073,8 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
           }
           let (width, height) = (width as u32, height as u32);
           let mut surface = std::mem::MaybeUninit::uninit();
-          if (host().surfaces)() && unsafe { apps_ffmpeg_surface(media, surface.as_mut_ptr()) } != 0
+          if (host().surfaces)()
+            && unsafe { omapp_ffmpeg_surface(media, surface.as_mut_ptr()) } != 0
           {
             let frame = Pixels {
               bytes: std::ptr::null_mut(),
@@ -1103,7 +1104,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
             })
           });
           let Some(mut pixels) =
-            pixels.filter(|pixels| unsafe { apps_ffmpeg_pixels(media, pixels.bytes) >= 0 })
+            pixels.filter(|pixels| unsafe { omapp_ffmpeg_pixels(media, pixels.bytes) >= 0 })
           else {
             failures += 1;
             if failures == 3 {
@@ -1238,7 +1239,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         .unwrap_or_else(PoisonError::into_inner),
     );
   }
-  unsafe { apps_ffmpeg_close(media) };
+  unsafe { omapp_ffmpeg_close(media) };
 }
 
 impl Media {
@@ -1255,22 +1256,22 @@ impl Media {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_media_abi() -> u32 {
+pub extern "C" fn omapp_media_abi() -> u32 {
   ABI
 }
 
 /// # Safety
 /// `host` points to a `Host`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_new(host: *const c_void) -> *mut c_void {
+pub unsafe extern "C" fn omapp_media_new(host: *const c_void) -> *mut c_void {
   HOST.get_or_init(|| unsafe { *host.cast::<Host>() });
   Box::into_raw(Box::<Media>::default()).cast()
 }
 
 /// # Safety
-/// `media` comes from `apps_media_new` and is not used again.
+/// `media` comes from `omapp_media_new` and is not used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_free(media: *mut c_void) {
+pub unsafe extern "C" fn omapp_media_free(media: *mut c_void) {
   let mut media = unsafe { Box::from_raw(media.cast::<Media>()) };
   for id in media.players.keys().copied().collect::<Vec<_>>() {
     media.close(id);
@@ -1278,12 +1279,12 @@ pub unsafe extern "C" fn apps_media_free(media: *mut c_void) {
 }
 
 /// Starts to load element `id` from the UTF-8 file path, or from a copy of the bytes when `path` is null.
-/// Its events arrive through `apps_media_poll`.
+/// Its events arrive through `omapp_media_poll`.
 ///
 /// # Safety
-/// `media` comes from `apps_media_new`, and `path` and `bytes` point to `length` bytes.
+/// `media` comes from `omapp_media_new`, and `path` and `bytes` point to `length` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_open(
+pub unsafe extern "C" fn omapp_media_open(
   media: *mut c_void,
   id: u64,
   path: *const u8,
@@ -1320,9 +1321,9 @@ pub unsafe extern "C" fn apps_media_open(
 }
 
 /// # Safety
-/// `media` comes from `apps_media_new`.
+/// `media` comes from `omapp_media_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_control(media: *mut c_void, id: u64, op: u32, value: f64) {
+pub unsafe extern "C" fn omapp_media_control(media: *mut c_void, id: u64, op: u32, value: f64) {
   let media = unsafe { &mut *media.cast::<Media>() };
   let Some(player) = media.players.get_mut(&id) else {
     return;
@@ -1378,18 +1379,18 @@ pub unsafe extern "C" fn apps_media_control(media: *mut c_void, id: u64, op: u32
 }
 
 /// # Safety
-/// `media` comes from `apps_media_new`.
+/// `media` comes from `omapp_media_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_close(media: *mut c_void, id: u64) {
+pub unsafe extern "C" fn omapp_media_close(media: *mut c_void, id: u64) {
   unsafe { &mut *media.cast::<Media>() }.close(id);
 }
 
 /// The current time of element `id` in seconds.
 ///
 /// # Safety
-/// `media` comes from `apps_media_new`.
+/// `media` comes from `omapp_media_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_time(media: *mut c_void, id: u64) -> f64 {
+pub unsafe extern "C" fn omapp_media_time(media: *mut c_void, id: u64) -> f64 {
   let media = unsafe { &*media.cast::<Media>() };
   media
     .players
@@ -1398,12 +1399,12 @@ pub unsafe extern "C" fn apps_media_time(media: *mut c_void, id: u64) -> f64 {
 }
 
 /// Writes the events since the last poll as a JSON array of `[id, kind, ...values]`. Kind `frame` means
-/// that `apps_media_frame` has a new frame for the element.
+/// that `omapp_media_frame` has a new frame for the element.
 ///
 /// # Safety
-/// `media` comes from `apps_media_new`.
+/// `media` comes from `omapp_media_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_poll(media: *mut c_void, out: *mut c_void, alloc: Alloc) {
+pub unsafe extern "C" fn omapp_media_poll(media: *mut c_void, out: *mut c_void, alloc: Alloc) {
   let media = unsafe { &*media.cast::<Media>() };
   let mut json = String::from("[");
   for (id, player) in &media.players {
@@ -1429,9 +1430,9 @@ pub unsafe extern "C" fn apps_media_poll(media: *mut c_void, out: *mut c_void, a
 /// Takes the latest due frame of element `id`. The runtime owns its pixels.
 ///
 /// # Safety
-/// `media` comes from `apps_media_new`, and `frame` points to a `Frame`.
+/// `media` comes from `omapp_media_new`, and `frame` points to a `Frame`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_frame(media: *mut c_void, id: u64, frame: *mut Frame) -> bool {
+pub unsafe extern "C" fn omapp_media_frame(media: *mut c_void, id: u64, frame: *mut Frame) -> bool {
   let media = unsafe { &*media.cast::<Media>() };
   let Some(player) = media.players.get(&id) else {
     return false;
@@ -1472,29 +1473,29 @@ pub unsafe extern "C" fn apps_media_frame(media: *mut c_void, id: u64, frame: *m
 /// # Safety
 /// `handle` comes from a frame and is not released, and `pixels` has `width * height * 4` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_read(
+pub unsafe extern "C" fn omapp_media_read(
   handle: *mut c_void,
   width: u32,
   height: u32,
   pixels: *mut u8,
 ) -> bool {
-  unsafe { apps_ffmpeg_read(handle, width as c_int, height as c_int, pixels) >= 0 }
+  unsafe { omapp_ffmpeg_read(handle, width as c_int, height as c_int, pixels) >= 0 }
 }
 
 /// # Safety
 /// `handle` comes from a frame, and nothing uses it after this.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_release(handle: *mut c_void) {
-  unsafe { apps_ffmpeg_release(handle) }
+pub unsafe extern "C" fn omapp_media_release(handle: *mut c_void) {
+  unsafe { omapp_ffmpeg_release(handle) }
 }
 
-/// Gives the pixels of a frame from `apps_media_frame` back to element `id`, so its next frames reuse
+/// Gives the pixels of a frame from `omapp_media_frame` back to element `id`, so its next frames reuse
 /// them. They are freed when the element is closed or keeps enough buffers.
 ///
 /// # Safety
-/// `media` comes from `apps_media_new`, and `pixels` comes from `apps_media_frame` with its size.
+/// `media` comes from `omapp_media_new`, and `pixels` comes from `omapp_media_frame` with its size.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_media_recycle(
+pub unsafe extern "C" fn omapp_media_recycle(
   media: *mut c_void,
   id: u64,
   pixels: *mut u8,
@@ -1681,7 +1682,7 @@ mod tests {
       (Some(2.5), f64::NAN, 0.),
     ] {
       lock(&shared.state).duration = duration;
-      unsafe { apps_media_control((&raw mut media).cast(), 1, SEEK, value) };
+      unsafe { omapp_media_control((&raw mut media).cast(), 1, SEEK, value) };
       assert_eq!(lock(&shared.state).seek, Some(expected));
       assert_eq!(shared.sound.time().0, expected);
     }
@@ -1710,7 +1711,7 @@ mod tests {
       free,
       surfaces,
     };
-    let media = unsafe { apps_media_new((&raw const host).cast()) };
+    let media = unsafe { omapp_media_new((&raw const host).cast()) };
     // One second fills the ring at any output rate, also 8 kHz mono without an output.
     let data: Vec<u8> = (0..8000).flat_map(|_| 16384i16.to_le_bytes()).collect();
     let mut bytes =
@@ -1719,7 +1720,7 @@ mod tests {
     bytes.extend((data.len() as u32).to_le_bytes());
     bytes.extend(data);
     unsafe {
-      apps_media_open(
+      omapp_media_open(
         media,
         1,
         std::ptr::null(),
@@ -1744,13 +1745,13 @@ mod tests {
     // A paused player starts no thread for frames and controls.
     for _ in 0..100 {
       let mut frame = unsafe { std::mem::zeroed() };
-      assert!(!unsafe { apps_media_frame(media, 1, &mut frame) });
-      unsafe { apps_media_control(media, 1, VOLUME, 0.5) };
+      assert!(!unsafe { omapp_media_frame(media, 1, &mut frame) });
+      unsafe { omapp_media_control(media, 1, VOLUME, 0.5) };
       assert!(lock(&shared.state).parked.is_some());
     }
     // Freed bytes would get these values.
     let reused: Vec<_> = (0..64).map(|_| vec![0x55u8; bytes.len()]).collect();
-    unsafe { apps_media_control(media, 1, PLAY, 0.) };
+    unsafe { omapp_media_control(media, 1, PLAY, 0.) };
     wait(&|state| state.events.iter().any(|event| event == "\"ended\""));
     let (ring, channels) = shared.sound.ring.get().unwrap();
     assert!(
@@ -1760,6 +1761,6 @@ mod tests {
                     || f32::from_bits(sample.load(Relaxed)) == 0.5)
         );
     drop(reused);
-    unsafe { apps_media_free(media) };
+    unsafe { omapp_media_free(media) };
   }
 }

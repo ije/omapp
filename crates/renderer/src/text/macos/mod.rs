@@ -566,7 +566,7 @@ impl TextSystem {
       }
     };
     let _ = std::thread::Builder::new()
-      .name("apps-fonts".into())
+      .name("omapp-fonts".into())
       .spawn(load);
   }
 }

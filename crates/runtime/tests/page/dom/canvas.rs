@@ -118,7 +118,7 @@ fn shadow_cycles_child_access_release_and_retired_images() {
         const ctx = canvas.getContext('2d'); ctx.fillRect(0, 0, 4, 4); ctx._flush(); ctx.fillRect(0, 0, 2, 2); ctx._flush(); canvas.width = 8;
         globalThis.image = document.createElement('img'); document.body.append(image);
         document.getElementById('box').innerHTML = '<p>a</p><canvas></canvas>';
-        __appsDomSweep(true);
+        __omappDomSweep(true);
         document.getElementById('box').textContent = '';
     "#, "test").unwrap();
   let [p, canvas] = ["p", "canvas"].map(|tag| {
@@ -416,7 +416,7 @@ fn page_workers_report_errors_and_get_files() {
         const moved = new ArrayBuffer(65536); new Uint8Array(moved)[1] = 5;
         const back = (await answer({ move: moved }, [moved])).move;
         same([moved.byteLength, back.byteLength, new Uint8Array(back)[1]], [0, 65536, 5], 'moved memory');
-        const missing = new Worker('apps:///missing.js');
+        const missing = new Worker('omapp:///missing.js');
         same(await new Promise(resolve => { missing.onerror = event => resolve(event.message); }), 'Missing bundled worker: missing.js', 'a missing worker fails with an event');
     "#,
   );
@@ -569,7 +569,7 @@ fn bitmaps_free_their_pixels() {
 #[test]
 fn images_decode_on_workers_and_load_after_a_wake() {
   let (wake, woken) = std::sync::mpsc::channel();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -676,7 +676,7 @@ fn images_decode_on_workers_and_load_after_a_wake() {
 #[test]
 fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
   let (wake, woken) = std::sync::mpsc::channel();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -713,11 +713,11 @@ fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
-      "__appsSetLocation",
+      "__omappSetLocation",
       &[&serde_json::json!(base.as_str()).to_string()],
     )
     .unwrap();
-  engine.call("__appsImages", &[]).unwrap();
+  engine.call("__omappImages", &[]).unwrap();
   engine
     .eval("globalThis.images = [...document.images];", "test")
     .unwrap();
@@ -743,7 +743,7 @@ fn srcset_picks_a_source_for_the_pixel_ratio_like_chrome() {
 #[test]
 fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
   let (wake, woken) = std::sync::mpsc::channel();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
   let directory = tempfile::tempdir().unwrap();
@@ -767,7 +767,7 @@ fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
-      "__appsSetLocation",
+      "__omappSetLocation",
       &[&serde_json::json!(base.as_str()).to_string()],
     )
     .unwrap();
@@ -818,7 +818,7 @@ fn images_choose_once_per_task_and_follow_picture_changes_like_chrome() {
 fn page_workers_have_no_native_hooks() {
   let (.., result) = offscreen_page(
     r#"
-        const inner = worker(`const seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__apps')); for (const name of ['__appsStart', '__appsGPUPoll', '__appsNext', '__appsDomSweep']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); setTimeout(function probe() { if (probe.caller) seen.push('timer caller'); }); onmessage = function probe() { if (probe.caller) seen.push('message caller'); setTimeout(() => postMessage(seen.join())); };`);
+        const inner = worker(`const seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__omapp')); for (const name of ['__omappStart', '__omappGPUPoll', '__omappNext', '__omappDomSweep']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); setTimeout(function probe() { if (probe.caller) seen.push('timer caller'); }); onmessage = function probe() { if (probe.caller) seen.push('message caller'); setTimeout(() => postMessage(seen.join())); };`);
         same(await new Promise(resolve => { inner.onmessage = event => resolve(event.data); inner.postMessage(1); }), '', 'worker hooks');
     "#,
   );

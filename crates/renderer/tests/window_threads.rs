@@ -1,4 +1,4 @@
-use apps_renderer as renderer;
+use omapp_renderer as renderer;
 use renderer::{
   App, Child, Color, Event, Rect, Tree, View, Window, WindowOptions, node, point, px, size,
 };

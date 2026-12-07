@@ -1,4 +1,4 @@
-globalThis.__appsPty = call => {
+globalThis.__omappPty = call => {
   const sessions=new Map();
   const spawn=(file,args=[],options={})=>{
     // Like node-pty, a terminal starts where the app is now, with the environment it has now.

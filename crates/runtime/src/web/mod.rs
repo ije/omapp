@@ -46,7 +46,7 @@ pub(crate) fn network() -> Result<&'static tokio::runtime::Runtime> {
     // A current-thread runtime runs its tasks and IO only while a thread waits in its `block_on`.
     if NETWORK.set(runtime).is_ok() {
       std::thread::Builder::new()
-        .name("apps-network".into())
+        .name("omapp-network".into())
         .spawn(|| {
           NETWORK
             .get()
@@ -519,7 +519,7 @@ impl State {
   }
 
   pub fn configure_storage(&mut self, app: &crate::bundle::AppInfo, window: Option<u64>) {
-    let namespace = app.name.as_deref().unwrap_or("apps");
+    let namespace = app.name.as_deref().unwrap_or("omapp");
     self.storage.configure(namespace, window);
     self.workers.configure(app);
   }

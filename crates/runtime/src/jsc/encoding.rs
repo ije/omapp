@@ -615,7 +615,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       );
       (api.string_release)(name);
     }
-    let name = api.string("__appsEncoding");
+    let name = api.string("__omappEncoding");
     (api.set)(ctx, (api.global)(ctx), name, object, 0, ptr::null_mut());
     (api.string_release)(name);
   }

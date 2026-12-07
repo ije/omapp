@@ -1,6 +1,6 @@
 const assert = (value, message) => { if (!value) throw Error(message); };
-const addon = __appsLoadAddon('fixture/addon.node');
-assert(addon === __appsLoadAddon('fixture/addon.node'), 'addon cache');
+const addon = __omappLoadAddon('fixture/addon.node');
+assert(addon === __omappLoadAddon('fixture/addon.node'), 'addon cache');
 assert(addon.add(20, 21) === 42, 'numbers and callback data');
 assert(addon.text('你好') === '你', 'UTF-8 truncation');
 assert(addon.text('a\0b') === 'a\0b', 'embedded null');

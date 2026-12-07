@@ -56,10 +56,10 @@ fn react_compiler_memoizes_page_components() {
         None,
       )
       .unwrap();
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "test").unwrap();
@@ -88,7 +88,7 @@ fn declarative_lifecycle() {
       "await app.whenReady(); await new Promise(resolve => setTimeout(resolve, 5));",
     ] {
       fs::write(dir.path().join("config.ts"), format!(r#"
-                    import {{ app, BrowserWindow }} from '@pierre/apps';
+                    import {{ app, BrowserWindow }} from 'omapp';
                     import './dependency';
                     if (app.hasWindows !== false || app.platform !== process.platform) throw Error('initial app');
                     app.on('ready', () => calls.push('event'));
@@ -114,17 +114,17 @@ fn declarative_lifecycle() {
                     }};
                 "#)).unwrap();
       let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-      let host = Rc::new(RefCell::new(apps_runtime::host::Host::default()));
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         host.clone(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "app.js").unwrap();
-      engine.eval("__appsEvent('ready')", "test").unwrap();
+      engine.eval("__omappEvent('ready')", "test").unwrap();
       let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-      while engine.eval("__appsPending()", "test").unwrap() == "true" {
+      while engine.eval("__omappPending()", "test").unwrap() == "true" {
         engine.tick().unwrap();
         assert!(
           std::time::Instant::now() < deadline,
@@ -133,7 +133,7 @@ fn declarative_lifecycle() {
         std::thread::sleep(std::time::Duration::from_millis(1));
       }
       assert_eq!(engine.eval("calls.join()", "test").unwrap(), "event,ready");
-      engine.eval("__appsEvent('activate');new __apps.BrowserWindow();__appsEvent('closed',1);__appsEvent('closed',2);__appsEvent('closed',2);__appsEvent('activate');__appsEvent('closed',3);__appsEvent('ready')", "test").unwrap();
+      engine.eval("__omappEvent('activate');new __omapp.BrowserWindow();__omappEvent('closed',1);__omappEvent('closed',2);__omappEvent('closed',2);__omappEvent('activate');__omappEvent('closed',3);__omappEvent('ready')", "test").unwrap();
       assert_eq!(
         engine.eval("calls.join()", "test").unwrap(),
         "event,ready,activate,closed:true,closed:false,activate,closed:false,event"
@@ -181,7 +181,7 @@ fn declarative_fetch() {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     drop(socket);
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -220,7 +220,7 @@ fn declarative_errors() {
     ] {
       fs::write(&entry, source).unwrap();
       let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-      let error = match apps_runtime::desktop::Desktop::new(&files) {
+      let error = match omapp_runtime::desktop::Desktop::new(&files) {
         Ok(desktop) => desktop.check().unwrap_err(),
         Err(error) => error,
       };
@@ -236,28 +236,28 @@ fn declarative_handlers_are_main_only() {
   fs::write(&entry, "export default { ready: false, fetch: false };").unwrap();
   for production in [false, true] {
     for (realm, role) in [
-      (Realm::Preload, apps_runtime::jsc::Role::Preload(1)),
-      (Realm::Renderer, apps_runtime::jsc::Role::Renderer(1)),
+      (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
+      (Realm::Renderer, omapp_runtime::jsc::Role::Renderer(1)),
     ] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
-      let host = Rc::new(RefCell::new(apps_runtime::host::Host::default()));
+      let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
       host.borrow().store.borrow_mut().pages.insert(
         1,
-        apps_runtime::render::Page {
+        omapp_runtime::render::Page {
           doc: Document::parse("<body></body>"),
           dirty: false,
           ..Default::default()
         },
       );
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         host,
         role,
       )
       .unwrap();
       engine.load_bundle(&files, "app.js").unwrap();
       assert_eq!(
-        engine.eval("typeof __appsStart", "test").unwrap(),
+        engine.eval("typeof __omappStart", "test").unwrap(),
         "undefined"
       );
     }
@@ -268,18 +268,18 @@ fn declarative_handlers_are_main_only() {
 fn builtin_web_contents_view_exports() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.ts");
-  for module in ["@pierre/apps", "electron"] {
-    fs::write(&entry, format!("import apps, {{ View, WebContentsView, BrowserWindow }} from '{module}'; if (apps.WebContentsView !== WebContentsView || !(WebContentsView.prototype instanceof View) || typeof WebContentsView.prototype.loadURL !== 'undefined' || typeof View.prototype.addChildView !== 'function') throw Error('WebContentsView API'); apps.app.whenReady().then(() => {{ const win = new BrowserWindow(); if (!(win.contentView instanceof View)) throw Error('contentView'); globalThis.checked = true; }});")).unwrap();
+  for module in ["omapp", "electron"] {
+    fs::write(&entry, format!("import omapp, {{ View, WebContentsView, BrowserWindow }} from '{module}'; if (omapp.WebContentsView !== WebContentsView || !(WebContentsView.prototype instanceof View) || typeof WebContentsView.prototype.loadURL !== 'undefined' || typeof View.prototype.addChildView !== 'function') throw Error('WebContentsView API'); omapp.app.whenReady().then(() => {{ const win = new BrowserWindow(); if (!(win.contentView instanceof View)) throw Error('contentView'); globalThis.checked = true; }});")).unwrap();
     for production in [false, true] {
       let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "view-test").unwrap();
-      engine.eval("__appsEvent('ready')", "test").unwrap();
+      engine.eval("__omappEvent('ready')", "test").unwrap();
       engine.tick().unwrap();
       assert_eq!(engine.eval("checked", "test").unwrap(), "true");
     }
@@ -290,13 +290,13 @@ fn builtin_web_contents_view_exports() {
 fn builtin_serve_export() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.ts");
-  fs::write(&entry, "import apps, { serve } from '@pierre/apps'; if (apps.serve !== serve) throw Error('serve export'); const server = serve({ fetch: (req: Request) => new Response('hello world', {}), port: 0 }); globalThis.port = server.port; server.stop();").unwrap();
+  fs::write(&entry, "import omapp, { serve } from 'omapp'; if (omapp.serve !== serve) throw Error('serve export'); const server = serve({ fetch: (req: Request) => new Response('hello world', {}), port: 0 }); globalThis.port = server.port; server.stop();").unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "serve-test").unwrap();
@@ -323,7 +323,7 @@ fn preload_bridge_survives_minification() {
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -356,7 +356,7 @@ fn package_preload_exports_cross_isolated_contexts() {
         import * as api from '#preload';
         import {native} from './exports';
         if (foo() !== '24.0.0' || native() !== 'b' || defaults.answer() !== 42) throw Error('exports');
-        if (typeof process !== 'undefined' || typeof __apps !== 'undefined' || typeof privatePreload !== 'undefined') throw Error('isolation');
+        if (typeof process !== 'undefined' || typeof __omapp !== 'undefined' || typeof privatePreload !== 'undefined') throw Error('isolation');
         if (next() !== 1 || api.next() !== 2) throw Error('per-page state');
         if (callback(value => value + 1) !== 42 || await later() !== 43) throw Error('callbacks');
         config.nested.value = 0;
@@ -397,7 +397,7 @@ fn package_preload_exports_cross_isolated_contexts() {
       let watched = Rc::default();
       let files = compile(&entry, Realm::Main, None, watched, production, None).unwrap();
       assert_eq!(
-        apps_runtime::desktop::Desktop::new(&files)
+        omapp_runtime::desktop::Desktop::new(&files)
           .unwrap()
           .check()
           .unwrap(),
@@ -464,7 +464,7 @@ fn window_preload_runs_after_the_package_preload() {
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -517,14 +517,14 @@ fn missing_preloads_fail_only_app_windows() {
 
 #[test]
 fn window_open_and_modifier_clicks_ask_the_open_handler() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let dir = tempfile::tempdir().unwrap();
   fs::write(
     dir.path().join("preload.ts"),
     "import {contextBridge} from 'electron';contextBridge.exposeInMainWorld('api',{ok:1});",
   )
   .unwrap();
-  fs::write(dir.path().join("index.html"), "<a id='link' href='./child.html'>child</a><script type='module'>const link=document.getElementById('link');link.dispatchEvent(new MouseEvent('click',{metaKey:true,bubbles:true,cancelable:true}));link.dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true,cancelable:true}));link.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true}));__appsDispatch('pointerdown',[link._id],{button:1,buttons:4});__appsDispatch('pointerup',[link._id],{button:1,buttons:0});open('./child.html');open(new URLSearchParams(location.search).get('file'));</script>").unwrap();
+  fs::write(dir.path().join("index.html"), "<a id='link' href='./child.html'>child</a><script type='module'>const link=document.getElementById('link');link.dispatchEvent(new MouseEvent('click',{metaKey:true,bubbles:true,cancelable:true}));link.dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true,cancelable:true}));link.dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true}));__omappDispatch('pointerdown',[link._id],{button:1,buttons:4});__omappDispatch('pointerup',[link._id],{button:1,buttons:0});open('./child.html');open(new URLSearchParams(location.search).get('file'));</script>").unwrap();
   fs::write(
     dir.path().join("child.html"),
     "<script type='module'>if(window.api?.ok!==1)throw Error('child preload');</script>",
@@ -560,7 +560,7 @@ fn window_open_and_modifier_clicks_ask_the_open_handler() {
   "#).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert_eq!(
-    apps_runtime::desktop::Desktop::new(&files)
+    omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap(),
@@ -585,14 +585,14 @@ fn will_navigate_lets_main_open_other_urls() {
       win.webContents.on('will-navigate', (event, url) => {
         seen.push(url);
         if (event.url !== url || event.isSameDocument) app.exit(2);
-        if (!url.startsWith('apps:')) {
+        if (!url.startsWith('omapp:')) {
           event.preventDefault();
           openExternal(url);
         }
       });
       win.webContents.on('did-navigate', (_event, url) => {
         if (!url.endsWith('/last.html')) return;
-        const want = 'https://example.com/,apps:///next.html,https://example.com/next,apps:///last.html';
+        const want = 'https://example.com/,omapp:///next.html,https://example.com/next,omapp:///last.html';
         app.exit(seen.join() === want && opened.join() === 'https://example.com/,https://example.com/next' ? 7 : 3);
       });
       win.loadFile('./index.html');
@@ -600,7 +600,7 @@ fn will_navigate_lets_main_open_other_urls() {
   "#).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert_eq!(
-    apps_runtime::desktop::Desktop::new(&files)
+    omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap(),
@@ -655,7 +655,7 @@ fn package_preload_validates_metadata_and_runs_without_imports() {
         .contains(&dir.path().join("preload.ts").canonicalize().unwrap())
     );
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -689,7 +689,7 @@ fn package_preload_dynamic_imports_follow_watch_changes() {
       )
       .unwrap();
       assert_eq!(
-        apps_runtime::desktop::Desktop::new(&files)
+        omapp_runtime::desktop::Desktop::new(&files)
           .unwrap()
           .check()
           .unwrap(),
@@ -700,7 +700,7 @@ fn package_preload_dynamic_imports_follow_watch_changes() {
   fs::write(dir.path().join("index.html"), r#"<script type="module">import {missing} from './preload';globalThis.missing=missing;</script>"#).unwrap();
   for production in [false, true] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let error = apps_runtime::desktop::Desktop::new(&files)
+    let error = omapp_runtime::desktop::Desktop::new(&files)
       .unwrap()
       .check()
       .unwrap_err();
@@ -714,9 +714,9 @@ fn package_preload_dynamic_imports_follow_watch_changes() {
 #[test]
 #[ignore = "Run npm ci in examples/react first"]
 fn react_counter() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   for production in [false, true] {
-    use apps_runtime::{
+    use omapp_runtime::{
       host::{Host, context::JsContext},
       jsc::{JavaScriptCore, Role},
       render::Page,
@@ -763,7 +763,7 @@ fn react_counter() {
       ("increment", 1),
     ] {
       engine.eval(
-                &format!("{{ const ids = []; for (let node = document.getElementById('{button}'); node; node = node.parentNode) ids.push(node._id); __appsDispatch('click', ids); }}"),
+                &format!("{{ const ids = []; for (let node = document.getElementById('{button}'); node; node = node.parentNode) ids.push(node._id); __omappDispatch('click', ids); }}"),
                 "test",
             ).unwrap();
       engine.tick().unwrap();
@@ -789,7 +789,7 @@ fn react_counter() {
 #[ignore = "Requires a native GPU and npm install --prefix examples/three"]
 fn three_webgpu_renders_a_cube() {
   for production in [false, true] {
-    use apps_runtime::{
+    use omapp_runtime::{
       host::{Host, context::JsContext},
       jsc::{JavaScriptCore, Role},
       render::Page,
@@ -921,8 +921,8 @@ fn unsupported_electron_exports_fail_at_build_time() {
       "electron.crashReporter is not supported",
     ),
     (
-      "import {MessageChannelMain} from '@pierre/apps';",
-      "@pierre/apps.MessageChannelMain is not supported",
+      "import {MessageChannelMain} from 'omapp';",
+      "omapp.MessageChannelMain is not supported",
     ),
     (
       "export {app, crashReporter} from 'electron';",
@@ -938,9 +938,9 @@ fn unsupported_electron_exports_fail_at_build_time() {
     }
   }
   let entry = dir.path().join("main.ts");
-  fs::write(&entry, "import electron, {screen, MenuItem, Tray, webContents, powerSaveBlocker, systemPreferences, webUtils, net} from 'electron'; import {Tray as AppsTray} from '@pierre/apps'; import {Socket} from 'node:net'; if (electron.Tray !== Tray || AppsTray !== Tray || typeof Tray !== 'function' || electron.screen !== screen || typeof MenuItem !== 'function' || typeof webContents.fromId !== 'function' || typeof powerSaveBlocker.start !== 'function' || typeof systemPreferences.getColor !== 'function' || typeof webUtils.getPathForFile !== 'function' || typeof net.request !== 'function' || electron.net !== net || typeof Socket !== 'function') throw Error('exports');").unwrap();
+  fs::write(&entry, "import electron, {screen, MenuItem, Tray, webContents, powerSaveBlocker, systemPreferences, webUtils, net} from 'electron'; import {Tray as OmappTray} from 'omapp'; import {Socket} from 'node:net'; if (electron.Tray !== Tray || OmappTray !== Tray || typeof Tray !== 'function' || electron.screen !== screen || typeof MenuItem !== 'function' || typeof webContents.fromId !== 'function' || typeof powerSaveBlocker.start !== 'function' || typeof systemPreferences.getColor !== 'function' || typeof webUtils.getPathForFile !== 'function' || typeof net.request !== 'function' || electron.net !== net || typeof Socket !== 'function') throw Error('exports');").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-  apps_runtime::desktop::Desktop::new(&files).unwrap();
+  omapp_runtime::desktop::Desktop::new(&files).unwrap();
 }
 
 #[test]
@@ -950,10 +950,10 @@ fn node_file_roundtrip() {
   let file = serde_json::to_string(&dir.path().join("data.txt")).unwrap();
   fs::write(&entry,format!("import fs from 'node:fs'; import path from 'node:path'; const file={file}; fs.writeFileSync(file,'hello'); if(fs.readFileSync(file,'utf8')!=='hello') throw Error('read'); if(!fs.statSync(file).isFile()) throw Error('stat'); if(path.basename(file)!=='data.txt') throw Error('path'); fs.unlinkSync(file); if(fs.existsSync(file)) throw Error('unlink');")).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
-    std::rc::Rc::new(std::cell::RefCell::new(apps_runtime::host::Host::default())),
-    apps_runtime::jsc::Role::Main,
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default())),
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -980,7 +980,7 @@ fn node_builtin_exports_match_runtime_objects() {
   for (index, name) in modules.iter().enumerate() {
     source += &format!("import * as m{index} from '{name}';");
   }
-  source += "const require=__apps.module.createRequire(),problems=[];";
+  source += "const require=__omapp.module.createRequire(),problems=[];";
   for (index, name) in modules.iter().enumerate() {
     source += &format!(
       "{{const object=require('{name}'),names=Object.keys(m{index}).filter(key=>key!=='default'&&key!=='module.exports');if(object!==m{index}.default)problems.push('{name}: default');for(const key of names)if(!(key in object)&&!(process.platform==='win32'&&/^get(e?[ug]id|groups)$/.test(key)))problems.push('{name}: missing '+key);if('{name}'!=='node:constants')for(const key of Object.keys(object))if(!key.startsWith('_')&&!names.includes(key))problems.push('{name}: not importable '+key);}}"
@@ -990,10 +990,10 @@ fn node_builtin_exports_match_runtime_objects() {
   source += "globalThis.result=problems.join(', ')||'ok';";
   fs::write(&entry, source).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
-    std::rc::Rc::new(std::cell::RefCell::new(apps_runtime::host::Host::default())),
-    apps_runtime::jsc::Role::Main,
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    std::rc::Rc::new(std::cell::RefCell::new(omapp_runtime::host::Host::default())),
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -1017,13 +1017,13 @@ fn node_ffi_imports() {
             lib.close();
         "#).unwrap();
   for (realm, role) in [
-    (Realm::Main, apps_runtime::jsc::Role::Main),
-    (Realm::Preload, apps_runtime::jsc::Role::Preload(1)),
+    (Realm::Main, omapp_runtime::jsc::Role::Main),
+    (Realm::Preload, omapp_runtime::jsc::Role::Preload(1)),
   ] {
     let files = compile(&entry, realm, None, Rc::default(), false, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
-      Rc::new(RefCell::new(apps_runtime::host::Host::default())),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::new(RefCell::new(omapp_runtime::host::Host::default())),
       role,
     )
     .unwrap();
@@ -1048,13 +1048,13 @@ fn node_sqlite_imports_persistence_and_context_cleanup() {
             insert.run('rolled back on context close');
         "#)).unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let api = apps_runtime::jsc::JavaScriptCore::load().unwrap();
-  let host = Rc::new(RefCell::new(apps_runtime::host::Host::default()));
+  let api = omapp_runtime::jsc::JavaScriptCore::load().unwrap();
+  let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
   {
-    let engine = apps_runtime::host::context::JsContext::new(
+    let engine = omapp_runtime::host::context::JsContext::new(
       api.clone(),
       host.clone(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -1071,7 +1071,7 @@ fn node_sqlite_imports_persistence_and_context_cleanup() {
         "#)).unwrap();
   let files = compile(&entry, Realm::Preload, None, Rc::default(), false, None).unwrap();
   let engine =
-    apps_runtime::host::context::JsContext::new(api, host, apps_runtime::jsc::Role::Preload(1))
+    omapp_runtime::host::context::JsContext::new(api, host, omapp_runtime::jsc::Role::Preload(1))
       .unwrap();
   engine.load_bundle(&files, "preload.js").unwrap();
 }
@@ -1097,31 +1097,31 @@ fn package_features_reach_the_runtime() {
     }
   }
   let gpu = |features| {
-    let mut host = apps_runtime::host::Host::default();
+    let mut host = omapp_runtime::host::Host::default();
     host.update_app(|app| app.features = features);
     let host = Rc::new(RefCell::new(host));
     host.borrow().store.borrow_mut().pages.insert(
       1,
-      apps_runtime::render::Page {
+      omapp_runtime::render::Page {
         doc: Document::parse("<html><body><canvas></canvas></body></html>"),
         dirty: false,
         ..Default::default()
       },
     );
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       host,
-      apps_runtime::jsc::Role::Renderer(1),
+      omapp_runtime::jsc::Role::Renderer(1),
     )
     .unwrap();
-    engine.eval("const message = run => { try { run(); } catch (error) { return error.message; } }; [typeof __appsGPU, typeof GPUDevice, message(() => navigator.gpu.requestAdapter()), message(() => document.querySelector('canvas').getContext('webgpu'))].join()", "gpu-test").unwrap()
+    engine.eval("const message = run => { try { run(); } catch (error) { return error.message; } }; [typeof __omappGPU, typeof GPUDevice, message(() => navigator.gpu.requestAdapter()), message(() => document.querySelector('canvas').getContext('webgpu'))].join()", "gpu-test").unwrap()
   };
   let error = r#"The webgpu feature is disabled. Add "webgpu" to "features" in package.json"#;
   assert_eq!(
-    gpu(apps_runtime::bundle::Features::NONE),
+    gpu(omapp_runtime::bundle::Features::NONE),
     format!("undefined,undefined,{error},{error}")
   );
-  assert!(gpu(apps_runtime::bundle::Features::default()).starts_with("undefined,function,,"));
+  assert!(gpu(omapp_runtime::bundle::Features::default()).starts_with("undefined,function,,"));
   fs::write(dir.path().join("package.json"), r#"{"features":["webgl"]}"#).unwrap();
   let error = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap_err();
   assert!(
@@ -1130,22 +1130,22 @@ fn package_features_reach_the_runtime() {
   );
 }
 
-// After runtime exports change, regenerate builtins.txt with `APPS_UPDATE_BUILTINS=1 cargo test -p apps
+// After runtime exports change, regenerate builtins.txt with `OMAPP_UPDATE_BUILTINS=1 cargo test -p omapp-cli
 // builtin_table`.
 // Windows has fewer functions, like no `process.getuid()`.
 #[cfg(unix)]
 #[test]
 fn builtin_table_matches_the_runtime() {
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   let table = engine
         .eval(
             r#"(() => {
-  const require = __apps.module.createRequire(), lines = [], packages = [['node-pty', 'pty'], ['undici', 'undici'], ['ws', 'ws']];
+  const require = __omapp.module.createRequire(), lines = [], packages = [['node-pty', 'pty'], ['undici', 'undici'], ['ws', 'ws']];
   const reserved = new Set('default break case catch class const continue debugger delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval'.split(' '));
   const names = value => {
     const all = Object.keys(value);
@@ -1154,23 +1154,23 @@ fn builtin_table_matches_the_runtime() {
     return [...new Set(all)].filter(name => /^[A-Za-z$][\w$]*$/.test(name) && !name.startsWith('_') && !reserved.has(name));
   };
   const object = (key, value) => {
-    if (__apps[key] === value) return 'globalThis.__apps.' + key;
+    if (__omapp[key] === value) return 'globalThis.__omapp.' + key;
     const slash = key.lastIndexOf('/');
     if (slash > 0) { const base = key.slice(0, slash), sub = key.slice(slash + 1); if (require(base)[sub] === value) return object(base, require(base)) + '.' + sub; }
-    const other = Object.keys(__apps).find(name => __apps[name] === value);
-    return other ? 'globalThis.__apps.' + other : `globalThis.__apps.module.createRequire()(${JSON.stringify(key)})`;
+    const other = Object.keys(__omapp).find(name => __omapp[name] === value);
+    return other ? 'globalThis.__omapp.' + other : `globalThis.__omapp.module.createRequire()(${JSON.stringify(key)})`;
   };
-  for (const name of [...__apps.module.builtinModules].sort()) {
+  for (const name of [...__omapp.module.builtinModules].sort()) {
     const key = name.replace(/^node:/, ''), value = require(name);
     if (!packages.some(([name]) => name === key)) lines.push([name, object(key, value), ...(key === 'constants' ? [] : names(value))].join(' '));
   }
-  for (const [name, key] of packages) lines.push([name, 'globalThis.__apps.' + key, ...names(__apps[key])].join(' '));
+  for (const [name, key] of packages) lines.push([name, 'globalThis.__omapp.' + key, ...names(__omapp[key])].join(' '));
   return lines.join('\n') + '\n';
 })()"#,
             "builtins",
         )
         .unwrap();
-  if std::env::var_os("APPS_UPDATE_BUILTINS").is_some() {
+  if std::env::var_os("OMAPP_UPDATE_BUILTINS").is_some() {
     fs::write(
       Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bundler/builtins.txt"),
       &table,
@@ -1179,7 +1179,7 @@ fn builtin_table_matches_the_runtime() {
   } else {
     assert!(
       table == BUILTINS,
-      "The runtime's built-in modules changed. Run APPS_UPDATE_BUILTINS=1 cargo test -p apps builtin_table"
+      "The runtime's built-in modules changed. Run OMAPP_UPDATE_BUILTINS=1 cargo test -p omapp-cli builtin_table"
     );
   }
 }
@@ -1222,10 +1222,10 @@ fn env_files_give_only_public_names_to_bundles() {
       files.values().all(|text| !text.contains("hidden")),
       "{entry}"
     );
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();

@@ -38,10 +38,10 @@ const attachDeclarative = () => {
 };
 // The session that a `<terminal>` element shows, and the element that shows a session. `terminalOf` gives
 // the ID of the session, or nothing without a session that is open.
-const terminalSession = globalThis.__appsTerminal,
+const terminalSession = globalThis.__omappTerminal,
   terminalSessions = new WeakMap(),
   terminalViews = new WeakMap();
-delete globalThis.__appsTerminal;
+delete globalThis.__omappTerminal;
 const terminalOf = node => terminalSession?.(terminalSessions.get(node));
 const load = list => {
   version++;

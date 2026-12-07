@@ -295,7 +295,7 @@ fn images_that_fail_after_a_frame_show_their_alt_text() {
          <div class='w g'><input id=s0 type=Submit></div><div class='w g'><input id=s1 type=submit></div></body>";
   let text = run_hidden(
         &format!(
-            "{RECTS}{STEPS} const server = __apps.http
+            "{RECTS}{STEPS} const server = __omapp.http
                 .createServer((request, response) => setTimeout(() => {{ response.statusCode = 404; response.end(); }}, 300))
                 .listen(0, '127.0.0.1');
             const slow = 'http://127.0.0.1:' + server.address().port + '/x.png';

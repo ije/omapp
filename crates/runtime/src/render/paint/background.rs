@@ -97,7 +97,7 @@ pub(crate) fn load(
             && !text.contains("AspectRatio='none");
           Ok((super::super::raster::svg::svg_tree(&text)?, kept))
         })
-        .inspect_err(|error| eprintln!("apps: CSS image {file}: {error}"))
+        .inspect_err(|error| eprintln!("omapp: CSS image {file}: {error}"))
         .ok()
     })
     .flatten();

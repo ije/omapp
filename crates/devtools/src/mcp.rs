@@ -138,8 +138,8 @@ const PAUSED: &str = "The app is paused in the debugger. Resume it with the debu
 // Pages can redefine globals, so this formatter uses only syntax and builtins it checks itself.
 const SHOW: &str = r#"function(){const seen=new WeakSet(),plain=(v,d)=>{if(typeof v==='bigint')return v+'n';if(typeof v==='symbol'||v===undefined)return String(v);if(typeof v==='function')return`[Function ${v.name||'(anonymous)'}]`;if(v===null||typeof v!=='object')return v;if(typeof Node==='function'&&v instanceof Node)return String(v.outerHTML??v.textContent??'').slice(0,4000);if(v instanceof Error)return`${v.name}: ${v.message}`+(v.stack?'\n'+v.stack:'');if(v instanceof Date)return v.toISOString();if(seen.has(v))return'[Circular]';if(d>4)return Array.isArray(v)?`[Array(${v.length})]`:`[${v.constructor?.name??'Object'}]`;seen.add(v);if(v instanceof Map||v instanceof Set||Array.isArray(v)||ArrayBuffer.isView(v))return Array.from(v).slice(0,100).map(e=>plain(e,d+1));const o={};for(const k of Object.keys(v).slice(0,100)){try{o[k]=plain(v[k],d+1)}catch{o[k]='[Thrown]'}}return o},show=v=>{const p=plain(v,0),s=typeof p==='string'?p:JSON.stringify(p)??String(p);return s.length>120&&typeof p==='object'?JSON.stringify(p,null,1):s};return this instanceof Promise?this.then(show,e=>{throw show(e)}):show(this)}"#;
 
-// A client must name this token as the first part of each path. `apps run` keeps the port and the token in the
-// file of APPS_DEVTOOLS_MCP_FILE, so they stay the same when the app starts again.
+// A client must name this token as the first part of each path. `omapp run` keeps the port and the token in the
+// file of OMAPP_DEVTOOLS_MCP_FILE, so they stay the same when the app starts again.
 static TOKEN: OnceLock<String> = OnceLock::new();
 // Connections that showed the token, and the ones that did not yet, by id with the time of their accept. A new
 // connection pushes out the old ones without the token, so they cannot take the place of the developer's tools.
@@ -148,10 +148,10 @@ type Strangers = VecDeque<(u64, TcpStream)>;
 static STRANGERS: Mutex<Strangers> = Mutex::new(VecDeque::new());
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_start(port: u16, host: &'static Host) -> *mut c_char {
+pub extern "C" fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *mut c_char {
   let _ = HOST.set(host);
   let start = || -> Result<()> {
-    let file = std::env::var_os("APPS_DEVTOOLS_MCP_FILE");
+    let file = std::env::var_os("OMAPP_DEVTOOLS_MCP_FILE");
     let saved = file
       .as_ref()
       .and_then(|file| std::fs::read_to_string(file).ok())
@@ -191,7 +191,7 @@ pub extern "C" fn apps_devtools_mcp_start(port: u16, host: &'static Host) -> *mu
     MAIN_CHANNEL.with(|channel| channel.set(calls)).ok();
     let _ = MAIN.set(main);
     std::thread::Builder::new()
-      .name("apps-mcp".into())
+      .name("omapp-mcp".into())
       .spawn(move || {
         for (id, stream) in (0u64..).zip(listener.incoming().flatten()) {
           let Ok(copy) = stream.try_clone() else {
@@ -216,7 +216,7 @@ pub extern "C" fn apps_devtools_mcp_start(port: u16, host: &'static Host) -> *mu
           strangers.push_back((id, copy));
           drop(strangers);
           let spawned = std::thread::Builder::new()
-            .name("apps-mcp-client".into())
+            .name("omapp-mcp-client".into())
             .spawn(move || {
               let mut known = false;
               let _ = serve(stream, id, &mut known);
@@ -230,7 +230,7 @@ pub extern "C" fn apps_devtools_mcp_start(port: u16, host: &'static Host) -> *mu
           }
         }
       })?;
-    println!("apps: devtools MCP server at {url}");
+    println!("omapp: devtools MCP server at {url}");
     Ok(())
   };
   match start() {
@@ -242,7 +242,7 @@ pub extern "C" fn apps_devtools_mcp_start(port: u16, host: &'static Host) -> *mu
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_install(key: u64) {
+pub extern "C" fn omapp_devtools_mcp_install(key: u64) {
   let (sender, calls) = mpsc::channel();
   lock(&PAGES).insert(key, sender);
   CHANNEL.with(|channel| channel.set((calls, key))).ok();
@@ -252,7 +252,7 @@ pub extern "C" fn apps_devtools_mcp_install(key: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_uninstall() {
+pub extern "C" fn omapp_devtools_mcp_uninstall() {
   if let Some(key) = CHANNEL.with(|channel| channel.get().map(|(_, key)| *key)) {
     lock(&PAGES).remove(&key);
   }
@@ -546,7 +546,7 @@ fn rpc(request: &Value) -> Option<Value> {
     "initialize" => json!({
         "protocolVersion": VERSIONS.iter().find(|version| params["protocolVersion"] == **version).unwrap_or(&VERSIONS[0]),
         "capabilities": {"tools": {}},
-        "serverInfo": {"name": "apps-devtools", "version": env!("CARGO_PKG_VERSION")},
+        "serverInfo": {"name": "omapp-devtools", "version": env!("CARGO_PKG_VERSION")},
         "instructions": "Debug the running app. Tools without `window` target the main process; pass a window id from `windows` for a page. Lines and columns are 1-based and refer to source files.",
     }),
     "ping" => json!({}),
@@ -607,7 +607,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
         None => "new Promise((ok,no)=>{const done=()=>{c.off('did-fail-load',fail);ok()},fail=(e,code,text)=>{c.off('did-finish-load',done);no(text)};c.once('did-finish-load',done);c.once('did-fail-load',fail);c.reload()})".into(),
       };
       let expression = format!(
-        "(async()=>{{const w=__apps.BrowserWindow.fromId({window});if(!w)throw 'No window {window}';const c=w.webContents;await {load};return c.getURL()}})()"
+        "(async()=>{{const w=__omapp.BrowserWindow.fromId({window});if(!w)throw 'No window {window}';const c=w.webContents;await {load};return c.getURL()}})()"
       );
       return dispatch("evaluate", json!({"expression": expression}), None);
     }
@@ -777,7 +777,7 @@ const TOOLS: &str = r#"[
   }}},
   {"name": "navigate", "description": "Loads a URL in a window, or reloads its page, and answers the URL when the page has loaded. Uses the main process JavaScript.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`."},
-    "url": {"type": "string", "description": "An apps:, file: or data:text/html URL. Omit to reload."}
+    "url": {"type": "string", "description": "An omapp:, file: or data:text/html URL. Omit to reload."}
   }, "required": ["window"]}},
   {"name": "input", "description": "Sends real mouse and keyboard input to a window: click, move, press, pressed_move and release for a paced drag, drag (from x, y to to_x, to_y), drop (paths dragged from another app, from x, y to to_x, to_y, canceled with leave), scroll, key (for example `enter`, `cmd-a`, `shift-tab`) or type (text into the focused element).", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
@@ -832,7 +832,7 @@ fn tools() -> &'static Value {
 
 fn help() -> String {
   let mut text = String::from(
-    "apps devtools. POST <URL>/<tool> with JSON arguments, where <URL> is the one that the app printed. The answer is text, JSON or PNG.\nMCP clients use POST <URL>/mcp.\n",
+    "omapp devtools. POST <URL>/<tool> with JSON arguments, where <URL> is the one that the app printed. The answer is text, JSON or PNG.\nMCP clients use POST <URL>/mcp.\n",
   );
   for tool in tools().as_array().unwrap() {
     text += &format!(
@@ -886,7 +886,7 @@ fn settle_step() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_poll(app: *mut c_void) -> bool {
+pub extern "C" fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool {
   if app.is_null() && !MAIN_CHANNEL.with(|channel| channel.get().is_some()) {
     return false;
   }
@@ -907,7 +907,7 @@ pub extern "C" fn apps_devtools_mcp_poll(app: *mut c_void) -> bool {
 /// # Safety
 /// `logs` is a JSON array of `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_devtools_mcp_logs(logs: *const u8, len: usize) {
+pub unsafe extern "C" fn omapp_devtools_mcp_logs(logs: *const u8, len: usize) {
   let Ok(logs) =
     serde_json::from_slice::<Vec<Value>>(unsafe { std::slice::from_raw_parts(logs, len) })
   else {
@@ -943,12 +943,12 @@ pub unsafe extern "C" fn apps_devtools_mcp_logs(logs: *const u8, len: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_profiling() -> bool {
+pub extern "C" fn omapp_devtools_mcp_profiling() -> bool {
   FRAMES.with_borrow(Option::is_some)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_devtools_mcp_frame(window: u64, nanos: u64) {
+pub extern "C" fn omapp_devtools_mcp_frame(window: u64, nanos: u64) {
   FRAMES.with_borrow_mut(|frames| {
     if let Some(frames) = frames {
       frames.push((window, Duration::from_nanos(nanos)));
@@ -959,7 +959,7 @@ pub extern "C" fn apps_devtools_mcp_frame(window: u64, nanos: u64) {
 /// # Safety
 /// Runs while JSC is paused in `ctx`, and dispatches protocol messages until JSC sets `done`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_devtools_mcp_paused(ctx: usize, done: *mut bool) {
+pub unsafe extern "C" fn omapp_devtools_mcp_paused(ctx: usize, done: *mut bool) {
   pump();
   let thread = CHANNEL.with(|channel| channel.get().map(|(_, key)| *key));
   if thread.is_none() && !MAIN_CHANNEL.with(|channel| channel.get().is_some()) {
@@ -1514,14 +1514,14 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
     bail!("Empty heap snapshot");
   };
   let path = std::env::temp_dir().join(format!(
-    "apps-heap-{}-{}.json",
+    "omapp-heap-{}-{}.json",
     std::process::id(),
     snapshot["timestamp"].as_f64().unwrap_or(0.) as u64
   ));
   // Writing and reading a big snapshot would stop the page, so another thread does it.
   let reply = reply.clone();
   std::thread::Builder::new()
-        .name("apps-mcp-heap".into())
+        .name("omapp-mcp-heap".into())
         .spawn(move || {
             let summary = (|| -> Result<Value> {
                 std::fs::write(&path, &data)?;
@@ -1612,7 +1612,7 @@ mod tests {
 
   #[test]
   fn clients_without_the_token_cannot_take_the_place_of_the_tools_and_numbers_go_on() {
-    let file = std::env::temp_dir().join(format!("apps-devtools-test-{}", std::process::id()));
+    let file = std::env::temp_dir().join(format!("omapp-devtools-test-{}", std::process::id()));
     let port = TcpListener::bind("127.0.0.1:0")
       .unwrap()
       .local_addr()
@@ -1625,12 +1625,12 @@ mod tests {
       - 1000;
     let saved = format!("{port} secret {first}");
     std::fs::write(&file, &saved).unwrap();
-    unsafe { std::env::set_var("APPS_DEVTOOLS_MCP_FILE", &file) };
-    assert!(apps_devtools_mcp_start(0, &NONE).is_null());
+    unsafe { std::env::set_var("OMAPP_DEVTOOLS_MCP_FILE", &file) };
+    assert!(omapp_devtools_mcp_start(0, &NONE).is_null());
 
     // The numbers of a later start come after the ones of the first start, and nothing writes the file again.
     let logs = br#"[{"method":"Runtime.consoleAPICalled","params":{"type":"log","text":"after","context":"main"}}]"#;
-    unsafe { apps_devtools_mcp_logs(logs.as_ptr(), logs.len()) };
+    unsafe { omapp_devtools_mcp_logs(logs.as_ptr(), logs.len()) };
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
     let body = r#"{"since":1000000}"#;
     let (_, answer) = ask(

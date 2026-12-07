@@ -70,7 +70,7 @@ impl Drop for Session {
     {
       // kill() waits up to 200 ms for SIGHUP, so it must not run on the UI thread.
       let _ = std::thread::Builder::new()
-        .name("apps-pty-kill".into())
+        .name("omapp-pty-kill".into())
         .spawn(move || {
           // Never signal a reaped child; its PID may belong to another process.
           if let Ok(None) = child.try_wait()
@@ -131,7 +131,7 @@ impl State {
         let wake = crate::jsc::Waker::current();
         let waker = wake.clone();
         std::thread::Builder::new()
-          .name("apps-pty-read".into())
+          .name("omapp-pty-read".into())
           .spawn(move || {
             let mut bytes = [0; 16384];
             loop {
@@ -162,7 +162,7 @@ impl State {
         crate::node::on_exit(exit, move || wake.wake())?;
         let (input, rx) = mpsc::channel::<Vec<u8>>();
         std::thread::Builder::new()
-          .name("apps-pty-write".into())
+          .name("omapp-pty-write".into())
           .spawn(move || {
             while let Ok(bytes) = rx.recv() {
               if writer.write_all(&bytes).is_err() {
@@ -224,7 +224,7 @@ impl State {
             if !session.eof {
               let waker = crate::jsc::Waker::current();
               std::thread::Builder::new()
-                .name("apps-pty-exit".into())
+                .name("omapp-pty-exit".into())
                 .spawn(move || {
                   std::thread::sleep(EXIT_WAIT);
                   waker.wake();

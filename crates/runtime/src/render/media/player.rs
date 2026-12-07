@@ -91,24 +91,24 @@ struct Library {
 }
 
 static BUILTIN: Library = Library {
-  new: audio::apps_media_new,
-  free: audio::apps_media_free,
-  open: audio::apps_media_open,
-  control: audio::apps_media_control,
-  close: audio::apps_media_close,
-  time: audio::apps_media_time,
-  poll: audio::apps_media_poll,
-  frame: audio::apps_media_frame,
-  recycle: audio::apps_media_recycle,
-  read: audio::apps_media_read,
-  release: audio::apps_media_release,
+  new: audio::omapp_media_new,
+  free: audio::omapp_media_free,
+  open: audio::omapp_media_open,
+  control: audio::omapp_media_control,
+  close: audio::omapp_media_close,
+  time: audio::omapp_media_time,
+  poll: audio::omapp_media_poll,
+  frame: audio::omapp_media_frame,
+  recycle: audio::omapp_media_recycle,
+  read: audio::omapp_media_read,
+  release: audio::omapp_media_release,
 };
 
 pub fn library_name(platform: &str) -> &'static str {
   match platform {
-    "macos" => "libapps_media.dylib",
-    "windows" => "apps_media.dll",
-    _ => "libapps_media.so",
+    "macos" => "libomapp_media.dylib",
+    "windows" => "omapp_media.dll",
+    _ => "libomapp_media.so",
   }
 }
 
@@ -124,23 +124,23 @@ fn load() -> Result<Library> {
   let library = crate::native::library::load(
     library_name(std::env::consts::OS),
     "media",
-    b"apps_media_abi\0",
+    b"omapp_media_abi\0",
     ABI,
     "",
   )?;
   unsafe {
     Ok(Library {
-      new: *library.get(b"apps_media_new\0")?,
-      free: *library.get(b"apps_media_free\0")?,
-      open: *library.get(b"apps_media_open\0")?,
-      control: *library.get(b"apps_media_control\0")?,
-      close: *library.get(b"apps_media_close\0")?,
-      time: *library.get(b"apps_media_time\0")?,
-      poll: *library.get(b"apps_media_poll\0")?,
-      frame: *library.get(b"apps_media_frame\0")?,
-      recycle: *library.get(b"apps_media_recycle\0")?,
-      read: *library.get(b"apps_media_read\0")?,
-      release: *library.get(b"apps_media_release\0")?,
+      new: *library.get(b"omapp_media_new\0")?,
+      free: *library.get(b"omapp_media_free\0")?,
+      open: *library.get(b"omapp_media_open\0")?,
+      control: *library.get(b"omapp_media_control\0")?,
+      close: *library.get(b"omapp_media_close\0")?,
+      time: *library.get(b"omapp_media_time\0")?,
+      poll: *library.get(b"omapp_media_poll\0")?,
+      frame: *library.get(b"omapp_media_frame\0")?,
+      recycle: *library.get(b"omapp_media_recycle\0")?,
+      read: *library.get(b"omapp_media_read\0")?,
+      release: *library.get(b"omapp_media_release\0")?,
     })
   }
 }

@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document,
   host::Host,
   host::context::JsContext,
@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 fn offscreen_page(source: &str) -> (Rc<RefCell<Host>>, JsContext, String) {
   let (wake, woken) = std::sync::mpsc::channel();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
   let (host, engine) = css_page("<body><canvas id=shown width=8 height=8></canvas></body>");
@@ -58,11 +58,11 @@ fn checked_page(html: &str, script: &str) -> (Rc<RefCell<Host>>, JsContext) {
 }
 
 fn css_page(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   hidden_page(html)
 }
 
-// A page whose hooks only Rust can call, as in apps.
+// A page whose hooks only Rust can call, as in omapp.
 fn hidden_page(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(

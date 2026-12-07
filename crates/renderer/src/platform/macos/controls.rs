@@ -31,7 +31,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsControlTarget"]
+    #[name = "OmappControlTarget"]
     #[ivars = RefCell<Shared>]
     struct Target;
 
@@ -145,7 +145,7 @@ define_class!(
     // SAFETY: NSView has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsControlClip"]
+    #[name = "OmappControlClip"]
     struct Clip;
 
     impl Clip {

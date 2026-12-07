@@ -23,7 +23,7 @@ x11rb::atom_manager! {
         PlainUtf8: b"text/plain;charset=utf-8",
         PlainUtf8Upper: b"text/plain;charset=UTF-8",
         Plain: b"text/plain",
-        Landing: b"APPS_SELECTION",
+        Landing: b"OMAPP_SELECTION",
     }
 }
 
@@ -104,7 +104,7 @@ impl Selection {
     let server = std::thread::spawn(move || {
       let _ = serving
         .serve()
-        .inspect_err(|error| eprintln!("apps: clipboard: {error:#}"));
+        .inspect_err(|error| eprintln!("omapp: clipboard: {error:#}"));
     });
     Ok(Self {
       owner,
@@ -114,7 +114,7 @@ impl Selection {
 
   pub fn copy(&self, items: Vec<(String, Vec<u8>)>) {
     if let Err(error) = self.owner.copy(items) {
-      eprintln!("apps: clipboard: {error:#}");
+      eprintln!("omapp: clipboard: {error:#}");
     }
   }
 
@@ -123,7 +123,7 @@ impl Selection {
     Box::new(move || {
       owner
         .kinds()
-        .inspect_err(|error| eprintln!("apps: clipboard: {error:#}"))
+        .inspect_err(|error| eprintln!("omapp: clipboard: {error:#}"))
         .unwrap_or_default()
     })
   }
@@ -133,7 +133,7 @@ impl Selection {
     Box::new(move || {
       owner
         .data(&kind)
-        .inspect_err(|error| eprintln!("apps: clipboard: {error:#}"))
+        .inspect_err(|error| eprintln!("omapp: clipboard: {error:#}"))
         .ok()
     })
   }
@@ -143,7 +143,7 @@ impl Selection {
     Box::new(move || {
       owner
         .text()
-        .inspect_err(|error| eprintln!("apps: clipboard: {error:#}"))
+        .inspect_err(|error| eprintln!("omapp: clipboard: {error:#}"))
         .ok()
     })
   }
@@ -152,7 +152,7 @@ impl Selection {
 impl Drop for Selection {
   fn drop(&mut self) {
     let handed = self.owner.hand_over();
-    let _ = handed.inspect_err(|error| eprintln!("apps: clipboard manager: {error:#}"));
+    let _ = handed.inspect_err(|error| eprintln!("omapp: clipboard manager: {error:#}"));
     let port = &self.owner.port;
     let _ = port.conn.destroy_window(port.window);
     let _ = port.conn.flush();
@@ -394,7 +394,7 @@ impl Owner {
           // One refused answer, like a text past the request size limit, must not end the server.
           // A lost connection ends it at the next wait.
           if let Err(error) = self.answer(&request) {
-            eprintln!("apps: clipboard: {error:#}");
+            eprintln!("omapp: clipboard: {error:#}");
             continue;
           }
           if request.target != names.Targets {

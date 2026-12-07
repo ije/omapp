@@ -152,7 +152,7 @@ impl PageState {
     for &id in &freed {
       if matches!(
         doc.nodes[id].tag.as_str(),
-        "canvas" | "apps-canvas" | "video" | "audio" | "terminal"
+        "canvas" | "omapp-canvas" | "video" | "audio" | "terminal"
       ) {
         canvases.push(id);
       }
@@ -681,7 +681,7 @@ impl PageState {
             && usize::try_from(a)
               .ok()
               .and_then(|id| doc.nodes.get(id))
-              .is_none_or(|node| node.tag != "apps-canvas");
+              .is_none_or(|node| node.tag != "omapp-canvas");
         }
         Err(error) => errors.push(error.to_string()),
       }

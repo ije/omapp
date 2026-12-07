@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen } from '@pierre/apps';
+import { BrowserWindow, ipcMain, screen } from 'omapp';
 
 export default {
   ready() {

@@ -135,7 +135,7 @@ impl Main {
 
   pub(crate) fn ready(&self) -> Result<()> {
     if self.engine.is_some() {
-      self.eval("__appsEvent('ready')", "apps:ready")?;
+      self.eval("__omappEvent('ready')", "omapp:ready")?;
     }
     Ok(())
   }
@@ -150,7 +150,7 @@ impl Main {
 
   pub(crate) fn pending(&self) -> Result<bool> {
     Ok(match &self.engine {
-      Some(engine) => engine.eval("__appsPending()", "apps:startup")? == "true",
+      Some(engine) => engine.eval("__omappPending()", "omapp:startup")? == "true",
       None => false,
     })
   }
@@ -165,9 +165,9 @@ impl Main {
     if self.engine.is_none() || self.link.quitting() {
       return true;
     }
-    match self.eval("__appsEvent('before-quit')", "apps:quit") {
+    match self.eval("__omappEvent('before-quit')", "omapp:quit") {
       Err(error) => {
-        eprintln!("apps: {error}");
+        eprintln!("omapp: {error}");
         true
       }
       Ok(_) => {
@@ -252,12 +252,12 @@ impl Main {
         (ToMain::Event(function, args, url), Some(engine)) => {
           let args: Vec<&str> = args.iter().map(String::as_str).collect();
           if let Err(error) = engine.call_logged(function, &args, url) {
-            eprintln!("apps: {error}");
+            eprintln!("omapp: {error}");
           }
         }
         (ToMain::Bridge(message), Some(engine)) => {
-          if let Err(error) = engine.deliver("__appsBridgeDeliver", message) {
-            eprintln!("apps: {error:#}");
+          if let Err(error) = engine.deliver("__omappBridgeDeliver", message) {
+            eprintln!("omapp: {error:#}");
           }
         }
         (ToMain::Bridge(message), None) => self.invoke(message.value),
@@ -266,7 +266,7 @@ impl Main {
         }
         (ToMain::Open(id, args, answer), Some(engine)) => {
           let result = engine
-            .call("__appsWindowOpen", &[&id.to_string(), &args.to_string()])
+            .call("__omappWindowOpen", &[&id.to_string(), &args.to_string()])
             .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?.into()));
           let _ = answer.send(result);
         }
@@ -299,17 +299,17 @@ impl Main {
             Ok(tools)
           }) {
             Ok(tools) => *self.tools.borrow_mut() = Some(tools),
-            Err(error) => eprintln!("apps: developer tools: {error:#}"),
+            Err(error) => eprintln!("omapp: developer tools: {error:#}"),
           }
         }
         (ToMain::Navigate(id, data), Some(engine)) => {
           let args = [&id.to_string(), &data.to_string()];
           if let Err(error) = engine.call_logged(
-            "__appsEvent",
+            "__omappEvent",
             &["\"navigate\"", args[0], args[1]],
-            "apps:navigate",
+            "omapp:navigate",
           ) {
-            eprintln!("apps: {error}");
+            eprintln!("omapp: {error}");
           }
         }
         (ToMain::OpenTools | ToMain::Navigate(..), None) => {}
@@ -359,9 +359,9 @@ impl Main {
             state["sized"] = sized.into();
             let (id, state) = (id.to_string(), state.to_string());
             if let Err(error) =
-              engine.call_logged("__appsEvent", &["\"state\"", &id, &state], "apps:state")
+              engine.call_logged("__omappEvent", &["\"state\"", &id, &state], "omapp:state")
             {
-              eprintln!("apps: {error}");
+              eprintln!("omapp: {error}");
             }
           }
           Some((None, ..)) => self.changed.borrow_mut().push(id),
@@ -435,12 +435,12 @@ impl Main {
         "modifiers": [],
     });
     self.driving.set(true);
-    let result = engine.call("__appsBeforeInput", &[&id.to_string(), &input.to_string()]);
+    let result = engine.call("__omappBeforeInput", &[&id.to_string(), &input.to_string()]);
     self.driving.set(false);
     // Listeners can add timers and IPC, which only a turn of main runs.
     self.link.wake_main();
     result
-      .inspect_err(|error| eprintln!("apps: {error}"))
+      .inspect_err(|error| eprintln!("omapp: {error}"))
       .is_ok_and(|prevented| prevented == "true")
   }
 
@@ -468,7 +468,7 @@ impl Main {
     .map(|value| f32::from(value).round());
     self.driving.set(true);
     let result = engine.call(
-      "__appsWillChange",
+      "__omappWillChange",
       &[
         &id.to_string(),
         &json!([kind, x, y, width, height]).to_string(),
@@ -477,7 +477,7 @@ impl Main {
     self.driving.set(false);
     self.link.wake_main();
     result
-      .inspect_err(|error| eprintln!("apps: {error}"))
+      .inspect_err(|error| eprintln!("omapp: {error}"))
       .is_ok_and(|prevented| prevented == "true")
   }
 
@@ -495,7 +495,7 @@ impl Main {
         self.link.wake_main();
       }
       WindowEvent::CloseRequested if self.engine.is_some() => {
-        self.link.event("close", id, None, "apps:close")
+        self.link.event("close", id, None, "omapp:close")
       }
       WindowEvent::CloseRequested => self.native(json!({"op":"window","args":["close",id]})),
     }
@@ -549,11 +549,11 @@ impl Main {
       if let Ok(mut host) = self.host.try_borrow_mut()
         && let Err(error) = host.browsers.close_window(id)
       {
-        eprintln!("apps: {error:#}");
+        eprintln!("omapp: {error:#}");
       }
       self.link.page(ToPage::Window(id, command));
       self.link.forget_window(id);
-      self.link.event("closed", id, None, "apps:closed");
+      self.link.event("closed", id, None, "omapp:closed");
       let mut windows = self.windows.borrow_mut();
       windows.remove(&id);
       if self.engine.is_none() && windows.is_empty() {
@@ -714,7 +714,7 @@ impl Main {
       for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) {
         let receiver = receiver.clone();
         let _ = std::thread::Builder::new()
-          .name("apps-handler".into())
+          .name("omapp-handler".into())
           .spawn(move || {
             while let Ok(Ok(job)) = receiver.lock().map(|receiver| receiver.recv()) {
               job();
@@ -766,7 +766,7 @@ impl Main {
       }
       Ok(None) => {}
       Err(error) => {
-        eprintln!("apps: {error:#}");
+        eprintln!("omapp: {error:#}");
         self.link.fail();
       }
     }
@@ -807,7 +807,7 @@ impl Main {
           .try_for_each(|command| tools.answer(command, engine, &self.host, None))
           .and_then(|()| tools.events(&logs))
       {
-        eprintln!("apps: developer tools: {error:#}");
+        eprintln!("omapp: developer tools: {error:#}");
         tools.closed.set(true);
       }
       if !logs.is_empty() {
@@ -825,7 +825,7 @@ impl Main {
     if let Some(engine) = &self.engine {
       // IPC, microtasks and the scripts above can add timers after the tick, so read the delay again.
       if let Ok(next) = engine
-        .call("__appsDelay", &[])
+        .call("__omappDelay", &[])
         .map(|next| next.parse::<f64>().unwrap_or(-1.))
         && next >= 0.
       {
@@ -836,7 +836,7 @@ impl Main {
     if let (Some(_), Some(engine)) = (closed, &self.engine)
       && let Err(error) = super::panel::release(engine)
     {
-      eprintln!("apps: developer tools: {error:#}");
+      eprintln!("omapp: developer tools: {error:#}");
     }
     if self.link.main_pending() {
       delay = delay.min(0);
@@ -875,7 +875,7 @@ mod tests {
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
             .eval(
-                "globalThis.runs=[];globalThis.__appsEvent=function(name,id,data){if(name==='bad')throw new Error('bad event');runs.push(name+id+data+arguments.length);queueMicrotask(()=>runs.push('micro'))}",
+                "globalThis.runs=[];globalThis.__omappEvent=function(name,id,data){if(name==='bad')throw new Error('bad event');runs.push(name+id+data+arguments.length);queueMicrotask(()=>runs.push('micro'))}",
                 "test",
             )
             .unwrap();
@@ -909,7 +909,7 @@ mod tests {
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
             .eval(
-                "globalThis.runs=[];globalThis.pushEvent=()=>runs.push('event');globalThis.__appsWindowOpen=id=>{runs.push('open'+id);return 'null'}",
+                "globalThis.runs=[];globalThis.pushEvent=()=>runs.push('event');globalThis.__omappWindowOpen=id=>{runs.push('open'+id);return 'null'}",
                 "test",
             )
             .unwrap();
@@ -952,7 +952,7 @@ mod tests {
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
       .eval(
-        "globalThis.runs=[];globalThis.__appsEvent=(name,id,data)=>runs.push(name+id+data.url)",
+        "globalThis.runs=[];globalThis.__omappEvent=(name,id,data)=>runs.push(name+id+data.url)",
         "test",
       )
       .unwrap();
@@ -969,13 +969,13 @@ mod tests {
     main.driving.set(true);
     link.main(ToMain::Navigate(
       7,
-      json!({"url":"apps:///a.html","allowed":true}),
+      json!({"url":"omapp:///a.html","allowed":true}),
     ));
     main.receive();
     assert!(runs().is_empty() && link.main_pending() && !link.shared_queue().pending());
     main.driving.set(false);
     main.receive();
-    assert_eq!(runs(), "navigate7apps:///a.html");
+    assert_eq!(runs(), "navigate7omapp:///a.html");
   }
 
   #[test]
@@ -986,7 +986,7 @@ mod tests {
     let engine = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     engine
             .eval(
-                "globalThis.keys=[];globalThis.__appsBeforeInput=(id,input)=>{keys.push(id+JSON.stringify(input));return input.code==='p'};globalThis.__appsWillChange=(id,change)=>{keys.push(id+JSON.stringify(change));return change[0]==='right'}",
+                "globalThis.keys=[];globalThis.__omappBeforeInput=(id,input)=>{keys.push(id+JSON.stringify(input));return input.code==='p'};globalThis.__omappWillChange=(id,change)=>{keys.push(id+JSON.stringify(change));return change[0]==='right'}",
                 "test",
             )
             .unwrap();

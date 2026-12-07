@@ -50,7 +50,7 @@
     const error = value instanceof Error;
     return { type: error ? 'error' : type, text: short(value), id: handles, stack: error ? String(value.stack ?? '') : undefined };
   };
-  globalThis.__appsLogged = args => {
+  globalThis.__omappLogged = args => {
     if (!args.some(value => value !== null && /object|function/.test(typeof value))) return;
     logged.set(++logs, args);
     trim(logged, 300);
@@ -73,7 +73,7 @@
     },
     clear() { held.clear(); logged.clear(); },
     // The tools closed: the page stops paying for them.
-    close() { observer?.disconnect(); api.clear(); delete globalThis.__appsLogged; },
+    close() { observer?.disconnect(); api.clear(); delete globalThis.__omappLogged; },
     poll() {
       if (known.size > limit) { for (const [key, ref] of known) if (!ref.deref()) known.delete(key); limit = Math.max(2000, known.size * 2); }
       const value = state; state = 0; return value;

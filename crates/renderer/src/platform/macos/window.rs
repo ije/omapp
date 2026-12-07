@@ -1,7 +1,7 @@
 use super::{
   Sendable, lock,
   metal::{Atlas, Present, Renderer},
-  nswindow::{self, AppsView, AppsWindow},
+  nswindow::{self, OmappView, OmappWindow},
   screen::{Shared, Snapshot, cg_size, guess, measure_screens},
   threads::{native_post, post_local},
   vsync::Pacer,
@@ -28,11 +28,11 @@ use std::{
 // frames that come one by one, like a 60 Hz scroll on a 120 Hz display, would land unevenly.
 const LINGER: u32 = 30;
 
-type Opener = Box<dyn FnOnce() -> Option<(Retained<AppsWindow>, Retained<AppsView>)> + Send>;
+type Opener = Box<dyn FnOnce() -> Option<(Retained<OmappWindow>, Retained<OmappView>)> + Send>;
 
 struct Handles {
-  window: NonNull<AppsWindow>,
-  view: NonNull<AppsView>,
+  window: NonNull<OmappWindow>,
+  view: NonNull<OmappView>,
 }
 
 // SAFETY: the pointers are dereferenced on main only; the view pointer goes out as a raw window handle.
@@ -48,7 +48,7 @@ struct Native {
 
 impl Native {
   // Main only.
-  fn get(&self) -> Option<&AppsWindow> {
+  fn get(&self) -> Option<&OmappWindow> {
     let opener = lock(&self.opener).take();
     if let Some(open) = opener {
       let handles = open().map(|(window, view)| Handles {
@@ -78,7 +78,7 @@ impl Native {
   }
 
   // Main only. Skips windows that closed.
-  fn with(&self, job: impl FnOnce(&AppsWindow)) {
+  fn with(&self, job: impl FnOnce(&OmappWindow)) {
     if let Some(window) = self.get().filter(|window| !window.ivars().closed.get()) {
       job(window);
     }
@@ -174,7 +174,7 @@ impl Window {
       let (pacer, snapshot) = shared;
       let opened = nswindow::open(&options, callbacks, layer, overlay, pacer, snapshot);
       let (window, view) = opened
-        .inspect_err(|error| eprintln!("apps: {error:#}"))
+        .inspect_err(|error| eprintln!("omapp: {error:#}"))
         .ok()?;
       measure_screens();
       // The app thread drew with the guess, and main reports state only after a change.
@@ -401,7 +401,7 @@ impl WindowControl {
     *lock(&self.snapshot)
   }
 
-  fn later(&self, job: impl FnOnce(&AppsWindow) + Send + 'static) {
+  fn later(&self, job: impl FnOnce(&OmappWindow) + Send + 'static) {
     let native = self.native.clone();
     native_post(Box::new(move || native.with(job)));
   }

@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{cell::RefCell, rc::Rc};
@@ -14,7 +14,7 @@ fn contexts(features: &str) -> Contexts {
   {
     let mut host = host.borrow_mut();
     let features =
-      apps_runtime::bundle::Package::parse(Some(&format!(r#"{{"features":{features}}}"#)))
+      omapp_runtime::bundle::Package::parse(Some(&format!(r#"{{"features":{features}}}"#)))
         .unwrap()
         .features;
     host.update_app(|app| app.features = features);
@@ -32,13 +32,13 @@ fn contexts(features: &str) -> Contexts {
   preload
         .eval(
             "globalThis.made = []; globalThis.seen = [];
-             __apps.contextBridge.exposeInMainWorld('create', options => {
-                 const session = new __apps.terminal.Session(options);
+             __omapp.contextBridge.exposeInMainWorld('create', options => {
+                 const session = new __omapp.terminal.Session(options);
                  for (const type of ['data', 'exit', 'close']) session.addEventListener(type, event => seen.push([type, event.data ?? event.exitCode ?? null]));
                  made.push(session);
                  return session;
              });
-             __apps.contextBridge.exposeInMainWorld('same', (session, index) => session === made[index]);",
+             __omapp.contextBridge.exposeInMainWorld('same', (session, index) => session === made[index]);",
             "terminal-test",
         )
         .unwrap();
@@ -70,7 +70,7 @@ const SETUP: &str = "globalThis.el = document.getElementById('parsed'); globalTh
 
 #[test]
 fn pages_show_the_sessions_of_their_preload_script() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let contexts = contexts(r#"["terminal"]"#);
   let value = |code: &str| contexts.page.eval(code, "terminal-test").unwrap();
   let preload = |code: &str| contexts.preload.eval(code, "terminal-test").unwrap();
@@ -148,18 +148,18 @@ fn pages_show_the_sessions_of_their_preload_script() {
   // An input method composes text at the cursor, and the result goes to the program.
   value(
         "el.focus(); for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) el.addEventListener(type, event => events.push([type, event.data]));
-         __appsInput('ni', undefined, undefined, true, [2, 2]); globalThis.editing = JSON.stringify(__appsEditing());
-         __appsInput('你', undefined, undefined, false); __appsInput('x', undefined, undefined, false)",
+         __omappInput('ni', undefined, undefined, true, [2, 2]); globalThis.editing = JSON.stringify(__omappEditing());
+         __omappInput('你', undefined, undefined, false); __omappInput('x', undefined, undefined, false)",
     );
   contexts.tick();
   assert_eq!(
-    value("JSON.stringify([events.splice(0), JSON.parse(editing).text, __appsEditing().text])"),
+    value("JSON.stringify([events.splice(0), JSON.parse(editing).text, __omappEditing().text])"),
     r#"[[["compositionstart",""],["compositionupdate","ni"],["compositionend","你"],["data","你"],["data","x"]],"ni",""]"#
   );
   // The clipboard commands of the page copy the selection and paste to the program.
   value("term.output('copy me'); term.selectAll()");
-  assert_eq!(value("__appsClipboard('copy')"), "copy me");
-  value("__appsClipboard('paste', 'pasted')");
+  assert_eq!(value("__omappClipboard('copy')"), "copy me");
+  value("__omappClipboard('paste', 'pasted')");
   contexts.tick();
   assert_eq!(
     value("JSON.stringify(events.splice(0))"),
@@ -180,7 +180,7 @@ fn pages_show_the_sessions_of_their_preload_script() {
   );
   value("other.session = null; el.session = term");
   assert_eq!(
-    value("[other.session, term.text, __appsEditing() !== null].join()"),
+    value("[other.session, term.text, __omappEditing() !== null].join()"),
     ",copy me,true"
   );
   // The preload script reaches the element through its `document`.
@@ -195,7 +195,7 @@ fn pages_show_the_sessions_of_their_preload_script() {
   let error = contexts
     .preload
     .eval(
-      "__apps.ipcRenderer.send('session', made[0])",
+      "__omapp.ipcRenderer.send('session', made[0])",
       "terminal-test",
     )
     .unwrap_err()

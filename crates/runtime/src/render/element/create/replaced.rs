@@ -80,7 +80,7 @@ pub(super) fn replaced(
       && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
       eprintln!(
-        "apps: The terminal feature is disabled. Add \"terminal\" to \"features\" in package.json"
+        "omapp: The terminal feature is disabled. Add \"terminal\" to \"features\" in package.json"
       );
     }
     if let Some(state) = store

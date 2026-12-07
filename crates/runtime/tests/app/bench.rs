@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::time::{Duration, Instant};
@@ -25,14 +25,14 @@ fn binary_io() {
     )
     .unwrap();
   engine
-    .eval("__apps.fs.readFileSync(path)", "bench")
+    .eval("__omapp.fs.readFileSync(path)", "bench")
     .unwrap();
   let mut reads = Vec::new();
   for _ in 0..9 {
     let start = Instant::now();
     assert_eq!(
       engine
-        .eval("__apps.fs.readFileSync(path).length", "bench")
+        .eval("__omapp.fs.readFileSync(path).length", "bench")
         .unwrap(),
       "8388608"
     );
@@ -41,7 +41,7 @@ fn binary_io() {
   reads.sort_by(f64::total_cmp);
   println!("readFileSync_8MiB_median_ms={:.3}", reads[4]);
   engine
-    .eval("globalThis.data=__apps.fs.readFileSync(path)", "bench")
+    .eval("globalThis.data=__omapp.fs.readFileSync(path)", "bench")
     .unwrap();
   let mut rounds = Vec::new();
   for _ in 0..3 {
@@ -73,7 +73,7 @@ fn descendant_selector() {
     .position(|node| node.tag == "span")
     .unwrap();
   let started = Instant::now();
-  assert!(!apps_runtime::dom::matches(&doc, leaf, &selector));
+  assert!(!omapp_runtime::dom::matches(&doc, leaf, &selector));
   println!(
     "descendant_30_parts_1000_nodes_ms={:.3}",
     started.elapsed().as_secs_f64() * 1000.
@@ -182,7 +182,7 @@ fn release_sweep() {
   );
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine.eval("for (const h of document.querySelectorAll('x-h')) h.attachShadow({mode:'open'}).innerHTML = '<b>y</b>'; globalThis.kept = Array.from({length: 2000}, () => document.createElement('i'));", "bench").unwrap();
-  let sweep = || engine.call("__appsDomSweep", &["true"]).unwrap();
+  let sweep = || engine.call("__omappDomSweep", &["true"]).unwrap();
   sweep();
   let started = Instant::now();
   for _ in 0..100 {
@@ -229,7 +229,7 @@ fn shadow_restyle_and_hover() {
   for i in 0..20 {
     let ids = format!("[{}]", times[if i % 2 == 1 { 2 } else { 3 }]);
     engine
-      .call("__appsDispatch", &["\"pointermove\"", &ids, data])
+      .call("__omappDispatch", &["\"pointermove\"", &ids, data])
       .unwrap();
     engine.eval("getComputedStyle(row).color", "bench").unwrap();
   }
@@ -244,10 +244,10 @@ fn shadow_restyle_and_hover() {
 #[test]
 #[ignore = "release performance measurement"]
 fn host_calls() {
-  let host: std::rc::Rc<std::cell::RefCell<apps_runtime::host::Host>> = Default::default();
+  let host: std::rc::Rc<std::cell::RefCell<omapp_runtime::host::Host>> = Default::default();
   host.borrow().store.borrow_mut().pages.insert(
     1,
-    apps_runtime::render::Page {
+    omapp_runtime::render::Page {
       doc: Document::parse("<body><p id=a class='x y'>hi</p></body>"),
       dirty: false,
       ..Default::default()
@@ -510,9 +510,9 @@ fn bridge_calls() {
     Role::Main,
   )
   .unwrap();
-  engine.eval(&format!("globalThis.file={};globalThis.db=new __apps.sqlite.DatabaseSync(':memory:');db.exec('CREATE TABLE t(a INTEGER, b TEXT)');globalThis.insert=db.prepare('INSERT INTO t VALUES (?, ?)');", serde_json::json!(directory.path().join("x.txt"))), "bench").unwrap();
+  engine.eval(&format!("globalThis.file={};globalThis.db=new __omapp.sqlite.DatabaseSync(':memory:');db.exec('CREATE TABLE t(a INTEGER, b TEXT)');globalThis.insert=db.prepare('INSERT INTO t VALUES (?, ?)');", serde_json::json!(directory.path().join("x.txt"))), "bench").unwrap();
   engine
-    .eval("__apps.fs.writeFileSync(file, 'x')", "bench")
+    .eval("__omapp.fs.writeFileSync(file, 'x')", "bench")
     .unwrap();
   println!(
     "native_now_100k_ms={:.1}",
@@ -530,15 +530,15 @@ fn bridge_calls() {
     ),
     median(
       &engine,
-      "for (let i = 0; i < 20000; i++) __apps.fs.statSync(file)"
+      "for (let i = 0; i < 20000; i++) __omapp.fs.statSync(file)"
     ),
     median(
       &engine,
-      "for (let i = 0; i < 20000; i++) __apps.fs.existsSync(file)"
+      "for (let i = 0; i < 20000; i++) __omapp.fs.existsSync(file)"
     ),
     median(
       &engine,
-      "for (let i = 0; i < 100000; i++) __apps.path.join('/a/b', 'c' + (i & 7), '../d')"
+      "for (let i = 0; i < 100000; i++) __omapp.path.join('/a/b', 'c' + (i & 7), '../d')"
     ),
   );
 }
@@ -592,7 +592,7 @@ fn layout_reads() {
       .map(|_| {
         let started = Instant::now();
         for _ in 0..10 {
-          engine.call("__appsLayout", &[]).unwrap();
+          engine.call("__omappLayout", &[]).unwrap();
         }
         started.elapsed().as_secs_f64() * 100.
       })
@@ -739,11 +739,11 @@ fn clone_round_trips() {
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
   let data = "globalThis.data=Array.from({length:14000},(_,i)=>({id:i,name:'item '+i,tags:['a','b'],value:i*1.5,on:i%2===0}));globalThis.small={a:1,b:'x'};";
   main.eval(data, "bench").unwrap();
-  main.eval("__apps.ipcMain.handle('echo',(e,v)=>v);globalThis.echo=new __apps.worker_threads.Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m))`,{eval:true});", "bench").unwrap();
+  main.eval("__omapp.ipcMain.handle('echo',(e,v)=>v);globalThis.echo=new __omapp.worker_threads.Worker(`require('node:worker_threads').parentPort.on('message',m=>require('node:worker_threads').parentPort.postMessage(m))`,{eval:true});", "bench").unwrap();
   preload.eval(data, "bench").unwrap();
   preload
     .eval(
-      "__apps.contextBridge.exposeInMainWorld('desktop',{echo:v=>v})",
+      "__omapp.contextBridge.exposeInMainWorld('desktop',{echo:v=>v})",
       "bench",
     )
     .unwrap();
@@ -766,7 +766,7 @@ fn clone_round_trips() {
   };
   let invoke = |value: &str, count: usize| {
     wait(&|| {
-      preload.eval(&format!("globalThis.left={count};for(let i=0;i<{count};i++)__apps.ipcRenderer.invoke('echo',{value}).then(()=>left--)"), "bench").unwrap();
+      preload.eval(&format!("globalThis.left={count};for(let i=0;i<{count};i++)__omapp.ipcRenderer.invoke('echo',{value}).then(()=>left--)"), "bench").unwrap();
       while preload.eval("left", "bench").unwrap() != "0" {
         main.tick().unwrap();
         preload.tick().unwrap();

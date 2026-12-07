@@ -35,7 +35,7 @@ pub(super) fn sync(
             shown: true,
           }),
           Err(error) => {
-            eprintln!("apps: iframe: {error}");
+            eprintln!("omapp: iframe: {error}");
             continue;
           }
         }
@@ -72,7 +72,7 @@ pub(super) fn sync(
         None => frame.browser.load_url(url),
       };
       if let Err(error) = result {
-        eprintln!("apps: iframe: {error}");
+        eprintln!("omapp: iframe: {error}");
       }
       frame.loaded = source.to_owned();
     }

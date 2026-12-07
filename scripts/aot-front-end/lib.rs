@@ -42,7 +42,7 @@ fn front_end(directory: &[u8], entries: &[&[u8]]) -> Result<Vec<u8>, String> {
     for (index, module) in program.modules.iter_mut().enumerate() {
         if let Some(source) = linked.summary.texts.get(ModuleId::new(index)) {
             let text = source.function_source();
-            if !text.starts_with(b"/*apps:no-source*/") {
+            if !text.starts_with(b"/*omapp:no-source*/") {
                 module.function_source = text;
             }
         }
@@ -73,9 +73,9 @@ fn describe(log: &Log) -> String {
     text
 }
 
-/// Writes the program, or the error text when it returns false, to `output`. Free it with `apps_aot_free`.
+/// Writes the program, or the error text when it returns false, to `output`. Free it with `omapp_aot_free`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_aot_front_end(
+pub unsafe extern "C" fn omapp_aot_front_end(
     directory: *const c_char,
     entries: *const *const c_char,
     count: usize,
@@ -100,11 +100,11 @@ pub unsafe extern "C" fn apps_aot_front_end(
 
 /// Bun's revision. The CLI compares it with the compiler's.
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_aot_revision() -> *const c_char {
-    concat!(env!("APPS_BUN_REVISION"), "\0").as_ptr().cast()
+pub extern "C" fn omapp_aot_revision() -> *const c_char {
+    concat!(env!("OMAPP_BUN_REVISION"), "\0").as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_aot_free(bytes: *mut u8, length: usize) {
+pub unsafe extern "C" fn omapp_aot_free(bytes: *mut u8, length: usize) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes, length)) });
 }

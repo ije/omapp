@@ -13,6 +13,6 @@ pub use terminal::*;
 /// Zero means that the library was built without libghostty-vt.
 #[cfg(not(ghostty))]
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_terminal_abi() -> u32 {
+pub extern "C" fn omapp_terminal_abi() -> u32 {
   0
 }

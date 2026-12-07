@@ -79,7 +79,7 @@ runs:
             *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
           esac
           npm install --prefix "$RUNNER_TEMP/bun" "$bun_pkg@1.4.4"
-          export APPS_BUN=$RUNNER_TEMP/bun/node_modules/$bun_pkg/bin/bun
+          export OMAPP_BUN=$RUNNER_TEMP/bun/node_modules/$bun_pkg/bin/bun
           aot=--aot
         fi
         bash scripts/build-jsc.sh ${aot-} -- ${options-}

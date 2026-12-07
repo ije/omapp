@@ -1,16 +1,16 @@
 'use strict';
-globalThis.__appsWeb = (call, codec, node) => {
-  const internal = globalThis.__appsInternal;
-  const disturbed = globalThis.__appsStreamDisturbed;
-  delete globalThis.__appsStreamDisturbed;
+globalThis.__omappWeb = (call, codec, node) => {
+  const internal = globalThis.__omappInternal;
+  const disturbed = globalThis.__omappStreamDisturbed;
+  delete globalThis.__omappStreamDisturbed;
   const bytes = value => {
     if (value instanceof ArrayBuffer) return new Uint8Array(value);
     if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     throw new TypeError('Expected an ArrayBuffer or a view');
   };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
-  globalThis.__appsBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
-  const retries = globalThis.__appsRetries = new Set();
+  globalThis.__omappBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
+  const retries = globalThis.__omappRetries = new Set();
   const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14 };
   class DOMException extends Error {
     constructor(message = '', name = 'Error') { super(String(message)); this.name = String(name); }
@@ -120,7 +120,7 @@ globalThis.__appsWeb = (call, codec, node) => {
       },
     });
   };
-  internal.__appsHandlers = defineHandlers;
+  internal.__omappHandlers = defineHandlers;
   defineHandlers(globalThis, ['error', 'unhandledrejection', 'rejectionhandled']);
   // A dependent signal (`AbortSignal.any()`, `Request`) follows its sources weakly, so a long-lived source does not
   // keep it. Its sources hold it strongly only while it has `abort` listeners, as the standard says.
@@ -342,7 +342,7 @@ globalThis.__appsWeb = (call, codec, node) => {
     set(value) { const state = urls.get(this); state.data = parseURL(state.data[0], null, key, String(value)); if ((key === 'search' || key === 'href') && state.searchParams) params.get(state.searchParams).list = query(parts.search(state.data).slice(1)); },
   });
   const uuid = new Uint8Array(16);
-  const crypto = globalThis.__appsCrypto(call, decodeBytes, {
+  const crypto = globalThis.__omappCrypto(call, decodeBytes, {
     getRandomValues(array) {
       if (!ArrayBuffer.isView(array) || array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array || (typeof Float16Array !== 'undefined' && array instanceof Float16Array)) throw new DOMException('Expected an integer typed array', 'TypeMismatchError');
       if (array.byteLength > 65536) throw new DOMException('Random byte quota exceeded', 'QuotaExceededError');
@@ -362,7 +362,7 @@ globalThis.__appsWeb = (call, codec, node) => {
       },
     }),
   });
-  delete globalThis.__appsCrypto;
+  delete globalThis.__omappCrypto;
   const headers = new WeakMap(), immutable = new WeakSet();
   const headerName = value => { value = String(value); if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value)) throw new TypeError('Invalid header name'); return value.toLowerCase(); };
   const headerValue = value => { value = String(value); if (/[^\x00-\xFF]|[\0\r\n]/.test(value)) throw new TypeError('Invalid header value'); return value.replace(/^[\t ]+|[\t ]+$/g, ''); };
@@ -639,7 +639,7 @@ globalThis.__appsWeb = (call, codec, node) => {
   for (const [name, value] of Object.entries({ CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })) {
     Object.defineProperty(WebSocket, name, { value }); Object.defineProperty(WebSocket.prototype, name, { value });
   }
-  internal.__appsAcceptSocket = id => new WebSocket(acceptSocket, id);
+  internal.__omappAcceptSocket = id => new WebSocket(acceptSocket, id);
   // A stream that ends or breaks connects again after `retry` ms. A wrong response, a blocked address or `close()`
   // ends the source.
   class EventSource extends EventTarget {
@@ -719,7 +719,7 @@ globalThis.__appsWeb = (call, codec, node) => {
       request = new Request(input, init); request.signal.throwIfAborted();
       // The href is ASCII, with its scheme in lowercase.
       const href = request.url, protocol = href.slice(0, href.indexOf(':') + 1), hash = href.indexOf('#'), url = hash < 0 ? href : href.slice(0, hash);
-      if (protocol === 'apps:') {
+      if (protocol === 'omapp:') {
         if (!['GET', 'HEAD'].includes(request.method)) throw new TypeError('Bundled assets require GET');
         const type = { wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', glb: 'model/gltf-binary' }[url.split('.').pop()] ?? 'application/octet-stream';
         const data = call('web.asset', url), finish = bytes => { if (!bytes) reject(new TypeError('Failed to fetch')); else resolve(new Response(request.method === 'HEAD' ? null : decodeBytes(bytes), { headers: { 'content-type': type } })); };

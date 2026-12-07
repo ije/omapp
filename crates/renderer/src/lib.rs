@@ -47,7 +47,7 @@ pub use text::{
 #[cfg(target_os = "macos")]
 pub use text::{fallback_file, font_files};
 
-/// Counts layout work for `APPS_TRACE_LAYOUT` in debug builds.
+/// Counts layout work for `OMAPP_TRACE_LAYOUT` in debug builds.
 #[macro_export]
 macro_rules! count {
   ($count:ident) => {{

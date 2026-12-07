@@ -509,7 +509,7 @@ impl Client {
           Ok(Some(event)) => event,
           Ok(None) => break,
           Err(error) => {
-            eprintln!("apps: X11: {error}");
+            eprintln!("omapp: X11: {error}");
             // A broken connection ends the app, other errors only this read.
             if matches!(error, x11rb::errors::ConnectionError::IoError(_)) {
               return false;
@@ -627,7 +627,7 @@ impl Client {
         self.handle(event);
       }
       Err(error) => {
-        eprintln!("apps: XIM: {error}");
+        eprintln!("omapp: XIM: {error}");
         self.live.borrow_mut().ime = None;
         self.handle(event);
       }
@@ -645,7 +645,7 @@ impl Client {
       return;
     };
     if let Err(error) = im.forward_event(link.im, link.ic, xim::ForwardEventFlag::empty(), &key) {
-      eprintln!("apps: XIM: {error}");
+      eprintln!("omapp: XIM: {error}");
     }
     if press
       && !live
@@ -981,7 +981,7 @@ impl Client {
         let mut live = self.live.borrow_mut();
         let ours = live.windows.contains_key(&error.bad_value) || error.bad_value == live.dropper;
         if live.ime.is_some() && !ours {
-          eprintln!("apps: XIM: the input method is gone");
+          eprintln!("omapp: XIM: the input method is gone");
           (live.ime, live.composing) = (None, false);
         }
       }

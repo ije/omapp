@@ -72,7 +72,7 @@ function audio() {
   if (ctx?.state === "closed") ctx = null
   if (!ctx) {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    // Without the nodes that make the sounds, as in @pierre/apps, there is no sound.
+    // Without the nodes that make the sounds, as in omapp, there is no sound.
     if (!Context?.prototype.createOscillator) return null
     ctx = new Context({ latencyHint: "interactive" })
     master = ctx.createGain()

@@ -1,4 +1,4 @@
-// Layout work per frame of the thread, which debug builds print as one line with `APPS_TRACE_LAYOUT=1`.
+// Layout work per frame of the thread, which debug builds print as one line with `OMAPP_TRACE_LAYOUT=1`.
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +42,7 @@ thread_local! {
 }
 
 static ON: std::sync::LazyLock<bool> =
-  std::sync::LazyLock::new(|| std::env::var_os("APPS_TRACE_LAYOUT").is_some());
+  std::sync::LazyLock::new(|| std::env::var_os("OMAPP_TRACE_LAYOUT").is_some());
 
 pub fn on() -> bool {
   *ON

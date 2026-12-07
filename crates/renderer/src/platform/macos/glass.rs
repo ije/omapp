@@ -42,7 +42,7 @@ define_class!(
     // SAFETY: NSView has no subclassing rules, and the class has no Drop.
     #[unsafe(super(NSView, NSResponder))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AppsGlassContentView"]
+    #[name = "OmappGlassContentView"]
     #[ivars = *const NSView]
     struct GlassContent;
 

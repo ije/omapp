@@ -18,19 +18,19 @@ fn scroll_events_coalesce_and_synchronize_native_and_script_scrolling() {
         right.addEventListener('scroll', () => received.push(['right',right.scrollLeft,right.scrollTop]));
         left.scrollTo(10,5); left.scrollTo(30,15);
         if(received.length) throw Error('Synchronous scroll event');
-        __appsLayout();
+        __omappLayout();
         if(JSON.stringify(received)!=='[["capture","left"],["left",30,15]]') throw Error(JSON.stringify(received));
-        __appsLayout();
+        __omappLayout();
         if(JSON.stringify(received.slice(2))!=='[["capture","right"],["right",30,15]]') throw Error(JSON.stringify(received));
         received.length=0;
-        left.scrollTo(30,15); __appsLayout(); __appsLayout();
+        left.scrollTo(30,15); __omappLayout(); __omappLayout();
         if(received.length) throw Error('Unchanged scroll dispatched an event');
     "#, "test").unwrap();
   let id: usize = engine.eval("left._id", "test").unwrap().parse().unwrap();
   host.borrow().store.borrow().pages[&1].state.geometry.scroll[&id]
     .set_offset(renderer::point(renderer::px(-60.), renderer::px(-25.)));
   engine.eval(r#"
-        __appsLayout(); __appsLayout();
+        __omappLayout(); __omappLayout();
         if(JSON.stringify(received)!=='[["capture","left"],["left",60,25],["capture","right"],["right",60,25]]') throw Error(JSON.stringify(received));
         received.length=0;
         const root=document.body.attachShadow({mode:'open'}), inner=document.createElement('div');
@@ -38,7 +38,7 @@ fn scroll_events_coalesce_and_synchronize_native_and_script_scrolling() {
         root.append(inner);
         document.addEventListener('scroll',()=>received.push('outside'),true);
         root.addEventListener('scroll',()=>received.push('shadow'),true);
-        inner.scrollLeft=8; __appsLayout();
+        inner.scrollLeft=8; __omappLayout();
         if(JSON.stringify(received)!=='["shadow"]') throw Error('Scroll escaped shadow root');
     "#, "test").unwrap();
 }
@@ -99,7 +99,7 @@ fn mutations_preserve_tree_and_event_order() {
         root.removeEventListener('click', removed);
         const ids = [];
         for (let node = button; node; node = node.parentNode) ids.push(node._id);
-        __appsDispatch('click', ids);
+        __omappDispatch('click', ids);
         if (calls.join(',') !== 'capture,target,bubble' || button.textContent !== 'two') throw Error('Wrong event result');
         root.removeChild(button);
         if (button.parentNode !== null || document.getElementById('counter') !== null) throw Error('Node not detached');
@@ -115,7 +115,7 @@ fn mutations_preserve_tree_and_event_order() {
   let host = host.borrow().store.clone();
   let host = host.borrow();
   let doc = &host.pages[&1].doc;
-  let styles = apps_runtime::style::styles(doc, 800., 600.);
+  let styles = omapp_runtime::style::styles(doc, 800., 600.);
   let button = doc
     .nodes
     .iter()
@@ -153,16 +153,16 @@ fn editing_fragments_observers_and_layout() {
         input.value = 'A😀B';
         input.focus();
         input.setSelectionRange(1, 3);
-        if (document.activeElement !== input || __appsEditing().start !== 1) throw Error('Focus selection');
+        if (document.activeElement !== input || __omappEditing().start !== 1) throw Error('Focus selection');
         const inputEvents = [];
         input.addEventListener('beforeinput', event => inputEvents.push(event.type));
         input.addEventListener('input', event => inputEvents.push(event.type));
-        __appsInput('中', 1, 3, true, [1,1]);
-        if (input.value !== 'A中B' || __appsEditing().marked[1] !== 2) throw Error('Composition update');
-        __appsInput('文', 1, 2);
-        if (input.value !== 'A文B' || __appsEditing().marked !== null || inputEvents.join() !== 'beforeinput,input,beforeinput,input') throw Error('Composition commit');
+        __omappInput('中', 1, 3, true, [1,1]);
+        if (input.value !== 'A中B' || __omappEditing().marked[1] !== 2) throw Error('Composition update');
+        __omappInput('文', 1, 2);
+        if (input.value !== 'A文B' || __omappEditing().marked !== null || inputEvents.join() !== 'beforeinput,input,beforeinput,input') throw Error('Composition commit');
         input.addEventListener('beforeinput', event => event.preventDefault(), { once: true });
-        __appsInput('x',0,1);
+        __omappInput('x',0,1);
         if (input.value !== 'A文B') throw Error('Cancelled edit applied');
         let stopped = 0;
         const button = document.createElement('button'); root.append(button);
@@ -192,7 +192,7 @@ fn editing_fragments_observers_and_layout() {
     .geometry
     .mirror
     .insert(id, [20., 30., 200., 80.]);
-  engine.eval("__appsObserve(true); __appsObserve(true); if (observed.join() !== '194,200' || input.getBoundingClientRect().x !== 20 || input.clientHeight !== 78 || input.offsetHeight !== 80 || input.clientLeft !== 1) throw Error('Layout observation ' + observed.join());", "test").unwrap();
+  engine.eval("__omappObserve(true); __omappObserve(true); if (observed.join() !== '194,200' || input.getBoundingClientRect().x !== 20 || input.clientHeight !== 78 || input.offsetHeight !== 80 || input.clientLeft !== 1) throw Error('Layout observation ' + observed.join());", "test").unwrap();
 }
 
 #[test]
@@ -328,10 +328,10 @@ fn native_events_focus_the_editing_host_and_cross_shadow_roots() {
             if (!event.composed || event.composedPath()[0].getRootNode() !== root) throw Error('Native event path');
             events.push(type);
         });
-        __appsDispatch('pointerdown', [text._id], {pointerId:1,pointerType:'mouse',clientX:0,clientY:0});
-        if (__appsEditing()?.id !== editor._id) throw Error('Click focused an inline child');
-        __appsDispatch('pointerup', [text._id], {pointerId:1,pointerType:'mouse'});
-        __appsDispatch('keydown', [], {key:'ArrowRight'});
+        __omappDispatch('pointerdown', [text._id], {pointerId:1,pointerType:'mouse',clientX:0,clientY:0});
+        if (__omappEditing()?.id !== editor._id) throw Error('Click focused an inline child');
+        __omappDispatch('pointerup', [text._id], {pointerId:1,pointerType:'mouse'});
+        __omappDispatch('keydown', [], {key:'ArrowRight'});
         if (events.join() !== 'pointerdown,pointerup,click,keydown') throw Error('Native event stopped at shadow root');
     "#, "test").unwrap();
 }
@@ -388,7 +388,7 @@ fn pointer_hover_tracks_boundary_events_and_interaction_states() {
       .insert(id, bounds);
   }
   engine.eval(r#"
-        const move = (x, y) => __appsDispatch('pointermove', [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y});
+        const move = (x, y) => __omappDispatch('pointermove', [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y});
         move(10, 10);
         check('pointerover:inner,pointerenter:outer,pointerenter:inner,mouseover:inner,mouseenter:outer,mouseenter:inner', 'enter');
         if (getComputedStyle(outer).color !== 'rgb(255, 0, 0)' || getComputedStyle(inner).color !== 'rgb(0, 0, 255)') throw Error('Hover styles');
@@ -405,16 +405,16 @@ fn pointer_hover_tracks_boundary_events_and_interaction_states() {
         move(400, 400);
         if (getComputedStyle(card).color === 'rgb(128, 0, 128)') throw Error('Shadow host hover was not cleared');
         log.length = 0;
-        __appsDispatch('pointerdown', [inner._id], {pointerId:1, pointerType:'mouse', clientX:10, clientY:10, button:0});
+        __omappDispatch('pointerdown', [inner._id], {pointerId:1, pointerType:'mouse', clientX:10, clientY:10, button:0});
         if (getComputedStyle(inner).fontWeight !== '700' || getComputedStyle(outer).backgroundColor !== 'rgb(0, 128, 0)' || getComputedStyle(inner).borderTopWidth !== '3px') throw Error('Active or focus styles');
-        if (inner.attributes.length !== 2 || inner.outerHTML.includes('apps') || inner.hasAttribute('data-apps-focus')) throw Error('Interaction state leaked into attributes');
-        __appsDispatch('pointerup', [], {pointerId:1, pointerType:'mouse', clientX:600, clientY:10});
+        if (inner.attributes.length !== 2 || inner.outerHTML.includes('omapp') || inner.hasAttribute('data-omapp-focus')) throw Error('Interaction state leaked into attributes');
+        __omappDispatch('pointerup', [], {pointerId:1, pointerType:'mouse', clientX:600, clientY:10});
         if (getComputedStyle(inner).fontWeight === '700') throw Error('Active was not cleared');
         inner.blur();
         if (getComputedStyle(outer).backgroundColor === 'rgb(0, 128, 0)') throw Error('Focus within was not cleared');
         move(10, 10);
         log.length = 0;
-        __appsDispatch('pointerexit', [], {pointerId:1, pointerType:'mouse', clientX:10, clientY:10});
+        __omappDispatch('pointerexit', [], {pointerId:1, pointerType:'mouse', clientX:10, clientY:10});
         check('pointerout:inner,pointerleave:inner,pointerleave:outer,mouseout:inner,mouseleave:inner,mouseleave:outer', 'exit');
         if (getComputedStyle(outer).color === 'rgb(255, 0, 0)' || document.querySelector(':hover')) throw Error('Exit kept hover');
         if (document.querySelector('#outer:scope') || outer.querySelector(':scope > div') !== inner || !outer.matches(':scope')) throw Error('Scope');
@@ -432,7 +432,7 @@ fn uncaught_page_errors_fire_error_events() {
         window.onerror = (message, source, line, column, error) => { seen.push('onerror:' + [typeof message, typeof source, typeof line, typeof column, error.message]); return error.message !== 'timer'; };
         setTimeout(() => { throw Error('timer'); });
         queueMicrotask(() => { throw Error('micro'); });
-        requestAnimationFrame(() => { throw Error('frame'); }); __appsAnimationFrame();
+        requestAnimationFrame(() => { throw Error('frame'); }); __omappAnimationFrame();
         Promise.reject(Error('promise'));
         const event = new ErrorEvent('error', { message: 'm', lineno: 3, error: 1 });
         check('ErrorEvent fields', () => event.message === 'm' && event.filename === '' && event.lineno === 3 && event.colno === 0 && event.error === 1);
@@ -520,7 +520,7 @@ fn event_handler_properties_are_listeners_in_order() {
         const event = new Event('click', { cancelable: true });
         check('false return cancels', () => !d.dispatchEvent(event) && event.defaultPrevented);
         let windowCalls = 0; window.onresize = () => windowCalls++;
-        __appsDispatch('window:resize', []);
+        __omappDispatch('window:resize', []);
         check('window handler', () => windowCalls === 1);
         check('preact style names', () => 'onclick' in d && !('onClick' in d));
         "#,
@@ -554,8 +554,8 @@ fn select_options_follow_selection_and_keyboard() {
         const events = [];
         s.addEventListener('input', e => events.push('input:' + e.isTrusted + ':' + s.value));
         s.addEventListener('change', e => events.push('change:' + e.isTrusted + ':' + s.value));
-        __appsDispatch('keydown', [], { key: 'ArrowDown' });
-        __appsDispatch('keydown', [], { key: 'ArrowDown' });
+        __omappDispatch('keydown', [], { key: 'ArrowDown' });
+        __omappDispatch('keydown', [], { key: 'ArrowDown' });
         check('keyboard skips disabled options', () => events.join() === 'input:true:Banana split,change:true:Banana split,input:true:d,change:true:d');
         globalThis.selectId = s.options[3]._id;
         "#,
@@ -570,7 +570,7 @@ fn select_options_follow_selection_and_keyboard() {
       node.tag == "option" && node.attrs.get("value").map(String::as_str) == Some("d")
     })
     .unwrap();
-  assert!(apps_runtime::dom::matches(
+  assert!(omapp_runtime::dom::matches(
     doc,
     option,
     "select option:checked"
@@ -585,7 +585,7 @@ fn native_presses_follow_the_browser_event_sequence() {
         const a = document.getElementById('a'), i = document.getElementById('i'), b = document.getElementById('b');
         const log = [];
         for (const type of ['pointerdown','mousedown','pointerup','mouseup','click','auxclick','contextmenu','dblclick','wheel']) a.addEventListener(type, e => log.push(type + ':' + e.button + ':' + e.buttons + ':' + e.detail + ':' + e.isTrusted + (e instanceof MouseEvent ? '' : '!')));
-        const press = (target, button, detail = 1) => { __appsDispatch('pointerdown', [target._id], { clientX: 5, clientY: 6, button, buttons: 1 << [0, 2, 1][button], detail }); __appsDispatch('pointerup', [target._id], { clientX: 7, clientY: 9, button, buttons: 0 }); };
+        const press = (target, button, detail = 1) => { __omappDispatch('pointerdown', [target._id], { clientX: 5, clientY: 6, button, buttons: 1 << [0, 2, 1][button], detail }); __omappDispatch('pointerup', [target._id], { clientX: 7, clientY: 9, button, buttons: 0 }); };
         press(a, 0);
         check('primary sequence', () => log.join() === 'pointerdown:0:1:0:true,mousedown:0:1:1:true,pointerup:0:0:0:true,mouseup:0:0:1:true,click:0:0:1:true');
         check('primary press focuses', () => document.activeElement === a);
@@ -597,13 +597,13 @@ fn native_presses_follow_the_browser_event_sequence() {
         check('dblclick', () => log.at(-1) === 'dblclick:0:0:2:true');
         let fields;
         a.addEventListener('mousemove', e => fields = [e.pageX, e.offsetX, e.movementX, e.x, e.screenX, e instanceof MouseEvent]);
-        __appsDispatch('pointermove', [a._id], { clientX: 10, clientY: 10, buttons: 0 });
-        __appsDispatch('pointermove', [a._id], { clientX: 14, clientY: 10, buttons: 0 });
+        __omappDispatch('pointermove', [a._id], { clientX: 10, clientY: 10, buttons: 0 });
+        __omappDispatch('pointermove', [a._id], { clientX: 14, clientY: 10, buttons: 0 });
         check('mouse fields', () => fields.join() === '14,14,4,14,14,true');
         let cancel = false; a.addEventListener('wheel', e => { e.preventDefault(); cancel = e.defaultPrevented; });
-        check('wheel', () => __appsDispatch('wheel', [a._id], { clientX: 1, clientY: 1, deltaY: 30 }) === false && cancel && log.at(-1).startsWith('wheel:') && log.at(-1).endsWith('!') === false);
+        check('wheel', () => __omappDispatch('wheel', [a._id], { clientX: 1, clientY: 1, deltaY: 30 }) === false && cancel && log.at(-1).startsWith('wheel:') && log.at(-1).endsWith('!') === false);
         let passive = null; document.addEventListener('wheel', e => { e.preventDefault(); passive = e.defaultPrevented; });
-        __appsDispatch('wheel', [b._id], { clientX: 1, clientY: 1, deltaY: 30 });
+        __omappDispatch('wheel', [b._id], { clientX: 1, clientY: 1, deltaY: 30 });
         check('document wheel listeners are passive', () => passive === false);
         i.focus();
         b.addEventListener('mousedown', e => e.preventDefault(), { once: true });
@@ -694,13 +694,13 @@ fn range_inputs_sanitize_slide_and_step() {
         r.removeAttribute('min'); r.removeAttribute('max'); r.removeAttribute('step'); r.value = '50';
         r.addEventListener('input', () => seen.push('input:' + r.value));
         r.addEventListener('change', () => seen.push('change:' + r.value));
-        __appsLayout();
-        __appsDispatch('pointerdown', [r._id], { clientX: 38, clientY: 8, button: 0, buttons: 1 });
-        __appsDispatch('pointermove', [r._id], { clientX: 83, clientY: 8, buttons: 1 });
-        __appsDispatch('pointerup', [r._id], { clientX: 83, clientY: 8, button: 0, buttons: 0 });
+        __omappLayout();
+        __omappDispatch('pointerdown', [r._id], { clientX: 38, clientY: 8, button: 0, buttons: 1 });
+        __omappDispatch('pointermove', [r._id], { clientX: 83, clientY: 8, buttons: 1 });
+        __omappDispatch('pointerup', [r._id], { clientX: 83, clientY: 8, button: 0, buttons: 0 });
         if (seen.join() !== 'input:30,input:75,change:75' || document.activeElement !== r) throw Error('Drag ' + seen);
         seen.length = 0;
-        for (const key of ['ArrowRight', 'PageDown', 'Home', 'Home', 'End']) __appsDispatch('keydown', [], { key });
+        for (const key of ['ArrowRight', 'PageDown', 'Home', 'Home', 'End']) __omappDispatch('keydown', [], { key });
         if (seen.join() !== 'input:76,change:76,input:66,change:66,input:0,change:0,input:100,change:100') throw Error('Keys ' + seen);
     "#, "test").unwrap();
 }
@@ -750,9 +750,9 @@ fn focus_editing_fonts_and_xml_follow_the_standard() {
         const $ = id => document.getElementById(id), root = $('h').attachShadow({ mode: 'open' }), order = [];
         root.innerHTML = '<button id=inner>inner</button><slot></slot>';
         $('b1').focus();
-        for (let i = 0; i < 4; i++) { __appsDispatch('keydown', [], { key: 'Tab', code: 'Tab' }); order.push(root.activeElement?.id ?? document.activeElement.id); }
+        for (let i = 0; i < 4; i++) { __omappDispatch('keydown', [], { key: 'Tab', code: 'Tab' }); order.push(root.activeElement?.id ?? document.activeElement.id); }
         check('tab enters slots', () => order.join() === 'inner,light,b3,t');
-        const t = $('t'), key = (name, options = {}) => __appsDispatch('keydown', [], { key: name, code: name, ...options }), edits = [];
+        const t = $('t'), key = (name, options = {}) => __omappDispatch('keydown', [], { key: name, code: name, ...options }), edits = [];
         t.focus();
         for (const value of ['ab👨‍👩‍👧', 'xé', 'a🇫🇷🇩🇪', '🇫🇷'.repeat(40), 'q🏳️‍🌈']) { t.value = value; t.setSelectionRange(value.length, value.length); key('Backspace'); edits.push(t.value); }
         t.value = '🇫🇷🇩🇪x'; t.setSelectionRange(0, 0); key('Delete'); edits.push(t.value);
@@ -789,7 +789,7 @@ fn focus_follows_focusability_removal_and_shadow_roots() {
         $('b').remove();
         check('removal blurs to body', () => document.activeElement === document.body && events.join() === 'blur,focusout');
         let key = false; document.addEventListener('keydown', () => key = true);
-        __appsDispatch('keydown', [], { key: 'x' });
+        __omappDispatch('keydown', [], { key: 'x' });
         check('document keydown after removal', () => key);
         const root = $('host').attachShadow({ mode: 'open' }); root.innerHTML = '<input id="inner">';
         root.firstChild.focus();
@@ -798,13 +798,13 @@ fn focus_follows_focusability_removal_and_shadow_roots() {
         check('removing a host blurs', () => document.activeElement === document.body);
         document.insertBefore(document.createComment('first'), document.documentElement);
         const order = [], top = document.childNodes, kinds = [...top].map(node => node.nodeType).join();
-        for (let n = 0; n < 4; n++) { __appsDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); }
+        for (let n = 0; n < 4; n++) { __omappDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); }
         check('tab order', () => order.join() === 'first,tab,link,first');
         check('tab keeps node lists in order', () => kinds === '8,1' && [...top].map(node => node.nodeType).join() === kinds);
         const link = document.head.appendChild(document.createElement('link')); link.rel = 'stylesheet';
         link.getBoundingClientRect();
         check('a link without a stylesheet has no sheet', () => link.sheet === null);
-        __appsDispatch('keydown', [], { key: 'Tab', shiftKey: true });
+        __omappDispatch('keydown', [], { key: 'Tab', shiftKey: true });
         check('shift tab', () => document.activeElement.id === 'link');
         "#,
   );
@@ -823,16 +823,16 @@ fn text_controls_commit_change_on_blur_and_enter_and_forms_submit() {
         const changes = [];
         i.addEventListener('change', e => changes.push('i:' + i.value + ':' + e.isTrusted));
         t.addEventListener('change', () => changes.push('t:' + t.value));
-        i.focus(); __appsInput('x');
+        i.focus(); __omappInput('x');
         check('no change while editing', () => changes.length === 0);
         $('other').focus();
         check('change on blur', () => changes.join() === 'i:abcx:true');
-        $('other').focus(); t.focus(); t.setSelectionRange(5, 5); __appsInput('!'); t.blur();
+        $('other').focus(); t.focus(); t.setSelectionRange(5, 5); __omappInput('!'); t.blur();
         check('textarea change on blur ' + changes, () => changes.at(-1) === 't:hello!');
         const submits = [];
         f.addEventListener('submit', e => { submits.push(e.submitter?.id ?? null); e.preventDefault(); });
         i.focus(); i.value = 'abcy'; i._edited = true;
-        __appsDispatch('keydown', [], { key: 'Enter' });
+        __omappDispatch('keydown', [], { key: 'Enter' });
         check('enter commits and submits with the default button', () => changes.at(-1) === 'i:abcy:true' && submits.join() === 'go');
         check('validity', () => i.validity.valid && i.willValidate && i.checkValidity());
         i.value = 'ABC';
@@ -869,7 +869,7 @@ fn load_events_and_ready_state_follow_the_page_lifecycle() {
         document.addEventListener('readystatechange', () => lifecycle.push(document.readyState));
         document.addEventListener('DOMContentLoaded', e => lifecycle.push('DOMContentLoaded:' + e.isTrusted));
         window.onload = () => lifecycle.push('load');
-        __appsLoaded();
+        __omappLoaded();
         check('interactive first', () => lifecycle.join() === 'loading,interactive,DOMContentLoaded:true');
         "#,
   );
@@ -963,13 +963,13 @@ fn text_field_selection_follows_chrome_on_value_writes_and_tab_focus() {
         check('script focus keeps the selection', () => sel(a) === '1,2');
         $('s').focus();
         const seen = []; a.addEventListener('focus', () => seen.push(sel(a)));
-        __appsDispatch('keydown', [], { key: 'Tab' });
+        __omappDispatch('keydown', [], { key: 'Tab' });
         check('tab into an input selects all', () => document.activeElement === a && sel(a) === '0,5' && seen.join() === '0,5');
-        __appsDispatch('keydown', [], { key: 'Tab' });
+        __omappDispatch('keydown', [], { key: 'Tab' });
         check('tab into a textarea keeps its selection', () => document.activeElement === t && sel(t) === '1,2');
-        __appsDispatch('keydown', [], { key: 'Tab' });
+        __omappDispatch('keydown', [], { key: 'Tab' });
         check('tab into a number input selects all', () => document.activeElement === $('n') && $('n')._start === 0 && $('n')._end === 2);
-        __appsDispatch('keydown', [], { key: 'Tab', shiftKey: true }); __appsDispatch('keydown', [], { key: 'Tab', shiftKey: true });
+        __omappDispatch('keydown', [], { key: 'Tab', shiftKey: true }); __omappDispatch('keydown', [], { key: 'Tab', shiftKey: true });
         check('shift tab back selects all again', () => document.activeElement === a && sel(a) === '0,5');
         const form = document.createElement('form'); form.innerHTML = '<input value=start>'; document.body.append(form);
         const reset = form.firstChild; reset.value = 'typed text'; reset.setSelectionRange(1, 2); form.reset();
@@ -993,14 +993,14 @@ fn contenteditable_typing_edits_text_nodes_and_splits_paragraphs() {
         const types = [];
         e.addEventListener('beforeinput', ev => types.push('before:' + ev.inputType));
         e.addEventListener('input', ev => types.push(ev.inputType));
-        __appsInput('c');
+        __omappInput('c');
         check('typing extends the text node', () => e.firstChild === text && text.data === 'abc' && e.childNodes.length === 1 && getSelection().focusNode === text && getSelection().focusOffset === 3);
-        __appsDispatch('keydown', [], { key: 'Enter' });
+        __omappDispatch('keydown', [], { key: 'Enter' });
         check('enter adds a div line', () => e.innerHTML === 'abc<div><br></div>' && types.includes('insertParagraph'));
-        __appsInput('d');
+        __omappInput('d');
         check('typing fills the new line', () => e.innerHTML === 'abc<div>d</div>');
         getSelection().collapse(text, 1);
-        __appsDispatch('keydown', [], { key: 'Enter' });
+        __omappDispatch('keydown', [], { key: 'Enter' });
         check('enter splits text ' + e.innerHTML, () => e.innerHTML === 'a<div>bc</div><div>d</div>');
         "#,
   );
@@ -1013,8 +1013,8 @@ fn focus_visible_follows_the_input_modality() {
   );
   engine.eval(r#"
         const b = document.getElementById('b'), i = document.getElementById('i'), c = document.getElementById('c');
-        const down = node => __appsDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
-        const up = node => __appsDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
+        const down = node => __omappDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
+        const up = node => __omappDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
         b.focus();
         if (!b.matches(':focus-visible') || getComputedStyle(b).color !== 'rgb(255, 0, 0)') throw Error('Script focus before any input');
         down(c); up(c);
@@ -1024,7 +1024,7 @@ fn focus_visible_follows_the_input_modality() {
         down(i); up(i);
         if (!i.matches(':focus-visible')) throw Error('Text inputs always show focus');
         down(c); up(c);
-        __appsDispatch('keydown', [], { key: 'a', code: 'KeyA' });
+        __omappDispatch('keydown', [], { key: 'a', code: 'KeyA' });
         if (!c.matches(':focus-visible')) throw Error('A key shows the focus');
         b.focus();
         if (!b.matches(':focus-visible') || c.matches(':focus-visible')) throw Error('Script focus after a key');
@@ -1038,7 +1038,7 @@ fn script_focus_in_a_press_keeps_the_last_focus_modality() {
   );
   engine.eval(r#"
         const $ = id => document.getElementById(id);
-        const press = node => { __appsDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); __appsDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); };
+        const press = node => { __omappDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); __omappDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); };
         $('d').addEventListener('pointerdown', () => $('d').focus());
         $('p').addEventListener('pointerdown', event => { event.preventDefault(); $('r').focus(); });
         press($('d'));
@@ -1046,7 +1046,7 @@ fn script_focus_in_a_press_keeps_the_last_focus_modality() {
         press($('c'));
         press($('d'));
         if (document.activeElement !== $('d') || $('d').matches(':focus-visible')) throw Error('Focus in a press after a mouse focus');
-        __appsDispatch('keydown', [], { key: 'a', code: 'KeyA' });
+        __omappDispatch('keydown', [], { key: 'a', code: 'KeyA' });
         press($('p'));
         if (document.activeElement !== $('r') || !$('r').matches(':focus-visible')) throw Error('Focus in a press after a key');
     "#, "test").unwrap();
@@ -1059,9 +1059,9 @@ fn presses_and_labels_set_the_focus_modality_like_chrome() {
   );
   engine.eval(r#"
         const $ = id => document.getElementById(id), shown = id => document.activeElement === $(id) && $(id).matches(':focus-visible');
-        const send = (name, node) => __appsDispatch(name, [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
-        const click = node => { send('pointerdown', node); send('pointerup', node); __appsDispatch('click', [node._id], { clientX: 1, clientY: 1, button: 0, detail: 1 }); };
-        const key = key => __appsDispatch('keydown', [], { key, code: key });
+        const send = (name, node) => __omappDispatch(name, [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 });
+        const click = node => { send('pointerdown', node); send('pointerup', node); __omappDispatch('click', [node._id], { clientX: 1, clientY: 1, button: 0, detail: 1 }); };
+        const key = key => __omappDispatch('keydown', [], { key, code: key });
         $('x').addEventListener('pointerdown', event => event.preventDefault());
         click($('a')); key('ArrowDown'); click($('l'));
         if (document.activeElement !== $('c') || $('c').matches(':focus-visible')) throw Error('A label click after a key');
@@ -1088,7 +1088,7 @@ fn shift_arrows_do_not_scroll_like_chrome() {
   engine.eval(r#"
         const calls = [];
         document.scrollingElement.scrollBy = options => calls.push(Object.keys(options)[0]);
-        for (const [key, shiftKey] of [['ArrowRight', true], ['ArrowDown', true], ['PageDown', true], ['ArrowRight', false], [' ', true]]) __appsDispatch('keydown', [], { key, code: key, shiftKey });
+        for (const [key, shiftKey] of [['ArrowRight', true], ['ArrowDown', true], ['PageDown', true], ['ArrowRight', false], [' ', true]]) __omappDispatch('keydown', [], { key, code: key, shiftKey });
         if (calls.join() !== 'left,top') throw Error('scrolls: ' + calls.join());
     "#, "test").unwrap();
 }
@@ -1100,8 +1100,8 @@ fn tab_goes_on_from_the_last_press_or_removed_focus() {
   );
   engine.eval(r#"
         const $ = id => document.getElementById(id);
-        const tab = (shiftKey = false) => { __appsDispatch('keydown', [], { key: 'Tab', code: 'Tab', shiftKey }); return document.activeElement.id; };
-        const press = node => { __appsDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); __appsDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); };
+        const tab = (shiftKey = false) => { __omappDispatch('keydown', [], { key: 'Tab', code: 'Tab', shiftKey }); return document.activeElement.id; };
+        const press = node => { __omappDispatch('pointerdown', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); __omappDispatch('pointerup', [node._id], { pointerId: 1, pointerType: 'mouse', clientX: 1, clientY: 1, button: 0 }); };
         $('b').focus(); $('b').remove();
         if (tab() !== 'c') throw Error('Tab after removing the focused element');
         $('c').focus(); $('c').remove();
@@ -1173,17 +1173,17 @@ fn select_popup_picks_options() {
   engine.eval(r#"
         const s = document.getElementById('s'), seen = [];
         for (const type of ['input', 'change']) s.addEventListener(type, () => seen.push(type + ':' + s.value));
-        const press = () => __appsDispatch('pointerdown', [s.selectedOptions[0]._id, s._id], {pointerId:1, pointerType:'mouse', clientX:1, clientY:1, button:0, buttons:1});
+        const press = () => __omappDispatch('pointerdown', [s.selectedOptions[0]._id, s._id], {pointerId:1, pointerType:'mouse', clientX:1, clientY:1, button:0, buttons:1});
         try { s.showPicker(); throw Error('showPicker() ran without a gesture'); } catch (error) { if (error.name !== 'NotAllowedError') throw error; }
         press();
         if (document.activeElement !== s || !s.matches(':active')) throw Error('The press did not reach the select');
-        __appsSelectPicked(1, 3);
+        __omappSelectPicked(1, 3);
         if (s.value !== 'Three' || seen.join() !== 'input:Three,change:Three' || s.matches(':active')) throw Error('Picked ' + s.value + ' ' + seen + ' ' + s.matches(':active'));
-        press(); __appsSelectPicked(2, -1); press(); __appsSelectPicked(3, 4); press(); __appsSelectPicked(4, 3);
+        press(); __omappSelectPicked(2, -1); press(); __omappSelectPicked(3, 4); press(); __omappSelectPicked(4, 3);
         if (seen.length !== 2) throw Error('A closed menu changed the select: ' + seen);
-        press(); __appsSelectPicked(5, 5);
+        press(); __omappSelectPicked(5, 5);
         if (s.value !== 'Five' || s.selectedIndex !== 4) throw Error('Hidden options shift the menu: ' + s.value);
-        s.multiple = true; press(); __appsSelectPicked(6, 0);
+        s.multiple = true; press(); __omappSelectPicked(6, 0);
         if (s.value !== 'Five') throw Error('A list box opened a menu');
     "#, "test").unwrap();
 }
@@ -1196,7 +1196,7 @@ fn tab_order_includes_custom_elements_with_their_own_tab_index() {
   engine.eval(r#"
         customElements.define('x-pad', class extends HTMLElement { get tabIndex() { return 0; } });
         const order = [];
-        for (let n = 0; n < 3; n++) { __appsDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); }
+        for (let n = 0; n < 3; n++) { __omappDispatch('keydown', [], { key: 'Tab' }); order.push(document.activeElement.id); }
         if (order.join() !== 'a,pad,b') throw Error(order.join());
     "#, "test").unwrap();
 }
@@ -1279,23 +1279,23 @@ fn native_mouse_and_key_events_carry_chrome_fields() {
         for (const type of ['pointerover', 'mouseover', 'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
             a.addEventListener(type, e => log.push([type, e.button, e.which, e.detail, e.clientX, e.offsetX].join(' ')));
         const at = { clientX: 10.5, clientY: 10.25 };
-        __appsDispatch('pointermove', [a._id], at);
-        __appsDispatch('pointerdown', [a._id], { ...at, button: 0, buttons: 1, detail: 1 });
-        __appsDispatch('pointerup', [a._id], { ...at, button: 0, buttons: 0 });
+        __omappDispatch('pointermove', [a._id], at);
+        __omappDispatch('pointerdown', [a._id], { ...at, button: 0, buttons: 1, detail: 1 });
+        __omappDispatch('pointerup', [a._id], { ...at, button: 0, buttons: 0 });
         check('mouse fields: ' + log.join(), () => log.join() === 'pointerover -1 0 0 10.5 10.5,mouseover 0 0 0 10 11,pointermove -1 0 0 10.5 10.5,mousemove 0 0 0 10 11,pointerdown 0 1 0 10.5 10.5,mousedown 0 1 1 10 11,pointerup 0 1 0 10.5 10.5,mouseup 0 1 1 10 11,click 0 1 1 10 11');
         log.length = 0;
         c.addEventListener('click', e => log.push('click ' + e.detail));
-        __appsDispatch('pointerdown', [l._id], { ...at, button: 0, buttons: 1, detail: 1 });
-        __appsDispatch('pointerup', [l._id], { ...at, button: 0, buttons: 0 });
+        __omappDispatch('pointerdown', [l._id], { ...at, button: 0, buttons: 1, detail: 1 });
+        __omappDispatch('pointerup', [l._id], { ...at, button: 0, buttons: 0 });
         check('label click keeps its detail: ' + log.join(), () => log.join() === 'click 1' && c.checked);
         log.length = 0;
         for (const type of ['keydown', 'keypress', 'keyup']) t.addEventListener(type, e => log.push([type, e.key, e.keyCode, e.charCode, e.which, e.location].join(' ')));
         t.addEventListener('keypress', e => { if (e.key === 'x') e.preventDefault(); });
         t.focus();
-        const typed = __appsDispatch('keydown', [], { key: 'a', code: 'KeyA', keyCode: 65 });
-        const blocked = __appsDispatch('keydown', [], { key: 'x', code: 'KeyX', keyCode: 88 });
-        __appsDispatch('keydown', [], { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 });
-        __appsDispatch('modifiers', [], { shiftKey: true });
+        const typed = __omappDispatch('keydown', [], { key: 'a', code: 'KeyA', keyCode: 65 });
+        const blocked = __omappDispatch('keydown', [], { key: 'x', code: 'KeyX', keyCode: 88 });
+        __omappDispatch('keydown', [], { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 });
+        __omappDispatch('modifiers', [], { shiftKey: true });
         check('which in the init', () => new KeyboardEvent('keydown', { keyCode: 13, which: 13 }).which === 13);
         check('key fields: ' + log.join(), () => typed && !blocked && log.join() === 'keydown a 65 0 65 0,keypress a 97 97 97 0,keydown x 88 0 88 0,keypress x 120 120 120 0,keydown ArrowLeft 37 0 37 0,keydown Shift 16 0 16 1');
         "#,
@@ -1312,7 +1312,7 @@ fn focus_tab_order_and_radio_keys_follow_chrome() {
         for (const type of ['focus', 'blur', 'focusout', 'change']) document.addEventListener(type, e => log.push(type + ':' + e.target.id + ':' + (document.activeElement.id || document.activeElement.localName)), true);
         $('i1').focus();
         $('i1')._edited = true;
-        const tab = shift => __appsDispatch('keydown', [], { key: 'Tab', keyCode: 9, shiftKey: shift });
+        const tab = shift => __omappDispatch('keydown', [], { key: 'Tab', keyCode: 9, shiftKey: shift });
         tab();
         check('blur sees no focused element: ' + log.join(), () => log.join() === 'focus:i1:i1,change:i1:body,blur:i1:body,focusout:i1:body,focus:e:e');
         tab();
@@ -1323,9 +1323,9 @@ fn focus_tab_order_and_radio_keys_follow_chrome() {
         check('a blur listener moves the focus: ' + document.activeElement.id, () => document.activeElement.id === 'r1');
         const clicks = [];
         for (const type of ['click', 'change']) document.addEventListener(type, e => clicks.push(type + ':' + e.target.id));
-        __appsDispatch('keydown', [], { key: 'ArrowDown', keyCode: 40 });
-        __appsDispatch('keydown', [], { key: 'ArrowDown', keyCode: 40 });
-        __appsDispatch('keyup', [], { key: ' ', keyCode: 32 });
+        __omappDispatch('keydown', [], { key: 'ArrowDown', keyCode: 40 });
+        __omappDispatch('keydown', [], { key: 'ArrowDown', keyCode: 40 });
+        __omappDispatch('keyup', [], { key: ' ', keyCode: 32 });
         check('arrows move in the group: ' + clicks.join(), () => clicks.join() === 'click:r3,change:r3,click:r1,change:r1' && $('r1').checked && document.activeElement.id === 'r1');
         "#,
   );
@@ -1339,15 +1339,15 @@ fn editing_keys_fire_input_events_like_chrome() {
         const $ = id => document.getElementById(id), log = [];
         for (const type of ['beforeinput', 'input']) document.addEventListener(type, e => log.push(type + ':' + e.inputType));
         $('i').focus(); $('i').setSelectionRange(0, 0);
-        __appsDispatch('keydown', [], { key: 'Backspace', keyCode: 8 });
-        __appsDispatch('keydown', [], { key: 'Enter', keyCode: 13 });
+        __omappDispatch('keydown', [], { key: 'Backspace', keyCode: 8 });
+        __omappDispatch('keydown', [], { key: 'Enter', keyCode: 13 });
         check('nothing to delete, and Enter in a field: ' + log.join(), () => log.join() === 'beforeinput:deleteContentBackward,beforeinput:insertLineBreak' && $('i').value === 'ab');
         $('e').focus();
         check('an editing host gets a caret at its start', () => getSelection().anchorNode === $('e').firstChild && getSelection().anchorOffset === 0);
         getSelection().collapse($('b').firstChild, 3);
-        __appsDispatch('keydown', [], { key: 'Enter', keyCode: 13 });
+        __omappDispatch('keydown', [], { key: 'Enter', keyCode: 13 });
         check('a split drops empty copies and ids: ' + $('e').innerHTML, () => $('e').innerHTML === 'one <b id="b">two</b><div> three</div>');
-        check('a label shares its hover', () => (__appsDispatch('pointermove', [$('l')._id], { clientX: 1, clientY: 1 }), $('i').matches(':hover')));
+        check('a label shares its hover', () => (__omappDispatch('pointermove', [$('l')._id], { clientX: 1, clientY: 1 }), $('i').matches(':hover')));
         const event = new MouseEvent('x', { clientX: 10.7, screenY: 3.5 });
         check('mouse events keep whole coordinates', () => event.clientX === 10 && event.screenY === 3 && new PointerEvent('x', { clientX: 10.7 }).clientX === 10.7);
         "#,
@@ -1411,13 +1411,13 @@ fn native_input_reaches_pages_with_hidden_hooks() {
     let data = format!(
       r#"{{"pointerId":1,"pointerType":"mouse","clientX":0,"clientY":0,"buttons":{buttons}}}"#
     );
-    page.call("__appsDispatch", &[name, &ids, &data]).unwrap();
+    page.call("__omappDispatch", &[name, &ids, &data]).unwrap();
   }
   page.eval("i.focus()", "test").unwrap();
-  page.call("__appsInput", &["\"ab\""]).unwrap();
+  page.call("__omappInput", &["\"ab\""]).unwrap();
   assert_eq!(
     page
-      .eval("[Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__apps')).length, ...log].join()", "test")
+      .eval("[Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__omapp')).length, ...log].join()", "test")
       .unwrap(),
     "0,pointerdown:true,mousedown:true,focus:true,pointerup:true,mouseup:true,click:true,input:true:ab"
   );

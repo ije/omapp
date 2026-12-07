@@ -2,11 +2,11 @@
 
 The [build script](build-jsc.sh) pins Bun’s WebKit fork. The numbers below identify the first upstream line of each hunk in [jsc.patch](jsc.patch), the number after `@@ -`. Paths start at `Source/JavaScriptCore/` unless stated otherwise.
 
-When you reuse an engine checkout with an older Apps patch, reverse that version of the patch before you run the build script.
+When you reuse an engine checkout with an older omapp patch, reverse that version of the patch before you run the build script.
 
 ## Native callbacks and C API locks
 
-A JavaScript call already holds its VM lock when it enters a native function. Apps keeps that lock across the callback. Native code can call JavaScript in another VM on the same thread. The thread must use the atom table of the active VM for property lookup. A C API call from outside JavaScript still needs to acquire the lock.
+A JavaScript call already holds its VM lock when it enters a native function. omapp keeps that lock across the callback. Native code can call JavaScript in another VM on the same thread. The thread must use the atom table of the active VM for property lookup. A C API call from outside JavaScript still needs to acquire the lock.
 
 | File | Upstream line | Reason |
 |---|---|---|
@@ -34,7 +34,7 @@ The [Rust host](../crates/runtime/src/jsc/mod.rs) loads the C API. The ordinary 
 | `API/JSAPIGlobalObject.h` | 52 | Declare the hooks and retain the JavaScript loader through a GC write barrier. |
 | `API/JSBase.cpp` | 29, 36, 91 | Include the bytecode and file types. The bundle builder compiles Latin-1 source and copies out the bytecode. Evaluation borrows persistent source and cached bytes. |
 | `API/JSContextRef.cpp` | 29, 39 | Include the deferred timer, exception scope, inspector channel, and debugger types for the host entry points. |
-| `API/JSContextRef.cpp` | 85 | Create Apps groups with async waits and expose the next waiter deadline in milliseconds. Let Rust shrink the heap, drain microtasks, and install a module loader. |
+| `API/JSContextRef.cpp` | 85 | Create omapp groups with async waits and expose the next waiter deadline in milliseconds. Let Rust shrink the heap, drain microtasks, and install a module loader. |
 | `API/JSContextRef.cpp` | 105 | Let another thread request termination while the VM thread holds the lock. Register a wake callback and service due waits and deferred work on the VM thread. Return whether imminent work can keep a worker or script alive. |
 | `API/JSContextRef.cpp` | 274 | Route local inspector messages to devtools. Let the debugger use the host pause callback. |
 | `API/JSContextRefPrivate.h` | 69 | Declare the host ABI for lifecycle, modules, inspector messages, strings, byte buffers, and transfer of contents. Rust uses these signatures through the dynamic loader. |
@@ -44,14 +44,14 @@ The [Rust host](../crates/runtime/src/jsc/mod.rs) loads the C API. The ordinary 
 | `runtime/DeferredWorkTimer.cpp` | 25, 95 | Include the waiter queue definition and destroy the owned queue with the timer. |
 | `runtime/DeferredWorkTimer.cpp` | 106 | A watchdog stop ends this pass. Wake the host for remaining work so the next pass can continue. |
 | `runtime/DeferredWorkTimer.cpp` | 253, 296, 338, 346 | Wake the host when a task arrives, a realm cancels work, a VM cancels work, or a script owner resumes. Each path can make work due on an idle thread. |
-| `runtime/DeferredWorkTimer.h` | 43, 117 | Declare the waiter queue. Store it on the deferred timer for Apps groups. Protect the host wake callback with the task lock. |
+| `runtime/DeferredWorkTimer.h` | 43, 117 | Declare the waiter queue. Store it on the deferred timer for omapp groups. Protect the host wake callback with the task lock. |
 | `runtime/AtomicsObject.cpp` | 25, 92 | Read the group’s opt-in flag. Expose `waitAsync` to default VMs and to C API groups with a host deadline source. |
 | `runtime/WaiterListManager.h` | 25, 38 | Declare the ordered timer map. Each entry retains a waiter and its address until notification, timeout or teardown. |
 | `runtime/WaiterListManager.h` | 95, 124, 217 | Keep the deadline iterator on the waiter. Count it as a timer during buffer cleanup. Erase it under the queue lock and let the owner call the native timeout path. |
 | `runtime/WaiterListManager.cpp` | 46, 65, 206 | Allocate a queue on first async suspension. Read the earliest deadline and expire due waiters on the owner thread. A new earliest deadline wakes the host. Infinite waits have no timer entry. |
 | `runtime/VM.cpp` | 746 | Unregister this group’s waiters before VM teardown, then release deadlines for buffers that already left the waiter lists. |
 | `runtime/JSFinalizationRegistry.cpp` | 29, 180 | Use the exception scope to report a cleanup callback error and continue with the other callbacks. Preserve termination exceptions. |
-| `runtime/JSMicrotask.cpp` | 712 | Supply Bun’s microtask error hook in standalone and Apps AOT runtime builds. Send errors to the global object’s event-loop error handler. |
+| `runtime/JSMicrotask.cpp` | 712 | Supply Bun’s microtask error hook in standalone and omapp AOT runtime builds. Send errors to the global object’s event-loop error handler. |
 
 ## AOT images and build modes
 
@@ -59,9 +59,9 @@ The [AOT build](build-jsc.sh) uses separate compiler and runtime libraries. The 
 
 | File | Upstream lines | Reason |
 |---|---|---|
-| `CMakeLists.txt` | 2157 | Compile AOT program sources and the Apps module host when required. Link Objective-C and compression on Apple platforms where the selected sources need them. |
+| `CMakeLists.txt` | 2157 | Compile AOT program sources and the omapp module host when required. Link Objective-C and compression on Apple platforms where the selected sources need them. |
 | `CMakeLists.txt` | 2402 | Apply the private-header dependency for Visual Studio. Other generators can build the headers without a dependency cycle. |
-| `aot/AOT.cmake` | 36 | Include the generated builtin table for the Apps AOT runtime, including its static archive build. |
+| `aot/AOT.cmake` | 36 | Include the generated builtin table for the omapp AOT runtime, including its static archive build. |
 | `aot/image/AOTFaultTable.cpp` | 51, 741 | Include dynamic loader support on Linux. Identify code in the engine’s shared library for the fault handler on Linux and Darwin. |
 | `aot/image/AOTFunctionSources.cpp` | 156, 374 | Omit closure source for runtime modules that have no source text. Limit quoted diagnostic source to 1,024 code units to bound image size. |
 | `aot/image/AOTImageLoading.cpp` | 29, 373, 387 | Include Darwin’s loader API. Find the segment that owns the image address in the loaded ELF object on Linux or the Mach-O object on Darwin. |
@@ -75,4 +75,4 @@ The [AOT build](build-jsc.sh) uses separate compiler and runtime libraries. The 
 | `runtime/Options.cpp` | 809, 1155 | Enable AOT for the runtime and apply environment overrides to typed option storage. |
 | `runtime/Options.h` | 137, 145 | Make JIT options constant false and compiled-image mode constant true in the AOT runtime. Preserve option storage layout for the compiler. |
 | `runtime/TypedArrayController.h` | 41 | Keep the abstract controller methods internal. Consumers call the concrete controller through its virtual interface. |
-| `../cmake/OptionsJSCOnly.cmake` | 41, 127 | Export the C API from the Windows DLL. Keep position-independent code in the Apps AOT archive that becomes a shared library. |
+| `../cmake/OptionsJSCOnly.cmake` | 41, 127 | Export the C API from the Windows DLL. Keep position-independent code in the omapp AOT archive that becomes a shared library. |

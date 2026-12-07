@@ -282,7 +282,7 @@ unsafe extern "C" fn callback(_cif: *mut low::ffi_cif, result: Ptr, args: *mut P
   if let Some(slot) = data.errors.borrow_mut().last_mut() {
     *slot = Some(error);
   } else {
-    eprintln!("apps: FFI callback: {error}");
+    eprintln!("omapp: FFI callback: {error}");
   }
 }
 
@@ -602,7 +602,7 @@ mod tests {
       Role::Main,
     )
     .unwrap();
-    let address = engine.eval("globalThis.lib=new __apps.ffi.DynamicLibrary(null);String(lib.registerCallback(()=>{throw Error('outside call')}))", "test").unwrap().parse::<usize>().unwrap();
+    let address = engine.eval("globalThis.lib=new __omapp.ffi.DynamicLibrary(null);String(lib.registerCallback(()=>{throw Error('outside call')}))", "test").unwrap().parse::<usize>().unwrap();
     let callback: unsafe extern "C" fn() = unsafe { std::mem::transmute(address) };
     unsafe {
       callback();

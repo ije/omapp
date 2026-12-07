@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, shell, type AppModule } from '@pierre/apps'
+import { BrowserWindow, ipcMain, shell, type AppModule } from 'omapp'
 
 function createWindow() {
   const window = new BrowserWindow({ width: 1280, height: 820, title: 'DiffsHub' })

@@ -495,7 +495,7 @@
     constructor(options) { this.highWaterMark = Number(options.highWaterMark); }
     size() { return 1; }
   }
-  globalThis.__appsStreamDisturbed = stream => readable.get(stream)?.disturbed ?? false;
+  globalThis.__omappStreamDisturbed = stream => readable.get(stream)?.disturbed ?? false;
   Object.assign(globalThis, { ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,
     TransformStream, TransformStreamDefaultController, ByteLengthQueuingStrategy, CountQueuingStrategy });

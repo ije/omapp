@@ -1,7 +1,7 @@
 #[cfg(unix)]
 #[test]
 fn native_addons_values_callbacks_and_contexts() {
-  use apps_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
   use std::{cell::RefCell, process::Command, rc::Rc};
   let dir = tempfile::tempdir().unwrap();
   let library = dir.path().join("addon.node");
@@ -71,7 +71,7 @@ fn native_addons_values_callbacks_and_contexts() {
       collect("addon.finalizerCount()-initialFinalizers>=299990"),
       "Finalizers waited for a lazy sweep"
     );
-    engine.eval("globalThis.externals=addon.externalCount();globalThis.moved=addon.externalBuffer().buffer.transfer();addon.setLoader(()=>{try{globalThis.loaded=__appsLoadAddon('fixture/second.node').add(1,1)}catch(error){globalThis.loaded=String(error)}});addon.loading();0", "test").unwrap();
+    engine.eval("globalThis.externals=addon.externalCount();globalThis.moved=addon.externalBuffer().buffer.transfer();addon.setLoader(()=>{try{globalThis.loaded=__omappLoadAddon('fixture/second.node').add(1,1)}catch(error){globalThis.loaded=String(error)}});addon.loading();0", "test").unwrap();
     assert!(collect("globalThis.loaded!==undefined"));
     assert_eq!(engine.eval("loaded", "test").unwrap(), "3");
     assert_eq!(
@@ -134,7 +134,7 @@ fn native_addons_values_callbacks_and_contexts() {
     );
     assert!(
       engine
-        .eval("__appsLoadAddon('missing.node')", "test")
+        .eval("__omappLoadAddon('missing.node')", "test")
         .unwrap_err()
         .to_string()
         .contains("not in the bundle")
@@ -159,7 +159,7 @@ fn native_addons_values_callbacks_and_contexts() {
   let engine = load();
   engine
     .eval(
-      "globalThis.kept=__appsLoadAddon('fixture/addon.node').slow()",
+      "globalThis.kept=__omappLoadAddon('fixture/addon.node').slow()",
       "test",
     )
     .unwrap();
@@ -169,7 +169,7 @@ fn native_addons_values_callbacks_and_contexts() {
   assert_eq!(
     load()
       .eval(
-        "JSON.stringify(__appsLoadAddon('fixture/addon.node').slowState())",
+        "JSON.stringify(__omappLoadAddon('fixture/addon.node').slowState())",
         "test"
       )
       .unwrap(),
@@ -178,8 +178,8 @@ fn native_addons_values_callbacks_and_contexts() {
   let host = Host::default();
   host.store.borrow_mut().pages.insert(
     1,
-    apps_runtime::render::Page {
-      doc: apps_runtime::dom::Document::parse("<body></body>"),
+    omapp_runtime::render::Page {
+      doc: omapp_runtime::dom::Document::parse("<body></body>"),
       dirty: false,
       ..Default::default()
     },
@@ -191,7 +191,7 @@ fn native_addons_values_callbacks_and_contexts() {
   )
   .unwrap();
   assert_eq!(
-    renderer.eval("typeof __appsLoadAddon", "test").unwrap(),
+    renderer.eval("typeof __omappLoadAddon", "test").unwrap(),
     "undefined"
   );
 }

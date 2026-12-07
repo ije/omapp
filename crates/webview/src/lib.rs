@@ -16,23 +16,23 @@ use std::{
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-  fn apps_browser_create(
+  fn omapp_browser_create(
     parent: *mut c_void,
     options: *const c_char,
     script: *const c_char,
     callback: unsafe extern "C" fn(*mut c_void, *const c_char),
     context: *mut c_void,
   ) -> *mut c_void;
-  fn apps_browser_destroy(handle: *mut c_void);
-  fn apps_browser_attach(handle: *mut c_void, parent: *mut c_void);
-  fn apps_browser_bounds(handle: *mut c_void, x: f64, y: f64, width: f64, height: f64);
-  fn apps_browser_dock(handle: *mut c_void, width: f64) -> f64;
-  fn apps_browser_command(
+  fn omapp_browser_destroy(handle: *mut c_void);
+  fn omapp_browser_attach(handle: *mut c_void, parent: *mut c_void);
+  fn omapp_browser_bounds(handle: *mut c_void, x: f64, y: f64, width: f64, height: f64);
+  fn omapp_browser_dock(handle: *mut c_void, width: f64) -> f64;
+  fn omapp_browser_command(
     handle: *mut c_void,
     operation: *const c_char,
     arguments: *const c_char,
   ) -> *mut c_char;
-  fn apps_browser_free(text: *mut c_char);
+  fn omapp_browser_free(text: *mut c_char);
   fn pthread_main_np() -> std::ffi::c_int;
 }
 
@@ -165,11 +165,11 @@ impl Browser {
     let script = concat!(
       "(",
       include_str!("../js/bridge.js"),
-      ")(data=>window.webkit.messageHandlers.apps.postMessage(data))\0"
+      ")(data=>window.webkit.messageHandlers.omapp.postMessage(data))\0"
     );
     let handle = sync_main(move || {
       Native(unsafe {
-        apps_browser_create(
+        omapp_browser_create(
           parent.get(),
           options.as_ptr(),
           script.as_ptr().cast(),
@@ -199,7 +199,7 @@ impl Browser {
         Native(self.handle.as_ptr()),
         Native(handle.ns_view.as_ptr()),
       );
-      sync_main(move || unsafe { apps_browser_attach(browser.get(), parent.get()) });
+      sync_main(move || unsafe { omapp_browser_attach(browser.get(), parent.get()) });
       Ok(())
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -220,7 +220,7 @@ impl Browser {
     {
       let browser = Native(self.handle.as_ptr());
       let set = move || unsafe {
-        apps_browser_bounds(browser.get(), bounds[0], bounds[1], bounds[2], bounds[3]);
+        omapp_browser_bounds(browser.get(), bounds[0], bounds[1], bounds[2], bounds[3]);
       };
       match off_main() {
         Some(post) => post(Box::new(set)),
@@ -240,7 +240,7 @@ impl Browser {
     {
       let browser = Native(self.handle.as_ptr());
       Ok(sync_main(move || unsafe {
-        apps_browser_dock(browser.get(), width)
+        omapp_browser_dock(browser.get(), width)
       }))
     }
     #[cfg(not(target_os = "macos"))]
@@ -251,7 +251,7 @@ impl Browser {
     #[cfg(target_os = "macos")]
     {
       let browser = Native(self.handle.as_ptr());
-      sync_main(move || unsafe { apps_browser_attach(browser.get(), std::ptr::null_mut()) });
+      sync_main(move || unsafe { omapp_browser_attach(browser.get(), std::ptr::null_mut()) });
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     self.backend.window.detach()?;
@@ -358,20 +358,20 @@ impl Browser {
       let browser = Native(self.handle.as_ptr());
       let run = move || {
         let pointer =
-          unsafe { apps_browser_command(browser.get(), operation.as_ptr(), arguments.as_ptr()) };
+          unsafe { omapp_browser_command(browser.get(), operation.as_ptr(), arguments.as_ptr()) };
         if pointer.is_null() {
           return None;
         }
         let error = unsafe { CStr::from_ptr(pointer) }
           .to_string_lossy()
           .into_owned();
-        unsafe { apps_browser_free(pointer) };
+        unsafe { omapp_browser_free(pointer) };
         Some(error)
       };
       match off_main() {
         Some(post) => post(Box::new(move || {
           if let Some(error) = run() {
-            eprintln!("apps: iframe: {error}");
+            eprintln!("omapp: iframe: {error}");
           }
         })),
         None => {
@@ -422,7 +422,7 @@ impl Drop for Browser {
       let browser = Native(self.handle.as_ptr());
       let events = std::mem::take(&mut self.events);
       let destroy = move || {
-        unsafe { apps_browser_destroy(browser.get()) };
+        unsafe { omapp_browser_destroy(browser.get()) };
         drop(events);
       };
       match off_main() {

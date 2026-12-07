@@ -73,7 +73,7 @@ impl Desktop {
       let window_options = WindowOptions {
         bounds: Rect::new(origin, outer),
         outer_size: options["useContentSize"] != true,
-        title: options["title"].as_str().unwrap_or("apps").to_owned(),
+        title: options["title"].as_str().unwrap_or("omapp").to_owned(),
         titlebar_hidden: hidden,
         buttons_at: traffic_light_position,
         frameless: !frame,
@@ -187,10 +187,10 @@ impl Desktop {
     let root = self.host.borrow().app.path.clone();
     let mut file = None;
     let location = if action == "load" {
-      Ok("apps://app/".to_owned())
-    } else if value.starts_with("apps:///") {
+      Ok("omapp://app/".to_owned())
+    } else if value.starts_with("omapp:///") {
       Ok(value.to_owned())
-    } else if value.starts_with("apps:") {
+    } else if value.starts_with("omapp:") {
       Err((-300, "ERR_INVALID_URL"))
     } else if value.starts_with("file:") {
       url::Url::parse(value)
@@ -215,7 +215,7 @@ impl Desktop {
       if action == "load" {
         return Ok(Document::parse(value));
       }
-      if let Some(name) = value.strip_prefix("apps:///") {
+      if let Some(name) = value.strip_prefix("omapp:///") {
         let name = name.split(['?', '#']).next().unwrap();
         if let Some(bytes) = self.template.packed.get(name) {
           return crate::bundle::unpack_page(bytes).map_err(|_| (-2, "ERR_FAILED"));
@@ -244,18 +244,18 @@ impl Desktop {
           bail!("Cannot load {value}: {description}");
         }
         if page {
-          eprintln!("apps: navigation: {description} ({code}) loading '{url}'");
+          eprintln!("omapp: navigation: {description} ({code}) loading '{url}'");
         }
         let event =
           serde_json::json!({"request":request,"url":url,"code":code,"description":description});
-        self.link.event("failed", id, Some(event), "apps:failed");
+        self.link.event("failed", id, Some(event), "omapp:failed");
         return Ok(());
       }
     };
     renderer::warm(crate::style::font_lists(&doc));
     // Only bundled pages can run Node preloads. Never enable them for user files or HTML
     // strings.
-    let trusted = location.starts_with("apps:///")
+    let trusted = location.starts_with("omapp:///")
       || !page
         && file
           .as_ref()
@@ -280,10 +280,10 @@ impl Desktop {
         let Some(name) = n
           .attrs
           .get("src")
-          .and_then(|src| src.strip_prefix("apps:///"))
+          .and_then(|src| src.strip_prefix("omapp:///"))
         else {
           let text = doc.text(id);
-          return (!text.is_empty()).then_some((kind, Cow::Owned(text), "apps:page"));
+          return (!text.is_empty()).then_some((kind, Cow::Owned(text), "omapp:page"));
         };
         // Stacks name the bundled file, so a build's source map of that name applies.
         let source = bundled.get_key_value(name).and_then(|(name, source)| {
@@ -294,7 +294,7 @@ impl Desktop {
           ))
         });
         if source.is_none() {
-          eprintln!("apps: missing bundled script {name}");
+          eprintln!("omapp: missing bundled script {name}");
         }
         source
       })
@@ -311,7 +311,7 @@ impl Desktop {
         .and_then(|source| std::str::from_utf8(source).ok())
       {
         Some(source) => scripts.push(("preload", Cow::Borrowed(source), name)),
-        None => eprintln!("apps: missing bundled script {name}"),
+        None => eprintln!("omapp: missing bundled script {name}"),
       }
     }
     {
@@ -343,8 +343,8 @@ impl Desktop {
     )?);
     if cx.is_none() {
       renderer.eval_page(
-                    "(s=>addEventListener('error', event => queueMicrotask(() => { if (!event.defaultPrevented) s.__appsTrackModule(Promise.reject(event.error)); })))(this.__appsInternal)",
-                    "apps:check",
+                    "(s=>addEventListener('error', event => queueMicrotask(() => { if (!event.defaultPrevented) s.__omappTrackModule(Promise.reject(event.error)); })))(this.__omappInternal)",
+                    "omapp:check",
                 )?;
     }
     for (kind, script, name) in &scripts {
@@ -355,26 +355,26 @@ impl Desktop {
         if cx.is_none() {
           return Err(error);
         }
-        eprintln!("apps: preload script: {error:#}");
+        eprintln!("omapp: preload script: {error:#}");
       }
     }
     renderer.call_logged(
-      "__appsSetLocation",
+      "__omappSetLocation",
       &[&serde_json::json!(location).to_string()],
-      "apps:location",
+      "omapp:location",
     )?;
     if !view.focused {
       renderer.call_logged(
-        "__appsDispatch",
+        "__omappDispatch",
         &["\"window:blur\"", "[]", "{\"quiet\":true}"],
-        "apps:blur",
+        "omapp:blur",
       )?;
     }
-    renderer.call_logged("__appsSyncBridge", &[], "apps:bridge")?;
-    if let Err(error) = renderer.call_logged("__appsImages", &[], "apps:images") {
-      eprintln!("apps: {error}");
+    renderer.call_logged("__omappSyncBridge", &[], "omapp:bridge")?;
+    if let Err(error) = renderer.call_logged("__omappImages", &[], "omapp:images") {
+      eprintln!("omapp: {error}");
     }
-    // Run one page script per __appsNext call so JSC drains microtasks between scripts.
+    // Run one page script per __omappNext call so JSC drains microtasks between scripts.
     use crate::host::context::NEXT;
     for (mut source, url) in scripts
       .iter()
@@ -388,7 +388,7 @@ impl Desktop {
             if cx.is_none() {
               return Err(error);
             }
-            eprintln!("apps: page script: {error:#}");
+            eprintln!("omapp: page script: {error:#}");
             true
           }
         };
@@ -399,17 +399,22 @@ impl Desktop {
       }
     }
     if let Err(error) = scripted(cx.as_deref_mut(), || {
-      renderer.call_logged("__appsLoaded", &[], "apps:loaded")
+      renderer.call_logged("__omappLoaded", &[], "omapp:loaded")
     }) {
       if cx.is_none() {
         return Err(error);
       }
-      eprintln!("apps: page script: {error:#}");
+      eprintln!("omapp: page script: {error:#}");
     }
     if let Some(preload) = &preload {
-      let ready = || preload.eval("dispatchEvent(new Event('DOMContentLoaded'))", "apps:ready");
+      let ready = || {
+        preload.eval(
+          "dispatchEvent(new Event('DOMContentLoaded'))",
+          "omapp:ready",
+        )
+      };
       if let Err(error) = scripted(cx.as_deref_mut(), ready) {
-        eprintln!("apps: preload script: {error:#}");
+        eprintln!("omapp: preload script: {error:#}");
       }
     }
     view.preload = preload;
@@ -419,7 +424,7 @@ impl Desktop {
       cx.refresh_window(handle);
     }
     let event = serde_json::json!({"request":request,"url":location});
-    self.link.event("loaded", id, Some(event), "apps:loaded");
+    self.link.event("loaded", id, Some(event), "omapp:loaded");
     Ok(())
   }
 }

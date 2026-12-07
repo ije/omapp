@@ -33,4 +33,4 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: runner.os == 'Windows'
-        run: cargo test -p apps-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1
+        run: cargo test -p omapp-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1

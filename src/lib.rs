@@ -1,1 +1,1 @@
-pub use apps_runtime::{App, AppHandle, BrowserWindow, Result, Value, WindowOptions, app};
+pub use omapp_runtime::{App, AppHandle, BrowserWindow, Result, Value, WindowOptions, app};

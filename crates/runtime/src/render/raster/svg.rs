@@ -209,7 +209,7 @@ pub fn svg_shape(source: &str) -> Option<([f32; 4], f32)> {
     return shape;
   }
   let shape = svg_tree(source).ok().and_then(|tree| {
-    let node = tree.node_by_id("apps-shape")?;
+    let node = tree.node_by_id("omapp-shape")?;
     let rect = node.bounding_box();
     let length = match node {
       usvg::Node::Path(path) => {
@@ -280,7 +280,7 @@ mod tests {
 
   #[test]
   fn svg_boxes_map_elements_to_canvas_and_own_coordinates() {
-    let (size, content, boxes, _) = svg_boxes(&svg_tree(r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 100 50"><rect id="r" x="10" y="5" width="30" height="20"/><g transform="translate(5 30)"><rect id="apps-7" width="10" height="10"/></g></svg>"##).unwrap());
+    let (size, content, boxes, _) = svg_boxes(&svg_tree(r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 100 50"><rect id="r" x="10" y="5" width="30" height="20"/><g transform="translate(5 30)"><rect id="omapp-7" width="10" height="10"/></g></svg>"##).unwrap());
     assert_eq!(size, [200., 100.]);
     assert_eq!(content, [5., 5., 35., 35.]);
     let find = |name: &str| {
@@ -291,7 +291,7 @@ mod tests {
     };
     assert_eq!(find("r"), Some(([20., 10., 60., 40.], [10., 5., 30., 20.])));
     assert_eq!(
-      find("apps-7"),
+      find("omapp-7"),
       Some(([10., 60., 20., 20.], [0., 0., 10., 10.]))
     );
     let (_, _, boxes, _) = svg_boxes(&svg_tree(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><rect id="s" width="10" height="10"/></defs><use id="u" href="#s" x="20" y="10" transform="scale(2)"/></svg>"##).unwrap());

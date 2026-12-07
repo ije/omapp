@@ -283,8 +283,8 @@ const relayout = name => {
     layout();
 };
 // CSS Typed OM: its globals make the classes of typed_om.js on first use.
-const typedOM = globalThis.__appsTypedOM;
-delete globalThis.__appsTypedOM;
+const typedOM = globalThis.__omappTypedOM;
+delete globalThis.__omappTypedOM;
 let typedMade = null;
 const typed = () =>
   (typedMade ??= (() => {
@@ -376,5 +376,5 @@ Object.defineProperty(CSSStyleRule.prototype, 'styleMap', {
 Element.prototype.computedStyleMap = function computedStyleMap() {
   return cached(computedMaps, this, () => typed().computed(this));
 };
-internal.__appsHandlers(FontFaceSet.prototype, ['loading', 'loadingdone', 'loadingerror']);
-internal.__appsHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);
+internal.__omappHandlers(FontFaceSet.prototype, ['loading', 'loadingdone', 'loadingerror']);
+internal.__omappHandlers(VisualViewport.prototype, ['resize', 'scroll', 'scrollend']);

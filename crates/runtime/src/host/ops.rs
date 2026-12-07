@@ -262,14 +262,14 @@ pub(super) unsafe extern "C" fn call(
         5 => match array {
           None => {
             buffers.push(bytes::Bytes::from_static(payload::view(&api, ctx, value)?));
-            serde_json::json!({"$appsBytes": buffers.len() - 1})
+            serde_json::json!({"$omappBytes": buffers.len() - 1})
           }
           Some(array) => {
             let first = buffers.len();
             buffers.extend(array.views()?);
             Value::Array(
               (first..buffers.len())
-                .map(|index| serde_json::json!({"$appsBytes": index}))
+                .map(|index| serde_json::json!({"$omappBytes": index}))
                 .collect(),
             )
           }
@@ -398,7 +398,7 @@ pub(super) fn dispatch(
     // The value is its text and its buffers.
     let items = values.as_array().map(Vec::as_slice).unwrap_or_default();
     let (name, value) = if op == "bridge.preload" {
-      ("__appsPreload", items)
+      ("__omappPreload", items)
     } else {
       (
         items
@@ -410,7 +410,7 @@ pub(super) fn dispatch(
     };
     anyhow::ensure!(
       !matches!(name, "__proto__" | "constructor" | "prototype")
-        && (!name.starts_with("__apps") || op == "bridge.preload"),
+        && (!name.starts_with("__omapp") || op == "bridge.preload"),
       "Reserved bridge name"
     );
     let mut host = host.try_borrow_mut().context("Host is busy")?;
@@ -509,7 +509,7 @@ pub(super) fn dispatch(
       payload::receive(
         &target.api,
         destination,
-        target.hook(destination, "__appsBridgeReceive")?,
+        target.hook(destination, "__omappBridgeReceive")?,
         payload::Payload::snapshot(message),
       )?
       .into_value(),
@@ -561,7 +561,7 @@ pub(super) fn dispatch(
         "context-menu",
         id,
         Some(values[0].clone()),
-        "apps:context-menu",
+        "omapp:context-menu",
       );
     }
     Ok(serde_json::Value::Null)
@@ -582,7 +582,7 @@ pub(super) fn dispatch(
     );
     if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
       let picker = serde_json::json!({"id":picker["id"],"multiple":picker["multiple"],"directory":picker["directory"],"accept":picker["accept"]});
-      link.event("file-picker", id, Some(picker), "apps:file-picker");
+      link.event("file-picker", id, Some(picker), "omapp:file-picker");
     }
     Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.selectPopup") = (role, op) {
@@ -604,7 +604,12 @@ pub(super) fn dispatch(
     crate::desktop::open_select(id, popup);
     #[cfg(target_os = "macos")]
     if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
-      link.event("select-popup", id, Some(popup.clone()), "apps:select-popup");
+      link.event(
+        "select-popup",
+        id,
+        Some(popup.clone()),
+        "omapp:select-popup",
+      );
     }
     Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id) | Role::Preload(id), "dom.open") = (role, op) {
@@ -746,11 +751,11 @@ impl Host {
       }
       "userData" => self
         .app_dir("appData")?
-        .join(self.app.name.as_deref().unwrap_or("apps")),
+        .join(self.app.name.as_deref().unwrap_or("omapp")),
       "sessionData" => self.app_dir("userData")?,
       "logs" if cfg!(target_os = "macos") => home
         .join("Library/Logs")
-        .join(self.app.name.as_deref().unwrap_or("apps")),
+        .join(self.app.name.as_deref().unwrap_or("omapp")),
       "logs" => self.app_dir("userData")?.join("logs"),
       _ => bail!("Unsupported app path: {name}"),
     })
@@ -862,14 +867,14 @@ impl Host {
           "Window is closed"
         );
         let url = args[0].as_str().context("Expected navigation URL")?;
-        let allowed = url.starts_with("apps:///") || url.starts_with("file:///");
+        let allowed = url.starts_with("omapp:///") || url.starts_with("file:///");
         // Main gets `will-navigate` first, but not for a reload, as in Electron.
         let args = if args[2] != true && self.navigating.contains(&id) {
           json!(["navigate", id, url, allowed])
         } else if allowed {
           json!(["loadFile", id, url, "page"])
         } else {
-          eprintln!("apps: a page can't go to {url}");
+          eprintln!("omapp: a page can't go to {url}");
           return Ok(Value::Null);
         };
         self.command(Target::Window(id), json!({"op":"window", "args":args}));
@@ -1065,7 +1070,7 @@ impl Host {
                 return Ok(json!("remote"));
               }
               None
-            } else if url.scheme() == "apps" {
+            } else if url.scheme() == "omapp" {
               let text = url
                 .path()
                 .strip_prefix('/')
@@ -1094,7 +1099,7 @@ impl Host {
         }
         return Ok(json!(found));
       }
-      // `apps run` swaps the text of a link sheet: the page keeps it for its URL, and the links that show it take it.
+      // `omapp run` swaps the text of a link sheet: the page keeps it for its URL, and the links that show it take it.
       if op == "dom.linkSwap" {
         let sheet = std::rc::Rc::new(crate::css::sheet::Stylesheet::parse(
           args[1].as_str().unwrap_or_default(),
@@ -1256,7 +1261,7 @@ impl Host {
         if self.app.packaged {
           self.relaunch = Some(command);
         } else {
-          eprintln!("apps: app.relaunch() only works in built apps");
+          eprintln!("omapp: app.relaunch() only works in built apps");
         }
         Ok(Value::Null)
       }
@@ -1298,7 +1303,7 @@ impl Host {
           .map(|(name, value)| (lossy(name), lossy(value)))
           .collect();
         Ok(
-          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"javascriptcore":if std::env::var_os("APPS_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"appName":self.app.name.as_deref().unwrap_or("apps"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
+          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"javascriptcore":if std::env::var_os("OMAPP_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
         )
       }
       // getcwd takes about 9 µs on macOS, so like Node the process keeps the path until `chdir`.

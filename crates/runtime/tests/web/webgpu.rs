@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   dom::Document, host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{
@@ -10,7 +10,7 @@ use std::{
 
 #[test]
 fn canvas_identity_and_webgl_errors() {
-  apps_runtime::host::context::expose_hooks();
+  omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -37,17 +37,17 @@ fn canvas_identity_and_webgl_errors() {
         let unconfigured = false;
         try { canvas.getContext('webgpu').getCurrentTexture(); } catch { unconfigured = true; }
         if (!unconfigured || canvas.getContext('unknown') !== null) throw Error('Invalid context handling');
-        if (typeof __appsGPU !== 'undefined' || typeof __appsNative !== 'undefined' || typeof process !== 'undefined') throw Error('Host bridge leaked');
+        if (typeof __omappGPU !== 'undefined' || typeof __omappNative !== 'undefined' || typeof process !== 'undefined') throw Error('Host bridge leaked');
         let delta = 0, released = false;
         canvas.addEventListener('pointerdown', e => canvas.setPointerCapture(e.pointerId));
         canvas.addEventListener('pointermove', e => { if (e.target !== canvas) throw Error('Capture target changed'); delta = e.clientX; });
         canvas.addEventListener('lostpointercapture', () => { released = true; });
-        __appsDispatch('pointerdown', [canvas._id], { pointerId: 1, clientX: 10, buttons: 1 });
-        __appsDispatch('pointermove', [], { pointerId: 1, clientX: 200, buttons: 1 });
+        __omappDispatch('pointerdown', [canvas._id], { pointerId: 1, clientX: 10, buttons: 1 });
+        __omappDispatch('pointermove', [], { pointerId: 1, clientX: 200, buttons: 1 });
         if (delta !== 200 || !canvas.hasPointerCapture(1)) throw Error('Pointer capture failed');
-        __appsDispatch('pointerup', [], { pointerId: 1, buttons: 0 });
+        __omappDispatch('pointerup', [], { pointerId: 1, buttons: 0 });
         if (!released || canvas.hasPointerCapture(1)) throw Error('Pointer capture was not released');
-        if (__appsDispatch('pointermove', [], { pointerId: 1, clientX: 300, buttons: 0 }) !== false) throw Error('Released pointer was still captured');
+        if (__omappDispatch('pointermove', [], { pointerId: 1, clientX: 300, buttons: 0 }) !== false) throw Error('Released pointer was still captured');
     "#, "canvas-test").unwrap();
 }
 
@@ -105,7 +105,7 @@ fn present(host: &RefCell<Host>, node: usize) -> Arc<renderer::RenderImage> {
 #[ignore = "Requires a native GPU adapter"]
 fn bitmaps_upload_and_offscreen_canvases_draw() {
   let (wake, woken) = std::sync::mpsc::channel();
-  apps_runtime::jsc::Waker::install(move || {
+  omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
   let (host, engine) =

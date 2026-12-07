@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { app, BrowserWindow, ipcMain, shell, type AppModule } from '@pierre/apps'
+import { app, BrowserWindow, ipcMain, shell, type AppModule } from 'omapp'
 
 ipcMain.on('save', (_event, name: string, png: string) => {
   writeFile(join(app.getPath('downloads'), basename(name)), Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'))

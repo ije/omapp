@@ -548,7 +548,7 @@ impl Document {
           result.push('"');
         }
         if mark && !node.attrs.contains_key("id") {
-          result.push_str(" id=\"apps-");
+          result.push_str(" id=\"omapp-");
           result.push_str(&id.to_string());
           result.push('"');
         }

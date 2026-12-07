@@ -1,7 +1,7 @@
 {
-  "name": "@pierre/apps-win32-x64",
+  "name": "@omapp/darwin-x64",
   "version": "0.0.0",
-  "description": "The Windows x64 binaries of @pierre/apps",
+  "description": "The macOS x64 binaries of omapp",
   "license": "Apache-2.0",
   "type": "module",
   "main": "index.mjs",
@@ -10,7 +10,7 @@
     "index.mjs"
   ],
   "os": [
-    "win32"
+    "darwin"
   ],
   "cpu": [
     "x64"

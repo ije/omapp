@@ -1,12 +1,12 @@
 'use strict';
 (() => {
-  const internal = globalThis.__appsInternal;
-  const native = globalThis.__appsNative, clock = globalThis.__appsNow, codec = globalThis.__appsEncoding, apply = Reflect.apply;
-  const [role, nodeRole] = globalThis.__appsRole, disabled = new Set(globalThis.__appsDisabled);
-  delete globalThis.__appsNative;
-  delete globalThis.__appsEncoding;
-  delete globalThis.__appsRole;
-  delete globalThis.__appsDisabled;
+  const internal = globalThis.__omappInternal;
+  const native = globalThis.__omappNative, clock = globalThis.__omappNow, codec = globalThis.__omappEncoding, apply = Reflect.apply;
+  const [role, nodeRole] = globalThis.__omappRole, disabled = new Set(globalThis.__omappDisabled);
+  delete globalThis.__omappNative;
+  delete globalThis.__omappEncoding;
+  delete globalThis.__omappRole;
+  delete globalThis.__omappDisabled;
   const feature = name => {
     const fail = () => { throw new Error(`The ${name} feature is disabled. Add "${name}" to "features" in package.json`); };
     const stub = new Proxy(function() {}, { get: (_, key) => typeof key === 'symbol' || key === 'then' ? undefined : stub, apply: fail, construct: fail });
@@ -20,7 +20,7 @@
       if (original instanceof ArrayBuffer || ArrayBuffer.isView(original)) {
         const index = buffers.length;
         buffers.push(original instanceof ArrayBuffer ? new Uint8Array(original) : new Uint8Array(original.buffer, original.byteOffset, original.byteLength));
-        return { $appsBytes: index };
+        return { $omappBytes: index };
       }
       return value;
     });
@@ -45,12 +45,12 @@
     }
     return native(op, ...args);
   };
-  Object.defineProperty(internal, '__appsBridgeDeliver', { value: (...message) => { internal.__appsBridgeReceive(...message); internal.__appsBridgeDrain(); } });
-  const inspector = globalThis.__appsInspect, { inspect, formatWithOptions } = inspector;
-  delete globalThis.__appsInspect;
+  Object.defineProperty(internal, '__omappBridgeDeliver', { value: (...message) => { internal.__omappBridgeReceive(...message); internal.__omappBridgeDrain(); } });
+  const inspector = globalThis.__omappInspect, { inspect, formatWithOptions } = inspector;
+  delete globalThis.__omappInspect;
   let group = '';
   // Open developer tools keep the logged values, to show their properties.
-  const write = (level, text, args) => call('log', group ? text.replace(/^/gm, group) : text, level, args && globalThis.__appsLogged?.(args));
+  const write = (level, text, args) => call('log', group ? text.replace(/^/gm, group) : text, level, args && globalThis.__omappLogged?.(args));
   const print = level => (...args) => write(level, formatWithOptions({}, ...args), args);
   const counts = new Map(), clocks = new Map();
   const elapsed = label => { const ms = performance.now() - clocks.get(label); return `${label}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + 's' : ms.toFixed(3) + 'ms'}`; };
@@ -160,28 +160,28 @@
     for (let i = 0; i < ticks.length; i++) { const [fn, args] = ticks[i]; try { fn(...args); } catch (error) { ticks.splice(0, i + 1); i = -1; fail(error); } }
     ticks.length = 0;
   };
-  const pollWeb = globalThis.__appsWeb(call, codec, nodeRole);
-  delete globalThis.__appsWeb;
+  const pollWeb = globalThis.__omappWeb(call, codec, nodeRole);
+  delete globalThis.__omappWeb;
   const download = globalThis.fetch;
-  const moduleLoader = globalThis.__appsModuleLoader = (url, resolve, reject) => {
+  const moduleLoader = globalThis.__omappModuleLoader = (url, resolve, reject) => {
     const name = /^(?:data|blob):/.test(url) ? 'jsExecute' : /^https?:/.test(url) ? 'httpImport' : '';
     if (!name) return reject(new TypeError(`Cannot import ${url}. Only bundled modules, data:, blob: and http(s) URLs can be imported`));
     if (disabled.has(name)) return reject(new TypeError(`Importing ${url.slice(0, url.indexOf(':'))} URLs needs the ${name} feature. Add "${name}" to "features" in package.json`));
     download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, reject);
   };
-  globalThis.__appsPlatform(call, nodeRole, codec);
-  delete globalThis.__appsPlatform;
+  globalThis.__omappPlatform(call, nodeRole, codec);
+  delete globalThis.__omappPlatform;
   let modulesPending = 0;
   const moduleErrors = [];
-  internal.__appsTrackModule = promise => {
+  internal.__omappTrackModule = promise => {
     modulesPending++;
     promise.then(() => { modulesPending--; }, error => { modulesPending--; moduleErrors.push(error); });
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
-  const workers = globalThis.__appsWorkers(call, nodeRole, task, fail, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
-  delete globalThis.__appsWorkers;
-  const storagePoll = globalThis.__appsBrowserEnvironment(call, task);
-  delete globalThis.__appsBrowserEnvironment;
+  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
+  delete globalThis.__omappWorkers;
+  const storagePoll = globalThis.__omappBrowserEnvironment(call, task);
+  delete globalThis.__omappBrowserEnvironment;
   // A terminal session is a terminal with its program. A preload script creates it, and a `<terminal>` element of
   // the page shows it. The page and the preload script each have their own object for a session, and the
   // bridge sends a session as its ID.
@@ -233,10 +233,10 @@
       session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : null));
     }
   };
-  const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__appsBridge(call, role, globalThis.__appsEvents?.EventEmitter, hooks);
-  delete globalThis.__appsBridge;
-  internal.__appsSyncBridge();
-  internal.__appsPending = () => modulesPending > 0 || moduleErrors.length > 0 || (children?.pending() ?? false) || (node?.poll.pending() ?? false) || (pty?.poll.pending() ?? false) || bridge.poll.pending() || workers.pending() || (net?.pending() ?? false);
+  const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
+  delete globalThis.__omappBridge;
+  internal.__omappSyncBridge();
+  internal.__omappPending = () => modulesPending > 0 || moduleErrors.length > 0 || (children?.pending() ?? false) || (node?.poll.pending() ?? false) || (pty?.poll.pending() ?? false) || bridge.poll.pending() || workers.pending() || (net?.pending() ?? false);
   const step = () => {
     if (moduleErrors.length) throw moduleErrors.shift();
     if (ticks.length) { runTicks(); return -2; }
@@ -257,10 +257,10 @@
     if (phase === 1) {
       phase = 2;
       try {
-        internal.__appsDomSweep?.();
-        internal.__appsDecoded?.();
-        internal.__appsGPUPoll?.();
-        internal.__appsMediaPoll?.();
+        internal.__omappDomSweep?.();
+        internal.__omappDecoded?.();
+        internal.__omappGPUPoll?.();
+        internal.__omappMediaPoll?.();
         terminalPoll();
         bridge.poll();
         pollWeb();
@@ -289,17 +289,17 @@
       return -2;
     }
     phase = 0;
-    return internal.__appsDelay();
+    return internal.__omappDelay();
   };
   // Yield -2 after about 1 ms, so Rust can see a waiting frame or input. Check time every 8 tasks to limit clock overhead.
-  internal.__appsTick = events => { if (events) woken = true; const start = clock(); for (let tasks = 1; ; tasks++) { const delay = step(); if (delay !== -2 || (tasks % 8 === 0 && clock() - start > 1)) return delay; codec.drain(); } };
-  internal.__appsDelay = () => {
+  internal.__omappTick = events => { if (events) woken = true; const start = clock(); for (let tasks = 1; ; tasks++) { const delay = step(); if (delay !== -2 || (tasks % 8 === 0 && clock() - start > 1)) return delay; codec.drain(); } };
+  internal.__omappDelay = () => {
     if (ticks.length || immediates.size || bridge.poll.queued()) return 0;
     const at = earliest(), delay = at === Infinity ? -1 : Math.max(0, at - clock());
     return moduleErrors.length ? (delay < 0 ? 4 : Math.min(4, delay)) : delay;
   };
-  internal.__appsAlive = () => {
-    return refs > 0 || ticks.length > 0 || immediates.size > 0 || pollWeb.pending() || !!servers?.pending() || internal.__appsPending();
+  internal.__omappAlive = () => {
+    return refs > 0 || ticks.length > 0 || immediates.size > 0 || pollWeb.pending() || !!servers?.pending() || internal.__omappPending();
   };
   // JavaScriptCore's own ShadowRealm needs a hook that its API globals lack, so a realm is a bare global of this VM.
   if (!disabled.has('jsExecute')) {
@@ -345,17 +345,17 @@
     // As in browsers, a page can't block its thread. Its workers can.
     if (workers.api.isMainThread) Atomics.wait = () => { throw new TypeError('Atomics.wait cannot be called from the current thread.'); };
     dialogs(askMain);
-    globalThis.__appsDOM = call;
-    globalThis.__appsEventState = pollWeb.eventState;
-    globalThis.__appsFiles = workers.codec.files;
-    globalThis.__appsDrain = codec.drain;
-    globalThis.__appsReport = report => { uncaught = error => (report(error), true); return workers.report; };
+    globalThis.__omappDOM = call;
+    globalThis.__omappEventState = pollWeb.eventState;
+    globalThis.__omappFiles = workers.codec.files;
+    globalThis.__omappDrain = codec.drain;
+    globalThis.__omappReport = report => { uncaught = error => (report(error), true); return workers.report; };
     const executed = (id, data) => call('dom.executed', id, stringify(data));
-    Object.defineProperty(internal, '__appsExecuted', { value: (id, value, failed) => (failed ? Promise.reject(value) : Promise.resolve(value)).then(value => executed(id, { value })).catch(error => executed(id, { error: String(error?.message ?? error) })) });
-    if (!disabled.has('webgpu')) globalThis.__appsGPU = [call, (op, json) => native(0, op, json)];
+    Object.defineProperty(internal, '__omappExecuted', { value: (id, value, failed) => (failed ? Promise.reject(value) : Promise.resolve(value)).then(value => executed(id, { value })).catch(error => executed(id, { error: String(error?.message ?? error) })) });
+    if (!disabled.has('webgpu')) globalThis.__omappGPU = [call, (op, json) => native(0, op, json)];
     else { globalThis.navigator.gpu = feature('webgpu'); globalThis.GPUCanvasContext = feature('webgpu'); }
-    globalThis.__appsMedia = !disabled.has('media');
-    globalThis.__appsTerminal = sessionId;
+    globalThis.__omappMedia = !disabled.has('media');
+    globalThis.__omappTerminal = sessionId;
     return;
   }
   const info = call('info');
@@ -387,26 +387,26 @@
   globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(); immediates.set(immediate, [fn, args]); return immediate; };
   globalThis.clearImmediate = immediate => { immediates.delete(immediate); };
   const once = make => { let made; return () => made ??= make(); };
-  const { __appsFFI: installFFI, __appsFFINative: ffiNative, __appsSQLite: installSQLite, __appsNodeStreams: installStreams, __appsChildProcess: installChildren, __appsNodeIO: installIO, __appsNet: installNet, __appsHTTP: installHTTP, __appsHTTPS: installHTTPS, __appsPty: installPty, __appsNodeCompat: installCompat, __appsIsProxy: isProxy } = globalThis;
-  for (const name of ['__appsFFI', '__appsFFINative', '__appsSQLite', '__appsNodeStreams', '__appsChildProcess', '__appsNodeIO', '__appsNet', '__appsHTTP', '__appsHTTPS', '__appsPty', '__appsNodeCompat', '__appsIsProxy']) delete globalThis[name];
+  const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
+  for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappIsProxy']) delete globalThis[name];
   const ffi = once(() => installFFI(ffiNative, codec)), sqlite = once(() => installSQLite(call));
-  const events = globalThis.__appsEvents;
-  delete globalThis.__appsEvents;
-  globalThis.__appsEventTargets(pollWeb.listeners);
-  delete globalThis.__appsEventTargets;
-  servers = globalThis.__appsServe(call);
-  delete globalThis.__appsServe;
-  node = globalThis.__appsNode(call, events.EventEmitter, inspector, info, codec);
-  delete globalThis.__appsNode;
+  const events = globalThis.__omappEvents;
+  delete globalThis.__omappEvents;
+  globalThis.__omappEventTargets(pollWeb.listeners);
+  delete globalThis.__omappEventTargets;
+  servers = globalThis.__omappServe(call);
+  delete globalThis.__omappServe;
+  node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec);
+  delete globalThis.__omappNode;
   const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder));
   const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes));
   let ioMade;
-  const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__appsNodeCrypto.webcrypto, inspect, codec }));
+  const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, inspect, codec }));
   // Do not initialize crypto through io() just for this check. No KeyObject can exist before crypto loads.
   node.util.types.isKeyObject = value => ioMade !== undefined && value instanceof ioMade.crypto.KeyObject;
   node.util.types.isProxy = value => value !== globalThis && isProxy(value);
-  const bytes = globalThis.__appsBytes;
-  delete globalThis.__appsBytes;
+  const bytes = globalThis.__omappBytes;
+  delete globalThis.__omappBytes;
   const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes));
   const http = once(() => installHTTP(servers.serve, stream(), events.EventEmitter, netModule(), installHTTPS));
   const clientRequest = once(() => class ClientRequest extends http().FetchRequest {
@@ -420,17 +420,17 @@
     getUploadProgress() { const total = this._chunks.reduce((size, chunk) => size + chunk.length, 0); return { active: this.headersSent && !this.res, started: this.headersSent, current: this.res ? total : 0, total }; }
   });
   const isOnline = () => !__platformAvailable('net.isOnline') || Object.values(node.os.networkInterfaces()).flat().some(item => !item.internal && !/^(169\.254\.|fe80:)/i.test(item.address));
-  const electron = globalThis.__appsElectron(call, events.EventEmitter, () => ready);
-  delete globalThis.__appsElectron;
+  const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready);
+  delete globalThis.__omappElectron;
   const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
   const ptyModule = once(() => pty = installPty(call));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
   for (const name of ['FileReader', 'ProgressEvent', 'XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload']) delete globalThis[name];
-  browsers = globalThis.__appsBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc());
-  delete globalThis.__appsBrowser;
-  nativeShell = globalThis.__appsNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage);
-  delete globalThis.__appsNativeShell;
+  browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc());
+  delete globalThis.__omappBrowser;
+  nativeShell = globalThis.__omappNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage);
+  delete globalThis.__omappNativeShell;
   const nodeVersion = '24.0.0', electronVersion = '40.0.0';
   let exiting = false;
   const finish = code => {
@@ -453,7 +453,7 @@
   memoryUsage.rss = () => call('node.process.memory');
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
-    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, apps: info.version, javascriptcore: info.javascriptcore, napi: '8' }), release: Object.freeze({ name: 'node' }),
+    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, napi: '8' }), release: Object.freeze({ name: 'node' }),
     argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, exitCode: undefined,
     cwd: () => call('cwd'),
     chdir: path => {
@@ -497,8 +497,8 @@
   if (role === 'main' && workers.api.isMainThread) node.signals(process);
   Object.defineProperty(process, 'ppid', { get: () => node.details().ppid ?? 0, enumerable: true });
   if (role === 'main' && env.NODE_CHANNEL_FD && env.NODE_CHANNEL_SERIALIZATION_MODE !== 'advanced') {
-    const fd = +env.NODE_CHANNEL_FD, port = env.APPS_PARENT_PORT;
-    for (const name of ['NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'APPS_PARENT_PORT']) delete env[name];
+    const fd = +env.NODE_CHANNEL_FD, port = env.OMAPP_PARENT_PORT;
+    for (const name of ['NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'OMAPP_PARENT_PORT']) delete env[name];
     childProcess().connect(fd, port);
   }
   if (info.platform !== 'win32') Object.assign(process, { getuid: () => node.details().ids[0], geteuid: () => node.details().ids[1], getgid: () => node.details().ids[2], getegid: () => node.details().ids[3] });
@@ -633,7 +633,7 @@
     }
     loadFile(file, options = {}) {
       let target = String(file);
-      const local = /^(apps|file):/.test(target);
+      const local = /^(omapp|file):/.test(target);
       const url = local ? new URL(target) : node.url.pathToFileURL(path.resolve(info.appPath, target));
       if (options.query || options.search !== undefined || options.hash !== undefined) {
         if (options.query) url.search = new URLSearchParams(options.query).toString();
@@ -645,7 +645,7 @@
     }
     loadURL(url) {
       url = String(url);
-      if (/^(apps|file):/i.test(url)) return this.loadFile(url);
+      if (/^(omapp|file):/i.test(url)) return this.loadFile(url);
       const data = /^data:text\/html(;[^,]*)?,(.*)$/is.exec(url);
       if (data) return this._load('load', /;base64/i.test(data[1] ?? '') ? node.Buffer.from(data[2], 'base64').toString() : decodeURIComponent(data[2]), url);
       const handler = electron.handled(url);
@@ -686,10 +686,10 @@
     getFrameRate() { return 120; }
     setFrameRate() {}
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
-    reload() { const page = this.#page(), html = page.url === 'apps://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
+    reload() { const page = this.#page(), html = page.url === 'omapp://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
-    insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `apps-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
+    insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
     removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); return Promise.resolve(); }
     setWindowOpenHandler(handler) { if (handler !== null && typeof handler !== 'function') throw new TypeError('Expected a window open handler'); this.#page().open = handler; }
     #edit(command, text = null) { call('window', 'edit', this.#page().win, command, text); }
@@ -793,7 +793,7 @@
     return kind === 'alert' ? null : kind === 'confirm' ? result.response === 0 : result.response === 0 ? result.input : null;
   };
   if (!info.node) dialogs(role === 'main' ? modal : askMain);
-  internal.__appsWindowOpen = (id, args) => {
+  internal.__omappWindowOpen = (id, args) => {
     const opener = windows.get(id), [kind, url, frameName, features, disposition] = args;
     if (!opener) return 'null';
     if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch { return 'null'; }
@@ -802,7 +802,7 @@
     const page = pages.get(opener.webContents), details = { url, frameName, features, disposition, referrer: { url: page.url, policy: 'strict-origin-when-cross-origin' }, postBody: undefined };
     try {
       const result = page.open ? page.open(details) : { action: 'allow' };
-      if (result?.action !== 'allow' || !/^(apps:\/\/\/|file:)/i.test(url)) return 'null';
+      if (result?.action !== 'allow' || !/^(omapp:\/\/\/|file:)/i.test(url)) return 'null';
       const options = {};
       for (const [, key, value] of features.matchAll(/(\w+)\s*=\s*([\d.]+)/g)) { const name = { width: 'width', height: 'height', left: 'x', top: 'y' }[key.toLowerCase()]; if (name) options[name] = Number(value); }
       Object.assign(options, result.overrideBrowserWindowOptions);
@@ -818,13 +818,13 @@
     try {
       const images = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'bmp', 'tiff'];
       const extensions = accept.split(',').map(item => item.trim().toLowerCase()).flatMap(item => item === 'image/*' ? images : item.startsWith('.') ? [item.slice(1)] : [null]);
-      const { canceled, filePaths } = await globalThis.__apps.dialog.showOpenDialog(win, {
+      const { canceled, filePaths } = await globalThis.__omapp.dialog.showOpenDialog(win, {
         properties: [directory ? 'openDirectory' : 'openFile', ...(multiple ? ['multiSelections'] : [])],
         ...(accept && !extensions.includes(null) ? { filters: [{ name: 'Files', extensions }] } : {}),
       });
       if (!canceled) files = filePaths.flatMap(path => {
-        const stat = __apps.fs.statSync(path);
-        return stat.isFile() && stat.size <= 64 * 1024 * 1024 ? [{ name: path.split('/').at(-1), lastModified: stat.mtimeMs, data: __apps.fs.readFileSync(path).toString('base64') }] : [];
+        const stat = __omapp.fs.statSync(path);
+        return stat.isFile() && stat.size <= 64 * 1024 * 1024 ? [{ name: path.split('/').at(-1), lastModified: stat.mtimeMs, data: __omapp.fs.readFileSync(path).toString('base64') }] : [];
       });
     } catch (error) { hooks.report(error); }
     deliver(win, 'filesPicked', id, files);
@@ -863,9 +863,9 @@
       const { preload, ...preferences } = options.webPreferences ?? {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
-      for (const key in preferences) if (key !== 'webviewTag' && key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `apps: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
-      if (/^apps:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(8);
-      else if (preload != null) warn('preload', `apps: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
+      for (const key in preferences) if (key !== 'webviewTag' && key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
+      if (/^omapp:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(9);
+      else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
       for (const key of ['webPreferences', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners']) delete options[key];
       if (typeof options.backgroundColor === 'string') options.backgroundColor = argb(options.backgroundColor);
       if (options.parent != null && !(options.parent instanceof BrowserWindow)) throw new TypeError('Expected a BrowserWindow for parent');
@@ -891,7 +891,7 @@
     }
     #listen() { const on = this.listenerCount('will-resize') + this.listenerCount('will-move') > 0; if (on !== this.#frames && !this.isDestroyed()) { this.#frames = on; call('window', 'willChange', this.id, on); } return this; }
     static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
-    load(html) { return this.webContents._load('load', String(html), 'apps://app/'); }
+    load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
     loadFile(file, options) { return this.webContents.loadFile(file, options); }
     loadURL(url) { return this.webContents.loadURL(url); }
     setWindowButtonPosition(position) { const windowState = state(this); windowState.buttonPosition = position ?? null; call('window', 'buttonPosition', this.id, position ? int(position.x, 'x') : null, position ? int(position.y, 'y') : null); }
@@ -1083,7 +1083,7 @@
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });
   nativeShell.bindApp?.(app, info.appName, () => BrowserWindow.getFocusedWindow());
-  if (role === 'main' && workers.api.isMainThread) internal.__appsStart = options => {
+  if (role === 'main' && workers.api.isMainThread) internal.__omappStart = options => {
     if (!options || typeof options !== 'object') return;
     const handlers = [['ready', 'ready'], ['activate', 'activate'], ['windowClose', 'window-close']];
     for (const name of [...handlers.map(([name]) => name), 'fetch']) {
@@ -1096,7 +1096,7 @@
       if (handler === undefined) continue;
       const listener = () => {
         const result = handler.call(options, app);
-        if (result && typeof result.then === 'function') internal.__appsTrackModule(Promise.resolve(result));
+        if (result && typeof result.then === 'function') internal.__omappTrackModule(Promise.resolve(result));
       };
       if (name === 'ready') {
         if (ready) onReady = listener;
@@ -1105,17 +1105,17 @@
     }
     onReady?.();
   };
-  internal.__appsBeforeInput = (id, input) => {
+  internal.__omappBeforeInput = (id, input) => {
     const prevented = event();
     try { windows.get(id)?.webContents.emit('before-input-event', prevented, input); } catch (error) { hooks.report(error); }
     return prevented.defaultPrevented;
   };
-  internal.__appsWillChange = (id, [kind, x, y, width, height]) => {
+  internal.__omappWillChange = (id, [kind, x, y, width, height]) => {
     const prevented = event(), move = kind === 'move';
     try { windows.get(id)?.emit(move ? 'will-move' : 'will-resize', prevented, { x, y, width, height }, ...move ? [] : [{ edge: kind }]); } catch (error) { hooks.report(error); }
     return prevented.defaultPrevented;
   };
-  internal.__appsEvent = (name, id, data) => {
+  internal.__omappEvent = (name, id, data) => {
     const win = windows.get(id);
     if (name === 'ready') { app.emit('will-finish-launching'); ready = true; app.emit('ready', event(), {}); resolveReady(); }
     else if (name === 'closed') { if (win) closed(win); }
@@ -1156,7 +1156,7 @@
       try { win.webContents.emit('will-navigate', details, url, false, true, info.pid, 1); } catch (error) { hooks.report(error); }
       if (details.defaultPrevented || win.isDestroyed()) return;
       if (data.allowed) call('window', 'loadFile', id, url, 'page');
-      else console.warn(`apps: a page can't go to ${url}. Call shell.openExternal() in a will-navigate listener`);
+      else console.warn(`omapp: a page can't go to ${url}. Call shell.openExternal() in a will-navigate listener`);
     }
     else if (name === 'context-menu') win?.webContents.emit('context-menu', event(), { ...data, frame: win.webContents.mainFrame });
     else if (name === 'input-event') win?.webContents.emit('input-event', event(), data);
@@ -1165,7 +1165,7 @@
       if (!win) return;
       let picked = -1;
       const zoom = win.webContents.getZoomFactor();
-      globalThis.__apps.Menu.buildFromTemplate(data.items.map((item, index) => item ? { label: item[0], type: 'checkbox', checked: index === data.selected, enabled: !item[1], click() { picked = index; } } : { type: 'separator' }))
+      globalThis.__omapp.Menu.buildFromTemplate(data.items.map((item, index) => item ? { label: item[0], type: 'checkbox', checked: index === data.selected, enabled: !item[1], click() { picked = index; } } : { type: 'separator' }))
         .popup({ x: data.x * zoom, y: data.y * zoom, minWidth: data.width * zoom, positioningItem: data.selected, callback: () => deliver(win, 'selectPicked', data.id, picked) });
     }
     else if (name === 'activate') app.emit('activate', event(), !!data);
@@ -1264,7 +1264,7 @@
   };
   const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay };
   const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource));
-  const crypto = once(() => ({ ...internal.__appsNodeCrypto, ...io().crypto }));
+  const crypto = once(() => ({ ...internal.__omappNodeCrypto, ...io().crypto }));
   const lazy = (target, key, get) => Object.defineProperty(target, key, { get, enumerable: true, configurable: true });
   // The keys keep their order, which `builtinModules` lists.
   const modules = {};
@@ -1291,20 +1291,20 @@
   const missingModule = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
   builtins.module = { builtinModules: Object.keys(builtins).map(name => prefixed.has(name) ? 'node:' + name : name), isBuiltin, createRequire: () => Object.assign(name => {
     const key = String(name).replace(/^node:/, '');
-    const value = key === 'electron' || key === '@pierre/apps' ? globalThis.__apps : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined;
+    const value = key === 'electron' || key === 'omapp' ? globalThis.__omapp : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined;
     if (value === undefined) throw missingModule(name);
     return value;
   }, { resolve: name => { if (isBuiltin(name) || /^(node-pty|ws|undici|electron)(\/|$)/.test(String(name))) return String(name); throw missingModule(name); } }) };
   const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
-  if (info.node) internal.__appsFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__appsAlive() ? -1 : finish(); };
+  if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
   const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer } : {};
-  const apps = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
-  for (const name of ['bindApp', 'poll', 'rpc', 'send']) delete apps[name];
-  Object.defineProperty(apps, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
-  apps.module = builtins.module;
-  lazy(apps, 'pty', () => ptyModule().api);
-  lazy(apps, 'ws', () => http().ws);
-  if (role === 'main') lazy(apps, 'utilityProcess', () => childProcess().utilityProcess);
-  globalThis.__apps = Object.freeze(apps);
+  const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
+  for (const name of ['bindApp', 'poll', 'rpc', 'send']) delete omapp[name];
+  Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
+  omapp.module = builtins.module;
+  lazy(omapp, 'pty', () => ptyModule().api);
+  lazy(omapp, 'ws', () => http().ws);
+  if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
+  globalThis.__omapp = Object.freeze(omapp);
 })();

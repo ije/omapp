@@ -30,15 +30,15 @@ fn main() {
     .file(root.join("native/ffmpeg.c"))
     .include(ffmpeg.join("include"))
     .cargo_metadata(false)
-    .compile("apps_ffmpeg");
+    .compile("omapp_ffmpeg");
   let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
   let link = |arg: String| println!("cargo:rustc-cdylib-link-arg={arg}");
   if msvc {
-    link(out.join("apps_ffmpeg.lib").display().to_string());
+    link(out.join("omapp_ffmpeg.lib").display().to_string());
     link(format!("/LIBPATH:{}", lib.display()));
     link("ffmpeg.lib".to_owned());
   } else {
-    link(out.join("libapps_ffmpeg.a").display().to_string());
+    link(out.join("libomapp_ffmpeg.a").display().to_string());
     link(format!("-L{}", lib.display()));
     link("-lffmpeg".to_owned());
   }

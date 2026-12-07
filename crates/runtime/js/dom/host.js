@@ -1,14 +1,14 @@
-const internal = globalThis.__appsInternal;
-const host = globalThis.__appsDOM,
-  eventState = globalThis.__appsEventState,
-  droppedFiles = globalThis.__appsFiles,
-  drainMicrotasks = globalThis.__appsDrain,
+const internal = globalThis.__omappInternal;
+const host = globalThis.__omappDOM,
+  eventState = globalThis.__omappEventState,
+  droppedFiles = globalThis.__omappFiles,
+  drainMicrotasks = globalThis.__omappDrain,
   microtask = queueMicrotask,
   json = JSON.parse;
-delete globalThis.__appsDOM;
-delete globalThis.__appsEventState;
-delete globalThis.__appsFiles;
-delete globalThis.__appsDrain;
+delete globalThis.__omappDOM;
+delete globalThis.__omappEventState;
+delete globalThis.__omappFiles;
+delete globalThis.__omappDrain;
 // Flush dom.batch before any other host call that reads or changes the page. Replace shared noAttrs and noKids.
 // Never mutate them.
 class Attrs {

@@ -1,6 +1,6 @@
 'use strict';
 // CSS Typed OM. dom/fonts-and-viewport.js makes the globals lazy, so `make` runs only when a page first uses them.
-globalThis.__appsTypedOM = {
+globalThis.__omappTypedOM = {
   names: 'CSSStyleValue CSSNumericValue CSSUnitValue CSSMathValue CSSMathSum CSSMathProduct CSSMathNegate CSSMathInvert CSSMathMin CSSMathMax CSSMathClamp CSSNumericArray CSSKeywordValue CSSUnparsedValue CSSVariableReferenceValue CSSImageValue CSSPositionValue CSSTransformValue CSSTransformComponent CSSTranslate CSSRotate CSSScale CSSSkew CSSSkewX CSSSkewY CSSPerspective CSSMatrixComponent StylePropertyMapReadOnly StylePropertyMap',
   // The unit functions of `CSS`, by base type: number, percent, length, angle, time, frequency, resolution, flex.
   units: 'number|percent|em rem ex rex ch rch ic ric lh rlh cap rcap vw vh vi vb vmin vmax svw svh svi svb svmin svmax lvw lvh lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax cqw cqh cqi cqb cqmin cqmax cm mm Q in pt pc px|deg grad rad turn|s ms|Hz kHz|dpi dpcm dppx x|fr',

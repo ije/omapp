@@ -4,24 +4,24 @@
 #import <objc/runtime.h>
 #include <string.h>
 #include <unistd.h>
-char *apps_native_call(const char *,const char *);
-void apps_native_free(char *);
-void apps_theme_observe(void (*)(void));
+char *omapp_native_call(const char *,const char *);
+void omapp_native_free(char *);
+void omapp_theme_observe(void (*)(void));
 static int themeWakes;
 static void themeWake(void) { themeWakes++; }
 static BOOL preferenceEnabled;
 static BOOL preference(id object, SEL selector) { return preferenceEnabled; }
-@interface AppsView : NSView
+@interface OmappView : NSView
 @property(nonatomic, strong) NSEvent *key;
 @end
-@implementation AppsView
+@implementation OmappView
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event { self.key = event; return YES; }
 @end
 static id native(const char *operation, const char *arguments) {
-    char *reply=apps_native_call(operation,arguments);
+    char *reply=omapp_native_call(operation,arguments);
     NSDictionary *value=[NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:reply] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-    apps_native_free(reply);
+    omapp_native_free(reply);
     return value[@"value"];
 }
 int main(int argc, const char *argv[]) {
@@ -36,7 +36,7 @@ int main(int argc, const char *argv[]) {
         if (argc != 2) return 12;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
-        apps_theme_observe(themeWake);
+        omapp_theme_observe(themeWake);
         if (!strcmp(argv[1], "--tray")) {
             alarm(8);
             __block NSStatusItem *status;
@@ -141,7 +141,7 @@ int main(int argc, const char *argv[]) {
         [window makeKeyWindow];
         if (![NSApp sendAction:select.action to:select.target from:select] || text.selectedRange.length != text.string.length) return 15;
         // The page view is a subview of the content view, as in a real window.
-        AppsView *view = [[AppsView alloc] initWithFrame:window.contentView.bounds];
+        OmappView *view = [[OmappView alloc] initWithFrame:window.contentView.bounds];
         window.contentView = [[NSView alloc] initWithFrame:view.frame];
         [window.contentView addSubview:view];
         [window makeFirstResponder:view];
@@ -175,7 +175,7 @@ int main(int argc, const char *argv[]) {
         if (accent.length != 9 || ![accent hasPrefix:@"#"] || [native("prefs.color", "\"systemBlueColor\"") length] != 9 || native("prefs.color", "\"missingColor\"") != [NSNull null]) return 35;
         if (![@[@"dark", @"light"] containsObject:native("prefs.appearance", "null")] || [native("prefs.animation", "null") count] != 3 || ![native("prefs.swipe", "null") isKindOfClass:NSNumber.class] || ![native("prefs.touchID", "null") isKindOfClass:NSNumber.class] || ![native("prefs.trusted", "false") isKindOfClass:NSNumber.class]) return 36;
         if (![@[@"not-determined", @"restricted", @"denied", @"granted"] containsObject:native("prefs.media", "\"camera\"")] || ![@[@"denied", @"granted"] containsObject:native("prefs.media", "\"screen\"")] || native("prefs.askMedia", "{\"type\":\"camera\",\"async\":1}")) return 37;
-        NSString *key = [@"apps-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSString *key = [@"omapp-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
         NSDictionary *values = @{ @"string": @"text", @"boolean": @YES, @"integer": @7, @"double": @1.5, @"url": @"https://example.com/a", @"array": @[@1, @"two"], @"dictionary": @{ @"a": @1 } };
         for (NSString *type in values) {
             NSString *request = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{ @"key": key, @"type": type, @"value": values[type] } options:0 error:nil] encoding:NSUTF8StringEncoding];
@@ -215,7 +215,7 @@ int main(int argc, const char *argv[]) {
         native("app.progress","0.5");
         native("app.progress","2");
         NSView *bar = NSApp.dockTile.contentView.subviews.lastObject;
-        if (![bar isKindOfClass:NSClassFromString(@"AppsDockProgress")] || [[bar valueForKey:@"value"] doubleValue] != 1) return 34;
+        if (![bar isKindOfClass:NSClassFromString(@"OmappDockProgress")] || [[bar valueForKey:@"value"] doubleValue] != 1) return 34;
         native("app.progress","-1");
         if (NSApp.dockTile.contentView) return 34;
         NSDictionary *locale=native("app.locale","null");

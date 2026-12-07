@@ -181,7 +181,7 @@ pub(super) fn css(
     let mut imported = match remote(
       directory,
       name,
-      shared.enabled(apps_runtime::bundle::Feature::HttpImport),
+      shared.enabled(omapp_runtime::bundle::Feature::HttpImport),
     )? {
       Some((target, text)) => css(&target, Some(text), stack, shared)?,
       None => {

@@ -7,10 +7,10 @@ use std::{
   sync::{Arc, OnceLock},
 };
 
-pub(crate) use apps_abi::Alloc;
+pub(crate) use omapp_abi::Alloc;
 #[cfg(not(target_os = "linux"))]
-use apps_abi::webgpu::ABI;
-use apps_abi::webgpu::Host;
+use omapp_abi::webgpu::ABI;
+use omapp_abi::webgpu::Host;
 
 static HOST: Host = Host {
   read,
@@ -29,7 +29,7 @@ extern "C" fn read(index: usize, length: *mut usize) -> *const u8 {
 }
 
 extern "C" fn write(bytes: *const u8, length: usize) -> usize {
-  crate::jsc::payload::write(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())["$appsBytes"]
+  crate::jsc::payload::write(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())["$omappBytes"]
         .as_u64()
         .map_or(usize::MAX, |index| index as usize)
 }
@@ -86,22 +86,22 @@ struct Library {
 
 pub fn library_name(platform: &str) -> Option<&'static str> {
   match platform {
-    "macos" => Some("libapps_webgpu.dylib"),
-    "windows" => Some("apps_webgpu.dll"),
+    "macos" => Some("libomapp_webgpu.dylib"),
+    "windows" => Some("omapp_webgpu.dll"),
     _ => None,
   }
 }
 
 #[cfg(target_os = "linux")]
 fn load() -> Result<Library> {
-  use apps_webgpu as webgpu;
+  use omapp_webgpu as webgpu;
   Ok(Library {
-    new: webgpu::apps_webgpu_new,
-    free: webgpu::apps_webgpu_free,
-    call: webgpu::apps_webgpu_call,
-    image: webgpu::apps_webgpu_image,
-    presented: webgpu::apps_webgpu_presented,
-    allocated: webgpu::apps_webgpu_allocated,
+    new: webgpu::omapp_webgpu_new,
+    free: webgpu::omapp_webgpu_free,
+    call: webgpu::omapp_webgpu_call,
+    image: webgpu::omapp_webgpu_image,
+    presented: webgpu::omapp_webgpu_presented,
+    allocated: webgpu::omapp_webgpu_allocated,
   })
 }
 
@@ -109,15 +109,15 @@ fn load() -> Result<Library> {
 fn load() -> Result<Library> {
   let name =
     library_name(std::env::consts::OS).context("WebGPU is unavailable on this platform")?;
-  let library = crate::native::library::load(name, "WebGPU", b"apps_webgpu_abi\0", ABI, "")?;
+  let library = crate::native::library::load(name, "WebGPU", b"omapp_webgpu_abi\0", ABI, "")?;
   unsafe {
     Ok(Library {
-      new: *library.get(b"apps_webgpu_new\0")?,
-      free: *library.get(b"apps_webgpu_free\0")?,
-      call: *library.get(b"apps_webgpu_call\0")?,
-      image: *library.get(b"apps_webgpu_image\0")?,
-      presented: *library.get(b"apps_webgpu_presented\0")?,
-      allocated: *library.get(b"apps_webgpu_allocated\0")?,
+      new: *library.get(b"omapp_webgpu_new\0")?,
+      free: *library.get(b"omapp_webgpu_free\0")?,
+      call: *library.get(b"omapp_webgpu_call\0")?,
+      image: *library.get(b"omapp_webgpu_image\0")?,
+      presented: *library.get(b"omapp_webgpu_presented\0")?,
+      allocated: *library.get(b"omapp_webgpu_allocated\0")?,
     })
   }
 }

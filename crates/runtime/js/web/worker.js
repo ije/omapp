@@ -1,10 +1,10 @@
 'use strict';
-globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsExecute) => {
-  const internal = globalThis.__appsInternal;
-  const cryptoCodec = globalThis.__appsCryptoCodec, { decode: decodeBytes } = globalThis.__appsBytes;
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsExecute) => {
+  const internal = globalThis.__omappInternal;
+  const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
-  delete globalThis.__appsCryptoCodec;
-  if (!nativeAccess) delete globalThis.__appsBytes;
+  delete globalThis.__omappCryptoCodec;
+  if (!nativeAccess) delete globalThis.__omappBytes;
   const fresh = new WeakSet();
   // `take` moves the memory of an ArrayBuffer out of this thread, or shares the value. It gives a number for the
   // native side, or undefined when it can't, like for the memory of a WebAssembly instance that is not shared.
@@ -171,7 +171,7 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
     for (const item of transfer) if (item._detach) item._detach(); else if (!item.detached) item.transfer(0);
     return result;
   };
-  globalThis.__appsStorageClone = { encode, decode, clone };
+  globalThis.__omappStorageClone = { encode, decode, clone };
   class Endpoint extends EventTarget {
     _listeners = new Map();
     _messageListeners = new Set();
@@ -202,8 +202,8 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
     parentPort.close = () => call('web.worker.close');
     globalThis.postMessage = parentPort.postMessage;
     globalThis.close = parentPort.close;
-    internal.__appsHandlers(globalThis, ['message', 'messageerror']);
-    internal.__appsWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers); parentPort._emit('message', data); dispatchEvent(new MessageEvent('message', { data })); };
+    internal.__omappHandlers(globalThis, ['message', 'messageerror']);
+    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers); parentPort._emit('message', data); dispatchEvent(new MessageEvent('message', { data })); };
   }
   // As in browsers, a page worker stays alive after an error that it does not handle, and its `Worker` gets it.
   const report = parentPort && !nativeAccess ? event => call('web.worker.error', String(event.message), String(event.filename ?? ''), event.lineno >>> 0, event.colno >>> 0) : undefined;
@@ -222,7 +222,7 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
       const url = String(source), failed = error => { this._discard(); this._emit('error', error); };
       if (options.eval && nativeAccess) start(url);
       // A bundled worker starts at once, so that `threadId` is known. Its load error still comes as an event.
-      else if (url.startsWith('apps:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
+      else if (url.startsWith('omapp:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!nativeAccess && !jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {
@@ -230,7 +230,7 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
           const comma = url.indexOf(','); start(url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)));
         }).catch(failed);
       }
-      else if (nativeAccess && !/^[a-z][a-z0-9+.-]+:/i.test(url.replace(/^file:/, ''))) start(__apps.fs.readFileSync(url.startsWith('file:') ? decodeURIComponent(new URL(url).pathname) : url, 'utf8'));
+      else if (nativeAccess && !/^[a-z][a-z0-9+.-]+:/i.test(url.replace(/^file:/, ''))) start(__omapp.fs.readFileSync(url.startsWith('file:') ? decodeURIComponent(new URL(url).pathname) : url, 'utf8'));
       else throw new DOMException('Workers can only load bundled or local scripts', 'SecurityError');
     }
     postMessage(value, options) {
@@ -286,13 +286,13 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
   if (sharedScope) {
     const ports = new Map();
     Object.assign(globalThis, { name: info.name, close: () => call('web.worker.close') });
-    internal.__appsHandlers(globalThis, ['connect']);
-    internal.__appsWorkerConnect = id => {
+    internal.__omappHandlers(globalThis, ['connect']);
+    internal.__omappWorkerConnect = id => {
       const port = new RemotePort('web.worker.post', id), event = new MessageEvent('connect', { data: '', ports: [port], source: port });
       ports.set(id, port); dispatchEvent(event);
     };
-    internal.__appsWorkerDisconnect = id => { ports.get(id)?.close(); ports.delete(id); };
-    internal.__appsWorkerReceive = (text, id, buffers) => { const data = decode(parse(text), () => buffers); ports.get(id)?._receive(data); };
+    internal.__omappWorkerDisconnect = id => { ports.get(id)?.close(); ports.delete(id); };
+    internal.__omappWorkerReceive = (text, id, buffers) => { const data = decode(parse(text), () => buffers); ports.get(id)?._receive(data); };
   }
   // As in browsers, all pages of the app that make a SharedWorker with the same URL and name connect to one worker.
   class SharedWorker extends EventTarget {
@@ -306,7 +306,7 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
         for (const wire of port._queue.splice(0)) call('web.worker.send', id, ...wire);
       };
       const failed = error => { port._queue.length = 0; this.dispatchEvent(new ErrorEvent('error', { error, message: error.message })); };
-      if (url.startsWith('apps:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
+      if (url.startsWith('omapp:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {
@@ -346,7 +346,7 @@ globalThis.__appsWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsE
     ref() { this._referenced = true; return this; }
     unref() { this._referenced = false; return this; }
   }
-  for (const [Type, names] of [[Endpoint, ['message', 'messageerror', 'error']], [MessagePort, ['messageerror']], [SharedWorker, ['error']], [BroadcastChannel, ['message', 'messageerror']]]) internal.__appsHandlers(Type.prototype, names);
+  for (const [Type, names] of [[Endpoint, ['message', 'messageerror', 'error']], [MessagePort, ['messageerror']], [SharedWorker, ['error']], [BroadcastChannel, ['message', 'messageerror']]]) internal.__omappHandlers(Type.prototype, names);
   Object.assign(globalThis, { Worker, MessageChannel, MessagePort, BroadcastChannel });
   return {
     poll(woken) {

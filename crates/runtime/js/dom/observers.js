@@ -161,7 +161,7 @@ const wrap = id => {
 let sweepAt = 0,
   cursor = 0,
   canary = new WeakRef({});
-internal.__appsDomSweep = (force = false) => {
+internal.__omappDomSweep = (force = false) => {
   scheduled = false;
   flush();
   if (force && !size && codes.length > 1024) codes = new Int32Array(1024);

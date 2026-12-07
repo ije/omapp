@@ -1,7 +1,7 @@
 globalThis.testResult = 'pending';
 const assert = (condition, message) => { if (!condition) throw Error(message); };
 (async () => {
-  const { serve } = __apps;
+  const { serve } = __omapp;
   for (const options of [undefined, {}, { fetch: 1 }, ...[-1, 65536, 1.5, NaN, '8080'].map(port => ({ fetch() {}, port }))]) {
     let error;
     try { serve(options); } catch (caught) { error = caught; }
@@ -32,7 +32,7 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
   const second = serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ answer: 42 }) });
   try {
     assert(server.port > 0 && server.hostname === '127.0.0.1', 'Server address');
-    assert(__appsDelay() < 0 && __appsAlive() && !__appsPending(), 'Servers wake the loop without polling or blocking startup checks');
+    assert(__omappDelay() < 0 && __omappAlive() && !__omappPending(), 'Servers wake the loop without polling or blocking startup checks');
     let occupied = false;
     try { serve({ hostname: server.hostname, port: server.port, fetch() {} }); } catch { occupied = true; }
     assert(occupied, 'Bind failure is synchronous');
@@ -67,5 +67,5 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
   } finally {
     server.stop(); second.stop();
   }
-  assert(__appsDelay() === -1, 'Stop removes server polling');
+  assert(__omappDelay() === -1, 'Stop removes server polling');
 })().then(() => testResult = 'ok', error => testResult = String(error) + '\n' + (error.stack || ''));

@@ -1,4 +1,4 @@
-internal.__appsClipboard = (type, text = '') => {
+internal.__omappClipboard = (type, text = '') => {
   const target = active ?? document.body,
     data = new DataTransfer();
   if (type !== 'paste' && target.localName === 'input' && target.type === 'password') return '';
@@ -11,12 +11,12 @@ internal.__appsClipboard = (type, text = '') => {
       )
     )
   ) {
-    const state = internal.__appsEditing();
+    const state = internal.__omappEditing();
     if (terminalOf(target)) {
       if (type === 'paste') call('terminal.write', terminalOf(target), 1, text);
       else data.setData('text/plain', call('terminal.text', terminalOf(target), true) ?? '');
     } else if (type === 'paste') {
-      if (state) internal.__appsInput(text, undefined, undefined, false, null, 'insertFromPaste', data);
+      if (state) internal.__omappInput(text, undefined, undefined, false, null, 'insertFromPaste', data);
     } else {
       data.setData(
         'text/plain',
@@ -25,7 +25,7 @@ internal.__appsClipboard = (type, text = '') => {
           : selection.toString()
       );
       if (type === 'cut' && state && state.start !== state.end)
-        internal.__appsInput('', undefined, undefined, false, null, 'deleteByCut');
+        internal.__omappInput('', undefined, undefined, false, null, 'deleteByCut');
     }
   }
   return data.getData('text/plain');
@@ -67,7 +67,7 @@ pickFiles = input => {
     accept: input.getAttribute('accept') ?? ''
   });
 };
-internal.__appsFilesPicked = (id, files) => {
+internal.__omappFilesPicked = (id, files) => {
   const input = picks.get(id);
   picks.delete(id);
   if (!input) return;
@@ -133,7 +133,7 @@ openSelect = select => {
   });
 };
 // The menu takes the pointerup of the press that opened it.
-internal.__appsSelectPicked = (id, index) => {
+internal.__omappSelectPicked = (id, index) => {
   const [select, list] = picks.get(id) ?? [];
   picks.delete(id);
   if (press && select?.contains(press.target)) {
@@ -210,7 +210,7 @@ const dragEvent = (type, target, x, y, relatedTarget = null, dataTransfer = drag
   dispatch(target, event);
   return event;
 };
-internal.__appsDrag = (kind, x, y, names) => {
+internal.__omappDrag = (kind, x, y, names) => {
   if (kind === 'leave') {
     if (dragTarget) dragEvent('dragleave', dragTarget, x, y);
     dragTarget = dragData = null;
@@ -238,7 +238,7 @@ internal.__appsDrag = (kind, x, y, names) => {
   }
   dragAccepted = dragEvent('dragover', dragTarget, x, y).defaultPrevented;
 };
-internal.__appsDrop = (files, buffers, x, y) => {
+internal.__omappDrop = (files, buffers, x, y) => {
   const target = hitAt(x, y) ?? document.body,
     previous = dragTarget,
     accepted = dragAccepted;

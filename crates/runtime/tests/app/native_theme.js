@@ -6,15 +6,15 @@
     inForcedColorsMode: false, prefersReducedTransparency: false, shouldDifferentiateWithoutColor: false,
   };
   const events = [], calls = [];
-  const shell = __appsNativeShell((op, value) => {
+  const shell = __omappNativeShell((op, value) => {
     calls.push(op);
     if (op === 'native.theme.get') return { ...state };
     if (op === 'native.theme.set') { state.themeSource = value; return; }
     if (op === 'native.poll') return events.splice(0);
     throw Error(op);
-  }, __apps.events.EventEmitter);
+  }, __omapp.events.EventEmitter);
   const theme = shell.nativeTheme;
-  assert(theme instanceof __apps.events.EventEmitter && theme.themeSource === 'system', 'Default theme and EventEmitter');
+  assert(theme instanceof __omapp.events.EventEmitter && theme.themeSource === 'system', 'Default theme and EventEmitter');
   for (const name of Object.keys(state).filter(name => name !== 'themeSource')) {
     assert(theme[name] === false, name);
     state[name] = true;
@@ -45,7 +45,7 @@
   theme.removeListener('updated', listener);
   events.push({ type: 'theme' }); shell.poll();
   assert(updates === 2, 'Listener removal');
-  const failing = __appsNativeShell(op => { if (op === 'native.poll') return events.splice(0); if (op === 'native.notification.show') throw Error('Notifications require an app bundle identifier'); if (op === 'native.safeStorage.encrypt') return btoa('sealed'); throw Error('This native desktop operation is currently available on macOS'); }, __apps.events.EventEmitter);
+  const failing = __omappNativeShell(op => { if (op === 'native.poll') return events.splice(0); if (op === 'native.notification.show') throw Error('Notifications require an app bundle identifier'); if (op === 'native.safeStorage.encrypt') return btoa('sealed'); throw Error('This native desktop operation is currently available on macOS'); }, __omapp.events.EventEmitter);
   assert(failing.nativeTheme.shouldUseDarkColors === false && failing.nativeTheme.themeSource === 'system', 'Theme state has defaults where the platform has none');
   failing.nativeTheme.themeSource = 'dark';
   failing.nativeTheme.on('updated', () => {});
@@ -57,6 +57,6 @@
   notification.on('failed', (event, error) => notificationFailures.push(typeof event.preventDefault + ':' + error));
   notification.show();
   assert(failing.Notification.isSupported() && !notificationFailures.length, 'show() never throws');
-  const screen = __appsNativeShell(op => op === 'native.screen.displays' ? [{ id: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } }, { id: 2, bounds: { x: 100, y: 0, width: 100, height: 100 } }] : op === 'native.screen.cursor' ? { x: 5, y: 6 } : [], __apps.events.EventEmitter).screen;
+  const screen = __omappNativeShell(op => op === 'native.screen.displays' ? [{ id: 1, bounds: { x: 0, y: 0, width: 100, height: 100 } }, { id: 2, bounds: { x: 100, y: 0, width: 100, height: 100 } }] : op === 'native.screen.cursor' ? { x: 5, y: 6 } : [], __omapp.events.EventEmitter).screen;
   assert(screen.getPrimaryDisplay().id === 1 && screen.getAllDisplays().length === 2 && screen.getDisplayNearestPoint({ x: 250, y: 10 }).id === 2 && screen.getDisplayMatching({ x: 90, y: 0, width: 50, height: 10 }).id === 2 && screen.getCursorScreenPoint().y === 6, 'screen');
 })();

@@ -1,4 +1,4 @@
-use apps_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
 use std::{cell::RefCell, rc::Rc};
 
 #[test]
@@ -10,7 +10,7 @@ fn sqlite_statements_values_and_lifecycle() {
   )
   .unwrap();
   engine.eval(r#"
-        const { DatabaseSync, StatementSync } = __apps.sqlite;
+        const { DatabaseSync, StatementSync } = __omapp.sqlite;
         const assert = (value, message) => { if (!value) throw Error(message); };
         const throws = (fn, message) => {
             let failed = false;
@@ -132,7 +132,7 @@ fn sqlite_iterators_release_statements_and_read_incrementally() {
   .unwrap();
   engine.eval(r#"
         const assert = (value, message) => { if (!value) throw Error(message); };
-        const db = new __apps.sqlite.DatabaseSync(':memory:');
+        const db = new __omapp.sqlite.DatabaseSync(':memory:');
         const query = db.prepare('WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000000000) SELECT x FROM n');
         const iterator = query.iterate();
         assert(iterator[Symbol.iterator]() === iterator, 'Iterable iterator');
@@ -174,7 +174,7 @@ fn sqlite_errors_match_node() {
   )
   .unwrap();
   engine.eval(r#"
-        const db = new __apps.sqlite.DatabaseSync(':memory:');
+        const db = new __omapp.sqlite.DatabaseSync(':memory:');
         db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE)');
         const insert = db.prepare('INSERT INTO t (name) VALUES (?)');
         const error = fn => { try { fn(); } catch (e) { return [e.name, e.code, e.message, e.errcode, e.errstr].join('|'); } return 'none'; };
@@ -206,7 +206,7 @@ fn sqlite_statement_of_a_reopened_database_is_finalized() {
   engine
     .eval(
       r#"
-        const db = new __apps.sqlite.DatabaseSync(':memory:');
+        const db = new __omapp.sqlite.DatabaseSync(':memory:');
         const query = db.prepare('SELECT 1 AS x');
         db.close();
         db.open();

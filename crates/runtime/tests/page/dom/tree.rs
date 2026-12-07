@@ -622,7 +622,7 @@ fn dom_api_edges_like_chrome() {
         requestAnimationFrame(() => order.push('raf2'));
     "#,
   );
-  engine.eval("__appsAnimationFrame()", "test").unwrap();
+  engine.eval("__omappAnimationFrame()", "test").unwrap();
   assert_eq!(
     engine
       .eval("__order.join() + ' ' + __records()", "test")

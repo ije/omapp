@@ -1,5 +1,5 @@
 [package]
-name = "apps-renderer"
+name = "omapp-renderer"
 version.workspace = true
 edition.workspace = true
 publish = false

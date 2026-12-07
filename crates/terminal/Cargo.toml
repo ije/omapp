@@ -1,5 +1,5 @@
 [package]
-name = "apps-terminal"
+name = "omapp-terminal"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ name = "Ghostty"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-apps-abi = { path = "../abi" }
+omapp-abi = { path = "../abi" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

@@ -1,4 +1,4 @@
-globalThis.__appsNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stream, EventEmitter, StringDecoder, webcrypto, inspect, codec }) => {
+globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stream, EventEmitter, StringDecoder, webcrypto, inspect, codec }) => {
   // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so own byte arrays pass as they are.
   // Kept values stay fixed views: a length-tracking view would follow later resizes. Empty ones may be detached.
   const input = (value, encoding, kept) => typeof value === 'string' ? Buffer.from(value, encoding) : ArrayBuffer.isView(value) ? (!kept && value instanceof Uint8Array && value.length && (Object.getPrototypeOf(value) === Buffer.prototype || Object.getPrototypeOf(value) === Uint8Array.prototype) ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) : value instanceof ArrayBuffer ? new Uint8Array(value) : (() => { throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView'), { code: 'ERR_INVALID_ARG_TYPE' }); })();

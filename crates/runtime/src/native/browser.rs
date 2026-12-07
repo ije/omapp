@@ -135,7 +135,7 @@ impl State {
         Parent::Gone => self.close_window(window),
       };
       if let Err(error) = result {
-        eprintln!("apps: {error:#}");
+        eprintln!("omapp: {error:#}");
       }
     }
   }

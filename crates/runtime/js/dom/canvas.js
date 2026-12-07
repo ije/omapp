@@ -225,7 +225,7 @@ class ElementGeometryUpdateEvent extends Event {
   }
 }
 // Runs after a frame with the drawable elements that draw otherwise than before. Canvases inside others paint first.
-internal.__appsPaint = ids => {
+internal.__omappPaint = ids => {
   if (transition?._phase === 'captured') runUpdate(transition);
   const changed = new Map();
   for (const canvas of paintRequests) changed.set(canvas, []);
@@ -240,7 +240,7 @@ internal.__appsPaint = ids => {
   ))
     canvas.dispatchEvent(new CanvasPaintEvent('paint', { changedElements }));
 };
-internal.__appsElementImage = source => {
+internal.__omappElementImage = source => {
   if (source instanceof ElementImage) return source;
   const canvas = source instanceof Element ? canvasOf(source) : null;
   if (!canvas)
@@ -272,7 +272,7 @@ const imageSize = image => [
   image.videoHeight ?? image.naturalHeight ?? image.height
 ];
 const canvasNode = (width, height) => {
-  const node = document.createElement('apps-canvas');
+  const node = document.createElement('omapp-canvas');
   node.setAttribute('width', width);
   node.setAttribute('height', height);
   return node;
@@ -494,4 +494,4 @@ globalThis.createImageBitmap = async (source, ...rest) => {
   if (decoded) call('dom.canvas', decoded._id, null);
   return bitmapOf(canvas._node);
 };
-internal.__appsHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
+internal.__omappHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);

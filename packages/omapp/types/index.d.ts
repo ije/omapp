@@ -78,7 +78,7 @@ export interface App extends EventEmitter<AppEvents> {
   isReady(): boolean
   quit(): void
   exit(exitCode?: number): void
-  /** Works in built apps. `apps run` ignores it. */
+  /** Works in built apps. `omapp run` ignores it. */
   relaunch(options?: { args?: string[]; execPath?: string }): void
   focus(options?: { steal: boolean }): void
   hide(): void
@@ -123,7 +123,7 @@ export interface App extends EventEmitter<AppEvents> {
   setBadgeCount(count?: number): boolean
   getBadgeCount(): number
   badgeCount: number
-  /** Needs the file type in the app's Info.plist, which `apps build` doesn't add. */
+  /** Needs the file type in the app's Info.plist, which `omapp build` doesn't add. */
   addRecentDocument(path: string): void
   clearRecentDocuments(): void
   isEmojiPanelSupported(): boolean
@@ -985,7 +985,7 @@ export interface NotificationConstructorOptions {
   closeButtonText?: string
 }
 
-/** Needs an app bundle identifier, so in `apps run` `show()` emits `failed`. */
+/** Needs an app bundle identifier, so in `omapp run` `show()` emits `failed`. */
 export declare class Notification extends EventEmitter<{
   show: [event: Event]
   click: [event: Event]
@@ -1235,7 +1235,7 @@ export declare class ClipboardItem {
   getType(type: string): Promise<Blob>
 }
 
-declare const apps: {
+declare const omapp: {
   app: typeof app
   BrowserWindow: typeof BrowserWindow
   View: typeof View
@@ -1271,4 +1271,4 @@ declare const apps: {
   utilityProcess: typeof utilityProcess
   terminal: typeof terminal
 }
-export default apps
+export default omapp

@@ -14,7 +14,7 @@ use std::{
 };
 use wgpu::*;
 
-pub use apps_abi::{
+pub use omapp_abi::{
   Alloc,
   webgpu::{ABI, Host},
 };
@@ -22,7 +22,7 @@ pub use apps_abi::{
 static HOST: OnceLock<Host> = OnceLock::new();
 
 fn host() -> &'static Host {
-  HOST.get().expect("apps_webgpu_new sets the host")
+  HOST.get().expect("omapp_webgpu_new sets the host")
 }
 
 struct Waker(*mut c_void);
@@ -50,7 +50,7 @@ impl Drop for Waker {
 fn base64(bytes: &[u8]) -> Value {
   match (host().write)(bytes.as_ptr(), bytes.len()) {
     usize::MAX => Value::String(STANDARD.encode(bytes)),
-    index => json!({"$appsBytes": index}),
+    index => json!({"$omappBytes": index}),
   }
 }
 
@@ -60,31 +60,31 @@ fn output(output: *mut c_void, alloc: Alloc, bytes: &[u8]) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn apps_webgpu_abi() -> u32 {
+pub extern "C" fn omapp_webgpu_abi() -> u32 {
   ABI
 }
 
 /// # Safety
 /// `host` points to a `Host`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_new(host: *const c_void) -> *mut c_void {
+pub unsafe extern "C" fn omapp_webgpu_new(host: *const c_void) -> *mut c_void {
   HOST.get_or_init(|| unsafe { *host.cast::<Host>() });
   Box::into_raw(Box::<Gpu>::default()).cast()
 }
 
 /// # Safety
-/// `gpu` comes from `apps_webgpu_new` and is not used again.
+/// `gpu` comes from `omapp_webgpu_new` and is not used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_free(gpu: *mut c_void) {
+pub unsafe extern "C" fn omapp_webgpu_free(gpu: *mut c_void) {
   drop(unsafe { Box::from_raw(gpu.cast::<Gpu>()) });
 }
 
 /// Writes the JSON result, or the error message when it returns false.
 ///
 /// # Safety
-/// `gpu` comes from `apps_webgpu_new`, and `op` and `args` point to UTF-8 text.
+/// `gpu` comes from `omapp_webgpu_new`, and `op` and `args` point to UTF-8 text.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_call(
+pub unsafe extern "C" fn omapp_webgpu_call(
   gpu: *mut c_void,
   op: *const u8,
   op_length: usize,
@@ -115,9 +115,9 @@ pub unsafe extern "C" fn apps_webgpu_call(
 /// BGRA frame of `size`, and -1 after writing an error message.
 ///
 /// # Safety
-/// `gpu` comes from `apps_webgpu_new`, and `size` is writable.
+/// `gpu` comes from `omapp_webgpu_new`, and `size` is writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_image(
+pub unsafe extern "C" fn omapp_webgpu_image(
   gpu: *mut c_void,
   node: usize,
   size: *mut [u32; 2],
@@ -137,18 +137,18 @@ pub unsafe extern "C" fn apps_webgpu_image(
 }
 
 /// # Safety
-/// `gpu` comes from `apps_webgpu_new`.
+/// `gpu` comes from `omapp_webgpu_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_presented(gpu: *const c_void) -> bool {
+pub unsafe extern "C" fn omapp_webgpu_presented(gpu: *const c_void) -> bool {
   unsafe { &*gpu.cast::<Gpu>() }.presented()
 }
 
 /// Returns and resets the GPU bytes allocated since the last call.
 ///
 /// # Safety
-/// `gpu` comes from `apps_webgpu_new`.
+/// `gpu` comes from `omapp_webgpu_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn apps_webgpu_allocated(gpu: *mut c_void) -> u64 {
+pub unsafe extern "C" fn omapp_webgpu_allocated(gpu: *mut c_void) -> u64 {
   std::mem::take(&mut unsafe { &mut *gpu.cast::<Gpu>() }.allocated)
 }
 
@@ -263,7 +263,7 @@ fn decode<T: DeserializeOwned>(value: &Value, default: Value) -> Result<T> {
 
 // Host bytes stay valid only until the current call returns.
 fn bytes(value: &Value) -> Result<Cow<'_, [u8]>> {
-  if let Some(index) = value.get("$appsBytes").and_then(Value::as_u64) {
+  if let Some(index) = value.get("$omappBytes").and_then(Value::as_u64) {
     let mut length = 0;
     let data = (host().read)(index as usize, &mut length);
     ensure!(!data.is_null(), "Invalid binary argument");
@@ -405,7 +405,7 @@ impl Gpu {
         experimental_features: ExperimentalFeatures::disabled(),
       }))?;
       device.on_uncaptured_error(std::sync::Arc::new(|error| {
-        eprintln!("apps: WebGPU error: {error}")
+        eprintln!("omapp: WebGPU error: {error}")
       }));
       self.next += 1;
       let result =
@@ -413,7 +413,7 @@ impl Gpu {
       let (signal, wait) = std::sync::mpsc::channel::<()>();
       let (poller, done) = (device.clone(), self.done.clone());
       std::thread::Builder::new()
-        .name("apps-gpu".into())
+        .name("omapp-gpu".into())
         .spawn(move || {
           while wait.recv().is_ok() {
             // Keep poll waits short: they hold the lock that destroy() needs.

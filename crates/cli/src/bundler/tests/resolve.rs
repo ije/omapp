@@ -18,10 +18,10 @@ fn export_conditions_keep_order_and_accept_arrays() {
   )
   .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -55,15 +55,15 @@ fn package_loaders_transform_files_with_source_maps() {
         (!production).then(|| cache.clone()),
       )
       .unwrap();
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "app.js").unwrap();
       assert_eq!(
-        engine.eval("globalThis.text", "apps:test").unwrap(),
+        engine.eval("globalThis.text", "omapp:test").unwrap(),
         format!("note.txt:hello\nsecond\nthird:{version}")
       );
       if production {
@@ -72,7 +72,7 @@ fn package_loaders_transform_files_with_source_maps() {
       let stack = engine
         .eval(
           "(()=>{try{fail()}catch(error){return error.stack}})()",
-          "apps:test",
+          "omapp:test",
         )
         .unwrap();
       let mut location = stack.lines().next().unwrap().rsplitn(3, ':');
@@ -83,7 +83,7 @@ fn package_loaders_transform_files_with_source_maps() {
         .map(|line| {
           serde_json::from_str::<Value>(
             line
-              .strip_prefix("$appsDefine(")
+              .strip_prefix("$omappDefine(")
               .unwrap()
               .strip_suffix(");")
               .unwrap(),
@@ -140,7 +140,7 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
       fs::write(source.join("package.json"), package).unwrap();
     }
     for production in [false, true] {
-      fs::write(&entry, format!("import {{app}} from '@pierre/apps'; if(app.getVersion() !== '{version}') throw Error('App version'); if(process.versions.apps !== '{}') throw Error('Runtime version'); if(app.isPackaged !== {production}) throw Error('Packaged status');", apps_runtime::VERSION)).unwrap();
+      fs::write(&entry, format!("import {{app}} from 'omapp'; if(app.getVersion() !== '{version}') throw Error('App version'); if(process.versions.omapp !== '{}') throw Error('Runtime version'); if(app.isPackaged !== {production}) throw Error('Packaged status');", omapp_runtime::VERSION)).unwrap();
       let files = compile(
         &entry,
         Realm::Main,
@@ -163,14 +163,14 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
       assert_eq!(
         metadata["identifier"],
         if local_package.is_none() {
-          "com.apps.package-name"
+          "com.omapp.package-name"
         } else {
-          "com.apps.App"
+          "com.omapp.App"
         }
       );
       if !production {
         assert_eq!(
-          apps_runtime::desktop::Desktop::new(&files)
+          omapp_runtime::desktop::Desktop::new(&files)
             .unwrap()
             .check()
             .unwrap(),
@@ -178,10 +178,10 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
         );
       } else {
         let output = tempfile::tempdir().unwrap();
-        apps_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
-        let bundle = apps_runtime::bundle::read(output.path()).unwrap();
+        omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+        let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
         assert_eq!(
-          apps_runtime::desktop::Desktop::from_bundle(bundle)
+          omapp_runtime::desktop::Desktop::from_bundle(bundle)
             .unwrap()
             .check()
             .unwrap(),
@@ -238,7 +238,7 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
     );
     fs::copy(&library, input.join("local/build/own.node")).unwrap();
     let entry = input.join("app.js");
-    fs::write(&entry, "import addon, {add} from '@fixture/native/build/addon.node'; import wrapper from '@fixture/native'; import local from './local/build/own.node'; import {app, BrowserWindow} from '@pierre/apps'; if(add(20,21)!==42 || addon!==wrapper || addon.state()!==1 || local.state()!==1)throw Error('native imports'); app.whenReady().then(()=>new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
+    fs::write(&entry, "import addon, {add} from '@fixture/native/build/addon.node'; import wrapper from '@fixture/native'; import local from './local/build/own.node'; import {app, BrowserWindow} from 'omapp'; if(add(20,21)!==42 || addon!==wrapper || addon.state()!==1 || local.state()!==1)throw Error('native imports'); app.whenReady().then(()=>new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
     fs::write(input.join("index.html"), "<script type='preload'>import addon from '@fixture/native/build/addon.node'; if(addon.add(1,2)!==4 || addon.state()!==1)throw Error('preload addon');</script><body>Native addon</body>").unwrap();
     let watched = Rc::default();
     let files = compile(
@@ -252,7 +252,7 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
     .unwrap();
     assert!(watched.borrow().contains(&library.canonicalize().unwrap()));
     assert_eq!(
-      apps_runtime::desktop::Desktop::new(&files)
+      omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
         .check()
         .unwrap(),
@@ -278,7 +278,7 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
     } else {
       moved.clone()
     };
-    let bundle = apps_runtime::bundle::read(&moved).unwrap();
+    let bundle = omapp_runtime::bundle::read(&moved).unwrap();
     assert!(!bundle.files["native.json"].contains(input.to_str().unwrap()));
     let native: std::collections::BTreeMap<String, PathBuf> =
       serde_json::from_str(&bundle.files["native.json"]).unwrap();
@@ -292,7 +292,7 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
       assert!(bundle.scripts.contains_key(&format!("node_modules/{name}")));
     }
     assert_eq!(
-      apps_runtime::desktop::Desktop::from_bundle(bundle)
+      omapp_runtime::desktop::Desktop::from_bundle(bundle)
         .unwrap()
         .check()
         .unwrap(),
@@ -402,10 +402,10 @@ fn resolves_dotted_files_package_imports_browser_fields_and_type_only_imports() 
       None,
     )
     .unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -464,10 +464,10 @@ fn app_imports_map_bare_specifiers_in_dependencies() {
   }
   let entry = dir.path().join("app.ts");
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -518,10 +518,10 @@ fn tsconfig_paths_and_css_package_exports() {
   let entry = dir.path().join("app.ts");
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   assert!(files["index.html"].contains(".kit{color:red}"));
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -596,7 +596,7 @@ fn package_folders_css_packages_and_asset_urls() {
     &entry,
     "import { answer } from 'pkg/constants';
         const logo = new URL('./logo.png', import.meta.url).href;
-        if (answer !== 42 || !logo.startsWith('apps:///assets/')) throw Error(logo);
+        if (answer !== 42 || !logo.startsWith('omapp:///assets/')) throw Error(logo);
         console.log(import.meta.resolve('./index.html'));",
   )
   .unwrap();
@@ -605,10 +605,10 @@ fn package_folders_css_packages_and_asset_urls() {
   let assets: std::collections::BTreeMap<String, PathBuf> =
     serde_json::from_str(&files["assets.json"]).unwrap();
   assert_eq!(assets.len(), 1);
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   engine.load_bundle(&files, "app.js").unwrap();
@@ -688,10 +688,10 @@ fn http_imports_download_with_the_feature() {
         "{css}"
       );
     }
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -754,10 +754,10 @@ fn export_conditions_follow_the_build_mode_and_module() {
   .unwrap();
   for (production, expected) in [(false, "true:module:true"), (true, "false:module:true")] {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -797,10 +797,10 @@ fn browser_field_maps_files_and_modules_in_page_code() {
   ] {
     for production in [false, true] {
       let files = compile(&entry, realm, None, Rc::default(), production, None).unwrap();
-      let engine = apps_runtime::host::context::JsContext::new(
-        apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
         Rc::default(),
-        apps_runtime::jsc::Role::Main,
+        omapp_runtime::jsc::Role::Main,
       )
       .unwrap();
       engine.load_bundle(&files, "test").unwrap();
@@ -858,10 +858,10 @@ fn tsconfig_extends_packages_and_arrays_and_sets_jsx_and_classes() {
       (!production).then(|| cache.clone()),
     )
     .unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "app.js").unwrap();
@@ -905,10 +905,10 @@ fn production_source_maps_point_to_source_lines() {
       .unwrap()
       .contains_key("app.js.map")
   );
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   let mut app = files.clone();
@@ -965,7 +965,7 @@ fn production_source_maps_cover_pages_preloads_and_workers() {
     ),
     (
       "main.ts",
-      "import { app, BrowserWindow } from '@pierre/apps';\nimport { Worker } from 'node:worker_threads';\nnew Worker(new URL('./w.ts', import.meta.url));\napp.whenReady().then(() => new BrowserWindow().loadFile('index.html'));\n",
+      "import { app, BrowserWindow } from 'omapp';\nimport { Worker } from 'node:worker_threads';\nnew Worker(new URL('./w.ts', import.meta.url));\napp.whenReady().then(() => new BrowserWindow().loadFile('index.html'));\n",
     ),
   ] {
     fs::write(dir.path().join(name), source).unwrap();
@@ -1037,10 +1037,10 @@ fn browser_field_holds_after_rebuilds_and_in_the_app_package() {
       (!production).then(|| cache.clone()),
     )
     .unwrap();
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
       Rc::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )
     .unwrap();
     engine.load_bundle(&files, "test").unwrap();

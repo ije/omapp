@@ -156,7 +156,7 @@ impl Payload {
   }
 
   pub fn with_bytes(mut value: Value, key: &str, bytes: impl Into<Bytes>) -> Self {
-    value[key] = json!({"$appsBytes":0});
+    value[key] = json!({"$omappBytes":0});
     Self {
       value,
       buffers: vec![bytes.into()],
@@ -174,9 +174,9 @@ impl Payload {
     });
     let mut pending = vec![&mut self.value];
     while let Some(value) = pending.pop() {
-      if let Some(index) = value.get("$appsBytes").and_then(Value::as_u64) {
+      if let Some(index) = value.get("$omappBytes").and_then(Value::as_u64) {
         *value = if let Some(offset) = offset {
-          json!({"$appsBytes": index + offset as u64})
+          json!({"$omappBytes": index + offset as u64})
         } else {
           Value::String(
             STANDARD.encode(
@@ -209,7 +209,7 @@ fn own(bytes: &mut Bytes) -> Bytes {
 }
 
 pub(crate) fn read(value: &Value) -> Option<Result<Bytes>> {
-  let index = value.get("$appsBytes")?.as_u64()?;
+  let index = value.get("$omappBytes")?.as_u64()?;
   Some(FRAMES.with(|frames| {
     Ok(own(
       frames
@@ -222,7 +222,7 @@ pub(crate) fn read(value: &Value) -> Option<Result<Bytes>> {
 }
 
 pub(crate) fn slice(value: &Value) -> Option<Result<&[u8]>> {
-  let index = value.get("$appsBytes")?.as_u64()?;
+  let index = value.get("$omappBytes")?.as_u64()?;
   Some(
     get(index as usize)
       .map(|(pointer, length)| unsafe { std::slice::from_raw_parts(pointer, length) })
@@ -244,7 +244,7 @@ pub(crate) fn write(bytes: impl Into<Bytes>) -> Value {
   FRAMES.with(|frames| match frames.borrow_mut().last_mut() {
     Some(frame) => {
       frame.push(bytes);
-      json!({"$appsBytes": frame.len() - 1})
+      json!({"$omappBytes": frame.len() - 1})
     }
     None => Value::String(STANDARD.encode(bytes)),
   })
@@ -342,12 +342,12 @@ pub(crate) unsafe extern "C" fn release_bytes(_pointer: Ptr, owner: Ptr) {
 }
 
 // A call result that is JSON text already. JavaScriptCore parses it as it is, so a large message is not parsed and
-// serialized again here. `buffers` has the shape of the result, but only down to its `$appsBytes` markers.
+// serialized again here. `buffers` has the shape of the result, but only down to its `$omappBytes` markers.
 pub(crate) fn raw(json: String, buffers: Value) -> Value {
-  json!({"$appsRaw": json, "$appsBuffers": buffers})
+  json!({"$omappRaw": json, "$omappBuffers": buffers})
 }
 
-// The arguments of a bridge call: the items of a JSON array. A `$appsBytes` marker, or an array of them, becomes
+// The arguments of a bridge call: the items of a JSON array. A `$omappBytes` marker, or an array of them, becomes
 // its buffers. Strings become JavaScript strings with one copy, so the text of a message is not escaped.
 fn output(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Vec<Ptr> {
   let Payload { value, mut buffers } = payload;
@@ -366,7 +366,7 @@ fn output(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Vec<Ptr> {
 }
 
 fn marker(value: &Value) -> Option<u64> {
-  value.get("$appsBytes").and_then(Value::as_u64)
+  value.get("$omappBytes").and_then(Value::as_u64)
 }
 
 fn argument(api: &JavaScriptCore, ctx: Ptr, value: Value, buffers: &mut [Bytes]) -> Ptr {
@@ -484,7 +484,7 @@ pub(crate) fn result(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Ptr {
       }
       value => {
         if let Some(bytes) = value
-          .get("$appsBytes")
+          .get("$omappBytes")
           .and_then(Value::as_u64)
           .and_then(|index| buffers.get_mut(index as usize))
         {
@@ -492,8 +492,8 @@ pub(crate) fn result(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Ptr {
         }
         // See `payload::raw`.
         let (text, value) = match value {
-          Value::Object(mut raw) if raw.contains_key("$appsRaw") => {
-            match (raw.remove("$appsRaw"), raw.remove("$appsBuffers")) {
+          Value::Object(mut raw) if raw.contains_key("$omappRaw") => {
+            match (raw.remove("$omappRaw"), raw.remove("$omappBuffers")) {
               (Some(Value::String(text)), Some(tree)) => (text, tree),
               _ => return (api.null)(ctx),
             }
@@ -524,7 +524,7 @@ pub(crate) fn result(api: &JavaScriptCore, ctx: Ptr, payload: Payload) -> Ptr {
             _ => Vec::new(),
           };
           for (key, index, child) in children {
-            if let Some(marker) = child.get("$appsBytes").and_then(Value::as_u64)
+            if let Some(marker) = child.get("$omappBytes").and_then(Value::as_u64)
               && let Some(bytes) = buffers.get_mut(marker as usize)
             {
               let array = &mut arrays[marker as usize];
@@ -625,7 +625,7 @@ pub(crate) fn receive(
         .collect(),
       _ => Vec::new(),
     };
-    let markers = (0..buffers.len()).map(|index| json!({"$appsBytes": index}));
+    let markers = (0..buffers.len()).map(|index| json!({"$omappBytes": index}));
     Ok(Payload {
       value: json!([mode, value, markers.collect::<Vec<_>>()]),
       buffers,

@@ -17,19 +17,19 @@ use std::{
 };
 
 // The front end stores no source for entries that start with this, so their functions show `[native code]`.
-const NO_SOURCE: &str = "/*apps:no-source*/";
+const NO_SOURCE: &str = "/*omapp:no-source*/";
 
 pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<tempfile::TempDir> {
   let platform = std::env::consts::OS;
-  let library = apps_runtime::jsc::library_path(runtime, platform)?;
-  let engine = apps_runtime::jsc::aot::engine_library(platform);
+  let library = omapp_runtime::jsc::library_path(runtime, platform)?;
+  let engine = omapp_runtime::jsc::aot::engine_library(platform);
   ensure!(
     library.with_file_name(engine).is_file(),
     "--aot needs {engine}; run bash scripts/build-jsc.sh --aot"
   );
-  let compiler_name = apps_runtime::jsc::aot::compiler_library(platform);
+  let compiler_name = omapp_runtime::jsc::aot::compiler_library(platform);
   let compiler = library.with_file_name(compiler_name);
-  let compiler = unsafe { apps_runtime::jsc::open_library(&compiler) }.with_context(|| {
+  let compiler = unsafe { omapp_runtime::jsc::open_library(&compiler) }.with_context(|| {
     format!(
       "Cannot load {}; run bash scripts/build-jsc.sh --aot",
       compiler.display()
@@ -46,7 +46,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     usize,
   ) -> bool;
   let compile = unsafe { *compiler.get::<Compile>(b"JSCompileAOT\0")? };
-  let front_name = apps_runtime::jsc::aot::front_end_library(platform);
+  let front_name = omapp_runtime::jsc::aot::front_end_library(platform);
   let front = library.with_file_name(front_name);
   let front = unsafe { libloading::Library::new(&front) }.with_context(|| {
     format!(
@@ -65,15 +65,15 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
   type Revision = unsafe extern "C" fn() -> *const c_char;
   let (front_end, free) = unsafe {
     (
-      *front.get::<FrontEnd>(b"apps_aot_front_end\0")?,
-      *front.get::<Free>(b"apps_aot_free\0")?,
+      *front.get::<FrontEnd>(b"omapp_aot_front_end\0")?,
+      *front.get::<Free>(b"omapp_aot_free\0")?,
     )
   };
   // the front end writes Bun's IR and built-in IDs. The compiler reads them without a version check.
   let revisions = unsafe {
     [
       compiler.get::<Revision>(b"JSGetAOTCompilerRevision\0"),
-      front.get::<Revision>(b"apps_aot_revision\0"),
+      front.get::<Revision>(b"omapp_aot_revision\0"),
     ]
     .map(|revision| revision.map(|revision| CStr::from_ptr(revision()).to_owned()))
   };
@@ -81,7 +81,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     matches!(&revisions, [Ok(compiler), Ok(front)] if compiler == front),
     "{front_name} and {compiler_name} are from different Bun revisions; run bash scripts/build-jsc.sh --aot"
   );
-  let directory = tempfile::Builder::new().prefix("apps-aot-").tempdir()?;
+  let directory = tempfile::Builder::new().prefix("omapp-aot-").tempdir()?;
   fs::write(
     directory.path().join("package.json"),
     r#"{"type":"module"}"#,
@@ -103,8 +103,8 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       }
     }
   }
-  let app = apps_runtime::jsc::script_source(files, true);
-  let wrapper = apps_runtime::jsc::script_source(&BBTreeMap::new(), true);
+  let app = omapp_runtime::jsc::script_source(files, true);
+  let wrapper = omapp_runtime::jsc::script_source(&BBTreeMap::new(), true);
   let loader = wrapper.strip_suffix("\n},true);").unwrap();
   let mut scripts: Vec<(&str, &str)> = files
     .iter()
@@ -112,11 +112,12 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     .map(|(name, source)| (name.as_str(), source.as_str()))
     .collect();
   scripts.push(("app.js", &app));
-  let webgpu = apps_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?
-    .features
-    .has(apps_runtime::bundle::Feature::WebGpu);
-  for script in apps_runtime::jsc::runtime_scripts() {
-    if webgpu || script.0 != "apps:gpu" {
+  let webgpu =
+    omapp_runtime::bundle::Package::parse(files.get("package.json").map(String::as_str))?
+      .features
+      .has(omapp_runtime::bundle::Feature::WebGpu);
+  for script in omapp_runtime::jsc::runtime_scripts() {
+    if webgpu || script.0 != "omapp:gpu" {
       scripts.push(script);
     }
   }
@@ -129,7 +130,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     if name.starts_with("script-")
       && !source.starts_with(loader)
       && !source.starts_with(crate::bundler::PRELOAD_ENTRY)
-      && !source.starts_with("(($appsDefine)=>{\n")
+      && !source.starts_with("(($omappDefine)=>{\n")
     {
       skipped.push(name);
       continue;
@@ -208,7 +209,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     }
     let (scoping, nodes) = (semantic.semantic.scoping(), semantic.semantic.nodes());
     // Bun's front end takes `process` and `Bun` for objects that always exist, also on `globalThis`,
-    // and a .cjs entry binds the other names. apps has no global `Bun`, and a page has none of these names.
+    // and a .cjs entry binds the other names. omapp has no global `Bun`, and a page has none of these names.
     // So the runtime passes the global object of the realm as the `globalThis` parameter, and each free
     // reference reads from it: `typeof Bun` is `undefined`.
     let mut edits = Vec::new();
@@ -238,7 +239,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       .first()
       .map_or(result, |statement| statement.span().start as usize);
     let mut text = String::with_capacity(end - at + edits.len() * 16 + 64);
-    if apps_runtime::jsc::runtime_scripts().any(|script| script.0 == name) {
+    if omapp_runtime::jsc::runtime_scripts().any(|script| script.0 == name) {
       text.push_str(NO_SOURCE);
     }
     text.push_str("module.exports=function(globalThis){");
@@ -275,7 +276,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
   );
   if !skipped.is_empty() {
     eprintln!(
-      "apps: warning: --aot cannot compile these scripts, so they run in the interpreter: {}",
+      "omapp: warning: --aot cannot compile these scripts, so they run in the interpreter: {}",
       skipped.join(", ")
     );
   }
@@ -289,10 +290,10 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       fs::write(directory.path().join(&name), bytes)?;
       wasm_paths.push(name);
     }
-    let engine = apps_runtime::host::context::JsContext::new(
-      apps_runtime::jsc::JavaScriptCore::load()?,
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load()?,
       Default::default(),
-      apps_runtime::jsc::Role::Main,
+      omapp_runtime::jsc::Role::Main,
     )?;
     let modules = serde_json::to_string(
       &wasm
@@ -303,7 +304,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     let valid = engine
             .eval(
                 &format!("JSON.stringify({modules}.map(text=>WebAssembly.validate(Uint8Array.from(atob(text),c=>c.charCodeAt(0)))))"),
-                "apps:aot",
+                "omapp:aot",
             )
             .context("Cannot validate embedded Wasm")?;
     let valid: Vec<bool> = serde_json::from_str(&valid)?;
@@ -376,7 +377,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     .collect::<String>();
   let manifest = serde_json::to_vec(&serde_json::json!({
       "version": 1,
-      "runtime": apps_runtime::jsc::RUNTIME_SCRIPTS,
+      "runtime": omapp_runtime::jsc::RUNTIME_SCRIPTS,
       "build": build,
       "scripts": names
           .iter()
@@ -386,7 +387,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
   }))?;
   for name in &names {
     if let Some(source) = files.get_mut(name) {
-      *source = apps_runtime::jsc::aot::source(&build, name);
+      *source = omapp_runtime::jsc::aot::source(&build, name);
     }
   }
   fs::write(directory.path().join("manifest.json"), &manifest)?;
@@ -417,8 +418,8 @@ fn link_macho(
     format!(
       r#".section __AOT_HEADER,__header,regular,no_dead_strip
 .p2align 14
-.globl _apps_aot_image
-_apps_aot_image:
+.globl _omapp_aot_image
+_omapp_aot_image:
 .incbin "image.bin", 0, {header}
 .section __AOT_CODE,__code,regular,pure_instructions+no_dead_strip
 .incbin "image.bin", {header}, {executable}
@@ -426,14 +427,14 @@ _apps_aot_image:
 .incbin "image.bin", {data}
 .section __DATA_CONST,__const
 .p2align 3
-.globl _apps_aot_image_size
-_apps_aot_image_size:
+.globl _omapp_aot_image_size
+_omapp_aot_image_size:
 .quad {image_size}
-.globl _apps_aot_manifest_size
-_apps_aot_manifest_size:
+.globl _omapp_aot_manifest_size
+_omapp_aot_manifest_size:
 .quad {manifest_size}
-.globl _apps_aot_manifest
-_apps_aot_manifest:
+.globl _omapp_aot_manifest
+_omapp_aot_manifest:
 .incbin "manifest.json"
 "#,
       data = header + executable,
@@ -494,8 +495,8 @@ fn link_elf(
     format!(
       r#".section .aot_header, "a", @progbits
 .balign {align}
-.globl apps_aot_image
-apps_aot_image:
+.globl omapp_aot_image
+omapp_aot_image:
 .incbin "image.bin", 0, {header}
 .section .aot_code, "ax", @progbits
 .balign {align}
@@ -505,14 +506,14 @@ apps_aot_image:
 .incbin "image.bin", {data}, {constants}
 .section .rodata
 .balign 8
-.globl apps_aot_image_size
-apps_aot_image_size:
+.globl omapp_aot_image_size
+omapp_aot_image_size:
 .quad {image_size}
-.globl apps_aot_manifest_size
-apps_aot_manifest_size:
+.globl omapp_aot_manifest_size
+omapp_aot_manifest_size:
 .quad {manifest_size}
-.globl apps_aot_manifest
-apps_aot_manifest:
+.globl omapp_aot_manifest
+omapp_aot_manifest:
 .incbin "manifest.json"
 "#
     ),
@@ -567,8 +568,8 @@ fn ensure_elf_layout(
     .with_context(|| format!("Invalid ELF image {}", path.display()))?;
   let start = file
     .dynamic_symbols()
-    .find(|symbol| symbol.name() == Ok("apps_aot_image"))
-    .context("app.so does not export apps_aot_image")?
+    .find(|symbol| symbol.name() == Ok("omapp_aot_image"))
+    .context("app.so does not export omapp_aot_image")?
     .address();
   check_elf_range(&file, start, header as u64, false)?;
   check_elf_range(&file, start + header as u64, executable as u64, true)?;
@@ -579,9 +580,9 @@ fn ensure_elf_layout(
     false,
   )?;
   for name in [
-    "apps_aot_image_size",
-    "apps_aot_manifest",
-    "apps_aot_manifest_size",
+    "omapp_aot_image_size",
+    "omapp_aot_manifest",
+    "omapp_aot_manifest_size",
   ] {
     ensure!(
       file

@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, type AppModule } from '@pierre/apps'
+import { BrowserWindow, WebContentsView, type AppModule } from 'omapp'
 
 export default {
   async ready() {

@@ -182,7 +182,7 @@ impl Drop for Process {
       if self.detached && self.unreferenced {
         // Nothing reaps the child after this, so it would stay a zombie.
         let _ = std::thread::Builder::new()
-          .name("apps-exit".into())
+          .name("omapp-exit".into())
           .spawn(move || child.wait());
       } else {
         let _ = child.kill();
@@ -219,7 +219,7 @@ impl Process {
       };
       let _ = input.send(Some(first));
       std::thread::Builder::new()
-        .name(format!("apps-{name}"))
+        .name(format!("omapp-{name}"))
         .spawn(move || {
           while let Ok(Some(mut bytes)) = writes.recv() {
             // A burst of small writes, like IPC messages, costs one write, one event and one wake.
@@ -293,7 +293,7 @@ impl Process {
     let state = Arc::new(AtomicU8::new(0));
     let gate = state.clone();
     let reader = std::thread::Builder::new()
-      .name(format!("apps-{name}"))
+      .name(format!("omapp-{name}"))
       .spawn(move || {
         let mut bytes = [0; 16384];
         loop {

@@ -1,4 +1,4 @@
-globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
+globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view) => {
   const children = new Map();
   const key = {};
   let failureID = 0;
@@ -92,7 +92,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
     ref() { call('child.unref',this.#id,false);this._unreferenced=false;return this; }
     unref() { call('child.unref',this.#id,true);this._unreferenced=true;return this; }
     kill(signal = 'SIGTERM') {
-      if (typeof signal === 'number') signal = Object.keys(globalThis.__apps.os.constants.signals).find(name => globalThis.__apps.os.constants.signals[name] === signal) ?? signal;
+      if (typeof signal === 'number') signal = Object.keys(globalThis.__omapp.os.constants.signals).find(name => globalThis.__omapp.os.constants.signals[name] === signal) ?? signal;
       if (typeof signal !== 'string') throw Object.assign(new TypeError(`Unknown signal: ${signal}`), { code: 'ERR_UNKNOWN_SIGNAL' });
       if (this.#id === undefined) return false;
       const killed = call('child.kill', this.#id, signal);
@@ -111,7 +111,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
   const config = (options, sync) => {
     const result = { detached: !!options.detached, windowsHide: !!options.windowsHide };
     if (options.cwd != null) {
-      const cwd = options.cwd instanceof URL ? globalThis.__apps.url.fileURLToPath(options.cwd) : options.cwd;
+      const cwd = options.cwd instanceof URL ? globalThis.__omapp.url.fileURLToPath(options.cwd) : options.cwd;
       if (typeof cwd !== 'string' || cwd.includes('\0')) throw Object.assign(new TypeError('The "options.cwd" property must be of type string or an instance of URL'), { code: 'ERR_INVALID_ARG_TYPE' });
       result.cwd = cwd;
     }
@@ -239,7 +239,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
   const custom=Symbol.for('nodejs.util.promisify.custom');
   for(const run of [exec,execFile])run[custom]=(...args)=>{let child;const promise=new Promise((resolve,reject)=>{child=run(...args,(error,stdout,stderr)=>error?reject(Object.assign(error,{stdout,stderr})):resolve({stdout,stderr}));});promise.child=child;return promise;};
   const fork = (modulePath, args, options) => {
-    if (modulePath instanceof URL || /^file:/.test(modulePath)) modulePath = globalThis.__apps.url.fileURLToPath(modulePath);
+    if (modulePath instanceof URL || /^file:/.test(modulePath)) modulePath = globalThis.__omapp.url.fileURLToPath(modulePath);
     if (typeof modulePath !== 'string') throw Object.assign(new TypeError('The "modulePath" argument must be of type string or an instance of URL'), { code: 'ERR_INVALID_ARG_TYPE' });
     if (!Array.isArray(args)) { options = args; args = []; }
     options ??= {};
@@ -248,7 +248,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
     else if (!options.stdio) stdio = [...stdio, 'ipc'];
     else if (!stdio.includes('ipc')) throw Object.assign(new Error("Forked processes must have an IPC channel, missing value 'ipc' in options.stdio"), { code: 'ERR_CHILD_PROCESS_IPC_REQUIRED' });
     const env = { ...options.env ?? process.env, ELECTRON_RUN_AS_NODE: '1' };
-    for (const name of ['APPS_DEV_BUNDLE', 'APPS_JSC_LIBRARY']) env[name] ??= process.env[name];
+    for (const name of ['OMAPP_DEV_BUNDLE', 'OMAPP_JSC_LIBRARY']) env[name] ??= process.env[name];
     return spawn(options.execPath ?? process.execPath, [...options.execArgv ?? process.execArgv, modulePath, ...args], { ...options, stdio, env, shell: false });
   };
   class UtilityProcess extends EventEmitter {
@@ -258,7 +258,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
       this.#child = child;
       Object.assign(this, { pid: child.pid, stdout: child.stdout, stderr: child.stderr });
       child.on('spawn', () => this.emit('spawn')).on('message', message => this.emit('message', message));
-      child.on('exit', (code, signal) => { this.pid = undefined; this.emit('exit', code ?? globalThis.__apps.os.constants.signals[signal] ?? 1); });
+      child.on('exit', (code, signal) => { this.pid = undefined; this.emit('exit', code ?? globalThis.__omapp.os.constants.signals[signal] ?? 1); });
     }
     postMessage(message, transfer) {
       if (transfer?.length) throw Object.assign(new TypeError('Transferring MessagePortMain objects is not supported'), { code: 'ERR_INVALID_ARG_VALUE' });
@@ -270,7 +270,7 @@ globalThis.__appsChildProcess = (call, EventEmitter, stream, fail, view) => {
     if (!Array.isArray(args)) { options = args; args = []; }
     const { stdio = 'inherit', env = process.env, ...rest } = options ?? {}, [, stdout = 'inherit', stderr = 'inherit'] = typeof stdio === 'string' ? [, stdio, stdio] : stdio;
     if (!__platformAvailable('utilityProcess.fork')) rest[utilityFork] = true;
-    return new UtilityProcess(fork(modulePath, args, { ...rest, env: { ...env, APPS_PARENT_PORT: '1' }, stdio: ['ignore', stdout, stderr, 'ipc'] }));
+    return new UtilityProcess(fork(modulePath, args, { ...rest, env: { ...env, OMAPP_PARENT_PORT: '1' }, stdio: ['ignore', stdout, stderr, 'ipc'] }));
   } });
   // A thread of its own reads stdin from the first read on, so no thread of the shared pool waits for input.
   const stdin = () => {

@@ -1,11 +1,11 @@
-use apps_runtime::dom::Document;
+use omapp_runtime::dom::Document;
 use serde_json::{Value, json};
 
-fn decoded(doc: &mut Document, state: &mut apps_runtime::render::PageState) -> Value {
+fn decoded(doc: &mut Document, state: &mut omapp_runtime::render::PageState) -> Value {
   let started = std::time::Instant::now();
   loop {
     let results =
-      apps_runtime::dom_call("dom.decoded", &json!([]), doc, state, [640., 480.]).unwrap();
+      omapp_runtime::dom_call("dom.decoded", &json!([]), doc, state, [640., 480.]).unwrap();
     if let Some(result) = results.get(0) {
       return result[1].clone();
     }
@@ -17,7 +17,7 @@ fn decoded(doc: &mut Document, state: &mut apps_runtime::render::PageState) -> V
 #[test]
 fn web_images_decode_in_the_dom() {
   let mut doc = Document::parse("<body><img></body>");
-  let mut state = apps_runtime::render::PageState::default();
+  let mut state = omapp_runtime::render::PageState::default();
   for (bytes, size) in [
     (include_bytes!("../images/sample.png").as_slice(), [4, 3]),
     (include_bytes!("../images/sample.jpg"), [4, 3]),
@@ -30,7 +30,7 @@ fn web_images_decode_in_the_dom() {
     (include_bytes!("../images/gray.jpg"), [4, 3]),
     (include_bytes!("../images/cmyk.jpg"), [4, 3]),
   ] {
-    apps_runtime::dom_call(
+    omapp_runtime::dom_call(
       "dom.image",
       &json!([1, bytes]),
       &mut doc,
@@ -49,7 +49,7 @@ fn web_images_decode_in_the_dom() {
     (include_bytes!("../images/gray.jpg"), [110, 110, 110, 255]),
     (include_bytes!("../images/cmyk.jpg"), [224, 128, 32, 255]),
   ] {
-    let image = apps_runtime::render::raster::image::decode(bytes).unwrap();
+    let image = omapp_runtime::render::raster::image::decode(bytes).unwrap();
     for pixel in image.bytes().as_chunks::<4>().0 {
       for (value, expected) in pixel.iter().zip(color) {
         assert!(value.abs_diff(expected) <= 3, "{pixel:?}");
@@ -60,8 +60,8 @@ fn web_images_decode_in_the_dom() {
 
 #[test]
 fn svg_raster_images_decode_through_the_runtime() {
-  use apps_runtime::render::raster::svg::{svg_pixels, svg_tree};
   use base64::Engine;
+  use omapp_runtime::render::raster::svg::{svg_pixels, svg_tree};
   for (kind, bytes) in [
     ("png", include_bytes!("../images/sample.png").as_slice()),
     ("jpeg", include_bytes!("../images/sample.jpg")),
@@ -110,7 +110,7 @@ fn web_image_formats_are_enabled() {
 
 #[test]
 fn avif_rejects_corrupt_data_and_respects_limits() {
-  use apps_runtime::render::raster::image::decode;
+  use omapp_runtime::render::raster::image::decode;
   let mut bytes = include_bytes!("../images/corrupt-base.avif").to_vec();
   assert!(decode(&bytes).is_ok());
   bytes[280] ^= 1;
@@ -127,7 +127,7 @@ fn avif_rejects_corrupt_data_and_respects_limits() {
       limits.max_image_width = Some(2);
     }
     assert!(matches!(
-      apps_runtime::render::raster::image::avif::decode_avif(
+      omapp_runtime::render::raster::image::avif::decode_avif(
         include_bytes!("../images/sample.avif"),
         limits
       ),
@@ -138,16 +138,16 @@ fn avif_rejects_corrupt_data_and_respects_limits() {
 
 #[test]
 fn svg_and_bundled_images_load_through_the_host() {
-  use apps_runtime::{host::Host, jsc::Role, render::Page};
+  use omapp_runtime::{host::Host, jsc::Role, render::Page};
   use std::io::Write;
   let mut doc = Document::parse("<body><img></body>");
-  let mut state = apps_runtime::render::PageState::default();
+  let mut state = omapp_runtime::render::PageState::default();
   let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="12"><rect width="30" height="12"/></svg>"#;
   let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
   gzip.write_all(svg).unwrap();
   let svgz = gzip.finish().unwrap();
   for bytes in [svg.as_slice(), svgz.as_slice()] {
-    apps_runtime::dom_call(
+    omapp_runtime::dom_call(
       "dom.image",
       &json!([1, bytes]),
       &mut doc,
@@ -158,7 +158,7 @@ fn svg_and_bundled_images_load_through_the_host() {
     assert_eq!(decoded(&mut doc, &mut state), json!([30., 12.]));
     assert!(!state.media.images.contains_key(&1));
   }
-  apps_runtime::dom_call(
+  omapp_runtime::dom_call(
     "dom.image",
     &json!([1, b"not an image".as_slice()]),
     &mut doc,
@@ -183,7 +183,7 @@ fn svg_and_bundled_images_load_through_the_host() {
       ..Default::default()
     },
   );
-  host.store.borrow_mut().state(1).base = Some(url::Url::parse("apps:///page-0.html").unwrap());
+  host.store.borrow_mut().state(1).base = Some(url::Url::parse("omapp:///page-0.html").unwrap());
   let load = |host: &mut Host, source: &str| {
     host.call(Role::Renderer(1), "dom.imageURL", json!([1, source]))
   };
@@ -218,7 +218,7 @@ fn svg_and_bundled_images_load_through_the_host() {
         .images
         .contains_key(&1)
   );
-  assert!(load(&mut host, "apps:///assets/missing.png").is_err());
+  assert!(load(&mut host, "omapp:///assets/missing.png").is_err());
   assert!(load(&mut host, png.to_str().unwrap()).is_err());
   assert!(load(&mut host, url::Url::from_file_path(&png).unwrap().as_str()).is_err());
   host.store.borrow_mut().page_state_mut(1).unwrap().base =
@@ -231,15 +231,15 @@ fn svg_and_bundled_images_load_through_the_host() {
 
 #[test]
 fn native_images_decode_and_encode() {
-  let engine = apps_runtime::host::context::JsContext::new(
-    apps_runtime::jsc::JavaScriptCore::load().unwrap(),
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     std::rc::Rc::default(),
-    apps_runtime::jsc::Role::Main,
+    omapp_runtime::jsc::Role::Main,
   )
   .unwrap();
   let result = engine.eval(
         r#"(() => {
-            const { nativeImage } = __apps;
+            const { nativeImage } = __omapp;
             const pixels = Buffer.from([0, 0, 255, 255, 0, 64, 0, 128, 255, 0, 0, 255, 0, 0, 0, 0]);
             const image = nativeImage.createFromBitmap(pixels, { width: 2, height: 2 });
             const copy = nativeImage.createFromBuffer(image.toPNG());

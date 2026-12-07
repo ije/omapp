@@ -1,7 +1,7 @@
 {
-  "name": "@pierre/apps-linux-x64",
+  "name": "@omapp/darwin-arm64",
   "version": "0.0.0",
-  "description": "The Linux x64 binaries of @pierre/apps",
+  "description": "The macOS arm64 binaries of omapp",
   "license": "Apache-2.0",
   "type": "module",
   "main": "index.mjs",
@@ -10,12 +10,9 @@
     "index.mjs"
   ],
   "os": [
-    "linux"
+    "darwin"
   ],
   "cpu": [
-    "x64"
-  ],
-  "libc": [
-    "glibc"
+    "arm64"
   ]
 }

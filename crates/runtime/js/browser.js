@@ -1,4 +1,4 @@
-globalThis.__appsBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc) => {
+globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc) => {
   const contents = new Map(), pending = new Map(), partitions = new Map(), layouts = new WeakMap(), owners = new WeakMap();
   const safe = { nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, allowRunningInsecureContent: false, experimentalFeatures: false };
   const eventOf = (fields = {}) => ({ ...fields, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -54,8 +54,8 @@ globalThis.__appsBrowser = (call, EventEmitter, isReady = () => true, created = 
       });
     }
     loadFile(file, options = {}) {
-      if (/^apps:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
-      const url = __apps.url.pathToFileURL(__apps.path.resolve(__apps.app.getAppPath(), file));
+      if (/^omapp:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
+      const url = __omapp.url.pathToFileURL(__omapp.path.resolve(__omapp.app.getAppPath(), file));
       if (options.query) url.search = new URLSearchParams(options.query).toString();
       if (options.search !== undefined) url.search = options.search;
       if (options.hash !== undefined) url.hash = options.hash;
@@ -300,7 +300,7 @@ globalThis.__appsBrowser = (call, EventEmitter, isReady = () => true, created = 
       const noop = () => {};
       this.webRequest = { onBeforeRequest: noop, onBeforeSendHeaders: noop, onSendHeaders: noop, onHeadersReceived: noop, onResponseStarted: noop, onBeforeRedirect: noop, onCompleted: noop, onErrorOccurred: noop };
       this.serviceWorkers = new EventEmitter();
-      this.protocol = globalThis.__apps?.protocol;
+      this.protocol = globalThis.__omapp?.protocol;
     }
     // On macOS the data store works without a view, and only the network process of WebKit starts. Elsewhere a
     // hidden web view holds it, so a partition in memory, which has no data before its first view, starts none.
@@ -329,7 +329,7 @@ globalThis.__appsBrowser = (call, EventEmitter, isReady = () => true, created = 
     setProxy() { return Promise.resolve(); }
     resolveProxy() { return Promise.resolve('DIRECT'); }
     closeAllConnections() { return Promise.resolve(); }
-    fetch(input, init) { return globalThis.__apps.net.fetch(input, init); }
+    fetch(input, init) { return globalThis.__omapp.net.fetch(input, init); }
     getStoragePath() { return null; }
     isPersistent() { return this.#partition.startsWith('persist:'); }
   }
@@ -354,7 +354,7 @@ globalThis.__appsBrowser = (call, EventEmitter, isReady = () => true, created = 
   };
 };
 
-globalThis.__appsNativeShell = (call, EventEmitter, preload = false, nativeImage) => {
+globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImage) => {
   const native = (op, args = null) => call('native.' + op, args);
   const shortcuts = new Map(), notifications = new Map(), trays = new Map();
   const eventOf = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -623,7 +623,7 @@ globalThis.__appsNativeShell = (call, EventEmitter, preload = false, nativeImage
     popUpContextMenu(menu) { this.#menu('popup', menu, ++nextNativeID); }
     closeContextMenu() { this.#call('close'); }
   }
-  globalThis.__appsInitMenu = () => {
+  globalThis.__omappInitMenu = () => {
     if (menuReady) return;
     if (applicationMenu === undefined) {
       applicationMenu = Menu.buildFromTemplate([

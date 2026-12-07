@@ -1,4 +1,4 @@
-use apps_runtime::{
+use omapp_runtime::{
   host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role, render::Page,
 };
 use std::{
@@ -15,7 +15,7 @@ fn web_apis_in_every_context() {
     host.borrow().store.borrow_mut().pages.insert(
       1,
       Page {
-        doc: apps_runtime::dom::Document::parse("<html><body></body></html>"),
+        doc: omapp_runtime::dom::Document::parse("<html><body></body></html>"),
         dirty: false,
         ..Default::default()
       },
@@ -48,7 +48,7 @@ fn web_apis_in_every_context() {
 
 #[test]
 fn fetch_reads_app_files_off_the_page_thread() {
-  let folder = std::env::temp_dir().join(format!("apps-fetch-assets-{}", std::process::id()));
+  let folder = std::env::temp_dir().join(format!("omapp-fetch-assets-{}", std::process::id()));
   std::fs::create_dir_all(&folder).unwrap();
   std::fs::write(folder.join("data.wasm"), b"\0asm").unwrap();
   std::fs::write(folder.join("empty.txt"), b"").unwrap();
@@ -61,14 +61,14 @@ fn fetch_reads_app_files_off_the_page_thread() {
   ]
   .map(|(name, file)| (name.to_owned(), folder.join(file)));
   let host = Rc::new(RefCell::new(Host::default()));
-  host.borrow_mut().app = Rc::new(apps_runtime::bundle::AppInfo {
+  host.borrow_mut().app = Rc::new(omapp_runtime::bundle::AppInfo {
     assets: std::sync::Arc::new(assets.into_iter().collect()),
     ..Default::default()
   });
   host.borrow().store.borrow_mut().pages.insert(
     1,
     Page {
-      doc: apps_runtime::dom::Document::parse("<body></body>"),
+      doc: omapp_runtime::dom::Document::parse("<body></body>"),
       ..Default::default()
     },
   );
@@ -77,22 +77,22 @@ fn fetch_reads_app_files_off_the_page_thread() {
     .eval(
       r#"globalThis.testResult = 'pending';
       (async () => {
-        const response = await fetch('apps:///data.wasm'), bytes = new Uint8Array(await response.arrayBuffer());
+        const response = await fetch('omapp:///data.wasm'), bytes = new Uint8Array(await response.arrayBuffer());
         if (response.headers.get('content-type') !== 'application/wasm' || bytes.join() !== '0,97,115,109') throw Error('file');
-        if (await (await fetch('apps:///empty.txt')).text() !== '') throw Error('empty file');
-        if ((await fetch('apps:///data.wasm', { method: 'HEAD' })).body !== null) throw Error('HEAD');
-        for (const url of ['apps:///gone.png', 'apps:///unknown.js']) if (!await fetch(url).then(() => false, error => error instanceof TypeError)) throw Error(url);
+        if (await (await fetch('omapp:///empty.txt')).text() !== '') throw Error('empty file');
+        if ((await fetch('omapp:///data.wasm', { method: 'HEAD' })).body !== null) throw Error('HEAD');
+        for (const url of ['omapp:///gone.png', 'omapp:///unknown.js']) if (!await fetch(url).then(() => false, error => error instanceof TypeError)) throw Error(url);
         let later = false; setTimeout(() => { later = true; });
-        await fetch('apps:///data.wasm');
+        await fetch('omapp:///data.wasm');
         if (later) throw Error('a small file resolves in its task');
-        const big = await (await fetch('apps:///big.bin')).arrayBuffer();
+        const big = await (await fetch('omapp:///big.bin')).arrayBuffer();
         if (big.byteLength !== 1 << 20 || new Uint8Array(big)[12345] !== 7) throw Error('a big file');
         const order = [];
-        await Promise.all(['big.bin', 'data.wasm', 'big.bin', 'empty.txt'].map((name, at) => fetch('apps:///' + name).then(() => order.push(at))));
+        await Promise.all(['big.bin', 'data.wasm', 'big.bin', 'empty.txt'].map((name, at) => fetch('omapp:///' + name).then(() => order.push(at))));
         if (order.join() !== '0,1,2,3') throw Error('order ' + order);
-        const controller = new AbortController(), aborted = fetch('apps:///big.bin', { signal: controller.signal }); controller.abort();
+        const controller = new AbortController(), aborted = fetch('omapp:///big.bin', { signal: controller.signal }); controller.abort();
         if (!await aborted.then(() => false, error => error.name === 'AbortError')) throw Error('abort');
-        if (await (await fetch('apps:///empty.txt')).text() !== '') throw Error('a read after an abort');
+        if (await (await fetch('omapp:///empty.txt')).text() !== '') throw Error('a read after an abort');
       })().then(() => { testResult = 'ok'; }, error => { testResult = String(error); });"#,
       "test",
     )
@@ -360,13 +360,13 @@ fn runtime_imports_follow_features() {
     }
   });
   let api = JavaScriptCore::load().unwrap();
-  let run = |features: apps_runtime::bundle::Features, role: Role, code: &str| {
+  let run = |features: omapp_runtime::bundle::Features, role: Role, code: &str| {
     let host = Rc::new(RefCell::new(Host::default()));
     host.borrow_mut().update_app(|app| app.features = features);
     host.borrow().store.borrow_mut().pages.insert(
       1,
       Page {
-        doc: apps_runtime::dom::Document::parse("<html><body></body></html>"),
+        doc: omapp_runtime::dom::Document::parse("<html><body></body></html>"),
         dirty: false,
         ..Default::default()
       },
@@ -389,13 +389,13 @@ fn runtime_imports_follow_features() {
       std::thread::sleep(Duration::from_millis(1));
     }
   };
-  let defaults = apps_runtime::bundle::Features::NONE;
+  let defaults = omapp_runtime::bundle::Features::NONE;
   let data = "import('data:text/javascript,export default 6*7').then(m=>m.default)";
   let http = format!("import('http://127.0.0.1:{port}/a.js').then(m=>m.default)");
   let strings = "[eval('1'), new Function('return 2')()].join()";
   assert_eq!(
     run(
-      apps_runtime::bundle::Features::default(),
+      omapp_runtime::bundle::Features::default(),
       Role::Renderer(1),
       strings
     ),
@@ -404,7 +404,7 @@ fn runtime_imports_follow_features() {
   assert!(run(defaults, Role::Renderer(1), strings).contains("disabled in pages"));
   assert_eq!(
     run(
-      apps_runtime::bundle::Features::default(),
+      omapp_runtime::bundle::Features::default(),
       Role::Renderer(1),
       data
     ),
@@ -412,13 +412,17 @@ fn runtime_imports_follow_features() {
   );
   assert!(run(defaults, Role::Renderer(1), data).contains("jsExecute"));
   assert_eq!(
-    run(apps_runtime::bundle::Features::default(), Role::Main, &http),
+    run(
+      omapp_runtime::bundle::Features::default(),
+      Role::Main,
+      &http
+    ),
     "42"
   );
   assert!(run(defaults, Role::Main, &http).contains("httpImport"));
   assert!(
     run(
-      apps_runtime::bundle::Features::default(),
+      omapp_runtime::bundle::Features::default(),
       Role::Main,
       "import('file:///x.js')"
     )
@@ -428,16 +432,16 @@ fn runtime_imports_follow_features() {
 
 #[test]
 fn storage_events_and_broadcast_channels_reach_other_windows() {
-  if std::env::var_os("APPS_STORAGE_TEST_CHILD").is_none() {
-    let root = std::env::temp_dir().join(format!("apps-storage-events-{}", std::process::id()));
+  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_none() {
+    let root = std::env::temp_dir().join(format!("omapp-storage-events-{}", std::process::id()));
     let output = std::process::Command::new(std::env::current_exe().unwrap())
       .args([
         "--exact",
         "storage_events_and_broadcast_channels_reach_other_windows",
         "--nocapture",
       ])
-      .env("APPS_STORAGE_TEST_CHILD", "1")
-      .env("APPS_DATA_DIR", &root)
+      .env("OMAPP_STORAGE_TEST_CHILD", "1")
+      .env("OMAPP_DATA_DIR", &root)
       .output()
       .unwrap();
     let _ = std::fs::remove_dir_all(root);
@@ -455,7 +459,7 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
     host.borrow().store.borrow_mut().pages.insert(
       id,
       Page {
-        doc: apps_runtime::dom::Document::parse("<html><body></body></html>"),
+        doc: omapp_runtime::dom::Document::parse("<html><body></body></html>"),
         dirty: false,
         ..Default::default()
       },
@@ -497,7 +501,7 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
   }
   assert_eq!(
     second.eval("seen.join('|')", "seen").unwrap(),
-    "k,,1,apps://app/,true,true|k,1,2,apps://app/,true,true|k,2,,apps://app/,true,true|x,,y,apps://app/,true,true|,,,apps://app/,true,true|m,,1,apps://app/,true,true"
+    "k,,1,omapp://app/,true,true|k,1,2,omapp://app/,true,true|k,2,,omapp://app/,true,true|x,,y,omapp://app/,true,true|,,,omapp://app/,true,true|m,,1,omapp://app/,true,true"
   );
   assert_eq!(second.eval("messages.join()", "messages").unwrap(), "1");
   assert_eq!(first.eval("own.join()", "own").unwrap(), "m");
@@ -545,7 +549,7 @@ fn page_event_sources_follow_the_private_network_rule() {
   host.borrow().store.borrow_mut().pages.insert(
     1,
     Page {
-      doc: apps_runtime::dom::Document::parse("<html><body></body></html>"),
+      doc: omapp_runtime::dom::Document::parse("<html><body></body></html>"),
       dirty: false,
       ..Default::default()
     },

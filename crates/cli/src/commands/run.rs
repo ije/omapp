@@ -1,10 +1,10 @@
 use crate::bundler;
 use anyhow::{Context, Result};
-use apps_runtime::{
-  bundle::Bundle, dom::Document, host::context::JsContext, jsc::JavaScriptCore, jsc::Role,
-};
 use bbtree::unsync::BBTreeMap;
 use notify::Watcher;
+use omapp_runtime::{
+  bundle::Bundle, dom::Document, host::context::JsContext, jsc::JavaScriptCore, jsc::Role,
+};
 use serde_json::{Value, json};
 use std::{
   cell::RefCell,
@@ -32,33 +32,33 @@ pub fn run(
   let root = rust
     .or_else(|| entry.parent())
     .context("Missing project directory")?;
-  let runtime = runtime
-    .canonicalize()
-    .context("Cannot find the runtime. Build the workspace or set APPS_RUNTIME to an executable")?;
-  let library = apps_runtime::jsc::library_path(&runtime, std::env::consts::OS)?;
+  let runtime = runtime.canonicalize().context(
+    "Cannot find the runtime. Build the workspace or set OMAPP_RUNTIME to an executable",
+  )?;
+  let library = omapp_runtime::jsc::library_path(&runtime, std::env::consts::OS)?;
   // Bytecode comes from the JavaScriptCore of this process, so make it only when the runtime uses the same.
   let bytecode = std::env::current_exe()
     .and_then(|exe| exe.canonicalize())
     .ok()
     .filter(|exe| {
       rust.is_none()
-        && apps_runtime::jsc::library_path(exe, std::env::consts::OS)
+        && omapp_runtime::jsc::library_path(exe, std::env::consts::OS)
           .ok()
           .as_ref()
           == Some(&library)
     })
-    .and_then(|_| apps_runtime::jsc::library_identity(&library))
+    .and_then(|_| omapp_runtime::jsc::library_identity(&library))
     .map(|identity| {
       let name: String = identity.iter().map(|byte| format!("{byte:02x}")).collect();
-      let path = apps_runtime::bundle::cache_folder().join(format!(
-        "apps/bytecode-{}-{name}.bin",
-        apps_runtime::jsc::RUNTIME_SCRIPTS
+      let path = omapp_runtime::bundle::cache_folder().join(format!(
+        "omapp/bytecode-{}-{name}.bin",
+        omapp_runtime::jsc::RUNTIME_SCRIPTS
       ));
       (path, identity)
     });
   let mut cached = bytecode.as_ref().is_some_and(|(path, identity)| {
     let valid = std::fs::read(path)
-      .is_ok_and(|file| apps_runtime::jsc::cached_bytecode(&file, identity).is_some());
+      .is_ok_and(|file| omapp_runtime::jsc::cached_bytecode(&file, identity).is_some());
     // The time of the file is its last use, which keeps it in the cache.
     valid
       && std::fs::File::options()
@@ -96,7 +96,7 @@ pub fn run(
   let mut bundle = match compile(files.clone()).and_then(|bundle| Ok((build()?, bundle))) {
     Ok((path, bundle)) => {
       println!(
-        "apps: compiled {} bytes in {} ms",
+        "omapp: compiled {} bytes in {} ms",
         bundle.values().map(String::len).sum::<usize>(),
         started.elapsed().as_millis()
       );
@@ -104,8 +104,8 @@ pub fn run(
       Some(bundle)
     }
     Err(error) if watch => {
-      eprintln!("apps: {error:#}");
-      println!("apps: waiting for changes");
+      eprintln!("omapp: {error:#}");
+      println!("omapp: waiting for changes");
       None
     }
     Err(error) => return Err(error),
@@ -222,15 +222,15 @@ pub fn run(
         };
         if rust.is_some() {
           cmd
-            .env("APPS_RUST_DEV", fd.to_string())
-            .env("APPS_RUST_LIBRARIES", &runtime)
-            .env_remove("APPS_RUST_DEVTOOLS")
-            .env_remove("APPS_RUST_MCP_PORT");
+            .env("OMAPP_RUST_DEV", fd.to_string())
+            .env("OMAPP_RUST_LIBRARIES", &runtime)
+            .env_remove("OMAPP_RUST_DEVTOOLS")
+            .env_remove("OMAPP_RUST_MCP_PORT");
           if devtools {
-            cmd.env("APPS_RUST_DEVTOOLS", "1");
+            cmd.env("OMAPP_RUST_DEVTOOLS", "1");
           }
           if let Some(port) = mcp {
-            cmd.env("APPS_RUST_MCP_PORT", port.to_string());
+            cmd.env("OMAPP_RUST_MCP_PORT", port.to_string());
           }
         } else {
           cmd
@@ -241,17 +241,17 @@ pub fn run(
             .arg(entry);
         }
         if let Some((path, _)) = bytecode.as_ref().filter(|_| cached) {
-          cmd.env("APPS_BYTECODE", path);
+          cmd.env("OMAPP_BYTECODE", path);
         }
         // The runtime keeps the port and the token of the devtools server here, for the next start.
         if let Some(folder) = dev_folder.as_ref().filter(|_| mcp.is_some()) {
-          cmd.env("APPS_DEVTOOLS_MCP_FILE", folder.path().join("devtools"));
+          cmd.env("OMAPP_DEVTOOLS_MCP_FILE", folder.path().join("devtools"));
         }
         // Set MallocSpaceEfficient before launch to avoid the runtime's 10 ms restart.
         #[cfg(target_os = "macos")]
         cmd.env("MallocSpaceEfficient", "1");
         if let Some(path) = &dev_bundle {
-          cmd.env("APPS_DEV_BUNDLE", path);
+          cmd.env("OMAPP_DEV_BUNDLE", path);
         }
         env = bundler::env_files(root, false).0;
         cmd.envs(
@@ -262,7 +262,7 @@ pub fn run(
         child = Some(App::spawn(
           cmd
             .args(args)
-            .env("APPS_JSC_LIBRARY", &library)
+            .env("OMAPP_JSC_LIBRARY", &library)
             .current_dir(root),
         )?);
         drop(reader);
@@ -271,7 +271,7 @@ pub fn run(
         updated = false;
         writer = Some(
           std::thread::Builder::new()
-            .name("apps-bundle".into())
+            .name("omapp-bundle".into())
             .spawn(move || -> Result<PipeWriter> {
               // ELECTRON_RUN_AS_NODE reads script chunks from this file.
               if let Some(path) = &dev_bundle {
@@ -288,7 +288,7 @@ pub fn run(
             })?,
         );
         if watch {
-          println!("apps: watching {} and its imports", entry.display());
+          println!("omapp: watching {} and its imports", entry.display());
         }
         // The first run compiles the runtime scripts itself, and the next runs read this cache.
         if let Some((path, identity)) = bytecode.as_ref().filter(|_| !cached) {
@@ -328,14 +328,14 @@ pub fn run(
         }
         // The runtime stops with 75 when an update does not fit its files.
         if updated && status.code() == Some(75) && running.is_some() {
-          println!("apps: the app could not apply an update; restarting it with the whole bundle");
+          println!("omapp: the app could not apply an update; restarting it with the whole bundle");
           if let Some(writer) = writer.take() {
             let _ = writer.join();
           }
           bundle = running.take();
           continue;
         }
-        println!("apps: App exited with {status}; waiting for changes");
+        println!("omapp: App exited with {status}; waiting for changes");
       }
       if !watch {
         std::thread::sleep(Duration::from_millis(100));
@@ -391,7 +391,7 @@ pub fn run(
             binary = None;
           }
         }
-        Ok(Err(error)) => eprintln!("apps: watch error: {error}"),
+        Ok(Err(error)) => eprintln!("omapp: watch error: {error}"),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
         _ => {}
       }
@@ -440,7 +440,7 @@ pub fn run(
                 && !main_files(old, &chunks).eq(main_files(&next, &chunks))
                 && let Err(error) = write_dev_bundle(path, &next)
               {
-                eprintln!("apps: {error:#}");
+                eprintln!("omapp: {error:#}");
               }
               if pages.is_empty() {
                 continue;
@@ -458,7 +458,7 @@ pub fn run(
                 running = Some(next);
                 updated = true;
                 println!(
-                  "apps: {} {} page(s) in {} ms",
+                  "omapp: {} {} page(s) in {} ms",
                   if pages.values().all(serde_json::Value::is_array) {
                     "updated the styles of"
                   } else {
@@ -480,11 +480,11 @@ pub fn run(
                   let _ = writer.join();
                 }
                 bundle = Some(next);
-                println!("apps: restarted in {} ms", rebuild.elapsed().as_millis());
+                println!("omapp: restarted in {} ms", rebuild.elapsed().as_millis());
               }
               Err(error) => {
                 failed = true;
-                eprintln!("apps: {error:#}");
+                eprintln!("omapp: {error:#}");
               }
             }
           }
@@ -493,7 +493,7 @@ pub fn run(
               .borrow_mut()
               .extend(std::mem::take(&mut *next_files.borrow_mut()));
             failed = true;
-            eprintln!("apps: {error:#}");
+            eprintln!("omapp: {error:#}");
           }
         }
       }
@@ -645,7 +645,7 @@ fn write_bytecode(path: &Path, identity: &[u8; 16]) -> Result<()> {
   let folder = path.parent().context("Missing cache folder")?;
   let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
   std::fs::create_dir_all(folder)?;
-  let written = apps_runtime::jsc::bytecode_cache_file(identity)
+  let written = omapp_runtime::jsc::bytecode_cache_file(identity)
     .and_then(|file| Ok(std::fs::write(&temporary, file)?))
     .and_then(|()| Ok(std::fs::rename(&temporary, path)?));
   if written.is_err() {
@@ -801,7 +801,7 @@ fn update(
       }
       for id in 0..b.nodes.len() {
         let (key, old, new) = if b.nodes[id].tag == "link" {
-          let key = apps_runtime::bundle::LINK_SHEET;
+          let key = omapp_runtime::bundle::LINK_SHEET;
           (
             id,
             a.nodes[id].attrs.remove(key),
@@ -811,7 +811,7 @@ fn update(
           && b.nodes[parent].tag == "style"
           && b.nodes[id].tag == "#text"
         {
-          let take = |node: &mut apps_runtime::dom::Node| Some(std::mem::take(&mut node.text));
+          let take = |node: &mut omapp_runtime::dom::Node| Some(std::mem::take(&mut node.text));
           (parent, take(&mut a.nodes[id]), take(&mut b.nodes[id]))
         } else {
           continue;
@@ -824,13 +824,13 @@ fn update(
     } else {
       let sheet = |line: &str| {
         let module: Value =
-          serde_json::from_str(line.strip_prefix("$appsDefine(")?.strip_suffix(");")?).ok()?;
+          serde_json::from_str(line.strip_prefix("$omappDefine(")?.strip_suffix(");")?).ok()?;
         // Code that reads the text of the module keeps the old text, so the page reloads.
         let id = &module["id"];
         if [
           format!("{{\"id\":{id},\"local\":\""),
-          format!("$appsImport({id})"),
-          format!("$appsRequire({id})"),
+          format!("$omappImport({id})"),
+          format!("$omappRequire({id})"),
         ]
         .iter()
         .any(|mark| b.contains(mark.as_str()))
@@ -840,7 +840,7 @@ fn update(
         serde_json::from_str::<[Value; 2]>(
           module["code"]
             .as_str()?
-            .strip_prefix("const $appsDefault=$appsImport.style(")?
+            .strip_prefix("const $omappDefault=$omappImport.style(")?
             .strip_suffix(");")?,
         )
         .ok()
