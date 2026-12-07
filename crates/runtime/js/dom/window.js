@@ -745,6 +745,7 @@ Object.assign(globalThis, {
   DOMMatrixReadOnly,
   DOMPoint,
   DOMPointReadOnly,
+  DOMQuad,
   TextMetrics,
   AudioContext,
   OfflineAudioContext,

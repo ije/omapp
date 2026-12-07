@@ -124,6 +124,19 @@ fn dom_matrix_math_keeps_nan_infinity_negative_zero_and_2d() {
           [true, false, 'matrix(1, 0, 0, 1, 3, 4)', true, false, false], 'is2D');
         same([new DOMMatrix().rotate(30).is2D, new DOMMatrix().rotateAxisAngle(1, 0, 0, 90).is2D, new DOMMatrix().skewX(10).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m33: 2 }).is2D, new DOMMatrix([1, 0, 0, 1, 0, 0]).multiply({ m33: 2, is2D: true }).is2D, new DOMMatrix().translate(0, 0, 1).multiply(new DOMMatrix()).is2D],
           [true, false, true, false, true, false], 'is2D products');
+        const round = m => String(m).replace(/-?\d+\.\d+(e-?\d+)?/g, v => +(+v).toFixed(6));
+        same(round(new DOMMatrix('translate(10px, 20px) rotate(90deg) scale(2)')), round(new DOMMatrix().translate(10, 20).rotate(90).scale(2)), 'transform list');
+        same([String(new DOMMatrix('translateX(1in)')), new DOMMatrix('translateZ(5px)').is2D, new DOMMatrix('none').isIdentity, new DOMMatrix('rotate(0.25turn) skew(0)').is2D], ['matrix(1, 0, 0, 1, 96, 0)', false, true, true], 'transform units');
+        for (const bad of ['translate(1em)', 'translate(10%)', 'rotate(', 'banana(1)', 'color: red']) {
+          let name = ''; try { new DOMMatrix(bad); } catch (error) { name = error.name; } same(name, 'SyntaxError', bad);
+        }
+        const set = new DOMMatrix([2, 0, 0, 2, 0, 0]); same(String(set.setMatrixValue('translate(3px, 4px)')), 'matrix(1, 0, 0, 1, 3, 4)', 'setMatrixValue');
+        same(round(new DOMMatrix().rotateFromVector(1, 1)), round(new DOMMatrix().rotate(45)), 'rotateFromVector');
+        same([String(new DOMMatrix().rotateFromVector(0, 0)), String(new DOMMatrixReadOnly().scaleNonUniform(2, 3)), new DOMMatrixReadOnly().scaleNonUniform(2).d], ['matrix(1, 0, 0, 1, 0, 0)', 'matrix(2, 0, 0, 3, 0, 0)', 1], 'scaleNonUniform');
+        const quad = DOMQuad.fromRect({ x: 1, y: 2, width: 3, height: 4 }), bounds = quad.getBounds();
+        same([quad.p3.x, quad.p3.y, quad.p1 instanceof DOMPoint, quad.p1 === quad.p1, bounds instanceof DOMRect, bounds.x, bounds.y, bounds.width, bounds.height], [4, 6, true, true, true, 1, 2, 3, 4], 'DOMQuad');
+        const turned = new DOMQuad(...[quad.p1, quad.p2, quad.p3, quad.p4].map(p => p.matrixTransform(new DOMMatrix('rotate(90deg)'))));
+        same([Math.round(turned.getBounds().x), Math.round(turned.getBounds().width), DOMQuad.fromQuad(quad).p4.y, JSON.stringify(quad.toJSON().p2)], [-6, 4, 6, '{"x":4,"y":2,"z":0,"w":1}'], 'DOMQuad transform');
     "#,
   );
   assert_eq!(result, "ok");
