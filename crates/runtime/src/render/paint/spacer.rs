@@ -117,13 +117,24 @@ pub(crate) fn spacer(
       let at = [x.unwrap_or(left), y];
       let moved = first.get().is_some_and(|first| first != at);
       first.set(first.get().or(Some(at)));
+      // Only the layout of the blocks places the boxes in a scroll container that a script scrolled.
+      let scale = window.scale_factor();
+      let scrolled = dom.geometry.scroll.iter().any(|(&id, handle)| {
+        id != 0
+          && crate::dom::geometry::painted_offset(handle, scale) != dom.geometry.mirror_offset(id)
+          && std::iter::successors(Some(id), |&id| page.doc.nodes.get(id)?.parent)
+            .any(|id| members.contains(&id))
+      });
+      if scrolled {
+        dom.layout.cull.woke.extend(&members);
+      }
       let near = f32::from(window.viewport_size().height) / 2.;
-      let shown = stale || y < high && y + height > low;
+      let shown = stale || scrolled || y < high && y + height > low;
       if shown || moved && y < high + near && y + height > low - near {
         wake(view, &path, shown, window);
       }
       // Warning: a frame must not show or report the old sizes, also when a settle pass gave the boxes a new size.
-      if stale {
+      if stale || scrolled {
         window.rebar();
       }
       // The shift of a box around it already moved these blocks in the mirror.
