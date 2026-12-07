@@ -32,7 +32,7 @@ impl Window {
       && !self.atlas.evicted()
       && self.text_system.generation() == self.generation
       && self.live.pass.is_some()
-      && self.scene.source() == self.live.pass
+      && self.scene.painted() == self.live.pass
   }
 
   // Returns the pass, and the pass whose spans can be copied.

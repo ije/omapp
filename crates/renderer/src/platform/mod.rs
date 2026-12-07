@@ -125,6 +125,9 @@ pub(crate) fn merge(waiting: &mut Event, next: &Event) -> bool {
 /// What native windows ask of the app that owns them. The app sets it once, with `set_events`.
 pub(crate) trait WindowEvents: Sync {
   fn input(&self, at: Callbacks, event: Event) -> bool;
+  /// A touchpad scroll that its device sent at `sent`.
+  #[cfg(target_os = "linux")]
+  fn input_at(&self, at: Callbacks, event: Event, sent: std::time::Instant) -> bool;
   #[cfg(target_os = "macos")]
   fn input_later(&self, at: Callbacks, event: Event);
   #[cfg(target_os = "macos")]

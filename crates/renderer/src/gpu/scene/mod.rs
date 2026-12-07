@@ -639,6 +639,11 @@ impl Scene {
     }
   }
 
+  // The pass of the last paint. Between frames it is still in `layers`, until the next paint begins.
+  pub(crate) fn painted(&self) -> Option<u32> {
+    self.pass.or(self.last_pass)
+  }
+
   // `removed` lists the atlas tiles removed since the last paint, and gets the buffer of the last list back.
   pub(crate) fn begin_paint(&mut self, pass: u32, removed: &mut Vec<Texels>) {
     self.pass = Some(pass);
@@ -668,12 +673,6 @@ impl Scene {
         .iter()
         .any(|instance| instance.page().is_some())
     })
-  }
-
-  // The pass that the next paint copies from. A layout for a script read comes before the `clear` that makes the
-  // painted scene the last one.
-  pub(crate) fn source(&self) -> Option<u32> {
-    self.pass.or(self.last_pass)
   }
 
   // Spans of the last paint can't be copied anymore.

@@ -3,13 +3,13 @@ mod effect;
 use crate::{
   BlendMode, Point, Rect, Size,
   geometry::{IDENTITY, invert, plane_of, region},
-  gpu::scene::{NESTED, Nested, Scene, Under},
+  gpu::scene::{EffectState, NESTED, Nested, Scene, Under},
   gpu::{
     BOX, Blur, COMPOSITE_BACKDROP, COMPOSITE_BLEND, COMPOSITE_CLIP, COMPOSITE_MASK,
     COMPOSITE_MATRIX, COMPOSITE_SHADOW, Composite, Globals, Instance,
   },
 };
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 const HALF_RESOLUTION_SIGMA: f32 = 8.;
 // A layer that the target cuts draws its content in cells of this size, so it keeps its pixels while it moves.
@@ -132,6 +132,8 @@ pub struct RenderFrame {
   free: Vec<usize>,
   shelves: Vec<Option<Shelf>>,
   deferred: Vec<Vec<Deferred>>,
+  // The textures of the deferred composites, which their flush releases.
+  held: Vec<Vec<Target>>,
   window: [u32; 2],
   max_texture: f32,
   copy: bool,
@@ -151,6 +153,8 @@ pub struct RenderFrame {
   fresh: bool,
   // Layer keys drawn lately, by frame. A layer is kept when it draws the same in a later frame.
   seen: rustc_hash::FxHashMap<u64, u32>,
+  // The old counts of the keys that the last record saw, which `clear_damage` puts back.
+  seen_before: Vec<(u64, Option<u32>)>,
   count: u32,
   ids: u64,
   pub promoted: Vec<(usize, Target, [i32; 4])>,
@@ -199,6 +203,10 @@ struct Cached {
 // Cached layers hold at most this many window areas.
 const CACHE_WINDOWS: u64 = 2;
 
+fn pixels(size: [u32; 2]) -> u64 {
+  u64::from(size[0]) * u64::from(size[1])
+}
+
 // The layer textures of a backend. A texture that no frame used for this many frames is dropped.
 const SPARE_FRAMES: u8 = 3;
 // Frames with damage regions use few layers, so they age the others this much slower.
@@ -240,7 +248,6 @@ impl<T> Pool<T> {
     }
     // Damage regions take textures of other sizes each frame, as in a scroll, so above two windows of pixels the
     // pool ages as fast as in whole frames.
-    let pixels = |[width, height]: [u32; 2]| u64::from(width) * u64::from(height);
     let pooled: u64 = self
       .textures
       .iter()
@@ -392,14 +399,17 @@ impl RenderFrame {
   #[cfg(any(target_os = "linux", test))]
   pub(crate) fn clear_damage(&mut self) {
     self.damage.clear();
+    // The next record draws the same frame, so it takes the count and the seen keys from before the last one.
+    self.count = self.count.wrapping_sub(1);
+    for (key, seen) in self.seen_before.drain(..).rev() {
+      match seen {
+        Some(seen) => self.seen.insert(key, seen),
+        None => self.seen.remove(&key),
+      };
+    }
     let (ids, under) = self.before;
     self.cache.retain(|cached| cached.id <= ids);
-    self.under = under
-      .filter(|under| under.count == self.count.wrapping_sub(1))
-      .map(|under| KeptUnder {
-        count: self.count,
-        ..under
-      });
+    self.under = under.filter(|under| under.count == self.count);
   }
 
   // Whether the frame skips exactly `layers`, which the backend draws.
@@ -434,6 +444,7 @@ impl RenderFrame {
     self.bases.clear();
     self.before = (self.ids, self.under);
     self.count = self.count.wrapping_add(1);
+    self.seen_before.clear();
     let count = self.count;
     self
       .seen
@@ -799,7 +810,7 @@ impl RenderFrame {
     Target::Layer(self.layers.len() - 1)
   }
 
-  fn tile(&mut self, region: [i32; 4], target: Target, depth: usize) -> Option<(Target, bool)> {
+  fn tile(&mut self, region: [i32; 4], depth: usize) -> Option<(Target, bool)> {
     let size = self
       .window
       .map(|value| (value.div_ceil(256) * 256).min(self.max_texture as u32) as i32);
@@ -829,11 +840,17 @@ impl RenderFrame {
     if shelf.x + w > size[0] {
       (shelf.x, shelf.y, shelf.row) = (0, shelf.y + shelf.row, 0);
     }
+    // A full shelf takes a new texture, since the composites of its tiles wait for the pass of the target.
     if shelf.y + h > size[1] {
-      // The waiting tiles must be drawn before the texture is cleared for reuse.
-      (shelf.x, shelf.y, shelf.row) = (0, 0, 0);
+      self.textures.push([0, 0]);
+      self.kept.push(0);
+      *shelf = Shelf {
+        texture: self.textures.len() - 1,
+        x: 0,
+        y: 0,
+        row: 0,
+      };
       clear = true;
-      self.flush(target, depth);
     }
     let shelf = self.shelves[depth].as_mut()?;
     let offset = [shelf.x + 1, shelf.y + 1];
@@ -870,6 +887,11 @@ impl RenderFrame {
       });
       self.composites.push(composite);
     }
+    if let Some(held) = self.held.get_mut(depth) {
+      for texture in mem::take(held) {
+        self.release(texture);
+      }
+    }
   }
 
   // A cached layer keeps its texture.
@@ -901,6 +923,20 @@ impl RenderFrame {
     Some(Target::Layer(self.layers.len() - 1))
   }
 
+  // Whether the cache has room for a texture of `size` beside the layers that this frame uses.
+  fn fits(&self, size: [u32; 2]) -> bool {
+    let held = (self.cache.iter())
+      .filter(|cached| cached.used)
+      .map(|cached| pixels(cached.size))
+      .sum::<u64>();
+    held + pixels(size) <= self.budget()
+  }
+
+  // Small windows still keep a few small layers, since textures are at least 256 by 256 pixels.
+  fn budget(&self) -> u64 {
+    CACHE_WINDOWS * pixels(self.window) + (1 << 20)
+  }
+
   // Keeps the pixels of a layer for later frames, within the budget of the cache.
   fn keep(&mut self, target: Target, key: u64, digest: u64, region: [i32; 4]) {
     let Target::Layer(index) = target else {
@@ -913,12 +949,22 @@ impl RenderFrame {
       ..
     } = self.layers[index];
     let size = self.textures[texture];
-    let pixels = |size: [u32; 2]| u64::from(size[0]) * u64::from(size[1]);
-    // Small windows still keep a few small layers, since textures are at least 256 by 256 pixels.
-    let budget = CACHE_WINDOWS * pixels(self.window) + (1 << 20);
-    let held: u64 = self.cache.iter().map(|cached| pixels(cached.size)).sum();
-    if self.kept[texture] != 0 || held + pixels(size) > budget {
+    if self.kept[texture] != 0 || !self.fits(size) {
       return;
+    }
+    // The layers that this frame doesn't use make room, the longest unused first.
+    let mut held = pixels(size)
+      + self
+        .cache
+        .iter()
+        .map(|cached| pixels(cached.size))
+        .sum::<u64>();
+    while held > self.budget()
+      && let Some(at) = (0..self.cache.len())
+        .filter(|&at| !self.cache[at].used)
+        .max_by_key(|&at| self.cache[at].idle)
+    {
+      held -= pixels(self.cache.swap_remove(at).size);
     }
     self.ids += 1;
     self.kept[texture] = self.ids;
@@ -943,11 +989,22 @@ impl RenderFrame {
     clear: bool,
     depth: usize,
   ) {
-    self.commands.push(Command::Pass(target, clear));
     let content = &scene.layers[layer];
     // The items of the other half of the window layer don't draw, and don't hide others.
     let half = self.half.filter(|_| layer == 0);
     let skip = |top: u32| half.is_some_and(|(split, after)| Under::after(split, top) != after);
+    // The layers inside draw first, so the pass of the target holds all that draws into it between copies.
+    let nested: Vec<_> = (content.nested.iter().enumerate())
+      .filter(|(index, _)| !skip(*index as u32 | NESTED))
+      .filter_map(|(_, nested)| {
+        let cull = self.nested_cull(scene, layer, nested)?;
+        let outer = mem::replace(&mut self.cull, cull);
+        let drawn = self.draw_effect(scene, nested, target, depth);
+        self.cull = outer;
+        Some((nested, cull, drawn))
+      })
+      .collect();
+    self.commands.push(Command::Pass(target, clear));
     // Skip what a later opaque box hides, since stacked page backgrounds can fill the window many
     // times. An effect that reads the target sees the pixels drawn before it, so a box after the effect
     // hides only the boxes after the effect too.
@@ -1018,17 +1075,17 @@ impl RenderFrame {
         return true;
       }
     };
-    let mut nested = (content.nested.iter().enumerate())
-      .filter(|(index, _)| !skip(*index as u32 | NESTED))
-      .map(|(_, nested)| nested)
-      .peekable();
+    let mut nested = nested.into_iter().peekable();
     let mut start = self.instances.len() as u32;
     let mut pages = [None; 2];
     for (at, instance) in content.instances.iter().enumerate() {
-      if nested.peek().is_some_and(|nested| nested.at as usize <= at) {
+      if nested
+        .peek()
+        .is_some_and(|nested| nested.0.at as usize <= at)
+      {
         self.draw(&mut start, &mut pages);
-        while let Some(nested) = nested.next_if(|nested| nested.at as usize <= at) {
-          self.record_nested(scene, layer, nested, target, depth);
+        while let Some(nested) = nested.next_if(|nested| nested.0.at as usize <= at) {
+          self.place_nested(scene, nested, target, depth);
         }
         self.flush(target, depth);
         start = self.instances.len() as u32;
@@ -1063,7 +1120,7 @@ impl RenderFrame {
     self.draw(&mut start, &mut pages);
     if nested.peek().is_some() {
       for nested in nested {
-        self.record_nested(scene, layer, nested, target, depth);
+        self.place_nested(scene, nested, target, depth);
       }
       self.flush(target, depth);
     }
@@ -1082,30 +1139,29 @@ impl RenderFrame {
     *pages = [None; 2];
   }
 
-  fn record_nested(
-    &mut self,
-    scene: &Scene,
-    layer: usize,
-    nested: &Nested,
-    target: Target,
-    depth: usize,
-  ) {
-    if !nested.reach().is_empty()
+  // The cull region that a nested layer draws in, or none when it doesn't draw.
+  fn nested_cull(&self, scene: &Scene, layer: usize, nested: &Nested) -> Option<Option<Rect<f32>>> {
+    let draws = !nested.reach().is_empty()
       && !(self.in_shot.as_ref()).is_some_and(|shots| shots.contains(&nested.layer))
       && (layer != 0
         || !self.skip.contains(&nested.layer)
-          && self.cull.is_none_or(|cull| cull.intersects(nested.reach())))
-    {
-      // The cull region is in window space, and a transformed layer draws in its own.
-      let cull = self.cull;
-      if (scene.layers[nested.layer].effect.as_ref())
-        .is_some_and(|effect| effect.transform.is_some())
-      {
-        self.cull = None;
-      }
-      self.record_effect(scene, nested, target, depth);
-      self.cull = cull;
-    }
+          && self.cull.is_none_or(|cull| cull.intersects(nested.reach())));
+    // The cull region is in window space, and a transformed layer draws in its own.
+    let transformed =
+      (scene.layers[nested.layer].effect.as_ref()).is_some_and(|effect| effect.transform.is_some());
+    draws.then_some(if transformed { None } else { self.cull })
+  }
+
+  fn place_nested(
+    &mut self,
+    scene: &Scene,
+    (nested, cull, drawn): (&Nested, Option<Rect<f32>>, Option<effect::Drawn>),
+    target: Target,
+    depth: usize,
+  ) {
+    let outer = mem::replace(&mut self.cull, cull);
+    self.place_effect(scene, nested, target, depth, drawn);
+    self.cull = outer;
   }
 
   fn region(&self, bounds: Rect<f32>, limit: [f32; 4]) -> Option<[i32; 4]> {

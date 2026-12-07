@@ -1209,11 +1209,18 @@ impl Window {
     self.dispatch_event(event, app)
   }
 
-  #[cfg(target_os = "macos")]
-  pub(crate) fn dispatch_at(&mut self, event: Event, sent: Instant, app: &mut App) {
+  #[cfg(not(windows))]
+  pub(crate) fn dispatch_at(
+    &mut self,
+    event: Event,
+    sent: Instant,
+    app: &mut App,
+    drop_held: bool,
+  ) -> bool {
     self.event_at = Some(sent);
-    self.dispatch_native(event, app, false);
+    let stopped = self.dispatch_native(event, app, drop_held);
     self.event_at = None;
+    stopped
   }
 
   // A key that the input method may take. The text it types or composes says what the key was.

@@ -18,12 +18,13 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use rustc_hash::FxHashMap;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::{cell::Cell, cell::RefCell, collections::BTreeMap, collections::VecDeque};
 use std::{rc::Rc, time::Duration, time::Instant};
 pub(crate) use video::SURFACES;
 
 type Job = Box<dyn FnOnce()>;
+type Motion = Arc<Mutex<Option<(Event, Option<Instant>)>>>;
 type Watcher = Box<dyn FnMut() -> bool>;
 
 static INBOX: Mutex<Option<Vec<Task>>> = Mutex::new(Some(vec![]));
@@ -39,8 +40,9 @@ struct Turn {
   // The call is `None` while it runs.
   watches: RefCell<Vec<(RawFd, i16, Option<Watcher>)>>,
   windows: RefCell<FxHashMap<u64, Rc<dyn Native>>>,
-  // The last pointer move or wheel, held until other input or the end of the turn, so a burst dispatches once.
-  motion: RefCell<Option<(Callbacks, Event)>>,
+  // The last pointer move or wheel of each window that its page did not take yet. Later ones merge into it, so a busy
+  // page dispatches a burst once, as on macOS. Other input starts a new one, so the page gets input in order.
+  motion: RefCell<FxHashMap<u64, Motion>>,
 }
 
 thread_local! {
@@ -88,30 +90,45 @@ pub(super) fn soon(f: impl FnOnce() + 'static) {
   TURN.with(|turn| turn.soon.borrow_mut().push_back(Box::new(f)));
 }
 
-/// Sends input to the window. Pointer moves and wheel steps merge until other input comes or the turn ends.
+/// Sends input to the window. Pointer moves and wheel steps merge until its page takes them or other input comes.
 pub(super) fn send(calls: Callbacks, event: Event) {
-  TURN.with(|turn| {
-    let mut held = turn.motion.take();
-    if !matches!(event, Event::PointerMove { .. } | Event::Wheel { .. }) {
-      if let Some((kept, last)) = held {
-        deliver(kept, last);
-      }
-      deliver(calls, event);
-      return;
-    }
-    let merged = held
-      .as_mut()
-      .is_some_and(|(kept, last)| kept.id == calls.id && merge(last, &event));
-    if !merged && let Some((kept, last)) = held.replace((calls, event)) {
-      deliver(kept, last);
-    }
-    turn.motion.replace(held);
-  })
+  send_at(calls, event, None)
 }
 
-fn deliver(calls: Callbacks, event: Event) {
+/// `sent` is when the device sent a touchpad scroll, which then moves evenly between its events.
+pub(super) fn send_at(calls: Callbacks, event: Event, sent: Option<Instant>) {
+  let held = TURN.with(move |turn| {
+    let mut slots = turn.motion.borrow_mut();
+    if !matches!(event, Event::PointerMove { .. } | Event::Wheel { .. }) {
+      slots.remove(&calls.id.0);
+      return Some(Err((event, sent)));
+    }
+    if let Some(slot) = slots.get(&calls.id.0)
+      && let Some((last, at)) = lock(slot).as_mut()
+      && merge(last, &event)
+    {
+      *at = sent;
+      return None;
+    }
+    let slot = Arc::new(Mutex::new(Some((event, sent))));
+    slots.insert(calls.id.0, slot.clone());
+    Some(Ok(slot))
+  });
+  let Some(held) = held else {
+    return;
+  };
   to_page(calls, move || {
-    events().input(calls, event);
+    let (event, sent) = match held {
+      Ok(slot) => match lock(&slot).take() {
+        Some(held) => held,
+        None => return,
+      },
+      Err(input) => input,
+    };
+    match sent {
+      Some(sent) => events().input_at(calls, event, sent),
+      None => events().input(calls, event),
+    };
   });
 }
 
@@ -137,11 +154,9 @@ pub(super) fn via_main(job: impl FnOnce() + Send + 'static) {
   }));
 }
 
-/// Sends the held pointer move or wheel.
+/// Ends the merge of pointer moves and wheel steps, before input that goes another way.
 pub(super) fn send_motion() {
-  if let Some((calls, event)) = TURN.with(|turn| turn.motion.take()) {
-    deliver(calls, event);
-  }
+  TURN.with(|turn| turn.motion.borrow_mut().clear());
 }
 
 pub(super) fn watch(fd: RawFd, write: bool, f: impl FnMut() -> bool + 'static) {
@@ -320,7 +335,6 @@ impl Platform {
               };
               task();
             }
-            send_motion();
             let now = Instant::now();
             loop {
               let task = match turn.due.borrow_mut().first_entry() {
@@ -332,8 +346,7 @@ impl Platform {
             if (turn.done.get() && turn.windows.borrow().is_empty()) || !display.prepare() {
               break;
             }
-            let busy = turn.motion.borrow().is_some()
-              || !turn.soon.borrow().is_empty()
+            let busy = !turn.soon.borrow().is_empty()
               || lock(&INBOX).as_ref().is_some_and(|tasks| !tasks.is_empty());
             let next = turn
               .due

@@ -32,14 +32,14 @@ impl Tree {
     }
     .map(|mask| window.group_clipped(mask));
     // A layers node paints the z-indexed boxes of its stacking context, whose reach holds them.
+    // A box in an empty mask draws nothing, also when its reach is unknown, unless an out-of-flow box in it
+    // escapes the mask.
     if slot.listed != listed
-      || self.unbounded == 0
-        && !matches!(slot.kind, Kind::Layers(_))
-        && slot.reach.is_some_and(|reach| {
-          // An empty mask shows nothing, also where it lies inside the reach.
-          let mask = escaped.unwrap_or_else(|| window.content_mask()).bounds;
-          mask.is_empty() || !reach.intersects(mask)
-        })
+      || self.unbounded == 0 && !matches!(slot.kind, Kind::Layers(_)) && {
+        let mask = escaped.unwrap_or_else(|| window.content_mask()).bounds;
+        mask.is_empty() && slot.escaping == NONE
+          || slot.reach.is_some_and(|reach| !reach.intersects(mask))
+      }
     {
       if slot.listed == listed {
         #[cfg(debug_assertions)]

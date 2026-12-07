@@ -168,7 +168,8 @@ pub(super) fn focus(
     state.styles.invalidate();
   }
   state.dirty |= used || focus != 0 || repaint;
-  Ok(Value::Null)
+  // Whether a style reads the change, so geometry reads lay out again.
+  Ok(Value::Bool(used || focus != 0))
 }
 
 pub(super) fn target(args: &Value, doc: &mut Document, state: &mut PageState) -> Result<Value> {

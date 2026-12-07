@@ -365,6 +365,10 @@ pub(crate) struct Cull {
   pub(crate) frame: [f32; 4],
   pub(crate) resized: bool,
   pub(crate) resizing: Option<std::time::Instant>,
+  // The first frame of the page. A new size within a second of it is the window settling as it opens, not a resize
+  // by the user, so the boxes that it wakes become spacers again in the next frame.
+  pub(crate) opened: Option<std::time::Instant>,
+  pub(crate) opening: bool,
   pub(crate) since: u64,
   pub(crate) offsets: rustc_hash::FxHashMap<usize, renderer::Point<renderer::Pixels>>,
   pub(crate) visible: Vec<bool>,

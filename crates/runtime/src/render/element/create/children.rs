@@ -264,10 +264,20 @@ pub(super) fn children(
           gap,
         )
       } else {
+        let requeued = std::cell::Cell::new(false);
         cull::plan(
           &children,
           shown,
           |child| {
+            // The sizes of the last layout are of another width while the window settles its size as it opens, so
+            // the boxes become spacers in the next frame.
+            if dom.layout.cull.opening && build.tree.contains(child) {
+              if !requeued.replace(true) {
+                let frame = build.view.drawn.get();
+                (build.view.recull.borrow_mut()).push((frame, build.ancestors.clone()));
+              }
+              return None;
+            }
             // Warning: a block spacer loses a nested table's intrinsic widths when its outer row moves.
             if dom.layout.cull.woke.contains(&child)
               || role == style::CELL && style::table_box(style::role(styles, child))

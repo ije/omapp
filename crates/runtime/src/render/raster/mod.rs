@@ -114,11 +114,20 @@ pub(crate) fn sized(
     .chain(units.container.unwrap_or([f32::NAN; 2]))
 }
 
+// A raster that another thread makes: its source, size and area, and the result.
+pub(crate) type SvgJob = (
+  Rc<str>,
+  [u32; 2],
+  [f32; 4],
+  crate::render::element::svg::Raster,
+);
+
 #[derive(Default)]
 pub struct Rasters {
   pub(in crate::render) svg_boxes: rustc_hash::FxHashMap<usize, SvgBoxes>,
   // The parsed source of each SVG raster, kept with it.
   pub(in crate::render) svg_trees: rustc_hash::FxHashMap<usize, (Rc<str>, usvg::Tree)>,
+  pub(in crate::render) svg_jobs: rustc_hash::FxHashMap<usize, SvgJob>,
   pub(in crate::render) masks: rustc_hash::FxHashMap<(usize, u8), Mask>,
   pub(in crate::render) svgs: rustc_hash::FxHashMap<usize, (Rc<str>, Arc<renderer::RenderImage>)>,
   pub(in crate::render) svg_cache:
@@ -156,6 +165,7 @@ impl Rasters {
     }
     self.svg_boxes.remove(&id);
     self.svg_trees.remove(&id);
+    self.svg_jobs.remove(&id);
   }
 
   pub(crate) fn forget_all(

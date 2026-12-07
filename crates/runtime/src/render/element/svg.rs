@@ -6,7 +6,8 @@ use crate::{
   style::{self, ComputedStyles},
 };
 use renderer::{Child, Rect, point, px, size};
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub(super) const SVG_SOURCE: [Prop; 13] = [
   Prop::TRANSLATE,
@@ -241,6 +242,25 @@ impl SvgSource<'_> {
   }
 }
 
+// The device pixels above which the raster of a box outside the window is made on another thread.
+const AHEAD: u32 = 128 * 128;
+
+// The raster that another thread makes, or its error.
+pub(crate) type Raster = Arc<Mutex<Option<Result<Arc<renderer::RenderImage>, String>>>>;
+
+fn redraw_when_made(slot: Raster) -> impl FnOnce(&mut renderer::Window, &mut renderer::App) {
+  move |window, _| {
+    let made = slot
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .is_some();
+    match made || Arc::strong_count(&slot) == 1 {
+      true => window.refresh(),
+      false => window.next_frame(redraw_when_made(slot)),
+    }
+  }
+}
+
 pub(crate) type Svg = (Vec<Rc<css::properties::Style>>, ([f32; 2], u64));
 
 /// `padding` places the drawing in the content box, as the layer is absolute in the padding box.
@@ -419,6 +439,7 @@ pub(super) fn svg_layer(
       {
         window.release_image(old);
       }
+      state.rasters.svg_jobs.remove(&id);
       return;
     }
     let moved = area != [0., 0., width, height];
@@ -475,12 +496,47 @@ pub(super) fn svg_layer(
         window.paint_volatile();
         return;
       }
+      // A large raster of a box that is still outside the window is made on another thread, so a scroll
+      // that brings the box near doesn't stop for it. The box draws its old raster until then.
+      let job = (state.rasters.svg_jobs.remove(&id))
+        .filter(|job| job.0 == source && job.1 == raster && job.2 == area);
+      let made =
+        (job.as_ref()).and_then(|job| job.3.lock().unwrap_or_else(PoisonError::into_inner).take());
+      let outside = far(&state.geometry.mirror, id, window.viewport_size(), 0.);
+      if made.is_none()
+        && (job.is_some() || outside && shared.is_none() && raster[0] * raster[1] > AHEAD)
+      {
+        let job = job.unwrap_or_else(|| {
+          let slot = Raster::default();
+          let (text, done) = (source.to_string(), slot.clone());
+          let fit = moved.then(|| {
+            let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
+            (
+              [width * kx, height * ky],
+              [1., 0., 0., 1., -area[0] * kx, -area[1] * ky],
+            )
+          });
+          super::super::raster::image::decode_later(Box::new(move || {
+            let image = super::super::raster::svg::svg_tree(&text).and_then(|tree| {
+              super::super::raster::svg::render_svg(&tree, raster[0], raster[1], fit)
+            });
+            *done.lock().unwrap_or_else(PoisonError::into_inner) =
+              Some(image.map_err(|error| error.to_string()));
+          }));
+          window.next_frame(redraw_when_made(slot.clone()));
+          (source.clone(), raster, area, slot)
+        });
+        state.rasters.svg_jobs.insert(id, job);
+        window.paint_volatile();
+        return;
+      }
       if let Some(entry) = state.rasters.svg_boxes.get_mut(&id) {
         entry.6 = area;
       }
-      let image = match &shared {
-        Some(image) => Ok(image.clone()),
-        None => {
+      let image = match (made, &shared) {
+        (Some(made), _) => made.map_err(anyhow::Error::msg),
+        (_, Some(image)) => Ok(image.clone()),
+        (None, None) => {
           // The parsed tree stays while the raster does, so a new size or area draws without a parse.
           let trees = &mut state.rasters.svg_trees;
           match trees.get(&id).is_none_or(|(old, _)| *old != source) {

@@ -528,7 +528,10 @@ impl ViewState {
           true
         });
       }
-      if dom.layout.cull.resized {
+      let opened = *dom.layout.cull.opened.get_or_insert(now);
+      dom.layout.cull.opening =
+        dom.layout.cull.resized && now - opened < std::time::Duration::from_secs(1);
+      if dom.layout.cull.resized && !dom.layout.cull.opening {
         dom.layout.cull.resizing = Some(now);
       }
       // Warning: a window that keeps changing its size lays out the woken boxes faster than it builds them again, also
@@ -652,6 +655,17 @@ impl ViewState {
         for id in &relayered {
           records.remove(id);
         }
+        let frame = window.frames_drawn();
+        self.drawn.set(frame);
+        self.recull.borrow_mut().retain(|(woke, path)| {
+          if *woke >= frame {
+            return true;
+          }
+          for id in path.iter() {
+            records.remove(&id);
+          }
+          false
+        });
       }
       if kept.1 != top_layer {
         kept.1 = top_layer.clone();
@@ -689,6 +703,9 @@ impl ViewState {
     let zone = build.zone.clone();
     let port = build.port;
     let root = element(&build, 0, port, port);
+    if (self.recull.borrow().iter()).any(|(woke, _)| *woke == self.drawn.get()) {
+      window.request_animation_frame();
+    }
     build.zone = None;
     let (mut overlay, transition) = page::overlay(&build, &backdrops);
     overlay.extend(self.runtime.clone().popup().map(Into::into));
