@@ -68,6 +68,7 @@ fn media_queries_follow_viewport_changes() {
         if (!(query instanceof MediaQueryList) || !query.matches || query.media !== '(min-width:40em)') throw Error('Media query result');
         if (!matchMedia('screen and (max-height:600px)').matches || !matchMedia('print, (pointer:fine)').matches) throw Error('Media query list');
         if (matchMedia('print').matches || matchMedia('(unknown:yes)').matches) throw Error('Unsupported media query');
+        if (!matchMedia(`(device-width: ${screen.width}px) and (device-height: ${screen.height}px) and (grid: 0) and (overflow-block: scroll)`).matches || matchMedia('(grid)').matches) throw Error('Device media features');
         if (getComputedStyle(document.getElementById('target')).color !== 'rgb(255, 0, 0)') throw Error('CSS media query disagrees');
         const changes = [];
         const listener = event => changes.push([event instanceof MediaQueryListEvent, event.media, event.matches]);
