@@ -537,7 +537,7 @@ props! {
     WIDTH "width" "auto|<non-negative-length-percentage>|<size>",
     WILL_CHANGE "will-change" "*",
     WORD_BREAK "word-break" inherited "normal|break-all|break-word|keep-all",
-    WORD_SPACING "word-spacing" inherited "normal|<length>",
+    WORD_SPACING "word-spacing" inherited "normal|<length-percentage>",
     WORD_WRAP "word-wrap" inherited "normal|break-word|anywhere",
     WRITING_MODE "writing-mode" inherited "horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr",
     X "x" "<length-percentage>|<number>",

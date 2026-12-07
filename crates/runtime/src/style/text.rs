@@ -791,4 +791,14 @@ mod tests {
     assert_eq!(synthesis(Some("style")), [false, true, false]);
     assert_eq!(synthesis(Some("weight small-caps")), [true, false, true]);
   }
+
+  #[test]
+  fn word_spacing_percentages_are_of_the_font_size() {
+    let style = Style::from_iter([(Prop::WORD_SPACING, "50%".into())]);
+    let units = Lengths::new(16., 800., 600.);
+    assert_eq!(
+      spacing(&style, &units, Prop::WORD_SPACING),
+      renderer::px(8.)
+    );
+  }
 }
