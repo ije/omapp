@@ -320,6 +320,14 @@ impl WindowEvents for Events {
     .unwrap_or(false)
   }
 
+  #[cfg(target_os = "linux")]
+  fn input_at(&self, at: Callbacks, event: Event, sent: std::time::Instant) -> bool {
+    with(at, move |window, app| {
+      window.dispatch_at(event, sent, app, true)
+    })
+    .unwrap_or(false)
+  }
+
   #[cfg(target_os = "macos")]
   fn input_later(&self, at: Callbacks, event: Event) {
     queue(at, move |window, app| {
@@ -331,7 +339,7 @@ impl WindowEvents for Events {
   fn input_motion(&self, at: Callbacks, motion: platform::Motion) {
     queue(at, move |window, app| {
       if let Some((input, sent)) = platform::lock(&motion).take() {
-        window.dispatch_at(input, sent, app);
+        window.dispatch_at(input, sent, app, false);
       }
     });
   }

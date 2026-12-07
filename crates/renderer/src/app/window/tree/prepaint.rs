@@ -1025,9 +1025,10 @@ impl Tree {
                   )
               })
               || self.unpainted(slot)
-                && slot
-                  .reach
-                  .is_some_and(|reach| !(reach + by).intersects(placement.mask.bounds)))
+                && (placement.mask.bounds.is_empty() && slot.escaping == NONE
+                  || slot
+                    .reach
+                    .is_some_and(|reach| !(reach + by).intersects(placement.mask.bounds))))
             && self.relists(index, visited, (by, was, placement.mask), window)
         }
       };

@@ -17,7 +17,12 @@ use std::{
   ops::Range,
   path::PathBuf,
   rc::{Rc, Weak},
+  time::{Duration, Instant},
 };
+
+// The node under the pointer when a scroll began, its revision then, where the pointer was, and the time of the last
+// wheel event.
+type WheelTarget = (usize, u64, [f32; 2], Instant);
 
 const BUTTONS: [u8; 5] = [1, 4, 2, 8, 16];
 
@@ -43,9 +48,8 @@ pub(crate) struct Input {
   origin: Cell<Option<Point<Pixels>>>,
   dropped: RefCell<Vec<PathBuf>>,
   select: RefCell<Option<Select>>,
-  // The node under the pointer when a trackpad scroll began, and its revision then. Like in Chrome, the wheel
-  // events of the gesture go to it while it stays the same node in the document.
-  wheel_target: Cell<Option<(usize, u64)>>,
+  // Like in Chrome, the wheel events of a scroll go to the node where it began while it stays in the document.
+  wheel_target: Cell<Option<WheelTarget>>,
 }
 
 #[derive(Clone)]
@@ -1103,17 +1107,24 @@ fn events(data: PageView) -> renderer::Node {
                     let state = &page.state;
                     let seen = state.layout.cull.seen.as_ref().map(|seen| seen.2.clone()).or_else(|| state.styles.computed.clone());
                     let nodes = &page.doc.nodes;
-                    let latched = !matches!(phase, renderer::WheelPhase::None | renderer::WheelPhase::Began);
+                    let (at, now) = ([position.x, position.y].map(f32::from), Instant::now());
+                    let latched = view.wheel_target.get().filter(|&(.., from, last)| match phase {
+                        renderer::WheelPhase::Began => false,
+                        // Like Chrome, wheel steps without a gesture are one scroll while they come within 500 ms
+                        // and the pointer stays within 10 px of the first one.
+                        renderer::WheelPhase::None => now - last < Duration::from_millis(500) && (at[0] - from[0]).hypot(at[1] - from[1]) <= 10.,
+                        _ => true,
+                    });
                     let up = |id: usize| nodes[id].parent.or_else(|| state.tree.hosts.get(&id).copied());
-                    target = match view.wheel_target.get() {
-                        Some((node, revision)) if latched && node < nodes.len() && nodes.revision(node) == revision && std::iter::successors(Some(node), |&id| up(id)).last() == Some(0) => Some(node),
+                    target = match latched {
+                        Some((node, revision, ..)) if node < nodes.len() && nodes.revision(node) == revision && std::iter::successors(Some(node), |&id| up(id)).last() == Some(0) => Some(node),
                         _ => seen.as_ref().and_then(|computed| {
-                            let at = [position.x, position.y].map(f32::from);
                             crate::render::hit::hit_test(&page.doc, state, computed, viewport, at, crate::render::hit::Hit::First).first().copied()
                         }),
                     };
-                    let ends = matches!(phase, renderer::WheelPhase::None | renderer::WheelPhase::MomentumEnded);
-                    view.wheel_target.set(target.filter(|_| !ends).map(|node| (node, nodes.revision(node))));
+                    let from = latched.map_or(at, |(.., from, _)| from);
+                    let ends = phase == renderer::WheelPhase::MomentumEnded;
+                    view.wheel_target.set(target.filter(|_| !ends).map(|node| (node, nodes.revision(node), from, now)));
                     if let Some(target) = target {
                         let mut chain = Vec::new();
                         let mut node = Some(target);

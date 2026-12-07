@@ -61,13 +61,14 @@ struct Shape {
 #[derive(Default)]
 struct Pace {
   wants: Cell<bool>,
-  waiting: Cell<bool>,
+  // The commits whose frame callbacks did not come yet.
+  waiting: Cell<u32>,
   queued: Cell<bool>,
   configured: Cell<bool>,
   shown: Cell<bool>,
   presented: Cell<bool>,
-  // A frame drew before the frame callback of the one before it.
-  ahead: Cell<bool>,
+  // The last frame committed a buffer, so a frame callback comes for it.
+  drew: Cell<bool>,
   timed: Cell<bool>,
   outstanding: Cell<bool>,
   requested: Cell<bool>,
@@ -222,7 +223,7 @@ impl Surface {
   fn kick(&self) {
     let pace = &self.pace;
     let ready = pace.wants.get() && pace.configured.get() && pace.shown.get();
-    if !ready || pace.waiting.get() || pace.queued.replace(true) {
+    if !ready || pace.waiting.get() > 1 || pace.queued.replace(true) {
       return;
     }
     let me = self.me.clone();
@@ -250,14 +251,14 @@ impl Surface {
       .started
       .get()
       .map(|at| at + period - Duration::from_millis(1));
-    if pace.waiting.get() {
-      match due {
-        _ if pace.ahead.get() => return,
-        Some(due) if due > now => return self.later(due - now),
-        _ => pace.ahead.set(true),
-      }
+    match (pace.waiting.get(), due) {
+      (0, _) => {}
+      (1, Some(due)) if due > now => return self.later(due - now),
+      (1, _) => {}
+      _ => return,
     }
     pace.started.set(Some(now));
+    pace.drew.set(false);
     pace.outstanding.set(true);
     pace.requested.set(false);
     let calls = self.calls;
@@ -268,20 +269,6 @@ impl Surface {
         WindowControl(calls.id.0).post(move |native| native.frame_done(more));
       }),
     );
-  }
-
-  fn next_frame(&self) {
-    let pace = &self.pace;
-    let period = self
-      .client
-      .upgrade()
-      .map_or(RETRY, |client| client.period(&self.shape.borrow().outputs));
-    let now = pace.started.get().unwrap_or_else(Instant::now);
-    match pace.waiting.get() {
-      true if pace.ahead.get() => {}
-      true => self.later((now + period).saturating_duration_since(Instant::now())),
-      false => self.later(RETRY),
-    }
   }
 
   fn later(&self, delay: Duration) {
@@ -419,8 +406,10 @@ impl Native for Surface {
   fn frame_done(&self, more: bool) {
     self.pace.outstanding.set(false);
     self.pace.wants.set(more || self.pace.requested.get());
-    if self.pace.wants.get() {
-      self.next_frame();
+    match self.pace.wants.get() {
+      true if self.pace.drew.get() || self.pace.waiting.get() > 0 => self.tick(),
+      true => self.later(RETRY),
+      false => {}
     }
   }
 
@@ -441,12 +430,12 @@ impl Native for Surface {
     }
     self.drawing.set(true);
     // The present commits this request with its buffer.
-    if !pace.waiting.replace(true) {
-      self
-        .roles
-        .surface
-        .frame(&client.qh, self.roles.surface.id());
-    }
+    pace.waiting.set(pace.waiting.get() + 1);
+    pace.drew.set(true);
+    self
+      .roles
+      .surface
+      .frame(&client.qh, self.roles.surface.id());
     let scale = self.shape.borrow_mut().buffer_scale.take();
     if let Some(scale) = scale {
       self.roles.surface.set_buffer_scale(scale);
@@ -475,7 +464,10 @@ impl Native for Surface {
       Drawn::Shown => pace.presented.set(true),
       // A commit without a buffer still gets the frame callback, once a buffer is on screen.
       _ if pace.presented.get() => self.roles.surface.commit(),
-      _ => pace.waiting.set(false),
+      _ => {
+        pace.waiting.set(pace.waiting.get() - 1);
+        pace.drew.set(false);
+      }
     }
     self.drawing.set(false);
     if let Some((serial, asked)) = self.configure_waiting.take() {
@@ -582,8 +574,8 @@ impl Client {
     if let wl_callback::Event::Done { .. } = message
       && let Some(window) = self.window_of(surface)
     {
-      window.pace.waiting.set(false);
-      window.pace.ahead.set(false);
+      let waiting = &window.pace.waiting;
+      waiting.set(waiting.get().saturating_sub(1));
       window.kick();
     }
   }

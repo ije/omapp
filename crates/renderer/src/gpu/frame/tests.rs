@@ -1,4 +1,4 @@
-use super::{Command, RenderFrame};
+use super::{Command, RenderFrame, Target};
 use crate::{
   Clip,
   gpu::scene::{BackdropState, EffectState, Scene, effect},
@@ -181,8 +181,8 @@ fn opaque_boxes_hide_only_what_backdrops_read_before_them() {
     .collect();
   assert_eq!(
     reds,
-    [0.2, 0., 0.4],
-    "the backdrop reads the second page, and the last page hides the third"
+    [0., 0.2, 0.4],
+    "the layer draws first, the backdrop reads the second page, and the last page hides the third"
   );
 }
 
@@ -521,19 +521,28 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
   assert_eq!(
     draws,
     [
-      (0..4, Some(0), Some(3)),
-      (4..5, Some(1), Some(3)),
-      (5..6, None, None),
+      (0..1, None, None),
+      (1..5, Some(0), Some(3)),
+      (5..6, Some(1), Some(3)),
       (0..0, None, None),
       (6..7, None, Some(3)),
-    ]
+    ],
+    "the layer draws before the window, which takes it in paint order"
+  );
+  let window = (frame.commands.iter())
+    .position(|command| matches!(command, Command::Pass(Target::Frame, _)))
+    .unwrap();
+  assert!(
+    !(frame.commands[window..].iter())
+      .any(|command| matches!(command, Command::Pass(Target::Layer(_), _))),
+    "the layer doesn't end the pass of the window"
   );
   let order: Vec<_> = frame
     .instances
     .iter()
     .map(|instance| instance.rect[0])
     .collect();
-  assert_eq!(order, [0., 10., 20., 30., 40., 300., 50.]);
+  assert_eq!(order, [300., 0., 10., 20., 30., 40., 50.]);
 }
 
 #[test]

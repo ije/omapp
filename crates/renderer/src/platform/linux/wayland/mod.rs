@@ -2,7 +2,9 @@ mod window;
 
 use super::input::{self, Clicks, Composer, Ime, NOTCH_LINES};
 use super::{Display, Native as _, Opened, Read, display_after as run_after, soon, watch};
-use crate::{Button, Cursor, Event, Key, Modifiers, Pixels, Point, Rect, WindowOptions};
+use crate::{
+  Button, Cursor, Event, Key, Modifiers, Pixels, Point, Rect, WheelPhase, WindowOptions,
+};
 use crate::{
   platform::{Callbacks, events, lock},
   point, px, size,
@@ -12,7 +14,7 @@ use rustc_hash::FxHashMap;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex};
-use std::{cell::RefCell, rc::Rc, rc::Weak, time::Duration};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc, rc::Weak, time::Duration, time::Instant};
 use wayland_backend::client::{ObjectId, ReadEventsGuard, WaylandError};
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::*;
@@ -182,8 +184,19 @@ struct Mouse {
   held: Option<Button>,
   clicks: Clicks,
   wheel: bool,
+  finger: bool,
   pixels: Option<Point<f32>>,
   lines: Option<Point<f32>>,
+  // The device time of the last axis event, and of the stop of a scroll in this frame.
+  stamp: u32,
+  stopped: Option<u32>,
+  // The last steps of a touchpad scroll with their device times, while the fingers are down.
+  swipe: Option<VecDeque<(u32, Point<f32>)>>,
+  // Bumped by every scroll and press, which end the momentum of the scroll before.
+  round: u64,
+  gliding: bool,
+  // A device time and its time here, which place the later device times.
+  clock: Option<(u32, Instant)>,
   entered: u32,
   cursor: Cursor,
   // For compositors without cursor shapes: a theme at a scale, and the surface that shows it.
@@ -286,11 +299,100 @@ pub(super) struct Client {
 }
 
 fn later(calls: Option<Callbacks>, event: Event) {
+  later_at(calls, event, None);
+}
+
+fn later_at(calls: Option<Callbacks>, event: Event, sent: Option<Instant>) {
   if let Some(calls) = calls {
     soon(move || {
-      super::send(calls, event);
+      super::send_at(calls, event, sent);
     });
   }
+}
+
+impl Mouse {
+  // Ends the touchpad scroll and its momentum. The window gets the phases that end them.
+  fn halt(&mut self) -> impl Iterator<Item = WheelPhase> + use<> {
+    self.round += 1;
+    let ended = self.swipe.take().map(|_| WheelPhase::Ended);
+    let rested = std::mem::take(&mut self.gliding).then_some(WheelPhase::MomentumEnded);
+    ended.into_iter().chain(rested)
+  }
+
+  fn sent(&mut self, time: u32) -> Instant {
+    let now = Instant::now();
+    let at = self
+      .clock
+      .map(|(base, start)| start + Duration::from_millis(time.wrapping_sub(base).into()));
+    match at {
+      Some(at) if at <= now && now - at < Duration::from_millis(50) => at,
+      _ => {
+        self.clock = Some((time, now));
+        now
+      }
+    }
+  }
+}
+
+// Compositors send no momentum, so the scroll goes on here after the fingers lift, and loses its speed as on macOS.
+const DECAY: f32 = 0.325;
+const MOMENTUM_STEP: Duration = Duration::from_micros(16_667);
+
+// The speed of the fingers when they lift, in pixels per second.
+fn lift_speed(steps: &VecDeque<(u32, Point<f32>)>, stop: u32) -> Point<f32> {
+  let recent = |time: u32, within: u32| stop.wrapping_sub(time) <= within;
+  let mut steps = steps.iter().filter(|step| recent(step.0, 100));
+  let (Some(first), Some(last)) = (steps.next(), steps.clone().next_back()) else {
+    return Point::default();
+  };
+  let span = last.0.wrapping_sub(first.0);
+  // Fingers that rest before they lift throw nothing.
+  if span == 0 || !recent(last.0, 40) {
+    return Point::default();
+  }
+  let moved = steps.fold(Point::default(), |sum, step| sum + step.1);
+  let speed = moved.map(|value| value * 1000. / span as f32);
+  match speed.x.abs().max(speed.y.abs()) < 80. {
+    true => Point::default(),
+    false => speed,
+  }
+}
+
+// `done` is the part of the way that the steps before went.
+fn momentum(client: Weak<Client>, round: u64, speed: Point<f32>, start: Instant, done: f32) {
+  run_after(MOMENTUM_STEP, move || {
+    let Some(strong) = client.upgrade() else {
+      return;
+    };
+    let mut live = strong.live.borrow_mut();
+    if live.mouse.round != round {
+      return;
+    }
+    let now = Instant::now();
+    let reached = 1. - (-(now - start).as_secs_f32() / DECAY).exp();
+    let ends = speed.x.abs().max(speed.y.abs()) * (1. - reached) < 30.;
+    live.mouse.gliding = !ends;
+    let (at, modifiers) = (live.mouse.at, live.keys.modifiers);
+    let wheel = |delta, phase| Event::Wheel {
+      at,
+      delta,
+      lines: false,
+      phase,
+      modifiers,
+    };
+    let calls = live.hovered();
+    drop(live);
+    if let Some(calls) = calls {
+      let delta = speed.map(|value| value * DECAY * (reached - done));
+      super::send_at(calls, wheel(delta, WheelPhase::Momentum), Some(now));
+      if ends {
+        super::send(calls, wheel(Point::default(), WheelPhase::MomentumEnded));
+      }
+    }
+    if !ends {
+      momentum(client, round, speed, start, reached);
+    }
+  });
 }
 
 impl Client {
@@ -375,9 +477,16 @@ impl Client {
       at: Point::default(),
       held: None,
       clicks: Clicks::default(),
-      wheel: true,
+      wheel: false,
+      finger: false,
       pixels: None,
       lines: None,
+      stamp: 0,
+      stopped: None,
+      swipe: None,
+      round: 0,
+      gliding: false,
+      clock: None,
       entered: 0,
       cursor: Cursor::Default,
       theme: None,
@@ -999,6 +1108,13 @@ impl Client {
     let modifiers = live.keys.modifiers;
     let shift = modifiers.shift();
     let place = |x: f64, y: f64| point(px(x as f32), px(y as f32));
+    let rest = |at, phase| Event::Wheel {
+      at,
+      delta: Point::default(),
+      lines: false,
+      phase,
+      modifiers,
+    };
     match message {
       Ptr::Enter {
         serial,
@@ -1023,6 +1139,10 @@ impl Client {
         self.show_cursor();
       }
       Ptr::Leave { .. } => {
+        let (calls, at) = (live.hovered(), live.mouse.at);
+        for phase in live.mouse.halt() {
+          later(calls, rest(at, phase));
+        }
         later(live.hovered(), Event::PointerLeave { at: live.mouse.at });
         (live.mouse.focus, live.mouse.held) = (None, None);
       }
@@ -1079,6 +1199,9 @@ impl Client {
         // Only press serials count: compositors decline requests with release serials.
         live.press = Some((serial, window.surface().clone()));
         live.mouse.held = Some(button);
+        for phase in live.mouse.halt() {
+          later(Some(calls), rest(at, phase));
+        }
         let clicks = live.mouse.clicks.press(button, at);
         // A click ends a composition, or commits a waiting dead key.
         let typing = &mut live.typing;
@@ -1110,11 +1233,14 @@ impl Client {
         axis_source: WEnum::Value(source),
       } => {
         live.mouse.wheel = source == wl_pointer::AxisSource::Wheel;
+        live.mouse.finger = source == wl_pointer::AxisSource::Finger;
       }
-      // Touchpads and other smooth sources scroll by pixels.
-      Ptr::Axis { axis, value, .. } if !live.mouse.wheel => {
-        scroll(&mut live.mouse.pixels, axis, -value as f32 * 3., shift);
+      // The source can come after the axis events of its frame, so the frame chooses between pixels and lines.
+      Ptr::Axis { time, axis, value } => {
+        live.mouse.stamp = time;
+        scroll(&mut live.mouse.pixels, axis, -value as f32, shift);
       }
+      Ptr::AxisStop { time, .. } => live.mouse.stopped = Some(time),
       // Seats from version 8 send only `value120`.
       Ptr::AxisDiscrete { axis, discrete } => {
         scroll(
@@ -1134,22 +1260,62 @@ impl Client {
       }
       Ptr::Frame => {
         let mouse = &mut live.mouse;
-        let (delta, lines) = match (mouse.pixels.take(), mouse.lines.take()) {
-          (Some(pixels), _) => (pixels, false),
-          (None, Some(lines)) => (lines, true),
-          (None, None) => return,
+        // Only a touchpad scroll has an end.
+        let stopped = mouse.stopped.take().filter(|_| mouse.swipe.is_some());
+        // Touchpads and other smooth sources scroll by pixels, and a wheel by its notches.
+        let (wheel, finger) = (mouse.wheel, mouse.finger);
+        (mouse.wheel, mouse.finger) = (false, false);
+        let (pixels, lines) = (mouse.pixels.take().filter(|_| !wheel), mouse.lines.take());
+        if pixels.is_none() && lines.is_none() && stopped.is_none() {
+          return;
+        }
+        let at = mouse.at;
+        let wheel = |delta, lines, phase| Event::Wheel {
+          at,
+          delta,
+          lines,
+          phase,
+          modifiers,
         };
-        let (at, phase) = (mouse.at, Default::default());
-        later(
-          live.hovered(),
-          Event::Wheel {
-            at,
-            delta,
-            lines,
-            phase,
-            modifiers,
-          },
-        );
+        mouse.round += 1;
+        let mut steps = Vec::new();
+        if std::mem::take(&mut mouse.gliding) {
+          let rest = wheel(Point::default(), false, WheelPhase::MomentumEnded);
+          steps.push((rest, None));
+        }
+        match (pixels, lines) {
+          // A touchpad scroll is a gesture, from the first step until the fingers lift.
+          (Some(delta), _) if finger => {
+            let phase = match mouse.swipe {
+              Some(_) => WheelPhase::Changed,
+              None => WheelPhase::Began,
+            };
+            let time = mouse.stamp;
+            let swipe = mouse.swipe.get_or_insert_default();
+            swipe.push_back((time, delta));
+            if swipe.len() > 8 {
+              swipe.pop_front();
+            }
+            steps.push((wheel(delta, false, phase), Some(mouse.sent(time))));
+          }
+          (Some(delta), _) => steps.push((wheel(delta, false, WheelPhase::None), None)),
+          (None, Some(delta)) => steps.push((wheel(delta, true, WheelPhase::None), None)),
+          (None, None) => {}
+        }
+        if let Some(stop) = stopped
+          && let Some(swipe) = mouse.swipe.take()
+        {
+          steps.push((wheel(Point::default(), false, WheelPhase::Ended), None));
+          let speed = lift_speed(&swipe, stop);
+          if speed != Point::default() {
+            mouse.gliding = true;
+            momentum(self.me.clone(), mouse.round, speed, Instant::now(), 0.);
+          }
+        }
+        let calls = live.hovered();
+        for (step, sent) in steps {
+          later_at(calls, step, sent);
+        }
       }
       _ => {}
     }
@@ -1483,5 +1649,19 @@ impl Display for Client {
       activation.activate(token, window.surface());
     }
     Ok((window, atlas))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn fingers_throw_the_scroll_only_when_they_lift_in_motion() {
+    let steps: VecDeque<_> = (0..6).map(|i| (1000 + i * 10, point(0., -10.))).collect();
+    assert_eq!(lift_speed(&steps, 1050), point(0., -1000.));
+    assert_eq!(lift_speed(&steps, 1200), Point::default());
+    let slow: VecDeque<_> = (0..6).map(|i| (1000 + i * 10, point(0., -0.5))).collect();
+    assert_eq!(lift_speed(&slow, 1050), Point::default());
   }
 }

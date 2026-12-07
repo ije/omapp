@@ -1386,7 +1386,27 @@ impl Walk<'_> {
         rect.size.height,
       ])
     };
-    effect.transform.map(bits).hash(&mut hasher);
+    // The matrix in the space of the parent layer, so a layer that moves with its parent keeps its digest.
+    effect
+      .transform
+      .map(|mut m| {
+        let [x, y] = [base.x, base.y];
+        let w = m[3] * x + m[7] * y + m[15];
+        m[12] += m[0] * x + m[4] * y - x * w;
+        m[13] += m[1] * x + m[5] * y - y * w;
+        m[14] += m[2] * x + m[6] * y;
+        m[15] = w;
+        for column in m.as_chunks_mut::<4>().0.iter_mut().take(3) {
+          column[0] -= x * column[3];
+          column[1] -= y * column[3];
+        }
+        // Float error of the move must not change the digest.
+        for value in &mut m[12..15] {
+          *value = (*value * 256.).round();
+        }
+        bits(m)
+      })
+      .hash(&mut hasher);
     effect_hash(effect, rect, &mut hasher);
     (
       // A clip counts only where the layer reaches.

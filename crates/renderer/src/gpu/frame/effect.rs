@@ -1,5 +1,14 @@
 use super::*;
 
+// A layer that `draw_effect` drew: the composites of its shadow and content, and the textures that they read.
+pub(super) struct Drawn {
+  shadow: Option<Deferred>,
+  content: Deferred,
+  held: Vec<Target>,
+  // The part of the target that the content draws in, which a blend mode copies.
+  visible: [f32; 4],
+}
+
 impl RenderFrame {
   /// With `mirror`, samples outside `region` reflect into it, as backdrop-filter reads its backdrop.
   fn blur(
@@ -133,6 +142,13 @@ impl RenderFrame {
     self.composites.push(composite);
   }
 
+  fn hold(&mut self, depth: usize, texture: Target) {
+    if self.held.len() <= depth {
+      self.held.resize_with(depth + 1, Vec::new);
+    }
+    self.held[depth].push(texture);
+  }
+
   fn defer(&mut self, depth: usize, composite: Deferred) {
     if self.deferred.len() <= depth {
       self.deferred.resize_with(depth + 1, Vec::new);
@@ -140,28 +156,15 @@ impl RenderFrame {
     self.deferred[depth].push(composite);
   }
 
-  pub(super) fn record_effect(
-    &mut self,
-    scene: &Scene,
+  // The composite that a layer starts from, the spread of its blur, and the parts of the target that it can draw
+  // in: all of it, and what the damage region reaches.
+  fn effect_base(
+    &self,
     nested: &Nested,
+    effect: &EffectState,
     target: Target,
-    depth: usize,
-  ) {
-    let layer = &scene.layers[nested.layer];
-    let Some(effect) = layer.effect.as_ref() else {
-      return;
-    };
+  ) -> (Composite, f32, [[f32; 4]; 2]) {
     let mask = nested.clip.bounds;
-    let matrix = |matrix: &Option<[f32; 20]>, composite: &mut Composite| {
-      if let Some(m) = matrix {
-        composite.flags |= COMPOSITE_MATRIX;
-        composite.color_matrix = [
-          m[0], m[5], m[10], m[15], m[1], m[6], m[11], m[16], m[2], m[7], m[12], m[17], m[3], m[8],
-          m[13], m[18],
-        ];
-        composite.color_offset = [m[4], m[9], m[14], m[19]];
-      }
-    };
     let base = Composite {
       transform: IDENTITY,
       color_matrix: IDENTITY,
@@ -209,11 +212,24 @@ impl RenderFrame {
       }
       None => full,
     };
-    let [full, visible] = [full, visible].map(|rect| rect.to_array());
+    (base, spread, [full, visible].map(|rect| rect.to_array()))
+  }
 
-    let copies = self.copy && (effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal);
-    let blurs = effect.blur > 0.25 || effect.shadow.is_some_and(|(_, sigma, _)| sigma > 0.25);
-    if copies || blurs {
+  // Composites a nested layer into its target where it paints: its backdrop, then what `draw_effect` drew.
+  pub(super) fn place_effect(
+    &mut self,
+    scene: &Scene,
+    nested: &Nested,
+    target: Target,
+    depth: usize,
+    drawn: Option<Drawn>,
+  ) {
+    let Some(effect) = scene.layers[nested.layer].effect.as_ref() else {
+      return;
+    };
+    let (base, _, [_, visible]) = self.effect_base(nested, effect, target);
+    // A copy reads the target, so the composites before it go first.
+    if self.copy && (effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal) {
       self.flush(target, depth);
     }
     // A backdrop with no blur and no color change draws its backdrop again as it is.
@@ -249,15 +265,62 @@ impl RenderFrame {
       self.release(src);
     }
 
-    let Some(content) = layer.bounds else {
+    let Some(Drawn {
+      shadow,
+      content: (src, mask, mut composite),
+      held,
+      visible,
+    }) = drawn
+    else {
       return;
     };
+    if let Some(shadow) = shadow {
+      self.defer(depth, shadow);
+    }
+    for texture in held {
+      self.hold(depth, texture);
+    }
+    let backdrop = (effect.blend_mode != BlendMode::Normal && self.copy)
+      .then(|| self.region(nested.bounds, visible))
+      .flatten();
+    let Some(region) = backdrop else {
+      self.defer(depth, (src, mask, composite));
+      return;
+    };
+    let backdrop = self.acquire(region, 1);
+    self.commands.push(Command::Copy {
+      src: target,
+      dst: backdrop,
+      region,
+    });
+    composite.flags |= COMPOSITE_BLEND;
+    composite.backdrop_rect = self.rect(backdrop);
+    self.composite(target, src, mask, Some(backdrop), composite);
+    self.release(backdrop);
+  }
+
+  // Draws the content of a nested layer into a texture of its own. It doesn't read the target, so it draws
+  // before the pass of the target and doesn't end it. `place_effect` composites it.
+  pub(super) fn draw_effect(
+    &mut self,
+    scene: &Scene,
+    nested: &Nested,
+    target: Target,
+    depth: usize,
+  ) -> Option<Drawn> {
+    let layer = &scene.layers[nested.layer];
+    let effect = layer.effect.as_ref()?;
+    let mask = nested.clip.bounds;
+    let (base, spread, [full, visible]) = self.effect_base(nested, effect, target);
+    let copies = self.copy && (effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal);
+    let blurs = effect.blur > 0.25 || effect.shadow.is_some_and(|(_, sigma, _)| sigma > 0.25);
+    let content = layer.bounds?;
     // Without text, a text mask hides all.
     if effect
       .text_mask
       .is_some_and(|text| scene.layers[text].bounds.is_none())
     {
-      return;
+      return None;
     }
     let (w, h) = (self.window[0] as f32, self.window[1] as f32);
     // The region of a transformed layer is in its own space: the visible part mapped back through the
@@ -267,23 +330,37 @@ impl RenderFrame {
     let content = content.outset(spread);
     let [reach, around] = match &effect.transform {
       Some(transform) => {
-        let [x, y, width, height] = visible;
         let back = invert(&plane_of(transform));
-        let seen = back.and_then(|m| {
-          [
-            [x, y],
-            [x + width, y],
-            [x, y + height],
-            [x + width, y + height],
-          ]
-          .into_iter()
-          .try_fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |at, [x, y]| {
-            let [u, v, q] = [0, 1, 2].map(|row| m[row] * x + m[3 + row] * y + m[6 + row]);
-            (q > 1e-6).then(|| {
-              let [u, v] = [u / q, v / q];
-              [at[0].min(u), at[1].min(v), at[2].max(u), at[3].max(v)]
+        let back = |[x, y, width, height]: [f32; 4]| {
+          back.and_then(|m| {
+            [
+              [x, y],
+              [x + width, y],
+              [x, y + height],
+              [x + width, y + height],
+            ]
+            .into_iter()
+            .try_fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |at, [x, y]| {
+              let [u, v, q] = [0, 1, 2].map(|row| m[row] * x + m[3 + row] * y + m[6 + row]);
+              (q > 1e-6).then(|| {
+                let [u, v] = [u / q, v / q];
+                [at[0].min(u), at[1].min(v), at[2].max(u), at[3].max(v)]
+              })
             })
           })
+        };
+        let seen = back(visible);
+        // A room that the cache can't hold stays inside the clip, which moves with the layer in a scroll. It
+        // grows in cells, so it keeps its pixels while the window cuts the clip.
+        let clipped = back(mask.to_array()).map(|[left, top, right, bottom]| {
+          let step = 2. * CUT_STEP;
+          let [x, y] = [content.origin.x, content.origin.y];
+          [
+            ((left - x) / step).floor() * step + x,
+            ((top - y) / step).floor() * step + y,
+            ((right - x) / step).ceil() * step + x,
+            ((bottom - y) / step).ceil() * step + y,
+          ]
         });
         let room = match seen {
           Some([left, top, right, bottom]) => {
@@ -298,7 +375,14 @@ impl RenderFrame {
               [from.max(mid - 2. * step), to.min(mid + 2. * step)]
             };
             let ([x0, x1], [y0, y1]) = (span(left, right, w), span(top, bottom, h));
-            [x0, y0, x1 - x0, y1 - y0]
+            let fits = self.fits([x1 - x0, y1 - y0].map(|side| side as u32 + 2));
+            let [x0, y0, x1, y1] = match clipped {
+              Some([left, top, right, bottom]) if !fits => {
+                [x0.max(left), y0.max(top), x1.min(right), y1.min(bottom)]
+              }
+              _ => [x0, y0, x1, y1],
+            };
+            [x0, y0, (x1 - x0).max(0.), (y1 - y0).max(0.)]
           }
           None => [-w, -h, 3. * w, 3. * h],
         };
@@ -317,9 +401,7 @@ impl RenderFrame {
         [visible, [x0, y0, x1 - x0, y1 - y0]]
       }
     };
-    let Some(whole_region) = self.region(content, around) else {
-      return;
-    };
+    let whole_region = self.region(content, around)?;
     // A layer that draws as in an earlier frame takes the pixels of then. One that draws the same in
     // two frames keeps them.
     let digest = (scene.digests.get(nested.layer).copied())
@@ -341,15 +423,22 @@ impl RenderFrame {
     });
     let cached = key.and_then(|key| self.reuse(key, border(whole_region)));
     let count = self.count;
+    // A layer that the cache can't hold draws only what shows.
+    let room = border(whole_region).map(|side| side.max(1) as u32);
     let seen = cached.is_none()
-      && key.is_some_and(|key| (self.seen.insert(key, count)).is_some_and(|seen| seen != count));
+      && self.fits([room[2], room[3]])
+      && key.is_some_and(|key| {
+        let seen = self.seen.insert(key, count);
+        self.seen_before.push((key, seen));
+        seen.is_some_and(|seen| seen != count)
+      });
     // A layer that changed draws only what the damage region reaches, and isn't kept.
     let (region, key, visible) = match cached.is_some() || seen {
       true => (whole_region, key, full),
       false => match self.region(content, reach) {
         Some(region) if region == whole_region => (region, key, full),
         Some(region) => (region, None, visible),
-        None => return,
+        None => return None,
       },
     };
     let bordered = border(region);
@@ -357,11 +446,8 @@ impl RenderFrame {
     let whole =
       Some(region) == self.region(content, [f32::MIN, f32::MIN, f32::INFINITY, f32::INFINITY]);
     let tile = (cached.is_none() && !seen && !copies && !blurs && whole)
-      .then(|| self.tile(region, target, depth))
+      .then(|| self.tile(region, depth))
       .flatten();
-    if tile.is_none() {
-      self.flush(target, depth);
-    }
     let text = effect.text_mask.map(|text| {
       let texture = self.acquire(region, 1);
       self.record_layer(scene, text, texture, true, depth + 1);
@@ -416,7 +502,8 @@ impl RenderFrame {
         .zip(digest)
         .map(|(key, digest)| (crate::gpu::scene::mix(key, kind), digest, keeps))
     };
-    if let Some((offset, sigma, color)) = effect.shadow {
+    let mut held = Vec::new();
+    let shadow = effect.shadow.map(|(offset, sigma, color)| {
       let (src, left) = if sigma > 0.25 {
         self.blurred(texture, region, sigma, false, kept(1))
       } else {
@@ -439,51 +526,43 @@ impl RenderFrame {
         region_rect[3],
       ];
       composite.source_rect = self.rect(src);
-      if tile.is_some() {
-        self.defer(depth, (src, mask_texture, composite));
-      } else {
-        self.composite(target, src, mask_texture, None, composite);
-      }
       if src != texture {
-        self.release(src);
+        held.push(src);
       }
-    }
+      (src, mask_texture, composite)
+    });
 
     let (src, sigma) = if effect.blur > 0.25 {
       self.blurred(texture, region, effect.blur, true, kept(2))
     } else {
       (texture, 0.)
     };
-    let backdrop = (effect.blend_mode != BlendMode::Normal && self.copy)
-      .then(|| self.region(nested.bounds, visible))
-      .flatten()
-      .map(|region| {
-        let copy = self.acquire(region, 1);
-        self.commands.push(Command::Copy {
-          src: target,
-          dst: copy,
-          region,
-        });
-        copy
-      });
     let mut composite = base;
     matrix(&effect.color_matrix, &mut composite);
     composite.blur = sigma;
     composite.bounds = region_rect;
     composite.blend = effect.blend_mode as u32;
     composite.source_rect = self.rect(src);
-    if let Some(backdrop) = backdrop {
-      composite.flags |= COMPOSITE_BLEND;
-      composite.backdrop_rect = self.rect(backdrop);
+    // Tiles stay in their shelf.
+    if tile.is_none() {
+      held.extend([Some(src), text].into_iter().flatten());
     }
-    if tile.is_some() {
-      self.defer(depth, (src, mask_texture, composite));
-      return;
-    }
-    self.composite(target, src, mask_texture, backdrop, composite);
-    self.release(src);
-    for texture in [backdrop, text].into_iter().flatten() {
-      self.release(texture);
-    }
+    Some(Drawn {
+      shadow,
+      content: (src, mask_texture, composite),
+      held,
+      visible,
+    })
+  }
+}
+
+fn matrix(matrix: &Option<[f32; 20]>, composite: &mut Composite) {
+  if let Some(m) = matrix {
+    composite.flags |= COMPOSITE_MATRIX;
+    composite.color_matrix = [
+      m[0], m[5], m[10], m[15], m[1], m[6], m[11], m[16], m[2], m[7], m[12], m[17], m[3], m[8],
+      m[13], m[18],
+    ];
+    composite.color_offset = [m[4], m[9], m[14], m[19]];
   }
 }
