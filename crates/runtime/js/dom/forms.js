@@ -1318,3 +1318,20 @@ class HTMLFormElement extends HTMLElement {
     }
   }
 }
+// As in browsers, a form gives its controls by index, `id` and `name`, but its real properties win.
+// Warning: names that start with `_` are internal fields of the wrapper, so they give no control.
+{
+  const real = Object.create(Object.getPrototypeOf(HTMLFormElement.prototype));
+  Object.setPrototypeOf(
+    HTMLFormElement.prototype,
+    new Proxy(real, {
+      get(target, key, receiver) {
+        if (typeof key === 'symbol' || key in target || key[0] === '_' || !Object.hasOwn(receiver, '_m'))
+          return Reflect.get(target, key, receiver);
+        return String(key >>> 0) === key
+          ? receiver.elements[key]
+          : (receiver.elements.namedItem(key) ?? undefined);
+      }
+    })
+  );
+}

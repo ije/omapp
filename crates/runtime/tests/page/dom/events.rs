@@ -1233,6 +1233,8 @@ fn form_controls_like_chrome() {
     r#"
         const f = document.getElementById('f'), input = type => Object.assign(document.createElement('input'), { type });
         check('radio node lists', () => f.elements.r instanceof RadioNodeList && f.elements.r.value === 'y' && f.elements.a.length === 2 && (f.elements.r.value = 'x', f.elements.r[0].checked));
+        check('named access', () => f.r instanceof RadioNodeList && f.r.length === 2 && f[0] === f.elements[0] && f[3] === f.elements.a[1] && f[4] === undefined && f.missing === undefined && f instanceof HTMLFormElement && f instanceof HTMLElement);
+        check('named access keeps real properties', () => { const x = document.createElement('form'); x.innerHTML = '<input name=action><input name=length><input id=submit><input name=item>'; return typeof x.action === 'string' && x.length === 4 && typeof x.submit === 'function' && x.item === x.elements[3] && (x.extra = 1, x.extra === 1); });
         check('form fields', () => f.autocomplete === 'on' && f.encoding === 'application/x-www-form-urlencoded' && f.acceptCharset === '');
         const n = input('number'); n.value = '5'; n.step = '3'; n.stepUp(); const up = n.value; n.stepDown(2);
         check('number steps', () => up === '6' && n.value === '0' && (n.valueAsNumber = 2.5, n.value === '2.5') && (n.value = '', Number.isNaN(n.valueAsNumber)));
