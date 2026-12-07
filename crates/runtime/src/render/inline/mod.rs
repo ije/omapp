@@ -917,7 +917,9 @@ fn inline_pseudo(
   let content = inline_content(pseudo, &styles.values[id])?;
   let display = pseudo.display().unwrap_or(Display::Inline);
   let units = &styles.lengths[id];
+  // Images of the content lay out as boxes in it.
   let boxed = display != Display::Inline
+    || crate::css::value::image::holds_image(content)
     || [PADDING, MARGIN]
       .iter()
       .any(|edges| units.edges(pseudo, *edges, 0.) != [0.; 4])

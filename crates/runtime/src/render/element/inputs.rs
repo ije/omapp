@@ -433,6 +433,11 @@ impl<'a, M: Observe> Inputs<'_, 'a, M> {
     )
   }
 
+  pub(super) fn naturals(&self) -> M::Output<usize> {
+    let value = self.build.view.naturals.borrow().len();
+    self.mode.read(Query::Naturals, || 0, hashed(value), value)
+  }
+
   pub(super) fn theme(&self) -> M::Output<u32> {
     let value = crate::native::theme_state() & 1;
     self.mode.read(Query::Theme, || 0, hashed(value), value)
@@ -592,6 +597,7 @@ impl<'a> Build<'a> {
       Query::Value(node) => input.value(node as usize),
       Query::Viewport => input.viewport(),
       Query::Theme => input.theme(),
+      Query::Naturals => input.naturals(),
       Query::LineBase(node) => input.line_base(node as usize),
       Query::Definite(node) => input.definite(node as usize, parent(node as usize)),
       Query::Shrinks(node) => input.shrinks(node as usize),
