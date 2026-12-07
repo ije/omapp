@@ -505,7 +505,7 @@ globalThis.__omappWeb = (call, codec, node) => {
     if (input instanceof Blob) { blob = input; type = input.type; }
     else if (input instanceof FormData) {
       const boundary = '----apps-' + crypto.randomUUID(), parts = [];
-      const escape = value => value.replace(/\r?\n|\r/g, '\r\n').replace(/[\r\n"]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      const escape = value => value.replace(/\r?\n|\r/g, '\r\n').replace(/[\r\n"]/g, c => ({ '\r': '%0D', '\n': '%0A', '"': '%22' })[c]);
       for (const [name, value] of input) {
         parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${escape(name)}"`);
         if (value instanceof File) parts.push(`; filename="${escape(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`, value, '\r\n');
@@ -562,9 +562,35 @@ globalThis.__omappWeb = (call, codec, node) => {
     async json() { return JSON.parse(await this.text()); }
     async blob() { return adopt(await consume(this), this.headers.get('content-type') ?? ''); }
     async formData() {
-      const type = this.headers.get('content-type') ?? '';
-      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(type)) throw new DOMException('Only URL-encoded form responses are supported', 'NotSupportedError');
-      const result = new FormData(); for (const [name, value] of new URLSearchParams(await this.text())) result.append(name, value); return result;
+      const type = this.headers.get('content-type') ?? '', result = new FormData();
+      if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(await this.text())) result.append(name, value); return result; }
+      const boundary = /^\s*multipart\/form-data\s*;(?:.*;)?\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type);
+      if (!boundary) { await consume(this, undefined, false); throw new TypeError('The body is not form data'); }
+      const data = await consume(this, undefined, false), decoder = new TextDecoder(), invalid = () => new TypeError('Invalid multipart/form-data body');
+      const delimiter = new TextEncoder().encode('\r\n--' + (boundary[1] ?? boundary[2])), crlf = new Uint8Array([13, 10, 13, 10]);
+      const find = (pattern, from) => {
+        for (let at = data.indexOf(pattern[0], from); at >= 0 && at <= data.length - pattern.length; at = data.indexOf(pattern[0], at + 1)) {
+          let i = 1; while (i < pattern.length && data[at + i] === pattern[i]) i++;
+          if (i === pattern.length) return at;
+        }
+        return -1;
+      };
+      // As in Chrome, a preamble before the first delimiter is skipped.
+      const first = find(delimiter.subarray(2), 0) === 0 ? 0 : find(delimiter, 0) + 2;
+      if (first < 2 && first !== 0) throw invalid();
+      const unescape = value => value.replace(/%(0A|0D|22)/gi, code => String.fromCharCode(parseInt(code.slice(1), 16)));
+      for (let at = first + delimiter.length - 2; ;) {
+        if (data[at] === 45 && data[at + 1] === 45) return result;
+        if (data[at] !== 13 || data[at + 1] !== 10) throw invalid();
+        const head = find(crlf, at), end = head < 0 ? -1 : find(delimiter, head + 2);
+        if (end < 0) throw invalid();
+        const headers = decoder.decode(data.subarray(at + 2, head)), disposition = /^content-disposition:\s*form-data\s*(;.*)$/im.exec(headers)?.[1] ?? '';
+        const name = /;\s*name="([^"]*)"/i.exec(disposition)?.[1], filename = /;\s*filename="([^"]*)"/i.exec(disposition)?.[1], body = data.subarray(head + 4, Math.max(head + 4, end));
+        if (name === undefined) throw invalid();
+        if (filename === undefined) result.append(unescape(name), decoder.decode(body));
+        else result.append(unescape(name), new File([body], unescape(filename), { type: /^content-type:\s*(.*?)\s*$/im.exec(headers)?.[1] ?? 'text/plain' }));
+        at = end + delimiter.length;
+      }
     }
   }
   class Request extends Body {
