@@ -614,6 +614,28 @@ for (const tag of ['a', 'area', 'link'])
 load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
 globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis.frames = globalThis;
+let windowName = '';
+Object.defineProperties(globalThis, {
+  isSecureContext: { value: true, enumerable: true, configurable: true },
+  origin: {
+    get: () => location.origin,
+    set: value => Object.defineProperty(globalThis, 'origin', { value, writable: true, enumerable: true, configurable: true }),
+    enumerable: true,
+    configurable: true
+  },
+  name: {
+    get: () => windowName,
+    set: value => void (windowName = String(value)),
+    enumerable: true,
+    configurable: true
+  },
+  closed: { get: () => false, enumerable: true, configurable: true },
+  opener: { value: null, writable: true, enumerable: true, configurable: true }
+});
+for (const name of ['focus', 'blur', 'print', 'stop']) globalThis[name] = { [name]() {} }[name];
+globalThis.close = function close() {
+  call('dom.open', 'close', 0);
+};
 selection = new Selection();
 attachDeclarative();
 for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])

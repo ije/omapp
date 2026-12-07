@@ -798,6 +798,8 @@
     if (!opener) return 'null';
     if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch { return 'null'; }
     if (kind === 'webview') { const [, op, guestId, data] = args; try { return JSON.stringify(webview(opener, op, guestId, data) ?? null); } catch (error) { hooks.report(error); return 'null'; } }
+    // `close` of id 0 is `window.close()` of the page itself. It waits for a task, so the page gets its answer first.
+    if (kind === 'close' && url === 0) { setTimeout(() => opener.isDestroyed() || opener.close()); return 'true'; }
     if (kind !== 'open') { const child = windows.get(url), own = states.get(child)?.opener === id; if (own && kind === 'close') child.close(); return JSON.stringify(!own); }
     const page = pages.get(opener.webContents), details = { url, frameName, features, disposition, referrer: { url: page.url, policy: 'strict-origin-when-cross-origin' }, postBody: undefined };
     try {

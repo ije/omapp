@@ -501,9 +501,9 @@ fn bitmaps_and_canvases_move_between_threads() {
 fn bitmaps_free_their_pixels() {
   let (host, engine, result) = offscreen_page(
     r#"
-        globalThis.closed = await createImageBitmap(new ImageData(1, 1));
-        globalThis.closedId = closed._id;
-        closed.close();
+        globalThis.freed = await createImageBitmap(new ImageData(1, 1));
+        globalThis.closedId = freed._id;
+        freed.close();
     "#,
   );
   assert_eq!(result, "ok");

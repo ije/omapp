@@ -957,6 +957,44 @@ fn window_open_asks_the_open_handler() {
 }
 
 #[test]
+fn window_close_of_a_page_closes_its_window() {
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::write(dir.path().join("index.html"), "<body>page</body>").unwrap();
+  let code = r#"
+        globalThis.log = [];
+        __omapp.app.whenReady().then(() => {
+            globalThis.win = new __omapp.BrowserWindow();
+            win.on('close', event => { log.push('close'); if (log.length === 1) event.preventDefault(); });
+            win.on('closed', () => log.push('closed'));
+            win.loadFile('index.html');
+        });
+    "#;
+  let mut desktop = app(code, &[], dir.path().to_path_buf());
+  let renderer = desktop.views[&1].renderer.clone().unwrap();
+  for _ in 0..2 {
+    assert_eq!(
+      renderer
+        .eval("close(); [closed, opener, isSecureContext].join()", "test")
+        .unwrap(),
+      "false,,true"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let count = desktop.js().eval("log.length", "test").unwrap();
+    while desktop.js().eval("log.length", "test").unwrap() == count {
+      assert!(std::time::Instant::now() < deadline);
+      desktop.js().tick().unwrap();
+      desktop.pump(None, None).unwrap();
+    }
+  }
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    desktop.js().eval("log.join()", "test").unwrap(),
+    "close,close,closed"
+  );
+  assert!(!desktop.views.contains_key(&1));
+}
+
+#[test]
 fn dialogs_of_main_and_pages_show_a_message_box() {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();

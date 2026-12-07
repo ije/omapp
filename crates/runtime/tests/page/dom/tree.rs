@@ -893,3 +893,17 @@ fn form_states_restyle_with_the_order_of_the_tree() {
         "#,
   );
 }
+
+#[test]
+fn window_has_its_secure_context_name_and_no_op_methods() {
+  checked_page(
+    "<body></body>",
+    r#"
+      check('secure', () => isSecureContext === true && window.isSecureContext && typeof crypto.randomUUID() === 'string' && typeof crypto.subtle.digest === 'function');
+      check('origin', () => origin === location.origin);
+      check('name', () => { name = 5; return name === '5' && window.name === '5'; });
+      check('closed and opener', () => closed === false && opener === null);
+      check('no-op methods', () => ['focus', 'blur', 'print', 'stop', 'close'].every(key => typeof window[key] === 'function' && window[key].name === key) && focus() === undefined && blur() === undefined && print() === undefined && stop() === undefined);
+    "#,
+  );
+}
