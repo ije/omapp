@@ -243,7 +243,10 @@ pub(crate) fn element(
     if record.culled == [false; 2]
       && !build.grid_parent
       && float_side(&build.styles.values[id]).is_none()
-      && let Some(zone) = build.zone.as_ref().filter(|zone| !zone.reshaped)
+      && let Some(zone) = build
+        .zone
+        .as_ref()
+        .filter(|zone| !zone.reshaped && !zone.opening)
     {
       let margin = build.styles.lengths[id].viewport[1];
       let reach = build.view.reach.borrow().get(id).copied();

@@ -559,6 +559,7 @@ impl ViewState {
         bottom: height + moved,
         clips: Vec::new(),
         resized: dom.layout.cull.resized,
+        opening: dom.layout.cull.opening,
         since: dom.layout.cull.since,
       })
     });
