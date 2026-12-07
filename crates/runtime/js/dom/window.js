@@ -390,6 +390,7 @@ for (const tag of ['a', 'area', 'link'])
     ])
   );
   define('iframe', 'name allow srcdoc', string);
+  define('details', 'name', string);
   define('iframe', 'allowFullscreen', boolean);
   // `draggable`, `spellcheck` and `translate` are true/false keywords with defaults that depend on the element.
   Object.defineProperties(HTMLElement.prototype, {

@@ -907,3 +907,30 @@ fn window_has_its_secure_context_name_and_no_op_methods() {
     "#,
   );
 }
+
+#[test]
+fn details_with_a_name_make_an_exclusive_group() {
+  checked_page(
+    "<body><details name=g id=a open></details><details name=g id=b open></details><details name=g id=c></details><details id=d open></details></body>",
+    r#"
+      const $ = id => document.getElementById(id), opened = () => [...document.querySelectorAll('details')].filter(d => d.open).map(d => d.id).join();
+      check('parse keeps the first open', () => opened() === 'a,d');
+      $('c').open = true;
+      check('open closes the others', () => opened() === 'c,d');
+      const e = document.createElement('details'); e.name = 'g'; e.open = true; e.id = 'e';
+      document.body.append(e);
+      check('insert closes the new one', () => opened() === 'c,d' && !e.open);
+      const wrap = document.createElement('div'); wrap.innerHTML = '<details name=g id=f open></details>';
+      document.body.append(wrap);
+      check('insert of a subtree', () => opened() === 'c,d');
+      $('d').name = 'g';
+      check('name change closes the element', () => opened() === 'c');
+      const host = document.createElement('div'); document.body.append(host);
+      host.attachShadow({ mode: 'open' }).innerHTML = '<details name=g open></details>';
+      check('other trees are other groups', () => host.shadowRoot.firstChild.open && $('c').open);
+      $('a').open = true; $('a').name = '';
+      $('c').open = true;
+      check('an empty name is no group', () => opened() === 'a,c');
+    "#,
+  );
+}

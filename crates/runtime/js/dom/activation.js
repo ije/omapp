@@ -111,6 +111,27 @@ const selectors = (name, id, selector, first) => {
   }
 };
 const toggles = new Map();
+// The count of `<details>` with a `name` that the page ever had. Without them, inserts check no groups.
+let namedDetails = 0;
+// As in browsers, one `<details>` of a name group is open: open `element` closes the others with its name in its
+// tree, or, with `self`, a newly open or inserted `element` closes when another one is open. `skip` has the
+// elements that the parser has not inserted yet.
+const exclusive = (element, self, skip) => {
+  const rec = element._m,
+    name = rec.attrs.get('name');
+  if (!name || !rec.attrs.has('open') || element.namespaceURI !== XHTML) return;
+  const open = all(
+    element.getRootNode()._m,
+    other =>
+      other.tag === 'details' &&
+      other !== rec &&
+      other.attrs.has('open') &&
+      other.attrs.get('name') === name &&
+      !skip?.has(other)
+  );
+  if (self) open.length && element.removeAttribute('open');
+  else for (const other of open) other.removeAttribute('open');
+};
 const validated =
   /^(required|pattern|min|max|step|maxlength|minlength|type|multiple|size|value|name|selected|form)$/;
 const attributeChanged = (element, name, oldValue, value) => {
@@ -161,6 +182,9 @@ const attributeChanged = (element, name, oldValue, value) => {
     if (faces)
       if (element._face) faceChanged(element);
       else if (element.localName === 'fieldset') reactions(element._m, 'formDisabledCallback');
+  } else if (name === 'name' && element.localName === 'details') {
+    if (value) namedDetails++;
+    exclusive(element, true);
   } else if (validated.test(name)) {
     if (name === 'form' && element._face) faceChanged(element);
     revalidate(element.localName === 'option' ? element.select : element);
@@ -176,6 +200,7 @@ const attributeChanged = (element, name, oldValue, value) => {
         }
     }
   } else if (name === 'open' && element.localName === 'details' && (oldValue === null) !== (value === null)) {
+    if (namedDetails && value !== null) exclusive(element, false);
     const pending = toggles.get(element),
       newState = value === null ? 'closed' : 'open';
     if (pending) pending.newState = newState;
