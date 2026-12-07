@@ -4874,3 +4874,34 @@ fn content_width_limits_follow_changes_to_grid_tracks_like_chrome() {
   assert!(text.contains("BEFORE 147,147,170,103"), "{text}");
   assert!(text.contains("AFTER 207,207,230,43"), "{text}");
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn old_webkit_boxes_lay_out_like_chrome() {
+  let (text, rects) = picture_rects(
+    "box.html",
+    "<body style='margin:0;font:10px/10px Arial'><style>.w{width:300px} .w div div{width:50px;height:10px}</style>\
+         <div class=w><div style='display:-webkit-box;-webkit-box-pack:center;-webkit-box-align:center;height:50px'><div id=c1></div><div id=c2 style='height:20px'></div></div></div>\
+         <div class=w><div style='display:-webkit-box'><div id=f1 style='-webkit-box-flex:1'></div><div id=f2 style='-webkit-box-flex:2'></div><div id=f3></div></div></div>\
+         <div class=w><div style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-box-direction:reverse;height:100px'><div id=v1></div><div id=v2 style='height:20px'></div></div></div>\
+         <div class=w><div style='display:-webkit-box;-webkit-box-pack:end'><div id=o1 style='-webkit-box-ordinal-group:2'></div><div id=o2></div><div id=o3 style='width:400px;flex-shrink:1'></div></div></div>\
+         <div class=w><div id=l style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:30px'>aa bb cc dd ee ff</div></div></body>",
+  );
+  for (id, chrome) in [
+    ("c1", "100,20,50,10"),
+    ("c2", "150,15,50,20"),
+    ("f1", "0,0,100,10"),
+    ("f2", "100,0,150,10"),
+    ("f3", "250,0,50,10"),
+    ("v2", "0,0,50,20"),
+    ("v1", "0,20,50,10"),
+    // The items don't shrink, and the box packs them at its end, so they overflow at its start.
+    ("o2", "-200,0,50,10"),
+    ("o3", "-150,0,400,10"),
+    ("o1", "250,0,50,10"),
+    ("l", "0,0,30,20"),
+  ] {
+    assert_eq!(rects[id], chrome, "{id}: {text}");
+  }
+  assert!(text.contains("RECTS"));
+}

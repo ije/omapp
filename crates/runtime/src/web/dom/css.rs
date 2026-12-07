@@ -805,9 +805,10 @@ pub(super) fn computed(
       };
     }
     match (&*name, value.as_str()) {
-      ("display", _) if pseudo.is_empty() => {
-        display(&styles, id).map_or(value, |display| display.as_str().to_owned())
-      }
+      ("display", _) if pseudo.is_empty() => match style.get(Prop::INTERNAL_BOX) {
+        Some(old) => old.to_owned(),
+        None => display(&styles, id).map_or(value, |display| display.as_str().to_owned()),
+      },
       ("gap" | "row-gap" | "column-gap", _) if style::table_box(style::role(&styles, id)) => {
         "normal".to_owned()
       }

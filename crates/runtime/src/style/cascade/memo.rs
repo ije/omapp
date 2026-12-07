@@ -38,8 +38,7 @@ impl Inputs {
     font: FontUnits,
     root: FontUnits,
     role: u16,
-    item: bool,
-    table_item: bool,
+    [item, table_item, box_item]: [bool; 3],
   ) -> Self {
     let mut units = [0; 16];
     units[..8].copy_from_slice(&font.bits());
@@ -48,8 +47,12 @@ impl Inputs {
       parent: None,
       full_parent: false,
       units,
-      // A table and a grid have the same internal display but blockify their children differently.
-      display_context: role << 2 | u16::from(item) << 1 | u16::from(table_item),
+      // A table and a grid have the same internal display but blockify their children differently, and so do a
+      // flex box and an old `-webkit-box`.
+      display_context: role << 3
+        | u16::from(box_item) << 2
+        | u16::from(item) << 1
+        | u16::from(table_item),
     }
   }
 

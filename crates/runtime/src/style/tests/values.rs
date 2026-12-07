@@ -710,7 +710,9 @@ fn invalid_declarations_are_dropped_at_parse_time() {
     ("#b", "display", Some("flex")),
     ("#b", "padding-left", Some("5px")),
     ("#b", "color", Some("green")),
-    ("#c", "display", Some("-webkit-box")),
+    // An old flexible box lays out as a flex box, and keeps its display for `getComputedStyle()`.
+    ("#c", "display", Some("flex")),
+    ("#c", "-internal-box", Some("-webkit-box")),
     ("#c", "outline-width", Some("5px")),
     ("#c", "color", Some("red")),
     ("#c", "--raw", Some("not a color")),

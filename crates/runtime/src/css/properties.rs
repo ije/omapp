@@ -41,6 +41,8 @@ fn known(name: &str) -> Option<Prop> {
 // parser check values against.
 props! {
     CANVAS_CONTENT "-canvas-content" inherited "fallback|drawable",
+    // The old `display` of a `-webkit-box`, which lays out as a flex box.
+    INTERNAL_BOX "-internal-box",
     // The `writing-mode` of a box that starts vertical lines. The boxes in it lay out in its turned frame.
     INTERNAL_LINES "-internal-lines",
     // Set by blockification on an out-of-flow box that was inline-level, whose static place is then in its line.
@@ -69,7 +71,12 @@ props! {
     WEBKIT_APPEARANCE "-webkit-appearance",
     WEBKIT_BACKDROP_FILTER "-webkit-backdrop-filter" "none|[blur(|brightness(|contrast(|drop-shadow(|grayscale(|hue-rotate(|invert(|opacity(|saturate(|sepia(|url(]+",
     WEBKIT_BACKGROUND_CLIP "-webkit-background-clip" "[border-box|padding-box|content-box|text]#",
+    WEBKIT_BOX_ALIGN "-webkit-box-align" "stretch|start|end|center|baseline",
+    WEBKIT_BOX_DIRECTION "-webkit-box-direction" inherited "normal|reverse",
+    WEBKIT_BOX_FLEX "-webkit-box-flex" "<number>",
+    WEBKIT_BOX_ORDINAL_GROUP "-webkit-box-ordinal-group" "<integer>",
     WEBKIT_BOX_ORIENT "-webkit-box-orient" "horizontal|vertical|inline-axis|block-axis",
+    WEBKIT_BOX_PACK "-webkit-box-pack" "start|end|center|justify",
     WEBKIT_CLIP_PATH "-webkit-clip-path" "*",
     WEBKIT_FILTER "-webkit-filter" "none|[blur(|brightness(|contrast(|drop-shadow(|grayscale(|hue-rotate(|invert(|opacity(|saturate(|sepia(|url(]+",
     WEBKIT_FONT_SMOOTHING "-webkit-font-smoothing" inherited "auto|none|antialiased|subpixel-antialiased",
