@@ -36,7 +36,9 @@ impl Tree {
       || self.unbounded == 0
         && !matches!(slot.kind, Kind::Layers(_))
         && slot.reach.is_some_and(|reach| {
-          !reach.intersects(escaped.unwrap_or_else(|| window.content_mask()).bounds)
+          // An empty mask shows nothing, also where it lies inside the reach.
+          let mask = escaped.unwrap_or_else(|| window.content_mask()).bounds;
+          mask.is_empty() || !reach.intersects(mask)
         })
     {
       if slot.listed == listed {

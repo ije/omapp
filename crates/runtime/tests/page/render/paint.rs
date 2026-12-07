@@ -277,6 +277,56 @@ fn scrolled_copies_follow_offsets_outlines_and_moving_interest_areas() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn scrolls_outside_the_interest_area_shift_their_boxes() {
+  // #s is below the interest area of the page, so its content has an empty clip. Its transformed rows, as in a
+  // virtual list, keep it from becoming a spacer. Each step scrolls it and reads the geometry of a row, like the
+  // scroll handler of a virtual list. Debug builds check each shifted prepaint against a fresh one.
+  let rows = (0..40)
+    .map(|index| {
+      format!(
+        "<div id=r{index} class=r style='transform:translateY({}px)'>row {index}</div>",
+        index * 40
+      )
+    })
+    .collect::<String>();
+  let text = run_hidden(
+    r#"
+        console.log('LAYOUT_COUNTS');
+        await load('rows.html');
+        await win.webContents.capturePage();
+        for (let step = 1; step <= 12; step++) {
+            const top = await run(`(() => { document.getElementById('s').scrollTop = ${step * 30}; return document.getElementById('r5').getBoundingClientRect().top })()`);
+            if (top !== 1700 - step * 30) fail('row at ' + top + ' after step ' + step);
+            await win.webContents.capturePage();
+        }
+        await run('scrollTo(0, 1400)');
+        await win.webContents.capturePage();
+        // Bitmaps are BGRA. Row 11, a blue one, is at 205px.
+        const pixel = (await win.webContents.capturePage({x: 20, y: 205, width: 1, height: 1})).toBitmap();
+        if (pixel[0] < 200 || pixel[2] > 60) fail('row 11 is not drawn: ' + Array.from(pixel.slice(0, 4)));
+        "#,
+    &[(
+      "rows.html",
+      &format!(
+        "<body style='margin:0;height:3000px'><style>#b{{position:relative;height:1600px}}\
+         .r{{position:absolute;left:0;right:0;height:40px}}.r:nth-child(even){{background:#00f}}</style>\
+         <div style='height:1500px'></div><div id=s style='width:200px;height:200px;overflow:auto'>\
+         <div id=b>{rows}</div></div></body>"
+      ),
+    )],
+  );
+  // Only debug builds count the work.
+  if cfg!(debug_assertions) {
+    let shifts = (text.lines())
+      .filter_map(|line| line.split(" Shifts=").nth(1))
+      .filter_map(|rest| rest.split(' ').next()?.parse::<u32>().ok())
+      .sum::<u32>();
+    assert!(shifts > 0, "{text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn shifted_boxes_keep_the_viewports_of_the_scrolls_in_them() {
   // Each second step paints #b again while the box around the scroll in it shifts. In the next step #b
   // shifts, and the regions of the rows must keep the viewport of the scroll. Debug builds check each shifted

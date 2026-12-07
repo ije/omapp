@@ -32,7 +32,7 @@ impl Window {
       && !self.atlas.evicted()
       && self.text_system.generation() == self.generation
       && self.live.pass.is_some()
-      && self.scene.last_pass == self.live.pass
+      && self.scene.source() == self.live.pass
   }
 
   // Returns the pass, and the pass whose spans can be copied.
@@ -229,13 +229,18 @@ impl Window {
 
   #[cfg(debug_assertions)]
   pub(crate) fn region_places(&self) -> Vec<(Rect, Clip<Pixels>, Hit, bool)> {
+    // A region with an empty clip takes no pointer, wherever the clip is.
     let place = |placed: &Placed| {
       let region = placed.region;
+      let bounds = placed.clip.bounds.intersect(placed.view);
       (
         region.bounds,
-        Clip {
-          bounds: placed.clip.bounds.intersect(placed.view),
-          ..placed.clip
+        match bounds.is_empty() {
+          true => Clip::default(),
+          false => Clip {
+            bounds,
+            ..placed.clip
+          },
         },
         region.hit,
         placed.transform.is_some(),

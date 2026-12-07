@@ -332,11 +332,12 @@ impl Tree {
   }
 
   // Paint left the box out as it was outside its mask: the last paint, or an earlier one when the last paint did
-  // not go through the box. Below a transform or an effect, paint leaves out no box.
+  // not go through the box, or no paint went through it since it was built. Below a transform or an effect, paint
+  // leaves out no box.
   fn unpainted(&self, slot: &Slot) -> bool {
     slot.culled == self.paints.0
-      || slot.culled != u32::MAX
-        && (slot.chunk == NONE || self.chunks[slot.chunk as usize].pass != self.paints.0)
+      || slot.chunk == NONE
+      || slot.culled != u32::MAX && self.chunks[slot.chunk as usize].pass != self.paints.0
   }
 
   // Keeps what a prepaint of a box gave, for a skip of the box in a later pass.
@@ -978,7 +979,7 @@ impl Tree {
         .map_or((true, true, None, false), |(at, placed)| {
           let moved = (at, placed.offset) != (origin, placement.offset);
           let delta = (at == origin).then(|| placement.offset - placed.offset);
-          // The mask moved with the scroll offset, as the interest area of a scroll does.
+          // The mask moved with the scroll offset, as the interest area of a scroll does, or it hides the box.
           let follows = delta.is_some_and(|by| {
             let near = |a: Point<Pixels>, b: Point<Pixels>| {
               (a.x - b.x).0.abs() < 1e-3 && (a.y - b.y).0.abs() < 1e-3
@@ -990,6 +991,7 @@ impl Tree {
               && (empty || near(old.rounded.origin + by, now.rounded.origin))
               && old.rounded.size == now.rounded.size
               && old.radii == now.radii
+              || placed.mask.bounds.is_empty() && placement.mask.bounds.is_empty()
           });
           (
             moved,
@@ -1036,9 +1038,10 @@ impl Tree {
                   )
               })
               || self.unpainted(slot)
-                && slot
-                  .reach
-                  .is_some_and(|reach| !(reach + by).intersects(placement.mask.bounds)))
+                && slot.reach.is_some_and(|reach| {
+                  placement.mask.bounds.is_empty()
+                    || !(reach + by).intersects(placement.mask.bounds)
+                }))
             && self.relists(index, visited, (by, was, placement.mask), window)
         }
       };

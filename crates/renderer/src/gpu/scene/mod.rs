@@ -670,6 +670,12 @@ impl Scene {
     })
   }
 
+  // The pass that the next paint copies from. A layout for a script read comes before the `clear` that makes the
+  // painted scene the last one.
+  pub(crate) fn source(&self) -> Option<u32> {
+    self.pass.or(self.last_pass)
+  }
+
   // Spans of the last paint can't be copied anymore.
   pub(crate) fn forget(&mut self) {
     self.last_pass = None;
