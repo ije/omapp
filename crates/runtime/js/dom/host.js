@@ -237,8 +237,6 @@ const call = (name, ...args) => {
     name === 'dom.html' ||
     name === 'dom.focus' ||
     name === 'dom.target' ||
-    name === 'dom.hover' ||
-    name === 'dom.active' ||
     name === 'dom.font' ||
     name === 'dom.animation' ||
     name === 'dom.imageDensity' ||
@@ -250,6 +248,15 @@ const call = (name, ...args) => {
     stale = true;
     staleAt = geometry[2];
     version++;
+  } else if (name === 'dom.hover' || name === 'dom.active') {
+    // A state that no style reads changes no geometry.
+    const used = host(name, ...args);
+    if (used) {
+      stale = true;
+      staleAt = geometry[2];
+      version++;
+    }
+    return used;
   }
   return host(name, ...args);
 };
