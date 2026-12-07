@@ -622,8 +622,11 @@ impl Prop {
 
   // The standard property that Chrome also takes under this `-webkit-` name.
   pub(crate) fn unprefixed(name: &str) -> Option<&str> {
-    const ALIASES: &str = "hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function user-select";
+    const ALIASES: &str = "opacity writing-mode shape-outside shape-margin box-decoration-break font-feature-settings border-image hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function user-select";
     let base = name.strip_prefix("-webkit-")?;
+    if let Some(&(_, logical)) = LOGICAL_ALIASES.iter().find(|(old, _)| *old == base) {
+      return Some(logical);
+    }
     ALIASES
       .split(' ')
       .any(|alias| alias == base)
@@ -649,6 +652,40 @@ impl std::fmt::Debug for Prop {
     f.write_str(self.name())
   }
 }
+
+// The old logical names that Chrome takes after `-webkit-`.
+pub(crate) const LOGICAL_ALIASES: [(&str, &str); 30] = [
+  ("border-after", "border-block-end"),
+  ("border-after-color", "border-block-end-color"),
+  ("border-after-style", "border-block-end-style"),
+  ("border-after-width", "border-block-end-width"),
+  ("border-before", "border-block-start"),
+  ("border-before-color", "border-block-start-color"),
+  ("border-before-style", "border-block-start-style"),
+  ("border-before-width", "border-block-start-width"),
+  ("border-end", "border-inline-end"),
+  ("border-end-color", "border-inline-end-color"),
+  ("border-end-style", "border-inline-end-style"),
+  ("border-end-width", "border-inline-end-width"),
+  ("border-start", "border-inline-start"),
+  ("border-start-color", "border-inline-start-color"),
+  ("border-start-style", "border-inline-start-style"),
+  ("border-start-width", "border-inline-start-width"),
+  ("logical-height", "block-size"),
+  ("logical-width", "inline-size"),
+  ("margin-after", "margin-block-end"),
+  ("margin-before", "margin-block-start"),
+  ("margin-end", "margin-inline-end"),
+  ("margin-start", "margin-inline-start"),
+  ("max-logical-height", "max-block-size"),
+  ("max-logical-width", "max-inline-size"),
+  ("min-logical-height", "min-block-size"),
+  ("min-logical-width", "min-inline-size"),
+  ("padding-after", "padding-block-end"),
+  ("padding-before", "padding-block-start"),
+  ("padding-end", "padding-inline-end"),
+  ("padding-start", "padding-inline-start"),
+];
 
 pub(crate) type Vars = Rc<Vec<(Prop, Rc<str>)>>;
 

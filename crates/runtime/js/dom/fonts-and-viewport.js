@@ -293,8 +293,8 @@ const typed = () =>
         name = String(name);
         if (name.startsWith('--')) return name;
         name = name.toLowerCase();
-        if (name.startsWith('-webkit-') && (cssAliases ??= new Set(call('dom.aliases'))).has(name))
-          name = name.slice(8);
+        if (name.startsWith('-webkit-'))
+          name = (cssAliases ??= new Map(Object.entries(call('dom.aliases')))).get(name) ?? name;
         return cssProperty(name) ? name : null;
       },
       // A custom property takes the text only when nothing of it was dropped.

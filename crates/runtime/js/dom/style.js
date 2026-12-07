@@ -393,8 +393,8 @@ class CSSStyleDeclaration {
   getPropertyValue(name) {
     name = String(name);
     if (!name.startsWith('--')) name = name.toLowerCase();
-    if (name.startsWith('-webkit-') && (cssAliases ??= new Set(call('dom.aliases'))).has(name))
-      name = name.slice(8);
+    if (name.startsWith('-webkit-'))
+      name = (cssAliases ??= new Map(Object.entries(call('dom.aliases')))).get(name) ?? name;
     if (this._owner.computed) return this._owner.computed(name);
     const list = this._list,
       found = list.findLast(entry => entry[0] === name);

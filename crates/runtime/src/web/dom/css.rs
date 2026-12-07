@@ -220,14 +220,19 @@ pub(super) fn properties() -> Result<Value> {
   Ok(json!(names))
 }
 
+// The `-webkit-` names and the standard properties they are for.
 pub(super) fn aliases() -> Result<Value> {
-  let aliases = css::properties::Prop::names()
+  let names = Prop::names()
     .iter()
-    .map(|name| format!("-webkit-{name}"));
-  Ok(json!(
-    aliases
-      .filter(|alias| css::properties::Prop::unprefixed(alias).is_some())
-      .collect::<Vec<_>>()
+    .chain(css::properties::LOGICAL_ALIASES.iter().map(|(old, _)| old));
+  Ok(Value::Object(
+    names
+      .filter_map(|name| {
+        let alias = format!("-webkit-{name}");
+        let base = Prop::unprefixed(&alias)?.to_owned();
+        Some((alias, Value::String(base)))
+      })
+      .collect(),
   ))
 }
 
