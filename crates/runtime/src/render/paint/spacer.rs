@@ -96,7 +96,13 @@ pub(crate) fn spacer(
           }
         }
         // Rows whose columns changed width stay boxes while their table keeps changing them.
-        if resized || reflowed || rows {
+        if resized && dom.layout.cull.opening && !reflowed && !rows {
+          view
+            .recull
+            .borrow_mut()
+            .push((window.frames_drawn(), path.clone()));
+          window.request_animation_frame();
+        } else if resized || reflowed || rows {
           renderer::count!(Wakes);
           dom.layout.cull.woke.extend(&members);
         }

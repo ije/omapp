@@ -81,6 +81,11 @@ pub(crate) struct ViewState {
   built: RefCell<rustc_hash::FxHashSet<usize>>,
   // The boxes that spacers stand for.
   culled: RefCell<rustc_hash::FxHashSet<usize>>,
+  // The paths of spacers that the opening size of the window woke, and the frame that woke them. The next frame
+  // builds them again, so the boxes become spacers with their sizes at that size.
+  recull: RefCell<Vec<(u64, element::Path)>>,
+  // The frame that the window draws.
+  drawn: Cell<u64>,
   animated: RefCell<Vec<usize>>,
   #[cfg(debug_assertions)]
   around: RefCell<rustc_hash::FxHashSet<usize>>,
@@ -309,6 +314,8 @@ impl ViewState {
       composed: RefCell::default(),
       built: RefCell::default(),
       culled: RefCell::default(),
+      recull: RefCell::default(),
+      drawn: Cell::default(),
       animated: RefCell::default(),
       #[cfg(debug_assertions)]
       around: RefCell::default(),
