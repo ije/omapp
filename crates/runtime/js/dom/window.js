@@ -679,7 +679,15 @@ for (const tag of ['a', 'area', 'link'])
 load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
 globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis.frames = globalThis;
+// A shared worker runs this script after it sets its own `name` and `close()`.
 let windowName = '';
+if (!Object.hasOwn(globalThis, 'name'))
+  Object.defineProperty(globalThis, 'name', {
+    get: () => windowName,
+    set: value => void (windowName = String(value)),
+    enumerable: true,
+    configurable: true
+  });
 Object.defineProperties(globalThis, {
   isSecureContext: { value: true, enumerable: true, configurable: true },
   origin: {
@@ -688,19 +696,14 @@ Object.defineProperties(globalThis, {
     enumerable: true,
     configurable: true
   },
-  name: {
-    get: () => windowName,
-    set: value => void (windowName = String(value)),
-    enumerable: true,
-    configurable: true
-  },
   closed: { get: () => false, enumerable: true, configurable: true },
   opener: { value: null, writable: true, enumerable: true, configurable: true }
 });
 for (const name of ['focus', 'blur', 'print', 'stop']) globalThis[name] = { [name]() {} }[name];
-globalThis.close = function close() {
-  call('dom.open', 'close', 0);
-};
+if (!Object.hasOwn(globalThis, 'close'))
+  globalThis.close = function close() {
+    call('dom.open', 'close', 0);
+  };
 selection = new Selection();
 attachDeclarative();
 for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])
