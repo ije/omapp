@@ -529,8 +529,9 @@ impl ViewState {
         });
       }
       let opened = *dom.layout.cull.opened.get_or_insert(now);
-      dom.layout.cull.opening =
-        dom.layout.cull.resized && now - opened < std::time::Duration::from_secs(1);
+      dom.layout.cull.opening = dom.layout.cull.resized
+        && now - opened < std::time::Duration::from_secs(1)
+        && !cull::asked(self.id);
       if dom.layout.cull.resized && !dom.layout.cull.opening {
         dom.layout.cull.resizing = Some(now);
       }

@@ -3,6 +3,28 @@ use crate::css::properties::{Display, Overflow, Position, Prop};
 use crate::dom::Document;
 use std::rc::Rc;
 
+// When the app last asked each window for another size. Main notes it before the native change, so the frame with
+// the new size finds it.
+static ASKED: std::sync::Mutex<Vec<(u64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+const ASKED_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+
+pub(crate) fn ask(window: u64) {
+  let mut asked = ASKED
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  asked.retain(|&(id, at)| id != window && at.elapsed() < ASKED_FOR);
+  asked.push((window, std::time::Instant::now()));
+}
+
+pub(crate) fn asked(window: u64) -> bool {
+  let asked = ASKED
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  asked
+    .iter()
+    .any(|&(id, at)| id == window && at.elapsed() < ASKED_FOR)
+}
+
 pub(crate) const UNCULLABLE: u32 = 1;
 pub(crate) const CHANGED: u32 = 2;
 pub(crate) const MOVES_CONTENT: u32 = 4;
@@ -365,8 +387,8 @@ pub(crate) struct Cull {
   pub(crate) frame: [f32; 4],
   pub(crate) resized: bool,
   pub(crate) resizing: Option<std::time::Instant>,
-  // The first frame of the page. A new size within a second of it is the window settling as it opens, not a resize
-  // by the user, so the boxes that it wakes become spacers again in the next frame.
+  // The first frame of the page. A new size within a second of it that the app didn't ask for is the window settling
+  // as it opens, so the boxes that it wakes become spacers again in the next frame.
   pub(crate) opened: Option<std::time::Instant>,
   pub(crate) opening: bool,
   pub(crate) since: u64,
