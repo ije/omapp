@@ -621,6 +621,7 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
         && !matches!(
           key,
           Prop::WHITE_SPACE
+            | Prop::TEXT_WRAP
             | Prop::BORDER_TOP_WIDTH
             | Prop::BORDER_RIGHT_WIDTH
             | Prop::BORDER_BOTTOM_WIDTH

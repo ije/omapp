@@ -12,7 +12,7 @@ use crate::style::cascade::container::{ContainerQuery, query_containers};
 use crate::style::cascade::counters::list_item;
 use crate::style::cascade::memo::{CachedNode, CachedStyle, Inputs, Share, StyleKey, StyleRef};
 use crate::style::cascade::moves::mark_moves;
-use crate::style::cascade::rank::{AGENT, CascadeRank, physical, put};
+use crate::style::cascade::rank::{AGENT, CascadeRank, fold, physical, put};
 use crate::style::cascade::scope::{MatchedRules, PSEUDO, SELECTOR, intern};
 use crate::style::cascade::shadow::{
   ELEMENT, HIGHLIGHT, PART, SLOTTED, STARTING, ShadowRule, Shadowed, TRANSITION, exported_parts,
@@ -1050,7 +1050,7 @@ impl NodePass<'_> {
       if let Some(vars) = parent_vars {
         style.set_vars(inherit(vars));
       }
-      let (cascade, decorating) = self.cascade(
+      let (cascade, [decorating, folded]) = self.cascade(
         node,
         &key,
         scoped,
@@ -1105,6 +1105,9 @@ impl NodePass<'_> {
         registry,
         native_theme,
       );
+      if folded {
+        fold(&mut style, parent_style.map(Rc::as_ref));
+      }
       let parent_units = up.map(|up| lengths[up]);
       let mut keyword = resolve_keywords(
         &mut style,
@@ -1370,7 +1373,7 @@ impl NodePass<'_> {
       let handed = inherit(style.vars());
       let derive = |mut cascade: BBTreeMap<Prop, (CascadeRank, &Rc<str>)>| {
         (!cascade.is_empty()).then(|| {
-          physical(&mut cascade, &style);
+          let folded = physical(&mut cascade, &style);
           let mut values: Style = style
             .own()
             .filter(|(prop, _)| prop.inherited())
@@ -1393,6 +1396,9 @@ impl NodePass<'_> {
             registry,
             native_theme,
           );
+          if folded {
+            fold(&mut values, Some(&style));
+          }
           resolve_keywords(&mut values, Some(&style), Some(&units));
           if !keep && declared.is_empty() {
             values.set_vars(empty.clone());

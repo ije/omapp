@@ -341,7 +341,10 @@ fn attributes(node: &crate::dom::Node, tag: u32, hints: &mut Hints) {
         size if size > 1 => (props, text) = (&[Prop::HEIGHT], format!("{}px", size - 2)),
         _ => found = (Prop::BORDER_BOTTOM_WIDTH, "0"),
       },
-      "nowrap" if of(CELL) => found = (Prop::WHITE_SPACE, "nowrap"),
+      "nowrap" if of(CELL) => {
+        add(hints, &[Prop::WHITE_SPACE_COLLAPSE], "collapse");
+        found = (Prop::TEXT_WRAP_MODE, "nowrap");
+      }
       "colspan" if of(CELL) => {
         text = format!("span {}", span(node, name));
         props = &[Prop::GRID_COLUMN_START];

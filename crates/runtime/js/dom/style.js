@@ -263,6 +263,15 @@ const shorthandValue = (name, values, parts) => {
       })
       .join(', ');
   }
+  if (/^(white-space|text-wrap|font-synthesis)$/.test(name) && values.every(value => value === values[0]) && /^(inherit|initial|unset|revert|revert-layer)$/.test(values[0]))
+    return values[0];
+  if (name === 'white-space') {
+    const keyword = { 'collapse wrap': 'normal', 'collapse nowrap': 'nowrap', 'preserve nowrap': 'pre', 'preserve wrap': 'pre-wrap', 'preserve-breaks wrap': 'pre-line', 'break-spaces wrap': 'break-spaces' }[values.join(' ')];
+    return keyword ?? values.join(' ');
+  }
+  if (name === 'text-wrap') return values[1] === 'auto' ? values[0] : values[0] === 'wrap' ? values[1] : values.join(' ');
+  if (name === 'font-synthesis')
+    return ['weight', 'style', 'small-caps'].filter((_, index) => values[index] === 'auto').join(' ') || 'none';
   if (name === 'container') return values[1] === 'normal' ? values[0] : values.join(' / ');
   if (name === 'flex') return values.join(' ');
   if (name === 'flex-flow')

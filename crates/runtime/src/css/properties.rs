@@ -272,7 +272,10 @@ props! {
     FONT_SIZE_ADJUST "font-size-adjust" inherited "*",
     FONT_STRETCH "font-stretch" inherited "normal|ultra-condensed|extra-condensed|condensed|semi-condensed|semi-expanded|expanded|extra-expanded|ultra-expanded|<percentage>",
     FONT_STYLE "font-style" inherited "normal|italic|oblique|*",
-    FONT_SYNTHESIS "font-synthesis" inherited "*",
+    FONT_SYNTHESIS "font-synthesis" inherited "none|[weight|style|small-caps]{1,3}",
+    FONT_SYNTHESIS_SMALL_CAPS "font-synthesis-small-caps" inherited "auto|none",
+    FONT_SYNTHESIS_STYLE "font-synthesis-style" inherited "auto|none",
+    FONT_SYNTHESIS_WEIGHT "font-synthesis-weight" inherited "auto|none",
     FONT_VARIANT "font-variant" "*",
     FONT_VARIANT_ALTERNATES "font-variant-alternates" inherited "*",
     FONT_VARIANT_CAPS "font-variant-caps" inherited "*",
@@ -501,8 +504,8 @@ props! {
     TEXT_UNDERLINE_OFFSET "text-underline-offset" inherited "auto|<length-percentage>",
     TEXT_UNDERLINE_POSITION "text-underline-position" inherited "*",
     TEXT_WRAP "text-wrap" inherited "[wrap|nowrap|balance|pretty|stable|auto]+",
-    TEXT_WRAP_MODE "text-wrap-mode" inherited,
-    TEXT_WRAP_STYLE "text-wrap-style" inherited,
+    TEXT_WRAP_MODE "text-wrap-mode" inherited "wrap|nowrap",
+    TEXT_WRAP_STYLE "text-wrap-style" inherited "auto|balance|stable|pretty",
     TIMELINE_SCOPE "timeline-scope" "*",
     TOP "top" "auto|<length-percentage>",
     TOUCH_ACTION "touch-action",
@@ -528,8 +531,8 @@ props! {
     VIEW_TRANSITION_CLASS "view-transition-class" "none|<custom-ident>+",
     VIEW_TRANSITION_NAME "view-transition-name" "none|match-element|<custom-ident>",
     VISIBILITY "visibility" inherited "visible|hidden|collapse",
-    WHITE_SPACE "white-space" inherited "normal|pre|nowrap|pre-wrap|pre-line|break-spaces",
-    WHITE_SPACE_COLLAPSE "white-space-collapse" inherited,
+    WHITE_SPACE "white-space" inherited "normal|pre|pre-wrap|pre-line|[collapse|preserve|preserve-breaks|break-spaces|wrap|nowrap]{1,2}",
+    WHITE_SPACE_COLLAPSE "white-space-collapse" inherited "collapse|preserve|preserve-breaks|break-spaces",
     WIDOWS "widows" inherited "<integer>",
     WIDTH "width" "auto|<non-negative-length-percentage>|<size>",
     WILL_CHANGE "will-change" "*",
@@ -1245,9 +1248,38 @@ const LOGICAL_SET: PropSet = {
   PropSet::new(&props)
 };
 
+// Longhands that fold into their stored shorthand after the cascade.
+pub(crate) const FOLDED: [Prop; 6] = [
+  Prop::WHITE_SPACE_COLLAPSE,
+  Prop::TEXT_WRAP_MODE,
+  Prop::TEXT_WRAP_STYLE,
+  Prop::FONT_SYNTHESIS_WEIGHT,
+  Prop::FONT_SYNTHESIS_STYLE,
+  Prop::FONT_SYNTHESIS_SMALL_CAPS,
+];
+
+// The logical and folded properties, which the cascade must change.
+const SPECIAL_SET: PropSet = {
+  let mut props = [FOLDED[0]; LOGICAL.len() + FOLDED.len()];
+  let mut at = 0;
+  while at < LOGICAL.len() {
+    props[at] = LOGICAL[at].0;
+    at += 1;
+  }
+  while at < props.len() {
+    props[at] = FOLDED[at - LOGICAL.len()];
+    at += 1;
+  }
+  PropSet::new(&props)
+};
+
 impl Prop {
   pub(crate) fn is_logical(self) -> bool {
     LOGICAL_SET.contains(self)
+  }
+
+  pub(crate) fn is_special(self) -> bool {
+    SPECIAL_SET.contains(self)
   }
 }
 

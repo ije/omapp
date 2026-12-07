@@ -10,9 +10,12 @@ use bbtree::unsync::BBTreeMap;
 use std::borrow::Cow;
 use std::rc::Rc;
 
+type Cascade = BBTreeMap<Prop, (CascadeRank, Rc<str>)>;
+
 impl NodePass<'_> {
   // The cascade of the declarations of a node: its rules, hints, inline style, animations and the rules of its
-  // shadow trees, with logical properties made physical. Also returns whether the node decorates its text.
+  // shadow trees, with logical properties made physical. Also returns whether the node decorates its text, and
+  // whether its style needs `fold()`.
   #[allow(clippy::too_many_arguments)]
   pub(crate) fn cascade(
     &self,
@@ -23,8 +26,8 @@ impl NodePass<'_> {
     animated: Option<&Style>,
     scheme: Option<&Rc<str>>,
     style: &mut Style,
-  ) -> (BBTreeMap<Prop, (CascadeRank, Rc<str>)>, bool) {
-    let mut cascade: BBTreeMap<Prop, (CascadeRank, Rc<str>)> = BBTreeMap::new();
+  ) -> (Cascade, [bool; 2]) {
+    let mut cascade: Cascade = BBTreeMap::new();
     for &(order, specificity) in key.rules.0.iter() {
       let (_, declarations, layer) = &scoped.rules[order];
       for &(prop, ref value, important, position) in declarations.iter() {
@@ -238,7 +241,7 @@ impl NodePass<'_> {
         _ => {}
       }
     }
-    physical(&mut cascade, style);
-    (cascade, decorating)
+    let folded = physical(&mut cascade, style);
+    (cascade, [decorating, folded])
   }
 }
