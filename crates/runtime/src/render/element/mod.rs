@@ -171,8 +171,6 @@ pub(crate) fn element(
   let storable = !text
     && build.perspective.is_none()
     && depth < 256
-    && (info.flags & cull::MOVES_CONTENT == 0
-      || turned && !super::effects::establishes(&build.styles.values[id]).transformed)
     && info.flags & (cull::ANIMATED | cull::HIDDEN | cull::COMPOSITED | cull::TRANSFORMED) == 0;
   let call = Call {
     subtree: info.subtree,

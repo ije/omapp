@@ -739,6 +739,51 @@ fn positioned_boxes_build_in_place_on_each_frame() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn transformed_rows_of_a_virtual_list_keep_their_boxes() {
+  let mut page = String::from(
+    "<style>body{margin:0} #v{height:200px;overflow:auto} #box{position:relative;height:4000px}\
+     .r{position:absolute;left:0;right:0;height:40px;background:rgb(0,0,255)} .r.red{background:rgb(255,0,0)}</style>\
+     <div id=v><div id=box>",
+  );
+  for index in 0..12 {
+    page.push_str(&format!(
+      "<div id=r{index} class=r style='transform:translateY({}px)'><span id=s{index}>row {index}</span></div>",
+      index * 50
+    ));
+  }
+  page.push_str("</div></div>");
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('rows.html');
+            await step('text', () => run("document.getElementById('s3').textContent = 'longer row'"));
+            await step('move', () => run("const r = document.getElementById('r2'); r.style.transform = 'translateY(260px)'; r.classList.add('red'); r.getBoundingClientRect().top"));
+            await step('scroll', () => run("document.getElementById('v').scrollTop = 100; document.getElementById('v').clientHeight"));
+            console.log('MOVED ' + await run("document.getElementById('r2').getBoundingClientRect().top") + ' ' + await pixel(20, 195));
+            "#
+    ),
+    &[("rows.html", &page)],
+  );
+  // Only debug builds name the boxes they build.
+  for (step, own) in [("text", "r3"), ("move", "r2"), ("scroll", "")]
+    .into_iter()
+    .filter(|_| cfg!(debug_assertions))
+  {
+    let built = built(&text, step);
+    assert!(
+      built.iter().all(|id| !id.starts_with('r') || *id == own),
+      "unchanged transformed rows keep their boxes: {step} {built:?}"
+    );
+  }
+  // Bitmaps are BGRA. The moved row is at 260px - 100px, red, and alone at 195px.
+  assert!(
+    text.lines().any(|line| line == "MOVED 160 0,0,255"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn boxes_that_never_cull_keep_the_boxes_around_them() {
   let mut page = String::from(
     "<body id=body style='margin:0'><p id=o style='margin:0'>x</p>\
