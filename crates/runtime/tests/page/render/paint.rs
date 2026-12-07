@@ -2196,3 +2196,30 @@ fn inline_boxes_round_their_corners_like_blocks() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn legacy_webkit_gradients_draw_like_chrome() {
+  run_hidden(
+    r#"
+        await load('legacy.html');
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+        const near = (got, want) => got.every((value, index) => Math.abs(value - want[index]) <= 40);
+        for (const [y, kind] of [[5, 'linear'], [25, 'gradient()'], [45, 'angle']]) {
+          const [start, end] = [await pixel(2, y), await pixel(197, y)];
+          if (!near(start, [255, 0, 0]) || !near(end, [0, 0, 255])) fail(`${kind}: ${start} ${end}`);
+        }
+        const [center, corner] = [await pixel(100, 80), await pixel(1, 61)];
+        if (!near(center, [255, 0, 0]) || !near(corner, [0, 0, 255])) fail(`radial: ${center} ${corner}`);
+        if (await run("getComputedStyle(document.getElementById('a')).backgroundImage") !== '-webkit-linear-gradient(left, red, blue)') fail('the computed value keeps the old function');
+        "#,
+    &[(
+      "legacy.html",
+      "<body style='margin:0;background:#fff'><style>div{width:200px;height:20px}</style>\
+             <div id=a style='background:-webkit-linear-gradient(left, red, blue)'></div>\
+             <div style='background:-webkit-gradient(linear, left top, right top, from(red), to(blue))'></div>\
+             <div style='background:-webkit-linear-gradient(180deg, blue, red)'></div>\
+             <div style='height:40px;background:-webkit-radial-gradient(center, ellipse cover, red, red 10%, blue)'></div></body>",
+    )],
+  );
+}
