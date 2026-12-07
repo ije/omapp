@@ -144,8 +144,8 @@ globalThis.__omappWeb = (call, codec, node) => {
     const held = !!eventTargets.get(signal).get('abort')?.length;
     for (const source of state.sources) { const own = signals.get(source); if (held) (own.held ??= new Set()).add(signal); else own.held?.delete(signal); }
   };
-  const dependent = inputs => {
-    const signal = new AbortSignal(signals), state = signals.get(signal);
+  const dependent = (inputs, signal = new AbortSignal(signals)) => {
+    const state = signals.get(signal);
     for (const input of inputs) if (input.aborted) { state.aborted = true; state.reason = input.reason; return signal; }
     const ref = new WeakRef(signal);
     state.sources = new Set();
@@ -180,10 +180,49 @@ globalThis.__omappWeb = (call, codec, node) => {
     }
   }
   defineHandlers(AbortSignal.prototype, ['abort']);
+  // `TaskController` gives its `TaskSignal` to the `AbortController` that it extends.
+  let taskSignal = null;
+  const taskSignals = new WeakMap(), priorities = ['user-blocking', 'user-visible', 'background'];
+  const taskPriority = value => { value = String(value); if (!priorities.includes(value)) throw new TypeError(`'${value}' is not a valid task priority`); return value; };
+  const prioritize = (signal, priority) => {
+    const state = taskSignals.get(signal);
+    if (state.changing) throw new DOMException('The priority of the signal is changing', 'NotAllowedError');
+    if (state.priority === priority) return;
+    const previousPriority = state.priority;
+    state.changing = true; state.priority = priority;
+    try { signal.dispatchEvent(new TaskPriorityChangeEvent('prioritychange', { previousPriority })); } finally { state.changing = false; }
+  };
+  class TaskSignal extends AbortSignal {
+    constructor(token) { super(token); taskSignals.set(this, { priority: 'user-visible', changing: false }); }
+    get priority() { return taskSignals.get(this).priority; }
+    static any(inputs, { priority = 'user-visible' } = {}) {
+      const list = [...inputs];
+      for (const input of list) if (!(input instanceof AbortSignal)) throw new TypeError('Expected AbortSignal');
+      const source = priority instanceof TaskSignal ? priority : null, signal = dependent(list, new TaskSignal(signals)), ref = new WeakRef(signal);
+      taskSignals.get(signal).priority = source ? source.priority : taskPriority(priority);
+      source?.addEventListener('prioritychange', function follow() { const target = ref.deref(); if (target) prioritize(target, source.priority); else source.removeEventListener('prioritychange', follow); });
+      return signal;
+    }
+  }
+  defineHandlers(TaskSignal.prototype, ['prioritychange']);
+  class TaskPriorityChangeEvent extends Event {
+    #previous;
+    constructor(type, init) { if (init?.previousPriority === undefined) throw new TypeError('previousPriority is required'); super(type, init); this.#previous = taskPriority(init.previousPriority); }
+    get previousPriority() { return this.#previous; }
+  }
   class AbortController {
-    #signal = new AbortSignal(signals);
+    #signal = taskSignal ?? new AbortSignal(signals);
     get signal() { return this.#signal; }
     abort(reason) { abort(this.#signal, reason); }
+  }
+  class TaskController extends AbortController {
+    constructor({ priority = 'user-visible' } = {}) {
+      priority = taskPriority(priority);
+      taskSignal = new TaskSignal(signals);
+      try { super(); } finally { taskSignal = null; }
+      taskSignals.get(this.signal).priority = priority;
+    }
+    setPriority(priority) { prioritize(this.signal, taskPriority(priority)); }
   }
   class TextEncoder {
     get encoding() { return 'utf-8'; }
@@ -967,7 +1006,7 @@ globalThis.__omappWeb = (call, codec, node) => {
   }
   const progress = ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
   for (const [Type, names] of [[WebSocket, ['open', 'message', 'error', 'close']], [EventSource, ['open', 'message', 'error']], [XMLHttpRequestEventTarget, progress], [XMLHttpRequest, ['readystatechange']], [FileReader, progress]]) defineHandlers(Type.prototype, names);
-  Object.assign(globalThis, { FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TextEncoder, TextDecoder, TextEncoderStream,
+  Object.assign(globalThis, { FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TaskSignal, TaskController, TaskPriorityChangeEvent, TextEncoder, TextDecoder, TextEncoderStream,
     TextDecoderStream, URL, URLSearchParams, crypto, Headers, Request, Response, Blob, File, FormData, fetch, WebSocket, MessageEvent, CloseEvent });
   // Like Node.js and Electron, the main process has no global `EventSource`, only the one of `undici`.
   if (!node) globalThis.EventSource = EventSource;

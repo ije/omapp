@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappPlatform = (call, node, codec) => {
+globalThis.__omappPlatform = (call, node, codec, soon) => {
   const codecBytes = globalThis.__omappBytes;
   globalThis.self = globalThis;
   const native = globalThis.__omappNow;
@@ -99,17 +99,65 @@ globalThis.__omappPlatform = (call, node, codec) => {
     ...(node ? { timerify, eventLoopUtilization } : {}),
   }, Performance.prototype));
   Object.assign(globalThis, { Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList });
+  // `postTask()` and `yield()` run one task per turn of the event loop, the highest priority first. The
+  // continuations of `yield()` go before the tasks of their priority, as in Chrome.
+  const { AbortSignal, TaskSignal } = globalThis, later = globalThis.setTimeout, cancel = globalThis.clearTimeout;
+  const ranks = ['user-blocking', 'user-visible', 'background'], queues = [[], [], [], [], [], []];
+  const rankOf = value => { const rank = ranks.indexOf(String(value)); if (rank < 0) throw new TypeError(`'${value}' is not a valid task priority`); return rank; };
+  let posted = false, order = 0, current = null;
+  const next = () => {
+    const queue = queues.find(queue => queue.length);
+    if (!queue) return void (posted = false);
+    const task = queue.shift();
+    task.queued = false;
+    if (queues.some(queue => queue.length)) soon(next); else posted = false;
+    task.run();
+  };
+  const enqueue = task => { task.queued = true; queues[task.queue].push(task); if (!posted) { posted = true; soon(next); } };
+  const post = (callback, rank, signal, delay, continuation) => new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const follows = rank === null && signal instanceof TaskSignal, extra = continuation ? 0 : 1;
+    const task = { order: ++order, queue: 2 * (rank ?? (follows ? rankOf(signal.priority) : 1)) + extra, queued: false, rank, signal, timer: 0 };
+    const unqueue = () => { if (task.queued) { const queue = queues[task.queue]; queue.splice(queue.indexOf(task), 1); task.queued = false; } };
+    const move = () => {
+      const queued = task.queued;
+      unqueue();
+      task.queue = 2 * rankOf(signal.priority) + extra;
+      if (!queued) return;
+      const queue = queues[task.queue], at = queue.findIndex(other => other.order > task.order);
+      task.queued = true;
+      if (at < 0) queue.push(task); else queue.splice(at, 0, task);
+    };
+    const done = () => { unqueue(); cancel(task.timer); signal?.removeEventListener('abort', abort); if (follows) signal.removeEventListener('prioritychange', move); };
+    const abort = () => { done(); reject(signal.reason); };
+    task.run = () => {
+      done();
+      current = task;
+      Promise.resolve().then(() => { if (current === task) current = null; });
+      try { resolve(callback()); } catch (error) { reject(error); }
+    };
+    signal?.addEventListener('abort', abort);
+    if (follows) signal.addEventListener('prioritychange', move);
+    if (delay > 0) task.timer = later(() => enqueue(task), delay); else enqueue(task);
+  });
   globalThis.scheduler = Object.freeze({
     wait(delay, options = {}) {
       return new Promise((resolve, reject) => {
         const signal = options.signal;
         if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid abort signal');
         signal?.throwIfAborted();
-        const aborted = () => { clearTimeout(timer); reject(signal.reason); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort', aborted); resolve(); }, delay);
+        const aborted = () => { cancel(timer); reject(signal.reason); };
+        const timer = later(() => { signal?.removeEventListener('abort', aborted); resolve(); }, delay);
         signal?.addEventListener('abort', aborted, { once: true });
       });
     },
+    postTask(callback, { priority, signal, delay = 0 } = {}) {
+      if (typeof callback !== 'function') throw new TypeError('The callback must be a function');
+      if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid abort signal');
+      return post(callback, priority === undefined ? null : rankOf(priority), signal, Number(delay) || 0, false);
+    },
+    // Like Chrome, a continuation keeps the priority and signal of the task that calls `yield()`.
+    yield: () => post(() => {}, current ? current.rank : null, current?.signal, 0, true),
   });
   globalThis.atob = function atob(value) {
     if (!arguments.length) throw new TypeError('Base64 data is required');
