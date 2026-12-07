@@ -266,12 +266,13 @@ for (const tag of ['a', 'area', 'link'])
       this.toggleAttribute(attr, !!value);
     }
   });
+  // `invalid` is the default of a value that is not a keyword, when it is not the default of a missing value.
   const keyword =
-    values =>
+    (values, invalid) =>
     (attr, fallback = '') => ({
       get() {
         const value = this.getAttribute(attr)?.toLowerCase();
-        return values.includes(value) ? value : fallback;
+        return values.includes(value) ? value : value === undefined ? fallback : (invalid ?? fallback);
       },
       set(value) {
         this.setAttribute(attr, value);
@@ -305,12 +306,25 @@ for (const tag of ['a', 'area', 'link'])
     ])
   );
   define('img link script', 'fetchPriority=auto', keyword(['high', 'low']));
-  define('button input', 'formMethod', keyword(['get', 'post', 'dialog']));
+  define('button input', 'formMethod', keyword(['get', 'post', 'dialog'], 'get'));
   define(
     'button input',
     'formEnctype',
-    keyword(['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'])
+    keyword(
+      ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'],
+      'application/x-www-form-urlencoded'
+    )
   );
+  define('button input', 'formTarget', string);
+  define('button input', 'formAction', attr => ({
+    get() {
+      const value = this.getAttribute(attr);
+      return value ? resolved(value) : document.URL;
+    },
+    set(value) {
+      this.setAttribute(attr, value);
+    }
+  }));
   define(
     'track',
     'kind=subtitles',
@@ -358,7 +372,57 @@ for (const tag of ['a', 'area', 'link'])
   define('ol', 'reversed', boolean);
   define('li', 'value=0', long(-Infinity));
   define('progress', 'max=1 value=0', double);
-  define('meter', 'value=0 min=0 max=1', double);
+  // As in the HTML standard, `max` is at least `min`, the others stay between them, and `high` is at least `low`.
+  const meter = (element, name) => {
+    const number = (attr, fallback) => {
+        const value = parseFloat(element.getAttribute(attr));
+        return Number.isFinite(value) ? value : fallback;
+      },
+      min = number('min', 0),
+      max = Math.max(min, number('max', 1)),
+      clamp = (value, least = min) => Math.min(max, Math.max(least, value)),
+      low = clamp(number('low', min));
+    return name === 'min'
+      ? min
+      : name === 'max'
+        ? max
+        : name === 'low'
+          ? low
+          : name === 'high'
+            ? clamp(number('high', max), low)
+            : clamp(number(name, name === 'value' ? 0 : (min + max) / 2));
+  };
+  define('meter', 'value min max low high optimum', attr => ({
+    get() {
+      return meter(this, attr);
+    },
+    set(value) {
+      value = Number(value);
+      if (!Number.isFinite(value)) throw new TypeError('The provided double value is non-finite.');
+      this.setAttribute(attr, value);
+    }
+  }));
+  const { labels } = Object.getOwnPropertyDescriptors(constraints);
+  define('meter progress', 'labels', () => labels);
+  define('output', 'htmlFor', () => ({
+    get() {
+      return (this._htmlFor ??= new DOMTokenList(this, 'for'));
+    },
+    set(value) {
+      this.htmlFor.value = value;
+    }
+  }));
+  define('datalist', 'options', () => ({
+    get() {
+      return live(
+        this,
+        'options',
+        HTMLCollection,
+        () => all(this._m, rec => rec.tag === 'option'),
+        { root: this._m, tags: ['option'] }
+      );
+    }
+  }));
   define('script', 'async defer noModule', boolean);
   define('script', 'charset integrity', string);
   define('style', 'media', string);

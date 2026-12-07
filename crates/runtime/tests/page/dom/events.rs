@@ -1249,6 +1249,21 @@ fn form_controls_like_chrome() {
         check('options length clears', () => s.length === 0 && (s.options[0] = new Option('z'), s.length === 1 && s.options[0].text === 'z'));
         check('option selectedness', () => !new Option('t', 'v', true, false).selected);
         check('hidden inputs have no labels', () => document.getElementById('lv').labels === null);
+        const meter = document.createElement('meter');
+        check('meter defaults', () => [meter.value, meter.min, meter.max, meter.low, meter.high, meter.optimum].join() === '0,0,1,0,1,0.5');
+        meter.setAttribute('min', '10'); meter.setAttribute('max', '5'); meter.setAttribute('value', '20'); meter.setAttribute('low', '1'); meter.setAttribute('high', 'x'); meter.setAttribute('optimum', '3');
+        check('meter clamps', () => [meter.value, meter.min, meter.max, meter.low, meter.high, meter.optimum].join() === '10,10,10,10,10,10');
+        meter.min = 0; meter.max = 10; meter.low = 6; meter.high = 4;
+        check('meter high is at least low', () => meter.high === 6 && meter.getAttribute('high') === '4' && meter.value === 10);
+        check('meter non-finite throws', () => { try { meter.low = NaN; } catch (error) { return error instanceof TypeError; } });
+        const area = document.createElement('div'); document.body.append(area);
+        area.innerHTML = '<label for=m>m</label><meter id=m></meter><label>p<progress id=p></progress></label><output id=o for="a b"></output><datalist id=dl><option value=1><optgroup><option value=2></optgroup></datalist><button id=b formaction="x.html" formtarget=_blank formmethod=PUT formenctype=bad>b</button><input id=i>';
+        const $ = id => document.getElementById(id);
+        check('meter and progress labels', () => $('m').labels.length === 1 && $('m').labels[0].textContent === 'm' && $('p').labels[0].localName === 'label');
+        check('output htmlFor', () => $('o').htmlFor instanceof DOMTokenList && $('o').htmlFor.length === 2 && ($('o').htmlFor = 'c', $('o').getAttribute('for') === 'c' && $('o').htmlFor.value === 'c'));
+        check('datalist options', () => $('dl').options instanceof HTMLCollection && $('dl').options.length === 2 && ($('dl').append(new Option('3')), $('dl').options.length === 3));
+        check('form overrides', () => $('b').formAction === new URL('x.html', document.baseURI).href && $('b').formTarget === '_blank' && $('b').formMethod === 'get' && $('b').formEnctype === 'application/x-www-form-urlencoded');
+        check('missing form overrides', () => $('i').formAction === document.URL && $('i').formTarget === '' && $('i').formMethod === '' && $('i').formEnctype === '' && !$('i').formNoValidate);
     "#,
   );
 }
