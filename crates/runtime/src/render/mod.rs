@@ -55,6 +55,10 @@ pub(crate) struct ViewState {
   svgs: RefCell<HashMap<usize, element::svg::Svg>>,
   fields: RefCell<HashMap<usize, field::Caret>>,
   decoding: RefCell<HashMap<String, (usize, background::Decoding)>>,
+  // The natural sizes of image files that size boxes, like `content: url()`.
+  naturals: RefCell<HashMap<String, background::Natural>>,
+  // The elements that wait for such a file to decode.
+  waits: RefCell<Vec<background::Wait>>,
   // The decoded files of each mask, so a new mask size doesn't decode them again.
   mask_sources: RefCell<rustc_hash::FxHashMap<(usize, u8), MaskSources>>,
   moving: Cell<bool>,
@@ -294,6 +298,8 @@ impl ViewState {
       svgs: RefCell::default(),
       fields: RefCell::default(),
       decoding: RefCell::default(),
+      naturals: RefCell::default(),
+      waits: RefCell::default(),
       mask_sources: RefCell::default(),
       moving: Cell::new(false),
       reflowing: Cell::new(false),

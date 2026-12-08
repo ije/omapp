@@ -144,8 +144,8 @@ globalThis.__omappWeb = (call, codec, node) => {
     const held = !!eventTargets.get(signal).get('abort')?.length;
     for (const source of state.sources) { const own = signals.get(source); if (held) (own.held ??= new Set()).add(signal); else own.held?.delete(signal); }
   };
-  const dependent = inputs => {
-    const signal = new AbortSignal(signals), state = signals.get(signal);
+  const dependent = (inputs, signal = new AbortSignal(signals)) => {
+    const state = signals.get(signal);
     for (const input of inputs) if (input.aborted) { state.aborted = true; state.reason = input.reason; return signal; }
     const ref = new WeakRef(signal);
     state.sources = new Set();
@@ -180,10 +180,49 @@ globalThis.__omappWeb = (call, codec, node) => {
     }
   }
   defineHandlers(AbortSignal.prototype, ['abort']);
+  // `TaskController` gives its `TaskSignal` to the `AbortController` that it extends.
+  let taskSignal = null;
+  const taskSignals = new WeakMap(), priorities = ['user-blocking', 'user-visible', 'background'];
+  const taskPriority = value => { value = String(value); if (!priorities.includes(value)) throw new TypeError(`'${value}' is not a valid task priority`); return value; };
+  const prioritize = (signal, priority) => {
+    const state = taskSignals.get(signal);
+    if (state.changing) throw new DOMException('The priority of the signal is changing', 'NotAllowedError');
+    if (state.priority === priority) return;
+    const previousPriority = state.priority;
+    state.changing = true; state.priority = priority;
+    try { signal.dispatchEvent(new TaskPriorityChangeEvent('prioritychange', { previousPriority })); } finally { state.changing = false; }
+  };
+  class TaskSignal extends AbortSignal {
+    constructor(token) { super(token); taskSignals.set(this, { priority: 'user-visible', changing: false }); }
+    get priority() { return taskSignals.get(this).priority; }
+    static any(inputs, { priority = 'user-visible' } = {}) {
+      const list = [...inputs];
+      for (const input of list) if (!(input instanceof AbortSignal)) throw new TypeError('Expected AbortSignal');
+      const source = priority instanceof TaskSignal ? priority : null, signal = dependent(list, new TaskSignal(signals)), ref = new WeakRef(signal);
+      taskSignals.get(signal).priority = source ? source.priority : taskPriority(priority);
+      source?.addEventListener('prioritychange', function follow() { const target = ref.deref(); if (target) prioritize(target, source.priority); else source.removeEventListener('prioritychange', follow); });
+      return signal;
+    }
+  }
+  defineHandlers(TaskSignal.prototype, ['prioritychange']);
+  class TaskPriorityChangeEvent extends Event {
+    #previous;
+    constructor(type, init) { if (init?.previousPriority === undefined) throw new TypeError('previousPriority is required'); super(type, init); this.#previous = taskPriority(init.previousPriority); }
+    get previousPriority() { return this.#previous; }
+  }
   class AbortController {
-    #signal = new AbortSignal(signals);
+    #signal = taskSignal ?? new AbortSignal(signals);
     get signal() { return this.#signal; }
     abort(reason) { abort(this.#signal, reason); }
+  }
+  class TaskController extends AbortController {
+    constructor({ priority = 'user-visible' } = {}) {
+      priority = taskPriority(priority);
+      taskSignal = new TaskSignal(signals);
+      try { super(); } finally { taskSignal = null; }
+      taskSignals.get(this.signal).priority = priority;
+    }
+    setPriority(priority) { prioritize(this.signal, taskPriority(priority)); }
   }
   class TextEncoder {
     get encoding() { return 'utf-8'; }
@@ -466,7 +505,7 @@ globalThis.__omappWeb = (call, codec, node) => {
     if (input instanceof Blob) { blob = input; type = input.type; }
     else if (input instanceof FormData) {
       const boundary = '----apps-' + crypto.randomUUID(), parts = [];
-      const escape = value => value.replace(/\r?\n|\r/g, '\r\n').replace(/[\r\n"]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      const escape = value => value.replace(/\r?\n|\r/g, '\r\n').replace(/[\r\n"]/g, c => ({ '\r': '%0D', '\n': '%0A', '"': '%22' })[c]);
       for (const [name, value] of input) {
         parts.push(`--${boundary}\r\nContent-Disposition: form-data; name="${escape(name)}"`);
         if (value instanceof File) parts.push(`; filename="${escape(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`, value, '\r\n');
@@ -523,9 +562,35 @@ globalThis.__omappWeb = (call, codec, node) => {
     async json() { return JSON.parse(await this.text()); }
     async blob() { return adopt(await consume(this), this.headers.get('content-type') ?? ''); }
     async formData() {
-      const type = this.headers.get('content-type') ?? '';
-      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(type)) throw new DOMException('Only URL-encoded form responses are supported', 'NotSupportedError');
-      const result = new FormData(); for (const [name, value] of new URLSearchParams(await this.text())) result.append(name, value); return result;
+      const type = this.headers.get('content-type') ?? '', result = new FormData();
+      if (/^\s*application\/x-www-form-urlencoded\s*(?:;|$)/i.test(type)) { for (const [name, value] of new URLSearchParams(await this.text())) result.append(name, value); return result; }
+      const boundary = /^\s*multipart\/form-data\s*;(?:.*;)?\s*boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(type);
+      if (!boundary) { await consume(this, undefined, false); throw new TypeError('The body is not form data'); }
+      const data = await consume(this, undefined, false), decoder = new TextDecoder(), invalid = () => new TypeError('Invalid multipart/form-data body');
+      const delimiter = new TextEncoder().encode('\r\n--' + (boundary[1] ?? boundary[2])), crlf = new Uint8Array([13, 10, 13, 10]);
+      const find = (pattern, from) => {
+        for (let at = data.indexOf(pattern[0], from); at >= 0 && at <= data.length - pattern.length; at = data.indexOf(pattern[0], at + 1)) {
+          let i = 1; while (i < pattern.length && data[at + i] === pattern[i]) i++;
+          if (i === pattern.length) return at;
+        }
+        return -1;
+      };
+      // As in Chrome, a preamble before the first delimiter is skipped.
+      const first = find(delimiter.subarray(2), 0) === 0 ? 0 : find(delimiter, 0) + 2;
+      if (first < 2 && first !== 0) throw invalid();
+      const unescape = value => value.replace(/%(0A|0D|22)/gi, code => String.fromCharCode(parseInt(code.slice(1), 16)));
+      for (let at = first + delimiter.length - 2; ;) {
+        if (data[at] === 45 && data[at + 1] === 45) return result;
+        if (data[at] !== 13 || data[at + 1] !== 10) throw invalid();
+        const head = find(crlf, at), end = head < 0 ? -1 : find(delimiter, head + 2);
+        if (end < 0) throw invalid();
+        const headers = decoder.decode(data.subarray(at + 2, head)), disposition = /^content-disposition:\s*form-data\s*(;.*)$/im.exec(headers)?.[1] ?? '';
+        const name = /;\s*name="([^"]*)"/i.exec(disposition)?.[1], filename = /;\s*filename="([^"]*)"/i.exec(disposition)?.[1], body = data.subarray(head + 4, Math.max(head + 4, end));
+        if (name === undefined) throw invalid();
+        if (filename === undefined) result.append(unescape(name), decoder.decode(body));
+        else result.append(unescape(name), new File([body], unescape(filename), { type: /^content-type:\s*(.*?)\s*$/im.exec(headers)?.[1] ?? 'text/plain' }));
+        at = end + delimiter.length;
+      }
     }
   }
   class Request extends Body {
@@ -967,7 +1032,7 @@ globalThis.__omappWeb = (call, codec, node) => {
   }
   const progress = ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
   for (const [Type, names] of [[WebSocket, ['open', 'message', 'error', 'close']], [EventSource, ['open', 'message', 'error']], [XMLHttpRequestEventTarget, progress], [XMLHttpRequest, ['readystatechange']], [FileReader, progress]]) defineHandlers(Type.prototype, names);
-  Object.assign(globalThis, { FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TextEncoder, TextDecoder, TextEncoderStream,
+  Object.assign(globalThis, { FileReader, ProgressEvent, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, DOMException, Event, CustomEvent, ErrorEvent, EventTarget, AbortSignal, AbortController, TaskSignal, TaskController, TaskPriorityChangeEvent, TextEncoder, TextDecoder, TextEncoderStream,
     TextDecoderStream, URL, URLSearchParams, crypto, Headers, Request, Response, Blob, File, FormData, fetch, WebSocket, MessageEvent, CloseEvent });
   // Like Node.js and Electron, the main process has no global `EventSource`, only the one of `undici`.
   if (!node) globalThis.EventSource = EventSource;

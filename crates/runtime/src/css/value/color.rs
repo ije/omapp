@@ -38,7 +38,7 @@ const SPACES: [(&str, Space); 15] = [
   ("hwb", Space::Hwb),
 ];
 
-const SYSTEM_COLORS: [(&str, u32, &str); 20] = [
+const SYSTEM_COLORS: [(&str, u32, &str); 21] = [
   ("canvas", 0xffffff, "#121212"),
   ("canvastext", 0x000000, "#ffffff"),
   ("linktext", 0x0000ee, "#9e9eff"),
@@ -60,6 +60,8 @@ const SYSTEM_COLORS: [(&str, u32, &str); 20] = [
   ("accentcolortext", 0xffffff, "#ffffff"),
   // Chrome's, where outlines take it.
   ("-webkit-focus-ring-color", 0x005fcc, "#99c8ff"),
+  // A link that is not visited.
+  ("-webkit-link", 0x0000ee, "#9e9eff"),
 ];
 
 pub(crate) fn serialize(value: &str) -> Option<String> {

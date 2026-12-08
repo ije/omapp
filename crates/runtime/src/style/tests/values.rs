@@ -539,6 +539,27 @@ fn substituted_values_the_property_rejects_are_invalid_at_computed_value_time() 
 }
 
 #[test]
+fn list_style_images_take_urls_gradients_and_image_sets() {
+  let doc = Document::parse(
+    "<style>#a{list-style-image:url(a.png)}#b{list-style:inside linear-gradient(red,blue) circle}#c{list-style:image-set('a.png' 1x) none}#d{list-style-image:12px}</style><ul><li id=a><li id=b><li id=c><li id=d></ul>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let get = |selector, name| styles[element(&doc, selector)].get(name).cloned();
+  assert_eq!(get("#a", "list-style-image").as_deref(), Some("url(a.png)"));
+  assert_eq!(
+    get("#b", "list-style-image").as_deref(),
+    Some("linear-gradient(red,blue)")
+  );
+  assert_eq!(get("#b", "list-style-type").as_deref(), Some("circle"));
+  assert_eq!(
+    get("#c", "list-style-image").as_deref(),
+    Some("image-set('a.png' 1x)")
+  );
+  assert_eq!(get("#c", "list-style-type").as_deref(), Some("none"));
+  assert_eq!(get("#d", "list-style-image"), None);
+}
+
+#[test]
 fn shorthands_keep_vendor_keywords_out_of_lengths() {
   let doc = Document::parse(
     "<style>#a{outline:5px auto -webkit-focus-ring-color}#b{outline:-1px solid red;border:+2px solid red}</style><div id=a></div><div id=b></div>",
@@ -710,7 +731,9 @@ fn invalid_declarations_are_dropped_at_parse_time() {
     ("#b", "display", Some("flex")),
     ("#b", "padding-left", Some("5px")),
     ("#b", "color", Some("green")),
-    ("#c", "display", Some("-webkit-box")),
+    // An old flexible box lays out as a flex box, and keeps its display for `getComputedStyle()`.
+    ("#c", "display", Some("flex")),
+    ("#c", "-internal-box", Some("-webkit-box")),
     ("#c", "outline-width", Some("5px")),
     ("#c", "color", Some("red")),
     ("#c", "--raw", Some("not a color")),

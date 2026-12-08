@@ -1542,6 +1542,41 @@ fn clipping_tiles_far_from_the_view_are_spacers_with_exact_boxes_inside() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn script_scrolls_of_far_scroll_containers_move_their_content() {
+  // #s is a plain block far below the view, so it is in a spacer when the script scrolls it.
+  let rows = (0..40)
+    .map(|index| format!("<div id=r{index} class=r>row {index}</div>"))
+    .collect::<String>();
+  run_hidden(
+    r#"
+        const top = () => run("document.getElementById('r10').getBoundingClientRect().top");
+        await load('far.html');
+        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        const read = await run("document.getElementById('s').scrollTop = 300; [document.getElementById('s').scrollTop, document.getElementById('r10').getBoundingClientRect().top].join()");
+        if (read !== '300,3100') fail('read after the scroll: ' + read);
+        await win.webContents.capturePage();
+        const later = await top();
+        if (later !== 3100) fail('row at ' + later + ' a frame later');
+        await run("scrollTo(0, 3000)");
+        await win.webContents.capturePage();
+        const near = await top();
+        if (near !== 100) fail('row at ' + near + ' near the view');
+        // Bitmaps are BGRA. Row 9, a blue one, is at 60px.
+        const pixel = (await win.webContents.capturePage({x: 20, y: 80, width: 1, height: 1})).toBitmap();
+        if (pixel[0] < 200 || pixel[2] > 60) fail('row 9 is not drawn: ' + Array.from(pixel.slice(0, 4)));
+        "#,
+    &[(
+      "far.html",
+      &format!(
+        "<body style='margin:0;height:6000px'><style>.r{{height:40px}}.r:nth-child(even){{background:#00f}}</style>\
+         <div style='height:3000px'></div><div id=s style='width:200px;height:200px;overflow:auto'>{rows}</div></body>"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn far_blocks_around_clipping_tiles_take_the_transforms_in_them() {
   // The row is a plain block far below the view, so it becomes a spacer when its tiles confine their cards.
   let tiles = "<div class=t><div class=f id=f><div class=c></div></div></div>".repeat(4);

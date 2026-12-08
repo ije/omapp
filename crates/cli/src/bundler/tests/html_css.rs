@@ -881,7 +881,7 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
     Path::new("../packages/a/index.js")
   );
   let css = urls(
-    "/* url( */ .a{background:URL( '../img/a.png' )} .b::after{content:'url('} .c{background:url(../img/b.png)} .d{background:image-set(url(../img/a.png) 1x, '../img/b.png' type('image/png') 2x);content:'../img/a.png'}",
+    "/* url( */ .a{background:URL( '../img/a.png' )} .b::after{content:'url('} .c{background:url(../img/b.png)} .d{background:image-set(url(../img/a.png) 1x, '../img/b.png' type('image/png') 2x);content:'../img/a.png'} .e::before{content:url(../img/a.png) 'x'} .f{list-style:inside url(../img/b.png)}",
     &root.join("web"),
     &Shared {
       root: root.clone(),
@@ -891,7 +891,7 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
   assert_eq!(
     css,
     format!(
-      "/* url( */ .a{{background:URL(\"omapp:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"omapp:///{b}\")}} .d{{background:image-set(url(\"omapp:///{a}\") 1x, url(\"omapp:///{b}\") type('image/png') 2x);content:'../img/a.png'}}"
+      "/* url( */ .a{{background:URL(\"omapp:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"omapp:///{b}\")}} .d{{background:image-set(url(\"omapp:///{a}\") 1x, url(\"omapp:///{b}\") type('image/png') 2x);content:'../img/a.png'}} .e::before{{content:url(\"omapp:///{a}\") 'x'}} .f{{list-style:inside url(\"omapp:///{b}\")}}"
     )
   );
   fs::write(root.join("web/index.html"), r#"<img srcset="../img/a.png 1x,../img/b.png, data:image/png;base64,AA== 3x"><picture><source srcset=" ../img/b.png 2x"></picture>"#).unwrap();

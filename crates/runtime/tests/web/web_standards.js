@@ -21,6 +21,44 @@ globalThis.testStep = 'base64';
   const canceled = setTimeout(() => { intervalCalls = 100; }, 1); clearTimeout(canceled);
   setTimeout((a, b) => { timerArgs = a + b; }, 0, 2, 3);
   await scheduler.wait(15); assert(intervalCalls === 2 && timerArgs === 5, 'timer arguments and cancellation');
+  testStep = 'scheduler';
+  const order = [];
+  await Promise.all([
+    scheduler.postTask(() => order.push('background'), { priority: 'background' }),
+    scheduler.postTask(() => order.push('visible')),
+    scheduler.postTask(() => order.push('blocking'), { priority: 'user-blocking' }),
+    scheduler.postTask(() => order.push('delayed'), { priority: 'user-blocking', delay: 5 }),
+  ]);
+  assert(order.join() === 'blocking,visible,background,delayed', 'postTask priorities ' + order);
+  assert(await scheduler.postTask(() => 7) === 7, 'postTask result');
+  await rejects(() => scheduler.postTask(() => { throw new RangeError('x'); }), 'RangeError');
+  await rejects(() => scheduler.postTask(() => {}, { signal: AbortSignal.abort() }), 'AbortError');
+  let thrown = false; try { scheduler.postTask(() => {}, { priority: 'urgent' }); } catch (error) { thrown = error instanceof TypeError; }
+  assert(thrown, 'invalid priority');
+  const controller = new TaskController({ priority: 'background' }), changes = [];
+  assert(controller instanceof AbortController && controller.signal instanceof TaskSignal && controller.signal instanceof AbortSignal && controller.signal.priority === 'background', 'TaskController');
+  controller.signal.onprioritychange = event => changes.push(event.previousPriority + '>' + controller.signal.priority + ':' + (event instanceof TaskPriorityChangeEvent));
+  const follower = TaskSignal.any([], { priority: controller.signal });
+  order.length = 0;
+  const moved = scheduler.postTask(() => order.push('moved'), { signal: controller.signal });
+  const fixed = scheduler.postTask(() => order.push('fixed'), { signal: controller.signal, priority: 'background' });
+  const visible = scheduler.postTask(() => order.push('visible'));
+  controller.setPriority('user-blocking');
+  await Promise.all([moved, fixed, visible]);
+  assert(order.join() === 'moved,visible,fixed' && changes.join() === 'background>user-blocking:true' && follower.priority === 'user-blocking', 'priority change ' + order + ' ' + changes);
+  const aborting = scheduler.postTask(() => order.push('aborted'), { signal: controller.signal });
+  controller.abort();
+  await rejects(() => aborting, 'AbortError');
+  order.length = 0;
+  await Promise.all([
+    scheduler.postTask(async () => { order.push('a1'); await scheduler.yield(); order.push('a2'); await scheduler.yield(); order.push('a3'); }, { priority: 'background' }),
+    scheduler.postTask(() => order.push('b'), { priority: 'background' }),
+    scheduler.postTask(() => order.push('c'), { priority: 'background' }),
+  ]);
+  assert(order.join() === 'a1,a2,a3,b,c', 'yield continuations ' + order);
+  order.length = 0;
+  await Promise.all([scheduler.yield().then(() => order.push('yield')), scheduler.postTask(() => order.push('task'))]);
+  assert(order.join() === 'yield,task', 'yield before tasks ' + order);
   testStep = 'events';
   const target = new EventTarget(), signal = new AbortController(), seen = [];
   target.addEventListener('x', event => { seen.push('once'); assert(event.target === target && event.currentTarget === target && event.eventPhase === Event.AT_TARGET && event.composedPath()[0] === target, 'event state'); }, { once: true });

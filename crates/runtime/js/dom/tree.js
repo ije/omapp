@@ -49,7 +49,8 @@ const load = list => {
   declarative = null;
   let media = false,
     radios = null,
-    controls = null;
+    controls = null,
+    details = null;
   for (let i = 0; i < list.length;) {
     const rec = (records[list[i]] = new Record(list[i], list[i + 2], list[i + 3])),
       up = records[list[i + 1]],
@@ -67,6 +68,10 @@ const load = list => {
     if (tag === 'webview') (parsedWebviews ??= []).push(rec);
     if (readers) noteNode(rec, up);
     if (tag === 'input' && end > i + 5 && rec.attrs.has('checked')) (radios ??= []).push(rec);
+    if (tag === 'details' && end > i + 5 && rec.attrs.get('name')) {
+      namedDetails++;
+      if (rec.attrs.has('open')) (details ??= []).push(rec);
+    }
     if ((tag === 'input' || tag === 'select' || tag === 'textarea') && end > i + 5 && limited(rec.attrs))
       (controls ??= []).push(rec);
     i = end;
@@ -81,6 +86,13 @@ const load = list => {
       if (node.type === 'radio') setChecked(node, true);
     }
   if (controls) for (const rec of controls) revalidate(of(rec));
+  if (details) {
+    const later = new Set(details);
+    for (const rec of details) {
+      later.delete(rec);
+      exclusive(of(rec), true, later);
+    }
+  }
   return media;
 };
 const of = rec => (rec ? (rec.ref?.deref() ?? wrap(rec.id)) : null);

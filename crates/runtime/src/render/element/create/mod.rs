@@ -49,7 +49,8 @@ use crate::style::{self};
 use renderer::{Child, Rect, point, px, relative, size};
 use std::{cell::RefCell, ops::ControlFlow, rc::Rc};
 
-/// Builds the box of `id`, or with `pseudo` only that block pseudo-element of a spliced inline box.
+/// Builds the box of `id`, or with `pseudo` only that pseudo-element: a block of a spliced inline box, an atom in
+/// the text around an inline box, or an out-of-flow box beside that text.
 pub(super) fn create(
   build: &Build<'_>,
   id: usize,

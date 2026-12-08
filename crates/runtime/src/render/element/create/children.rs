@@ -668,10 +668,17 @@ pub(super) fn children(
           .iter()
           .map(|atom| match atom.pseudo {
             0 => element(build, atom.node, content, container),
-            pseudo => pseudo_atoms[usize::from(pseudo - 1)]
+            pseudo if atom.node == id => pseudo_atoms[usize::from(pseudo - 1)]
               .take()
               .unwrap_or_default()
               .into(),
+            pseudo => create(
+              build,
+              atom.node,
+              content,
+              container,
+              Some(usize::from(pseudo - 1)),
+            ),
           })
           .collect();
         let atom_slots: Rc<[crate::render::paint::text::AtomSlot]> = data

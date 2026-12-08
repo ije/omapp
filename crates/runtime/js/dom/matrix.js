@@ -28,14 +28,27 @@ const flat2D = m =>
   m[11] === 0 &&
   m[14] === 0 &&
   m[15] === 1;
+// A transform list as in CSS, through the parser of the CSS Typed OM. As in Chrome, relative lengths fail.
+const parseTransform = text => {
+  if (/^\s*(none)?\s*$/.test(text)) return new DOMMatrix();
+  try {
+    return typed().classes.CSSStyleValue.parse('transform', text).toMatrix();
+  } catch {
+    throw new DOMException(`Failed to parse '${text}'`, 'SyntaxError');
+  }
+};
 class DOMMatrixReadOnly {
   constructor(init) {
     if ((init !== undefined && typeof init?.[Symbol.iterator] !== 'function') || typeof init === 'string') {
       init = String(init);
       const match = /^\s*matrix(?:3d)?\(([^)]*)\)\s*$/.exec(init);
-      if (!match && !/^\s*(none)?\s*$/.test(init))
-        throw new DOMException(`Failed to parse '${init}'`, 'SyntaxError');
-      init = match?.[1].split(',');
+      if (!match) {
+        const parsed = parseTransform(init);
+        this._m = parsed._m;
+        this._2d = parsed._2d;
+        return;
+      }
+      init = match[1].split(',');
     }
     const v = init === undefined ? [1, 0, 0, 1, 0, 0] : Array.from(init, Number);
     if (v.length === 6) {
@@ -74,6 +87,9 @@ class DOMMatrixReadOnly {
       m[2] * x + m[6] * y + m[10] * z + m[14] * w,
       m[3] * x + m[7] * y + m[11] * z + m[15] * w
     );
+  }
+  scaleNonUniform(x = 1, y = 1) {
+    return DOMMatrix.fromMatrix(this).scaleSelf(x, y, 1);
   }
   flipX() {
     return this.multiply(new DOMMatrix([-1, 0, 0, 1, 0, 0]));
@@ -165,6 +181,15 @@ class DOMMatrix extends DOMMatrixReadOnly {
       .rotateAxisAngleSelf(0, 1, 0, y ?? 0)
       .rotateAxisAngleSelf(1, 0, 0, x);
   }
+  rotateFromVectorSelf(x = 0, y = 0) {
+    return this.rotateAxisAngleSelf(0, 0, 1, x || y ? (Math.atan2(y, x) * 180) / Math.PI : 0);
+  }
+  setMatrixValue(text) {
+    const parsed = parseTransform(String(text));
+    this._m = parsed._m;
+    this._2d = parsed._2d;
+    return this;
+  }
   skewXSelf(angle = 0) {
     return this.multiplySelf(new DOMMatrix([1, 0, Math.tan((angle * Math.PI) / 180), 1, 0, 0]));
   }
@@ -206,6 +231,7 @@ for (const [name, self] of [
   ['scale3d', 'scale3dSelf'],
   ['rotate', 'rotateSelf'],
   ['rotateAxisAngle', 'rotateAxisAngleSelf'],
+  ['rotateFromVector', 'rotateFromVectorSelf'],
   ['skewX', 'skewXSelf'],
   ['skewY', 'skewYSelf'],
   ['inverse', 'invertSelf']
@@ -268,3 +294,33 @@ for (const [i, name] of ['x', 'y', 'z', 'w'].entries()) {
     }
   });
 }
+class DOMQuad {
+  constructor(p1 = {}, p2 = {}, p3 = {}, p4 = {}) {
+    this._points = [p1, p2, p3, p4].map(point => DOMPoint.fromPoint(point));
+  }
+  static fromRect({ x = 0, y = 0, width = 0, height = 0 } = {}) {
+    return new this({ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height });
+  }
+  static fromQuad(quad = {}) {
+    return new this(quad.p1, quad.p2, quad.p3, quad.p4);
+  }
+  getBounds() {
+    const xs = this._points.map(point => point.x),
+      ys = this._points.map(point => point.y),
+      x = Math.min(...xs),
+      y = Math.min(...ys);
+    return new DOMRect(x, y, Math.max(...xs) - x, Math.max(...ys) - y);
+  }
+  toJSON() {
+    const { p1, p2, p3, p4 } = this;
+    return { p1, p2, p3, p4 };
+  }
+}
+for (const [i, name] of ['p1', 'p2', 'p3', 'p4'].entries())
+  Object.defineProperty(DOMQuad.prototype, name, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return this._points[i];
+    }
+  });

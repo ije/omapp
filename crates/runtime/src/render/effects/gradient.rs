@@ -739,6 +739,195 @@ fn gradient<'a>(
   let ([[tw, th], [x, y]], steps) =
     tile_repeat(size, position, repeat, &units, area[2], area[3], None);
   let [x, y] = [x + area[0], y + area[1]];
+  // The old `-webkit-` gradients draw as the standard gradient that Chrome makes of them.
+  let legacy: String;
+  let (kind, body) = match kind.strip_prefix("-webkit-") {
+    None => (kind, body),
+    Some(old) => {
+      let parts = css::value::tokens::components(body, ',');
+      let words: fn(&str) -> Vec<&str> = |part| part.split_whitespace().collect();
+      let sides = |part: &str| {
+        !part.trim().is_empty()
+          && words(part)
+            .iter()
+            .all(|word| matches!(*word, "left" | "right" | "top" | "bottom" | "center"))
+      };
+      let place = |part: &str| {
+        sides(part)
+          || !part.trim().is_empty()
+            && words(part).iter().all(|word| {
+              css::value::color::color(word).is_none() && units.resolve(word, tw).is_some()
+            })
+      };
+      let shape = |part: &str| {
+        words(part).iter().all(|word| {
+          matches!(
+            *word,
+            "circle"
+              | "ellipse"
+              | "closest-side"
+              | "closest-corner"
+              | "farthest-side"
+              | "farthest-corner"
+              | "contain"
+              | "cover"
+          )
+        })
+      };
+      let repeating = old.starts_with("repeating-");
+      let (kind, prelude, stops): (&'static str, String, Vec<String>) = match old {
+        "linear-gradient" | "repeating-linear-gradient" => {
+          let first = parts.first()?.trim();
+          let opposite = |word: &str| match word {
+            "left" => "right",
+            "right" => "left",
+            "top" => "bottom",
+            _ => "top",
+          };
+          // A legacy angle turns the other way, from the right.
+          let prelude = if let Some(degrees) = angle(first, &units) {
+            format!("{}deg", 90. - degrees)
+          } else if sides(first) && first != "center" {
+            let to: Vec<&str> = words(first)
+              .into_iter()
+              .filter(|word| *word != "center")
+              .map(opposite)
+              .collect();
+            format!("to {}", to.join(" "))
+          } else {
+            String::new()
+          };
+          let skip = usize::from(!prelude.is_empty());
+          let kind = match repeating {
+            true => "repeating-linear-gradient",
+            false => "linear-gradient",
+          };
+          let stops = parts[skip..].iter().map(|part| part.to_string()).collect();
+          (kind, prelude, stops)
+        }
+        "radial-gradient" | "repeating-radial-gradient" => {
+          let mut rest = &parts[..];
+          let mut at = "";
+          if rest.first().is_some_and(|part| !shape(part) && place(part)) {
+            at = rest[0].trim();
+            rest = &rest[1..];
+          }
+          let mut size = String::new();
+          if rest
+            .first()
+            .is_some_and(|part| shape(part) || place(part) && !sides(part))
+          {
+            let names = words(rest[0]).into_iter().map(|word| match word {
+              "contain" => "closest-side",
+              "cover" => "farthest-corner",
+              word => word,
+            });
+            size = names.collect::<Vec<_>>().join(" ");
+            rest = &rest[1..];
+          }
+          let prelude = match (size.is_empty(), at.is_empty()) {
+            (_, true) => size,
+            (true, false) => format!("at {at}"),
+            (false, false) => format!("{size} at {at}"),
+          };
+          let kind = match repeating {
+            true => "repeating-radial-gradient",
+            false => "radial-gradient",
+          };
+          (
+            kind,
+            prelude,
+            rest.iter().map(|part| part.to_string()).collect(),
+          )
+        }
+        "gradient" => {
+          let radial = parts.first()?.trim() == "radial";
+          let point = |part: &str| -> Option<[f32; 2]> {
+            let [x, y] = words(part)[..] else {
+              return None;
+            };
+            let axis = |word: &str, length: f32| match word {
+              "left" | "top" => Some(0.),
+              "right" | "bottom" => Some(length),
+              "center" => Some(length / 2.),
+              word => match word.strip_suffix('%') {
+                Some(percent) => percent
+                  .parse::<f32>()
+                  .ok()
+                  .map(|share| share * length / 100.),
+                None => word.parse().ok(),
+              },
+            };
+            Some([axis(x, tw)?, axis(y, th)?])
+          };
+          let radius = |part: &str| part.trim().parse::<f32>().ok();
+          let (p0, r0, p1, r1, first) = match radial {
+            true => (
+              point(parts.get(1)?)?,
+              radius(parts.get(2)?)?,
+              point(parts.get(3)?)?,
+              radius(parts.get(4)?)?,
+              5,
+            ),
+            false => (point(parts.get(1)?)?, 0., point(parts.get(2)?)?, 0., 3),
+          };
+          let mut stops: Vec<(f32, &str)> = Vec::new();
+          for part in &parts[first..] {
+            let (name, args) = part.trim().strip_suffix(')')?.split_once('(')?;
+            stops.push(match name {
+              "from" => (0., args.trim()),
+              "to" => (1., args.trim()),
+              "color-stop" => {
+                let (offset, color) = args.split_once(',')?;
+                let offset = match offset.trim().strip_suffix('%') {
+                  Some(percent) => percent.parse::<f32>().ok()? / 100.,
+                  None => offset.trim().parse().ok()?,
+                };
+                (offset, color.trim())
+              }
+              _ => return None,
+            });
+          }
+          // As in Chrome, the stops sort by their offsets.
+          stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+          // The offsets are along the line between the points, or between the radii. Circles with two centers
+          // take the second.
+          let (kind, prelude, [from, to]) = if radial {
+            let r = r1.max(0.01);
+            let prelude = format!("circle {r}px at {}px {}px", p1[0], p1[1]);
+            ("radial-gradient", prelude, [r0 / r, 1.])
+          } else {
+            let degrees = ((p1[0] - p0[0]).atan2(p0[1] - p1[1]).to_degrees() * 1e4).round() / 1e4;
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let length = (tw * sin.abs() + th * cos.abs()).max(0.01);
+            let along =
+              |[x, y]: [f32; 2]| ((x - tw / 2.) * sin - (y - th / 2.) * cos) / length + 0.5;
+            (
+              "linear-gradient",
+              format!("{degrees}deg"),
+              [along(p0), along(p1)],
+            )
+          };
+          let stops = stops
+            .into_iter()
+            .map(|(offset, color)| {
+              let percent = ((from + offset * (to - from)) * 1e6).round() / 1e4;
+              format!("{color} {percent}%")
+            })
+            .collect();
+          (kind, prelude, stops)
+        }
+        _ => return None,
+      };
+      let mut all = Vec::with_capacity(stops.len() + 1);
+      if !prelude.is_empty() {
+        all.push(prelude);
+      }
+      all.extend(stops);
+      legacy = all.join(", ");
+      (kind, legacy.as_str())
+    }
+  };
   let parts = css::value::tokens::components(body, ',');
   let (first, space) = first_argument(body);
   let first = first.as_str();
@@ -1314,6 +1503,109 @@ mod tests {
       // The SVG draws conic wedges of 2deg at most, and its hard stops alias, so pixels differ only there.
       assert!(far < 120 * 80 / 50, "{kind}({body}): {far} pixels differ");
     }
+  }
+
+  #[test]
+  fn legacy_gradients_draw_as_their_standard_forms() {
+    let units = Lengths::new(16., 800., 600.);
+    let svg = |kind: &str, body: &str| {
+      gradient_svg(
+        kind,
+        body,
+        "auto",
+        "",
+        "",
+        units,
+        100.,
+        50.,
+        [0., 0., 100., 50.],
+      )
+      .map(|(svg, _)| svg)
+    };
+    for (old, body, kind, standard) in [
+      (
+        "-webkit-linear-gradient",
+        "top, red, blue",
+        "linear-gradient",
+        "to bottom, red, blue",
+      ),
+      (
+        "-webkit-linear-gradient",
+        "red, blue",
+        "linear-gradient",
+        "red, blue",
+      ),
+      (
+        "-webkit-linear-gradient",
+        "left, red, blue",
+        "linear-gradient",
+        "to right, red, blue",
+      ),
+      (
+        "-webkit-linear-gradient",
+        "0deg, red, blue",
+        "linear-gradient",
+        "90deg, red, blue",
+      ),
+      (
+        "-webkit-linear-gradient",
+        "bottom right, red, blue",
+        "linear-gradient",
+        "to top left, red, blue",
+      ),
+      (
+        "-webkit-repeating-linear-gradient",
+        "45deg, red, blue 10px",
+        "repeating-linear-gradient",
+        "45deg, red, blue 10px",
+      ),
+      (
+        "-webkit-radial-gradient",
+        "30% 40%, circle cover, red, blue",
+        "radial-gradient",
+        "circle farthest-corner at 30% 40%, red, blue",
+      ),
+      (
+        "-webkit-radial-gradient",
+        "contain, red, blue",
+        "radial-gradient",
+        "closest-side, red, blue",
+      ),
+      (
+        "-webkit-radial-gradient",
+        "red, blue",
+        "radial-gradient",
+        "red, blue",
+      ),
+      (
+        "-webkit-gradient",
+        "linear, left top, left bottom, from(red), to(blue)",
+        "linear-gradient",
+        "180deg, red 0%, blue 100%",
+      ),
+      (
+        "-webkit-gradient",
+        "linear, left top, left bottom, color-stop(1, blue), color-stop(50%, lime), from(red)",
+        "linear-gradient",
+        "180deg, red 0%, lime 50%, blue 100%",
+      ),
+      (
+        "-webkit-gradient",
+        "linear, 0 25, 0 50, from(red), to(blue)",
+        "linear-gradient",
+        "180deg, red 50%, blue 100%",
+      ),
+      (
+        "-webkit-gradient",
+        "radial, center center, 0, center center, 20, from(red), to(blue)",
+        "radial-gradient",
+        "circle 20px at 50px 25px, red 0%, blue 100%",
+      ),
+    ] {
+      assert!(svg(kind, standard).is_some(), "{standard}");
+      assert_eq!(svg(old, body), svg(kind, standard), "{old}({body})");
+    }
+    assert_eq!(svg("-webkit-gradient", "linear, nowhere, from(red)"), None);
   }
 
   #[test]

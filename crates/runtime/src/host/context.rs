@@ -1337,12 +1337,12 @@ mod tests {
     let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
     page
       .eval_page(
-        "const hooks = this.__omappInternal, real = hooks.__omappBridgeClosed; hooks.__omappBridgeClosed = source => { globalThis.closed = typeof source + ' ' + source; return real(source); }",
+        "const hooks = this.__omappInternal, real = hooks.__omappBridgeClosed; hooks.__omappBridgeClosed = source => { globalThis.gone = typeof source + ' ' + source; return real(source); }",
         "test",
       )
       .unwrap();
     drop(preload);
-    assert_eq!(page.eval("closed", "test").unwrap(), "string preload:1");
+    assert_eq!(page.eval("gone", "test").unwrap(), "string preload:1");
   }
 
   #[test]

@@ -590,6 +590,12 @@ impl Main {
         }));
       }
     };
+    if matches!(
+      action,
+      "bounds" | "maximize" | "unmaximize" | "fullscreen" | "restore"
+    ) {
+      crate::render::layout::cull::ask(id);
+    }
     let number = |index: usize| px(args[index].as_f64().unwrap_or(0.) as f32);
     let on = args[2] == true;
     let state = || window.state().unwrap_or_default();

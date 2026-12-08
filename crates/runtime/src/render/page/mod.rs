@@ -53,7 +53,20 @@ impl PageState {
   }
 
   pub(crate) fn theme(&self) -> u32 {
-    crate::native::theme_state() | ((self.pixel_ratio.clamp(0., 600.) * 100.).round() as u32) << 16
+    let size = self.window.display.size;
+    let screen = [
+      f32::from(size.width).round(),
+      f32::from(size.height).round(),
+    ];
+    crate::css::sheet::media::SCREEN.set(screen);
+    // Bits 8 to 15 change with the screen size, so the device media features are checked again.
+    let screen = (screen[0] as u32)
+      .wrapping_mul(31)
+      .wrapping_add(screen[1] as u32)
+      & 0xff;
+    crate::native::theme_state()
+      | screen << 8
+      | ((self.pixel_ratio.clamp(0., 600.) * 100.).round() as u32) << 16
   }
 
   // Moves the mirror for the user scrolls since the last prepaint. See `Geometry::shift_scrolls`.

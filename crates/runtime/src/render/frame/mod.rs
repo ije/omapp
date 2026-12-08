@@ -128,6 +128,8 @@ impl ViewState {
       self.svgs.take();
       self.fields.take();
       self.decoding.take();
+      self.naturals.take();
+      self.waits.take();
       self.flat.take();
       self.parked.take();
       self.caret.take();
@@ -201,6 +203,9 @@ impl ViewState {
       }
       self.plans.borrow_mut().clear();
       self.shared.borrow_mut().clear();
+    }
+    if !self.waits.borrow().is_empty() {
+      super::paint::background::wake_waits(self, &doc, dom, window);
     }
     visibility::wake(self, &doc, dom, &styles);
     // The build reads the composed children in the document. The lists of the last frame keep their memory.
@@ -529,8 +534,9 @@ impl ViewState {
         });
       }
       let opened = *dom.layout.cull.opened.get_or_insert(now);
-      dom.layout.cull.opening =
-        dom.layout.cull.resized && now - opened < std::time::Duration::from_secs(1);
+      dom.layout.cull.opening = dom.layout.cull.resized
+        && now - opened < std::time::Duration::from_secs(1)
+        && !cull::asked(self.id);
       if dom.layout.cull.resized && !dom.layout.cull.opening {
         dom.layout.cull.resizing = Some(now);
       }
@@ -732,6 +738,12 @@ impl ViewState {
     let repass = {
       let mut store = self.store.borrow_mut();
       let dom = store.state(self.id);
+      // Decodes that the build started, or that ended during it.
+      if !self.waits.borrow().is_empty()
+        && super::paint::background::wake_waits(self, &doc, dom, window)
+      {
+        window.redraw();
+      }
       for id in dom.styles.unanchored.drain(..) {
         window.suppress_anchoring(id);
       }

@@ -36,6 +36,8 @@ pub(crate) enum Query {
   Value(u32),
   Viewport,
   Theme,
+  // The number of image files with a known natural size, which `content` images take.
+  Naturals,
   LineBase(u32),
   // Whether the parent of the node has a definite height.
   Definite(u32),
@@ -80,6 +82,7 @@ impl Query {
         | Query::Image(_)
         | Query::Viewport
         | Query::Theme
+        | Query::Naturals
     )
   }
 }

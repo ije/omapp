@@ -1233,6 +1233,8 @@ fn form_controls_like_chrome() {
     r#"
         const f = document.getElementById('f'), input = type => Object.assign(document.createElement('input'), { type });
         check('radio node lists', () => f.elements.r instanceof RadioNodeList && f.elements.r.value === 'y' && f.elements.a.length === 2 && (f.elements.r.value = 'x', f.elements.r[0].checked));
+        check('named access', () => f.r instanceof RadioNodeList && f.r.length === 2 && f[0] === f.elements[0] && f[3] === f.elements.a[1] && f[4] === undefined && f.missing === undefined && f instanceof HTMLFormElement && f instanceof HTMLElement);
+        check('named access keeps real properties', () => { const x = document.createElement('form'); x.innerHTML = '<input name=action><input name=length><input id=submit><input name=item>'; return typeof x.action === 'string' && x.length === 4 && typeof x.submit === 'function' && x.item === x.elements[3] && (x.extra = 1, x.extra === 1); });
         check('form fields', () => f.autocomplete === 'on' && f.encoding === 'application/x-www-form-urlencoded' && f.acceptCharset === '');
         const n = input('number'); n.value = '5'; n.step = '3'; n.stepUp(); const up = n.value; n.stepDown(2);
         check('number steps', () => up === '6' && n.value === '0' && (n.valueAsNumber = 2.5, n.value === '2.5') && (n.value = '', Number.isNaN(n.valueAsNumber)));
@@ -1247,6 +1249,21 @@ fn form_controls_like_chrome() {
         check('options length clears', () => s.length === 0 && (s.options[0] = new Option('z'), s.length === 1 && s.options[0].text === 'z'));
         check('option selectedness', () => !new Option('t', 'v', true, false).selected);
         check('hidden inputs have no labels', () => document.getElementById('lv').labels === null);
+        const meter = document.createElement('meter');
+        check('meter defaults', () => [meter.value, meter.min, meter.max, meter.low, meter.high, meter.optimum].join() === '0,0,1,0,1,0.5');
+        meter.setAttribute('min', '10'); meter.setAttribute('max', '5'); meter.setAttribute('value', '20'); meter.setAttribute('low', '1'); meter.setAttribute('high', 'x'); meter.setAttribute('optimum', '3');
+        check('meter clamps', () => [meter.value, meter.min, meter.max, meter.low, meter.high, meter.optimum].join() === '10,10,10,10,10,10');
+        meter.min = 0; meter.max = 10; meter.low = 6; meter.high = 4;
+        check('meter high is at least low', () => meter.high === 6 && meter.getAttribute('high') === '4' && meter.value === 10);
+        check('meter non-finite throws', () => { try { meter.low = NaN; } catch (error) { return error instanceof TypeError; } });
+        const area = document.createElement('div'); document.body.append(area);
+        area.innerHTML = '<label for=m>m</label><meter id=m></meter><label>p<progress id=p></progress></label><output id=o for="a b"></output><datalist id=dl><option value=1><optgroup><option value=2></optgroup></datalist><button id=b formaction="x.html" formtarget=_blank formmethod=PUT formenctype=bad>b</button><input id=i>';
+        const $ = id => document.getElementById(id);
+        check('meter and progress labels', () => $('m').labels.length === 1 && $('m').labels[0].textContent === 'm' && $('p').labels[0].localName === 'label');
+        check('output htmlFor', () => $('o').htmlFor instanceof DOMTokenList && $('o').htmlFor.length === 2 && ($('o').htmlFor = 'c', $('o').getAttribute('for') === 'c' && $('o').htmlFor.value === 'c'));
+        check('datalist options', () => $('dl').options instanceof HTMLCollection && $('dl').options.length === 2 && ($('dl').append(new Option('3')), $('dl').options.length === 3));
+        check('form overrides', () => $('b').formAction === new URL('x.html', document.baseURI).href && $('b').formTarget === '_blank' && $('b').formMethod === 'get' && $('b').formEnctype === 'application/x-www-form-urlencoded');
+        check('missing form overrides', () => $('i').formAction === document.URL && $('i').formTarget === '' && $('i').formMethod === '' && $('i').formEnctype === '' && !$('i').formNoValidate);
     "#,
   );
 }

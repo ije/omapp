@@ -270,6 +270,13 @@ class Node {
       if (this._nodes || this._elements || this._lists) listInsert(this, kid, kid.i);
     }
     hold(this, child);
+    if (namedDetails && (kid.tag === 'details' || kid.kids.length)) {
+      if (kid.tag === 'details') exclusive(child, true);
+      find(kid, other => {
+        if (other.tag === 'details') exclusive(of(other), true);
+        return false;
+      });
+    }
     if (rec.tag === 'select' || rec.tag === 'optgroup')
       revalidate(rec.tag === 'select' ? this : this.parentElement);
     else if (requiredSelects) optionsChanged(rec);

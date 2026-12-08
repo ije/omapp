@@ -109,7 +109,7 @@ fn position_options_and_names_follow_chrome() {
         await step('gone', "rules.sheet.deleteRule(0); at(edit)");
         await step('var', "v.style.setProperty('--w', '40px'); at(varied)");
         await step('vars', "v.style.setProperty('--w', '50px'); at(varied)");
-        await step('none', "getComputedStyle(closed).left");
+        await step('none', "getComputedStyle(shut).left");
         "#,
     &[(
       "options.html",
@@ -126,7 +126,7 @@ fn position_options_and_names_follow_chrome() {
              <div class=x id=ratio style='position-area:bottom;height:30px;aspect-ratio:2'></div></div>\
              <div class=o><div class=a></div><div class=x id=edit style='position-area:bottom;width:100px;height:400px;position-try-fallbacks:--e'></div></div>\
              <div class=o id=v><div class=a></div><div class=x id=varied style='position-area:bottom;width:100px;height:400px;position-try-fallbacks:--v'></div></div>\
-             <div class=x id=closed style='display:none;left:anchor(left, 9px)'></div>\
+             <div class=x id=shut style='display:none;left:anchor(left, 9px)'></div>\
              <div class=r><b style='anchor-name:--r;display:block;width:30px'>1</b><div class='x in' style='position-anchor:--r;left:anchor(right);top:0;width:5px;height:5px'></div></div>\
              <div class=r><b style='anchor-name:--r;display:block;width:60px'>2</b><div class='x in' style='position-anchor:--r;left:anchor(right);top:0;width:5px;height:5px'></div></div>\
              <script>for (const el of document.querySelectorAll('[id]')) globalThis[el.id] = el;\

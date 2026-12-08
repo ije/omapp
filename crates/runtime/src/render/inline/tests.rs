@@ -437,3 +437,30 @@ fn uppercase_and_lowercase_take_full_case_mappings_like_chrome() {
   // A sigma at the end of a word takes its final form.
   assert_eq!(&*inline.text, "i\u{307}x οδος σα οδοσ's οδοσ");
 }
+
+#[test]
+fn pseudo_elements_of_inline_boxes_are_runs_boxes_and_atoms_of_the_text() {
+  let doc = Document::parse(
+    "<style>.t::after{content:' >>'}.b::before{content:'new';padding:0 4px;background:#cfc}.i::after{content:'';display:inline-block;width:9px}</style>\
+     <p>a <a class=t>b</a> <b class=b>c</b> <a class=i>d</a> e</p>",
+  );
+  let id = element(&doc, "p");
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let inline = inline_text(&doc, &computed, id, &[], &[], [true; 2]).unwrap();
+  assert_eq!(&*inline.text, "a b >> newc d\u{fffc} e");
+  let b = element(&doc, "b");
+  let boxes: Vec<_> = (inline.boxes.iter())
+    .map(|inline_box| (inline.ranges[inline_box.index].clone(), inline_box.pseudo))
+    .collect();
+  assert_eq!(boxes, [((b, 7..10), 1)]);
+  let (a, atom) = (element(&doc, ".i"), inline.atoms[0]);
+  assert_eq!((atom.node, atom.pseudo, atom.at), (a, 2, 13));
+}

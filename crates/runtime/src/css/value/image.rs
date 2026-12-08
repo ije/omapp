@@ -81,6 +81,21 @@ fn body_is_set(value: &str) -> bool {
   body(value, &SETS).is_some()
 }
 
+/// Whether a `content` value can hold an image. A quick test before its parts are read.
+pub(crate) fn holds_image(value: &str) -> bool {
+  value.contains("url(") || value.contains("gradient(") || value.contains("image")
+}
+
+/// Whether a part of a `content` value is an image.
+pub(crate) fn is_image(part: &str) -> bool {
+  part.split_once('(').is_some_and(|(name, _)| {
+    name.eq_ignore_ascii_case("url")
+      || name.ends_with("gradient")
+      || name.eq_ignore_ascii_case("image")
+      || SETS.iter().any(|set| name.eq_ignore_ascii_case(set))
+  })
+}
+
 /// Whether the arguments of an image function are valid, or None when it is another function.
 pub(crate) fn valid(value: &str) -> Option<bool> {
   if let Some(body) = body(value, &SETS) {

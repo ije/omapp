@@ -41,6 +41,8 @@ fn known(name: &str) -> Option<Prop> {
 // parser check values against.
 props! {
     CANVAS_CONTENT "-canvas-content" inherited "fallback|drawable",
+    // The old `display` of a `-webkit-box`, which lays out as a flex box.
+    INTERNAL_BOX "-internal-box",
     // The `writing-mode` of a box that starts vertical lines. The boxes in it lay out in its turned frame.
     INTERNAL_LINES "-internal-lines",
     // Set by blockification on an out-of-flow box that was inline-level, whose static place is then in its line.
@@ -69,7 +71,12 @@ props! {
     WEBKIT_APPEARANCE "-webkit-appearance",
     WEBKIT_BACKDROP_FILTER "-webkit-backdrop-filter" "none|[blur(|brightness(|contrast(|drop-shadow(|grayscale(|hue-rotate(|invert(|opacity(|saturate(|sepia(|url(]+",
     WEBKIT_BACKGROUND_CLIP "-webkit-background-clip" "[border-box|padding-box|content-box|text]#",
+    WEBKIT_BOX_ALIGN "-webkit-box-align" "stretch|start|end|center|baseline",
+    WEBKIT_BOX_DIRECTION "-webkit-box-direction" inherited "normal|reverse",
+    WEBKIT_BOX_FLEX "-webkit-box-flex" "<number>",
+    WEBKIT_BOX_ORDINAL_GROUP "-webkit-box-ordinal-group" "<integer>",
     WEBKIT_BOX_ORIENT "-webkit-box-orient" "horizontal|vertical|inline-axis|block-axis",
+    WEBKIT_BOX_PACK "-webkit-box-pack" "start|end|center|justify",
     WEBKIT_CLIP_PATH "-webkit-clip-path" "*",
     WEBKIT_FILTER "-webkit-filter" "none|[blur(|brightness(|contrast(|drop-shadow(|grayscale(|hue-rotate(|invert(|opacity(|saturate(|sepia(|url(]+",
     WEBKIT_FONT_SMOOTHING "-webkit-font-smoothing" inherited "auto|none|antialiased|subpixel-antialiased",
@@ -272,7 +279,10 @@ props! {
     FONT_SIZE_ADJUST "font-size-adjust" inherited "*",
     FONT_STRETCH "font-stretch" inherited "normal|ultra-condensed|extra-condensed|condensed|semi-condensed|semi-expanded|expanded|extra-expanded|ultra-expanded|<percentage>",
     FONT_STYLE "font-style" inherited "normal|italic|oblique|*",
-    FONT_SYNTHESIS "font-synthesis" inherited "*",
+    FONT_SYNTHESIS "font-synthesis" inherited "none|[weight|style|small-caps]{1,3}",
+    FONT_SYNTHESIS_SMALL_CAPS "font-synthesis-small-caps" inherited "auto|none",
+    FONT_SYNTHESIS_STYLE "font-synthesis-style" inherited "auto|none",
+    FONT_SYNTHESIS_WEIGHT "font-synthesis-weight" inherited "auto|none",
     FONT_VARIANT "font-variant" "*",
     FONT_VARIANT_ALTERNATES "font-variant-alternates" inherited "*",
     FONT_VARIANT_CAPS "font-variant-caps" inherited "*",
@@ -326,7 +336,7 @@ props! {
     LINE_CLAMP "line-clamp" "none|<integer>|*",
     LINE_HEIGHT "line-height" inherited "normal|<non-negative-number>|<non-negative-length-percentage>",
     LIST_STYLE "list-style" "*",
-    LIST_STYLE_IMAGE "list-style-image" inherited "none",
+    LIST_STYLE_IMAGE "list-style-image" inherited "none|<image>",
     LIST_STYLE_POSITION "list-style-position" inherited "inside|outside",
     LIST_STYLE_TYPE "list-style-type" inherited "*",
     MARGIN "margin" "[auto|<length-percentage>]{1,4}",
@@ -501,8 +511,8 @@ props! {
     TEXT_UNDERLINE_OFFSET "text-underline-offset" inherited "auto|<length-percentage>",
     TEXT_UNDERLINE_POSITION "text-underline-position" inherited "*",
     TEXT_WRAP "text-wrap" inherited "[wrap|nowrap|balance|pretty|stable|auto]+",
-    TEXT_WRAP_MODE "text-wrap-mode" inherited,
-    TEXT_WRAP_STYLE "text-wrap-style" inherited,
+    TEXT_WRAP_MODE "text-wrap-mode" inherited "wrap|nowrap",
+    TEXT_WRAP_STYLE "text-wrap-style" inherited "auto|balance|stable|pretty",
     TIMELINE_SCOPE "timeline-scope" "*",
     TOP "top" "auto|<length-percentage>",
     TOUCH_ACTION "touch-action",
@@ -528,13 +538,13 @@ props! {
     VIEW_TRANSITION_CLASS "view-transition-class" "none|<custom-ident>+",
     VIEW_TRANSITION_NAME "view-transition-name" "none|match-element|<custom-ident>",
     VISIBILITY "visibility" inherited "visible|hidden|collapse",
-    WHITE_SPACE "white-space" inherited "normal|pre|nowrap|pre-wrap|pre-line|break-spaces",
-    WHITE_SPACE_COLLAPSE "white-space-collapse" inherited,
+    WHITE_SPACE "white-space" inherited "normal|pre|pre-wrap|pre-line|[collapse|preserve|preserve-breaks|break-spaces|wrap|nowrap]{1,2}",
+    WHITE_SPACE_COLLAPSE "white-space-collapse" inherited "collapse|preserve|preserve-breaks|break-spaces",
     WIDOWS "widows" inherited "<integer>",
     WIDTH "width" "auto|<non-negative-length-percentage>|<size>",
     WILL_CHANGE "will-change" "*",
     WORD_BREAK "word-break" inherited "normal|break-all|break-word|keep-all",
-    WORD_SPACING "word-spacing" inherited "normal|<length>",
+    WORD_SPACING "word-spacing" inherited "normal|<length-percentage>",
     WORD_WRAP "word-wrap" inherited "normal|break-word|anywhere",
     WRITING_MODE "writing-mode" inherited "horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr",
     X "x" "<length-percentage>|<number>",
@@ -622,8 +632,11 @@ impl Prop {
 
   // The standard property that Chrome also takes under this `-webkit-` name.
   pub(crate) fn unprefixed(name: &str) -> Option<&str> {
-    const ALIASES: &str = "hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function user-select";
+    const ALIASES: &str = "opacity writing-mode shape-outside shape-margin box-decoration-break font-feature-settings border-image hyphenate-character align-content align-items align-self background-origin background-size animation animation-delay animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name animation-play-state animation-timing-function appearance backface-visibility border-bottom-left-radius border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color column-rule-style column-rule-width column-span column-width columns filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap justify-content mask mask-image mask-origin mask-position mask-repeat mask-size order perspective perspective-origin text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style transform transform-origin transform-style transition transition-delay transition-duration transition-property transition-timing-function user-select";
     let base = name.strip_prefix("-webkit-")?;
+    if let Some(&(_, logical)) = LOGICAL_ALIASES.iter().find(|(old, _)| *old == base) {
+      return Some(logical);
+    }
     ALIASES
       .split(' ')
       .any(|alias| alias == base)
@@ -649,6 +662,40 @@ impl std::fmt::Debug for Prop {
     f.write_str(self.name())
   }
 }
+
+// The old logical names that Chrome takes after `-webkit-`.
+pub(crate) const LOGICAL_ALIASES: [(&str, &str); 30] = [
+  ("border-after", "border-block-end"),
+  ("border-after-color", "border-block-end-color"),
+  ("border-after-style", "border-block-end-style"),
+  ("border-after-width", "border-block-end-width"),
+  ("border-before", "border-block-start"),
+  ("border-before-color", "border-block-start-color"),
+  ("border-before-style", "border-block-start-style"),
+  ("border-before-width", "border-block-start-width"),
+  ("border-end", "border-inline-end"),
+  ("border-end-color", "border-inline-end-color"),
+  ("border-end-style", "border-inline-end-style"),
+  ("border-end-width", "border-inline-end-width"),
+  ("border-start", "border-inline-start"),
+  ("border-start-color", "border-inline-start-color"),
+  ("border-start-style", "border-inline-start-style"),
+  ("border-start-width", "border-inline-start-width"),
+  ("logical-height", "block-size"),
+  ("logical-width", "inline-size"),
+  ("margin-after", "margin-block-end"),
+  ("margin-before", "margin-block-start"),
+  ("margin-end", "margin-inline-end"),
+  ("margin-start", "margin-inline-start"),
+  ("max-logical-height", "max-block-size"),
+  ("max-logical-width", "max-inline-size"),
+  ("min-logical-height", "min-block-size"),
+  ("min-logical-width", "min-inline-size"),
+  ("padding-after", "padding-block-end"),
+  ("padding-before", "padding-block-start"),
+  ("padding-end", "padding-inline-end"),
+  ("padding-start", "padding-inline-start"),
+];
 
 pub(crate) type Vars = Rc<Vec<(Prop, Rc<str>)>>;
 
@@ -1208,9 +1255,38 @@ const LOGICAL_SET: PropSet = {
   PropSet::new(&props)
 };
 
+// Longhands that fold into their stored shorthand after the cascade.
+pub(crate) const FOLDED: [Prop; 6] = [
+  Prop::WHITE_SPACE_COLLAPSE,
+  Prop::TEXT_WRAP_MODE,
+  Prop::TEXT_WRAP_STYLE,
+  Prop::FONT_SYNTHESIS_WEIGHT,
+  Prop::FONT_SYNTHESIS_STYLE,
+  Prop::FONT_SYNTHESIS_SMALL_CAPS,
+];
+
+// The logical and folded properties, which the cascade must change.
+const SPECIAL_SET: PropSet = {
+  let mut props = [FOLDED[0]; LOGICAL.len() + FOLDED.len()];
+  let mut at = 0;
+  while at < LOGICAL.len() {
+    props[at] = LOGICAL[at].0;
+    at += 1;
+  }
+  while at < props.len() {
+    props[at] = FOLDED[at - LOGICAL.len()];
+    at += 1;
+  }
+  PropSet::new(&props)
+};
+
 impl Prop {
   pub(crate) fn is_logical(self) -> bool {
     LOGICAL_SET.contains(self)
+  }
+
+  pub(crate) fn is_special(self) -> bool {
+    SPECIAL_SET.contains(self)
   }
 }
 

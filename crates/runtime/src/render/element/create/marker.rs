@@ -3,8 +3,9 @@ use super::super::query::text_indent;
 use super::cx::{Cx, Frame};
 use crate::css;
 use crate::css::properties::{Display, Prop};
+use crate::render::paint::background::{self, Natural};
 use crate::style::{self};
-use renderer::{Color, px, relative};
+use renderer::{Color, SharedString, px, relative};
 use std::rc::Rc;
 
 /// Builds the marker of a list item.
@@ -42,11 +43,16 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
   let content = marker_style
     .and_then(|marker| marker.get(Prop::CONTENT))
     .filter(|value| *value != "normal");
+  // An image of `list-style-image` that doesn't load gives the marker of `list-style-type`.
+  let image = style
+    .get(Prop::LIST_STYLE_IMAGE)
+    .filter(|value| *value != "none" && content.is_none() && display == Display::ListItem)
+    .map(|value| (value, background::natural_size(view, id, value)))
+    .filter(|(_, natural)| *natural != Some(Natural::Broken));
   if display == Display::ListItem
     && content.is_none_or(|value| value != "none")
-    && let Some(kind) = style
-      .get(Prop::LIST_STYLE_TYPE)
-      .filter(|kind| *kind != "none" || content.is_some())
+    && let Some(kind) = Some(style.get(Prop::LIST_STYLE_TYPE).unwrap_or("disc"))
+      .filter(|kind| *kind != "none" || content.is_some() || image.is_some())
   {
     let list = node.parent.map(|parent| &doc.nodes[parent]);
     let items = node.parent.map(|parent| {
@@ -172,7 +178,8 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         .set_text_indent_percent(0.);
       el
     };
-    if !inside && marker_style.is_some() {
+    let imaged = image.is_some() || content.is_some_and(css::value::image::holds_image);
+    if !inside && marker_style.is_some() && !imaged {
       let own = text.face(&parsed.face);
       let rise = f32::from(text.baseline(face, px(size), px(line), pixel_ratio))
         - f32::from(text.baseline(own, px(units.font.em), px(units.font.lh), pixel_ratio));
@@ -182,7 +189,87 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         top -= rise;
       }
     }
-    let mut marker_box = if content.is_none() && kind.starts_with("disclosure-") {
+    let mut marker_box = if imaged {
+      reader.inputs().naturals();
+      let mut row = renderer::node().flex().flex_row();
+      row.style().align_items = Some(renderer::AlignItems::Baseline);
+      let [mut tall, mut width] = [0.; 2];
+      let mut words = String::new();
+      if image.is_none() {
+        // The text sits on a strut of the marker font, like the text of a line.
+        tall = f32::from(text.baseline(face, px(size), px(line), pixel_ratio));
+        row = row.child(
+          renderer::node()
+            .w(px(0.))
+            .h(px(tall))
+            .mb(px(line - tall))
+            .flex_shrink_0()
+            .baseline(renderer::Baseline::Bottom),
+        );
+      }
+      let run = |words: &str| style::text_run(marker_style.unwrap_or(style), &units, words.len());
+      let parts = match content {
+        Some(content) => css::value::tokens::components(content, ' '),
+        None => image.iter().map(|(image, _)| *image).collect(),
+      };
+      for (index, part) in parts.into_iter().enumerate() {
+        if !css::value::image::is_image(part) {
+          if part.starts_with("counter(") || part.starts_with("counters(") {
+            words.push_str(&number.to_string());
+          } else if let Ok(string) = cssparser::Parser::new(part).expect_string() {
+            words.push_str(string);
+          }
+          continue;
+        }
+        if !words.is_empty() {
+          width += f32::from(text.shape_line(&words, px(size), &run(&words)).line.width);
+          row = row.child(SharedString::from(std::mem::take(&mut words)));
+        }
+        // Like Chrome, an image of `list-style-image` without a natural size is a square of half the ascent.
+        let [w, h] = match image.map_or_else(
+          || background::natural_size(view, id, part),
+          |(_, natural)| natural,
+        ) {
+          Some(Natural::Ready(size)) => size,
+          None if image.is_some() => [metrics[0] / pixel_ratio / 2.; 2],
+          _ => [0.; 2],
+        };
+        let slot = background::CONTENT_SLOT + 32 + index.min(15);
+        row = row.child(
+          background::image_box(view, marker_style.unwrap_or(style), units, id, slot, part)
+            .w(px(w))
+            .h(px(h))
+            .baseline(renderer::Baseline::Bottom),
+        );
+        (tall, width) = (tall.max(h), width + w);
+      }
+      if !words.is_empty() {
+        width += f32::from(text.shape_line(&words, px(size), &run(&words)).line.width);
+        row = row.child(SharedString::from(words));
+      }
+      let base = f32::from(text.baseline(
+        text.face(&parsed.face),
+        px(units.font.em),
+        px(units.font.lh),
+        pixel_ratio,
+      ));
+      // Like Chrome, the first line grows for a taller marker, and an image of `list-style-image` is 7px from the text.
+      let grow = (tall - base).max(0.);
+      if grow > 0. {
+        el = el.pt(px(padding[0] + grow));
+      }
+      let gap = if image.is_some() { 7. } else { 0. };
+      let row = row.absolute().top(px(padding[0] + grow + base - tall));
+      if inside {
+        el = start(el, width + gap);
+      }
+      match (inside, rtl) {
+        (true, true) => row.right(px(padding[1] + indent)),
+        (true, false) => row.left(px(padding[3] + indent)),
+        (false, true) => row.left(relative(1.)).ml(px(gap)),
+        (false, false) => row.right(relative(1.)).mr(px(gap)),
+      }
+    } else if content.is_none() && kind.starts_with("disclosure-") {
       let [ascent, descent, _] = metrics;
       let side = (ascent * 2. / 3.).floor();
       let leading = ((line * pixel_ratio - ascent - descent) / 2.).floor();

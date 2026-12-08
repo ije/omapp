@@ -124,6 +124,8 @@ pub(crate) struct InlineBox {
   pub group: f32,
   /// The part of a spliced box goes on past its left or right side.
   pub open: [bool; 2],
+  /// 1 for `::before` and 2 for `::after` of the node of the range, else 0.
+  pub pseudo: u8,
 }
 
 /// An absolute or fixed box with an inset on both axes, which needs no static place in a line.
@@ -180,33 +182,37 @@ pub(crate) fn drawn<'a>(pseudo: &'a Style, parent: &Style) -> Option<&'a str> {
   (!hollow).then_some(content)
 }
 
-/// Whether the `::before` and `::after` of the inline box `id` that draw are all out of flow and placed on both axes,
-/// so the box stays a part of the text. Adds them to `lifted`.
-pub(crate) fn lifts_pseudos(
+/// Which `::before` and `::after` of the inline box `id` are a part of the text, like its children, or `None` when
+/// one can't be. With `lifts`, the ones that are out of flow and placed on both axes join `lifted`.
+pub(crate) fn text_pseudos(
   styles: &ComputedStyles,
   id: usize,
+  lifts: bool,
   lifted: &mut Vec<(usize, u8)>,
-) -> bool {
+) -> Option<[bool; 2]> {
   let Some(pseudos) = styles.generated(id) else {
-    return true;
+    return Some([false; 2]);
   };
-  let drawn = |pseudo: &Style| drawn(pseudo, &styles.values[id]).is_some();
-  if !pseudos
-    .iter()
-    .all(|pseudo| !drawn(pseudo) || placed_out_of_flow(pseudo))
-  {
-    return false;
+  let parent = &styles.values[id];
+  let (mut held, mut lift) = ([false; 2], [false; 2]);
+  for (index, pseudo) in pseudos.iter().enumerate() {
+    if drawn(pseudo, parent).is_none() {
+      continue;
+    }
+    if inline_content(pseudo, parent).is_some() {
+      held[index] = true;
+    } else if lifts && placed_out_of_flow(pseudo) {
+      lift[index] = true;
+    } else {
+      return None;
+    }
   }
-  lifted.extend(
-    (0..2)
-      .filter(|&at| drawn(&pseudos[at]))
-      .map(|at| (id, at as u8 + 1)),
-  );
-  true
+  lifted.extend((0..2).filter(|&at| lift[at]).map(|at| (id, at as u8 + 1)));
+  Some(held)
 }
 
 /// Whether `id` has a `::before` or `::after` that takes part in layout.
-fn generates(styles: &ComputedStyles, id: usize) -> bool {
+pub(crate) fn generates(styles: &ComputedStyles, id: usize) -> bool {
   styles.generated(id).is_some_and(|pseudos| {
     (pseudos.iter()).any(|pseudo| drawn(pseudo, &styles.values[id]).is_some())
   })
@@ -621,6 +627,7 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
         && !matches!(
           key,
           Prop::WHITE_SPACE
+            | Prop::TEXT_WRAP
             | Prop::BORDER_TOP_WIDTH
             | Prop::BORDER_RIGHT_WIDTH
             | Prop::BORDER_BOTTOM_WIDTH
@@ -879,6 +886,8 @@ fn embedding(
 // Events of a run: a spliced inline box opens without its children, and closes.
 pub(crate) const OPEN: usize = usize::MAX;
 pub(crate) const CLOSE: usize = usize::MAX - 1;
+const BEFORE: usize = usize::MAX - 2;
+const AFTER: usize = usize::MAX - 3;
 
 fn atomic_tag(tag: &str) -> bool {
   matches!(
@@ -908,24 +917,38 @@ fn inline_content<'a>(pseudo: &'a Style, parent: &Style) -> Option<&'a str> {
   .then_some(content)
 }
 
+/// The style of `::before` (1) or `::after` (2) of `id`, and its lengths, with its own font size.
+pub(crate) fn pseudo_style(styles: &ComputedStyles, id: usize, pseudo: u8) -> (&Style, Lengths) {
+  let style = &styles.generated(id).unwrap()[usize::from(pseudo - 1)];
+  let mut units = styles.lengths[id];
+  if let Some(size) = style
+    .get(Prop::FONT_SIZE)
+    .and_then(|value| units.resolve(value, units.font.em))
+  {
+    units.font.em = size;
+  }
+  (style, units)
+}
+
+/// How an inline `::before` or `::after` is in the text.
+const WORDS: u8 = 0;
+/// An inline box with padding, borders, margins or a background around its text.
+const FRAMED: u8 = 1;
+/// A box like an inline-block, for images, other displays and effects.
+const ATOM: u8 = 2;
+
 fn inline_pseudo(
   doc: &Document,
   styles: &ComputedStyles,
   id: usize,
   pseudo: &Style,
-) -> Option<(String, bool)> {
+) -> Option<(String, u8)> {
   let content = inline_content(pseudo, &styles.values[id])?;
-  let display = pseudo.display().unwrap_or(Display::Inline);
   let units = &styles.lengths[id];
-  let boxed = display != Display::Inline
-    || [PADDING, MARGIN]
-      .iter()
-      .any(|edges| units.edges(pseudo, *edges, 0.) != [0.; 4])
-    || units.borders(pseudo, 0.) != [0.; 4]
-    || pseudo
-      .get(Prop::BACKGROUND_COLOR)
-      .and_then(paint)
-      .is_some_and(|color| color.a != 0.)
+  let atom = pseudo
+    .display()
+    .is_some_and(|value| value != Display::Inline)
+    || crate::css::value::image::holds_image(content)
     || pseudo
       .get(Prop::VERTICAL_ALIGN)
       .is_some_and(|value| value != "baseline")
@@ -953,7 +976,20 @@ fn inline_pseudo(
     || pseudo
       .get(Prop::MIX_BLEND_MODE)
       .is_some_and(|value| value != "normal");
-  Some((pseudo_content(doc, id, pseudo, content), boxed))
+  let framed = [PADDING, MARGIN]
+    .iter()
+    .any(|edges| units.edges(pseudo, *edges, 0.) != [0.; 4])
+    || units.borders(pseudo, 0.) != [0.; 4]
+    || pseudo
+      .get(Prop::BACKGROUND_COLOR)
+      .and_then(paint)
+      .is_some_and(|color| color.a != 0.);
+  let kind = match (atom, framed) {
+    (true, _) => ATOM,
+    (_, true) => FRAMED,
+    _ => WORDS,
+  };
+  Some((pseudo_content(doc, id, pseudo, content), kind))
 }
 
 /// The text of the inline content of `id`, or of `run`, a part of its children between its blocks. For a text node
@@ -1156,6 +1192,24 @@ pub(crate) fn inline_text(
   // The open parts of spliced boxes: their range and whether they hold the end of the box.
   let mut parted: Vec<(usize, bool)> = Vec::new();
   'nodes: while let Some((child, end, background)) = pending.pop() {
+    // A pseudo-element of an inline box in the text.
+    let generated = match end {
+      Some(at @ (BEFORE | AFTER)) => {
+        let index = usize::from(at == AFTER);
+        let style = &styles.generated(child).unwrap()[index];
+        match inline_pseudo(doc, styles, child, style) {
+          Some((words, kind)) => Some((child, index, words, kind)),
+          None => continue 'nodes,
+        }
+      }
+      _ => None,
+    };
+    let end = end.filter(|_| generated.is_none());
+    // A pseudo-element of an inline box also takes the opacity of that box.
+    let inner = match generated {
+      Some(_) if fades(&styles.values[child]) => opacity(&styles.values[child]),
+      _ => 1.,
+    };
     let part = (end == Some(OPEN))
       .then(|| cuts.iter().find(|(cut, _)| *cut == child))
       .flatten()
@@ -1177,10 +1231,10 @@ pub(crate) fn inline_text(
         // The end of a right-to-left box is at its left.
         let end = if inline.rtl { 3 } else { 1 };
         let right = inline.edges[end];
-        let margin = if last {
-          styles.lengths[child].edges(&styles.values[child], MARGIN, 0.)[end]
-        } else {
-          0.
+        let margin = match last {
+          true if inline.pseudo != 0 => inline.margins[usize::from(end == 1)],
+          true => styles.lengths[child].edges(&styles.values[child], MARGIN, 0.)[end],
+          false => 0.,
         };
         if empty {
           opening += right + margin;
@@ -1192,10 +1246,13 @@ pub(crate) fn inline_text(
       }
       continue 'nodes;
     }
-    let pseudo = parts
-      .get(usize::MAX - child)
-      .and_then(Option::as_ref)
-      .map(|(words, boxed)| (usize::MAX - child, words.as_str(), *boxed));
+    let pseudo = match &generated {
+      Some((owner, index, words, kind)) => Some((*owner, *index, words.as_str(), *kind)),
+      None => parts
+        .get(usize::MAX - child)
+        .and_then(Option::as_ref)
+        .map(|(words, kind)| (id, usize::MAX - child, words.as_str(), *kind)),
+    };
     // A pseudo-element's text gets the font size of the pseudo-element.
     let (node_text, style, own_style, units, atom): (
       &str,
@@ -1204,16 +1261,50 @@ pub(crate) fn inline_text(
       Lengths,
       Option<usize>,
     ) = 'source: {
-      if let Some((index, words, boxed)) = pseudo {
-        let style = &styles.generated(id).unwrap()[index];
-        let mut units = styles.lengths[id];
-        if let Some(size) = style
-          .get(Prop::FONT_SIZE)
-          .and_then(|value| units.resolve(value, units.font.em))
-        {
-          units.font.em = size;
+      if let Some((owner, index, words, kind)) = pseudo {
+        let (style, units) = pseudo_style(styles, owner, index as u8 + 1);
+        if kind == FRAMED {
+          let faded = fade(owner) * inner;
+          let (padding, margin) = (
+            units.edges(style, PADDING, 0.),
+            units.edges(style, MARGIN, 0.),
+          );
+          let borders = units.borders(style, 0.);
+          let edges: [f32; 4] = std::array::from_fn(|side| padding[side] + borders[side]);
+          let rtl = style.get(Prop::DIRECTION) == Some("rtl");
+          opening += margin[if rtl { 1 } else { 3 }];
+          leads.push((opening, None));
+          opening += edges[if rtl { 1 } else { 3 }];
+          let range = ranges.len();
+          ranges.push((owner, text.len()..text.len()));
+          boxes.push(InlineBox {
+            index: range,
+            fill: style
+              .get(Prop::BACKGROUND_COLOR)
+              .and_then(paint)
+              .unwrap_or_default()
+              .fade(faded),
+            rtl,
+            margins: [margin[3], margin[1]],
+            edges,
+            borders,
+            border: BORDERS
+              .iter()
+              .enumerate()
+              .filter(|(side, _)| borders[*side] > 0.)
+              .find_map(|(_, [_, _, color])| style.get(*color).and_then(paint))
+              .unwrap_or_default()
+              .fade(faded),
+            lead: f32::NAN,
+            trail: f32::NAN,
+            fade: faded,
+            group: 1.,
+            open: [false; 2],
+            pseudo: index as u8 + 1,
+          });
+          pending.push((owner, Some(range), background));
         }
-        break 'source (words, style, None, units, boxed.then_some(id));
+        break 'source (words, style, None, units, (kind == ATOM).then_some(owner));
       }
       let node = &doc.nodes[child];
       let style = &styles.values[child];
@@ -1327,13 +1418,19 @@ pub(crate) fn inline_text(
                 // The pseudo-elements of a spliced box are blocks beside the text, and the text draws the rest of
                 // its style.
                 || part.is_none()
-                    && (generates(styles, child)
-                        && !(markers && lifts_pseudos(styles, child, &mut lifted))
-                        || styles.extras(child).animations.is_some()
-                        || splits(style, parent))
+                    && (styles.extras(child).animations.is_some() || splits(style, parent))
       {
         return None;
       }
+      // The in-flow pseudo-elements of an inline box are a part of the text: plain text as runs, and boxes as
+      // atoms. The pseudo-elements of a spliced box are blocks beside the text.
+      let held = match part {
+        None => match text_pseudos(styles, child, markers, &mut lifted) {
+          Some(held) if atomic_allowed || held == [false; 2] => held,
+          _ => return None,
+        },
+        Some(_) => [false; 2],
+      };
       let index = ranges.len();
       ranges.push((child, text.len()..text.len()));
       if node.tag != "#text"
@@ -1411,6 +1508,7 @@ pub(crate) fn inline_text(
               false => 1.,
             },
             open: [CUT_FIRST, CUT_LAST].map(|flag| part.is_some_and(|flags| flags & flag == 0)),
+            pseudo: 0,
           });
         }
       }
@@ -1419,6 +1517,9 @@ pub(crate) fn inline_text(
         continue 'nodes;
       }
       pending.push((child, Some(index), background));
+      if held[1] {
+        pending.push((child, Some(AFTER), background));
+      }
       pending.extend(
         node
           .children
@@ -1426,6 +1527,9 @@ pub(crate) fn inline_text(
           .rev()
           .map(|&child| (child, None, background)),
       );
+      if held[0] {
+        pending.push((child, Some(BEFORE), background));
+      }
       (node.text.as_str(), &**style, Some(style), units, None)
     };
     if let Some(node) = atom {
@@ -1449,7 +1553,7 @@ pub(crate) fn inline_text(
         node,
         at,
         run: runs.len(),
-        pseudo: pseudo.map_or(0, |(index, ..)| index as u8 + 1),
+        pseudo: pseudo.map_or(0, |(_, index, ..)| index as u8 + 1),
       });
       runs.push(run);
       line_heights.push((text.len(), LineHeight::Fixed(0.)));
@@ -1518,7 +1622,7 @@ pub(crate) fn inline_text(
           Some(style) => styled_run(style, &units, text.len() - start),
           None => text_run(style, &units, text.len() - start),
         };
-        let faded = fade(child);
+        let faded = fade(child) * inner;
         if faded < 1. {
           run.color = run.color.fade(faded);
           run.background_color = run.background_color.map(|color| color.fade(faded));

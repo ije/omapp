@@ -582,8 +582,12 @@ impl Cx<'_> {
   ) -> renderer::Node {
     let mut opacities = None;
     for (index, atom) in data.atoms.iter().enumerate() {
-      let opacity =
-        super::super::margin::inline_fade(self.build.doc, self.build.styles, atom.node, self.id);
+      let Build { doc, styles, .. } = *self.build;
+      let mut opacity = super::super::margin::inline_fade(doc, styles, atom.node, self.id);
+      // A pseudo-element of an inline box in the text also takes the opacity of that box.
+      if atom.pseudo != 0 && atom.node != self.id {
+        opacity *= crate::render::effects::opacity(&styles.values[atom.node]);
+      }
       if opacity < 1. {
         opacities.get_or_insert_with(|| vec![1.; data.atoms.len()])[index] = opacity;
       }
@@ -606,7 +610,7 @@ impl Cx<'_> {
     };
     let style = match atom.pseudo {
       0 => &*styles.values[atom.node],
-      pseudo => &styles.generated(self.id).unwrap()[usize::from(pseudo - 1)],
+      pseudo => &styles.generated(atom.node).unwrap()[usize::from(pseudo - 1)],
     };
     let percent = |prop| style.get(prop).is_some_and(|value| value.contains('%'));
     let percent = [Prop::WIDTH, Prop::MIN_WIDTH, Prop::MAX_WIDTH]
