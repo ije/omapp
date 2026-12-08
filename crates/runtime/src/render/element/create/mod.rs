@@ -197,6 +197,7 @@ pub(super) fn create(
           bottom: zone.bottom.min(rect[1] + rect[3]) + moved,
           clips: zone.clips.iter().copied().chain([id]).collect(),
           resized: zone.resized,
+          opening: zone.opening,
           since: zone.since,
         }))
       }),

@@ -328,8 +328,17 @@ pub(crate) fn reads_height(style: &css::properties::Style) -> bool {
     .into_iter()
     .any(|prop| {
         style.get(prop).is_some_and(|value| {
-            // Layout resolves a plain percentage of a basis.
-            value.contains('%') && !(prop == Prop::FLEX_BASIS && !value.contains('('))
+            // Layout resolves a plain percentage of a basis, and of a radius, which is of the box itself.
+            value.contains('%')
+                && (value.contains('(')
+                    || !matches!(
+                        prop,
+                        Prop::FLEX_BASIS
+                            | Prop::BORDER_TOP_LEFT_RADIUS
+                            | Prop::BORDER_TOP_RIGHT_RADIUS
+                            | Prop::BORDER_BOTTOM_LEFT_RADIUS
+                            | Prop::BORDER_BOTTOM_RIGHT_RADIUS
+                    ))
                 || value.starts_with("calc-size(")
                 || value.contains("content")
                 || matches!(value, "stretch" | "-webkit-fill-available")
@@ -473,6 +482,8 @@ pub(crate) struct Zone {
   pub(crate) bottom: f32,
   pub(crate) clips: Vec<usize>,
   pub(crate) resized: bool,
+  // The window settles its size as it opens, so no box becomes a spacer in this frame.
+  pub(crate) opening: bool,
   // Warning: a box that this frame built or changed has records of a layout that later passes of the frame can ask
   // other questions, so it becomes a spacer only from the next frame.
   pub(crate) since: u64,
@@ -1292,6 +1303,7 @@ mod tests {
       bottom: 600.,
       clips: Vec::new(),
       resized: false,
+      opening: false,
       since: u64::MAX,
     };
     let info = Info {
@@ -1419,6 +1431,7 @@ mod tests {
       bottom: 2400.,
       clips: vec![3],
       resized: false,
+      opening: false,
       since: u64::MAX,
     };
     assert_eq!(

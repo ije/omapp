@@ -386,12 +386,7 @@ pub(crate) fn css_background(
       .page_state(view.id)
       .map_or(1., |state| state.pixel_ratio)
   };
-  let list = |prop| {
-    css::value::tokens::components(style.get(prop).unwrap_or(""), ',')
-      .into_iter()
-      .map(str::to_owned)
-      .collect::<Vec<_>>()
-  };
+  let list = |prop| css::value::tokens::components(style.get(prop).unwrap_or(""), ',');
   let (sizes, positions, repeats, clips, origins) = (
     list(Prop::BACKGROUND_SIZE),
     list(Prop::BACKGROUND_POSITION),
@@ -400,12 +395,12 @@ pub(crate) fn css_background(
     list(Prop::BACKGROUND_ORIGIN),
   );
   let attachments = list(Prop::BACKGROUND_ATTACHMENT);
-  let pick = |values: &[String], index: usize| {
+  fn pick<'a>(values: &[&'a str], index: usize) -> &'a str {
     values
       .get(index % values.len().max(1))
-      .cloned()
+      .copied()
       .unwrap_or_default()
-  };
+  }
   let pixelated = matches!(
     style.get(Prop::IMAGE_RENDERING),
     Some("pixelated" | "crisp-edges")
@@ -432,9 +427,9 @@ pub(crate) fn css_background(
       false => index,
     };
     let (size, position, repeat) = (
-      pick(&sizes, index),
-      pick(&positions, index),
-      pick(&repeats, index),
+      pick(&sizes, index).to_owned(),
+      pick(&positions, index).to_owned(),
+      pick(&repeats, index).to_owned(),
     );
     let fixed = canvas && pick(&attachments, index).trim() == "fixed";
     // The positioning and painting areas of a layer. A fixed layer is placed in the viewport.
@@ -457,7 +452,7 @@ pub(crate) fn css_background(
       )
     };
     // Insets of the clip and origin boxes from the padding box, where the layer node sits.
-    let edges = |value: String, default: [f32; 4]| match value.trim() {
+    let edges = |value: &str, default: [f32; 4]| match value.trim() {
       "border-box" => borders.map(|width| -width),
       "padding-box" => [0.; 4],
       "content-box" => padding,
@@ -985,7 +980,7 @@ pub(crate) fn css_background(
     group = group.child(color);
   }
   for (layer, (index, _)) in layers.into_iter().zip(indexes) {
-    let blend_mode = super::super::effects::filter::blend_mode(&pick(&modes, index));
+    let blend_mode = super::super::effects::filter::blend_mode(pick(&modes, index));
     group = group.child(layer.hooks(Effected {
       effect: renderer::PaintEffect {
         blend_mode,

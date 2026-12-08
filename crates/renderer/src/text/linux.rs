@@ -13,6 +13,7 @@ use cosmic_text::{
 use rustc_hash::FxHashMap;
 use std::{
   cell::RefCell,
+  rc::Rc,
   sync::{Arc, LazyLock, Once},
 };
 use swash::{
@@ -64,6 +65,10 @@ struct Shelf {
   scaler: ScaleContext,
   scratch: ShapeBuffer,
   lines: Vec<LayoutLine>,
+  // The glyphs of the words of plain text by font and size, which other text with these words copies.
+  words: FxHashMap<(FontId, u32, u32), FxHashMap<Box<str>, Word>>,
+  digits: FxHashMap<(FontId, u32, u32), DigitTable>,
+  counted: usize,
   // The raster that `raster_bounds` made, which `rasterize` usually asks for next.
   last: Option<(GlyphRaster, Option<swash::scale::image::Image>)>,
 }
@@ -84,6 +89,9 @@ impl Default for TextSystem {
       scaler: ScaleContext::new(),
       scratch: ShapeBuffer::default(),
       lines: Vec::new(),
+      words: FxHashMap::default(),
+      digits: FxHashMap::default(),
+      counted: 0,
       last: None,
     }))
   }
@@ -93,6 +101,20 @@ fn read_i16(table: &[u8], at: usize) -> Option<f32> {
   Some(f32::from(i16::from_be_bytes(
     table.get(at..at + 2)?.try_into().ok()?,
   )))
+}
+
+enum DigitTable {
+  // Digit words shaped so far.
+  Counting(u32),
+  // The glyph and width of each digit.
+  Plain(Box<([Glyph; 10], [Pixels; 10])>),
+  Shaped,
+}
+
+#[derive(Clone)]
+struct Word {
+  glyphs: Rc<[Glyph]>,
+  width: Pixels,
 }
 
 impl Shelf {
@@ -207,6 +229,233 @@ impl Shelf {
     if start == end {
       return;
     }
+    // Like Chrome, printable ASCII in one font shapes by words and spaces, and copies the glyphs of words that it shaped
+    // before.
+    let mut at = 0;
+    let span = spans.iter().find(|span| {
+      at += span.len;
+      at > start
+    });
+    if let Some(span) = span.filter(|span| at >= end && (span.font as usize) < self.faces.len())
+      && text.as_bytes()[start..end]
+        .iter()
+        .all(|&byte| (b' '..=b'~').contains(&byte))
+    {
+      let key = (span.font, span.size.0.to_bits(), line.font_size.0.to_bits());
+      let mut from = start;
+      while from < end {
+        let to = match text.as_bytes()[from] {
+          b' ' => from + 1,
+          _ => text[from..end].find(' ').map_or(end, |space| from + space),
+        };
+        self.word(key, *span, text, from, to, spans, line);
+        from = to;
+      }
+      return;
+    }
+    self.shape_piece(text, start, end, spans, line);
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn word(
+    &mut self,
+    key: (FontId, u32, u32),
+    span: Span,
+    text: &str,
+    from: usize,
+    to: usize,
+    spans: &[Span],
+    line: &mut Line,
+  ) {
+    let piece = &text[from..to];
+    let found = (self.words.get(&key))
+      .and_then(|words| words.get(piece))
+      .cloned()
+      .or_else(|| {
+        let digits = piece.len() > 1 && piece.bytes().all(|byte| byte.is_ascii_digit());
+        digits
+          .then(|| self.digits(key, span, line.font_size, piece))
+          .flatten()
+      });
+    let word = match found {
+      Some(word) => word,
+      None => {
+        let mut part = Line {
+          len: to - from,
+          font_size: line.font_size,
+          ..Default::default()
+        };
+        self.shape_piece(text, from, to, spans, &mut part);
+        let word = Word {
+          glyphs: (part.glyphs.iter())
+            .map(|glyph| Glyph {
+              index: glyph.index - from as u32,
+              ..*glyph
+            })
+            .collect(),
+          width: part.width,
+        };
+        // Like the words of CoreText on macOS, a full cache starts again.
+        self.counted += 1;
+        if self.counted > 16384 {
+          self.words.clear();
+          self.counted = 0;
+        }
+        (self.words.entry(key).or_default()).insert(piece.into(), word.clone());
+        word
+      }
+    };
+    let pen = line.width;
+    line.glyphs.extend(word.glyphs.iter().map(|glyph| Glyph {
+      x: glyph.x + pen,
+      index: glyph.index + from as u32,
+      ..*glyph
+    }));
+    line.width += word.width;
+  }
+
+  // Numbers are mostly new words, so a face whose digits shape alone, as in all runs of three digits, puts them
+  // together from the glyphs of single digits, as on macOS.
+  fn digits(
+    &mut self,
+    key: (FontId, u32, u32),
+    span: Span,
+    font_size: Pixels,
+    piece: &str,
+  ) -> Option<Word> {
+    let table = self.digits.entry(key).or_insert(DigitTable::Counting(0));
+    if let DigitTable::Counting(misses) = table {
+      *misses += 1;
+      if *misses < 32 {
+        return None;
+      }
+      let made = self.digit_table(span, font_size);
+      self
+        .digits
+        .insert(key, made.map_or(DigitTable::Shaped, DigitTable::Plain));
+    }
+    let DigitTable::Plain(table) = self.digits.get(&key)? else {
+      return None;
+    };
+    let (singles, widths) = &**table;
+    let mut x = px(0.);
+    let glyphs = (piece.bytes().enumerate())
+      .map(|(at, byte)| {
+        let digit = usize::from(byte - b'0');
+        let glyph = Glyph {
+          x: singles[digit].x + x,
+          index: at as u32,
+          ..singles[digit]
+        };
+        x += widths[digit];
+        glyph
+      })
+      .collect();
+    let word = Word { glyphs, width: x };
+    #[cfg(debug_assertions)]
+    {
+      let mut part = Line {
+        len: piece.len(),
+        font_size,
+        ..Default::default()
+      };
+      let spans = [Span {
+        len: piece.len(),
+        ..span
+      }];
+      self.shape_piece(piece, 0, piece.len(), &spans, &mut part);
+      let same = |a: &Glyph, b: &Glyph| {
+        (a.id, a.font, a.index) == (b.id, b.font, b.index) && (a.x.0 - b.x.0).abs() < 1e-3
+      };
+      assert!(
+        part.glyphs.len() == word.glyphs.len()
+          && part
+            .glyphs
+            .iter()
+            .zip(word.glyphs.iter())
+            .all(|(a, b)| same(a, b))
+          && (part.width.0 - word.width.0).abs() < 1e-3,
+        "digits of {piece:?} shape unlike the whole piece"
+      );
+    }
+    Some(word)
+  }
+
+  fn digit_table(
+    &mut self,
+    span: Span,
+    font_size: Pixels,
+  ) -> Option<Box<([Glyph; 10], [Pixels; 10])>> {
+    let mut shape = |text: &str| {
+      let mut part = Line {
+        len: text.len(),
+        font_size,
+        ..Default::default()
+      };
+      let spans = [Span {
+        len: text.len(),
+        ..span
+      }];
+      self.shape_piece(text, 0, text.len(), &spans, &mut part);
+      part
+    };
+    let mut singles = Vec::with_capacity(10);
+    let mut widths = [px(0.); 10];
+    for (digit, width) in widths.iter_mut().enumerate() {
+      let part = shape(&digit.to_string());
+      let [glyph] = part.glyphs[..] else {
+        return None;
+      };
+      if glyph.index != 0 {
+        return None;
+      }
+      singles.push(glyph);
+      *width = part.width;
+    }
+    // The least de Bruijn sequence of three digits: every run of three digits, once.
+    let mut order = Vec::with_capacity(1002);
+    let mut lyndon = vec![0u8];
+    loop {
+      if 3 % lyndon.len() == 0 {
+        order.extend_from_slice(&lyndon);
+      }
+      let period = lyndon.len();
+      while lyndon.len() < 3 {
+        lyndon.push(lyndon[lyndon.len() - period]);
+      }
+      while lyndon.last() == Some(&9) {
+        lyndon.pop();
+      }
+      match lyndon.last_mut() {
+        Some(last) => *last += 1,
+        None => break,
+      }
+    }
+    order.extend([order[0], order[1]]);
+    let text: String = order
+      .iter()
+      .map(|&digit| char::from(b'0' + digit))
+      .collect();
+    let part = shape(&text);
+    if part.glyphs.len() != order.len() {
+      return None;
+    }
+    let mut x = px(0.);
+    for (at, (glyph, &digit)) in part.glyphs.iter().zip(&order).enumerate() {
+      let single = &singles[usize::from(digit)];
+      if (glyph.id, glyph.font, glyph.index, glyph.emoji)
+        != (single.id, single.font, at as u32, single.emoji)
+        || (glyph.x.0 - x.0 - single.x.0).abs() > 1e-3
+        || (glyph.y.0 - single.y.0).abs() > 1e-3
+      {
+        return None;
+      }
+      x += widths[usize::from(digit)];
+    }
+    Some(Box::new((singles.try_into().ok()?, widths)))
+  }
+
+  fn shape_piece(&mut self, text: &str, start: usize, end: usize, spans: &[Span], line: &mut Line) {
     let mut attrs = AttrsList::new(&Attrs::new());
     let mut at = 0;
     for span in spans {
@@ -329,6 +578,9 @@ impl TextSystem {
   /// Adds a face to `family`, as CSS groups faces by the family of their `@font-face`. Returns the family.
   pub fn add_font(&self, bytes: Vec<u8>, family: &str) -> Result<String> {
     let shelf = &mut *self.0.borrow_mut();
+    // The family gets a face, which can give its words other glyphs.
+    shelf.words.clear();
+    shelf.digits.clear();
     let db = shelf.library.get().db_mut();
     let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
     let (&first, rest) = ids

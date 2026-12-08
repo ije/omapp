@@ -265,9 +265,10 @@ impl Fonts {
     let same = |kept: &Font| {
       kept.weight == font.weight
         && kept.style == font.style
-        && Rc::ptr_eq(&kept.family, &font.family)
-        && Rc::ptr_eq(&kept.features, &font.features)
-        && Rc::ptr_eq(&kept.variations, &font.variations)
+        // Fonts of styles have their own empty lists, so compare values. `Rc` checks the address first.
+        && kept.family == font.family
+        && kept.features == font.features
+        && kept.variations == font.variations
         && kept.optical_size == font.optical_size
         && kept.synthesis == font.synthesis
         && kept.stretch == font.stretch

@@ -685,7 +685,7 @@ pub(crate) fn font(style: &Style) -> renderer::Font {
     Prop::FONT_VARIANT_POSITION,
   ]
   .into_iter()
-  .filter_map(|prop| style.get(prop))
+  .filter_map(|prop| style.get(prop).filter(|value| *value != "normal"))
   .flat_map(str::split_ascii_whitespace);
   for keyword in keywords {
     let tags: &[(&str, u32)] = match keyword {

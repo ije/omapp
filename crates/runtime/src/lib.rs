@@ -29,6 +29,10 @@ mod malloc;
 #[cfg(target_os = "macos")]
 #[global_allocator]
 static ALLOCATOR: malloc::Allocator = malloc::Allocator;
+// glibc malloc took a third of the CPU of a large first frame.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod bundle;
 pub mod css;
