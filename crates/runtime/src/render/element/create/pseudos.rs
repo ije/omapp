@@ -91,7 +91,11 @@ pub(super) fn pseudo_elements(
     if merged && !atom {
       continue;
     }
-    let words = style::pseudo_content(doc, id, pseudo, content);
+    let imaged = css::value::image::holds_image(content);
+    let words = match imaged {
+      true => String::new(),
+      false => style::pseudo_content(doc, id, pseudo, content),
+    };
     let pseudo_units = pseudo_lengths(&units, style, pseudo, text, pixel_ratio);
     let face = style::font(pseudo);
     let own = pseudo.display().unwrap_or(Display::Inline);
@@ -509,13 +513,86 @@ pub(super) fn pseudo_elements(
       decoration = decoration.child(inset_shadows(pseudo_shadows, pseudo_radius, pseudo_borders));
     }
     decoration = decoration.children(border_image);
-    let blank = words.trim_ascii().is_empty();
+    // Images of the content sit in a line with its text, at their natural size. A gradient has none, so it takes
+    // the size of the box, or 0 on an axis where the box shrinks to fit.
+    let images = imaged.then(|| {
+      let font = text.face(&face);
+      let em = px(pseudo_units.font.em);
+      let [ascent, descent, _] = text.line_metrics(font, em * pixel_ratio).map(f32::from);
+      let line = match own {
+        Display::Inline => (ascent + descent) / pixel_ratio,
+        _ => pseudo_units.font.lh,
+      };
+      let above = f32::from(text.baseline(font, em, px(line), pixel_ratio));
+      let mut row = renderer::node().flex().flex_row().child(
+        renderer::node()
+          .w(px(0.))
+          .h(px(above))
+          .mb(px(line - above))
+          .flex_shrink_0()
+          .baseline(renderer::Baseline::Bottom),
+      );
+      row.style().align_items = Some(renderer::AlignItems::Baseline);
+      let size = decoration.style_ref().size;
+      let fill = [
+        match size.width {
+          renderer::Length::Px(width) => px(f32::from(width) - pseudo_extra[0]).into(),
+          _ if !own.is_inline() && !absolute && floated.is_none() => relative(1.),
+          _ => px(0.).into(),
+        },
+        match size.height {
+          renderer::Length::Px(height) => px(f32::from(height) - pseudo_extra[1]).into(),
+          _ => px(0.).into(),
+        },
+      ];
+      let mut words = String::new();
+      let mut count = 0;
+      // The text after `/` is for assistive tools only.
+      let shown = css::value::tokens::components(content, '/');
+      for part in css::value::tokens::components(shown.first().copied().unwrap_or_default(), ' ') {
+        if !css::value::image::is_image(part) {
+          words.push_str(&style::pseudo_content(doc, id, pseudo, part));
+          continue;
+        }
+        let natural = crate::render::paint::background::natural_size(view, id, part);
+        let [width, height] = match natural {
+          Some(crate::render::paint::background::Natural::Ready(size)) => {
+            size.map(|side| px(side).into())
+          }
+          None => fill,
+          _ => continue,
+        };
+        if !words.is_empty() {
+          row = row.child(SharedString::from(std::mem::take(&mut words)));
+        }
+        let slot = crate::render::paint::background::CONTENT_SLOT + index * 16 + count.min(15);
+        count += 1;
+        let mut image =
+          crate::render::paint::background::image_box(view, pseudo, pseudo_units, id, slot, part)
+            .w(width)
+            .h(height)
+            .baseline(renderer::Baseline::Bottom);
+        // Like Chrome, a gradient in a block one starts at its top, not on the baseline.
+        if natural.is_none() && !own.is_inline() {
+          image.style().align_self = Some(renderer::AlignItems::FlexStart);
+        }
+        row = row.child(image);
+      }
+      if !words.is_empty() {
+        row = row.child(SharedString::from(words));
+      }
+      reader.inputs().naturals();
+      row
+    });
+    let blank = words.trim_ascii().is_empty() && images.is_none();
     let collapsed = blank
       && pseudo.display().is_some_and(|value| !value.is_inline())
       && pseudo
         .get(Prop::WHITE_SPACE)
         .is_none_or(|value| !matches!(value, "pre" | "pre-wrap" | "pre-line" | "break-spaces"));
-    if !words.is_empty() && !collapsed {
+    if let Some(row) = images {
+      decoration = decoration.child(row);
+    } else if !words.is_empty() && !collapsed {
       decoration = decoration.child(SharedString::from(words));
     }
     // Vertical alignment in a line. A line aligns text baselines, or the bottom border edge of a box

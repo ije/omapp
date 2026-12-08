@@ -1107,7 +1107,7 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
           "inside" | "outside" => values[1] = part.into(),
           // `none` sets the type when no other part does.
           "none" => none = true,
-          _ if part.starts_with("url(") => values[2] = part.into(),
+          _ if crate::css::value::image::is_image(part) => values[2] = part.into(),
           _ => {
             values[0] = part.into();
             typed = true;

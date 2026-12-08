@@ -336,7 +336,7 @@ props! {
     LINE_CLAMP "line-clamp" "none|<integer>|*",
     LINE_HEIGHT "line-height" inherited "normal|<non-negative-number>|<non-negative-length-percentage>",
     LIST_STYLE "list-style" "*",
-    LIST_STYLE_IMAGE "list-style-image" inherited "none",
+    LIST_STYLE_IMAGE "list-style-image" inherited "none|<image>",
     LIST_STYLE_POSITION "list-style-position" inherited "inside|outside",
     LIST_STYLE_TYPE "list-style-type" inherited "*",
     MARGIN "margin" "[auto|<length-percentage>]{1,4}",

@@ -2223,3 +2223,104 @@ fn legacy_webkit_gradients_draw_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn content_and_list_style_images_draw_like_chrome() {
+  let svg = "\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10' fill='red'/%3E%3C/svg%3E\"";
+  let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEElEQVR4nGNgYPiPAw2gBADTeS/R6fwvzgAAAABJRU5ErkJggg==";
+  let page = format!(
+    "<!doctype html><body style='margin:0;font:16px/20px sans-serif;background:white'><style>\
+         p{{margin:0;height:40px}} ul{{margin:0;padding-left:40px;height:40px}}\
+         #a::before{{content:url({svg})}}\
+         #b::before{{content:url({png}) ' x' url({svg}) / 'alt'}}\
+         #c::before{{content:linear-gradient(red,red);display:block;width:30px;height:10px}}\
+         #d{{list-style-image:url({png})}} #e{{list-style:inside url({svg})}}\
+         #f{{list-style:square url(missing.png)}} #g li::marker{{content:url({png})}}\
+         #h{{list-style:url({png}) none;position:absolute;left:200px;top:0}}</style>\
+         <p id=a>A</p><p id=b>B</p><p id=c>C</p><ul id=d><li>D</ul><ul id=e><li><span id=es>E</span></ul>\
+         <ul id=f><li>F</ul><ul id=g><li>G</ul><ul id=h><li>H</ul></body>"
+  );
+  let text = run_hidden(
+    r#"
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+        await load('page.html');
+        for (let n = 0; n < 40 && (await pixel(10, 10))[0] < 200; n++) await new Promise(done => setTimeout(done, 25));
+        for (const [x, y] of [[10, 10], [10, 3], [4, 52], [30, 50], [15, 85], [15, 95], [29, 132], [35, 132], [50, 170], [28, 209], [36, 252], [229, 12]]) {
+            console.log(`PIXEL ${x} ${y} ${(await pixel(x, y)).join(' ')}`);
+        }
+        console.log('SPAN ' + await run("document.getElementById('es').getBoundingClientRect().x"));
+        "#,
+    &[("page.html", &page)],
+  );
+  let pixel = |x: u32, y: u32| -> [u8; 3] {
+    let line = text
+      .lines()
+      .find_map(|line| line.strip_prefix(&format!("PIXEL {x} {y} ")))
+      .unwrap_or_else(|| panic!("{text}"));
+    let parts: Vec<u8> = line.split(' ').map(|v| v.parse().unwrap()).collect();
+    [parts[0], parts[1], parts[2]]
+  };
+  let near = |x: u32, y: u32, expected: [u8; 3], what: &str| {
+    let actual = pixel(x, y);
+    assert!(
+      actual
+        .iter()
+        .zip(expected)
+        .all(|(a, e)| a.abs_diff(e) <= 40),
+      "{what}: pixel at {x},{y} is {actual:?}, Chrome paints {expected:?}"
+    );
+  };
+  let [red, blue, white, black] = [[255, 0, 0], [0, 0, 255], [255; 3], [0; 3]];
+  near(
+    10,
+    10,
+    red,
+    "an SVG in `content` takes its natural size on the baseline",
+  );
+  near(
+    10,
+    3,
+    white,
+    "an SVG in `content` takes its natural size on the baseline",
+  );
+  near(4, 52, blue, "images and text of `content` share a line");
+  near(30, 50, red, "images and text of `content` share a line");
+  near(
+    15,
+    85,
+    red,
+    "a gradient in `content` takes the size of a block",
+  );
+  near(
+    15,
+    95,
+    white,
+    "a gradient in `content` takes the size of a block",
+  );
+  near(
+    29,
+    132,
+    blue,
+    "an outside image marker ends 7px before the text",
+  );
+  near(
+    35,
+    132,
+    white,
+    "an outside image marker ends 7px before the text",
+  );
+  near(50, 170, red, "an inside image marker starts the line");
+  near(
+    28,
+    209,
+    black,
+    "a marker image that doesn't load gives the type",
+  );
+  near(36, 252, blue, "`::marker` content draws its images");
+  near(229, 12, blue, "`list-style: url() none` draws the image");
+  assert!(
+    text.contains("SPAN 67"),
+    "an inside image marker is 7px from the text: {text}"
+  );
+}

@@ -257,20 +257,42 @@ pub(super) fn drop_hidden_images(
           _ => true,
         }
     } else {
+      let image = |style: Option<&crate::css::properties::Style>, prop| {
+        style
+          .and_then(|style| style.get(prop))
+          .is_some_and(crate::css::value::image::holds_image)
+      };
       visible.get(id) == Some(&true)
         && match layer / 64 {
-          // The root also paints the canvas background of the body.
-          0 if doc.nodes[id].tag == "html" => {
-            background::canvas_source(doc, styles).map(|source| &*styles.values[source])
+          slot @ background::CONTENT_SLOT.. => match (slot - background::CONTENT_SLOT) / 16 {
+            2 => {
+              image(
+                styles.values.get(id).map(|style| &**style),
+                Prop::LIST_STYLE_IMAGE,
+              ) || image(
+                (styles.extras(id).text.as_ref()).and_then(|pseudos| pseudos[0].as_ref()),
+                Prop::CONTENT,
+              )
+            }
+            pseudo => image(
+              styles.generated(id).and_then(|pseudos| pseudos.get(pseudo)),
+              Prop::CONTENT,
+            ),
+          },
+          slot => match slot {
+            // The root also paints the canvas background of the body.
+            0 if doc.nodes[id].tag == "html" => {
+              background::canvas_source(doc, styles).map(|source| &*styles.values[source])
+            }
+            0 => styles.values.get(id).map(|style| &**style),
+            3 => styles.extras(id).backdrop.as_deref(),
+            slot => styles
+              .generated(id)
+              .and_then(|pseudos| pseudos.get(slot - 1)),
           }
-          0 => styles.values.get(id).map(|style| &**style),
-          3 => styles.extras(id).backdrop.as_deref(),
-          slot => styles
-            .generated(id)
-            .and_then(|pseudos| pseudos.get(slot - 1)),
+          .and_then(|style| style.get(Prop::BACKGROUND_IMAGE))
+          .is_some_and(|value| value != "none"),
         }
-        .and_then(|style| style.get(Prop::BACKGROUND_IMAGE))
-        .is_some_and(|value| value != "none")
     };
     if !keep && Arc::strong_count(image) == 1 {
       release(image.clone());

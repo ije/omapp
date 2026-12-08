@@ -14,11 +14,13 @@ type Backgrounds = HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>
 type Bitmaps = HashMap<String, Arc<renderer::RenderImage>>;
 
 pub(crate) type Decoding = Arc<Mutex<Option<renderer::RenderImage>>>;
+// A file that an element waits for, and its decode that the window doesn't watch yet.
+pub(crate) type Wait = (String, std::path::PathBuf, usize, Option<Decoding>);
 // A decoded image, and for SVG its tree and whether its view box keeps its ratio.
 pub(crate) type Source = (Arc<renderer::RenderImage>, Option<(usvg::Tree, bool)>);
-// The natural size of a background image file, known after its first load.
-#[derive(Clone, Copy)]
-enum Natural {
+// The natural size of an image file, known after its first load.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Natural {
   Unknown,
   Ready([f32; 2]),
   // The file has no image, so it loads no more.
@@ -60,26 +62,18 @@ pub(crate) fn load(
   let bitmap = match bitmaps.get(file).cloned() {
     Some(bitmap) => bitmap,
     None => {
-      let mut decoding = view.decoding.borrow_mut();
-      let done = decoding
+      let done = view
+        .decoding
+        .borrow()
         .get(file)
-        .and_then(|(_, slot)| slot.lock().unwrap_or_else(PoisonError::into_inner).take());
-      let Some(image) = done else {
-        if !decoding.contains_key(file) {
-          let slot = Decoding::default();
-          decoding.insert(file.into(), (id, slot.clone()));
-          let (path, done) = (path.to_path_buf(), slot.clone());
-          super::super::raster::image::decode_later(Box::new(move || {
-            let image = super::super::raster::image::read(&path)
-              .and_then(|bytes| super::super::raster::image::decode(&bytes))
-              .unwrap_or_else(|_| renderer::RenderImage::new(0, 0, Vec::new()));
-            *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
-          }));
-          window.next_frame(redraw_when_decoded(slot));
+        .map(|(_, slot)| slot.lock().unwrap_or_else(PoisonError::into_inner).take());
+      let Some(Some(image)) = done else {
+        if done.is_none() {
+          window.next_frame(redraw_when_decoded(decode(view, id, file, path)));
         }
         return None;
       };
-      decoding.remove(file);
+      view.decoding.borrow_mut().remove(file);
       let image = Arc::new(image);
       bitmaps.insert(file.into(), image.clone());
       image
@@ -102,6 +96,173 @@ pub(crate) fn load(
     })
     .flatten();
   Some((bitmap, tree))
+}
+
+// Decodes a file on an image thread into its slot of `decoding`. A file without an image gives an empty bitmap.
+fn decode(
+  view: &super::super::ViewState,
+  id: usize,
+  file: &str,
+  path: &std::path::Path,
+) -> Decoding {
+  let slot = Decoding::default();
+  view
+    .decoding
+    .borrow_mut()
+    .insert(file.into(), (id, slot.clone()));
+  let (path, done) = (path.to_path_buf(), slot.clone());
+  super::super::raster::image::decode_later(Box::new(move || {
+    let image = super::super::raster::image::read(&path)
+      .and_then(|bytes| super::super::raster::image::decode(&bytes))
+      .unwrap_or_else(|_| renderer::RenderImage::new(0, 0, Vec::new()));
+    *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+  }));
+  slot
+}
+
+// The natural size of a decoded file, or of its SVG tree when it decodes to no bitmap.
+fn measure(
+  view: &super::super::ViewState,
+  bitmaps: &Bitmaps,
+  file: &str,
+  path: &std::path::Path,
+) -> Option<Natural> {
+  let size = match bitmaps.get(file) {
+    Some(image) => image.size(),
+    None => view
+      .decoding
+      .borrow()
+      .get(file)?
+      .1
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .as_ref()?
+      .size(),
+  };
+  let size = match size.width as u32 {
+    0 => super::super::raster::image::read(path)
+      .ok()
+      .and_then(|bytes| {
+        usvg::Tree::from_data(&bytes, &super::super::raster::svg::svg_options(false)).ok()
+      })
+      .map_or([0.; 2], |tree| [tree.size().width(), tree.size().height()]),
+    _ => [size.width as u32 as f32, size.height as u32 as f32],
+  };
+  let natural = match size[0] > 0. && size[1] > 0. {
+    true => Natural::Ready(size),
+    false => Natural::Broken,
+  };
+  view.naturals.borrow_mut().insert(file.into(), natural);
+  Some(natural)
+}
+
+/// The natural size of an image of `content` or `list-style-image`, which lays out at that size, for the pixel ratio
+/// of the page. `None` for a gradient, which has no natural size. A file that is not measured yet starts to decode, and
+/// its element `id` builds again when `wake_waits()` measures it.
+pub(crate) fn natural_size(
+  view: &super::super::ViewState,
+  id: usize,
+  image: &str,
+) -> Option<Natural> {
+  let store = view.store.borrow();
+  let state = store.page_state(view.id);
+  let (image, resolution) =
+    css::value::image::shown(image, state.map_or(1., |state| state.pixel_ratio));
+  let source = image.strip_prefix("url(")?.strip_suffix(')')?;
+  let Some(path) = super::super::raster::image::url_file(
+    source,
+    state.and_then(|state| state.base.as_ref()),
+    &store.app.assets,
+  ) else {
+    return Some(Natural::Broken);
+  };
+  let file = path.to_string_lossy();
+  // The build only reads sizes, so its boxes stay the same when built again in a frame.
+  let known = view.naturals.borrow().get(&*file).copied();
+  let natural = known.unwrap_or_else(|| {
+    let mut waits = view.waits.borrow_mut();
+    if !waits.iter().any(|wait| wait.2 == id && wait.0 == *file) {
+      let decoding = view.decoding.borrow().contains_key(&*file);
+      let slot = (!decoding).then(|| decode(view, id, &file, &path));
+      waits.push((file.to_string(), path.clone(), id, slot));
+    }
+    Natural::Unknown
+  });
+  Some(match natural {
+    Natural::Ready(size) => Natural::Ready(size.map(|side| side / resolution)),
+    other => other,
+  })
+}
+
+/// The first slot of the images of `content` and `list-style-image`: 16 for each of `::before`, `::after` and the marker.
+pub(crate) const CONTENT_SLOT: usize = 4;
+
+/// A box that draws an image of `content` or `list-style-image` over its size.
+pub(crate) fn image_box(
+  view: &Rc<super::super::ViewState>,
+  style: &css::properties::Style,
+  units: css::value::units::Lengths,
+  id: usize,
+  slot: usize,
+  image: &str,
+) -> renderer::Node {
+  let mut layer = css::properties::Style::new();
+  layer.insert(Prop::BACKGROUND_IMAGE, image);
+  layer.insert(Prop::BACKGROUND_SIZE, "100% 100%");
+  layer.insert(Prop::BACKGROUND_REPEAT, "no-repeat");
+  if let Some(value) = style.value(Prop::IMAGE_RENDERING) {
+    layer.insert(Prop::IMAGE_RENDERING, value.clone());
+  }
+  let base = view
+    .store
+    .borrow()
+    .page_state(view.id)
+    .and_then(|state| state.base.clone());
+  let layers = css_background(
+    &layer,
+    units,
+    id,
+    slot,
+    Default::default(),
+    [[0.; 4]; 3],
+    view.clone(),
+    base.as_ref(),
+    &view.store.borrow().app.assets,
+    false,
+  );
+  renderer::node().flex_shrink_0().children(layers)
+}
+
+/// Lays out again the elements whose image files of `natural_size()` are decoded, and has the window draw when the
+/// files that started to decode are done. Returns whether an element lays out again.
+pub(crate) fn wake_waits(
+  view: &super::super::ViewState,
+  doc: &crate::dom::Document,
+  dom: &mut crate::render::page::PageState,
+  window: &mut renderer::Window,
+) -> bool {
+  let mut waits = view.waits.take();
+  let mut woke = false;
+  waits.retain_mut(|(file, path, id, slot)| {
+    if let Some(slot) = slot.take() {
+      window.next_frame(redraw_when_decoded(slot));
+    }
+    let known = view.naturals.borrow().get(file.as_str()).copied();
+    let natural = known.or_else(|| measure(view, &dom.rasters.bitmaps, file, path));
+    // A hidden box drops its decode, and asks again when it builds.
+    if natural.is_none() && view.decoding.borrow().contains_key(file.as_str()) {
+      return true;
+    }
+    if *id < doc.nodes.len() && natural != Some(Natural::Broken) {
+      woke = true;
+      for up in std::iter::successors(Some(*id), |&up| doc.nodes[up].parent) {
+        dom.layout.relayout(up);
+      }
+    }
+    false
+  });
+  view.waits.borrow_mut().append(&mut waits);
+  woke
 }
 
 /// The root element, or the body when the root has no background, gives the canvas its background.
