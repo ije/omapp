@@ -233,12 +233,14 @@ impl ViewState {
     let (mut visible, mut previous, flips) =
       visibility::update(&doc, dom, &styles, last.as_ref(), same, &walked, serial);
     let mut events = Vec::new();
-    // The passes of a frame show one time, or a moving anchor would move in each, and a transition that
-    // the first pass started would be late in the next.
+    // The passes of a frame show one time, also the ones after resize observers, or a transition that the
+    // first pass started would be late in the next. So do the passes that boxes with anchors settle in.
     let now = (dom.layout.anchors.now.take())
       .filter(|_| window.redrawing())
+      .filter(|_| window.reading())
+      .or_else(|| (!window.reading()).then(|| window.drawn_at()))
       .unwrap_or_else(std::time::Instant::now);
-    if styles.anchors.is_some() || !window.reading() {
+    if styles.anchors.is_some() {
       dom.layout.anchors.now = Some(now);
     }
     dom.styles.motion.pass = match window.reading() {

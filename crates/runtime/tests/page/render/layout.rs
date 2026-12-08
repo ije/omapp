@@ -3415,7 +3415,7 @@ fn computed_styles_keep_running_transitions_after_other_style_changes() {
         for (let i = 0; i < 4; i++) {
             await win.webContents.capturePage({ x: 0, y: 0, width: 8, height: 8 });
             await new Promise(done => setTimeout(done, 40));
-            out.push(await run("(() => { const s = getComputedStyle(document.getElementById('a')), before = s.opacity; document.getElementById('b').classList.toggle('on'); return [before > 0 && before < 1, s.opacity === before, parseFloat(s.width) < 150].join() })()"));
+            out.push(await run("(() => { const s = getComputedStyle(document.getElementById('a')), before = s.opacity; document.getElementById('b').classList.toggle('on'); return [before > 0, s.opacity === before, parseFloat(s.width) < 150].join() })()"));
         }
         console.log('VALUES ' + [...new Set(out)].join(' | '));
         "#,

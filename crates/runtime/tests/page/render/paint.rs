@@ -1636,6 +1636,32 @@ fn fading_pseudo_elements_draw_at_their_animated_opacity_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn transitions_start_in_the_frame_that_a_slow_observer_makes_long() {
+  let text = run_hidden(
+    r#"
+        await load('t.html');
+        const green = async () => Math.round((await win.webContents.capturePage({ x: 20, y: 20, width: 1, height: 1 })).toBitmap()[1] / 32);
+        await run("new ResizeObserver(() => { const end = performance.now() + 120; while (performance.now() < end); document.getElementById('c').textContent += 'x' }).observe(document.getElementById('b')); 1");
+        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await run("document.getElementById('a').className = 'on'; document.getElementById('b').style.width = '20px'; 1");
+        console.log('LOOK ' + await green() + ' ' + await green());
+        "#,
+    &[(
+      "t.html",
+      "<body style='margin:0;background:#fff'><style>#a{width:60px;height:60px;background:#f00;transition:opacity .4s linear}#a.on{opacity:0}</style>\
+             <div id=a></div><div id=b style='width:10px;height:10px'></div><div id=c></div></body>",
+    )],
+  );
+  let look = text
+    .lines()
+    .find_map(|line| line.strip_prefix("LOOK "))
+    .unwrap_or_else(|| panic!("{text}"));
+  // The observer takes 120 ms of the first frame, which shows the start, and the next frame is 16 ms later.
+  assert_eq!(look, "0 0");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn faded_leaves_with_overlapping_paints_fade_as_a_group() {
   let text = run_hidden(
     r#"

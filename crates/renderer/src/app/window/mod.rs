@@ -947,6 +947,11 @@ impl Window {
     self.reading
   }
 
+  // The time when the frame that draws began. All its passes show this time.
+  pub fn drawn_at(&self) -> Instant {
+    self.drawn_at
+  }
+
   // The CoreGraphics id of the display that shows the window, on macOS.
   pub fn display(&self) -> Option<u32> {
     #[cfg(target_os = "macos")]
