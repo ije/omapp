@@ -12,7 +12,7 @@ use crate::{
   platform::{Callbacks, events, lock, merge},
 };
 use anyhow::Result;
-pub(crate) use gpu::Atlas;
+pub(crate) use gpu::{Atlas, prewarm};
 use gpu::{Capture, Drawn, Renderer};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use rustc_hash::FxHashMap;

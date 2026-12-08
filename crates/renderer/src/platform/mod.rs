@@ -215,6 +215,8 @@ pub fn sync_main<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 pub fn prewarm() {
   #[cfg(target_os = "macos")]
   macos::prewarm();
+  #[cfg(target_os = "linux")]
+  linux::prewarm();
 }
 
 pub fn before_exit() {

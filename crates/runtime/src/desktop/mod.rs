@@ -296,6 +296,13 @@ impl Desktop {
           text.face(&Font::new("Helvetica"));
         });
     }
+    // Make the Vulkan device and pipelines while JavaScriptCore loads.
+    #[cfg(target_os = "linux")]
+    if windows {
+      let _ = std::thread::Builder::new()
+        .name("omapp-warm".into())
+        .spawn(renderer::prewarm);
+    }
     let api = JavaScriptCore::load()?;
     let link = Link::new();
     // Install the waker before the app runs, because native producers of this thread capture it then.

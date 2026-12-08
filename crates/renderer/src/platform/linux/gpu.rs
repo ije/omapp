@@ -80,6 +80,59 @@ pub(super) struct Gpu {
 }
 
 static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
+// The device that `prewarm` made, until the first window takes it.
+static WARM: Mutex<Option<Arc<Gpu>>> = Mutex::new(None);
+
+// Integrated GPUs first, as they save power.
+fn rank(info: wgpu::AdapterInfo) -> usize {
+  use wgpu::DeviceType::*;
+  let order = [IntegratedGpu, DiscreteGpu, Other];
+  (order.iter().position(|kind| *kind == info.device_type)).unwrap_or(3)
+}
+
+fn wanted(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+  // GL ES 3 has no storage buffers, so the limits stay at what WebGL 2 has.
+  let limits = adapter.limits();
+  wgpu::DeviceDescriptor {
+    required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+      .using_resolution(limits.clone())
+      .using_alignment(limits),
+    required_features: adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
+    memory_hints: wgpu::MemoryHints::MemoryUsage,
+    ..Default::default()
+  }
+}
+
+// Mesa drivers in development, like Asahi's, report no conformance version. wgpu then hides the GPU, and the window
+// falls back to GL.
+const HARDWARE: wgpu::InstanceFlags = wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+
+// Makes the Vulkan device, its shaders and the pipelines for BGRA windows before the first window needs them. That
+// window waits on the lock if this runs.
+pub(crate) fn prewarm() {
+  let mut cache = crate::platform::lock(&GPU);
+  if cache.upgrade().is_some() {
+    return;
+  }
+  let mut options = wgpu::InstanceDescriptor::new_without_display_handle();
+  options.backends = wgpu::Backends::VULKAN;
+  options.flags |= HARDWARE;
+  let api = wgpu::Instance::new(options);
+  let found = pollster::block_on(api.enumerate_adapters(wgpu::Backends::VULKAN));
+  let Some(adapter) = (found.into_iter())
+    .filter(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+    .min_by_key(|adapter| rank(adapter.get_info()))
+  else {
+    return;
+  };
+  let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wanted(&adapter))) else {
+    return;
+  };
+  let gpu = Arc::new(Gpu::build(api, adapter, device, queue));
+  gpu.pipelines(TextureFormat::Bgra8Unorm);
+  *cache = Arc::downgrade(&gpu);
+  *crate::platform::lock(&WARM) = Some(gpu);
+}
 
 fn texture(
   device: &Device,
@@ -143,19 +196,33 @@ impl Gpu {
     let mut cache = crate::platform::lock(&GPU);
     let make_surface = |api: &wgpu::Instance| {
       let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: None,
+        raw_display_handle: Some(display),
         raw_window_handle: window,
       };
       // SAFETY: the window owns the renderer, which drops the surface first.
       unsafe { api.create_surface_unsafe(target) }
         .map_err(|error| anyhow!("making the window surface: {error}"))
     };
+    // Taken also when the warm device was lost, so a later window doesn't count as the first one.
+    let warm = crate::platform::lock(&WARM).take();
     if let Some(gpu) = cache.upgrade().filter(|gpu| !gpu.lost.load(Relaxed)) {
-      drop(cache);
-      let surface = make_surface(&gpu.api)?;
-      let formats = surface.get_capabilities(&gpu.adapter).formats;
-      ensure!(!formats.is_empty(), "the GPU can't draw to this window");
-      return Ok((gpu, surface));
+      let made = make_surface(&gpu.api);
+      // A prewarmed GPU must pass the probe of the search below, or the search makes another one.
+      let fits = |surface: &Surface| {
+        let Some(probe) = surface.get_default_config(&gpu.adapter, 64, 64) else {
+          return false;
+        };
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(&gpu.device, &probe);
+        pollster::block_on(scope.pop()).is_none()
+      };
+      if warm.is_none() || made.as_ref().is_ok_and(fits) {
+        drop(cache);
+        let surface = made?;
+        let formats = surface.get_capabilities(&gpu.adapter).formats;
+        ensure!(!formats.is_empty(), "the GPU can't draw to this window");
+        return Ok((gpu, surface));
+      }
     }
     // GL starts only without a Vulkan GPU: EGL loads Mesa's GL driver and LLVM, about 25 MB. A software
     // Vulkan comes after GL, which can still have a GPU.
@@ -169,6 +236,9 @@ impl Gpu {
       let connection = Box::new(Connection(display));
       let mut options = wgpu::InstanceDescriptor::new_with_display_handle(connection);
       options.backends = backends;
+      if software == Some(false) {
+        options.flags |= HARDWARE;
+      }
       let api = wgpu::Instance::new(options);
       let surface = match make_surface(&api) {
         Ok(surface) => surface,
@@ -176,12 +246,6 @@ impl Gpu {
           refusals.push(format!("{error:#}"));
           continue;
         }
-      };
-      // Integrated GPUs first, as they save power.
-      let rank = |info: wgpu::AdapterInfo| {
-        use wgpu::DeviceType::*;
-        let order = [IntegratedGpu, DiscreteGpu, Other];
-        (order.iter().position(|kind| *kind == info.device_type)).unwrap_or(3)
       };
       let mut found = pollster::block_on(api.enumerate_adapters(backends));
       found.sort_by_cached_key(|candidate| rank(candidate.get_info()));
@@ -195,17 +259,7 @@ impl Gpu {
         let Some(probe) = surface.get_default_config(&adapter, 64, 64) else {
           continue;
         };
-        // GL ES 3 has no storage buffers, so the limits stay at what WebGL 2 has.
-        let limits = adapter.limits();
-        let wanted = wgpu::DeviceDescriptor {
-          required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-            .using_resolution(limits.clone())
-            .using_alignment(limits),
-          required_features: adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
-          memory_hints: wgpu::MemoryHints::MemoryUsage,
-          ..Default::default()
-        };
-        let (device, queue) = match pollster::block_on(adapter.request_device(&wanted)) {
+        let (device, queue) = match pollster::block_on(adapter.request_device(&wanted(&adapter))) {
           Ok(pair) => pair,
           Err(error) => {
             refusals.push(format!("{name}: {error}"));
