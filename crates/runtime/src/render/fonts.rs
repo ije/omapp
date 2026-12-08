@@ -114,10 +114,27 @@ pub(crate) struct Faces {
   pub(crate) revision: u64,
 }
 
+// The downloads that ended since the last load of the faces.
+pub(crate) type Downloads =
+  std::sync::Arc<std::sync::Mutex<Vec<(String, Result<Vec<u8>, String>)>>>;
+
+impl Fonts {
+  // Whether a download of a remote face ended, so the faces load again.
+  pub(crate) fn downloaded(&self) -> bool {
+    !self.fetched.is_empty()
+      && !(self.downloads.lock())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+  }
+}
+
 #[derive(Default)]
 pub struct Fonts {
   pub(crate) aliases: HashMap<String, String>,
   pub(crate) files: HashMap<String, Option<String>>,
+  // The remote files that download, and with their bytes the ones that no face took yet.
+  pub(crate) fetched: HashMap<String, Option<Result<Vec<u8>, String>>>,
+  pub(crate) downloads: Downloads,
   // The rules whose faces were added, at their places.
   pub(crate) placed: Vec<Option<crate::css::sheet::FontFace>>,
   pub(crate) loads: u32,

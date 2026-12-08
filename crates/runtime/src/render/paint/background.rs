@@ -91,7 +91,12 @@ pub(crate) fn load(
             && !text.contains("AspectRatio='none");
           Ok((super::super::raster::svg::svg_tree(&text)?, kept))
         })
-        .inspect_err(|error| eprintln!("omapp: CSS image {file}: {error}"))
+        // A failed download has its message already.
+        .inspect_err(|error| {
+          if super::super::raster::image::remote(path).is_none() {
+            eprintln!("omapp: CSS image {file}: {error}")
+          }
+        })
         .ok()
     })
     .flatten();
@@ -111,12 +116,15 @@ fn decode(
     .borrow_mut()
     .insert(file.into(), (id, slot.clone()));
   let (path, done) = (path.to_path_buf(), slot.clone());
-  super::super::raster::image::decode_later(Box::new(move || {
-    let image = super::super::raster::image::read(&path)
-      .and_then(|bytes| super::super::raster::image::decode(&bytes))
-      .unwrap_or_else(|_| renderer::RenderImage::new(0, 0, Vec::new()));
-    *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
-  }));
+  super::super::raster::image::read_later(
+    &path.clone(),
+    Box::new(move || {
+      let image = super::super::raster::image::read(&path)
+        .and_then(|bytes| super::super::raster::image::decode(&bytes))
+        .unwrap_or_else(|_| renderer::RenderImage::new(0, 0, Vec::new()));
+      *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+    }),
+  );
   slot
 }
 
@@ -1036,6 +1044,7 @@ pub(crate) fn border_image(
           path
             .to_str()
             .is_some_and(|path| path.starts_with(super::super::raster::image::DATA_PREFIX))
+            || super::super::raster::image::remote(path).is_some()
             || path.is_file()
         })?;
       (path, None)

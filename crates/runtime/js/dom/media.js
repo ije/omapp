@@ -189,6 +189,8 @@ const decode = (node, data, density = 1) =>
   );
 const decodes = new Map();
 internal.__omappDecoded = () => {
+  // The faces that download settle their `loaded` promises.
+  if (document.fonts?._loading) document.fonts._all();
   if (decodes.size)
     for (const [request, result] of host('dom.decoded')) {
       decodes.get(request)?.(result);

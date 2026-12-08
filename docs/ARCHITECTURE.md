@@ -153,7 +153,7 @@ The `features` array in `package.json` controls optional behavior. Each entry of
 
 Main, headless Node and Node-enabled workers also trust `NODE_EXTRA_CA_CERTS` for fetch and WebSocket. Pages, page workers and preloads use system roots for these web APIs. Explicit Node TLS calls in a preload use Node trust settings.
 
-Without `localNetwork`, page fetch and WebSocket connections reject private addresses except loopback ports that the app itself serves. System web views use their own engine and security model.
+Without `localNetwork`, page fetch and WebSocket connections reject private addresses except loopback ports that the app itself serves. So do the downloads of remote CSS images and `@font-face` files. These run on the network thread: an image then decodes on an image thread, and a font wakes its page, which loads the face in its next frame. System web views use their own engine and security model.
 
 ## Page rendering
 

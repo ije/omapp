@@ -35,8 +35,15 @@ impl PageState {
       }
       kept += 1;
     }
+    let downloaded = self.fonts.downloaded();
+    if downloaded {
+      let downloads = std::mem::take(
+        &mut *(self.fonts.downloads.lock()).unwrap_or_else(std::sync::PoisonError::into_inner),
+      );
+      (self.fonts.fetched).extend(downloads.into_iter().map(|(url, file)| (url, Some(file))));
+    }
     // The same rules with the same text load the same faces.
-    if same && kept == cache.sheets.len() && cache.revision == revision {
+    if same && kept == cache.sheets.len() && cache.revision == revision && !downloaded {
       self.fonts.faces = cache;
       return false;
     }
@@ -150,13 +157,36 @@ impl PageState {
                   base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload.trim())
                     .map_err(anyhow::Error::from)
                 }
-                None => crate::bundle::local_file(assets, self.base.as_ref(), value)
-                  .and_then(|path| {
-                    path.ok_or_else(|| {
-                      anyhow::anyhow!("Font is not a bundled asset or local file: {value}")
+                None => match (self.base.as_ref())
+                  .and_then(|base| base.join(value).ok())
+                  .filter(|url| matches!(url.scheme(), "http" | "https"))
+                {
+                  // A remote file downloads on the network thread, and the face loads in the frame after it.
+                  Some(url) => match self.fonts.fetched.remove(value) {
+                    Some(Some(file)) => file.map_err(anyhow::Error::msg),
+                    started => {
+                      self.fonts.fetched.insert(value.clone(), None);
+                      if started.is_none() {
+                        let (value, downloads) = (value.clone(), self.fonts.downloads.clone());
+                        let wake = crate::jsc::Waker::current();
+                        crate::web::download_later(url.into(), 32 << 20, move |file| {
+                          (downloads.lock())
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push((value, file.map_err(|error| format!("{error:#}"))));
+                          wake.wake();
+                        });
+                      }
+                      break 'status "loading";
+                    }
+                  },
+                  None => crate::bundle::local_file(assets, self.base.as_ref(), value)
+                    .and_then(|path| {
+                      path.ok_or_else(|| {
+                        anyhow::anyhow!("Font is not a bundled asset or local file: {value}")
+                      })
                     })
-                  })
-                  .and_then(|path| Ok(std::fs::read(path)?)),
+                    .and_then(|path| Ok(std::fs::read(path)?)),
+                },
               }
               .and_then(|bytes| self.add_font(family, bytes, rules.clone(), index));
               if let Err(error) = &result {

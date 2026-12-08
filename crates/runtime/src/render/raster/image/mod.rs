@@ -206,8 +206,60 @@ pub(crate) fn url_file(
   let source = source.trim().trim_matches(['"', '\'']);
   data_file(source).or_else(|| {
     let base = base?;
-    crate::bundle::local_path(assets, base, &base.join(source).ok()?)
+    let url = base.join(source).ok()?;
+    match url.scheme() {
+      "http" | "https" => Some(String::from(url).into()),
+      _ => crate::bundle::local_path(assets, base, &url),
+    }
   })
+}
+
+// The files of remote URLs stay in memory after their download, like `data:` URLs: the most recent ones, up to 64 MB.
+// A failed download is `None`.
+type Remote = (
+  rustc_hash::FxHashMap<String, (Option<Arc<[u8]>>, u64)>,
+  u64,
+  usize,
+);
+static REMOTE: Mutex<Option<Remote>> = Mutex::new(None);
+
+// The URL of a path that `url_file()` made for a remote file.
+pub(crate) fn remote(path: &std::path::Path) -> Option<&str> {
+  path
+    .to_str()
+    .filter(|path| path.starts_with("http://") || path.starts_with("https://"))
+}
+
+// Runs `job` on an image thread when `read()` has the file of `path`: at once, or after the download of a remote file.
+pub(crate) fn read_later(path: &std::path::Path, job: Box<dyn FnOnce() + Send>) {
+  let Some(url) = remote(path).filter(|url| {
+    let files = REMOTE.lock().unwrap_or_else(PoisonError::into_inner);
+    !(files.as_ref())
+      .is_some_and(|(files, ..)| files.get(*url).is_some_and(|file| file.0.is_some()))
+  }) else {
+    return decode_later(job);
+  };
+  let url = url.to_owned();
+  crate::web::download_later(url.clone(), 64 << 20, move |result| {
+    if let Err(error) = &result {
+      eprintln!("omapp: CSS image {url}: {error:#}");
+    }
+    let file: Option<Arc<[u8]>> = result.ok().map(Into::into);
+    let size = file.as_ref().map_or(0, |file| file.len());
+    let mut files = REMOTE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (files, tick, bytes) = files.get_or_insert_default();
+    *tick += 1;
+    *bytes -= (files.remove(&url)).map_or(0, |(file, _)| file.map_or(0, |file| file.len()));
+    while *bytes + size > 64 << 20
+      && let Some(oldest) =
+        (files.iter().min_by_key(|(_, (_, used))| *used)).map(|(url, _)| url.clone())
+    {
+      *bytes -= (files.remove(&oldest)).map_or(0, |(file, _)| file.map_or(0, |file| file.len()));
+    }
+    *bytes += size;
+    files.insert(url, (file, *tick));
+    decode_later(job);
+  });
 }
 
 // A `data:` URL stays in memory under a short name, so boxes that build again on each frame cost a hash, and its
@@ -238,8 +290,16 @@ pub(crate) fn data_file(url: &str) -> Option<std::path::PathBuf> {
   Some(format!("{DATA_PREFIX}{key:016x}").into())
 }
 
-// The bytes of a file, or of a `data:` URL that `data_file()` named.
+// The bytes of a file, of a `data:` URL that `data_file()` named, or of a remote file that `read_later()` downloaded.
 pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+  if let Some(url) = remote(path) {
+    let mut files = REMOTE.lock().unwrap_or_else(PoisonError::into_inner);
+    let (files, tick, _) = files.get_or_insert_default();
+    *tick += 1;
+    let (file, used) = files.get_mut(url).context("Image data is gone")?;
+    *used = *tick;
+    return Ok(file.as_deref().context("Image is not downloaded")?.into());
+  }
   let Some(key) = path
     .to_str()
     .and_then(|path| path.strip_prefix(DATA_PREFIX))
@@ -283,6 +343,20 @@ pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn remote_urls_are_files_that_read_after_their_download() {
+    let base = url::Url::parse("omapp:///index.html").unwrap();
+    let path = super::url_file(
+      "'https://example.com/a.png'",
+      Some(&base),
+      &Default::default(),
+    );
+    let path = path.unwrap();
+    assert_eq!(super::remote(&path), Some("https://example.com/a.png"));
+    assert!(super::read(&path).is_err());
+    assert!(super::url_file("ftp://example.com/a.png", Some(&base), &Default::default()).is_none());
+  }
+
   #[test]
   fn data_urls_stay_in_memory_and_the_oldest_leave() {
     let first = super::data_file("data:text/plain;base64,aGk=").unwrap();

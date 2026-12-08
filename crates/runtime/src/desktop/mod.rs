@@ -992,7 +992,10 @@ impl Desktop {
       }
       for (&id, view) in &app.views {
         let (dirty, frame) = {
-          let store = store.borrow();
+          let mut store = store.borrow_mut();
+          if let Some(page) = store.pages.get_mut(&id) {
+            page.dirty |= page.state.fonts.downloaded();
+          }
           (
             store.pages.get(&id).is_some_and(|p| p.dirty)
               || store.graphics.get(&id).is_some_and(|gpu| gpu.presented()),

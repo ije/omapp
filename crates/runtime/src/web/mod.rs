@@ -176,34 +176,70 @@ pub(crate) fn tls(node: bool) -> Arc<rustls::ClientConfig> {
     .clone()
 }
 
-pub fn download(url: &str) -> Result<Vec<u8>> {
-  let client: Client<_, http_body_util::Empty<bytes::Bytes>> =
-    Client::builder(hyper_util::rt::TokioExecutor::new()).build(hyper_rustls::HttpsConnector::new(
-      Connector(false),
+type Getter = Client<hyper_rustls::HttpsConnector<Connector>, http_body_util::Empty<bytes::Bytes>>;
+
+fn getter(restricted: bool) -> Getter {
+  Client::builder(hyper_util::rt::TokioExecutor::new())
+    .pool_timer(hyper_util::rt::TokioTimer::new())
+    .build(hyper_rustls::HttpsConnector::new(
+      Connector(restricted),
       tls(false),
       false,
       Arc::new(hyper_rustls::DefaultServerNameResolver::default()),
-    ));
-  network()?.block_on(async {
-    let mut url = Url::parse(url)?;
-    for _ in 0..20 {
-      ensure!(
-        matches!(url.scheme(), "http" | "https"),
-        "Cannot download {url}"
-      );
-      let response = client.get(url.as_str().parse()?).await?;
-      let status = response.status();
-      if status.is_redirection()
-        && let Some(location) = response.headers().get("location")
-      {
-        url = url.join(location.to_str()?)?;
-        continue;
-      }
-      ensure!(status.is_success(), "Cannot download {url}: HTTP {status}");
-      return Ok(response.into_body().collect().await?.to_bytes().to_vec());
+    ))
+}
+
+async fn get(client: &Getter, url: &str, limit: usize) -> Result<Vec<u8>> {
+  let mut url = Url::parse(url)?;
+  for _ in 0..20 {
+    ensure!(
+      matches!(url.scheme(), "http" | "https"),
+      "Cannot download {url}"
+    );
+    let response = client.get(url.as_str().parse()?).await?;
+    let status = response.status();
+    if status.is_redirection()
+      && let Some(location) = response.headers().get("location")
+    {
+      url = url.join(location.to_str()?)?;
+      continue;
     }
-    bail!("Too many redirects: {url}")
-  })
+    ensure!(status.is_success(), "Cannot download {url}: HTTP {status}");
+    let body = http_body_util::Limited::new(response.into_body(), limit);
+    return match body.collect().await {
+      Ok(body) => Ok(body.to_bytes().to_vec()),
+      Err(error) => bail!("Cannot download {url}: {error}"),
+    };
+  }
+  bail!("Too many redirects: {url}")
+}
+
+pub fn download(url: &str) -> Result<Vec<u8>> {
+  network()?.block_on(get(&getter(false), url, usize::MAX))
+}
+
+// Downloads a file that a page names in CSS, of at most `limit` bytes and within 30 seconds, and calls `done` on the
+// network thread. Like the `fetch()` of a page, it reaches no private address.
+pub(crate) fn download_later(
+  url: String,
+  limit: usize,
+  done: impl FnOnce(Result<Vec<u8>>) + Send + 'static,
+) {
+  static CLIENT: OnceLock<Getter> = OnceLock::new();
+  match network() {
+    Ok(network) => {
+      network.spawn(async move {
+        let client = CLIENT.get_or_init(|| getter(true));
+        done(
+          match tokio::time::timeout(Duration::from_secs(30), get(client, &url, limit)).await {
+            Ok(result) => result,
+            Err(_) => Err(anyhow::anyhow!("Cannot download {url}: timed out")),
+          },
+        )
+      });
+    }
+    Err(error) => done(Err(error)),
+  }
 }
 
 // Moves up to 64 events of one source. `None` while it stays open, `Some(false)` when it ended without a last event.

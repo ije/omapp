@@ -79,21 +79,24 @@ class FontFaceSet extends EventTarget {
       staleAt = geometry[2];
       version++;
     }
+    this._loading = false;
     this._css = css.map(([family, source, range, status, [weight, style, stretch]], i) => {
       let face = this._css[i];
-      if (
-        face?.family !== family ||
-        face._source !== source ||
-        (face.status !== status && face.status !== 'loading')
-      ) {
+      const same = face?.family === family && face._source === source;
+      // A remote face that the page downloads keeps its object and its `loaded` promise.
+      if (same && face._native === 'loading') {
+        if (status !== 'loading')
+          face._done((face._native = status), new DOMException('Font load failed', 'NetworkError'));
+      } else if (!same || (face.status !== status && face.status !== 'loading')) {
         face = new FontFace(family, source, {
           ...(range && { unicodeRange: range }),
           ...(weight && { weight }),
           ...(style && { style }),
           ...(stretch && { stretch })
         });
-        face._done(status, new DOMException('Font load failed', 'NetworkError'));
+        face._done((face._native = status), new DOMException('Font load failed', 'NetworkError'));
       }
+      this._loading ||= status === 'loading';
       return face;
     });
     return [...this._css, ...this._faces];
