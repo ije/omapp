@@ -698,8 +698,8 @@ fn text_and_scrollbar_properties_inherit_like_css() {
     ("font-kerning", "none"),
     ("scrollbar-color", "red blue"),
     ("text-align-last", "center"),
-    ("text-wrap-mode", "nowrap"),
-    ("white-space-collapse", "preserve"),
+    ("white-space", "pre"),
+    ("text-wrap", "nowrap"),
     ("-webkit-text-stroke-width", "1px"),
     ("writing-mode", "vertical-rl"),
     ("caption-side", "bottom"),
@@ -707,6 +707,33 @@ fn text_and_scrollbar_properties_inherit_like_css() {
     assert_eq!(span.get(name).map(String::as_str), Some(value), "{name}");
   }
   assert!(!span.contains_key("width"));
+  assert!(!span.contains_key("text-wrap-mode"));
+}
+
+#[test]
+fn longhands_fold_into_white_space_text_wrap_and_font_synthesis() {
+  let doc = Document::parse(
+    "<style>#a{white-space:pre;white-space-collapse:preserve-breaks}#b{text-wrap-mode:nowrap;white-space:normal}#c{text-wrap:balance}#c p{text-wrap-mode:nowrap}#d{font-synthesis:none;font-synthesis-style:auto}#e{white-space-collapse:break-spaces;text-wrap-mode:nowrap}</style><div id=a></div><div id=b></div><div id=c><p></p></div><div id=d></div><div id=e></div>",
+  );
+  let computed = styles(&doc, 800., 600.);
+  let get = |selector, name| computed[element(&doc, selector)].get(name).cloned();
+  for (selector, name, value) in [
+    ("#a", "white-space", "preserve-breaks nowrap"),
+    ("#a", "text-wrap", "nowrap"),
+    ("#b", "white-space", "normal"),
+    ("#c", "text-wrap", "balance"),
+    ("#c p", "text-wrap", "nowrap balance"),
+    ("#c p", "white-space", "nowrap"),
+    ("#d", "font-synthesis", "style"),
+    ("#e", "white-space", "break-spaces nowrap"),
+  ] {
+    assert_eq!(
+      get(selector, name).as_deref(),
+      Some(value),
+      "{selector} {name}"
+    );
+  }
+  assert_eq!(get("#a", "white-space-collapse"), None);
 }
 
 #[test]

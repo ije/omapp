@@ -1,4 +1,10 @@
 use crate::css::{sheet::MediaQuery, value::units::Lengths};
+use std::cell::Cell;
+
+thread_local! {
+  // The size of the screen of the window, or zero when it has none.
+  pub(crate) static SCREEN: Cell<[f32; 2]> = const { Cell::new([0.; 2]) };
+}
 
 impl MediaQuery {
   pub(crate) fn list(
@@ -140,6 +146,8 @@ impl MediaQuery {
         );
       }
       "update" => return keyword(&["none", "slow", "fast"], "fast"),
+      "overflow-block" => return keyword(&["none", "scroll", "paged"], "scroll"),
+      "overflow-inline" => return keyword(&["none", "scroll"], "scroll"),
       "scripting" => return keyword(&["none", "initial-only", "enabled"], "enabled"),
       "dynamic-range" | "video-dynamic-range" => {
         return keyword(&["standard", "high"], "standard");
@@ -165,6 +173,20 @@ impl MediaQuery {
       "width" => f64::from(width),
       "height" => f64::from(height),
       "aspect-ratio" => f64::from(width) / f64::from(height),
+      "device-width" | "device-height" | "device-aspect-ratio" => {
+        let screen = SCREEN.get();
+        let [w, h] = if screen[0] > 0. {
+          screen
+        } else {
+          [width, height]
+        };
+        match name {
+          "device-width" => f64::from(w),
+          "device-height" => f64::from(h),
+          _ => f64::from(w) / f64::from(h),
+        }
+      }
+      "grid" => 0.,
       "resolution" | "-webkit-device-pixel-ratio" | "device-pixel-ratio" => {
         f64::from(theme >> 16).max(100.) / 100.
       }
@@ -174,8 +196,10 @@ impl MediaQuery {
     };
     let boundary = match name {
       _ if op.is_empty() => return Some(actual != 0.),
-      "width" | "height" => f64::from(lengths.resolve(value, f32::NAN)?),
-      "aspect-ratio" => {
+      "width" | "height" | "device-width" | "device-height" => {
+        f64::from(lengths.resolve(value, f32::NAN)?)
+      }
+      "aspect-ratio" | "device-aspect-ratio" => {
         let (a, b) = value.split_once('/').unwrap_or((value, "1"));
         let (a, b) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
         (a >= 0. && b > 0.).then_some(a / b)?

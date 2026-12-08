@@ -220,14 +220,19 @@ pub(super) fn properties() -> Result<Value> {
   Ok(json!(names))
 }
 
+// The `-webkit-` names and the standard properties they are for.
 pub(super) fn aliases() -> Result<Value> {
-  let aliases = css::properties::Prop::names()
+  let names = Prop::names()
     .iter()
-    .map(|name| format!("-webkit-{name}"));
-  Ok(json!(
-    aliases
-      .filter(|alias| css::properties::Prop::unprefixed(alias).is_some())
-      .collect::<Vec<_>>()
+    .chain(css::properties::LOGICAL_ALIASES.iter().map(|(old, _)| old));
+  Ok(Value::Object(
+    names
+      .filter_map(|name| {
+        let alias = format!("-webkit-{name}");
+        let base = Prop::unprefixed(&alias)?.to_owned();
+        Some((alias, Value::String(base)))
+      })
+      .collect(),
   ))
 }
 
@@ -800,9 +805,10 @@ pub(super) fn computed(
       };
     }
     match (&*name, value.as_str()) {
-      ("display", _) if pseudo.is_empty() => {
-        display(&styles, id).map_or(value, |display| display.as_str().to_owned())
-      }
+      ("display", _) if pseudo.is_empty() => match style.get(Prop::INTERNAL_BOX) {
+        Some(old) => old.to_owned(),
+        None => display(&styles, id).map_or(value, |display| display.as_str().to_owned()),
+      },
       ("gap" | "row-gap" | "column-gap", _) if style::table_box(style::role(&styles, id)) => {
         "normal".to_owned()
       }

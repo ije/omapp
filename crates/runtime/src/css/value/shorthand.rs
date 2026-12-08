@@ -231,6 +231,53 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
     out.push(("contain-intrinsic-height".into(), height.trim().into()));
     return true;
   }
+  if matches!(key, "white-space" | "text-wrap" | "font-synthesis") {
+    let wide = matches!(
+      value,
+      "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+    );
+    let has = |word: &str| value.split_ascii_whitespace().any(|part| part == word);
+    let pick = |words: &[&'static str], or: &'static str| {
+      words.iter().copied().find(|word| has(word)).unwrap_or(or)
+    };
+    let parts: Vec<(&str, &str)> = match key {
+      "white-space" => {
+        let (collapse, mode) = match value {
+          "normal" => ("collapse", "wrap"),
+          "pre" => ("preserve", "nowrap"),
+          "pre-wrap" => ("preserve", "wrap"),
+          "pre-line" => ("preserve-breaks", "wrap"),
+          _ => (
+            pick(&["preserve-breaks", "preserve", "break-spaces"], "collapse"),
+            pick(&["nowrap"], "wrap"),
+          ),
+        };
+        vec![("white-space-collapse", collapse), ("text-wrap-mode", mode)]
+      }
+      "text-wrap" => vec![
+        ("text-wrap-mode", pick(&["nowrap"], "wrap")),
+        (
+          "text-wrap-style",
+          pick(&["balance", "stable", "pretty"], "auto"),
+        ),
+      ],
+      _ => ["weight", "style", "small-caps"]
+        .into_iter()
+        .zip([
+          "font-synthesis-weight",
+          "font-synthesis-style",
+          "font-synthesis-small-caps",
+        ])
+        .map(|(word, name)| (name, if has(word) { "auto" } else { "none" }))
+        .collect(),
+    };
+    out.extend(
+      parts
+        .into_iter()
+        .map(|(name, part)| (name.into(), if wide { value } else { part }.into())),
+    );
+    return true;
+  }
   if key == "offset" {
     const NAMES: [&str; 5] = [
       "offset-position",

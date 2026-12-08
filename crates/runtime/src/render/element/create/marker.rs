@@ -44,8 +44,7 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     .filter(|value| *value != "normal");
   if display == Display::ListItem
     && content.is_none_or(|value| value != "none")
-    && let Some(kind) = style
-      .get(Prop::LIST_STYLE_TYPE)
+    && let Some(kind) = Some(style.get(Prop::LIST_STYLE_TYPE).unwrap_or("disc"))
       .filter(|kind| *kind != "none" || content.is_some())
   {
     let list = node.parent.map(|parent| &doc.nodes[parent]);

@@ -12,7 +12,7 @@ use crate::style::cascade::container::{ContainerQuery, query_containers};
 use crate::style::cascade::counters::list_item;
 use crate::style::cascade::memo::{CachedNode, CachedStyle, Inputs, Share, StyleKey, StyleRef};
 use crate::style::cascade::moves::mark_moves;
-use crate::style::cascade::rank::{AGENT, CascadeRank, physical, put};
+use crate::style::cascade::rank::{AGENT, CascadeRank, fold, physical, put};
 use crate::style::cascade::scope::{MatchedRules, PSEUDO, SELECTOR, intern};
 use crate::style::cascade::shadow::{
   ELEMENT, HIGHLIGHT, PART, SLOTTED, STARTING, ShadowRule, Shadowed, TRANSITION, exported_parts,
@@ -365,7 +365,7 @@ impl NodePass<'_> {
       let parent_style = up.map(|up| &styles[up]);
       // Children of a `display: contents` box are items of the nearest ancestor that has a box.
       let parent_role = up.map_or(0, |up| style_flags[up] >> 8);
-      let (item, table_item) = {
+      let (item, table_item, box_item) = {
         let (mut at, mut display) = (up, parent_style.and_then(|parent| parent.display()));
         while display == Some(Display::Contents) {
           at = at
@@ -380,6 +380,7 @@ impl NodePass<'_> {
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
           ) || at.is_some_and(|at| drawable_canvas(&doc.nodes[at], &styles[at])),
           at.is_some_and(|at| table_box(style_flags[at] >> 8)),
+          at.is_some_and(|at| styles[at].contains(Prop::INTERNAL_BOX)),
         )
       };
       let parent_vars = up
@@ -388,7 +389,7 @@ impl NodePass<'_> {
       // Custom properties of the parent that `style()` queries read.
       let style_reads = std::cell::RefCell::new(Vec::new());
       let parent = up.map_or(FontUnits::new(16.), |up| lengths[up].font);
-      let inputs = Inputs::new(parent, root, parent_role, item, table_item);
+      let inputs = Inputs::new(parent, root, parent_role, [item, table_item, box_item]);
       let mut waiting: Vec<(usize, usize, ContainerQuery)> = Vec::new();
       let mut shadow: Vec<ShadowRule> = Vec::new();
       let mut contained =
@@ -1050,7 +1051,7 @@ impl NodePass<'_> {
       if let Some(vars) = parent_vars {
         style.set_vars(inherit(vars));
       }
-      let (cascade, decorating) = self.cascade(
+      let (cascade, [decorating, folded]) = self.cascade(
         node,
         &key,
         scoped,
@@ -1105,6 +1106,9 @@ impl NodePass<'_> {
         registry,
         native_theme,
       );
+      if folded {
+        fold(&mut style, parent_style.map(Rc::as_ref));
+      }
       let parent_units = up.map(|up| lengths[up]);
       let mut keyword = resolve_keywords(
         &mut style,
@@ -1150,6 +1154,57 @@ impl NodePass<'_> {
           "inline-block"
         };
         style.insert(Prop::DISPLAY, display);
+      } else if let Some(old) = style
+        .display()
+        .filter(|value| matches!(value, Display::WebkitBox | Display::WebkitInlineBox))
+      {
+        // Like Chrome, an old flexible box lays out as a flex box that takes the `-webkit-box-` properties.
+        let vertical = style
+          .get(Prop::WEBKIT_BOX_ORIENT)
+          .is_some_and(|value| matches!(value, "vertical" | "block-axis"));
+        let reverse = style.get(Prop::WEBKIT_BOX_DIRECTION) == Some("reverse");
+        let direction = ["row", "column", "row-reverse", "column-reverse"]
+          [usize::from(vertical) + 2 * usize::from(reverse)];
+        // The start of `-webkit-box-pack` is the start of the line, also in a reversed box.
+        let pack = match style.get(Prop::WEBKIT_BOX_PACK) {
+          Some("end") => "end",
+          Some("center") => "center",
+          Some("justify") => "space-between",
+          _ => "start",
+        };
+        let align = match style.get(Prop::WEBKIT_BOX_ALIGN) {
+          Some("start") => "start",
+          Some("end") => "end",
+          Some("center") => "center",
+          Some("baseline") => "baseline",
+          _ => "stretch",
+        };
+        style.insert(Prop::INTERNAL_BOX, old.as_str());
+        let inline = old == Display::WebkitInlineBox;
+        style.insert(Prop::DISPLAY, if inline { "inline-flex" } else { "flex" });
+        style.insert(Prop::FLEX_DIRECTION, direction);
+        style.insert(Prop::JUSTIFY_CONTENT, pack);
+        style.insert(Prop::ALIGN_ITEMS, align);
+        style.remove(Prop::FLEX_WRAP);
+      }
+      // An item of an old flexible box grows and shrinks by `-webkit-box-flex`, in its `-webkit-box-ordinal-group`,
+      // and its `auto` minimum size is 0.
+      if box_item {
+        let flex = style
+          .value(Prop::WEBKIT_BOX_FLEX)
+          .filter(|flex| !flex.starts_with('-'))
+          .cloned()
+          .unwrap_or_else(|| "0".into());
+        style.insert(Prop::FLEX_GROW, flex.clone());
+        style.insert(Prop::FLEX_SHRINK, flex);
+        style.remove(Prop::FLEX_BASIS);
+        let group = style.value(Prop::WEBKIT_BOX_ORDINAL_GROUP).cloned();
+        style.insert(Prop::ORDER, group.unwrap_or_else(|| "1".into()));
+        for prop in [Prop::MIN_WIDTH, Prop::MIN_HEIGHT] {
+          if style.get(prop).is_none_or(|value| value == "auto") {
+            style.insert(prop, "0px");
+          }
+        }
       }
       // AppKit draws the control, so the box has no padding, border or background.
       if node.native_control(&style).is_some() {
@@ -1370,7 +1425,7 @@ impl NodePass<'_> {
       let handed = inherit(style.vars());
       let derive = |mut cascade: BBTreeMap<Prop, (CascadeRank, &Rc<str>)>| {
         (!cascade.is_empty()).then(|| {
-          physical(&mut cascade, &style);
+          let folded = physical(&mut cascade, &style);
           let mut values: Style = style
             .own()
             .filter(|(prop, _)| prop.inherited())
@@ -1393,6 +1448,9 @@ impl NodePass<'_> {
             registry,
             native_theme,
           );
+          if folded {
+            fold(&mut values, Some(&style));
+          }
           resolve_keywords(&mut values, Some(&style), Some(&units));
           if !keep && declared.is_empty() {
             values.set_vars(empty.clone());

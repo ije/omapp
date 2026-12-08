@@ -177,6 +177,16 @@ impl<'i> DeclarationParser<'i> for Rules {
       "app-region".into()
     } else {
       let name = name.to_ascii_lowercase();
+      // Like Chrome, the slice of `-webkit-border-image` fills the middle.
+      if name == "-webkit-border-image"
+        && !value.split_ascii_whitespace().any(|word| word == "fill")
+        && let Some(at) = crate::css::value::tokens::components(&value, ' ')
+          .into_iter()
+          .find(|part| part.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
+          .map(|slice| slice.as_ptr() as usize - value.as_ptr() as usize)
+      {
+        value.insert_str(at, "fill ");
+      }
       match Prop::unprefixed(&name) {
         Some(base) => base.to_owned(),
         None => name,
@@ -1546,6 +1556,16 @@ mod tests {
       ("(color-index)", false),
       ("(monochrome)", false),
       ("(monochrome: 0)", true),
+      ("(grid)", false),
+      ("(grid: 0)", true),
+      ("not (grid)", true),
+      ("(overflow-block: scroll)", true),
+      ("(overflow-block: paged)", false),
+      ("(overflow-inline: scroll)", true),
+      ("(overflow-inline)", true),
+      ("(device-width: 800px)", true),
+      ("(min-device-height: 601px)", false),
+      ("(device-aspect-ratio: 4/3)", true),
       ("(update: fast)", true),
       ("(scripting: enabled)", true),
       ("(dynamic-range: standard)", true),

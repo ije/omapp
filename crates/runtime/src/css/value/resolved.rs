@@ -74,6 +74,24 @@ pub(crate) fn resolved(
       })
       .unwrap_or_default();
   }
+  let folded = match name {
+    "white-space-collapse" => Some((Prop::WHITE_SPACE, "normal", 0)),
+    "text-wrap-mode" => Some((Prop::WHITE_SPACE, "normal", 1)),
+    "text-wrap-style" => Some((Prop::TEXT_WRAP, "wrap", 1)),
+    "font-synthesis-weight" => Some((Prop::FONT_SYNTHESIS, "weight style small-caps", 0)),
+    "font-synthesis-style" => Some((Prop::FONT_SYNTHESIS, "weight style small-caps", 1)),
+    "font-synthesis-small-caps" => Some((Prop::FONT_SYNTHESIS, "weight style small-caps", 2)),
+    _ => None,
+  };
+  if let Some((shorthand, initial, index)) = folded {
+    let mut parts = Vec::new();
+    expand(
+      shorthand.name(),
+      style.get(shorthand).unwrap_or(initial),
+      &mut parts,
+    );
+    return parts.swap_remove(index).1;
+  }
   if name == "position-area"
     && let Some(area) = style.get(Prop::POSITION_AREA)
   {
