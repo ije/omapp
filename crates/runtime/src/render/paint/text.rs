@@ -1721,7 +1721,10 @@ impl renderer::Hooks for InlineText {
           store.pages.get(&self.view.id)?,
           store.page_state(self.view.id)?,
         );
-        let &(node, _) = self.data.ranges.first()?;
+        // The range of a pseudo-element with a box can be of the block itself.
+        let (_, &(node, _)) = (self.data.ranges.iter().enumerate()).find(|(at, _)| {
+          !(self.data.boxes.iter()).any(|inline| inline.index == *at && inline.pseudo != 0)
+        })?;
         let (up, inner) = std::iter::successors(page.doc.nodes.get(node)?.parent, |&up| {
           page.doc.nodes[up].parent
         })
@@ -1972,8 +1975,47 @@ impl renderer::Hooks for InlineText {
       }
     }
     let mut boxes = self.data.boxes.iter().rev().peekable();
+    // The parts of the pseudo-elements with boxes, which their elements take. They come after their elements.
+    let mut pseudo_parts: Vec<(usize, [f32; 4])> = Vec::new();
     for (at, (id, range)) in self.data.ranges.iter().enumerate().rev() {
       let boxed = boxes.next_if(|inline| inline.index == at);
+      if let Some(inline) = boxed.filter(|inline| inline.pseudo != 0) {
+        if let Some(styles) = computed.as_deref()
+          && let Some((mut a, mut b, top, height)) = inline_box(
+            layout,
+            &self.data.text,
+            &rows,
+            range,
+            Some(crate::render::inline::pseudo_style(
+              styles,
+              *id,
+              inline.pseudo,
+            )),
+            base,
+            window,
+          )
+        {
+          let top = top - px(inline.edges[0]);
+          let height = height + px(inline.edges[0] + inline.edges[2]);
+          let parts = box_parts(layout, &rows, at);
+          pseudo_parts.extend(parts.iter().map(|&(y, [l, r], _)| {
+            (
+              *id,
+              [(l + shift.x).0, (y + top + shift.y).0, (r - l).0, height.0],
+            )
+          }));
+          if parts.is_empty() && a.y == b.y {
+            a.x -= px(inline.lead);
+            b.x = match inline.trail.is_nan() {
+              true => a.x + px(inline.edges[1] + inline.edges[3]),
+              false => b.x - px(inline.trail),
+            };
+            let y = a.y + top + shift.y;
+            pseudo_parts.push((*id, [(a.x + shift.x).0, y.0, (b.x - a.x).0, height.0]));
+          }
+        }
+        continue;
+      }
       if let Some((mut a, mut b, mut top, mut height)) = inline_box(
         layout,
         &self.data.text,
@@ -2093,10 +2135,14 @@ impl renderer::Hooks for InlineText {
             }
           });
         }
-        // An inline without edges can have a distinct fragment for each child on the same row.
+        // An inline without edges can have a distinct fragment for each child on the same row. Its pseudo-elements
+        // are no children, so then it keeps its own fragments.
         if boxed.is_none()
           && let Some(node) = doc.map(|doc| &doc.nodes[*id])
           && (node.children.len() > 1 || reordered && !node.children.is_empty())
+          && !computed
+            .as_deref()
+            .is_some_and(|styles| crate::render::inline::generates(styles, *id))
           && node.children.iter().all(|child| {
             dom
               .layout
@@ -2118,6 +2164,13 @@ impl renderer::Hooks for InlineText {
               parts.push(*part);
             }
           }
+        }
+        if pseudo_parts.iter().any(|(node, _)| node == id) {
+          if parts.is_empty() {
+            parts.push(rect);
+          }
+          let own = pseudo_parts.iter().filter(|(node, _)| node == id);
+          parts.extend(own.map(|&(_, part)| part));
         }
         let union = |parts: &[[f32; 4]]| {
           parts
@@ -2368,7 +2421,10 @@ impl renderer::Hooks for InlineText {
         let fragments =
           |index: usize, inline: Option<&crate::render::inline::InlineBox>, window: &Window| {
             let (id, range) = &self.data.ranges[index];
-            let (style, units) = (&styles.values[*id], styles.lengths[*id]);
+            let (style, units) = match inline.filter(|inline| inline.pseudo != 0) {
+              Some(inline) => crate::render::inline::pseudo_style(styles, *id, inline.pseudo),
+              None => (&*styles.values[*id], styles.lengths[*id]),
+            };
             let (a, b, offset, height) = inline_box(
               layout,
               &self.data.text,

@@ -1526,6 +1526,38 @@ fn empty_inline_pseudo_elements_make_no_line() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_pseudo_elements_of_inline_boxes_stay_in_their_lines_like_chrome() {
+  // Icons and badges in `::before` and `::after` of links break only where their text can, as in Chrome.
+  let text = run_hidden(
+    r#"
+        const measure = () => run(`[...document.querySelectorAll('.w [id]')].map(el => { const w = el.closest('.w').getBoundingClientRect(), r = el.getBoundingClientRect(); return el.id + ':' + (el.tagName == 'SPAN' ? [...el.getClientRects()] : [r]).map(r => [r.x - w.x, r.y - w.y, r.width].map(Math.round).join(',')).join(' ') }).join(';')`);
+        await load('icons.html');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await win.webContents.capturePage();
+        console.log('BEFORE ' + await measure());
+        await run(`document.getElementById('m').className = 'i'`);
+        await win.webContents.capturePage();
+        console.log('AFTER ' + await measure());
+        "#,
+    &[(
+      "icons.html",
+      r#"<meta charset=utf-8><body style="margin:0;font:16px/20px Helvetica"><style>.w{margin-bottom:8px}.i::after{content:"";display:inline-block;width:10px;height:10px;background:#e00}.m::after{content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Crect width='12' height='12' fill='blue'/%3E%3C/svg%3E")}.b::before{content:"new";padding:0 4px;background:#cfc;margin-right:3px}.p::after{content:"ext";padding:0 3px;border:1px solid}.t::after{content:" >>"}</style><div class=w style="width:110px">Read <a id=a class=i>the docs</a><span id=b>, then more</span></div><div class=w style="width:130px">Read <a id=c class=m>the docs</a><span id=d>, then more</span></div><div class=w style="width:60px"><b id=e class=b>Fresh</b><span id=f> news today here</span></div><div class=w style="width:70px">See <a id=g class=p>site</a><span id=h> for more info</span></div><div class=w style="width:70px">See <a id=i class=t>site</a><span id=j> for more info</span></div><div class=w dir=rtl style="width:110px">Read <a id=k class=i>the docs</a><span id=l>, then more</span></div><div class=w style="width:110px">Read <a id=m>the docs</a><span id=n>, then more</span></div></body>"#,
+    )],
+  );
+  let chrome = "a:0,1,103;b:10,21,81;c:43,1,72;d:115,1,4 0,21,72;e:0,1,86;f:0,21,37 0,41,39 0,61,32;g:0,20,54;h:0,41,60 0,61,26;i:0,1,58;j:19,21,23 0,41,67;k:19,1,91;l:29,21,81";
+  assert!(
+    text.contains(&format!("BEFORE {chrome};m:43,1,60;n:103,1,4 0,21,72\n")),
+    "{text}"
+  );
+  // A pseudo-element that a new class gives moves the text after it, as in Chrome.
+  assert!(
+    text.contains(&format!("AFTER {chrome};m:0,1,103;n:10,21,81\n")),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn custom_highlights_draw_and_follow_their_ranges() {
   run_hidden(
     r#"

@@ -876,7 +876,8 @@ pub(super) fn pseudo_elements(
       Some(contained) => decoration.hooks(contained),
       None => decoration,
     };
-    if lifted {
+    // An atom in the text of a block around an inline box gets its place from that text.
+    if lifted || pseudo_only && own.is_inline() {
       return ControlFlow::Break(decoration.into());
     }
     // The part of a spliced box gives the box its bounds.
