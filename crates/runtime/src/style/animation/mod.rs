@@ -70,6 +70,10 @@ pub(crate) struct Motion {
   pub(crate) scrolls: bool,
   // A script played, paused or moved a CSS animation since the last frame.
   pub(crate) controlled: bool,
+  // This update is for a script read, not for a frame.
+  pub(crate) reading: bool,
+  // The serial before the first update for a script read since the last frame.
+  held: Option<u32>,
 }
 
 // What one `update` of the animations gives the frame.
@@ -666,6 +670,23 @@ impl Motion {
     events: &mut Events,
   ) -> Frame {
     self.controlled = false;
+    // As in Chrome, a transition or animation that a script read started has no time until the next frame.
+    let held = if self.reading {
+      *self.held.get_or_insert(self.serial)
+    } else {
+      self.held.take().unwrap_or(self.serial)
+    };
+    if held != self.serial {
+      let transitions = (self.transitions.values_mut().flatten())
+        .chain(self.backdrop.values_mut().flat_map(|(_, list)| list))
+        .filter(|transition| transition.serial > held);
+      for transition in transitions {
+        transition.playback.since = now;
+      }
+      for clock in (self.clocks.values_mut().flatten()).filter(|clock| clock.serial > held) {
+        clock.playback.since = now;
+      }
+    }
     let mut frame = Frame::default();
     let registry = &*styles.registry;
     let coarse = |id: usize| f64::from((48. / side(id).max(1.)).clamp(1., 4.));

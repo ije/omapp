@@ -124,6 +124,7 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
       .get(&id)
       .map_or(f32::INFINITY, |rect| rect[2].min(rect[3]))
   };
+  dom.styles.motion.reading = false;
   let crate::style::Frame {
     animated,
     next,

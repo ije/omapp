@@ -240,6 +240,7 @@ impl ViewState {
     if styles.anchors.is_some() {
       dom.layout.anchors.now = Some(now);
     }
+    dom.styles.motion.reading = window.reading();
     if dom.styles.motion.scrolls {
       let timelines = timeline::Timelines::new(&doc, &styles, &dom.tree, &dom.geometry);
       dom

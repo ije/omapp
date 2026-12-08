@@ -377,6 +377,40 @@ fn transitions_start_reverse_and_finish() {
 }
 
 #[test]
+fn transitions_from_script_reads_start_at_the_next_frame() {
+  let mut doc = Document::parse(
+    "<style>div{color:blue;transition:color 1s linear}div.on{color:red}</style><div></div>",
+  );
+  let id = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
+  let visible = vec![true; doc.nodes.len()];
+  let start = Instant::now();
+  let mut motion = Motion::default();
+  let mut update = |doc: &Document, styles: &ComputedStyles, time: f64, reading: bool| {
+    motion.reading = reading;
+    let frame = motion.update(
+      doc,
+      styles,
+      &visible,
+      &|_, _| None,
+      &|_| f32::INFINITY,
+      start + Duration::from_secs_f64(time),
+      false,
+      &mut Vec::new(),
+    );
+    let style = frame.animated.into_iter().find(|(node, ..)| *node == id);
+    style.map(|(_, style, _)| style["color"].to_string())
+  };
+  update(&doc, &computed_styles(&doc), 0., false);
+  doc.nodes[id].attrs.insert("class".into(), "on".into());
+  let on = computed_styles(&doc);
+  assert_eq!(update(&doc, &on, 0., true).unwrap(), "blue");
+  assert_eq!(update(&doc, &on, 0.3, true).unwrap(), "blue");
+  assert_eq!(update(&doc, &on, 0.4, false).unwrap(), "blue");
+  assert_eq!(update(&doc, &on, 0.9, true).unwrap(), "#800080ff");
+  assert_eq!(update(&doc, &on, 0.9, false).unwrap(), "#800080ff");
+}
+
+#[test]
 fn registered_custom_properties_animate_and_transition() {
   let mut doc = Document::parse(
     "<style>@property --w{syntax:'<length>';inherits:true;initial-value:0px}@property --c{syntax:'<color>';inherits:false;initial-value:red}@keyframes grow{to{--w:100px}}div{animation:grow 1s linear;width:var(--w)}span{display:block;width:var(--w)}p{--c:blue;--u:1px;transition:--c 1s linear,--u 1s;color:var(--c)}p.on{--c:lime;--u:9px}</style><div><span></span></div><p>x</p>",
