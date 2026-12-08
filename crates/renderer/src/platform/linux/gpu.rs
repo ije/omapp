@@ -97,7 +97,6 @@ fn wanted(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
     required_limits: wgpu::Limits::downlevel_webgl2_defaults()
       .using_resolution(limits.clone())
       .using_alignment(limits),
-    required_features: adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
     memory_hints: wgpu::MemoryHints::MemoryUsage,
     ..Default::default()
   }
@@ -154,6 +153,7 @@ fn texture(
     format,
     usage,
     view_formats: &[],
+    texture_binding_view_dimension: None,
   })
 }
 
@@ -291,7 +291,17 @@ impl Gpu {
       }
     });
     device.on_uncaptured_error(Arc::new(|error| eprintln!("omapp: GPU error: {error}")));
-    let surfaces = (device.features()).contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
+    // SAFETY: the device is not destroyed here.
+    let surfaces = unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() }.is_some_and(|hal| {
+      use ash::{ext, khr};
+      let wanted = [
+        khr::external_memory_fd::NAME,
+        ext::external_memory_dma_buf::NAME,
+        ext::image_drm_format_modifier::NAME,
+      ];
+      let enabled = hal.enabled_device_extensions();
+      wanted.iter().all(|name| enabled.contains(name))
+    });
     super::SURFACES.store(surfaces, Relaxed);
     let sampled = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
     let bgra = adapter.get_texture_format_features(TextureFormat::Bgra8Unorm);
@@ -481,7 +491,7 @@ fn configure(
     .formats
     .iter()
     .copied()
-    .filter(|format| !format.is_srgb());
+    .filter(|format| !format.has_srgb_suffix());
   let format = [TextureFormat::Bgra8Unorm, TextureFormat::Rgba8Unorm]
     .into_iter()
     .chain(unconverted)

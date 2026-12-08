@@ -277,13 +277,6 @@ fn bytes(value: &Value) -> Result<Cow<'_, [u8]>> {
   }))
 }
 
-fn unmap(device: &Device, buffer: &Buffer) {
-  // wgpu keeps a failed mapping reserved until unmap, which then reports a validation error.
-  let scope = device.push_error_scope(ErrorFilter::Validation);
-  buffer.unmap();
-  let _ = pollster::block_on(scope.pop());
-}
-
 fn list(value: &Value) -> &[Value] {
   value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -400,6 +393,7 @@ impl Gpu {
         label: desc["label"].as_str(),
         required_features: features,
         required_limits: limits,
+        default_queue: QueueDescriptor { label: None },
         memory_hints: MemoryHints::MemoryUsage,
         trace: Trace::Off,
         experimental_features: ExperimentalFeatures::disabled(),
@@ -447,22 +441,23 @@ impl Gpu {
           results.push(json!([token, ok]));
           continue;
         };
-        let Some((owner, Resource::Buffer(buffer))) = self.resources.get(&key) else {
+        let Some((_, Resource::Buffer(buffer))) = self.resources.get(&key) else {
           results.push(json!([token, null]));
           continue;
         };
-        match ok
-          .then(|| buffer.slice(range.clone()).get_mapped_range().ok())
-          .flatten()
-        {
-          Some(view) => {
-            results.push(json!([token, base64(&view)]));
+        // wgpu gives no read view of a buffer that is mapped for writing, so the page keeps what it wrote.
+        let data = match ok {
+          true if buffer.usage().contains(BufferUsages::MAP_WRITE) => Some(json!(true)),
+          true => (buffer.slice(range.clone()).get_mapped_range().ok()).map(|view| base64(&view)),
+          false => None,
+        };
+        match data {
+          Some(data) => {
+            results.push(json!([token, data]));
             self.mapped.insert(key, range);
           }
           None => {
-            if let Some((device, ..)) = self.devices.get(owner) {
-              unmap(device, buffer);
-            }
+            buffer.unmap();
             results.push(json!([token, null]));
           }
         }
@@ -503,7 +498,7 @@ impl Gpu {
           })
         && let Some((_, Resource::Buffer(buffer))) = self.resources.get(&key)
       {
-        unmap(&device, buffer);
+        buffer.unmap();
       }
       let kind = if matches!(error, Error::OutOfMemory { .. }) {
         "out-of-memory"
@@ -532,8 +527,9 @@ impl Gpu {
         let buffer = device.create_buffer(&BufferDescriptor {
           label,
           size,
-          usage: BufferUsages::from_bits(number(&p["usage"])? as u32)
-            .context("Invalid buffer usage")?,
+          usage: wgt::BufferUsagesWebGPU::from_bits(number(&p["usage"])? as u32)
+            .context("Invalid buffer usage")?
+            .into(),
           mapped_at_creation: p["mappedAtCreation"] == true,
         });
         self.allocated += size;
@@ -555,6 +551,7 @@ impl Gpu {
           usage: TextureUsages::from_bits(number(&p["usage"])? as u32)
             .context("Invalid texture usage")?,
           view_formats: &formats,
+          texture_binding_view_dimension: None,
         });
         self.allocated += texture
           .format()
@@ -573,6 +570,7 @@ impl Gpu {
           base_array_layer: decode(&p[1]["baseArrayLayer"], json!(0))?,
           array_layer_count: decode(&p[1]["arrayLayerCount"], Value::Null)?,
           usage: None,
+          swizzle: TextureComponentSwizzle::default(),
         },
       )),
       "createSampler" => Resource::Sampler(device.create_sampler(&SamplerDescriptor {
@@ -649,8 +647,9 @@ impl Gpu {
             };
             Ok(BindGroupLayoutEntry {
               binding: decode(&e["binding"], Value::Null)?,
-              visibility: ShaderStages::from_bits(number(&e["visibility"])? as u32)
-                .context("Invalid shader visibility")?,
+              visibility: wgt::ShaderStagesWebGPU::from_bits(number(&e["visibility"])? as u32)
+                .context("Invalid shader visibility")?
+                .into(),
               ty,
               count: None,
             })
@@ -1077,6 +1076,7 @@ impl Gpu {
           format,
           usage,
           view_formats: &[],
+          texture_binding_view_dimension: None,
         });
         // Use u64: a 32768×32768 readback needs 4 GiB.
         let size = u64::from(
@@ -1496,11 +1496,7 @@ impl Gpu {
           }
           Ok(())
         });
-      if status == FAILED {
-        unmap(device, buffer);
-      } else {
-        buffer.unmap();
-      }
+      buffer.unmap();
       state.store(IDLE, Ordering::Release);
       if let Some(written) = written {
         written?;

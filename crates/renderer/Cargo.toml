@@ -129,7 +129,7 @@ wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.15"
 wayland-cursor = "0.31.14"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
-wgpu = { workspace = true, features = ["std", "parking_lot", "gles", "vulkan", "wgsl"] }
+wgpu = { workspace = true, features = ["std", "gles", "vulkan", "wgsl"] }
 x11rb = { version = "0.14.0", features = ["allow-unsafe-code", "xkb", "randr", "xinput", "cursor", "resource_manager", "sync"] }
 xim = { version = "0.6.0", default-features = false, features = ["x11rb-xcb", "x11rb-client"] }
 xkbcommon = { workspace = true, features = ["x11", "wayland"] }

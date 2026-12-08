@@ -60,8 +60,8 @@
       this.mapState = 'pending';
       try { this._token = this._device._call('mapBuffer', [this, mode, offset, size]); } catch (error) { this.mapState = 'unmapped'; throw error; }
       const data = await settle(this._device, this._token);
-      if (!(data instanceof Uint8Array)) { this.mapState = 'unmapped'; throw new Error('Buffer mapping failed'); }
-      this._data = data.buffer;
+      if (!data) { this.mapState = 'unmapped'; throw new Error('Buffer mapping failed'); }
+      this._data = mode === 2 ? (this._written?.buffer.slice(offset, offset + size) ?? new ArrayBuffer(size)) : data.buffer;
       this._offset = offset; this._mode = mode; this.mapState = 'mapped';
     }
     getMappedRange(offset = 0, size = this.size - offset) {
@@ -76,7 +76,11 @@
       if (this.mapState === 'unmapped') return;
       this._device._call('unmapBuffer', [this, this._mode === 2 ? this._ranges.map(([offset, data]) => [offset, binary(bytes(data))]) : []]);
       if (this.mapState === 'pending') { waiting.get(this._token)?.reject(new DOMException('Buffer mapping was aborted', 'AbortError')); waiting.delete(this._token); }
-      for (const [, data] of this._ranges) data.transfer?.(0);
+      for (const [offset, data] of this._ranges) {
+        // The native side can't read a buffer that maps for writing, so the next map takes its content from here.
+        if (this._mode === 2 && this.usage & 2) (this._written ??= new Uint8Array(this.size)).set(new Uint8Array(data), offset);
+        data.transfer?.(0);
+      }
       this._ranges = []; this._data = null; this.mapState = 'unmapped';
     }
     destroy() {

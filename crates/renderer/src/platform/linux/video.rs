@@ -159,6 +159,7 @@ fn import(
       usage: wgpu::TextureUses::RESOURCE,
       memory_flags: wgpu::hal::MemoryFlags::empty(),
       view_formats: Vec::new(),
+      texture_binding_view_dimension: None,
     };
     // SAFETY: the surface owns the descriptor, and exported the layout with it.
     unsafe {
@@ -174,10 +175,15 @@ fn import(
         format,
         usage: TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
       };
       // A change from the undefined state could drop the contents.
       let state = wgpu::TextureUses::RESOURCE;
-      Ok((gpu.device).create_texture_from_hal::<wgpu::hal::api::Vulkan>(made, &described, state))
+      // The decoder wrote the frame, so wgpu must not clear it.
+      Ok(
+        (gpu.device)
+          .create_texture_from_hal::<wgpu::hal::api::Vulkan>(made, &described, state, true),
+      )
     }
   };
   Ok([plane(0)?, plane(1)?])
