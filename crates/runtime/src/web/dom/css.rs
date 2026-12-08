@@ -464,7 +464,16 @@ pub(super) fn computed(
   let scripted = slot.and_then(|slot| state.styles.motion.scripted(id, slot, &styles, u32::MAX));
   // The compositor can play animations between frames, so they are sampled now. As in Chrome, values that
   // move boxes stay those of the last frame, which match its layout, unless a script moved the animations.
-  let current = state.styles.animating.get(&id).and_then(|last| {
+  // A style change since the last frame dropped the values of that frame, so they are sampled again.
+  let last = state.styles.animating.get(&id).cloned().or_else(|| {
+    let motion = &state.styles.motion;
+    let at = motion.at.filter(|_| slot == Some(0) && motion.runs(id))?;
+    motion
+      .timeline(id, 0, &styles, &[at], &[])
+      .pop()
+      .map(Rc::new)
+  });
+  let current = last.as_ref().and_then(|last| {
     let now = std::time::Instant::now();
     let current = state
       .styles
@@ -488,10 +497,8 @@ pub(super) fn computed(
   let highlight;
   let style = match pseudo {
     "" => Some(current.as_ref().unwrap_or_else(|| {
-      &**state
-        .styles
-        .animating
-        .get(&id)
+      &**last
+        .as_ref()
         .or_else(|| styles.authored.get(&id))
         .unwrap_or(&styles.values[id])
     })),

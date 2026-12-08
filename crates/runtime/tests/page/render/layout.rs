@@ -3406,6 +3406,35 @@ fn offsets_leave_out_animated_transforms_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn computed_styles_keep_running_transitions_after_other_style_changes() {
+  let text = run_hidden(
+    r#"
+        await load('t.html');
+        await run("document.getElementById('a').className = 'on'; 1");
+        const out = [];
+        for (let i = 0; i < 4; i++) {
+            await win.webContents.capturePage({ x: 0, y: 0, width: 8, height: 8 });
+            await new Promise(done => setTimeout(done, 40));
+            out.push(await run("(() => { const s = getComputedStyle(document.getElementById('a')), before = s.opacity; document.getElementById('b').classList.toggle('on'); return [before > 0 && before < 1, s.opacity === before, parseFloat(s.width) < 150].join() })()"));
+        }
+        console.log('VALUES ' + [...new Set(out)].join(' | '));
+        "#,
+    &[(
+      "t.html",
+      "<body><style>#a{width:100px;height:20px;transition:opacity 4s linear,width 4s linear}#a.on{opacity:0;width:200px}.on{color:red}</style>\
+             <div id=a>x</div><div id=b>x</div></body>",
+    )],
+  );
+  let values = text
+    .lines()
+    .find_map(|line| line.strip_prefix("VALUES "))
+    .unwrap_or_else(|| panic!("{text}"));
+  // As in Chrome, the values of the last frame stay when the style of another node changes.
+  assert_eq!(values, "true,true,true");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn positioned_boxes_fill_aspect_ratio_and_padding_boxes_like_chrome() {
   let text = run_hidden(
     r#"

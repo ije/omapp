@@ -70,6 +70,8 @@ pub(crate) struct Motion {
   pub(crate) scrolls: bool,
   // A script played, paused or moved a CSS animation since the last frame.
   pub(crate) controlled: bool,
+  // The time of the last update.
+  pub(crate) at: Option<Instant>,
   // This update is for a script read, not for a frame.
   pub(crate) reading: bool,
   // The serial before the first update for a script read since the last frame.
@@ -99,6 +101,12 @@ impl Motion {
   // The nodes whose animations paused because they are out of view.
   pub(crate) fn parked(&self) -> &[usize] {
     &self.parked
+  }
+
+  // The node has a transition or CSS animation that is not paused out of view.
+  pub(crate) fn runs(&self, id: usize) -> bool {
+    (self.clocks.contains_key(&id) || self.transitions.contains_key(&id))
+      && !self.parked.contains(&id)
   }
 
   // Clocks line up with the effects only after `update`, so a style change before it skips them.
@@ -670,6 +678,7 @@ impl Motion {
     events: &mut Events,
   ) -> Frame {
     self.controlled = false;
+    self.at = Some(now);
     // As in Chrome, a transition or animation that a script read started has no time until the next frame.
     let held = if self.reading {
       *self.held.get_or_insert(self.serial)
