@@ -198,6 +198,10 @@ fn values_interpolate_by_type() {
     mix("translate", "10px 20px 30px", "110px", 0.5).unwrap(),
     "60px 10px 15px"
   );
+  assert_eq!(
+    mix("translate", "-50% calc(100% + 28px)", "-50% 0", 0.5).unwrap(),
+    "-50% calc((100% + 28px) * 0.5 + 0px * 0.5)"
+  );
   assert_eq!(mix("scale", "1", "2 3", 0.5).unwrap(), "1.5 2");
   assert_eq!(mix("scale", "2", "1 1 3", 0.5).unwrap(), "1.5 1.5 2");
   assert_eq!(

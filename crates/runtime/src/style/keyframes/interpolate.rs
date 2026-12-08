@@ -948,7 +948,11 @@ impl Lerp {
         Some(Self::Number(a, b, unit.into(), integer))
       }
       _ if length(from) && length(to) => {
-        let term = |value: &str| value.strip_prefix("calc").unwrap_or(value).to_owned();
+        // WARNING: A unitless `0` is a number in `calc()`, and a number can't add to a length.
+        let term = |value: &str| match number(value) {
+          Some((_, "")) => "0px".to_owned(),
+          _ => value.strip_prefix("calc").unwrap_or(value).to_owned(),
+        };
         Some(Self::Calc(term(from), term(to), integer))
       }
       _ => None,
