@@ -72,10 +72,24 @@ pub(crate) struct Motion {
   pub(crate) controlled: bool,
   // The time of the last update.
   pub(crate) at: Option<Instant>,
-  // This update is for a script read, not for a frame.
-  pub(crate) reading: bool,
-  // The serial before the first update for a script read since the last frame.
+  pub(crate) pass: Pass,
+  // The serial before the transitions and animations that no frame showed yet.
   held: Option<u32>,
+  // The serial before the ones that the last frame showed first, and the time of that frame.
+  shown: Option<u32>,
+  framed: Option<Instant>,
+}
+
+// What an update is for.
+#[derive(Default, PartialEq)]
+pub(crate) enum Pass {
+  // Time passes as the updates say.
+  #[default]
+  Free,
+  // A layout for a script read.
+  Read,
+  // A frame of the display.
+  Frame,
 }
 
 // What one `update` of the animations gives the frame.
@@ -679,22 +693,36 @@ impl Motion {
   ) -> Frame {
     self.controlled = false;
     self.at = Some(now);
-    // As in Chrome, a transition or animation that a script read started has no time until the next frame.
-    let held = if self.reading {
-      *self.held.get_or_insert(self.serial)
-    } else {
-      self.held.take().unwrap_or(self.serial)
+    // As in Chrome, a transition or animation has no time until a frame shows it, and that frame takes
+    // one display frame of its time at most, so a long frame doesn't skip its start.
+    let held = *self.held.get_or_insert(self.serial);
+    let shown = self.shown.unwrap_or(held);
+    let late = match (&self.pass, self.framed) {
+      (Pass::Frame, Some(last)) => now
+        .saturating_duration_since(last)
+        .saturating_sub(std::time::Duration::from_millis(16)),
+      _ => Default::default(),
     };
-    if held != self.serial {
+    if shown != self.serial && (held != self.serial || !late.is_zero()) {
+      let start = |serial: u32, playback: &mut Playback| {
+        if serial > held {
+          playback.since = now;
+        } else if serial > shown {
+          playback.since += late;
+        }
+      };
       let transitions = (self.transitions.values_mut().flatten())
-        .chain(self.backdrop.values_mut().flat_map(|(_, list)| list))
-        .filter(|transition| transition.serial > held);
+        .chain(self.backdrop.values_mut().flat_map(|(_, list)| list));
       for transition in transitions {
-        transition.playback.since = now;
+        start(transition.serial, &mut transition.playback);
       }
-      for clock in (self.clocks.values_mut().flatten()).filter(|clock| clock.serial > held) {
-        clock.playback.since = now;
+      for clock in self.clocks.values_mut().flatten() {
+        start(clock.serial, &mut clock.playback);
       }
+    }
+    // The later passes of a frame have its time.
+    if self.pass == Pass::Free || self.pass == Pass::Frame && self.framed != Some(now) {
+      (self.shown, self.held, self.framed) = (Some(held), None, Some(now));
     }
     let mut frame = Frame::default();
     let registry = &*styles.registry;

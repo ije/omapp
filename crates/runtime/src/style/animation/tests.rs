@@ -377,7 +377,7 @@ fn transitions_start_reverse_and_finish() {
 }
 
 #[test]
-fn transitions_from_script_reads_start_at_the_next_frame() {
+fn transitions_start_at_the_frame_that_shows_them_first() {
   let mut doc = Document::parse(
     "<style>div{color:blue;transition:color 1s linear}div.on{color:red}</style><div></div>",
   );
@@ -385,8 +385,8 @@ fn transitions_from_script_reads_start_at_the_next_frame() {
   let visible = vec![true; doc.nodes.len()];
   let start = Instant::now();
   let mut motion = Motion::default();
-  let mut update = |doc: &Document, styles: &ComputedStyles, time: f64, reading: bool| {
-    motion.reading = reading;
+  let mut update = |doc: &Document, styles: &ComputedStyles, time: f64, pass: Pass| {
+    motion.pass = pass;
     let frame = motion.update(
       doc,
       styles,
@@ -400,14 +400,18 @@ fn transitions_from_script_reads_start_at_the_next_frame() {
     let style = frame.animated.into_iter().find(|(node, ..)| *node == id);
     style.map(|(_, style, _)| style["color"].to_string())
   };
-  update(&doc, &computed_styles(&doc), 0., false);
+  update(&doc, &computed_styles(&doc), 0., Pass::Frame);
   doc.nodes[id].attrs.insert("class".into(), "on".into());
   let on = computed_styles(&doc);
-  assert_eq!(update(&doc, &on, 0., true).unwrap(), "blue");
-  assert_eq!(update(&doc, &on, 0.3, true).unwrap(), "blue");
-  assert_eq!(update(&doc, &on, 0.4, false).unwrap(), "blue");
-  assert_eq!(update(&doc, &on, 0.9, true).unwrap(), "#800080ff");
-  assert_eq!(update(&doc, &on, 0.9, false).unwrap(), "#800080ff");
+  assert_eq!(update(&doc, &on, 0., Pass::Read).unwrap(), "blue");
+  assert_eq!(update(&doc, &on, 0.3, Pass::Read).unwrap(), "blue");
+  assert_eq!(update(&doc, &on, 0.4, Pass::Frame).unwrap(), "blue");
+  // A later pass of that frame.
+  assert_eq!(update(&doc, &on, 0.4, Pass::Frame).unwrap(), "blue");
+  // The first frame was long: it counts as 16 ms.
+  assert_eq!(update(&doc, &on, 0.884, Pass::Frame).unwrap(), "#0400fbff");
+  assert_eq!(update(&doc, &on, 1.368, Pass::Read).unwrap(), "#800080ff");
+  assert_eq!(update(&doc, &on, 1.368, Pass::Frame).unwrap(), "#800080ff");
 }
 
 #[test]
