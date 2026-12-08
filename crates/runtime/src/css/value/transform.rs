@@ -106,6 +106,12 @@ pub(crate) fn transform(
   bounds: Rect<Pixels>,
   parent_perspective: Option<(f32, [f32; 2])>,
 ) -> Option<Matrix> {
+  if parent_perspective.is_none()
+    && (crate::render::effects::TRANSFORM_PROPS.iter())
+      .all(|&prop| style.get(prop).is_none_or(|value| value == "none"))
+  {
+    return None;
+  }
   let size = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
   let number = |value: &str| {
     if let Some(percent) = value.strip_suffix('%') {

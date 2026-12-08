@@ -1359,6 +1359,15 @@ fn shrink_when_quiet(
       }
       #[cfg(target_os = "macos")]
       crate::malloc::flush();
+      // mimalloc purges only as it allocates, so an idle app would keep its freed pages.
+      #[cfg(target_os = "linux")]
+      {
+        unsafe extern "C" {
+          fn mi_collect(force: bool);
+        }
+        // SAFETY: it only returns free memory of the allocator.
+        unsafe { mi_collect(true) };
+      }
     }
     Desktop::drive(runtime, cx);
     cx.timer(Duration::from_secs(1), |_| {

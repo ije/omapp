@@ -1470,7 +1470,7 @@ pub(crate) fn inline_text(
       let mut chars = node_text.chars();
       while let Some(c) = chars.next() {
         let after_cased = cased;
-        if !case_ignorable(c) {
+        if transform == "lowercase" && !case_ignorable(c) {
           cased = c.is_alphabetic();
         }
         if c.is_ascii_whitespace() && !preserve && !(c == '\n' && mode == "pre-line") {
@@ -1503,7 +1503,11 @@ pub(crate) fn inline_text(
         {
           'ς'
         } else {
-          case(c, transform, starts_word(before, prev, c))
+          case(
+            c,
+            transform,
+            transform == "capitalize" && starts_word(before, prev, c),
+          )
         };
         (before, prev) = (prev, c);
         text.push(c);
