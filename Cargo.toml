@@ -132,8 +132,6 @@ strip = true
 panic = "abort"
 
 [profile.release.package]
-# Cargo drops the profile's `strip` for a package with its own settings.
-omapp-runtime = { opt-level = 2, strip = true }
 # build.rs of omapp-runtime packs text with zopfli.
 zopfli.opt-level = 3
 # Optimize these crates for size. None runs per frame.
