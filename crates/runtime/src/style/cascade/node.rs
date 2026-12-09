@@ -609,17 +609,21 @@ impl NodePass<'_> {
                 {
                   return vars;
                 }
-                let mut list = (*vars).clone();
+                // Both lists are in order, so one pass merges them.
+                let mut list = Vec::with_capacity(vars.len() + value.own.len());
+                let mut rest = &vars[..];
                 for (prop, own) in &value.own {
-                  match (list.binary_search_by_key(prop, |entry| entry.0), own) {
-                    (Ok(index), Some(own)) => list[index].1 = own.clone(),
-                    (Err(index), Some(own)) => list.insert(index, (*prop, own.clone())),
-                    (Ok(index), None) => {
-                      list.remove(index);
-                    }
-                    (Err(_), None) => {}
+                  let before = rest.partition_point(|entry| entry.0 < *prop);
+                  list.extend_from_slice(&rest[..before]);
+                  rest = &rest[before..];
+                  if rest.first().is_some_and(|entry| entry.0 == *prop) {
+                    rest = &rest[1..];
+                  }
+                  if let Some(own) = own {
+                    list.push((*prop, own.clone()));
                   }
                 }
+                list.extend_from_slice(rest);
                 Rc::new(list)
               };
               (merges.entry(key).or_insert_with(merge).clone(), true)

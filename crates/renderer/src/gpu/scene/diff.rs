@@ -121,6 +121,14 @@ impl Damage {
       self.whole = true;
       return;
     }
+    // Entries come in paint order, so the last rect often holds the next one. Any rect that holds it is a best match.
+    if self
+      .rects
+      .last()
+      .is_some_and(|last| last.union(rect) == *last)
+    {
+      return;
+    }
     let area = |rect: Rect<f32>| rect.size.width * rect.size.height;
     let mut rect = rect;
     loop {
@@ -881,7 +889,7 @@ impl Scene {
       }
       // Later old entries by hash, each with the next one of the same hash.
       let (first, chain) = index.get_or_insert_with(|| {
-        let mut first = FxHashMap::default();
+        let mut first = FxHashMap::with_capacity_and_hasher(old.len(), Default::default());
         let mut chain = vec![u32::MAX; old.len()];
         for (at, entry) in old.iter().enumerate().rev() {
           if let Some(later) = first.insert(entry.hash, at as u32) {
