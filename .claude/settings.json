@@ -4,6 +4,7 @@
       "Read(//**/.env)",
       "Read(//**/.env.*)",
       "Read(~/.ssh/**)",
+      "Read(~/.npmrc)",
       "Read(~/.codex/auth.json)"
     ],
     "ask": [
