@@ -109,7 +109,7 @@ impl Wheel {
       return;
     }
     let held = phase == WheelPhase::Began && handle.hold();
-    let (panned, over) = handle.pan(moved, window.event_at);
+    let (panned, over) = handle.pan(moved, window.event_at, window.frame_gap);
     let latched = latched == Some(true) || held || panned;
     if latched {
       window.gesture.latch = Some(handle.clone());
@@ -318,7 +318,13 @@ impl ScrollState {
     }
   }
 
-  fn pan(&mut self, delta: Point<Pixels>, sent: Option<Instant>) -> (bool, Point<Pixels>) {
+  // `frame` is the time between the frames of the window.
+  fn pan(
+    &mut self,
+    delta: Point<Pixels>,
+    sent: Option<Instant>,
+    frame: Duration,
+  ) -> (bool, Point<Pixels>) {
     let axis =
       |offset: &mut Pixels, stretch: &mut Pixels, [low, high]: [Pixels; 2], mut delta: Pixels| {
         let mut moved = false;
@@ -372,6 +378,10 @@ impl ScrollState {
           event: now,
           pace,
         });
+        // A display that draws no more frames than the events come in gets only the lag of the glide.
+        if frame >= pace * 3 / 4 {
+          self.set(aim);
+        }
       }
       None => {
         self.set(aim);
@@ -910,8 +920,13 @@ impl ScrollRef {
     scroll.overflow = max_offset;
   }
 
-  fn pan(&self, delta: Point<Pixels>, sent: Option<Instant>) -> (bool, Point<Pixels>) {
-    self.0.borrow_mut().pan(delta, sent)
+  fn pan(
+    &self,
+    delta: Point<Pixels>,
+    sent: Option<Instant>,
+    frame: Duration,
+  ) -> (bool, Point<Pixels>) {
+    self.0.borrow_mut().pan(delta, sent, frame)
   }
 
   pub(crate) fn stretch_by(&self, rest: Point<Pixels>) {
@@ -1078,7 +1093,7 @@ impl ScrollRef {
 
 #[cfg(test)]
 mod tests {
-  use super::{Animation, ScrollRef, Spring};
+  use super::{Animation, PACE, ScrollRef, Spring};
   use crate::{Pixels, Point, point, px};
   use std::time::{Duration, Instant};
 
@@ -1088,7 +1103,7 @@ mod tests {
     let handle = ScrollRef::default();
     handle.0.borrow_mut().range = [delta(-100.), delta(0.)];
 
-    let pan = |by: Point<Pixels>| handle.pan(by, None);
+    let pan = |by: Point<Pixels>| handle.pan(by, None, PACE);
     assert_eq!(pan(delta(-30.)), (true, delta(0.)));
     assert_eq!(pan(delta(50.)), (true, delta(20.)));
     assert_eq!(handle.offset().y, px(0.));
@@ -1121,9 +1136,9 @@ mod tests {
     for tick in 0..24 {
       let now = start + frame * tick;
       if tick % 2 == 0 && tick < 16 {
-        handle.pan(delta(-10.), Some(now));
+        handle.pan(delta(-10.), Some(now), frame);
         // An event that moves nothing, like the end of a gesture, leaves the rest to come.
-        handle.pan(delta(0.), Some(now));
+        handle.pan(delta(0.), Some(now), frame);
       }
       handle
         .0
@@ -1139,10 +1154,27 @@ mod tests {
     );
     assert_eq!(handle.offset().y, px(-80.));
 
-    handle.pan(delta(-10.), Some(start + frame * 30));
+    handle.pan(delta(-10.), Some(start + frame * 30), frame);
     handle.set_offset(delta(-50.));
     assert!(!handle.0.borrow_mut().advance(start + frame * 40, false));
     assert_eq!(handle.offset().y, px(-50.));
+  }
+
+  #[test]
+  fn pans_move_at_once_when_frames_come_no_faster_than_events() {
+    let delta = |y: f32| point(px(0.), px(y));
+    let handle = ScrollRef::default();
+    handle.0.borrow_mut().range = [delta(-1000.), delta(0.)];
+    let start = Instant::now();
+    for tick in 0..8 {
+      let now = start + PACE * tick;
+      handle.pan(delta(-10.), Some(now), PACE);
+      handle
+        .0
+        .borrow_mut()
+        .advance(now + Duration::from_millis(3), false);
+      assert_eq!(handle.offset().y, px(-10. * (tick + 1) as f32));
+    }
   }
 
   #[test]

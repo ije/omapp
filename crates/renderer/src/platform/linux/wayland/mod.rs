@@ -334,6 +334,10 @@ impl Mouse {
   }
 }
 
+// As in Chromium, an axis value of 10, one wheel step by convention, scrolls 120 pixels. Touchpad scroll speeds of
+// desktops are set for this.
+const AXIS_PIXELS: f32 = 12.;
+
 // Compositors send no momentum, so the scroll goes on here after the fingers lift, and loses its speed as on macOS.
 const DECAY: f32 = 0.325;
 const MOMENTUM_STEP: Duration = Duration::from_micros(16_667);
@@ -1238,7 +1242,12 @@ impl Client {
       // The source can come after the axis events of its frame, so the frame chooses between pixels and lines.
       Ptr::Axis { time, axis, value } => {
         live.mouse.stamp = time;
-        scroll(&mut live.mouse.pixels, axis, -value as f32, shift);
+        scroll(
+          &mut live.mouse.pixels,
+          axis,
+          -value as f32 * AXIS_PIXELS,
+          shift,
+        );
       }
       Ptr::AxisStop { time, .. } => live.mouse.stopped = Some(time),
       // Seats from version 8 send only `value120`.

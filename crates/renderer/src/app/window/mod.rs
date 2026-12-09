@@ -726,6 +726,9 @@ pub struct Window {
   // The time of a frame that a display tick started, and when its device sent the event in dispatch.
   frame_at: Option<Instant>,
   event_at: Option<Instant>,
+  // The start of the last frame, and the time between frames that come one after another.
+  frame_start: Instant,
+  pub(super) frame_gap: Duration,
   scroll_chain: Option<Vec<ScrollRef>>,
   gesture: ScrollGesture,
 }
@@ -818,6 +821,8 @@ impl Window {
       rails: ([0.; 2], Instant::now()),
       frame_at: None,
       event_at: None,
+      frame_start: Instant::now(),
+      frame_gap: Duration::from_micros(16_667),
       scroll_chain: None,
       gesture: ScrollGesture::default(),
     }
@@ -1172,6 +1177,12 @@ impl Window {
   // The frame of a display tick or a forced frame.
   pub(crate) fn frame(&mut self, app: &mut App) {
     self.wanted = false;
+    let now = self.frame_at.unwrap_or_else(Instant::now);
+    let gap = now.saturating_duration_since(self.frame_start);
+    if gap > Duration::from_millis(4) && gap < Duration::from_millis(40) {
+      self.frame_gap = (self.frame_gap * 3 + gap) / 4;
+    }
+    self.frame_start = now;
     for handle in mem::take(&mut self.drives) {
       handle.step(self);
     }
