@@ -23,6 +23,8 @@ enum Event {
 
 struct Port {
   events: mpsc::Sender<Event>,
+  // The `events` flag of the owner context, so it polls workers only after a wake that brought events.
+  woken: Arc<AtomicBool>,
   wake: crate::jsc::Waker,
 }
 // The connections of a worker: one with ID 0 for a dedicated worker, and one for each `new SharedWorker()` of a
@@ -76,6 +78,7 @@ fn notify(port: Option<u64>, event: Event) -> bool {
     let ports = parent.ports.lock().unwrap_or_else(PoisonError::into_inner);
     let send = |port: &Port, event| {
       let sent = port.events.send(event).is_ok();
+      port.woken.store(true, Ordering::Release);
       port.wake.wake();
       sent
     };
@@ -490,6 +493,7 @@ impl State {
           0,
           Port {
             events: output,
+            woken: self.events.clone(),
             wake: crate::jsc::Waker::current(),
           },
         )]);
@@ -529,6 +533,7 @@ impl State {
         let (output, events) = mpsc::channel::<Event>();
         let target = Port {
           events: output,
+          woken: self.events.clone(),
           wake: crate::jsc::Waker::current(),
         };
         let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -648,6 +653,7 @@ impl State {
           true
         });
         if more {
+          self.events.store(true, Ordering::Release);
           crate::jsc::Waker::current().wake();
         }
         events.push(']');
@@ -679,6 +685,7 @@ mod tests {
     let woken = std::sync::Arc::new(AtomicBool::new(false));
     let flag = woken.clone();
     crate::jsc::Waker::install(move || flag.store(true, Relaxed));
+    let events = std::sync::Arc::new(AtomicBool::new(false));
     let mut state = super::State::new(
       |_| {
         for index in 0..100 {
@@ -687,31 +694,32 @@ mod tests {
         Ok(())
       },
       false,
-      Default::default(),
+      events.clone(),
     );
     let mut start = serde_json::json!(["", true, false, false, null]);
     state.call("start", &mut start).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
-    let (mut events, mut full) = (String::new(), false);
+    let (mut seen, mut full) = (String::new(), false);
     for _ in 0..500 {
       woken.store(false, Relaxed);
+      events.store(false, Relaxed);
       let poll = state.call("poll", &mut serde_json::Value::Null).unwrap();
       let text = poll["$omappRaw"].as_str().unwrap();
       if text.matches(r#""kind":"message""#).count() == 64 {
         assert!(
-          woken.load(Relaxed),
-          "a full poll must wake the thread again"
+          woken.load(Relaxed) && events.load(Relaxed),
+          "a full poll must wake the thread again and flag its events"
         );
         full = true;
       }
-      events += text;
-      if events.contains(r#""kind":"exit""#) {
+      seen += text;
+      if seen.contains(r#""kind":"exit""#) {
         break;
       }
       std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(full, "{events}");
-    assert_eq!(events.matches(r#""kind":"message""#).count(), 100);
+    assert!(full, "{seen}");
+    assert_eq!(seen.matches(r#""kind":"message""#).count(), 100);
   }
 
   #[test]

@@ -351,7 +351,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, blobBytes, take, js
   return {
     poll(woken) {
       if (woken && channels.size) for (const event of call('web.worker.channel.poll', subscriber)) { const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); }
-      if (!workers.size && !links.size) return;
+      if (!woken || !workers.size && !links.size) return;
       for (const event of call('web.worker.poll')) {
         const link = links.get(event.id);
         if (link) {

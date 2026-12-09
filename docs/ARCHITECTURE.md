@@ -149,6 +149,8 @@ IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone,
 
 A `BroadcastChannel` and the `storage` event use subscriber lists for the whole process. A change sets a flag on each other subscriber and wakes its thread. Contexts without a subscription do not wake.
 
+Worker messages use the same flag: a context reads its workers only after a wake that brought their events.
+
 Main and pages wait for each other in few places:
 
 - Synchronous page calls, like `ipcRenderer.sendSync()` and `window.open()`, wait for main.
