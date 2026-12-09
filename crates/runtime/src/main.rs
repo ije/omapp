@@ -16,9 +16,6 @@ fn main() {
       home = home.parent().unwrap().join("Resources");
     }
     let packaged = home.join("app.bundle").is_file();
-    if let Some(path) = std::env::var_os("OMAPP_BYTECODE").filter(|_| !packaged) {
-      omapp_runtime::jsc::load_cached_bytecode(std::path::Path::new(&path));
-    }
     if std::env::var_os("ELECTRON_RUN_AS_NODE")
       .is_some_and(|value| !value.is_empty() && value != "0")
     {

@@ -336,8 +336,6 @@ The allocator belongs to `omapp-runtime`, so a Rust app cannot define another gl
 
 `omapp run` compiles a development bundle and sends it to the app as a JSON line on its own pipe. The app runs in a process group of its own, or a job object on Windows. So the processes that the app started end with it.
 
-The first run writes the bytecode of the runtime scripts to a cache file. The hash of the scripts and the build ID of the JavaScriptCore library name the file. Later runs map this file, which saves about 25 ms per start. The CLI and the runtime check the header and a CRC before use.
-
 With `--watch`:
 
 - A change to main code or shared chunks starts the app again. A change to Rust source also builds the executable again.
