@@ -1384,7 +1384,7 @@ index bd9b7fcfab4..348f89b0cb1 100644
      };
      auto mockOfModule = keepsToModule() ? Modules::MockMode::Bypass : Modules::MockMode::Use;
 diff --git a/Source/JavaScriptCore/aot/runtime/AOTRemovableFeature.h b/Source/JavaScriptCore/aot/runtime/AOTRemovableFeature.h
-index 7316d4ee7ed..5fa790e56d7 100644
+index 7316d4ee7ed..3e041eaaa17 100644
 --- a/Source/JavaScriptCore/aot/runtime/AOTRemovableFeature.h
 +++ b/Source/JavaScriptCore/aot/runtime/AOTRemovableFeature.h
 @@ -96,6 +96,10 @@ ALWAYS_INLINE FeatureRemoval removalOf(RemovableFeature feature)
@@ -1407,16 +1407,21 @@ index 7316d4ee7ed..5fa790e56d7 100644
  
  #if OS(DARWIN)
  #define JSC_REMOVABLE_RECORD_SECTION ".pushsection __DWARF,__bun_entries,regular,debug\n"
-@@ -183,7 +187,7 @@ inline __attribute__((__always_inline__)) void recordRemovableDefinition()
+@@ -183,7 +187,12 @@ inline __attribute__((__always_inline__)) void recordRemovableDefinition()
      static_assert(static_cast<uint16_t>(feature) < removableFeatureIndexLimit);
      static_assert(stub == RemovedFeatureStub::Abort || stub == RemovedFeatureStub::Throw);
      static_assert(stub == RemovedFeatureStub::Throw || !builtin);
 -#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64))
++#if OMAPP_JSC_AOT_RUNTIME
++    // Bun's trimmer fills these bodies with traps when it removes the JIT. A trap here lets the linker drop their callees.
++    if constexpr (feature == RemovableFeature::JIT)
++        __builtin_trap();
++#endif
 +#if COMPILER(CLANG) && (CPU(X86_64) || CPU(ARM64)) && !OMAPP_JSC_AOT_RUNTIME
      [[gnu::used]] static const void* const start = __builtin_function_start(function);
  #endif
      JSC_EMIT_REMOVABLE_RECORD("771:\n", "771b", __builtin_function_start(function), GuardOrigin::Definition);
-@@ -276,6 +280,10 @@ ALWAYS_INLINE std::invoke_result_t<decltype(function), Arguments...> callRemovab
+@@ -276,6 +285,10 @@ ALWAYS_INLINE std::invoke_result_t<decltype(function), Arguments...> callRemovab
      static_assert(!std::is_member_pointer_v<decltype(function)>, "guard a member function at its definition");
      static_assert(RemovedFeatureStubFits<stub, function>);
      using Result = std::invoke_result_t<decltype(function), Arguments...>;
@@ -1427,7 +1432,7 @@ index 7316d4ee7ed..5fa790e56d7 100644
      if constexpr (stub != RemovedFeatureStub::Abort) {
          if (isFeatureRemoved(feature)) [[unlikely]]
              return resultForRemovedFeature<feature, stub, Result, origin, builtin>(arguments...);
-@@ -325,6 +333,10 @@ ALWAYS_INLINE Result callRemovableBody(Realm realm, Body&& body)
+@@ -325,6 +338,10 @@ ALWAYS_INLINE Result callRemovableBody(Realm realm, Body&& body)
      static_assert(stub != RemovedFeatureStub::Throw, "use JSC_REMOVABLE_HOST_FUNCTION_DEFINITION");
      static_assert(removedFeatureStubFitsTypes<stub, Result, Realm>);
      using EntryPoint = RemovableBody<feature, stub, Result, std::remove_reference_t<Body>>;
@@ -1438,6 +1443,25 @@ index 7316d4ee7ed..5fa790e56d7 100644
      if constexpr (stub != RemovedFeatureStub::Abort) {
          if (isFeatureRemoved(feature)) [[unlikely]]
              return resultForRemovedFeature<feature, stub, Result>(realm);
+diff --git a/Source/JavaScriptCore/heap/SlotVisitor.cpp b/Source/JavaScriptCore/heap/SlotVisitor.cpp
+index 65264a7b892..c2beed01d57 100644
+--- a/Source/JavaScriptCore/heap/SlotVisitor.cpp
++++ b/Source/JavaScriptCore/heap/SlotVisitor.cpp
+@@ -651,7 +651,13 @@ ALWAYS_INLINE void SlotVisitor::drainStack(MarkStackArray& stack, unsigned count
+         drainStackWithAppender<true, false>(stack, count, budget);
+     };
+ 
+-    if (!m_validatesCellVisits) [[likely]] {
++#if OMAPP_JSC_AOT_RUNTIME
++    // verifyGC is a debug aid. A constant drops the validator from the runtime library.
++    constexpr bool validatesCellVisits = false;
++#else
++    bool validatesCellVisits = m_validatesCellVisits;
++#endif
++    if (!validatesCellVisits) [[likely]] {
+         drainSome(countdown);
+         return;
+     }
 diff --git a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp b/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
 index 8efc3dcab2f..7fdee2ca1bc 100644
 --- a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp

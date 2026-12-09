@@ -69,8 +69,9 @@ The [AOT build](build-jsc.sh) uses separate compiler and runtime libraries. The 
 | `aot/runtime/AOTBuiltinCells.cpp` | 370 | Preserve the missing-host function path if the compiler table contains an overload, including kinds outside the compiled and inline pair. |
 | `aot/runtime/AOTModuleInstances.cpp` | 874, 1036 | Convert the star-export bit to a Boolean for mock lookup and variable resolution. Aggregate initialization requires the correct type. |
 | `aot/runtime/AOTModules.cpp` | 11674 | Use the same Boolean conversion when export resolution follows a re-export. |
-| `aot/runtime/AOTRemovableFeature.h` | 96, 124, 183 | Mark JIT as removed in the AOT runtime. Omit address lookup and definition records for removable features in that build. |
+| `aot/runtime/AOTRemovableFeature.h` | 96, 124, 183 | Mark JIT as removed in the AOT runtime. Omit address lookup and definition records for removable features in that build. Trap at the start of each function that Bun marks as JIT only, so the linker also drops the inline cache compiler and the JIT operations. |
 | `aot/runtime/AOTRemovableFeature.h` | 276, 325 | Select the removed-JIT result at compile time for removable calls and function bodies. The linker can discard the JIT code. |
+| `heap/SlotVisitor.cpp` | 651 | Make the `verifyGC` cell visit check a constant `false` in the AOT runtime. The linker drops the validator. |
 | `runtime/JSGlobalObject.h` | 547 | Reserve two pointer slots in the inspector-free AOT runtime so its later fields have the compiler’s offsets. |
 | `runtime/Options.cpp` | 809, 1155 | Enable AOT for the runtime and apply environment overrides to typed option storage. |
 | `runtime/Options.h` | 137, 145 | Make JIT options constant false and compiled-image mode constant true in the AOT runtime. Preserve option storage layout for the compiler. |
