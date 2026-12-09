@@ -3,16 +3,6 @@ use anyhow::{Context, Result, ensure};
 use bbtree::unsync::BBTreeMap;
 use std::{fs, path::Path};
 
-// Bytecode comes from the JavaScriptCore of this process, so it must be the library that the app ships.
-pub fn makes_bytecode(runtime: &Path, target: BuildTarget) -> Result<bool> {
-  let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
-  Ok(
-    target == BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?
-      && jsc == omapp_runtime::jsc::library_path(&std::env::current_exe()?, std::env::consts::OS)?
-      && omapp_runtime::jsc::JavaScriptCore::load().is_ok(),
-  )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn package_app(
   out: &Path,
@@ -21,7 +11,6 @@ pub fn package_app(
   root: &Path,
   target: BuildTarget,
   app_binary: Option<&Path>,
-  bytecode: bool,
   aot: Option<&Path>,
 ) -> Result<usize> {
   let omapp_runtime::bundle::Package {
@@ -153,20 +142,7 @@ pub fn package_app(
   };
   fs::create_dir_all(&assets)?;
   let jsc = omapp_runtime::jsc::library_path(runtime, target.platform)?;
-  let main = (bytecode && files.contains_key("app.js"))
-    .then(|| omapp_runtime::jsc::script_source(files, true));
-  let bytecode = if bytecode {
-    let app: Vec<_> = files
-      .iter()
-      .filter(|(name, _)| name.starts_with("script-"))
-      .map(|(name, source)| (name.as_str(), source.as_str()))
-      .chain(main.as_deref().map(|main| ("app.js", main)))
-      .collect();
-    omapp_runtime::jsc::bytecode(enabled(omapp_runtime::bundle::Feature::WebGpu), &app)?
-  } else {
-    Vec::new()
-  };
-  let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files, &bytecode)?;
+  let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files)?;
   if let Some(aot) = aot {
     let image_name = omapp_runtime::jsc::aot::image_name(target.platform);
     target
@@ -418,7 +394,6 @@ mod tests {
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
         None,
-        false,
         None,
       )
       .unwrap();
@@ -573,7 +548,6 @@ mod tests {
           dir.path(),
           BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
           None,
-          false,
           None,
         )
         .unwrap();
@@ -615,16 +589,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(
-        &out,
-        &files,
-        &runtime,
-        dir.path(),
-        target,
-        None,
-        false,
-        None,
-      )
+      package_app(&out, &files, &runtime, dir.path(), target, None, None)
     };
     let error = build(r#"["media"]"#).unwrap_err();
     assert!(error.to_string().contains("FFmpeg"), "{error}");
@@ -677,16 +642,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(
-        &out,
-        &files,
-        &runtime,
-        dir.path(),
-        target,
-        None,
-        false,
-        None,
-      )
+      package_app(&out, &files, &runtime, dir.path(), target, None, None)
     };
     let error = build(r#"["webgpu"]"#).unwrap_err();
     assert!(error.to_string().contains("WebGPU library"), "{error}");
@@ -729,16 +685,7 @@ mod tests {
           format!(r#"{{"features":{features}}}"#),
         ),
       ]);
-      package_app(
-        &out,
-        &files,
-        &runtime,
-        dir.path(),
-        target,
-        None,
-        false,
-        None,
-      )
+      package_app(&out, &files, &runtime, dir.path(), target, None, None)
     };
     let error = build(r#"["terminal"]"#).unwrap_err();
     assert!(error.to_string().contains("terminal library"), "{error}");
@@ -788,7 +735,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();
@@ -800,7 +746,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();
@@ -849,7 +794,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();
@@ -883,7 +827,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();
@@ -910,7 +853,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();
@@ -932,7 +874,6 @@ mod tests {
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
         None,
-        false,
         None,
       )
       .unwrap_err();
@@ -961,7 +902,6 @@ mod tests {
         dir.path(),
         BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
         None,
-        false,
         None,
       )
       .unwrap_err();
@@ -975,7 +915,6 @@ mod tests {
       dir.path(),
       BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap_err();

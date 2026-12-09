@@ -1,5 +1,5 @@
 use crate::{build_target::BuildTarget, bundler, packaging};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{
   path::{Path, PathBuf},
   rc::Rc,
@@ -13,7 +13,6 @@ pub fn run(
   runtime: &Path,
   rust: Option<&Path>,
   target: BuildTarget,
-  bytecode: Option<bool>,
   aot: bool,
   sourcemap: bool,
 ) -> Result<()> {
@@ -74,18 +73,6 @@ pub fn run(
   let compiled = (aot && dynamic.is_none())
     .then(|| crate::aot::compile(&mut files, runtime))
     .transpose()?;
-  // Without --bytecode or --no-bytecode, a build packs bytecode when this machine can make it for the target.
-  let bytecode = match bytecode {
-    Some(false) => false,
-    Some(true) => {
-      ensure!(
-        packaging::makes_bytecode(runtime, target)?,
-        "--bytecode needs the runtime and JavaScriptCore next to omapp, built for this machine"
-      );
-      true
-    }
-    None => compiled.is_none() && rust.is_none() && packaging::makes_bytecode(runtime, target)?,
-  };
   let bytes = packaging::package_app(
     out,
     &files,
@@ -93,7 +80,6 @@ pub fn run(
     root,
     target,
     binary.as_deref(),
-    bytecode,
     compiled
       .as_ref()
       .map(|directory| {

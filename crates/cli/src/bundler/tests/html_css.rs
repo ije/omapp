@@ -63,7 +63,7 @@ fn html_and_css_images_become_bundled_assets() {
 
   let out = dir.path().join("out");
   fs::create_dir_all(&out).unwrap();
-  omapp_runtime::bundle::write(&out.join("app.bundle"), &files, &[]).unwrap();
+  omapp_runtime::bundle::write(&out.join("app.bundle"), &files).unwrap();
   assert_eq!(fs::read(out.join(&logo)).unwrap(), b"png");
   let bundle = omapp_runtime::bundle::read(&out).unwrap();
   let resolved: std::collections::BTreeMap<String, PathBuf> =
@@ -523,7 +523,7 @@ fn resolved_html_survives_relocation() {
     );
     assert!(files["nested/index.html"].contains("#123456"));
     let output = tempfile::tempdir().unwrap();
-    omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+    omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
     dir.close().unwrap();
     let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
     let engine = omapp_runtime::host::context::JsContext::new(

@@ -914,30 +914,6 @@ fn build_bytecode() -> Result<()> {
   Ok(())
 }
 
-pub fn bytecode<'a>(
-  webgpu: bool,
-  app: &[(&'a str, &'a str)],
-) -> Result<Vec<(&'a str, &'static [u8])>> {
-  SCRIPTS.lock().unwrap().building = true;
-  let api = JavaScriptCore::load()?;
-  api.prebuild(webgpu, true);
-  build_bytecode()?;
-  let mut bytecode: Vec<(&str, &[u8])> = SCRIPTS
-    .lock()
-    .unwrap()
-    .list
-    .iter()
-    .filter_map(|script| Some((script.url, script.bytecode?)))
-    .collect();
-  let ctx = unsafe { (api.create)(api.group, ptr::null_mut()) };
-  for &(name, source) in app.iter().filter(|(_, source)| source.is_ascii()) {
-    bytecode.push((name, create_bytecode(&api, ctx, name, source)));
-  }
-  unsafe { (api.release)(ctx) };
-  bytecode.retain(|(_, data)| !data.is_empty());
-  Ok(bytecode)
-}
-
 // `omapp run` keeps the bytecode of the runtime scripts in a file: a magic, the hash of these scripts, the build ID
 // of the JSC library, a CRC of the rest, then for each script in list order its size as 8 bytes and its bytecode,
 // padded to 8 bytes. JSC doesn't check bytecode, so a bad file would crash.
@@ -1000,13 +976,18 @@ pub fn library_identity(path: &Path) -> Option<[u8; 16]> {
 }
 
 pub fn bytecode_cache_file(identity: &[u8; 16]) -> Result<Vec<u8>> {
-  let bytecode = bytecode(true, &[])?;
+  SCRIPTS.lock().unwrap().building = true;
+  JavaScriptCore::load()?.prebuild(true, true);
+  build_bytecode()?;
+  let scripts = SCRIPTS.lock().unwrap();
   let mut body = Vec::new();
   for url in script_urls() {
-    let data = bytecode
+    let data = scripts
+      .list
       .iter()
-      .find(|(name, _)| *name == url)
-      .map_or(&[][..], |(_, data)| *data);
+      .find(|script| script.url == url)
+      .and_then(|script| script.bytecode)
+      .unwrap_or_default();
     body.extend((data.len() as u64).to_le_bytes());
     body.extend(data);
     body.resize(body.len().next_multiple_of(8), 0);
@@ -1069,23 +1050,6 @@ pub fn load_cached_bytecode(path: &Path) {
       source: "",
       bytecode: Some(data),
     }));
-}
-
-pub(crate) fn add_bytecode(url: &'static str, source: &'static str, bytecode: &'static [u8]) {
-  SCRIPTS.lock().unwrap().list.push(Script {
-    url,
-    source,
-    bytecode: Some(bytecode),
-  });
-}
-
-fn bundled(source: &[u8]) -> Option<&'static [u8]> {
-  let scripts = SCRIPTS.lock().unwrap();
-  let script = scripts
-    .list
-    .iter()
-    .find(|script| !source.is_empty() && ptr::eq(script.source.as_bytes(), source))?;
-  script.bytecode.filter(|bytecode| !bytecode.is_empty())
 }
 
 static MAPPED: std::sync::Mutex<Vec<std::sync::Weak<memmap2::Mmap>>> =

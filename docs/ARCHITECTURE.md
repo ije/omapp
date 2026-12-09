@@ -79,9 +79,8 @@ Modules with cycles, CommonJS, top-level await, or other incompatible constructs
 
 - Files: main code, script chunks, style sheets for `<link>` elements, package metadata, asset maps, and native addons.
 - Pages: one packed block for each page, with its parsed HTML document, stylesheets, and inline style declarations.
-- Optional bytecode: an index followed by blocks at eight-byte aligned offsets.
 
-Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. JavaScriptCore reads ASCII sources and bytecode in place, so the app makes no copy of them. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
+Asset files stay beside the bundle. The runtime maps `app.bundle` into memory and keeps the main script, script chunks, and pages as slices of that mapping. JavaScriptCore reads ASCII sources in place, so the app makes no copy of them. A window unpacks its page when it loads the page. A new build replaces the bundle file, because an active app can still hold its mapping.
 
 On macOS, the package uses `Contents/MacOS`, `Contents/Resources`, and `Contents/Frameworks`. Windows and Linux packages keep the executable, bundle, and libraries in the output directory. [packaging.rs](../crates/cli/src/packaging.rs) selects the libraries from the app features and the build mode.
 
@@ -91,9 +90,7 @@ The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-
 
 | Mode | Execution |
 |---|---|
-| Default | A build for this machine stores bytecode for runtime scripts, main code, and eligible chunks in `app.bundle`. A build for another target has no bytecode. |
-| `--no-bytecode` | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. |
-| `--bytecode` | Like the default, but the build fails when this machine cannot make the bytecode. |
+| Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp run` uses this mode. |
 | `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS or `app.so` on Linux, paired with `libJavaScriptCoreAOT`. |
 
 AOT needs a native build (macOS arm64, Linux x64, or Linux arm64) and a JavaScript or TypeScript main entry. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.

@@ -178,7 +178,7 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
         );
       } else {
         let output = tempfile::tempdir().unwrap();
-        omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files, &[]).unwrap();
+        omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
         let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
         assert_eq!(
           omapp_runtime::desktop::Desktop::from_bundle(bundle)
@@ -266,7 +266,6 @@ fn native_addons_copy_package_paths_and_survive_relocation() {
       &input,
       crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
       None,
-      false,
       None,
     )
     .unwrap();

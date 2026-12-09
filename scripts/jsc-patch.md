@@ -32,7 +32,7 @@ The [Rust host](../crates/runtime/src/jsc/mod.rs) loads the C API. The ordinary 
 | `API/JSAPIGlobalObject.cpp` | 27, 44 | Include the module and promise types, then install the four C API module hooks. |
 | `API/JSAPIGlobalObject.cpp` | 64 | Resolve module URLs, fetch source through the host, and construct import metadata. Connect the AOT module host, report deferred exceptions, and deliver late rejection handlers to JavaScript. |
 | `API/JSAPIGlobalObject.h` | 52 | Declare the hooks and retain the JavaScript loader through a GC write barrier. |
-| `API/JSBase.cpp` | 29, 36, 91 | Include the bytecode and file types. The bundle builder compiles Latin-1 source and copies out the bytecode. Evaluation borrows persistent source and cached bytes. |
+| `API/JSBase.cpp` | 29, 36, 91 | Include the bytecode and file types. The runtime compiles Latin-1 source and copies out the bytecode. Evaluation borrows persistent source and cached bytes. |
 | `API/JSContextRef.cpp` | 29, 39 | Include the deferred timer, exception scope, inspector channel, and debugger types for the host entry points. |
 | `API/JSContextRef.cpp` | 85 | Create omapp groups with async waits and expose the next waiter deadline in milliseconds. Let Rust shrink the heap, drain microtasks, and install a module loader. |
 | `API/JSContextRef.cpp` | 105 | Let another thread request termination while the VM thread holds the lock. Register a wake callback and service due waits and deferred work on the VM thread. Return whether imminent work can keep a worker or script alive. |

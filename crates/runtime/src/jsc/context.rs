@@ -1,6 +1,6 @@
 use super::{
   Callback, JavaScriptCore, NODE_SCRIPTS, PAGE_SCRIPTS, PAGE_TICK, Ptr, Source, WEB_SCRIPTS,
-  bundled, in_place, runtime_bytecode, well_formed,
+  in_place, runtime_bytecode, well_formed,
 };
 use anyhow::{Result, ensure};
 use std::{ptr, rc::Rc};
@@ -175,26 +175,23 @@ impl Context {
     let this = if scoped { self.scope } else { ptr::null_mut() };
     let compiled = api.compiled_module(source.as_bytes())?;
     let source_url = api.string(url);
-    let result = api.timed(|| {
-      let bytecode = bundled(source.as_bytes());
-      match compiled {
-        Some(module) => api.run_aot(self.ctx, module, this, exception),
-        None if bytecode.is_some() || in_place(source.as_bytes()) => unsafe {
-          api.evaluate_latin1(
-            self.ctx,
-            source.as_bytes(),
-            this,
-            source_url,
-            bytecode.unwrap_or_default(),
-            exception,
-          )
-        },
-        _ => {
-          let script = api.string(source);
-          let result = unsafe { (api.evaluate)(self.ctx, script, this, source_url, 1, exception) };
-          unsafe { (api.string_release)(script) };
-          result
-        }
+    let result = api.timed(|| match compiled {
+      Some(module) => api.run_aot(self.ctx, module, this, exception),
+      None if in_place(source.as_bytes()) => unsafe {
+        api.evaluate_latin1(
+          self.ctx,
+          source.as_bytes(),
+          this,
+          source_url,
+          &[],
+          exception,
+        )
+      },
+      _ => {
+        let script = api.string(source);
+        let result = unsafe { (api.evaluate)(self.ctx, script, this, source_url, 1, exception) };
+        unsafe { (api.string_release)(script) };
+        result
       }
     });
     unsafe { (api.string_release)(source_url) };
@@ -298,10 +295,8 @@ impl JavaScriptCore {
     let url = self.string(&format!("omapp:///{name}"));
     // JSEvaluateScript copies source and uses UTF-16 for NUL or non-ASCII input.
     let result = if source.is_ascii() {
-      let bytecode = bundled(&source).unwrap_or_default();
-      let result = unsafe {
-        self.evaluate_latin1(ctx, &source[..], ptr::null_mut(), url, bytecode, exception)
-      };
+      let result =
+        unsafe { self.evaluate_latin1(ctx, &source[..], ptr::null_mut(), url, &[], exception) };
       let mut chunks = self.chunks.borrow_mut();
       if !chunks
         .iter()

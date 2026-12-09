@@ -391,7 +391,7 @@ setTimeout(async () => {
   for name in ["app.js", worker.as_str()] {
     let mut changed = files.clone();
     changed.insert(name.into(), omapp_runtime::jsc::aot::source("0", name));
-    omapp_runtime::bundle::write(&resources.join("app.bundle"), &changed, &[]).unwrap();
+    omapp_runtime::bundle::write(&resources.join("app.bundle"), &changed).unwrap();
     let output = run(&executable);
     assert!(!output.status.success());
     assert!(
