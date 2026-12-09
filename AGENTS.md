@@ -4,10 +4,10 @@ A tiny, high performance, and low memory usage electron alternative with compati
 
 ## Goals
 
-- 120FPS vsync, 0 FPS when idle, low CPU load
-- Small runtime size (less than 12MB)
-- Fast launch (FCP less than 300ms)
-- Low memory usage (simple project less then 80mb)
+- 120FPS max vsync, 0 FPS when idle, low CPU load
+- Small runtime size (less than 15MB)
+- Fast launch (react example app less than 150ms)
+- Low memory usage (react example app less then 80mb)
 
 ## Important Rules
 
@@ -15,7 +15,7 @@ A tiny, high performance, and low memory usage electron alternative with compati
 - Use the `omapp-devtools` skill (`skills/omapp-devtools/SKILL.md`) for profile/debugger.
 - When working on renderer(dom,css,tailwind), compare with chrome rendering.
 - Don't use workaround/trick in testings/examples to make falsely the rendering look same as chrome.
-- Build npm bin for current platform after cli/runtime/libs change.
+- Build npm bin for current platform after source code changes.
 
 ## Code Style
 
