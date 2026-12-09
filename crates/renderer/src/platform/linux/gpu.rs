@@ -1045,6 +1045,7 @@ impl Renderer {
           ref instances,
           mask_page,
           color_page,
+          ..
         } => {
           let Some(buffer) = &self.instances else {
             continue;

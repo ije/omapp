@@ -239,6 +239,7 @@ type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 
 struct Pipelines {
   draw: Pipeline,
+  plain: Pipeline,
   composite: Pipeline,
   blur: Pipeline,
   copy: Pipeline,
@@ -305,6 +306,7 @@ impl Pipelines {
     layout.setStepFunction(MTLVertexStepFunction::PerInstance);
     Ok(Self {
       draw: pipeline("draw", true, Some(&instances))?,
+      plain: pipeline("plain", true, Some(&instances))?,
       composite: pipeline("composite", true, None)?,
       blur: pipeline("blur", false, None)?,
       copy: pipeline("copy", false, None)?,
@@ -1213,9 +1215,13 @@ impl Renderer {
           instances: range,
           mask_page,
           color_page,
+          plain,
         } => {
           let encoder = pass!();
-          encoder.setRenderPipelineState(&pipelines.draw);
+          encoder.setRenderPipelineState(match plain {
+            true => &pipelines.plain,
+            false => &pipelines.draw,
+          });
           // SAFETY: the buffer holds this frame's instances, and the command buffer retains the
           // buffer and the textures.
           unsafe {

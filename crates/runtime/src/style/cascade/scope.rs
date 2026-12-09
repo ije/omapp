@@ -939,29 +939,38 @@ impl StyleCache {
                   .is_some_and(|matched| stale(&matched.rules, &matched.pseudos))
                 {
                   *matched = None;
-                  self.matches.mark(id, false);
+                  self.matches.mark(id);
                 }
               }
               self
                 .values
                 .retain(|key, _| key.scope != cached.id || !stale(&key.rules.0, &key.pseudos));
-              // The interaction states come from the rules that are left.
-              let mut lists: Vec<_> = (cached.rules.iter())
-                .filter(|rule| rule.2.origin != DELETED)
-                .map(|rule| rule.0.clone())
-                .collect();
-              let (mut seen, mut parents, mut subject) =
-                (std::collections::HashSet::new(), Vec::new(), true);
-              cached.states = 0;
-              while let Some(list) = lists.pop().or_else(|| {
-                subject = false;
-                parents.pop()
-              }) {
-                if seen.insert((Rc::as_ptr(&list), subject)) {
-                  for selector in list.iter() {
-                    cached.states |= selector.states(&mut parents);
+              // The interaction states come from the rules that are left, so they change only when a deleted
+              // rule reads one.
+              let states = |mut lists: Vec<SelectorList>| {
+                let (mut seen, mut parents, mut subject, mut states) =
+                  (std::collections::HashSet::new(), Vec::new(), true, 0);
+                while let Some(list) = lists.pop().or_else(|| {
+                  subject = false;
+                  parents.pop()
+                }) {
+                  if seen.insert((Rc::as_ptr(&list), subject)) {
+                    for selector in list.iter() {
+                      states |= selector.states(&mut parents);
+                    }
                   }
                 }
+                states
+              };
+              let rules = cached.rules.iter().zip(&deleted);
+              let gone = rules.filter(|(_, deleted)| **deleted);
+              if states(gone.map(|(rule, _)| rule.0.clone()).collect()) != 0 {
+                cached.states = states(
+                  (cached.rules.iter())
+                    .filter(|rule| rule.2.origin != DELETED)
+                    .map(|rule| rule.0.clone())
+                    .collect(),
+                );
               }
             }
             if cached.tries != tries {
@@ -1179,7 +1188,7 @@ impl StyleCache {
           node.cached = None;
         }
       }
-      self.matches.mark(id, false);
+      self.matches.mark(id);
     }
     true
   }
@@ -1373,8 +1382,8 @@ impl StyleScope {
           at = doc.nodes[parent].parent;
         }
       }
+      // The cascade checks the style attribute itself, so only `[style]` selectors read it here.
       let style = matches.reads(id, 6);
-      matches.depend(id, 6);
       matches.finish_repeated(id);
       let shared = intern(&mut self.lists, &matched);
       let matched_pseudos = if matched_pseudos.is_empty() {

@@ -60,6 +60,8 @@ const HIDDEN: u8 = 1;
 const EDITABLE: u8 = 2;
 const INERT: u8 = 4;
 const OWN_INERT: u8 = 8;
+// The style flags that decide the flat lists: `display: contents` and the table role.
+const PASSES_ON: u16 = super::DISPLAY_CONTENTS | 0xff00;
 
 // What a style pass reads from the page.
 pub(crate) struct Page<'a> {
@@ -71,14 +73,15 @@ pub(crate) struct Page<'a> {
   pub(crate) bounds: &'a mut LayoutMirror,
 }
 
-// The pass that made the selection marks. Freed styles can leave their address to others, so `pass` must match too.
+// The pass that made the selection marks. Each pass has its own number, also in the copies that frames make to
+// swap animated values in, which keep the flags of the pass.
 #[derive(Default)]
 pub(crate) struct MarkBase {
-  styles: usize,
   pass: u64,
   subject: Option<usize>,
   serial: u64,
   flattened: bool,
+  composed: Rc<FxHashMap<usize, Vec<usize>>>,
 }
 
 type Key = ([f32; 2], Option<f32>, u32);
@@ -397,8 +400,7 @@ impl Styles {
     // The last pass gives the marks when it had the same lists, modal subject and, but for a patch, walk.
     // Then only nodes with other style flags or another place can change, and the nodes below them.
     let base = context.previous.as_deref().filter(|previous| {
-      self.select_base.styles == std::ptr::from_ref(*previous) as usize
-        && self.select_base.pass == previous.pass
+      self.select_base.pass == previous.pass
         && self.select_base.subject == subject
         && !relisted
         && self.select_marks.len() <= doc.nodes.len()
@@ -418,14 +420,19 @@ impl Styles {
       bounds.mark_inert(id, unfocusable(id, marks));
     };
     let mut contents = None;
+    // Whether a node started or stopped to pass its children on, or changed its table role.
+    let mut regrouped = true;
     match (base, touched) {
       (Some(previous), Some(touched)) => {
+        regrouped = false;
         select.clone_from(&previous.user_select);
         select.resize(doc.nodes.len(), (super::UserSelect::None, 0));
         marks.resize(doc.nodes.len(), 0);
         let mut places = Vec::new();
         for id in result.flags.differing(&previous.flags).flatten() {
-          if previous.flags.get(id) != Some(&result.flags[id])
+          let old = previous.flags.get(id).copied();
+          regrouped |= old.is_none_or(|old| (old ^ result.flags[id]) & PASSES_ON != 0);
+          if old != Some(result.flags[id])
             && let Some(at) = walk.place(id)
           {
             places.push(at as usize);
@@ -498,7 +505,27 @@ impl Styles {
     }
     (self.select_marks, result.user_select) = (marks, select);
     let serial = walk.serial;
-    if flatten {
+    // The flat lists of the last pass hold when no node moved, passes its children on in another way, or changed
+    // the text in such a node, which tells whether a row is empty.
+    let composed = result.children.clone();
+    let kept = (base.filter(|_| {
+      flatten
+        && !regrouped
+        && touched.is_some_and(<[u32]>::is_empty)
+        && Rc::ptr_eq(&composed, &self.select_base.composed)
+    }))
+    .filter(|previous| {
+      !doc.nodes.changed_since(previous.revision).any(|id| {
+        doc.nodes[id].parent.is_some_and(|parent| {
+          result
+            .flags
+            .get(parent)
+            .is_some_and(|flags| flags & super::DISPLAY_CONTENTS != 0)
+        })
+      })
+    })
+    .map(|previous| previous.children.clone());
+    if flatten && (kept.is_none() || cfg!(debug_assertions)) {
       let contents = |child: usize| result.flags[child] & super::DISPLAY_CONTENTS != 0;
       let mut parents = vec![false; doc.nodes.len()];
       flatten = false;
@@ -538,6 +565,13 @@ impl Styles {
           Rc::make_mut(&mut result.children).insert(id, flattened);
         }
       }
+      assert!(
+        kept.as_ref().is_none_or(|kept| **kept == *result.children),
+        "kept flat lists differ"
+      );
+    }
+    if let Some(kept) = kept {
+      result.children = kept;
     }
     if let Some(previous) = &context.previous {
       for range in result.values.differing(&previous.values) {
@@ -560,11 +594,11 @@ impl Styles {
     page.bounds.zoomed(result.lengths.zoomed);
     let result = Rc::new(result);
     self.select_base = MarkBase {
-      styles: Rc::as_ptr(&result) as usize,
       pass: result.pass,
       subject,
       serial,
       flattened: flatten,
+      composed,
     };
     if animating {
       return result;

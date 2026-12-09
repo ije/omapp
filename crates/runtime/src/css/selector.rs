@@ -475,8 +475,7 @@ impl Selector {
     })
   }
 
-  // Match matches_with's ancestor dependencies: classes (8), otherwise tag and attributes (0), plus style
-  // (6).
+  // Match matches_with's ancestor dependencies: classes (8), tag, id and attributes (9), plus style (6).
   pub(crate) fn ancestry(&self) -> Option<&Ancestry> {
     self
       .ancestry
@@ -488,35 +487,31 @@ impl Selector {
             return None;
           }
           let mut kinds = 1 << 1;
-          let mut classes = false;
           for simple in &previous.simple {
             match simple {
-              SimpleSelector::Tag(name) => feature(&mut bloom, 0, &lowercase(name)),
-              SimpleSelector::Id(id) => feature(&mut bloom, 1, id),
+              SimpleSelector::Tag(name) => {
+                kinds |= 1 << 9;
+                feature(&mut bloom, 0, &lowercase(name));
+              }
+              SimpleSelector::Id(id) => {
+                kinds |= 1 << 9;
+                feature(&mut bloom, 1, id);
+              }
               SimpleSelector::Class(class) => {
-                classes = true;
+                kinds |= 1 << 8;
                 feature(&mut bloom, 2, class);
               }
               SimpleSelector::Attribute(name, ..) => {
-                if name.eq_ignore_ascii_case("style") {
-                  kinds |= 1 << 6;
-                }
+                kinds |= if name.eq_ignore_ascii_case("style") {
+                  1 << 6
+                } else {
+                  1 << 9
+                };
                 feature(&mut bloom, 3, &lowercase(name));
               }
               SimpleSelector::Universal => {}
               _ => return None,
             }
-          }
-          if !classes
-            || previous
-              .simple
-              .iter()
-              .any(|simple| !matches!(simple, SimpleSelector::Class(_) | SimpleSelector::Universal))
-          {
-            kinds |= 1;
-          }
-          if classes {
-            kinds |= 1 << 8;
           }
           if *combinator == '>' && rest == 0 {
             steps.push(kinds);

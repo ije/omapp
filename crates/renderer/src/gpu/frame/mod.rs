@@ -100,6 +100,8 @@ pub enum Command {
     instances: Range<u32>,
     mask_page: Option<u32>,
     color_page: Option<u32>,
+    // All the instances are `Instance::plain`.
+    plain: bool,
   },
   Blur {
     src: Target,
@@ -121,9 +123,17 @@ pub enum Command {
   Scissor(Option<[i32; 4]>),
 }
 
+// Metal draws plain instances with a small shader.
+const PLAIN: bool = cfg!(target_os = "macos");
+
+// Shader, pages, bounds, and the count of instances, which becomes the next place in the batch.
+type Batch = (bool, [Option<u32>; 2], Rect<f32>, u32);
+
 #[derive(Default)]
 pub struct RenderFrame {
   pub(crate) instances: Vec<Instance>,
+  // The instances of the content that draws next, with the area where each draws.
+  pending: Vec<(Rect<f32>, Instance)>,
   pub composites: Vec<Composite>,
   pub blurs: Vec<Blur>,
   pub commands: Vec<Command>,
@@ -1076,19 +1086,16 @@ impl RenderFrame {
       }
     };
     let mut nested = nested.into_iter().peekable();
-    let mut start = self.instances.len() as u32;
-    let mut pages = [None; 2];
     for (at, instance) in content.instances.iter().enumerate() {
       if nested
         .peek()
         .is_some_and(|nested| nested.0.at as usize <= at)
       {
-        self.draw(&mut start, &mut pages);
+        self.draw();
         while let Some(nested) = nested.next_if(|nested| nested.0.at as usize <= at) {
           self.place_nested(scene, nested, target, depth);
         }
         self.flush(target, depth);
-        start = self.instances.len() as u32;
       }
       if skip(at as u32) {
         continue;
@@ -1106,18 +1113,9 @@ impl RenderFrame {
       if trim {
         instance.clip = bounds.to_array();
       }
-      // A draw binds one page of each kind.
-      if let Some((color, page)) = instance.page() {
-        if pages[color as usize].is_some_and(|bound| bound != page) {
-          let other = pages[!color as usize];
-          self.draw(&mut start, &mut pages);
-          pages[!color as usize] = other;
-        }
-        pages[color as usize] = Some(page);
-      }
-      self.instances.push(instance);
+      self.pending.push((bounds, instance));
     }
-    self.draw(&mut start, &mut pages);
+    self.draw();
     if nested.peek().is_some() {
       for nested in nested {
         self.place_nested(scene, nested, target, depth);
@@ -1126,17 +1124,59 @@ impl RenderFrame {
     }
   }
 
-  fn draw(&mut self, start: &mut u32, pages: &mut [Option<u32>; 2]) {
-    let end = self.instances.len() as u32;
-    if end > *start {
+  // Draws the pending instances in batches of one shader and one page of each kind. An instance joins the
+  // first batch that fits it after the last batch that it overlaps, so overlapping instances keep their order,
+  // and a page switches shaders and pages a few times instead of at each line of text.
+  fn draw(&mut self) {
+    let pending = mem::take(&mut self.pending);
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut slots = Vec::with_capacity(pending.len());
+    for (bounds, instance) in &pending {
+      let plain = PLAIN && instance.plain();
+      let page = instance.page();
+      let mut slot = None;
+      for (at, batch) in batches.iter().enumerate().rev().take(16) {
+        let fits = page
+          .is_none_or(|(color, page)| batch.1[color as usize].is_none_or(|bound| bound == page));
+        if batch.0 == plain && fits {
+          slot = Some(at);
+        }
+        if batch.2.intersects(*bounds) {
+          break;
+        }
+      }
+      let at = slot.unwrap_or_else(|| {
+        batches.push((plain, [None; 2], *bounds, 0));
+        batches.len() - 1
+      });
+      let batch = &mut batches[at];
+      if let Some((color, page)) = page {
+        batch.1[color as usize] = Some(page);
+      }
+      batch.2 = batch.2.union(*bounds);
+      batch.3 += 1;
+      slots.push(at);
+    }
+    let mut end = self.instances.len() as u32;
+    for (plain, pages, _, count) in &mut batches {
+      let start = end;
+      end += *count;
+      *count = start;
       self.commands.push(Command::Draw {
-        instances: *start..end,
+        instances: start..end,
         mask_page: pages[0],
         color_page: pages[1],
+        plain: *plain,
       });
     }
-    *start = end;
-    *pages = [None; 2];
+    self.instances.resize(end as usize, Instance::default());
+    for ((_, instance), slot) in pending.iter().zip(slots) {
+      let place = &mut batches[slot].3;
+      self.instances[*place as usize] = *instance;
+      *place += 1;
+    }
+    self.pending = pending;
+    self.pending.clear();
   }
 
   // The cull region that a nested layer draws in, or none when it doesn't draw.

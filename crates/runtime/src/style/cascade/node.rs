@@ -659,6 +659,7 @@ impl NodePass<'_> {
                         _ => false,
                     };
                     same && cached.units == inputs.hash()
+                        && cached.inline == matches.revision(id, 6)
                         && cached
                             .containers
                             .as_ref()
@@ -993,6 +994,7 @@ impl NodePass<'_> {
               parent_vars,
               &vars,
               contained.then(|| seen.clone()),
+              matches.revision(id, 6),
             ));
           } else if let Some(node) = node.cached.as_mut() {
             if let Some(parent) = parent_style {
@@ -1767,6 +1769,7 @@ impl NodePass<'_> {
             parent_vars,
             &vars,
             (contained || queried || deferred).then(|| seen.clone()),
+            matches.revision(id, 6),
           ));
         }
         // The key doesn't hold the container, so styles with container units are not shared.

@@ -59,12 +59,12 @@ fn ancestor_filter_rejections_read_the_walk_kinds() {
   cache.update(&doc, &walk);
   let bloom = cache.ancestors(&doc, x);
   for (source, steps, rest) in [
-    ("[data-k] > .x", &[&[0, 1][..]][..], &[][..]),
-    ("#i > .y > .x", &[&[1, 8][..], &[0, 1]], &[]),
+    ("[data-k] > .x", &[&[1, NAMED][..]][..], &[][..]),
+    ("#i > .y > .x", &[&[1, 8][..], &[1, NAMED]], &[]),
     (".a .x", &[], &[1, 8]),
-    ("div.b .x", &[], &[0, 1, 8]),
+    ("div.b .x", &[], &[1, 8, NAMED]),
     (".c > .d .x", &[], &[1, 8]),
-    ("[style] .b > .x", &[&[1, 8][..]], &[0, 1, 6]),
+    ("[style] .b > .x", &[&[1, 8][..]], &[1, 6]),
   ] {
     let ancestry = Selector::parse(source, None)[0]
       .ancestry()
@@ -921,4 +921,41 @@ fn slotted_and_part_take_what_chrome_takes_after_them() {
       "{selector}"
     );
   }
+}
+
+#[test]
+fn changes_mark_only_the_nodes_that_read_their_kind() {
+  let mut doc = Document::parse(
+    "<div id=a class=s data-k><p><span class=x></span></p></div><b class=t></b><i style='color:red'></i>",
+  );
+  let [a, x, t, i] =
+    ["div", "span", "b", "i"].map(|tag| doc.nodes.iter().position(|node| node.tag == tag).unwrap());
+  let rules = Selector::parse(".s:not([hidden]) ~ .t, [data-k] .x", None);
+  let mut walk = crate::dom::Walk::default();
+  let mut cache = SelectorCache::default();
+  for selector in &rules {
+    cache.note_selector(selector, true);
+  }
+  walk.update(&doc, &Default::default(), None);
+  cache.update(&doc, &walk);
+  for (id, selector) in [(t, &rules[0]), (x, &rules[1])] {
+    cache.begin();
+    assert!(cache.matches(selector, &doc, id, None));
+    cache.finish(id);
+  }
+  let mut dirty = |doc: &crate::dom::Document, cache: &mut SelectorCache| {
+    walk.update(doc, &Default::default(), None);
+    cache.update(doc, &walk);
+    let marked = [t, x, i].map(|id| cache.is_dirty(id));
+    cache.clean_all();
+    marked
+  };
+  dirty(&doc, &mut cache);
+  // Only a sibling selector tests `hidden`, so the nodes below `a` keep their matches.
+  doc.nodes[a].attrs.set("hidden", "");
+  assert_eq!(dirty(&doc, &mut cache), [true, false, false]);
+  doc.nodes[a].attrs.remove("data-k");
+  assert_eq!(dirty(&doc, &mut cache), [false, true, false]);
+  doc.nodes[i].attrs.set("style", "color:blue");
+  assert_eq!(dirty(&doc, &mut cache), [false, false, true]);
 }

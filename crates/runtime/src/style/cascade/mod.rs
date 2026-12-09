@@ -603,7 +603,7 @@ pub(crate) fn compute_styles(
               || holds(&cached.vars)
           }) {
             node.cached = None;
-            style_cache.matches.mark(id, false);
+            style_cache.matches.mark(id);
           }
         }
       }

@@ -94,6 +94,8 @@ pub(crate) struct CachedNode {
   pub(crate) vars: Vars,
   pub(crate) containers: Option<Option<Rc<Container>>>,
   pub(crate) rare: Option<Box<RareInputs>>,
+  // The revision of the style attribute that the value took, as matches don't read it.
+  pub(crate) inline: u32,
   pub(crate) value: Rc<CachedStyle>,
 }
 
@@ -105,6 +107,7 @@ impl CachedNode {
     inherited: Option<&Vars>,
     vars: &Vars,
     containers: Option<Option<Rc<Container>>>,
+    inline: u32,
   ) -> Self {
     let rare = (key.shadow.is_some() || key.selection.is_some()).then(|| {
       Box::new(RareInputs {
@@ -119,6 +122,7 @@ impl CachedNode {
       vars: vars.clone(),
       containers,
       rare,
+      inline,
       value,
     }
   }

@@ -782,6 +782,7 @@ impl Renderer {
           ref instances,
           mask_page,
           color_page,
+          ..
         } => {
           if !bound {
             bind(current, false, scissor)?;

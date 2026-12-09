@@ -486,6 +486,36 @@ fn wide_layers_fit_the_maximum_texture() {
 }
 
 #[test]
+fn batches_keep_overlapping_instances_in_order() {
+  let mask = Clip::from(bounds([0., 0., 400., 400.]));
+  let mut round = Instance::new(BOX, bounds([0., 0., 100., 20.]), mask);
+  round.radii = [4.; 8];
+  round.aux = [1.; 4];
+  let mut scene = Scene::default();
+  scene.push(round);
+  scene.push(Instance::new(GLYPH, bounds([10., 5., 10., 10.]), mask));
+  round.rect = [0., 30., 100., 20.];
+  scene.push(round);
+  scene.push(Instance::new(GLYPH, bounds([10., 35., 10., 10.]), mask));
+  scene.push(Instance::new(GLYPH, bounds([200., 5., 10., 10.]), mask));
+  let mut frame = RenderFrame::default();
+  frame.record(&scene, [400, 400], 16384, true);
+  let draws: Vec<_> = (frame.commands.iter())
+    .filter_map(|command| match command {
+      Command::Draw { instances, .. } => Some(instances.clone()),
+      _ => None,
+    })
+    .collect();
+  let tops: Vec<_> = frame
+    .instances
+    .iter()
+    .map(|instance| instance.rect[1])
+    .collect();
+  assert_eq!(draws, [0..2, 2..5], "a glyph over a box draws after it");
+  assert_eq!(tops, [0., 30., 5., 35., 5.]);
+}
+
+#[test]
 fn draws_follow_paint_order_and_split_on_atlas_pages() {
   let mask = Clip::from(bounds([0., 0., 400., 400.]));
   let sprite = |kind: u32, x: f32, page: u32| {
@@ -513,6 +543,7 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
         instances,
         mask_page,
         color_page,
+        ..
       } => Some((instances.clone(), *mask_page, *color_page)),
       Command::Composite { .. } => Some((0..0, None, None)),
       _ => None,
@@ -522,12 +553,14 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
     draws,
     [
       (0..1, None, None),
-      (1..5, Some(0), Some(3)),
-      (5..6, Some(1), Some(3)),
+      (1..4, Some(0), None),
+      (4..5, None, Some(3)),
+      (5..6, Some(1), None),
       (0..0, None, None),
       (6..7, None, Some(3)),
     ],
-    "the layer draws before the window, which takes it in paint order"
+    "the layer draws before the window, which takes it in paint order, and instances that don't overlap \
+     join the batch of their shader and pages"
   );
   let window = (frame.commands.iter())
     .position(|command| matches!(command, Command::Pass(Target::Frame, _)))
@@ -542,7 +575,7 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
     .iter()
     .map(|instance| instance.rect[0])
     .collect();
-  assert_eq!(order, [300., 0., 10., 20., 30., 40., 50.]);
+  assert_eq!(order, [300., 0., 10., 30., 20., 40., 50.]);
 }
 
 #[test]

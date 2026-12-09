@@ -1078,9 +1078,10 @@ impl Tree {
         }
       }
       let touched = self.touched.len() as u32;
+      let copied = self.last_touched.1.get(first..last).unwrap_or_default();
+      self.touched.extend_from_slice(copied);
       for at in first..last {
         let inside = self.last_touched.1[at];
-        self.touched.push(inside);
         let slot = &self.slots[inside as usize];
         let Some(hooks) = slot.hooks.as_ref().filter(|hooks| hooks.skips_inside()) else {
           continue;

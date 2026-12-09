@@ -604,6 +604,69 @@ fn ancestor_filter_rejections_restyle_when_ancestors_change() {
 }
 
 #[test]
+fn ancestor_attributes_restyle_only_the_selectors_that_read_them() {
+  let mut doc = Document::parse(
+    "<style>[data-slot=a] .x{height:2px}div:not([data-slot=b]) p .x{width:1px}</style><div id=t data-slot=b><p><span class=x>x</span></p></div>",
+  );
+  let [t, x] = ["#t", ".x"].map(|selector| element(&doc, selector));
+  let (mut cache, mut last, mut copy) = (StyleCache::default(), None, Rc::from([]));
+  // Whether the pass kept the last match of `.x`: a new match takes the interned list, not this copy.
+  let mut kept = |doc: &Document| {
+    let out = incremental(doc, &mut cache, &mut last, [800., 600.]);
+    let matched = cache.scopes[0].nodes[x].as_mut().unwrap();
+    let kept = Rc::ptr_eq(&matched.rules, &copy);
+    copy = matched.rules.iter().copied().collect();
+    matched.rules = copy.clone();
+    let props = [Prop::HEIGHT, Prop::WIDTH].map(|prop| out.values[x].get(prop).map(str::to_owned));
+    (kept, props)
+  };
+  assert_eq!(kept(&doc), (false, [None, None]));
+  // The UA sheet reads `hidden` and `title` only on the node itself.
+  doc.nodes[t].attrs.set("title", "t");
+  assert_eq!(kept(&doc), (true, [None, None]));
+  doc.nodes[t].attrs.set("hidden", "");
+  assert_eq!(kept(&doc), (true, [None, None]));
+  doc.nodes[t].attrs.set("data-slot", "a");
+  assert_eq!(
+    kept(&doc),
+    (false, [Some("2px".into()), Some("1px".into())])
+  );
+}
+
+#[test]
+fn style_attributes_keep_matches_and_apply() {
+  let mut doc = Document::parse(
+    "<style>.x{height:2px}i[style*=red]{width:1px}</style><span class=x id=x style='color:blue'>x</span><i id=i style='color:blue'>i</i>",
+  );
+  let [x, i] = ["#x", "#i"].map(|selector| element(&doc, selector));
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  let mut copies = [x, i].map(|_| Rc::from([]));
+  // Whether the pass kept the last match of each node, and their colors and widths.
+  let mut pass = |doc: &Document| {
+    let out = incremental(doc, &mut cache, &mut last, [800., 600.]);
+    let kept = [x, i].map(|id| {
+      let at = usize::from(id == i);
+      let matched = cache.scopes[0].nodes[id].as_mut().unwrap();
+      let kept = Rc::ptr_eq(&matched.rules, &copies[at]);
+      copies[at] = matched.rules.iter().copied().collect();
+      matched.rules = copies[at].clone();
+      kept
+    });
+    let read = |id: usize, prop| out.values[id].get(prop).map(str::to_owned);
+    (kept, [read(x, Prop::COLOR), read(i, Prop::WIDTH)])
+  };
+  pass(&doc);
+  doc.nodes[x].attrs.set("style", "color:green");
+  assert_eq!(pass(&doc), ([true, true], [Some("green".into()), None]));
+  // A `[style]` selector reads the attribute, so its node matches again.
+  doc.nodes[i].attrs.set("style", "color:red");
+  assert_eq!(
+    pass(&doc),
+    ([true, false], [Some("green".into()), Some("1px".into())])
+  );
+}
+
+#[test]
 fn animated_passes_start_from_the_stored_pass() {
   let mut doc = Document::parse(
         "<style>@property --w{syntax:'<length>';inherits:false;initial-value:1px}

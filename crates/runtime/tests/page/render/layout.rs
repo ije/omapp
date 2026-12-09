@@ -3632,6 +3632,43 @@ fn observers_run_after_the_layout_of_their_frame_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn resize_observers_measure_only_targets_whose_inputs_changed() {
+  run_hidden(
+    r#"
+        await load('t.html');
+        const step = async (name, code, want) => {
+            await run('seen.length = 0; ' + code + '; 1');
+            for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+            const got = await run('seen.join()');
+            if (typeof want === 'string' ? got !== want : !want(got)) fail(name + ': ' + got);
+            return got;
+        };
+        const first = await run('seen.join()');
+        if (!/^a 50x\d+,c 80x0,r 30x5$/.test(first)) fail('first: ' + first);
+        // A new transform keeps the layout size, and text that wraps to more lines makes it taller.
+        await step('turned', "$('a').style.transform = 'rotate(60deg)'", '');
+        await step('taller', "$('t').textContent = 'x x x x x x x x x x x x'", got => /^a 50x\d+$/.test(got) && parseFloat(got.split('x')[1]) > parseFloat(first.split('x')[1]));
+        await step('parent', "$('p').style.width = '300px'", 'c 70x0');
+        await step('hidden', "$('r').style.display = 'none'", 'r 0x0');
+        await step('shown', "$('r').style.display = ''", 'r 30x5');
+        await step('removed', "globalThis.R = $('r'); R.remove()", 'r 0x0');
+        await step('again', '', '');
+        "#,
+    &[(
+      "t.html",
+      "<body style='margin:0'><div id=p style='width:200px'>\
+             <div id=a style='width:50px;transform:rotate(30deg)'><span id=t>x</span></div>\
+             <div id=c style='width:100px;box-sizing:border-box;padding-left:10%'></div>\
+             <div id=r style='width:30px;height:5px'></div></div><script>\
+             globalThis.$ = id => document.getElementById(id); globalThis.seen = [];\
+             const ro = new ResizeObserver(entries => { for (const e of entries) seen.push(e.target.id + ' ' + e.contentRect.width + 'x' + e.contentRect.height); });\
+             for (const id of ['a', 'c', 'r']) ro.observe($(id));</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn transform_animations_draw_content_that_moves_far_into_view() {
   // The animated belt is 1000px left of its place, so the box at 1050px shows at 50px.
   run_hidden(

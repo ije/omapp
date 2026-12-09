@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub struct LayoutMirror {
   memory: Option<Arc<MirrorMemory>>,
   capacity: usize,
+  // The layout sizes of transformed boxes, whose slots hold their bounds.
+  sizes: rustc_hash::FxHashMap<usize, [f32; 2]>,
 }
 
 // The float buffer that pages share, addressed by word.
@@ -200,6 +202,16 @@ impl LayoutMirror {
         *flags = *flags & !MIRROR_TRANSFORMED | if on { MIRROR_TRANSFORMED } else { 0 };
       }
     }
+    if !on && !self.sizes.is_empty() {
+      self.sizes.remove(&id);
+    }
+  }
+
+  // Resize observers can't see a new layout size of a transformed box in its bounds, so it counts as a style change.
+  pub(crate) fn sized(&mut self, id: usize, size: [f32; 2]) {
+    if self.sizes.insert(id, size).is_some_and(|old| old != size) {
+      self.restamp(id);
+    }
   }
 
   pub(crate) fn shown(&self, id: usize) -> bool {
@@ -224,6 +236,9 @@ impl LayoutMirror {
   }
 
   pub(crate) fn remove(&mut self, id: &usize) {
+    if !self.sizes.is_empty() {
+      self.sizes.remove(id);
+    }
     if *id < self.capacity {
       unsafe {
         *self.slot(*id).cast::<[f32; 8]>() = [0.; 8];

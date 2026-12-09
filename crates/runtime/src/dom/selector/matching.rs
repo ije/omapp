@@ -63,8 +63,10 @@ pub(super) fn disabled(doc: &Document, id: usize, memo: &mut SelectorCache) -> b
   let (mut at, mut child) = (id, None);
   while !doc.nodes[at].tag.starts_with('#') {
     let node = &doc.nodes[at];
-    memo.depend(at, 0);
-    if node.attrs.contains_key("disabled") {
+    // Other ancestors disable nothing, whatever their attributes.
+    let reads = at == id || node.tag == "fieldset" || node.tag == "optgroup" && tag == "option";
+    memo.depend(at, if reads { 0 } else { 4 });
+    if reads && node.attrs.contains_key("disabled") {
       if at == id || node.tag == "optgroup" && tag == "option" {
         return true;
       }
@@ -216,12 +218,12 @@ impl SelectorCache {
     id: usize,
     scope: Option<usize>,
   ) -> bool {
-    matches_with(selector, doc, id, scope, self, true, true)
+    matches_with(selector, doc, id, scope, self, true, true, 0)
   }
 
   // Matches without the kept results, which an update has not checked yet.
   pub(crate) fn matches_fresh(&mut self, selector: &Selector, doc: &Document, id: usize) -> bool {
-    matches_with(selector, doc, id, None, self, false, true)
+    matches_with(selector, doc, id, None, self, false, true, 0)
   }
 
   // The controls of the page, or those in the tree of `id` for a match outside of a style pass.
@@ -234,7 +236,10 @@ impl SelectorCache {
 
   // Records the classes and attributes that the selector reads.
   pub(crate) fn note_selector(&mut self, selector: &Selector, subject: bool) {
-    note_attributes(selector, &mut self.attributes, subject);
+    // The parents of nested rules can stand before any combinator.
+    for above in if subject { &[0][..] } else { &[NAMED, SIBLING] } {
+      note_attributes(selector, &mut self.attributes, subject, *above);
+    }
   }
 }
 
@@ -245,9 +250,15 @@ pub fn matches(doc: &Document, id: usize, source: &str) -> bool {
     .any(|selector| SelectorCache::default().matches(selector, doc, id, None))
 }
 
-fn note_attributes(selector: &Selector, names: &mut Named, subject: bool) {
-  if let Some((_, previous)) = &selector.previous {
-    note_attributes(previous, names, false);
+// `above` is the kind that reads the compound on its node: 0 for the subject, else `NAMED` or `SIBLING`.
+fn note_attributes(selector: &Selector, names: &mut Named, subject: bool, above: usize) {
+  if let Some((combinator, previous)) = &selector.previous {
+    let kind = if matches!(combinator, '+' | '~') {
+      SIBLING
+    } else {
+      NAMED
+    };
+    note_attributes(previous, names, false, kind);
   }
   for simple in &selector.simple {
     match simple {
@@ -258,11 +269,22 @@ fn note_attributes(selector: &Selector, names: &mut Named, subject: bool) {
       SimpleSelector::Attribute(name, operator, ..) => {
         let name = name.to_ascii_lowercase();
         let valued = !operator.is_empty() && names.valued.insert(name.clone());
-        names.generation += u32::from(valued) + u32::from(names.names.insert(name));
+        let named = match above {
+          NAMED => names.above.insert(name.clone()),
+          SIBLING => names.beside.insert(name.clone()),
+          _ => false,
+        };
+        names.generation += u32::from(valued) + u32::from(named);
+        names.generation += u32::from(names.names.insert(name));
       }
-      SimpleSelector::Pseudo(_, _, parsed, ..) => {
+      SimpleSelector::Pseudo(name, _, parsed, ..) => {
+        // The arguments of these test the node of their compound, the others test other nodes.
+        let above = match name.as_str() {
+          "is" | "where" | "not" => above,
+          _ => NAMED,
+        };
         for selector in parsed.iter() {
-          note_attributes(selector, names, false);
+          note_attributes(selector, names, false, above);
         }
       }
       _ => {}
@@ -418,7 +440,8 @@ pub(super) fn has(
       continue;
     }
     if parsed.iter().any(|selector| {
-      (!local || plain(selector, below)) && matches_nested(selector, doc, child, Some(id), memo)
+      (!local || plain(selector, below))
+        && matches_nested(selector, doc, child, Some(id), memo, NAMED)
     }) {
       return (true, parent.is_some());
     }
@@ -439,10 +462,12 @@ fn matches_nested(
   id: usize,
   scope: Option<usize>,
   memo: &mut SelectorCache,
+  above: usize,
 ) -> bool {
-  matches_with(selector, doc, id, scope, memo, true, false)
+  matches_with(selector, doc, id, scope, memo, true, false, above)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn matches_with(
   selector: &Selector,
   doc: &Document,
@@ -451,8 +476,15 @@ fn matches_with(
   memo: &mut SelectorCache,
   store: bool,
   subject: bool,
+  above: usize,
 ) -> bool {
-  let key = match_key(selector as *const Selector as usize, id, scope, false);
+  let key = match_key(
+    selector as *const Selector as usize,
+    id,
+    scope,
+    false,
+    above,
+  );
   let compound = !store
     || selector.previous.is_none()
       && selector.simple.iter().all(|simple| match simple {
@@ -461,6 +493,8 @@ fn matches_with(
         _ => true,
       });
   let start = memo.dependencies.len();
+  let node = &doc.nodes[id];
+  let plain = plain(selector, node);
   let classes = selector
     .simple
     .iter()
@@ -471,7 +505,37 @@ fn matches_with(
       .iter()
       .any(|simple| !matches!(simple, SimpleSelector::Class(_) | SimpleSelector::Universal))
   {
-    memo.depend(id, 0);
+    // Another node than the subject keeps the names of such compounds in `NAMED`. A compound that fails on
+    // the tag, id or classes reads nothing else, and these pseudo-classes record their own reads.
+    let named = above != 0
+      && (!plain
+        || selector.simple.iter().all(|simple| match simple {
+          SimpleSelector::Pseudo(name, ..) => {
+            matches!(
+              name.as_str(),
+              "is"
+                | "where"
+                | "not"
+                | "has"
+                | "empty"
+                | "dir"
+                | "lang"
+                | "hover"
+                | "active"
+                | "focus"
+                | "focus-visible"
+                | "focus-within"
+                | "target"
+                | "modal"
+                | "popover-open"
+                | "fullscreen"
+                | "-webkit-full-screen"
+            ) || positional(simple)
+          }
+          SimpleSelector::Root | SimpleSelector::Element(..) | SimpleSelector::NoNamespace => false,
+          _ => true,
+        }));
+    memo.depend(id, if named { above } else { 0 });
   }
   if classes {
     memo.depend(id, if subject { 7 } else { 8 });
@@ -481,9 +545,8 @@ fn matches_with(
     }) {
         memo.depend(id, 6);
     }
-  let node = &doc.nodes[id];
   // Most candidates of a scan fail here, so it runs before the lookup and stores no result.
-  if !plain(selector, node) {
+  if !plain {
     return false;
   }
   if !compound
@@ -917,10 +980,10 @@ fn matches_with(
       }
       "not" => !parsed
         .iter()
-        .any(|s| matches_nested(s, doc, id, scope, memo)),
+        .any(|s| matches_nested(s, doc, id, scope, memo, above)),
       "is" | "where" => parsed
         .iter()
-        .any(|s| matches_nested(s, doc, id, scope, memo)),
+        .any(|s| matches_nested(s, doc, id, scope, memo, above)),
       "first-child" | "last-child" | "only-child" | "nth-child" | "nth-last-child"
       | "first-of-type" | "last-of-type" | "only-of-type" | "nth-of-type" | "nth-last-of-type" => {
         memo.depend(id, 1);
@@ -945,7 +1008,7 @@ fn matches_with(
             memo.depend(parent, 2);
             if !parsed
               .iter()
-              .any(|s| matches_nested(s, doc, id, scope, memo))
+              .any(|s| matches_nested(s, doc, id, scope, memo, NAMED))
             {
               return false;
             }
@@ -960,7 +1023,7 @@ fn matches_with(
                   if !doc.nodes[child].tag.starts_with('#')
                     && parsed
                       .iter()
-                      .any(|s| matches_nested(s, doc, child, scope, memo))
+                      .any(|s| matches_nested(s, doc, child, scope, memo, NAMED))
                   {
                     indices.insert(child, indices.len());
                   }
@@ -1003,7 +1066,7 @@ fn matches_with(
     SimpleSelector::Element(..) | SimpleSelector::NoNamespace => false,
     SimpleSelector::Parent(parent, _) => parent
       .iter()
-      .any(|s| matches_nested(s, doc, id, scope, memo)),
+      .any(|s| matches_nested(s, doc, id, scope, memo, above)),
   };
   // Place checks read the siblings of the node. They run after the other selectors of the chain, so a failed
   // chain keeps them out of the dependencies, and its nodes can share their styles.
@@ -1023,18 +1086,18 @@ fn matches_with(
             parsed.is_empty()
               || parsed
                 .iter()
-                .any(|s| matches_nested(s, doc, host, scope, memo))
+                .any(|s| matches_nested(s, doc, host, scope, memo, NAMED))
           }
           SimpleSelector::Pseudo(name, _, parsed, ..)
             if matches!(name.as_str(), "is" | "where") =>
           {
             parsed
               .iter()
-              .any(|s| matches_nested(s, doc, id, scope, memo))
+              .any(|s| matches_nested(s, doc, id, scope, memo, above))
           }
           SimpleSelector::Parent(parent, _) => parent
             .iter()
-            .any(|s| matches_nested(s, doc, id, scope, memo)),
+            .any(|s| matches_nested(s, doc, id, scope, memo, above)),
           _ => false,
         };
         if !matched {
@@ -1062,7 +1125,7 @@ fn matches_with(
       return false;
     };
     let chained = match combinator {
-      '>' => matches_nested(previous, doc, parent, scope, memo),
+      '>' => matches_nested(previous, doc, parent, scope, memo, NAMED),
       '+' => {
         memo.placed(doc, id, PREVIOUS);
         let positions = memo.positions(doc, parent);
@@ -1070,7 +1133,9 @@ fn matches_with(
           .0
           .get(&id)
           .and_then(|place| place[0].checked_sub(1));
-        index.is_some_and(|index| matches_nested(previous, doc, positions.1[index], scope, memo))
+        index.is_some_and(|index| {
+          matches_nested(previous, doc, positions.1[index], scope, memo, SIBLING)
+        })
       }
       '~' => {
         memo.depend(parent, 2);
@@ -1083,11 +1148,10 @@ fn matches_with(
           None => {
             let start = memo.dependencies.len();
             memo.depend(parent, 2);
-            let first = positions
-              .1
-              .iter()
-              .enumerate()
-              .find(|&(_, &sibling)| matches_nested(previous, doc, sibling, scope, memo));
+            let first =
+              positions.1.iter().enumerate().find(|&(_, &sibling)| {
+                matches_nested(previous, doc, sibling, scope, memo, SIBLING)
+              });
             let first = first.map(|(index, &sibling)| (sibling, index));
             let mut dependencies = memo.dependencies.split_off(start);
             dependencies.sort_unstable();
@@ -1109,7 +1173,13 @@ fn matches_with(
           // other's branch dependencies.
           let from = memo.dependencies.len();
           memo.depend(id, 1);
-          let key = match_key(&**previous as *const Selector as usize, id, scope, true);
+          let key = match_key(
+            &**previous as *const Selector as usize,
+            id,
+            scope,
+            true,
+            NAMED,
+          );
           if let Some(&(at, len)) = memo.values.get(&key)
             && let found = &memo.found[at as usize..][..(len & !MATCHED) as usize]
             && memo.valid(found)
@@ -1119,7 +1189,7 @@ fn matches_with(
             break;
           }
           visited.push((key, from));
-          if matches_nested(previous, doc, id, scope, memo) {
+          if matches_nested(previous, doc, id, scope, memo, NAMED) {
             matched = true;
             break;
           }

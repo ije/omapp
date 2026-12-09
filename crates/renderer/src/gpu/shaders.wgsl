@@ -760,6 +760,53 @@ fn draw_fragment(v: Varyings) -> @location(0) vec4<f32> {
     return color * rounded_clip(p, v.round, v.round_rx, v.round_ry, v.shape.zw);
 }
 
+// Boxes without borders or corner shapes, and glyphs, all without a rounded clip: most of what a page draws.
+// This small shader draws them with the result of `draw_fragment`, and much faster on Apple GPUs.
+struct Plain {
+    @builtin(position) position: vec4<f32>,
+    @location(0) texel: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) kind: u32,
+    @location(3) @interpolate(flat) rect: vec4<f32>,
+    @location(4) @interpolate(flat) rx: vec4<f32>,
+    @location(5) @interpolate(flat) ry: vec4<f32>,
+}
+
+@vertex
+fn plain_vertex(@builtin(vertex_index) index: u32, instance: Instance) -> Plain {
+    let low = max(instance.rect.xy, instance.clip.xy);
+    let high = max(low, min(instance.rect.xy + instance.rect.zw, instance.clip.xy + instance.clip.zw));
+    let at = mix(low, high, strip_corner(index));
+    var out: Plain;
+    out.position = to_clip_space(at);
+    out.texel = instance.aux.xy + (at - instance.rect.xy) / instance.rect.zw * instance.aux.zw;
+    out.color = target_color(instance.color);
+    out.kind = u32(instance.info.x);
+    if out.kind == BOX && all(instance.rx == vec4<f32>(0.0)) {
+        out.kind = FILL;
+    }
+    out.rect = instance.rect;
+    out.rx = instance.rx;
+    out.ry = instance.ry;
+    return out;
+}
+
+@fragment
+fn plain_fragment(v: Plain) -> @location(0) vec4<f32> {
+    let color = premultiply(v.color);
+    if v.kind == FILL {
+        return color;
+    }
+    if v.kind == BOX {
+        let p = v.position.xy + globals.viewport.xy;
+        return color * saturate(0.5 - box_distance(p, v.rect, v.rx, v.ry, vec2<f32>(0.0)));
+    }
+    var coverage = textureSampleLevel(t0, filtered, v.texel / vec2<f32>(textureDimensions(t0)), 0.0).r;
+    let ink = dot(v.color.rgb, REC709) * 2.0 - 1.0;
+    coverage = saturate(coverage + coverage * (1.0 - coverage) * ink * globals.text_contrast);
+    return color * coverage;
+}
+
 struct Placed {
     @builtin(position) position: vec4<f32>,
     @location(0) local: vec2<f32>,

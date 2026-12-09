@@ -24,14 +24,21 @@ type Matches = rustc_hash::FxHashMap<(usize, u32, u32), (u32, u32)>;
 
 const MATCHED: u32 = 1 << 31;
 
+// `above` is the kind that the selector reads on its node: 0, `NAMED` or `SIBLING`.
 fn match_key(
   selector: usize,
   id: usize,
   scope: Option<usize>,
   ancestor: bool,
+  above: usize,
 ) -> (usize, u32, u32) {
   let scope = scope.map_or(0, |scope| scope as u32 + 1);
-  (selector, id as u32, scope << 1 | u32::from(ancestor))
+  let above = u32::from(above == NAMED) | u32::from(above == SIBLING) << 1;
+  (
+    selector,
+    id as u32,
+    scope << 3 | above << 1 | u32::from(ancestor),
+  )
 }
 
 // The place of each element child, and the element children in order.
@@ -49,17 +56,23 @@ struct Snapshot {
   values: [u32; KINDS],
   revisions: [u32; KINDS],
 }
-const KINDS: usize = 13;
+const KINDS: usize = 15;
+// The tag, the id and the attributes that compounds read on ancestors and other nodes, as in `Named::above`. A
+// change of this kind also changes kind 0.
+const NAMED: usize = 9;
 // The place of an element among its siblings. These kinds are kept only for the children of a node with
 // the kind's bit in `watched`, so read them through `placed`.
 // 1: the first element child. 2: the last one.
-const EDGE: usize = 9;
+const EDGE: usize = 10;
 // The element sibling before the node, plus 1.
-const PREVIOUS: usize = 10;
+const PREVIOUS: usize = 11;
 // The count of element siblings before the node.
-const INDEX: usize = 11;
+const INDEX: usize = 12;
 // Changes when a `:has()` result in `within` flips for the node.
-const WITHIN: usize = 12;
+const WITHIN: usize = 13;
+// Like `NAMED`, for the compounds before `+` and `~`, as in `Named::beside`. So a new attribute that only such
+// compounds test, like `hidden` in `:not([hidden]) ~ x`, restyles no node below its node.
+const SIBLING: usize = 14;
 // `watched` bits after the three place kinds: children hold `:has()` results that read their siblings, and
 // the node holds results of its own.
 const BESIDE: u8 = 8;
@@ -71,8 +84,12 @@ const STYLED: u8 = 32;
 pub(crate) struct Named {
   names: rustc_hash::FxHashSet<String>,
   valued: rustc_hash::FxHashSet<String>,
+  // The names that compounds test on other nodes than the subject: ancestors and `:has()` nodes.
+  above: rustc_hash::FxHashSet<String>,
+  // The names that compounds before `+` and `~` test.
+  beside: rustc_hash::FxHashSet<String>,
   classes: rustc_hash::FxHashSet<u32>,
-  // Counts the new names. A name changes kinds 0 and 8 of nodes that were hashed without it.
+  // Counts the new names. A name changes kinds 0, 8 and `NAMED` of nodes that were hashed without it.
   generation: u32,
 }
 
@@ -99,7 +116,8 @@ pub(crate) struct SelectorCache {
   changes: std::collections::VecDeque<(u64, Vec<u32>)>,
   // An incremental pass styles only `dirty` nodes, so every recorded dependency must reach `dependents`.
   dirty: Vec<bool>,
-  dependents: Vec<(u32, Vec<u32>)>,
+  // The nodes that read each node, with a bit for each kind that they read.
+  dependents: Vec<(u32, Vec<(u32, u16)>)>,
   children: Vec<(u32, Vec<u32>)>,
   hosts: Rc<rustc_hash::FxHashMap<usize, usize>>,
   blooms: Vec<(Bloom, u32)>,
@@ -166,7 +184,7 @@ impl SelectorCache {
         self.dirty[node] = true;
         continue;
       }
-      self.mark(node, matches!(kind, 2 | EDGE..=INDEX));
+      self.mark_kind(node, kind);
     }
     for &change in &quiet {
       if let Some(dirty) = self.dirty.get_mut(change as usize / KINDS) {
@@ -188,7 +206,7 @@ impl SelectorCache {
       *snapshot = Snapshot::default();
       self.seen[id] = 0;
       self.forgotten.push(id);
-      self.mark(id, false);
+      self.mark(id);
       // Clear the lists of a forgotten node, or a node that reuses its id marks them again.
       self.dependents[id] = Default::default();
       self.children[id] = Default::default();
@@ -196,17 +214,32 @@ impl SelectorCache {
     }
   }
 
-  pub(crate) fn mark(&mut self, id: usize, children: bool) {
+  // Marks the node and all nodes that read it.
+  pub(crate) fn mark(&mut self, id: usize) {
+    self.mark_kind(id, KINDS);
+  }
+
+  // Marks the node, the nodes that read a place among its children, and the nodes that read `kind` of it.
+  fn mark_kind(&mut self, id: usize, kind: usize) {
     if let Some(dirty) = self.dirty.get_mut(id) {
       *dirty = true;
     }
-    let lists = [&self.children, &self.dependents];
-    for (_, list) in lists[..if children { 1 } else { 2 }]
-      .iter()
-      .filter_map(|lists| lists.get(id))
-    {
+    if let Some((_, list)) = self.children.get(id) {
       for &node in list {
         if let Some(dirty) = self.dirty.get_mut(node as usize) {
+          *dirty = true;
+        }
+      }
+    }
+    if matches!(kind, 2 | EDGE..=INDEX) {
+      return;
+    }
+    let bits = if kind == KINDS { u16::MAX } else { 1 << kind };
+    if let Some((_, list)) = self.dependents.get(id) {
+      for &(node, read) in list {
+        if read & bits != 0
+          && let Some(dirty) = self.dirty.get_mut(node as usize)
+        {
           *dirty = true;
         }
       }
@@ -295,28 +328,55 @@ impl SelectorCache {
       {
         *watched |= STYLED;
       }
+      if node == id {
+        continue;
+      }
+      let entry = id as u32;
       let place = |&(kind, _): &Dependency| matches!(kind as usize % KINDS, 2 | EDGE..=INDEX);
-      let lists = if group.iter().any(place) {
-        &mut self.children
-      } else {
-        &mut self.dependents
-      };
-      let Some((compacted, list)) = lists.get_mut(node).filter(|_| node != id) else {
+      if group.iter().any(place) {
+        let Some((compacted, list)) = self.children.get_mut(node) else {
+          continue;
+        };
+        if list.last() != Some(&entry) {
+          list.push(entry);
+          if list.len() >= 16.max(*compacted as usize * 2) {
+            // Drop forgotten nodes during compaction, or parents retain dependencies on every past
+            // child.
+            let stamp = next_stamp(&mut self.stamp, &mut self.stamps, self.seen.len());
+            let (seen, stamps) = (&self.seen, &mut self.stamps);
+            list.retain(|&node| {
+              seen.get(node as usize).is_some_and(|&seen| seen != 0)
+                && std::mem::replace(&mut stamps[node as usize], stamp) != stamp
+            });
+            *compacted = list.len() as u32;
+          }
+        }
+        continue;
+      }
+      let read = group
+        .iter()
+        .fold(0u16, |read, &(kind, _)| read | 1 << (kind as usize % KINDS));
+      let Some((compacted, list)) = self.dependents.get_mut(node) else {
         continue;
       };
-      let entry = id as u32;
-      if list.last() != Some(&entry) {
-        list.push(entry);
-        if list.len() >= 16.max(*compacted as usize * 2) {
-          // Drop forgotten nodes during compaction, or parents retain dependencies on every past
-          // child.
-          let stamp = next_stamp(&mut self.stamp, &mut self.stamps, self.seen.len());
-          let (seen, stamps) = (&self.seen, &mut self.stamps);
-          list.retain(|&node| {
-            seen.get(node as usize).is_some_and(|&seen| seen != 0)
-              && std::mem::replace(&mut stamps[node as usize], stamp) != stamp
-          });
-          *compacted = list.len() as u32;
+      match list.last_mut() {
+        Some(last) if last.0 == entry => last.1 |= read,
+        _ => {
+          list.push((entry, read));
+          if list.len() >= 16.max(*compacted as usize * 2) {
+            // Drop forgotten nodes, and keep one entry for each node with all the kinds that it read.
+            let seen = &self.seen;
+            list.retain(|&(node, _)| seen.get(node as usize).is_some_and(|&seen| seen != 0));
+            list.sort_unstable_by_key(|&(node, _)| node);
+            list.dedup_by(|later, kept| {
+              let same = later.0 == kept.0;
+              if same {
+                kept.1 |= later.1;
+              }
+              same
+            });
+            *compacted = list.len() as u32;
+          }
         }
       }
     }
@@ -450,6 +510,20 @@ impl SelectorCache {
           pair.hash(&mut state);
           state
         });
+      let [above, beside] = [&self.attributes.above, &self.attributes.beside].map(|names| {
+        node
+          .attrs
+          .iter()
+          .filter_map(|(key, value)| {
+            let key = lowercase(key);
+            (key != "style" && names.contains(&*key))
+              .then(|| (self.attributes.valued.contains(&*key).then_some(value), key))
+          })
+          .fold(rustc_hash::FxHasher::default(), |mut state, pair| {
+            pair.hash(&mut state);
+            state
+          })
+      });
       let new = [
         hash.hash_one((tag, attributes.finish())) as u32,
         node.parent.map_or(0, |parent| parent as u32 + 1),
@@ -484,17 +558,18 @@ impl SelectorCache {
             }),
           _ => 0,
         },
+        hash.hash_one((tag, node.attrs.get("id"), above.finish())) as u32,
+        hash.hash_one((tag, node.attrs.get("id"), beside.finish())) as u32,
       ];
       let placed = values[1] != 0;
       debug_assert!(
         fresh || new[1..8] == values[1..8],
         "node {id} changed without a new revision"
       );
-      for (kind, (revision, (old, new))) in revisions
-        .iter_mut()
-        .zip(values.iter_mut().zip(new))
-        .enumerate()
-      {
+      // The place kinds after `NAMED` are kept apart.
+      for (kind, new) in new.into_iter().enumerate() {
+        let kind = if kind > NAMED { SIBLING } else { kind };
+        let (old, revision) = (&mut values[kind], &mut revisions[kind]);
         if *old != new {
           if kind == 4
             && let Some(parent) = node.parent
@@ -614,7 +689,7 @@ impl SelectorCache {
       let mut above = Vec::new();
       // A local result reads no style attribute or own class list, and a new place follows a change
       // of the parent's children.
-      let read = |change: &&u32| !matches!(**change as usize % KINDS, 4 | 6 | 7 | EDGE..);
+      let read = |change: &&u32| !matches!(**change as usize % KINDS, 4 | 6 | 7 | NAMED..);
       let mut kinds = 0;
       for &change in changes.iter().filter(read) {
         kinds |= 1 << (change as usize % KINDS);
@@ -803,6 +878,10 @@ impl SelectorCache {
         .dependencies
         .push(((id * KINDS + kind) as u32, node.revisions[kind]));
     }
+  }
+
+  pub(crate) fn revision(&self, id: usize, kind: usize) -> u32 {
+    self.nodes.get(id).map_or(0, |node| node.revisions[kind])
   }
 
   pub(crate) fn signature(&self, id: usize) -> [u32; KINDS] {

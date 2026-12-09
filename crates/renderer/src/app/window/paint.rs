@@ -413,9 +413,7 @@ impl Window {
         solid.size.height - y * 2.,
       ])
       .intersect(area);
-      // A strip that the mask cut would draw differently in another mask, so such a shadow stays whole.
-      let cut = clip.bounds.intersect(area) != area;
-      if cut || hole.size.width < 64. || hole.size.height < 64. {
+      if hole.size.width < 64. || hole.size.height < 64. {
         self.scene.push(instance);
         continue;
       }
@@ -425,8 +423,13 @@ impl Window {
         Rect::between(point(area.left(), hole.top()), hole.bottom_left()),
         Rect::between(hole.top_right(), point(area.right(), hole.bottom())),
       ] {
-        if !strip.is_empty() {
-          instance.clip = strip.to_array();
+        let part = clip.bounds.intersect(strip);
+        // A strip that the mask cut draws differently in another mask, so a copy of it can't move.
+        if part != strip && !strip.is_empty() {
+          self.scene.cull();
+        }
+        if !part.is_empty() {
+          instance.clip = part.to_array();
           self.scene.push(instance);
         }
       }

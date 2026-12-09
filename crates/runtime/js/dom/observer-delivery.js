@@ -1,18 +1,3 @@
-// Besides the border box, a content box reads its own styles, the width of the parent for percentages and the scroll
-// range for scroll bars. A transformed box measures its layout box anew after each layout.
-const inputs = node => {
-  const id = node._id,
-    i = 4 + id * 8,
-    up = node._m.up?.id,
-    j = 4 + up * 8;
-  if (i >= limit || marks[id] & 128) return 'l' + geometry[2];
-  return (
-    stamps[id] +
-    ':' +
-    (j < limit ? geometry[j + 2] : '') +
-    (marks[id] & 2 ? ':' + geometry[i + 6] + ':' + geometry[i + 7] : '')
-  );
-};
 internal.__omappLayout = () => {
   if (active) {
     observing = true;
@@ -124,8 +109,9 @@ internal.__omappLayout = () => {
 let observedDepth = 0,
   intersectionTask = false,
   resizeSeen = '';
+// As in Chrome, the depth counts the target too, so a removed target is deeper than the start of a frame.
 const depthOf = node => {
-  let depth = 0;
+  let depth = 1;
   for (let rec = node._m.up; rec; rec = rec.up) depth++;
   return depth;
 };
@@ -159,9 +145,42 @@ internal.__omappObserve = first => {
               observer.targets.delete(key);
               continue;
             }
-            const rect = target.getBoundingClientRect(),
-              at = inputs(target);
-            if (previous?.[0] === rect.width && previous[1] === rect.height && previous[2] === at) continue;
+            // Besides the border box, a content box reads its own styles, the width of the parent for percentages
+            // and the scroll range for scroll bars. The mirror has the bounds of a transformed box, so Rust counts a
+            // new layout size of it as a style change. An SVG element measures its bounding box.
+            const id = target._id,
+              i = 4 + id * 8,
+              mark = marks[id],
+              shown = i < limit && !(mark & 16) && (target._placed === version || target.isConnected);
+            let at = -1,
+              across = 0,
+              down = 0,
+              parent = 0,
+              rangeX = 0,
+              rangeY = 0;
+            if (shown) {
+              target._placed = version;
+              const j = 4 + (target._m.up?.id ?? limit) * 8;
+              at = stamps[id] + (mark & 128) * 2;
+              if (!(mark & 128) || target instanceof SVGElement) {
+                across = geometry[i + 2];
+                down = geometry[i + 3];
+              }
+              if (j < limit) parent = geometry[j + 2];
+              if (mark & 2) {
+                rangeX = geometry[i + 6];
+                rangeY = geometry[i + 7];
+              }
+            }
+            if (
+              previous?.[0] === at &&
+              previous[1] === across &&
+              previous[2] === down &&
+              previous[3] === parent &&
+              previous[4] === rangeX &&
+              previous[5] === rangeY
+            )
+              continue;
             let [
                 ,
                 ,
@@ -214,7 +233,7 @@ internal.__omappObserve = first => {
               observer._boxes?.get(target) === 'border-box'
                 ? borderWidth + ':' + borderHeight
                 : width + ':' + height;
-            if (value !== previous?.[3]) {
+            if (value !== previous?.[6]) {
               const depth = depthOf(target);
               if (depth <= observedDepth) {
                 skipped = true;
@@ -234,7 +253,7 @@ internal.__omappObserve = first => {
                 ]
               });
             }
-            observer.targets.set(key, [rect.width, rect.height, at, value]);
+            observer.targets.set(key, [at, across, down, parent, rangeX, rangeY, value]);
           }
           if (entries.length) batches.push([observer, entries]);
         }

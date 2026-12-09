@@ -839,12 +839,13 @@ impl DomBox {
       },
     );
     let scaled = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() > 0.01;
-    mirror.transformed(
-      self.id,
-      scaled(window_bounds.size.width, size.width)
-        || scaled(window_bounds.size.height, size.height)
-        || !self.drawn && (self.transformed || self.style_flags & STYLE_TRANSFORM != 0),
-    );
+    let transformed = scaled(window_bounds.size.width, size.width)
+      || scaled(window_bounds.size.height, size.height)
+      || !self.drawn && (self.transformed || self.style_flags & STYLE_TRANSFORM != 0);
+    mirror.transformed(self.id, transformed);
+    if transformed {
+      mirror.sized(self.id, [size.width, size.height].map(f32::from));
+    }
     let shapes = &mut dom.geometry.shapes;
     if let Some(shape) = shape {
       shapes.insert(self.id, shape);

@@ -77,6 +77,17 @@ impl Instance {
     }
   }
 
+  // A box without borders or corner shapes, or a glyph, without a rounded clip: what `plain_fragment` draws.
+  pub fn plain(&self) -> bool {
+    let zero = |values: &[f32]| values.iter().all(|&value| value == 0.);
+    zero(&self.round_radii[..4])
+      && match self.kind() {
+        BOX => zero(&self.aux) && zero(&self.shape[..2]),
+        GLYPH => true,
+        _ => false,
+      }
+  }
+
   // Where the instance draws, before its clip.
   pub fn area(&self) -> Rect<f32> {
     rect(match self.kind() {

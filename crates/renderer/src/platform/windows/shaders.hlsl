@@ -1,7 +1,7 @@
 // A hand port of gpu/shaders.wgsl. Keep the math, the layouts and the entry points in step with it. naga writes
 // HLSL only for shader model 5.1 and later, with register spaces and a sampler heap, and Direct3D 11 at feature
 // level 10 runs shader model 4. A test of gpu/mod.rs fails when the WGSL changes and this line keeps the old hash.
-// WGSL 1222b8c520bfb288
+// WGSL 88068d9772905ce8
 //
 // Registers, by the WGSL binding they stand for:
 //   b0  globals      group 0 binding 0
@@ -696,6 +696,51 @@ float4 draw_fragment(Varyings v) : SV_Target {
         color = float4(pixel.rgb * alpha, alpha);
     }
     return color * rounded_clip(p, v.rounded, v.rounded_rx, v.rounded_ry, v.shape.zw);
+}
+
+// Boxes without borders or corner shapes, and glyphs, all without a rounded clip: most of what a page draws.
+// This small shader draws them with the result of `draw_fragment`, and much faster on Apple GPUs.
+struct Plain {
+    float4 position : SV_Position;
+    float2 texel : TEXCOORD0;
+    nointerpolation float4 color : TEXCOORD1;
+    nointerpolation uint kind : TEXCOORD2;
+    nointerpolation float4 rect : TEXCOORD3;
+    nointerpolation float4 rx : TEXCOORD4;
+    nointerpolation float4 ry : TEXCOORD5;
+};
+
+Plain plain_vertex(uint index : SV_VertexID, Instance instance) {
+    float2 low = max(instance.rect.xy, instance.clip_box.xy);
+    float2 high = max(low, min(instance.rect.xy + instance.rect.zw, instance.clip_box.xy + instance.clip_box.zw));
+    float2 at = lerp(low, high, strip_corner(index));
+    Plain o;
+    o.position = to_clip_space(at);
+    o.texel = instance.aux.xy + (at - instance.rect.xy) / instance.rect.zw * instance.aux.zw;
+    o.color = target_color(instance.color);
+    o.kind = (uint)instance.info.x;
+    if (o.kind == BOX && all(instance.rx == 0.0)) {
+        o.kind = FILL;
+    }
+    o.rect = instance.rect;
+    o.rx = instance.rx;
+    o.ry = instance.ry;
+    return o;
+}
+
+float4 plain_fragment(Plain v) : SV_Target {
+    float4 color = premultiply(v.color);
+    if (v.kind == FILL) {
+        return color;
+    }
+    if (v.kind == BOX) {
+        float2 p = v.position.xy + globals.viewport.xy;
+        return color * saturate(0.5 - box_distance(p, v.rect, v.rx, v.ry, (float2)0.0));
+    }
+    float coverage = t0.SampleLevel(filtered, v.texel / texture_size(t0), 0.0).r;
+    float ink = dot(v.color.rgb, REC709) * 2.0 - 1.0;
+    coverage = saturate(coverage + coverage * (1.0 - coverage) * ink * globals.text_contrast);
+    return color * coverage;
 }
 
 struct Placed {
