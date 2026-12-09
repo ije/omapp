@@ -7,7 +7,6 @@
       "Read(~/.codex/auth.json)"
     ],
     "ask": [
-      "Bash(git push *)",
       "Bash(npm publish *)",
       "Bash(cargo publish *)",
       "Bash(gh release *)"
