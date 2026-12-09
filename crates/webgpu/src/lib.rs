@@ -1,3 +1,6 @@
+// The crate has the name of its file, libOmaWebGPU.
+#![allow(non_snake_case)]
+
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, de::DeserializeOwned};

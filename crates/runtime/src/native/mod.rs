@@ -11,7 +11,7 @@ pub mod webview;
 
 // Linux loads the system web view from this library, next to the runtime.
 pub fn webview_library(platform: &str) -> Option<&'static str> {
-  (platform == "linux").then_some("libomapp_webview.so")
+  (platform == "linux").then_some("libOmaWebview.so")
 }
 
 use anyhow::{Context, Result, bail, ensure};

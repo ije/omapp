@@ -106,17 +106,17 @@ static BUILTIN: Library = Library {
 
 pub fn library_name(platform: &str) -> &'static str {
   match platform {
-    "macos" => "libomapp_media.dylib",
-    "windows" => "omapp_media.dll",
-    _ => "libomapp_media.so",
+    "macos" => "libOmaMedia.dylib",
+    "windows" => "OmaMedia.dll",
+    _ => "libOmaMedia.so",
   }
 }
 
 pub fn ffmpeg_name(platform: &str) -> &'static str {
   match platform {
-    "macos" => "libffmpeg.dylib",
-    "windows" => "ffmpeg.dll",
-    _ => "libffmpeg.so",
+    "macos" => "libFFmpeg.dylib",
+    "windows" => "FFmpeg.dll",
+    _ => "libFFmpeg.so",
   }
 }
 

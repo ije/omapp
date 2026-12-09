@@ -46,10 +46,10 @@ pub mod render;
 pub mod script;
 pub mod style;
 mod web;
+#[cfg(not(target_os = "linux"))]
+pub(crate) use OmaWebview as webview;
 #[cfg(target_os = "linux")]
 pub(crate) use native::webview;
-#[cfg(not(target_os = "linux"))]
-pub(crate) use omapp_webview as webview;
 pub use render::media::{gpu, player, terminal};
 pub use web::download;
 // The DOM operations of page scripts, which tests drive directly.

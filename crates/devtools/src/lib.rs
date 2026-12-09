@@ -1,3 +1,6 @@
+// The crate has the name of its file, libOmaDevtools.
+#![allow(non_snake_case)]
+
 mod hud;
 mod mcp;
 

@@ -21,7 +21,7 @@ extern "C" fn Bun__AOT__offsetInCode(_address: *const std::ffi::c_void) -> i64 {
     -1
 }
 
-// Emit Bun's AOT IR without starting its engine. libJavaScriptCoreCompiler.dylib compiles these bytes.
+// Emit Bun's AOT IR without starting its engine. libJavaScriptCoreAOTCompiler.dylib compiles these bytes.
 fn front_end(directory: &[u8], entries: &[&[u8]]) -> Result<Vec<u8>, String> {
     let options = AotOptions {
         omits_builtin_modules: true,

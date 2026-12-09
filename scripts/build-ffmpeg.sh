@@ -119,12 +119,12 @@ libs=$(sed -n 's/^EXTRALIBS[^=]*=//p' "$config")
 case "$system" in
   macos)
     printf '%s\n' "${symbols[@]}" > "$build/exports"
-    link=(-dynamiclib -install_name @loader_path/libffmpeg.dylib -Wl,-dead_strip,-dead_strip_dylibs,-x
-      -Wl,-exported_symbols_list,"$build/exports" -o "$lib/libffmpeg.dylib")
+    link=(-dynamiclib -install_name @loader_path/libFFmpeg.dylib -Wl,-dead_strip,-dead_strip_dylibs,-x
+      -Wl,-exported_symbols_list,"$build/exports" -o "$lib/libFFmpeg.dylib")
     ;;
   windows)
     { printf 'EXPORTS\n'; printf '%s\n' "${symbols[@]}"; } > "$build/exports.def"
-    link=("$build/exports.def" -shared -static-libgcc -s -Wl,--out-implib,"$lib/ffmpeg.lib" -o "$lib/ffmpeg.dll")
+    link=("$build/exports.def" -shared -static-libgcc -s -Wl,--out-implib,"$lib/FFmpeg.lib" -o "$lib/FFmpeg.dll")
     ;;
   linux)
     # libva.c takes the place of libva, which the library must not need to load.
@@ -134,8 +134,8 @@ case "$system" in
     objects+=("$build/libva.o")
     libs=$(sed -E 's/(^| )-lva(-drm)?( |$)/ /g; s/(^| )-lva(-drm)?( |$)/ /g' <<< "$libs")
     { printf '{ global:\n'; printf '%s;\n' "${symbols[@]}"; printf 'local: *; };\n'; } > "$build/exports"
-    link=(-shared -s -Wl,-soname,libffmpeg.so -Wl,-Bsymbolic -Wl,--gc-sections
-      -Wl,--version-script="$build/exports" -o "$lib/libffmpeg.so")
+    link=(-shared -s -Wl,-soname,libFFmpeg.so -Wl,-Bsymbolic -Wl,--gc-sections
+      -Wl,--version-script="$build/exports" -o "$lib/libFFmpeg.so")
     ;;
 esac
 "$cc" $(sed -n 's/^LDFLAGS=//p' "$config") "${link[@]}" "${symbols[@]/#/-Wl,-u,}" \

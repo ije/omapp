@@ -13,9 +13,9 @@ fn main() {
   println!("cargo:rerun-if-changed={}", ffmpeg.display());
   let lib = ffmpeg.join("lib");
   let name = match os.as_str() {
-    "macos" => "libffmpeg.dylib",
-    "windows" => "ffmpeg.dll",
-    _ => "libffmpeg.so",
+    "macos" => "libFFmpeg.dylib",
+    "windows" => "FFmpeg.dll",
+    _ => "libFFmpeg.so",
   };
   if !lib.join(name).is_file() {
     println!(
@@ -36,11 +36,11 @@ fn main() {
   if msvc {
     link(out.join("omapp_ffmpeg.lib").display().to_string());
     link(format!("/LIBPATH:{}", lib.display()));
-    link("ffmpeg.lib".to_owned());
+    link("FFmpeg.lib".to_owned());
   } else {
     link(out.join("libomapp_ffmpeg.a").display().to_string());
     link(format!("-L{}", lib.display()));
-    link("-lffmpeg".to_owned());
+    link("-lFFmpeg".to_owned());
   }
   if os == "linux" {
     link("-Wl,-rpath,$ORIGIN".to_owned());

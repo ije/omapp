@@ -296,7 +296,7 @@ if ((aot)); then
     cmake --build "$build" --target JavaScriptCore --parallel "$jobs"
   done
   if [[ $system == macos ]]; then
-    name=libJavaScriptCoreCompiler.dylib
+    name=libJavaScriptCoreAOTCompiler.dylib
     cp -p "$output/build-compiler/lib/JavaScriptCore.framework/JavaScriptCore" "$output/.$name"
     install_name_tool -id "@rpath/$name" "$output/.$name"
     xcrun strip -x "$output/.$name"
@@ -308,7 +308,7 @@ if ((aot)); then
       "$build/lib/libJavaScriptCore.a" "$build/lib/libWTF.a" "$build/lib/libbmalloc.a" -licucore -lobjc
     mv -f "$output/.$name" "$output/$name"
   else
-    name=libJavaScriptCoreCompiler.so
+    name=libJavaScriptCoreAOTCompiler.so
     cp -p "$output/build-compiler/lib/libJavaScriptCore.so" "$output/.$name"
     strip --strip-unneeded "$output/.$name"
     mv -f "$output/.$name" "$output/$name"
@@ -317,8 +317,8 @@ if ((aot)); then
     strip --strip-unneeded "$output/.$name"
     mv -f "$output/.$name" "$output/$name"
     for symbol in JSCompileAOT JSGetAOTCompilerRevision; do
-      nm -D --defined-only "$output/libJavaScriptCoreCompiler.so" | awk '{ print $NF }' | grep -qx "$symbol" || {
-        printf '%s\n' "libJavaScriptCoreCompiler.so does not export $symbol" >&2
+      nm -D --defined-only "$output/libJavaScriptCoreAOTCompiler.so" | awk '{ print $NF }' | grep -qx "$symbol" || {
+        printf '%s\n' "libJavaScriptCoreAOTCompiler.so does not export $symbol" >&2
         exit 1
       }
     done
@@ -338,13 +338,13 @@ if ((aot)); then
   (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
     --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
   if [[ $system == macos ]]; then
-    name=libomapp_aot.dylib
+    name=libOmaAOTFrontend.dylib
     xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
       -Wl,-dead_strip -Wl,-x -Wl,-S -Wl,-exported_symbol,_omapp_aot_front_end -Wl,-exported_symbol,_omapp_aot_free \
       -Wl,-exported_symbol,_omapp_aot_revision \
       "$bun_source/target/release/libomapp_aot.a" -liconv -lc -lm
   else
-    name=libomapp_aot.so
+    name=libOmaAOTFrontend.so
     # -u pulls the archive members that define the exports. --gc-sections then drops the rest, with their references
     # to Bun's C++ code: the version script hides their exports.
     version_script=$output/build-aot/omapp-aot.version

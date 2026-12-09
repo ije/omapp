@@ -86,15 +86,15 @@ struct Library {
 
 pub fn library_name(platform: &str) -> Option<&'static str> {
   match platform {
-    "macos" => Some("libomapp_webgpu.dylib"),
-    "windows" => Some("omapp_webgpu.dll"),
+    "macos" => Some("libOmaWebGPU.dylib"),
+    "windows" => Some("OmaWebGPU.dll"),
     _ => None,
   }
 }
 
 #[cfg(target_os = "linux")]
 fn load() -> Result<Library> {
-  use omapp_webgpu as webgpu;
+  use OmaWebGPU as webgpu;
   Ok(Library {
     new: webgpu::omapp_webgpu_new,
     free: webgpu::omapp_webgpu_free,

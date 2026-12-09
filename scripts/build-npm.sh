@@ -59,16 +59,16 @@ process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace
 
 bin=packages/omapp-$os-$cpu/bin
-files=("omapp$exe" "omapp-runtime$exe" "${lib}omapp_media$ext" "${lib}ffmpeg$ext" FFmpeg.LICENSE "${lib}omapp_devtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
+files=("omapp$exe" "omapp-runtime$exe" "${lib}OmaMedia$ext" "${lib}FFmpeg$ext" FFmpeg.LICENSE "${lib}OmaDevtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
 jsc=target/bun-jsc/$system-$arch
 jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 # Linux links WebGPU into the runtime.
-[[ $os != linux ]] && files+=("${lib}omapp_webgpu$ext")
+[[ $os != linux ]] && files+=("${lib}OmaWebGPU$ext")
 # Linux loads the system web view from its own library.
-[[ $os == linux ]] && files+=(libomapp_webview.so)
+[[ $os == linux ]] && files+=(libOmaWebview.so)
 # build-jsc.sh --aot writes these.
-[[ $os-$cpu == darwin-arm64 ]] && jscs+=(libJavaScriptCoreAOT.dylib libJavaScriptCoreCompiler.dylib libomapp_aot.dylib)
-[[ $os == linux ]] && jscs+=(libJavaScriptCoreAOT.so libJavaScriptCoreCompiler.so libomapp_aot.so)
+[[ $os-$cpu == darwin-arm64 ]] && jscs+=(libJavaScriptCoreAOT.dylib libJavaScriptCoreAOTCompiler.dylib libOmaAOTFrontend.dylib)
+[[ $os == linux ]] && jscs+=(libJavaScriptCoreAOT.so libJavaScriptCoreAOTCompiler.so libOmaAOTFrontend.so)
 rm -rf "$bin"
 mkdir -p "$bin"
 for file in "${files[@]}"; do cp "target/release/$file" "$bin/"; done

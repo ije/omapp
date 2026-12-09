@@ -1,4 +1,4 @@
-// The system web view of Linux, from libomapp_webview.so. It loads on the first browser, so apps without one
+// The system web view of Linux, from libOmaWebview.so. It loads on the first browser, so apps without one
 // never load GTK, WebKitGTK and GStreamer.
 use anyhow::{Context, Result, anyhow, bail};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};

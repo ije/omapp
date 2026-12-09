@@ -32,17 +32,17 @@ pub fn engine_library(platform: &str) -> &'static str {
 
 pub fn compiler_library(platform: &str) -> &'static str {
   if platform == "linux" {
-    "libJavaScriptCoreCompiler.so"
+    "libJavaScriptCoreAOTCompiler.so"
   } else {
-    "libJavaScriptCoreCompiler.dylib"
+    "libJavaScriptCoreAOTCompiler.dylib"
   }
 }
 
 pub fn front_end_library(platform: &str) -> &'static str {
   if platform == "linux" {
-    "libomapp_aot.so"
+    "libOmaAOTFrontend.so"
   } else {
-    "libomapp_aot.dylib"
+    "libOmaAOTFrontend.dylib"
   }
 }
 

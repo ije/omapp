@@ -1,4 +1,4 @@
-// The C ABI of libomapp_webview.so. The Linux runtime loads it on the first system web view, so apps without
+// The C ABI of libOmaWebview.so. The Linux runtime loads it on the first system web view, so apps without
 // web views never load GTK and WebKitGTK.
 use crate::{Browser, wry};
 use raw_window_handle::{RawWindowHandle, XlibWindowHandle};

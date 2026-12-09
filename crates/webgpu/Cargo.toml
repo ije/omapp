@@ -6,6 +6,8 @@ license.workspace = true
 
 # Linux links the rlib, because the renderer already uses wgpu there.
 [lib]
+# The file name of the shared library: libOmaWebGPU.dylib or OmaWebGPU.dll.
+name = "OmaWebGPU"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

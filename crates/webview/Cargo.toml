@@ -6,6 +6,8 @@ license.workspace = true
 
 # Linux loads the cdylib on the first system web view, so apps without one never load GTK.
 [lib]
+# The file name of the shared library: libOmaWebview.so.
+name = "OmaWebview"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

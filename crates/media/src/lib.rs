@@ -1,3 +1,6 @@
+// The crate has the name of its file, libOmaMedia.
+#![allow(non_snake_case)]
+
 use std::{
   collections::{HashMap, VecDeque},
   ffi::{c_char, c_int, c_void},

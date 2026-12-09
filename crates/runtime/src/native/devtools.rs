@@ -15,7 +15,7 @@ pub(crate) fn load() -> Result<&'static libloading::Library> {
   if let Some(library) = LOADED.get() {
     return Ok(library);
   }
-  let name = libloading::library_filename("omapp_devtools");
+  let name = libloading::library_filename("OmaDevtools");
   let library = crate::native::library::load(
     &name.to_string_lossy(),
     "developer tools",
@@ -40,7 +40,7 @@ pub(crate) fn text(agent: bool) -> Result<&'static str> {
 // The reply, ok, JSON value or error text, and an optional PNG.
 pub(crate) type Done = extern "C" fn(*mut c_void, bool, *const u8, usize, *const u8, usize);
 
-// The functions that the MCP server of the library calls. Match `omapp_devtools::mcp::Host`.
+// The functions that the MCP server of the library calls. Match `mcp::Host` of the library.
 #[repr(C)]
 pub(crate) struct Host {
   pub(crate) connect: extern "C" fn(usize) -> i32,

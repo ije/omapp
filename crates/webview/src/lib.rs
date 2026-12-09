@@ -1,3 +1,6 @@
+// The crate has the name of its file, libOmaWebview.
+#![allow(non_snake_case)]
+
 #[cfg(target_os = "linux")]
 pub mod abi;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
