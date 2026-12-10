@@ -436,6 +436,7 @@ pub(super) fn finish(
       }
     },
     margin: placed_margin,
+    auto: css::properties::MARGIN.map(|prop| style.get(prop) == Some("auto")),
     shared: (style::role(styles, id) == style::CELL && reader.inputs().collapsed(id))
       .then(|| borders.map(|width| width / 2.)),
     boxless: matches!(node.tag.as_str(), "option" | "optgroup") && reader.inputs().boxless(id),

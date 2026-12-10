@@ -4971,3 +4971,33 @@ fn old_webkit_boxes_lay_out_like_chrome() {
   }
   assert!(text.contains("RECTS"));
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn absolute_boxes_center_with_auto_margins_in_the_root_and_ancestors() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const values = await run(`[innerWidth, innerHeight, ...['a', 'b', 'c', 'd'].flatMap(id => {
+        const box = document.getElementById(id).getBoundingClientRect();
+        return [box.x, box.y, box.right];
+      })].map(Math.round).join()`);
+      // The window is 400 px wide, and its title bar takes some of its 300 px height. The dialog is as wide as its
+      // content, so its two sides are the same distance from the window sides.
+      const [width, height, ...rest] = values.split(',').map(Number);
+      const [dx, dy, dright] = rest.slice(9);
+      if (rest.slice(0, 9).join() !== `150,${Math.round((height - 50) / 2)},250,168,48,248,88,38,158` ||
+          width !== 400 || Math.abs(dx + dright - width) > 1 || dy !== 208)
+        fail(values);
+    "#,
+    &[(
+      "page.html",
+      "<style>body{margin:8px}.c{position:absolute;margin:auto;width:100px;height:50px}</style>\
+       <div id=a class=c style='left:0;right:0;top:0;bottom:0'></div>\
+       <div style='position:relative;margin-left:50px;width:300px;height:200px'><div style='margin-left:10px'>\
+       <div id=b class=c style='left:0;right:0;top:40px;width:80px'></div>\
+       <div id=c class=c style='left:0;right:200px;top:30px;margin-left:30px;width:auto'></div></div></div>\
+       <dialog open id=d>hi</dialog>",
+    )],
+  );
+}

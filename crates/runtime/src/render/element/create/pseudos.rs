@@ -802,6 +802,7 @@ pub(super) fn pseudo_elements(
             sized: sized.then_some(size),
             inset,
             margin: pseudo_margin,
+            auto: css::properties::MARGIN.map(|prop| pseudo.get(prop) == Some("auto")),
             rtl: reader.inputs().rtl(
               id,
               if container == usize::MAX {

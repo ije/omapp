@@ -555,6 +555,7 @@ pub(crate) struct Contained {
   pub(crate) sized: Option<[f32; 2]>,
   pub(crate) inset: [Option<f32>; 4],
   pub(crate) margin: [f32; 4],
+  pub(crate) auto: [bool; 4],
   // The containing block is right-to-left, so `right` wins over `left`.
   pub(crate) rtl: bool,
 }
@@ -586,20 +587,8 @@ impl Contained {
 
   // The move that places `bounds` by the insets in the padding box `block`.
   fn offset(&self, block: Rect<Pixels>, bounds: Rect<Pixels>) -> Point<Pixels> {
-    let [top, right, bottom, left] = self.inset;
-    let [margin_top, margin_right, margin_bottom, margin_left] = self.margin.map(px);
-    let mut shift = point(px(0.), px(0.));
-    if let Some(right) = right.filter(|_| self.rtl || left.is_none()) {
-      shift.x = block.right() - px(right) - margin_right - bounds.right();
-    } else if let Some(left) = left {
-      shift.x = block.left() + px(left) + margin_left - bounds.left();
-    }
-    if let Some(top) = top {
-      shift.y = block.top() + px(top) + margin_top - bounds.top();
-    } else if let Some(bottom) = bottom {
-      shift.y = block.bottom() - px(bottom) - margin_bottom - bounds.bottom();
-    }
-    shift
+    let [x, y] = place(block, bounds, self.inset, self.margin, self.auto, self.rtl);
+    point(x.unwrap_or_default(), y.unwrap_or_default())
   }
 
   // The move that places `bounds` by the insets in the padding box of the containing block.
@@ -634,6 +623,61 @@ impl Contained {
     }
     self.offset(block, bounds)
   }
+}
+
+// The move on each axis that places `bounds` by its insets and margins in `block`. Auto margins share the free
+// space of an axis with both insets.
+fn place(
+  block: Rect<Pixels>,
+  bounds: Rect<Pixels>,
+  inset: [Option<f32>; 4],
+  margin: [f32; 4],
+  auto: [bool; 4],
+  rtl: bool,
+) -> [Option<Pixels>; 2] {
+  let margin =
+    std::array::from_fn::<_, 4, _>(|side| px(if auto[side] { 0. } else { margin[side] }));
+  std::array::from_fn(|axis| {
+    let [start, end] = [[3, 1], [0, 2]][axis];
+    let [low, high, size, at] = match axis {
+      0 => [
+        block.left(),
+        block.right(),
+        bounds.size.width,
+        bounds.left(),
+      ],
+      _ => [
+        block.top(),
+        block.bottom(),
+        bounds.size.height,
+        bounds.top(),
+      ],
+    };
+    let to = match (inset[start], inset[end]) {
+      (Some(first), Some(last)) if auto[start] || auto[end] => {
+        let free = high - low - px(first + last) - size - margin[start] - margin[end];
+        low
+          + px(first)
+          + match (auto[start], auto[end]) {
+            // An axis that overflows keeps its start margin at zero, or its end margin in a right-to-left block.
+            (true, true) if axis == 0 && free < px(0.) => {
+              if rtl {
+                free
+              } else {
+                px(0.)
+              }
+            }
+            (true, true) => free / 2.,
+            (true, false) => free,
+            _ => margin[start],
+          }
+      }
+      (Some(first), last) if axis == 1 || !rtl || last.is_none() => low + px(first) + margin[start],
+      (_, Some(last)) => high - px(last) - margin[end] - size,
+      (_, None) => return None,
+    };
+    Some(to - at)
+  })
 }
 
 // A box at its static place moves only with the scrolls of its containing block and outside it.
@@ -738,6 +782,7 @@ pub(crate) struct DomBox {
   // The padding and borders of each axis, or NaN for the ones of layout.
   pub(crate) sides: [f32; 2],
   pub(crate) margin: [f32; 4],
+  pub(crate) auto: [bool; 4],
   pub(crate) parts: Option<Rc<Parts>>,
   pub(crate) shared: Option<[f32; 4]>,
   pub(crate) leading: Option<[f32; 3]>,
@@ -1114,6 +1159,7 @@ impl DomBox {
       sized: self.sized,
       inset,
       margin: self.margin,
+      auto: self.auto,
       rtl: self.rtl,
     })
   }
@@ -1247,44 +1293,10 @@ impl Hooks for DomBox {
         viewport.width -= room.left + room.right;
         viewport.height -= room.top + room.bottom;
       }
-      for axis in 0..2 {
-        let [start, end] = if axis == 0 { [3, 1] } else { [0, 2] };
-        let auto = |side: usize| self.style.get(css::properties::MARGIN[side]) == Some("auto");
-        let margin = |side: usize| {
-          if auto(side) {
-            px(0.)
-          } else {
-            px(self.margin[side])
-          }
-        };
-        let [extent, origin, size] = if axis == 0 {
-          [viewport.width, bounds.left(), bounds.size.width]
-        } else {
-          [viewport.height, bounds.top(), bounds.size.height]
-        };
-        let at = match (inset[start], inset[end]) {
-          (Some(first), Some(last)) if auto(start) || auto(end) => {
-            let free = extent - px(first + last) - size - margin(start) - margin(end);
-            px(first)
-              + match (auto(start), auto(end)) {
-                (true, true) if axis == 0 => (free / 2.).max(px(0.)),
-                (true, true) => free / 2.,
-                (true, false) => free,
-                _ => margin(start),
-              }
-          }
-          (Some(first), last) if axis == 1 || !self.rtl || last.is_none() => {
-            px(first) + margin(start)
-          }
-          (_, Some(last)) => extent - px(last) - margin(end) - size,
-          (_, None) => continue,
-        };
-        if axis == 0 {
-          offset.x = at - origin;
-        } else {
-          offset.y = at - origin;
-        }
-      }
+      let block = Rect::new(Point::default(), viewport);
+      let [x, y] = place(block, bounds, inset, self.margin, self.auto, self.rtl);
+      offset.x = x.unwrap_or(offset.x);
+      offset.y = y.unwrap_or(offset.y);
       bounds.origin = exact.origin + offset;
     }
     if self.style_flags & STYLE_FIXED != 0 {
