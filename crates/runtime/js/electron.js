@@ -42,9 +42,9 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
   const handlers = new Map();
   const protocol = Object.freeze({
     registerSchemesAsPrivileged(schemes) { if (ready()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready'); for (const { scheme } of schemes) if (typeof scheme !== 'string') throw new TypeError('Expected a scheme'); },
-    handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); },
-    unhandle(scheme) { if (!handlers.delete(scheme)) throw new Error(`Failed to unregister protocol: ${scheme}`); },
-    isProtocolHandled: scheme => handlers.has(scheme),
+    handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); scheme = String(scheme).toLowerCase(); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); },
+    unhandle(scheme) { if (!handlers.delete(String(scheme).toLowerCase())) throw new Error(`Failed to unregister protocol: ${scheme}`); },
+    isProtocolHandled: scheme => handlers.has(String(scheme).toLowerCase()),
   });
   const handled = input => { const url = typeof input === 'string' ? input : input?.url ?? String(input), scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase(); return scheme ? handlers.get(scheme) : undefined; };
 

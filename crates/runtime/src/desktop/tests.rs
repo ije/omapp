@@ -1234,3 +1234,15 @@ fn uncaught_exceptions_of_main_log_and_go_on() {
   }
   assert!(!desktop.quit && desktop.link.exit_code() == 0);
 }
+
+#[test]
+fn protocol_schemes_match_in_any_case() {
+  let mut desktop = app(
+    "__omapp.protocol.handle('MyApp', () => new Response('hi')); __omapp.net.fetch('myapp://x').then(r => r.text()).then(t => globalThis.got = t + ':' + __omapp.protocol.isProtocolHandled('MYAPP'))",
+    &[],
+    std::path::PathBuf::new(),
+  );
+  desktop.js().tick().unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(desktop.js().eval("got", "test").unwrap(), "hi:true");
+}
