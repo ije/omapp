@@ -200,6 +200,8 @@ pub struct JavaScriptCore {
   page_ticks: std::cell::Cell<u32>,
   inspectable: unsafe extern "C" fn(Ptr, bool),
   pub(crate) extra_memory: unsafe extern "C" fn(Ptr, usize),
+  // Native bytes that `add_memory` reported since its last synchronous GC.
+  reported: std::cell::Cell<usize>,
   // An older library has no such functions. Buffers are then copied, and shared buffers can't be sent.
   contents: payload::Contents,
   terminate: unsafe extern "C" fn(Ptr),
@@ -508,6 +510,7 @@ impl JavaScriptCore {
         run_deferred: *library.get(b"JSContextGroupRunDeferredWork\0")?,
         wait_delay: *library.get(b"JSContextGroupWaitDelay\0")?,
         deferred_waker: Default::default(),
+        reported: Default::default(),
         chunks: Default::default(),
         contents: payload::Contents {
           take: *library.get(b"JSObjectTakeContents\0")?,

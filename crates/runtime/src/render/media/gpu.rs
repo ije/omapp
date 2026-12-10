@@ -348,6 +348,7 @@ mod tests {
       engine.tick().unwrap();
       peak = peak.max(stats(&host, "resources"));
     }
-    assert!(peak < 100, "{peak} unreachable buffers stayed alive");
+    // A full GC comes at the latest after 512 MB of reports, 32 of these buffers, also when the machine is busy.
+    assert!(peak <= 40, "{peak} unreachable buffers stayed alive");
   }
 }

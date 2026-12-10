@@ -427,6 +427,14 @@ impl JavaScriptCore {
   // Native memory that wrappers of the context hold, so GC starts sooner.
   pub(crate) fn add_memory(&self, ctx: Ptr, bytes: usize) {
     unsafe { (self.extra_memory)(ctx, bytes) };
+    // Warning: JSC collects on helper threads, so a script that makes native memory fast can outrun the GC that the
+    // report starts, more so on a busy machine. Like browsers do for large native memory, wait for a full GC then.
+    let reported = self.reported.get() + bytes;
+    let full = reported >= 512 << 20;
+    self.reported.set(if full { 0 } else { reported });
+    if full {
+      unsafe { (self.garbage_collect)(ctx) };
+    }
   }
 
   #[cfg(test)]
