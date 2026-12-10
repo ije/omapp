@@ -83,13 +83,18 @@ Options:
                                     Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
   --analyze                         Print the size of each module, script, page and asset in the bundle.
+  --dmg                             Also write <productName>.dmg of a macOS app, with hdiutil.
+  --notarize <keychain profile>     Notarize a macOS app with notarytool and staple the ticket to it. The profile is
+                                    one of xcrun notarytool store-credentials. Needs a signing identity.
   -h, --help                        Show this help.
 
 Environment:
   OMAPP_RUNTIME      A runtime executable for the target, in place of the npm package of the target.
   OMAPP_NPM_REGISTRY The npm registry of the runtime packages. Default npm_config_registry, else npmjs.org.
   OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.
-  OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.",
+  OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.
+  CSC_NAME           The identity that signs a macOS app, when package.json has no mac.identity. Default -, an
+                     ad-hoc signature.",
     "init" => "Usage: omapp init <directory> [options]
 
 Create an app in a new or empty directory from a template.
@@ -181,6 +186,8 @@ The npm package also installs this command as oma.",
   let mut aot = false;
   let mut sourcemap = false;
   let mut analyze = false;
+  let mut dmg = false;
+  let mut notarize = None;
   let mut watch = false;
   let mut devtools = false;
   let mut mcp = false;
@@ -209,6 +216,10 @@ The npm package also installs this command as oma.",
       "--aot" if command == "build" => aot = true,
       "--sourcemap" if command == "build" => sourcemap = true,
       "--analyze" if command == "build" => analyze = true,
+      "--dmg" if command == "build" => dmg = true,
+      "--notarize" if command == "build" => {
+        notarize = Some(args.next().context("Expected a keychain profile")?)
+      }
       "--out-dir" if command == "build" => {
         out = Some(std::path::absolute(
           args.next().context("Expected output directory")?,
@@ -321,6 +332,10 @@ The npm package also installs this command as oma.",
         out != root && !entry.starts_with(&out),
         "Output must be separate from source files"
       );
+      ensure!(
+        target.platform == "macos" || !dmg && notarize.is_none(),
+        "--dmg and --notarize are for macOS apps"
+      );
       commands::build::run(
         &entry,
         &out,
@@ -330,8 +345,11 @@ The npm package also installs this command as oma.",
         aot,
         sourcemap,
         analyze,
-      )
-      .map(|_| 0)
+      )?;
+      if target.platform == "macos" {
+        packaging::sign_mac(&out, root, dmg, notarize.as_deref())?;
+      }
+      Ok(0)
     }
     _ => unreachable!(),
   }

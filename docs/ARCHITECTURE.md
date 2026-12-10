@@ -369,10 +369,15 @@ With `--watch`:
 - `version` is a semantic version, like `1.2.3` or `1.0.0-beta.1+42`. `app.getVersion()` returns all of it.
 - `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
 - `files` lists app files that ship beside the bundle, with the meaning that npm gives it: globs, folders with all their contents, and `!` to exclude. The last item that matches a path wins. `node_modules`, `.git` and the output folder never ship.
-- `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`.
+- `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`. `identity` is the signing identity, `hardenedRuntime` (default `true`) and `entitlements`, a `.plist` file, apply to a real identity.
 - `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
 
 `omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.
+
+On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in `Contents/Frameworks` and `Contents/Resources`, like the libraries and the `.node` and `.dylib` files of native addons, then the app. The identity is `mac.identity`, else the `CSC_NAME` variable, else `-`, an ad-hoc signature, which Apple silicon needs to run the app. A real identity also gets a secure timestamp and the hardened runtime, with the JIT entitlement that JavaScriptCore needs and no library validation, unless `mac.entitlements` names another file. If an ad-hoc signature fails, the build warns and keeps the signatures of the linker. On other systems, the build can't sign the app and warns. `Contents/Frameworks` of a signed app holds only code, so the library licenses are in `Contents/Resources`.
+
+- `--dmg` also writes `<productName>.dmg` with `hdiutil`, with the app and a link to `/Applications`. A real identity signs it too.
+- `--notarize <profile>` sends the signed app to Apple with `xcrun notarytool submit --keychain-profile <profile> --wait`, and staples the ticket to the app with `xcrun stapler staple`. The profile comes from `xcrun notarytool store-credentials`. It needs a real identity.
 
 `CFBundleShortVersionString` and `CFBundleVersion` are the `version` without its prerelease or build suffix. The build writes no archive of the app. Only a build on Windows for macOS or Linux also writes `<productName>.zip`, because a Windows folder can't keep the executable mode.
 

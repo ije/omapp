@@ -195,7 +195,12 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
       };
       assert_eq!(fs::read(out.join(library)).unwrap(), native);
       assert_eq!(
-        fs::read(out.join(library).with_file_name("JavaScriptCore.LICENSE")).unwrap(),
+        fs::read(if platform == "macos" {
+          out.join("Tea App.app/Contents/Resources/JavaScriptCore.LICENSE")
+        } else {
+          out.join(library).with_file_name("JavaScriptCore.LICENSE")
+        })
+        .unwrap(),
         b"engine license"
       );
       assert_eq!(
@@ -597,4 +602,64 @@ fn builds_the_rust_example_with_cargo() {
   let bundle = omapp_runtime::bundle::read(&out).unwrap();
   assert!(bundle.main.is_none());
   assert!(bundle.pages.contains_key("index.html") || bundle.files.contains_key("index.html"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn signs_mac_apps_ad_hoc_with_nested_code_and_writes_a_dmg() {
+  let dir = tempfile::tempdir().unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(&entry, "console.log(1);").unwrap();
+  fs::write(
+    dir.path().join("package.json"),
+    r#"{"name":"tea","productName":"Tea","files":["helper"]}"#,
+  )
+  .unwrap();
+  // Real Mach-O files, which codesign can sign.
+  let runtime = dir.path().join("runtime");
+  fs::copy("/usr/bin/true", &runtime).unwrap();
+  fs::copy("/usr/bin/true", dir.path().join("helper")).unwrap();
+  fs::write(dir.path().join("JavaScriptCore.LICENSE"), "engine license").unwrap();
+  let result = omapp(&entry, &runtime).arg("--dmg").output().unwrap();
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  let out = dir.path().join("dist");
+  let app = out.join("Tea.app");
+  let verify = Command::new("codesign")
+    .args(["--verify", "--strict", "--deep"])
+    .arg(&app)
+    .output()
+    .unwrap();
+  assert!(
+    verify.status.success(),
+    "{}",
+    String::from_utf8_lossy(&verify.stderr)
+  );
+  for path in [
+    app.clone(),
+    app.join("Contents/Resources/helper"),
+    app.join("Contents/Frameworks/libJavaScriptCore.dylib"),
+  ] {
+    let details = Command::new("codesign")
+      .arg("-dv")
+      .arg(&path)
+      .output()
+      .unwrap();
+    assert!(
+      String::from_utf8_lossy(&details.stderr).contains("Signature=adhoc"),
+      "{}: {}",
+      path.display(),
+      String::from_utf8_lossy(&details.stderr)
+    );
+  }
+  assert!(out.join("Tea.dmg").is_file());
+  let result = omapp(&entry, &runtime)
+    .args(["--notarize", "profile"])
+    .output()
+    .unwrap();
+  assert!(!result.status.success());
+  assert!(String::from_utf8_lossy(&result.stderr).contains("needs a signing identity"));
 }

@@ -378,7 +378,12 @@ pub fn package_app(
     if let Some(context) = context {
       target.validate_binary(source).context(*context)?;
     }
-    let destination = libraries.join(name);
+    // `Contents/Frameworks` of a signed app holds only code, so the licenses go to `Contents/Resources`.
+    let destination = if name.ends_with(".LICENSE") {
+      assets.join(name)
+    } else {
+      libraries.join(name)
+    };
     ensure!(!destination.exists(), "{name} conflicts with a build file");
     bytes += fs::copy(source, destination)? as usize;
   }
@@ -489,6 +494,190 @@ pub fn package_app(
     return Err(error.into());
   }
   Ok(bytes)
+}
+
+// Signs a macOS app with `codesign`: each Mach-O file in it first, then the app. The identity is `mac.identity` of
+// package.json, else `CSC_NAME`, else `-` for an ad-hoc signature, which Apple silicon needs to run the app. A real
+// identity also gets the hardened runtime, unless `mac.hardenedRuntime` is false, and a secure timestamp. With
+// `notarize`, a keychain profile of `notarytool store-credentials`, Apple notarizes the app and `stapler` staples the
+// ticket to it. With `dmg`, the build also writes `<productName>.dmg` with `hdiutil`.
+pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> Result<()> {
+  let app = fs::read_dir(out)?
+    .flatten()
+    .map(|entry| entry.path())
+    .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+    .context("Missing the app of the build")?;
+  let manifest = root
+    .ancestors()
+    .map(|directory| directory.join("package.json"))
+    .find(|path| path.is_file());
+  let package: serde_json::Value = match &manifest {
+    Some(manifest) => serde_json::from_str(&fs::read_to_string(manifest)?)?,
+    None => serde_json::Value::Null,
+  };
+  let mac = &package["mac"];
+  let identity = match mac.get("identity") {
+    Some(identity) => identity
+      .as_str()
+      .context("package.json mac.identity must be a string")?
+      .to_owned(),
+    None => std::env::var("CSC_NAME").unwrap_or_else(|_| "-".into()),
+  };
+  let adhoc = identity == "-";
+  ensure!(
+    notarize.is_none() || !adhoc,
+    "--notarize needs a signing identity in package.json mac.identity or CSC_NAME"
+  );
+  if !cfg!(target_os = "macos") {
+    ensure!(
+      adhoc && !dmg,
+      "Signing and --dmg need a macOS build machine, with codesign and hdiutil"
+    );
+    eprintln!("omapp: warning: the app is not signed: codesign runs only on macOS");
+    return Ok(());
+  }
+  let run = |command: &mut std::process::Command| -> Result<()> {
+    let output = command
+      .output()
+      .with_context(|| format!("Cannot run {command:?}"))?;
+    ensure!(
+      output.status.success(),
+      "{command:?} failed: {}",
+      String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+  };
+  let sign = |path: &Path, entitlements: Option<&Path>| -> Result<()> {
+    let mut command = std::process::Command::new("codesign");
+    command.args(["--force", "--sign", &identity]);
+    if !adhoc {
+      command.arg("--timestamp");
+      if mac["hardenedRuntime"] != false {
+        command.args(["--options", "runtime"]);
+      }
+    }
+    if let Some(entitlements) = entitlements {
+      command.arg("--entitlements").arg(entitlements);
+    }
+    run(command.arg(path))
+  };
+  // Nested code must be signed before the code that contains it, so the deepest files go first.
+  let mut nested = Vec::new();
+  let mut folders = vec![
+    app.join("Contents/Frameworks"),
+    app.join("Contents/Resources"),
+  ];
+  while let Some(folder) = folders.pop() {
+    for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+      let path = entry.path();
+      let kind = entry.file_type()?;
+      if kind.is_dir() {
+        folders.push(path);
+      } else if kind.is_file() {
+        let mut magic = [0; 4];
+        if std::io::Read::read_exact(&mut fs::File::open(&path)?, &mut magic).is_ok()
+          && matches!(
+            u32::from_be_bytes(magic),
+            0xfeed_facf | 0xcffa_edfe | 0xfeed_face | 0xcefa_edfe | 0xcafe_babe | 0xbeba_feca
+          )
+        {
+          nested.push(path);
+        }
+      }
+    }
+  }
+  nested.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+  let result = (|| -> Result<()> {
+    for path in &nested {
+      sign(path, None)?;
+    }
+    // JavaScriptCore needs the JIT entitlement in the hardened runtime. Addons from the bundle load from a file
+    // that the app writes, so they need no library validation.
+    let entitlements = match mac.get("entitlements") {
+      Some(path) => Some(
+        manifest
+          .as_deref()
+          .and_then(Path::parent)
+          .unwrap_or(root)
+          .join(
+            path
+              .as_str()
+              .context("package.json mac.entitlements must be a string")?,
+          ),
+      ),
+      None if !adhoc => {
+        let path = out.join(".omapp-entitlements.plist");
+        fs::write(
+          &path,
+          r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>"#,
+        )?;
+        Some(path)
+      }
+      None => None,
+    };
+    let signed = sign(&app, entitlements.as_deref());
+    if mac.get("entitlements").is_none()
+      && let Some(path) = &entitlements
+    {
+      let _ = fs::remove_file(path);
+    }
+    signed
+  })();
+  if let Err(error) = result {
+    // Without an identity, a failed ad-hoc signature keeps the signatures of the linker.
+    if !adhoc || dmg {
+      return Err(error);
+    }
+    eprintln!("omapp: warning: the app is not signed: {error:#}");
+    return Ok(());
+  }
+  if let Some(profile) = notarize {
+    let archive = tempfile::tempdir()?;
+    let zip = archive.path().join("app.zip");
+    run(
+      std::process::Command::new("ditto")
+        .args(["-c", "-k", "--keepParent"])
+        .arg(&app)
+        .arg(&zip),
+    )?;
+    run(
+      std::process::Command::new("xcrun")
+        .args(["notarytool", "submit"])
+        .arg(&zip)
+        .args(["--keychain-profile", profile, "--wait"]),
+    )?;
+    run(
+      std::process::Command::new("xcrun")
+        .args(["stapler", "staple"])
+        .arg(&app),
+    )?;
+  }
+  if dmg {
+    let name = app.file_stem().unwrap().to_string_lossy().into_owned();
+    let image = out.join(format!("{name}.dmg"));
+    ensure!(!image.exists(), "The DMG name conflicts with a build file");
+    let source = tempfile::Builder::new()
+      .prefix(".omapp-dmg-")
+      .tempdir_in(out.parent().context("Missing output parent")?)?;
+    run(
+      std::process::Command::new("ditto")
+        .arg(&app)
+        .arg(source.path().join(app.file_name().unwrap())),
+    )?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/Applications", source.path().join("Applications"))?;
+    run(
+      std::process::Command::new("hdiutil")
+        .args(["create", "-quiet", "-volname", &name, "-srcfolder"])
+        .arg(source.path())
+        .args(["-ov", "-format", "UDZO"])
+        .arg(&image),
+    )?;
+    if !adhoc {
+      sign(&image, None)?;
+    }
+  }
+  Ok(())
 }
 
 // The keys of electron-builder like `protocols` and `fileAssociations` take one value or an array.
@@ -913,7 +1102,12 @@ mod tests {
     ] {
       build(features).unwrap();
       for name in &names {
-        assert_eq!(libraries.join(name).is_file(), shipped, "{features} {name}");
+        let folder = if cfg!(target_os = "macos") && name.ends_with(".LICENSE") {
+          libraries.with_file_name("Resources")
+        } else {
+          libraries.clone()
+        };
+        assert_eq!(folder.join(name).is_file(), shipped, "{features} {name}");
       }
     }
   }
@@ -1004,7 +1198,12 @@ mod tests {
     for (features, shipped) in [("[]", false), (r#"["terminal"]"#, true)] {
       build(features).unwrap();
       for name in names {
-        assert_eq!(libraries.join(name).is_file(), shipped, "{features} {name}");
+        let folder = if cfg!(target_os = "macos") && name.ends_with(".LICENSE") {
+          libraries.with_file_name("Resources")
+        } else {
+          libraries.clone()
+        };
+        assert_eq!(folder.join(name).is_file(), shipped, "{features} {name}");
       }
     }
   }
