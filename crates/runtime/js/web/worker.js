@@ -372,6 +372,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       });
     },
     report,
+    // A worker of `node:worker_threads`.
+    node: !!info.node,
     codec: { encode, decode, files },
     pending: () => {
       if (parentPort?._referenced && ((parentPort._listeners.get('message')?.length ?? 0) > 0 || parentPort._messageListeners.size > 0 || typeof parentPort.onmessage === 'function')) return true;

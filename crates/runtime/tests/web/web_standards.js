@@ -4,7 +4,8 @@ globalThis.testStep = 'base64';
   const assert = (value, message) => { if (!value) throw Error(message); };
   const rejects = async (fn, name) => { try { await fn(); } catch (error) { assert(!name || error.name === name, `Expected ${name}, got ${error}`); return; } throw Error('Expected rejection'); };
   const collect = async stream => new Uint8Array(await new Response(stream).arrayBuffer());
-  assert(self === globalThis && navigator.userAgent.startsWith('omapp/'), 'global identity');
+  // As in Node.js, the main process has no `self`.
+  assert((globalThis.process?.type === 'browser' ? !('self' in globalThis) : self === globalThis) && navigator.userAgent.startsWith('omapp/'), 'global identity');
   assert(btoa('\0\xffhello') === 'AP9oZWxsbw==' && atob(' AP9o\tZWxsbw\n== ') === '\0\xffhello', 'Base64 binary strings');
   assert(atob('YR') === 'a' && atob('YQ') === 'a' && atob('') === '', 'forgiving Base64 decoding');
   for (const text of ['A', '=YQ', 'YQ=', 'YQ===', 'YW-J', '💧']) await rejects(() => atob(text), 'InvalidCharacterError');

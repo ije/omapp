@@ -48,6 +48,8 @@ struct Parent {
   name: Option<String>,
   data: Value,
   id: u64,
+  // A worker of `node:worker_threads`, which has no page globals.
+  node: bool,
   stop: Arc<AtomicBool>,
   received: Vec<bytes::Bytes>,
   code: Option<i32>,
@@ -315,6 +317,7 @@ impl State {
             name,
             data: data.value,
             id,
+            node: ends,
             stop: cancelled.clone(),
             received: data.buffers,
             code: None,
@@ -354,7 +357,7 @@ impl State {
       "info" => Ok(PARENT.with(|parent| {
         parent.borrow().as_ref().map_or(
           json!({"main":true,"id":0,"data":null}),
-          |p| json!({"main":false,"id":p.id,"data":p.data,"name":p.name}),
+          |p| json!({"main":false,"id":p.id,"data":p.data,"name":p.name,"node":p.node}),
         )
       })),
       "post" => {

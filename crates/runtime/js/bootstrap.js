@@ -378,6 +378,8 @@
     return;
   }
   const info = call('info');
+  // As in Node.js, the main process and its Node.js workers have no page globals.
+  if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange']) delete globalThis[name];
   if (info.rustMain && typeof role === 'object' && 'preload' in role) {
     bridge.ipcRenderer.invoke = (channel, ...args) => new Promise(resolve => resolve(bridge.rpc('main', 'rust', channel, [stringify(args)])));
     bridge.ipcRenderer.send = bridge.ipcRenderer.sendSync = () => { throw new Error('A Rust main answers only ipcRenderer.invoke()'); };
