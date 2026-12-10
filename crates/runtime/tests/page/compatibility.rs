@@ -133,6 +133,9 @@ fn node_fast_paths_match_node() {
         assert.match(crypto.randomUUID(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         const random = crypto.getRandomValues(new Uint32Array(80)); assert.ok(random.some(Boolean));
         assert.strictEqual(new URL('https://me@x.y/').password, '');
+        assert.throws(() => new URL('foo'), { name: 'TypeError', code: 'ERR_INVALID_URL', input: 'foo' });
+        assert.throws(() => new URL('a', 'b'), { code: 'ERR_INVALID_URL', input: 'a', base: 'b' });
+        assert.throws(() => { new URL('http://a').href = 'bad'; }, { code: 'ERR_INVALID_URL', input: 'bad' });
         assert.strictEqual(new URLSearchParams('a=%zz&b=%FF&c=+x').toString(), 'a=%25zz&b=%EF%BF%BD&c=+x');
         assert.strictEqual(new URLSearchParams({ q: "a b!'()~*" }).toString(), 'q=a+b%21%27%28%29%7E*');
         assert.strictEqual(util.inspect({ set: new Set([1]), map: new Map([[1, 2]]), date: new Date(0), re: /x/g, nested: { a: [1] } }), "{\n  set: Set(1) { 1 },\n  map: Map(1) { 1 => 2 },\n  date: 1970-01-01T00:00:00.000Z,\n  re: /x/g,\n  nested: { a: [ 1 ] }\n}");

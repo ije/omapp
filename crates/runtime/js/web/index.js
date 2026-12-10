@@ -340,7 +340,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     [Symbol.iterator]() { return this.entries(); }
     toString() { return params.get(this).list.map(([name, value]) => `${form(name)}=${form(value)}`).join('&'); }
   }
-  const parseURL = (...args) => { try { return codec.url(...args.map(value => typeof value === 'string' ? usv(value) : value)); } catch (error) { throw new TypeError(error.message); } };
+  const parseURL = (...args) => { try { return codec.url(...args.map(value => typeof value === 'string' ? usv(value) : value)); } catch (error) { throw Object.assign(new TypeError(error.message), node ? { code: 'ERR_INVALID_URL', input: args[2] === 'href' ? args[3] : args[0], ...args[1] == null ? {} : { base: args[1] } } : {}); } };
   const parts = {
     href: at => at[0],
     protocol: at => at[0].slice(0, at[1] + 1),
