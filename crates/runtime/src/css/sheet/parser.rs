@@ -1887,4 +1887,154 @@ mod tests {
       )]
     );
   }
+
+  #[test]
+  fn hostile_style_sheets_never_panic() {
+    // Pieces of valid sheets, so the random text reaches deep into rules, at-rules, values and Tailwind.
+    let pieces = [
+      "a",
+      "b ",
+      "*",
+      ".x",
+      "#y",
+      ":hover",
+      "::before",
+      ":is(",
+      ":has(> ",
+      ")",
+      "[k=v i]",
+      ",",
+      " > ",
+      " + ",
+      "{",
+      "}",
+      ";",
+      ":",
+      "!important",
+      "/*",
+      "*/",
+      "\"",
+      "'",
+      "\\",
+      "\n",
+      "@media (width > 1px)",
+      "@supports (display: grid)",
+      "@layer a, b",
+      "@layer",
+      "@container c (min-width: 1px)",
+      "@keyframes k",
+      "from",
+      "to",
+      "50%",
+      "@font-face",
+      "@property --p",
+      "syntax: '<length>'",
+      "inherits: false",
+      "initial-value: 0px",
+      "@import url(x.css)",
+      "@scope (.a)",
+      "@page",
+      "@namespace svg url(x)",
+      "@starting-style",
+      "@theme",
+      "@apply",
+      "@variant dark",
+      "@custom-variant v (&:x)",
+      "@utility u",
+      "@tailwind",
+      "--v: ",
+      "var(--v, ",
+      "calc(1px + ",
+      "min(",
+      "max(2%, ",
+      "clamp(",
+      "attr(x)",
+      "env(x)",
+      "anchor(--a top)",
+      "url(",
+      "rgb(1 2 3 / 50%)",
+      "oklch(",
+      "color-mix(in srgb, red, ",
+      "linear-gradient(",
+      "1e3px",
+      "-0.5em",
+      "100vh",
+      "0",
+      "\u{0}",
+      "é",
+      "😀",
+      " ",
+      "\t",
+      "color",
+      "display",
+      "grid-template-areas",
+      "\"a b\"",
+      "grid-area",
+      "font",
+      "animation",
+      "transition",
+      "transform",
+      "rotate(1turn)",
+      "inset",
+      "container",
+      "content",
+      "counter-reset",
+      "&",
+      "& .c",
+      "@nest",
+      "!",
+      "~",
+      "|",
+      "^=",
+      "$=",
+      "-->",
+      "<!--",
+      "@charset \"x\";",
+    ];
+    // Deep nesting must not overflow the stack.
+    for open in [
+      "a{",
+      "@media{",
+      "@supports (",
+      ":is(",
+      "x{--v:{",
+      "b{c:calc(",
+      "b{c:var(--a,",
+      "[",
+    ] {
+      let text = open.repeat(20_000);
+      Stylesheet::parse(&text);
+      Declarations::parse(&text);
+      let doc = crate::dom::Document::parse(&format!(
+        "<style>{}</style><a><b></b></a>",
+        open.repeat(2_000)
+      ));
+      crate::style::styles(&doc, 800., 600.);
+    }
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+      seed ^= seed << 13;
+      seed ^= seed >> 7;
+      seed ^= seed << 17;
+      (seed % below as u64) as usize
+    };
+    for round in 0..3000 {
+      let mut source = String::new();
+      for _ in 0..next(40) {
+        source += pieces[next(pieces.len())];
+      }
+      // A sheet that is cut at any byte.
+      let cut = source.floor_char_boundary(next(source.len() + 1));
+      for text in [&source, &source[..cut]] {
+        Stylesheet::parse(text);
+        Declarations::parse(text);
+      }
+      if round % 10 == 0 {
+        let doc = crate::dom::Document::parse(&format!(
+          "<style>{source}</style><div id=y class='x a'><p>t<b>u</b></p><svg><rect/></svg><input></div>"
+        ));
+        crate::style::styles(&doc, 800., 600.);
+      }
+    }
+  }
 }
