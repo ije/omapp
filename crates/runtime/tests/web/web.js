@@ -130,10 +130,13 @@ globalThis.testStep = 'start';
   await rejects(async () => subtle.wrapKey('pkcs8', edSecret, await subtle.generateKey({ name: 'AES-GCM', length: 128 }, false, ['encrypt']), wrapping), 'InvalidAccessError');
   testStep = 'interfaces';
   assert(subtle instanceof SubtleCrypto && crypto instanceof Crypto && performance instanceof Performance && typeof console.dirxml === 'function', 'interface objects');
-  let reported;
-  const onError = event => { reported = event.error; event.preventDefault(); };
-  addEventListener('error', onError); reportError(seed); removeEventListener('error', onError);
-  assert(reported === seed, 'reportError');
+  if (globalThis.process?.type === 'browser') assert(!('reportError' in globalThis), 'no reportError in main');
+  else {
+    let reported;
+    const onError = event => { reported = event.error; event.preventDefault(); };
+    addEventListener('error', onError); reportError(seed); removeEventListener('error', onError);
+    assert(reported === seed, 'reportError');
+  }
   assert([alert, confirm, prompt].every(dialog => typeof dialog === 'function'), 'dialogs');
   // Without a main process to show them, the dialogs of a page return like dismissed ones.
   if (globalThis.process?.type !== 'browser') assert(alert('a') === undefined && confirm('a') === false && prompt('a', 'b') === null, 'dismissed dialogs');

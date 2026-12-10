@@ -53,6 +53,9 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
   // Workers of `node:worker_threads` have no `self`, and they keep the web storage of the main process, as in Node.js.
   let node = job.ends;
   engine.eval(&format!("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', {}'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...('onconnect' in globalThis ? [] : ['name', 'close'])]) delete globalThis[name];{}", if node {""} else {"'localStorage', 'sessionStorage', "}, if node {""} else {"globalThis.self=globalThis;"}), "omapp:worker-scope")?;
+  if node {
+    engine.eval(super::context::NODE_GLOBALS, "omapp:node-globals")?;
+  }
   if job.native {
     engine.eval(
       if node {

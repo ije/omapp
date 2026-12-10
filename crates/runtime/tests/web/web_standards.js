@@ -3,6 +3,8 @@ globalThis.testStep = 'base64';
 (async () => {
   const assert = (value, message) => { if (!value) throw Error(message); };
   const rejects = async (fn, name) => { try { await fn(); } catch (error) { assert(!name || error.name === name, `Expected ${name}, got ${error}`); return; } throw Error('Expected rejection'); };
+  // As in Node.js, the main process has no global event target, `scheduler` or task signals.
+  const main = globalThis.process?.type === 'browser', sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const collect = async stream => new Uint8Array(await new Response(stream).arrayBuffer());
   // As in Node.js, the main process has no `self`.
   assert(globalThis.process?.type === 'browser' ? !('self' in globalThis) : self === globalThis, 'global identity');
@@ -23,14 +25,14 @@ globalThis.testStep = 'base64';
     const controller = new AbortController(), aborted = navigator.locks.request('a', { signal: controller.signal }, () => order.push('aborted'));
     controller.abort();
     await rejects(() => aborted, 'AbortError');
-    await scheduler.wait(1);
+    await sleep(1);
     const state = await navigator.locks.query();
     assert(state.held.length === 1 && state.held[0].name === 'a' && state.pending.length === 1 && state.pending[0].mode === 'shared', 'lock query');
     release('one');
     assert(await first === 'one' && await second === 'two' && order.join() === '1exclusive,2', 'lock order ' + order);
     let stolen;
     const victim = navigator.locks.request('b', () => new Promise(resolve => { stolen = resolve; }));
-    await scheduler.wait(1);
+    await sleep(1);
     assert(await navigator.locks.request('b', { steal: true }, lock => lock.name) === 'b', 'steal');
     await rejects(() => victim, 'AbortError');
     stolen();
@@ -47,56 +49,61 @@ globalThis.testStep = 'base64';
   if (globalThis.FileReader) assert(await readText(new Blob(['h\xe9']), 'no-such-label') === 'h\xe9' && await readText(new Blob([new Uint8Array([0xe9])], { type: 'text/plain;charset=latin1' }), 'nope') === '\xe9', 'FileReader text labels');
   testStep = 'timers';
   const started = performance.now(), epoch = performance.timeOrigin;
-  await scheduler.wait(3);
+  await sleep(3);
   assert(performance.now() >= started + 1 && Math.abs(epoch + performance.now() - Date.now()) < 1000, 'monotonic performance clock');
-  const aborted = new AbortController(), wait = scheduler.wait(10000, { signal: aborted.signal });
-  aborted.abort('canceled'); await rejects(() => wait);
-  await rejects(() => scheduler.wait(0, { signal: AbortSignal.abort() }), 'AbortError');
+  if (!main) {
+    const aborted = new AbortController(), wait = scheduler.wait(10000, { signal: aborted.signal });
+    aborted.abort('canceled'); await rejects(() => wait);
+    await rejects(() => scheduler.wait(0, { signal: AbortSignal.abort() }), 'AbortError');
+  }
   let intervalCalls = 0, timerArgs;
   const canceled = setTimeout(() => { intervalCalls = 100; }, 1); clearTimeout(canceled);
   setTimeout((a, b) => { timerArgs = a + b; }, 0, 2, 3);
   await new Promise(resolve => { const interval = setInterval(() => { if (++intervalCalls === 2) { clearInterval(interval); resolve(); } }, 1); });
-  await scheduler.wait(5); assert(intervalCalls === 2 && timerArgs === 5, 'timer arguments and cancellation');
+  await sleep(5); assert(intervalCalls === 2 && timerArgs === 5, 'timer arguments and cancellation');
   testStep = 'scheduler';
-  // A late turn of the event loop can queue the delayed task before the others run, so only its delay is sure.
-  const order = [], posted = performance.now();
-  let delayed = 0;
-  await Promise.all([
-    scheduler.postTask(() => order.push('background'), { priority: 'background' }),
-    scheduler.postTask(() => order.push('visible')),
-    scheduler.postTask(() => order.push('blocking'), { priority: 'user-blocking' }),
-    scheduler.postTask(() => { delayed = performance.now() - posted; }, { priority: 'user-blocking', delay: 5 }),
-  ]);
-  assert(order.join() === 'blocking,visible,background' && delayed >= 4, `postTask priorities ${order} ${delayed}`);
-  assert(await scheduler.postTask(() => 7) === 7, 'postTask result');
-  await rejects(() => scheduler.postTask(() => { throw new RangeError('x'); }), 'RangeError');
-  await rejects(() => scheduler.postTask(() => {}, { signal: AbortSignal.abort() }), 'AbortError');
-  let thrown = false; try { scheduler.postTask(() => {}, { priority: 'urgent' }); } catch (error) { thrown = error instanceof TypeError; }
-  assert(thrown, 'invalid priority');
-  const controller = new TaskController({ priority: 'background' }), changes = [];
-  assert(controller instanceof AbortController && controller.signal instanceof TaskSignal && controller.signal instanceof AbortSignal && controller.signal.priority === 'background', 'TaskController');
-  controller.signal.onprioritychange = event => changes.push(event.previousPriority + '>' + controller.signal.priority + ':' + (event instanceof TaskPriorityChangeEvent));
-  const follower = TaskSignal.any([], { priority: controller.signal });
-  order.length = 0;
-  const moved = scheduler.postTask(() => order.push('moved'), { signal: controller.signal });
-  const fixed = scheduler.postTask(() => order.push('fixed'), { signal: controller.signal, priority: 'background' });
-  const visible = scheduler.postTask(() => order.push('visible'));
-  controller.setPriority('user-blocking');
-  await Promise.all([moved, fixed, visible]);
-  assert(order.join() === 'moved,visible,fixed' && changes.join() === 'background>user-blocking:true' && follower.priority === 'user-blocking', 'priority change ' + order + ' ' + changes);
-  const aborting = scheduler.postTask(() => order.push('aborted'), { signal: controller.signal });
-  controller.abort();
-  await rejects(() => aborting, 'AbortError');
-  order.length = 0;
-  await Promise.all([
-    scheduler.postTask(async () => { order.push('a1'); await scheduler.yield(); order.push('a2'); await scheduler.yield(); order.push('a3'); }, { priority: 'background' }),
-    scheduler.postTask(() => order.push('b'), { priority: 'background' }),
-    scheduler.postTask(() => order.push('c'), { priority: 'background' }),
-  ]);
-  assert(order.join() === 'a1,a2,a3,b,c', 'yield continuations ' + order);
-  order.length = 0;
-  await Promise.all([scheduler.yield().then(() => order.push('yield')), scheduler.postTask(() => order.push('task'))]);
-  assert(order.join() === 'yield,task', 'yield before tasks ' + order);
+  if (main) assert(!('scheduler' in globalThis) && !('TaskController' in globalThis), 'no scheduler in main');
+  else {
+    // A late turn of the event loop can queue the delayed task before the others run, so only its delay is sure.
+    const order = [], posted = performance.now();
+    let delayed = 0;
+    await Promise.all([
+      scheduler.postTask(() => order.push('background'), { priority: 'background' }),
+      scheduler.postTask(() => order.push('visible')),
+      scheduler.postTask(() => order.push('blocking'), { priority: 'user-blocking' }),
+      scheduler.postTask(() => { delayed = performance.now() - posted; }, { priority: 'user-blocking', delay: 5 }),
+    ]);
+    assert(order.join() === 'blocking,visible,background' && delayed >= 4, `postTask priorities ${order} ${delayed}`);
+    assert(await scheduler.postTask(() => 7) === 7, 'postTask result');
+    await rejects(() => scheduler.postTask(() => { throw new RangeError('x'); }), 'RangeError');
+    await rejects(() => scheduler.postTask(() => {}, { signal: AbortSignal.abort() }), 'AbortError');
+    let thrown = false; try { scheduler.postTask(() => {}, { priority: 'urgent' }); } catch (error) { thrown = error instanceof TypeError; }
+    assert(thrown, 'invalid priority');
+    const controller = new TaskController({ priority: 'background' }), changes = [];
+    assert(controller instanceof AbortController && controller.signal instanceof TaskSignal && controller.signal instanceof AbortSignal && controller.signal.priority === 'background', 'TaskController');
+    controller.signal.onprioritychange = event => changes.push(event.previousPriority + '>' + controller.signal.priority + ':' + (event instanceof TaskPriorityChangeEvent));
+    const follower = TaskSignal.any([], { priority: controller.signal });
+    order.length = 0;
+    const moved = scheduler.postTask(() => order.push('moved'), { signal: controller.signal });
+    const fixed = scheduler.postTask(() => order.push('fixed'), { signal: controller.signal, priority: 'background' });
+    const visible = scheduler.postTask(() => order.push('visible'));
+    controller.setPriority('user-blocking');
+    await Promise.all([moved, fixed, visible]);
+    assert(order.join() === 'moved,visible,fixed' && changes.join() === 'background>user-blocking:true' && follower.priority === 'user-blocking', 'priority change ' + order + ' ' + changes);
+    const aborting = scheduler.postTask(() => order.push('aborted'), { signal: controller.signal });
+    controller.abort();
+    await rejects(() => aborting, 'AbortError');
+    order.length = 0;
+    await Promise.all([
+      scheduler.postTask(async () => { order.push('a1'); await scheduler.yield(); order.push('a2'); await scheduler.yield(); order.push('a3'); }, { priority: 'background' }),
+      scheduler.postTask(() => order.push('b'), { priority: 'background' }),
+      scheduler.postTask(() => order.push('c'), { priority: 'background' }),
+    ]);
+    assert(order.join() === 'a1,a2,a3,b,c', 'yield continuations ' + order);
+    order.length = 0;
+    await Promise.all([scheduler.yield().then(() => order.push('yield')), scheduler.postTask(() => order.push('task'))]);
+    assert(order.join() === 'yield,task', 'yield before tasks ' + order);
+  }
   testStep = 'events';
   const target = new EventTarget(), signal = new AbortController(), seen = [];
   target.addEventListener('x', event => { seen.push('once'); assert(event.target === target && event.currentTarget === target && event.eventPhase === Event.AT_TARGET && event.composedPath()[0] === target, 'event state'); }, { once: true });
@@ -121,10 +128,13 @@ globalThis.testStep = 'base64';
   other.abort('stop');
   assert(any.aborted && nested.reason === 'stop' && request.signal.reason === 'stop' && dependents === 2, 'dependent signals follow their sources');
   assert(AbortSignal.any([AbortSignal.abort('now')]).reason === 'now', 'a dependent of an aborted source starts aborted');
+  if (main) assert(!('addEventListener' in globalThis) && !('dispatchEvent' in globalThis), 'no global event target in main');
+  else {
   let globals = 0; const globalListener = () => globals++;
   addEventListener('custom', globalListener); dispatchEvent(new CustomEvent('custom', { detail: 42 })); removeEventListener('custom', globalListener); dispatchEvent(new Event('custom'));
   assert(globals === 1, 'global event target');
   if (typeof __omappDispatch !== 'undefined') { let resized = false; addEventListener('resize', () => { resized = true; }, { once: true }); __omappDispatch('window:resize', {}); assert(resized, 'window resize event'); }
+  }
   testStep = 'Intl';
   assert(new Intl.NumberFormat('en-US').format(1234.5) === '1,234.5', 'native number formatting');
   assert(new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric' }).format(new Date('2020-01-01')) === '2020', 'native date formatting');
@@ -188,24 +198,26 @@ globalThis.testStep = 'base64';
   await root.removeEntry('docs', { recursive: true }); await rejects(() => handle.getFile(), 'NotFoundError');
   await root.getFileHandle('context-marker', { create: true });
   testStep = 'promise rejection events';
-  const unhandled = [], handled = [];
-  const onUnhandled = event => { event.preventDefault(); unhandled.push(event); };
-  const onHandled = event => handled.push(event);
-  addEventListener('unhandledrejection', onUnhandled); addEventListener('rejectionhandled', onHandled);
-  const reason = Error('late handler'), late = Promise.reject(reason);
-  const asyncRejected = (async () => { throw 'async failure'; })();
-  const awaited = Promise.reject('awaited later'), awaitedNow = Promise.reject('awaited now');
-  Promise.reject('already caught').catch(() => {});
-  (async () => { try { await awaitedNow; } catch {} })();
-  await scheduler.wait(15);
-  assert(unhandled.some(event => event.promise === late && event.reason === reason) && unhandled.some(event => event.promise === asyncRejected) && unhandled.some(event => event.promise === awaited), 'native unhandled rejection callback');
-  assert(!unhandled.some(event => event.reason === 'already caught' || event.reason === 'awaited now'), 'handled rejection is not reported');
-  late.catch(() => {}); asyncRejected.catch(() => {});
-  (async () => { try { await awaited; } catch {} })();
-  await scheduler.wait(15);
-  assert(handled.some(event => event.promise === late && event.reason === reason), 'late rejection handler event');
-  assert(handled.some(event => event.promise === awaited && event.reason === 'awaited later'), 'late await fires rejectionhandled');
-  assert(handled.length === 3, 'one rejectionhandled event for each late handler');
-  removeEventListener('unhandledrejection', onUnhandled); removeEventListener('rejectionhandled', onHandled);
+  if (!main) {
+    const unhandled = [], handled = [];
+    const onUnhandled = event => { event.preventDefault(); unhandled.push(event); };
+    const onHandled = event => handled.push(event);
+    addEventListener('unhandledrejection', onUnhandled); addEventListener('rejectionhandled', onHandled);
+    const reason = Error('late handler'), late = Promise.reject(reason);
+    const asyncRejected = (async () => { throw 'async failure'; })();
+    const awaited = Promise.reject('awaited later'), awaitedNow = Promise.reject('awaited now');
+    Promise.reject('already caught').catch(() => {});
+    (async () => { try { await awaitedNow; } catch {} })();
+    await sleep(15);
+    assert(unhandled.some(event => event.promise === late && event.reason === reason) && unhandled.some(event => event.promise === asyncRejected) && unhandled.some(event => event.promise === awaited), 'native unhandled rejection callback');
+    assert(!unhandled.some(event => event.reason === 'already caught' || event.reason === 'awaited now'), 'handled rejection is not reported');
+    late.catch(() => {}); asyncRejected.catch(() => {});
+    (async () => { try { await awaited; } catch {} })();
+    await sleep(15);
+    assert(handled.some(event => event.promise === late && event.reason === reason), 'late rejection handler event');
+    assert(handled.some(event => event.promise === awaited && event.reason === 'awaited later'), 'late await fires rejectionhandled');
+    assert(handled.length === 3, 'one rejectionhandled event for each late handler');
+    removeEventListener('unhandledrejection', onUnhandled); removeEventListener('rejectionhandled', onHandled);
+  }
   testResult = 'ok';
 })().catch(error => { testResult = testStep + ': ' + error + '\n' + error.stack; });

@@ -77,7 +77,7 @@ globalThis.testStep = 'start';
   assert(navigator.sendBeacon(base + '/beacon', new Blob([new Uint8Array([0, 255])], { type: 'application/octet-stream' })), 'blob beacon accepted');
   assert(navigator.sendBeacon(base + '/beacon', new URLSearchParams({ q: 'a b' })), 'form beacon accepted');
   let beacons;
-  for (let i = 0; i < 100; i++) { beacons = await (await fetch(base + '/beacons')).json(); if (beacons.length === 3) break; await scheduler.wait(2); }
+  for (let i = 0; i < 100; i++) { beacons = await (await fetch(base + '/beacons')).json(); if (beacons.length === 3) break; await new Promise(resolve => setTimeout(resolve, 2)); }
   assert(beacons.length === 3 && beacons.every(item => item.header.startsWith('POST /beacon ')), 'beacon POST delivery');
   assert(beacons.some(item => new TextDecoder().decode(new Uint8Array(item.body)) === 'hello 水'), 'beacon UTF-8 body');
   assert(beacons.some(item => item.body.join() === '0,255' && item.header.toLowerCase().includes('content-type: application/octet-stream')), 'beacon binary data and MIME type');

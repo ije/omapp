@@ -271,7 +271,7 @@ pub struct JsContext {
 
 // The main process and Node.js workers get the global names of Node.js v26, and enumerable only where Node.js
 // has them enumerable. Internals stay as hidden names.
-const NODE_GLOBALS: &str = "for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle', 'Worker']) delete globalThis[name];
+pub(crate) const NODE_GLOBALS: &str = "for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle']) delete globalThis[name];
 const shown = new Set(['global', 'clearImmediate', 'setImmediate', 'clearInterval', 'clearTimeout', 'setInterval', 'setTimeout', 'queueMicrotask', 'structuredClone', 'atob', 'btoa', 'performance', 'fetch', 'crypto', 'navigator', 'sessionStorage']);
 for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) });";
 
@@ -287,6 +287,8 @@ impl JsContext {
     interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
   ) -> Result<Self> {
     let devtools = !host.borrow().app.packaged;
+    // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
+    let worker = interrupt.is_some();
     let mut engine = Engine::new(api.clone(), &format!("omapp {role:?}"), devtools)?;
     #[cfg(debug_assertions)]
     let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();
@@ -452,7 +454,7 @@ impl JsContext {
       "delete globalThis.__omappRejection;delete globalThis.__omappModuleLoader;delete globalThis.__omappInternal",
       "omapp:internal",
     )?;
-    if role == Role::Main {
+    if role == Role::Main && !worker {
       engine.eval(NODE_GLOBALS, "omapp:node-globals")?;
     }
     Ok(engine)

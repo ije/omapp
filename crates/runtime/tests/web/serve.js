@@ -15,7 +15,7 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
       status: 201, statusText: 'Created Here',
       headers: [['x-method', request.method], ['x-query', url.search], ['x-input', request.headers.get('x-input')], ['set-cookie', 'a=1'], ['set-cookie', 'b=2']],
     }));
-    if (url.pathname === '/slow') return scheduler.wait(50).then(() => new Response('slow'));
+    if (url.pathname === '/slow') return new Promise(resolve => setTimeout(resolve, 50)).then(() => new Response('slow'));
     if (url.pathname === '/empty') return new Response(null, { status: 204 });
     if (url.pathname === '/throw') throw Error('handler failure');
     if (url.pathname === '/reject') return Promise.reject(Error('handler rejection'));
@@ -56,7 +56,7 @@ const assert = (condition, message) => { if (!condition) throw Error(message); }
     const head = await fetch(base + '/head', { method: 'HEAD' });
     assert(head.status === 200 && head.headers.get('content-length') === '12' && await head.text() === '' && headCanceled, 'HEAD cancels body');
     const hold = (await fetch(base + '/hold')).body.getReader(); await hold.read(); await hold.cancel();
-    for (let i = 0; i < 400 && !(holdCanceled && holdAborted); i++) await scheduler.wait(5);
+    for (let i = 0; i < 400 && !(holdCanceled && holdAborted); i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert(holdCanceled && holdAborted, 'Client disconnect cancels streamed responses');
     for (const path of ['/throw', '/reject', '/invalid', '/used']) {
       const response = await fetch(base + path);
