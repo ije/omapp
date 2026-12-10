@@ -62,7 +62,6 @@ impl AppThread {
 
 static SPARE: Mutex<Vec<&'static Queue>> = Mutex::new(Vec::new());
 
-// While main waits in `ask`, it runs these tasks, so a page that waits for main cannot deadlock it.
 static MAIN: Queue = Queue::new();
 #[cfg(not(target_os = "linux"))]
 static MAIN_SIGNALED: AtomicBool = AtomicBool::new(false);
@@ -186,6 +185,9 @@ pub(crate) fn ask<R: Send + 'static>(
 }
 
 // Waits only while the thread owes no earlier answer, so a hung page cannot block main again and again.
+// Warning: it must not run main tasks while it waits. A caller like `displayLayer:` is inside a Core Animation
+// commit, where main JavaScript, a modal dialog or a menu must not start. A page that waits for main makes the
+// answer late, not a deadlock.
 pub(crate) fn ask_within<R: Send + 'static>(
   thread: AppThread,
   limit: Duration,
@@ -194,78 +196,52 @@ pub(crate) fn ask_within<R: Send + 'static>(
   if thread.is_current() {
     return Some(job());
   }
-  if !super::on_main() {
-    let (reply, answer) = std::sync::mpsc::sync_channel(1);
-    post(
-      thread,
-      Box::new(move || {
-        let _ = reply.send(job());
-      }),
-    );
-    return answer.recv_timeout(limit).ok();
-  }
   {
     let inbox = lock(&thread.queue.inbox);
     if inbox.closed || thread.generation != inbox.generation {
       return None;
     }
   }
-  let answer = Arc::new(Mutex::new(Answer::Pending));
+  let answer = Arc::new((Mutex::new(Answer::Pending), Condvar::new()));
   let slot = answer.clone();
   post(
     thread,
     Box::new(move || {
       let value = job();
-      {
-        let mut slot = lock(&slot);
-        match *slot {
-          Answer::Dropped => {
-            lock(&thread.queue.inbox).late -= 1;
-          }
-          _ => *slot = Answer::Ready(value),
+      let mut answer = lock(&slot.0);
+      match *answer {
+        Answer::Dropped => lock(&thread.queue.inbox).late -= 1,
+        _ => {
+          *answer = Answer::Ready(value);
+          slot.1.notify_one();
         }
       }
-      // Take the lock the waiter holds between its check and its wait, so the wake cannot fall between.
-      drop(lock(&MAIN.inbox));
-      MAIN.ready.notify_all();
     }),
   );
   let patient = !thread.late();
   let deadline = Instant::now() + limit;
-  let mut inbox = lock(&MAIN.inbox);
+  let mut slot = lock(&answer.0);
   loop {
-    {
-      let mut slot = lock(&answer);
-      if let Answer::Ready(_) = *slot {
-        let Answer::Ready(value) = std::mem::replace(&mut *slot, Answer::Pending) else {
-          unreachable!()
-        };
-        return Some(value);
-      }
-      if !patient || Instant::now() >= deadline {
-        *slot = Answer::Dropped;
-        let mut inbox = lock(&thread.queue.inbox);
-        if thread.generation == inbox.generation && !inbox.closed {
-          inbox.late += 1;
-        }
-        return None;
-      }
+    if let Answer::Ready(_) = *slot {
+      let Answer::Ready(value) = std::mem::replace(&mut *slot, Answer::Pending) else {
+        unreachable!()
+      };
+      return Some(value);
     }
-    match inbox.tasks.pop_front() {
-      Some(task) => {
-        drop(inbox);
-        perform(task);
-        inbox = lock(&MAIN.inbox);
+    let left = deadline.saturating_duration_since(Instant::now());
+    if !patient || left.is_zero() {
+      *slot = Answer::Dropped;
+      let mut inbox = lock(&thread.queue.inbox);
+      if thread.generation == inbox.generation && !inbox.closed {
+        inbox.late += 1;
       }
-      None => {
-        let left = deadline.saturating_duration_since(Instant::now());
-        inbox = MAIN
-          .ready
-          .wait_timeout(inbox, left)
-          .unwrap_or_else(|e| e.into_inner())
-          .0;
-      }
+      return None;
     }
+    slot = answer
+      .1
+      .wait_timeout(slot, left)
+      .unwrap_or_else(|e| e.into_inner())
+      .0;
   }
 }
 
@@ -480,5 +456,34 @@ mod tests {
     post(old, Box::new(move || callback.send(()).unwrap()));
     assert!(stale.recv().is_err());
     assert_eq!(ask(old, || 1), None);
+  }
+
+  #[test]
+  fn a_late_answer_runs_no_main_task_and_stops_the_next_wait() {
+    let (started, receive) = mpsc::channel();
+    spawn_render(move || started.send(app_thread()).unwrap(), || {});
+    let thread = receive.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (main_ran, main_runs) = mpsc::channel();
+    enqueue_main(Box::new(move || {
+      let _ = main_ran.send(());
+    }));
+    let (open, gate) = mpsc::channel::<()>();
+    assert_eq!(
+      ask_within(thread, Duration::from_millis(20), move || gate
+        .recv()
+        .is_ok()),
+      None
+    );
+    let now = Instant::now();
+    assert_eq!(ask_within(thread, Duration::from_secs(1), || 2), None);
+    assert!(now.elapsed() < Duration::from_millis(100));
+    assert!(main_runs.try_recv().is_err());
+    open.send(()).unwrap();
+    let now = Instant::now();
+    while thread.late() && now.elapsed() < Duration::from_secs(3) {
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(ask_within(thread, Duration::from_secs(1), || 3), Some(3));
+    post(thread, Box::new(end_thread));
   }
 }
