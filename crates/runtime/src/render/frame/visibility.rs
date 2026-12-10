@@ -505,18 +505,21 @@ pub(super) fn forget(
     window.release_image(image)
   });
   // Paint skips boxes far outside the window, so their SVG rasters go here. A box rasters again when it
-  // comes within one window size.
+  // comes within one window size. A far spill draws near the window, so its raster stays.
   let viewport = window.viewport_size();
+  let far = |id: usize| {
+    !dom.layout.cull.spills.contains(&id)
+      && crate::render::element::svg::far(dom.geometry.mirror.get(&id).copied(), viewport, 2.)
+  };
   dom.rasters.svgs.retain(|&id, (_, image)| {
-    !crate::render::element::svg::far(&dom.geometry.mirror, id, viewport, 2.) || {
+    !far(id) || {
       if Arc::strong_count(image) == 1 {
         window.release_image(image.clone());
       }
       false
     }
   });
-  (dom.rasters.svg_trees)
-    .retain(|&id, _| !crate::render::element::svg::far(&dom.geometry.mirror, id, viewport, 2.));
+  dom.rasters.svg_trees.retain(|&id, _| !far(id));
   cx.view
     .mask_sources
     .borrow_mut()

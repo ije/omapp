@@ -497,7 +497,12 @@ pub(super) fn svg_layer(
       // A box far outside the window makes no raster, but draws the one it has, as a copy of its last paint
       // does, until `forget` drops it. The layout mirror places boxes in layers too, which paint without the
       // clips around them. A far box paints again in each frame, so it rasters when it comes near.
-      if shared.is_none() && far(&state.geometry.mirror, id, window.viewport_size(), 1.) {
+      // A spill draws an area near the content mask, which can be far from the box.
+      let drawn = (state.geometry.mirror.get(&id)).map(|&[x, y, w, h]| match moved {
+        true => [x + area[0], y + area[1], area[2], area[3]],
+        false => [x, y, w, h],
+      });
+      if shared.is_none() && far(drawn, window.viewport_size(), 1.) {
         window.paint_volatile();
         return;
       }
@@ -507,7 +512,7 @@ pub(super) fn svg_layer(
         .filter(|job| job.0 == source && job.1 == raster && job.2 == area);
       let made =
         (job.as_ref()).and_then(|job| job.3.lock().unwrap_or_else(PoisonError::into_inner).take());
-      let outside = far(&state.geometry.mirror, id, window.viewport_size(), 0.);
+      let outside = far(drawn, window.viewport_size(), 0.);
       if made.is_none()
         && (job.is_some() || outside && shared.is_none() && raster[0] * raster[1] > AHEAD)
       {
@@ -610,15 +615,14 @@ pub(super) fn svg_layer(
   .into()
 }
 
-// Whether the box of `id` in the layout mirror is more than `margin` window sizes outside the window.
+// Whether a rect in window coordinates is more than `margin` window sizes outside the window.
 pub(crate) fn far(
-  mirror: &crate::dom::LayoutMirror,
-  id: usize,
+  rect: Option<[f32; 4]>,
   window: renderer::Size<renderer::Pixels>,
   margin: f32,
 ) -> bool {
   let [width, height] = [f32::from(window.width), f32::from(window.height)];
-  mirror.get(&id).is_some_and(|&[x, y, w, h]| {
+  rect.is_some_and(|[x, y, w, h]| {
     x + w < -width * margin
       || y + h < -height * margin
       || x > width * (1. + margin)
