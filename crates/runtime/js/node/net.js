@@ -8,7 +8,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   };
   const pipe = value => typeof value === 'string' && !(Number(value) >= 0);
   const normalize = args => {
-    const callback = typeof args.at(-1) === 'function' ? args.at(-1) : undefined, [first, second] = args;
+    const callback = typeof args.at(-1) === 'function' ? args.at(-1) : undefined, [first, second] = typeof args[0] === 'function' ? [] : args;
     const options = first !== null && typeof first === 'object' ? { ...first } : pipe(first) ? { path: first } : { port: first, ...(typeof second === 'string' ? { host: second } : {}) };
     return [options, callback];
   };
