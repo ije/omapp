@@ -11,7 +11,12 @@ use std::{
   sync::{Arc, Mutex, PoisonError},
 };
 
-pub(crate) type Decoded = anyhow::Result<Result<renderer::RenderImage, (String, [f32; 2])>>;
+// A decoded image with the later frames of an animation, or the text and size of an SVG image.
+pub(crate) type Decoded = anyhow::Result<Result<Bitmap, (String, [f32; 2])>>;
+pub(crate) type Bitmap = (
+  renderer::RenderImage,
+  Option<(crate::render::raster::image::Frames, std::time::Duration)>,
+);
 
 #[derive(Clone)]
 pub(crate) struct Placeholder {
@@ -67,6 +72,7 @@ pub struct Media {
   pub(crate) densities: rustc_hash::FxHashMap<usize, f32>,
   pub(crate) svg_sources: rustc_hash::FxHashMap<usize, Rc<str>>,
   pub(crate) svg_images: rustc_hash::FxHashMap<usize, (Rc<str>, [f32; 2])>,
+  pub(crate) animations: rustc_hash::FxHashMap<usize, Rc<crate::render::raster::image::Animation>>,
   // The last drawing of each drawable element of a canvas, with its device pixels per CSS pixel.
   pub(crate) snapshots: rustc_hash::FxHashMap<usize, (Rc<tiny_skia::Pixmap>, f32)>,
 }
@@ -108,6 +114,7 @@ impl Media {
     self.snapshots.remove(&id);
     self.svg_sources.remove(&id);
     self.svg_images.remove(&id);
+    self.animations.remove(&id);
     self.sources.get_mut().remove(&id);
     self.decoding.remove(&id);
     self.densities.remove(&id);
@@ -122,7 +129,8 @@ impl Media {
     if let Some(canvas) = self.canvases.get(&id) {
       return Some(Source::Pixels(&canvas.pixels));
     }
-    let image = self.images.get(&id);
+    let frame = self.animations.get(&id).map(|animation| animation.frame());
+    let image = frame.as_ref().or_else(|| self.images.get(&id));
     let svg = self.svg_images.get(&id).filter(|_| image.is_none());
     let size = svg.map_or([0; 2], |(_, natural)| {
       size.unwrap_or(natural.map(|side| side.ceil() as u32))
@@ -189,7 +197,7 @@ impl Media {
     crate::render::raster::image::decode_later(Box::new(move || {
       let result = read().and_then(|bytes| {
         ensure!(bytes.len() <= 64 * 1024 * 1024, "Image is too large");
-        crate::render::raster::image::decode(&bytes)
+        crate::render::raster::image::decode_frames(bytes.as_slice().into())
           .map(Ok)
           .or_else(|error| {
             let options = crate::render::raster::svg::svg_options(false, &Default::default());

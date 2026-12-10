@@ -13,7 +13,7 @@ use std::{
 type Backgrounds = HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>;
 type Bitmaps = HashMap<String, Arc<renderer::RenderImage>>;
 
-pub(crate) type Decoding = Arc<Mutex<Option<renderer::RenderImage>>>;
+pub(crate) type Decoding = Arc<Mutex<Option<crate::render::media::Bitmap>>>;
 // A file that an element waits for, and its decode that the window doesn't watch yet.
 pub(crate) type Wait = (String, std::path::PathBuf, usize, Option<Decoding>);
 // A decoded image, and for SVG its tree and whether its view box keeps its ratio.
@@ -60,7 +60,17 @@ pub(crate) fn load(
 ) -> Option<Source> {
   // Take a decoded bitmap only where a layer holds it at once, since `retire` drops unheld bitmaps.
   let bitmap = match bitmaps.get(file).cloned() {
-    Some(bitmap) => bitmap,
+    // The frame of an animation that shows now.
+    Some(bitmap) => match view.animations.borrow().get(file) {
+      Some(animation) => {
+        let frame = animation.show(window);
+        if !Arc::ptr_eq(&frame, &bitmap) {
+          bitmaps.insert(file.into(), frame.clone());
+        }
+        frame
+      }
+      None => bitmap,
+    },
     None => {
       let done = view
         .decoding
@@ -74,7 +84,12 @@ pub(crate) fn load(
         return None;
       };
       view.decoding.borrow_mut().remove(file);
+      let (image, frames) = image;
       let image = Arc::new(image);
+      if let Some((frames, delay)) = frames {
+        let animation = super::super::raster::image::Animation::new(image.clone(), delay, frames);
+        (view.animations.borrow_mut()).insert(file.into(), Rc::new(animation));
+      }
       bitmaps.insert(file.into(), image.clone());
       image
     }
@@ -123,8 +138,8 @@ fn decode(
     &path.clone(),
     Box::new(move || {
       let image = super::super::raster::image::read(&path)
-        .and_then(|bytes| super::super::raster::image::decode(&bytes))
-        .unwrap_or_else(|_| renderer::RenderImage::new(0, 0, Vec::new()));
+        .and_then(|bytes| super::super::raster::image::decode_frames(bytes.into()))
+        .unwrap_or_else(|_| (renderer::RenderImage::new(0, 0, Vec::new()), None));
       *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
     }),
   );
@@ -148,6 +163,7 @@ fn measure(
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .as_ref()?
+      .0
       .size(),
   };
   let size = match size.width as u32 {
@@ -737,8 +753,11 @@ pub(crate) fn background_painters(
                       && [image.size().width, image.size().height].map(|side| side as u32) != cell
                 })
               };
+            // An animated image loads its frame each paint.
+            let animated = view.animations.borrow().contains_key(&file);
             let load_now = match natural.get() {
               Natural::Unknown => true,
+              Natural::Ready(_) if animated => true,
               Natural::Ready(natural) => {
                 let (.., cell, source) = layout(natural);
                 stale(backgrounds, bitmaps, &source, cell)
@@ -774,6 +793,13 @@ pub(crate) fn background_painters(
             if tile_width <= 0. || tile_height <= 0. {
               return;
             }
+            let frame = (bitmap.as_ref())
+              .filter(|_| animated)
+              .map_or(0., |(bitmap, _)| f32::from_bits(bitmap.id as u32));
+            let source = match animated {
+              true => Inputs::new(name.clone(), [nx, ny, frame]),
+              false => source,
+            };
             if let Some((bitmap, tree)) = bitmap
               && stale(backgrounds, bitmaps, &source, cell)
             {
@@ -783,7 +809,7 @@ pub(crate) fn background_painters(
                 let [cx, cy] = cell.map(|side| side as f32);
                 let inputs = Inputs::new(
                   name.clone(),
-                  [nx, ny, cx, cy, tile_width, tile_height, scale],
+                  [nx, ny, cx, cy, tile_width, tile_height, scale, frame],
                 );
                 let mut hasher = std::hash::DefaultHasher::new();
                 inputs.hash(&mut hasher);

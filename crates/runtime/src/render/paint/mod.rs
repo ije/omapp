@@ -427,7 +427,10 @@ impl Hooks for Picture {
     let image = view.store.try_borrow().ok().and_then(|store| {
       let dom = store.page_state(view.id);
       match self.source {
-        Source::Element => dom?.media.images.get(&self.id).cloned(),
+        Source::Element => match dom?.media.animations.get(&self.id) {
+          Some(animation) => Some(animation.show(cx.window)),
+          None => dom?.media.images.get(&self.id).cloned(),
+        },
         Source::Presented => view
           .images
           .borrow()

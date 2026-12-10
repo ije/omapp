@@ -152,6 +152,57 @@ fn video_frames_keep_the_boxes_around_them() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn animated_images_play_their_frames_and_plays_in_img_and_css() {
+  use base64::Engine;
+  let gif =
+    base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../images/animated.gif"));
+  // The file shows red for 100 ms, green for 200 ms and half blue for 300 ms, in two plays.
+  let text = run_hidden(
+    r#"await load('animated.html');
+        await run("document.querySelector('img').decode()");
+        const seen = [[], []];
+        for (const start = Date.now(); Date.now() - start < 2000;) {
+          const bitmap = (await win.webContents.capturePage({ x: 5, y: 5, width: 1, height: 41 })).toBitmap();
+          for (const [index, at] of [0, 160].entries()) {
+            const color = [...bitmap.slice(at, at + 3)].join();
+            if (seen[index].at(-1) !== color) seen[index].push(color);
+          }
+        }
+        console.log('SEEN ' + JSON.stringify(seen));"#,
+    &[(
+      "animated.html",
+      &format!(
+        "<body style='margin:0'><img src='data:image/gif;base64,{gif}' style='display:block;width:40px;height:40px;image-rendering:pixelated'>\
+         <div style='width:40px;height:40px;background:url(data:image/gif;base64,{gif});background-size:cover;image-rendering:pixelated'></div></body>"
+      ),
+    )],
+  );
+  let seen: Vec<Vec<String>> = serde_json::from_str(
+    text
+      .lines()
+      .find_map(|line| line.strip_prefix("SEEN "))
+      .unwrap_or_else(|| panic!("{text}")),
+  )
+  .unwrap();
+  // BGR pixels.
+  let play = ["0,0,255", "0,255,0", "255,0,0"];
+  for colors in seen {
+    let at: Vec<_> = (colors.iter())
+      .map(|color| play.iter().position(|known| known == color).unwrap())
+      .collect();
+    // A slow capture can miss a frame, so count the frames between the ones it saw.
+    let steps = at[0]
+      + at
+        .windows(2)
+        .map(|pair| (pair[1] + 3 - pair[0]) % 3)
+        .sum::<usize>();
+    assert!(at.windows(2).all(|pair| pair[0] != pair[1]), "{text}");
+    assert_eq!(steps, 5, "two plays, which end on the last frame: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn canvas_frames_that_change_a_small_area_show_all_changes() {
   // Each frame moves a square, and the atlas writes only the changed area into the tile of an old frame.
   let text = run_hidden(

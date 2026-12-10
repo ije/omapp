@@ -61,6 +61,7 @@ url.workspace = true
 usvg.workspace = true
 x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets"] }
 zune-jpeg = "0.5.15"
+image-webp = "0.2.4"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 avif-parse = "=2.1.0"

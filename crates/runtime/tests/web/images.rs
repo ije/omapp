@@ -73,6 +73,46 @@ fn jpeg_images_follow_their_exif_orientation() {
 }
 
 #[test]
+fn animated_images_decode_one_frame_at_a_time() {
+  use std::time::Duration;
+  let ms = Duration::from_millis;
+  // BGRA at the left and the right edge of each frame. Frames of 10 ms or less show for 100 ms, as in Chrome.
+  let [red, green, blue] = [[0, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255]];
+  let play = [
+    (red, red, ms(100)),
+    (green, green, ms(200)),
+    (blue, green, ms(300)),
+  ];
+  for (name, bytes) in [
+    ("gif", include_bytes!("../images/animated.gif").as_slice()),
+    ("png", include_bytes!("../images/animated.png")),
+    ("webp", include_bytes!("../images/animated.webp")),
+  ] {
+    let (first, frames) =
+      omapp_runtime::render::raster::image::decode_frames(bytes.into()).unwrap();
+    let (mut frames, delay) = frames.unwrap_or_else(|| panic!("{name} is animated"));
+    let edges = |image: &renderer::RenderImage| {
+      // WebP stores 254 for 255.
+      let pixels = image.bytes().as_chunks::<4>().0;
+      [pixels[0], pixels[7]].map(|pixel| pixel.map(|value| if value > 127 { 255 } else { 0 }))
+    };
+    let mut shown = vec![(edges(&first), delay)];
+    while let Some((image, delay)) = frames.next(Vec::new()) {
+      shown.push((edges(&image), delay));
+      assert!(shown.len() < 10, "{name} ends after its plays");
+    }
+    let expected: Vec<_> = (play.iter().chain(&play))
+      .map(|&(left, right, delay)| ([left, right], delay))
+      .collect();
+    assert_eq!(shown, expected, "{name}");
+  }
+  let still = omapp_runtime::render::raster::image::decode_frames(
+    include_bytes!("../images/sample.gif").as_slice().into(),
+  );
+  assert!(still.unwrap().1.is_none());
+}
+
+#[test]
 fn svg_raster_images_decode_through_the_runtime() {
   use base64::Engine;
   use omapp_runtime::render::raster::svg::{svg_pixels, svg_tree};

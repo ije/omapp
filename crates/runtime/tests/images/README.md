@@ -11,3 +11,6 @@ as transparent pixels.
 rotated.jpg is 8×4 with the EXIF orientation 6. Its left half is green above red,
 and its right half is blue. Pillow made it:
 `exif = Image.Exif(); exif[0x0112] = 6; image.save('rotated.jpg', quality=95, subsampling=0, exif=exif.tobytes(), optimize=True)`.
+
+animated.gif, animated.png and animated.webp are 8×8 animations that `animated.py` makes with Pillow: red for 0 ms,
+green for 200 ms, and green with a blue left half for 300 ms, in two plays.

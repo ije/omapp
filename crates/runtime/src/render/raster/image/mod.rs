@@ -47,6 +47,413 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<renderer::RenderImage> {
   ))
 }
 
+// Chrome shows frames of 10 ms or less for 100 ms, as Firefox and Safari do.
+fn delay(ms: u32) -> std::time::Duration {
+  std::time::Duration::from_millis(if ms <= 10 { 100 } else { ms.into() })
+}
+
+enum Decoder {
+  // The decoder, and the buffer of a frame.
+  Gif(Box<gif::Decoder<Cursor<Arc<[u8]>>>>, Vec<u8>),
+  // The decoder, the buffer of a frame, and whether the image for plain decoders is left out.
+  Png(Box<png::Reader<Cursor<Arc<[u8]>>>>, Vec<u8>, bool),
+  Webp(Box<image_webp::WebPDecoder<Cursor<Arc<[u8]>>>>, Vec<u8>),
+}
+
+// A decoder at the first frame, the size and the number of plays, 0 for no end. `None` for an image with one frame.
+fn open(bytes: &Arc<[u8]>) -> anyhow::Result<Option<(Decoder, [usize; 2], u32)>> {
+  let gif = |skip| {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    options.skip_frame_decoding(skip);
+    options.set_memory_limit(gif::MemoryLimit::Bytes(
+      const { std::num::NonZeroU64::new(256 << 20).unwrap() },
+    ));
+    options.read_info(Cursor::new(bytes.clone()))
+  };
+  Ok(Some(match &bytes[..] {
+    [b'G', b'I', b'F', b'8', ..] => {
+      // A GIF tells its frame count and its plays only as it is read, so read past the first frame without a decode.
+      let mut scan = gif(true)?;
+      if scan.read_next_frame()?.is_none() || scan.read_next_frame()?.is_none() {
+        return Ok(None);
+      }
+      let plays = match scan.repeat() {
+        gif::Repeat::Infinite => 0,
+        // The count of the file is the plays after the first.
+        gif::Repeat::Finite(count) => u32::from(count) + 1,
+      };
+      let decoder = gif(false)?;
+      let size = [decoder.width(), decoder.height()].map(usize::from);
+      (Decoder::Gif(Box::new(decoder), Vec::new()), size, plays)
+    }
+    [0x89, b'P', b'N', b'G', ..] => {
+      let mut decoder = png::Decoder::new(Cursor::new(bytes.clone()));
+      decoder.set_transformations(png::Transformations::normalize_to_color8());
+      let reader = decoder.read_info()?;
+      let Some(control) =
+        (reader.info().animation_control).filter(|control| control.num_frames > 1)
+      else {
+        return Ok(None);
+      };
+      let (width, height) = reader.info().size();
+      let plain = reader.info().frame_control.is_none();
+      let buffer = vec![0; reader.output_buffer_size().context("Image is too large")?];
+      let size = [width as usize, height as usize];
+      (
+        Decoder::Png(Box::new(reader), buffer, plain),
+        size,
+        control.num_plays,
+      )
+    }
+    [
+      b'R',
+      b'I',
+      b'F',
+      b'F',
+      _,
+      _,
+      _,
+      _,
+      b'W',
+      b'E',
+      b'B',
+      b'P',
+      ..,
+    ] => {
+      let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes.clone()))?;
+      if !decoder.is_animated() || decoder.num_frames() < 2 {
+        return Ok(None);
+      }
+      // Browsers clear to transparent, not to the background color of the file.
+      decoder.set_background_color([0; 4])?;
+      let (width, height) = decoder.dimensions();
+      let plays = match decoder.loop_count() {
+        image_webp::LoopCount::Forever => 0,
+        image_webp::LoopCount::Times(times) => times.get().into(),
+      };
+      let buffer = vec![0; decoder.output_buffer_size().context("Image is too large")?];
+      let size = [width as usize, height as usize];
+      (Decoder::Webp(Box::new(decoder), buffer), size, plays)
+    }
+    _ => return Ok(None),
+  }))
+}
+
+// The frames of an animated GIF, PNG or WebP. They decode one at a time into one canvas, so an animation keeps a few
+// frames in memory, not all of them.
+pub struct Frames {
+  bytes: Arc<[u8]>,
+  decoder: Decoder,
+  size: [usize; 2],
+  // Straight BGRA.
+  canvas: Vec<u8>,
+  // The canvas before the last frame, which comes back after it.
+  saved: Vec<u8>,
+  // The area of the last frame, and what goes there before the next frame: 0 stays, 1 clears, 2 comes back.
+  dispose: ([usize; 4], u8),
+  // The number of plays, 0 for no end, and the plays done.
+  plays: u32,
+  played: u32,
+  stream: [u64; 2],
+}
+
+impl Frames {
+  // `None` for an image with one frame.
+  pub(crate) fn new(bytes: Arc<[u8]>) -> anyhow::Result<Option<Self>> {
+    let Some((decoder, size, plays)) = open(&bytes)? else {
+      return Ok(None);
+    };
+    anyhow::ensure!(fits(size[0], size[1]), "Image is too large");
+    Ok(Some(Self {
+      bytes,
+      decoder,
+      size,
+      canvas: vec![0; size[0] * size[1] * 4],
+      saved: Vec::new(),
+      dispose: ([0; 4], 0),
+      plays,
+      played: 0,
+      stream: [renderer::Stream::new_id(), 0],
+    }))
+  }
+
+  // Draws the next frame of this play into the canvas: its delay in ms and the area that changed. `None` at the end.
+  fn step(&mut self) -> anyhow::Result<Option<(u32, [usize; 4])>> {
+    let [width, height] = self.size;
+    let ([left, top, columns, rows], kind) = self.dispose;
+    let mut changed = [left, top, left + columns, top + rows];
+    match kind {
+      1 => {
+        for y in top..top + rows {
+          self.canvas[(y * width + left) * 4..][..columns * 4].fill(0);
+        }
+      }
+      2 if !self.saved.is_empty() => self.canvas.copy_from_slice(&self.saved),
+      _ => changed = [0; 4],
+    }
+    let first = self.stream[1] == 0;
+    let (area, dispose, blend, ms, frame, samples) = match &mut self.decoder {
+      Decoder::Gif(decoder, buffer) => {
+        let Some(frame) = decoder.next_frame_info()? else {
+          return Ok(None);
+        };
+        let area = [frame.left, frame.top, frame.width, frame.height].map(usize::from);
+        let dispose = match frame.dispose {
+          gif::DisposalMethod::Background => 1,
+          gif::DisposalMethod::Previous => 2,
+          _ => 0,
+        };
+        let ms = u32::from(frame.delay) * 10;
+        buffer.resize(decoder.buffer_size(), 0);
+        decoder.read_into_buffer(buffer)?;
+        // GIF pixels are opaque or clear, so a clear pixel keeps the canvas.
+        (area, dispose, true, ms, &buffer[..], 4)
+      }
+      Decoder::Png(reader, buffer, plain) => {
+        if std::mem::take(plain) {
+          reader.next_frame(buffer)?;
+        }
+        let Ok(output) = reader.next_frame(buffer) else {
+          return Ok(None);
+        };
+        let control = reader.info().frame_control.unwrap_or_default();
+        let area = [
+          control.x_offset,
+          control.y_offset,
+          control.width,
+          control.height,
+        ]
+        .map(|value| value as usize);
+        let dispose = match control.dispose_op {
+          // The first frame has no canvas before it to go back to.
+          png::DisposeOp::Previous if !first => 2,
+          png::DisposeOp::Previous | png::DisposeOp::Background => 1,
+          png::DisposeOp::None => 0,
+        };
+        let ms = match control.delay_den {
+          0 => u32::from(control.delay_num) * 10,
+          den => u32::from(control.delay_num) * 1000 / u32::from(den),
+        };
+        let blend = control.blend_op == png::BlendOp::Over;
+        let samples = output.color_type.samples();
+        (area, dispose, blend, ms, &buffer[..], samples)
+      }
+      Decoder::Webp(decoder, buffer) => {
+        let Ok(ms) = decoder.read_frame(buffer) else {
+          return Ok(None);
+        };
+        let samples = if decoder.has_alpha() { 4 } else { 3 };
+        ([0, 0, width, height], 0, false, ms, &buffer[..], samples)
+      }
+    };
+    let [left, top, stride, _] = area;
+    let [columns, rows] = [
+      area[2].min(width.saturating_sub(left)),
+      area[3].min(height.saturating_sub(top)),
+    ];
+    if dispose == 2 {
+      self.saved.clone_from(&self.canvas);
+    } else {
+      self.saved.clear();
+    }
+    for y in 0..rows {
+      let source = &frame[y * stride * samples..][..columns * samples];
+      let target = &mut self.canvas[((top + y) * width + left) * 4..][..columns * 4];
+      for (out, pixel) in
+        (target.as_chunks_mut::<4>().0.iter_mut()).zip(source.chunks_exact(samples))
+      {
+        let [r, g, b, a] = match *pixel {
+          [r, g, b, a] => [r, g, b, a],
+          [r, g, b] => [r, g, b, 255],
+          [l, a] => [l, l, l, a],
+          [l] => [l, l, l, 255],
+          _ => [0; 4],
+        };
+        if !blend || a == 255 || out[3] == 0 {
+          if !blend || a != 0 {
+            *out = [b, g, r, a];
+          }
+        } else if a != 0 {
+          // Straight alpha over straight alpha.
+          let (a, under) = (u32::from(a), u32::from(out[3]) * (255 - u32::from(a)) / 255);
+          let total = a + under;
+          let mix =
+            |top: u8, bottom: u8| ((u32::from(top) * a + u32::from(bottom) * under) / total) as u8;
+          *out = [mix(b, out[0]), mix(g, out[1]), mix(r, out[2]), total as u8];
+        }
+      }
+    }
+    self.dispose = ([left, top, columns, rows], dispose);
+    let area = [left, top, left + columns, top + rows];
+    let changed = match changed == [0; 4] {
+      true => area,
+      false => [
+        changed[0].min(area[0]),
+        changed[1].min(area[1]),
+        changed[2].max(area[2]),
+        changed[3].max(area[3]),
+      ],
+    };
+    Ok(Some((ms, changed)))
+  }
+
+  // The next frame and how long it shows: after the end of a play, the first frame of the next. `None` when the last
+  // play ended or the file is broken there. `spare` is the buffer of an old frame.
+  pub fn next(&mut self, spare: Vec<u8>) -> Option<(renderer::RenderImage, std::time::Duration)> {
+    let mut restarted = false;
+    let (ms, changed) = loop {
+      match self.step() {
+        Ok(Some(frame)) => break frame,
+        Ok(None) if !restarted && self.stream[1] > 0 => {
+          self.played += 1;
+          if self.plays != 0 && self.played >= self.plays {
+            return None;
+          }
+          match &mut self.decoder {
+            Decoder::Webp(decoder, _) => decoder.reset_animation(),
+            _ => self.decoder = open(&self.bytes).ok()??.0,
+          }
+          restarted = true;
+          self.dispose = ([0, 0, self.size[0], self.size[1]], 1);
+        }
+        _ => return None,
+      }
+    };
+    self.stream[1] += 1;
+    let mut bytes = spare;
+    bytes.clone_from(&self.canvas);
+    let [width, height] = self.size.map(|side| side as u32);
+    let image = renderer::RenderImage::new(width, height, bytes).streamed(renderer::Stream {
+      id: self.stream[0],
+      frame: self.stream[1],
+      changed: changed.map(|side| side as u32),
+    });
+    Some((image, delay(ms)))
+  }
+}
+
+// The decoder of an animation and the next frame, which an image thread decodes while the frame before shows.
+#[derive(Default)]
+struct Next {
+  frames: Option<Frames>,
+  ready: Option<(renderer::RenderImage, std::time::Duration)>,
+  ended: bool,
+  spare: Vec<u8>,
+}
+
+fn decode_next(next: &Arc<Mutex<Next>>) {
+  let next = next.clone();
+  decode_later(Box::new(move || {
+    let lock = || next.lock().unwrap_or_else(PoisonError::into_inner);
+    let (frames, spare) = {
+      let mut next = lock();
+      (next.frames.take(), std::mem::take(&mut next.spare))
+    };
+    let Some(mut frames) = frames else {
+      return;
+    };
+    let frame = frames.next(spare);
+    let mut next = lock();
+    next.ended = frame.is_none();
+    (next.ready, next.frames) = (frame, (!next.ended).then_some(frames));
+  }));
+}
+
+// An animated image: the frame that shows, and the time of the next. Frames change only while a box draws the image,
+// so an image out of view or in a hidden window costs no work. Boxes with the same image share it.
+pub(crate) struct Animation {
+  next: Arc<Mutex<Next>>,
+  frame: std::cell::RefCell<Arc<renderer::RenderImage>>,
+  // How long the frame shows, and when the next shows, from the first draw.
+  delay: std::cell::Cell<std::time::Duration>,
+  due: std::cell::Cell<Option<std::time::Instant>>,
+  timer: std::cell::RefCell<Option<(std::time::Instant, renderer::Timer)>>,
+}
+
+impl Animation {
+  pub(crate) fn new(
+    frame: Arc<renderer::RenderImage>,
+    delay: std::time::Duration,
+    frames: Frames,
+  ) -> Self {
+    let next = Arc::new(Mutex::new(Next {
+      frames: Some(frames),
+      ..Default::default()
+    }));
+    decode_next(&next);
+    Self {
+      next,
+      frame: frame.into(),
+      delay: delay.into(),
+      due: None.into(),
+      timer: None.into(),
+    }
+  }
+
+  pub(crate) fn frame(&self) -> Arc<renderer::RenderImage> {
+    self.frame.borrow().clone()
+  }
+
+  pub(crate) fn shows(&self, image: &Arc<renderer::RenderImage>) -> bool {
+    Arc::ptr_eq(&self.frame.borrow(), image)
+  }
+
+  // The frame to draw now. It wakes the window for the next frame.
+  pub(crate) fn show(&self, window: &mut renderer::Window) -> Arc<renderer::RenderImage> {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+    if next.ended && next.ready.is_none() {
+      self.timer.take();
+      return self.frame.borrow().clone();
+    }
+    window.paint_volatile();
+    let mut due = self.due.get().unwrap_or(now + self.delay.get());
+    // A timer can fire just before its time.
+    if now + Duration::from_millis(2) >= due {
+      match next.ready.take() {
+        Some((image, delay)) => {
+          let old = self.frame.replace(Arc::new(image));
+          self.delay.set(delay);
+          // A late frame moves the clock, so the frames after it do not hurry.
+          due = (due + delay).max(now + delay / 2);
+          window.release_image(old.clone());
+          if let Ok(old) = Arc::try_unwrap(old) {
+            next.spare = old.into_bytes();
+          }
+          if !next.ended {
+            drop(next);
+            decode_next(&self.next);
+          }
+        }
+        // The decode is late: look again in the next frame.
+        None => window.next_frame(|window, _| window.refresh()),
+      }
+    }
+    self.due.set(Some(due));
+    let mut timer = self.timer.borrow_mut();
+    if timer.as_ref().is_none_or(|(at, _)| *at != due) {
+      let wait = due.saturating_duration_since(now);
+      *timer = Some((due, window.timer(wait, |window, _| window.refresh())));
+    }
+    self.frame.borrow().clone()
+  }
+}
+
+// The first frame of an image, and the decoder of the later frames of an animated GIF, PNG or WebP with how long the
+// first frame shows.
+pub fn decode_frames(
+  bytes: Arc<[u8]>,
+) -> anyhow::Result<(renderer::RenderImage, Option<(Frames, std::time::Duration)>)> {
+  if let Some(mut frames) = Frames::new(bytes.clone())?
+    && let Some((first, delay)) = frames.next(Vec::new())
+  {
+    return Ok((first, Some((frames, delay))));
+  }
+  Ok((decode(&bytes)?, None))
+}
+
 pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
   Ok(match bytes {
     [0xFF, 0xD8, 0xFF, ..] => {

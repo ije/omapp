@@ -501,6 +501,15 @@ pub(super) fn forget(
   flipped: bool,
   window: &mut renderer::Window,
 ) {
+  // An animation goes with the last box that draws its file.
+  let mut animations = cx.view.animations.borrow_mut();
+  if !animations.is_empty() {
+    animations.retain(|file, animation| {
+      (dom.rasters.bitmaps.get(file))
+        .is_some_and(|image| Arc::strong_count(image) > 1 + usize::from(animation.shows(image)))
+    });
+  }
+  drop(animations);
   drop_hidden_images(cx.doc, dom, cx.visible, styles, |image| {
     window.release_image(image)
   });

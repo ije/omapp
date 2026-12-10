@@ -55,6 +55,8 @@ pub(crate) struct ViewState {
   svgs: RefCell<HashMap<usize, element::svg::Svg>>,
   fields: RefCell<HashMap<usize, field::Caret>>,
   decoding: RefCell<HashMap<String, (usize, background::Decoding)>>,
+  // The animations of image files, which `bitmaps` holds the frames of.
+  animations: RefCell<HashMap<String, Rc<raster::image::Animation>>>,
   // The natural sizes of image files that size boxes, like `content: url()`.
   naturals: RefCell<HashMap<String, background::Natural>>,
   // The elements that wait for such a file to decode.
@@ -321,6 +323,7 @@ impl ViewState {
       svgs: RefCell::default(),
       fields: RefCell::default(),
       decoding: RefCell::default(),
+      animations: RefCell::default(),
       naturals: RefCell::default(),
       waits: RefCell::default(),
       mask_sources: RefCell::default(),

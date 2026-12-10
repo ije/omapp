@@ -76,17 +76,30 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
     results.push(json!([
       request,
       match result {
-        Ok(Ok(image)) => {
+        Ok(Ok((image, frames))) => {
           let size = image.size();
+          let image = Arc::new(image);
           state.media.svg_images.remove(&id);
+          match frames {
+            Some((frames, delay)) => state.media.animations.insert(
+              id,
+              Rc::new(crate::render::raster::image::Animation::new(
+                image.clone(),
+                delay,
+                frames,
+              )),
+            ),
+            None => state.media.animations.remove(&id),
+          };
           state
             .media
             .retired
-            .extend(state.media.images.insert(id, Arc::new(image)));
+            .extend(state.media.images.insert(id, image));
           json!([size.width as u32, size.height as u32])
         }
         Ok(Err((text, size))) => {
           let natural = size.map(|side| side / density);
+          state.media.animations.remove(&id);
           state.media.retired.extend(state.media.images.remove(&id));
           state.media.svg_images.insert(id, (text.into(), natural));
           json!(size)
