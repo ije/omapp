@@ -66,6 +66,24 @@ impl NodePass<'_> {
         style.insert(Prop::DISPLAY, "block");
       }
       blockify(style, item && !table_item || root, table_item);
+      // Like Chrome, a replaced element takes `calc-size(auto, …)` as `auto`.
+      if node.tag == "img" || crate::render::layout::cull::replaced(&node.tag) {
+        for prop in [
+          Prop::WIDTH,
+          Prop::HEIGHT,
+          Prop::MIN_WIDTH,
+          Prop::MIN_HEIGHT,
+          Prop::MAX_WIDTH,
+          Prop::MAX_HEIGHT,
+        ] {
+          if style
+            .get(prop)
+            .is_some_and(|value| value.starts_with("calc-size(auto"))
+          {
+            style.remove(prop);
+          }
+        }
+      }
       let grouped = table_box(parent_role) || matches!(parent_role, 5..=7);
       let display;
       (role, display) = match style.display().unwrap_or(Display::Inline) {

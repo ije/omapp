@@ -2377,9 +2377,9 @@ fn calc_size_image_widths_follow_their_units_on_resize() {
     &[(
       "images.html",
       "<!doctype html><body style='margin:0'><div style='width:200px'>\
-       <img width=40 height=20 style='width:calc-size(auto,size * 2)'>\
-       <img width=40 height=20 style='width:calc-size(auto,size + 10cqw + 10cqh)'>\
-       <img width=40 height=20 style='width:calc-size(auto,size + 10vw)'></div>",
+       <img width=40 height=20 style='width:calc-size(fit-content,size * 2)'>\
+       <img width=40 height=20 style='width:calc-size(fit-content,size + 10cqw + 10cqh)'>\
+       <img width=40 height=20 style='width:calc-size(fit-content,size + 10vw)'></div>",
     )],
   );
   assert!(text.contains("WIDTHS 800 80,180,120"), "{text}");
@@ -2396,10 +2396,11 @@ fn image_width_keywords_use_the_natural_size_and_definite_height_like_chrome() {
      <div class=w><img id=c src='PICTURE' height=20 style='width:calc-size(auto,size * 2)'><img id=d src='PICTURE' style='height:20px;width:10px;min-width:max-content'></div>\
      <div class=w><img id=e width=40 height=20 style='zoom:2;width:100px;max-width:min-content'></div></body>",
   );
+  // Like Chrome, a replaced element takes `calc-size(auto, …)` as `auto`.
   for (id, size) in [
-    ("a", "80,20"),
+    ("a", "40,20"),
     ("b", "40,20"),
-    ("c", "50,20"),
+    ("c", "25,20"),
     ("d", "25,20"),
     ("e", "80,40"),
   ] {
