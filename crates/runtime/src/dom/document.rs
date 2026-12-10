@@ -233,6 +233,10 @@ pub struct Nodes {
 }
 
 impl Nodes {
+  pub(crate) fn sizes(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+    sizes!(out, "nodes": self.list, "revisions": self.revisions, "change log": self.log);
+  }
+
   // Call this before a node gets its new revision.
   fn note(&mut self, id: usize) {
     if let Some(last) = self.log.last_mut().filter(|last| last.0 == id as u32) {
@@ -240,6 +244,7 @@ impl Nodes {
       return;
     }
     if self.log.len() == 4096 {
+      renderer::count!(LogOverflows);
       self.log.clear();
       self.logged = self.latest;
     }
@@ -331,6 +336,9 @@ impl Nodes {
       self.log[start..].iter().map(|&(id, _)| id as usize)
     });
     let every = (revision < self.logged).then_some(0..self.revisions.len());
+    if every.is_some() {
+      renderer::count!(LogScans);
+    }
     logged
       .into_iter()
       .flatten()

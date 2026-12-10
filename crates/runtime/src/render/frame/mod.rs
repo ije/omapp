@@ -77,7 +77,7 @@ impl ViewState {
     cx: &mut App,
     pointer_events: renderer::Node,
   ) -> renderer::Child {
-    let started = std::time::Instant::now();
+    let mut at = renderer::perf::start();
     {
       let mut store = self.store.borrow_mut();
       let state = store.state(self.id);
@@ -175,6 +175,7 @@ impl ViewState {
     }
     self.captured.update(dom, window);
     let cached = dom.styles.computed.clone();
+    renderer::perf::lap(&mut at, renderer::perf::Stage::Prepare);
     dom.load_first_fonts(&mut doc, [width, height], &state.app.assets);
     let mut styles = dom.restyle(&mut doc, [width, height]);
     if (cached.is_none_or(|cached| !std::rc::Rc::ptr_eq(&cached, &styles))
@@ -183,6 +184,7 @@ impl ViewState {
     {
       styles = dom.restyle(&mut doc, [width, height]);
     }
+    renderer::perf::lap(&mut at, renderer::perf::Stage::Restyle);
     if !dom.fonts.families.is_empty() {
       // Text keeps the fonts that it resolved, so boxes that name a new family change like new boxes.
       let families = std::mem::take(&mut dom.fonts.families);
@@ -722,6 +724,7 @@ impl ViewState {
     #[cfg(debug_assertions)]
     let zone = build.zone.clone();
     let port = build.port;
+    renderer::perf::lap(&mut at, renderer::perf::Stage::Prepare);
     let root = element(&build, 0, port, port);
     let lost = super::element::LOST.take();
     if (self.recull.borrow().iter()).any(|(woke, _)| *woke == self.drawn.get()) {
@@ -842,6 +845,7 @@ impl ViewState {
     if !window.redrawing() && !self.reflowing.get() && !repass {
       self.runtime.clone().queue_layout(window);
     }
+    renderer::perf::lap(&mut at, renderer::perf::Stage::Build);
     page::node(
       self,
       viewport,
@@ -849,7 +853,6 @@ impl ViewState {
       root,
       overlay,
       [autos, anchored, transition],
-      started,
     )
   }
 }

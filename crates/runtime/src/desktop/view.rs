@@ -632,6 +632,7 @@ impl renderer::View for PageView {
   }
 
   fn drawn(&mut self, snapshots: Vec<renderer::Snapshot>, window: &mut Window, cx: &mut App) {
+    crate::native::devtools::frame(self.input.id, false);
     let Some(changed) = self.page.drawn(snapshots, window) else {
       return;
     };

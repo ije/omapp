@@ -116,6 +116,7 @@ static PAUSES: Mutex<Vec<Pause>> = Mutex::new(Vec::new());
 static PAUSE_SEQ: AtomicU64 = AtomicU64::new(0);
 // Main code and all pages share one thread, whose page key is 0.
 static ONE_THREAD: AtomicBool = AtomicBool::new(false);
+type Record = (u64, bool, Box<[u64]>);
 // The start, the process CPU time then, and the threads that profile.
 type Running = (Instant, f64, Vec<Option<u64>>);
 static PROFILE: Mutex<Option<Running>> = Mutex::new(None);
@@ -127,7 +128,10 @@ thread_local! {
     static CHANNEL: OnceCell<(mpsc::Receiver<Call>, u64)> = const { OnceCell::new() };
     static MAIN_CHANNEL: OnceCell<mpsc::Receiver<Call>> = const { OnceCell::new() };
     static STATE: RefCell<State> = RefCell::default();
-    static FRAMES: RefCell<Option<Vec<(u64, Duration)>>> = const { RefCell::new(None) };
+    // The records of the profile on this thread: the window, whether it is a layout outside of a frame, and the
+    // values of `renderer::perf::names`, which `NAMES` holds.
+    static FRAMES: RefCell<Option<Vec<Record>>> = const { RefCell::new(None) };
+    static NAMES: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -595,6 +599,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
     "console" => console(&args).map(Answer::from),
     "windows" => windows(&args),
     "profile" => profile(&args),
+    "memory" if args["window"].is_null() && args["snapshot"] != true => memory_all(&args),
     "wait" => {
       let timeout = Duration::from_millis(args["timeout"].as_u64().unwrap_or(5000).min(60_000));
       let started = Instant::now();
@@ -885,12 +890,13 @@ const TOOLS: &str = r#"[
   {"name": "console", "description": "Returns console messages and uncaught errors from all contexts. Each message starts with its number. Without `since`, it gives the messages after the last call without `since`.", "inputSchema": {"type": "object", "properties": {
     "since": {"type": "integer", "description": "Give only the messages after this number, and leave the messages of the calls without `since` as they are. Use it when more clients read the console."}
   }}},
-  {"name": "memory", "description": "Reports process memory, the JavaScript heap and DOM sizes. Can collect garbage first or write a heap snapshot.", "inputSchema": {"type": "object", "properties": {
-    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
+  {"name": "memory", "description": "Reports process memory, the JavaScript heaps of the main process and the windows, and for each window its DOM arena slots, its native parts (box tree, text cache, scene, GPU textures) and the sizes of its collections with node keys, as [length, capacity, bytes]. Can collect garbage first or write a heap snapshot.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Omit for all windows and a total."},
     "gc": {"type": "boolean", "description": "Run a full garbage collection first."},
     "snapshot": {"type": "boolean", "description": "Write a Web Inspector heap snapshot file and summarize it by class. The next snapshot replaces the file, and it is removed when the app quits."}
   }}},
-  {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), frame times of each window and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
+  {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), the frames of each window with the time of each stage and the counts of their work, the layouts that scripts force outside of frames, and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
+    "records": {"type": "string", "description": "A file. With stop or duration, write the stage times and counts of each frame and layout there as JSON."},
     "action": {"type": "string", "enum": ["start", "stop"]},
     "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
     "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
@@ -1028,19 +1034,28 @@ pub unsafe extern "C" fn omapp_devtools_mcp_logs(logs: *const u8, len: usize) {
   }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn omapp_devtools_mcp_profiling() -> bool {
-  FRAMES.with_borrow(Option::is_some)
-}
-
 // About 9 minutes at 120 frames per second, for a profile that nobody stops.
 const FRAME_LIMIT: usize = 1 << 16;
 
+/// # Safety
+/// `names` and `values` are valid for their lengths.
 #[unsafe(no_mangle)]
-pub extern "C" fn omapp_devtools_mcp_frame(window: u64, nanos: u64) {
+pub unsafe extern "C" fn omapp_devtools_mcp_frame(
+  window: u64,
+  reflow: bool,
+  names: *const u8,
+  names_len: usize,
+  values: *const u64,
+  len: usize,
+) {
   FRAMES.with_borrow_mut(|frames| {
     if let Some(frames) = frames.as_mut().filter(|frames| frames.len() < FRAME_LIMIT) {
-      frames.push((window, Duration::from_nanos(nanos)));
+      if frames.is_empty() {
+        let names = unsafe { std::slice::from_raw_parts(names, names_len) };
+        NAMES.set(String::from_utf8_lossy(names).into_owned());
+      }
+      let values = unsafe { std::slice::from_raw_parts(values, len) };
+      frames.push((window, reflow, values.into()));
     }
   });
 }
@@ -1115,7 +1130,7 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
     "dom" => dom(&args).map(Some),
     "input" => input(&args, app, &reply),
     "memory" => memory(&args, app, &reply),
-    "profile" => profile_thread(&args).map(Some),
+    "profile" => profile_thread(&args, app).map(Some),
     "debugger" => debugger(&args, &reply),
     _ => Err(anyhow!("Unknown tool: {tool}")),
   };
@@ -1580,6 +1595,45 @@ fn console(args: &Value) -> Result<Value> {
   } else {
     text.into()
   })
+}
+
+// The memory of the process: the heap of the main process, each window and a total of the native parts.
+fn memory_all(args: &Value) -> Result<Answer> {
+  let keys: Vec<u64> = lock(&PAGES).keys().copied().collect();
+  ensure!(!keys.is_empty(), "The app has no windows");
+  let mut report = json!({});
+  let (mut windows, mut total) = (serde_json::Map::new(), serde_json::Map::new());
+  for key in keys {
+    let mut thread = dispatch("memory", args.clone(), Some(key))?.value;
+    for (id, mut window) in thread["windows"]
+      .as_object_mut()
+      .map(std::mem::take)
+      .into_iter()
+      .flatten()
+    {
+      for (name, part) in window["native"].as_object().into_iter().flatten() {
+        let sum = total.entry(name.clone()).or_insert(json!(0));
+        *sum = (sum.as_u64().unwrap_or(0) + part["bytes"].as_u64().unwrap_or(0)).into();
+      }
+      window["heap"] = thread["heap"].take();
+      windows.insert(id, window);
+    }
+    report["rss"] = thread["rss"].take();
+    let cache = report["allocatorCache"].as_u64().unwrap_or(0);
+    report["allocatorCache"] = (cache + thread["allocatorCache"].as_u64().unwrap_or(0)).into();
+  }
+  let usage = dispatch(
+    "evaluate",
+    json!({"expression": "JSON.stringify(process.memoryUsage())"}),
+    None,
+  );
+  report["main"] = usage
+    .ok()
+    .and_then(|usage| serde_json::from_str(usage.value.as_str()?).ok())
+    .unwrap_or_default();
+  report["windows"] = windows.into();
+  report["nativeTotal"] = total.into();
+  Ok(report.into())
 }
 
 fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>> {

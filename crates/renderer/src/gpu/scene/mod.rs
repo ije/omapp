@@ -367,6 +367,14 @@ impl SceneLayer {
 }
 
 impl Scene {
+  // The instances that the scene and the last scene hold room for, and their bytes.
+  pub(crate) fn bytes(&self) -> [u64; 2] {
+    let room: usize = (self.layers.iter().chain(&self.last))
+      .map(|layer| layer.instances.capacity())
+      .sum();
+    [room as u64, (room * size_of::<Instance>()) as u64]
+  }
+
   pub fn clear(&mut self) {
     self.unbake();
     self.active.clear();

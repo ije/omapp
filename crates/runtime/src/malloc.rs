@@ -87,6 +87,20 @@ thread_local! {
     };
 }
 
+// The bytes that the cache of this thread holds.
+pub(crate) fn cached() -> u64 {
+  // SAFETY: only this thread touches its bins.
+  BINS
+    .try_with(|bins| unsafe {
+      (*bins.get())
+        .bytes
+        .iter()
+        .map(|&bytes| u64::from(bytes))
+        .sum()
+    })
+    .unwrap_or(0)
+}
+
 pub(crate) fn flush() {
   // SAFETY: only this thread touches its bins, and `flush` calls no allocator method that uses them.
   let _ = BINS.try_with(|bins| unsafe { (*bins.get()).flush() });

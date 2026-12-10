@@ -3,10 +3,9 @@ use serde_json::Value;
 use std::{
   ffi::{CStr, c_char, c_void},
   sync::{OnceLock, atomic::AtomicU64},
-  time::Instant,
 };
 
-const ABI: u32 = 4;
+const ABI: u32 = 5;
 
 // The developer tools library, with the panel page, the MCP server and the FPS HUD. Built apps ship without
 // it. It is never unloaded: its threads run and the panel uses its texts until the app quits.
@@ -58,8 +57,7 @@ struct Library {
   uninstall: extern "C" fn(),
   poll: extern "C" fn(*mut c_void) -> bool,
   logs: unsafe extern "C" fn(*const u8, usize),
-  profiling: extern "C" fn() -> bool,
-  frame: extern "C" fn(u64, u64),
+  frame: extern "C" fn(u64, bool, *const u8, usize, *const u64, usize),
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
@@ -80,7 +78,6 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
       uninstall: *library.get(b"omapp_devtools_mcp_uninstall\0")?,
       poll: *library.get(b"omapp_devtools_mcp_poll\0")?,
       logs: *library.get(b"omapp_devtools_mcp_logs\0")?,
-      profiling: *library.get(b"omapp_devtools_mcp_profiling\0")?,
       frame: *library.get(b"omapp_devtools_mcp_frame\0")?,
     };
     (start, paused, functions)
@@ -129,12 +126,17 @@ pub(crate) fn logs(logs: &[Value]) {
   }
 }
 
-pub(crate) fn profiling() -> bool {
-  LIBRARY.get().is_some_and(|library| (library.profiling)())
-}
-
-pub(crate) fn frame(window: u64, started: Instant) {
-  if let Some(library) = LIBRARY.get() {
-    (library.frame)(window, started.elapsed().as_nanos() as u64);
+// Gives the profile the stage times and counts of a drawn frame of `window`, or of a layout outside of a frame.
+pub(crate) fn frame(window: u64, reflow: bool) {
+  if let Some(library) = LIBRARY.get().filter(|_| renderer::perf::on()) {
+    let (names, values) = (renderer::perf::names(), renderer::perf::take());
+    (library.frame)(
+      window,
+      reflow,
+      names.as_ptr(),
+      names.len(),
+      values.as_ptr(),
+      values.len(),
+    );
   }
 }

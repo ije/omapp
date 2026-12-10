@@ -35,6 +35,89 @@ pub struct PageState {
 }
 
 impl PageState {
+  // The length, capacity and shallow bytes of the collections of the page with an entry for each node, or for
+  // some nodes, for the devtools.
+  pub(crate) fn sizes(&self, doc: &Document) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    doc.nodes.sizes(&mut out);
+    let (tree, geometry, layout, cull) =
+      (&self.tree, &self.geometry, &self.layout, &self.layout.cull);
+    sizes!(out,
+      "free slots": tree.free,
+      "removed": tree.removed,
+      "detached": tree.detached,
+      "live": tree.live,
+      "fragments": geometry.fragments,
+      "pieces": geometry.pieces,
+      "shapes": geometry.shapes,
+      "text transforms": geometry.text_transforms,
+      "drawn": geometry.drawn,
+      "shiftable": geometry.shiftable,
+      "selection": self.interaction.selection,
+      "text layouts": layout.text_layouts,
+      "text ends": layout.text_ends,
+      "tracks": layout.tracks,
+      "areas": layout.areas,
+      "layout nodes": layout.layout_nodes,
+      "containers": layout.containers,
+      "pseudo boxes": layout.pseudo_boxes,
+      "blocks": layout.blocks,
+      "autos": layout.autos,
+      "measured texts": layout.measurements.texts,
+      "measured joined": layout.measurements.joined,
+      "cull info": cull.info,
+      "cull widths": cull.widths,
+      "cull offsets": cull.offsets,
+      "cull visible": cull.visible,
+      "cull parents": cull.parents,
+      "cull marked": cull.marked,
+      "cull kinds": cull.kinds,
+      "cull spills": cull.spills,
+      "cull spaced": cull.spaced,
+      "images": self.media.images,
+      "canvases": self.media.canvases,
+      "svg boxes": self.rasters.svg_boxes,
+      "svgs": self.rasters.svgs,
+      "masks": self.rasters.masks,
+      "backgrounds": self.rasters.backgrounds,
+      "style select marks": self.styles.select_marks,
+      "style changed": self.styles.cache.changed,
+      "style values": self.styles.cache.values,
+      "style containers": self.styles.cache.containers,
+      "style tables": self.styles.cache.tables,
+      "style inheritable": self.styles.cache.inheritable,
+    );
+    geometry.mirror.sizes(&mut out);
+    cull.walk.sizes("cull walk", &mut out);
+    self.styles.walk.sizes("style walk", &mut out);
+    if let Some(walk) = &self.styles.cache.walk {
+      walk.walk.sizes("cascade walk", &mut out);
+      sizes!(out, "cascade walk tree": *walk.tree);
+    }
+    self.styles.cache.matches.sizes(&mut out);
+    let rules = self.styles.cache.scopes.iter().map(|scope| &scope.nodes);
+    let sum = rules.fold([0; 3], |sum, nodes| {
+      let capacity = nodes.capacity();
+      [
+        sum[0] + nodes.len(),
+        sum[1] + capacity,
+        sum[2] + capacity * crate::item_size(nodes),
+      ]
+    });
+    out.insert("style scope nodes".into(), serde_json::json!(sum));
+    if let Some(computed) = &self.styles.computed {
+      sizes!(out,
+        "computed children": *computed.children,
+        "computed authored": computed.authored,
+      );
+      out.insert(
+        "computed values".into(),
+        serde_json::json!([computed.values.len()]),
+      );
+    }
+    out
+  }
+
   // The page shows in this window: its fonts, pixel ratio and frame.
   pub(crate) fn attach_window(&mut self, window: &renderer::Window) {
     self.fonts.system = Some(window.text_system().clone());
@@ -151,6 +234,7 @@ impl PageState {
   // Free removed nodes' data now: row churn can outpace GC and retain more than the live document.
   pub(crate) fn drop_removed(&mut self, doc: &Document) {
     let gone = self.tree.take_removed(doc);
+    renderer::count!(Removed, gone.len());
     self.styles.cache.forget(&gone);
     for id in gone {
       self.layout.forget_removed(id);
@@ -162,6 +246,7 @@ impl PageState {
   pub(crate) fn release(&mut self, doc: &mut Document) -> (Vec<usize>, Vec<usize>) {
     self.drop_removed(doc);
     let freed = self.tree.collect(doc);
+    renderer::count!(Released, freed.len());
     let retired = self.media.retired.len();
     let mut canvases = Vec::new();
     for &id in &freed {

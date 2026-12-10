@@ -708,6 +708,13 @@ pub(crate) fn identity(id: Option<NodeKey>, scope: u64) -> u64 {
 }
 
 impl Tree {
+  // The boxes and the bytes of their slots.
+  pub(crate) fn bytes(&self) -> [u64; 2] {
+    let room = self.slots.capacity() * size_of::<Slot>()
+      + self.keys.capacity() * size_of::<((u64, u32), u32)>();
+    [self.slots.len() as u64, room as u64]
+  }
+
   fn chunk(&self, index: u32) -> Option<&Chunk> {
     let at = self.slots[index as usize].chunk;
     (at != NONE).then(|| &self.chunks[at as usize])

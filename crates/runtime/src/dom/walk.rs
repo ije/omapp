@@ -34,6 +34,22 @@ enum Patch<'a> {
 }
 
 impl Walk {
+  pub(crate) fn sizes(&self, name: &str, out: &mut serde_json::Map<String, serde_json::Value>) {
+    let mut sizes = serde_json::Map::new();
+    sizes!(sizes,
+      "composed": self.composed,
+      "order": *self.nodes,
+      "index": *self.index,
+      "spare": *self.spare,
+      "spare index": *self.spare_index,
+    );
+    out.extend(
+      sizes
+        .into_iter()
+        .map(|(key, value)| (format!("{name} {key}"), value)),
+    );
+  }
+
   pub(crate) fn update(
     &mut self,
     doc: &Document,
@@ -60,6 +76,11 @@ impl Walk {
       return true;
     }
     let patched = self.patch(doc, composed);
+    if patched.is_none() {
+      renderer::count!(WalkFull);
+      renderer::count!(ArenaCopies);
+      renderer::count!(ArenaBytes, doc.nodes.len() * 8 + self.nodes.len() * 8);
+    }
     self.tree = tree;
     self.composed.clone_from(composed);
     #[cfg(debug_assertions)]
@@ -200,6 +221,7 @@ impl Walk {
       return Some(false);
     }
     if marks.len() > old.len() / 8 {
+      renderer::count!(WalkGiveUps);
       return None;
     }
     let children = |id: u32| {
@@ -217,6 +239,8 @@ impl Walk {
       let mut copy = Rc::try_unwrap(spare).unwrap_or_default();
       copy.clear();
       copy.extend_from_slice(&index);
+      renderer::count!(ArenaCopies);
+      renderer::count!(ArenaBytes, index.len() * 8);
       self.spare_index = std::mem::replace(&mut index, Rc::new(copy));
     }
     let sizes = Rc::get_mut(&mut index).expect("an index of its own");
@@ -363,6 +387,9 @@ impl Walk {
     self.index = index;
     // After a patch of most of the walk, a full pass costs readers less than this list.
     let most = touched.len() > out.len() / 2;
+    if most {
+      renderer::count!(WalkMost);
+    }
     self.spare = std::mem::replace(&mut self.nodes, Rc::new(out));
     let moved = touched.len();
     touched.extend(changed);

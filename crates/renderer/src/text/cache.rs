@@ -80,6 +80,12 @@ impl Cache {
     self.0.take();
   }
 
+  // The entries and their bytes.
+  pub(super) fn bytes(&self) -> [u64; 2] {
+    let state = self.0.borrow();
+    [state.entries.len() as u64, state.bytes as u64]
+  }
+
   pub(super) fn end_frame(&self) {
     let state = &mut *self.0.borrow_mut();
     let end = state.ends.back().copied().unwrap_or(0);
@@ -88,6 +94,7 @@ impl Cache {
       _ => 0,
     };
     let mut freed = 0;
+    crate::count!(TextSwept, state.entries.len());
     state.entries.retain(|_, entry| {
       let kept = entry.used.get() > old;
       freed += if kept { 0 } else { entry.bytes };
@@ -164,6 +171,7 @@ impl Cache {
     {
       let state = &mut *self.0.borrow_mut();
       state.tick += 1;
+      crate::count!(TextLookups);
       if let Some(entry) = state.entries.get(&hash)
         && *entry.found.text == *text
         && entry.atom_scale == atom_scale
@@ -184,6 +192,7 @@ impl Cache {
         return entry.found.clone();
       }
     }
+    crate::count!(TextMisses);
     let found = match wrap {
       Some(wrap) => {
         let key = (base, atom_scale, shaped);

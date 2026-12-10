@@ -334,6 +334,7 @@ impl NodePass<'_> {
         }
         extras.remove(id);
       }
+      renderer::count!(Restyled);
       let up = (up != u32::MAX).then_some(up as usize);
       // A patched walk without shadow trees leaves `tree` as it was.
       let tree = match walk.trees.len() {
@@ -682,6 +683,7 @@ impl NodePass<'_> {
                             .map(|id| id.map(|id| matches.signature(id)).unwrap_or_default());
                         (scope, [own[0], own[3], own[5], own[7], up[0], up[5], up[8]])
                     });
+                    renderer::count!(Matches);
                     let (matched, matched_pseudos) = scoped.match_node(
                         doc,
                         id,

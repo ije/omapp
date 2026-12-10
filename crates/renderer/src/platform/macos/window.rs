@@ -253,6 +253,10 @@ impl Window {
     self.quiet = Some(release);
   }
 
+  pub(crate) fn gpu_bytes(&self) -> [u64; 3] {
+    self.renderer.gpu_bytes()
+  }
+
   pub(crate) fn release(&mut self, scene: &crate::Scene) {
     self.renderer.release(scene);
   }

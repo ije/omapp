@@ -128,6 +128,9 @@ pub(super) fn walk(
   if patched && !cfg!(debug_assertions) {
     return true;
   }
+  if !patched {
+    renderer::count!(FullLists);
+  }
   let mut parents = vec![u32::MAX; doc.nodes.len()];
   let mut kinds = vec![0; doc.nodes.len()];
   let mut lists = [const { Vec::new() }; 3];
@@ -442,6 +445,7 @@ pub(super) fn update(
       dom.geometry.mirror.show(id, visible[id]);
     }
   } else {
+    renderer::count!(FullVisibility);
     previous = Some(std::mem::replace(
       &mut visible,
       visibility(doc, dom, styles),

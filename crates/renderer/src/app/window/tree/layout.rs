@@ -181,7 +181,7 @@ impl Tree {
         })
         .collect();
       tree.exact = true;
-      crate::trace::muted(|| taffy::compute_root_layout(&mut tree, root, space));
+      crate::perf::muted(|| taffy::compute_root_layout(&mut tree, root, space));
       tree.forget();
       let mut pending = vec![index_of(root)];
       while let Some(index) = pending.pop() {

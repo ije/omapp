@@ -1188,6 +1188,8 @@ impl Window {
       self.frame_gap = (self.frame_gap * 3 + gap) / 4;
     }
     self.frame_start = now;
+    crate::perf::begin(true);
+    let mut at = crate::perf::start();
     for handle in mem::take(&mut self.drives) {
       handle.step(self);
     }
@@ -1195,6 +1197,7 @@ impl Window {
       view.frame(self, app);
       self.view.get_or_insert(view);
     }
+    crate::perf::lap(&mut at, crate::perf::Stage::Script);
     for callback in mem::take(&mut self.frame_callbacks) {
       callback(self, app);
     }
@@ -1207,6 +1210,7 @@ impl Window {
     }
     self.draw_patch();
     self.frame_at = None;
+    crate::perf::end_frame();
   }
 
   // A native event, in zoomed pixels. `drop_held` forgets a key that waits for the input method.
@@ -1258,6 +1262,29 @@ impl Window {
   }
 
   // Gives back the GPU memory that the window does not need while it is idle.
+  /// The parts of the window memory: a name, a count and bytes. GPU parts are measured on macOS only.
+  pub fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+    let [boxes, tree] = self.tree.as_ref().map_or([0; 2], Tree::bytes);
+    let [entries, text] = self.text_system.cache_bytes();
+    let [instances, scene] = self.scene.bytes();
+    #[allow(unused_mut)]
+    let mut parts = vec![
+      ("box tree", boxes, tree),
+      ("text cache", entries, text),
+      ("scene instances", instances, scene),
+    ];
+    #[cfg(target_os = "macos")]
+    {
+      let [atlas, layers, drawables] = self.platform.gpu_bytes();
+      parts.extend([
+        ("GPU atlas pages", 0, atlas),
+        ("GPU layer textures", 0, layers),
+        ("GPU drawables, at most", 0, drawables),
+      ]);
+    }
+    parts
+  }
+
   pub(crate) fn release_gpu(&mut self) {
     self.platform.release(&self.scene);
   }
@@ -1383,23 +1410,28 @@ impl Window {
         });
         self.view = Some(view);
         if let Some(root) = root {
+          let mut at = crate::perf::start();
           tree.layout(
             root,
             self.viewport_size,
             mem::take(&mut self.unanchored),
             self,
           );
+          crate::perf::lap(&mut at, crate::perf::Stage::Layout);
           tree.prepaint(root, self);
           self.hovered = self.pending.probe(self.pointer, &mut self.under);
+          crate::perf::lap(&mut at, crate::perf::Stage::Prepaint);
           let restarting = self.restart && self.restarts < 4;
           let again = self.again || self.restart;
           let rebar = self.rebar && self.rebars < self.most_rebars;
           if !restarting && (!again || self.settling && !rebar) {
             self.tree = Some(tree);
             observed = self.observe(app);
+            crate::perf::lap(&mut at, crate::perf::Stage::Script);
             tree = self.tree.take().unwrap_or_default();
             if !observed {
               tree.paint(root, self);
+              crate::perf::lap(&mut at, crate::perf::Stage::Paint);
             }
           }
         }
@@ -1466,11 +1498,14 @@ impl Window {
         .set_controls(controls, self.controls.1.clone());
     }
     let captures = mem::take(&mut self.captures);
+    let mut at = crate::perf::start();
     self.scene.read_shots(&mut self.shots);
     let fresh = self.atlas.take_fresh();
     self.scene.diff(fresh.as_deref());
+    crate::perf::lap(&mut at, crate::perf::Stage::Diff);
     let (mut frame, snapshots) =
       (self.platform).draw(&self.scene, Some(self.native), !captures.is_empty());
+    crate::perf::lap(&mut at, crate::perf::Stage::Gpu);
     if TRACE_FCP.load(Relaxed) && self.scene.contentful() && TRACE_FCP.swap(false, Relaxed) {
       let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
       eprintln!(
@@ -1504,9 +1539,10 @@ impl Window {
       capture(result, app);
     }
     self.update_cursor(app);
+    crate::perf::lap(&mut at, crate::perf::Stage::Finish);
     self.with_view(app, |view, window, app| view.drawn(snapshots, window, app));
     #[cfg(debug_assertions)]
-    crate::trace::print();
+    crate::perf::print();
   }
 
   // The view runs its scripts, which can lay out the window, so this is no longer a draw while it does.
@@ -1528,10 +1564,12 @@ impl Window {
       crate::count!(Builds);
       tree.begin(self.scale_factor, self.text_system.cleared());
       let child = render(tree, self, app);
+      let mut at = crate::perf::start();
       let root = tree.commit_root(child, self.viewport_size, self.scale_factor);
       for node in mem::take(&mut self.patches) {
         tree.patch(node, self.scale_factor);
       }
+      crate::perf::lap(&mut at, crate::perf::Stage::Commit);
       if !mem::take(&mut self.rebuild) {
         return root;
       }
@@ -1547,18 +1585,22 @@ impl Window {
       return;
     }
     (self.drawing, self.reading) = (true, true);
+    crate::perf::begin(false);
     let mut again;
     loop {
       self.clear_pending();
       let mut tree = self.tree.take().unwrap_or_default();
       if let Some(root) = self.build(&mut tree, app, &mut render) {
+        let mut at = crate::perf::start();
         tree.layout(
           root,
           self.viewport_size,
           mem::take(&mut self.unanchored),
           self,
         );
+        crate::perf::lap(&mut at, crate::perf::Stage::Layout);
         tree.prepaint(root, self);
+        crate::perf::lap(&mut at, crate::perf::Stage::Prepaint);
       }
       self.tree = Some(tree);
       let states = mem::take(&mut self.next_states);

@@ -70,28 +70,24 @@ impl Host {
     self.store.borrow().page_state(id)?.base.clone()
   }
 
-  // The nodes of each page: in its tree, allocated, and free for reuse.
-  pub(crate) fn memory(&self) -> Value {
-    Value::Object(
-      self
-        .store
-        .borrow()
-        .pages
-        .iter()
-        .map(|(id, page)| {
-          let (mut attached, mut pending) = (0, vec![0]);
-          while let Some(node) = pending.pop() {
-            attached += 1;
-            pending.extend(&page.doc.nodes[node].children);
-          }
-          let free = page.state.tree.free_count();
-          (
-            format!("window {id}"),
-            json!({"attached": attached, "allocated": page.doc.nodes.len(), "free": free}),
-          )
-        })
-        .collect(),
-    )
+  // The nodes of each page: in its tree, arena slots and the free ones among them, with `maps`, the sizes of the
+  // collections with node keys.
+  pub(crate) fn memory(&self, maps: bool) -> serde_json::Map<String, Value> {
+    (self.store.borrow().pages.iter())
+      .map(|(id, page)| {
+        let (mut attached, mut pending) = (0, vec![0]);
+        while let Some(node) = pending.pop() {
+          attached += 1;
+          pending.extend(&page.doc.nodes[node].children);
+        }
+        let free = page.state.tree.free_count();
+        let mut nodes = json!({"attached": attached, "slots": page.doc.nodes.len(), "free": free});
+        if maps {
+          nodes["maps"] = page.state.sizes(&page.doc).into();
+        }
+        (id.to_string(), nodes)
+      })
+      .collect()
   }
 
   // Puts a new page in window `id`, without the resources of the old one.

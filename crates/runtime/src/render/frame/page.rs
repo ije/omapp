@@ -167,9 +167,7 @@ pub(super) fn node(
   root: renderer::Child,
   overlay: Vec<renderer::Child>,
   [autos, anchored, transition]: [bool; 3],
-  started: std::time::Instant,
 ) -> renderer::Child {
-  let id = view.id;
   let page = renderer::node().id(("omapp-page", 0)).size_full();
   let mut page = if viewport.scrolls[1] {
     page.overflow_y_scroll()
@@ -272,16 +270,6 @@ pub(super) fn node(
       borders: [0.; 4],
       origin: [0.; 2],
       quiet: false,
-    }))
-    .children(crate::native::devtools::profiling().then(|| {
-      renderer::canvas(
-        |_, _| (),
-        move |_, _, window| {
-          window.paint_volatile();
-          crate::native::devtools::frame(id, started)
-        },
-      )
-      .absolute()
     }))
     .children({
       let inspect = view.inspect.get();

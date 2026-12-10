@@ -240,6 +240,15 @@ impl<T> Default for Pool<T> {
 }
 
 impl<T> Pool<T> {
+  #[cfg(target_os = "macos")]
+  pub(crate) fn pixels(&self) -> u64 {
+    self
+      .textures
+      .iter()
+      .map(|(_, size, ..)| pixels(*size))
+      .sum()
+  }
+
   // `sizes` and `kept` are the textures of a frame and the cached layers they keep. `alive` says whether a cached
   // layer still draws.
   fn fill(
@@ -484,6 +493,7 @@ impl RenderFrame {
       self.bases.push(Target::Frame);
     }
     // Damage regions draw straight into the window under a scissor.
+    crate::count!(Regions, self.damage.len());
     for at in 0..self.damage.len() {
       let region = self.damage[at];
       self.commands.push(Command::Scissor(Some(region)));
@@ -1087,6 +1097,7 @@ impl RenderFrame {
       }
     };
     let mut nested = nested.into_iter().peekable();
+    crate::count!(Recorded, content.instances.len());
     for (at, instance) in content.instances.iter().enumerate() {
       if nested
         .peek()

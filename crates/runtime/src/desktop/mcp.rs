@@ -138,6 +138,10 @@ extern "C" fn call(
   let app = unsafe { app.cast::<(&Desktop, &mut App)>().as_mut() };
   let result = match (op, app) {
     (b"cpu", _) => crate::node::system::call("process.cpu", &Value::Null).map(Some),
+    (b"perf", _) => {
+      renderer::perf::set(args["on"] == true);
+      Ok(Some(Value::Null))
+    }
     (b"emulate", _) => (|| {
       use std::sync::atomic::Ordering;
       let emulated = &crate::native::devtools::EMULATED;
@@ -166,7 +170,20 @@ extern "C" fn call(
     (b"windows", Some((desktop, cx))) => Ok(Some(desktop.windows(cx))),
     (b"screenshot", Some((desktop, cx))) => screenshot(&args, desktop, cx, &reply),
     (b"input", Some((desktop, cx))) => input(&args, desktop, cx, &reply),
-    (b"memory", Some((desktop, _))) => desktop.memory(args["gc"] == true).map(Some),
+    (b"memory", Some((desktop, cx))) => desktop.memory(args["gc"] == true, cx).map(Some),
+    (b"maps", Some((desktop, _))) => Ok(Some(
+      (desktop.host.borrow().memory(true).into_iter())
+        .map(|(id, page)| {
+          let maps = page["maps"].as_object().into_iter().flatten();
+          let maps = maps.filter(|(_, size)| size[1].as_u64() > Some(0));
+          let maps: Vec<_> = maps
+            .map(|(name, size)| format!("{name} {}/{}", size[0], size[1]))
+            .collect();
+          (format!("window {id}"), maps.join(", ").into())
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into(),
+    )),
     _ => Err(anyhow!("Unknown devtools operation")),
   };
   match result {
@@ -221,7 +238,7 @@ impl Desktop {
     json!(list)
   }
 
-  fn memory(&self, gc: bool) -> Result<Value> {
+  fn memory(&self, gc: bool, cx: &mut App) -> Result<Value> {
     let engine = self
       .views
       .iter()
@@ -235,10 +252,35 @@ impl Desktop {
       .map(|engine| engine.heap())
       .transpose()?
       .unwrap_or(Value::Null);
+    // The native parts of each window, in bytes, with their counts.
+    let mut windows = self.host.borrow().memory(true);
+    for (id, view) in &self.views {
+      let Some(window) = windows.get_mut(&id.to_string()) else {
+        continue;
+      };
+      let mut native = serde_json::Map::new();
+      if let Some(parts) = view
+        .handle
+        .and_then(|handle| cx.update_window(handle, |window, _| window.memory()))
+      {
+        for (name, count, bytes) in parts {
+          native.insert(name.into(), json!({"count": count, "bytes": bytes}));
+        }
+      }
+      if let Some(view) = view.data.upgrade() {
+        view.sizes(&mut native);
+      }
+      window["native"] = native.into();
+    }
+    #[cfg(target_os = "macos")]
+    let cached = crate::malloc::cached();
+    #[cfg(not(target_os = "macos"))]
+    let cached = 0;
     Ok(json!({
         "rss": crate::node::system::call("process.memory", &Value::Null)?,
         "heap": heap,
-        "domNodes": self.host.borrow().memory(),
+        "windows": windows,
+        "allocatorCache": cached,
     }))
   }
 }

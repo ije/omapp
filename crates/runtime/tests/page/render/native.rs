@@ -101,6 +101,28 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_profile_reports_stages_and_counts_and_memory_reports_native_parts() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await tool('profile', { action: 'start' });
+        await run('for (let n = 0; n < 20; n++) { document.body.innerHTML = "<p>" + "x ".repeat(n) + "</p><div><b>a</b></div>"; document.body.offsetHeight; } 1');
+        const report = await tool('profile', { action: 'stop' });
+        for (const part of ['layouts for scripts outside of frames', 'Stages, avg/max ms: Script', ' Restyle ', ' Layout ', 'Counts, sum/avg/max:', ' Restyled ', ' Creates ', 'Node maps of window ', 'nodes ']) {
+          if (!report.includes(part)) fail('profile has no ' + part + ': ' + report);
+        }
+        const memory = JSON.parse(await tool('memory', {}));
+        const window = memory.windows[win.id];
+        if (!(window.slots >= window.attached) || !window.maps['layout nodes'] || !(window.native['box tree'].bytes > 0)) fail('memory: ' + JSON.stringify(memory));
+        if (!(memory.nativeTotal['text cache'] >= 0) || !memory.main || !(memory.main.heapUsed > 0)) fail('memory total: ' + JSON.stringify(memory));
+        "#,
+    &[("page.html", "<body></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_writes_call_trees() {
   let folder = std::env::temp_dir().join(format!("omapp-cpuprofile-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&folder);

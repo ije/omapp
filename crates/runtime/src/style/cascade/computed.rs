@@ -84,6 +84,12 @@ impl ComputedStyles {
 
   // A fast pass starts from the styles of the last pass.
   pub(crate) fn start_from(&mut self, previous: &ComputedStyles, count: usize) {
+    // The chunked lists copy pointers to their chunks, `lengths` and `extras` copy all entries.
+    renderer::count!(ArenaCopies);
+    renderer::count!(
+      ArenaBytes,
+      previous.lengths.list_len() * size_of::<Lengths>() + previous.extras.map.len() * 16
+    );
     self.values.clone_from(&previous.values);
     self.vars.clone_from(&previous.vars);
     self.flags.clone_from(&previous.flags);

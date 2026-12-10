@@ -14,7 +14,7 @@ impl Tree {
     // `OMAPP_TRACE_LAYOUT` show the work of release builds, so they turn this and the check below off.
     #[cfg(debug_assertions)]
     {
-      self.unshift |= self.prepaints % 5 == 2 && !crate::trace::on();
+      self.unshift |= self.prepaints % 5 == 2 && !crate::perf::trace();
     }
     window.begin_prepaint(self.prepaints);
     mem::swap(&mut self.touched, &mut self.last_touched.1);
@@ -49,7 +49,7 @@ impl Tree {
     // The check lays out all boxes again, so it checks every third pass, and state that a skip keeps reaches it.
     // Hooks then hold the state of the full pass, which copies don't show, so the next paint draws all boxes.
     #[cfg(debug_assertions)]
-    if !window.redraws() && self.prepaints.is_multiple_of(3) && !crate::trace::on() {
+    if !window.redraws() && self.prepaints.is_multiple_of(3) && !crate::perf::trace() {
       self.checked = true;
       // The boxes inside a box that a scroll moved keep their old places.
       let mut stale = vec![false; self.slots.len()];

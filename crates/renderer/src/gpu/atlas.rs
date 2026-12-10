@@ -418,6 +418,11 @@ impl<T> Default for PageList<T> {
 }
 
 impl<T> PageList<T> {
+  #[cfg(target_os = "macos")]
+  pub(crate) fn pages(&self) -> impl Iterator<Item = &T> {
+    self.pages.iter().flatten().map(|(_, page)| page)
+  }
+
   pub fn get(&self, index: usize) -> Option<&T> {
     self.pages.get(index)?.as_ref().map(|(_, page)| page)
   }

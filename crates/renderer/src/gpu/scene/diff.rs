@@ -600,6 +600,12 @@ impl Scene {
       self.patched.clear();
     }
     self.bake();
+    crate::count!(
+      Instances,
+      (self.layers.iter())
+        .map(|layer| layer.instances.len())
+        .sum::<usize>()
+    );
     let mut owners = mem::take(&mut self.owners);
     let window = &self.layers[0];
     for (owner, len) in owners
@@ -1250,6 +1256,7 @@ impl Walk<'_> {
         continue;
       }
       let scroll = self.find(layer, at, false).or(scroll);
+      crate::count!(Hashed);
       let drawing = drawing_hash(instance);
       // The window layer has no digest, so its entries in a scroll hash only their place in the content.
       let hash = match (layer, scroll) {

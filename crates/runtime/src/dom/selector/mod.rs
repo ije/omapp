@@ -134,6 +134,26 @@ pub(crate) struct SelectorCache {
 }
 
 impl SelectorCache {
+  pub(crate) fn sizes(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+    sizes!(out,
+      "selector snapshots": self.nodes,
+      "selector seen": self.seen,
+      "selector values": self.values,
+      "selector found": self.found,
+      "selector positions": self.positions,
+      "selector nth": self.nth,
+      "selector dependencies": self.dependencies,
+      "selector changes": self.changes,
+      "selector dirty": self.dirty,
+      "selector dependents": self.dependents,
+      "selector children": self.children,
+      "selector blooms": self.blooms,
+      "selector stamps": self.stamps,
+      "selector watched": self.watched,
+      "selector within": self.within,
+    );
+  }
+
   pub(crate) fn set_hosts(&mut self, hosts: &Rc<rustc_hash::FxHashMap<usize, usize>>) {
     if Rc::ptr_eq(&self.hosts, hosts) {
       return;

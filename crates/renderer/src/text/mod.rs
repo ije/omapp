@@ -523,6 +523,10 @@ impl TextSystem {
     }
   }
 
+  pub(crate) fn cache_bytes(&self) -> [u64; 2] {
+    self.cache.bytes()
+  }
+
   fn cache(&self) -> &Cache {
     let now = self.fonts.generation();
     if self.generation.replace(now) != now {

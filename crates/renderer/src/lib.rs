@@ -4,11 +4,10 @@ mod control;
 mod geometry;
 mod gpu;
 mod input;
+pub mod perf;
 mod platform;
 mod style;
 mod text;
-#[cfg(debug_assertions)]
-pub mod trace;
 
 pub use app::window::node::{
   BlockMargins, Child, Hooks, Node, NodeCx, NodeKey, StandIn, TableRun, canvas, canvas_watching,
@@ -49,13 +48,17 @@ pub use text::{
 #[cfg(target_os = "macos")]
 pub use text::{fallback_file, font_files};
 
-/// Counts layout work for `OMAPP_TRACE_LAYOUT` in debug builds.
+/// Counts work for the devtools profile, and for `OMAPP_TRACE_LAYOUT` in debug builds.
 #[macro_export]
 macro_rules! count {
-  ($count:ident) => {{
-    #[cfg(debug_assertions)]
-    $crate::trace::add($crate::trace::Count::$count);
-  }};
+  ($count:ident) => {
+    $crate::count!($count, 1)
+  };
+  ($count:ident, $value:expr) => {
+    if $crate::perf::counting() {
+      $crate::perf::add($crate::perf::Count::$count, $value as u64);
+    }
+  };
 }
 
 /// Runs a debug check without counting its layout work.
@@ -63,7 +66,7 @@ macro_rules! count {
 macro_rules! muted {
   ($run:expr) => {{
     #[cfg(debug_assertions)]
-    let value = $crate::trace::muted(|| $run);
+    let value = $crate::perf::muted(|| $run);
     #[cfg(not(debug_assertions))]
     let value = $run;
     value

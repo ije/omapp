@@ -148,6 +148,10 @@ impl StyleCache {
       });
       // Without shadow trees, every node is in the first tree, so `tree` stays as it is.
       if let Some(touched) = patched.filter(|_| walk.trees.len() > 1) {
+        if Rc::strong_count(&walk.tree) > 1 {
+          renderer::count!(ArenaCopies);
+          renderer::count!(ArenaBytes, walk.tree.len() * 4);
+        }
         let tree = Rc::make_mut(&mut walk.tree);
         tree.resize(doc.nodes.len(), u32::MAX);
         let mut joined: Vec<(u32, u32)> = touched
@@ -651,6 +655,10 @@ pub(crate) fn compute_styles(
   out.registry = registry.clone();
   out.theme = native_theme;
   let count = doc.nodes.len();
+  renderer::count!(Restyles);
+  if !fast {
+    renderer::count!(FullCascades);
+  }
   match previous.filter(|_| fast) {
     Some(previous) => out.start_from(previous, count),
     None => out.lengths.reset(count, Lengths::new(16., width, height)),

@@ -545,6 +545,28 @@ impl Renderer {
     self.layer.setOpaque(!transparent);
   }
 
+  // The bytes of the atlas pages, of the layer textures, and of the drawables that the window can keep.
+  pub(crate) fn gpu_bytes(&self) -> [u64; 3] {
+    let bytes = |texture: &Texture| {
+      let size = (texture.width() * texture.height()) as u64;
+      match texture.pixelFormat() {
+        MTLPixelFormat::R8Unorm => size,
+        _ => size * 4,
+      }
+    };
+    let pages = self.atlas.pages.borrow();
+    let atlas = pages
+      .pages
+      .iter()
+      .flat_map(|list| list.pages())
+      .map(bytes)
+      .sum();
+    let drawable = self.layer.drawableSize();
+    let drawables =
+      (drawable.width * drawable.height * 4.) as u64 * self.layer.maximumDrawableCount() as u64;
+    [atlas, self.pool.pixels() * 4, drawables]
+  }
+
   // Free only retired tiles here. Keep buffers, textures and spare pages until release to avoid churn
   // between frame bursts.
   pub fn trim(&mut self) {

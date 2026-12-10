@@ -99,7 +99,7 @@ fn lay_out(tree: &mut Tree, child: Node, width: f32) {
     .map(|slot| (mem::take(&mut slot.cache), slot.layout))
     .collect();
   layout.exact = true;
-  crate::trace::muted(|| taffy::compute_root_layout(&mut layout, root, space));
+  crate::perf::muted(|| taffy::compute_root_layout(&mut layout, root, space));
   for (index, (slot, (cache, old))) in layout.slots.iter_mut().zip(kept).enumerate() {
     let now = (slot.layout.location, slot.layout.size);
     assert!(
@@ -2093,9 +2093,9 @@ fn tables_measure_again_only_the_cells_that_changed() {
   let mut tree = Tree::default();
   lay_out(&mut tree, page(700., 20.), 800.);
   let mut sizes = |room, wide| {
-    crate::trace::take(crate::trace::Count::Size);
+    crate::perf::take_count(crate::perf::Count::Size);
     lay_out(&mut tree, page(room, wide), 800.);
-    crate::trace::take(crate::trace::Count::Size)
+    crate::perf::take_count(crate::perf::Count::Size)
   };
   // A new room that the columns don't fill asks no cell.
   assert!(sizes(680., 20.) < 20);

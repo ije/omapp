@@ -106,6 +106,7 @@ pub(super) unsafe extern "C" fn call(
         .context("Invalid host operation")?
     };
     access(binding.role, op)?;
+    renderer::count!(HostCalls);
     // This one needs the buffer itself, not its bytes. A number gives back memory that was never sent.
     if op == "web.buffer.take" {
       let value = *values.get(1).context("Expected a buffer")?;
@@ -776,6 +777,7 @@ fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
     )
   });
   if let Some(created) = created.filter(|&created| created > 0) {
+    renderer::count!(Wrappers, created);
     // Count only wrapped nodes: JSC resets this cost only after a full GC.
     binding.api.add_memory(ctx, created * 65536);
   }

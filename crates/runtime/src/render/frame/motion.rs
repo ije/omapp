@@ -94,7 +94,6 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
   if window.will_draw() {
     return;
   }
-  let started = std::time::Instant::now();
   let size = window.viewport_size();
   let viewport = [f32::from(size.width), f32::from(size.height)];
   let Ok(mut store) = view.store.try_borrow_mut() else {
@@ -403,8 +402,8 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
   };
   animate(&view, dom, next, now, true, window, cx);
   drop(store);
-  if patched && !promoted && crate::native::devtools::profiling() {
-    crate::native::devtools::frame(view.id, started);
+  if patched && !promoted {
+    crate::native::devtools::frame(view.id, false);
   }
   if !patched || (!promoted || fresh) && !window.present() {
     window.refresh();

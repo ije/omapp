@@ -44,9 +44,19 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `wait` | Wait until a `selector` matches in a page or an `expression` is true, or with `until` until the window drew a `frame` with all changes before the call, or is `idle` (its pixels stay the same for 100 ms). `timeout` in ms, default 5000 |
 | `emulate` | Resize the content of a window with `width` and `height`. Set `color_scheme` (`light`, `dark`) and `reduced_motion` (`reduce`, `no-preference`) for all windows, until you set them to `system` |
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |
-| `memory` | Process memory, JavaScript heap, DOM nodes. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
-| `profile` | JavaScript samples of the main process and all windows, frame times, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open |
+| `memory` | Without `window`: process memory, the heap of the main process (`main`), and for each window its JavaScript heap, DOM arena `slots` (`attached`, `free`), `native` parts in bytes (box tree, text cache, scene, GPU atlas, layer textures and drawables on macOS, view caches) and `maps`, the collections with node keys as `[length, capacity, bytes]`, and `nativeTotal`. With `window`: that window only. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
+| `profile` | JavaScript samples of the main process and all windows, frames and the layouts that scripts force outside of frames, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open. `"records":"<file>"` writes the values of each frame and layout as JSON |
 | `debugger` | Breakpoints, logpoints, pause, step, call stack, variables and watch expressions |
+
+## Read a profile
+
+For each window, `profile` gives the frames and the forced layouts in separate lines, each with the time from the frame start to the GPU submit (avg, p95, max), then:
+
+- `Stages, avg/max ms`: `Script` (scroll events, animation frame callbacks, resize observers, and the layouts that they force), `Restyle`, `Prepare` (visibility, animations, change detection), `Build` (elements), `Commit`, `Layout`, `Prepaint`, `Paint`, `Diff` (scene diff), `Gpu` (record and submit), `Finish`, and `Other`, the time that no stage covers.
+- `Counts, sum/avg/max` for each record, only the ones above 0. Work: `Restyled` nodes, `Matches`, `Elements`, `Creates`, `Kept`, `Perform` and `Size` Taffy computes, `Cached` cache hits, `Prepaints`, `Paints`, `Instances` in the scene, `Hashed` by the diff, `Regions` of damage, `Recorded` instances, `TextLookups`, `TextMisses`, `TextSwept`, `HostCalls`, `Wrappers` made, nodes `Removed` and `Released`. Slow paths: `FullCascades`, `WalkFull`, `WalkGiveUps`, `WalkMost`, `FullChanges`, `RewalkScans`, `FullVisibility`, `FullLists`, `FlatLists`, `LogOverflows`, `LogScans`, and `ArenaCopies` with their `ArenaBytes`.
+- `Node maps ... length/capacity` at the stop.
+
+Timers and counters run only while a profile runs, in all builds.
 
 ## Debug with breakpoints
 

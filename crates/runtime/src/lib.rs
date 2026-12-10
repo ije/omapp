@@ -16,6 +16,40 @@ macro_rules! js {
   };
 }
 
+// Adds the length, capacity and shallow bytes of each collection to a JSON map, for the devtools.
+macro_rules! sizes {
+  ($out:expr, $($name:literal: $value:expr),* $(,)?) => {
+    $(
+      let value = &$value;
+      let (len, capacity) = (value.len(), value.capacity());
+      $out.insert($name.into(), serde_json::json!([len, capacity, capacity * crate::item_size(value)]));
+    )*
+  };
+}
+
+trait Items {
+  type Item;
+}
+impl<T> Items for Vec<T> {
+  type Item = T;
+}
+impl<T> Items for std::collections::VecDeque<T> {
+  type Item = T;
+}
+impl<T> Items for std::collections::BinaryHeap<T> {
+  type Item = T;
+}
+impl<K, V, S> Items for std::collections::HashMap<K, V, S> {
+  type Item = (K, V);
+}
+impl<T, S> Items for std::collections::HashSet<T, S> {
+  type Item = T;
+}
+
+fn item_size<T: Items>(_: &T) -> usize {
+  size_of::<T::Item>()
+}
+
 // The text is leaked on purpose, because JSC reads runtime scripts in place.
 #[inline(never)]
 fn inflate(bytes: &[u8]) -> &'static str {

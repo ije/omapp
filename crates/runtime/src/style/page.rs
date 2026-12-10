@@ -525,6 +525,9 @@ impl Styles {
       })
     })
     .map(|previous| previous.children.clone());
+    if flatten && kept.is_none() {
+      renderer::count!(FlatLists);
+    }
     if flatten && (kept.is_none() || cfg!(debug_assertions)) {
       let contents = |child: usize| result.flags[child] & super::DISPLAY_CONTENTS != 0;
       let mut parents = vec![false; doc.nodes.len()];

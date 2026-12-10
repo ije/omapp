@@ -48,6 +48,7 @@ pub(super) fn detect(
         }
       }
       None if rewalked => {
+        renderer::count!(RewalkScans);
         let mut present = vec![false; cx.doc.nodes.len()];
         for &(id, _) in walk.order().iter() {
           present[id as usize] = true;
@@ -131,6 +132,7 @@ pub(super) fn detect(
     placing = list.len() <= 256;
     fresh.get_or_insert_default().extend(&list);
   } else {
+    renderer::count!(FullChanges);
     info.clear();
     info.resize(cx.doc.nodes.len(), cull::Info::default());
     *fresh = None;

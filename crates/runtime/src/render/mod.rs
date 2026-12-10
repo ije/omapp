@@ -266,6 +266,26 @@ impl ViewState {
 }
 
 impl ViewState {
+  // The collections of the view with an entry for each node, or for some nodes.
+  pub(crate) fn sizes(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+    sizes!(out,
+      "kept records": *self.kept.borrow(),
+      "images": *self.images.borrow(),
+      "frames": *self.frames.borrow(),
+      "svgs": *self.svgs.borrow(),
+      "composed": *self.composed.borrow(),
+      "built": *self.built.borrow(),
+      "culled": *self.culled.borrow(),
+      "patches": *self.patches.borrow(),
+      "outs": *self.outs.borrow(),
+      "touched": *self.touched.borrow(),
+      "reads": *self.reads.borrow(),
+      "shared": *self.shared.borrow(),
+      "repaint": *self.repaint.borrow(),
+      "flat": *self.flat.borrow(),
+    );
+  }
+
   // Lays out the page for a script that reads geometry.
   pub(crate) fn reflow(
     self: &Rc<Self>,
@@ -278,6 +298,9 @@ impl ViewState {
       self.render_page(tree, window, cx, pointer_events())
     });
     self.reflowing.set(false);
+    if renderer::perf::on() && !renderer::perf::framing() {
+      crate::native::devtools::frame(self.id, true);
+    }
   }
 
   // The cursor box of the terminal in element `id`, where it composes text.

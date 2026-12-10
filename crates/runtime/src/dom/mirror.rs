@@ -48,6 +48,15 @@ const MIRROR_INERT: u8 = 64;
 const MIRROR_TRANSFORMED: u8 = 128;
 
 impl LayoutMirror {
+  pub(crate) fn sizes(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+    let words = self.memory.as_ref().map_or(0, |memory| memory.1);
+    out.insert(
+      "mirror".into(),
+      serde_json::json!([self.capacity, self.capacity, words * 4]),
+    );
+    sizes!(out, "mirror sizes": self.sizes);
+  }
+
   fn slot(&self, id: usize) -> *mut f32 {
     self
       .memory

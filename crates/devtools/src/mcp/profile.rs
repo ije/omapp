@@ -26,6 +26,7 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
       keys.insert(0, None);
     }
     let (cpu, mut threads) = (cpu_time(), Vec::new());
+    desktop_now(std::ptr::null_mut(), "perf", &json!({"on": true}))?;
     for key in keys {
       if dispatch("profile", json!({"action": "start"}), key).is_ok() {
         threads.push(key);
@@ -36,9 +37,11 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
   }
   let (started, cpu, threads) = running.take().context("No profile is running")?;
   drop(running);
+  let _ = desktop_now(std::ptr::null_mut(), "perf", &json!({"on": false}));
   let elapsed = started.elapsed().as_secs_f64() * 1000.;
   let folder = args["cpuprofile"].as_str().map(std::path::Path::new);
-  let (mut frames, mut functions, mut samples) = (Vec::new(), HashMap::new(), 0);
+  let (mut records, mut names, mut maps) = (Vec::new(), Vec::new(), Vec::new());
+  let (mut functions, mut samples) = (HashMap::new(), 0);
   let mut text = String::new();
   for key in threads {
     let stop = json!({"action": "stop", "cpuprofile": folder.is_some()});
@@ -63,10 +66,23 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
     if report["full"] == true {
       text += &format!("Frame times stop after {FRAME_LIMIT} frames of one thread.\n");
     }
-    for frame in report["frames"].as_array().into_iter().flatten() {
-      frames.push((
-        frame[0].as_u64().unwrap_or(0),
-        frame[1].as_f64().unwrap_or(0.),
+    if let Some(list) = report["names"].as_str().filter(|list| !list.is_empty()) {
+      names = list.split(' ').map(str::to_owned).collect();
+    }
+    for record in report["records"].as_array().into_iter().flatten() {
+      let values = record[2].as_array().into_iter().flatten();
+      records.push((
+        record[0].as_u64().unwrap_or(0),
+        record[1] == true,
+        values
+          .map(|value| value.as_u64().unwrap_or(0))
+          .collect::<Vec<_>>(),
+      ));
+    }
+    for (page, list) in report["maps"].as_object().into_iter().flatten() {
+      maps.push(format!(
+        "Node maps of {page} at the stop, length/capacity: {}\n",
+        list.as_str().unwrap_or("")
       ));
     }
     for function in report["functions"].as_array().into_iter().flatten() {
@@ -85,20 +101,63 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
       cpu / elapsed * 100.
     ),
   );
-  if frames.is_empty() {
+  if !records.iter().any(|(_, reflow, _)| !reflow) {
     text += "No window drew a frame.\n";
   }
-  frames.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-  for times in frames.chunk_by(|a, b| a.0 == b.0) {
-    text += &format!(
-      "Window {}: {} frames ({:.1} fps). Frame CPU time from render to paint: avg {:.2} ms, p95 {:.2} ms, max {:.2} ms.\n",
-      times[0].0,
-      times.len(),
-      times.len() as f64 / elapsed * 1000.,
-      times.iter().map(|(_, time)| time).sum::<f64>() / times.len() as f64,
-      times[(times.len() * 95 / 100).min(times.len() - 1)].1,
-      times[times.len() - 1].1,
-    );
+  if let Some(path) = args["records"].as_str() {
+    let list: Vec<_> = (records.iter())
+      .map(|(window, reflow, values)| json!([window, reflow, values]))
+      .collect();
+    match std::fs::write(path, json!({"names": names, "records": list}).to_string()) {
+      Ok(()) => text += &format!("Wrote {} records to {path}\n", records.len()),
+      Err(error) => text += &format!("Cannot write {path}: {error}\n"),
+    }
+  }
+  records.sort_by_key(|(window, reflow, values)| (*window, *reflow, values.first().copied()));
+  let ms = |nanos: u64| nanos as f64 / 1e6;
+  for group in records.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+    let (window, reflow, count) = (group[0].0, group[0].1, group.len());
+    let total = |at: usize| ms(group[at].2.first().copied().unwrap_or(0));
+    let average = group
+      .iter()
+      .map(|(_, _, values)| ms(values[0]))
+      .sum::<f64>()
+      / count as f64;
+    let (p95, max) = (total((count * 95 / 100).min(count - 1)), total(count - 1));
+    text += &match reflow {
+      false => format!(
+        "Window {window}: {count} frames ({:.1} fps). Frame CPU time from the frame start to the GPU submit: avg {average:.2} ms, p95 {p95:.2} ms, max {max:.2} ms.\n",
+        count as f64 / elapsed * 1000.
+      ),
+      true => format!(
+        "Window {window}: {count} layouts for scripts outside of frames: avg {average:.2} ms, p95 {p95:.2} ms, max {max:.2} ms.\n"
+      ),
+    };
+    let (mut stages, mut counts, mut timed) = (String::new(), String::new(), 0.);
+    for (at, name) in names.iter().enumerate().skip(1) {
+      let column = group
+        .iter()
+        .map(|(_, _, values)| values.get(at).copied().unwrap_or(0));
+      let (sum, most) = column.fold((0, 0), |(sum, most), value| (sum + value, most.max(value)));
+      if let Some(stage) = name.strip_prefix("ns:") {
+        timed += ms(sum);
+        stages += &format!(" {stage} {:.2}/{:.2}", ms(sum) / count as f64, ms(most));
+      } else if sum > 0 {
+        counts += &format!(" {name} {sum}/{:.1}/{most}", sum as f64 / count as f64);
+      }
+    }
+    if timed > 0. {
+      text += &format!(
+        "  Stages, avg/max ms:{stages} Other {:.2}\n",
+        average - timed / count as f64
+      );
+    }
+    if !counts.is_empty() {
+      text += &format!("  Counts, sum/avg/max:{counts}\n");
+    }
+  }
+  for line in maps {
+    text += &line;
   }
   if samples == 0 {
     text += "No JavaScript ran.";
@@ -115,7 +174,7 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
   Ok(Value::from(text).into())
 }
 
-pub(super) fn profile_thread(args: &Value) -> Result<Value> {
+pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
   if args["action"] == "start" {
     if STATE.with_borrow(|state| state.profile.is_some()) {
       return Ok(Value::Null);
@@ -159,12 +218,15 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
   let profile = STATE
     .with_borrow_mut(|state| state.profile.take())
     .context("No profile is running")?;
-  let frames = FRAMES.take().unwrap_or_default();
-  let full = frames.len() == FRAME_LIMIT;
-  let frames: Vec<_> = frames
-    .into_iter()
-    .map(|(window, time)| json!([window, time.as_secs_f64() * 1000.]))
+  let records = FRAMES.take().unwrap_or_default();
+  let full = records.len() == FRAME_LIMIT;
+  let records: Vec<_> = (records.into_iter())
+    .map(|(window, reflow, values)| json!([window, reflow, values]))
     .collect();
+  let maps = match app.is_null() {
+    true => Value::Null,
+    false => desktop_now(app, "maps", &Value::Null).unwrap_or_default(),
+  };
   for (ctx, _) in &profile.tracked {
     let _ = request(*ctx, "ScriptProfiler.stopTracking", json!({}));
   }
@@ -264,7 +326,9 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
     }
   }
   Ok(json!({
-      "frames": frames,
+      "names": NAMES.take(),
+      "records": records,
+      "maps": maps,
       "full": full,
       "cpuprofiles": trees,
       "samples": samples,
@@ -279,8 +343,9 @@ mod tests {
   #[test]
   fn a_profile_without_stop_keeps_a_limited_number_of_frames() {
     FRAMES.set(Some(Vec::new()));
+    let names = "ns:Total";
     for _ in 0..FRAME_LIMIT + 10 {
-      omapp_devtools_mcp_frame(1, 1000);
+      unsafe { omapp_devtools_mcp_frame(1, false, names.as_ptr(), names.len(), &1000, 1) };
     }
     assert_eq!(
       FRAMES.with_borrow(|frames| frames.as_ref().map(Vec::len)),
