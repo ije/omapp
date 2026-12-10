@@ -98,6 +98,9 @@ impl Fingerprint for Style {
     (
       self.cell.as_deref(),
       (self.grid.as_deref()).map(|grid| grid.axes.each_ref().map(|axis| axis.tracks.len())),
+      self.mark.map(|mark| mark.key),
+      self.follow.map(|follow| follow.mark),
+      self.inline_atoms,
     )
       .hash(hasher);
   }
