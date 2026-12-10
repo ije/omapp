@@ -211,6 +211,28 @@ fn devtools_network_lists_the_requests_of_pages() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_ipc_lists_the_messages_of_a_window() {
+  run_hidden(
+    r#"
+        const got = new Promise(resolve => __omapp.ipcMain.once('hello', (event, text) => resolve(text)));
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await run("ping('abc'), 1");
+        if (await got !== 'abc') fail('ipc message');
+        const list = JSON.parse(await tool('ipc', { window: win.id }));
+        const shown = list.map(item => [item.from, item.to, item.kind, item.kind === 'event' ? item.channel : '', item.size > 0].join()).join('|');
+        if (!shown.includes(`renderer:${win.id},preload:${win.id},call,,true|preload:${win.id},main,event,hello,true`)) fail('ipc: ' + shown);
+        if (JSON.parse(await tool('ipc', { window: win.id + 1 })).length) fail('other window');
+        "#,
+    &[(
+      "page.html",
+      "<body><script type='preload'>__omapp.contextBridge.exposeInMainWorld('ping', text => __omapp.ipcRenderer.send('hello', text));</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"

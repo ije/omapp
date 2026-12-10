@@ -254,6 +254,7 @@ pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
   }
 }
 
+// Call it only while the server runs.
 pub(crate) fn message(
   from: crate::jsc::Role,
   to: &Value,
@@ -262,9 +263,6 @@ pub(crate) fn message(
   size: usize,
 ) {
   use crate::jsc::Role;
-  if !enabled() {
-    return;
-  }
   let to = to.as_str().unwrap_or_default();
   let window = from
     .window()

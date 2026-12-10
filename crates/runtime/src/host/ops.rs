@@ -494,6 +494,13 @@ pub(super) fn dispatch(
       .as_str()
       .and_then(|target| target.parse::<Role>().ok());
     let kind = values[1].as_str().unwrap_or_default().to_owned();
+    if crate::native::devtools::enabled() {
+      let buffers: usize = (values[5].as_array().into_iter().flatten())
+        .filter_map(|buffer| payload::slice(buffer)?.ok().map(<[u8]>::len))
+        .sum();
+      let size = values[4].as_str().map_or(0, str::len) + buffers;
+      crate::native::devtools::message(role, &values[0], &kind, &values[3], size);
+    }
     if let Role::Renderer(id) = role {
       anyhow::ensure!(
         target == Some(Role::Preload(id)) && matches!(kind.as_str(), "call" | "reply" | "release"),

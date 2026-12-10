@@ -662,7 +662,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       );
       Ok(Value::from(text.trim_end()).into())
     }
-    "network" => desktop_now(std::ptr::null_mut(), "network", &args).map(Answer::from),
+    "network" | "ipc" => desktop_now(std::ptr::null_mut(), tool, &args).map(Answer::from),
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
       let load = match args["url"].as_str() {
@@ -894,6 +894,11 @@ const TOOLS: &str = r#"[
     "since": {"type": "integer", "description": "Only the requests after this id."},
     "body": {"type": "integer", "description": "Add the first bytes of each response body as text, at most 8192."},
     "clear": {"type": "boolean", "description": "Remove the requests after this answer."}
+  }}},
+  {"name": "ipc", "description": "Lists the last 1000 bridge messages since the server started: IPC between main and preload scripts (`kind` event, invoke, sync, reply, post, port, release), and contextBridge calls between a page and its preload (`kind` call and reply). Each has its time in ms, `from` and `to` (main, preload:<window> or renderer:<window>), `channel` (the IPC channel, or the function id of a call), and `size` in bytes.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Only the messages to or from this window."},
+    "since": {"type": "integer", "description": "Only the messages after this id."},
+    "clear": {"type": "boolean", "description": "Remove the messages after this answer."}
   }}},
   {"name": "console", "description": "Returns console messages and uncaught errors from all contexts. Each message starts with its number. Without `since`, it gives the messages after the last call without `since`.", "inputSchema": {"type": "object", "properties": {
     "since": {"type": "integer", "description": "Give only the messages after this number, and leave the messages of the calls without `since` as they are. Use it when more clients read the console."}

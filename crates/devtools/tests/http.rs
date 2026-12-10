@@ -48,6 +48,7 @@ extern "C" fn call(
     b"cpu" => br#"{"user":0,"system":0}"#,
     b"emulate" | b"perf" => b"null",
     b"network" => br#"[{"id":1,"url":"https://example.com/"}]"#,
+    b"ipc" => br#"[{"id":2,"channel":"save"}]"#,
     _ => b"No window server",
   };
   done(
@@ -269,6 +270,12 @@ fn each_tool_answers_over_http_without_windows() {
       200,
       r#"[{"id":1,"url":"https://example.com/"}]"#,
     ),
+    (
+      "ipc",
+      r#"{"window":1}"#,
+      200,
+      r#"[{"id":2,"channel":"save"}]"#,
+    ),
     ("missing", "", 404, "Not found"),
   ] {
     let answer = tool(name, body);
@@ -304,7 +311,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 14, "{names:?}");
+  assert_eq!(names.len(), 15, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );
