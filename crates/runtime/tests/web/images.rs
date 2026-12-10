@@ -72,7 +72,7 @@ fn svg_raster_images_decode_through_the_runtime() {
       r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><image href="data:image/{kind};base64,{}" width="4" height="3"/></svg>"#,
       base64::engine::general_purpose::STANDARD.encode(bytes)
     );
-    let pixels = svg_pixels(&svg_tree(&source).unwrap(), 4, 3, None).unwrap();
+    let pixels = svg_pixels(&svg_tree(&source, &Default::default()).unwrap(), 4, 3, None).unwrap();
     for pixel in pixels.data().as_chunks::<4>().0 {
       for (value, expected) in pixel.iter().zip([32, 128, 224, 255]) {
         assert!(value.abs_diff(expected) <= 3, "{kind} {pixel:?}");
@@ -87,7 +87,7 @@ fn svg_raster_images_decode_through_the_runtime() {
     r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><image href="{}" width="4" height="3"/></svg>"#,
     path.display()
   );
-  let pixels = svg_pixels(&svg_tree(&source).unwrap(), 4, 3, None).unwrap();
+  let pixels = svg_pixels(&svg_tree(&source, &Default::default()).unwrap(), 4, 3, None).unwrap();
   assert!(pixels.data().iter().all(|byte| *byte == 0));
 }
 

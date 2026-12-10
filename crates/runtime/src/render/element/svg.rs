@@ -286,7 +286,7 @@ pub(super) fn svg_layer(
         let (size, content, boxes, painted) = match state.rasters.svg_cache.get(source) {
           Some((geometry, _)) => geometry.clone(),
           None => {
-            let tree = super::super::raster::svg::svg_tree(source).ok();
+            let tree = super::super::raster::svg::svg_tree(source, &state.fonts.svg).ok();
             let geometry = tree
               .as_ref()
               .map(super::super::raster::svg::svg_boxes)
@@ -467,6 +467,11 @@ pub(super) fn svg_layer(
         .map(|(source, _)| source.clone())
     };
     let Some(source) = source else { return };
+    // An SVG image is a document of its own, without the web fonts of the page.
+    let faces = match inline {
+      true => state.fonts.svg.clone(),
+      false => Default::default(),
+    };
     if state.rasters.svgs.get(&id).is_none_or(|(old, image)| {
       !inline && *old != source
         || (image.size().width as u32) != raster[0]
@@ -508,7 +513,7 @@ pub(super) fn svg_layer(
       {
         let job = job.unwrap_or_else(|| {
           let slot = Raster::default();
-          let (text, done) = (source.to_string(), slot.clone());
+          let (text, done, faces) = (source.to_string(), slot.clone(), faces.clone());
           let fit = moved.then(|| {
             let [kx, ky] = [raster[0] as f32 / area[2], raster[1] as f32 / area[3]];
             (
@@ -517,7 +522,7 @@ pub(super) fn svg_layer(
             )
           });
           super::super::raster::image::decode_later(Box::new(move || {
-            let image = super::super::raster::svg::svg_tree(&text).and_then(|tree| {
+            let image = super::super::raster::svg::svg_tree(&text, &faces).and_then(|tree| {
               super::super::raster::svg::render_svg(&tree, raster[0], raster[1], fit)
             });
             *done.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -540,7 +545,7 @@ pub(super) fn svg_layer(
           // The parsed tree stays while the raster does, so a new size or area draws without a parse.
           let trees = &mut state.rasters.svg_trees;
           match trees.get(&id).is_none_or(|(old, _)| *old != source) {
-            true => super::super::raster::svg::svg_tree(&source).map(|tree| {
+            true => super::super::raster::svg::svg_tree(&source, &faces).map(|tree| {
               trees.insert(id, (source.clone(), tree));
             }),
             false => Ok(()),

@@ -141,10 +141,13 @@ impl Media {
     cache.remove(&id);
     let pixels = Rc::new(match (image, svg) {
       (Some(image), _) => raster::pixmap(image)?,
-      (_, Some((source, _))) => {
-        raster::svg::svg_pixels(&raster::svg::svg_tree(source).ok()?, size[0], size[1], None)
-          .ok()?
-      }
+      (_, Some((source, _))) => raster::svg::svg_pixels(
+        &raster::svg::svg_tree(source, &Default::default()).ok()?,
+        size[0],
+        size[1],
+        None,
+      )
+      .ok()?,
       _ => return None,
     });
     let kept: usize = cache.values().map(|(.., pixels)| pixels.data().len()).sum();
@@ -189,7 +192,7 @@ impl Media {
         crate::render::raster::image::decode(&bytes)
           .map(Ok)
           .or_else(|error| {
-            let options = crate::render::raster::svg::svg_options(false);
+            let options = crate::render::raster::svg::svg_options(false, &Default::default());
             let size = usvg::Tree::from_data(&bytes, &options)
               .map_err(|_| error)?
               .size();

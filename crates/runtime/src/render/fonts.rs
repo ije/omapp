@@ -143,6 +143,8 @@ pub struct Fonts {
   pub(crate) faces: Faces,
   pub(crate) text: (u64, Vec<u64>),
   pub(crate) system: Option<std::rc::Rc<renderer::TextSystem>>,
+  // The faces for the text of inline SVG.
+  pub(crate) svg: crate::render::raster::svg::WebFaces,
 }
 
 #[cfg(test)]

@@ -157,7 +157,7 @@ pub(crate) fn mask(
                     ),
                     (None, None) => return None,
                 };
-                let mut options = super::super::raster::svg::svg_options(false);
+                let mut options = super::super::raster::svg::svg_options(false, &Default::default());
                 options.image_href_resolver.resolve_string = Box::new(move |href, _| {
                     kinds.get(href.strip_prefix("omapp-mask:")?.parse::<usize>().ok()?)?.clone()
                 });
@@ -516,7 +516,7 @@ mod tests {
       let source = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\">{layers}</svg>"
       );
-      let tree = crate::render::raster::svg::svg_tree(&source).unwrap();
+      let tree = crate::render::raster::svg::svg_tree(&source, &Default::default()).unwrap();
       let slow = crate::render::raster::svg::svg_pixels(&tree, 100, 50, None).unwrap();
       let fast = fast.unwrap_or_else(|| vec![255; 100 * 50 * 4]);
       let worst = fast

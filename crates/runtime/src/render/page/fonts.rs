@@ -311,8 +311,7 @@ impl PageState {
       }
       _ => anyhow::bail!("Unsupported font format"),
     };
-    let mut fonts = crate::render::raster::svg::fonts();
-    let database = std::sync::Arc::make_mut(&mut fonts.0);
+    let mut database = usvg::fontdb::Database::new();
     let ids = database.load_font_source(usvg::fontdb::Source::Binary(std::sync::Arc::new(
       bytes.clone(),
     )));
@@ -323,9 +322,6 @@ impl PageState {
       .clone();
     let name = system.add_font(bytes, family, rules.clone(), order)?;
     // Faces are found by the family of their `@font-face`, as in CSS.
-    for &id in &ids {
-      database.remove_face(id);
-    }
     info.families = vec![(
       family.to_owned(),
       usvg::fontdb::Language::English_UnitedStates,
@@ -339,7 +335,7 @@ impl PageState {
       Some(renderer::FontStyle::Oblique) => usvg::fontdb::Style::Oblique,
       None => info.style,
     };
-    database.push_face_info(info);
+    self.fonts.svg = self.fonts.svg.iter().cloned().chain([info]).collect();
     self.fonts_changed(family);
     Ok(name)
   }

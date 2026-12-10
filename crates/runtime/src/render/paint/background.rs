@@ -89,7 +89,10 @@ pub(crate) fn load(
           let kept = text.contains("viewBox")
             && !text.contains("AspectRatio=\"none")
             && !text.contains("AspectRatio='none");
-          Ok((super::super::raster::svg::svg_tree(&text)?, kept))
+          Ok((
+            super::super::raster::svg::svg_tree(&text, &Default::default())?,
+            kept,
+          ))
         })
         // A failed download has its message already.
         .inspect_err(|error| {
@@ -151,7 +154,11 @@ fn measure(
     0 => super::super::raster::image::read(path)
       .ok()
       .and_then(|bytes| {
-        usvg::Tree::from_data(&bytes, &super::super::raster::svg::svg_options(false)).ok()
+        usvg::Tree::from_data(
+          &bytes,
+          &super::super::raster::svg::svg_options(false, &Default::default()),
+        )
+        .ok()
       })
       .map_or([0.; 2], |tree| [tree.size().width(), tree.size().height()]),
     _ => [size.width as u32 as f32, size.height as u32 as f32],
