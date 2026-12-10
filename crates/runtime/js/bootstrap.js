@@ -207,7 +207,7 @@
   const sessions = new Map();
   let adopted = 0, sessionId;
   const terminalBytes = data => typeof data === 'string' ? data : new Uint8Array(ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data);
-  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env }];
+  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env && Object.fromEntries(Object.entries(options.env).map(([key, value]) => [key, value ?? null])) }];
   class Session extends EventTarget {
     #id;
     // 0 for a closed session.

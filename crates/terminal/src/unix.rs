@@ -111,14 +111,17 @@ pub fn spawn(
   } else if std::path::Path::new(&home).is_dir() {
     command.current_dir(&home);
   }
-  if !env.is_empty() {
-    command.env_clear();
-  }
+  // The pairs change the environment of the app. A name without `=` removes the variable.
   for pair in env {
-    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-    command.env(key, value);
+    match pair.split_once('=') {
+      Some((key, value)) => command.env(key, value),
+      None => command.env_remove(pair),
+    };
   }
-  if !env.iter().any(|pair| pair.starts_with("TERM=")) {
+  if !env
+    .iter()
+    .any(|pair| *pair == "TERM" || pair.starts_with("TERM="))
+  {
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
   }

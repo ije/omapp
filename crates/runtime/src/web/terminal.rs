@@ -63,9 +63,12 @@ pub(crate) fn call(
       .as_object()
       .into_iter()
       .flatten()
-      .map(|(key, value)| {
-        let value = value.as_str().context("Expected environment strings")?;
-        Ok(format!("{key}={value}"))
+      .map(|(key, value)| match value {
+        Value::Null => Ok(key.clone()),
+        value => Ok(format!(
+          "{key}={}",
+          value.as_str().context("Expected environment strings")?
+        )),
       })
       .collect::<Result<Vec<_>>>()?;
     Ok((

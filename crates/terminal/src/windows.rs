@@ -102,44 +102,29 @@ fn quote(line: &mut String, arg: &str) {
   line.push('"');
 }
 
-// The environment block. Windows programs need some variables to start, so like Node.js an environment
-// without them gets them from the app.
+// The environment block: the one of the app, changed by the pairs. A name without `=` removes the variable.
 fn environment(env: &[&str]) -> Vec<u16> {
   // The names ignore case.
   let mut all = BTreeMap::<OsString, (OsString, OsString)>::new();
-  let mut set = |key: OsString, value: OsString| {
-    all.insert(key.to_ascii_uppercase(), (key, value));
-  };
   for (key, value) in std::env::vars_os() {
-    const NEEDED: [&str; 11] = [
-      "HOMEDRIVE",
-      "HOMEPATH",
-      "LOGONSERVER",
-      "PATH",
-      "SYSTEMDRIVE",
-      "SYSTEMROOT",
-      "TEMP",
-      "USERDOMAIN",
-      "USERNAME",
-      "USERPROFILE",
-      "WINDIR",
-    ];
-    if env.is_empty() || NEEDED.iter().any(|name| key.eq_ignore_ascii_case(name)) {
-      set(key, value);
+    all.insert(key.to_ascii_uppercase(), (key, value));
+  }
+  if !env.iter().any(|pair| {
+    let key = pair.split_once('=').map_or(*pair, |(key, _)| key);
+    key.eq_ignore_ascii_case("TERM")
+  }) {
+    for (key, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
+      all.insert(key.into(), (key.into(), value.into()));
     }
   }
-  let mut pairs: Vec<_> = env
-    .iter()
-    .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
-    .collect();
-  if !pairs
-    .iter()
-    .any(|(key, _)| key.eq_ignore_ascii_case("TERM"))
-  {
-    pairs.extend([("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]);
-  }
-  for (key, value) in pairs {
-    set(key.into(), value.into());
+  for pair in env {
+    match pair.split_once('=') {
+      Some((key, value)) => all.insert(
+        OsString::from(key).to_ascii_uppercase(),
+        (key.into(), value.into()),
+      ),
+      None => all.remove(&OsString::from(pair).to_ascii_uppercase()),
+    };
   }
   let mut block = Vec::new();
   for (key, value) in all.values() {

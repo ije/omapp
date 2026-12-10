@@ -683,3 +683,32 @@ fn input_that_the_program_does_not_read_has_a_limit() {
     "{events}"
   );
 }
+
+#[cfg(unix)]
+#[test]
+fn env_changes_the_environment_of_the_app() {
+  let test = Test::new(80, 4);
+  let argv = "/bin/sh\0-c\0echo \"[$OMAPP_TEST|$HOME|${PATH:+path}|$TERM]\"\0";
+  let env = "OMAPP_TEST=set\0HOME\0";
+  let mut error = Vec::new();
+  let pid = unsafe {
+    omapp_terminal_spawn(
+      test.0,
+      argv.as_ptr(),
+      argv.len(),
+      false,
+      env.as_ptr(),
+      env.len(),
+      "/".as_ptr(),
+      1,
+      (&raw mut error).cast(),
+      alloc,
+    )
+  };
+  assert!(pid > 0, "{}", String::from_utf8_lossy(&error));
+  test.wait(&mut || {
+    test
+      .text(false)
+      .is_some_and(|text| text.contains("[set||path|xterm-256color]"))
+  });
+}
