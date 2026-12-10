@@ -33,6 +33,17 @@ const REBARS: u8 = 4;
 static TRACE_FCP: LazyLock<AtomicBool> =
   LazyLock::new(|| AtomicBool::new(std::env::var_os("OMAPP_TRACE_FCP").is_some()));
 
+/// With `OMAPP_TRACE_FCP`, prints the Unix time in ms of a launch step, until the first contentful paint.
+pub fn trace(step: &str) {
+  if TRACE_FCP.load(Relaxed) {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    eprintln!(
+      "omapp: {step} at {:.3}",
+      at.unwrap_or_default().as_secs_f64() * 1000.
+    );
+  }
+}
+
 pub(crate) mod node;
 mod paint;
 mod retain;
@@ -1526,12 +1537,9 @@ impl Window {
     if self.contentful == Some(None) && self.scene.contentful() {
       self.contentful = Some(Some(Instant::now()));
     }
-    if TRACE_FCP.load(Relaxed) && self.scene.contentful() && TRACE_FCP.swap(false, Relaxed) {
-      let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-      eprintln!(
-        "omapp: first contentful paint at {:.3}",
-        at.unwrap_or_default().as_secs_f64() * 1000.
-      );
+    if TRACE_FCP.load(Relaxed) && self.scene.contentful() {
+      trace("first contentful paint");
+      TRACE_FCP.store(false, Relaxed);
     }
     self.scene.drawn();
     self.scene.keep_unread(&snapshots, &mut self.shots);

@@ -270,6 +270,7 @@ impl Desktop {
     // Warning: load before other threads start. It sets the JSC options in the environment, and a thread that reads
     // the environment at the same time is a data race.
     let api = JavaScriptCore::load()?;
+    renderer::trace("jsc loaded");
     // Preload Metal, the window server and CoreText here, while the main script starts, to avoid delays at launch
     // and the first frame.
     #[cfg(target_os = "macos")]
@@ -352,6 +353,7 @@ impl Desktop {
         )?,
         None => engine.load_bundle(files, "app.js")?,
       }
+      renderer::trace("main module");
       Some(engine)
     };
     Ok(Self {
@@ -1352,6 +1354,7 @@ impl Desktop {
         eprintln!("omapp: {error}");
         link.fail();
       }
+      renderer::trace("ready");
       main.drive();
       let first = main.first_window();
       if devtools {
@@ -1385,6 +1388,7 @@ impl Desktop {
     owner: Option<u64>,
     cx: &mut App,
   ) {
+    renderer::trace("render thread");
     let api = match JavaScriptCore::load() {
       Ok(api) => api,
       Err(error) => {

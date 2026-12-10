@@ -16,6 +16,7 @@ fn main() {
       AttachConsole(u32::MAX);
     }
   }
+  renderer::trace("start");
   let result = (|| -> anyhow::Result<i32> {
     let mut check = false;
     let mut devtools = false;

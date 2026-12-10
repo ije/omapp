@@ -330,6 +330,7 @@ pub(crate) fn open(
   pacer: Shared<Pacer>,
   snapshot: Shared<Snapshot>,
 ) -> Result<(Retained<OmappWindow>, Retained<OmappView>)> {
+  crate::trace("window open");
   let mtm = MainThreadMarker::new().unwrap();
   let bare = options.titlebar_hidden || options.frameless;
   NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
@@ -449,6 +450,7 @@ pub(crate) fn open(
   }
   window.locate();
   window.place_buttons();
+  crate::trace("window shown");
   Ok((window, view))
 }
 

@@ -67,6 +67,7 @@ define_class!(
     unsafe impl NSApplicationDelegate for Delegate {
         #[unsafe(method(applicationWillFinishLaunching:))]
         fn will_launch(&self, _: &AnyObject) {
+            crate::trace("will launch");
             let defaults = NSUserDefaults::standardUserDefaults();
             let key = NSString::from_str("NSAutoFillHeuristicControllerEnabled");
             if defaults.objectForKey(&key).is_none() {
@@ -76,6 +77,7 @@ define_class!(
 
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn launched(&self, _: &AnyObject) {
+            crate::trace("launched");
             // Only after the run loop started: an unbundled app set up earlier can get a menu bar that takes no clicks.
             NSApp(self.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Regular);
             screen::measure_screens();
@@ -83,6 +85,7 @@ define_class!(
             if let Some(launch) = launch {
                 launch();
             }
+            crate::trace("launch closure");
         }
 
         #[unsafe(method(applicationDidChangeScreenParameters:))]
@@ -126,6 +129,7 @@ impl Platform {
   }
 
   pub fn run(&self, on_launch: Box<dyn FnOnce()>) {
+    crate::trace("appkit");
     threads::main_source();
     let mtm = MainThreadMarker::new().expect("the app must start on the main thread");
     let delegate = Delegate::alloc(mtm).set_ivars(RefCell::new(Some(on_launch)));
@@ -133,6 +137,12 @@ impl Platform {
     let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
     // AppKit keeps only a weak reference, and `delegate` lives until the loop ends.
     NSApp(mtm).setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    // An empty menu skips the default menu of `finishLaunching`. The menu of the app comes after the first frame.
+    // SAFETY: `new` returns a retained menu, and the app keeps its own reference.
+    unsafe {
+      let menu: Retained<NSObject> = msg_send![objc2::class!(NSMenu), new];
+      let () = msg_send![&*NSApp(mtm), setMainMenu: &*menu];
+    }
     autoreleasepool(|_| NSApp(mtm).run());
   }
 

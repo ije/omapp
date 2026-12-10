@@ -171,6 +171,7 @@ impl Desktop {
     args: &serde_json::Value,
     mut cx: Option<&mut App>,
   ) -> Result<()> {
+    renderer::trace("page load");
     crate::css::sheet::parser::PAGE.set(id);
     if let Some((files, scripts)) = RELOADED
       .lock()
