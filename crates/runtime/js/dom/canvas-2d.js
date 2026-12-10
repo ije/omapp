@@ -354,6 +354,8 @@ class CanvasRenderingContext2D extends CanvasPath {
     repetition = repetition === null || repetition === '' ? 'repeat' : String(repetition);
     if (!['repeat', 'repeat-x', 'repeat-y', 'no-repeat'].includes(repetition))
       throw new DOMException(`'${repetition}' is not a valid repetition`, 'SyntaxError');
+    if (image instanceof HTMLImageElement && image._bits & 32)
+      throw new DOMException('The image is broken', 'InvalidStateError');
     const [width, height] = imageSize(image);
     if (!width || !height || (image instanceof HTMLVideoElement && image.readyState < 2)) {
       if (image instanceof HTMLCanvasElement || image instanceof OffscreenCanvas)

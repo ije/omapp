@@ -364,6 +364,7 @@ fn create_image_bitmap_takes_all_sources() {
         const broken = new Image(); broken.src = 'data:image/png;base64,AAAA';
         await new Promise(resolve => broken.onerror = resolve);
         try { probe.drawImage(broken, 0, 0); throw Error('drew a broken image'); } catch (error) { if (error.name !== 'InvalidStateError') throw error; }
+        try { probe.createPattern(broken, 'repeat'); throw Error('a pattern of a broken image'); } catch (error) { if (error.name !== 'InvalidStateError') throw error; }
         await image.decode();
         same((await createImageBitmap(image)).width, 2, 'image element');
         await rejected(() => createImageBitmap(document.createElement('video')), 'InvalidStateError');
