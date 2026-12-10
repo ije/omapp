@@ -444,14 +444,16 @@ impl Gpu {
         json!({"id":self.next,"features":feature_names(features),"limits":device.limits()});
       let (signal, wait) = std::sync::mpsc::channel::<()>();
       let pending = Arc::new(AtomicUsize::new(0));
-      let (poller, done, count) = (device.clone(), self.done.clone(), pending.clone());
+      // wgpu panics when the poll of a lost device fails, so poll the core device, which returns the error.
+      let poller = device.as_core().context("GPU device is not native")?;
+      let (done, count) = (self.done.clone(), pending.clone());
       std::thread::Builder::new()
         .name("omapp-gpu".into())
         .spawn(move || {
           while wait.recv().is_ok() {
             // Keep poll waits short: they hold the lock that destroy() needs.
             while count.load(Ordering::Acquire) > 0 {
-              let wait = PollType::Wait {
+              let wait = wgt::PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_millis(1)),
               };
@@ -459,7 +461,9 @@ impl Gpu {
                 let _poll = done.polls.lock().unwrap();
                 poller.poll(wait)
               };
-              if let Ok(PollStatus::QueueEmpty) = status {
+              if let Ok(PollStatus::QueueEmpty) | Err(wgc::device::WaitIdleError::Device(_)) =
+                status
+              {
                 break;
               }
             }
@@ -522,35 +526,39 @@ impl Gpu {
     let result = self.execute(op, id, &device, &queue, &args[1]);
     let oom = pollster::block_on(oom.pop());
     let validation = pollster::block_on(validation.pop());
-    if let Some(error) = oom.or(validation) {
-      if op == "canvasTexture"
-        && let Some(node) = args[1]["canvas"].as_u64()
-      {
-        self.canvases.remove(&(node as usize));
-      } else if let Some(key) =
-        result
-          .as_ref()
-          .ok()
-          .and_then(Value::as_u64)
-          .and_then(|key| match op {
-            "createBuffer" => self.mapped.remove(&key).map(|_| key),
-            "mapBuffer" => self.maps.remove(&key).map(|(key, _)| key),
-            _ => None,
-          })
-        && let Some((_, Resource::Buffer(buffer))) = self.resources.get(&key)
-      {
-        buffer.unmap();
+    // A wrong type or enum value throws, as a TypeError does in browsers. Other failed checks, like an unknown or
+    // destroyed object, are validation errors.
+    let (error, kind, result) = match (oom.or(validation), result) {
+      (Some(error), result) => {
+        let kind = if matches!(error, Error::OutOfMemory { .. }) {
+          "out-of-memory"
+        } else {
+          "validation"
+        };
+        (error.to_string(), kind, result.ok())
       }
-      let kind = if matches!(error, Error::OutOfMemory { .. }) {
-        "out-of-memory"
-      } else {
-        "validation"
-      };
-      return Ok(
-        json!({"gpuError":error.to_string(),"kind":kind,"value":result.unwrap_or(Value::Null)}),
-      );
+      (None, Err(error)) if !error.is::<serde_json::Error>() => {
+        (format!("{error:#}"), "validation", None)
+      }
+      (None, result) => return result,
+    };
+    if op == "canvasTexture"
+      && let Some(node) = args[1]["canvas"].as_u64()
+    {
+      self.canvases.remove(&(node as usize));
+    } else if let Some(key) = result
+      .as_ref()
+      .and_then(Value::as_u64)
+      .and_then(|key| match op {
+        "createBuffer" => self.mapped.remove(&key).map(|_| key),
+        "mapBuffer" => self.maps.remove(&key).map(|(key, _)| key),
+        _ => None,
+      })
+      && let Some((_, Resource::Buffer(buffer))) = self.resources.get(&key)
+    {
+      buffer.unmap();
     }
-    result
+    Ok(json!({"gpuError":error,"kind":kind,"value":result}))
   }
 
   fn execute(
@@ -573,7 +581,7 @@ impl Gpu {
             .into(),
           mapped_at_creation: p["mappedAtCreation"] == true,
         });
-        self.allocated += size;
+        self.allocated = self.allocated.saturating_add(size);
         let key = self.insert(id, Resource::Buffer(buffer));
         if p["mappedAtCreation"] == true {
           self.mapped.insert(self.next, 0..size);
@@ -594,10 +602,22 @@ impl Gpu {
           view_formats: &formats,
           texture_binding_view_dimension: None,
         });
-        self.allocated += texture
-          .format()
-          .theoretical_memory_footprint(texture.size())
-          * texture.sample_count() as u64;
+        // The size of an invalid texture can overflow, and the wgpu estimate panics for some formats.
+        let format = texture.format();
+        let (width, height) = format.block_dimensions();
+        let size = texture.size();
+        self.allocated = [
+          size.width.div_ceil(width),
+          size.height.div_ceil(height),
+          size.depth_or_array_layers,
+          texture.sample_count(),
+        ]
+        .into_iter()
+        .fold(
+          format.block_copy_size(None).unwrap_or(4).into(),
+          |total: u64, count| total.saturating_mul(count.into()),
+        )
+        .saturating_add(self.allocated);
         Resource::Texture(texture)
       }
       "createView" => Resource::View(resource!(self, id, &p[0], Texture).create_view(
@@ -712,6 +732,11 @@ impl Gpu {
             })
           })
           .collect::<Result<Vec<_>>>()?;
+        // wgpu panics above its own limit.
+        ensure!(
+          layouts.len() <= device.limits().max_bind_groups as usize,
+          "Too many bind group layouts"
+        );
         Resource::PipelineLayout(device.create_pipeline_layout(&PipelineLayoutDescriptor {
           label,
           bind_group_layouts: &layouts,
@@ -759,6 +784,17 @@ impl Gpu {
           .iter()
           .map(|b| decode::<Vec<VertexAttribute>>(&b["attributes"], json!([])))
           .collect::<Result<Vec<_>>>()?;
+        // wgpu panics with more vertex buffers than it has room for, and on an attribute offset that overflows.
+        let limits = device.limits();
+        ensure!(
+          attributes.len() <= limits.max_vertex_buffers as usize
+            && list(&fragment["targets"]).len() <= limits.max_color_attachments as usize
+            && (attributes.iter().flatten()).all(|a| {
+              (a.offset.checked_add(a.format.size()))
+                .is_some_and(|end| end <= limits.max_vertex_buffer_array_stride.into())
+            }),
+          "Too many vertex buffers or color targets, or a vertex attribute outside the stride limit"
+        );
         let buffers = list(&vertex["buffers"])
           .iter()
           .zip(&attributes)
@@ -1126,7 +1162,8 @@ impl Gpu {
           "Canvas is too large to read back"
         );
         let key = self.insert(id, Resource::Texture(texture));
-        self.allocated += u64::from(width) * u64::from(height) * 4 + 2 * size;
+        self.allocated =
+          (self.allocated).saturating_add(u64::from(width) * u64::from(height) * 4 + 2 * size);
         let readback = || {
           let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("canvas readback"),
@@ -1199,6 +1236,11 @@ impl Gpu {
                 ensure!(
                   d["occlusionQuerySet"].is_null() && d["timestampWrites"].is_null(),
                   "GPU queries are not supported"
+                );
+                ensure!(
+                  list(&d["colorAttachments"]).len()
+                    <= device.limits().max_color_attachments as usize,
+                  "Too many color attachments"
                 );
                 let colors = list(&d["colorAttachments"])
                   .iter()
@@ -1601,6 +1643,274 @@ mod tests {
     std::ptr::null_mut()
   }
   extern "C" fn wake(_: *mut c_void) {}
+
+  // The state and an adapter, or None when this machine has no GPU adapter.
+  fn adapter() -> Option<(Gpu, Value)> {
+    HOST.get_or_init(|| Host {
+      read,
+      write,
+      waker,
+      wake,
+      drop_waker: wake,
+    });
+    let mut gpu = Gpu::default();
+    let adapter = gpu.call("adapter", &json!([{}])).unwrap();
+    if adapter.is_null() {
+      eprintln!("Skipped: no GPU adapter");
+      return None;
+    }
+    Some((gpu, adapter["id"].clone()))
+  }
+
+  #[test]
+  fn wrong_arguments_never_panic() {
+    static PANICS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let Some((mut gpu, adapter)) = adapter() else {
+      return;
+    };
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|info| {
+      let thread = std::thread::current();
+      (PANICS.lock().unwrap()).push(format!("{:?}: {info}", thread.name()));
+    }));
+    fn call(gpu: &mut Gpu, op: &str, args: Value) -> Option<Value> {
+      let call = std::panic::AssertUnwindSafe(|| gpu.call(op, &args));
+      match std::panic::catch_unwind(call) {
+        Ok(result) => result.ok(),
+        Err(_) => {
+          PANICS.lock().unwrap().push(format!("{op} {args}"));
+          None
+        }
+      }
+    }
+    extern "C" fn alloc(out: *mut c_void, length: usize) -> *mut u8 {
+      let out = unsafe { &mut *out.cast::<Vec<u8>>() };
+      out.resize(length, 0);
+      out.as_mut_ptr()
+    }
+    let bad = [
+      json!(null),
+      json!(-1),
+      json!(0),
+      json!(3),
+      json!(1.5),
+      json!(u32::MAX),
+      json!(u64::MAX),
+      json!(1e300),
+      json!("x"),
+      json!([]),
+      json!({}),
+      json!([u64::MAX, u64::MAX, u64::MAX]),
+      json!([u32::MAX, u32::MAX, u32::MAX]),
+    ];
+    // Each value with one of its parts, or itself, replaced by a wrong value.
+    fn mutations(value: &Value, bad: &[Value], out: &mut Vec<Value>) {
+      out.extend(bad.iter().cloned());
+      let parts: Vec<(Value, Value)> = match value {
+        Value::Array(items) => (items.iter().enumerate())
+          .map(|(index, item)| (json!(index), item.clone()))
+          .collect(),
+        Value::Object(map) => (map.iter())
+          .map(|(key, item)| (json!(key), item.clone()))
+          .collect(),
+        _ => return,
+      };
+      for (key, item) in parts {
+        let mut inner = Vec::new();
+        mutations(&item, bad, &mut inner);
+        for replaced in inner {
+          let mut copy = value.clone();
+          match (&mut copy, &key) {
+            (Value::Array(items), Value::Number(index)) => {
+              items[index.as_u64().unwrap() as usize] = replaced
+            }
+            (Value::Object(map), Value::String(key)) => {
+              map.insert(key.clone(), replaced);
+            }
+            _ => unreachable!(),
+          }
+          out.push(copy);
+        }
+      }
+    }
+    let wgsl = "@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+      @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0., 1.); }
+      @fragment fn fs() -> @location(0) vec4f { return vec4f(1.); }
+      @compute @workgroup_size(1) fn cs() { data[0] = 1u; }";
+    let device = call(&mut gpu, "device", json!([adapter, {}])).unwrap()["id"].clone();
+    let other = call(&mut gpu, "device", json!([adapter, {}])).unwrap()["id"].clone();
+    let mut make = |op: &str, args: Value| call(&mut gpu, op, json!([device, args])).unwrap();
+    let buffer = make("createBuffer", json!({"size": 256, "usage": 0x3ec}));
+    let read = make("createBuffer", json!({"size": 256, "usage": 9}));
+    let texture = make(
+      "createTexture",
+      json!({"size": [4, 4], "format": "rgba8unorm", "usage": 31}),
+    );
+    let view = make("createView", json!([texture, {}]));
+    let sampler = make("createSampler", json!({}));
+    let shader = make("createShaderModule", json!({"code": wgsl}));
+    let layout = make(
+      "createBindGroupLayout",
+      json!({"entries": [{"binding": 0, "visibility": 4, "buffer": {"type": "storage"}}]}),
+    );
+    let group = make(
+      "createBindGroup",
+      json!({"layout": layout, "entries": [{"binding": 0, "resource": {"buffer": buffer, "offset": 0, "size": 16}}]}),
+    );
+    let pipelines = make(
+      "createPipelineLayout",
+      json!({"bindGroupLayouts": [layout]}),
+    );
+    let render = json!({"layout": "auto",
+      "vertex": {"module": shader, "entryPoint": "vs", "buffers": [{"arrayStride": 8, "attributes": [{"format": "float32x2", "offset": 0, "shaderLocation": 0}]}]},
+      "fragment": {"module": shader, "entryPoint": "fs", "targets": [{"format": "rgba8unorm", "blend": {"color": {}, "alpha": {}}, "writeMask": 15}]},
+      "primitive": {"topology": "triangle-list", "cullMode": "back"},
+      "depthStencil": {"format": "depth24plus", "depthWriteEnabled": true, "depthCompare": "less", "stencilFront": {}, "stencilBack": {}},
+      "multisample": {"count": 1}});
+    let compute = json!({"layout": pipelines, "compute": {"module": shader, "entryPoint": "cs"}});
+    let pipeline = make("createRenderPipeline", render.clone());
+    let worker = make("createComputePipeline", compute.clone());
+    let copy = json!({"texture": texture, "mipLevel": 0, "origin": [0, 0, 0], "aspect": "all"});
+    let to_buffer = json!({"buffer": buffer, "offset": 0, "bytesPerRow": 256, "rowsPerImage": 4});
+    let pass = json!([
+      ["setPipeline", pipeline],
+      ["setBindGroup", 0, group, [0]],
+      ["setVertexBuffer", 0, buffer, 0, 16],
+      ["setIndexBuffer", buffer, "uint16", 0, 8],
+      ["draw", 3, 1, 0, 0],
+      ["drawIndexed", 3, 1, 0, 0, 0],
+      ["drawIndirect", buffer, 0],
+      ["drawIndexedIndirect", buffer, 0],
+      ["setViewport", 0, 0, 4, 4, 0, 1],
+      ["setScissorRect", 0, 0, 4, 4],
+      ["setStencilReference", 0],
+      ["setBlendConstant", [0, 0, 0, 0]],
+      ["pushDebugGroup", "a"],
+      ["popDebugGroup"],
+      ["insertDebugMarker", "a"],
+      ["executeBundles", [[["draw", 3]]]]
+    ]);
+    let commands = json!([
+      ["render", {"colorAttachments": [{"view": view, "loadOp": "clear", "storeOp": "store", "clearValue": [0, 0, 0, 1]}]}, pass],
+      ["compute", {}, [
+        ["setPipeline", worker],
+        ["setBindGroup", 0, group, []],
+        ["dispatchWorkgroups", 1, 1, 1],
+        ["dispatchWorkgroupsIndirect", buffer, 0],
+        ["pushDebugGroup", "a"],
+        ["popDebugGroup"],
+        ["insertDebugMarker", "a"]
+      ]],
+      ["copyBufferToBuffer", buffer, 0, read, 0, 16],
+      ["copyTextureToTexture", copy, copy, [1, 1, 1]],
+      ["copyTextureToBuffer", copy, to_buffer, [4, 4, 1]],
+      ["copyBufferToTexture", to_buffer, copy, [4, 4, 1]],
+      ["clearBuffer", buffer, 0, 16],
+      ["pushDebugGroup", "a"],
+      ["popDebugGroup"],
+      ["insertDebugMarker", "a"]
+    ]);
+    let ops = [
+      (
+        "createBuffer",
+        json!({"size": 16, "usage": 9, "mappedAtCreation": true}),
+      ),
+      (
+        "createTexture",
+        json!({"size": [4, 4, 1], "format": "rgba8unorm", "usage": 23, "mipLevelCount": 1, "sampleCount": 1, "dimension": "2d", "viewFormats": []}),
+      ),
+      (
+        "createView",
+        json!([texture, {"format": "rgba8unorm", "dimension": "2d", "baseMipLevel": 0, "mipLevelCount": 1, "baseArrayLayer": 0, "arrayLayerCount": 1}]),
+      ),
+      (
+        "createSampler",
+        json!({"addressModeU": "repeat", "magFilter": "linear", "lodMinClamp": 0, "lodMaxClamp": 32, "maxAnisotropy": 1, "compare": null}),
+      ),
+      ("createShaderModule", json!({"code": wgsl})),
+      ("getCompilationInfo", shader.clone()),
+      (
+        "createBindGroupLayout",
+        json!({"entries": [
+          {"binding": 0, "visibility": 4, "buffer": {"type": "storage", "hasDynamicOffset": false, "minBindingSize": 4}},
+          {"binding": 1, "visibility": 2, "texture": {"sampleType": "float", "viewDimension": "2d", "multisampled": false}},
+          {"binding": 2, "visibility": 2, "sampler": {"type": "filtering"}},
+          {"binding": 3, "visibility": 4, "storageTexture": {"format": "rgba8unorm", "access": "write-only", "viewDimension": "2d"}}
+        ]}),
+      ),
+      (
+        "createPipelineLayout",
+        json!({"bindGroupLayouts": [layout, null, layout, layout, layout, layout, layout, layout, layout]}),
+      ),
+      (
+        "createBindGroup",
+        json!({"layout": layout, "entries": [{"binding": 0, "resource": {"buffer": buffer, "offset": 0, "size": 16}}, {"binding": 1, "resource": view}, {"binding": 2, "resource": sampler}]}),
+      ),
+      ("createRenderPipeline", render),
+      ("createComputePipeline", compute),
+      ("getBindGroupLayout", json!([pipeline, 0])),
+      ("writeBuffer", json!([buffer, 0, [1, 2, 3, 4]])),
+      (
+        "writeTexture",
+        json!([copy, vec![0; 64], {"offset": 0, "bytesPerRow": 16, "rowsPerImage": 4}, [4, 4, 1]]),
+      ),
+      ("mapBuffer", json!([read, 1, 0, 16])),
+      ("unmapBuffer", json!([read, [[0, [0, 0, 0, 0]]]])),
+      (
+        "canvasTexture",
+        json!({"canvas": 1, "width": 4, "height": 4, "format": "rgba8unorm", "usage": 16, "alphaMode": "opaque"}),
+      ),
+      ("submit", json!([commands])),
+      // Above the limits.
+      (
+        "createRenderPipeline",
+        json!({"vertex": {"module": shader, "entryPoint": "vs", "buffers": vec![Value::Null; 17]}, "fragment": {"module": shader, "entryPoint": "fs", "targets": vec![Value::Null; 9]}}),
+      ),
+      (
+        "submit",
+        json!([[["render", {"colorAttachments": vec![Value::Null; 9]}, []]]]),
+      ),
+      ("workDone", Value::Null),
+    ];
+    let run = |gpu: &mut Gpu| {
+      for (op, args) in &ops {
+        let mut variants = vec![args.clone()];
+        mutations(args, &bad, &mut variants);
+        for variant in variants {
+          for target in [&device, &other] {
+            call(gpu, op, json!([target, variant]));
+          }
+          // Keep the buffers usable for the next calls.
+          call(gpu, "unmapBuffer", json!([device, [read, []]]));
+        }
+        for args in [json!(null), json!([]), json!([device]), json!("x")] {
+          call(gpu, op, args);
+        }
+        let (mut size, mut out) = ([0; 2], Vec::<u8>::new());
+        let image = std::panic::AssertUnwindSafe(|| {
+          let _ = gpu.image(1, &mut size, (&raw mut out).cast(), alloc);
+        });
+        if std::panic::catch_unwind(image).is_err() {
+          PANICS.lock().unwrap().push(format!("image after {op}"));
+        }
+      }
+    };
+    run(&mut gpu);
+    // Destroyed objects, then a lost device.
+    call(&mut gpu, "destroyBuffer", json!([device, read]));
+    call(&mut gpu, "destroyTexture", json!([device, texture]));
+    run(&mut gpu);
+    gpu.devices[&device.as_u64().unwrap()].0.destroy();
+    run(&mut gpu);
+    std::panic::set_hook(hook);
+    let panics = PANICS.lock().unwrap();
+    assert!(
+      panics.is_empty(),
+      "{} panics:\n{}",
+      panics.len(),
+      panics.join("\n")
+    );
+  }
 
   #[test]
   #[ignore = "Requires a native GPU adapter"]

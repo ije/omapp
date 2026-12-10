@@ -71,8 +71,11 @@
   device.queue.writeBuffer(twice, 0, new Uint32Array([7, 8, 9, 10]));
   await twice.mapAsync(GPUMapMode.READ);
   let rejected = 0;
-  try { device._call('mapBuffer', [twice, 1, 0, 16]); } catch (error) { panicked(error); rejected++; }
-  try { device._call('unmapBuffer', [twice, [[0, 'AAAA']]]); } catch (error) { panicked(error); rejected++; }
+  for (const [op, args] of [['mapBuffer', [twice, 1, 0, 16]], ['unmapBuffer', [twice, [[0, 'AAAA']]]]]) {
+    device.pushErrorScope('validation');
+    try { device._call(op, args); } catch (error) { panicked(error); }
+    if (await device.popErrorScope() instanceof GPUValidationError) rejected++;
+  }
   const values = new Uint32Array(twice.getMappedRange());
   if (rejected !== 2 || values[3] !== 10) throw Error('Invalid mapping was accepted');
   twice.unmap();

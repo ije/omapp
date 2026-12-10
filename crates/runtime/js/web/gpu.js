@@ -62,6 +62,7 @@
       if (offset % 8 || size % 4 || offset < 0 || size < 0 || offset + size > this.size) throw new RangeError('Invalid mapped range');
       this.mapState = 'pending';
       try { this._token = this._device._call('mapBuffer', [this, mode, offset, size]); } catch (error) { this.mapState = 'unmapped'; throw error; }
+      if (this._token == null) { this.mapState = 'unmapped'; throw new DOMException('Buffer mapping failed', 'OperationError'); }
       const data = await settle(this._device, this._token);
       if (!data) { this.mapState = 'unmapped'; throw new Error('Buffer mapping failed'); }
       this._data = mode === 2 ? (this._written?.buffer.slice(offset, offset + size) ?? new ArrayBuffer(size)) : data.buffer;
@@ -114,7 +115,7 @@
   class GPUBindGroup extends GPUObject {}
   class GPUPipelineLayout extends GPUObject {}
   class GPUShaderModule extends GPUObject {
-    async getCompilationInfo() { return this._device._call('getCompilationInfo', this); }
+    async getCompilationInfo() { return this._device._call('getCompilationInfo', this) ?? { messages: [] }; }
   }
   class GPURenderPipeline extends GPUObject {
     getBindGroupLayout(index) { return new GPUBindGroupLayout(this._device, this._device._call('getBindGroupLayout', [this, index])); }
