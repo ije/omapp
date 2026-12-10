@@ -56,6 +56,8 @@ for (const { source, manifest_path } of meta.packages) {
 }
 for (const root of roots) flags.push(`--remap-path-prefix=${root}=`)
 process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
+# JavaScriptCore and FFmpeg need macOS 13, so the runtime says so too.
+[[ $os == darwin ]] && export MACOSX_DEPLOYMENT_TARGET=13.0
 CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace
 
 bin=packages/omapp-$os-$cpu/bin
