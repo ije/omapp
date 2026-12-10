@@ -6,6 +6,8 @@ globalThis.testStep = 'start';
   testStep = 'JSON';
   const json = await fetch(base + '/json'); assert(json.status === 200 && json.ok && (await json.json()).answer === 42, 'JSON response');
   await rejects(() => json.headers.set('x', 'y'), 'TypeError');
+  const timing = performance.getEntriesByType('resource').find(entry => entry.name === base + '/json');
+  assert(timing instanceof PerformanceResourceTiming && timing.initiatorType === 'fetch' && timing.responseStatus === 200 && timing.decodedBodySize > 0 && timing.responseEnd >= timing.responseStart && timing.responseStart >= timing.startTime && timing.duration === timing.responseEnd - timing.startTime, 'resource timing');
   testStep = 'POST';
   const body = new Uint8Array([0, 1, 255, 0]);
   const echo = await fetch(base + '/echo', { method: 'POST', body });

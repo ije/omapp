@@ -260,6 +260,8 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
         localStorage.setItem('language','en');localStorage.property='value';
         assert(localStorage.length===2&&Object.keys(localStorage).includes('property'),'Storage properties');
         sessionStorage.setItem('tab','saved');
+        document.cookie='keep=1; max-age=3600';document.cookie='session=1';document.cookie='gone=1; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        assert(document.cookie==='keep=1; session=1','Cookies');
         const opening=indexedDB.open('t3',1);opening.onupgradeneeded=()=>opening.result.createObjectStore('keys');
         const db=await req(opening), pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
         let tx=db.transaction('keys','readwrite'), completed=done(tx);tx.objectStore('keys').put(pair,'pair');tx.objectStore('keys').put({n:1},'env:a');tx.objectStore('keys').put({n:2},'env:b');await completed;
@@ -295,6 +297,8 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
         const assert=(v,m)=>{if(!v)throw Error(m)};
         const req=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
         assert(localStorage.getItem('language')==='en'&&sessionStorage.getItem('tab')==='saved','Storage survives context recreation');
+        assert(document.cookie==='keep=1','Cookies with an expiry survive context recreation, session cookies do not');
+        document.cookie='keep=; max-age=0';assert(document.cookie==='','Cookie removal');
         const db=await req(indexedDB.open('t3',1)), pair=await req(db.transaction('keys').objectStore('keys').get('pair'));
         assert(pair.privateKey instanceof CryptoKey&&!pair.privateKey.extractable,'Nonextractable CryptoKey persistence');
         const bytes=new TextEncoder().encode('persisted proof'), algorithm={name:'ECDSA',hash:'SHA-256'},signature=await crypto.subtle.sign(algorithm,pair.privateKey,bytes);

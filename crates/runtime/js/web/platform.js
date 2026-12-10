@@ -5,7 +5,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   const native = globalThis.__omappNow;
   delete globalThis.__omappNow;
   const clock = call('web.platform.time'), base = native() - clock.now;
-  const timeline = [], observers = new Map(), illegal = Symbol(), types = node ? ['function', 'mark', 'measure'] : ['mark', 'measure'];
+  const timeline = [], observers = new Map(), illegal = Symbol(), types = node ? ['function', 'mark', 'measure', 'resource'] : page ? ['mark', 'measure', 'navigation', 'paint', 'resource'] : ['mark', 'measure', 'resource'];
   class PerformanceEntry {
     #name; #type; #start; #duration;
     constructor(name, type, start, duration) { if (new.target === PerformanceEntry) throw new TypeError('Illegal constructor'); this.#name = String(name); this.#type = type; this.#start = start; this.#duration = duration; }
@@ -13,7 +13,21 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     get entryType() { return this.#type; }
     get startTime() { return this.#start; }
     get duration() { return this.#duration; }
+    _end(duration) { this.#duration = duration; }
     toJSON() { return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, detail: this.detail }; }
+  }
+  // Network times that the runtime does not know are the fetch start, as for a resource that no connection served.
+  class PerformanceResourceTiming extends PerformanceEntry {
+    constructor(token, name, type, start, fields) {
+      if (token !== illegal) throw new TypeError('Illegal constructor');
+      super(name, type, start, fields.responseEnd - start);
+      Object.assign(this, { initiatorType: 'other', nextHopProtocol: '', deliveryType: '', renderBlockingStatus: 'non-blocking', workerStart: 0, redirectStart: 0, redirectEnd: 0, fetchStart: start, domainLookupStart: start, domainLookupEnd: start, connectStart: start, secureConnectionStart: 0, connectEnd: start, requestStart: start, responseStart: start, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, responseStatus: 0, serverTiming: [] }, fields);
+    }
+    toJSON() { return { ...super.toJSON(), ...this }; }
+  }
+  class PerformanceNavigationTiming extends PerformanceResourceTiming {}
+  class PerformancePaintTiming extends PerformanceEntry {
+    constructor(token, name, start) { if (token !== illegal) throw new TypeError('Illegal constructor'); super(name, 'paint', start, 0); }
   }
   class PerformanceMark extends PerformanceEntry {
     #detail;
@@ -45,7 +59,14 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     disconnect() { observers.delete(this); this.#types.clear(); this.#queue = []; }
     takeRecords() { const list = this.#queue; this.#queue = []; return list; }
   }
-  const record = entry => { timeline.push(entry); for (const notify of observers.values()) notify(entry); return entry; };
+  // As in Chrome, the timeline keeps 250 resource entries, but observers get all.
+  let resources = 0, resourceLimit = 250;
+  const record = entry => {
+    if (entry.entryType !== 'resource' || resources++ < resourceLimit) timeline.push(entry);
+    for (const notify of observers.values()) notify(entry);
+    return entry;
+  };
+  globalThis.__omappInternal.__omappTiming = (type, name, start, fields) => record(type === 'paint' ? new PerformancePaintTiming(illegal, name, start) : new (type === 'navigation' ? PerformanceNavigationTiming : PerformanceResourceTiming)(illegal, name, type, start, fields));
   const at = value => {
     if (typeof value === 'number') return value;
     const mark = timeline.findLast(entry => entry.entryType === 'mark' && entry.name === String(value));
@@ -93,12 +114,13 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       return record(new PerformanceMeasure(illegal, name, from, to - from, detail));
     },
     clearMarks: name => clear('mark', name), clearMeasures: name => clear('measure', name),
+    clearResourceTimings() { clear('resource'); resources = 0; }, setResourceTimingBufferSize(size) { resourceLimit = size >>> 0; },
     getEntries: () => [...timeline].sort((a, b) => a.startTime - b.startTime),
     getEntriesByName: (name, type) => select(timeline, name, type).sort((a, b) => a.startTime - b.startTime),
     getEntriesByType: type => select(timeline, undefined, type).sort((a, b) => a.startTime - b.startTime),
     ...(node ? { timerify, eventLoopUtilization } : {}),
   }, Performance.prototype));
-  Object.assign(globalThis, { Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList });
+  Object.assign(globalThis, { Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, PerformanceResourceTiming, ...(page ? { PerformanceNavigationTiming, PerformancePaintTiming } : {}) });
   // `postTask()` and `yield()` run one task per turn of the event loop, the highest priority first. The
   // continuations of `yield()` go before the tasks of their priority, as in Chrome.
   const { AbortSignal, TaskSignal } = globalThis, later = globalThis.setTimeout, cancel = globalThis.clearTimeout;

@@ -1082,8 +1082,25 @@ internal.__omappScript = node => {
 };
 internal.__omappLoaded = () => {
   readyState = 'interactive';
+  const interactive = performance.now();
   dispatch(document, trusted(new Event('readystatechange')));
   dispatch(document, trusted(new Event('DOMContentLoaded', { bubbles: true })));
+  // The page comes from app files, so the request and response times are the start of the navigation.
+  const navigation = internal.__omappTiming('navigation', location.href, 0, {
+    initiatorType: 'navigation',
+    type: 'navigate',
+    redirectCount: 0,
+    unloadEventStart: 0,
+    unloadEventEnd: 0,
+    domInteractive: interactive,
+    domContentLoadedEventStart: interactive,
+    domContentLoadedEventEnd: performance.now(),
+    domComplete: 0,
+    loadEventStart: 0,
+    loadEventEnd: 0,
+    responseStatus: 200,
+    responseEnd: 0
+  });
   // Like Chrome, the first focusable `autofocus` element takes focus after the parse, unless a script moved the focus.
   setTimeout(() => {
     if (!active) [...document.querySelectorAll('[autofocus]')].find(focusable)?.focus();
@@ -1099,12 +1116,15 @@ internal.__omappLoaded = () => {
   Promise.all(images).then(() =>
     setTimeout(() => {
       readyState = 'complete';
+      navigation.domComplete = navigation.loadEventStart = performance.now();
       dispatch(document, trusted(new Event('readystatechange')));
       dispatch(globalThis, new Event('load'));
+      navigation._end((navigation.loadEventEnd = performance.now()));
       dispatch(globalThis, trusted(new PageTransitionEvent('pageshow')));
     }, 0)
   );
 };
+internal.__omappPaintTiming = (name, ago) => internal.__omappTiming('paint', name, performance.now() - ago);
 globalThis.postMessage ??= (message, options, transfer) => {
   const data = structuredClone(message, {
     transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)

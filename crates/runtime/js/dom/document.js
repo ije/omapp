@@ -250,25 +250,36 @@ class Document extends Node {
     return 'off';
   }
   set designMode(_) {}
-  // Cookies live in memory, like a private session with no server.
+  // Cookies with an expiry date stay in the storage of the app, like the persistent cookies of a browser profile.
+  // Other cookies live in memory, and all cookies live in memory where the app has no storage.
   get cookie() {
-    return this === document
-      ? [...cookies].map(([name, value]) => (name ? name + '=' + value : value)).join('; ')
-      : '';
+    if (this !== document) return '';
+    let all = cookies;
+    try {
+      all = new Map(call('web.storage.local.cookies'));
+      for (const [name, value] of cookies) all.set(name, value);
+    } catch {}
+    return [...all].map(([name, value]) => (name ? name + '=' + value : value)).join('; ');
   }
   set cookie(value) {
     const [pair, ...attrs] = String(value).split(';'),
       at = pair.indexOf('='),
       name = at < 0 ? '' : pair.slice(0, at).trim(),
-      expired = attrs.some(attr => {
-        const [key, text = ''] = attr.split('=').map(part => part.trim());
-        return /^max-age$/i.test(key)
-          ? Number(text) <= 0
-          : /^expires$/i.test(key) && Date.parse(text) <= Date.now();
-      });
+      text = (at < 0 ? pair : pair.slice(at + 1)).trim();
+    let expires, age;
+    for (const attr of attrs) {
+      const [key, value = ''] = attr.split('=').map(part => part.trim());
+      if (/^max-age$/i.test(key) && /^-?\d+$/.test(value)) age = Number(value);
+      else if (/^expires$/i.test(key) && !Number.isNaN(Date.parse(value))) expires = Date.parse(value);
+    }
+    if (age !== undefined) expires = Date.now() + age * 1000;
     if (this !== document) return;
-    if (expired) cookies.delete(name);
-    else cookies.set(name, (at < 0 ? pair : pair.slice(at + 1)).trim());
+    cookies.delete(name);
+    try {
+      call('web.storage.local.cookie', name, expires > Date.now() ? text : null, expires);
+      if (expires !== undefined) return;
+    } catch {}
+    if (!(expires <= Date.now())) cookies.set(name, text);
   }
   get contentType() {
     return 'text/html';

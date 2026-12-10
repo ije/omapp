@@ -159,13 +159,21 @@ class ClipboardItem {
     return value instanceof Blob ? value : new Blob([value], { type });
   }
   static supports(type) {
-    return type === 'text/plain';
+    return type === 'text/plain' || type === 'image/png';
   }
 }
 const clipboardText = text => {
   const result = call('dom.clipboard', ...(text === undefined ? [] : [text]));
   if (result === null) throw new DOMException('The clipboard needs user input', 'NotAllowedError');
   return result;
+};
+// A PNG goes through the platform clipboard of the app, with the text of the item when it has one.
+const clipboardImage = (png, text) => {
+  try {
+    return call('dom.clipboardImage', png ?? null, text ?? null);
+  } catch (error) {
+    throw new DOMException(error.message, 'NotAllowedError');
+  }
 };
 class Clipboard extends EventTarget {
   async writeText(text) {
@@ -174,20 +182,22 @@ class Clipboard extends EventTarget {
   async readText() {
     return clipboardText();
   }
-  write(items) {
-    const item = items[0];
-    if (!item?.types.includes('text/plain'))
-      return Promise.reject(new DOMException('Only text can be written to the clipboard', 'NotAllowedError'));
-    return item
-      .getType('text/plain')
-      .then(value => value.text())
-      .then(text => {
-        clipboardText(text);
-      });
+  async write(items) {
+    const item = items[0],
+      read = async type => (item.types.includes(type) ? new Uint8Array(await (await item.getType(type)).arrayBuffer()) : null);
+    if (!item?.types.some(type => ClipboardItem.supports(type)))
+      throw new DOMException('Only text and PNG images can be written to the clipboard', 'NotAllowedError');
+    const [png, text] = await Promise.all([read('image/png'), read('text/plain')]);
+    if (png) clipboardImage(png.toBase64(), text?.toBase64());
+    else clipboardText(new TextDecoder().decode(text));
   }
   async read() {
-    const text = clipboardText();
-    return [new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }) })];
+    const png = clipboardImage(),
+      text = clipboardText();
+    const items = {};
+    if (text || !png) items['text/plain'] = new Blob([text], { type: 'text/plain' });
+    if (png) items['image/png'] = new Blob([Uint8Array.fromBase64(png)], { type: 'image/png' });
+    return [new ClipboardItem(items)];
   }
 }
 Object.defineProperty(navigator, 'clipboard', {

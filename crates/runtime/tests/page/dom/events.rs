@@ -880,6 +880,12 @@ fn load_events_and_ready_state_follow_the_page_lifecycle() {
     engine.eval("lifecycle.join()", "test").unwrap(),
     "loading,interactive,DOMContentLoaded:true,complete,load"
   );
+  assert_eq!(
+    engine
+      .eval("const [entry] = performance.getEntriesByType('navigation'); [entry.entryType, entry.type, entry.domContentLoadedEventEnd >= entry.domInteractive, entry.loadEventEnd >= entry.loadEventStart, entry.duration === entry.loadEventEnd].join()", "test")
+      .unwrap(),
+    "navigation,navigate,true,true,true"
+  );
 }
 
 #[test]

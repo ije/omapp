@@ -721,6 +721,8 @@ pub struct Window {
   cursor: Option<Cursor>,
   drawn_at: Instant,
   frames_drawn: u64,
+  // While a page waits for its first frame with text or images: `Some(None)`, then the time of that frame.
+  contentful: Option<Option<Instant>>,
   tracks: Vec<Track>,
   rails: ([f32; 2], Instant),
   // The time of a frame that a display tick started, and when its device sent the event in dispatch.
@@ -817,6 +819,7 @@ impl Window {
       cursor: None,
       drawn_at: Instant::now(),
       frames_drawn: 0,
+      contentful: None,
       tracks: Vec::new(),
       rails: ([0.; 2], Instant::now()),
       frame_at: None,
@@ -1127,6 +1130,15 @@ impl Window {
 
   pub fn frames_drawn(&self) -> u64 {
     self.frames_drawn
+  }
+
+  /// Looks for the next frame with text or images, which `contentful_at` then gives.
+  pub fn watch_contentful(&mut self) {
+    self.contentful = Some(None);
+  }
+
+  pub fn contentful_at(&self) -> Option<Instant> {
+    self.contentful.flatten()
   }
 
   pub fn request_animation_frame(&mut self) {
@@ -1506,6 +1518,9 @@ impl Window {
     let (mut frame, snapshots) =
       (self.platform).draw(&self.scene, Some(self.native), !captures.is_empty());
     crate::perf::lap(&mut at, crate::perf::Stage::Gpu);
+    if self.contentful == Some(None) && self.scene.contentful() {
+      self.contentful = Some(Some(Instant::now()));
+    }
     if TRACE_FCP.load(Relaxed) && self.scene.contentful() && TRACE_FCP.swap(false, Relaxed) {
       let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
       eprintln!(

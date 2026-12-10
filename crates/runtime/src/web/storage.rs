@@ -361,6 +361,7 @@ impl State {
       if self.local_database.is_none() {
         self.local_database = Some(open("local.sqlite", c"PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;\
                     CREATE TABLE IF NOT EXISTS local (key TEXT PRIMARY KEY, value TEXT NOT NULL);\
+                    CREATE TABLE IF NOT EXISTS cookie (name TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL);\
                     CREATE TABLE IF NOT EXISTS local_size (id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL);\
                     INSERT OR IGNORE INTO local_size SELECT 1,coalesce(sum(length(CAST(key AS BLOB))+length(CAST(value AS BLOB))),0) FROM local;\
                     CREATE TRIGGER IF NOT EXISTS local_size_insert AFTER INSERT ON local BEGIN UPDATE local_size SET bytes=bytes+(length(CAST(new.key AS BLOB))+length(CAST(new.value AS BLOB))) WHERE id=1; SELECT CASE WHEN (SELECT bytes FROM local_size WHERE id=1)>5242880 THEN RAISE(ABORT,'QuotaExceededError: localStorage is full') END; END;\
@@ -369,6 +370,29 @@ impl State {
       }
       let db = self.local_database.as_ref().unwrap();
       let key = args[0].as_str().unwrap_or("");
+      // The cookies of `document.cookie` that have an expiry date, with the expiry in ms since the Unix epoch.
+      let now = || {
+        std::time::SystemTime::now()
+          .duration_since(std::time::UNIX_EPOCH)
+          .map_or(0, |time| time.as_millis())
+          .to_string()
+      };
+      if op == "cookies" {
+        db.query("DELETE FROM cookie WHERE expires<=?", &[&now()])?;
+        return Ok(json!(
+          db.query("SELECT name,value FROM cookie ORDER BY rowid", &[])?
+        ));
+      }
+      if op == "cookie" {
+        match args[1].as_str() {
+          Some(value) => db.query(
+            "INSERT INTO cookie(name,value,expires) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value,expires=excluded.expires",
+            &[key, value, &(args[2].as_f64().unwrap_or(0.) as u64).to_string()],
+          )?,
+          None => db.query("DELETE FROM cookie WHERE name=?", &[key])?,
+        };
+        return Ok(Value::Null);
+      }
       if matches!(op, "keys" | "length" | "key") {
         // Other connections can change the keys, and `data_version` only moves for their commits.
         let version = db

@@ -780,6 +780,27 @@ pub(super) fn dispatch(
         .ask(|answer| crate::host::link::ToMain::Open(id, args.clone(), answer))?
         .into_value(),
     )
+  } else if let (Role::Renderer(_), "dom.clipboardImage") = (role, op) {
+    // A PNG in base64 for `clipboard.read()` and `write()`, through the platform calls of Electron's `clipboard`. As
+    // for text, only while the page handles user input.
+    anyhow::ensure!(
+      CLIPBOARD
+        .get()
+        .and_then(|clipboard| clipboard(None))
+        .is_some(),
+      "The clipboard needs user input"
+    );
+    let native = NATIVE.get().context("The clipboard is unavailable")?;
+    match values[0].as_str() {
+      Some(png) => {
+        let mut items = serde_json::json!({ "public.png": png });
+        if let Some(text) = values[1].as_str() {
+          items["public.utf8-plain-text"] = text.into();
+        }
+        native("clipboard.write", &items)
+      }
+      None => native("clipboard.read", &serde_json::json!("public.png")),
+    }
   } else if let (Role::Renderer(_), "dom.clipboard") = (role, op) {
     // `execCommand` checks for user input before it calls this.
     Ok(

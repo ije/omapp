@@ -49,6 +49,8 @@ pub(crate) struct Input {
   dropped: RefCell<Vec<PathBuf>>,
   select: RefCell<Option<Select>>,
   bubble: RefCell<Option<Bubble>>,
+  // The page script whose paint timing the window watches, and whether its first contentful paint was told.
+  paints: Cell<(usize, bool)>,
   // Like in Chrome, the wheel events of a scroll go to the node where it began while it stays in the document.
   wheel_target: Cell<Option<WheelTarget>>,
 }
@@ -81,6 +83,7 @@ impl PageView {
       dropped: RefCell::default(),
       select: RefCell::default(),
       bubble: RefCell::default(),
+      paints: Cell::new((0, true)),
       wheel_target: Cell::new(None),
     });
     let page = ViewState::new(id, input.clone(), store);
@@ -746,6 +749,40 @@ impl renderer::View for PageView {
 
   fn drawn(&mut self, snapshots: Vec<renderer::Snapshot>, window: &mut Window, cx: &mut App) {
     crate::native::devtools::frame(self.input.id, false);
+    // The first frame of a page script is its first paint, and the next frame with text or images its first
+    // contentful paint.
+    let (watched, told) = self.input.paints.get();
+    let script = self
+      .input
+      .try_renderer()
+      .map_or(0, |renderer| Rc::as_ptr(&renderer) as usize);
+    let paint = if script != watched && script != 0 {
+      window.watch_contentful();
+      self.input.paints.set((script, false));
+      Some(("first-paint", Instant::now()))
+    } else if !told && let Some(at) = window.contentful_at() {
+      self.input.paints.set((script, true));
+      Some(("first-contentful-paint", at))
+    } else {
+      None
+    };
+    if let Some((name, at)) = paint {
+      let input = self.input.clone();
+      cx.defer(move |cx| {
+        if let Some(renderer) = input.try_renderer() {
+          let ago = at.elapsed().as_secs_f64() * 1000.;
+          if let Err(error) = scripted(cx, None, || {
+            renderer.call_logged(
+              "__omappPaintTiming",
+              &[&format!("{name:?}"), &ago.to_string()],
+              "omapp:paint-timing",
+            )
+          }) {
+            eprintln!("omapp: {error}");
+          }
+        }
+      });
+    }
     let Some(changed) = self.page.drawn(snapshots, window) else {
       return;
     };

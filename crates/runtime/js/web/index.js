@@ -242,8 +242,15 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   const encoder = new TextEncoder();
-  const decoderLabels = { 'utf-8': 'utf-8', utf8: 'utf-8', 'unicode-1-1-utf-8': 'utf-8', 'utf-16le': 'utf-16le', 'utf-16': 'utf-16le', 'ucs-2': 'utf-16le', 'unicode': 'utf-16le', 'utf-16be': 'utf-16be', 'unicodefffe': 'utf-16be', latin1: 'windows-1252', 'iso-8859-1': 'windows-1252', 'iso8859-1': 'windows-1252', ascii: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252', cp1252: 'windows-1252', 'x-cp1252': 'windows-1252' };
+  // The labels of the Encoding standard for the encodings that need no tables.
+  const decoderLabels = { 'unicode-1-1-utf-8': 'utf-8', unicode11utf8: 'utf-8', unicode20utf8: 'utf-8', 'utf-8': 'utf-8', utf8: 'utf-8', 'x-unicode20utf8': 'utf-8', csunicode: 'utf-16le', 'iso-10646-ucs-2': 'utf-16le', 'ucs-2': 'utf-16le', unicode: 'utf-16le', unicodefeff: 'utf-16le', 'utf-16': 'utf-16le', 'utf-16le': 'utf-16le', unicodefffe: 'utf-16be', 'utf-16be': 'utf-16be', 'ansi_x3.4-1968': 'windows-1252', ascii: 'windows-1252', cp1252: 'windows-1252', cp819: 'windows-1252', csisolatin1: 'windows-1252', ibm819: 'windows-1252', 'iso-8859-1': 'windows-1252', 'iso-ir-100': 'windows-1252', 'iso8859-1': 'windows-1252', iso88591: 'windows-1252', 'iso_8859-1': 'windows-1252', 'iso_8859-1:1987': 'windows-1252', l1: 'windows-1252', latin1: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252', 'x-cp1252': 'windows-1252', 'x-user-defined': 'x-user-defined' };
   const decoderKinds = { 'utf-8': 0, 'utf-16le': 4, 'utf-16be': 5, 'windows-1252': 6 };
+  const xUserDefined = (data, stream) => {
+    let text = '';
+    const view = bytes(data);
+    for (let i = 0; i < view.length; i += 8192) text += String.fromCharCode(...Array.from(view.subarray(i, i + 8192), byte => byte < 0x80 ? byte : 0xf700 + byte));
+    return stream ? [text, 0] : text;
+  };
   class TextDecoder {
     #pending = null; #started = false; #fatal; #ignoreBOM; #encoding;
     constructor(label = 'utf-8', options = {}) {
@@ -260,7 +267,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       else if (!ArrayBuffer.isView(data) && !(data instanceof ArrayBuffer) && !(typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
       const stream = !!options.stream;
       let text;
-      try { text = codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream); }
+      try { text = this.#encoding === 'x-user-defined' ? xUserDefined(data, stream) : codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream); }
       catch (error) { this.#pending = null; this.#started = false; throw new TypeError(error.message); }
       this.#pending = null;
       if (stream) { const kept = text[1]; text = text[0]; if (kept) this.#pending = bytes(data).slice(-kept); }
@@ -797,6 +804,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   // `initiator` names the API of a request for the devtools `network` tool.
   const uploadProgress = Symbol(), initiator = Symbol();
+  const timed = ({ url, start, ...fields }) => internal.__omappTiming('resource', url, start, { ...fields, responseEnd: performance.now() });
   const fetch = (input, init) => new Promise((resolve, reject) => {
     let request;
     try {
@@ -851,7 +859,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     catch (error) { reject(error); return; }
     const signal = request.signal;
     let id;
-    const state = { signal, resolve, reject, waiting: true, request, controller: null, pullDone: null, sent: init?.[uploadProgress] };
+    const state = { signal, resolve, reject, waiting: true, request, controller: null, pullDone: null, sent: init?.[uploadProgress], timing: { initiatorType: init?.[initiator] === 'xhr' ? 'xmlhttprequest' : 'fetch', start: performance.now(), decodedBodySize: 0 } };
     state.onAbort = () => {
       reject(signal.reason); state.controller?.deref()?.error(signal.reason); state.pullDone?.();
       if (id !== undefined) cleanup(id, state);
@@ -929,12 +937,13 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         Object.assign(responses.get(response), { status: manual ? 0 : event.status, statusText: manual ? '' : event.statusText,
           headers: new Headers(manual ? [] : event.headers), url: manual ? '' : event.url, redirected: event.redirected, type: manual ? 'opaqueredirect' : 'basic' });
         immutable.add(response.headers); state.resolve(response);
-        if (empty) cleanup(event.id, state);
+        Object.assign(state.timing, { responseStart: performance.now(), responseStatus: event.status, url: event.url });
+        if (empty) { timed(state.timing); cleanup(event.id, state); }
       } else if (event.kind === 'chunk') {
-        if (event.bytes) state.controller.deref()?.enqueue(decodeBytes(event.bytes));
+        if (event.bytes) { const bytes = decodeBytes(event.bytes); state.timing.decodedBodySize += bytes.length; state.controller.deref()?.enqueue(bytes); }
         state.pullDone?.(); state.pullDone = null;
       } else {
-        if (event.kind === 'done') state.controller?.deref()?.close();
+        if (event.kind === 'done') { timed(state.timing); state.controller?.deref()?.close(); }
         else { const error = new TypeError(event.message, event.code ? { cause: Object.assign(new Error(`${event.syscall} ${event.code}`), { code: event.code, errno: event.errno, syscall: event.syscall }) } : undefined); if (event.blocked) blocked.add(error); state.reject(error); state.controller?.deref()?.error(error); }
         state.pullDone?.(); cleanup(event.id, state);
       }
