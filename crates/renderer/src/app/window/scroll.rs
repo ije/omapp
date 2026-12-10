@@ -291,6 +291,8 @@ struct Animation {
   slope: Point<f32>,
   start: Instant,
   duration: Duration,
+  // As in Chrome, a scroll from rest starts at its first frame, so a late frame does not skip its steps.
+  waits: bool,
 }
 
 impl Animation {
@@ -423,6 +425,7 @@ impl ScrollState {
       ),
       start: now,
       duration,
+      waits: running.is_none(),
     });
     self.set(from);
     self.glide = None;
@@ -514,7 +517,10 @@ impl ScrollState {
   fn advance(&mut self, now: Instant, idle: bool) -> bool {
     self.driven = false;
     let mut moved = false;
-    if let Some(animation) = &self.animation {
+    if let Some(animation) = &mut self.animation {
+      if animation.waits {
+        (animation.start, animation.waits) = (now, false);
+      }
       let offset = if now < animation.start + animation.duration {
         animation.at(now).0
       } else {
@@ -1206,6 +1212,7 @@ mod tests {
       slope: point(0., slope),
       start,
       duration,
+      waits: false,
     };
     for slope in [0., 1.5, 3.] {
       let animation = curve(slope);
