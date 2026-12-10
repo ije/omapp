@@ -60,7 +60,6 @@ fail test-stream-iter-readable-interop-disabled.js
 fail test-stream-pipeline.js
 fail test-stream-writable-samecb-singletick.js
 fail test-string-decoder.js
-fail test-timers-clearImmediate-als.js
 fail test-timers-immediate-queue-throw.js
 fail test-timers-reset-process-domain-on-throw.js
 fail test-timers-socket-timeout-removes-other-socket-unref-timer.js

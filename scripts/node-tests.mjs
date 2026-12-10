@@ -49,6 +49,8 @@ if (!checkout || !existsSync(join(checkout, 'test/parallel')) || names.some(name
 }
 const modules = names.length ? names : Object.keys(MODULES)
 const omapp = process.env.OMAPP ?? join(root, 'target/debug/omapp')
+// A stale default build gives wrong results for every test, so name the binary.
+console.log(`omapp: ${omapp}`)
 const parallel = join(checkout, 'test/parallel')
 const internal = join(checkout, 'test/node_modules/internal')
 mkdirSync(internal, { recursive: true })
