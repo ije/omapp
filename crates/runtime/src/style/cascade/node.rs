@@ -1348,12 +1348,12 @@ impl NodePass<'_> {
         let reverse = style.get(Prop::WEBKIT_BOX_DIRECTION) == Some("reverse");
         let direction = ["row", "column", "row-reverse", "column-reverse"]
           [usize::from(vertical) + 2 * usize::from(reverse)];
-        // The start of `-webkit-box-pack` is the start of the line, also in a reversed box.
+        // The start of `-webkit-box-pack` is the start of the items, so a reversed box packs at the end of the line.
         let pack = match style.get(Prop::WEBKIT_BOX_PACK) {
-          Some("end") => "end",
+          Some("end") => "flex-end",
           Some("center") => "center",
           Some("justify") => "space-between",
-          _ => "start",
+          _ => "flex-start",
         };
         let align = match style.get(Prop::WEBKIT_BOX_ALIGN) {
           Some("start") => "start",

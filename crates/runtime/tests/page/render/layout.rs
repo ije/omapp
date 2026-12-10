@@ -5050,8 +5050,9 @@ fn old_webkit_boxes_lay_out_like_chrome() {
     ("f1", "0,0,100,10"),
     ("f2", "100,0,150,10"),
     ("f3", "250,0,50,10"),
-    ("v2", "0,0,50,20"),
-    ("v1", "0,20,50,10"),
+    // A reversed box packs its items at the end of the line.
+    ("v2", "0,70,50,20"),
+    ("v1", "0,90,50,10"),
     // The items don't shrink, and the box packs them at its end, so they overflow at its start.
     ("o2", "-200,0,50,10"),
     ("o3", "-150,0,400,10"),
