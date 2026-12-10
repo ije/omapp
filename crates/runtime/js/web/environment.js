@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappBrowserEnvironment = (call, task) => {
+globalThis.__omappBrowserEnvironment = (call, task, each) => {
   const internal = globalThis.__omappInternal;
   const codec = globalThis.__omappStorageClone, retries = globalThis.__omappRetries;
   delete globalThis.__omappStorageClone; delete globalThis.__omappRetries;
@@ -279,6 +279,6 @@ globalThis.__omappBrowserEnvironment = (call, task) => {
   internal.__omappSetLocation = url => { current = new URL(String(url)); entries = [{ url: current.href, state: null }]; position = 0; };
   // A wake from a writer brings the events. A page registers when it has a `storage` listener on `window`.
   return woken => {
-    if (woken) for (const [key, oldValue, newValue, url] of native('local.events')) dispatchEvent(Object.assign(new (globalThis.StorageEvent ?? Event)('storage'), { key, oldValue, newValue, url, storageArea: localStorage }));
+    if (woken) each(native('local.events'), ([key, oldValue, newValue, url]) => dispatchEvent(Object.assign(new (globalThis.StorageEvent ?? Event)('storage'), { key, oldValue, newValue, url, storageArea: localStorage })));
   };
 };

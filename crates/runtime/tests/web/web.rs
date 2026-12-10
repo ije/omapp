@@ -476,7 +476,8 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
   second
     .eval(
       "globalThis.seen=[];globalThis.messages=[];onstorage=event=>seen.push([event.key,event.oldValue,event.newValue,event.url,event.storageArea===localStorage,event instanceof StorageEvent].join());\
-       new BroadcastChannel('sync').onmessage=event=>messages.push(event.data.n);",
+       new BroadcastChannel('sync').onmessage=event=>messages.push(event.data.n);\
+       globalThis.order=[];globalThis.ordered=()=>{order.push('e');queueMicrotask(()=>order.push('m'));};addEventListener('storage',ordered);",
       "listen",
     )
     .unwrap();
@@ -508,12 +509,17 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
     second.eval("seen.join('|')", "seen").unwrap(),
     "k,,1,omapp://app/,true,true|k,1,2,omapp://app/,true,true|k,2,,omapp://app/,true,true|x,,y,omapp://app/,true,true|,,,omapp://app/,true,true|m,,1,omapp://app/,true,true"
   );
+  // Each event is a callback of its own, with a microtask checkpoint after it.
+  assert_eq!(
+    second.eval("order.join('')", "order").unwrap(),
+    "em".repeat(6)
+  );
   assert_eq!(second.eval("messages.join()", "messages").unwrap(), "1");
   assert_eq!(first.eval("own.join()", "own").unwrap(), "m");
   assert_eq!(quiet.eval("messages.length", "quiet").unwrap(), "0");
   // A window that removed its last listener gets nothing, also when it listens again later.
   second
-    .eval("onstorage = null; seen.length = 0; const stop = new AbortController(); addEventListener('storage', () => seen.push('signal'), { signal: stop.signal }); stop.abort(); ''", "unlisten")
+    .eval("onstorage = null; removeEventListener('storage', ordered); seen.length = 0; const stop = new AbortController(); addEventListener('storage', () => seen.push('signal'), { signal: stop.signal }); stop.abort(); ''", "unlisten")
     .unwrap();
   first
     .eval("localStorage.setItem('gone', '1'); ''", "write")

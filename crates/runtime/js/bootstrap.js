@@ -197,7 +197,7 @@
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
   const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
   delete globalThis.__omappWorkers;
-  const storagePoll = globalThis.__omappBrowserEnvironment(call, task);
+  const storagePoll = globalThis.__omappBrowserEnvironment(call, task, each);
   delete globalThis.__omappBrowserEnvironment;
   // A terminal session is a terminal with its program. A preload script creates it, and a `<terminal>` element of
   // the page shows it. The page and the preload script each have their own object for a session, and the
@@ -453,9 +453,9 @@
   const ptyModule = once(() => pty = installPty(call, each));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
   for (const name of ['FileReader', 'ProgressEvent', 'XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload']) delete globalThis[name];
-  browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc());
+  browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc(), each);
   delete globalThis.__omappBrowser;
-  nativeShell = globalThis.__omappNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage);
+  nativeShell = globalThis.__omappNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage, each);
   delete globalThis.__omappNativeShell;
   const nodeVersion = '24.0.0', electronVersion = '40.0.0';
   let exiting = false;

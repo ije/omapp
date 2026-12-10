@@ -1,4 +1,4 @@
-globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc) => {
+globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc, each) => {
   const contents = new Map(), pending = new Map(), partitions = new Map(), layouts = new WeakMap(), owners = new WeakMap();
   const safe = { nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, allowRunningInsecureContent: false, experimentalFeatures: false };
   const eventOf = (fields = {}) => ({ ...fields, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -290,14 +290,14 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   }
   const poll = () => {
     if (!contents.size) return;
-    for (const { view, event } of call('browser.poll')) {
+    each(call('browser.poll'), ({ view, event }) => {
       if (event.type === 'evaluation') {
         const request = pending.get(event.id);
-        if (!request || request.view !== view) continue;
+        if (!request || request.view !== view) return;
         pending.delete(event.id);
         if (event.error) request.reject(failure(event.error)); else request.resolve(event.value);
       } else contents.get(view)?._event(event);
-    }
+    });
   };
   const sessions = new Map(), agents = new Map(), warned = new Set();
   // A handler that does nothing must not look like a safety check that works.
@@ -370,7 +370,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   };
 };
 
-globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImage) => {
+globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImage, each) => {
   const native = (op, args = null) => call('native.' + op, args);
   const shortcuts = new Map(), notifications = new Map(), trays = new Map();
   const eventOf = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -779,7 +779,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays'); return EventEmitter.prototype[method].apply(this, args); };
   const poll = () => {
     if (!menuActive && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !observeTheme && !observePower && !observeApp && !displays) return;
-    for (const event of native('poll')) {
+    each(native('poll'), event => {
       if (event.type === 'reply') { replies.get(event.id)?.(event.value); replies.delete(event.id); }
       else if (event.type === 'shortcut') { for (const item of shortcuts.values()) if (item.id === event.id) item.callback(); }
       else if (event.type === 'menu') {
@@ -799,7 +799,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       }
       else if (event.type === 'tray') {
         const state = trays.get(event.id);
-        if (!state) continue;
+        if (!state) return;
         if (event.request) state.menus.delete(event.request);
         else {
           const input = { ...eventOf(), shiftKey: !!event.shift, ctrlKey: !!event.control, altKey: !!event.alt, metaKey: !!event.meta };
@@ -829,7 +829,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         if (event.event === 'failed' || event.event === 'close') notifications.delete(event.id);
         notification?.emit(event.event, eventOf(), ...(event.error ? [event.error] : []));
       }
-    }
+    });
   };
   return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
 };
