@@ -108,6 +108,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
           callback(error, data);
         }));
       },
+      // Output that waits for a reader goes on when the reader asks for more.
+      _read(size) { const pending = this._pending; this._pending = null; if (pending) pending(); else stream.Transform.prototype._read.call(this, size); },
       _destroy(error, callback) { close(this); callback(error); },
       _processChunk(chunk, flush, callback) {
         if (typeof callback === 'function') return run(this, input(chunk), flush, callback);

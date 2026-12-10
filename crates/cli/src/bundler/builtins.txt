@@ -33,8 +33,8 @@ process globalThis.__omapp.process platform arch pid title type version versions
 querystring globalThis.__omapp.querystring escape unescape unescapeBuffer stringify parse decode encode
 readline globalThis.__omapp.readline Interface createInterface clearLine clearScreenDown cursorTo moveCursor emitKeypressEvents promises
 readline/promises globalThis.__omapp.readline.promises Interface Readline createInterface
-stream globalThis.__omapp.stream Stream Readable Writable Duplex Transform PassThrough finished pipeline addAbortSignal promises consumers compose duplexPair isDisturbed isErrored isReadable getDefaultHighWaterMark setDefaultHighWaterMark
-stream/consumers globalThis.__omapp.stream.consumers buffer arrayBuffer text json blob
+stream globalThis.__omapp.stream Stream Readable Writable Duplex Transform PassThrough finished pipeline addAbortSignal promises consumers compose duplexPair destroy isDestroyed isDisturbed isErrored isReadable isWritable getDefaultHighWaterMark setDefaultHighWaterMark
+stream/consumers globalThis.__omapp.stream.consumers buffer arrayBuffer bytes text json blob
 stream/promises globalThis.__omapp.stream.promises finished pipeline
 stream/web globalThis.__omapp.module.createRequire()("stream/web") ReadableStream WritableStream TransformStream ByteLengthQueuingStrategy CountQueuingStrategy TextEncoderStream TextDecoderStream CompressionStream DecompressionStream ReadableStreamDefaultReader ReadableStreamBYOBReader ReadableStreamBYOBRequest ReadableStreamDefaultController ReadableByteStreamController WritableStreamDefaultWriter WritableStreamDefaultController TransformStreamDefaultController
 string_decoder globalThis.__omapp.string_decoder StringDecoder
