@@ -703,6 +703,7 @@ pub(super) fn computed(
       .find(|&parent| styles.values[parent].display() != Some(Display::Contents))
     })
     .flatten()
+    .filter(|&grid| styles.values[grid].display().is_some_and(Display::is_grid))
     .and_then(|grid| state.layout.grid_area(grid, id));
   let mut block = area.map_or(block, |[width, height]| [block[0], block[1], width, height]);
   let inline = !doc.nodes[id].tag.starts_with('#')

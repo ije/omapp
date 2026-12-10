@@ -201,6 +201,7 @@ pub(super) fn detect(
       && std::iter::successors(cx.doc.nodes[id].parent, |&at| cx.doc.nodes[at].parent)
         .any(|at| culled.contains(&at))
   };
+  let mut revived = rustc_hash::FxHashSet::default();
   for id in nodes {
     let node = &cx.doc.nodes[id];
     let style = &styles.values[id];
@@ -411,7 +412,11 @@ pub(super) fn detect(
         std::hash::Hasher::write_usize(&mut list, child);
         std::hash::Hasher::write_usize(&mut kids, child);
         std::hash::Hasher::write_u64(&mut kids, child_info.subtree);
-        moved = moved.max(child_info.revision);
+        // Warning: a revived box has an old revision, but it changes the size of its parent.
+        moved = moved.max(match revived.contains(&child) {
+          true => u64::MAX,
+          false => child_info.revision,
+        });
       }
     }
     // A positioned box in a paragraph splits its lines, so it changes the layout when it comes or goes.
@@ -478,7 +483,7 @@ pub(super) fn detect(
         .map(|old| old.geometry);
       dom.layout.layout_revision =
         LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-      dom.layout.layout_nodes[id] = Some(crate::render::layout::LayoutNode {
+      let mut new = crate::render::layout::LayoutNode {
         shape,
         attrs,
         seen: revision,
@@ -497,7 +502,35 @@ pub(super) fn detect(
           .map_or(dom.layout.layout_revision, |old| old.shell),
         flags,
         marks,
-      });
+        hid: None,
+      };
+      // A hidden box that a spacer stood for keeps its revision until it shows, so a spacer can stand for it again
+      // when nothing in it changed.
+      if let Some(mut old) = dom.layout.layout_nodes[id].take() {
+        if flags & cull::HIDDEN != 0 {
+          new.hid = match old.flags & cull::HIDDEN {
+            0 if !cx.tree.contains(id) => Some(Box::new((old, cx.frame))),
+            0 => None,
+            _ => old.hid.take(),
+          };
+        } else if let Some((hid, frame)) = old.hid.map(|hid| *hid)
+          && frame == cx.frame
+          && (hid.shape, hid.attrs, hid.units) == (shape, attrs, new.units)
+          && (hid.list, hid.kids, hid.out) == (list, kids, out)
+          && (hid.flags, hid.marks) == (flags, marks)
+          && cull::differs_only(&hid.style, style, |_| false)
+          && match (&hid.pseudos, pseudos) {
+            (Some(old), Some(new)) => {
+              (old.iter().zip(new.iter())).all(|(old, new)| cull::differs_only(old, new, |_| false))
+            }
+            (old, new) => old.is_none() && new.is_none(),
+          }
+        {
+          (new.revision, new.geometry, new.shell) = (hid.revision, hid.geometry, hid.shell);
+          revived.insert(id);
+        }
+      }
+      dom.layout.layout_nodes[id] = Some(new);
       changed.push(id);
     } else if let Some(old) = &mut dom.layout.layout_nodes[id] {
       old.seen = revision;
