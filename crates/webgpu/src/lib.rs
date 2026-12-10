@@ -233,6 +233,8 @@ struct Poller {
 #[derive(Default)]
 struct Done {
   list: Mutex<Vec<(u64, bool)>>,
+  // The token of each lost device, with the message.
+  lost: Mutex<Vec<(u64, String)>>,
   // Held while the poll thread polls. A map that completes there leaves its buffer unmapped for a moment, so
   // an unmap of a pending map in that moment fails: it takes this lock first.
   polls: Mutex<()>,
@@ -273,6 +275,8 @@ enum Resource {
   PipelineLayout(PipelineLayout),
   RenderPipeline(RenderPipeline),
   ComputePipeline(ComputePipeline),
+  QuerySet(QuerySet),
+  External(ExternalTexture),
 }
 
 macro_rules! resource {
@@ -357,6 +361,8 @@ const DISPATCH_INDIRECT: u32 = 23;
 const PUSH_DEBUG_GROUP: u32 = 24;
 const POP_DEBUG_GROUP: u32 = 25;
 const INSERT_DEBUG_MARKER: u32 = 26;
+const BEGIN_OCCLUSION_QUERY: u32 = 27;
+const END_OCCLUSION_QUERY: u32 = 28;
 const RANGE: u32 = 0x100;
 
 fn decode<T: DeserializeOwned>(value: &Value, default: Value) -> Result<T> {
@@ -497,7 +503,8 @@ impl Gpu {
       let limits: Limits = decode(&desc["requiredLimits"], json!({}))?;
       let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
         label: desc["label"].as_str(),
-        required_features: features,
+        // importExternalTexture() needs this wgpu feature, which WebGPU doesn't name.
+        required_features: features | (adapter.features() & Features::EXTERNAL_TEXTURE),
         required_limits: limits,
         default_queue: QueueDescriptor { label: None },
         memory_hints: MemoryHints::MemoryUsage,
@@ -507,9 +514,15 @@ impl Gpu {
       device.on_uncaptured_error(std::sync::Arc::new(|error| {
         eprintln!("omapp: WebGPU error: {error}")
       }));
+      // The token that resolves device.lost.
       self.next += 1;
-      let result =
-        json!({"id":self.next,"features":feature_names(features),"limits":device.limits()});
+      let (lost, done, wake) = (self.next, self.done.clone(), Waker::current());
+      device.set_device_lost_callback(move |_, message| {
+        done.lost.lock().unwrap().push((lost, message));
+        wake.wake();
+      });
+      self.next += 1;
+      let result = json!({"id":self.next,"lost":lost,"features":feature_names(features),"limits":device.limits()});
       let (signal, wait) = std::sync::mpsc::channel::<()>();
       let pending = Arc::new(AtomicUsize::new(0));
       // wgpu panics when the poll of a lost device fails, so poll the core device, which returns the error.
@@ -549,6 +562,9 @@ impl Gpu {
     if op == "poll" {
       let done = std::mem::take(&mut *self.done.list.lock().unwrap());
       let mut results = Vec::with_capacity(done.len());
+      for (token, message) in std::mem::take(&mut *self.done.lost.lock().unwrap()) {
+        results.push(json!([token, message]));
+      }
       for (token, ok) in done {
         let Some((key, range)) = self.maps.remove(&token) else {
           results.push(json!([token, ok]));
@@ -765,6 +781,8 @@ impl Gpu {
                 view_dimension: decode(&e["texture"]["viewDimension"], json!("2d"))?,
                 multisampled: e["texture"]["multisampled"] == true,
               }
+            } else if e["externalTexture"].is_object() {
+              BindingType::ExternalTexture
             } else if e["storageTexture"].is_object() {
               BindingType::StorageTexture {
                 access: decode(&e["storageTexture"]["access"], json!("write-only"))?,
@@ -829,6 +847,9 @@ impl Gpu {
                 }
                 Some((owner, Resource::Sampler(sampler))) if *owner == id => {
                   BindingResource::Sampler(sampler)
+                }
+                Some((owner, Resource::External(texture))) if *owner == id => {
+                  BindingResource::ExternalTexture(texture)
                 }
                 _ => bail!("Invalid bind group resource"),
               }
@@ -1032,6 +1053,42 @@ impl Gpu {
         };
         Resource::BindLayout(value)
       }
+      "createQuerySet" => {
+        ensure!(
+          p["type"] == "occlusion",
+          "Only occlusion query sets are supported"
+        );
+        Resource::QuerySet(device.create_query_set(&QuerySetDescriptor {
+          label,
+          ty: QueryType::Occlusion,
+          count: decode(&p["count"], Value::Null)?,
+        }))
+      }
+      "destroyQuerySet" => {
+        resource!(self, id, p, QuerySet).destroy();
+        self.resources.remove(&number(p)?);
+        return Ok(Value::Null);
+      }
+      // A copy of a video frame in an RGBA texture, which shaders read as texture_external.
+      "createExternalTexture" => {
+        let texture = resource!(self, id, p, Texture);
+        let identity = [1., 0., 0., 1., 0., 0.];
+        Resource::External(device.create_external_texture(
+          &ExternalTextureDescriptor {
+            label: None,
+            width: texture.width(),
+            height: texture.height(),
+            format: ExternalTextureFormat::Rgba,
+            yuv_conversion_matrix: [0.; 16],
+            gamut_conversion_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            src_transfer_function: Default::default(),
+            dst_transfer_function: Default::default(),
+            sample_transform: identity,
+            load_transform: identity,
+          },
+          &[&texture.create_view(&TextureViewDescriptor::default())],
+        ))
+      }
       "writeBuffer" => {
         queue.write_buffer(
           resource!(self, id, &p[0], Buffer),
@@ -1186,9 +1243,9 @@ impl Gpu {
         ensure!(
           matches!(
             format,
-            TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm
+            TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm | TextureFormat::Rgba16Float
           ),
-          "Canvas format must be bgra8unorm or rgba8unorm"
+          "Canvas format must be bgra8unorm, rgba8unorm or rgba16float"
         );
         let usage = TextureUsages::from_bits(p["usage"].as_u64().unwrap_or(16) as u32)
           .context("Invalid canvas usage")?
@@ -1222,8 +1279,9 @@ impl Gpu {
           texture_binding_view_dimension: None,
         });
         // Use u64: a 32768×32768 readback needs 4 GiB.
+        let pixel = format.block_copy_size(None).unwrap_or(4);
         let size = u64::from(
-          (width * 4).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT,
+          (width * pixel).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT,
         ) * u64::from(height);
         ensure!(
           size <= device.limits().max_buffer_size,
@@ -1231,7 +1289,7 @@ impl Gpu {
         );
         let key = self.insert(id, Resource::Texture(texture));
         self.allocated =
-          (self.allocated).saturating_add(u64::from(width) * u64::from(height) * 4 + 2 * size);
+          (self.allocated).saturating_add(u64::from(width * height * pixel) + 2 * size);
         let readback = || {
           let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("canvas readback"),
@@ -1309,6 +1367,16 @@ impl Gpu {
                     c[2].as_u64().unwrap_or(0),
                     c[3].as_u64(),
                   ),
+                  "resolveQuerySet" => {
+                    let first = decode(&c[2], Value::Null)?;
+                    let count: u32 = decode(&c[3], Value::Null)?;
+                    encoder.resolve_query_set(
+                      resource!(self, id, &c[1], QuerySet),
+                      first..first.checked_add(count).context("Query range overflow")?,
+                      resource!(self, id, &c[4], Buffer),
+                      number(&c[5])?,
+                    )
+                  }
                   name => bail!("Unsupported GPU command: {name}"),
                 }
                 continue;
@@ -1333,7 +1401,7 @@ impl Gpu {
             if op == COMPUTE {
               ensure!(
                 d["timestampWrites"].is_null(),
-                "GPU queries are not supported"
+                "Timestamp queries are not supported"
               );
               let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: d["label"].as_str(),
@@ -1367,8 +1435,8 @@ impl Gpu {
               continue;
             }
             ensure!(
-              d["occlusionQuerySet"].is_null() && d["timestampWrites"].is_null(),
-              "GPU queries are not supported"
+              d["timestampWrites"].is_null(),
+              "Timestamp queries are not supported"
             );
             ensure!(
               list(&d["colorAttachments"]).len() <= device.limits().max_color_attachments as usize,
@@ -1452,7 +1520,10 @@ impl Gpu {
               color_attachments: &colors,
               depth_stencil_attachment,
               timestamp_writes: None,
-              occlusion_query_set: None,
+              occlusion_query_set: match &d["occlusionQuerySet"] {
+                Value::Null => None,
+                set => Some(resource!(self, id, set, QuerySet)),
+              },
               multiview_mask: None,
             });
             loop {
@@ -1534,6 +1605,8 @@ impl Gpu {
                 PUSH_DEBUG_GROUP => pass.push_debug_group(&words.text()?),
                 POP_DEBUG_GROUP => pass.pop_debug_group(),
                 INSERT_DEBUG_MARKER => pass.insert_debug_marker(&words.text()?),
+                BEGIN_OCCLUSION_QUERY => pass.begin_occlusion_query(words.u32()?),
+                END_OCCLUSION_QUERY => pass.end_occlusion_query(),
                 op => bail!("Invalid render command {op}"),
               }
             }
@@ -1600,7 +1673,9 @@ impl Gpu {
       return Ok(None);
     };
     let (width, height) = (texture.width(), texture.height());
-    let stride = (width * 4).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
+    let pixel = texture.format().block_copy_size(None).unwrap_or(4);
+    let stride =
+      (width * pixel).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
     let mut fresh = false;
     let newest = canvas
       .readbacks
@@ -1620,17 +1695,31 @@ impl Gpu {
           let row = width as usize * 4;
           let length = row * height as usize;
           let target = alloc(out, length);
+          let half = texture.format() == TextureFormat::Rgba16Float;
           for (index, source) in view
             .chunks(stride as usize)
             .take(height as usize)
             .enumerate()
           {
+            if half {
+              // Clamp each f16 channel to 0..1, as on a display without HDR, and write RGBA bytes.
+              let target = unsafe { std::slice::from_raw_parts_mut(target.add(index * row), row) };
+              for (byte, half) in target.iter_mut().zip(source.as_chunks::<2>().0) {
+                let half = u16::from_le_bytes(*half);
+                *byte = match half {
+                  0x8000.. | ..0x0400 => 0,
+                  0x3c00.. => 255,
+                  _ => (f32::from_bits((u32::from(half) + 0x1_c000) << 13) * 255. + 0.5) as u8,
+                };
+              }
+              continue;
+            }
             unsafe {
               std::ptr::copy_nonoverlapping(source[..row].as_ptr(), target.add(index * row), row)
             };
           }
           let pixels = unsafe { std::slice::from_raw_parts_mut(target, length) };
-          let rgba = texture.format() == TextureFormat::Rgba8Unorm;
+          let rgba = texture.format() != TextureFormat::Bgra8Unorm;
           let alpha = if canvas.opaque { 0xff00_0000 } else { 0 };
           if rgba || canvas.opaque {
             for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -1829,6 +1918,7 @@ mod tests {
       "createPipelineLayout",
       json!({"bindGroupLayouts": [layout]}),
     );
+    let queries = make("createQuerySet", json!({"type": "occlusion", "count": 2}));
     let render = json!({"layout": "auto",
       "vertex": {"module": shader, "entryPoint": "vs", "buffers": [{"arrayStride": 8, "attributes": [{"format": "float32x2", "offset": 0, "shaderLocation": 0}]}]},
       "fragment": {"module": shader, "entryPoint": "fs", "targets": [{"format": "rgba8unorm", "blend": {"color": {}, "alpha": {}}, "writeMask": 15}]},
@@ -1841,45 +1931,48 @@ mod tests {
     let copy = json!({"texture": texture, "mipLevel": 0, "origin": [0, 0, 0], "aspect": "all"});
     let to_buffer = json!({"buffer": buffer, "offset": 0, "bytesPerRow": 256, "rowsPerImage": 4});
     let [one, four] = [1f32.to_bits(), 4f32.to_bits()];
-    let commands = json!([
-      [
-        {"colorAttachments": [{"view": view, "loadOp": "clear", "storeOp": "store", "clearValue": [0, 0, 0, 1]}]},
-        {},
-        ["copyBufferToBuffer", buffer, 0, read, 0, 16],
-        ["copyTextureToTexture", copy, copy, [1, 1, 1]],
-        ["copyTextureToBuffer", copy, to_buffer, [4, 4, 1]],
-        ["copyBufferToTexture", to_buffer, copy, [4, 4, 1]],
-        ["clearBuffer", buffer, 0, 16]
-      ],
-      [
-        RENDER, 0,
-        SET_PIPELINE, pipeline,
-        SET_BIND_GROUP, 0, group, 1, 0,
-        SET_VERTEX_BUFFER | RANGE, buffer, 0, 0, 0, 16, 0,
-        SET_VERTEX_BUFFER, buffer, 1,
-        SET_INDEX_BUFFER | RANGE, buffer, 0, 0, 0, 8, 0,
-        SET_INDEX_BUFFER, buffer, 1,
-        DRAW, 3, 1, 0, 0,
-        DRAW_INDEXED, 3, 1, 0, 0, 0,
-        DRAW_INDIRECT, buffer, 0, 0,
-        DRAW_INDEXED_INDIRECT, buffer, 0, 0,
-        SET_VIEWPORT, 0, 0, four, four, 0, one,
-        SET_SCISSOR_RECT, 0, 0, 4, 4,
-        SET_STENCIL_REFERENCE, 0,
-        SET_BLEND_CONSTANT, 0, 0, 0, one,
-        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
-        END,
-        COMPUTE, 1,
-        SET_PIPELINE, worker,
-        SET_BIND_GROUP, 0, group, 0,
-        DISPATCH, 1, 1, 1,
-        DISPATCH_INDIRECT, buffer, 0, 0,
-        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
-        END,
-        COMMAND, 2, COMMAND, 3, COMMAND, 4, COMMAND, 5, COMMAND, 6,
-        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97
-      ]
+    let id = |value: &Value| value.as_u64().unwrap() as u32;
+    #[rustfmt::skip]
+    let words = vec![
+      RENDER, 0,
+      SET_PIPELINE, id(&pipeline),
+      SET_BIND_GROUP, 0, id(&group), 1, 0,
+      SET_VERTEX_BUFFER | RANGE, id(&buffer), 0, 0, 0, 16, 0,
+      SET_VERTEX_BUFFER, id(&buffer), 1,
+      SET_INDEX_BUFFER | RANGE, id(&buffer), 0, 0, 0, 8, 0,
+      SET_INDEX_BUFFER, id(&buffer), 1,
+      DRAW, 3, 1, 0, 0,
+      DRAW_INDEXED, 3, 1, 0, 0, 0,
+      DRAW_INDIRECT, id(&buffer), 0, 0,
+      DRAW_INDEXED_INDIRECT, id(&buffer), 0, 0,
+      SET_VIEWPORT, 0, 0, four, four, 0, one,
+      SET_SCISSOR_RECT, 0, 0, 4, 4,
+      SET_STENCIL_REFERENCE, 0,
+      SET_BLEND_CONSTANT, 0, 0, 0, one,
+      PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
+      BEGIN_OCCLUSION_QUERY, 0, END_OCCLUSION_QUERY,
+      END,
+      COMPUTE, 1,
+      SET_PIPELINE, id(&worker),
+      SET_BIND_GROUP, 0, id(&group), 0,
+      DISPATCH, 1, 1, 1,
+      DISPATCH_INDIRECT, id(&buffer), 0, 0,
+      PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
+      END,
+      COMMAND, 2, COMMAND, 3, COMMAND, 4, COMMAND, 5, COMMAND, 6, COMMAND, 7,
+      PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
+    ];
+    let side = json!([
+      {"colorAttachments": [{"view": view, "loadOp": "clear", "storeOp": "store", "clearValue": [0, 0, 0, 1]}], "occlusionQuerySet": queries},
+      {},
+      ["copyBufferToBuffer", buffer, 0, read, 0, 16],
+      ["copyTextureToTexture", copy, copy, [1, 1, 1]],
+      ["copyTextureToBuffer", copy, to_buffer, [4, 4, 1]],
+      ["copyBufferToTexture", to_buffer, copy, [4, 4, 1]],
+      ["clearBuffer", buffer, 0, 16],
+      ["resolveQuerySet", queries, 0, 2, buffer, 0]
     ]);
+    let commands = json!([side, words]);
     let ops = [
       (
         "createBuffer",
@@ -1905,7 +1998,8 @@ mod tests {
           {"binding": 0, "visibility": 4, "buffer": {"type": "storage", "hasDynamicOffset": false, "minBindingSize": 4}},
           {"binding": 1, "visibility": 2, "texture": {"sampleType": "float", "viewDimension": "2d", "multisampled": false}},
           {"binding": 2, "visibility": 2, "sampler": {"type": "filtering"}},
-          {"binding": 3, "visibility": 4, "storageTexture": {"format": "rgba8unorm", "access": "write-only", "viewDimension": "2d"}}
+          {"binding": 3, "visibility": 4, "storageTexture": {"format": "rgba8unorm", "access": "write-only", "viewDimension": "2d"}},
+          {"binding": 4, "visibility": 2, "externalTexture": {}}
         ]}),
       ),
       (
@@ -1930,6 +2024,12 @@ mod tests {
         "canvasTexture",
         json!({"canvas": 1, "width": 4, "height": 4, "format": "rgba8unorm", "usage": 16, "alphaMode": "opaque"}),
       ),
+      (
+        "canvasTexture",
+        json!({"canvas": 2, "width": 4, "height": 4, "format": "rgba16float", "usage": 16, "alphaMode": "premultiplied"}),
+      ),
+      ("createQuerySet", json!({"type": "occlusion", "count": 2})),
+      ("createExternalTexture", texture.clone()),
       ("submit", json!([commands])),
       // Above the limits.
       (
@@ -2038,6 +2138,23 @@ mod tests {
     assert!(gpu.canvases[&1].dirty);
     assert!(!gpu.canvases[&2].dirty);
     gpu.call("destroyDevice", &json!([device, null])).unwrap();
+  }
+
+  #[test]
+  fn a_lost_device_sends_its_lost_token() {
+    let Some((mut gpu, adapter)) = adapter() else {
+      return;
+    };
+    let device = gpu.call("device", &json!([adapter, {}])).unwrap();
+    let wgpu = gpu.devices[&device["id"].as_u64().unwrap()].0.clone();
+    wgpu.destroy();
+    let _ = wgpu.poll(PollType::Poll);
+    let results = gpu.call("poll", &json!([])).unwrap();
+    assert!(
+      list(&results)
+        .iter()
+        .any(|result| result[0] == device["lost"])
+    );
   }
 
   #[test]

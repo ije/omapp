@@ -7,11 +7,22 @@
   const objects = new WeakMap(), rawBytes = Symbol();
   const garbage = new FinalizationRegistry(({ device, id }) => { try { call('gpu.release', device, [id]); } catch {} });
   const adapters = new FinalizationRegistry(id => { try { call('gpu.releaseAdapter', id); } catch {} });
-  const devices = new FinalizationRegistry(id => { try { call('gpu.destroyDevice', id, null); } catch {} });
-  const waiting = new Map();
+  const devices = new FinalizationRegistry(([id, token]) => { lost.delete(token); try { call('gpu.destroyDevice', id, null); } catch {} });
+  // `lost` has the device.lost tokens, so a page with a device polls in each tick.
+  const waiting = new Map(), lost = new Map();
   const settle = (device, token) => new Promise((resolve, reject) => waiting.set(token, { device, resolve, reject }));
   internal.__omappGPUPoll = () => {
-    if (waiting.size) for (const [token, value] of call('gpu.poll')) { const entry = waiting.get(token); waiting.delete(token); entry?.resolve(value); }
+    if (!waiting.size && !lost.size) return;
+    for (const [token, value] of call('gpu.poll')) {
+      const entry = waiting.get(token);
+      if (entry) { waiting.delete(token); entry.resolve(value); continue; }
+      const device = lost.get(token);
+      if (!device) continue;
+      lost.delete(token);
+      const target = device.ref.deref();
+      if (target) target._lost = true;
+      device.resolve(new GPUDeviceLostInfo('unknown', value));
+    }
   };
   let raw = false;
   const wire = (value, refs) => {
@@ -197,6 +208,8 @@
     setViewport(x, y, width, height, minDepth, maxDepth) { this._put(7, 18, float(x), float(y), float(width), float(height), float(minDepth), float(maxDepth)); }
     setScissorRect(x, y, width, height) { this._put(5, 19, x, y, width, height); }
     setStencilReference(reference) { this._put(2, 20, reference); }
+    beginOcclusionQuery(index) { this._put(2, 27, index); }
+    endOcclusionQuery() { this._put(1, 28); }
     setBlendConstant(color) { const c = Array.isArray(color) ? color : [color.r, color.g, color.b, color.a]; this._put(5, 21, float(c[0]), float(c[1]), float(c[2]), float(c[3])); }
   }
   class GPUComputePassEncoder extends GPUBindingCommands {
@@ -225,7 +238,7 @@
       return { label: desc.label ?? '', _device: this._device, _stream: this._stream, _refs: this._refs, _submitted: false };
     }
   }
-  for (const name of ['copyBufferToBuffer', 'copyTextureToTexture', 'copyTextureToBuffer', 'copyBufferToTexture', 'clearBuffer']) GPUCommandEncoder.prototype[name] = function (...args) { this._side(3, [name, ...args]); };
+  for (const name of ['copyBufferToBuffer', 'copyTextureToTexture', 'copyTextureToBuffer', 'copyBufferToTexture', 'clearBuffer', 'resolveQuerySet']) GPUCommandEncoder.prototype[name] = function (...args) { this._side(3, [name, ...args]); };
   class GPUQueue {
     constructor(device) { this._device = device; this.label = ''; }
     submit(buffers) {
@@ -268,9 +281,12 @@
     constructor(info, adapterInfo) {
       super();
       objects.set(this, info.id); this.label = ''; this.features = new Set(info.features); this.limits = Object.freeze(info.limits); this.adapterInfo = adapterInfo;
-      devices.register(this, info.id, this);
+      devices.register(this, [info.id, info.lost], this);
       this.queue = new GPUQueue(this); this._scopes = []; this.onuncapturederror = null;
       this.lost = new Promise(resolve => { this._resolveLost = resolve; });
+      // A closure here would hold the device, and the device would never be collected.
+      this._lostToken = info.lost;
+      lost.set(info.lost, { ref: new WeakRef(this), resolve: this._resolveLost });
     }
     _call(op, params, wired) {
       if (this._destroyed) throw new Error('GPU device is destroyed');
@@ -279,6 +295,8 @@
       const value = wired ? params : wire(params), bytes = wired || raw; raw = outer;
       const result = !bytes && value !== null && typeof value === 'object' ? json('gpu.' + op, stringify([objects.get(this), value])) : call('gpu.' + op, objects.get(this), value);
       if (result?.gpuError) {
+        // As in browsers, a lost device reports no errors.
+        if (this._lost) return result.value;
         const error = new (result.kind === 'out-of-memory' ? GPUOutOfMemoryError : GPUValidationError)(result.gpuError);
         const scope = this._scopes.findLast(s => s.filter === result.kind);
         if (scope) { scope.error ??= error; return result.value; }
@@ -299,12 +317,39 @@
     async popErrorScope() { if (!this._scopes.length) throw new Error('No GPU error scope'); return this._scopes.pop().error; }
     destroy() {
       if (this._destroyed) return;
-      this._call('destroyDevice', null); devices.unregister(this); this._destroyed = true;
+      this._call('destroyDevice', null); devices.unregister(this); lost.delete(this._lostToken); this._destroyed = true;
       for (const [token, entry] of waiting) if (entry.device === this) { waiting.delete(token); entry.reject(new Error('GPU device is destroyed')); }
-      this._resolveLost({ reason: 'destroyed', message: 'Device destroyed' });
+      this._resolveLost(new GPUDeviceLostInfo('destroyed', 'Device was destroyed.'));
     }
-    importExternalTexture() { throw new Error('External textures are not supported'); }
-    createQuerySet() { throw new Error('GPU query sets are not supported'); }
+    createQuerySet(desc) {
+      // The timestamp-query feature is not available, as wgpu gives GPU ticks, not nanoseconds.
+      if (desc.type !== 'occlusion') throw new TypeError(desc.type === 'timestamp' ? 'The timestamp-query feature is not enabled' : 'Invalid query type');
+      return new GPUQuerySet(this, this._call('createQuerySet', desc), desc);
+    }
+    // The frame is a copy in an RGBA texture, which shaders read as texture_external.
+    importExternalTexture({ source, label }) {
+      if (!(source instanceof HTMLVideoElement)) throw new TypeError('The source must be a video');
+      const width = source.videoWidth, height = source.videoHeight;
+      if (!width || !height) throw new DOMException('The video has no frame', 'OperationError');
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext('2d').drawImage(source, 0, 0);
+      const texture = this.createTexture({ size: [width, height], format: 'rgba8unorm', usage: 6 });
+      this.queue.copyExternalImageToTexture({ source: canvas }, { texture }, [width, height]);
+      const external = new GPUExternalTexture(this, this._call('createExternalTexture', texture), label);
+      external._texture = texture;
+      return external;
+    }
+  }
+  class GPUDeviceLostInfo {
+    constructor(reason, message) { this.reason = reason; this.message = message; }
+  }
+  class GPUExternalTexture extends GPUObject {}
+  class GPUQuerySet extends GPUObject {
+    constructor(device, id, desc) { super(device, id, desc.label); this.type = desc.type; this.count = desc.count; }
+    destroy() {
+      if (this._destroyed) return;
+      this._device._call('destroyQuerySet', this); this._destroyed = true; garbage.unregister(this);
+    }
   }
   for (const [name, Type] of Object.entries({ Sampler: GPUSampler, BindGroupLayout: GPUBindGroupLayout, BindGroup: GPUBindGroup, PipelineLayout: GPUPipelineLayout, ShaderModule: GPUShaderModule, RenderPipeline: GPURenderPipeline, ComputePipeline: GPUComputePipeline })) {
     GPUDevice.prototype['create' + name] = function (desc = {}) { return new Type(this, this._call('create' + name, desc), desc.label); };
@@ -318,13 +363,15 @@
     constructor(canvas, node) { this.canvas = canvas; this._node = node; this._configuration = null; this._texture = null; this._drawn = false; }
     configure(config) {
       if (!(config.device instanceof GPUDevice)) throw new TypeError('Expected a GPUDevice');
-      if (!['bgra8unorm', 'rgba8unorm'].includes(config.format)) throw new TypeError('Canvas format must be bgra8unorm or rgba8unorm');
-      if (config.alphaMode && !['opaque', 'premultiplied'].includes(config.alphaMode)) throw new TypeError('Invalid canvas alphaMode');
-      if (config.colorSpace && config.colorSpace !== 'srgb') throw new Error('Only the srgb canvas color space is supported');
-      this.unconfigure(); this._configuration = { ...config, usage: config.usage ?? 16, alphaMode: config.alphaMode ?? 'opaque', colorSpace: 'srgb' };
+      if (!['bgra8unorm', 'rgba8unorm', 'rgba16float'].includes(config.format)) throw new TypeError('Canvas format must be bgra8unorm, rgba8unorm or rgba16float');
+      const { alphaMode = 'opaque', colorSpace = 'srgb', toneMapping: { mode = 'standard' } = {} } = config;
+      if (!['opaque', 'premultiplied'].includes(alphaMode)) throw new TypeError('Invalid canvas alphaMode');
+      if (!['srgb', 'display-p3'].includes(colorSpace)) throw new TypeError('Invalid canvas colorSpace');
+      if (!['standard', 'extended'].includes(mode)) throw new TypeError('Invalid canvas toneMapping');
+      this.unconfigure(); this._configuration = { ...config, usage: config.usage ?? 16, viewFormats: [...config.viewFormats ?? []], alphaMode, colorSpace, toneMapping: { mode } };
     }
     unconfigure() { if (this._texture) garbage.unregister(this._texture); call('gpu.resetCanvas', this._node); this._texture = null; this._configuration = null; }
-    getConfiguration() { return this._configuration ? { ...this._configuration } : null; }
+    getConfiguration() { const config = this._configuration; return config ? { ...config, viewFormats: [...config.viewFormats], toneMapping: { ...config.toneMapping } } : null; }
     getCurrentTexture() {
       const config = this._configuration;
       if (!config) throw new Error('GPU canvas context is not configured');
@@ -347,7 +394,7 @@
     getPreferredCanvasFormat() { return 'bgra8unorm'; },
     wgslLanguageFeatures: new Set(),
   } });
-  Object.assign(globalThis, { GPUAdapter, GPUDevice, GPUQueue, GPUBuffer, GPUTexture, GPUTextureView, GPUSampler, GPUShaderModule, GPUBindGroup, GPUBindGroupLayout, GPUPipelineLayout, GPURenderPipeline, GPUComputePipeline, GPUCommandEncoder, GPURenderPassEncoder, GPUComputePassEncoder, GPURenderBundleEncoder, GPUCanvasContext, GPUValidationError, GPUOutOfMemoryError, GPUUncapturedErrorEvent,
+  Object.assign(globalThis, { GPUAdapter, GPUDevice, GPUQueue, GPUBuffer, GPUTexture, GPUTextureView, GPUSampler, GPUShaderModule, GPUBindGroup, GPUBindGroupLayout, GPUPipelineLayout, GPURenderPipeline, GPUComputePipeline, GPUCommandEncoder, GPURenderPassEncoder, GPUComputePassEncoder, GPURenderBundleEncoder, GPUCanvasContext, GPUValidationError, GPUOutOfMemoryError, GPUUncapturedErrorEvent, GPUQuerySet, GPUExternalTexture, GPUDeviceLostInfo,
     GPUBufferUsage: Object.freeze({ MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 }),
     GPUTextureUsage: Object.freeze({ COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }),
     GPUShaderStage: Object.freeze({ VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }),

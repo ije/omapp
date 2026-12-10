@@ -421,3 +421,108 @@ fn static_canvas_stops_presenting_when_idle() {
     assert!(!state.pages[&1].state.frame_requested);
   }
 }
+
+#[test]
+fn float_canvases_occlusion_queries_and_video_textures() {
+  let Some((host, engine)) =
+    page("<body><canvas id='canvas' width='4' height='4'></canvas></body>")
+  else {
+    return;
+  };
+  let media = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/");
+  let media = url::Url::from_directory_path(media).unwrap();
+  host.borrow().store.borrow_mut().state(1).base = Some(media.clone());
+  engine
+    .eval(
+      &format!("globalThis.mediaUrl = '{media}clip.mp4'"),
+      "gpu-test",
+    )
+    .unwrap();
+  engine.eval(r#"
+        globalThis.gpuTestResult = 'pending';
+        const same = (actual, expected, name) => { actual = JSON.stringify(actual); expected = JSON.stringify(expected); if (actual !== expected) throw Error(name + ': ' + actual + ' is not ' + expected); };
+        const video = document.createElement('video'); video.muted = true; video.src = mediaUrl;
+        (async () => {
+          const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+          const context = document.getElementById('canvas').getContext('webgpu');
+          let rejected = '';
+          try { context.configure({ device, format: 'rgba16float', colorSpace: 'rec2020' }); } catch (error) { rejected = error.name; }
+          same(rejected, 'TypeError', 'unknown color space');
+          context.configure({ device, format: 'rgba16float', colorSpace: 'display-p3', toneMapping: { mode: 'extended' } });
+          same([context.getConfiguration().colorSpace, context.getConfiguration().toneMapping], ['display-p3', { mode: 'extended' }], 'configuration');
+          const shader = device.createShaderModule({ code: `
+              @group(0) @binding(0) var frame: texture_external;
+              @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(f32(i & 1u) * 4 - 1, f32(i >> 1u) * 4 - 1), 0, 1); }
+              @fragment fn solid() -> @location(0) vec4f { return vec4f(1); }
+              @fragment fn sample() -> @location(0) vec4f { return textureLoad(frame, vec2u(0, 0)); }` });
+          const pipeline = (entryPoint, format) => device.createRenderPipeline({ layout: 'auto', vertex: { module: shader, entryPoint: 'vs' }, fragment: { module: shader, entryPoint, targets: [{ format }] } });
+          const target = format => device.createTexture({ size: [4, 4], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+          const read = async (encoder, texture) => {
+            const buffer = device.createBuffer({ size: 256 * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+            encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: 256 }, [4, 4]);
+            device.queue.submit([encoder.finish()]);
+            await buffer.mapAsync(GPUMapMode.READ);
+            return buffer.getMappedRange();
+          };
+          const pass = (encoder, texture, more = {}) => encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [2, 0.5, -1, 1] }], ...more });
+
+          const canvas = context.getCurrentTexture(), encoder = device.createCommandEncoder();
+          pass(encoder, canvas).end();
+          device.queue.submit([encoder.finish()]);
+
+          const queries = device.createQuerySet({ type: 'occlusion', count: 2 });
+          same([queries.type, queries.count, queries instanceof GPUQuerySet], ['occlusion', 2, true], 'query set');
+          const counter = device.createCommandEncoder(), counted = pass(counter, target('rgba8unorm'), { occlusionQuerySet: queries });
+          counted.setPipeline(pipeline('solid', 'rgba8unorm'));
+          counted.beginOcclusionQuery(0); counted.draw(3); counted.endOcclusionQuery();
+          counted.beginOcclusionQuery(1); counted.endOcclusionQuery();
+          counted.end();
+          const results = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+          const copy = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+          counter.resolveQuerySet(queries, 0, 2, results, 0);
+          counter.copyBufferToBuffer(results, 0, copy, 0, 16);
+          device.queue.submit([counter.finish()]);
+          await copy.mapAsync(GPUMapMode.READ);
+          const [drawn, empty] = new BigUint64Array(copy.getMappedRange());
+          if (!(drawn > 0n) || empty !== 0n) throw Error('Wrong occlusion counts: ' + [drawn, empty]);
+          queries.destroy();
+
+          await new Promise((resolve, reject) => { if (video.readyState >= 2) resolve(); else { video.onloadeddata = resolve; video.onerror = () => reject(video.error); } });
+          const frame = device.importExternalTexture({ source: video });
+          same(frame instanceof GPUExternalTexture, true, 'external texture');
+          const sampler = pipeline('sample', 'rgba8unorm'), output = target('rgba8unorm'), drawer = device.createCommandEncoder(), draw = pass(drawer, output);
+          draw.setPipeline(sampler);
+          draw.setBindGroup(0, device.createBindGroup({ layout: sampler.getBindGroupLayout(0), entries: [{ binding: 0, resource: frame }] }));
+          draw.draw(3); draw.end();
+          const pixel = [...new Uint8Array(await read(drawer, output), 0, 4)];
+          if (pixel.some((value, index) => Math.abs(value - [224, 128, 32, 255][index]) > 6)) throw Error('Wrong video pixel: ' + pixel);
+          const thrown = [new OffscreenCanvas(1, 1), document.createElement('video')].map(source => { try { device.importExternalTexture({ source }); } catch (error) { return error.name; } });
+          same(thrown, ['TypeError', 'OperationError'], 'other sources and empty videos');
+          rejected = '';
+          try { device.createQuerySet({ type: 'timestamp', count: 1 }); } catch (error) { rejected = error.name; }
+          same(rejected, 'TypeError', 'timestamp queries');
+          const other = await (await navigator.gpu.requestAdapter()).requestDevice();
+          other.destroy();
+          same(await other.lost.then(info => [info instanceof GPUDeviceLostInfo, info.reason]), [true, 'destroyed'], 'device.lost');
+          globalThis.gpuTestResult = 'ok';
+        })().catch(error => { globalThis.gpuTestResult = String(error) + '\n' + error.stack; });
+    "#, "gpu-test").unwrap();
+  let started = Instant::now();
+  while engine.eval("gpuTestResult", "gpu-test").unwrap() == "pending" {
+    engine.tick().unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(
+      started.elapsed() < Duration::from_secs(30),
+      "GPU work did not finish"
+    );
+  }
+  assert_eq!(engine.eval("gpuTestResult", "gpu-test").unwrap(), "ok");
+  let node = host.borrow().store.borrow().pages[&1]
+    .doc
+    .nodes
+    .iter()
+    .position(|n| n.tag == "canvas")
+    .unwrap();
+  // The float canvas clamps (2, 0.5, -1) to 0..1 and shows BGRA bytes.
+  assert_eq!(&present(&host, node).bytes()[..4], &[0, 128, 255, 255]);
+}
