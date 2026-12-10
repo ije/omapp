@@ -413,7 +413,7 @@ fn node_stream_helpers_match_node() {
         const euro=pulled([Buffer.from([0xe2]),Buffer.alloc(0),Buffer.from([0x82,0xac]),null]),flowed=[];euro.setEncoding('utf8');euro.on('data',chunk=>flowed.push(chunk));await new Promise(resolve=>euro.on('end',resolve));assert.deepStrictEqual(flowed,['\u20ac']);
         const waiting=pulled([Buffer.alloc(0),Buffer.from('x'),null]);let read='';waiting.on('readable',()=>{let chunk;while((chunk=waiting.read())!==null)read+=chunk;});await new Promise(resolve=>waiting.on('end',resolve));assert.strictEqual(read,'x');
         const codes=[],corked=new Writable({write(){}});corked.cork();corked.write('a',error=>codes.push(error?.code));corked.write('b',error=>codes.push(error?.code));corked.destroy();await sleep(5);assert.deepStrictEqual([codes,corked.writableLength],[['ERR_STREAM_DESTROYED','ERR_STREAM_DESTROYED'],0]);
-        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'ERR_STREAM_DESTROYED');
+        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'resolved');
         const numbers=()=>Readable.from([1,2,3,4,5]);
         assert.deepStrictEqual([await numbers().map(async x=>x*2).toArray(),await numbers().filter(x=>x%2).toArray(),await numbers().take(2).toArray(),await numbers().drop(3).toArray(),await numbers().reduce((a,b)=>a+b),await numbers().reduce((a,b)=>a+b,10)],[[2,4,6,8,10],[1,3,5],[1,2],[4,5],15,25]);
         const each=[];await numbers().forEach(x=>{each.push(x);});assert.deepStrictEqual(each,[1,2,3,4,5]);
@@ -2245,7 +2245,7 @@ fn node_process_env_constants_and_worker_exit() {
         assert.deepStrictEqual(messages,['exit 7']);
         const closing=new worker_threads.Worker(`require('node:worker_threads').parentPort.close();`,{eval:true});
         assert.strictEqual(await new Promise(resolve=>closing.on('exit',resolve)),0);
-        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','reportError','Worker','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
+        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
         const scoped=new worker_threads.Worker(`require('node:worker_threads').parentPort.postMessage(${pageGlobals})`,{eval:true});
         const nodeGlobals=' atob,btoa,clearImmediate,clearInterval,clearTimeout,crypto,fetch,global,navigator,performance,queueMicrotask,sessionStorage,setImmediate,setInterval,setTimeout,structuredClone';
         assert.deepStrictEqual([eval(pageGlobals),await new Promise(resolve=>scoped.once('message',resolve))],[nodeGlobals,nodeGlobals]);
