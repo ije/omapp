@@ -603,19 +603,30 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const adopt = (data, type) => { adopted = data; return new Blob([], { type }); };
   // A picked file is `{ length, read(start, end) }` until the page reads it, so its bytes stay on disk.
   const bytesOf = blob => { const data = blobs.get(blob); return data instanceof Uint8Array ? data : data.read(0, data.length); };
+  // `[Clamp] long long` of WebIDL rounds half to even.
+  const clamp = value => { const number = Number(value) || 0, rounded = Math.round(number); return Math.abs(number % 1) === 0.5 && rounded % 2 ? rounded - 1 : rounded; };
+  const blobOptions = options => {
+    if (options != null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError('Invalid options');
+    const endings = options?.endings === undefined ? 'transparent' : String(options.endings);
+    if (endings !== 'transparent' && endings !== 'native') throw new TypeError(`'${endings}' is not a valid endings value`);
+    return endings;
+  };
   class Blob {
-    constructor(parts = [], options = {}) {
+    constructor(parts, options) {
       let output = adopted;
       adopted = null;
       if (!output) {
+        if (parts !== undefined && (parts === null || typeof parts !== 'object' && typeof parts !== 'function' || typeof parts[Symbol.iterator] !== 'function')) throw new TypeError('Blob parts must be a sequence');
+        const list = parts === undefined ? [] : Array.from(parts, part => part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? part : usv(part));
+        const native = blobOptions(options) === 'native' && (globalThis.navigator?.platform?.startsWith('Win') ? '\r\n' : '\n');
         // Runs of strings encode once. Each part is made well formed first, so a pair split over two parts stays two U+FFFD.
         const chunks = []; let text = '', owned = 0;
-        Array.from(parts, part => {
-          if (part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer) {
-            if (text) { chunks.push(encoder.encode(text)); text = ''; owned++; }
-            chunks.push(part instanceof Blob ? bytesOf(part) : bytes(part)); if (part instanceof Blob) owned++;
-          } else text += usv(part);
-        });
+        for (const part of list) {
+          if (typeof part === 'string') { text += native ? part.replace(/\r\n|\r|\n/g, native) : part; continue; }
+          if (text) { chunks.push(encoder.encode(text)); text = ''; owned++; }
+          // A detached buffer gives no bytes.
+          if (part instanceof Blob) { chunks.push(bytesOf(part)); owned++; } else if (!(part.buffer ?? part).detached) chunks.push(bytes(part));
+        }
         if (text) { chunks.push(encoder.encode(text)); owned++; }
         // Encoded text and Blob bytes never change, so one such chunk is kept as it is.
         if (chunks.length === 1 && owned === 1) output = chunks[0];
@@ -623,9 +634,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
           output = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
           let offset = 0; for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.length; }
         }
-      }
+      } else blobOptions(options);
       blobs.set(this, output);
-      const type = String(options.type ?? '');
+      const type = options?.type === undefined ? '' : String(options.type);
       this._type = /[^\x20-\x7E]/.test(type) ? '' : type.toLowerCase();
     }
     get size() { return blobs.get(this).length; }
@@ -633,10 +644,12 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     async arrayBuffer() { return bytesOf(this).slice().buffer; }
     async bytes() { return bytesOf(this).slice(); }
     async text() { return new TextDecoder().decode(bytesOf(this)); }
-    slice(start = 0, end = this.size, type = '') {
+    slice(start, end, type) {
       const data = blobs.get(this), size = data.length;
-      if (data instanceof Uint8Array) return adopt(data.slice(start, end), type);
+      start = start === undefined ? 0 : clamp(start); end = end === undefined ? size : clamp(end);
       const from = start < 0 ? Math.max(size + start, 0) : Math.min(start, size), to = end < 0 ? Math.max(size + end, 0) : Math.min(end, size);
+      type = type === undefined ? '' : String(type);
+      if (data instanceof Uint8Array) return adopt(data.slice(from, Math.max(from, to)), type);
       return adopt({ length: Math.max(to - from, 0), read: (a, b) => data.read(from + a, from + b) }, type);
     }
     stream() {
@@ -645,9 +658,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   class File extends Blob {
-    constructor(parts, name, options = {}) { super(parts, options); this.name = usv(name); this.lastModified = Number(options.lastModified ?? Date.now()); }
+    constructor(parts, name, options) {
+      if (arguments.length < 2) throw new TypeError('File requires parts and a name');
+      super(parts, options); this.name = usv(name);
+      const time = options?.lastModified === undefined ? Date.now() : Number(options.lastModified);
+      this.lastModified = Number.isFinite(time) ? Math.trunc(time) : 0;
+    }
   }
-  for (const Type of [Blob, File]) Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name });
+  for (const [Type, length] of [[Blob, 0], [File, 2]]) { Object.defineProperty(Type.prototype, Symbol.toStringTag, { configurable: true, value: Type.name }); Object.defineProperty(Type, 'length', { configurable: true, value: length }); }
   const forms = new WeakMap();
   const formValue = (value, filename) => {
     if (filename !== undefined && !(value instanceof Blob)) throw new TypeError('Filename requires a Blob');
