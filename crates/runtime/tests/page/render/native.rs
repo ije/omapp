@@ -410,6 +410,28 @@ fn webviews_report_one_event_for_a_navigation_inside_a_page() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn webviews_get_ipc_message_events_of_their_guest() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const pending = run(`new Promise(resolve => {
+            const view = document.createElement('webview');
+            view.addEventListener('ipc-message', event => resolve(event.channel + ' ' + JSON.stringify(event.args)));
+            view.addEventListener('did-finish-load', () => view.executeJavaScript("omapp.postMessage({ text: 'hi' }), 1"));
+            view.src = 'data:text/html,<p>guest</p>';
+            document.body.append(view);
+        })`);
+        let got;
+        pending.then(value => got = value);
+        for (let n = 0; got === undefined && n < 200; n++) await win.webContents.capturePage();
+        if (got !== 'message [{"text":"hi"}]') fail('ipc-message: ' + got);
+        "#,
+    &[("page.html", "<body style='margin:0'><p>page</p></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn closed_selects_draw_only_their_selected_option() {
   run_hidden(
     r#"

@@ -954,7 +954,7 @@
     'did-start-loading': () => ({}), 'did-stop-loading': () => ({}), 'dom-ready': () => ({}), 'did-finish-load': () => ({}),
     'did-navigate': (_event, url) => ({ url }), 'did-navigate-in-page': (_event, url, isMainFrame) => ({ url, isMainFrame }), 'page-title-updated': (_event, title) => ({ title }), 'page-favicon-updated': (_event, favicons) => ({ favicons }),
     'did-fail-load': (_event, errorCode, errorDescription, validatedURL) => ({ errorCode, errorDescription, validatedURL, isMainFrame: true }),
-    'console-message': (_event, level, message, line, sourceId) => ({ level, message, line, sourceId }), 'render-process-gone': (_event, details) => ({ details }), 'destroyed': () => ({}),
+    'console-message': (_event, level, message, line, sourceId) => ({ level, message, line, sourceId }), 'ipc-message': (_event, channel, ...args) => ({ channel, args }), 'render-process-gone': (_event, details) => ({ details }), 'destroyed': () => ({}),
   };
   const modal = (kind, message, value) => {
     // The devtools `dialog` tool can stub dialogs.
