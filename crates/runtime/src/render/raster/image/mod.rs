@@ -64,8 +64,52 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
           DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA),
         );
       }
-      let pixels = decoder.decode()?;
-      (if ycbcr { pixels } else { bgra(pixels, 3) }, width, height)
+      let mut pixels = decoder.decode()?;
+      if !ycbcr {
+        pixels = bgra(pixels, 3);
+      }
+      // The orientation tag of the first IFD of the EXIF data.
+      let orientation = decoder.exif().and_then(|exif| {
+        let big = exif.starts_with(b"MM");
+        let number = |at: usize, size: usize| {
+          let bytes = exif.get(at..at.checked_add(size)?)?;
+          Some(bytes.iter().enumerate().fold(0, |value, (index, &byte)| {
+            value | usize::from(byte) << (8 * if big { size - 1 - index } else { index })
+          }))
+        };
+        let ifd = number(4, 4)?;
+        (0..number(ifd, 2)?)
+          .map(|index| ifd + 2 + index * 12)
+          .find(|&at| number(at, 2) == Some(0x112))
+          .and_then(|at| number(at + 8, 2))
+      });
+      match orientation {
+        Some(orientation @ 2..=8) => {
+          let mut turned = vec![0; pixels.len()];
+          let (source, target) = (pixels.as_chunks::<4>().0, turned.as_chunks_mut::<4>().0);
+          let stride = if orientation >= 5 { height } else { width };
+          for y in 0..height {
+            for x in 0..width {
+              let (left, top) = match orientation {
+                2 => (width - 1 - x, y),
+                3 => (width - 1 - x, height - 1 - y),
+                4 => (x, height - 1 - y),
+                5 => (y, x),
+                6 => (height - 1 - y, x),
+                7 => (height - 1 - y, width - 1 - x),
+                _ => (y, width - 1 - x),
+              };
+              target[top * stride + left] = source[y * width + x];
+            }
+          }
+          if orientation >= 5 {
+            (turned, height, width)
+          } else {
+            (turned, width, height)
+          }
+        }
+        _ => (pixels, width, height),
+      }
     }
     [0x89, b'P', b'N', b'G', ..] => {
       let mut decoder = png::Decoder::new(Cursor::new(bytes));

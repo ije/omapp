@@ -29,6 +29,7 @@ fn web_images_decode_in_the_dom() {
     (include_bytes!("../images/alpha.avif"), [4, 3]),
     (include_bytes!("../images/gray.jpg"), [4, 3]),
     (include_bytes!("../images/cmyk.jpg"), [4, 3]),
+    (include_bytes!("../images/rotated.jpg"), [4, 8]),
   ] {
     omapp_runtime::dom_call(
       "dom.image",
@@ -54,6 +55,19 @@ fn web_images_decode_in_the_dom() {
       for (value, expected) in pixel.iter().zip(color) {
         assert!(value.abs_diff(expected) <= 3, "{pixel:?}");
       }
+    }
+  }
+}
+
+#[test]
+fn jpeg_images_follow_their_exif_orientation() {
+  // The file is 8×4 with the tag 6: turned a quarter clockwise, the green corner goes to the top right. Pixels are BGRA.
+  let image =
+    omapp_runtime::render::raster::image::decode(include_bytes!("../images/rotated.jpg")).unwrap();
+  let pixels = image.bytes().as_chunks::<4>().0;
+  for (index, color) in [(0, [0, 0, 255]), (3, [0, 255, 0]), (31, [255, 0, 0])] {
+    for (value, expected) in pixels[index].iter().zip(color) {
+      assert!(value.abs_diff(expected) <= 8, "{index} {:?}", pixels[index]);
     }
   }
 }

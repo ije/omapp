@@ -7,3 +7,7 @@ corrupt-base.avif comes from avif-decode 3.0.0's tests/data/tiny.avif.
 Its BSD-3-Clause license is in AVIF-LICENSE. The regression test flips byte 280
 to check that a damaged AV1 frame returns an error with rav1d. ImageIO draws it
 as transparent pixels.
+
+rotated.jpg is 8×4 with the EXIF orientation 6. Its left half is green above red,
+and its right half is blue. Pillow made it:
+`exif = Image.Exif(); exif[0x0112] = 6; image.save('rotated.jpg', quality=95, subsampling=0, exif=exif.tobytes(), optimize=True)`.
