@@ -44,7 +44,7 @@ class Element extends Node {
         Object.setPrototypeOf(node, new.target.prototype);
         return node;
       }
-      tag = constructing?.tag ?? defined.get(new.target)?.name;
+      tag = constructing?.tag ?? defined.get(new.target)?.local;
       if (!tag) throw new TypeError('Illegal element constructor');
       id = create(tag);
       constructing = null;
@@ -54,6 +54,8 @@ class Element extends Node {
     this.localName = tag;
     this.namespaceURI = XHTML;
     if (custom) {
+      const definition = defined.get(new.target);
+      if (definition && definition.local !== definition.name) this._m.is = definition.name;
       flag(this, 64, true);
       if (new.target.formAssociated) {
         faces++;
@@ -632,7 +634,7 @@ class Element extends Node {
     return this.matches(selector);
   }
   attachInternals() {
-    if (this._internals || !definitions.has(this.localName))
+    if (this._internals || !definitions.has(this.localName) || this._m.is)
       throw new DOMException('Only custom elements can attach internals once', 'NotSupportedError');
     return (this._internals = new ElementInternals(this));
   }
@@ -704,7 +706,7 @@ const adjacent = (element, position, node) => {
   return node;
 };
 const attributeReaction = (node, name, oldValue, value) => {
-  const Type = definitions.get(node._m.tag);
+  const Type = definitionOf(node._m);
   if (Type && node instanceof Type && !node._failed && defined.get(Type).observed.has(name))
     enqueue(node, ['attributeChangedCallback', name, oldValue, value]);
 };

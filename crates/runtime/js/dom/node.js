@@ -450,6 +450,7 @@ class Node {
                   ? wrap(create(this.localName))
                   : document.createElementNS(this.namespaceURI, this._m.tag);
     if (this.nodeType === 1) {
+      if (this._m.is) cloned._m.is = this._m.is;
       for (let i = 0, list = this._m.attrs.list; i < list.length; i += 2)
         cloned.setAttribute(list[i], list[i + 1]);
       if (this._value !== undefined) setValue(cloned, this._value);
@@ -487,6 +488,7 @@ class Node {
               (tag[0] !== '#' &&
                 !copied.test(tag) &&
                 !definitions.has(tag) &&
+                !(builtins && (kid.is || kid.attrs?.has('is'))) &&
                 (!source || source.namespaceURI === (inferred ? SVG : XHTML))))
           ) {
             const copy = records[create(tag, tag[0] === '#' ? own(kid) : '', kid.id)];
@@ -526,7 +528,7 @@ class Node {
       }
       for (let i = 0; i < held.length; i += 2) hold(of(held[i]), held[i + 1]);
     }
-    const Type = this.nodeType === 1 && definitions.get(cloned.localName);
+    const Type = this.nodeType === 1 && definitionOf(cloned._m);
     if (Type) enqueue(cloned, Type);
     return cloned;
   }

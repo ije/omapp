@@ -508,6 +508,39 @@ fn custom_element_reactions_wait_for_the_call_and_report_errors() {
 }
 
 #[test]
+fn custom_element_registry_defines_customized_built_ins_like_chrome() {
+  checked_page(
+    "<html><body><button is='fancy-b' id='p'>x</button><div is='fancy-b' id='q'></div></body></html>",
+    r#"
+        const log = [];
+        class F extends HTMLButtonElement { constructor() { super(); log.push('ctor ' + this.localName); } connectedCallback() { log.push('connected ' + this.id); } }
+        check('registry class', () => typeof CustomElementRegistry === 'function' && customElements instanceof CustomElementRegistry && Object.prototype.toString.call(customElements) === '[object CustomElementRegistry]');
+        check('registry is not constructible', () => { try { new CustomElementRegistry(); } catch (e) { return e instanceof TypeError; } });
+        const waiting = customElements.whenDefined('fancy-b');
+        check('whenDefined gives one promise', () => waiting === customElements.whenDefined('fancy-b'));
+        check('whenDefined rejects an invalid name', () => customElements.whenDefined('nope').catch(() => {}) instanceof Promise);
+        customElements.define('fancy-b', F, { extends: 'button' });
+        check('parsed built-ins upgrade', () => document.getElementById('p') instanceof F && !(document.getElementById('q') instanceof F) && log.join() === 'ctor button,connected p');
+        const made = document.createElement('button', { is: 'fancy-b' });
+        check('createElement with is', () => made instanceof F && made.getAttribute('is') === null && made.outerHTML === '<button is="fancy-b"></button>');
+        const built = new F();
+        check('constructor makes the extended element', () => built.localName === 'button' && built.outerHTML === '<button is="fancy-b"></button>');
+        check('clones keep the is value', () => made.cloneNode() instanceof F);
+        check('get and getName', () => customElements.get('fancy-b') === F && customElements.getName(F) === 'fancy-b');
+        check('the name is not an autonomous element', () => !(document.createElement('fancy-b') instanceof F));
+        check('extends needs a built-in element', () => ['x-z', 'bogus'].every(local => { try { customElements.define('x-' + local, class extends HTMLElement {}, { extends: local }); } catch (e) { return e.name === 'NotSupportedError'; } }));
+        const later = document.createElement('button', { is: 'later-b' }); document.body.append(later);
+        class L extends HTMLButtonElement {}
+        customElements.define('later-b', L, { extends: 'button' });
+        check('define upgrades elements made before it', () => later instanceof L);
+        const t = document.createElement('template'); t.innerHTML = '<button is="fancy-b">z</button>';
+        const kid = t.content.firstChild; customElements.upgrade(kid);
+        check('upgrade', () => kid instanceof F);
+        "#,
+  );
+}
+
+#[test]
 fn svg_fragments_parse_in_their_context() {
   checked_page(
     "<html><body><svg id='s'><g id='g'></g></svg></body></html>",

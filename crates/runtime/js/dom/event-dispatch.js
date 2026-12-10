@@ -1,7 +1,16 @@
 const definitions = new Map(),
   defined = new WeakMap(),
   definitionsWaiting = new Map();
-let constructing = null;
+let constructing = null,
+  builtins = 0;
+// Customized built-in elements are under `\0` and their name, and match the local name and `is` value of a record.
+const definitionOf = rec => {
+  const Type = definitions.get(rec.tag);
+  if (Type || !builtins) return Type;
+  const is = rec.is ?? rec.attrs.get('is'),
+    builtin = is && definitions.get('\0' + is);
+  return builtin && defined.get(builtin).local === rec.tag ? builtin : undefined;
+};
 const wrapped = [],
   names = new Map(),
   types = { __proto__: null, '#document': 9, '#text': 3, '#comment': 8, '#fragment': 11, '#doctype': 10 },

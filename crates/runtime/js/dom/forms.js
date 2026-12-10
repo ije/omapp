@@ -1109,7 +1109,7 @@ class RadioNodeList extends NodeList {
   }
 }
 const controlTags = ['button', 'fieldset', 'input', 'object', 'output', 'select', 'textarea', '-', 'form'];
-const associated = rec => faces > 0 && !!definitions.get(rec.tag)?.formAssociated;
+const associated = rec => faces > 0 && !!definitionOf(rec)?.formAssociated;
 const controlsOf = form => {
   const id = form.getAttribute('id'),
     root = form.getRootNode(),

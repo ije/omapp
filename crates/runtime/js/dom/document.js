@@ -24,7 +24,7 @@ class Document extends Node {
         node.open = true;
     }
   }
-  createElement(tag) {
+  createElement(tag, options) {
     if (this instanceof XMLDocument)
       return this._element(
         create(String(tag)),
@@ -33,7 +33,8 @@ class Document extends Node {
       );
     tag = String(tag).toLowerCase();
     if (tag[0] === '#') throw new DOMException('Invalid tag', 'InvalidCharacterError');
-    const Type = definitions.get(tag);
+    const is = typeof options === 'string' || options?.is == null ? null : String(options.is),
+      Type = is === null ? definitions.get(tag) : definitionOf({ tag, is });
     if (Type) {
       constructing = { tag };
       try {
@@ -42,7 +43,9 @@ class Document extends Node {
         constructing = null;
       }
     }
-    return this === document ? wrap(create(tag)) : owned(this, wrap(create(tag)));
+    const node = this === document ? wrap(create(tag)) : owned(this, wrap(create(tag)));
+    if (is !== null) node._m.is = is;
+    return node;
   }
   createAttribute(name) {
     name = badAttr(String(name));

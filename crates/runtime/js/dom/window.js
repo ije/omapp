@@ -865,6 +865,7 @@ Object.assign(globalThis, {
   DragEvent,
   StaticRange,
   customElements,
+  CustomElementRegistry,
   ShadowRoot,
   CSSStyleSheet,
   DOMParser,

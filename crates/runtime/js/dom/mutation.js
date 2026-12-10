@@ -69,6 +69,7 @@ const serialize = (root, inner = false, shadows = null) => {
           (attrEscape.test(value) ? value.replace(/[&"<>\u00a0]/g, c => escapes[c]) : value) +
           '"';
       }
+      if (rec.is && !rec.attrs.has('is')) attrs = ' is="' + rec.is.replace(/[&"<>\u00a0]/g, c => escapes[c]) + '"' + attrs;
       out += '<' + tag + attrs + '>';
       if (voids.test(tag)) continue;
       if (tag === 'template') {
@@ -127,7 +128,7 @@ const reactions = (root, name, only) => {
     leaving = name === 'disconnectedCallback';
   while (stack.length) {
     const rec = stack.pop(),
-      Type = (!only || rec.tag === only) && definitions.get(rec.tag),
+      Type = (!only || rec.tag === only) && rec.tag[0] !== '#' && definitionOf(rec),
       node = Type && (leaving ? rec.ref?.deref() : of(rec));
     if (node && !node._failed) {
       if (!(node instanceof Type)) {
