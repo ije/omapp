@@ -1325,7 +1325,10 @@ fn platform_methods_use_the_target_dispatch() {
           if (calls.length) throw Error(calls);
         }
         if (shell.Notification.isSupported() !== mac) throw Error('Notification support');
-        if (!mac && (!app.requestSingleInstanceLock() || !app.hasSingleInstanceLock() || app.releaseSingleInstanceLock() || app.hasSingleInstanceLock())) throw Error('Local lock');
+        calls.length = 0;
+        app.getPath = name => '/data/' + name;
+        try { app.requestSingleInstanceLock(); } catch (error) { if (error.message !== 'Backend failure') throw error; }
+        if (calls.join() !== 'native.app.singleInstance' || app.hasSingleInstanceLock()) throw Error('Native lock ' + calls);
         // Without a menu bar, the accelerators of the application menu run on key input.
         const ran = [], contents = { copy: () => ran.push('copy'), reload: () => ran.push('reload') }, win = { webContents: contents };
         let changed = 0;

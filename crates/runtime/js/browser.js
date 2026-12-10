@@ -379,7 +379,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     menuKeysChanged = keysChanged;
     let ownsInstance = false, badge = '', badgeCount = 0;
     app.requestSingleInstanceLock = (additionalData = null) => {
-      ownsInstance = !__platformAvailable('app.requestSingleInstanceLock') || native('app.singleInstance', { id: String(identifier), argv: process.argv, cwd: process.cwd(), data: additionalData });
+      ownsInstance = !__platformAvailable('app.requestSingleInstanceLock') || native('app.singleInstance', { id: String(identifier), argv: process.argv, cwd: process.cwd(), dir: app.getPath('userData'), data: additionalData });
       observeApp ||= __platformAvailable('app.requestSingleInstanceLock'); return ownsInstance;
     };
     app.hasSingleInstanceLock = () => ownsInstance;

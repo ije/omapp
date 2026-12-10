@@ -6,7 +6,6 @@ enum Behavior {
   Throw,
   Reject,
   FailedEvent,
-  Local,
   False,
   True,
   Absent,
@@ -65,9 +64,9 @@ const OPERATIONS: &[Group] = operations! {
     "setBounds setContentBounds setPosition" => "", Native, Native, ResizeOnly;
   }
   "app" {
-    "requestSingleInstanceLock" => "app.singleInstance", Native, Local, Local;
-    "releaseSingleInstanceLock" => "app.releaseInstance", Native, Local, Local;
-    "hasSingleInstanceLock" => "", Native, Local, Local;
+    "requestSingleInstanceLock" => "app.singleInstance", Native, Native, Native;
+    "releaseSingleInstanceLock" => "app.releaseInstance", Native, Native, Native;
+    "hasSingleInstanceLock" => "", Native, Native, Native;
     "setAsDefaultProtocolClient isDefaultProtocolClient" => "app.protocolClient", Native, False, False;
     "showAboutPanel setAboutPanelOptions" => "app.about", Native, Ignore, Ignore;
     "getLoginItemSettings" => "app.loginItem", Native, NotAtLogin, NotAtLogin;
@@ -81,7 +80,8 @@ const OPERATIONS: &[Group] = operations! {
     "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Absent, Absent;
     "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, HostLocale, HostLocale;
     "getFileIcon" => "image.fileIcon", Native, EmptyImage, EmptyImage;
-    "activate open-url open-file second-instance" => "", Native, NoEvent, NoEvent;
+    "activate open-url open-file" => "", Native, NoEvent, NoEvent;
+    "second-instance" => "", Native, Native, Native;
   }
   "app.dock" {
     "bounce" => "app.attention", Native, Absent, Absent;
@@ -346,7 +346,6 @@ mod tests {
         Throw => "Throws",
         Reject => "Rejects promise",
         FailedEvent => "Emits `failed`",
-        Local => "Process-local",
         False => "Returns false",
         True => "Returns true",
         Absent => "Absent",

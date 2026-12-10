@@ -26,7 +26,7 @@ These parts differ from Electron:
 | `systemPreferences` | `subscribeNotification()`, `postNotification()` and their local and workspace forms are not supported. `askForMediaAccess()` needs `NSCameraUsageDescription` or `NSMicrophoneUsageDescription` in the app's Info.plist (`mac.extendInfo` in `package.json`), and rejects without it |
 | `net` | `request()` follows redirects, or fails on them with `redirect: 'error'`. Its network errors are Node.js errors with a `code` like `ECONNREFUSED` or `ENOTFOUND`, not Chromium's `net::ERR_` messages. `redirect: 'manual'`, the `redirect` and `login` events and the `session`, `partition`, `credentials` and `useSessionCookies` options are not supported. `resolveHost()` uses the system resolver and takes only `queryType`. `isOnline()` checks for a network interface with a routable address and is always `true` on Windows |
 | `webUtils` | `getPathForFile()` knows only files dropped on a page or picked with `<input type=file>` |
-| `open-url` | The URL scheme must be in the app's `Info.plist`: set `protocols` in `package.json`. `setAsDefaultProtocolClient()` works only in a built app |
+| `open-url` | The URL scheme must be in the app's `Info.plist`: set `protocols` in `package.json`. `setAsDefaultProtocolClient()` works only in a built app. On Windows and Linux, `requestSingleInstanceLock()` locks `SingletonLock` in the `userData` folder, and a second instance sends its arguments for `second-instance` to the first one on a loopback port, with a token that only the user can read. This was not run on Windows and Linux |
 | `relaunch()` | Works in built apps. `omapp run` ignores it |
 | `setPath()`, `setName()` | Change only the values that `app` returns. Web storage keeps its own location. `getPath()` throws for `module`, `recent` and `crashDumps`, and creates the `userData` and `sessionData` folders when they don't exist |
 | `commandLine` | Switches can be added and read, but they don't change omapp. `disableHardwareAcceleration()` does nothing, because omapp always draws on the GPU |
@@ -69,12 +69,12 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `Tray` | `constructor` | Supported | Throws | Throws |
 | `app` | `dock`, `getBadgeCount`, `badgeCount`, `isEmojiPanelSupported`, `hide`, `show`, `isHidden`, `isActive`, `setActivationPolicy`, `setBadgeCount`, `showEmojiPanel`, `addRecentDocument`, `clearRecentDocuments` | Supported | Absent | Absent |
 | `app` | `getFileIcon` | Supported | Empty image | Empty image |
-| `app` | `activate`, `open-url`, `open-file`, `second-instance` | Supported | Event does not fire | Event does not fire |
+| `app` | `activate`, `open-url`, `open-file` | Supported | Event does not fire | Event does not fire |
 | `app` | `getLocale`, `getSystemLocale`, `getPreferredSystemLanguages`, `getLocaleCountryCode` | Supported | Host locale | Host locale |
 | `app` | `showAboutPanel`, `setAboutPanelOptions`, `setLoginItemSettings` | Supported | No effect | No effect |
-| `app` | `requestSingleInstanceLock`, `releaseSingleInstanceLock`, `hasSingleInstanceLock` | Supported | Process-local | Process-local |
 | `app` | `getLoginItemSettings` | Supported | Returns `openAtLogin: false` | Returns `openAtLogin: false` |
 | `app` | `setAsDefaultProtocolClient`, `isDefaultProtocolClient` | Supported | Returns false | Returns false |
+| `app` | `requestSingleInstanceLock`, `releaseSingleInstanceLock`, `hasSingleInstanceLock`, `second-instance` | Supported | Supported | Supported |
 | `app.dock` | `bounce`, `cancelBounce`, `downloadFinished`, `setIcon` | Supported | Absent | Absent |
 | `clipboard` | `write`, `writeText`, `writeHTML`, `writeRTF`, `writeImage`, `writeBuffer`, `clear` | Supported | No effect | Supported |
 | `clipboard` | `readText`, `readHTML`, `readRTF`, `readImage`, `readBuffer`, `availableFormats` | Supported | Returns empty | Supported |

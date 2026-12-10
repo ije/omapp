@@ -3,6 +3,8 @@ pub(crate) mod browser;
 #[cfg(target_os = "linux")]
 mod dbus;
 pub(crate) mod devtools;
+#[cfg(any(not(target_os = "macos"), test))]
+mod instance;
 pub mod library;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -244,6 +246,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       ensure!(
         arguments["id"].as_str().is_some_and(|v| !v.is_empty())
           && arguments["cwd"].is_string()
+          && arguments["dir"].is_string()
           && arguments["argv"]
             .as_array()
             .is_some_and(|v| v.iter().all(Value::is_string)),
@@ -432,8 +435,21 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
   }
   #[cfg(not(target_os = "macos"))]
   {
+    match operation {
+      "app.singleInstance" => return Ok(instance::request(arguments)?.into()),
+      "app.releaseInstance" => {
+        instance::release();
+        return Ok(Value::Null);
+      }
+      #[cfg(windows)]
+      "poll" => return Ok(instance::take().into()),
+      _ => {}
+    }
     #[cfg(target_os = "linux")]
-    if let Some(value) = linux::call(operation, arguments)? {
+    if let Some(mut value) = linux::call(operation, arguments)? {
+      if let Some(events) = value.as_array_mut().filter(|_| operation == "poll") {
+        events.extend(instance::take());
+      }
       return Ok(value);
     }
     #[cfg(windows)]
