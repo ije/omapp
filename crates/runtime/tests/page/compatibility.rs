@@ -136,6 +136,15 @@ fn node_fast_paths_match_node() {
         assert.throws(() => new URL('foo'), { name: 'TypeError', code: 'ERR_INVALID_URL', input: 'foo' });
         assert.throws(() => new URL('a', 'b'), { code: 'ERR_INVALID_URL', input: 'a', base: 'b' });
         assert.throws(() => { new URL('http://a').href = 'bad'; }, { code: 'ERR_INVALID_URL', input: 'bad' });
+        const load = __omapp.module.createRequire(), http2 = load('node:http2'), out = [];
+        assert.deepStrictEqual([http2.constants.HTTP2_HEADER_STATUS, http2.constants.HTTP2_HEADER_CONTENT_TYPE, http2.constants.HTTP2_METHOD_GET, http2.constants.HTTP_STATUS_NOT_FOUND, http2.constants.NGHTTP2_CANCEL, Object.keys(http2.constants).length], [':status', 'content-type', 'GET', 404, 8, 240]);
+        assert.throws(() => http2.connect('https://x'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', message: 'http2.connect() is not supported' });
+        assert.throws(() => load('dgram').createSocket('udp4'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
+        assert.deepStrictEqual([load('inspector').url(), load('cluster').isPrimary, load('console') === console], [undefined, true, true]);
+        assert.throws(() => new (load('inspector').Session)().connect(), { code: 'ERR_INSPECTOR_NOT_AVAILABLE' });
+        const own = new console.Console({ stdout: { write: text => out.push('out ' + text) }, stderr: { write: text => out.push('err ' + text) } });
+        own.log('a %d', 1); own.warn('b'); own.group(); own.count();
+        assert.deepStrictEqual(out, ['out a 1\n', 'err b\n', 'out   default: 1\n']);
         assert.strictEqual(new URLSearchParams('a=%zz&b=%FF&c=+x').toString(), 'a=%25zz&b=%EF%BF%BD&c=+x');
         assert.strictEqual(new URLSearchParams({ q: "a b!'()~*" }).toString(), 'q=a+b%21%27%28%29%7E*');
         assert.strictEqual(util.inspect({ set: new Set([1]), map: new Map([[1, 2]]), date: new Date(0), re: /x/g, nested: { a: [1] } }), "{\n  set: Set(1) { 1 },\n  map: Map(1) { 1 => 2 },\n  date: 1970-01-01T00:00:00.000Z,\n  re: /x/g,\n  nested: { a: [ 1 ] }\n}");

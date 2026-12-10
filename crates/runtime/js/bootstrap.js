@@ -48,44 +48,57 @@
   Object.defineProperty(internal, '__omappBridgeDeliver', { value: (...message) => { internal.__omappBridgeReceive(...message); internal.__omappBridgeDrain(); internal.__omappSettle(); } });
   const inspector = globalThis.__omappInspect, { inspect, formatWithOptions } = inspector;
   delete globalThis.__omappInspect;
-  let group = '';
-  // Open developer tools keep the logged values, to show their properties.
-  const write = (level, text, args) => call('log', group ? text.replace(/^/gm, group) : text, level, args && globalThis.__omappLogged?.(args));
-  const print = level => (...args) => write(level, formatWithOptions({}, ...args), args);
-  const counts = new Map(), clocks = new Map();
-  const elapsed = label => { const ms = performance.now() - clocks.get(label); return `${label}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + 's' : ms.toFixed(3) + 'ms'}`; };
-  const missing = (label, method) => { if (clocks.has(label)) return false; write('warn', `No such label '${label}' for console.${method}()`); return true; };
   const cell = value => typeof value === 'string' ? inspect(value) : inspect(value, { depth: 0, breakLength: Infinity });
-  globalThis.console = Object.freeze({
-    log: print('log'), info: print('info'), warn: print('warn'), error: print('error'), debug: print('debug'),
-    trace: (...args) => write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${(new Error().stack ?? '').split('\n').slice(1).map(line => '    ' + line).join('\n')}`),
-    dir: (value, options) => write('log', inspect(value, options)), dirxml: print('log'),
-    assert: (condition, ...data) => { if (condition) return; if (typeof data[0] === 'string') data[0] = 'Assertion failed: ' + data[0]; else data.unshift('Assertion failed'); write('error', formatWithOptions({}, ...data)); },
-    count: (label = 'default') => { const count = (counts.get(label) ?? 0) + 1; counts.set(label, count); write('info', `${label}: ${count}`); },
-    countReset: (label = 'default') => { counts.delete(label); },
-    time: (label = 'default') => { if (clocks.has(label)) write('warn', `Label '${label}' already exists for console.time()`); else clocks.set(label, performance.now()); },
-    timeLog: (label = 'default', ...data) => { if (!missing(label, 'timeLog')) write('info', elapsed(label) + (data.length ? ' ' + formatWithOptions({}, ...data) : '')); },
-    timeEnd: (label = 'default') => { if (!missing(label, 'timeEnd')) { write('info', elapsed(label)); clocks.delete(label); } },
-    group: (...label) => { if (label.length) print('log')(...label); group += '  '; },
-    groupCollapsed: (...label) => { if (label.length) print('log')(...label); group += '  '; },
-    groupEnd: () => { group = group.slice(2); },
-    table(data, columns) {
-      if (data === null || typeof data !== 'object') return print('log')(data);
-      const keys = [], rows = [];
-      let values = false;
-      for (const [index, value] of data instanceof Map ? data : Object.entries(data)) {
-        const row = { '(index)': typeof index === 'string' ? index : cell(index) };
-        if (value !== null && typeof value === 'object') for (const key of columns ?? Object.keys(value)) { if (!keys.includes(key)) keys.push(key); if (key in value) row[key] = cell(value[key]); }
-        else { row.Values = cell(value); values = true; }
-        rows.push(row);
-      }
-      const header = ['(index)', ...keys, ...(values ? ['Values'] : [])];
-      const widths = header.map(name => Math.max(name.length, ...rows.map(row => (row[name] ?? '').length)) + 2);
-      const line = (left, middle, right) => left + widths.map(width => '─'.repeat(width)).join(middle) + right;
-      const cells = list => '│' + list.map((text, i) => ' ' + text.padEnd(widths[i] - 1)).join('│') + '│';
-      write('log', [line('┌', '┬', '┐'), cells(header), line('├', '┼', '┤'), ...rows.map(row => cells(header.map(name => row[name] ?? ''))), line('└', '┴', '┘')].join('\n'));
-    },
-  });
+  // `output` gets the level and the text of each line. A console has its own groups, counts and timers.
+  const makeConsole = output => {
+    let group = '';
+    const write = (level, text, args) => output(level, group ? text.replace(/^/gm, group) : text, args);
+    const print = level => (...args) => write(level, formatWithOptions({}, ...args), args);
+    const counts = new Map(), clocks = new Map();
+    const elapsed = label => { const ms = performance.now() - clocks.get(label); return `${label}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + 's' : ms.toFixed(3) + 'ms'}`; };
+    const missing = (label, method) => { if (clocks.has(label)) return false; write('warn', `No such label '${label}' for console.${method}()`); return true; };
+    return {
+      log: print('log'), info: print('info'), warn: print('warn'), error: print('error'), debug: print('debug'),
+      trace: (...args) => write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${(new Error().stack ?? '').split('\n').slice(1).map(line => '    ' + line).join('\n')}`),
+      dir: (value, options) => write('log', inspect(value, options)), dirxml: print('log'),
+      assert: (condition, ...data) => { if (condition) return; if (typeof data[0] === 'string') data[0] = 'Assertion failed: ' + data[0]; else data.unshift('Assertion failed'); write('error', formatWithOptions({}, ...data)); },
+      count: (label = 'default') => { const count = (counts.get(label) ?? 0) + 1; counts.set(label, count); write('info', `${label}: ${count}`); },
+      countReset: (label = 'default') => { counts.delete(label); },
+      time: (label = 'default') => { if (clocks.has(label)) write('warn', `Label '${label}' already exists for console.time()`); else clocks.set(label, performance.now()); },
+      timeLog: (label = 'default', ...data) => { if (!missing(label, 'timeLog')) write('info', elapsed(label) + (data.length ? ' ' + formatWithOptions({}, ...data) : '')); },
+      timeEnd: (label = 'default') => { if (!missing(label, 'timeEnd')) { write('info', elapsed(label)); clocks.delete(label); } },
+      group: (...label) => { if (label.length) print('log')(...label); group += '  '; },
+      groupCollapsed: (...label) => { if (label.length) print('log')(...label); group += '  '; },
+      groupEnd: () => { group = group.slice(2); },
+      table(data, columns) {
+        if (data === null || typeof data !== 'object') return print('log')(data);
+        const keys = [], rows = [];
+        let values = false;
+        for (const [index, value] of data instanceof Map ? data : Object.entries(data)) {
+          const row = { '(index)': typeof index === 'string' ? index : cell(index) };
+          if (value !== null && typeof value === 'object') for (const key of columns ?? Object.keys(value)) { if (!keys.includes(key)) keys.push(key); if (key in value) row[key] = cell(value[key]); }
+          else { row.Values = cell(value); values = true; }
+          rows.push(row);
+        }
+        const header = ['(index)', ...keys, ...(values ? ['Values'] : [])];
+        const widths = header.map(name => Math.max(name.length, ...rows.map(row => (row[name] ?? '').length)) + 2);
+        const line = (left, middle, right) => left + widths.map(width => '─'.repeat(width)).join(middle) + right;
+        const cells = list => '│' + list.map((text, i) => ' ' + text.padEnd(widths[i] - 1)).join('│') + '│';
+        write('log', [line('┌', '┬', '┐'), cells(header), line('├', '┼', '┤'), ...rows.map(row => cells(header.map(name => row[name] ?? ''))), line('└', '┴', '┘')].join('\n'));
+      },
+    };
+  };
+  // As in Node.js, a Console writes `warn`, `error`, `trace` and failed asserts to `stderr`, and the rest to `stdout`.
+  class Console {
+    constructor(stdout, stderr) {
+      if (typeof stdout?.write !== 'function') ({ stdout, stderr } = stdout ?? {});
+      if (typeof stdout?.write !== 'function') throw Object.assign(new TypeError('The "stdout" argument must be a writable stream'), { code: 'ERR_CONSOLE_WRITABLE_STREAM' });
+      stderr ??= stdout;
+      Object.assign(this, makeConsole((level, text) => (level === 'warn' || level === 'error' ? stderr : stdout).write(text + '\n')));
+    }
+  }
+  // Open developer tools keep the logged values, to show their properties.
+  globalThis.console = Object.freeze(Object.assign(makeConsole((level, text, args) => call('log', text, level, args && globalThis.__omappLogged?.(args))), { Console }));
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   const timers = new Map(), heap = [], spent = new WeakMap();
@@ -1297,9 +1310,9 @@
   const lazy = (target, key, get) => Object.defineProperty(target, key, { get, enumerable: true, configurable: true });
   // The keys keep their order, which `builtinModules` lists.
   const modules = {};
-  for (const key of ['async_hooks', 'diagnostics_channel', 'sea', 'tls', 'undici', 'v8']) lazy(modules, key, () => key === 'tls' ? netModule().tls : compat()[key]);
+  for (const key of ['async_hooks', 'cluster', 'dgram', 'diagnostics_channel', 'http2', 'inspector', 'sea', 'tls', 'undici', 'v8']) lazy(modules, key, () => key === 'tls' ? netModule().tls : compat()[key]);
   lazy(events, 'EventEmitterAsyncResource', () => compat().EventEmitterAsyncResource);
-  Object.assign(modules, { fs, path, os, process, events });
+  Object.assign(modules, { console, fs, path, os, process, events });
   lazy(modules, 'stream', stream);
   Object.assign(modules, { util: node.util, url: node.url, buffer: node.buffer, string_decoder: node.string_decoder, assert: node.assert, querystring: node.querystring });
   lazy(modules, 'dns', () => node.dns);
