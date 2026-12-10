@@ -343,12 +343,17 @@ fn checks_run_every_timer_that_is_due_at_startup() {
 }
 
 #[test]
-fn ticks_of_the_module_body_run_before_ready() {
+fn ticks_of_the_module_body_run_before_ready_and_ready_listeners_can_throw() {
   let code = r#"
         const log = [];
         process.nextTick(() => log.push('tick'));
         Promise.resolve().then(() => log.push('micro'));
-        globalThis.__omapp.app.on('ready', () => console.log(`ORDER ${log.join()}`));
+        const { app } = globalThis.__omapp;
+        app.on('ready', () => console.log(`ORDER ${log.join()}`));
+        // A listener that throws does not end the app, as in Electron.
+        app.on('ready', () => { process.nextTick(() => log.push('ready tick')); throw new Error('bad listener'); });
+        process.on('uncaughtException', error => log.push(error.message));
+        app.whenReady().then(() => console.log(`READY ${log.join()}`));
     "#;
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
@@ -371,5 +376,6 @@ fn ticks_of_the_module_body_run_before_ready() {
   let output = child.wait_with_output().unwrap();
   let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
   assert!(output.status.success(), "{text}");
-  assert!(text.contains("ORDER micro,tick"), "{text}");
+  assert!(text.contains("ORDER micro,tick\n"), "{text}");
+  assert!(text.contains("READY micro,tick,bad listener,ready tick\n"), "{text}");
 }

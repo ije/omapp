@@ -1132,9 +1132,9 @@
     try { windows.get(id)?.emit(move ? 'will-move' : 'will-resize', prevented, { x, y, width, height }, ...move ? [] : [{ edge: kind }]); } catch (error) { hooks.report(error); }
     return prevented.defaultPrevented;
   };
-  internal.__omappEvent = (name, id, data) => {
+  const dispatch = (name, id, data) => {
     const win = windows.get(id);
-    if (name === 'ready') { app.emit('will-finish-launching'); ready = true; app.emit('ready', event(), {}); resolveReady(); }
+    if (name === 'ready') { try { app.emit('will-finish-launching'); } catch (error) { hooks.report(error); } ready = true; resolveReady(); app.emit('ready', event(), {}); }
     else if (name === 'closed') { if (win) closed(win); }
     else if (name === 'resize') win?.contentView.setBounds({ x: 0, y: 0, ...data });
     else if (name === 'state') {
@@ -1204,6 +1204,8 @@
       request?.resolve(electron.nativeImage.createFromBuffer(bytes));
     }
   };
+  // As in Electron, an error of a listener goes to `uncaughtException` and the app goes on.
+  internal.__omappEvent = (name, id, data) => { try { dispatch(name, id, data); } catch (error) { hooks.report(error); } settle(); };
   const abortError = signal => Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' });
   const later = (schedule, cancel, value, { signal } = {}) => new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError(signal));
