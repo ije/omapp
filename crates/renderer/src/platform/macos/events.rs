@@ -100,19 +100,6 @@ pub(crate) fn translate(native: &NSEvent, frame: NSRect) -> Option<Event> {
       modifiers: modifiers(),
     },
     Kind::MouseExited => Event::PointerLeave { at: at() },
-    Kind::Swipe if native.phase() == Phase::Ended => {
-      let dx = native.deltaX();
-      Event::PointerDown {
-        at: at(),
-        button: match dx {
-          _ if dx > 0. => Button::Back,
-          _ if dx < 0. => Button::Forward,
-          _ => return None,
-        },
-        modifiers: modifiers(),
-        clicks: 1,
-      }
-    }
     Kind::ScrollWheel => {
       let (fingers, momentum) = (native.phase(), native.momentumPhase());
       let over = Phase::Ended | Phase::Cancelled;

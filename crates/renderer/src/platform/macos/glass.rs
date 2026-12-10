@@ -72,8 +72,6 @@ define_class!(
         fn other_drag(&self, event: &NSEvent) { self.page().otherMouseDragged(event) }
         #[unsafe(method(scrollWheel:))]
         fn wheel(&self, event: &NSEvent) { self.page().scrollWheel(event) }
-        #[unsafe(method(swipeWithEvent:))]
-        fn swipe(&self, event: &NSEvent) { self.page().swipeWithEvent(event) }
         #[unsafe(method(flagsChanged:))]
         fn flags(&self, event: &NSEvent) { self.page().flagsChanged(event) }
         #[unsafe(method(acceptsFirstMouse:))]
