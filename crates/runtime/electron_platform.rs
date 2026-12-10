@@ -27,6 +27,7 @@ enum Behavior {
   Origin,
   Empty,
   NotAtLogin,
+  Keys,
 }
 use Behavior::*;
 
@@ -122,7 +123,7 @@ const OPERATIONS: &[Group] = operations! {
     "shouldUseDarkColors shouldUseHighContrastColors shouldUseDarkColorsForSystemIntegratedUI shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency shouldDifferentiateWithoutColor" => "theme.get", Native, Native, Native;
   }
   "Menu" {
-    "setApplicationMenu" => "menu.set", Native, Local, Local;
+    "setApplicationMenu" => "menu.set", Native, Keys, Keys;
     "popup" => "menu.popup", Native, Ignore, Ignore;
   }
   "Tray" {
@@ -366,6 +367,7 @@ mod tests {
         Origin => "Returns (0, 0)",
         Empty => "Returns empty",
         NotAtLogin => "Returns `openAtLogin: false`",
+        Keys => "No menu bar, accelerators work",
       };
       let common = (
         group.owner,

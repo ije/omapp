@@ -372,10 +372,11 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const eventOf = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
   // Native code takes a path or the data URL of a nativeImage.
   const icon = image => image == null ? '' : typeof image.toDataURL !== 'function' ? String(image) : image.isEmpty() ? '' : image.toDataURL().replace(';base64', image.isTemplateImage() ? ';template;base64' : ';base64');
-  let nextNativeID = 0, menuActive = false, menuReady = false, applicationMenu, observeTheme = false, observePower = false, observeApp = false, nativeApp, focused = () => null;
-  const bindApp = (app, identifier, focusedWindow = focused) => {
+  let nextNativeID = 0, menuActive = false, menuReady = false, applicationMenu, observeTheme = false, observePower = false, observeApp = false, nativeApp, focused = () => null, menuKeysChanged = () => {};
+  const bindApp = (app, identifier, focusedWindow = focused, keysChanged = menuKeysChanged) => {
     nativeApp = app;
     focused = focusedWindow;
+    menuKeysChanged = keysChanged;
     let ownsInstance = false, badge = '', badgeCount = 0;
     app.requestSingleInstanceLock = (additionalData = null) => {
       ownsInstance = !__platformAvailable('app.requestSingleInstanceLock') || native('app.singleInstance', { id: String(identifier), argv: process.argv, cwd: process.cwd(), data: additionalData });
@@ -589,6 +590,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       if (__platformAvailable('Menu.setApplicationMenu') && (menuReady || nativeApp?.isReady())) { applicationItems = new Map(); native('menu.set', menu ? serialize(menu, applicationItems) : null); menuReady = true; }
       applicationMenu = menu ?? null;
       menuActive = menuReady && [...applicationItems.values()].some(item => !item.submenu && item.type !== 'separator' && (!item.role || /^((force)?reload|resetzoom|zoomin|zoomout)$/i.test(item.role)));
+      if (!__platformAvailable('Menu.setApplicationMenu')) menuKeysChanged();
     }
     static getApplicationMenu() { return applicationMenu ?? null; }
     append(item) { this.insert(this.items.length, item); }
@@ -605,6 +607,39 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   }
   let applicationItems = new Map();
   const popups = new Map();
+  // Windows and Linux have no menu bar, so the accelerators of the application menu match the key input of windows.
+  const keyNames = { return: 'enter', esc: 'escape', plus: '+', space: 'space', numadd: '+', numsub: '-', nummult: '*', numdiv: '/', numdec: '.' };
+  const editRoles = { undo: 'undo', redo: 'redo', cut: 'cut', copy: 'copy', paste: 'paste', pasteandmatchstyle: 'pasteAndMatchStyle', delete: 'delete', selectall: 'selectAll' };
+  const matches = (accelerator, input) => {
+    const parts = String(accelerator).toLowerCase().split('+'), key = parts.pop() || (parts.pop(), '+'), held = { shift: false, control: false, alt: false, meta: false };
+    for (const part of parts) {
+      const name = { shift: 'shift', ctrl: 'control', control: 'control', alt: 'alt', option: 'alt', altgr: 'alt', cmd: 'meta', command: 'meta', super: 'meta', meta: 'meta', cmdorctrl: 'control', commandorcontrol: 'control' }[part];
+      if (!name) return false;
+      held[name] = true;
+    }
+    return (keyNames[key] ?? key) === String(input.code).toLowerCase() && Object.keys(held).every(name => held[name] === !!input[name]);
+  };
+  const menuKeys = menu => menu?.items.some(item => item.enabled && (item.submenu ? menuKeys(item.submenu) : item.accelerator && item.registerAccelerator !== false)) ?? false;
+  const accelerate = (input, window) => {
+    if (__platformAvailable('Menu.setApplicationMenu') || input.type !== 'keyDown' || !applicationMenu) return false;
+    const find = menu => {
+      for (const item of menu.items) {
+        if (!item.enabled) continue;
+        const found = item.submenu ? find(item.submenu) : item.accelerator && item.registerAccelerator !== false && matches(item.accelerator, input) && item;
+        if (found) return found;
+      }
+    };
+    const item = find(applicationMenu), role = item?.role?.toLowerCase(), contents = window?.webContents;
+    if (!item) return false;
+    if (editRoles[role]) contents?.[editRoles[role]]();
+    else if (role === 'toggledevtools') contents?.toggleDevTools();
+    else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
+    else if (role === 'minimize') window?.minimize();
+    else if (role === 'close') window?.close();
+    else if (role === 'quit') nativeApp?.quit();
+    else item.click({ shiftKey: !!input.shift, ctrlKey: !!input.control, altKey: !!input.alt, metaKey: !!input.meta, triggeredByAccelerator: true }, window, contents);
+    return true;
+  };
   class Tray extends EventEmitter {
     #id;
     #call(op, options = {}) {
@@ -792,5 +827,5 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       }
     }
   };
-  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll };
+  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
 };

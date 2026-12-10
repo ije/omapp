@@ -1326,6 +1326,20 @@ fn platform_methods_use_the_target_dispatch() {
         }
         if (shell.Notification.isSupported() !== mac) throw Error('Notification support');
         if (!mac && (!app.requestSingleInstanceLock() || !app.hasSingleInstanceLock() || app.releaseSingleInstanceLock() || app.hasSingleInstanceLock())) throw Error('Local lock');
+        // Without a menu bar, the accelerators of the application menu run on key input.
+        const ran = [], contents = { copy: () => ran.push('copy'), reload: () => ran.push('reload') }, win = { webContents: contents };
+        let changed = 0;
+        const keyApp = { isReady: () => false };
+        shell.bindApp(keyApp, 'keys', () => win, () => changed++);
+        calls.length = 0;
+        shell.Menu.setApplicationMenu(shell.Menu.buildFromTemplate([
+          { label: 'File', submenu: [{ label: 'Save', accelerator: 'CmdOrCtrl+Shift+S', click: (item, window, event) => ran.push(item.label + ':' + (window === win) + ':' + event.triggeredByAccelerator) }, { label: 'Off', accelerator: 'F5', enabled: false, click: () => ran.push('off') }] },
+          { label: 'Edit', submenu: [{ role: 'copy' }, { role: 'reload' }, { label: 'Zoom', accelerator: 'Ctrl+Plus', click: () => ran.push('zoom') }] },
+        ]));
+        const key = (code, held = {}) => shell.accelerate({ type: 'keyDown', code, shift: false, control: false, alt: false, meta: false, ...held }, win);
+        const pressed = [key('s', { control: true, shift: true }), key('s', { control: true }), key('f5'), key('c', { control: true }), key('r', { control: true }), key('+', { control: true }), shell.accelerate({ type: 'keyUp', code: 's', control: true, shift: true }, win)].join();
+        const keysExpected = mac ? 'false,false,false,false,false,false,false|' : 'true,false,false,true,true,true,false|Save:true:true,copy,reload,zoom';
+        if (pressed + '|' + ran.join() !== keysExpected || changed !== +!mac || shell.menuKeys() !== !mac) throw Error('Accelerators ' + pressed + '|' + ran.join() + ' ' + changed);
         return 'ok'; } catch (error) { return testPlatform + ': ' + error; }
       })();
     "#,"platform").unwrap();

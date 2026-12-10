@@ -726,14 +726,15 @@
       return Promise.reject(failure);
     }
     #input = false; #navigate = false;
-    #listen() {
+    _listen() {
       if (this.isDestroyed()) return this;
-      const input = this.listenerCount('before-input-event') > 0, navigate = this.listenerCount('will-navigate') > 0, { win } = pages.get(this);
+      const input = this.listenerCount('before-input-event') > 0 || !pages.get(this).ignoreMenu && nativeShell.menuKeys?.(), navigate = this.listenerCount('will-navigate') > 0, { win } = pages.get(this);
       if (input !== this.#input) { this.#input = input; call('window', 'input', win, input); }
       if (navigate !== this.#navigate) { this.#navigate = navigate; call('window', 'willNavigate', win, navigate); }
       return this;
     }
-    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
+    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this._listen(); }; }
+    setIgnoreMenuShortcuts(ignore) { pages.get(this).ignoreMenu = !!ignore; this._listen(); }
     getType() { return 'window'; }
     get session() { return browsers.session.defaultSession; }
     #frame; #history; #debugger;
@@ -984,6 +985,7 @@
         parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect, webviewTag: preferences.webviewTag === true });
       windows.set(this.id, this);
       Object.defineProperty(this, 'contentView', { value: browsers.contentView(this, options), enumerable: true });
+      this.webContents._listen();
       app.emit('web-contents-created', event(), this.webContents);
       app.emit('browser-window-created', event(), this);
     }
@@ -1180,7 +1182,7 @@
   });
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });
-  nativeShell.bindApp?.(app, info.appName, () => BrowserWindow.getFocusedWindow());
+  nativeShell.bindApp?.(app, info.appName, () => BrowserWindow.getFocusedWindow(), () => { for (const win of windows.values()) win.webContents._listen(); });
   if (role === 'main' && workers.api.isMainThread) internal.__omappStart = options => {
     if (!options || typeof options !== 'object') return;
     const handlers = [['ready', 'ready'], ['activate', 'activate'], ['windowClose', 'window-close']];
@@ -1203,10 +1205,12 @@
     }
     onReady?.();
   };
+  // As in Electron, `before-input-event` comes first and can stop the menu accelerators.
   internal.__omappBeforeInput = (id, input) => {
-    const prevented = event();
-    try { windows.get(id)?.webContents.emit('before-input-event', prevented, input); } catch (error) { hooks.report(error); }
-    return prevented.defaultPrevented;
+    const prevented = event(), win = windows.get(id);
+    try { win?.webContents.emit('before-input-event', prevented, input); } catch (error) { hooks.report(error); }
+    if (prevented.defaultPrevented || !win || win.isDestroyed() || pages.get(win.webContents).ignoreMenu) return prevented.defaultPrevented;
+    try { return nativeShell.accelerate?.(input, win) ?? false; } catch (error) { hooks.report(error); return true; }
   };
   internal.__omappWillChange = (id, [kind, x, y, width, height]) => {
     const prevented = event(), move = kind === 'move';
@@ -1401,7 +1405,7 @@
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
   const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter } : {};
   const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
-  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
+  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
   omapp.module = builtins.module;
   lazy(omapp, 'pty', () => ptyModule().api);
