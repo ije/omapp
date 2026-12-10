@@ -2483,3 +2483,34 @@ fn border_images_with_very_many_tiles_draw_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn fixed_backgrounds_of_boxes_take_the_viewport_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const look = async () => {
+        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        const out = [];
+        for (const y of [60, 90, 120, 160, 210, 240]) {
+          const bytes = (await win.webContents.capturePage({ x: 50, y, width: 1, height: 1 })).toBitmap();
+          out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
+        }
+        return out.join();
+      };
+      // Chrome's colors: the first box shows the gradient of the viewport, and the one in a transform its own.
+      const first = await look();
+      if (first !== 'f00,f00,00f,00f,f00,f00') fail('first: ' + first);
+      await run('scrollTo(0, 60)');
+      const scrolled = await look();
+      if (scrolled !== 'f00,f00,00f,f00,00f,fff') fail('scrolled: ' + scrolled);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;height:2000px'><div style='height:50px'></div>\
+       <div style='height:150px;background:linear-gradient(red 100px, blue 100px) fixed'></div>\
+       <div style='height:100px;transform:translateX(0);background:linear-gradient(red 50px, blue 50px) fixed'></div></body>",
+    )],
+  );
+}

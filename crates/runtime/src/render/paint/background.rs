@@ -446,12 +446,31 @@ pub(crate) fn css_background(
       pick(&positions, index).to_owned(),
       pick(&repeats, index).to_owned(),
     );
-    let fixed = canvas && pick(&attachments, index).trim() == "fixed";
-    // The positioning and painting areas of a layer. A fixed layer is placed in the viewport.
+    let fixed = pick(&attachments, index).trim() == "fixed";
+    let page = view.clone();
+    // The positioning and painting areas of a layer, and whether it is fixed. A fixed layer is placed in the
+    // viewport. Like Chrome, a fixed layer of a box with a transform on it or around it scrolls with the box.
     let areas = move |bounds: renderer::Rect<renderer::Pixels>, window: &mut renderer::Window| {
       if canvas {
         window.cull();
       }
+      let fixed = fixed
+        && (canvas || {
+          let store = page.store.borrow();
+          (store.pages.get(&page.id)).is_some_and(|page| {
+            let Some(styles) = page.state.styles.last() else {
+              return false;
+            };
+            let transformed = |node: usize| {
+              (crate::render::effects::TRANSFORM_PROPS.iter()).any(|&prop| {
+                styles.values[node]
+                  .get(prop)
+                  .is_some_and(|value| value != "none")
+              })
+            };
+            !std::iter::successors(Some(id), |&node| page.doc.nodes[node].parent).any(transformed)
+          })
+        });
       // The content mask of a scroll is its interest area, larger than the viewport. A fixed layer moves
       // in the content with each scroll, so its paint can't be copied.
       if fixed {
@@ -464,6 +483,7 @@ pub(crate) fn css_background(
           false => bounds,
         },
         if canvas { mask } else { bounds },
+        fixed,
       )
     };
     // Insets of the clip and origin boxes from the padding box, where the layer node sits.
@@ -519,7 +539,7 @@ pub(crate) fn css_background(
         );
         let laid = std::cell::RefCell::new(None::<([u32; 5], Tiles)>);
         layers.push(layer(paint(canvas, move |bounds, _, window| {
-          let (bounds, clip) = areas(bounds, window);
+          let (bounds, clip, fixed) = areas(bounds, window);
           let area = if fixed { [0.; 4] } else { area };
           let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
           if width <= 0. || height <= 0. {
@@ -815,7 +835,7 @@ pub(crate) fn css_background(
           {
             return;
           }
-          let radii = corners(bounds);
+          let radii = corners(if canvas { bounds } else { clip });
           // Grouped tiles snap to device pixels, so they meet without seams.
           let grouped = nx * ny > 1.;
           for row in rows {
@@ -858,7 +878,7 @@ pub(crate) fn css_background(
     // The gradient of the last inputs, and its ramp in `rasters.backgrounds`.
     let made = std::cell::RefCell::new(None::<(Inputs, Option<renderer::Gradient>)>);
     layers.push(layer(paint(canvas, move |bounds, _, window| {
-      let (bounds, clip) = areas(bounds, window);
+      let (bounds, clip, fixed) = areas(bounds, window);
       let area = if fixed { [0.; 4] } else { area };
       let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
       // A canvas layer tiles the whole canvas, also around an empty root box.
@@ -936,7 +956,8 @@ pub(crate) fn css_background(
           ramp,
           &gradient,
         ),
-        false => window.draw_gradient(bounds, corners(bounds), ramp, &gradient),
+        // A fixed layer draws only in its box.
+        false => window.draw_gradient(clip, corners(clip), ramp, &gradient),
       }
     })));
     indexes.push((index, *share));
