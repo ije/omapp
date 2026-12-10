@@ -375,6 +375,7 @@ const readOnly = () => {
 let mouseFocus = false,
   hadKey = false,
   windowFocused = true,
+  windowHidden = false,
   ring = false;
 const showsRing = node =>
   !mouseFocus ||

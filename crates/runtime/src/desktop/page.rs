@@ -156,6 +156,7 @@ impl Desktop {
         renderer: None,
         fullscreen: super::HtmlFullscreen::Off,
         focused: true,
+        hidden: false,
         dropped: false,
       },
     );
@@ -334,6 +335,9 @@ impl Desktop {
         host.store.borrow_mut().state(id).attach_window(window);
         // Like Playwright, pages count as focused while the devtools MCP server runs, so tests in hidden windows get focus events.
         view.focused = window.is_active() || crate::native::devtools::enabled();
+        let state = window.window_state();
+        view.hidden = (state.minimized || !state.visible || state.occluded)
+          && !crate::native::devtools::enabled();
       });
     }
     view.preload = None;
@@ -369,6 +373,17 @@ impl Desktop {
       &[&serde_json::json!(location).to_string()],
       "omapp:location",
     )?;
+    if view.hidden {
+      renderer.call_logged(
+        "__omappDispatch",
+        &[
+          "\"window:visibility\"",
+          "[]",
+          "{\"hidden\":true,\"quiet\":true}",
+        ],
+        "omapp:visibility",
+      )?;
+    }
     if !view.focused {
       renderer.call_logged(
         "__omappDispatch",

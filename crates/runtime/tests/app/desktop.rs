@@ -388,6 +388,38 @@ fn pages_see_the_window_frame_and_levels_apply() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn page_visibility_follows_the_window() {
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            await win.loadFile('omapp:///index.html');
+            const state = () => win.webContents.executeJavaScript('[document.visibilityState, document.hidden, changes.join()].join()');
+            const wait = async expected => { for (let i = 0; i < 100 && await state() !== expected; i++) await sleep(20); return state(); };
+            const steps = [await state()];
+            win.show(); steps.push(await wait('visible,false,visible'));
+            win.minimize(); steps.push(await wait('hidden,true,visible,hidden'));
+            win.restore(); steps.push(await wait('visible,false,visible,hidden,visible'));
+            if (steps.join('|') !== 'hidden,true,|visible,false,visible|hidden,true,visible,hidden|visible,false,visible,hidden,visible') throw Error('Visibility ' + steps.join('|'));
+            console.log('VISIBILITY_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body><script>globalThis.changes = []; document.addEventListener('visibilitychange', () => changes.push(document.visibilityState));</script></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("VISIBILITY_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn user_agents_reach_the_page() {
   let main = r#"
         const { app, BrowserWindow, session } = __omapp;

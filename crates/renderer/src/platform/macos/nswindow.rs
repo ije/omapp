@@ -511,6 +511,7 @@ impl OmappWindow {
       maximized: zoomed && !minimized && !fullscreen,
       fullscreen,
       visible: self.isVisible(),
+      occluded: !self.on_screen(),
       resizing: self.inLiveResize(),
       display: screen_rect(NSScreen::frame),
       work_area: screen_rect(NSScreen::visibleFrame),

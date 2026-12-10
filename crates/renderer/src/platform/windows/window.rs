@@ -674,6 +674,7 @@ impl Shared {
         maximized: self.zoomed() && !fullscreen,
         fullscreen,
         visible: IsWindowVisible(hwnd).as_bool(),
+        occluded: false,
         resizing: self.resizing.get(),
         display: points(monitor.rcMonitor, scale),
         work_area: points(monitor.rcWork, scale),

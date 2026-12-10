@@ -289,10 +289,10 @@ class Document extends Node {
     return of(this._m.kids.find(rec => rec.tag === '#doctype'));
   }
   get visibilityState() {
-    return 'visible';
+    return windowHidden ? 'hidden' : 'visible';
   }
   get hidden() {
-    return false;
+    return windowHidden;
   }
   get title() {
     return ((rare.title && find(this._m, rec => rec.tag === 'title')?.textContent) || '')

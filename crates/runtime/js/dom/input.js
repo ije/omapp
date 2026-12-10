@@ -306,6 +306,12 @@ const nativeEvent = (name, ids, data) => {
     if (fullscreens.length) exitFullscreen(true, true);
     return true;
   }
+  if (name === 'window:visibility') {
+    if (windowHidden === data.hidden) return true;
+    windowHidden = data.hidden;
+    if (!data.quiet) dispatch(document, trusted(new Event('visibilitychange', { bubbles: true })));
+    return true;
+  }
   if (name === 'window:focus' || name === 'window:blur') {
     const focused = name === 'window:focus',
       target = active;

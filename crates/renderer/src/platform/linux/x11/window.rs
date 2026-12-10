@@ -412,6 +412,7 @@ impl Native for Toplevel {
       maximized: shape.maximized == [true; 2] && !shape.hidden && !shape.fullscreen,
       fullscreen: shape.fullscreen,
       visible: self.mapped.get(),
+      occluded: false,
       resizing: false,
       display,
       work_area: display,

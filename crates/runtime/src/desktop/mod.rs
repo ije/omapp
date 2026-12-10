@@ -40,6 +40,8 @@ pub(crate) struct View {
   renderer: Option<Rc<JsContext>>,
   fullscreen: HtmlFullscreen,
   focused: bool,
+  // The page sees the window as hidden: hidden, minimized or covered.
+  hidden: bool,
   // A message to the page was dropped and the developer was told.
   dropped: bool,
 }
@@ -761,14 +763,14 @@ impl Desktop {
       }
       let changed = std::mem::take(&mut app.host.borrow_mut().window_changes);
       for id in changed {
-        let Some((focused, fullscreen)) =
+        let Some((focused, state)) =
           app
             .views
             .get(&id)
             .and_then(|view| view.handle)
             .and_then(|handle| {
               cx.update_window(handle, |window, _| {
-                (window.is_active(), window.window_state().fullscreen)
+                (window.is_active(), window.window_state())
               })
             })
         else {
@@ -777,7 +779,27 @@ impl Desktop {
         let Some(view) = app.views.get_mut(&id) else {
           continue;
         };
-        let focused = focused || crate::native::devtools::enabled();
+        let (fullscreen, devtools) = (state.fullscreen, crate::native::devtools::enabled());
+        let focused = focused || devtools;
+        let hidden = (state.minimized || !state.visible || state.occluded) && !devtools;
+        if view.hidden != hidden
+          && let Some(renderer) = &view.renderer
+        {
+          view.hidden = hidden;
+          if let Err(error) = view::scripted(cx, None, || {
+            renderer.call_logged(
+              "__omappDispatch",
+              &[
+                "\"window:visibility\"",
+                "[]",
+                &format!("{{\"hidden\":{hidden}}}"),
+              ],
+              "omapp:visibility",
+            )
+          }) {
+            eprintln!("omapp: {error}");
+          }
+        }
         if view.focused != focused
           && let Some(renderer) = &view.renderer
         {

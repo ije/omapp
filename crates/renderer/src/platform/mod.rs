@@ -276,6 +276,8 @@ pub struct WindowState {
   pub maximized: bool,
   pub fullscreen: bool,
   pub visible: bool,
+  /// Other windows cover all of it. Only macOS reports it.
+  pub occluded: bool,
   pub resizing: bool,
   pub display: Rect,
   pub work_area: Rect,

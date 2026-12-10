@@ -387,6 +387,7 @@ impl Native for Surface {
       maximized: shape.maximized && !shape.fullscreen,
       fullscreen: shape.fullscreen,
       visible: self.pace.shown.get() && !shape.suspended,
+      occluded: false,
       resizing: shape.resizing,
       display,
       work_area: display,
