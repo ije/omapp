@@ -225,7 +225,7 @@ const released = new FinalizationRegistry(id => {
   }
 });
 delete globalThis.__omappMedia;
-const [PLAY, PAUSE, SEEK, VOLUME, MUTED, SPEED] = [0, 1, 2, 3, 4, 5];
+const [PLAY, PAUSE, SEEK, VOLUME, MUTED, SPEED, LOOP] = [0, 1, 2, 3, 4, 5, 6];
 const control = (el, op, value = 0) => {
   if (el._open) call('media.control', el._id, op, +value);
 };
@@ -406,6 +406,11 @@ class HTMLMediaElement extends HTMLElement {
     super.setAttribute(name, value);
     if (name === 'src') this._select();
     else if (name === 'poster') this._poster();
+    else if (name === 'loop') control(this, LOOP, 1);
+  }
+  removeAttribute(name) {
+    super.removeAttribute(name);
+    if (name === 'loop') control(this, LOOP, 0);
   }
   insertBefore(child, before) {
     const node = super.insertBefore(child, before);
@@ -530,6 +535,7 @@ class HTMLMediaElement extends HTMLElement {
         if (this.volume !== 1) control(this, VOLUME, this.volume);
         if (this.muted) control(this, MUTED, 1);
         if (this.playbackRate !== 1) control(this, SPEED, this.playbackRate);
+        if (this.loop) control(this, LOOP, 1);
         if (this.autoplay && this.paused) this.play().catch(() => {});
         else if (!this.paused) control(this, PLAY);
       })
@@ -576,12 +582,12 @@ class HTMLMediaElement extends HTMLElement {
       }
       if (!this.paused) this._settle();
     } else if (kind === 'time') this._fire('timeupdate');
-    else if (kind === 'ended') {
-      if (this.loop) {
-        this._seek(0);
-        control(this, PLAY);
-        return;
-      }
+    // The player reads the start before the end, so the loop has no gap. Chrome fires a seek at each loop.
+    else if (kind === 'looped') {
+      this._fire('seeking');
+      this._fire('timeupdate');
+      this._fire('seeked');
+    } else if (kind === 'ended') {
       this._ended = true;
       this._paused = true;
       playing.delete(this);

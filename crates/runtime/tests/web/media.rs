@@ -195,7 +195,7 @@ fn videos_decode_frames_seek_and_end() {
     engine
             .eval(
                 &format!(
-                    "globalThis.media = document.createElement('video'); document.body.replaceChildren(media); {EVENTS} media.src = '{base}{file}'; media.canPlayType('{}')",
+                    "globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); {EVENTS} media.src = '{base}{file}'; media.canPlayType('{}')",
                     codecs.replace('"', "\\\"")
                 ),
                 "media-test",
@@ -304,21 +304,31 @@ fn video_frame_callbacks_get_the_frame_metadata() {
 }
 
 #[test]
-fn audio_plays_to_the_end_and_loops() {
+fn media_plays_to_the_end_and_loops() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
-  engine
-        .eval(
-            &format!("globalThis.media = new Audio('{base}tone.mp3'); {EVENTS} globalThis.loops = 0; media.addEventListener('seeked', () => {{ if (++loops === 2) media.loop = false; }}); media.loop = true; media.play()"),
-            "media-test",
-        )
-        .unwrap();
-  assert_eq!(
-    wait(
-      &engine,
-      "media.ended ? [loops, media.duration > 0.9, media instanceof HTMLAudioElement].join() : media.error?.message ?? 'pending'"
-    ),
-    "2,true,true"
-  );
+  for (element, file) in [("audio", "tone.mp3"), ("video", "clip.mp4")] {
+    engine
+      .eval(
+        &format!("globalThis.media = document.createElement('{element}'); media.muted = true; media.src = '{base}{file}'; {EVENTS} globalThis.times = []; media.addEventListener('seeked', () => {{ if (times.push(media.currentTime) === 2) media.loop = false; }}); media.loop = true; media.play()"),
+        "media-test",
+      )
+      .unwrap();
+    // As in Chrome, each loop is a seek to the start, with no `ended` or `pause`.
+    assert_eq!(
+      wait(
+        &engine,
+        "events.includes('ended') ? [events.slice(events.indexOf('playing')).join(), times.every(time => time < 0.3), media.duration > 0.9, media.currentTime === media.duration, media.constructor.name].join() : media.error?.message ?? 'pending'"
+      ),
+      format!(
+        "playing,seeking,seeked,seeking,seeked,pause,ended,true,true,true,{}",
+        if element == "audio" {
+          "HTMLAudioElement"
+        } else {
+          "HTMLVideoElement"
+        }
+      )
+    );
+  }
 }
 
 #[test]

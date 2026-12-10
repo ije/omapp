@@ -89,6 +89,7 @@ const SEEK: u32 = 2;
 const VOLUME: u32 = 3;
 const MUTED: u32 = 4;
 const SPEED: u32 = 5;
+const LOOP: u32 = 6;
 
 const AHEAD: f64 = 0.3;
 const FRAMES: usize = 3;
@@ -896,6 +897,25 @@ struct State {
   events: Vec<String>,
   duration: Option<f64>,
   parked: Option<Decoder>,
+  looping: bool,
+  // With `loop`, the clock goes on at the end, so the clock times where the next loops start, and that of the loop
+  // that plays.
+  loops: VecDeque<f64>,
+  base: f64,
+}
+
+impl State {
+  // The media time of a clock time.
+  fn media(&self, time: f64) -> f64 {
+    time
+      - self
+        .loops
+        .iter()
+        .rev()
+        .find(|start| **start <= time)
+        .copied()
+        .unwrap_or(self.base)
+  }
 }
 
 struct Shared {
@@ -995,6 +1015,8 @@ struct Decoder {
   failures: u32,
   converted: f64,
   tick: Instant,
+  // The clock time of the start of the loop that the decoder reads.
+  offset: f64,
 }
 
 // SAFETY: only one player thread at a time uses the FFmpeg context.
@@ -1087,6 +1109,7 @@ fn open(shared: Arc<Shared>, source: Box<Source>, video: bool, waker: Waker) {
     failures: 0,
     converted: f64::NEG_INFINITY,
     tick: Instant::now(),
+    offset: 0.,
   };
   run(shared, decoder);
 }
@@ -1115,6 +1138,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     mut failures,
     mut converted,
     mut tick,
+    mut offset,
   } = decoder;
   let output = mixer().map(|mixer| (mixer.rate, mixer.channels));
   let (rate, channels) = output.unwrap_or((8000, 1));
@@ -1138,8 +1162,27 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       unsafe { omapp_ffmpeg_seek(media, time) };
       (video_done, audio_done) = (!has_video, !has_audio);
       (audio_end, last_frame, target, skipped) = (time, time - 1. / 30., Some(time), None);
-      (blocked, converted) = (0, f64::NEG_INFINITY);
+      (blocked, converted, offset) = (0, f64::NEG_INFINITY, 0.);
       pending.clear();
+      continue;
+    }
+    // Reads the start again at the end, so the loop has no gap.
+    if video_done && audio_done && target.is_none() && state.looping {
+      drop(state);
+      if unsafe { omapp_ffmpeg_seek(media, 0.) } < 0 {
+        fail("Cannot loop the media".into());
+        break;
+      }
+      offset = if duration.is_finite() && duration > 0. {
+        offset + duration
+      } else {
+        audio_end.max(last_frame)
+      };
+      (video_done, audio_done) = (!has_video, !has_audio);
+      let mut state = lock(&shared.state);
+      if state.generation == generation {
+        state.loops.push_back(offset);
+      }
       continue;
     }
     if let Some(value) = state.speed.take() {
@@ -1187,6 +1230,9 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
           &mut count,
         )
       };
+      if time.is_finite() {
+        time += offset;
+      }
       let last = kind == 0 && want & 1 != 0 && skipped.is_some();
       if last && let Some(frame) = skipped.take() {
         (time, width, height, kind) = frame;
@@ -1299,11 +1345,38 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     let mut until = |seconds: f64| wait = Some(wait.map_or(seconds, |wait| wait.min(seconds)));
     if state.playing && state.ready {
       let (now, _) = sound.time();
+      if let Some(&start) = state.loops.front() {
+        if now < start {
+          until((start - now) / speed);
+        } else if state.looping {
+          state.loops.pop_front();
+          state.base = start;
+          state.events.push("\"looped\"".into());
+          waker.wake();
+        } else {
+          // `loop` turned off after the decoder read the start again.
+          state.playing = false;
+          state.loops.clear();
+          shared.update(&state);
+          sound.flush();
+          sound.set(Some(start), None, None);
+          let State { frames, spare, .. } = &mut *state;
+          spare.extend(frames.drain(..).filter(|frame| frame.surface.is_none()));
+          pending.clear();
+          state.events.push("\"ended\"".into());
+          waker.wake();
+          continue;
+        }
+      }
       if video_done && audio_done && state.frames.is_empty() && buffered == 0. {
         state.playing = false;
         shared.update(&state);
         sound.set(
-          Some(if duration.is_finite() { duration } else { now }),
+          Some(if duration.is_finite() {
+            state.base + duration
+          } else {
+            now
+          }),
           None,
           None,
         );
@@ -1365,6 +1438,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         failures,
         converted,
         tick,
+        offset,
       });
       return;
     };
@@ -1493,6 +1567,8 @@ pub unsafe extern "C" fn omapp_media_control(media: *mut c_void, id: u64, op: u3
       };
       state.generation += 1;
       state.seek = Some(time);
+      state.loops.clear();
+      state.base = 0.;
       state.ready = false;
       let State { frames, spare, .. } = &mut *state;
       spare.extend(frames.drain(..).filter(|frame| frame.surface.is_none()));
@@ -1514,6 +1590,7 @@ pub unsafe extern "C" fn omapp_media_control(media: *mut c_void, id: u64, op: u3
       shared.sound.gain.store(gain.to_bits(), Relaxed);
     }
     // Keep speed within 1/16 to 16 so the integer resampler rate stays valid.
+    LOOP => state.looping = value != 0.,
     SPEED if value > 0. && value.is_finite() => {
       let value = value.clamp(1. / 16., 16.);
       state.speed = Some(value);
@@ -1539,10 +1616,10 @@ pub unsafe extern "C" fn omapp_media_close(media: *mut c_void, id: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_media_time(media: *mut c_void, id: u64) -> f64 {
   let media = unsafe { &*media.cast::<Media>() };
-  media
-    .players
-    .get(&id)
-    .map_or(0., |player| player.shared.sound.time().0)
+  media.players.get(&id).map_or(0., |player| {
+    let time = player.shared.sound.time().0;
+    lock(&player.shared.state).media(time)
+  })
 }
 
 /// Writes the events since the last poll as a JSON array of `[id, kind, ...values]`. Kind `frame` means
@@ -1609,7 +1686,7 @@ pub unsafe extern "C" fn omapp_media_frame(media: *mut c_void, id: u64, frame: *
       width: pixels.width,
       height: pixels.height,
       surface: pixels.surface.unwrap_or(std::mem::zeroed()),
-      time: pixels.time,
+      time: state.media(pixels.time),
     }
   };
   std::mem::forget(pixels);
@@ -1865,8 +1942,8 @@ mod tests {
     }
   }
 
-  #[test]
-  fn paused_players_keep_their_bytes() {
+  // A player of `frames` 16-bit samples at 8 kHz, which plays without the audio output.
+  fn wave_player(frames: usize) -> (*mut c_void, Arc<Shared>, Vec<u8>) {
     extern "C" fn waker() -> *mut c_void {
       std::ptr::null_mut()
     }
@@ -1889,8 +1966,7 @@ mod tests {
       surfaces,
     };
     let media = unsafe { omapp_media_new((&raw const host).cast()) };
-    // One second fills the ring at any output rate, also 8 kHz mono without an output.
-    let data: Vec<u8> = (0..8000).flat_map(|_| 16384i16.to_le_bytes()).collect();
+    let data: Vec<u8> = (0..frames).flat_map(|_| 16384i16.to_le_bytes()).collect();
     let mut bytes =
       b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data"
         .to_vec();
@@ -1910,16 +1986,56 @@ mod tests {
     let shared = unsafe { &*media.cast::<Media>() }.players[&1]
       .shared
       .clone();
-    // Plays without the audio output.
     shared.sound.unmixed.store(true, Relaxed);
-    let wait = |done: &dyn Fn(&State) -> bool| {
-      let start = Instant::now();
-      while !done(&lock(&shared.state)) {
-        assert!(start.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(5));
-      }
-    };
-    wait(&|state| state.parked.is_some() && state.ready);
+    (media, shared, bytes)
+  }
+
+  fn wait(shared: &Shared, done: &dyn Fn(&State) -> bool) {
+    let start = Instant::now();
+    while !done(&lock(&shared.state)) {
+      assert!(start.elapsed() < Duration::from_secs(10));
+      std::thread::sleep(Duration::from_millis(1));
+    }
+  }
+
+  #[test]
+  fn loops_read_the_start_before_the_end() {
+    let (media, shared, _bytes) = wave_player(2000);
+    wait(&shared, &|state| state.ready);
+    lock(&shared.state).events.clear();
+    unsafe { omapp_media_control(media, 1, LOOP, 1.) };
+    unsafe { omapp_media_control(media, 1, PLAY, 0.) };
+    let (mut ahead, mut events) = (false, Vec::new());
+    while events.len() < 4 {
+      let mut state = lock(&shared.state);
+      let now = shared.sound.time().0;
+      ahead |= state.loops.front().is_some_and(|start| now < *start);
+      events.extend(state.events.drain(..).filter(|event| event != "\"time\""));
+      assert!((0. ..=0.25).contains(&state.media(now)), "{now}");
+      drop(state);
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(ahead, "The player read the start only after the end");
+    assert!(
+      events.iter().all(|event| event == "\"looped\""),
+      "{events:?}"
+    );
+    unsafe { omapp_media_control(media, 1, LOOP, 0.) };
+    wait(&shared, &|state| !state.playing);
+    let mut state = lock(&shared.state);
+    state.events.retain(|event| event != "\"time\"");
+    assert_eq!(state.events, ["\"ended\""]);
+    let time = state.media(shared.sound.time().0);
+    assert!((0.24..=0.25).contains(&time), "{time}");
+    drop(state);
+    unsafe { omapp_media_free(media) };
+  }
+
+  #[test]
+  fn paused_players_keep_their_bytes() {
+    // One second fills the ring at any output rate, also 8 kHz mono without an output.
+    let (media, shared, bytes) = wave_player(8000);
+    wait(&shared, &|state| state.parked.is_some() && state.ready);
     // A paused player starts no thread for frames and controls.
     for _ in 0..100 {
       let mut frame = unsafe { std::mem::zeroed() };
@@ -1930,7 +2046,9 @@ mod tests {
     // Freed bytes would get these values.
     let reused: Vec<_> = (0..64).map(|_| vec![0x55u8; bytes.len()]).collect();
     unsafe { omapp_media_control(media, 1, PLAY, 0.) };
-    wait(&|state| state.events.iter().any(|event| event == "\"ended\""));
+    wait(&shared, &|state| {
+      state.events.iter().any(|event| event == "\"ended\"")
+    });
     let (ring, channels) = shared.sound.ring.get().unwrap();
     assert!(
             ring.iter()
