@@ -23,6 +23,7 @@ struct Host {
 unsafe extern "C" {
   fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *mut c_char;
   fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool;
+  fn omapp_devtools_mcp_logs(logs: *const u8, len: usize);
 }
 
 extern "C" fn connect(_: usize) -> i32 {
@@ -116,6 +117,13 @@ fn raw(request: &str) -> (u16, String) {
   (status, body.to_owned())
 }
 
+fn tool(name: &str, body: &str) -> (u16, String) {
+  raw(&format!(
+    "POST /{TOKEN}/{name} HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+    body.len()
+  ))
+}
+
 #[test]
 fn only_local_clients_with_the_token_and_no_origin_reach_the_tools() {
   let get = |path: &str, headers: &str| {
@@ -148,4 +156,23 @@ fn a_huge_chunk_size_is_refused() {
     "POST /{TOKEN}/console HTTP/1.1\r\nHost: local\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\nffffffffffffffff\r\n"
   ));
   assert_eq!((status, body.as_str()), (400, "Request is too large"));
+}
+
+#[test]
+fn big_answers_are_cut_with_a_note() {
+  port();
+  let line = "x".repeat(200);
+  let logs = format!(
+    "[{}]",
+    vec![format!(r#"{{"method":"Runtime.consoleAPICalled","params":{{"type":"log","text":"{line}","context":"main"}}}}"#); 1000].join(",")
+  );
+  unsafe { omapp_devtools_mcp_logs(logs.as_ptr(), logs.len()) };
+  let (status, text) = tool("console", r#"{"since":0}"#);
+  assert_eq!(status, 200);
+  assert!(text.len() < 100_200, "{}", text.len());
+  assert!(
+    text.ends_with("more bytes. Ask for less, for example with a selector or a slice."),
+    "{}",
+    &text[text.len() - 200..]
+  );
 }

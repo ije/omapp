@@ -21,7 +21,7 @@ Stop the app when you are done.
 
 ## Call a tool
 
-Send the JSON arguments as the POST body. The answer is text, JSON, or PNG. An error answers HTTP 400 with a message.
+Send the JSON arguments as the POST body. The answer is text, JSON, or PNG. An error answers HTTP 400 with a message. An answer over 100000 bytes is cut, with a note at the end.
 
 ```sh
 D=http://127.0.0.1:<port>/<token>    # the URL that the app printed

@@ -590,10 +590,10 @@ fn rpc(request: &Value) -> Option<Value> {
 }
 
 fn call(tool: &str, args: Value) -> Result<Answer> {
-  match tool {
-    "console" => return console(&args).map(Answer::from),
-    "windows" => return windows(&args),
-    "profile" => return profile(&args),
+  let mut answer = match tool {
+    "console" => console(&args).map(Answer::from),
+    "windows" => windows(&args),
+    "profile" => profile(&args),
     "wait" => {
       let timeout = Duration::from_millis(args["timeout"].as_u64().unwrap_or(5000).min(60_000));
       let started = Instant::now();
@@ -605,7 +605,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
         );
         std::thread::sleep(Duration::from_millis(50));
       }
-      return Ok(Value::from("Done").into());
+      Ok(Value::from("Done").into())
     }
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
@@ -616,11 +616,29 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       let expression = format!(
         "(async()=>{{const w=__omapp.BrowserWindow.fromId({window});if(!w)throw 'No window {window}';const c=w.webContents;await {load};return c.getURL()}})()"
       );
-      return dispatch("evaluate", json!({"expression": expression}), None);
+      dispatch("evaluate", json!({"expression": expression}), None)
     }
-    _ => {}
+    _ => route(tool, args),
+  }?;
+  // Big answers fill the context of an agent.
+  const LIMIT: usize = 100_000;
+  let text = match &answer.value {
+    Value::String(text) if text.len() > LIMIT => text.clone(),
+    Value::Array(_) | Value::Object(_) => Some(answer.value.to_string())
+      .filter(|text| text.len() > LIMIT)
+      .unwrap_or_default(),
+    _ => String::new(),
+  };
+  if !text.is_empty() {
+    let cut = text.floor_char_boundary(LIMIT);
+    answer.value = format!(
+      "{}\n… The answer is cut at {LIMIT} bytes, {} more bytes. Ask for less, for example with a selector or a slice.",
+      &text[..cut],
+      text.len() - cut
+    )
+    .into();
   }
-  route(tool, args)
+  Ok(answer)
 }
 
 // Sends a call to the thread of its context.
