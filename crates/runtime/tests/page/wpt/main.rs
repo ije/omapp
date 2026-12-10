@@ -8,7 +8,7 @@
 // place of testharnessreport.js. `.any.js` and `.window.js` files run in a page too. expected.txt lists each file that
 // does not pass all its subtests, with its passed and total counts. The test fails when a count differs. Set
 // WPT_UPDATE=1 to write that file again, WPT_LOG=<file> to write each failed subtest, and WPT_FOLDERS to run other
-// folders. skip.txt lists files that hang or crash the runner.
+// folders. skip.txt lists files that hang or crash the runner, and folders (with a trailing /) to skip.
 use omapp_runtime::{
   dom::Document,
   host::Host,
@@ -101,7 +101,9 @@ fn wpt() {
         .replace('\\', "/");
       let source = fs::read_to_string(&path).unwrap_or_default();
       let html = rel.ends_with(".html");
-      if skip.contains(&rel.as_str())
+      if skip
+        .iter()
+        .any(|skip| rel == *skip || (skip.ends_with('/') && rel.starts_with(skip)))
         || (html && !source.contains("/resources/testharness.js"))
         || source.lines().any(|line| {
           line.starts_with("// META: global=")

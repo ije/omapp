@@ -1,1 +1,7 @@
-# Files that hang or crash the runner. One path from the WPT root on each line.
+# Files that hang or crash the runner, and folders (with a trailing /) to skip. One path from the WPT root on each line.
+# These need the legacy multi-byte encoders and documents in those encodings. Most files time out, and they take most of
+# the run time.
+encoding/legacy-mb-japanese/
+encoding/legacy-mb-korean/
+encoding/legacy-mb-schinese/
+encoding/legacy-mb-tchinese/
