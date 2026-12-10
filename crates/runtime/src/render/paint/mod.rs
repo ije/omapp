@@ -2106,6 +2106,7 @@ impl DomBox {
         let filter = layers.pop().unwrap();
         layers.push(renderer::PaintEffect {
           color_matrix: filter.color_matrix,
+          linear: filter.linear,
           blur: filter.blur,
           shadow: filter.shadow,
           ..outer

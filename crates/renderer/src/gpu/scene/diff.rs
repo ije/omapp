@@ -190,6 +190,7 @@ fn effect_hash<R: Hash>(
   (
     effect.opacity.to_bits(),
     effect.color_matrix.map(bits),
+    effect.linear,
     effect.blur.to_bits(),
     effect.blend_mode as u32,
     effect

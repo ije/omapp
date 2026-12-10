@@ -1,7 +1,7 @@
 // A hand port of gpu/shaders.wgsl. Keep the math, the layouts and the entry points in step with it. naga writes
 // HLSL only for shader model 5.1 and later, with register spaces and a sampler heap, and Direct3D 11 at feature
 // level 10 runs shader model 4. A test of gpu/mod.rs fails when the WGSL changes and this line keeps the old hash.
-// WGSL 88068d9772905ce8
+// WGSL bd2519ac556dc4fd
 //
 // Registers, by the WGSL binding they stand for:
 //   b0  globals      group 0 binding 0
@@ -31,6 +31,8 @@ static const uint COMPOSITE_MASK = 4u;
 static const uint COMPOSITE_SHADOW = 8u;
 static const uint COMPOSITE_BACKDROP = 16u;
 static const uint COMPOSITE_BLEND = 32u;
+// The color matrix works on linear-light values, like SVG filters with `color-interpolation-filters: linearRGB`.
+static const uint COMPOSITE_LINEAR = 64u;
 
 static const float PI = 3.14159265;
 static const float3 REC709 = float3(0.2126, 0.7152, 0.0722);
@@ -879,7 +881,16 @@ float4 composite_fragment(Placed v) : SV_Target {
         color = gaussian(t0, v.local, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, (float4)0.0);
     }
     if ((c.flags & COMPOSITE_MATRIX) != 0u && color.a > 0.0) {
-        float4 mapped = saturate(mul(c.color_matrix, float4(color.rgb / color.a, color.a)) + c.color_offset);
+        bool linear_light = (c.flags & COMPOSITE_LINEAR) != 0u;
+        float3 rgb = color.rgb / color.a;
+        if (linear_light) {
+            rgb = rgb <= 0.04045 ? rgb / 12.92 : pow((rgb + 0.055) / 1.055, (float3)2.4);
+        }
+        float4 mapped = saturate(mul(c.color_matrix, float4(rgb, color.a)) + c.color_offset);
+        if (linear_light) {
+            float3 curve = 1.055 * pow(max(mapped.rgb, (float3)1e-6), (float3)(1.0 / 2.4)) - 0.055;
+            mapped = float4(mapped.rgb <= 0.0031308 ? mapped.rgb * 12.92 : curve, mapped.a);
+        }
         color = premultiply(mapped);
     }
     float coverage = c.opacity * rounded_clip(p, c.rounded_mask, c.rounded_rx, c.rounded_ry, c.shapes.zw);

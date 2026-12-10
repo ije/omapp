@@ -539,6 +539,9 @@ impl RenderFrame {
     };
     let mut composite = base;
     matrix(&effect.color_matrix, &mut composite);
+    if effect.linear {
+      composite.flags |= COMPOSITE_LINEAR;
+    }
     composite.blur = sigma;
     composite.bounds = region_rect;
     composite.blend = effect.blend_mode as u32;

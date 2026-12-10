@@ -128,6 +128,7 @@ pub(crate) const COMPOSITE_MASK: u32 = 4;
 pub(crate) const COMPOSITE_SHADOW: u32 = 8;
 pub(crate) const COMPOSITE_BACKDROP: u32 = 16;
 pub(crate) const COMPOSITE_BLEND: u32 = 32;
+pub(crate) const COMPOSITE_LINEAR: u32 = 64;
 
 #[derive(Clone, Copy)]
 #[repr(C)]

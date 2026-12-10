@@ -2431,3 +2431,32 @@ fn clip_paths_clip_hit_tests_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn svg_color_matrices_work_in_linear_rgb_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const grays = [];
+      for (let index = 0; index < 5; index++) {
+        const bytes = (await win.webContents.capturePage({ x: 25 + 50 * index, y: 25, width: 1, height: 1 })).toBitmap();
+        grays.push(bytes[1]);
+      }
+      // Chrome's grays: 127 in linearRGB, the initial value, and 54 in sRGB and for the CSS filter.
+      const want = [127, 54, 54, 127, 54];
+      if (grays.some((gray, index) => Math.abs(gray - want[index]) > 3)) fail(grays.join());
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex'><style>div{width:50px;height:50px;background:red}</style>\
+       <svg width=0 height=0 style='position:absolute'><filter id=g><feColorMatrix type=saturate values=0 /></filter>\
+       <filter id=s color-interpolation-filters=sRGB><feColorMatrix type=saturate values=0 /></filter>\
+       <filter id=t style='color-interpolation-filters:sRGB'><feColorMatrix type=saturate values=0 /></filter>\
+       <filter id=p color-interpolation-filters=sRGB><feColorMatrix type=saturate values=0 color-interpolation-filters=linearRGB /></filter></svg>\
+       <div style='filter:url(#g)'></div><div style='filter:url(#s)'></div><div style='filter:url(#t)'></div>\
+       <div style='filter:url(#p)'></div><div style='filter:grayscale(1)'></div></body>",
+    )],
+  );
+}

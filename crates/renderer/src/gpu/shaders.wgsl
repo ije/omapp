@@ -41,6 +41,8 @@ const COMPOSITE_MASK: u32 = 4u;
 const COMPOSITE_SHADOW: u32 = 8u;
 const COMPOSITE_BACKDROP: u32 = 16u;
 const COMPOSITE_BLEND: u32 = 32u;
+// The color matrix works on linear-light values, like SVG filters with `color-interpolation-filters: linearRGB`.
+const COMPOSITE_LINEAR: u32 = 64u;
 
 const PI: f32 = 3.14159265;
 const REC709: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -947,7 +949,16 @@ fn composite_fragment(v: Placed) -> @location(0) vec4<f32> {
         color = gaussian(t0, v.local, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, vec4<f32>(0.0));
     }
     if (c.flags & COMPOSITE_MATRIX) != 0u && color.a > 0.0 {
-        let mapped = saturate(c.color_matrix * vec4<f32>(color.rgb / color.a, color.a) + c.color_offset);
+        let linear = (c.flags & COMPOSITE_LINEAR) != 0u;
+        var rgb = color.rgb / color.a;
+        if linear {
+            rgb = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
+        }
+        var mapped = saturate(c.color_matrix * vec4<f32>(rgb, color.a) + c.color_offset);
+        if linear {
+            let curve = 1.055 * pow(max(mapped.rgb, vec3<f32>(1e-6)), vec3<f32>(1.0 / 2.4)) - 0.055;
+            mapped = vec4<f32>(select(curve, mapped.rgb * 12.92, mapped.rgb <= vec3<f32>(0.0031308)), mapped.a);
+        }
         color = premultiply(mapped);
     }
     var coverage = c.opacity * rounded_clip(p, c.rounded_mask, c.rounded_rx, c.rounded_ry, c.shapes.zw);

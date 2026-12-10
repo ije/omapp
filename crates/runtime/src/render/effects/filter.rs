@@ -74,6 +74,7 @@ pub(crate) fn filters(value: &str, units: &Lengths, doc: &Document, ids: &Ids) -
         if let Some(last) = effects.last_mut()
           && last.blur == px(0.)
           && last.shadow.is_none()
+          && !last.linear
         {
           last.color_matrix = Some(match last.color_matrix {
             Some(inner) => then_matrix(&inner, &matrix),
@@ -177,9 +178,29 @@ fn svg_filter(reference: &str, units: &Lengths, doc: &Document, ids: &Ids) -> Ve
           let (filter, opacity) = css::value::Filter::parse(&css, units);
           color_matrix(filter, opacity)
         };
+        // `color-interpolation-filters` is inherited, and its initial value is `linearRGB`. A `style` attribute
+        // wins over the attribute. Stylesheet rules are not read.
+        let space = std::iter::successors(Some(child), |&at| doc.nodes[at].parent).find_map(|at| {
+          let attrs = &doc.nodes[at].attrs;
+          let styled = attrs.get("style").and_then(|style| {
+            style.split(';').find_map(|declaration| {
+              let (name, value) = declaration.split_once(':')?;
+              name
+                .trim()
+                .eq_ignore_ascii_case("color-interpolation-filters")
+                .then_some(value.trim())
+            })
+          });
+          styled
+            .or(attrs.get("color-interpolation-filters").map(String::as_str))
+            .filter(|value| {
+              !value.eq_ignore_ascii_case("auto") && !value.eq_ignore_ascii_case("inherit")
+            })
+        });
         if let Some(matrix) = matrix {
           effects.push(PaintEffect {
             color_matrix: Some(matrix),
+            linear: space.is_none_or(|space| space.eq_ignore_ascii_case("linearRGB")),
             ..Default::default()
           });
         }

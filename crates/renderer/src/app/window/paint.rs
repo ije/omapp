@@ -451,6 +451,7 @@ impl Window {
       transform: effect.transform.map(|matrix| device_matrix(matrix, scale)),
       opacity: effect.opacity.clamp(0., 1.),
       color_matrix: effect.color_matrix,
+      linear: effect.linear,
       blur: effect.blur.0 * scale,
       shadow: effect.shadow.map(|(offset, blur, color)| {
         (
