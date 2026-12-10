@@ -35,6 +35,9 @@
   const binary = data => ({ [rawBytes]: data });
   class GPUValidationError extends Error {}
   class GPUOutOfMemoryError extends Error {}
+  class GPUUncapturedErrorEvent extends Event {
+    constructor(type, init) { super(type, init); this.error = init.error; }
+  }
   class GPUObject {
     constructor(device, id, label = '') {
       this.label = label;
@@ -211,11 +214,12 @@
       if (image !== source) image.close();
     }
   }
-  class GPUDevice {
+  class GPUDevice extends EventTarget {
     constructor(info, adapterInfo) {
+      super();
       objects.set(this, info.id); this.label = ''; this.features = new Set(info.features); this.limits = Object.freeze(info.limits); this.adapterInfo = adapterInfo;
       devices.register(this, info.id, this);
-      this.queue = new GPUQueue(this); this._scopes = []; this._events = new Map();
+      this.queue = new GPUQueue(this); this._scopes = []; this.onuncapturederror = null;
       this.lost = new Promise(resolve => { this._resolveLost = resolve; });
     }
     _call(op, params, wired) {
@@ -228,10 +232,10 @@
         const error = new (result.kind === 'out-of-memory' ? GPUOutOfMemoryError : GPUValidationError)(result.gpuError);
         const scope = this._scopes.findLast(s => s.filter === result.kind);
         if (scope) { scope.error ??= error; return result.value; }
-        const event = { type: 'uncapturederror', error };
-        this.onuncapturederror?.(event);
-        for (const fn of this._events.get(event.type) ?? []) fn(event);
-        throw error;
+        const event = new GPUUncapturedErrorEvent('uncapturederror', { error, cancelable: true });
+        this.onuncapturederror?.call(this, event);
+        if (this.dispatchEvent(event)) console.warn('WebGPU: ' + error.message);
+        return result.value;
       }
       return result;
     }
@@ -243,8 +247,6 @@
     async createComputePipelineAsync(desc) { return this.createComputePipeline(desc); }
     pushErrorScope(filter) { if (!['validation', 'out-of-memory', 'internal'].includes(filter)) throw new TypeError('Invalid GPU error filter'); this._scopes.push({ filter, error: null }); }
     async popErrorScope() { if (!this._scopes.length) throw new Error('No GPU error scope'); return this._scopes.pop().error; }
-    addEventListener(type, fn) { const list = this._events.get(type) ?? []; list.push(fn); this._events.set(type, list); }
-    removeEventListener(type, fn) { this._events.set(type, (this._events.get(type) ?? []).filter(f => f !== fn)); }
     destroy() {
       if (this._destroyed) return;
       this._call('destroyDevice', null); devices.unregister(this); this._destroyed = true;
@@ -295,7 +297,7 @@
     getPreferredCanvasFormat() { return 'bgra8unorm'; },
     wgslLanguageFeatures: new Set(),
   } });
-  Object.assign(globalThis, { GPUAdapter, GPUDevice, GPUQueue, GPUBuffer, GPUTexture, GPUTextureView, GPUSampler, GPUShaderModule, GPUBindGroup, GPUBindGroupLayout, GPUPipelineLayout, GPURenderPipeline, GPUComputePipeline, GPUCommandEncoder, GPURenderPassEncoder, GPUComputePassEncoder, GPURenderBundleEncoder, GPUCanvasContext, GPUValidationError, GPUOutOfMemoryError,
+  Object.assign(globalThis, { GPUAdapter, GPUDevice, GPUQueue, GPUBuffer, GPUTexture, GPUTextureView, GPUSampler, GPUShaderModule, GPUBindGroup, GPUBindGroupLayout, GPUPipelineLayout, GPURenderPipeline, GPUComputePipeline, GPUCommandEncoder, GPURenderPassEncoder, GPUComputePassEncoder, GPURenderBundleEncoder, GPUCanvasContext, GPUValidationError, GPUOutOfMemoryError, GPUUncapturedErrorEvent,
     GPUBufferUsage: Object.freeze({ MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 }),
     GPUTextureUsage: Object.freeze({ COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 }),
     GPUShaderStage: Object.freeze({ VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }),

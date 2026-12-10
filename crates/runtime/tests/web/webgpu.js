@@ -54,6 +54,12 @@
   const invalidShader = device.createShaderModule({ code: 'invalid WGSL' });
   if (!(await device.popErrorScope() instanceof GPUValidationError)) throw Error('Missing shader validation error');
   if (!(await invalidShader.getCompilationInfo()).messages.some(m => m.type === 'error')) throw Error('Missing shader diagnostics');
+  const uncaptured = [];
+  device.onuncapturederror = event => uncaptured.push(['property', event.error instanceof GPUValidationError]);
+  device.addEventListener('uncapturederror', event => { uncaptured.push(['listener', event instanceof GPUUncapturedErrorEvent]); event.preventDefault(); });
+  device.createBuffer({ size: 4, usage: 0 });
+  if (!(device instanceof EventTarget) || JSON.stringify(uncaptured) !== '[["property",true],["listener",true]]') throw Error('uncapturederror: ' + JSON.stringify(uncaptured));
+  device.onuncapturederror = null;
   const panicked = error => { if (error.message === 'Host call failed') throw error; };
   const unmappable = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST });
   for (let i = 0; i < 2; i++) { device.pushErrorScope('validation'); await unmappable.mapAsync(GPUMapMode.READ).catch(panicked); await device.popErrorScope(); }
