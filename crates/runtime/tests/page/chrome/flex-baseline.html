@@ -1,0 +1,25 @@
+<!doctype html>
+<body style="margin:0;font:16px Arial">
+<style>.row{display:flex;width:380px;margin-bottom:8px;border:1px solid}</style>
+<div class=row id=a style="align-items:baseline">
+  <span id=a1 style="font-size:32px">Big</span><span id=a2>small</span><span id=a3 style="padding-top:20px">pad</span>
+</div>
+<div class=row id=b style="align-items:last baseline">
+  <div id=b1>one<br>two</div><div id=b2 style="font-size:24px">x</div><div id=b3>a<br>b<br>c</div>
+</div>
+<div class=row id=c style="align-items:baseline;flex-wrap:wrap">
+  <span id=c1 style="width:150px;font-size:28px">wrap1</span><span id=c2 style="width:150px">wrap2</span>
+  <span id=c3 style="width:150px;font-size:10px">wrap3</span><span id=c4 style="width:150px;font-size:22px">wrap4</span>
+</div>
+<div class=row id=d>
+  <span id=d1 style="align-self:baseline;font-size:30px">B</span><span id=d2 style="align-self:center">C</span>
+  <span id=d3 style="align-self:baseline;margin-top:15px">m</span><div id=d4 style="align-self:baseline"><img id=d5 width=20 height=40></div>
+</div>
+<div class=row id=e style="flex-direction:column;align-items:baseline">
+  <span id=e1>col</span><span id=e2 style="font-size:24px">col2</span>
+</div>
+<div class=row id=f style="align-items:baseline">
+  <div id=f1 style="display:flex;flex-direction:column"><span>first</span><span style="font-size:30px">second</span></div>
+  <div id=f2 style="display:grid"><span style="font-size:20px">grid</span></div><input id=f3 value=input><button id=f4>btn</button>
+</div>
+</body>

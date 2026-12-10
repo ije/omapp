@@ -44,10 +44,22 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
       serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main})
     )
   ])];
+  // OMAPP_RENDER_PAGES=<dir> writes the pages of each test to <dir>/<test>/ for scripts/chrome-diff.mjs.
+  let dump = std::env::var_os("OMAPP_RENDER_PAGES").map(|dir| {
+    let test = std::thread::current()
+      .name()
+      .unwrap_or("test")
+      .replace("::", "-");
+    std::path::PathBuf::from(dir).join(test)
+  });
   for (name, html) in pages {
     let doc = omapp_runtime::dom::Document::parse(html);
     assert!(doc.nodes.iter().any(|node| node.tag == "body"), "{name}");
     files.push(serde_json::json!([name, html]));
+    if let Some(dir) = &dump {
+      std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+      std::fs::write(dir.join(name), html).unwrap();
+    }
   }
   let mut command = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
   let token_file = std::env::temp_dir().join(format!("omapp-render-mcp-{}", port.unwrap_or(0)));
