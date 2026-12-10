@@ -97,6 +97,7 @@ fn node_buffer_matches_node() {
         assert.deepStrictEqual(Buffer.copyBytesFrom(new Uint16Array([1,2,3]),1,1),Buffer.from([2,0]));
         const statics=[];for(const key in Buffer)statics.push(key);assert.ok(['from','alloc','isBuffer','byteLength','concat','of','copyBytesFrom'].every(key=>statics.includes(key)),statics.join());
         assert.deepStrictEqual([Buffer.alloc(0),Buffer.alloc(51)].map(b=>__omapp.util.inspect(b).slice(-20)),['<Buffer >',' 00 ... 1 more byte>']);
+        assert.deepStrictEqual([new Buffer('abc').toString(),new Buffer('616263','hex').toString(),new Buffer(3).length,new Buffer([1,2]).join(),new Buffer({type:'Buffer',data:[7]}).join(),new Buffer(new ArrayBuffer(4),1,2).length,code(()=>new Buffer(undefined)).split(' ')[0]],['abc','abc',3,'1,2','7',2,'ERR_INVALID_ARG_TYPE']);
     "##,
   );
 }

@@ -59,6 +59,11 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const scratch = new Uint8Array(32), f32 = new Float32Array(scratch.buffer, 0, 1), f64 = new Float64Array(scratch.buffer, 0, 1), i64 = new BigInt64Array(scratch.buffer, 0, 1), u64 = new BigUint64Array(scratch.buffer, 0, 1);
   const short = text => { if (text.length > 32) return false; for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) return false; return true; };
   class Buffer extends Uint8Array {
+    // The runtime and typed array methods pass a length, a buffer with offset and length, or an array-like.
+    constructor(value, offset, length) {
+      if (typeof value === 'number' || typeof value === 'object' && value !== null && (typeof value.length === 'number' || value instanceof ArrayBuffer || typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) super(value, offset, length);
+      else return Buffer.from(value, offset, length);
+    }
     static from(value, encoding, length) {
       if (typeof value === 'string') {
         encoding = typeof encoding === 'string' && encoding ? encodingOf(encoding) : 'utf8';
