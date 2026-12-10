@@ -48,6 +48,7 @@ pub(crate) struct Input {
   origin: Cell<Option<Point<Pixels>>>,
   dropped: RefCell<Vec<PathBuf>>,
   select: RefCell<Option<Select>>,
+  bubble: RefCell<Option<Bubble>>,
   // Like in Chrome, the wheel events of a scroll go to the node where it began while it stays in the document.
   wheel_target: Cell<Option<WheelTarget>>,
 }
@@ -79,6 +80,7 @@ impl PageView {
       origin: Cell::new(None),
       dropped: RefCell::default(),
       select: RefCell::default(),
+      bubble: RefCell::default(),
       wheel_target: Cell::new(None),
     });
     let page = ViewState::new(id, input.clone(), store);
@@ -307,7 +309,118 @@ impl Pages for Input {
       .get(&self.id)
       .copied();
     let mut guard = self.select.borrow_mut();
-    let select = guard.as_mut()?;
+    let Some(select) = guard.as_mut() else {
+      let bubble = self.bubble.borrow();
+      let Bubble {
+        x,
+        y,
+        tip,
+        up,
+        lines,
+      } = bubble.as_ref()?;
+      let (up, tip) = (*up, *tip);
+      let gray = renderer::Color::hex(0x888888ff);
+      // The arrow paints over the top or bottom border of the box, so it looks open into the box.
+      let arrow = renderer::canvas(
+        |_, _| (),
+        move |bounds, _, window| {
+          let tip = bounds.left() + px(tip);
+          for row in 0..9 {
+            let y = if up {
+              bounds.bottom() - px(row as f32 + 1.)
+            } else {
+              bounds.top() + px(row as f32)
+            };
+            let half = px(row.min(8) as f32 + 1.);
+            if row < 8 {
+              window.draw_rect(
+                Rect::new(point(tip - half, y), size(half * 2., px(1.))),
+                gray,
+              );
+            }
+            if row > 0 {
+              let half = half - px(if row < 8 { 1.5 } else { 2. });
+              window.draw_rect(
+                Rect::new(point(tip - half, y), size(half * 2., px(1.))),
+                renderer::Color::WHITE,
+              );
+            }
+          }
+        },
+      )
+      .absolute()
+      .left_0()
+      .w_full()
+      .h(px(9.));
+      let icon = renderer::canvas(
+        |_, _| (),
+        |bounds, _, window| {
+          let at = |x: f32, y: f32, h: f32| {
+            Rect::new(bounds.origin + point(px(x), px(y)), size(px(3.), px(h)))
+          };
+          window.draw_box(
+            bounds,
+            px(2.),
+            renderer::Color::hex(0xff8c00ff),
+            renderer::Border::default(),
+          );
+          window.draw_rect(at(10., 5., 7.), renderer::Color::WHITE);
+          window.draw_rect(at(10., 15., 3.), renderer::Color::WHITE);
+        },
+      )
+      .size(px(23.))
+      .flex_shrink_0();
+      let mut text = renderer::node()
+        .flex()
+        .flex_col()
+        .child(renderer::text(lines[0].clone(), None));
+      if !lines[1].is_empty() {
+        text = text.child(
+          renderer::text(lines[1].clone(), None)
+            .text_size(px(13.))
+            .line_height(px(17.))
+            .text_color(renderer::Color::hex(0x444444ff)),
+        );
+      }
+      let mut card = renderer::node()
+        .flex()
+        .gap_x(px(10.))
+        .pt(px(8.))
+        .pr(px(8.))
+        .pb(px(8.))
+        .pl(px(8.))
+        .bg(renderer::Color::WHITE)
+        .border(px(1.))
+        .border_color(gray)
+        .font_family("system-ui")
+        .text_size(px(14.))
+        .line_height(px(23.))
+        .text_color(renderer::Color::BLACK)
+        .whitespace_nowrap()
+        .child(icon)
+        .child(text);
+      let style = card.style();
+      style.corner_radii = renderer::Corners::all(renderer::Length::Px(px(4.))).into();
+      style.box_shadow = vec![renderer::BoxShadow {
+        color: renderer::Color::BLACK.fade(0.3),
+        offset: point(px(2.), px(2.)),
+        blur_radius: px(2.),
+        spread_radius: px(0.),
+        inset: false,
+      }];
+      let arrow = if up {
+        arrow.bottom(px(0.))
+      } else {
+        arrow.top_0()
+      };
+      let node = renderer::node()
+        .absolute()
+        .left(px(*x))
+        .top(px(*y))
+        .child(card)
+        .child(arrow);
+      return Some(if up { node.pb(px(8.)) } else { node.pt(px(8.)) });
+    };
     let [x, y, width, height] = select.at;
     // The list goes below the select, or above it when there is more room there, with as many rows as fit.
     let below = port.map_or(f32::MAX, |port| port[1]) - y - height;
@@ -1209,6 +1322,68 @@ pub(crate) fn open_select(page: u64, popup: &serde_json::Value) {
     select.go(index as isize, 1);
   }
   input.select.replace(Some(select));
+  input.repaint(None);
+}
+
+// The validation message of a form control. It goes below the control, or above it when there is no room below, as
+// in Chrome.
+struct Bubble {
+  x: f32,
+  y: f32,
+  tip: f32,
+  up: bool,
+  lines: [String; 2],
+}
+
+pub(crate) fn show_bubble(page: u64, bubble: &serde_json::Value) {
+  let Some(input) = VIEWS.with_borrow(|views| views.get(&page)?.1.upgrade()) else {
+    return;
+  };
+  let shown = (!bubble.is_null())
+    .then(|| {
+      let store = input.store.try_borrow().ok()?;
+      let port = store.viewports.get(&page)?;
+      let fonts = &store.pages.get(&page)?.state.fonts;
+      let system = fonts.system.as_ref()?;
+      let lines = ["message", "title"].map(|name| bubble[name].as_str().unwrap_or("").to_owned());
+      let width = |text: &str, font| {
+        f32::from(
+          crate::render::raster::canvas::text::line(system, &fonts.aliases, font, text, [0.; 2])
+            .0
+            .width,
+        )
+      };
+      let width = 1.
+        + 8.
+        + 23.
+        + 10.
+        + width(&lines[0], "14px system-ui").max(width(&lines[1], "13px system-ui"))
+        + 9.;
+      let height = 49. + if lines[1].is_empty() { 0. } else { 17. };
+      let [left, top, wide, tall] =
+        ["x", "y", "width", "height"].map(|name| bubble[name].as_f64().unwrap_or(0.) as f32);
+      // Chrome places it by the pixels that the control covers.
+      let (left, top, wide, tall) = (
+        left.floor(),
+        top.floor(),
+        (left + wide).ceil() - left.floor(),
+        (top + tall).ceil() - top.floor(),
+      );
+      let x = (left + wide / 2. - width / 2.)
+        .min(port[0] - width)
+        .max(0.)
+        .round();
+      let up = top + tall + height > port[1] && top >= height;
+      Some(Bubble {
+        x,
+        y: if up { top - height } else { top + tall },
+        tip: (left + 14.5).max(x + 17.5).min(x + width - 17.5) - x,
+        up,
+        lines,
+      })
+    })
+    .flatten();
+  input.bubble.replace(shown);
   input.repaint(None);
 }
 

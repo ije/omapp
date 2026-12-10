@@ -680,6 +680,19 @@ pub(super) fn dispatch(
       link.event("file-picker", id, Some(picker), "omapp:file-picker");
     }
     Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.validationBubble") = (role, op) {
+    let bubble = &values[0];
+    anyhow::ensure!(
+      bubble.is_null()
+        || ["x", "y", "width", "height"]
+          .iter()
+          .all(|name| bubble[name].is_number())
+          && bubble["message"].is_string()
+          && bubble["title"].is_string(),
+      "Invalid validation bubble"
+    );
+    crate::desktop::show_bubble(id, bubble);
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.selectPopup") = (role, op) {
     let popup = &values[0];
     anyhow::ensure!(

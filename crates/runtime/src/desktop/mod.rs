@@ -8,6 +8,7 @@ mod tests;
 mod view;
 #[cfg(not(target_os = "macos"))]
 pub(crate) use view::open_select;
+pub(crate) use view::show_bubble;
 
 use crate::bundle::Feature;
 use crate::host::link::{Link, PageQueue, ToMain, ToPage};

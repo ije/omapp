@@ -1587,3 +1587,32 @@ fn hosts_that_delegate_focus_give_it_to_their_first_focusable_element() {
     "#,
   );
 }
+
+#[test]
+fn forms_submit_to_their_action_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        document.body.innerHTML = '<form id=f action="next.html?keep=1#h"><input name=a value="x y"><input name=r required><button id=b name=btn value=v formaction="other.html">go</button></form>';
+        const f = document.getElementById('f'), b = document.getElementById('b'), log = [], went = [];
+        location.assign = url => went.push(url.split('/').pop());
+        f.addEventListener('submit', e => log.push('submit:' + e.submitter?.id));
+        f.addEventListener('formdata', e => log.push('formdata:' + [...e.formData].join('|')));
+        f.addEventListener('invalid', e => log.push('invalid:' + e.target.name), true);
+        f.submit();
+        f.requestSubmit(b);
+        log.push('focus:' + document.activeElement.name);
+        f.r.value = 'z';
+        f.requestSubmit(b);
+        same(log, ['formdata:a,x y|r,', 'invalid:r', 'focus:r', 'submit:b', 'formdata:a,x y|r,z|btn,v'], 'events');
+        same(went, [], 'navigation waits for a task');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        same(went, ['other.html?a=x+y&r=z&btn=v'], 'the last submission navigates');
+        f.method = 'post'; f.addEventListener('submit', e => e.preventDefault(), { once: true });
+        f.requestSubmit();
+        f.submit();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        same(went.at(-1), 'next.html?keep=1#h', 'post keeps the action URL');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}

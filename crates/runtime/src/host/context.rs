@@ -1623,6 +1623,22 @@ mod tests {
     };
     assert!(!popup(serde_json::json!([["a", "0);evil("]])));
     assert!(popup(serde_json::json!([["a", 1], null])));
+    let bubble = |bubble| {
+      dispatch(
+        &binding,
+        page.engine.ptr(),
+        "dom.validationBubble",
+        serde_json::json!([bubble]),
+      )
+      .is_ok()
+    };
+    assert!(!bubble(
+      serde_json::json!({"x":0,"y":0,"width":9,"height":9,"message":1,"title":""})
+    ));
+    assert!(bubble(
+      serde_json::json!({"x":0,"y":0,"width":9,"height":9,"message":"m","title":""})
+    ));
+    assert!(bubble(serde_json::Value::Null));
     for op in ["node.poll", "child.spawn", "pty.spawn"] {
       let error = dispatch(&binding, page.engine.ptr(), op, serde_json::json!([])).unwrap_err();
       assert!(

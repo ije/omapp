@@ -495,9 +495,30 @@ class ElementInternals {
   reportValidity() {
     if (this.checkValidity()) return true;
     this._node.focus();
+    showValidation(this._node);
     return false;
   }
 }
+// As in Chrome, the message hides after some seconds or at the next key, press, wheel or focus change.
+let hideBubble = null;
+const showValidation = control => {
+  hideBubble?.();
+  const message = (control._internals ?? control).validationMessage;
+  if (!message || !control.isConnected) return;
+  const rect = control.getBoundingClientRect(),
+    title = !control._internals && control.validity.patternMismatch ? control.title : '',
+    events = ['keydown', 'pointerdown', 'wheel', 'focusin', 'blur'],
+    hide = () => {
+      hideBubble = null;
+      clearTimeout(timer);
+      for (const type of events) removeEventListener(type, hide, true);
+      call('dom.validationBubble', null);
+    },
+    timer = setTimeout(hide, Math.max(5000, (message.length + title.length) * 50));
+  for (const type of events) addEventListener(type, hide, true);
+  hideBubble = hide;
+  call('dom.validationBubble', { x: rect.x, y: rect.y, width: rect.width, height: rect.height, message, title });
+};
 const face = internals => {
   if (!internals._node._face)
     throw new DOMException('The element is not form-associated', 'NotSupportedError');
@@ -531,6 +552,7 @@ const constraints = {
   reportValidity() {
     if (this.checkValidity()) return true;
     this.focus();
+    showValidation(this);
     return false;
   },
   get form() {
@@ -1109,28 +1131,52 @@ const controlsOf = form => {
   }
   return result;
 };
-const submitForm = (form, submitter) => {
-  if (form._submitting || !form.isConnected) return;
-  for (const control of controlsOf(form))
-    if (/^(input|select|textarea)$/.test(control.localName)) interacted(control);
-  if (!form.noValidate && !submitter?.formNoValidate) {
-    const invalid = controlsOf(form).filter(
-      control => !((control._internals ?? control).checkValidity?.() ?? true)
-    );
-    if (invalid.length) {
-      invalid[0].focus();
-      return;
+// `direct` is a call of `form.submit()`: no validation and no `submit` event, as in browsers.
+const submitForm = (form, submitter, direct) => {
+  if (form._building || !form.isConnected) return;
+  if (!direct) {
+    if (form._submitting) return;
+    for (const control of controlsOf(form))
+      if (/^(input|select|textarea)$/.test(control.localName)) interacted(control);
+    if (!form.noValidate && !submitter?.formNoValidate) {
+      const invalid = controlsOf(form).filter(
+        control => !((control._internals ?? control).checkValidity?.() ?? true)
+      );
+      if (invalid.length) {
+        invalid[0].focus();
+        showValidation(invalid[0]);
+        return;
+      }
     }
+    form._submitting = true;
+    let allowed;
+    try {
+      allowed = dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }));
+    } finally {
+      form._submitting = false;
+    }
+    if (!allowed || !form.isConnected) return;
   }
-  form._submitting = true;
-  let allowed;
-  try {
-    allowed = dispatch(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }));
-  } finally {
-    form._submitting = false;
-  }
-  if (allowed && (submitter?.getAttribute('formmethod') ?? form.method) === 'dialog')
+  const from = name => (submitter?.hasAttribute('form' + name) ? submitter : null),
+    method = from('method')?.formMethod ?? form.method;
+  if (method === 'dialog') {
     form.closest('dialog')?.close(submitter?.value);
+    return;
+  }
+  const data = new FormData(form, submitter),
+    url = new URL(from('action')?.formAction ?? form.action),
+    target = from('target')?.formTarget ?? form.target;
+  if (url.protocol === 'javascript:' || !form.isConnected) return;
+  // Warning: pages load only from app files, so a POST goes to the action URL with no body.
+  if (method === 'get')
+    url.search = new URLSearchParams(
+      [...data].map(([name, value]) => [name, typeof value === 'string' ? value : value.name])
+    );
+  // As in browsers, the navigation runs in a later task, and a newer submission of the form replaces it.
+  clearTimeout(form._planned);
+  form._planned = setTimeout(() =>
+    /^(_self|_top|_parent)?$/i.test(target) ? location.assign(url.href) : openWindow(url.href, target)
+  );
 };
 class HTMLFormElement extends HTMLElement {
   get elements() {
@@ -1211,7 +1257,7 @@ class HTMLFormElement extends HTMLElement {
     this.setAttribute('target', value);
   }
   submit() {
-    if (this.method === 'dialog') this.closest('dialog')?.close();
+    submitForm(this, null, true);
   }
   requestSubmit(submitter = null) {
     if (
@@ -1270,7 +1316,10 @@ class HTMLFormElement extends HTMLElement {
     const invalid = controlsOf(this).filter(
       control => !((control._internals ?? control).checkValidity?.() ?? true)
     );
-    invalid[0]?.focus();
+    if (invalid[0]) {
+      invalid[0].focus();
+      showValidation(invalid[0]);
+    }
     return !invalid.length;
   }
   _entries(submitter, data) {
