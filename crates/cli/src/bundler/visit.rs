@@ -1479,16 +1479,23 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         && self.builder.realm == Realm::Main
         && let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
         && member.property.name == "loadFile"
-        && let Some(Argument::StringLiteral(specifier)) = call.arguments.first()
-        && let Some(path) = specifier.value.as_str()
-        && (path.ends_with(".html") || path.ends_with(".htm"))
-        && !path.contains(':')
-        && !Path::new(path).is_absolute()
-        && let Ok(target) = self.builder.shared.root.join(path).canonicalize()
+        && let Some(argument) = call.arguments.first().and_then(Argument::as_expression)
+        && let Some(path) = match argument {
+          Expression::StringLiteral(specifier) => specifier
+            .value
+            .as_str()
+            .filter(|path| !path.contains(':') && !Path::new(path).is_absolute())
+            .map(|path| self.builder.shared.root.join(path)),
+          _ => self.local_path(argument),
+        }
+        && path
+          .extension()
+          .is_some_and(|extension| extension == "html" || extension == "htm")
+        && let Ok(target) = path.canonicalize()
       {
-        let literal = specifier.span;
+        let span = argument.span();
         let value = self.page(target)?;
-        call.arguments[0] = Expression::new_string_literal(literal, value, None, &self.ast).into();
+        call.arguments[0] = Expression::new_string_literal(span, value, None, &self.ast).into();
         walk_mut::walk_expression(self, expression);
         return Ok(());
       }

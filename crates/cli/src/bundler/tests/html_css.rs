@@ -490,6 +490,38 @@ fn load_file_literals_bundle_plain_electron_pages() {
 }
 
 #[test]
+fn load_file_paths_from_dirname_bundle_the_page() {
+  for production in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("src/main");
+    let renderer = dir.path().join("src/renderer");
+    fs::create_dir_all(&main).unwrap();
+    fs::create_dir_all(&renderer).unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    fs::write(renderer.join("page.js"), "document.title = 'ran';").unwrap();
+    fs::write(
+      renderer.join("index.html"),
+      "<script src='./page.js'></script>",
+    )
+    .unwrap();
+    fs::write(main.join("about.html"), "<p>about</p>").unwrap();
+    let entry = main.join("main.js");
+    fs::write(&entry, "import path, {join} from 'node:path'; import {app, BrowserWindow} from 'electron'; const page = join(__dirname, '../renderer/index.html'); app.whenReady().then(() => { new BrowserWindow().loadFile(page); new BrowserWindow().loadFile(path.join(import.meta.dirname, 'about.html')); });").unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let app = omapp_runtime::jsc::script_source(&files, false);
+    let pages: Vec<_> = files
+      .keys()
+      .filter(|name| name.ends_with(".html"))
+      .collect();
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    for page in pages {
+      assert!(app.contains(&format!("omapp:///{page}")), "{page}");
+    }
+    assert!(files.values().any(|page| page.contains("omapp:///script-")));
+  }
+}
+
+#[test]
 fn resolved_html_survives_relocation() {
   for production in [false, true] {
     let dir = tempfile::tempdir().unwrap();

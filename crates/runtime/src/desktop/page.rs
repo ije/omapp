@@ -277,11 +277,17 @@ impl Desktop {
           Some("preload") => "preload",
           _ => return None,
         };
-        let Some(name) = n
-          .attrs
-          .get("src")
-          .and_then(|src| src.strip_prefix("omapp:///"))
-        else {
+        let src = n.attrs.get("src");
+        let Some(name) = src.and_then(|src| src.strip_prefix("omapp:///")) else {
+          if let Some(src) = src {
+            // The build bundles the scripts of `omapp:` pages, and remote pages need no warning.
+            if location.starts_with("file:") {
+              eprintln!(
+                "omapp: warning: the script {src} of {location} is not in the bundle, so it does not run. Load the page with a path that the build can read."
+              );
+            }
+            return None;
+          }
           let text = doc.text(id);
           return (!text.is_empty()).then_some((kind, Cow::Owned(text), "omapp:page"));
         };
