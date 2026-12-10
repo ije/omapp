@@ -40,6 +40,25 @@ pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
       debug(ctx)?;
       breakpoint(ctx, args)?
     }
+    "watch" | "unwatch" => {
+      let ctx = target(args)?;
+      debug(ctx)?;
+      let expression = args["expression"].as_str();
+      ensure!(
+        action == "unwatch" || expression.is_some(),
+        "Expected an expression"
+      );
+      STATE
+        .with_borrow_mut(|state| {
+          let watches = &mut state.sessions.get_mut(&ctx)?.watches;
+          match expression {
+            Some(expression) if action == "watch" => watches.push(expression.into()),
+            _ => watches.retain(|watch| expression.is_some_and(|expression| expression != watch)),
+          }
+          Some(format!("Watching {} expression(s).", watches.len()))
+        })
+        .context("No debugger session")?
+    }
     "clear" => {
       let ctx = target(args)?;
       debug(ctx)?;
@@ -72,7 +91,15 @@ fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
   let url = args["url"].as_str().context("Expected a url")?;
   let line = args["line"].as_u64().context("Expected a line")?.max(1) as u32 - 1;
   let column = args["column"].as_u64().unwrap_or(1).max(1) as u32 - 1;
-  let options = json!({"condition": args["condition"].as_str().unwrap_or("")});
+  // A logpoint is a condition that logs and is always false, as in Chrome.
+  let condition = match (args["condition"].as_str(), args["log"].as_str()) {
+    (condition, Some(log)) => format!(
+      "({}\n)&&(console.log({log}\n),false)",
+      condition.unwrap_or("true")
+    ),
+    (condition, None) => condition.unwrap_or("").into(),
+  };
+  let options = json!({"condition": condition});
   let wanted = url
     .strip_prefix("file://")
     .unwrap_or(url)
@@ -193,6 +220,38 @@ pub(super) fn state(args: &Value) -> Result<Value> {
   let frame = frames
     .get(args["frame"].as_u64().unwrap_or(0) as usize)
     .context("No such call frame")?;
+  let watches = STATE.with_borrow(|state| {
+    state
+      .sessions
+      .get(&ctx)
+      .map(|session| session.watches.clone())
+  });
+  if let Some(watches) = watches.filter(|watches| !watches.is_empty()) {
+    text += "\nWatch:";
+    for expression in watches {
+      let value = request(
+        ctx,
+        "Debugger.evaluateOnCallFrame",
+        json!({"callFrameId": frame["callFrameId"], "expression": expression, "objectGroup": "mcp", "generatePreview": true}),
+      )
+      .map(|response| {
+        let value = short(&response["result"]);
+        match response["wasThrown"] == true {
+          true => format!("Uncaught {value}"),
+          false => value,
+        }
+      });
+      text += &format!(
+        "\n  {expression} = {}",
+        value.unwrap_or_else(|error| format!("{error:#}"))
+      );
+    }
+    let _ = request(
+      ctx,
+      "Runtime.releaseObjectGroup",
+      json!({"objectGroup": "mcp"}),
+    );
+  }
   for scope in frame["scopeChain"].as_array().into_iter().flatten() {
     let kind = scope["type"].as_str().unwrap_or("scope");
     let Some(id) = scope["object"]["objectId"]

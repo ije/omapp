@@ -46,7 +46,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |
 | `memory` | Process memory, JavaScript heap, DOM nodes. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
 | `profile` | JavaScript samples of the main process and all windows, frame times, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open |
-| `debugger` | Breakpoints, pause, step, call stack and variables |
+| `debugger` | Breakpoints, logpoints, pause, step, call stack, variables and watch expressions |
 
 ## Debug with breakpoints
 
@@ -54,5 +54,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 2. Make the code run, for example `curl -s $D/input -d '{"action":"click","selector":"#save","window":1}'`. A call that hits the breakpoint answers `The app paused in the debugger at ...`.
 3. Read the call stack and variables: `curl -s $D/debugger -d '{"action":"state"}'`. `evaluate` runs in the paused frame.
 4. Continue with `step_over`, `step_into`, `step_out` or `resume`.
+
+A logpoint logs without a pause: add `"log":"'x is', x"` to `break`, and read the messages with `console`. `{"action":"watch","expression":"items.length"}` adds an expression that `state` shows for the selected frame. `unwatch` removes one `expression`, or all.
 
 While the app is paused, its windows do not draw, and `windows`, `screenshot`, `input` and `memory` fail. Resume before you use them. Remove breakpoints with `{"action":"clear"}`.

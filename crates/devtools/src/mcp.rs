@@ -87,6 +87,7 @@ struct Script {
 struct Session {
   scripts: HashMap<String, Script>,
   breakpoints: Vec<(String, String)>,
+  watches: Vec<String>,
   debugging: bool,
 }
 
@@ -894,14 +895,16 @@ const TOOLS: &str = r#"[
     "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
     "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
   }}},
-  {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line), clear (remove breakpoint id, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
+  {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line, or a logpoint with log), clear (remove breakpoint id, or all), watch (add an expression that state shows in the selected frame), unwatch (remove expression, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},
     "preload": {"type": "boolean", "description": "Use the preload context of the window."},
-    "action": {"type": "string", "enum": ["break", "clear", "pause", "resume", "step_over", "step_into", "step_out", "state", "exceptions"]},
+    "action": {"type": "string", "enum": ["break", "clear", "watch", "unwatch", "pause", "resume", "step_over", "step_into", "step_out", "state", "exceptions"]},
     "url": {"type": "string", "description": "Source file path or script URL."},
     "line": {"type": "integer"},
     "column": {"type": "integer"},
     "condition": {"type": "string", "description": "JavaScript condition for the breakpoint."},
+    "log": {"type": "string", "description": "Makes a logpoint: the arguments of a console.log call, like `'x is', x`, which runs there without a pause."},
+    "expression": {"type": "string", "description": "Expression for watch and unwatch."},
     "id": {"type": "string", "description": "Breakpoint id for clear."},
     "frame": {"type": "integer", "description": "Call frame whose variables `state` lists. Default 0."},
     "state": {"type": "string", "enum": ["none", "uncaught", "all"]}

@@ -68,6 +68,39 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        let text = await tool('debugger', { action: 'break', url: 'omapp:page', line: 4, log: "'doubled', doubled" });
+        if (!text.startsWith('Breakpoint')) fail('logpoint: ' + text);
+        if (await run('work(5)') !== 11) fail('the logpoint paused');
+        for (let n = 0; n < 20 && !(text = await tool('console', {})).includes('doubled 10'); n++) await wait(50);
+        if (!text.includes('doubled 10')) fail('logpoint message: ' + text);
+        await tool('debugger', { action: 'clear' });
+        await tool('debugger', { action: 'break', url: 'omapp:page', line: 4 });
+        text = await tool('debugger', { action: 'watch', expression: 'doubled * 10' });
+        if (text !== 'Watching 1 expression(s).') fail('watch: ' + text);
+        const result = run('work(3)');
+        for (let n = 0; n < 40 && !(text = await tool('debugger', { action: 'state' })).startsWith('Paused'); n++) await wait(50);
+        if (!text.includes('\nWatch:\n  doubled * 10 = 60')) fail('state: ' + text);
+        await tool('debugger', { action: 'unwatch' });
+        if ((await tool('debugger', { action: 'state' })).includes('Watch:')) fail('unwatch');
+        await tool('debugger', { action: 'clear' });
+        await tool('debugger', { action: 'resume' });
+        if (await result !== 7) fail('result: ' + await result);
+        "#,
+    &[(
+      "page.html",
+      "<body><script>\nglobalThis.work = n => {\n  const doubled = n * 2;\n  return doubled + 1;\n};\n</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_writes_call_trees() {
   let folder = std::env::temp_dir().join(format!("omapp-cpuprofile-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&folder);
