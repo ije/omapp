@@ -43,33 +43,87 @@ fn run_cli() -> Result<i32> {
     .map(|arg| arg.to_string_lossy().into_owned())
     .peekable();
   let command = args.next().unwrap_or_else(|| "--help".into());
-  if matches!(command.as_str(), "--help" | "-h")
-    || matches!(command.as_str(), "run" | "build")
-      && args
-        .peek()
-        .is_some_and(|arg| matches!(arg.as_str(), "--help" | "-h"))
-  {
-    println!(
-      "omapp {}\n\nThe npm package also installs this command as oma.\n\nomapp run [entry] [--watch|-W] [--devtools|-D] [--enable-devtools-mcp] [--devtools-mcp-port <port>] [--] [app arguments]\nomapp build [entry] [--out-dir <directory>] [--platform <macos|linux|windows>] [--arch <x64|arm64>] [--aot] [--sourcemap]\nomapp skill\n\nRun and build default to main in package.json, then index.ts, index.mts, index.mjs or index.js. Watching is off by default. Apps with type rust use Cargo for their main executable.\nOther arguments after the entry, and all arguments after --, go to the app in process.argv.\n--watch, -W       Restart when main code changes, and reload pages when only page code changes.\n--devtools, -D    Open Developer Tools.\n--enable-devtools-mcp       Serve devtools to agents at the printed URL, http://127.0.0.1:<port>/<token>, over plain HTTP and MCP (<URL>/mcp).\n--devtools-mcp-port <port>  Port of the devtools server. Default 19876, 0 picks a free port.\nCmd+Alt+I, F12    Show or hide Developer Tools. As in Chrome, Cmd+Alt+J opens the console and Cmd+Shift+C picks an element. Ctrl+Shift+I, J and C on Windows and Linux.\nCmd+Alt+F         Show or hide the FPS HUD of a window. Ctrl+Alt+F on Windows and Linux.\n--aot             Compile the app's modules to native code in app.dylib (macOS arm64) or app.so (Linux). Ignored with the jsExecute or httpImport feature.\n--sourcemap       Write a source map for each script of the app, like app.js.map, to the output directory.\nomapp skill        Print the agent skill that explains the devtools server.\n\nPlatform and architecture default to this machine. Explicit targets use dist/<platform>-<arch>.\nSet OMAPP_RUNTIME to a matching runtime executable.\nBun JavaScriptCore is bundled with every app. Set OMAPP_JSC_LIBRARY to a matching shared library.",
-      env!("CARGO_PKG_VERSION")
-    );
-    return Ok(0);
-  }
+  let help = match command.as_str() {
+    "run" => "Usage: omapp run [entry] [options] [--] [app arguments]
+
+Run the app in development. The entry is a file or a folder. For a folder, or with no entry,
+the entry is main in package.json, else index.ts, index.mts, index.mjs or index.js.
+Apps with type rust in package.json use Cargo for their main executable.
+Other arguments after the entry, and all arguments after --, go to the app in process.argv.
+
+Options:
+  -W, --watch                 Restart when main code changes, and reload pages when only page code changes.
+  -D, --devtools              Open Developer Tools.
+  --enable-devtools-mcp       Serve devtools to agents at the printed URL, http://127.0.0.1:<port>/<token>,
+                              over plain HTTP and MCP (<URL>/mcp).
+  --devtools-mcp-port <port>  Port of the devtools server. Default 19876, 0 picks a free port.
+  -h, --help                  Show this help.
+
+Keys:
+  Cmd+Alt+I, F12  Show or hide Developer Tools. Cmd+Alt+J opens the console and Cmd+Shift+C picks an element.
+                  Ctrl+Shift+I, J and C on Windows and Linux.
+  Cmd+Alt+F       Show or hide the FPS HUD of a window. Ctrl+Alt+F on Windows and Linux.
+
+Environment:
+  OMAPP_RUNTIME      A runtime executable to use.
+  OMAPP_JSC_LIBRARY  A JavaScriptCore library to use.",
+    "build" => "Usage: omapp build [entry] [options]
+
+Build the app for distribution. The entry is found as for omapp run.
+Bun JavaScriptCore is bundled with every app.
+
+Options:
+  --out-dir <directory>             Output directory. Default dist, or dist/<platform>-<arch> for an explicit target.
+  --platform <macos|linux|windows>  Target platform. Default this machine.
+  --arch <x64|arm64>                Target architecture. Default this machine.
+  --aot                             Compile the modules to native code in app.dylib (macOS arm64) or app.so (Linux).
+                                    Ignored with the jsExecute or httpImport feature.
+  --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
+  -h, --help                        Show this help.
+
+Environment:
+  OMAPP_RUNTIME      A runtime executable for the target. Needed for another platform.
+  OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.",
+    "skill" => "Usage: omapp skill
+
+Print the agent skill that explains the devtools server.",
+    "--help" | "-h" => {
+      println!(
+        "omapp {}
+
+Usage: omapp <command> [options]
+
+Commands:
+  run [entry]    Run an app in development.
+  build [entry]  Build an app for distribution.
+  skill          Print the agent skill that explains the devtools server.
+
+Run omapp <command> --help for the options of a command.
+The npm package also installs this command as oma.",
+        env!("CARGO_PKG_VERSION")
+      );
+      return Ok(0);
+    }
+    "--version" => {
+      println!("{}", env!("CARGO_PKG_VERSION"));
+      return Ok(0);
+    }
+    _ => bail!("Unknown command: {command}"),
+  };
   if command == "skill" {
-    print!(
-      "{}",
-      include_str!("../../../skills/omapp-devtools/SKILL.md")
-    );
+    if args
+      .next()
+      .is_some_and(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+      println!("{help}");
+    } else {
+      print!(
+        "{}",
+        include_str!("../../../skills/omapp-devtools/SKILL.md")
+      );
+    }
     return Ok(0);
   }
-  if command == "--version" {
-    println!("{}", env!("CARGO_PKG_VERSION"));
-    return Ok(0);
-  }
-  ensure!(
-    matches!(command.as_str(), "run" | "build"),
-    "Unknown command: {command}"
-  );
   let mut entry = None;
   let mut out = None;
   let host = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
@@ -84,6 +138,10 @@ fn run_cli() -> Result<i32> {
   let mut app_args = Vec::new();
   while let Some(arg) = args.next() {
     match arg.as_str() {
+      "--help" | "-h" => {
+        println!("{help}");
+        return Ok(0);
+      }
       "--" if command == "run" => {
         app_args.extend(args.by_ref());
         break;

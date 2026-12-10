@@ -4,12 +4,12 @@ use std::process::Command;
 fn reports_defaults_and_rejects_invalid_arguments() {
   let directory = tempfile::tempdir().unwrap();
   for (args, expected) in [
-    (
-      vec!["--help"],
-      "omapp run [entry] [--watch|-W] [--devtools|-D]",
-    ),
-    (vec!["run", "--help"], "Watching is off by default"),
-    (vec!["build", "--help"], "omapp build [entry]"),
+    (vec!["--help"], "Usage: omapp <command> [options]"),
+    (vec!["run", "--help"], "-W, --watch"),
+    (vec!["run", "index.js", "-h"], "--devtools-mcp-port <port>"),
+    (vec!["build", "--help"], "--out-dir <directory>"),
+    (vec!["build", "--aot", "--help"], "--sourcemap"),
+    (vec!["skill", "--help"], "Usage: omapp skill"),
     (vec!["run"], "No entry found"),
     (vec!["build"], "No entry found"),
     (vec!["dev"], "Unknown command: dev"),
@@ -41,7 +41,7 @@ fn reports_defaults_and_rejects_invalid_arguments() {
     assert!(!text.contains("omapp check"));
     assert_eq!(
       output.status.success(),
-      args.contains(&"--help") && args[0] != "check"
+      (args.contains(&"--help") || args.contains(&"-h")) && args[0] != "check"
     );
   }
 }
