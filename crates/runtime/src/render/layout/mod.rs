@@ -186,6 +186,7 @@ impl Layout {
 
   // A node left the page and waits for a GC: its layout data can go.
   pub(crate) fn forget_removed(&mut self, id: usize) {
+    self.cull.widths.remove(&id);
     self.cull.spaced.remove(&id);
     self.cull.woke.remove(&id);
     self.measurements.shown.remove(&id);
