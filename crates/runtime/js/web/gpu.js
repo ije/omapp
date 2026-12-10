@@ -121,62 +121,111 @@
     getBindGroupLayout(index) { return new GPUBindGroupLayout(this._device, this._device._call('getBindGroupLayout', [this, index])); }
   }
   class GPUComputePipeline extends GPURenderPipeline {}
+  // Commands go to native code as u32 words. Pass descriptors and copies are JSON values in `side`, and the word
+  // stream names them by index. The opcodes match `submit` in crates/webgpu/src/lib.rs.
+  const bits = new Float32Array(1), word = new Uint32Array(bits.buffer), float = value => (bits[0] = value, word[0]);
+  const NONE = 0xffffffff, HIGH = 2 ** 32;
+  // A new stream starts as large as the largest one so far, so a frame doesn't grow it again.
+  let capacity = 256;
   class GPUCommands {
-    constructor(device, desc = {}) { this._device = device; this.label = desc.label ?? ''; this._commands = []; this._refs = []; this._ended = false; }
-    _record(name, args) {
-      if (this._ended || this._pass) throw new Error('GPU encoder is not open');
-      const item = [name];
-      for (let i = 0; i < args.length; i++) item.push(wire(args[i], this._refs));
-      this._commands.push(item);
+    constructor(device, desc = {}, stream) {
+      this._device = device; this.label = desc.label ?? ''; this._refs = []; this._ended = false;
+      this._stream = stream ?? { words: new Uint32Array(capacity), length: 0, side: [] };
     }
+    // Writes the first `count` of the seven words.
+    _put(count, op, a, b, c, d, e, f) {
+      if (this._ended || this._pass) throw new Error('GPU encoder is not open');
+      const stream = this._stream;
+      if (stream.length + 7 > stream.words.length) { const words = new Uint32Array(capacity = stream.words.length * 2); words.set(stream.words); stream.words = words; }
+      const w = stream.words, i = stream.length;
+      w[i] = op; w[i + 1] = a; w[i + 2] = b; w[i + 3] = c; w[i + 4] = d; w[i + 5] = e; w[i + 6] = f;
+      stream.length = i + count;
+    }
+    _id(object) {
+      const id = objects.get(object);
+      // The stream has 32 bits for an ID.
+      if (id === undefined || id > NONE) throw new TypeError('Expected a GPU object');
+      this._refs.push(object);
+      return id ?? 0;
+    }
+    _side(op, value) { this._put(2, op, this._stream.side.push(wire(value, this._refs)) - 1); }
+    _text(op, text) {
+      text = String(text);
+      this._put(2, op, text.length);
+      for (let i = 0; i < text.length; i += 7) this._put(Math.min(7, text.length - i), text.charCodeAt(i), text.charCodeAt(i + 1), text.charCodeAt(i + 2), text.charCodeAt(i + 3), text.charCodeAt(i + 4), text.charCodeAt(i + 5), text.charCodeAt(i + 6));
+    }
+    pushDebugGroup(label) { this._text(24, label); }
+    popDebugGroup() { this._put(1, 25); }
+    insertDebugMarker(label) { this._text(26, label); }
+  }
+  class GPUBindingCommands extends GPUCommands {
+    setPipeline(pipeline) { this._put(2, 10, this._id(pipeline)); }
     setBindGroup(index, group, offsets = [], start = 0, length = offsets.length - start) {
-      this._record('setBindGroup', [index, group, Array.from(offsets).slice(start, start + length)]);
+      if (start < 0 || length < 0 || start + length > offsets.length) throw new RangeError('Invalid dynamic offsets');
+      this._put(4, 11, index, group === null ? 0 : this._id(group), length);
+      for (let i = start; i < start + length; i += 7) this._put(Math.min(7, start + length - i), offsets[i], offsets[i + 1], offsets[i + 2], offsets[i + 3], offsets[i + 4], offsets[i + 5], offsets[i + 6]);
     }
   }
-  class GPURenderPassEncoder extends GPUCommands {
-    end() { if (this._ended) throw new Error('Render pass has ended'); this._ended = true; this._parent._pass = null; }
+  class GPURenderCommands extends GPUBindingCommands {
+    // The whole buffer takes 3 words, and a range 7, with the 0x100 bit in the opcode.
+    _range(op, a, b, offset, size) {
+      if (!offset && size === undefined) this._put(3, op, a, b);
+      else this._put(7, op | 0x100, a, b, offset, offset / HIGH, size ?? NONE, size === undefined ? NONE : size / HIGH);
+    }
+    setVertexBuffer(slot, buffer, offset = 0, size) { this._range(12, this._id(buffer), slot, offset, size); }
+    setIndexBuffer(buffer, format, offset = 0, size) {
+      if (format !== 'uint16' && format !== 'uint32') throw new TypeError('Invalid index format');
+      this._range(13, this._id(buffer), format === 'uint32', offset, size);
+    }
+    draw(vertexCount, instanceCount = 1, firstVertex = 0, firstInstance = 0) { this._put(5, 14, vertexCount, instanceCount, firstVertex, firstInstance); }
+    drawIndexed(indexCount, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) { this._put(6, 15, indexCount, instanceCount, firstIndex, baseVertex, firstInstance); }
+    drawIndirect(buffer, offset) { this._put(4, 16, this._id(buffer), offset, offset / HIGH); }
+    drawIndexedIndirect(buffer, offset) { this._put(4, 17, this._id(buffer), offset, offset / HIGH); }
+  }
+  class GPURenderPassEncoder extends GPURenderCommands {
+    end() { if (this._ended) throw new Error('GPU pass has ended'); this._put(1, 0); this._ended = true; this._parent._pass = null; }
     executeBundles(bundles) {
       for (const bundle of bundles) {
         if (bundle._device !== this._device) throw new Error('Render bundle belongs to another device');
+        if (this._ended) throw new Error('GPU encoder is not open');
         this._refs.push(bundle);
+        const stream = this._stream, length = stream.length + bundle._words.length;
+        if (length > stream.words.length) { const words = new Uint32Array(capacity = Math.max(length, stream.words.length * 2)); words.set(stream.words); stream.words = words; }
+        stream.words.set(bundle._words, stream.length); stream.length = length;
       }
-      this._record('executeBundles', [bundles.map(b => b._commands)]);
     }
+    setViewport(x, y, width, height, minDepth, maxDepth) { this._put(7, 18, float(x), float(y), float(width), float(height), float(minDepth), float(maxDepth)); }
+    setScissorRect(x, y, width, height) { this._put(5, 19, x, y, width, height); }
+    setStencilReference(reference) { this._put(2, 20, reference); }
+    setBlendConstant(color) { const c = Array.isArray(color) ? color : [color.r, color.g, color.b, color.a]; this._put(5, 21, float(c[0]), float(c[1]), float(c[2]), float(c[3])); }
   }
-  class GPUComputePassEncoder extends GPURenderPassEncoder {}
-  class GPURenderBundleEncoder extends GPUCommands {
+  class GPUComputePassEncoder extends GPUBindingCommands {
+    dispatchWorkgroups(x, y = 1, z = 1) { this._put(4, 22, x, y, z); }
+    dispatchWorkgroupsIndirect(buffer, offset) { this._put(4, 23, this._id(buffer), offset, offset / HIGH); }
+  }
+  GPUComputePassEncoder.prototype.end = GPURenderPassEncoder.prototype.end;
+  class GPURenderBundleEncoder extends GPURenderCommands {
     finish(desc = {}) {
       if (this._ended) throw new Error('Render bundle encoder has ended');
       this._ended = true;
-      return { label: desc.label ?? '', _device: this._device, _commands: this._commands, _refs: this._refs };
+      return { label: desc.label ?? '', _device: this._device, _words: this._stream.words.slice(0, this._stream.length), _refs: this._refs };
     }
   }
   class GPUCommandEncoder extends GPUCommands {
-    beginRenderPass(desc) {
-      if (this._ended || this._pass) throw new Error('GPU encoder is not open');
-      const pass = new GPURenderPassEncoder(this._device, desc); pass._parent = this; this._pass = pass;
-      this._refs.push(pass); this._commands.push(['render', wire(desc, this._refs), pass._commands]);
-      return pass;
-    }
-    beginComputePass(desc = {}) {
-      if (this._ended || this._pass) throw new Error('GPU encoder is not open');
-      const pass = new GPUComputePassEncoder(this._device, desc); pass._parent = this; this._pass = pass;
-      this._refs.push(pass); this._commands.push(['compute', wire(desc, this._refs), pass._commands]);
+    beginRenderPass(desc) { return this._begin(1, GPURenderPassEncoder, desc); }
+    beginComputePass(desc = {}) { return this._begin(2, GPUComputePassEncoder, desc); }
+    _begin(op, Pass, desc) {
+      this._side(op, desc);
+      const pass = new Pass(this._device, desc, this._stream); pass._parent = this; pass._refs = this._refs; this._pass = pass;
       return pass;
     }
     finish(desc = {}) {
       if (this._ended || this._pass) throw new Error('GPU encoder is not open');
       this._ended = true;
-      return { label: desc.label ?? '', _device: this._device, _commands: this._commands, _refs: this._refs, _submitted: false };
+      return { label: desc.label ?? '', _device: this._device, _stream: this._stream, _refs: this._refs, _submitted: false };
     }
   }
-  for (const name of ['pushDebugGroup', 'popDebugGroup', 'insertDebugMarker']) GPUCommands.prototype[name] = function (...args) { this._record(name, args); };
-  for (const name of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect']) {
-    GPURenderPassEncoder.prototype[name] = GPURenderBundleEncoder.prototype[name] = function (...args) { this._record(name, args); };
-  }
-  for (const name of ['setViewport', 'setScissorRect', 'setStencilReference', 'setBlendConstant']) GPURenderPassEncoder.prototype[name] = function (...args) { this._record(name, args); };
-  for (const name of ['dispatchWorkgroups', 'dispatchWorkgroupsIndirect']) GPUComputePassEncoder.prototype[name] = function (...args) { this._record(name, args); };
-  for (const name of ['copyBufferToBuffer', 'copyTextureToTexture', 'copyTextureToBuffer', 'copyBufferToTexture', 'clearBuffer']) GPUCommandEncoder.prototype[name] = function (...args) { this._record(name, args); };
+  for (const name of ['copyBufferToBuffer', 'copyTextureToTexture', 'copyTextureToBuffer', 'copyBufferToTexture', 'clearBuffer']) GPUCommandEncoder.prototype[name] = function (...args) { this._side(3, [name, ...args]); };
   class GPUQueue {
     constructor(device) { this._device = device; this.label = ''; }
     submit(buffers) {
@@ -185,7 +234,7 @@
         if (b._device !== this._device || b._submitted || seen.has(b)) throw new Error('Invalid or already submitted command buffer');
         seen.add(b);
       }
-      this._device._call('submit', buffers.map(b => b._commands), true);
+      this._device._call('submit', buffers.map(({ _stream: { words, length, side } }) => [side, new Uint8Array(words.buffer, 0, length * 4)]), true);
       for (const b of buffers) { b._submitted = true; b._refs = []; }
     }
     writeBuffer(buffer, offset, data, dataOffset = 0, size) {
@@ -227,7 +276,7 @@
       if (this._destroyed) throw new Error('GPU device is destroyed');
       // A getter in `params` can make another GPU call, which uses `raw` too.
       const outer = raw; raw = false;
-      const value = wired ? params : wire(params), bytes = raw; raw = outer;
+      const value = wired ? params : wire(params), bytes = wired || raw; raw = outer;
       const result = !bytes && value !== null && typeof value === 'object' ? json('gpu.' + op, stringify([objects.get(this), value])) : call('gpu.' + op, objects.get(this), value);
       if (result?.gpuError) {
         const error = new (result.kind === 'out-of-memory' ? GPUOutOfMemoryError : GPUValidationError)(result.gpuError);

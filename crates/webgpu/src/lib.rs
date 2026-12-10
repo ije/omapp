@@ -277,7 +277,7 @@ enum Resource {
 
 macro_rules! resource {
   ($self:expr, $device:expr, $id:expr, $kind:ident) => {{
-    match $self.resources.get(&number($id)?) {
+    match $self.resources.get(&Key::key($id)?) {
       Some((owner, Resource::$kind(value))) if *owner == $device => value,
       _ => bail!(
         "Invalid {} or resource belongs to another device",
@@ -290,6 +290,74 @@ macro_rules! resource {
 fn number(value: &Value) -> Result<u64> {
   value.as_u64().context("Expected an unsigned integer")
 }
+
+// The ID of an object: a JSON number, or a word of the command stream.
+trait Key {
+  fn key(self) -> Result<u64>;
+}
+
+impl Key for &Value {
+  fn key(self) -> Result<u64> {
+    number(self)
+  }
+}
+
+impl Key for u32 {
+  fn key(self) -> Result<u64> {
+    Ok(self.into())
+  }
+}
+
+// The command stream of a submit: u32 words, with u64 values as two words, low first.
+struct Words<'a>(std::slice::Iter<'a, [u8; 4]>);
+
+impl Words<'_> {
+  fn u32(&mut self) -> Result<u32> {
+    let word = self.0.next().context("The GPU commands end too early")?;
+    Ok(u32::from_le_bytes(*word))
+  }
+
+  fn u64(&mut self) -> Result<u64> {
+    Ok(u64::from(self.u32()?) | u64::from(self.u32()?) << 32)
+  }
+
+  fn f32(&mut self) -> Result<f32> {
+    Ok(f32::from_bits(self.u32()?))
+  }
+
+  fn text(&mut self) -> Result<String> {
+    let length = self.u32()?;
+    let units = (0..length)
+      .map(|_| Ok(self.u32()? as u16))
+      .collect::<Result<Vec<_>>>()?;
+    Ok(String::from_utf16_lossy(&units))
+  }
+}
+
+// The opcodes of the command stream, as `GPUCommands` in crates/runtime/js/web/gpu.js writes them.
+const END: u32 = 0;
+const RENDER: u32 = 1;
+const COMPUTE: u32 = 2;
+const COMMAND: u32 = 3;
+const SET_PIPELINE: u32 = 10;
+const SET_BIND_GROUP: u32 = 11;
+// With RANGE, an offset and a size follow, and u64::MAX is no size.
+const SET_VERTEX_BUFFER: u32 = 12;
+const SET_INDEX_BUFFER: u32 = 13;
+const DRAW: u32 = 14;
+const DRAW_INDEXED: u32 = 15;
+const DRAW_INDIRECT: u32 = 16;
+const DRAW_INDEXED_INDIRECT: u32 = 17;
+const SET_VIEWPORT: u32 = 18;
+const SET_SCISSOR_RECT: u32 = 19;
+const SET_STENCIL_REFERENCE: u32 = 20;
+const SET_BLEND_CONSTANT: u32 = 21;
+const DISPATCH: u32 = 22;
+const DISPATCH_INDIRECT: u32 = 23;
+const PUSH_DEBUG_GROUP: u32 = 24;
+const POP_DEBUG_GROUP: u32 = 25;
+const INSERT_DEBUG_MARKER: u32 = 26;
+const RANGE: u32 = 0x100;
 
 fn decode<T: DeserializeOwned>(value: &Value, default: Value) -> Result<T> {
   Ok(serde_json::from_value(if value.is_null() {
@@ -1189,204 +1257,285 @@ impl Gpu {
       }
       "submit" => {
         let mut touched = HashSet::new();
-        let mut pending: Vec<_> = list(p).iter().flat_map(list).collect();
-        while let Some(command) = pending.pop() {
-          match command[0].as_str() {
-            Some("render" | "compute") => {
-              for attachment in list(&command[1]["colorAttachments"]) {
-                for key in ["view", "resolveTarget"] {
-                  if let Some(textures) = attachment[key]
-                    .as_u64()
-                    .and_then(|id| self.textures.get(&id))
-                  {
-                    touched.extend(textures);
-                  }
-                }
-              }
-              if let Some(textures) = command[1]["depthStencilAttachment"]["view"]
-                .as_u64()
-                .and_then(|id| self.textures.get(&id))
-              {
-                touched.extend(textures);
-              }
-              pending.extend(list(&command[2]));
-            }
-            Some("executeBundles") => pending.extend(list(&command[1]).iter().flat_map(list)),
-            Some("setBindGroup") => {
-              if let Some(textures) = command[2].as_u64().and_then(|id| self.textures.get(&id)) {
-                touched.extend(textures);
-              }
-            }
-            Some("copyTextureToTexture" | "copyBufferToTexture") => {
-              if let Some(texture) = command[2]["texture"].as_u64() {
-                touched.insert(texture);
-              }
-            }
-            _ => {}
-          }
-        }
         let mut buffers = Vec::new();
         for commands in list(p) {
+          let side = list(&commands[0]);
+          let bytes = bytes(&commands[1])?;
+          let mut words = Words(bytes.as_chunks::<4>().0.iter());
           let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-          for c in list(commands) {
-            let op = c[0].as_str().context("Missing GPU command")?;
-            match op {
-              "render" => {
-                let d = &c[1];
-                ensure!(
-                  d["occlusionQuerySet"].is_null() && d["timestampWrites"].is_null(),
-                  "GPU queries are not supported"
-                );
-                ensure!(
-                  list(&d["colorAttachments"]).len()
-                    <= device.limits().max_color_attachments as usize,
-                  "Too many color attachments"
-                );
-                let colors = list(&d["colorAttachments"])
-                  .iter()
-                  .map(|a| -> Result<_> {
-                    if a.is_null() {
-                      return Ok(None);
-                    }
-                    Ok(Some(RenderPassColorAttachment {
-                      view: resource!(self, id, &a["view"], View),
-                      depth_slice: None,
-                      resolve_target: if a["resolveTarget"].is_null() {
-                        None
-                      } else {
-                        Some(resource!(self, id, &a["resolveTarget"], View))
+          while let Some(op) = words.0.next().map(|word| u32::from_le_bytes(*word)) {
+            let d = match op {
+              COMMAND => {
+                let c = side
+                  .get(words.u32()? as usize)
+                  .context("Invalid GPU command")?;
+                match c[0].as_str().unwrap_or("") {
+                  "copyBufferToBuffer" => encoder.copy_buffer_to_buffer(
+                    resource!(self, id, &c[1], Buffer),
+                    number(&c[2])?,
+                    resource!(self, id, &c[3], Buffer),
+                    number(&c[4])?,
+                    number(&c[5])?,
+                  ),
+                  "copyTextureToTexture" => {
+                    touched.extend(c[2]["texture"].as_u64());
+                    encoder.copy_texture_to_texture(
+                      self.copy_texture(id, &c[1])?,
+                      self.copy_texture(id, &c[2])?,
+                      extent(&c[3])?,
+                    )
+                  }
+                  "copyTextureToBuffer" => encoder.copy_texture_to_buffer(
+                    self.copy_texture(id, &c[1])?,
+                    TexelCopyBufferInfo {
+                      buffer: resource!(self, id, &c[2]["buffer"], Buffer),
+                      layout: layout(&c[2])?,
+                    },
+                    extent(&c[3])?,
+                  ),
+                  "copyBufferToTexture" => {
+                    touched.extend(c[2]["texture"].as_u64());
+                    encoder.copy_buffer_to_texture(
+                      TexelCopyBufferInfo {
+                        buffer: resource!(self, id, &c[1]["buffer"], Buffer),
+                        layout: layout(&c[1])?,
                       },
-                      ops: Operations {
-                        load: match a["loadOp"].as_str() {
-                          Some("clear") => LoadOp::Clear(color(&a["clearValue"])),
-                          Some("load") => LoadOp::Load,
-                          _ => bail!("Invalid color loadOp"),
-                        },
-                        store: decode(&a["storeOp"], Value::Null)?,
-                      },
-                    }))
-                  })
-                  .collect::<Result<Vec<_>>>()?;
-                let dsa = &d["depthStencilAttachment"];
-                let depth_stencil_attachment = if dsa.is_null() {
+                      self.copy_texture(id, &c[2])?,
+                      extent(&c[3])?,
+                    )
+                  }
+                  "clearBuffer" => encoder.clear_buffer(
+                    resource!(self, id, &c[1], Buffer),
+                    c[2].as_u64().unwrap_or(0),
+                    c[3].as_u64(),
+                  ),
+                  name => bail!("Unsupported GPU command: {name}"),
+                }
+                continue;
+              }
+              PUSH_DEBUG_GROUP => {
+                encoder.push_debug_group(&words.text()?);
+                continue;
+              }
+              POP_DEBUG_GROUP => {
+                encoder.pop_debug_group();
+                continue;
+              }
+              INSERT_DEBUG_MARKER => {
+                encoder.insert_debug_marker(&words.text()?);
+                continue;
+              }
+              RENDER | COMPUTE => side
+                .get(words.u32()? as usize)
+                .context("Invalid GPU pass")?,
+              op => bail!("Invalid GPU command {op}"),
+            };
+            if op == COMPUTE {
+              ensure!(
+                d["timestampWrites"].is_null(),
+                "GPU queries are not supported"
+              );
+              let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: d["label"].as_str(),
+                timestamp_writes: None,
+              });
+              loop {
+                match words.u32()? {
+                  END => break,
+                  SET_PIPELINE => {
+                    pass.set_pipeline(resource!(self, id, words.u32()?, ComputePipeline))
+                  }
+                  SET_BIND_GROUP => {
+                    let (index, group, count) = (words.u32()?, words.u32()?, words.u32()?);
+                    let offsets = (0..count)
+                      .map(|_| words.u32())
+                      .collect::<Result<Vec<_>>>()?;
+                    touched.extend(self.textures.get(&group.into()).into_iter().flatten());
+                    pass.set_bind_group(index, resource!(self, id, group, BindGroup), &offsets);
+                  }
+                  DISPATCH => pass.dispatch_workgroups(words.u32()?, words.u32()?, words.u32()?),
+                  DISPATCH_INDIRECT => pass.dispatch_workgroups_indirect(
+                    resource!(self, id, words.u32()?, Buffer),
+                    words.u64()?,
+                  ),
+                  PUSH_DEBUG_GROUP => pass.push_debug_group(&words.text()?),
+                  POP_DEBUG_GROUP => pass.pop_debug_group(),
+                  INSERT_DEBUG_MARKER => pass.insert_debug_marker(&words.text()?),
+                  op => bail!("Invalid compute command {op}"),
+                }
+              }
+              continue;
+            }
+            ensure!(
+              d["occlusionQuerySet"].is_null() && d["timestampWrites"].is_null(),
+              "GPU queries are not supported"
+            );
+            ensure!(
+              list(&d["colorAttachments"]).len() <= device.limits().max_color_attachments as usize,
+              "Too many color attachments"
+            );
+            let colors = list(&d["colorAttachments"])
+              .iter()
+              .map(|a| -> Result<_> {
+                if a.is_null() {
+                  return Ok(None);
+                }
+                for key in ["view", "resolveTarget"] {
+                  touched.extend(
+                    a[key]
+                      .as_u64()
+                      .and_then(|view| self.textures.get(&view))
+                      .into_iter()
+                      .flatten(),
+                  );
+                }
+                Ok(Some(RenderPassColorAttachment {
+                  view: resource!(self, id, &a["view"], View),
+                  depth_slice: None,
+                  resolve_target: if a["resolveTarget"].is_null() {
+                    None
+                  } else {
+                    Some(resource!(self, id, &a["resolveTarget"], View))
+                  },
+                  ops: Operations {
+                    load: match a["loadOp"].as_str() {
+                      Some("clear") => LoadOp::Clear(color(&a["clearValue"])),
+                      Some("load") => LoadOp::Load,
+                      _ => bail!("Invalid color loadOp"),
+                    },
+                    store: decode(&a["storeOp"], Value::Null)?,
+                  },
+                }))
+              })
+              .collect::<Result<Vec<_>>>()?;
+            let dsa = &d["depthStencilAttachment"];
+            touched.extend(
+              dsa["view"]
+                .as_u64()
+                .and_then(|view| self.textures.get(&view))
+                .into_iter()
+                .flatten(),
+            );
+            let depth_stencil_attachment = if dsa.is_null() {
+              None
+            } else {
+              Some(RenderPassDepthStencilAttachment {
+                view: resource!(self, id, &dsa["view"], View),
+                depth_ops: if dsa["depthReadOnly"] == true || dsa["depthLoadOp"].is_null() {
                   None
                 } else {
-                  Some(RenderPassDepthStencilAttachment {
-                    view: resource!(self, id, &dsa["view"], View),
-                    depth_ops: if dsa["depthReadOnly"] == true || dsa["depthLoadOp"].is_null() {
-                      None
+                  Some(Operations {
+                    load: if dsa["depthLoadOp"] == "clear" {
+                      LoadOp::Clear(decode(&dsa["depthClearValue"], json!(1))?)
                     } else {
-                      Some(Operations {
-                        load: if dsa["depthLoadOp"] == "clear" {
-                          LoadOp::Clear(decode(&dsa["depthClearValue"], json!(1))?)
-                        } else {
-                          LoadOp::Load
-                        },
-                        store: decode(&dsa["depthStoreOp"], Value::Null)?,
-                      })
+                      LoadOp::Load
                     },
-                    stencil_ops: if dsa["stencilReadOnly"] == true || dsa["stencilLoadOp"].is_null()
-                    {
-                      None
-                    } else {
-                      Some(Operations {
-                        load: if dsa["stencilLoadOp"] == "clear" {
-                          LoadOp::Clear(decode(&dsa["stencilClearValue"], json!(0))?)
-                        } else {
-                          LoadOp::Load
-                        },
-                        store: decode(&dsa["stencilStoreOp"], Value::Null)?,
-                      })
-                    },
+                    store: decode(&dsa["depthStoreOp"], Value::Null)?,
                   })
-                };
-                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                  label: d["label"].as_str(),
-                  color_attachments: &colors,
-                  depth_stencil_attachment,
-                  timestamp_writes: None,
-                  occlusion_query_set: None,
-                  multiview_mask: None,
-                });
-                for command in list(&c[2]) {
-                  self.render_command(id, &mut pass, command)?;
+                },
+                stencil_ops: if dsa["stencilReadOnly"] == true || dsa["stencilLoadOp"].is_null() {
+                  None
+                } else {
+                  Some(Operations {
+                    load: if dsa["stencilLoadOp"] == "clear" {
+                      LoadOp::Clear(decode(&dsa["stencilClearValue"], json!(0))?)
+                    } else {
+                      LoadOp::Load
+                    },
+                    store: decode(&dsa["stencilStoreOp"], Value::Null)?,
+                  })
+                },
+              })
+            };
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+              label: d["label"].as_str(),
+              color_attachments: &colors,
+              depth_stencil_attachment,
+              timestamp_writes: None,
+              occlusion_query_set: None,
+              multiview_mask: None,
+            });
+            loop {
+              match words.u32()? {
+                END => break,
+                SET_PIPELINE => {
+                  pass.set_pipeline(resource!(self, id, words.u32()?, RenderPipeline))
                 }
-              }
-              "compute" => {
-                ensure!(
-                  c[1]["timestampWrites"].is_null(),
-                  "GPU queries are not supported"
-                );
-                let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                  label: c[1]["label"].as_str(),
-                  timestamp_writes: None,
-                });
-                for cmd in list(&c[2]) {
-                  match cmd[0].as_str().context("Missing compute command")? {
-                    "setPipeline" => {
-                      pass.set_pipeline(resource!(self, id, &cmd[1], ComputePipeline))
-                    }
-                    "setBindGroup" => {
-                      let offsets: Vec<u32> = decode(&cmd[3], json!([]))?;
-                      pass.set_bind_group(
-                        decode(&cmd[1], Value::Null)?,
-                        resource!(self, id, &cmd[2], BindGroup),
-                        &offsets,
-                      );
-                    }
-                    "dispatchWorkgroups" => pass.dispatch_workgroups(
-                      decode(&cmd[1], Value::Null)?,
-                      decode(&cmd[2], json!(1))?,
-                      decode(&cmd[3], json!(1))?,
-                    ),
-                    "dispatchWorkgroupsIndirect" => pass.dispatch_workgroups_indirect(
-                      resource!(self, id, &cmd[1], Buffer),
-                      number(&cmd[2])?,
-                    ),
-                    "pushDebugGroup" => pass.push_debug_group(cmd[1].as_str().unwrap_or("")),
-                    "popDebugGroup" => pass.pop_debug_group(),
-                    "insertDebugMarker" => pass.insert_debug_marker(cmd[1].as_str().unwrap_or("")),
-                    name => bail!("Unsupported compute command: {name}"),
+                SET_BIND_GROUP => {
+                  let (index, group, count) = (words.u32()?, words.u32()?, words.u32()?);
+                  let offsets = (0..count)
+                    .map(|_| words.u32())
+                    .collect::<Result<Vec<_>>>()?;
+                  touched.extend(self.textures.get(&group.into()).into_iter().flatten());
+                  pass.set_bind_group(index, resource!(self, id, group, BindGroup), &offsets);
+                }
+                op if matches!(op & !RANGE, SET_VERTEX_BUFFER | SET_INDEX_BUFFER) => {
+                  // The buffer, then the slot or the index format.
+                  let (buffer, other) = (words.u32()?, words.u32()?);
+                  let (offset, size) = match op & RANGE {
+                    0 => (0, u64::MAX),
+                    _ => (words.u64()?, words.u64()?),
+                  };
+                  let buffer = resource!(self, id, buffer, Buffer);
+                  let end = match size {
+                    u64::MAX => buffer.size(),
+                    size => offset.checked_add(size).context("Buffer range overflow")?,
+                  };
+                  ensure!(offset < end && end <= buffer.size(), "Invalid buffer slice");
+                  let slice = buffer.slice(offset..end);
+                  match (op & !RANGE, other) {
+                    (SET_VERTEX_BUFFER, slot) => pass.set_vertex_buffer(slot, slice),
+                    (_, 1) => pass.set_index_buffer(slice, IndexFormat::Uint32),
+                    _ => pass.set_index_buffer(slice, IndexFormat::Uint16),
                   }
                 }
+                op @ (DRAW | DRAW_INDEXED) => {
+                  let (count, instances, first) = (words.u32()?, words.u32()?, words.u32()?);
+                  let base = if op == DRAW_INDEXED {
+                    words.u32()? as i32
+                  } else {
+                    0
+                  };
+                  let first_instance = words.u32()?;
+                  let range = first..first.checked_add(count).context("Draw range overflow")?;
+                  let instances = first_instance
+                    ..first_instance
+                      .checked_add(instances)
+                      .context("Instance range overflow")?;
+                  if op == DRAW_INDEXED {
+                    pass.draw_indexed(range, base, instances);
+                  } else {
+                    pass.draw(range, instances);
+                  }
+                }
+                DRAW_INDIRECT => {
+                  pass.draw_indirect(resource!(self, id, words.u32()?, Buffer), words.u64()?)
+                }
+                DRAW_INDEXED_INDIRECT => pass
+                  .draw_indexed_indirect(resource!(self, id, words.u32()?, Buffer), words.u64()?),
+                SET_VIEWPORT => pass.set_viewport(
+                  words.f32()?,
+                  words.f32()?,
+                  words.f32()?,
+                  words.f32()?,
+                  words.f32()?,
+                  words.f32()?,
+                ),
+                SET_SCISSOR_RECT => {
+                  pass.set_scissor_rect(words.u32()?, words.u32()?, words.u32()?, words.u32()?)
+                }
+                SET_STENCIL_REFERENCE => pass.set_stencil_reference(words.u32()?),
+                SET_BLEND_CONSTANT => pass.set_blend_constant(Color {
+                  r: words.f32()?.into(),
+                  g: words.f32()?.into(),
+                  b: words.f32()?.into(),
+                  a: words.f32()?.into(),
+                }),
+                PUSH_DEBUG_GROUP => pass.push_debug_group(&words.text()?),
+                POP_DEBUG_GROUP => pass.pop_debug_group(),
+                INSERT_DEBUG_MARKER => pass.insert_debug_marker(&words.text()?),
+                op => bail!("Invalid render command {op}"),
               }
-              "copyBufferToBuffer" => encoder.copy_buffer_to_buffer(
-                resource!(self, id, &c[1], Buffer),
-                number(&c[2])?,
-                resource!(self, id, &c[3], Buffer),
-                number(&c[4])?,
-                number(&c[5])?,
-              ),
-              "copyTextureToTexture" => encoder.copy_texture_to_texture(
-                self.copy_texture(id, &c[1])?,
-                self.copy_texture(id, &c[2])?,
-                extent(&c[3])?,
-              ),
-              "copyTextureToBuffer" => encoder.copy_texture_to_buffer(
-                self.copy_texture(id, &c[1])?,
-                TexelCopyBufferInfo {
-                  buffer: resource!(self, id, &c[2]["buffer"], Buffer),
-                  layout: layout(&c[2])?,
-                },
-                extent(&c[3])?,
-              ),
-              "copyBufferToTexture" => encoder.copy_buffer_to_texture(
-                TexelCopyBufferInfo {
-                  buffer: resource!(self, id, &c[1]["buffer"], Buffer),
-                  layout: layout(&c[1])?,
-                },
-                self.copy_texture(id, &c[2])?,
-                extent(&c[3])?,
-              ),
-              "clearBuffer" => encoder.clear_buffer(
-                resource!(self, id, &c[1], Buffer),
-                c[2].as_u64().unwrap_or(0),
-                c[3].as_u64(),
-              ),
-              "pushDebugGroup" => encoder.push_debug_group(c[1].as_str().unwrap_or("")),
-              "popDebugGroup" => encoder.pop_debug_group(),
-              "insertDebugMarker" => encoder.insert_debug_marker(c[1].as_str().unwrap_or("")),
-              name => bail!("Unsupported GPU command: {name}"),
             }
           }
           buffers.push(encoder.finish());
@@ -1422,87 +1571,6 @@ impl Gpu {
       self.textures.insert(number(&key)?, textures);
     }
     Ok(key)
-  }
-
-  fn render_command(&self, id: u64, pass: &mut RenderPass<'_>, c: &Value) -> Result<()> {
-    fn slice<'a>(buffer: &'a Buffer, c: &Value) -> Result<BufferSlice<'a>> {
-      let offset = c[3].as_u64().unwrap_or(0);
-      let end = c[4]
-        .as_u64()
-        .map(|s| s.checked_add(offset).context("Buffer range overflow"))
-        .transpose()?
-        .unwrap_or(buffer.size());
-      ensure!(offset < end && end <= buffer.size(), "Invalid buffer slice");
-      Ok(buffer.slice(offset..end))
-    }
-    match c[0].as_str().context("Missing render command")? {
-      "setPipeline" => pass.set_pipeline(resource!(self, id, &c[1], RenderPipeline)),
-      "setBindGroup" => {
-        let offsets: Vec<u32> = decode(&c[3], json!([]))?;
-        pass.set_bind_group(
-          decode(&c[1], Value::Null)?,
-          resource!(self, id, &c[2], BindGroup),
-          &offsets,
-        );
-      }
-      "setVertexBuffer" => {
-        let slice = slice(resource!(self, id, &c[2], Buffer), c)?;
-        pass.set_vertex_buffer(decode(&c[1], Value::Null)?, slice);
-      }
-      "setIndexBuffer" => pass.set_index_buffer(
-        slice(resource!(self, id, &c[1], Buffer), c)?,
-        decode(&c[2], Value::Null)?,
-      ),
-      "draw" | "drawIndexed" => {
-        let count: u32 = decode(&c[1], Value::Null)?;
-        let instances: u32 = decode(&c[2], json!(1))?;
-        let first: u32 = decode(&c[3], json!(0))?;
-        let indexed = c[0] == "drawIndexed";
-        let first_instance: u32 = decode(&c[if indexed { 5 } else { 4 }], json!(0))?;
-        let range = first..first.checked_add(count).context("Draw range overflow")?;
-        let instances = first_instance
-          ..first_instance
-            .checked_add(instances)
-            .context("Instance range overflow")?;
-        if indexed {
-          pass.draw_indexed(range, decode(&c[4], json!(0))?, instances);
-        } else {
-          pass.draw(range, instances);
-        }
-      }
-      "drawIndirect" => pass.draw_indirect(resource!(self, id, &c[1], Buffer), number(&c[2])?),
-      "drawIndexedIndirect" => {
-        pass.draw_indexed_indirect(resource!(self, id, &c[1], Buffer), number(&c[2])?)
-      }
-      "setViewport" => pass.set_viewport(
-        decode(&c[1], Value::Null)?,
-        decode(&c[2], Value::Null)?,
-        decode(&c[3], Value::Null)?,
-        decode(&c[4], Value::Null)?,
-        decode(&c[5], Value::Null)?,
-        decode(&c[6], Value::Null)?,
-      ),
-      "setScissorRect" => pass.set_scissor_rect(
-        decode(&c[1], Value::Null)?,
-        decode(&c[2], Value::Null)?,
-        decode(&c[3], Value::Null)?,
-        decode(&c[4], Value::Null)?,
-      ),
-      "setStencilReference" => pass.set_stencil_reference(decode(&c[1], Value::Null)?),
-      "setBlendConstant" => pass.set_blend_constant(color(&c[1])),
-      "pushDebugGroup" => pass.push_debug_group(c[1].as_str().unwrap_or("")),
-      "popDebugGroup" => pass.pop_debug_group(),
-      "insertDebugMarker" => pass.insert_debug_marker(c[1].as_str().unwrap_or("")),
-      "executeBundles" => {
-        for bundle in list(&c[1]) {
-          for command in list(bundle) {
-            self.render_command(id, pass, command)?;
-          }
-        }
-      }
-      name => bail!("Unsupported render command: {name}"),
-    }
-    Ok(())
   }
 
   fn presented(&self) -> bool {
@@ -1772,43 +1840,45 @@ mod tests {
     let worker = make("createComputePipeline", compute.clone());
     let copy = json!({"texture": texture, "mipLevel": 0, "origin": [0, 0, 0], "aspect": "all"});
     let to_buffer = json!({"buffer": buffer, "offset": 0, "bytesPerRow": 256, "rowsPerImage": 4});
-    let pass = json!([
-      ["setPipeline", pipeline],
-      ["setBindGroup", 0, group, [0]],
-      ["setVertexBuffer", 0, buffer, 0, 16],
-      ["setIndexBuffer", buffer, "uint16", 0, 8],
-      ["draw", 3, 1, 0, 0],
-      ["drawIndexed", 3, 1, 0, 0, 0],
-      ["drawIndirect", buffer, 0],
-      ["drawIndexedIndirect", buffer, 0],
-      ["setViewport", 0, 0, 4, 4, 0, 1],
-      ["setScissorRect", 0, 0, 4, 4],
-      ["setStencilReference", 0],
-      ["setBlendConstant", [0, 0, 0, 0]],
-      ["pushDebugGroup", "a"],
-      ["popDebugGroup"],
-      ["insertDebugMarker", "a"],
-      ["executeBundles", [[["draw", 3]]]]
-    ]);
+    let [one, four] = [1f32.to_bits(), 4f32.to_bits()];
     let commands = json!([
-      ["render", {"colorAttachments": [{"view": view, "loadOp": "clear", "storeOp": "store", "clearValue": [0, 0, 0, 1]}]}, pass],
-      ["compute", {}, [
-        ["setPipeline", worker],
-        ["setBindGroup", 0, group, []],
-        ["dispatchWorkgroups", 1, 1, 1],
-        ["dispatchWorkgroupsIndirect", buffer, 0],
-        ["pushDebugGroup", "a"],
-        ["popDebugGroup"],
-        ["insertDebugMarker", "a"]
-      ]],
-      ["copyBufferToBuffer", buffer, 0, read, 0, 16],
-      ["copyTextureToTexture", copy, copy, [1, 1, 1]],
-      ["copyTextureToBuffer", copy, to_buffer, [4, 4, 1]],
-      ["copyBufferToTexture", to_buffer, copy, [4, 4, 1]],
-      ["clearBuffer", buffer, 0, 16],
-      ["pushDebugGroup", "a"],
-      ["popDebugGroup"],
-      ["insertDebugMarker", "a"]
+      [
+        {"colorAttachments": [{"view": view, "loadOp": "clear", "storeOp": "store", "clearValue": [0, 0, 0, 1]}]},
+        {},
+        ["copyBufferToBuffer", buffer, 0, read, 0, 16],
+        ["copyTextureToTexture", copy, copy, [1, 1, 1]],
+        ["copyTextureToBuffer", copy, to_buffer, [4, 4, 1]],
+        ["copyBufferToTexture", to_buffer, copy, [4, 4, 1]],
+        ["clearBuffer", buffer, 0, 16]
+      ],
+      [
+        RENDER, 0,
+        SET_PIPELINE, pipeline,
+        SET_BIND_GROUP, 0, group, 1, 0,
+        SET_VERTEX_BUFFER | RANGE, buffer, 0, 0, 0, 16, 0,
+        SET_VERTEX_BUFFER, buffer, 1,
+        SET_INDEX_BUFFER | RANGE, buffer, 0, 0, 0, 8, 0,
+        SET_INDEX_BUFFER, buffer, 1,
+        DRAW, 3, 1, 0, 0,
+        DRAW_INDEXED, 3, 1, 0, 0, 0,
+        DRAW_INDIRECT, buffer, 0, 0,
+        DRAW_INDEXED_INDIRECT, buffer, 0, 0,
+        SET_VIEWPORT, 0, 0, four, four, 0, one,
+        SET_SCISSOR_RECT, 0, 0, 4, 4,
+        SET_STENCIL_REFERENCE, 0,
+        SET_BLEND_CONSTANT, 0, 0, 0, one,
+        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
+        END,
+        COMPUTE, 1,
+        SET_PIPELINE, worker,
+        SET_BIND_GROUP, 0, group, 0,
+        DISPATCH, 1, 1, 1,
+        DISPATCH_INDIRECT, buffer, 0, 0,
+        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97,
+        END,
+        COMMAND, 2, COMMAND, 3, COMMAND, 4, COMMAND, 5, COMMAND, 6,
+        PUSH_DEBUG_GROUP, 1, 97, POP_DEBUG_GROUP, INSERT_DEBUG_MARKER, 1, 97
+      ]
     ]);
     let ops = [
       (
@@ -1868,7 +1938,7 @@ mod tests {
       ),
       (
         "submit",
-        json!([[["render", {"colorAttachments": vec![Value::Null; 9]}, []]]]),
+        json!([[[{"colorAttachments": vec![Value::Null; 9]}], [RENDER, 0, END]]]),
       ),
       ("workDone", Value::Null),
     ];
@@ -1876,7 +1946,22 @@ mod tests {
       for (op, args) in &ops {
         let mut variants = vec![args.clone()];
         mutations(args, &bad, &mut variants);
-        for variant in variants {
+        for mut variant in variants {
+          // The words of a command stream go as bytes.
+          if *op == "submit" {
+            for commands in variant.as_array_mut().into_iter().flatten() {
+              if let Some(words) = commands.get_mut(1).and_then(Value::as_array_mut) {
+                *words = (words.iter())
+                  .flat_map(
+                    |word| match word.as_u64().and_then(|word| u32::try_from(word).ok()) {
+                      Some(word) => word.to_le_bytes().map(|byte| json!(byte)).to_vec(),
+                      None => vec![word.clone()],
+                    },
+                  )
+                  .collect();
+              }
+            }
+          }
           for target in [&device, &other] {
             call(gpu, op, json!([target, variant]));
           }
@@ -1934,13 +2019,22 @@ mod tests {
       canvas.dirty = false;
     }
     gpu
-      .call("submit", &json!([device, [[["compute", {}, []]]]]))
+      .call(
+        "submit",
+        &json!([device, [[[{}], [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]]]),
+      )
       .unwrap();
     assert!(gpu.canvases.values().all(|canvas| !canvas.dirty));
     let view = gpu
       .call("createView", &json!([device, [texture, {}]]))
       .unwrap();
-    gpu.call("submit", &json!([device,[[["render",{"colorAttachments":[{"view":view,"loadOp":"clear","storeOp":"store","clearValue":[1,0,0,1]}]},[]]]]])).unwrap();
+    let pass = json!({"colorAttachments":[{"view":view,"loadOp":"clear","storeOp":"store","clearValue":[1,0,0,1]}]});
+    gpu
+      .call(
+        "submit",
+        &json!([device, [[[pass], [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]]]),
+      )
+      .unwrap();
     assert!(gpu.canvases[&1].dirty);
     assert!(!gpu.canvases[&2].dirty);
     gpu.call("destroyDevice", &json!([device, null])).unwrap();

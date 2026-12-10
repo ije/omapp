@@ -329,6 +329,54 @@ fn map_async_and_work_done_resolve_without_blocking_the_tick() {
 }
 
 #[test]
+fn bundles_offsets_viewport_and_scissor_reach_the_gpu() {
+  let Some((_host, engine)) = page("<body></body>") else {
+    return;
+  };
+  engine.eval(r#"(async () => {
+        const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+        const shader = device.createShaderModule({ code: `
+            @group(0) @binding(0) var<uniform> color: vec4f;
+            @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return vec4f(p, 0, 1); }
+            @fragment fn fs() -> @location(0) vec4f { return color; }` });
+        const layout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { hasDynamicOffset: true } }] });
+        const pipeline = device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+            vertex: { module: shader, entryPoint: 'vs', buffers: [{ arrayStride: 8, attributes: [{ format: 'float32x2', offset: 0, shaderLocation: 0 }] }] },
+            fragment: { module: shader, entryPoint: 'fs', targets: [{ format: 'rgba8unorm', blend: { color: { srcFactor: 'constant', dstFactor: 'zero' }, alpha: { srcFactor: 'one', dstFactor: 'zero' } } }] } });
+        const buffer = (usage, data) => { const buffer = device.createBuffer({ size: Math.max(data.byteLength, 16), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(buffer, 0, data); return buffer; };
+        const uniforms = buffer(GPUBufferUsage.UNIFORM, new Float32Array(128).fill(1, 64, 68).fill(0, 64, 65).fill(0.5, 66, 67));
+        const group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: uniforms, size: 16 } }] });
+        const bundler = device.createRenderBundleEncoder({ colorFormats: ['rgba8unorm'] });
+        bundler.setPipeline(pipeline);
+        bundler.setBindGroup(0, group, new Uint32Array([0, 256]), 1, 1);
+        bundler.setVertexBuffer(0, buffer(GPUBufferUsage.VERTEX, new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1])));
+        bundler.setIndexBuffer(buffer(GPUBufferUsage.INDEX, new Uint16Array([0, 1, 2, 0, 2, 3, 0, 0])), 'uint16', 0, 12);
+        bundler.pushDebugGroup('bundle'); bundler.drawIndexed(6); bundler.popDebugGroup();
+        const bundle = bundler.finish();
+        const texture = device.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+        const readback = device.createBuffer({ size: 256 * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const encoder = device.createCommandEncoder();
+        encoder.pushDebugGroup('frame');
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+        pass.setViewport(0, 0, 2, 4, 0, 1); pass.setScissorRect(0, 0, 2, 2); pass.setBlendConstant({ r: 1, g: 0.5, b: 1, a: 1 });
+        pass.insertDebugMarker('draw'); pass.executeBundles([bundle]); pass.end();
+        encoder.popDebugGroup();
+        encoder.copyTextureToBuffer({ texture }, { buffer: readback, bytesPerRow: 256 }, [4, 4]);
+        device.pushErrorScope('validation');
+        device.queue.submit([encoder.finish()]);
+        const error = await device.popErrorScope();
+        if (error) throw error;
+        await readback.mapAsync(GPUMapMode.READ);
+        const bytes = new Uint8Array(readback.getMappedRange()), pixel = (x, y) => String(bytes.subarray(y * 256 + x * 4, y * 256 + x * 4 + 4));
+        // The blend constant halves the green of the second uniform: (0, 1, 0.5, 1).
+        const pixels = [pixel(0, 0), pixel(1, 1), pixel(3, 0), pixel(0, 3)];
+        if (String(pixels) !== String(['0,128,128,255', '0,128,128,255', '0,0,0,255', '0,0,0,255'])) throw Error('Wrong pixels: ' + JSON.stringify(pixels));
+        globalThis.gpuTestResult = 'ok';
+    })().catch(error => { globalThis.gpuTestResult = String(error); });"#, "gpu-test").unwrap();
+  assert_eq!(wait(&engine, "globalThis.gpuTestResult ?? 'pending'"), "ok");
+}
+
+#[test]
 fn static_canvas_stops_presenting_when_idle() {
   let Some((host, engine)) =
     page("<body><canvas id='canvas' width='32' height='32'></canvas></body>")
