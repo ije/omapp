@@ -100,6 +100,7 @@ impl ViewState {
       cx.defer(move |cx| runtime.drive(cx));
     }
     let inspectable = !store.app.packaged;
+    crate::css::sheet::parser::PAGE.set(self.id);
     let state = &mut *store;
     let Some(page) = state.pages.get_mut(&self.id) else {
       return renderer::node().size_full().into();
@@ -501,7 +502,7 @@ impl ViewState {
     );
     changes::remeasure(&fcx, dom, &styles, &changed, &mut info, &mut fresh);
     let mut warnings = if inspectable && !dom.styles.linted {
-      lint::lint(&doc, dom, &styles, &changed)
+      lint::lint(&doc, dom, &styles, &changed, self.id)
     } else {
       Vec::new()
     };

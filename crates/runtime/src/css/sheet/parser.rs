@@ -18,7 +18,9 @@ type Checked = (Vec<u8>, crate::css::Memo<Box<[u8]>, bool, 4096>);
 
 thread_local! {
     static VALID: std::cell::RefCell<Checked> = Default::default();
-    pub(crate) static DROPPED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+    // The CSS that parsing dropped, with the page that the thread parsed for: `PAGE`, or `u64::MAX` when unknown.
+    pub(crate) static DROPPED: std::cell::RefCell<std::collections::BTreeSet<(u64, String)>> = Default::default();
+    pub(crate) static PAGE: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
     // Mistakes that Tailwind reports as errors. Every app prints them, also a packaged one.
     pub(crate) static ERRORS: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
 }
@@ -216,7 +218,7 @@ impl<'i> DeclarationParser<'i> for Rules {
     {
       DROPPED.with_borrow_mut(|dropped| {
         if dropped.len() < 256 {
-          dropped.insert(format!("{name}: {value}"));
+          dropped.insert((PAGE.get(), format!("{name}: {value}")));
         }
       });
       return Err(ParseError::unexpected_token());
@@ -663,7 +665,7 @@ impl<'i> AtRuleParser<'i> for Rules {
     if !name.eq_ignore_ascii_case("charset") {
       DROPPED.with_borrow_mut(|dropped| {
         if dropped.len() < 256 {
-          dropped.insert(name.to_ascii_lowercase());
+          dropped.insert((PAGE.get(), name.to_ascii_lowercase()));
         }
       });
     }
@@ -1189,7 +1191,7 @@ impl<'i> QualifiedRuleParser<'i> for Keyframes {
         );
         DROPPED.with_borrow_mut(|dropped| {
           if dropped.len() < 256 {
-            dropped.insert(selector);
+            dropped.insert((PAGE.get(), selector));
           }
         });
         Err(ParseError::unexpected_token())
@@ -1857,8 +1859,11 @@ mod tests {
       panic!("no keyframes");
     };
     assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), [1.]);
-    let dropped = DROPPED.take();
-    assert!(dropped.contains("keyframe entry 0%") && dropped.contains("keyframe exit 100%"));
+    let dropped: Vec<_> = DROPPED.take().into_iter().map(|(_, name)| name).collect();
+    assert!(
+      dropped.contains(&"keyframe entry 0%".into())
+        && dropped.contains(&"keyframe exit 100%".into())
+    );
   }
 
   #[test]
@@ -1873,7 +1878,7 @@ mod tests {
     assert!(
       errors[1].starts_with("Tailwind `@plugin \"@tailwindcss/typography\"` is not supported")
     );
-    assert!(!DROPPED.take().contains("plugin"));
+    assert!(!DROPPED.take().iter().any(|(_, name)| name == "plugin"));
   }
 
   #[test]

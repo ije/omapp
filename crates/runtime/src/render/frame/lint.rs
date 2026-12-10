@@ -12,6 +12,7 @@ pub(super) fn lint(
   dom: &mut PageState,
   styles: &ComputedStyles,
   changed: &[usize],
+  page: u64,
 ) -> Vec<String> {
   let mut warnings = Vec::new();
   dom.styles.linted = true;
@@ -19,7 +20,15 @@ pub(super) fn lint(
     dom.styles.checked.clear();
     dom.styles.checked_values.clear();
   }
-  for name in css::sheet::parser::DROPPED.take() {
+  // The drops of other pages stay for their frames.
+  let dropped = css::sheet::parser::DROPPED.with_borrow_mut(|dropped| {
+    let (mine, others) = std::mem::take(dropped)
+      .into_iter()
+      .partition(|(at, _)| *at == page || *at == u64::MAX);
+    *dropped = others;
+    mine
+  });
+  for (_, name) in dropped {
     if let Some(selector) = name.strip_prefix("keyframe ") {
       if dom.styles.warned.insert(name.clone()) {
         warnings.push(format!(
@@ -127,4 +136,32 @@ pub(super) fn lint(
     }
   }
   warnings
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::css::sheet::{Stylesheet, parser::PAGE};
+  use crate::dom::Document;
+  use crate::render::PageState;
+
+  #[test]
+  fn each_page_warns_of_its_own_dropped_css() {
+    let pages = [1, 2].map(|page| {
+      PAGE.set(page);
+      Stylesheet::parse(&format!("@unknown-{page} {{ p {{ color: red }} }}"));
+      let mut doc = Document::parse("<p></p>");
+      let mut state = PageState::default();
+      let styles = state.restyle(&mut doc, [800., 600.]);
+      (doc, state, styles)
+    });
+    for (page, (doc, mut state, styles)) in [1, 2].into_iter().zip(pages).rev() {
+      let warnings = super::lint(&doc, &mut state, &styles, &[], page);
+      assert_eq!(
+        warnings,
+        [format!(
+          "Unsupported CSS at-rule `@unknown-{page}`: its rules are ignored."
+        )]
+      );
+    }
+  }
 }

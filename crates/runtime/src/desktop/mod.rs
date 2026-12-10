@@ -547,6 +547,7 @@ impl Desktop {
             let state = &mut page.state;
             let key = args[2].as_str().unwrap_or_default();
             if action == "insertCSS" {
+              crate::css::sheet::parser::PAGE.set(id);
               let css = args[3].as_str().unwrap_or_default();
               let sheet = Rc::new(crate::css::sheet::Stylesheet::parse(css));
               state

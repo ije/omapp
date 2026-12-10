@@ -992,6 +992,10 @@ impl Host {
       }
       return Ok(Value::Null);
     }
+    crate::css::sheet::parser::PAGE.set(match role {
+      Role::Renderer(id) => id,
+      _ => u64::MAX,
+    });
     if let Role::Renderer(id) = role {
       ensure!(
         op.starts_with("dom."),

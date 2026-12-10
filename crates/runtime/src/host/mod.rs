@@ -106,6 +106,8 @@ impl Host {
 
   pub(crate) fn close_page(&mut self, id: u64) {
     self.forget_page(id);
+    crate::css::sheet::parser::DROPPED
+      .with_borrow_mut(|dropped| dropped.retain(|(page, _)| *page != id));
     let mut store = self.store.borrow_mut();
     store.pages.remove(&id);
     store.closed = Default::default();
