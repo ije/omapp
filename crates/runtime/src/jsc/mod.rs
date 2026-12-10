@@ -914,27 +914,32 @@ fn build_bytecode() -> Result<()> {
   Ok(())
 }
 
-static MAPPED: std::sync::Mutex<Vec<std::sync::Weak<memmap2::Mmap>>> =
-  std::sync::Mutex::new(Vec::new());
+type Mapped = (std::ops::Range<usize>, std::sync::Weak<memmap2::Mmap>);
 
-pub(crate) fn add_mapped(bundle: std::sync::Weak<memmap2::Mmap>) {
+static MAPPED: std::sync::Mutex<Vec<Mapped>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn add_mapped(bundle: &std::sync::Arc<memmap2::Mmap>) {
+  let range = bundle.as_ptr_range();
   let mut mapped = MAPPED.lock().unwrap();
-  mapped.retain(|bundle| bundle.strong_count() > 0);
-  mapped.push(bundle);
+  mapped.retain(|(_, bundle)| bundle.strong_count() > 0);
+  mapped.push((
+    range.start as usize..range.end as usize,
+    std::sync::Arc::downgrade(bundle),
+  ));
 }
 
 // JSC reads an ASCII script of a mapped bundle in place, so that mapping stays for the rest of the process.
 fn in_place(source: &[u8]) -> bool {
   let range = source.as_ptr_range();
+  let range = range.start as usize..range.end as usize;
+  // Upgrade only the mapping that holds `source`. An upgrade of another mapping can make this thread drop it
+  // last, after its owner dropped it, and Windows refuses to change a file that is still mapped.
   let bundle = MAPPED
     .lock()
     .unwrap()
     .iter()
-    .filter_map(std::sync::Weak::upgrade)
-    .find(|bundle| {
-      let bundle = bundle.as_ptr_range();
-      bundle.start <= range.start && range.end <= bundle.end
-    });
+    .filter(|(bundle, _)| bundle.start <= range.start && range.end <= bundle.end)
+    .find_map(|(_, bundle)| bundle.upgrade());
   match bundle {
     Some(bundle) if source.is_ascii() => {
       std::mem::forget(bundle);

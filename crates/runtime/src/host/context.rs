@@ -882,7 +882,7 @@ mod tests {
       let mut map = memmap2::MmapMut::map_anon(source.len()).unwrap();
       map.copy_from_slice(source);
       let map = std::sync::Arc::new(map.make_read_only().unwrap());
-      add_mapped(std::sync::Arc::downgrade(&map));
+      add_mapped(&map);
       map
     };
     let ascii = map(b"globalThis.f = function f() { return 'in place' }; f.toString()");

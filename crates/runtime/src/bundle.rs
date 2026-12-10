@@ -581,7 +581,7 @@ pub fn read(directory: &Path) -> Result<Bundle> {
   // Do not modify app.bundle while it runs: scripts and pages reference the mapped file.
   let map =
     std::sync::Arc::new(unsafe { memmap2::Mmap::map(&file) }.context("Cannot read app.bundle")?);
-  crate::jsc::add_mapped(std::sync::Arc::downgrade(&map));
+  crate::jsc::add_mapped(&map);
   let bytes = bytes::Bytes::from_owner(Owner(map));
   ensure!(
     bytes.starts_with(HEADER),
