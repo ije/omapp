@@ -226,6 +226,8 @@ struct Config {
   imports: [Option<String>; 3],
   referenced: bool,
   excluded: BTreeSet<String>,
+  // The classes of `@source inline(…)`, which Tailwind makes also when no node holds them.
+  inline: Vec<String>,
   cleared: Vec<String>,
   variants: Vec<(String, String)>,
   utilities: Vec<(String, String)>,
@@ -428,14 +430,17 @@ impl Config {
     let name = name.trim_matches(['"', '\'']);
     match words.first().copied() {
       Some("source") => {
-        let list = name
-          .eq("not")
-          .then(|| words.get(2)?.strip_prefix("inline(")?.strip_suffix(')'))
-          .flatten()
+        let not = name == "not";
+        let list = words
+          .get(1 + usize::from(not))
+          .and_then(|word| word.strip_prefix("inline(")?.strip_suffix(')'))
           .unwrap_or_default();
         let list = list.trim().trim_matches(['"', '\'']);
         for word in list.split_ascii_whitespace() {
-          self.excluded.extend(braces(word));
+          match not {
+            true => self.excluded.extend(braces(word)),
+            false => self.inline.extend(braces(word)),
+          }
         }
         return;
       }
@@ -577,6 +582,12 @@ impl Config {
       None => Box::new(walk.order().iter().map(|&(id, _)| id as usize)),
     };
     self.seen = Some((walk.serial, doc.nodes.latest()));
+    // The class lists of the nodes that changed, and the inline classes on the first update.
+    let inline = std::mem::take(&mut self.inline);
+    let mut lists = Vec::new();
+    if first && self.imports[UTILITIES].is_some() {
+      lists.extend(inline.iter().map(|class| (usize::MAX, class.as_str())));
+    }
     for id in ids {
       let revision = doc.nodes.revision(id);
       if std::mem::replace(&mut self.scanned[id], revision) == revision {
@@ -594,41 +605,45 @@ impl Config {
           }
           continue;
         }
-        if self.imports[UTILITIES].is_none() {
-          continue;
-        }
-        for class in value.split_ascii_whitespace() {
-          if self.classes.contains_key(class) {
-            continue;
-          }
-          self.work.set(0);
-          self.limited.set(false);
-          let compiled = self.compile(class, &escape(class), self.important);
-          if compiled.is_none() && self.limited.get() {
-            error(format!(
-              "Tailwind class `{class}` is ignored: its CSS is past the size limits."
-            ));
-          }
-          self.classes.insert(class.to_owned(), compiled.is_some());
-          if let Some(compiled) = compiled {
-            self.compiled.insert(class.into());
-            if self.holders.last() != Some(&id) {
-              self.holders.push(id);
-            }
-            let css = css(&compiled.rules);
-            used.push_str(&css);
-            let rules = Stylesheet::parse(&css).0.into_iter();
-            fresh.push((compiled.sort, rules.map(Rc::unwrap_or_clone).collect()));
-          }
+        if self.imports[UTILITIES].is_some() {
+          lists.push((id, value.as_str()));
         }
       }
     }
+    for (id, value) in lists.iter().copied() {
+      for class in value.split_ascii_whitespace() {
+        if self.classes.contains_key(class) {
+          continue;
+        }
+        self.work.set(0);
+        self.limited.set(false);
+        let compiled = self.compile(class, &escape(class), self.important);
+        if compiled.is_none() && self.limited.get() {
+          error(format!(
+            "Tailwind class `{class}` is ignored: its CSS is past the size limits."
+          ));
+        }
+        self.classes.insert(class.to_owned(), compiled.is_some());
+        if let Some(compiled) = compiled {
+          self.compiled.insert(class.into());
+          if id != usize::MAX && self.holders.last() != Some(&id) {
+            self.holders.push(id);
+          }
+          let css = css(&compiled.rules);
+          used.push_str(&css);
+          let rules = Stylesheet::parse(&css).0.into_iter();
+          fresh.push((compiled.sort, rules.map(Rc::unwrap_or_clone).collect()));
+        }
+      }
+    }
+    drop(lists);
+    self.inline = inline;
     // Classes that come and go, like `w-[${x}px]` in a drag, leave rules that no node uses. When they are as
     // many as the used ones, they go, so the work is small for each new class.
     let mut gone = BTreeSet::new();
     self.removed.clear();
     if self.classes.len() > 2 * self.live + 1024 {
-      let mut held = FxHashSet::default();
+      let mut held: FxHashSet<_> = self.inline.iter().map(String::as_str).collect();
       for &(id, _) in walk.order() {
         if let Some(classes) = doc.nodes[id as usize].attrs.get("class") {
           held.extend(classes.split_ascii_whitespace());

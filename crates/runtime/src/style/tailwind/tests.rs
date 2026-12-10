@@ -2159,6 +2159,27 @@ fn every_theme_namespace_names_utilities() {
 }
 
 #[test]
+fn source_inline_classes_are_made_without_nodes() {
+  let css = super::page_css(
+    "@import 'tailwindcss/theme'; @import 'tailwindcss/utilities'; @source inline(\"underline {hover:,}bg-red-{50,{100..300..100}}\");
+    @source not inline('bg-red-200');",
+    "",
+  );
+  for rule in [
+    ".underline{text-decoration-line:underline;}",
+    ".bg-red-50{",
+    ".bg-red-300{",
+    ".hover\\:bg-red-100:hover{",
+  ] {
+    assert!(css.contains(rule), "{rule} {css}");
+  }
+  assert!(
+    !css.contains(".bg-red-200{") && css.contains(".hover\\:bg-red-200:hover{"),
+    "{css}"
+  );
+}
+
+#[test]
 fn import_options_set_prefix_importance_and_exclusions() {
   let (doc, styles) = computed(
         "<style>@import 'tailwindcss' prefix(tw) important;
