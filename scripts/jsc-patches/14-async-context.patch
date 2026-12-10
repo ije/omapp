@@ -1,0 +1,58 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -33,6 +33,7 @@
+ #include "WaiterListManager.h"
+ #include "InitializeThreading.h"
+ #include "IntegrityInlines.h"
++#include "InternalFieldTuple.h"
+ #include "JSAPIGlobalObject.h"
+ #include "JSAPIWrapperObject.h"
+ #include "JSCJSValueInlines.h"
+@@ -645,3 +646,23 @@ JSStringRef JSContextGroupTakeSamplesFromSamplingProfiler(JSContextGroupRef grou
+ #endif
+ }
+ 
++#if USE(BUN_JSC_ADDITIONS)
++JSValueRef JSGlobalContextGetAsyncContext(JSContextRef ctx)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject);
++    return toRef(globalObject, globalObject->m_asyncContextData->getInternalField(0));
++}
++
++void JSGlobalContextSetAsyncContext(JSContextRef ctx, JSValueRef value)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    JSValue context = toJS(globalObject, value);
++    // Jobs capture the context from now on. A job that already runs does not put the old one back when it ends.
++    if (!context.isUndefined())
++        vm.setAsyncContextTrackingEnabled();
++    globalObject->m_asyncContextData->putInternalField(vm, 0, context);
++}
++#endif
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -219,6 +219,19 @@ JS_EXPORT JSObjectRef JSObjectMakeWithContents(JSContextRef ctx, void* contents)
+ */
+ JS_EXPORT void JSContentsRelease(void* contents);
+ 
++/*!
++@function
++@abstract Gets the async context of a context: the value that promise reactions and await capture when they are made, and put back when they run.
++@result undefined until JSGlobalContextSetAsyncContext sets another value.
++*/
++JS_EXPORT JSValueRef JSGlobalContextGetAsyncContext(JSContextRef ctx);
++
++/*!
++@function
++@abstract Sets the async context of a context. The first value that is not undefined starts the capture in the whole context group.
++*/
++JS_EXPORT void JSGlobalContextSetAsyncContext(JSContextRef ctx, JSValueRef value);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.

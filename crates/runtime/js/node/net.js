@@ -25,7 +25,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   };
   class Socket extends streams.Duplex {
     constructor(options = {}) {
-      super({ ...options, emitClose: false }); this.connecting = false; this.pending = true; this.bytesRead = 0; this.bytesWritten = 0; this._referenced = true; this.allowHalfOpen = !!options.allowHalfOpen;
+      super({ ...options, emitClose: false }); this._context = each.context(); this.connecting = false; this.pending = true; this.bytesRead = 0; this.bytesWritten = 0; this._referenced = true; this.allowHalfOpen = !!options.allowHalfOpen;
       this._read = () => { if (this._paused && !this.destroyed) { this._paused = false; call('web.tcp.pause', this._socket, false); } };
       this._write = (chunk, _encoding, callback) => {
         if (this._socket === undefined) { if (this.connecting) this._pending = () => this._write(chunk, _encoding, callback); else callback(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error)); return; }
@@ -106,7 +106,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const result = call('web.tcp.listen', this._tls ? { ...options, tls: this._tls } : options);
       if (result.error) { queueMicrotask(() => this.emit('error', failure(result.error))); return this; }
       this._server = result.id; this._address = result.address.path ?? result.address;
-      servers.set(result.id, this); this.listening = true; queueMicrotask(() => this.emit('listening'));
+      servers.set(result.id, this); this._context = each.context(); this.listening = true; queueMicrotask(() => this.emit('listening'));
       return this;
     }
     address() { return this.listening ? this._address : null; }
@@ -272,7 +272,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         else if (event.kind === 'end') { socket.push(null); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
         else if (event.kind === 'error') socket.destroy(failure(event));
         else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded && socket.readableFlowing) socket.once('end', () => socket.destroy()); else socket.destroy(); }
-      });
+      }, event => (event.server !== undefined ? servers.get(event.server) : sockets.get(event.id))?._context);
     },
     pending: () => { for (const value of sockets.values()) if (value._referenced) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
   };

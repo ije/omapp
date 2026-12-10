@@ -1,19 +1,21 @@
-globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource) => {
-  // JSC cannot hook await. Stores cover synchronous run() calls and functions from bind() or snapshot().
-  let current = new Map();
-  const within = (context, fn, self, args) => { const saved = current; current = context; try { return Reflect.apply(fn, self, args); } finally { current = saved; } };
+globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, track }) => {
+  // The async context is a Map from storage to store, never changed once set. The engine keeps it for promise
+  // reactions and await, and bootstrap.js for timers, immediates and ticks.
+  const within = (context, fn, self, args) => { const saved = get(); set(context); try { return Reflect.apply(fn, self, args); } finally { set(saved); } };
+  const without = (storage) => { const context = new Map(get()); context.delete(storage); return context; };
   class AsyncLocalStorage {
+    constructor() { track(); }
     static bind(fn) { return AsyncResource.bind(fn); }
-    static snapshot() { const context = current; return (fn, ...args) => within(context, fn, undefined, args); }
-    disable() { current = new Map(current); current.delete(this); }
-    enterWith(store) { current = new Map(current).set(this, store); }
-    exit(fn, ...args) { const context = new Map(current); context.delete(this); return within(context, fn, undefined, args); }
-    getStore() { return current.get(this); }
-    run(store, fn, ...args) { return within(new Map(current).set(this, store), fn, undefined, args); }
+    static snapshot() { const context = get(); return (fn, ...args) => within(context, fn, undefined, args); }
+    disable() { if (get()?.has(this)) set(without(this)); }
+    enterWith(store) { set(new Map(get()).set(this, store)); }
+    exit(fn, ...args) { return within(without(this), fn, undefined, args); }
+    getStore() { return get()?.get(this); }
+    run(store, fn, ...args) { return within(new Map(get()).set(this, store), fn, undefined, args); }
   }
   let nextAsyncId = 1;
   class AsyncResource {
-    #context = current; #id = ++nextAsyncId;
+    #context = get(); #id = ++nextAsyncId;
     constructor(type) { if (typeof type !== 'string') throw Object.assign(new TypeError('The "type" argument must be of type string.'), { code: 'ERR_INVALID_ARG_TYPE' }); this.type = type; }
     static bind(fn, type, thisArg) { return new AsyncResource(type ?? (fn.name || 'bound-anonymous-fn')).bind(fn, thisArg); }
     bind(fn, thisArg) { const resource = this; return function (...args) { return resource.runInAsyncScope(fn, thisArg ?? this, ...args); }; }

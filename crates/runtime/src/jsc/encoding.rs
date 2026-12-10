@@ -585,6 +585,34 @@ unsafe extern "C" fn drain(
   })
 }
 
+// The async context that promise reactions and await capture and put back, for AsyncLocalStorage.
+unsafe extern "C" fn async_context(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, _| unsafe {
+    Ok((api.async_context)(ctx))
+  })
+}
+
+unsafe extern "C" fn set_async_context(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, arg| unsafe {
+    (api.set_async_context)(ctx, arg(0));
+    Ok((api.undefined)(ctx))
+  })
+}
+
 // The heap statistics of JavaScriptCore, like `heapSize` and `heapCapacity`.
 unsafe extern "C" fn memory(
   ctx: Ptr,
@@ -614,6 +642,8 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("random", random),
       ("equal", equal),
       ("drain", drain),
+      ("asyncContext", async_context),
+      ("setAsyncContext", set_async_context),
       ("memory", memory),
     ]
     .iter()

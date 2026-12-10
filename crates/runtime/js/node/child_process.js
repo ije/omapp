@@ -160,7 +160,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     const [file, args, options] = command(...input), settings = config(options, false);
     const result = call('child.spawn', file, args, settings);
     const child = new ChildProcess(key, file, args, settings, result);
-    children.set(result.id ?? --failureID, { child, failure: result.error });
+    children.set(result.id ?? --failureID, { child, failure: result.error, context: each.context() });
     if(options.timeout>0){const timer=setTimeout(()=>child.kill(options.killSignal??'SIGTERM'),options.timeout);child.once('close',()=>clearTimeout(timer));}
     if(options.signal){const abort=()=>{child.kill(options.killSignal??'SIGTERM');child.emit('error',Object.assign(new Error('The operation was aborted',{cause:options.signal.reason}),{code:'ABORT_ERR',name:'AbortError'}));};if(options.signal.aborted)queueMicrotask(abort);else{options.signal.addEventListener('abort',abort,{once:true});child.once('close',()=>options.signal.removeEventListener('abort',abort));}}
     return child;
@@ -196,7 +196,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
         else if (child.connected) child.once('disconnect', () => child.emit('exit', event.code, event.signal));
         else child.emit('exit', event.code, event.signal);
       } else child.emit(event.event);
-    });
+    }, event => children.get(event.id)?.context);
     return children.size > 0;
   };
   const spawnSync=(...input)=>{

@@ -99,6 +99,7 @@ await bridge.done([answer(),document.querySelector('h1').textContent,globalThis.
 import assert from 'node:assert/strict';
 import {app,BrowserWindow,ipcMain} from 'electron';
 import {Worker} from 'node:worker_threads';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import sloppy from 'sloppy';
@@ -125,6 +126,8 @@ setTimeout(async () => {
         assert.equal(asset.exports.run(10000), 50005000);
         assert.equal((await WebAssembly.instantiate(await (await fetch(wasmURL)).arrayBuffer())).instance.exports.run(100), 5050);
         assert.equal((await WebAssembly.instantiate(bytes)).instance.exports.sum(100), 5050);
+        const storage = new AsyncLocalStorage();
+        assert.equal(await storage.run(5, async () => { await null; await new Promise(resolve => setTimeout(resolve, 1)); return storage.getStore(); }), 5);
         const cells = new Int32Array(new SharedArrayBuffer(4));
         const wait = Atomics.waitAsync(cells, 0, 0, 10);
         assert.equal(wait.async, true);

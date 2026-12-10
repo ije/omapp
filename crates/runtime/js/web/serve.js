@@ -10,7 +10,7 @@ globalThis.__omappServe = (call, each) => {
       const pem = value => value == null ? undefined : [].concat(value).map(part => typeof part === 'string' ? part : new TextDecoder().decode(part)).join('\n');
       const address = call('web.serve.start', { port, hostname, tls: tls ? { cert: pem(tls.cert), key: pem(tls.key), alpn: ['http/1.1'] } : null });
       let close;
-      const state = { handler, close: () => close(), connect: options.connect, referenced: true };
+      const state = { handler, close: () => close(), connect: options.connect, referenced: true, context: each.context() };
       const closed = new Promise(resolve => close = resolve);
       const server = Object.freeze({
         port: address.port, hostname,
@@ -104,7 +104,7 @@ globalThis.__omappServe = (call, each) => {
             call('web.serve.respond', event.server, event.id, { status: 500, headers: [], body: new TextEncoder().encode('Internal Server Error') });
           } finally { signals.delete(key);if(uploads.has(key)){uploads.delete(key);upload.resolve?.();upload.controller.error(new TypeError('Request ended'));}try{call('web.serve.cancel',event.server,event.id);}catch{} }
         })().catch(error => console.error(error?.stack ?? String(error)));
-      });
+      }, event => servers.get(event.server)?.context);
     },
     pending: () => { if (signals.size) return true; for (const state of servers.values()) if (state.referenced) return true; return false; },
   };

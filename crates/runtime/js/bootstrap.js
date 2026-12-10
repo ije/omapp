@@ -101,6 +101,16 @@
   globalThis.console = Object.freeze(Object.assign(makeConsole((level, text, args) => call('log', text, level, args && globalThis.__omappLogged?.(args))), { Console }));
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
+  // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as
+  // the engine runs promise reactions and await.
+  let tracked = false;
+  const currentContext = () => tracked ? codec.asyncContext() : undefined;
+  const inContext = (context, fn, self, args) => {
+    if (!tracked) return apply(fn, self, args);
+    const saved = codec.asyncContext();
+    codec.setAsyncContext(context);
+    try { return apply(fn, self, args); } finally { codec.setAsyncContext(saved); }
+  };
   const timers = new Map(), heap = [], spent = new WeakMap();
   let timerID = 0, refs = 0, nesting = 0, limit = 0;
   const before = (a, b) => a.at < b.at || (a.at === b.at && a.id < b.id);
@@ -152,7 +162,7 @@
     else if (!nodeRole && nesting > 5 && delay < 4) delay = 4;
     refs++;
     const handle = nodeRole ? new Timeout(id) : undefined;
-    schedule({ id, fn, args, delay, at: clock() + delay, ref: true, level: nesting + 1, interval: interval ? Math.max(1, delay) : 0, handle });
+    schedule({ id, fn, args, delay, at: clock() + delay, ref: true, level: nesting + 1, interval: interval ? Math.max(1, delay) : 0, handle, context: currentContext() });
     return handle ?? id;
   };
   globalThis.setTimeout = (fn, delay = 0, ...args) => start(fn, delay, args, false);
@@ -172,13 +182,16 @@
   let rethrown;
   const fail = error => { if (!uncaught(error)) { if (role === 'main') throw rethrown = error; console.error(error); } };
   const runTicks = () => {
-    for (let i = 0; i < ticks.length; i++) { const [fn, args] = ticks[i]; try { fn(...args); } catch (error) { ticks.splice(0, i + 1); i = -1; fail(error); } }
+    for (let i = 0; i < ticks.length; i++) { const [fn, args, context] = ticks[i]; try { inContext(context, fn, undefined, args); } catch (error) { ticks.splice(0, i + 1); i = -1; fail(error); } }
     ticks.length = 0;
   };
   // As Node.js does after each callback: ticks, then microtasks, until both are empty.
   const settle = internal.__omappSettle = () => { do { runTicks(); codec.drain(); } while (ticks.length); };
   // Each I/O event is a callback of its own: a listener that throws must not lose the other events.
-  const each = (events, handle) => { for (let i = 0; i < events.length; i++) { try { handle(events[i]); } catch (error) { fail(error); } settle(); } };
+  // `context` gives the async context of the resource of an event, as in Node. `each.context()` is the one to keep
+  // when a resource is made.
+  const each = (events, handle, context) => { for (let i = 0; i < events.length; i++) { try { if (tracked && context) inContext(context(events[i]), handle, undefined, [events[i]]); else handle(events[i]); } catch (error) { fail(error); } settle(); } };
+  each.context = currentContext;
   const pollWeb = globalThis.__omappWeb(call, codec, nodeRole, each);
   delete globalThis.__omappWeb;
   const download = globalThis.fetch;
@@ -269,7 +282,7 @@
       if (timer.interval) { const interval = !nodeRole && timer.level > 5 && timer.interval < 4 ? 4 : timer.interval; schedule({ ...timer, interval, level: timer.level + 1, at: clock() + interval }); }
       else { remove(timer.id); if (timer.handle) spent.set(timer.handle, timer); }
       // Like Chrome, a page callback gets the window as `this`, and like Node, main gets the `Timeout`.
-      try { apply(timer.fn, timer.handle ?? globalThis, timer.args); } catch (error) { fail(error); } finally { nesting = 0; }
+      try { inContext(timer.context, timer.fn, timer.handle ?? globalThis, timer.args); } catch (error) { fail(error); } finally { nesting = 0; }
       runTicks();
       return -2;
     }
@@ -303,8 +316,8 @@
       const immediate = checks[checked++], entry = immediates.get(immediate);
       if (!entry) continue;
       immediates.delete(immediate);
-      const [fn, args] = entry;
-      try { fn(...args); } catch (error) { fail(error); }
+      const [fn, args, context] = entry;
+      try { inContext(context, fn, undefined, args); } catch (error) { fail(error); }
       runTicks();
       return -2;
     }
@@ -424,7 +437,7 @@
     hasRef() { return this.#ref; }
     [Symbol.dispose]() { clearImmediate(this); }
   }
-  globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(); immediates.set(immediate, [fn, args]); return immediate; };
+  globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(); immediates.set(immediate, [fn, args, currentContext()]); return immediate; };
   globalThis.clearImmediate = immediate => { immediates.delete(immediate); };
   const once = make => { let made; return () => made ??= make(); };
   const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
@@ -503,7 +516,7 @@
       if (role !== 'main' || !workers.api.isMainThread) throw Object.assign(new TypeError(`process.chdir() is not supported in ${role === 'main' ? 'workers' : 'preload scripts'}`), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
       call('chdir', path);
     },
-    nextTick: (fn, ...args) => { callable(fn, 'callback'); ticks.push([fn, args]); },
+    nextTick: (fn, ...args) => { callable(fn, 'callback'); ticks.push([fn, args, currentContext()]); },
     exit,
     // Wait for the watchdog to stop the worker. Code after exit() must not run.
     reallyExit: code => { call('process.exit', Number(code) | 0); for (;;); },
@@ -1660,7 +1673,7 @@
     const isContext = value => { objectArg('object', value); return contexts.has(value); };
     return { Script, createContext, isContext, runInContext, runInNewContext, runInThisContext, compileFunction, constants: { USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('USE_MAIN_CONTEXT_DEFAULT_LOADER'), DONT_CONTEXTIFY: Symbol('DONT_CONTEXTIFY') } };
   });
-  const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource));
+  const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource, { get: codec.asyncContext, set: codec.setAsyncContext, track: () => { tracked = true; } }));
   const crypto = once(() => ({ ...internal.__omappNodeCrypto, ...io().crypto }));
   const lazy = (target, key, get) => Object.defineProperty(target, key, { get, enumerable: true, configurable: true });
   // The keys keep their order, which `builtinModules` lists.

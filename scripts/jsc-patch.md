@@ -127,3 +127,9 @@ The image is in `app.dylib` or `app.so`, not in the main executable.
 | `CMakeLists.txt` | dependency of `JavaScriptCore_CopyPrivateHeaders` | Apply the private-header dependency only for Visual Studio. Other generators build the headers without a dependency cycle. |
 | `runtime/TypedArrayController.h` | `TypedArrayController` | Keep the abstract controller methods internal. |
 | `../cmake/OptionsJSCOnly.cmake` | `JS_NO_EXPORT` | Export the C API from the Windows DLL. |
+
+## 14-async-context
+
+| File | Place | Reason |
+|---|---|---|
+| `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSGlobalContextGetAsyncContext`, `JSGlobalContextSetAsyncContext` | Read and write the async context slot of Bun’s fork, which promise reactions, `await` and microtasks capture and put back. The first value that is not `undefined` turns the capture on for the context group. `AsyncLocalStorage` keeps its stores there. |

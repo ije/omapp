@@ -331,6 +331,47 @@ fn node_events_match_node() {
   );
 }
 
+// The contexts that Node.js v26 gives for each label of the same script.
+#[test]
+fn async_local_storage_keeps_the_store_like_node() {
+  run(
+    r##"
+        const {assert,async_hooks:{AsyncLocalStorage,AsyncResource},events}=__omapp,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        const als=new AsyncLocalStorage(),other=new AsyncLocalStorage(),log={};
+        const seen=label=>log[label]=`${als.getStore()?.id??'-'}/${other.getStore()??'-'}`;
+        const handle=async id=>{
+          seen(`start${id}`);await null;seen(`await${id}`);await sleep(5*id);seen(`sleep${id}`);
+          await Promise.all([1,2].map(async n=>{await sleep(n);seen(`all${id}.${n}`);}));
+          setTimeout(()=>seen(`timeout${id}`),1);setImmediate(()=>seen(`immediate${id}`));process.nextTick(()=>seen(`tick${id}`));
+          queueMicrotask(()=>seen(`micro${id}`));Promise.resolve().then(()=>seen(`then${id}`));
+          const interval=setInterval(()=>{seen(`interval${id}`);clearInterval(interval);},1);
+          other.run(`o${id}`,()=>seen(`other${id}`));als.exit(()=>seen(`exit${id}`));
+          const bound=AsyncLocalStorage.bind(()=>seen(`bound${id}`)),snap=AsyncLocalStorage.snapshot(),resource=new AsyncResource('test');
+          const emitter=new events.EventEmitter();emitter.on('x',()=>seen(`emit${id}`));
+          const tracked=new events.EventEmitterAsyncResource({name:'tracked'});tracked.on('x',()=>seen(`tracked${id}`));
+          await sleep(20);return {bound,snap,resource,emitter,tracked};
+        };
+        seen('top');const results=await Promise.all([1,2].map(id=>als.run({id},()=>handle(id))));seen('after');
+        for(const [index,{bound,snap,resource,emitter,tracked}] of results.entries()){
+          const id=index+1;bound();snap(()=>seen(`snap${id}`));resource.runInAsyncScope(()=>seen(`resource${id}`));
+          als.run({id:9},()=>{emitter.emit('x');tracked.emit('x');});
+        }
+        als.enterWith({id:7});seen('entered');await sleep(1);seen('entered-after-await');await new Promise(resolve=>setTimeout(()=>{seen('later');resolve();},30));
+        const node='after=-/- all1.1=1/- all1.2=1/- all2.1=2/- all2.2=2/- await1=1/- await2=2/- bound1=1/- bound2=2/- emit1=9/- emit2=9/- entered-after-await=7/- entered=7/- exit1=-/- exit2=-/- immediate1=1/- immediate2=2/- interval1=1/- interval2=2/- later=7/- micro1=1/- micro2=2/- other1=1/o1 other2=2/o2 resource1=1/- resource2=2/- sleep1=1/- sleep2=2/- snap1=1/- snap2=2/- start1=1/- start2=2/- then1=1/- then2=2/- tick1=1/- tick2=2/- timeout1=1/- timeout2=2/- top=-/- tracked1=1/- tracked2=2/-';
+        assert.strictEqual(Object.entries(log).map(entry=>entry.join('=')).sort().join(' '),node);
+        const require=__omapp.module.createRequire(),{fs}=__omapp,net=require('net'),child_process=require('child_process'),io=[];
+        await new Promise(resolve=>{
+          als.run(1,()=>fs.readFile('/',()=>io.push('fs='+als.getStore())));
+          als.run(3,()=>child_process.exec('echo',()=>io.push('exec='+als.getStore())));
+          const server=net.createServer(socket=>{io.push('connection='+als.getStore());socket.end('x');});
+          als.run(4,()=>server.listen(0,'127.0.0.1',()=>als.run(5,()=>net.connect(server.address().port,'127.0.0.1').on('data',()=>{io.push('data='+als.getStore());server.close();}))));
+          const wait=()=>io.length===4?resolve():setTimeout(wait,5);wait();
+        });
+        assert.strictEqual(io.sort().join(' '),'connection=4 data=5 exec=3 fs=1');
+    "##,
+  );
+}
+
 #[test]
 fn node_stream_helpers_match_node() {
   run(
