@@ -48,6 +48,7 @@ async fn run(
   events: mpsc::Sender<crate::jsc::payload::Payload>,
   written: Arc<AtomicUsize>,
   wake: crate::jsc::Waker,
+  record: Option<u64>,
 ) -> Result<()> {
   let (writer, mut reader) = socket.split();
   let writer = tokio::sync::Mutex::new(writer);
@@ -55,8 +56,12 @@ async fn run(
   let read = async {
     while let Some(message) = reader.next().await {
       let event = match message? {
-        Message::Text(text) => json!({"kind":"message","text":text.as_str()}).into(),
+        Message::Text(text) => {
+          crate::native::devtools::update(record, |request| request.received(text.as_bytes()));
+          json!({"kind":"message","text":text.as_str()}).into()
+        }
         Message::Binary(bytes) => {
+          crate::native::devtools::update(record, |request| request.received(&bytes));
           crate::jsc::payload::Payload::with_bytes(json!({"kind":"message"}), "bytes", bytes)
         }
         Message::Close(frame) => {
@@ -88,6 +93,7 @@ async fn run(
       let (size, closing) = (command.len(), command.is_close());
       writer.lock().await.send(command).await?;
       written.fetch_add(size, Ordering::Relaxed);
+      crate::native::devtools::update(record, |request| request.sent += size as u64);
       if commands.is_empty() {
         wake.wake();
       }
@@ -125,6 +131,7 @@ impl State {
   fn start(
     &mut self,
     open: impl Future<Output = Result<(Stream, String)>> + Send + 'static,
+    record: Option<u64>,
   ) -> Result<u64> {
     let (commands, command_rx) = mpsc::unbounded_channel();
     let (event_tx, events) = mpsc::channel(64);
@@ -134,14 +141,27 @@ impl State {
     let task = crate::web::network()?.spawn(crate::web::boxed(async move {
       let result = async {
         let (socket, protocol) = open.await?;
+        crate::native::devtools::update(record, |request| {
+          request.status = Some(101);
+          request.end(None);
+        });
         let _ = event_tx
           .send(json!({"kind":"open","protocol":protocol}).into())
           .await;
         wake.wake();
-        run(socket, command_rx, event_tx.clone(), counter, wake.clone()).await
+        run(
+          socket,
+          command_rx,
+          event_tx.clone(),
+          counter,
+          wake.clone(),
+          record,
+        )
+        .await
       }
       .await;
       if let Err(error) = result {
+        crate::native::devtools::update(record, |request| request.end(Some(format!("{error:#}"))));
         let _ = event_tx
           .send(json!({"kind":"error","message":format!("{error:#}")}).into())
           .await;
@@ -177,16 +197,19 @@ impl State {
     protocol: String,
   ) -> Result<u64> {
     ensure!(self.sockets.len() < 1024, "Too many WebSockets");
-    self.start(async move {
-      let transport: Box<dyn Io> = Box::new(hyper_util::rt::TokioIo::new(upgrade.await?));
-      let socket = WebSocketStream::from_raw_socket(
-        transport,
-        tokio_tungstenite::tungstenite::protocol::Role::Server,
-        Some(limits()),
-      )
-      .await;
-      Ok((socket, protocol))
-    })
+    self.start(
+      async move {
+        let transport: Box<dyn Io> = Box::new(hyper_util::rt::TokioIo::new(upgrade.await?));
+        let socket = WebSocketStream::from_raw_socket(
+          transport,
+          tokio_tungstenite::tungstenite::protocol::Role::Server,
+          Some(limits()),
+        )
+        .await;
+        Ok((socket, protocol))
+      },
+      None,
+    )
   }
 
   pub(crate) fn call(&mut self, op: &str, args: &Value, role: crate::jsc::Role) -> Result<Value> {
@@ -220,37 +243,42 @@ impl State {
           (request.headers_mut())
             .insert("user-agent", crate::web::user_agent(Some(window)).parse()?);
         }
-        let id = self.start(async move {
-          let host = url.host_str().context("Missing WebSocket host")?;
-          let port = url
-            .port_or_known_default()
-            .context("Missing WebSocket port")?;
-          let stream = crate::web::connect(host, port, !role.has_node_apis()).await?;
-          let stream: Box<dyn Io> = if url.scheme() == "wss" {
-            let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())?;
-            crate::web::load_roots().await;
-            Box::new(
-              TlsConnector::from(crate::web::tls(role.trusts_extra_web_roots()))
-                .connect(name, stream)
-                .await?,
-            )
-          } else {
-            Box::new(stream)
-          };
-          let (socket, response) =
-            tokio_tungstenite::client_async_with_config(request, stream, Some(limits())).await?;
-          let protocol = response
-            .headers()
-            .get("sec-websocket-protocol")
-            .map(|v| v.to_str())
-            .transpose()?
-            .unwrap_or("");
-          ensure!(
-            protocol.is_empty() || protocols.iter().any(|p| p == protocol),
-            "Server selected an unrequested protocol"
-          );
-          Ok((socket, protocol.to_owned()))
-        })?;
+        let record =
+          crate::native::devtools::request(role.window(), "websocket", "GET", url.as_str(), 0);
+        let id = self.start(
+          async move {
+            let host = url.host_str().context("Missing WebSocket host")?;
+            let port = url
+              .port_or_known_default()
+              .context("Missing WebSocket port")?;
+            let stream = crate::web::connect(host, port, !role.has_node_apis()).await?;
+            let stream: Box<dyn Io> = if url.scheme() == "wss" {
+              let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())?;
+              crate::web::load_roots().await;
+              Box::new(
+                TlsConnector::from(crate::web::tls(role.trusts_extra_web_roots()))
+                  .connect(name, stream)
+                  .await?,
+              )
+            } else {
+              Box::new(stream)
+            };
+            let (socket, response) =
+              tokio_tungstenite::client_async_with_config(request, stream, Some(limits())).await?;
+            let protocol = response
+              .headers()
+              .get("sec-websocket-protocol")
+              .map(|v| v.to_str())
+              .transpose()?
+              .unwrap_or("");
+            ensure!(
+              protocol.is_empty() || protocols.iter().any(|p| p == protocol),
+              "Server selected an unrequested protocol"
+            );
+            Ok((socket, protocol.to_owned()))
+          },
+          record,
+        )?;
         Ok(json!(id))
       }
       "send" | "close" => {

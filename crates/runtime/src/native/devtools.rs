@@ -1,8 +1,10 @@
 use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
+  collections::VecDeque,
   ffi::{CStr, c_char, c_void},
-  sync::{OnceLock, atomic::AtomicU64},
+  sync::{Mutex, OnceLock, PoisonError, atomic::AtomicU64},
+  time::Instant,
 };
 
 const ABI: u32 = 5;
@@ -139,4 +141,196 @@ pub(crate) fn frame(window: u64, reflow: bool) {
       values.len(),
     );
   }
+}
+
+// A page request for the `network` tool. Times are milliseconds since the first record.
+pub(crate) struct Request {
+  window: Option<u64>,
+  kind: &'static str,
+  method: String,
+  url: String,
+  start: f64,
+  pub(crate) status: Option<u16>,
+  pub(crate) mime: Option<String>,
+  pub(crate) sent: u64,
+  size: u64,
+  duration: Option<f64>,
+  error: Option<String>,
+  body: Vec<u8>,
+}
+
+impl Request {
+  pub(crate) fn received(&mut self, data: &[u8]) {
+    self.size += data.len() as u64;
+    let room = PEEK.saturating_sub(self.body.len()).min(data.len());
+    self.body.extend_from_slice(&data[..room]);
+  }
+
+  pub(crate) fn end(&mut self, error: Option<String>) {
+    if self.duration.is_none() {
+      self.duration = Some(now() - self.start);
+      self.error = error;
+    }
+  }
+}
+
+// A bridge message for the `ipc` tool: IPC between main, preload scripts and pages, and contextBridge calls.
+struct Message {
+  window: Option<u64>,
+  time: f64,
+  from: String,
+  to: String,
+  kind: String,
+  channel: Option<String>,
+  size: usize,
+}
+
+// The records of the last moments, by increasing number. Only the server fills them, so they cost nothing without
+// it.
+#[derive(Default)]
+struct Records {
+  next: u64,
+  requests: VecDeque<(u64, Request)>,
+  messages: VecDeque<(u64, Message)>,
+}
+
+static RECORDS: Mutex<Option<Records>> = Mutex::new(None);
+static FIRST: OnceLock<Instant> = OnceLock::new();
+const KEEP: usize = 1000;
+const PEEK: usize = 8 << 10;
+
+fn now() -> f64 {
+  FIRST.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+}
+
+fn records() -> std::sync::MutexGuard<'static, Option<Records>> {
+  RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// Starts the record of a request while the server runs.
+pub(crate) fn request(
+  window: Option<u64>,
+  kind: &'static str,
+  method: &str,
+  url: &str,
+  sent: u64,
+) -> Option<u64> {
+  if !enabled() {
+    return None;
+  }
+  let start = now();
+  let mut records = records();
+  let records = records.get_or_insert_default();
+  records.next += 1;
+  if records.requests.len() == KEEP {
+    records.requests.pop_front();
+  }
+  let request = Request {
+    window,
+    kind,
+    method: method.into(),
+    url: url.into(),
+    start,
+    status: None,
+    mime: None,
+    sent,
+    size: 0,
+    duration: None,
+    error: None,
+    body: Vec::new(),
+  };
+  records.requests.push_back((records.next, request));
+  Some(records.next)
+}
+
+pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
+  let Some(id) = id else {
+    return;
+  };
+  if let Some(requests) = records().as_mut().map(|records| &mut records.requests)
+    && let Ok(index) = requests.binary_search_by_key(&id, |(id, _)| *id)
+  {
+    change(&mut requests[index].1);
+  }
+}
+
+pub(crate) fn message(
+  from: crate::jsc::Role,
+  to: &Value,
+  kind: &str,
+  channel: &Value,
+  size: usize,
+) {
+  use crate::jsc::Role;
+  if !enabled() {
+    return;
+  }
+  let to = to.as_str().unwrap_or_default();
+  let window = from
+    .window()
+    .or_else(|| to.parse::<Role>().ok().and_then(Role::window));
+  let message = Message {
+    window,
+    time: now(),
+    from: from.to_string(),
+    to: to.into(),
+    kind: kind.into(),
+    channel: channel.as_str().map(Into::into),
+    size,
+  };
+  let mut records = records();
+  let records = records.get_or_insert_default();
+  records.next += 1;
+  if records.messages.len() == KEEP {
+    records.messages.pop_front();
+  }
+  records.messages.push_back((records.next, message));
+}
+
+// The answer of the `network` or `ipc` tool: the records after `since`, of one window or all.
+pub(crate) fn report(tool: &[u8], args: &Value) -> Value {
+  use serde_json::json;
+  let since = args["since"].as_u64().unwrap_or(0);
+  let window = args["window"].as_u64();
+  let wanted = |id: u64, of: Option<u64>| id > since && (window.is_none() || of == window);
+  let mut records = records();
+  let Some(records) = records.as_mut() else {
+    return json!([]);
+  };
+  let peek = args["body"].as_u64().unwrap_or(0) as usize;
+  let list: Vec<Value> = if tool == b"ipc" {
+    let list = records
+      .messages
+      .iter()
+      .filter(|(id, item)| wanted(*id, item.window));
+    list
+      .map(|(id, item)| {
+        json!({"id": id, "time": item.time.round(), "from": item.from, "to": item.to, "kind": item.kind,
+          "channel": item.channel, "size": item.size})
+      })
+      .collect()
+  } else {
+    let list = records
+      .requests
+      .iter()
+      .filter(|(id, item)| wanted(*id, item.window));
+    list
+      .map(|(id, item)| {
+        let mut value = json!({"id": id, "window": item.window, "kind": item.kind, "method": item.method,
+          "url": item.url, "status": item.status, "type": item.mime, "sent": item.sent, "size": item.size,
+          "start": item.start.round(), "duration": item.duration.map(f64::round), "error": item.error});
+        if peek > 0 {
+          value["body"] = String::from_utf8_lossy(&item.body[..item.body.len().min(peek)]).into();
+        }
+        value
+      })
+      .collect()
+  };
+  if args["clear"] == true {
+    match tool {
+      b"ipc" => records.messages.clear(),
+      _ => records.requests.clear(),
+    }
+  }
+  list.into()
 }

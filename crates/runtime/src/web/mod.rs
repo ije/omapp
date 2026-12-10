@@ -281,20 +281,29 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
 // network thread. Like the `fetch()` of a page, it reaches no private address.
 pub(crate) fn download_later(
   url: String,
+  kind: &'static str,
   limit: usize,
   done: impl FnOnce(Result<Vec<u8>>) + Send + 'static,
 ) {
   static CLIENT: OnceLock<Getter> = OnceLock::new();
   match network() {
     Ok(network) => {
+      let record = crate::native::devtools::request(None, kind, "GET", &url, 0);
       network.spawn(async move {
         let client = CLIENT.get_or_init(|| getter(true));
-        done(
+        let result =
           match tokio::time::timeout(Duration::from_secs(30), get(client, &url, limit)).await {
             Ok(result) => result,
             Err(_) => Err(anyhow::anyhow!("Cannot download {url}: timed out")),
-          },
-        )
+          };
+        crate::native::devtools::update(record, |request| match &result {
+          Ok(data) => {
+            request.received(data);
+            request.end(None);
+          }
+          Err(error) => request.end(Some(format!("{error:#}"))),
+        });
+        done(result)
       });
     }
     Err(error) => done(Err(error)),
@@ -743,6 +752,17 @@ impl State {
         // XHR reports upload progress: a body in memory goes in parts, and each part that hyper takes is an event.
         let progress = args[0]["progress"] == true;
         let wake = crate::jsc::Waker::current();
+        let record = crate::native::devtools::request(
+          self.role.window(),
+          match args[0]["kind"].as_str() {
+            Some("xhr") => "xhr",
+            Some("eventsource") => "eventsource",
+            _ => "fetch",
+          },
+          &method,
+          url.as_str(),
+          body.len() as u64,
+        );
         let task = network.spawn(boxed(async move {
                     let result: Result<()> = async {
                         if upload_rx.is_some() { for _ in 0..16 { if events_tx.send(json!({"kind":"upload"}).into()).await.is_err() { return Ok(()); } } wake.wake(); }
@@ -804,6 +824,10 @@ impl State {
                         let headers: Vec<_> = parts.headers.iter().filter(|(name, _)| gzip.is_none() || !matches!(name.as_str(), "content-encoding" | "content-length")).map(|(name, value)| {
                             (name.as_str(), value.as_bytes().iter().map(|&b| char::from(b)).collect::<String>())
                         }).collect();
+                        crate::native::devtools::update(record, |request| {
+                            request.status = Some(parts.status.as_u16());
+                            request.mime = parts.headers.get("content-type").and_then(|value| value.to_str().ok()).map(Into::into);
+                        });
                         let metadata = json!({"kind": "headers", "status": parts.status.as_u16(),
                             "statusText": parts.status.canonical_reason().unwrap_or(""), "headers": headers,
                             "url": url.as_str(), "redirected": redirects > 0});
@@ -823,6 +847,7 @@ impl State {
                             if wanted && (ended || !buffer.is_empty()) {
                                 wanted = false;
                                 let done = buffer.is_empty();
+                                crate::native::devtools::update(record, |request| if done { request.end(None) } else { request.received(&buffer) });
                                 let event = if done { json!({"kind": "done"}).into() } else { crate::jsc::payload::Payload::with_bytes(json!({"kind":"chunk"}), "bytes", std::mem::take(&mut buffer)) };
                                 if events_tx.send(event).await.is_err() { break; }
                                 wake.wake();
@@ -843,6 +868,7 @@ impl State {
                         Ok(())
                     }.await;
                     if let Err(error) = result {
+                        crate::native::devtools::update(record, |request| request.end(Some(format!("{error:#}"))));
                         let mut event = json!({"kind": "error", "message": format!("{error:#}"), "blocked": PrivateNetwork::caused(&error)});
                         // Node contexts get the system error, as the `cause` of Node's fetch has it.
                         if let Some(io) = error.chain().find_map(|error| error.downcast_ref::<std::io::Error>()).filter(|_| !renderer) {

@@ -189,6 +189,28 @@ fn devtools_profile_writes_call_trees() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_network_lists_the_requests_of_pages() {
+  run_hidden(
+    r#"
+        const server = __omapp.http.createServer((request, response) => { response.setHeader('content-type', 'text/plain'); response.end('hello ' + request.method); });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        const url = 'http://127.0.0.1:' + server.address().port + '/data';
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await run(`fetch('${url}', { method: 'POST', body: 'abc' }).then(r => r.text()).then(() => new Promise(done => { const x = new XMLHttpRequest(); x.open('GET', '${url}'); x.onload = () => done(1); x.send(); }))`);
+        const list = JSON.parse(await tool('network', { window: win.id, body: 5 }));
+        const shown = list.map(item => [item.kind, item.method, item.status, item.type, item.sent, item.size, item.body, item.duration >= 0, item.window].join()).join('|');
+        if (shown !== `fetch,POST,200,text/plain,3,10,hello,true,${win.id}|xhr,GET,200,text/plain,0,9,hello,true,${win.id}`) fail('network: ' + shown);
+        if (JSON.parse(await tool('network', { window: win.id, since: list[1].id, clear: true })).length) fail('since');
+        if (JSON.parse(await tool('network', { window: win.id })).length) fail('clear');
+        server.close();
+        "#,
+    &[("page.html", "<body></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"

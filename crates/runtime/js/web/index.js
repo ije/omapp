@@ -736,7 +736,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     async #connect() {
       const controller = this.#controller = new AbortController(), live = () => controller === this.#controller;
       try {
-        const response = await fetch(this.#url, { headers: this.#last ? { accept: 'text/event-stream', 'last-event-id': this.#last } : { accept: 'text/event-stream' }, cache: 'no-store', credentials: this.#credentials ? 'include' : 'same-origin', signal: controller.signal });
+        const response = await fetch(this.#url, { headers: this.#last ? { accept: 'text/event-stream', 'last-event-id': this.#last } : { accept: 'text/event-stream' }, cache: 'no-store', credentials: this.#credentials ? 'include' : 'same-origin', signal: controller.signal, [initiator]: 'eventsource' });
         if (!live()) return;
         if (response.status !== 200 || !/^text\/event-stream\s*(;|$)/i.test(response.headers.get('content-type') ?? '')) { response.body?.cancel().catch(() => {}); return this.#end(false); }
         this.#state = 1; this.dispatchEvent(new Event('open'));
@@ -787,7 +787,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     if (state.uploadReader) { const reader = state.uploadReader; state.uploadReader = null; reader.cancel(state.signal.reason).catch(() => {}).finally(() => reader.releaseLock()); }
     if (pending.delete(id)) queued.shift()?.();
   };
-  const uploadProgress = Symbol();
+  // `initiator` names the API of a request for the devtools `network` tool.
+  const uploadProgress = Symbol(), initiator = Symbol();
   const fetch = (input, init) => new Promise((resolve, reject) => {
     let request;
     try {
@@ -853,7 +854,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (connecting >= 64 || pending.size >= 256) { queued.push(() => start(data)); return; }
       try {
         signal.throwIfAborted();
-        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader, progress: !!state.sent });
+        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader, progress: !!state.sent, kind: init?.[initiator] });
         pending.set(id, state);
       } catch (error) { if (state.uploadReader) { const reader = state.uploadReader; reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock()); } signal.removeEventListener('abort', state.onAbort); reject(signal.aborted ? signal.reason : new TypeError(error.message)); queued.shift()?.(); }
     };
@@ -983,7 +984,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         reported = now; fireXhr(this.upload, 'progress', { lengthComputable: true, loaded, total });
       };
       (async () => {
-        const response = await fetch(this.#url, { method: this.#method, headers: this.#headers, body: bodied ? body : undefined, signal: controller.signal, credentials: this.withCredentials ? 'include' : 'same-origin', [uploadProgress]: bodied ? sent : undefined });
+        const response = await fetch(this.#url, { method: this.#method, headers: this.#headers, body: bodied ? body : undefined, signal: controller.signal, credentials: this.withCredentials ? 'include' : 'same-origin', [uploadProgress]: bodied ? sent : undefined, [initiator]: 'xhr' });
         if (request !== this.#request) return;
         if (bodied) { request.uploading = false; for (const type of ['progress', 'load', 'loadend']) fireXhr(this.upload, type, { lengthComputable: true, loaded: total, total }); }
         request.response = response; this.status = response.status; this.statusText = response.statusText; this.responseURL = response.url;

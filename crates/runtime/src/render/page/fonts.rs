@@ -169,7 +169,7 @@ impl PageState {
                       if started.is_none() {
                         let (value, downloads) = (value.clone(), self.fonts.downloads.clone());
                         let wake = crate::jsc::Waker::current();
-                        crate::web::download_later(url.into(), 32 << 20, move |file| {
+                        crate::web::download_later(url.into(), "font", 32 << 20, move |file| {
                           (downloads.lock())
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push((value, file.map_err(|error| format!("{error:#}"))));

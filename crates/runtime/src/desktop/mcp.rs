@@ -142,6 +142,7 @@ extern "C" fn call(
       renderer::perf::set(args["on"] == true);
       Ok(Some(Value::Null))
     }
+    (b"network" | b"ipc", _) => Ok(Some(crate::native::devtools::report(op, &args))),
     (b"emulate", _) => (|| {
       use std::sync::atomic::Ordering;
       let emulated = &crate::native::devtools::EMULATED;

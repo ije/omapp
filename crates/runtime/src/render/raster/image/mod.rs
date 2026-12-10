@@ -309,7 +309,7 @@ pub(crate) fn read_later(path: &std::path::Path, job: Box<dyn FnOnce() + Send>) 
     return decode_later(job);
   };
   let url = url.to_owned();
-  crate::web::download_later(url.clone(), 64 << 20, move |result| {
+  crate::web::download_later(url.clone(), "image", 64 << 20, move |result| {
     if let Err(error) = &result {
       eprintln!("omapp: CSS image {url}: {error:#}");
     }

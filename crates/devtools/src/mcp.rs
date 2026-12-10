@@ -662,6 +662,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       );
       Ok(Value::from(text.trim_end()).into())
     }
+    "network" => desktop_now(std::ptr::null_mut(), "network", &args).map(Answer::from),
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
       let load = match args["url"].as_str() {
@@ -888,6 +889,12 @@ const TOOLS: &str = r#"[
     "lines": {"type": "boolean", "description": "Scroll deltas are mouse wheel lines instead of trackpad pixels."},
     "phase": {"type": "string", "enum": ["began", "changed", "ended", "momentum", "momentum_ended"], "description": "Where a trackpad scroll is in its gesture. With it, the scroll reaches its offset over the next frames. Without it, the box bounces back 100 ms after the last scroll."}
   }, "required": ["action"]}},
+  {"name": "network", "description": "Lists the last 1000 requests of fetch, XHR, EventSource, WebSocket and remote images and fonts since the server started: method, URL, status, content type, bytes sent and received, start and duration in ms. A request with no duration still runs, or its body was not read.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Only the requests of this window. Main process requests and images and fonts have no window."},
+    "since": {"type": "integer", "description": "Only the requests after this id."},
+    "body": {"type": "integer", "description": "Add the first bytes of each response body as text, at most 8192."},
+    "clear": {"type": "boolean", "description": "Remove the requests after this answer."}
+  }}},
   {"name": "console", "description": "Returns console messages and uncaught errors from all contexts. Each message starts with its number. Without `since`, it gives the messages after the last call without `since`.", "inputSchema": {"type": "object", "properties": {
     "since": {"type": "integer", "description": "Give only the messages after this number, and leave the messages of the calls without `since` as they are. Use it when more clients read the console."}
   }}},

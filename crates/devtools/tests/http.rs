@@ -47,6 +47,7 @@ extern "C" fn call(
   let answer: &[u8] = match unsafe { std::slice::from_raw_parts(op, len) } {
     b"cpu" => br#"{"user":0,"system":0}"#,
     b"emulate" | b"perf" => b"null",
+    b"network" => br#"[{"id":1,"url":"https://example.com/"}]"#,
     _ => b"No window server",
   };
   done(
@@ -262,6 +263,12 @@ fn each_tool_answers_over_http_without_windows() {
         "The sample tool needs"
       },
     ),
+    (
+      "network",
+      r#"{"body":64}"#,
+      200,
+      r#"[{"id":1,"url":"https://example.com/"}]"#,
+    ),
     ("missing", "", 404, "Not found"),
   ] {
     let answer = tool(name, body);
@@ -297,7 +304,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 13, "{names:?}");
+  assert_eq!(names.len(), 14, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );

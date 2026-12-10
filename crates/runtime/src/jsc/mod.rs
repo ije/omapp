@@ -30,6 +30,13 @@ impl Role {
   pub(crate) fn trusts_extra_web_roots(self) -> bool {
     self == Self::Main
   }
+
+  pub(crate) fn window(self) -> Option<u64> {
+    match self {
+      Self::Main => None,
+      Self::Preload(id) | Self::Renderer(id) => Some(id),
+    }
+  }
 }
 
 // Bridge messages name a context as `main`, `preload:<window>` or `renderer:<window>`.
