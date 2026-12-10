@@ -1,4 +1,4 @@
-use super::{Command, RenderFrame, Target};
+use super::{Command, PLAIN, RenderFrame, Target};
 use crate::{
   Clip,
   gpu::scene::{BackdropState, EffectState, Scene, effect},
@@ -511,8 +511,14 @@ fn batches_keep_overlapping_instances_in_order() {
     .iter()
     .map(|instance| instance.rect[1])
     .collect();
-  assert_eq!(draws, [0..2, 2..5], "a glyph over a box draws after it");
-  assert_eq!(tops, [0., 30., 5., 35., 5.]);
+  // Only Metal has a shader of its own for plain instances. The other backends draw all in one batch.
+  if PLAIN {
+    assert_eq!(draws, [0..2, 2..5], "a glyph over a box draws after it");
+    assert_eq!(tops, [0., 30., 5., 35., 5.]);
+  } else {
+    assert_eq!((draws.len(), &draws[0]), (1, &(0..5)));
+    assert_eq!(tops, [0., 5., 30., 35., 5.]);
+  }
 }
 
 #[test]
@@ -549,16 +555,23 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
       _ => None,
     })
     .collect();
+  let window_draws: &[_] = if PLAIN {
+    &[(1..4, Some(0), None), (4..5, None, Some(3))]
+  } else {
+    &[(1..5, Some(0), Some(3))]
+  };
   assert_eq!(
     draws,
     [
-      (0..1, None, None),
-      (1..4, Some(0), None),
-      (4..5, None, Some(3)),
-      (5..6, Some(1), None),
-      (0..0, None, None),
-      (6..7, None, Some(3)),
-    ],
+      &[(0..1, None, None)][..],
+      window_draws,
+      &[
+        (5..6, Some(1), None),
+        (0..0, None, None),
+        (6..7, None, Some(3))
+      ],
+    ]
+    .concat(),
     "the layer draws before the window, which takes it in paint order, and instances that don't overlap \
      join the batch of their shader and pages"
   );
@@ -575,7 +588,10 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
     .iter()
     .map(|instance| instance.rect[0])
     .collect();
-  assert_eq!(order, [300., 0., 10., 30., 20., 40., 50.]);
+  match PLAIN {
+    true => assert_eq!(order, [300., 0., 10., 30., 20., 40., 50.]),
+    false => assert_eq!(order, [300., 0., 10., 20., 30., 40., 50.]),
+  }
 }
 
 #[test]

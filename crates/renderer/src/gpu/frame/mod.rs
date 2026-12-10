@@ -101,6 +101,7 @@ pub enum Command {
     mask_page: Option<u32>,
     color_page: Option<u32>,
     // All the instances are `Instance::plain`.
+    #[cfg(target_os = "macos")]
     plain: bool,
   },
   Blur {
@@ -1158,15 +1159,16 @@ impl RenderFrame {
       slots.push(at);
     }
     let mut end = self.instances.len() as u32;
-    for (plain, pages, _, count) in &mut batches {
+    for batch in &mut batches {
       let start = end;
-      end += *count;
-      *count = start;
+      end += batch.3;
+      batch.3 = start;
       self.commands.push(Command::Draw {
         instances: start..end,
-        mask_page: pages[0],
-        color_page: pages[1],
-        plain: *plain,
+        mask_page: batch.1[0],
+        color_page: batch.1[1],
+        #[cfg(target_os = "macos")]
+        plain: batch.0,
       });
     }
     self.instances.resize(end as usize, Instance::default());
