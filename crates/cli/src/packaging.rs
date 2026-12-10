@@ -89,15 +89,22 @@ pub fn package_app(
     .join(out.file_name().context("Missing output name")?);
   // The files and folders of package.json `files`, with the rules of npm: the items match in order and the
   // last match wins, `!` excludes, a folder takes all its contents, and a file named literally always ships.
-  let mut copies = Vec::new();
-  if let Some(manifest) = root
+  let manifest = root
     .ancestors()
     .map(|directory| directory.join("package.json"))
-    .find(|path| path.is_file())
+    .find(|path| path.is_file());
+  let base = manifest
+    .as_deref()
+    .and_then(Path::parent)
+    .unwrap_or(&root)
+    .to_owned();
+  let package: serde_json::Value = match &manifest {
+    Some(manifest) => serde_json::from_str(&fs::read_to_string(manifest)?)
+      .with_context(|| format!("Invalid package metadata in {}", manifest.display()))?,
+    None => serde_json::Value::Null,
+  };
+  let mut copies = Vec::new();
   {
-    let package: serde_json::Value = serde_json::from_str(&fs::read_to_string(&manifest)?)
-      .with_context(|| format!("Invalid package metadata in {}", manifest.display()))?;
-    let base = manifest.parent().unwrap();
     let mut rules = Vec::new();
     let mut strict = Vec::new();
     for item in package
@@ -235,15 +242,88 @@ pub fn package_app(
   };
   fs::create_dir_all(executable.parent().unwrap())?;
   if target.platform == "macos" {
-    let name = omapp_runtime::dom::escape(&name);
-    let product_name = omapp_runtime::dom::escape(&product_name);
-    let build = version.split(['-', '+']).next().unwrap();
-    fs::write(
-      app_directory.join("Contents/Info.plist"),
-      format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>{name}</string><key>CFBundleIdentifier</key><string>{identifier}</string><key>CFBundleName</key><string>{product_name}</string><key>CFBundleDisplayName</key><string>{product_name}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>{build}</string><key>CFBundleShortVersionString</key><string>{version}</string><key>NSHighResolutionCapable</key><true/><key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict></dict></plist>"#
-      ),
-    )?;
+    let mac = &package["mac"];
+    let short_version = version.split(['-', '+']).next().unwrap();
+    let mut info = serde_json::json!({
+      "CFBundleExecutable": name,
+      "CFBundleIdentifier": identifier,
+      "CFBundleName": product_name,
+      "CFBundleDisplayName": product_name,
+      "CFBundlePackageType": "APPL",
+      "CFBundleVersion": short_version,
+      "CFBundleShortVersionString": short_version,
+      "LSMinimumSystemVersion": mac.get("minimumSystemVersion").unwrap_or(&"13.0".into()),
+      "NSHighResolutionCapable": true,
+      "LSEnvironment": {"MallocSpaceEfficient": "1"},
+    });
+    if let Some(icon) = mac.get("icon") {
+      let icon = base.join(
+        icon
+          .as_str()
+          .context("package.json mac.icon must be a string")?,
+      );
+      ensure!(
+        icon
+          .extension()
+          .is_some_and(|extension| extension == "icns"),
+        "package.json mac.icon must be an .icns file: {}",
+        icon.display()
+      );
+      bytes += fs::copy(&icon, assets.join("icon.icns"))
+        .with_context(|| format!("Cannot copy {}", icon.display()))? as usize;
+      info["CFBundleIconFile"] = "icon".into();
+    }
+    // The keys of electron-builder: `protocols` and `fileAssociations` take an object or an array of them.
+    let protocols = list_of(&package["protocols"]);
+    if !protocols.is_empty() {
+      info["CFBundleURLTypes"] = protocols
+        .iter()
+        .map(|protocol| {
+          serde_json::json!({
+            "CFBundleURLName": protocol.get("name").unwrap_or(&product_name.as_str().into()),
+            "CFBundleURLSchemes": list_of(&protocol["schemes"]),
+            "CFBundleTypeRole": protocol.get("role").unwrap_or(&"Editor".into()),
+          })
+        })
+        .collect();
+    }
+    let associations = list_of(&package["fileAssociations"]);
+    if !associations.is_empty() {
+      info["CFBundleDocumentTypes"] = associations
+        .iter()
+        .map(|association| {
+          let extensions: Vec<_> = list_of(&association["ext"])
+            .iter()
+            .filter_map(|extension| extension.as_str())
+            .map(|extension| extension.trim_start_matches('.').to_owned())
+            .collect();
+          serde_json::json!({
+            "CFBundleTypeExtensions": extensions,
+            "CFBundleTypeName": association
+              .get("name")
+              .cloned()
+              .unwrap_or_else(|| extensions.first().cloned().unwrap_or_default().into()),
+            "CFBundleTypeRole": association.get("role").unwrap_or(&"Editor".into()),
+            "LSHandlerRank": association.get("rank").unwrap_or(&"Default".into()),
+          })
+        })
+        .collect();
+    }
+    match mac.get("extendInfo") {
+      Some(serde_json::Value::Object(extra)) => {
+        for (key, value) in extra {
+          info[key] = value.clone();
+        }
+      }
+      None => {}
+      _ => anyhow::bail!("package.json mac.extendInfo must be an object"),
+    }
+    let mut source = String::from(
+      r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">"#,
+    );
+    plist(&info, &mut source)?;
+    source.push_str("</plist>");
+    fs::write(app_directory.join("Contents/Info.plist"), source)?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(
       executable.strip_prefix(stage.path())?,
@@ -352,52 +432,49 @@ pub fn package_app(
         .with_context(|| format!("Cannot copy {}", source.display()))? as usize;
     }
   }
-  let archive = stage.path().join(format!("{product_name}.zip"));
-  ensure!(!archive.exists(), "ZIP name conflicts with a build file");
-  let mut zip = zip::ZipWriter::new(fs::File::create(&archive)?);
-  let mut directories = vec![if target.platform == "macos" {
-    app_directory
-  } else {
-    stage.path().to_owned()
-  }];
-  while let Some(directory) = directories.pop() {
-    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-      let path = entry.path();
-      if path == archive || path == stage.path().join(".omapp-build") {
-        continue;
-      }
-      let relative = path
-        .strip_prefix(stage.path())?
-        .to_string_lossy()
-        .replace('\\', "/");
-      let metadata = entry.metadata()?;
-      // Windows hosts write DOS entries by default, which lose the executable mode.
-      let options = zip::write::SimpleFileOptions::default()
-        .system(zip::System::Unix)
-        .compression_method(zip::CompressionMethod::Deflated)
-        .large_file(metadata.len() >= u32::MAX as u64);
-      #[cfg(unix)]
-      let options = {
-        use std::os::unix::fs::PermissionsExt;
-        options.unix_permissions(metadata.permissions().mode())
-      };
-      let options = if metadata.is_dir() || (target.platform != "windows" && path == executable) {
-        options.unix_permissions(0o755)
-      } else {
-        options
-      };
-      if metadata.is_dir() {
-        zip.add_directory(format!("{relative}/"), options)?;
-        directories.push(path);
-      } else {
-        zip.start_file(relative, options)?;
-        std::io::copy(&mut fs::File::open(path)?, &mut zip)?;
+  // Windows has no executable mode, so a build for macOS or Linux on Windows also writes a zip that keeps it.
+  if cfg!(windows) && target.platform != "windows" {
+    let archive = stage.path().join(format!("{product_name}.zip"));
+    ensure!(!archive.exists(), "ZIP name conflicts with a build file");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive)?);
+    let mut directories = vec![if target.platform == "macos" {
+      app_directory
+    } else {
+      stage.path().to_owned()
+    }];
+    while let Some(directory) = directories.pop() {
+      let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+      entries.sort_by_key(fs::DirEntry::file_name);
+      for entry in entries {
+        let path = entry.path();
+        if path == archive || path == stage.path().join(".omapp-build") {
+          continue;
+        }
+        let relative = path
+          .strip_prefix(stage.path())?
+          .to_string_lossy()
+          .replace('\\', "/");
+        let metadata = entry.metadata()?;
+        let options = zip::write::SimpleFileOptions::default()
+          .system(zip::System::Unix)
+          .compression_method(zip::CompressionMethod::Deflated)
+          .large_file(metadata.len() >= u32::MAX as u64);
+        let options = options.unix_permissions(if metadata.is_dir() || path == executable {
+          0o755
+        } else {
+          0o644
+        });
+        if metadata.is_dir() {
+          zip.add_directory(format!("{relative}/"), options)?;
+          directories.push(path);
+        } else {
+          zip.start_file(relative, options)?;
+          std::io::copy(&mut fs::File::open(path)?, &mut zip)?;
+        }
       }
     }
+    zip.finish()?;
   }
-  zip.finish()?;
   let backup = tempfile::Builder::new()
     .prefix(".omapp-build-")
     .tempdir_in(out.parent().unwrap())?;
@@ -412,6 +489,48 @@ pub fn package_app(
     return Err(error.into());
   }
   Ok(bytes)
+}
+
+// The keys of electron-builder like `protocols` and `fileAssociations` take one value or an array.
+fn list_of(value: &serde_json::Value) -> Vec<serde_json::Value> {
+  match value {
+    serde_json::Value::Null => Vec::new(),
+    serde_json::Value::Array(items) => items.clone(),
+    item => vec![item.clone()],
+  }
+}
+
+fn plist(value: &serde_json::Value, out: &mut String) -> Result<()> {
+  use serde_json::Value;
+  match value {
+    Value::Null => anyhow::bail!("Info.plist values can't be null"),
+    Value::Bool(value) => out.push_str(if *value { "<true/>" } else { "<false/>" }),
+    Value::Number(number) if number.is_f64() => out.push_str(&format!("<real>{number}</real>")),
+    Value::Number(number) => out.push_str(&format!("<integer>{number}</integer>")),
+    Value::String(text) => {
+      out.push_str("<string>");
+      out.push_str(&omapp_runtime::dom::escape(text));
+      out.push_str("</string>");
+    }
+    Value::Array(items) => {
+      out.push_str("<array>");
+      for item in items {
+        plist(item, out)?;
+      }
+      out.push_str("</array>");
+    }
+    Value::Object(entries) => {
+      out.push_str("<dict>");
+      for (key, value) in entries {
+        out.push_str("<key>");
+        out.push_str(&omapp_runtime::dom::escape(key));
+        out.push_str("</key>");
+        plist(value, out)?;
+      }
+      out.push_str("</dict>");
+    }
+  }
+  Ok(())
 }
 
 // A glob of npm `files`: `*` and `?` stay in one path segment, and `**/` spans segments.
@@ -511,23 +630,14 @@ mod tests {
         name.into()
       };
       assert_eq!(fs::read(out.join(&filename)).unwrap(), b"runtime");
-      let archive = out.join(format!("{product_name}.zip"));
-      let mut zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
-      let binary = if cfg!(target_os = "macos") {
-        format!("{product_name}.app/Contents/MacOS/{filename}")
-      } else {
-        filename.clone()
-      };
-      assert!(zip.file_names().all(|name| {
-        let name = name.unwrap();
-        name != ".omapp-build" && !name.ends_with(".zip")
-      }));
-      let mut binary = zip.by_name(&binary).unwrap();
-      let mut bytes = Vec::new();
-      std::io::Read::read_to_end(&mut binary, &mut bytes).unwrap();
-      assert_eq!(bytes, b"runtime");
+      assert!(!out.join(format!("{product_name}.zip")).exists());
       #[cfg(unix)]
-      assert_eq!(binary.unix_mode().unwrap() & 0o777, 0o755);
+      assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(
+          &fs::metadata(out.join(&filename)).unwrap().permissions()
+        ) & 0o777,
+        0o755
+      );
       let bundle = omapp_runtime::bundle::read(&out).unwrap();
       assert_eq!(
         omapp_runtime::bundle::Package::parse(Some(&bundle.files["package.json"]))
@@ -555,19 +665,100 @@ mod tests {
         for key in ["CFBundleName", "CFBundleDisplayName"] {
           assert!(plist.contains(&format!("<key>{key}</key><string>{escaped}</string>")));
         }
-        assert!(plist.contains(&format!(
-          "<key>CFBundleShortVersionString</key><string>{version}</string>"
-        )));
-        assert!(plist.contains(&format!(
-          "<key>CFBundleVersion</key><string>{}</string>",
-          version.split('-').next().unwrap()
-        )));
+        let short_version = version.split('-').next().unwrap();
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+          assert!(plist.contains(&format!("<key>{key}</key><string>{short_version}</string>")));
+        }
+        assert!(plist.contains("<key>LSMinimumSystemVersion</key><string>13.0</string>"));
         assert!(omapp_runtime::bundle::read(&app).is_ok());
         let resources = app.join("Contents/Resources");
         assert!(resources.join("app.bundle").is_file());
         assert!(!resources.join("package.json").exists());
       }
     }
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn info_plist_takes_mac_keys_from_package_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    fs::write(&runtime, b"runtime").unwrap();
+    fs::write(dir.path().join("icon.icns"), b"icon").unwrap();
+    fs::write(
+      dir.path().join("package.json"),
+      serde_json::json!({
+        "productName": "Tea",
+        "mac": {
+          "icon": "icon.icns",
+          "minimumSystemVersion": "14.0",
+          "extendInfo": {"LSUIElement": true, "NSCameraUsageDescription": "Scan <codes> & more", "LSApplicationCategoryType": "public.app-category.developer-tools"},
+        },
+        "protocols": {"name": "Tea link", "schemes": ["tea", "tea-dev"]},
+        "fileAssociations": [{"ext": ".tea", "name": "Tea file", "role": "Viewer"}, {"ext": ["md", "markdown"]}],
+      })
+      .to_string(),
+    )
+    .unwrap();
+    let out = dir.path().join("dist");
+    package_app(
+      &out,
+      &BBTreeMap::from([("app.js".into(), String::new())]),
+      &runtime,
+      dir.path(),
+      BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+      None,
+      None,
+    )
+    .unwrap();
+    let app = out.join("App.app/Contents");
+    assert_eq!(fs::read(app.join("Resources/icon.icns")).unwrap(), b"icon");
+    let output = std::process::Command::new("plutil")
+      .args(["-convert", "json", "-o", "-"])
+      .arg(app.join("Info.plist"))
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(info["CFBundleIconFile"], "icon");
+    assert_eq!(info["LSMinimumSystemVersion"], "14.0");
+    assert_eq!(info["LSUIElement"], true);
+    assert_eq!(info["NSCameraUsageDescription"], "Scan <codes> & more");
+    assert_eq!(
+      info["LSApplicationCategoryType"],
+      "public.app-category.developer-tools"
+    );
+    assert_eq!(
+      info["CFBundleURLTypes"],
+      serde_json::json!([{"CFBundleURLName": "Tea link", "CFBundleURLSchemes": ["tea", "tea-dev"], "CFBundleTypeRole": "Editor"}])
+    );
+    assert_eq!(
+      info["CFBundleDocumentTypes"],
+      serde_json::json!([
+        {"CFBundleTypeExtensions": ["tea"], "CFBundleTypeName": "Tea file", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Default"},
+        {"CFBundleTypeExtensions": ["md", "markdown"], "CFBundleTypeName": "md", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Default"},
+      ])
+    );
+    fs::write(
+      dir.path().join("package.json"),
+      r#"{"mac":{"icon":"icon.png"}}"#,
+    )
+    .unwrap();
+    let error = package_app(
+      &out,
+      &BBTreeMap::from([("app.js".into(), String::new())]),
+      &runtime,
+      dir.path(),
+      BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+      None,
+      None,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains(".icns"), "{error}");
   }
 
   #[test]

@@ -208,17 +208,23 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
         out.join("Tea App.app/Contents/Info.plist").is_file(),
         platform == "macos"
       );
-      let mut zip = zip::ZipArchive::new(fs::File::open(out.join("Tea App.zip")).unwrap()).unwrap();
-      assert!(zip.by_name(library).is_ok());
-      assert!(zip.by_name(&format!("{resources}app.bundle")).is_ok());
-      assert!(zip.by_name(&format!("{resources}asset.txt")).is_ok());
-      let mut file = zip.by_name(executable).unwrap();
+      // Only a Windows host writes a zip, to keep the executable mode.
+      assert_eq!(
+        out.join("Tea App.zip").is_file(),
+        cfg!(windows) && platform != "windows"
+      );
+      #[cfg(unix)]
       if platform != "windows" {
-        assert_eq!(file.unix_mode().unwrap() & 0o777, 0o755);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+          fs::metadata(out.join(executable))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+          0o755
+        );
       }
-      let mut archived = Vec::new();
-      std::io::Read::read_to_end(&mut file, &mut archived).unwrap();
-      assert_eq!(archived, native);
     }
   }
 }
@@ -290,9 +296,6 @@ fn requires_matching_jsc_without_replacing_output() {
   let out = dir.path().join("dist/macos-arm64");
   let library = "App.app/Contents/Frameworks/libJavaScriptCore.dylib";
   assert_eq!(fs::read(out.join(library)).unwrap(), native);
-  let mut zip = zip::ZipArchive::new(fs::File::open(out.join("App.zip")).unwrap()).unwrap();
-  assert!(zip.by_name(library).is_ok());
-  drop(zip);
   fs::write(&jsc, binary("macos", "x64")).unwrap();
   let result = command.output().unwrap();
   assert!(!result.status.success());

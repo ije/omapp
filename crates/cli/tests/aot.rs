@@ -327,20 +327,17 @@ setTimeout(async () => {
     !String::from_utf8_lossy(&fs::read(resources.join("app.bundle")).unwrap())
       .contains("worker-aot-sentinel")
   );
-  let mut zip = zip::ZipArchive::new(fs::File::open(out.join("AotTest.zip")).unwrap()).unwrap();
-  for name in ["app.bundle", "app.dylib"] {
-    assert!(
-      zip
-        .by_name(&format!("AotTest.app/Contents/Resources/{name}"))
-        .is_ok()
-    );
-  }
   assert!(
-    zip
-      .by_name("AotTest.app/Contents/Frameworks/libJavaScriptCore.dylib")
-      .is_ok()
+    out
+      .join("AotTest.app/Contents/Resources/app.dylib")
+      .is_file()
   );
-  drop(zip);
+  assert!(
+    out
+      .join("AotTest.app/Contents/Frameworks/libJavaScriptCore.dylib")
+      .is_file()
+  );
+  assert!(!out.join("AotTest.zip").exists());
   let output = run(&executable);
   if !output.status.success() {
     let path = directory.keep();

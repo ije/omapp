@@ -354,6 +354,10 @@ With `--watch`:
 - `version` is a semantic version, like `1.2.3` or `1.0.0-beta.1+42`. `app.getVersion()` returns all of it.
 - `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
 - `files` lists app files that ship beside the bundle, with the meaning that npm gives it: globs, folders with all their contents, and `!` to exclude. The last item that matches a path wins. `node_modules`, `.git` and the output folder never ship.
+- `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`.
+- `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
+
+`CFBundleShortVersionString` and `CFBundleVersion` are the `version` without its prerelease or build suffix. The build writes no archive of the app. Only a build on Windows for macOS or Linux also writes `<productName>.zip`, because a Windows folder can't keep the executable mode.
 
 ### Tools
 
