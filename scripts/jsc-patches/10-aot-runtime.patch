@@ -167,7 +167,18 @@ diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/r
      if (Options::aotImagePath())
          Options::useAOT() = true;
  #else
-@@ -1155,7 +1157,7 @@ void Options::initializeWithOptionsCustomization(NOESCAPE const ScopedLambda<voi
+@@ -921,7 +923,9 @@ void Options::notifyOptionsChanged()
+ #endif
+     if (!Options::useJIT()) {
+         disableAllJITOptions();
+-#if OS(DARWIN)
++        // The AOT runtime has no JIT by design. That says nothing about the sandbox of its host, and SharedArrayBuffer
++        // needs the signal handlers.
++#if OS(DARWIN) && !OMAPP_JSC_AOT_RUNTIME
+         // If we don't know what the sandbox policy is on mach exception handler use is, we'll
+         // take the default behavior of blocking its use if the JIT is disabled. JIT disablement
+         // is a good proxy indicator for when mach exception handler use would also be blocked.
+@@ -1155,7 +1159,7 @@ void Options::initializeWithOptionsCustomization(NOESCAPE const ScopedLambda<voi
  
  #if !PLATFORM(COCOA)
  #define OVERRIDE_OPTION_WITH_HEURISTICS(type_, name_, defaultValue_, availability_, description_) \

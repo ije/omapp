@@ -96,7 +96,7 @@ The [AOT build](build-jsc.sh) uses separate compiler and runtime libraries. The 
 | `aot/runtime/AOTRemovableFeature.h` | `isFeatureRemoved`, `removedFeatureAt`, `recordRemovableDefinition`, `callRemovable`, `callRemovableBody` | Mark the JIT as removed in the AOT runtime, select that result at compile time, and trap in each function that Bun marks as JIT only, so the linker drops the JIT code. |
 | `heap/SlotVisitor.cpp` | `SlotVisitor::drainStack` | Make the `verifyGC` cell visit check a constant `false` in the AOT runtime. The linker drops the validator. |
 | `runtime/JSGlobalObject.h` | after `m_inspectorDebuggable` | Reserve two pointer slots in the AOT runtime without the inspector, so its later fields have the offsets of the compiler. |
-| `runtime/Options.cpp` | `applyCompiledCodeDefaults`, `initializeWithOptionsCustomization` | Enable AOT in the runtime. Apply environment overrides to typed option storage. |
+| `runtime/Options.cpp` | `applyCompiledCodeDefaults`, `notifyOptionsChanged`, `initializeWithOptionsCustomization` | Enable AOT in the runtime. Keep the signal handlers on in the runtime although it has no JIT: without them JSC turns off `SharedArrayBuffer` and fast WebAssembly memory. Apply environment overrides to typed option storage. |
 | `runtime/Options.h` | `DECLARE_OPTION_ACCESSORS`, `runsCompiledImage` | Make JIT options constant false and compiled-image mode constant true in the AOT runtime. Keep the option storage layout of the compiler. |
 | `../cmake/OptionsJSCOnly.cmake` | `CMAKE_POSITION_INDEPENDENT_CODE` | Keep position-independent code in the AOT archive that becomes a shared library. |
 

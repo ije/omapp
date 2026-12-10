@@ -41,10 +41,6 @@ static void initializeAOT()
 #if OS(LINUX) && !OMAPP_JSC_AOT_RUNTIME
         // The CLI also runs libJavaScriptCore. Engines that share the default signal deadlock when they suspend threads.
         JSConfigureSignalForGC(SIGUSR2);
-#elif OS(DARWIN) && OMAPP_JSC_AOT_RUNTIME
-        // AOT removes the JIT by design. Without a host policy JSC treats that as a restriction on shared memory.
-        if (Options::machExceptionHandlerSandboxPolicy == Options::SandboxPolicy::Unknown)
-            Options::machExceptionHandlerSandboxPolicy = Options::SandboxPolicy::Allow;
 #endif
         initialize();
         AOT::BuiltinBindings::bindNativeHelpersOfEngine();
