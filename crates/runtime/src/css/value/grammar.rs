@@ -180,6 +180,25 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
     }
     return Some(axes == 1 || axes == 2 && axis == "size");
   }
+  if let Some(axis) = name.strip_prefix("background-position-")
+    && !lower.contains("var(")
+    && !matches!(
+      lower.as_str(),
+      "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+    )
+  {
+    let edges = match axis {
+      "x" => ["left", "right"],
+      _ => ["top", "bottom"],
+    };
+    return Some(components(&lower, ',').into_iter().all(|layer| {
+      match components(layer, ' ')[..] {
+        [one] => one == "center" || edges.contains(&one) || syntax_matches("<length-percentage>", one),
+        [edge, offset] => edges.contains(&edge) && syntax_matches("<length-percentage>", offset),
+        _ => false,
+      }
+    }));
+  }
   if name == "display" && (lower.contains(' ') || lower == "flow") && !lower.contains("var(") {
     return Some(display(&lower).is_some());
   }
@@ -511,6 +530,8 @@ const INITIAL: &[(&str, &str)] = &[
   ("background-image", "none"),
   ("background-origin", "padding-box"),
   ("background-position", "0% 0%"),
+  ("background-position-x", "0%"),
+  ("background-position-y", "0%"),
   ("background-repeat", "repeat"),
   ("background-size", "auto"),
   ("border-bottom-color", "currentcolor"),

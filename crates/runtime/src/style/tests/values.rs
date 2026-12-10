@@ -1589,3 +1589,50 @@ fn width_keywords_compute_to_pixels_in_longhands() {
     assert_eq!(get(selector, prop), Some(value), "{selector} {prop:?}");
   }
 }
+
+#[test]
+fn background_position_axes_merge_in_cascade_order() {
+  assert_eq!(supports("background-position-x", "right 5px, center"), Some(true));
+  assert_eq!(supports("background-position-y", "bottom"), Some(true));
+  assert_eq!(supports("background-position-x", "top"), Some(false));
+  assert_eq!(supports("background-position-x", "10px 20px"), Some(false));
+  assert_eq!(supports("background-position-x", "x-start"), Some(false));
+  let doc = Document::parse(
+    "<style>#a{background-position:10px 20px;background-position-x:right 5px} #b{background-position-y:bottom;background-position:1px 2px} #c{background-position-x:30%, 4px} #d{background-position:right 3px bottom 4px; background-position-y:7px}</style><div id=a></div><div id=b></div><div id=c></div><div id=d></div>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let style = |selector| &computed.values[element(&doc, selector)];
+  for (selector, expected) in [
+    ("#a", "right 5px top 20px"),
+    ("#b", "1px 2px"),
+    ("#c", "30% 0%"),
+    ("#d", "right 3px top 7px"),
+  ] {
+    assert_eq!(
+      style(selector).get(Prop::BACKGROUND_POSITION),
+      Some(expected),
+      "{selector}"
+    );
+    assert_eq!(style(selector).get(Prop::BACKGROUND_POSITION_X), None);
+  }
+  let read = |selector, name| {
+    resolved(
+      style(selector),
+      &Lengths::new(16., 800., 600.),
+      name,
+      Some([200., 100.]),
+      &|| [200., 100.],
+      &Registry::default(),
+    )
+  };
+  assert_eq!(read("#a", "background-position-x"), "calc(100% - 5px)");
+  assert_eq!(read("#d", "background-position-y"), "7px");
+}

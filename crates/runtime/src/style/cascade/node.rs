@@ -1092,6 +1092,14 @@ impl NodePass<'_> {
         .is_some_and(|(rank, _)| rank.level == AGENT);
       // Like Chrome, a header cell in text that starts at its start is centered.
       let centered = node.tag == "th" && !cascade.contains_key(&Prop::TEXT_ALIGN);
+      // Whether `background-position-x` and `-y` come after `background-position` in the cascade.
+      let axes = [Prop::BACKGROUND_POSITION_X, Prop::BACKGROUND_POSITION_Y].map(|prop| {
+        cascade.get(&prop).map(|(rank, _)| {
+          cascade
+            .get(&Prop::BACKGROUND_POSITION)
+            .is_none_or(|(position, _)| rank > position)
+        })
+      });
       let mut declared = Vec::new();
       let mut strong = Vec::new();
       style.extend(cascade.into_iter().filter_map(|(prop, (rank, value))| {
@@ -1114,6 +1122,81 @@ impl NodePass<'_> {
       );
       if folded {
         fold(&mut style, parent_style.map(Rc::as_ref));
+      }
+      if axes.iter().any(Option::is_some) {
+        let edges = ["left", "right", "top", "bottom", "center"];
+        let [x, y] = [Prop::BACKGROUND_POSITION_X, Prop::BACKGROUND_POSITION_Y]
+          .map(|prop| {
+            let value = style.remove(prop).filter(|value| &**value != "inherit")?;
+            Some(match &*value {
+              "initial" | "unset" | "revert" | "revert-layer" => Rc::from("0%"),
+              _ => value,
+            })
+          });
+        let position = style.value(Prop::BACKGROUND_POSITION).cloned();
+        let layers = |value: Option<&Rc<str>>| {
+          value.map_or_else(Vec::new, |value| {
+            crate::css::value::tokens::components(value, ',')
+              .into_iter()
+              .map(|layer| layer.trim().to_owned())
+              .collect()
+          })
+        };
+        let base = layers(position.as_ref());
+        let [x, y] = [(x, axes[0]), (y, axes[1])]
+          .map(|(value, wins)| layers(value.as_ref().filter(|_| wins == Some(true))));
+        // Like Chrome, one position for each image layer.
+        let count = layers(style.value(Prop::BACKGROUND_IMAGE)).len().max(1);
+        let value = (0..count)
+          .map(|index| {
+            let parts = match base.get(index % base.len().max(1)) {
+              Some(layer) => crate::css::value::tokens::components(layer, ' '),
+              None => vec!["0%", "0%"],
+            };
+            let side = |part: &str, axis: usize| match axis {
+              0 => matches!(part, "left" | "right"),
+              _ => matches!(part, "top" | "bottom"),
+            };
+            let mut both = match parts[..] {
+              [one] if side(one, 1) => ["center".to_owned(), one.to_owned()],
+              [one] => [one.to_owned(), "center".to_owned()],
+              [a, b] if side(a, 1) || side(b, 0) => [b.to_owned(), a.to_owned()],
+              [a, b] => [a.to_owned(), b.to_owned()],
+              _ => {
+                // Edges with offsets, like `right 10px bottom`.
+                let mut both = ["center".to_owned(), "center".to_owned()];
+                let mut rest = &parts[..];
+                while let [edge, tail @ ..] = rest {
+                  let offset = tail.first().filter(|part| !edges.contains(part));
+                  rest = &tail[usize::from(offset.is_some())..];
+                  if *edge != "center" {
+                    both[usize::from(side(edge, 1))] = match offset {
+                      Some(offset) => format!("{edge} {offset}"),
+                      None => (*edge).to_owned(),
+                    };
+                  }
+                }
+                both
+              }
+            };
+            for (axis, list) in [&x, &y].into_iter().enumerate() {
+              if !list.is_empty() {
+                both[axis] = list[index % list.len()].clone();
+              }
+            }
+            // An edge with an offset needs edges on both axes.
+            if both.iter().any(|part| part.contains(' ')) {
+              for (axis, part) in both.iter_mut().enumerate() {
+                if !edges.contains(&part.as_str()) && !part.contains(' ') {
+                  *part = format!("{} {part}", ["left", "top"][axis]);
+                }
+              }
+            }
+            both.join(" ")
+          })
+          .collect::<Vec<_>>()
+          .join(", ");
+        style.insert(Prop::BACKGROUND_POSITION, value);
       }
       let parent_units = up.map(|up| lengths[up]);
       let mut keyword = resolve_keywords(

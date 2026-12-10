@@ -26,6 +26,24 @@ pub(crate) fn resolved(
   let container = &|| *cell.get_or_init(container);
   let name = &*physical_name(style, name);
   match name {
+    "background-position-x" | "background-position-y" => {
+      let both = resolved(
+        style,
+        units,
+        "background-position",
+        size,
+        container,
+        registry,
+      );
+      return components(&both, ',')
+        .into_iter()
+        .map(|layer| {
+          let parts = components(layer.trim(), ' ');
+          parts[usize::from(name.ends_with('y')).min(parts.len() - 1)].to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    }
     "display" if style.display() != Some(Display::Other) => {
       return style
         .display()
