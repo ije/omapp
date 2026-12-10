@@ -1588,3 +1588,21 @@ fn protocol_callbacks_sessions_notifications_and_menus_follow_electron() {
     r#"[true,false,true,"text/plain","text://a/b",null,"bytes","text/plain;charset=UTF-8","intercepted","Failed to load broken://x: -6",true,false,true,false,"one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported"]"#
   );
 }
+
+#[test]
+fn touch_bar_and_store_exports_are_safe() {
+  let code = r#"__omapp.app.whenReady().then(async () => {
+    const { TouchBar, ShareMenu, ImageView, inAppPurchase, pushNotifications, sharedTexture, ServiceWorkerMain, BrowserWindow } = __omapp;
+    const button = new TouchBar.TouchBarButton({ label: 'Go' }), bar = new TouchBar({ items: [button] }), win = new BrowserWindow();
+    win.setTouchBar(bar);
+    let texture; try { sharedTexture.importSharedTexture({}); } catch (error) { texture = error.message; }
+    const unsupported = []; for (const name of ['BrowserView', 'webFrameMain']) try { __omapp[name]; } catch (error) { unsupported.push(error.message); }
+    globalThis.result = JSON.stringify([TouchBar.TouchBarButton.name, button.label, bar.items.length, new ShareMenu({ texts: ['a'] }).sharingItem.texts, new ImageView() instanceof __omapp.View, inAppPurchase.canMakePayments(), await inAppPurchase.getProducts(['a']), await inAppPurchase.purchaseProduct('a'), await pushNotifications.registerForAPNSNotifications().catch(() => 'rejected'), texture, new ServiceWorkerMain().isDestroyed(), unsupported]);
+  }).catch(error => globalThis.result = String(error))"#;
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.js().tick().unwrap();
+  assert_eq!(
+    desktop.js().eval("result", "test").unwrap(),
+    r#"["TouchBarButton","Go",1,["a"],true,false,[],false,"rejected","sharedTexture is not supported",true,["electron.BrowserView is not supported","electron.webFrameMain is not supported"]]"#
+  );
+}

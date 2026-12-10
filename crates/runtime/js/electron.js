@@ -107,5 +107,37 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     } catch {}
     return empty();
   };
-  return { nativeImage, protocol, handled, autoUpdater, desktopCapturer, crashReporter, ClipboardItem, fileIcon };
+  // Macs no longer have a Touch Bar, so these keep their options and show nothing.
+  class TouchBar extends EventEmitter {
+    #escape;
+    constructor({ items = [], escapeItem = null } = {}) { super(); this.items = [...items]; this.#escape = escapeItem; }
+    get escapeItem() { return this.#escape; }
+    set escapeItem(item) { this.#escape = item ?? null; }
+  }
+  for (const name of ['Button', 'ColorPicker', 'Group', 'Label', 'Popover', 'Slider', 'Spacer', 'SegmentedControl', 'Scrubber', 'OtherItemsProxy']) {
+    const item = class extends EventEmitter { constructor(options = {}) { super(); Object.assign(this, options); } };
+    Object.defineProperty(item, 'name', { value: 'TouchBar' + name });
+    TouchBar[item.name] = item;
+  }
+  class ShareMenu {
+    constructor(sharingItem) { this.sharingItem = sharingItem; }
+    popup() {}
+    closePopup() {}
+  }
+  const pushNotifications = Object.assign(new EventEmitter(), { registerForAPNSNotifications: () => Promise.reject(new Error('pushNotifications needs a signed app with the push entitlement, which omapp does not support')), unregisterForAPNSNotifications() {} });
+  // No App Store purchases: payments are not possible and no products exist.
+  const inAppPurchase = Object.assign(new EventEmitter(), { canMakePayments: () => false, getReceiptURL: () => '', purchaseProduct: async () => false, getProducts: async () => [], restoreCompletedTransactions() {}, finishAllTransactions() {}, finishTransactionByDate() {} });
+  // Service workers don't run in BrowserWindow pages, so there are no instances.
+  class ServiceWorkerMain {
+    get ipc() { return null; }
+    get scope() { return ''; }
+    get scriptURL() { return ''; }
+    get versionId() { return -1; }
+    isDestroyed() { return true; }
+    send() {}
+    startTask() { return { end() {} }; }
+  }
+  const unsupportedTexture = () => { throw new Error('sharedTexture is not supported'); };
+  const sharedTexture = Object.freeze({ importSharedTexture: unsupportedTexture, sendSharedTexture: async () => unsupportedTexture(), subtle: Object.freeze({ importSharedTexture: unsupportedTexture, sendSharedTexture: async () => unsupportedTexture() }) });
+  return { nativeImage, protocol, handled, autoUpdater, desktopCapturer, crashReporter, ClipboardItem, fileIcon, TouchBar, ShareMenu, pushNotifications, inAppPurchase, ServiceWorkerMain, sharedTexture };
 };

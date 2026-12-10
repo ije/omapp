@@ -1,4 +1,9 @@
 # electron 45.6.1, node v26.14.0
+electron TouchBar init
+electron TouchBar kMaxEventTargetListeners
+electron TouchBar kMaxEventTargetListenersWarned
+electron TouchBar listenerCount
+electron TouchBar usingDomains
 electron WebContents# attachToIframe
 electron WebContents# clone
 electron WebContents# destroy
@@ -8,19 +13,8 @@ electron exports BaseWindow
 electron exports BaseWindow#
 electron exports BrowserView
 electron exports BrowserView#
-electron exports ImageView
-electron exports ImageView#
-electron exports ServiceWorkerMain
-electron exports ServiceWorkerMain#
-electron exports ShareMenu
-electron exports ShareMenu#
-electron exports TouchBar
-electron exports TouchBar#
 electron exports contentTracing
-electron exports inAppPurchase
 electron exports netLog
-electron exports pushNotifications
-electron exports sharedTexture
 electron exports webFrameMain
 electron protocol getSource
 electron protocol registerSource
@@ -1216,17 +1210,11 @@ types WebPreferences zoomFactor
 types WebPreferences zoomMode
 types exports BaseWindow
 types exports BrowserView
-types exports ImageView
 types exports IpcMainServiceWorker
 types exports LanguageModelUtility
-types exports ShareMenu
-types exports TouchBar
 types exports WebSocket
 types exports contentTracing
-types exports inAppPurchase
 types exports localAIHandler
 types exports netLog
 types exports parentPort
-types exports pushNotifications
-types exports sharedTexture
 types exports webFrameMain

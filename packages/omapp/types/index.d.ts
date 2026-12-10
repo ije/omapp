@@ -434,7 +434,7 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   // These do nothing.
   setBackgroundMaterial(material: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed'): void
   setShape(rects: Rectangle[]): void
-  setTouchBar(touchBar: object | null): void
+  setTouchBar(touchBar: TouchBar | null): void
   previewFile(path: string, displayName?: string): void
   closeFilePreview(): void
   addTabbedWindow(browserWindow: BrowserWindow): void
@@ -1775,6 +1775,74 @@ export declare const desktopCapturer: {
   isDisplayMediaSystemPickerAvailable(): false
 }
 
+/** Macs no longer have a Touch Bar: the classes keep their options and show nothing. */
+export declare class TouchBar extends EventEmitter {
+  constructor(options: { items?: TouchBarItem[]; escapeItem?: TouchBarItem | null })
+  items: TouchBarItem[]
+  escapeItem: TouchBarItem | null
+  static TouchBarButton: typeof TouchBarItem
+  static TouchBarColorPicker: typeof TouchBarItem
+  static TouchBarGroup: typeof TouchBarItem
+  static TouchBarLabel: typeof TouchBarItem
+  static TouchBarPopover: typeof TouchBarItem
+  static TouchBarSlider: typeof TouchBarItem
+  static TouchBarSpacer: typeof TouchBarItem
+  static TouchBarSegmentedControl: typeof TouchBarItem
+  static TouchBarScrubber: typeof TouchBarItem
+  static TouchBarOtherItemsProxy: typeof TouchBarItem
+}
+
+export declare class TouchBarItem extends EventEmitter {
+  constructor(options?: Record<string, any>)
+  [option: string]: any
+}
+
+/** Shows nothing. */
+export declare class ShareMenu {
+  constructor(sharingItem: { texts?: string[]; urls?: string[]; filePaths?: string[] })
+  popup(options?: PopupOptions): void
+  closePopup(window?: BrowserWindow): void
+}
+
+/** Shows no image. */
+export declare class ImageView extends View {
+  setImage(image: NativeImage): void
+}
+
+/** There are no service workers in `BrowserWindow` pages, so there are no instances. */
+export declare class ServiceWorkerMain {
+  readonly ipc: null
+  readonly scope: string
+  readonly scriptURL: string
+  readonly versionId: number
+  isDestroyed(): boolean
+  send(channel: string, ...args: any[]): void
+  startTask(): { end(): void }
+}
+
+export declare const pushNotifications: EventEmitter & {
+  /** Rejects: the app has no push entitlement. */
+  registerForAPNSNotifications(): Promise<string>
+  unregisterForAPNSNotifications(): void
+}
+
+/** No App Store purchases: payments are not possible and no products exist. */
+export declare const inAppPurchase: EventEmitter & {
+  canMakePayments(): false
+  getReceiptURL(): string
+  purchaseProduct(productID: string, opts?: number | { quantity?: number; username?: string }): Promise<false>
+  getProducts(productIDs: string[]): Promise<[]>
+  restoreCompletedTransactions(): void
+  finishAllTransactions(): void
+  finishTransactionByDate(date: string): void
+}
+
+/** Throws: shared textures are not supported. */
+export declare const sharedTexture: {
+  importSharedTexture(options: object): never
+  sendSharedTexture(options: object, ...args: any[]): Promise<never>
+}
+
 export declare class ClipboardItem {
   constructor(items: Record<string, string | Blob | PromiseLike<string | Blob>>)
   readonly types: string[]
@@ -1819,5 +1887,12 @@ declare const omapp: {
   ClipboardItem: typeof ClipboardItem
   utilityProcess: typeof utilityProcess
   terminal: typeof terminal
+  TouchBar: typeof TouchBar
+  ShareMenu: typeof ShareMenu
+  ImageView: typeof ImageView
+  ServiceWorkerMain: typeof ServiceWorkerMain
+  pushNotifications: typeof pushNotifications
+  inAppPurchase: typeof inAppPurchase
+  sharedTexture: typeof sharedTexture
 }
 export default omapp

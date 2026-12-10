@@ -185,6 +185,13 @@ pub(super) const ELECTRON: &[&str] = &[
   "terminal",
   "MessageChannelMain",
   "MessagePortMain",
+  "TouchBar",
+  "ShareMenu",
+  "ImageView",
+  "pushNotifications",
+  "inAppPurchase",
+  "ServiceWorkerMain",
+  "sharedTexture",
 ];
 
 pub(super) const BUILTINS: &str = include_str!("builtins.txt");
