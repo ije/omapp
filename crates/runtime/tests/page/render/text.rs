@@ -458,9 +458,10 @@ fn percent_indents_and_huge_line_heights_lay_out_like_chrome() {
     86.,
     "of the content box of a border box: {text}"
   );
-  assert!(
-    at("c", 1).is_finite() && at("c", 1) < 33_554_432.,
-    "a line is at most 2^25 px: {text}"
+  assert_eq!(
+    at("c", 1),
+    16_777_206.,
+    "a line is at most 2^25 px, as in Chrome: {text}"
   );
   assert_eq!(
     at("d", 0),

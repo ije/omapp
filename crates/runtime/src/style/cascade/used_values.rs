@@ -277,7 +277,8 @@ impl NodePass<'_> {
       if let Some((value, dimensional)) = line_units.parse(text, em)
         && value >= 0.
       {
-        units.font.lh = if dimensional { value } else { value * em }.min(33_554_431. / ratio);
+        units.font.lh = if dimensional { value } else { value * em }
+          .min(33_554_431. / renderer::line_ratio(ratio));
         // Like Chrome, whose layout units count device pixels, a length is at most 2^25 device
         // pixels, and a number gives at most the f32 range in device pixels.
         let used = if dimensional {

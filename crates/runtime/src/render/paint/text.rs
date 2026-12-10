@@ -1269,9 +1269,9 @@ impl From<InlineText> for renderer::Node {
           }
           // Like the renderer's paragraphs, a line is at most 2^25 device pixels tall.
           let font_size = style.font_size;
-          let line_height = style
-            .line_height
-            .min(px(33_554_431. / window.scale_factor().max(1.)));
+          let line_height = style.line_height.min(px(
+            33_554_431. / renderer::line_ratio(window.scale_factor().max(1.)),
+          ));
           let wraps = style.white_space == renderer::WhiteSpace::Normal;
           let min_content = wraps
             && known.width.is_none()
