@@ -730,7 +730,14 @@ impl Client {
       let calls = live.window(Some(&window)).map(|target| target.calls);
       drop(live);
       if let Some(calls) = calls {
-        super::send(calls, Event::FileEnter { at, paths });
+        super::send(
+          calls,
+          Event::FileEnter {
+            at,
+            paths,
+            types: Vec::new(),
+          },
+        );
       }
       false
     });
@@ -1406,7 +1413,10 @@ impl Client {
         later(
           Some(calls),
           if dropped {
-            Event::FileDrop { at }
+            Event::FileDrop {
+              at,
+              items: Vec::new(),
+            }
           } else {
             Event::FileLeave
           },

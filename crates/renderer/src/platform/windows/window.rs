@@ -1081,8 +1081,10 @@ impl Shared {
       DragFinish(drop);
     }
     let at = self.points(at);
-    events().input(self.callbacks, Event::FileEnter { at, paths });
-    events().input(self.callbacks, Event::FileDrop { at });
+    let types = Vec::new();
+    events().input(self.callbacks, Event::FileEnter { at, paths, types });
+    let items = Vec::new();
+    events().input(self.callbacks, Event::FileDrop { at, items });
   }
 
   // `None` leaves the message to the default handling.

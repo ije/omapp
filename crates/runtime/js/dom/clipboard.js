@@ -257,7 +257,8 @@ const dragEvent = (type, target, x, y, relatedTarget = null, dataTransfer = drag
   dispatch(target, event);
   return event;
 };
-internal.__omappDrag = (kind, x, y, names) => {
+// As in browsers, a drag shows its types and only the drop gives the data.
+internal.__omappDrag = (kind, x, y, names, types = []) => {
   if (kind === 'leave') {
     if (dragTarget) dragEvent('dragleave', dragTarget, x, y);
     dragTarget = dragData = null;
@@ -273,6 +274,15 @@ internal.__omappDrag = (kind, x, y, names) => {
         getAsString: () => {},
         webkitGetAsEntry: () => null
       });
+    for (const type of types) {
+      if (type !== 'image/png') dragData._data.set(type, '');
+      dragData.items.push({
+        kind: type === 'image/png' ? 'file' : 'string',
+        type,
+        getAsFile: () => null,
+        getAsString: () => {}
+      });
+    }
     dragTarget = null;
   }
   if (!dragData) return;
@@ -285,7 +295,7 @@ internal.__omappDrag = (kind, x, y, names) => {
   }
   dragAccepted = dragEvent('dragover', dragTarget, x, y).defaultPrevented;
 };
-internal.__omappDrop = (files, x, y) => {
+internal.__omappDrop = (files, x, y, items = {}) => {
   const target = hitAt(x, y) ?? document.body,
     previous = dragTarget,
     accepted = dragAccepted;
@@ -306,5 +316,9 @@ internal.__omappDrop = (files, x, y) => {
     if (value.directory) droppedDirectories.add(file);
     data.items.add(file);
   }
+  for (const kind in items)
+    if (kind === 'image/png')
+      data.items.add(new File([Uint8Array.fromBase64(items[kind])], 'image.png', { type: kind }));
+    else data.setData(kind, items[kind]);
   dragEvent('drop', target, x, y, null, data);
 };

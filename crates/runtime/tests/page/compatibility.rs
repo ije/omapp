@@ -535,6 +535,12 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
   assert_eq!(page.eval("desktop.path(dropped)", "test").unwrap(), notes);
   assert_eq!(
     page
+      .eval("const kept=dropped;globalThis.seen=[];for(const name of ['dragenter','dragover','drop'])document.addEventListener(name,event=>seen.push(name+':'+event.dataTransfer.types.join()+':'+event.dataTransfer.getData('text/plain')+':'+(event.dataTransfer.files[0]?.type??'')));__omappDrag('enter',0,0,[],['text/plain','text/html','image/png']);__omappDrop([],0,0,{'text/plain':'hi','text/html':'<b>hi</b>','image/png':'iVBORw0KGgo='});dropped=kept;seen.join('|')", "test")
+      .unwrap(),
+    "dragenter:text/plain,text/html,Files::|dragover:text/plain,text/html,Files::|drop:text/plain,text/html,Files:hi:image/png"
+  );
+  assert_eq!(
+    page
       .eval("[document.body,new Event('x')].map(v=>{try{structuredClone(v)}catch(e){return e.name}}).join()", "test")
       .unwrap(),
     "DataCloneError,DataCloneError"

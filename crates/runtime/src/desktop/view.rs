@@ -187,7 +187,14 @@ impl Input {
     cx.defer(move |cx| Desktop::drive(desktop, cx));
   }
 
-  fn drag_files(&self, kind: &str, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+  fn drag_files(
+    &self,
+    kind: &str,
+    position: Point<Pixels>,
+    types: &[String],
+    window: &mut Window,
+    cx: &mut App,
+  ) {
     let names: Vec<_> = self
       .dropped
       .borrow()
@@ -207,13 +214,25 @@ impl Input {
         &serde_json::json!(f32::from(position.x)).to_string(),
         &serde_json::json!(f32::from(position.y)).to_string(),
         &serde_json::json!(names).to_string(),
+        &serde_json::json!(types).to_string(),
       ],
       window,
       cx,
     );
   }
 
-  fn drop_files(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+  fn drop_files(
+    &self,
+    position: Point<Pixels>,
+    items: &[(String, Vec<u8>)],
+    window: &mut Window,
+    cx: &mut App,
+  ) {
+    // A drop of files carries only the files.
+    let items = match self.dropped.borrow().is_empty() {
+      true => page_items(items.to_vec()),
+      false => serde_json::json!({}),
+    };
     // The page gets the name, size and an index of each file, and reads its bytes when it needs them.
     let mut files = Vec::new();
     for path in self.dropped.take() {
@@ -231,7 +250,7 @@ impl Input {
       files.push(serde_json::json!({"directory":metadata.is_dir(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"file":paths.len() - 1,"size":if metadata.is_dir() { 0 } else { metadata.len() },"lastModified":modified}));
     }
     let payload = crate::jsc::payload::Payload {
-      value: serde_json::json!([files, f32::from(position.x), f32::from(position.y)]),
+      value: serde_json::json!([files, f32::from(position.x), f32::from(position.y), items]),
       buffers: Vec::new(),
     };
     if let Err(error) = scripted(cx, Some(window), || {
@@ -965,13 +984,13 @@ impl renderer::View for PageView {
           cx,
         );
       }
-      Event::FileEnter { paths, at } => {
+      Event::FileEnter { paths, at, types } => {
         *input.dropped.borrow_mut() = paths.clone();
-        input.drag_files("enter", *at, window, cx);
+        input.drag_files("enter", *at, types, window, cx);
       }
-      Event::FileOver { at } => input.drag_files("over", *at, window, cx),
-      Event::FileLeave => input.drag_files("leave", Point::default(), window, cx),
-      Event::FileDrop { at } => input.drop_files(*at, window, cx),
+      Event::FileOver { at } => input.drag_files("over", *at, &[], window, cx),
+      Event::FileLeave => input.drag_files("leave", Point::default(), &[], window, cx),
+      Event::FileDrop { at, items } => input.drop_files(*at, items, window, cx),
       _ => {}
     }
   }

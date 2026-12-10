@@ -137,11 +137,16 @@ define_class!(
             // SAFETY: the type is an AppKit constant, and its property list is an array of strings.
             let names: Option<Retained<NSArray<NSString>>> =
                 unsafe { msg_send![&board, propertyListForType: objc2_app_kit::NSFilenamesPboardType] };
-            let Some(names) = names else {
-                return NSDragOperation::None;
+            let paths: Vec<_> = names.iter().flat_map(|names| names.iter()).map(|name| PathBuf::from(name.to_string())).collect();
+            // As in Chrome, a drag of files shows only the files.
+            let types = match paths.is_empty() {
+                true => super::read_pasteboard(&board, false).into_iter().map(|(kind, _)| kind).collect(),
+                false => Vec::new(),
             };
-            let paths = names.iter().map(|name| PathBuf::from(name.to_string())).collect();
-            self.files(Event::FileEnter { at: self.drop_point(info), paths })
+            if paths.is_empty() && types.is_empty() {
+                return NSDragOperation::None;
+            }
+            self.files(Event::FileEnter { at: self.drop_point(info), paths, types })
         }
 
         #[unsafe(method(draggingUpdated:))]
@@ -161,7 +166,8 @@ define_class!(
 
         #[unsafe(method(performDragOperation:))]
         fn drag_drop(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            self.files(Event::FileDrop { at: self.drop_point(info) });
+            let items = super::read_pasteboard(&info.draggingPasteboard(), true);
+            self.files(Event::FileDrop { at: self.drop_point(info), items });
             true
         }
     }
@@ -383,9 +389,12 @@ pub(crate) fn open(
   let window = window.context("AppKit did not create the window")?;
   #[expect(deprecated, reason = "file drops come as a property list of paths")]
   // SAFETY: the type is an AppKit constant.
-  window.registerForDraggedTypes(&NSArray::from_slice(&[unsafe {
-    objc2_app_kit::NSFilenamesPboardType
-  }]));
+  let files = unsafe { objc2_app_kit::NSFilenamesPboardType };
+  let types = super::PAGE_TYPES.map(|(_, uti)| NSString::from_str(uti));
+  let types: Vec<&NSString> = std::iter::once(files)
+    .chain(types.iter().map(|uti| &**uti))
+    .collect();
+  window.registerForDraggedTypes(&NSArray::from_slice(&types));
   // SAFETY: the window is held by `Retained`, not by AppKit's close.
   unsafe { window.setReleasedWhenClosed(false) };
   let content = window

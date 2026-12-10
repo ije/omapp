@@ -122,15 +122,15 @@ define_class!(
 );
 
 // The page types and their pasteboard types. Custom page types keep their MIME name, which no UTI has.
-const PAGE_TYPES: [(&str, &str); 4] = [
+pub(crate) const PAGE_TYPES: [(&str, &str); 4] = [
   ("text/plain", "public.utf8-plain-text"),
   ("text/html", "public.html"),
   ("text/uri-list", "public.url"),
   ("image/png", "public.png"),
 ];
 
-/// The page types of a pasteboard, for a paste or a drop.
-pub(crate) fn read_pasteboard(board: &NSPasteboard) -> Vec<(String, Vec<u8>)> {
+/// The page types of a pasteboard and their data, for a paste or a drop. A drag reads only the types.
+pub(crate) fn read_pasteboard(board: &NSPasteboard, data: bool) -> Vec<(String, Vec<u8>)> {
   let Some(types) = board.types() else {
     return Vec::new();
   };
@@ -142,10 +142,11 @@ pub(crate) fn read_pasteboard(board: &NSPasteboard) -> Vec<(String, Vec<u8>)> {
       None if name.contains('/') => name,
       None => continue,
     };
-    if !items.iter().any(|(seen, _)| *seen == mime)
-      && let Some(data) = board.dataForType(&kind)
-    {
-      items.push((mime, data.to_vec()));
+    if !items.iter().any(|(seen, _)| *seen == mime) {
+      match data {
+        true => items.extend(board.dataForType(&kind).map(|data| (mime, data.to_vec()))),
+        false => items.push((mime, Vec::new())),
+      }
     }
   }
   items
@@ -191,7 +192,7 @@ impl Platform {
   }
 
   pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
-    native_sync(|| read_pasteboard(&NSPasteboard::generalPasteboard()))
+    native_sync(|| read_pasteboard(&NSPasteboard::generalPasteboard(), true))
   }
 
   pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {

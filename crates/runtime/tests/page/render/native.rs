@@ -286,6 +286,24 @@ fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn drops_from_other_apps_carry_text_and_html() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await tool('input', { window: win.id, action: 'drop', x: 20, y: 20, data: { 'text/plain': 'hi', 'text/html': '<b>hi</b>' } });
+        const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|")), 300))');
+        if (seen !== 'dragenter:text/plain,text/html:|dragover:text/plain,text/html:|dragover:text/plain,text/html:|drop:text/plain,text/html:hi <b>hi</b>') fail('drop: ' + seen);
+        "#,
+    &[(
+      "page.html",
+      "<body style='height:100vh'><script>globalThis.seen = []; for (const name of ['dragenter', 'dragover', 'drop']) addEventListener(name, event => { event.preventDefault(); seen.push(name + ':' + event.dataTransfer.types.join() + ':' + event.dataTransfer.getData('text/plain') + (name === 'drop' ? ' ' + event.dataTransfer.getData('text/html') : '')); });</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"

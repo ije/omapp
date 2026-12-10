@@ -770,7 +770,14 @@ impl Client {
           live.drag.read = true;
           live.drag.at
         };
-        super::send(window.calls, Event::FileEnter { at, paths });
+        super::send(
+          window.calls,
+          Event::FileEnter {
+            at,
+            paths,
+            types: Vec::new(),
+          },
+        );
       }
       XEvent::FocusIn(focus) => {
         let window = self.window(focus.event)?;
@@ -1071,7 +1078,10 @@ impl Client {
       super::send(
         window.calls,
         if drag.read {
-          Event::FileDrop { at: drag.at }
+          Event::FileDrop {
+            at: drag.at,
+            items: Vec::new(),
+          }
         } else {
           Event::FileLeave
         },

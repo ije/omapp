@@ -264,15 +264,18 @@ pub enum Event {
     phase: WheelPhase,
     modifiers: Modifiers,
   },
+  // A drag from another app: files, or the page types of its data, like `text/plain`. Its data comes at the drop.
   FileEnter {
     at: Point<Pixels>,
     paths: Vec<PathBuf>,
+    types: Vec<String>,
   },
   FileOver {
     at: Point<Pixels>,
   },
   FileDrop {
     at: Point<Pixels>,
+    items: Vec<(String, Vec<u8>)>,
   },
   FileLeave,
 }
@@ -286,7 +289,7 @@ impl Event {
     | Self::Wheel { at, .. }
     | Self::FileEnter { at, .. }
     | Self::FileOver { at }
-    | Self::FileDrop { at }) = self
+    | Self::FileDrop { at, .. }) = self
     else {
       return None;
     };
@@ -334,7 +337,7 @@ impl Event {
     | Self::Wheel { at, .. }
     | Self::FileEnter { at, .. }
     | Self::FileOver { at }
-    | Self::FileDrop { at } = self
+    | Self::FileDrop { at, .. } = self
     {
       *at = *at / zoom;
     }

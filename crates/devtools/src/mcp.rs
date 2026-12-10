@@ -887,7 +887,7 @@ const TOOLS: &str = r#"[
     "color_scheme": {"type": "string", "enum": ["light", "dark", "system"], "description": "prefers-color-scheme."},
     "reduced_motion": {"type": "string", "enum": ["reduce", "no-preference", "system"], "description": "prefers-reduced-motion."}
   }}},
-  {"name": "input", "description": "Sends real mouse and keyboard input to a window: click, move, press, pressed_move and release for a paced drag, drag (from x, y to to_x, to_y), drop (paths dragged from another app, from x, y to to_x, to_y, canceled with leave), scroll, key (for example `enter`, `cmd-a`, `shift-tab`) or type (text into the focused element).", "inputSchema": {"type": "object", "properties": {
+  {"name": "input", "description": "Sends real mouse and keyboard input to a window: click, move, press, pressed_move and release for a paced drag, drag (from x, y to to_x, to_y), drop (paths or data dragged from another app, from x, y to to_x, to_y, canceled with leave), scroll, key (for example `enter`, `cmd-a`, `shift-tab`) or type (text into the focused element).", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
     "action": {"type": "string", "enum": ["click", "move", "press", "pressed_move", "release", "drag", "drop", "scroll", "key", "type"]},
     "selector": {"type": "string", "description": "Element to point at. Its center is used."},
@@ -901,6 +901,7 @@ const TOOLS: &str = r#"[
     "to_x": {"type": "number"},
     "to_y": {"type": "number"},
     "paths": {"type": "array", "items": {"type": "string"}, "description": "Files that a drop action carries."},
+    "data": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Data that a drop action without files carries, by type like `text/plain` or `text/html`. `image/png` is base64."},
     "leave": {"type": "boolean", "description": "A drop action leaves the window instead of dropping."},
     "hold": {"type": "boolean", "description": "A drop action stays over the window, to look at the page during the drag."},
     "delta_x": {"type": "number"},
