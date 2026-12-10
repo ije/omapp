@@ -147,6 +147,9 @@ const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: t
 const page = (method, params) => send(method, params, sessionId)
 await page('Page.enable')
 const viewport = Object.values(omapp).find(dump => dump.viewport)?.viewport ?? [400, 300, 1]
+// The generic families of Chrome on macOS, and the system font as the default font, as in omapp. Chrome for Testing
+// has no default font settings.
+await page('Page.setFontFamilies', { fontFamilies: { standard: 'system-ui', serif: 'Times', sansSerif: 'Helvetica' } })
 await page('Emulation.setDeviceMetricsOverride', { width: viewport[0], height: viewport[1], deviceScaleFactor: viewport[2], mobile: false })
 const results = {}
 for (const name of pages) {
