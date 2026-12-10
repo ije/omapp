@@ -235,6 +235,7 @@ impl PageState {
   pub(crate) fn drop_removed(&mut self, doc: &Document) {
     let gone = self.tree.take_removed(doc);
     renderer::count!(Removed, gone.len());
+    self.tree.waiting += gone.len();
     self.styles.cache.forget(&gone);
     for id in gone {
       self.layout.forget_removed(id);
@@ -246,6 +247,9 @@ impl PageState {
   pub(crate) fn release(&mut self, doc: &mut Document) -> (Vec<usize>, Vec<usize>) {
     self.drop_removed(doc);
     let freed = self.tree.collect(doc);
+    // Removed nodes that wrappers hold wait for a full GC, so they count as garbage for it.
+    let held = std::mem::take(&mut self.tree.waiting).saturating_sub(freed.len());
+    self.tree.note_created(held * 16384);
     renderer::count!(Released, freed.len());
     renderer::count!(Collections, !freed.is_empty());
     let retired = self.media.retired.len();

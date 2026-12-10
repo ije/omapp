@@ -5,6 +5,8 @@ pub struct Tree {
   pub(crate) free: std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
   pub(crate) removed: Vec<usize>,
   pub(crate) created: usize,
+  // Removed nodes since the last release.
+  pub(crate) waiting: usize,
   pub(crate) detached: Vec<usize>,
   pub(crate) live: rustc_hash::FxHashSet<usize>,
   pub shadows: rustc_hash::FxHashMap<usize, usize>,
@@ -167,9 +169,9 @@ impl Tree {
     dead
   }
 
-  // Counts work that makes garbage for the page's GC, until `take_created`.
-  pub(crate) fn note_created(&mut self, count: usize) {
-    self.created += count;
+  // Counts the bytes of garbage that only the page's GC can free, until `take_created`.
+  pub(crate) fn note_created(&mut self, bytes: usize) {
+    self.created += bytes;
   }
 
   pub(crate) fn take_created(&mut self) -> usize {

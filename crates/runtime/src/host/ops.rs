@@ -831,9 +831,8 @@ fn report_nodes(binding: &Binding, ctx: Ptr, id: u64) {
     )
   });
   if let Some(created) = created.filter(|&created| created > 0) {
-    renderer::count!(Wrappers, created);
-    // Count only wrapped nodes: JSC resets this cost only after a full GC.
-    binding.api.add_memory(ctx, created * 65536);
+    // JSC resets this cost only after a full GC.
+    binding.api.add_memory(ctx, created);
   }
 }
 

@@ -329,6 +329,7 @@ The runtime uses data again across frames and releases temporary resources when 
 
 - Runtime JavaScript sources inflate one time from compressed build data. VMs share those sources and the cached bytecode.
 - The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup.
+- A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the GC, so a full GC comes before they fill the arena. When the free end is more than half of the arena, the release cuts it at once.
 - Each VM schedules heap cleanup after quiet periods, with one timer per thread, so an idle app does not wake each second.
 - macOS startup sets `MallocSpaceEfficient=1`. A global allocator caches small blocks per thread and returns them during idle cleanup. Linux uses mimalloc.
 - After about one second without frames, a window releases spare GPU resources. Its last frame stays visible.

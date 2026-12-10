@@ -62,7 +62,8 @@ fn tree(doc: &Document, root: usize, inclusive: bool) -> Value {
 
 pub(super) fn release(args: &Value, doc: &mut Document, state: &mut PageState) -> Result<Value> {
   let wrapped = args[1].as_array().context("Expected live nodes")?;
-  state.tree.note_created(wrapped.len());
+  renderer::count!(Wrappers, wrapped.len());
+  state.tree.note_created(wrapped.len() * 65536);
   let dead = args[0].as_array().context("Expected dead nodes")?;
   let ids = |value: &Value| value.as_u64().map(|id| id as usize);
   state.tree.mark_live(

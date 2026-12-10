@@ -933,6 +933,38 @@ fn removed_nodes_leave_no_node_lists_after_release_and_return_like_a_fresh_pass(
 }
 
 #[test]
+fn removed_nodes_that_wrappers_hold_count_as_garbage_for_the_gc() {
+  let mut doc = Document::parse("<div></div>");
+  let div = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
+  let mut state = PageState::default();
+  let remove = |doc: &mut Document, state: &mut PageState, wrapped: bool| {
+    let [p, b] = ["p", "b"].map(|tag| {
+      state.allocate(
+        doc,
+        Node {
+          tag: tag.into(),
+          ..Default::default()
+        },
+      )
+    });
+    doc.nodes[div].children.push(p);
+    doc.nodes[p].parent = Some(div);
+    doc.nodes[p].children.push(b);
+    doc.nodes[b].parent = Some(p);
+    state.release(doc);
+    state.tree.take_created();
+    state.tree.detach_children(doc, div);
+    state
+      .tree
+      .mark_live(doc, wrapped.then_some(p).into_iter(), std::iter::empty());
+    state.release(doc);
+    state.tree.take_created()
+  };
+  assert_eq!(remove(&mut doc, &mut state, false), 0);
+  assert_eq!(remove(&mut doc, &mut state, true), 2 * 16384);
+}
+
+#[test]
 fn new_nodes_grow_cached_styles_like_a_full_pass() {
   let mut doc = Document::parse("<p style='font-size:30px;--x:1'>a</p>");
   let mut state = PageState::default();

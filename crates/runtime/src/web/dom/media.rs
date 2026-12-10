@@ -143,7 +143,7 @@ pub(super) fn canvas(
         let Some(canvas) = new_canvas(&doc.nodes[id])? else {
           return Ok(Value::Null);
         };
-        state.tree.note_created(canvas.pixels.data().len() >> 16);
+        state.tree.note_created(canvas.pixels.data().len());
         canvas
       }
     };
@@ -276,7 +276,7 @@ pub(super) fn canvas_take(
   if taken.present {
     taken.image = crate::render::raster::render_image(&taken.pixels, Vec::new());
   }
-  state.tree.note_created(taken.pixels.data().len() >> 16);
+  state.tree.note_created(taken.pixels.data().len());
   state.dirty |= taken.present;
   let old = state.media.canvases.insert(to, taken);
   state
@@ -298,7 +298,7 @@ pub(super) fn canvas_adopt(
       .context("Invalid canvas size")?,
   )
   .context("Invalid canvas pixels")?;
-  state.tree.note_created(canvas.pixels.data().len() >> 16);
+  state.tree.note_created(canvas.pixels.data().len());
   state.media.canvases.insert(id, canvas);
   Ok(Value::Null)
 }
@@ -311,7 +311,7 @@ pub(super) fn snapshot(id: usize, args: &Value, state: &mut PageState) -> Result
   if let Some(to) = args[1].as_u64() {
     let mut canvas = crate::render::raster::canvas::Canvas::new(pixels.width(), pixels.height())?;
     canvas.pixels = (*pixels).clone();
-    state.tree.note_created(canvas.pixels.data().len() >> 16);
+    state.tree.note_created(canvas.pixels.data().len());
     state.media.canvases.insert(to as usize, canvas);
   }
   Ok(json!([
