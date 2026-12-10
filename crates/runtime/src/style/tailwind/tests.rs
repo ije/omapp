@@ -495,6 +495,68 @@ fn new_classes_join_the_scope_in_tailwind_order() {
   assert_eq!(left(&styles, p), 8.);
 }
 
+// Styles `doc` from the last pass, and gives the number of passes that started from the last one.
+fn restyle(
+  doc: &Document,
+  cache: &mut StyleCache,
+  last: &mut Option<Rc<super::super::ComputedStyles>>,
+) -> u64 {
+  let context = super::super::StyleContext {
+    previous: last.take(),
+    ..Default::default()
+  };
+  let styles = compute_styles(
+    doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    cache,
+    Some(&context),
+  );
+  cache.finish();
+  *last = Some(Rc::new(styles));
+  cache.incremental
+}
+
+#[test]
+fn classes_added_one_by_one_at_one_place_keep_the_scope() {
+  let others: String = (0..150)
+    .map(|i| format!("<i class='m-{i} p-{i}'></i>"))
+    .collect();
+  let mut doc = Document::parse(&format!(
+    "<html><style>@import 'tailwindcss';</style><body>{others}<p></p></body></html>"
+  ));
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  restyle(&doc, &mut cache, &mut last);
+  let p = id(&doc, "p");
+  // `w-screen` comes after all `w-[…]` classes in Tailwind's order, so it wins over them.
+  let mut classes = String::from("w-screen");
+  doc.nodes[p].attrs.set("class", &classes);
+  restyle(&doc, &mut cache, &mut last);
+  let base = restyle(&doc, &mut cache, &mut last);
+  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
+  for (step, width) in (1..=60).chain((200..240).rev()).enumerate() {
+    let _ = write!(classes, " w-[{width}px]");
+    doc.nodes[p].attrs.set("class", &classes);
+    let fast = restyle(&doc, &mut cache, &mut last) - base;
+    let styles = last.as_ref().unwrap();
+    assert_eq!(
+      length(&styles.values[p]["width"], 0., 16., 800., 600.),
+      800.
+    );
+    assert_eq!(fast, step as u64 + 1, "a full pass at step {step}");
+  }
+  assert_eq!(
+    cache
+      .scopes
+      .iter()
+      .map(|scope| scope.id)
+      .collect::<Vec<_>>(),
+    scopes
+  );
+}
+
 #[test]
 fn new_classes_restyle_their_holders_and_the_nodes_their_rules_reach() {
   let mut doc = Document::parse(
@@ -1767,6 +1829,17 @@ fn incremental_inserts_match_a_fresh_compile() {
     }
     let config = compiler.0.pop().unwrap();
     assert!(config.sorted.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1));
+    let mut low = 0;
+    for (high, sheet) in &config.chunks {
+      let [start, end] =
+        [low, *high].map(|key| config.sorted.partition_point(|entry| entry.1 < key));
+      let count: usize = config.sorted[start..end]
+        .iter()
+        .map(|entry| entry.2.len())
+        .sum();
+      assert!(matches!(&*sheet.0[0], super::Rule::Layer(_, rules) if rules.len() == count));
+      low = *high;
+    }
     for (_, key, rules) in &config.sorted {
       for rule in rules {
         super::selectors(rule, &mut |list| {

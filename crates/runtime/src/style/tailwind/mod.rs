@@ -189,6 +189,7 @@ pub(crate) struct Update<'a> {
   pub(crate) added: Vec<(Rc<Stylesheet>, Vec<Rc<Stylesheet>>)>,
   pub(crate) rules: Vec<&'a Rule>,
   pub(crate) keys: &'a FxHashMap<usize, u64>,
+  pub(crate) moved: &'a [usize],
   // The classes that this update compiled first, and the nodes that hold them.
   pub(crate) compiled: &'a FxHashSet<Box<str>>,
   pub(crate) holders: &'a [usize],
@@ -250,6 +251,8 @@ struct Config {
   sorted: Vec<(Sort, u64, Vec<Rule>)>,
   chunks: Vec<(u64, Rc<Stylesheet>)>,
   keys: FxHashMap<usize, u64>,
+  // The selector lists whose keys the last update changed.
+  moved: Vec<usize>,
   header: Option<Rc<Stylesheet>>,
   vars: BTreeMap<String, String>,
   properties: BTreeSet<&'static str>,
@@ -698,11 +701,13 @@ impl Config {
       );
     }
     let mut new = BTreeSet::new();
+    self.moved.clear();
     if !fresh.is_empty() {
       fresh.sort_unstable_by(|a, b| a.0.cmp(&b.0));
       // Keys must stay below 2^56, so a selector index fits below them in 64 bits.
       const KEYS: u64 = 1 << 56;
-      let mut renumber = false;
+      let mut inserted = Vec::with_capacity(fresh.len());
+      let mut full = Vec::new();
       let mut merged = Vec::with_capacity(self.sorted.len() + fresh.len());
       let mut fresh = fresh.into_iter().peekable();
       let mut sorted = std::mem::take(&mut self.sorted).into_iter().peekable();
@@ -712,44 +717,77 @@ impl Config {
         }
         let low = merged.last().map_or(0, |(_, key, _)| *key);
         let high = sorted.peek().map_or(KEYS, |(_, key, _)| *key);
-        let mut run = Vec::new();
-        while let Some(item) = fresh.next_if(|item| sorted.peek().is_none_or(|old| item.0 < old.0))
+        let start = merged.len();
+        while let Some((sort, rules)) =
+          fresh.next_if(|item| sorted.peek().is_none_or(|old| item.0 < old.0))
         {
-          run.push(item);
+          inserted.push(merged.len());
+          merged.push((sort, 0, rules));
         }
-        let step = (high - low) / (run.len() as u64 + 1);
-        renumber |= step == 0;
-        for (index, (sort, rules)) in run.into_iter().enumerate() {
-          let key = low + step * (index as u64 + 1);
-          new.insert(key);
-          merged.push((sort, key, rules));
+        let step = (high - low) / ((merged.len() - start) as u64 + 1);
+        match step {
+          0 => full.push(start..merged.len()),
+          _ => (start..merged.len())
+            .for_each(|index| merged[index].1 = low + step * (index - start + 1) as u64),
         }
       }
       merged.extend(sorted);
-      self.sorted = merged;
-      if renumber {
-        let step = KEYS / (self.sorted.len() as u64 + 1);
-        for (index, (_, key, _)) in self.sorted.iter_mut().enumerate() {
-          *key = step * (index as u64 + 1);
+      // A run with no free keys takes keys again with its neighbors, in a window that grows until each has a
+      // gap of 2^32. The order of the old keys does not change, so the cascade only reads their new keys.
+      // The first keys of the old entries that move.
+      let mut moved = FxHashMap::default();
+      for range in full {
+        let (mut start, mut end) = (range.start, range.end);
+        loop {
+          while merged.get(end).is_some_and(|(_, key, _)| *key == 0) {
+            end += 1;
+          }
+          let low = start.checked_sub(1).map_or(0, |index| merged[index].1);
+          let high = merged.get(end).map_or(KEYS, |(_, key, _)| *key);
+          let count = (end - start) as u64 + 1;
+          if (high - low) / count >= 1 << 32 || start == 0 && end == merged.len() {
+            let step = (high - low) / count;
+            for index in start..end {
+              let key = low + step * (index - start + 1) as u64;
+              let old = std::mem::replace(&mut merged[index].1, key);
+              if old != 0 && inserted.binary_search(&index).is_err() {
+                moved.entry(index).or_insert(old);
+              }
+            }
+            break;
+          }
+          let width = end - start;
+          (start, end) = (start.saturating_sub(width), (end + width).min(merged.len()));
         }
-        self.keys.clear();
       }
-      for (_, key, rules) in &self.sorted {
-        if !renumber && !new.contains(key) {
-          continue;
+      self.sorted = merged;
+      new.extend(inserted.iter().map(|&index| self.sorted[index].1));
+      let mut bounds = FxHashMap::default();
+      let entries = inserted.iter().map(|&index| (index, false));
+      for (index, moving) in entries.chain(moved.iter().map(|(&index, _)| (index, true))) {
+        let (_, key, rules) = &self.sorted[index];
+        if moving {
+          bounds.insert(moved[&index], *key);
         }
-        let mut index = 0;
+        let mut position = 0;
         for rule in rules {
           selectors(rule, &mut |list| {
-            self
-              .keys
-              .insert(Rc::as_ptr(list) as usize, *key << 8 | index);
-            index = (index + 1).min(255);
+            let list = Rc::as_ptr(list) as usize;
+            self.keys.insert(list, *key << 8 | position);
+            if moving {
+              self.moved.push(list);
+            }
+            position = (position + 1).min(255);
           });
         }
       }
+      for (bound, _) in &mut self.chunks {
+        if let Some(key) = bounds.get(bound) {
+          *bound = *key;
+        }
+      }
       let layer = self.imports[UTILITIES].as_deref().unwrap_or_default();
-      if renumber || self.chunks.is_empty() {
+      if self.chunks.is_empty() {
         replaced.extend(self.chunks.drain(..).map(|(_, sheet)| sheet));
         for start in (0..self.sorted.len()).step_by(128) {
           let end = (start + 128).min(self.sorted.len());
@@ -817,6 +855,7 @@ impl Config {
       added,
       rules,
       keys: &self.keys,
+      moved: &self.moved,
       compiled: &self.compiled,
       holders: &self.holders,
     }

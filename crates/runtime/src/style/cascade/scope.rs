@@ -206,6 +206,18 @@ impl StyleScope {
         .position(|sheet| Rc::ptr_eq(sheet, old))?;
       self.sheets.splice(index..=index, new.iter().cloned());
     }
+    if !update.moved.is_empty() {
+      let moved: rustc_hash::FxHashSet<_> = update.moved.iter().copied().collect();
+      for (order, (selectors, ..)) in self.rules.iter().enumerate() {
+        let list = Rc::as_ptr(selectors) as usize;
+        if generated(&self.keys[order])
+          && moved.contains(&list)
+          && let Some(&key) = update.keys.get(&list)
+        {
+          self.keys[order] = self.keys[order] >> 64 << 64 | u128::from(key);
+        }
+      }
+    }
     let start = self.rules.len();
     let rules = rules
       .iter()
