@@ -1450,20 +1450,25 @@ fn splits(slots: &[Slot], index: usize) -> bool {
     Kind::Text(_) => slot.children.is_empty(),
     Kind::Measured => (slot.children.is_empty() || style.inline_atoms) && slot.row_ends().is_some(),
     Kind::Box => {
-      style.display == Display::Flex
-        && (taffy.flex_direction == FlexDirection::Column
-          && taffy.flex_wrap == taffy::FlexWrap::NoWrap
-          || style.inline == Inline::Lines && taffy.flex_wrap != taffy::FlexWrap::NoWrap)
+      // Like Chrome, a grid or table breaks between its rows, and a wrapping row flex between its lines.
+      (style.display == Display::Grid
+        || style.display == Display::Flex
+          && (taffy.flex_direction == FlexDirection::Column
+            && taffy.flex_wrap == taffy::FlexWrap::NoWrap
+            || taffy.flex_direction == FlexDirection::Row
+              && taffy.flex_wrap == taffy::FlexWrap::Wrap))
         && style.columns.is_none()
         && style.breaks & crate::Break::WHOLE == 0
         && style.overflow.x == Overflow::Visible
         && style.overflow.y == Overflow::Visible
         && style.escape == 0
         && slot.hooks.as_ref().is_none_or(|hooks| hooks.bounded())
-        && slot
-          .children
-          .iter()
-          .all(|&child| slots[usize::from(child)].style.position != Position::Absolute)
+        && slot.children.iter().all(|&child| {
+          // A table keeps an empty absolute box for its paint, which no column moves.
+          let child = &slots[usize::from(child)];
+          child.style.position != Position::Absolute
+            || child.children.is_empty() && child.layout.size == taffy::Size::ZERO
+        })
     }
     _ => false,
   }

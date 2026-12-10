@@ -4301,6 +4301,37 @@ fn column_items_clamped_by_max_height_keep_the_column_and_line_heights_like_chro
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn columns_break_grids_between_rows_and_wrapping_flex_boxes_between_lines_like_chrome() {
+  let (text, rects) = picture_rects(
+    "columns.html",
+    "<body style='margin:0;font:14px/20px Arial'><style>.w{columns:2;column-gap:20px;width:380px;height:60px}\
+     i{display:block;height:20px}</style>\
+     <div class=w><div style='display:grid;grid-template-columns:1fr 1fr'><i id=g1></i><i id=g2></i><i id=g3></i>\
+     <i id=g4></i><i id=g5></i><i id=g6></i><i id=g7></i><i id=g8></i></div></div>\
+     <div class=w><div style='display:flex;flex-wrap:wrap'><i id=f1 style='width:60px'></i><i id=f2 style='width:60px'></i>\
+     <i id=f3 style='width:60px'></i><i id=f4 style='width:60px'></i><i id=f5 style='width:60px'></i>\
+     <i id=f6 style='width:60px'></i><i id=f7 style='width:60px'></i><i id=f8 style='width:60px'></i></div></div></body>",
+  );
+  // Chrome's places.
+  for (id, at) in [
+    ("g1", "0,0"),
+    ("g4", "90,20"),
+    ("g5", "200,0"),
+    ("g8", "290,20"),
+    ("f1", "0,0"),
+    ("f3", "120,0"),
+    ("f7", "200,10"),
+    ("f8", "260,10"),
+  ] {
+    assert!(
+      rects[id].starts_with(&format!("{at},")),
+      "{id} at {at}, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn baseline_flex_rows_place_items_on_whole_pixels_like_chrome() {
   let (text, rects) = picture_rects(
     "baseline.html",
