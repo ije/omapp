@@ -242,7 +242,7 @@ mod process {
     let app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nhead -n 1 > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$OMAPP_RUN_LOG\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("package.json"), "{}").unwrap();
