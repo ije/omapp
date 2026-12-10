@@ -70,7 +70,7 @@ globalThis.__omappServe = (call, each) => {
               cancel(){uploads.delete(key);upload.resolve?.();call('web.serve.cancel',event.server,event.id);},
             }):null;
             const request = new Request(event.url, {
-              method: event.method, headers: event.headers, body, signal:signal.signal,
+              method: event.method, headers: event.headers, body, signal: signal.signal, duplex: 'half',
             });
             const pending = { server: event.server, id: event.id, upgraded: false, peer: event.peer };
             requests.set(request, pending);

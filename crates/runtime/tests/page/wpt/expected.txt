@@ -561,16 +561,10 @@ encoding/unsupported-encodings.any.js 10/14
 encoding/unsupported-labels.window.js 0/158 error
 encoding/utf-32-from-win1252.html 0/8 error
 encoding/utf-32.html 0/8 error
-fetch/api/headers/header-forbidden-compression-dictionary.tentative.any.js 4/6
-fetch/api/headers/header-setcookie.any.js 20/24
 fetch/api/headers/header-values-last-event-id.any.js 0/1
-fetch/api/headers/header-values-normalize.any.js 1/62
-fetch/api/headers/header-values.any.js 3/8
-fetch/api/headers/headers-basic.any.js 15/23
-fetch/api/headers/headers-forbidden-override.any.js 18/90
-fetch/api/headers/headers-no-cors.any.js 0/8
-fetch/api/headers/headers-normalize.any.js 0/3
-fetch/api/headers/headers-record.any.js 9/13
+fetch/api/headers/header-values-normalize.any.js 2/62
+fetch/api/headers/header-values.any.js 6/8
+fetch/api/headers/headers-no-cors.any.js 7/8
 fetch/api/request/destination/fetch-destination-frame.https.html 0/0 error
 fetch/api/request/destination/fetch-destination-iframe.https.html 0/0 error
 fetch/api/request/destination/fetch-destination-no-load-event.https.html 0/0 error
@@ -589,17 +583,11 @@ fetch/api/request/request-cache-only-if-cached.any.js 0/14
 fetch/api/request/request-cache-reload.any.js 0/12
 fetch/api/request/request-clone.sub.html 1/2
 fetch/api/request/request-consume-empty.any.js 13/14
-fetch/api/request/request-disturbed.any.js 7/9
-fetch/api/request/request-error.any.js 13/22
-fetch/api/request/request-headers.any.js 24/61
-fetch/api/request/request-init-001.sub.html 31/53
-fetch/api/request/request-init-003.sub.html 0/4
-fetch/api/request/request-init-priority.any.js 4/8
-fetch/api/request/request-init-stream.any.js 22/23
+fetch/api/request/request-init-001.sub.html 50/53
+fetch/api/request/request-init-003.sub.html 0/0 error
+fetch/api/request/request-init-priority.any.js 5/8
 fetch/api/request/request-keepalive-quota.html 1/6
-fetch/api/request/request-keepalive.any.js 0/2
 fetch/api/request/request-reset-attributes.https.html 0/0 error
-fetch/api/request/request-structure.any.js 17/24
 html/dom/access-key-label.html 1/2
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
 html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html 2/5

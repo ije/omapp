@@ -259,6 +259,7 @@
       const signal = options.signal;
       if (signal !== undefined && (typeof signal.addEventListener !== 'function' || typeof signal.aborted !== 'boolean')) throw new TypeError('Invalid abort signal');
       const reader = this.getReader(), writer = destination.getWriter();
+      readable.get(this).disturbed = true;
       const stopped = deferred();
       let failure, stopping = false, finished = false, halted = false, interrupt = null;
       stopped.promise.catch(error => { halted = true; interrupt?.(error); });
