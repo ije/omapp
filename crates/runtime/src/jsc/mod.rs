@@ -196,6 +196,7 @@ pub struct JavaScriptCore {
   quiet: std::cell::Cell<std::time::Instant>,
   shrunk: std::cell::Cell<std::time::Instant>,
   ticks: std::cell::Cell<(std::time::Duration, u32)>,
+  page_ticks: std::cell::Cell<u32>,
   inspectable: unsafe extern "C" fn(Ptr, bool),
   pub(crate) extra_memory: unsafe extern "C" fn(Ptr, usize),
   // An older library has no such functions. Buffers are then copied, and shared buffers can't be sent.
@@ -529,6 +530,7 @@ impl JavaScriptCore {
         quiet: std::cell::Cell::new(std::time::Instant::now()),
         shrunk: std::cell::Cell::new(std::time::Instant::now()),
         ticks: Default::default(),
+        page_ticks: std::cell::Cell::new((PAGE_LIMIT / PAGE_TICK) as u32),
         create: *library.get(b"JSGlobalContextCreateInGroup\0")?,
         release: *library.get(b"JSGlobalContextRelease\0")?,
         string_create: *library.get(b"JSStringCreateWithCharacters\0")?,
@@ -699,11 +701,17 @@ impl JavaScriptCore {
       _ => 1,
     };
     self.ticks.set((busy, ticks));
-    let over = f64::from(ticks) * PAGE_TICK >= PAGE_LIMIT as f64;
+    let over = ticks >= self.page_ticks.get();
     if over {
-      eprintln!("omapp: stopped a page script that ran for more than {PAGE_LIMIT} seconds");
+      let limit = f64::from(ticks) * PAGE_TICK;
+      eprintln!("omapp: stopped a page script that ran for more than {limit} seconds");
     }
     over
+  }
+
+  #[cfg(test)]
+  pub(crate) fn set_page_limit(&self, seconds: f64) {
+    self.page_ticks.set((seconds / PAGE_TICK).round() as u32);
   }
 
   // Runs FinalizationRegistry callbacks and async Wasm results that are due. JSC wakes the thread when they are.
@@ -1056,7 +1064,7 @@ pub(crate) fn well_formed(json: &mut str) {
   }
 }
 
-const PAGE_LIMIT: u64 = 10;
+const PAGE_LIMIT: f64 = 10.;
 const PAGE_TICK: f64 = 0.1;
 
 impl JavaScriptCore {

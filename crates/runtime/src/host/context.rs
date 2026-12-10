@@ -1169,6 +1169,7 @@ mod tests {
     let api = JavaScriptCore::load().unwrap();
     let host = page_host(901, "<body></body>");
     let preload = JsContext::new(api.clone(), host, Role::Preload(901)).unwrap();
+    api.set_page_limit(0.2);
     api.limit_pages(page_limit);
     // No time check: the limit counts CPU time, so the wall time grows with the load of the machine.
     assert!(preload.eval("while(true){}", "test").is_err());
