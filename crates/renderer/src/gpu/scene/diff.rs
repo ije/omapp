@@ -877,7 +877,8 @@ impl Scene {
         }
       };
     let (old, new) = (&self.prior, &self.entries);
-    let mut index: Option<(FxHashMap<u64, u32>, Vec<u32>)> = None;
+    let [mut index, mut by_free] = mem::take(&mut self.found);
+    let mut indexed = false;
     // The entries without a match, in paint order, each with the count of matches before it.
     let mut came: Vec<(u32, u32)> = Vec::new();
     let mut gone: Vec<(u32, u32)> = Vec::new();
@@ -894,7 +895,7 @@ impl Scene {
         continue;
       }
       // A replaced entry, like a canvas with a new tile, keeps the old ones after it, so it needs no index.
-      if index.is_none()
+      if !indexed
         && next < old.len()
         && (new.get(at + 1).map(|entry| entry.hash)) == old.get(next + 1).map(|entry| entry.hash)
       {
@@ -904,16 +905,19 @@ impl Scene {
         continue;
       }
       // Later old entries by hash, each with the next one of the same hash.
-      let (first, chain) = index.get_or_insert_with(|| {
-        let mut first = FxHashMap::with_capacity_and_hasher(old.len(), Default::default());
-        let mut chain = vec![u32::MAX; old.len()];
+      let (first, chain) = &mut index;
+      if !indexed {
+        indexed = true;
+        first.clear();
+        first.reserve(old.len());
+        chain.clear();
+        chain.resize(old.len(), u32::MAX);
         for (at, entry) in old.iter().enumerate().rev() {
           if let Some(later) = first.insert(entry.hash, at as u32) {
             chain[at] = later;
           }
         }
-        (first, chain)
-      });
+      }
       let mut found = first.get(&hash).copied().unwrap_or(u32::MAX);
       for _ in 0..8 {
         if found == u32::MAX || found as usize >= next {
@@ -943,8 +947,10 @@ impl Scene {
     // one, of any size. Then only the pixels that one of the two doesn't cover draw again.
     //
     // Entries that left by `free`, each with the next one of the same hash.
-    let mut first: FxHashMap<u64, u32> = FxHashMap::default();
-    let mut chain = vec![u32::MAX; gone.len()];
+    let (first, chain) = &mut by_free;
+    first.clear();
+    chain.clear();
+    chain.resize(gone.len(), u32::MAX);
     if !came.is_empty() {
       for (at, &(entry, _)) in gone.iter().enumerate().rev() {
         let entry = &old[entry as usize];
@@ -1057,6 +1063,7 @@ impl Scene {
         }
       });
     }
+    self.found = [index, by_free];
     for &(skipped, _) in &gone[next..] {
       match old[skipped as usize].layer {
         0 => removed(

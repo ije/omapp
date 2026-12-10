@@ -76,6 +76,8 @@ pub struct Scene {
   raw: Vec<Raw>,
   // The same clips by place: (layer, instance or nested layer, nested), the first cut only.
   uncut: FxHashMap<(u32, u32, bool), [f32; 4]>,
+  // The buffers of the diff that find entries by hash, kept for the next diff.
+  found: [(FxHashMap<u64, u32>, Vec<u32>); 2],
   baked: bool,
   owners: [Vec<u32>; 2],
   // The window region that shows a scroll container, and how far its content moved since the drawn frame, in
@@ -348,6 +350,7 @@ impl Default for Scene {
       cutting: Vec::new(),
       raw: Vec::new(),
       uncut: FxHashMap::default(),
+      found: Default::default(),
       baked: false,
       owners: Default::default(),
       shift: None,
