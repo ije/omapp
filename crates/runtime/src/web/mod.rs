@@ -30,6 +30,38 @@ type Verifier = Option<Arc<rustls::client::WebPkiServerVerifier>>;
 // The OS roots, and the OS roots with NODE_EXTRA_CA_CERTS for Node APIs.
 static LOADED: OnceLock<[Verifier; 2]> = OnceLock::new();
 
+// The Chrome version that the user agent of pages names.
+pub(crate) const CHROME: u32 = 156;
+// User agents that the app set: the one of a window, or with no window the one of the app.
+static AGENTS: std::sync::Mutex<Option<HashMap<Option<u64>, Arc<str>>>> =
+  std::sync::Mutex::new(None);
+
+pub(crate) fn user_agent(window: Option<u64>) -> Arc<str> {
+  static DEFAULT: OnceLock<Arc<str>> = OnceLock::new();
+  let agents = AGENTS
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if let Some(agent) = agents.as_ref().and_then(|agents| {
+    window
+      .and_then(|window| agents.get(&Some(window)))
+      .or_else(|| agents.get(&None))
+  }) {
+    return agent.clone();
+  }
+  DEFAULT
+    .get_or_init(|| {
+      let system = if cfg!(target_os = "macos") {
+        "Macintosh; Intel Mac OS X 10_15_7"
+      } else if cfg!(windows) {
+        "Windows NT 10.0; Win64; x64"
+      } else {
+        "X11; Linux x86_64"
+      };
+      format!("Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) omapp/{} Chrome/{CHROME}.0.0.0 Safari/537.36", crate::VERSION).into()
+    })
+    .clone()
+}
+
 // Boxed, so all network tasks share one compiled task.
 pub(crate) fn boxed(
   future: impl std::future::Future<Output = ()> + Send + 'static,
@@ -196,7 +228,10 @@ async fn get(client: &Getter, url: &str, limit: usize) -> Result<Vec<u8>> {
       matches!(url.scheme(), "http" | "https"),
       "Cannot download {url}"
     );
-    let response = client.get(url.as_str().parse()?).await?;
+    let request = hyper::Request::get(url.as_str())
+      .header("user-agent", &*user_agent(None))
+      .body(Default::default())?;
+    let response = client.request(request).await?;
     let status = response.status();
     if status.is_redirection()
       && let Some(location) = response.headers().get("location")
@@ -653,6 +688,13 @@ impl State {
               | "expect"
           ) && !name.starts_with("proxy-")
         });
+        if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = self.role
+          && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        {
+          headers.push(("user-agent".into(), user_agent(Some(window)).to_string()));
+        }
         let mut body = bytes::Bytes::from(bytes(&args[0]["body"])?);
         let redirect = args[0]["redirect"].as_str().unwrap_or("follow").to_owned();
         let network = network()?;
@@ -831,6 +873,21 @@ impl State {
           }
         });
         Ok(json!(events))
+      }
+      // Main sets the user agent of a window, or with no window the one of the app. A page reads its own.
+      "userAgent" => {
+        let window = match self.role {
+          crate::jsc::Role::Main => args[0].as_u64(),
+          crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) => Some(window),
+        };
+        if let (crate::jsc::Role::Main, Some(agent)) = (self.role, args[1].as_str()) {
+          AGENTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_or_insert_default()
+            .insert(window, agent.into());
+        }
+        Ok(json!(&*user_agent(window)))
       }
       "cpus" => Ok(
         std::thread::available_parallelism()

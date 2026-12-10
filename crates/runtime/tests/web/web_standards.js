@@ -5,7 +5,13 @@ globalThis.testStep = 'base64';
   const rejects = async (fn, name) => { try { await fn(); } catch (error) { assert(!name || error.name === name, `Expected ${name}, got ${error}`); return; } throw Error('Expected rejection'); };
   const collect = async stream => new Uint8Array(await new Response(stream).arrayBuffer());
   // As in Node.js, the main process has no `self`.
-  assert((globalThis.process?.type === 'browser' ? !('self' in globalThis) : self === globalThis) && navigator.userAgent.startsWith('omapp/'), 'global identity');
+  assert(globalThis.process?.type === 'browser' ? !('self' in globalThis) : self === globalThis, 'global identity');
+  if ('userAgentData' in navigator) {
+    const major = /^Mozilla\/5\.0 \([^)]+\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/(\d+)\.0\.0\.0 Safari\/537\.36$/.exec(navigator.userAgent)?.[1];
+    const data = navigator.userAgentData, high = await data.getHighEntropyValues(['architecture', 'uaFullVersion', 'nope']);
+    assert(major && navigator.appVersion === navigator.userAgent.slice(8) && data instanceof NavigatorUAData && data.mobile === false && ['macOS', 'Windows', 'Linux'].includes(data.platform), 'page user agent ' + navigator.userAgent);
+    assert(data.brands.some(item => item.brand === 'Chromium' && item.version === major) && high.uaFullVersion === major + '.0.0.0' && ['arm', 'x86'].includes(high.architecture) && !('nope' in high), 'user agent data');
+  } else assert(navigator.userAgent.startsWith('omapp/'), 'main user agent');
   assert(btoa('\0\xffhello') === 'AP9oZWxsbw==' && atob(' AP9o\tZWxsbw\n== ') === '\0\xffhello', 'Base64 binary strings');
   assert(atob('YR') === 'a' && atob('YQ') === 'a' && atob('') === '', 'forgiving Base64 decoding');
   for (const text of ['A', '=YQ', 'YQ=', 'YQ===', 'YW-J', '💧']) await rejects(() => atob(text), 'InvalidCharacterError');

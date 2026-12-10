@@ -331,8 +331,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     setDisplayMediaRequestHandler(handler) { unapplied('setDisplayMediaRequestHandler', handler); }
     setDevicePermissionHandler(handler) { unapplied('setDevicePermissionHandler', handler); }
     setCertificateVerifyProc(handler) { unapplied('setCertificateVerifyProc', handler); }
-    setUserAgent(agent) { this.#agent = String(agent); }
-    getUserAgent() { return this.#agent ?? `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15`; }
+    setUserAgent(agent) { this.#agent = String(agent); if (this.#partition === 'persist:default') call('web.userAgent', null, this.#agent); }
+    getUserAgent() { return this.#agent ?? call('web.userAgent'); }
     setDownloadPath(path) { unapplied('setDownloadPath', path); }
     setSpellCheckerEnabled() {}
     isSpellCheckerEnabled() { return false; }
@@ -386,7 +386,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     app.setAsDefaultProtocolClient = scheme => __platformAvailable('app.setAsDefaultProtocolClient') && native('app.protocolClient', { action: 'set', scheme: String(scheme) });
     app.isDefaultProtocolClient = scheme => __platformAvailable('app.isDefaultProtocolClient') && native('app.protocolClient', { action: 'is', scheme: String(scheme) });
     app.removeAsDefaultProtocolClient = () => false;
-    app.userAgentFallback = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ${identifier}`;
+    Object.defineProperty(app, 'userAgentFallback', { enumerable: true, configurable: true, get: () => call('web.userAgent'), set: agent => { call('web.userAgent', null, String(agent)); } });
     app.showAboutPanel = () => { if (__platformAvailable('app.showAboutPanel')) native('app.about'); };
     app.setAboutPanelOptions = options => { if (__platformAvailable('app.setAboutPanelOptions')) native('app.about', { ...options }); };
     app.getLoginItemSettings = () => __platformAvailable('app.getLoginItemSettings') ? native('app.loginItem') : { openAtLogin: false };

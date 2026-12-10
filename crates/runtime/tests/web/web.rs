@@ -576,3 +576,49 @@ fn page_event_sources_follow_the_private_network_rule() {
   }
   assert_eq!(engine.eval("state", "state").unwrap(), "2");
 }
+
+#[test]
+fn page_requests_send_the_user_agent() {
+  let main = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  let port = main
+    .eval(
+      "__omapp.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(request.headers.get('user-agent')) }).port",
+      "server",
+    )
+    .unwrap();
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: omapp_runtime::dom::Document::parse("<body></body>"),
+      ..Default::default()
+    },
+  );
+  let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
+  page
+    .eval(
+      &format!(
+        "globalThis.testResult = 'pending'; const url = 'http://127.0.0.1:{port}/';
+        Promise.all([fetch(url).then(response => response.text()), fetch(url, {{ headers: {{ 'user-agent': 'Own/1' }} }}).then(response => response.text())])
+          .then(([agent, own]) => {{ testResult = agent === navigator.userAgent && own === 'Own/1' ? 'ok' : agent + ' ' + own; }}, error => {{ testResult = String(error); }});"
+      ),
+      "test",
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(30);
+  let result = loop {
+    main.tick().unwrap();
+    page.tick().unwrap();
+    let result = page.eval("testResult", "test").unwrap();
+    if result != "pending" || Instant::now() > deadline {
+      break result;
+    }
+    std::thread::sleep(Duration::from_millis(1));
+  };
+  assert_eq!(result, "ok");
+}

@@ -388,6 +388,33 @@ fn pages_see_the_window_frame_and_levels_apply() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn user_agents_reach_the_page() {
+  let main = r#"
+        const { app, BrowserWindow, session } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const chrome = /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/;
+            const first = new BrowserWindow({ show: false }), second = new BrowserWindow({ show: false });
+            if (!chrome.test(app.userAgentFallback) || first.webContents.getUserAgent() !== app.userAgentFallback || session.defaultSession.getUserAgent() !== app.userAgentFallback) throw Error('Default ' + first.webContents.getUserAgent());
+            app.userAgentFallback = 'App/1';
+            first.webContents.setUserAgent('Window/1');
+            await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
+            const agents = [await first.webContents.executeJavaScript('navigator.userAgent'), await second.webContents.executeJavaScript('navigator.userAgent'), first.webContents.getUserAgent()].join();
+            if (agents !== 'Window/1,App/1,Window/1') throw Error('Agents ' + agents);
+            console.log('USER_AGENT_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(main, "<body></body>");
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("USER_AGENT_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
   let capture = r#"
         const { app, BrowserWindow } = __omapp;

@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappPlatform = (call, node, codec, soon) => {
+globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   const codecBytes = globalThis.__omappBytes;
   globalThis.self = globalThis;
   const native = globalThis.__omappNow;
@@ -239,6 +239,26 @@ globalThis.__omappPlatform = (call, node, codec, soon) => {
   };
   Object.assign(globalThis, { CompressionStream, DecompressionStream, PromiseRejectionEvent });
   globalThis.navigator ??= {};
-  Object.defineProperty(navigator, 'userAgent', { value: 'omapp/' + clock.version, enumerable: true });
+  Object.defineProperty(navigator, 'userAgent', { value: page ? call('web.userAgent') : 'omapp/' + clock.version, enumerable: true });
+  if (page) {
+    const major = String(clock.chrome), platform = clock.platform.startsWith('Mac') ? 'macOS' : clock.platform.startsWith('Win') ? 'Windows' : 'Linux';
+    const brands = Object.freeze([Object.freeze({ brand: 'Not:A-Brand', version: '8' }), Object.freeze({ brand: 'Chromium', version: major })]);
+    const high = { architecture: clock.arch, bitness: '64', formFactors: ['Desktop'], fullVersionList: brands.map(({ brand, version }) => ({ brand, version: version + '.0.0.0' })), model: '', platformVersion: '', uaFullVersion: major + '.0.0.0', wow64: false };
+    class NavigatorUAData {
+      constructor(key) { if (key !== illegal) throw new TypeError('Illegal constructor'); }
+      get brands() { return brands; }
+      get mobile() { return false; }
+      get platform() { return platform; }
+      getHighEntropyValues(hints) {
+        const result = { brands, mobile: false, platform };
+        for (const hint of hints) if (Object.hasOwn(high, hint)) result[hint] = structuredClone(high[hint]);
+        return Promise.resolve(result);
+      }
+      toJSON() { return { brands, mobile: false, platform }; }
+    }
+    const data = new NavigatorUAData(illegal);
+    Object.defineProperty(navigator, 'userAgentData', { value: data, enumerable: true });
+    globalThis.NavigatorUAData = NavigatorUAData;
+  }
   Object.defineProperty(navigator, 'platform', { value: clock.platform, enumerable: true });
 };

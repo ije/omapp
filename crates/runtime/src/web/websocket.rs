@@ -214,6 +214,12 @@ impl State {
             );
           }
         }
+        if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = role
+          && !request.headers().contains_key("user-agent")
+        {
+          (request.headers_mut())
+            .insert("user-agent", crate::web::user_agent(Some(window)).parse()?);
+        }
         let id = self.start(async move {
           let host = url.host_str().context("Missing WebSocket host")?;
           let port = url

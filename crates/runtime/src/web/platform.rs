@@ -35,7 +35,7 @@ impl State {
   pub fn call(&mut self, op: &str, args: &Value) -> Result<Value> {
     match op {
       "time" => Ok(
-        json!({"version": crate::VERSION, "platform": if cfg!(target_os = "macos") { "MacIntel".to_owned() } else if cfg!(target_os = "windows") { "Win32".to_owned() } else { format!("Linux {}", std::env::consts::ARCH) }, "origin": self.epoch, "now": self.origin.elapsed().as_secs_f64() * 1000.}),
+        json!({"version": crate::VERSION, "chrome": crate::web::CHROME, "arch": if cfg!(target_arch = "aarch64") { "arm" } else { "x86" }, "platform": if cfg!(target_os = "macos") { "MacIntel".to_owned() } else if cfg!(target_os = "windows") { "Win32".to_owned() } else { format!("Linux {}", std::env::consts::ARCH) }, "origin": self.epoch, "now": self.origin.elapsed().as_secs_f64() * 1000.}),
       ),
       "compression.new" => {
         let format = args[0].as_str().context("Expected compression format")?;

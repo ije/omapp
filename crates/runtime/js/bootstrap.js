@@ -188,7 +188,7 @@
     if (disabled.has(name)) return reject(new TypeError(`Importing ${url.slice(0, url.indexOf(':'))} URLs needs the ${name} feature. Add "${name}" to "features" in package.json`));
     download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, reject);
   };
-  globalThis.__omappPlatform(call, nodeRole, codec, fn => immediates.set({}, [fn, []]));
+  globalThis.__omappPlatform(call, nodeRole, codec, fn => immediates.set({}, [fn, []]), role !== 'main');
   delete globalThis.__omappPlatform;
   let modulesPending = 0;
   const moduleErrors = [];
@@ -712,7 +712,8 @@
     get devToolsWebContents() { return null; }
     get debugger() { return this.#debugger ??= Object.assign(new events.EventEmitter(), { attach() { throw new Error('Chrome DevTools Protocol is not supported'); }, detach() {}, isAttached: () => false, sendCommand: () => Promise.reject(new Error('Chrome DevTools Protocol is not supported')) }); }
     isFocused() { return !this.isDestroyed() && states.get(windows.get(pages.get(this).win)).focused; }
-    getUserAgent() { return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ${info.appName}/${info.appVersion}`; }
+    getUserAgent() { return call('web.userAgent', this.#page().win); }
+    setUserAgent(agent) { call('web.userAgent', this.#page().win, String(agent)); }
     stop() {}
     replaceMisspelling(text) { this.replace(text); }
     getFrameRate() { return 120; }
