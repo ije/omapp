@@ -1280,9 +1280,14 @@ fn downloads_save_link_and_url_files_through_will_download() {
     .js()
     .eval("win.webContents.downloadURL('data:,url%20bytes')", "test")
     .unwrap();
-  for _ in 0..6 {
+  // The files are written off the thread, so wait for the three downloads.
+  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+  while desktop.js().eval("log.length", "test").unwrap() != "3"
+    && std::time::Instant::now() < deadline
+  {
     desktop.pump(None, None).unwrap();
     desktop.js().tick().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1));
   }
   assert_eq!(
     desktop
