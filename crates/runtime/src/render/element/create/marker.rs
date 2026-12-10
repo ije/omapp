@@ -115,11 +115,8 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     };
     let marker = content.map_or(marker, |content| {
       let mut text = String::new();
+      // The cascade writes the counters of the content as strings.
       for part in css::value::tokens::components(content, ' ') {
-        if part.starts_with("counter(") || part.starts_with("counters(") {
-          text.push_str(&number.to_string());
-          continue;
-        }
         let mut input = cssparser::Parser::new(part);
         if let Ok(string) = input.expect_string() {
           text.push_str(string);
@@ -214,9 +211,7 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
       };
       for (index, part) in parts.into_iter().enumerate() {
         if !css::value::image::is_image(part) {
-          if part.starts_with("counter(") || part.starts_with("counters(") {
-            words.push_str(&number.to_string());
-          } else if let Ok(string) = cssparser::Parser::new(part).expect_string() {
+          if let Ok(string) = cssparser::Parser::new(part).expect_string() {
             words.push_str(string);
           }
           continue;

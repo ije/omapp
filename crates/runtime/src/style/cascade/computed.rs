@@ -427,9 +427,9 @@ pub(crate) struct Extras {
   pub(crate) slotted: Option<Shadowed>,
   pub(crate) parts: Option<Shadowed>,
   pub(crate) exported: Option<Shadowed>,
-  // The declared `content` of `::before` and `::after` where it has a counter. Their styles hold the text of
-  // the last pass.
-  pub(crate) counting: [Option<Rc<str>>; 2],
+  // The declared `content` of `::before`, `::after` and `::marker` where it has a counter. Their styles hold the
+  // text of the last pass.
+  pub(crate) counting: [Option<Rc<str>>; 3],
 }
 
 // The extras of the nodes that have any, with the ids of the nodes that have animations and backdrops, which
@@ -516,7 +516,7 @@ pub(crate) const NO_EXTRAS: Extras = Extras {
   slotted: None,
   parts: None,
   exported: None,
-  counting: [None, None],
+  counting: [None, None, None],
 };
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]

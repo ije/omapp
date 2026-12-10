@@ -333,18 +333,29 @@ pub(crate) fn number_lists(
                   counters: &mut Vec<Counter>,
                   id: usize,
                   side: usize| {
-      let Some(own) = extras.get(id).and_then(|kept| kept.generated.clone()) else {
+      // Side 2 is the `::marker`, which takes no counter properties.
+      let Some(kept) = extras.get(id) else {
         return;
       };
-      apply(names, counters, &own[side], PSEUDO, id, None);
+      let (generated, text) = (kept.generated.clone(), kept.text.clone());
+      let own = match side {
+        2 => text.as_ref().and_then(|text| text[0].as_ref()),
+        _ => generated.as_ref().map(|generated| &generated[side]),
+      };
+      let Some(own) = own else {
+        return;
+      };
+      if side < 2 {
+        apply(names, counters, own, PSEUDO, id, None);
+      }
       let kept = extras.get(id).unwrap();
       let declared = kept.counting[side].clone();
-      let declared = declared.or_else(|| own[side].value(Prop::CONTENT).cloned());
+      let declared = declared.or_else(|| own.value(Prop::CONTENT).cloned());
       if let Some(text) = declared
         .as_deref()
         .and_then(|value| content(names, counters, value))
       {
-        let numbered = own[side].get(Prop::CONTENT) != Some(&text);
+        let numbered = own.get(Prop::CONTENT) != Some(&text);
         if numbered {
           edited.push(id);
         }
@@ -352,7 +363,13 @@ pub(crate) fn number_lists(
           extras.edit(id, |kept| {
             kept.counting[side] = declared;
             if numbered {
-              Rc::make_mut(kept.generated.as_mut().unwrap())[side].insert(Prop::CONTENT, text);
+              let own = match side {
+                2 => Rc::make_mut(kept.text.as_mut().unwrap())[0]
+                  .as_mut()
+                  .unwrap(),
+                _ => &mut Rc::make_mut(kept.generated.as_mut().unwrap())[side],
+              };
+              own.insert(Prop::CONTENT, text);
             }
           });
         }
@@ -490,6 +507,17 @@ pub(crate) fn number_lists(
           if let Some(ordinal) = counters.iter_mut().rfind(|counter| counter.0 >= REVERSED) {
             ordinal.1 = explicit.unwrap_or(ordinal.1.saturating_add(step));
             list_items.insert(id, ordinal.1);
+          }
+        }
+        if item {
+          // The marker reads its own number as `list-item`.
+          let last = counters.iter().rposition(|counter| counter.0 == LIST_ITEM);
+          let kept = last
+            .zip(list_items.get(&id))
+            .map(|(at, &number)| (at, std::mem::replace(&mut counters[at].1, number)));
+          pseudo(names, extras, &mut edited, &mut counters, id, 2);
+          if let Some((at, value)) = kept {
+            counters[at].1 = value;
           }
         }
         pseudo(names, extras, &mut edited, &mut counters, id, 0);
