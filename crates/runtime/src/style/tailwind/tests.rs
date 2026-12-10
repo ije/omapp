@@ -64,15 +64,31 @@ fn dump() {
     .collect();
   println!("{} classes in {:?}", compiled.len(), start.elapsed());
   compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
-  let out: Vec<_> = compiled
+  let classes: Vec<_> = compiled
     .iter()
     .map(|compiled| [compiled.sort.name.clone(), super::css(&compiled.rules)])
     .collect();
-  std::fs::write(
-    std::env::var("TW_OUT").unwrap(),
-    serde_json::to_string(&out).unwrap(),
-  )
-  .unwrap();
+  let names = list.lines().collect::<Vec<_>>().join(" ");
+  let names = names.replace('&', "&amp;").replace('"', "&quot;");
+  let doc = Document::parse(&format!("<p class=\"{names}\">"));
+  let mut walk = crate::dom::Walk::default();
+  walk.update(&doc, &Default::default(), None);
+  let mut sheets = vec![Rc::new(super::Stylesheet::parse(&author))];
+  super::Compiler::default().update(&mut sheets, &doc, &walk);
+  // The cascade also reads the keyframes of `@theme` blocks.
+  let page: String = (sheets.iter().flat_map(|sheet| &sheet.0))
+    .flat_map(|rule| match &**rule {
+      super::Rule::Theme(_, children) => (children.iter())
+        .filter(|rule| matches!(rule, super::Rule::Keyframes(..)))
+        .map(super::Rule::source)
+        .collect(),
+      super::Rule::Layer(..) => vec![rule.source()],
+      _ if super::configures(rule) => Vec::new(),
+      _ => vec![rule.source()],
+    })
+    .collect();
+  let out = serde_json::json!({ "classes": classes, "css": page });
+  std::fs::write(std::env::var("TW_OUT").unwrap(), out.to_string()).unwrap();
 }
 
 fn assert_generated(author: &str, expected: &[(&str, impl AsRef<str>)]) {
