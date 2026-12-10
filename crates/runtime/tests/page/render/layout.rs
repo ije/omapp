@@ -4300,6 +4300,41 @@ fn column_items_clamped_by_max_height_keep_the_column_and_line_heights_like_chro
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn baseline_flex_rows_place_items_on_whole_pixels_like_chrome() {
+  let (text, rects) = picture_rects(
+    "baseline.html",
+    "<body style='margin:0;font:16px Arial'><style>.r{display:flex;width:380px}</style>\
+     <div class=w><div class=r style='align-items:baseline'><span id=a1 style='font-size:32px'>Big</span>\
+     <span id=a2>small</span><span id=a3 style='padding-top:20px'>pad</span></div></div>\
+     <div class=w><div class=r style='align-items:last baseline'><div id=b1>one<br>two</div>\
+     <div id=b2 style='font-size:24px'>x</div><div id=b3>a<br>b<br>c</div></div></div>\
+     <div class=w><div class=r style='align-items:baseline;flex-wrap:wrap'><span id=c1 style='width:150px;font-size:28px'>wrap1</span>\
+     <span id=c2 style='width:150px'>wrap2</span><span id=c3 style='width:150px;font-size:10px'>wrap3</span>\
+     <span id=c4 style='width:150px;font-size:22px'>wrap4</span></div></div></body>",
+  );
+  // Chrome's tops and heights.
+  for (id, [y, height]) in [
+    ("a1", [5., 37.]),
+    ("a2", [20., 18.]),
+    ("a3", [0., 38.]),
+    ("b1", [18., 36.]),
+    ("b2", [28., 28.]),
+    ("b3", [0., 54.]),
+    ("c1", [0., 32.]),
+    ("c2", [11., 18.]),
+    ("c3", [43., 11.]),
+    ("c4", [32., 26.]),
+  ] {
+    let at: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
+    assert!(
+      at[1] == y && at[3] == height,
+      "{id} at y {y} with height {height}, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn percent_cells_of_fixed_tables_size_their_content_box_like_chrome() {
   let (text, rects) = picture_rects(
     "fixed.html",
