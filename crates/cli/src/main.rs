@@ -85,6 +85,10 @@ Options:
 Environment:
   OMAPP_RUNTIME      A runtime executable for the target. Needed for another platform.
   OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.",
+    "doctor" => "Usage: omapp doctor
+
+Check the runtime, JavaScriptCore, the libraries of the optional features, the OS version and,
+on Linux, the system libraries. Prints one line for each. Exits with 1 when a required part fails.",
     "skill" => "Usage: omapp skill
 
 Print the agent skill that explains the devtools server.",
@@ -97,6 +101,7 @@ Usage: omapp <command> [options]
 Commands:
   run [entry]    Run an app in development.
   build [entry]  Build an app for distribution.
+  doctor         Check the runtime, its libraries and the system.
   skill          Print the agent skill that explains the devtools server.
 
 Run omapp <command> --help for the options of a command.
@@ -111,6 +116,16 @@ The npm package also installs this command as oma.",
     }
     _ => bail!("Unknown command: {command}"),
   };
+  if command == "doctor" {
+    if args
+      .next()
+      .is_some_and(|arg| matches!(arg.as_str(), "--help" | "-h"))
+    {
+      println!("{help}");
+      return Ok(0);
+    }
+    return commands::doctor::run();
+  }
   if command == "skill" {
     if args
       .next()

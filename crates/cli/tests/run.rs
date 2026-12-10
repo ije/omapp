@@ -46,6 +46,32 @@ fn reports_defaults_and_rejects_invalid_arguments() {
   }
 }
 
+#[test]
+fn doctor_reports_each_part_on_one_line() {
+  let directory = tempfile::tempdir().unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .arg("doctor")
+    .env("OMAPP_RUNTIME", directory.path().join("missing"))
+    .output()
+    .unwrap();
+  let text = String::from_utf8_lossy(&output.stdout);
+  assert_eq!(output.status.code(), Some(1), "{text}");
+  assert!(
+    text.lines().next().unwrap().starts_with("fail  runtime: "),
+    "{text}"
+  );
+  assert!(
+    text.lines().any(|line| line.contains("JavaScriptCore: ")),
+    "{text}"
+  );
+  assert!(
+    text.lines().all(|line| ["ok  ", "fail", "--  "]
+      .iter()
+      .any(|mark| line.starts_with(mark))),
+    "{text}"
+  );
+}
+
 #[cfg(unix)]
 mod process {
   use super::*;

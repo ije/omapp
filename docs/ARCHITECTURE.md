@@ -362,6 +362,7 @@ With `--watch`:
 ### Tools
 
 - `omapp build --sourcemap` writes a source map for each script beside the app package. It cannot be combined with `--aot`.
+- `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
 - `omapp build --analyze` prints the bytes of each module, script, page and asset of the bundle, largest first. The source maps give the bytes of each module in a script.
 - `OMAPP_TRACE_FCP=1` prints the time of the first frame with text or images. [fcp.mjs](../scripts/fcp.mjs) prints the median over several starts.
 - `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with a JSON message channel.
