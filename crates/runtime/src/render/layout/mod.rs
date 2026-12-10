@@ -192,6 +192,7 @@ impl Layout {
     self.autos.remove(&id);
     self.measurements.remembered.remove(&id);
     self.measurements.texts.remove(&id);
+    self.measurements.joined.remove(&id);
     if !self.pseudo_boxes.is_empty() {
       for pseudo in 1..3 {
         self
