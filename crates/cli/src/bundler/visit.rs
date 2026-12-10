@@ -2063,6 +2063,11 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         if defer {
           arguments.push(number(1.));
         }
+        // `Module._load` hooks of Node.js get the specifier.
+        if name == "$omappRequire" && self.builder.realm != Realm::Renderer {
+          let specifier = self.allocator.alloc_str(specifier);
+          arguments.push(Expression::new_string_literal(span, specifier, None, &self.ast).into());
+        }
         *expression = Expression::new_call_expression(
           span,
           Expression::new_identifier(span, name, &self.ast),

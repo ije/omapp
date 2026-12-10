@@ -83,7 +83,7 @@ $omappImport.defer = id => deferred.get(id) ?? deferred.set(id, new Proxy(Object
   getOwnPropertyDescriptor: (_, key) => exported(key) && key in evaluated(id) ? { value: evaluated(id)[key], writable: true, enumerable: true, configurable: true } : undefined,
   set: refuse, defineProperty: refuse, deleteProperty: refuse,
 })).get(id);
-const $omappRequire = target => {
+const direct = target => {
   if (load(target) instanceof Promise) throw Error('Cannot require an asynchronous module');
   const commonjs = modules.get(target).commonjs;
   if (commonjs) return commonjs.exports;
@@ -95,15 +95,27 @@ const $omappRequire = target => {
   // Like Node, require() of a module with a default export adds __esModule, so transpiled interop picks `default`.
   return modules.get(target).required ??= Object.preventExtensions(Object.defineProperties(Object.create(null), Object.fromEntries([['__esModule', { value: true, enumerable: true }], ...names.map(name => [name, { enumerable: true, get: () => result[name] }])])));
 };
-const cache = Object.create(null);
+// The `module` API of Node.js contexts. Its `Module._load` gets the specifiers of bundled `require()` calls.
+const hook = internal.__omappRequireHook, cache = internal.__omappModuleCache ?? Object.create(null);
+const $omappRequire = (target, request) => hook && request !== undefined ? hook(loader, target, request) : direct(target);
 const missing = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
 const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__omapp?.app ? __omapp.path.join(__omapp.app.getAppPath(), file) : '/' + file;
-const requireFrom = definition => Object.assign(id => {
+let files;
+// The bundled CommonJS module of a file, and the `require.resolve()` results that the build found in it.
+const find = file => { if (!files || !files.has(file)) { files = new Map(); for (const [id, definition] of definitions) if (definition.file !== undefined) files.set(absolute(definition.file), id); } return files.get(file); };
+const loader = hook && {
+  direct, find,
+  file: id => { const definition = definitionOf(id); return absolute(definition?.file) ?? definition?.url ?? 'omapp:module:' + id; },
+  resolved: (file, id) => { const target = definitions.get(find(file))?.resolved?.[id]; return target === undefined ? undefined : absolute(target); },
+};
+// A context can have more than one bundle, like the package preload and the window preload.
+if (hook) internal.__omappLoaders.push(loader);
+const requireFrom = (definition, module) => Object.assign(id => {
   if (typeof id !== 'string') throw Object.assign(new TypeError(`The "id" argument must be of type string. Received ${typeof id}`), { code: 'ERR_INVALID_ARG_TYPE' });
-  if (!globalThis.__omapp) throw missing(id);
-  return __omapp.module.createRequire()(id);
+  if (!hook) throw missing(id);
+  return hook(loader, undefined, id, module);
 }, {
-  resolve: id => { if (globalThis.__omapp?.module.isBuiltin(id)) return id; const file = definition.resolved?.[id]; if (file === undefined) throw missing(id); return absolute(file); },
+  resolve: id => { if (hook) return internal.__omappResolve(id, module); const file = definition.resolved?.[id]; if (file === undefined) throw missing(id); return absolute(file); },
   cache, main: undefined,
 });
 const definitionOf = id => {
@@ -184,9 +196,11 @@ const load = (id, ancestors = new Set()) => {
   if (module.commonjs) {
     const { definition } = module, filename = absolute(definition.file);
     const dirname = filename && (globalThis.__omapp?.path.dirname(filename) ?? (filename.replace(/[\\/][^\\/]*$/, '') || '/'));
-    const commonjs = module.commonjs = { id: filename, path: dirname, exports: {}, filename, loaded: false, children: [], paths: [], require: requireFrom(definition) };
+    const commonjs = module.commonjs = Object.assign(Object.create(internal.__omappModulePrototype ?? Object.prototype), { id: filename, path: dirname, exports: {}, filename, loaded: false, children: [], paths: [] });
+    const require = requireFrom(definition, commonjs);
+    if (!hook) commonjs.require = require;
     if (filename !== undefined) cache[filename] = commonjs;
-    try { definition.factory.call(commonjs.exports, commonjs.exports, commonjs.require, commonjs, filename, dirname, $omappRequire, $omappImport); }
+    try { definition.factory.call(commonjs.exports, commonjs.exports, require, commonjs, filename, dirname, hook ? (target, request) => hook(loader, target, request, commonjs) : direct, $omappImport); }
     catch (error) { module.state = 0; if (cache[filename] === commonjs) delete cache[filename]; throw error; }
     commonjs.loaded = true;
     module.state = 2;

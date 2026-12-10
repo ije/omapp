@@ -18,7 +18,7 @@ http globalThis.__omapp.http Agent globalAgent ClientRequest IncomingMessage Out
 http2 globalThis.__omapp.http2 connect constants createServer createSecureServer getDefaultSettings getPackedSettings getUnpackedSettings performServerHandshake sensitiveHeaders Http2ServerRequest Http2ServerResponse
 https globalThis.__omapp.https Agent globalAgent Server createServer request get
 inspector globalThis.__omapp.inspector open close url waitForDebugger console Session
-module globalThis.__omapp.module builtinModules isBuiltin createRequire
+module globalThis.__omapp.module wrap createRequire findPackageJSON register registerHooks syncBuiltinESMExports Module builtinModules isBuiltin wrapper globalPaths
 net globalThis.__omapp.module.createRequire()("net") Socket Server BlockList SocketAddress createServer connect createConnection getDefaultAutoSelectFamily setDefaultAutoSelectFamily getDefaultAutoSelectFamilyAttemptTimeout setDefaultAutoSelectFamilyAttemptTimeout isIP isIPv4 isIPv6
 node:ffi globalThis.__omapp.ffi DynamicLibrary suffix types dlopen dlclose dlsym getRawPointer toArrayBuffer toBuffer toString exportString exportBuffer exportArrayBuffer exportArrayBufferView getCurrentEventLoop getInt8 setInt8 getUint8 setUint8 getInt16 setInt16 getUint16 setUint16 getInt32 setInt32 getUint32 setUint32 getInt64 setInt64 getUint64 setUint64 getFloat32 setFloat32 getFloat64 setFloat64
 node:sea globalThis.__omapp.sea isSea getAssetKeys getAsset getAssetAsBlob getRawAsset

@@ -1463,12 +1463,97 @@
   lazy(builtins, 'dns/promises', () => node.dns.promises);
   const prefixed = new Set(['sqlite', 'ffi', 'sea']), isBuiltin = name => { name = String(name); const key = name.replace(/^node:/, ''); return Object.hasOwn(builtins, key) && (key !== name || !prefixed.has(key)); };
   const missingModule = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
-  builtins.module = { builtinModules: Object.keys(builtins).map(name => prefixed.has(name) ? 'node:' + name : name), isBuiltin, createRequire: () => Object.assign(name => {
-    const key = String(name).replace(/^node:/, '');
-    const value = key === 'electron' || key === 'omapp' ? globalThis.__omapp : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined;
-    if (value === undefined) throw missingModule(name);
-    return value;
-  }, { resolve: name => { if (isBuiltin(name) || /^(node-pty|ws|undici|electron)(\/|$)/.test(String(name))) return String(name); throw missingModule(name); } }) };
+  const builtin = name => { const key = String(name).replace(/^node:/, ''); return key === 'electron' || key === 'omapp' ? globalThis.__omapp : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined; };
+  const packaged = name => isBuiltin(name) || /^(node-pty|ws|undici|electron|omapp)(\/|$)/.test(name);
+  const invalid = (name, type, value) => Object.assign(new TypeError(`The "${name}" argument must be of type ${type}. Received ${value === null ? 'null' : typeof value}`), { code: 'ERR_INVALID_ARG_TYPE' });
+  // A bundled `require()` waits here while hooks run, so that the original `Module._load` loads the module of the build.
+  let waiting = null;
+  const loaders = internal.__omappLoaders = [], moduleCache = internal.__omappModuleCache = Object.create(null);
+  class Module {
+    constructor(id = '', parent) { Object.assign(this, { id, path: node.path.dirname(id), exports: {}, filename: null, loaded: false, children: [], paths: [] }); parent?.children?.push(this); }
+    require(id) {
+      if (typeof id !== 'string') throw invalid('id', 'string', id);
+      if (id === '') throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"), { code: 'ERR_INVALID_ARG_VALUE' });
+      return Module._load(id, this, false);
+    }
+    load(filename) { this.filename = filename; this.paths = Module._nodeModulePaths(node.path.dirname(filename)); const extension = node.path.extname(filename); (Module._extensions[Object.hasOwn(Module._extensions, extension) ? extension : '.js'])(this, filename); this.loaded = true; }
+    _compile(content, filename) {
+      content = String(content).replace(/^#!.*/, '');
+      const require = makeRequire(this), dirname = node.path.dirname(filename);
+      const wrapper = (0, eval)(`(function (exports, require, module, __filename, __dirname) { ${content}\n})\n//# sourceURL=${filename}`);
+      return wrapper.call(this.exports, this.exports, require, this, filename, dirname);
+    }
+  }
+  const makeRequire = module => Object.assign(id => module.require(id), { resolve: (request, options) => Module._resolveFilename(request, module, false, options), cache: moduleCache, main: undefined, extensions: Module._extensions });
+  Object.assign(Module, {
+    _load(request, parent) {
+      const filename = Module._resolveFilename(request, parent);
+      const wait = waiting;
+      if (wait?.request === request && wait.filename === filename) { waiting = null; return wait.loader.direct(wait.target); }
+      if (packaged(filename)) { const value = builtin(filename); if (value !== undefined) return value; }
+      for (const loader of loaders) { const id = loader.find(filename); if (id !== undefined) return loader.direct(id); }
+      if (moduleCache[filename]) return moduleCache[filename].exports;
+      throw missingModule(request);
+    },
+    _resolveFilename(request, parent) {
+      if (typeof request !== 'string') throw invalid('request', 'string', request);
+      if (packaged(request)) return request;
+      if (waiting?.request === request) return waiting.filename;
+      if (parent?.filename) for (const loader of loaders) { const file = loader.resolved(parent.filename, request); if (file !== undefined) return file; }
+      throw missingModule(request);
+    },
+    _nodeModulePaths(from) {
+      const paths = [];
+      for (let folder = node.path.resolve(from); ; folder = node.path.dirname(folder)) {
+        if (node.path.basename(folder) !== 'node_modules') paths.push(node.path.join(folder, 'node_modules'));
+        if (node.path.dirname(folder) === folder) return paths;
+      }
+    },
+    wrap(script) { return Module.wrapper[0] + script + Module.wrapper[1]; },
+    createRequire(filename) {
+      if (filename instanceof URL || /^file:/.test(filename)) filename = node.url.fileURLToPath(filename);
+      return makeRequire(Object.assign(new Module(filename ?? ''), { filename: filename ?? null, loaded: true }));
+    },
+    // A built app has no source files to find, so this reads the folders on disk.
+    findPackageJSON(specifier, base) {
+      if (specifier instanceof URL) specifier = specifier.href;
+      if (typeof specifier !== 'string') throw invalid('specifier', 'string or an instance of URL', specifier);
+      const from = base === undefined ? undefined : base instanceof URL || /^file:/.test(base) ? node.url.fileURLToPath(base) : String(base);
+      if (/^(?:file:|\.{0,2}\/|[A-Za-z]:[\\/])/.test(specifier) || node.path.isAbsolute(specifier)) {
+        let folder = node.path.dirname(/^file:/.test(specifier) ? node.url.fileURLToPath(specifier) : node.path.resolve(from === undefined ? '' : node.path.dirname(from), specifier));
+        for (; ; folder = node.path.dirname(folder)) { const file = node.path.join(folder, 'package.json'); if (node.fs.existsSync(file)) return file; if (node.path.dirname(folder) === folder) return undefined; }
+      }
+      if (from === undefined) throw Object.assign(new TypeError('The "base" argument must be given for a bare specifier'), { code: 'ERR_INVALID_ARG_TYPE' });
+      const name = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
+      for (const folder of Module._nodeModulePaths(node.path.dirname(from))) { const file = node.path.join(folder, name, 'package.json'); if (node.fs.existsSync(file)) return file; }
+      return undefined;
+    },
+    // Customization hooks change how Node.js reads source files. A bundle has none at run time.
+    register() {},
+    registerHooks() { return { deregister() {} }; },
+    syncBuiltinESMExports() {},
+    Module, builtinModules: Object.keys(builtins).map(name => prefixed.has(name) ? 'node:' + name : name), isBuiltin, _cache: moduleCache, _pathCache: Object.create(null),
+    wrapper: ['(function (exports, require, module, __filename, __dirname) { ', '\n});'], globalPaths: [],
+    _extensions: Object.assign(Object.create(null), {
+      '.js': (module, filename) => module._compile(node.fs.readFileSync(filename, 'utf8'), filename),
+      '.json': (module, filename) => { module.exports = JSON.parse(node.fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '')); },
+      '.node': (module, filename) => process.dlopen(module, node.path.toNamespacedPath(filename)),
+    }),
+  });
+  const nativeRequire = Module.prototype.require, nativeLoad = Module._load, nativeResolve = Module._resolveFilename;
+  internal.__omappModulePrototype = Module.prototype;
+  internal.__omappResolve = (request, parent) => Module._resolveFilename(request, parent, false);
+  // Without hooks a bundled require() loads its module at once. With them it goes through `Module`, as in Node.js.
+  internal.__omappRequireHook = (loader, target, request, parent) => {
+    if (Module.prototype.require === nativeRequire && Module._load === nativeLoad && Module._resolveFilename === nativeResolve) {
+      if (target !== undefined) return loader.direct(target);
+      if (packaged(request)) { const value = builtin(request); if (value !== undefined) return value; }
+    }
+    const saved = waiting;
+    waiting = target === undefined ? null : { loader, target, request, filename: packaged(request) ? request : loader.file(target) };
+    try { return parent ? parent.require(request) : Module._load(request, null, false); } finally { waiting = saved; }
+  };
+  builtins.module = Module;
   const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };

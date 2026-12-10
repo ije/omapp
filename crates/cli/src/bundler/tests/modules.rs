@@ -500,6 +500,58 @@ fn commonjs_require_runtime_semantics() {
 }
 
 #[test]
+fn commonjs_requires_go_through_module_hooks() {
+  for production in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/pkg");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+      package.join("package.json"),
+      r#"{"name":"pkg","main":"index.js"}"#,
+    )
+    .unwrap();
+    fs::write(package.join("real.js"), "module.exports = 'real';").unwrap();
+    fs::write(package.join("dep.js"), "module.exports = 'dep';").unwrap();
+    fs::write(
+      package.join("index.js"),
+      r#"
+        const Module = require('module'), seen = [], load = Module._load, resolve = Module._resolveFilename, original = Module.prototype.require;
+        Module._load = function (request, parent, isMain) { seen.push(request + ':' + (parent === module)); return request === './dep' ? 'stub' : load.apply(this, arguments); };
+        Module._resolveFilename = function (request, parent) { return request === 'alias' ? require.resolve('./real') : resolve.apply(this, arguments); };
+        Module.prototype.require = function (id) { const value = original.call(this, id); return id === 'path' ? { wrapped: value } : value; };
+        const result = [require('./dep'), require('./real'), require('alias'), typeof require('path').wrapped.join, typeof require('fs').readFileSync, seen.join(' ')];
+        Module._load = load; Module._resolveFilename = resolve; Module.prototype.require = original;
+        result.push(require('./dep'), require('module') === Module, Module.isBuiltin('node:fs'), Module.builtinModules.includes('fs'), typeof Module.register, Module._cache === require.cache);
+        const compiled = new Module('/virtual.js');
+        compiled._compile("module.exports = require('path').basename(__filename) + exports.constructor.name", '/virtual.js');
+        result.push(compiled.exports, Module.createRequire(__filename)('os') === require('os'));
+        module.exports = result.join();
+      "#,
+    )
+    .unwrap();
+    let entry = dir.path().join("main.js");
+    fs::write(
+      &entry,
+      "import result from 'pkg'; globalThis.result = result;",
+    )
+    .unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "stub,real,real,function,function,./dep:true ./real:true alias:true path:true fs:true,dep,true,true,true,function,true,virtual.jsObject,true",
+      "production={production}"
+    );
+  }
+}
+
+#[test]
 fn commonjs_cycles_and_module_exports() {
   for production in [false, true] {
     let dir = tempfile::tempdir().unwrap();
