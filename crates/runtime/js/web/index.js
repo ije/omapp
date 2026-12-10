@@ -789,7 +789,11 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (protocol === 'omapp:') {
         if (!['GET', 'HEAD'].includes(request.method)) throw new TypeError('Bundled assets require GET');
         const type = { wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', glb: 'model/gltf-binary' }[url.split('.').pop()] ?? 'application/octet-stream';
-        const data = call('web.asset', url), finish = bytes => { if (!bytes) reject(new TypeError('Failed to fetch')); else resolve(new Response(request.method === 'HEAD' ? null : decodeBytes(bytes), { headers: { 'content-type': type } })); };
+        const data = call('web.asset', url), finish = bytes => {
+          if (!bytes) { reject(new TypeError('Failed to fetch')); return; }
+          const response = new Response(request.method === 'HEAD' ? null : decodeBytes(bytes), { headers: { 'content-type': type } }); Object.assign(responses.get(response), { url, type: 'basic' });
+          resolve(response);
+        };
         const pool = typeof data === 'number';
         if (!pool && !reads.size) { finish(data); return; }
         // Fetches of app files resolve in the order they started.
@@ -1028,7 +1032,12 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     readAsArrayBuffer(blob) { this.#read(blob, buffer => buffer); }
     readAsBinaryString(blob) { this.#read(blob, buffer => codec.decode(buffer, 1)); }
-    readAsText(blob, encoding = 'utf-8') { this.#read(blob, buffer => new TextDecoder(encoding).decode(buffer)); }
+    // An unknown label falls back to the charset of the blob type, then to UTF-8.
+    readAsText(blob, encoding) {
+      this.#read(blob, buffer => {
+        for (const label of [encoding, /;\s*charset="?([^";\s]+)/i.exec(blob.type)?.[1], 'utf-8']) if (label !== undefined) try { return new TextDecoder(label).decode(buffer); } catch {}
+      });
+    }
     readAsDataURL(blob) { this.#read(blob, buffer => `data:${blob.type || 'application/octet-stream'};base64,${new Uint8Array(buffer).toBase64()}`); }
     abort() { if (this.readyState !== 1) { return; } this.#run++; this.readyState = 2; this.result = null; const blob = new Blob(); this.#fire('abort', blob); this.#fire('loadend', blob); }
   }

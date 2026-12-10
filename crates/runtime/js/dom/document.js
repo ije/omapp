@@ -295,12 +295,18 @@ class Document extends Node {
     return windowHidden;
   }
   get title() {
-    return ((rare.title && find(this._m, rec => rec.tag === 'title')?.textContent) || '')
+    return (
+      (rare.title &&
+        find(this._m, rec => rec.tag === 'title' && !(of(rec) instanceof SVGElement))?.textContent) ||
+      ''
+    )
       .replace(/[\t\n\f\r ]+/g, ' ')
       .replace(/^ | $/g, '');
   }
   set title(value) {
-    let title = rare.title ? find(this._m, rec => rec.tag === 'title') : null;
+    let title = rare.title
+      ? find(this._m, rec => rec.tag === 'title' && !(of(rec) instanceof SVGElement))
+      : null;
     if (!title) {
       let head = this.head;
       if (!head) {

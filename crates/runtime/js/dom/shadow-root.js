@@ -5,8 +5,8 @@ class ShadowRoot extends DocumentFragment {
   set innerHTML(value) {
     setHTML(this, value);
   }
-  getHTML() {
-    return this.innerHTML;
+  getHTML(options) {
+    return serialize(this._m, true, shadowFilter(options));
   }
   setHTMLUnsafe(html) {
     this.innerHTML = html;

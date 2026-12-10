@@ -9,10 +9,29 @@ const copied =
 const integration = /^(foreignObject|desc|title)$/,
   inSvg = rec => !!rec && rec.tag[0] !== '#' && of(rec) instanceof SVGElement && !integration.test(rec.tag);
 // Use a stack, not recursion: deep trees overflow the JavaScript stack.
-const serialize = (root, inner = false) => {
+const shadowFilter = ({ serializableShadowRoots = false, shadowRoots = [] } = {}) =>
+  serializableShadowRoots || shadowRoots.length
+    ? root => (serializableShadowRoots && root.serializable) || shadowRoots.includes(root)
+    : null;
+// `shadows` tells which shadow roots `getHTML()` writes as declarative templates.
+const serialize = (root, inner = false, shadows = null) => {
   const stack = inner ? [] : [root, inSvg(root.up), -1];
   if (inner) for (let i = root.kids.length, svg = inSvg(root); i--;) stack.push(root.kids[i], svg, -1);
   let out = '';
+  const declare = rec => {
+    const shadow = shadows && rec.shadow && of(rec.shadow);
+    if (shadow && shadows(shadow))
+      out +=
+        '<template shadowrootmode="' +
+        shadow.mode +
+        (shadow.delegatesFocus ? '" shadowrootdelegatesfocus="' : '') +
+        (shadow.serializable ? '" shadowrootserializable="' : '') +
+        (shadow.clonable ? '" shadowrootclonable="' : '') +
+        '">' +
+        serialize(rec.shadow, true, shadows) +
+        '</template>';
+  };
+  if (inner) declare(root);
   while (stack.length) {
     const start = stack.pop(),
       svg = stack.pop(),
@@ -56,6 +75,7 @@ const serialize = (root, inner = false) => {
         out += of(rec).innerHTML + '</template>';
         continue;
       }
+      declare(rec);
       stack.push(rec, svg, out.length);
     }
     for (let i = rec.kids.length, content = (svg || tag === 'svg') && !integration.test(tag); i--;)

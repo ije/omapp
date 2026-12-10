@@ -435,6 +435,9 @@ fn child_node_methods_reactions_and_observers_follow_the_standard() {
         new MutationObserver(() => { seen.push(1); throw Error('observer failure'); }).observe(box, { attributes: true });
         new MutationObserver(() => seen.push(2)).observe(box, { attributes: true });
         box.setAttribute('data-x', '1');
+        early.setPointerCapture(1);
+        check('a capture with no button down does nothing', () => !early.hasPointerCapture(1));
+        check('a capture of an unknown pointer throws', () => { try { box.setPointerCapture(2); } catch (error) { return error.name === 'NotFoundError'; } });
         __omappDispatch('pointerdown', [early._id], { pointerId: 1, pointerType: 'mouse', clientX: 0, clientY: 0, buttons: 1 });
         early.setPointerCapture(1);
         globalThis.lost = 0;

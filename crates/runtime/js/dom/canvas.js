@@ -27,18 +27,6 @@ const canvasSize = (value, fallback) => {
 };
 let webglWarned = false;
 class HTMLCanvasElement extends HTMLElement {
-  get clientWidth() {
-    const width = this.getBoundingClientRect().width;
-    if (width) return width / zoomOf(this);
-    const value = getComputedStyle(this).width;
-    return /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : this.width;
-  }
-  get clientHeight() {
-    const height = this.getBoundingClientRect().height;
-    if (height) return height / zoomOf(this);
-    const value = getComputedStyle(this).height;
-    return /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : this.height;
-  }
   get width() {
     return canvasSize(this.getAttribute('width'), 300);
   }

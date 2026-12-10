@@ -604,10 +604,11 @@ class Element extends Node {
   get shadowRoot() {
     return this._shadow?.mode === 'open' ? this._shadow : null;
   }
-  // Only the mouse, pointer 1, can be active.
+  // Only the mouse, pointer 1, can be active. With no button down it captures nothing.
   setPointerCapture(id) {
-    if (id !== 1 || !press) throw new DOMException('Pointer is not active', 'NotFoundError');
-    pointerCapture = this;
+    if (id !== 1) throw new DOMException('Pointer is not active', 'NotFoundError');
+    if (!this.isConnected) throw new DOMException('The element is not connected', 'InvalidStateError');
+    if (press) pointerCapture = this;
   }
   hasPointerCapture(id) {
     return id === 1 && pointerCapture === this;
@@ -630,8 +631,10 @@ class Element extends Node {
       throw new DOMException('Only custom elements can attach internals once', 'NotSupportedError');
     return (this._internals = new ElementInternals(this));
   }
-  getHTML() {
-    return this.innerHTML;
+  getHTML(options) {
+    return inXML(this)
+      ? this.innerHTML
+      : serialize(this._m, true, shadowFilter(options)) + (this._m.kids.length ? '' : own(this._m));
   }
   setHTMLUnsafe(html) {
     this.innerHTML = html;

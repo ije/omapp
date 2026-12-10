@@ -429,7 +429,10 @@ impl Document {
             .join(" "),
         );
       }
-      pending.extend(node.children.iter().rev());
+      // A `<title>` of SVG is not the title of the page.
+      if node.tag != "svg" {
+        pending.extend(node.children.iter().rev());
+      }
     }
     None
   }
@@ -630,6 +633,12 @@ pub fn escape(value: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_title_skips_svg_titles() {
+    let doc = Document::parse("<body><svg><title>icon</title></svg><title> a  b </title>");
+    assert_eq!(doc.title().as_deref(), Some("a b"));
+  }
 
   #[test]
   fn only_edits_keep_the_tree_revision() {

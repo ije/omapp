@@ -78,7 +78,7 @@ fn fetch_reads_app_files_off_the_page_thread() {
       r#"globalThis.testResult = 'pending';
       (async () => {
         const response = await fetch('omapp:///data.wasm'), bytes = new Uint8Array(await response.arrayBuffer());
-        if (response.headers.get('content-type') !== 'application/wasm' || bytes.join() !== '0,97,115,109') throw Error('file');
+        if (response.headers.get('content-type') !== 'application/wasm' || bytes.join() !== '0,97,115,109' || response.url !== 'omapp:///data.wasm') throw Error('file');
         if (await (await fetch('omapp:///empty.txt')).text() !== '') throw Error('empty file');
         if ((await (await fetch('data.wasm')).arrayBuffer()).byteLength !== 4 || new Request('/a/../empty.txt').url !== 'omapp://app/empty.txt') throw Error('relative fetch');
         const xhr = new XMLHttpRequest(); xhr.responseType = 'arraybuffer'; xhr.open('GET', '/data.wasm');

@@ -259,6 +259,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     const data = new NavigatorUAData(illegal);
     Object.defineProperty(navigator, 'userAgentData', { value: data, enumerable: true });
     globalThis.NavigatorUAData = NavigatorUAData;
+    Object.defineProperty(globalThis, 'crossOriginIsolated', { value: false, enumerable: true, configurable: true });
   }
   Object.defineProperty(navigator, 'platform', { value: clock.platform, enumerable: true });
 };

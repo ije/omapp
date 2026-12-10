@@ -212,6 +212,7 @@ fn parser_raw_text_tables_and_document_structure() {
         const tr = document.querySelector('tr'); tr.insertAdjacentHTML('afterend', '<tr><td>2</td></tr>');
         check('insertAdjacentHTML context', () => tbody.children.length === 2 && tbody.lastChild.localName === 'tr');
         const parsed = new DOMParser().parseFromString('<title>t</title><p>x', 'text/html');
+        check('SVG titles are not the document title', () => new DOMParser().parseFromString('<body><svg><title>icon</title></svg>', 'text/html').title === '');
         check('DOMParser', () => parsed.head.firstChild.localName === 'title' && parsed.body.firstChild.localName === 'p' && parsed.title === 't');
         const drawing = new DOMParser().parseFromString('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><clipPath id="c"/><circle r="1"/></svg>', 'image/svg+xml');
         check('DOMParser SVG', () => drawing.documentElement.localName === 'svg' && drawing.documentElement.namespaceURI === 'http://www.w3.org/2000/svg' && drawing.querySelector('clipPath').nextSibling.getAttribute('r') === '1' && drawing.documentElement.getAttribute('viewBox') === '0 0 2 2');
@@ -598,6 +599,9 @@ fn reflected_attributes_like_chrome() {
         check('img', () => (i => (i.alt = 'a', i.loading = 'lazy', i.getAttribute('alt') === 'a' && i.loading === 'lazy' && el('img').loading === 'auto' && el('img').decoding === 'auto' && el('img').crossOrigin === null))(el('img')));
         const host = el('div'); host.innerHTML = '<b>x</b>'; document.body.append(host);
         check('newer methods', () => host.webkitMatchesSelector('div') && host.getHTML() === '<b>x</b>' && (host.setHTMLUnsafe('<i>y</i>'), host.innerHTML === '<i>y</i>') && typeof host.checkVisibility() === 'boolean' && (host.part.add('p'), host.getAttribute('part') === 'p'));
+        const outer = el('div'), inner = el('p'), open = outer.attachShadow({ mode: 'open', serializable: true, delegatesFocus: true }), closed = inner.attachShadow({ mode: 'closed' });
+        open.innerHTML = '<i>s</i>'; closed.innerHTML = '<u>c</u>'; outer.append(inner); inner.append('t');
+        check('getHTML options', () => outer.getHTML() === '<p>t</p>' && outer.getHTML({ serializableShadowRoots: true }) === '<template shadowrootmode="open" shadowrootdelegatesfocus="" shadowrootserializable=""><i>s</i></template><p>t</p>' && outer.getHTML({ shadowRoots: [closed] }) === '<p><template shadowrootmode="closed"><u>c</u></template>t</p>' && open.getHTML({ shadowRoots: [] }) === '<i>s</i>');
         check('outerText', () => (host.firstChild.outerText = 'plain', host.innerHTML === 'plain'));
     "#,
   );

@@ -10,6 +10,7 @@ Pages get the standard DOM API (nodes, elements, events, ranges, selection, obse
 | `window` | `top`, `parent` and `frames` are the window itself, and `opener` is `null`. `close()` closes the `BrowserWindow`, as in Electron. `focus()`, `blur()`, `print()` and `stop()` do nothing, and `moveTo()` and `resizeTo()` don't exist. Use IPC to ask the main process to focus or move the window |
 | XPath, XSLT | Not supported |
 | Other missing APIs | Service workers, the Cache API (`caches`), `URLPattern`, `document.write()` and `document.open()`, touch events, pointer lock, cross-document view transitions, `setHTML()`, Trusted Types, `Notification` in pages, WebRTC, `MediaStream`, `MediaRecorder`, speech synthesis and recognition, and file pickers like `showOpenFilePicker()` |
+| Own properties of nodes | A node has internal own properties whose names start with `_`, so `Object.keys()`, `for...in` and `JSON.stringify()` of a node list them |
 | `*AttributeNS()` | On HTML elements the namespace is ignored |
 | `<template>` | Parsed children move into `content` when `content` is first read |
 | `eval()`, `new Function()` | Throw an `EvalError` in pages and page workers, as do the constructors of async and generator functions. The `jsExecute` feature allows them, and page workers from `data:` and `blob:` URLs. `setTimeout()` and `setInterval()` take only functions, also with `jsExecute` |
