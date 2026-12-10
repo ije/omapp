@@ -698,7 +698,11 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           let digest = H::digest(&data);
           // Node.js gives no salt length: it is the digest length.
           let salt = args[6].as_u64().map_or(digest.len(), |salt| salt as usize);
-          let padding = rsa::Pss::<H>::new_with_salt(salt);
+          let mut padding = rsa::Pss::<H>::new_with_salt(salt);
+          // Node.js verifies with any salt length for `RSA_PSS_SALTLEN_AUTO`.
+          if args[6] == "auto" {
+            padding.salt_len = None;
+          }
           match private {
             Some(private) => Ok(write(private.sign_with_rng(&mut Random, padding, &digest).map_err(|_| anyhow::anyhow!("Signing failed"))?)),
             None => Ok(json!(key.verify(padding, &digest, &signature).is_ok())),

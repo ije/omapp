@@ -380,16 +380,21 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
   };
   const secret = (value, encoding) => value instanceof KeyObject ? keys.get(value).key ?? fail('ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', `Invalid key object type ${value.type}, expected secret.`, TypeError) : Buffer.from(input(value, encoding));
   const signing = { sha1: ['SHA-1', 20], sha256: ['SHA-256', 32], sha384: ['SHA-384', 48], sha512: ['SHA-512', 64] };
-  // ring pads RSA-PSS with a salt as long as the digest, so other salt lengths are rejected.
   const signature = (algorithm, data, key, signed) => {
     const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private');
     const name = algorithm == null ? 'sha256' : String(algorithm).toLowerCase().replace(/^(?:rsa-|ecdsa-with-)/, '').replace('-', ''), [hash, size] = signing[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError);
-    let kind = value.kind;
+    let kind = value.kind, saltLength = null;
     if (kind === 'ec') kind = opts.dsaEncoding === 'ieee-p1363' ? 'ECDSA' : 'ec';
-    else if (kind === 'rsa' && opts.padding === 6) { kind = 'rsa-pss'; if (opts.saltLength !== undefined && opts.saltLength !== -1 && opts.saltLength !== size && !(verify && opts.saltLength === -2)) fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA-PSS salts must be as long as the digest'); }
+    // `saltLength` -1 is the digest length, and -2 the longest salt for a signature and any salt for a verification.
+    else if (kind === 'rsa' && opts.padding === 6) {
+      kind = 'rsa-pss';
+      const salt = opts.saltLength ?? -2;
+      if (!Number.isInteger(salt) || salt < -2) fail('ERR_INVALID_ARG_VALUE', `The property 'options.saltLength' is invalid. Received ${inspect(opts.saltLength)}`, TypeError);
+      saltLength = salt === -1 ? size : salt >= 0 ? salt : verify ? 'auto' : Math.ceil((value.n.length * 8 - Math.clz32(value.n[0]) + 23) / 8) - size - 2;
+    }
     else if (kind === 'rsa' && opts.padding !== undefined && opts.padding !== 1) fail('ERR_INVALID_ARG_VALUE', `The property 'options.padding' is invalid. Received ${inspect(opts.padding)}`, TypeError);
     const empty = new Uint8Array(0), bytes = input(data, 'utf8');
-    const args = [kind, verify ? empty : kind.startsWith('rsa') ? rsaDer(value, 'private') : value.d, kind.startsWith('rsa') ? (verify ? rsaDer(value, 'public') : empty) : value.x, bytes, verify ? input(signed) : empty, hash];
+    const args = [kind, verify ? empty : kind.startsWith('rsa') ? rsaDer(value, 'private') : value.d, kind.startsWith('rsa') ? (verify ? rsaDer(value, 'public') : empty) : value.x, bytes, verify ? input(signed) : empty, hash, saltLength];
     return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
   };
   let signed;
@@ -422,7 +427,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
     if (type === 'ec' || type === 'ed25519') {
       const curve = type === 'ec' ? curveOf(o.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError) : 'ed25519', { private: d, public: x } = call('web.crypto.generate', curve);
       data = { type: 'private', kind: type, ...(type === 'ec' ? { curve } : {}), d: output(d), x: output(x) };
-    } else if (type === 'rsa' || type === 'rsa-pss') fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA key generation is not supported. Generate RSA keys outside the app and import them with createPrivateKey()');
+    } else if (type === 'rsa') {
+      const { modulusLength, publicExponent = 0x10001 } = o;
+      if (!Number.isInteger(modulusLength) || modulusLength < 1024) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
+      const [n, e, d, p, q, dp, dq, qi] = call('web.crypto.generate', 'rsa', modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')).map(output);
+      data = { type: 'private', kind: 'rsa', n, e, d, p, q, dp, dq, qi };
+    } else if (type === 'rsa-pss') fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA-PSS key generation is not supported. Generate an rsa key and sign with RSA_PKCS1_PSS_PADDING');
     else fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
     const privateKey = wrap(data), publicKey = wrap(publicOf(data));
     return { publicKey: o.publicKeyEncoding ? publicKey.export(o.publicKeyEncoding) : publicKey, privateKey: o.privateKeyEncoding ? privateKey.export(o.privateKeyEncoding) : privateKey };

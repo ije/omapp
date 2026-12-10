@@ -1994,7 +1994,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         assert.ok(crypto.verify('sha384',msg,{key:rsaPublic,padding},Buffer.from(pss,'base64')));
         assert.ok(crypto.verify('sha512',msg,{key:rsa,padding},crypto.sign('sha512',msg,{key:rsa,padding,saltLength:64})));
         assert.ok(!crypto.verify('sha256',msg,rsaPublic,Buffer.alloc(256)));
-        assert.throws(()=>crypto.sign('sha256',msg,{key:rsa,padding,saltLength:10}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        const salted=crypto.sign('sha256',msg,{key:rsa,padding,saltLength:10});assert.ok(crypto.verify('sha256',msg,{key:rsa,padding,saltLength:10},salted)&&crypto.verify('sha256',msg,{key:rsa,padding},salted)&&!crypto.verify('sha256',msg,{key:rsa,padding,saltLength:11},salted)&&crypto.verify('sha256',msg,{key:rsa,padding},crypto.sign('sha256',msg,{key:rsa,padding})));
         const ec=crypto.createPrivateKey('-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIIG+s5J1c36/gJS8B3T4WZgsm/mVPw9h0Imbgyj/1GpzoAoGCCqGSM49\nAwEHoUQDQgAElI3PLMevVdcqqsX4mEbJnHxcvDwuu6/D/LilFYQZ8ezzk1D9eER9\nkZBPBpBv/kAEJEuuNxYJ1eDm9HcFChC1mw==\n-----END EC PRIVATE KEY-----\n');
         const ecPem='-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElI3PLMevVdcqqsX4mEbJnHxcvDwu\nu6/D/LilFYQZ8ezzk1D9eER9kZBPBpBv/kAEJEuuNxYJ1eDm9HcFChC1mw==\n-----END PUBLIC KEY-----\n';
         assert.deepStrictEqual(ec.export({format:'jwk'}),{kty:'EC',x:'lI3PLMevVdcqqsX4mEbJnHxcvDwuu6_D_LilFYQZ8ew',y:'85NQ_XhEfZGQTwaQb_5ABCRLrjcWCdXg5vR3BQoQtZs',crv:'P-256',d:'gb6zknVzfr-AlLwHdPhZmCyb-ZU_D2HQiZuDKP_UanM'});
@@ -2021,7 +2021,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
             const pem=crypto.generateKeyPairSync(type,{...o,privateKeyEncoding:{type:'pkcs8',format:'pem'}}).privateKey;assert.ok(crypto.createPrivateKey(pem).export({type:'pkcs8',format:'pem'})===pem);
         }
         assert.strictEqual(await new Promise((resolve,reject)=>crypto.sign(null,msg,ed,(error,value)=>error?reject(error):resolve(value.length))),64);
-        assert.throws(()=>crypto.generateKeyPairSync('rsa',{modulusLength:2048}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        const generated=crypto.generateKeyPairSync('rsa',{modulusLength:2048});assert.ok(generated.privateKey.asymmetricKeyDetails.modulusLength===2048&&crypto.verify('sha256',msg,generated.publicKey,crypto.sign('sha256',msg,generated.privateKey)));
         assert.throws(()=>crypto.createPrivateKey('garbage'),{code:'ERR_OSSL_UNSUPPORTED'});
         assert.throws(()=>crypto.createPrivateKey(ecPem),{code:'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE'});
         assert.throws(()=>ec.export({type:'pkcs1',format:'pem'}),{code:'ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS'});
