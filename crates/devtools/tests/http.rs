@@ -46,7 +46,7 @@ extern "C" fn call(
 ) {
   let answer: &[u8] = match unsafe { std::slice::from_raw_parts(op, len) } {
     b"cpu" => br#"{"user":0,"system":0}"#,
-    b"emulate" => b"null",
+    b"emulate" | b"perf" => b"null",
     _ => b"No window server",
   };
   done(
@@ -252,6 +252,16 @@ fn each_tool_answers_over_http_without_windows() {
       "The app has no windows",
     ),
     ("memory", "", 400, "The app has no windows"),
+    (
+      "sample",
+      r#"{"thread":"no-such-thread","duration":1000}"#,
+      400,
+      if cfg!(target_os = "macos") {
+        "No thread has no-such-thread in its name"
+      } else {
+        "The sample tool needs"
+      },
+    ),
     ("missing", "", 404, "Not found"),
   ] {
     let answer = tool(name, body);
@@ -287,7 +297,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 12, "{names:?}");
+  assert_eq!(names.len(), 13, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );

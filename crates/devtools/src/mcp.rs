@@ -4,7 +4,7 @@ mod source_map;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use debug::{debugger, location, name, state};
-use profile::{profile, profile_thread};
+use profile::{profile, profile_thread, sample};
 use serde_json::{Value, json};
 use source_map::{SourceMap, compact};
 use std::{
@@ -597,6 +597,7 @@ fn rpc(request: &Value) -> Option<Value> {
 fn call(tool: &str, args: Value) -> Result<Answer> {
   let mut answer = match tool {
     "console" => console(&args).map(Answer::from),
+    "sample" => sample(&args).map(|text| Value::from(text).into()),
     "windows" => windows(&args),
     "profile" => profile(&args),
     "memory" if args["window"].is_null() && args["snapshot"] != true => memory_all(&args),
@@ -900,6 +901,11 @@ const TOOLS: &str = r#"[
     "action": {"type": "string", "enum": ["start", "stop"]},
     "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
     "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
+  }}},
+  {"name": "sample", "description": "Samples the native code of the app with the macOS `sample` command and gives the functions with the most self time in the render threads, or in the threads with `thread` in their name. Names need symbols: a release build without debug info shows addresses only.", "inputSchema": {"type": "object", "properties": {
+    "duration": {"type": "integer", "description": "Milliseconds, 1000 to 30000. Default 3000."},
+    "thread": {"type": "string", "description": "Part of the thread names. Default omapp-render."},
+    "top": {"type": "integer", "description": "The number of functions. Default 30."}
   }}},
   {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line, or a logpoint with log), clear (remove breakpoint id, or all), watch (add an expression that state shows in the selected frame), unwatch (remove expression, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},

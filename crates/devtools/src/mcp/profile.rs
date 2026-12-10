@@ -174,6 +174,107 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
   Ok(Value::from(text).into())
 }
 
+// The self time of each native function in the threads with `thread` in their name, from a run of the macOS `sample`
+// command on this process.
+pub(super) fn sample(args: &Value) -> Result<String> {
+  ensure!(
+    cfg!(target_os = "macos"),
+    "The sample tool needs the macOS sample command. On Linux use perf record -g -p {}, on Windows the Windows Performance Recorder",
+    std::process::id()
+  );
+  let seconds = args["duration"]
+    .as_u64()
+    .unwrap_or(3000)
+    .clamp(1000, 30_000)
+    .div_ceil(1000);
+  let thread = args["thread"].as_str().unwrap_or("omapp-render");
+  let top = args["top"].as_u64().unwrap_or(30) as usize;
+  let path = std::env::temp_dir().join(format!("omapp-sample-{}.txt", std::process::id()));
+  let output = std::process::Command::new("/usr/bin/sample")
+    .args([
+      std::process::id().to_string(),
+      seconds.to_string(),
+      "1".into(),
+    ])
+    .arg("-mayDie")
+    .arg("-file")
+    .arg(&path)
+    .output()
+    .context("Cannot run /usr/bin/sample")?;
+  let text = std::fs::read_to_string(&path);
+  let _ = std::fs::remove_file(&path);
+  let text = text.with_context(|| String::from_utf8_lossy(&output.stderr).into_owned())?;
+  // The call graph has a tree for each thread: a header line with its count and name, then lines with prefixes of
+  // ` +!:|` two characters for each level, a count and the frame.
+  let (mut on, mut threads, mut samples) = (false, 0, 0);
+  let mut nodes: Vec<(usize, u64, String)> = Vec::new();
+  let mut functions: HashMap<String, u64> = HashMap::new();
+  let mut flush = |nodes: &mut Vec<(usize, u64, String)>| {
+    for (at, (depth, count, name)) in nodes.iter().enumerate() {
+      let children: u64 = (nodes[at + 1..].iter())
+        .take_while(|(inner, ..)| inner > depth)
+        .filter(|(inner, ..)| *inner == depth + 1)
+        .map(|(_, count, _)| count)
+        .sum();
+      if *count > children {
+        *functions.entry(name.clone()).or_default() += count - children;
+      }
+    }
+    nodes.clear();
+  };
+  for line in text.lines() {
+    let body = line.trim_start_matches([' ', '+', '!', ':', '|']);
+    if let Some(rest) = line.strip_prefix("    ").filter(|rest| {
+      rest
+        .split_once(' ')
+        .is_some_and(|(count, name)| count.parse::<u64>().is_ok() && name.starts_with("Thread_"))
+    }) {
+      flush(&mut nodes);
+      on = rest.contains(thread);
+      if on {
+        threads += 1;
+        samples += rest
+          .split(' ')
+          .next()
+          .and_then(|count| count.parse::<u64>().ok())
+          .unwrap_or(0);
+      }
+      continue;
+    }
+    let Some((count, frame)) = body.split_once(' ').filter(|_| on) else {
+      if on && !line.starts_with("    ") {
+        on = false;
+        flush(&mut nodes);
+      }
+      continue;
+    };
+    let Ok(count) = count.parse::<u64>() else {
+      continue;
+    };
+    // `name  (in library) + 12  [0x1234,0x5678]` without the offset and the addresses.
+    let frame = frame.split("  [0x").next().unwrap_or(frame);
+    let frame = match frame.rsplit_once(") + ") {
+      Some((name, _)) => format!("{name})"),
+      None => frame.to_owned(),
+    };
+    nodes.push(((line.len() - body.len()) / 2, count, frame));
+  }
+  flush(&mut nodes);
+  ensure!(threads > 0, "No thread has {thread} in its name");
+  let mut functions: Vec<_> = functions.into_iter().collect();
+  functions.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+  let mut report = format!(
+    "{threads} threads with {thread} in their name, {samples} samples of 1 ms in {seconds} s. Self time:\n"
+  );
+  for (name, count) in functions.into_iter().take(top) {
+    report += &format!(
+      "{count:7} {:5.1}%  {name}\n",
+      count as f64 * 100. / samples.max(1) as f64
+    );
+  }
+  Ok(report)
+}
+
 pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
   if args["action"] == "start" {
     if STATE.with_borrow(|state| state.profile.is_some()) {

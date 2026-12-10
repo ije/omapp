@@ -46,6 +46,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |
 | `memory` | Without `window`: process memory, the heap of the main process (`main`), and for each window its JavaScript heap, DOM arena `slots` (`attached`, `free`), `native` parts in bytes (box tree, text cache, scene, GPU atlas, layer textures and drawables on macOS, view caches) and `maps`, the collections with node keys as `[length, capacity, bytes]`, and `nativeTotal`. With `window`: that window only. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
 | `profile` | JavaScript samples of the main process and all windows, frames and the layouts that scripts force outside of frames, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open. `"records":"<file>"` writes the values of each frame and layout as JSON |
+| `sample` | macOS only. Runs the system `sample` command on the app for `duration` ms (default 3000) and gives the native functions with the most self time in the render threads, or in the threads with `thread` in their name. A release build without debug info shows addresses. Do not time a run while it samples: it keeps the CPU busy |
 | `debugger` | Breakpoints, logpoints, pause, step, call stack, variables and watch expressions |
 
 ## Read a profile
