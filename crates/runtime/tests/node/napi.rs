@@ -132,6 +132,17 @@ fn native_addons_values_callbacks_and_contexts() {
       "3",
       "A finalizer exception leaked into a later call"
     );
+    // At most 1000 thread-safe calls run in one turn of the loop.
+    engine
+      .eval("globalThis.flooded=0;addon.flood(()=>flooded++)", "test")
+      .unwrap();
+    let counts: Vec<_> = (0..3)
+      .map(|_| {
+        engine.tick().unwrap();
+        engine.eval("flooded", "test").unwrap()
+      })
+      .collect();
+    assert_eq!(counts, ["1000", "2000", "2500"]);
     assert!(
       engine
         .eval("__omappLoadAddon('missing.node')", "test")

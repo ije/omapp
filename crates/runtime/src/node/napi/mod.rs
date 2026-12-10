@@ -536,6 +536,8 @@ impl State {
   }
 
   fn drain(&self) {
+    // Each call of a thread-safe function adds an entry. Like the async handle of libuv, one turn runs each function once.
+    let mut ran = Vec::new();
     for item in self.tasks.take_ready() {
       match item {
         work::Ready::Work(work, status) => {
@@ -544,22 +546,36 @@ impl State {
             self.scoped(|| unsafe { complete(self.env(), status, data) });
           }
         }
-        work::Ready::Threadsafe(function) => self.run_threadsafe(&function),
+        work::Ready::Threadsafe(function) => {
+          let key = std::sync::Arc::as_ptr(&function) as usize;
+          if !ran.contains(&key) {
+            ran.push(key);
+            self.run_threadsafe(&function);
+          }
+        }
       }
     }
   }
 
-  fn run_threadsafe(&self, function: &work::Threadsafe) {
+  fn run_threadsafe(&self, function: &std::sync::Arc<work::Threadsafe>) {
     // One function can have several entries here, so a later one may name a function that already ended.
     if function.ended() {
       return;
     }
-    while let Some(data) = function.next() {
+    // As in Node.js, at most 1000 calls run in one turn, so a fast thread can't hold the loop.
+    for _ in 0..1000 {
+      let Some(data) = function.next() else {
+        break;
+      };
       self.scoped(|| {
         if let Some(target) = unsafe { function.call(self.env(), data) } {
           let _ = self.js("call", &[target, self.undefined()]);
         }
       });
+    }
+    if function.waiting() {
+      function.clone().schedule();
+      return;
     }
     if function.released() {
       let live = self.tasks.remove_live(function);

@@ -408,6 +408,17 @@ static napi_value threadsafe(napi_env env, napi_callback_info info) {
   pthread_detach(thread);
   return NULL;
 }
+static napi_value flood(napi_env env, napi_callback_info info) {
+  napi_value callback, name;
+  size_t count = 1;
+  napi_threadsafe_function function;
+  OK(napi_get_cb_info(env, info, &count, &callback, NULL, NULL));
+  OK(napi_create_string_utf8(env, "flood", SIZE_MAX, &name));
+  OK(napi_create_threadsafe_function(env, callback, NULL, name, 0, 1, NULL, NULL, NULL, threadsafe_call, &function));
+  for (intptr_t i = 0; i < 2500; i++) OK(napi_call_threadsafe_function(function, (void *)i, 0));
+  OK(napi_release_threadsafe_function(function, 0));
+  return NULL;
+}
 static napi_value threadsafe_count(napi_env env, napi_callback_info info) {
   (void)info; napi_value result; OK(napi_create_double(env, threadsafe_finalized, &result)); return result;
 }
@@ -498,6 +509,7 @@ napi_value napi_register_module_v1(napi_env env, napi_value exports) {
     {"node8", NULL, node8, NULL, NULL, NULL, 7, NULL},
     {"threadsafe", NULL, threadsafe, NULL, NULL, NULL, 7, NULL},
     {"threadsafeCount", NULL, threadsafe_count, NULL, NULL, NULL, 7, NULL},
+    {"flood", NULL, flood, NULL, NULL, NULL, 7, NULL},
     {"work", NULL, work, NULL, NULL, NULL, 7, NULL},
     {"workState", NULL, work_state, NULL, NULL, NULL, 7, NULL},
     {"slow", NULL, slow, NULL, NULL, NULL, 7, NULL},

@@ -233,7 +233,7 @@ impl Threadsafe {
     self.space.notify_all();
   }
 
-  fn schedule(self: Arc<Self>) {
+  pub(super) fn schedule(self: Arc<Self>) {
     let (ready, wake) = (self.ready.clone(), self.wake.clone());
     ready
       .lock()
@@ -244,6 +244,16 @@ impl Threadsafe {
 
   pub(super) fn ended(&self) -> bool {
     self.finalized.load(Ordering::Acquire)
+  }
+
+  // Whether queued values wait for the next turn.
+  pub(super) fn waiting(&self) -> bool {
+    !self.closing.load(Ordering::Acquire)
+      && !self
+        .queue
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
   }
 
   // The next queued value, unless the function is closing.
