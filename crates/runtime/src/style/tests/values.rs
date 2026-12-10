@@ -685,6 +685,39 @@ fn shadows_with_no_color_take_the_current_color() {
 }
 
 #[test]
+fn display_with_more_keywords_computes_to_one_word() {
+  for (value, expected) in [
+    ("flow", "block"),
+    ("inline flow", "inline"),
+    ("block flow", "block"),
+    ("inline flow-root", "inline-block"),
+    ("FLEX INLINE", "inline-flex"),
+    ("inline grid", "inline-grid"),
+    ("inline table", "inline-table"),
+    ("block flex", "flex"),
+    ("list-item flow block", "list-item"),
+    ("ruby inline", "ruby"),
+  ] {
+    assert_eq!(supports("display", value), Some(true), "{value}");
+    assert_eq!(fold("display", value).as_deref(), Some(expected), "{value}");
+  }
+  for value in ["inline block", "flex grid", "block block", "inline flex list-item"] {
+    assert_eq!(supports("display", value), Some(false), "{value}");
+  }
+  let doc = Document::parse(
+    "<style>p{display:inline flow-root}</style><p></p><div style='--x:flex;display:inline var(--x)'></div>",
+  );
+  assert_eq!(
+    styles_of(&doc, "p", "display").as_deref(),
+    Some("inline-block")
+  );
+  assert_eq!(
+    styles_of(&doc, "div", "display").as_deref(),
+    Some("inline-flex")
+  );
+}
+
+#[test]
 fn scroll_snap_type_takes_a_keyword_and_a_var() {
   assert_eq!(
     supports("scroll-snap-type", "x var(--tw-scroll-snap-strictness)"),

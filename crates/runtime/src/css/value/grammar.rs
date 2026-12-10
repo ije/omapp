@@ -180,6 +180,9 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
     }
     return Some(axes == 1 || axes == 2 && axis == "size");
   }
+  if name == "display" && (lower.contains(' ') || lower == "flow") && !lower.contains("var(") {
+    return Some(display(&lower).is_some());
+  }
   // The marks of the cascade are not for pages.
   if name.starts_with("-internal-") {
     return Some(false);
@@ -380,6 +383,9 @@ pub(crate) fn fold(name: &str, value: &str) -> Option<String> {
   if let Some(ordered) = ordered(name, value) {
     return ordered.filter(|_| !value.contains(['"', '\'']));
   }
+  if name == "display" && (value.contains(' ') || value.eq_ignore_ascii_case("flow")) {
+    return display(&value.to_ascii_lowercase()).map(str::to_owned);
+  }
   if !value.ends_with(')') {
     return None;
   }
@@ -410,6 +416,39 @@ pub(crate) fn fold(name: &str, value: &str) -> Option<String> {
     } else {
       (value as f32 + 0.).to_string()
     }
+  })
+}
+
+// The one-word form of a `display` value with more keywords, like Chrome's computed value. Forms with no
+// one-word form, like `block ruby`, are not supported.
+fn display(value: &str) -> Option<&'static str> {
+  let mut words = [""; 3];
+  for word in value.split_ascii_whitespace() {
+    let slot = match word {
+      "block" | "inline" => 0,
+      "flow" | "flow-root" | "flex" | "grid" | "table" | "ruby" => 1,
+      "list-item" => 2,
+      _ => return None,
+    };
+    if !words[slot].is_empty() {
+      return None;
+    }
+    words[slot] = word;
+  }
+  Some(match words {
+    ["block" | "", "flow" | "", "list-item"] => "list-item",
+    ["inline", "flow" | "", ""] => "inline",
+    ["block" | "", "flow" | "", ""] => "block",
+    ["inline" | "", "ruby", ""] => "ruby",
+    ["inline", "flow-root", ""] => "inline-block",
+    ["inline", "flex", ""] => "inline-flex",
+    ["inline", "grid", ""] => "inline-grid",
+    ["inline", "table", ""] => "inline-table",
+    ["block" | "", "flow-root", ""] => "flow-root",
+    ["block" | "", "flex", ""] => "flex",
+    ["block" | "", "grid", ""] => "grid",
+    ["block" | "", "table", ""] => "table",
+    _ => return None,
   })
 }
 
