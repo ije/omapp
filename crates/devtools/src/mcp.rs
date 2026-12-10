@@ -376,11 +376,18 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
         _ => {}
       }
     }
-    let path = match path
-      .split('?')
-      .next()
-      .and_then(|path| path.strip_prefix('/')?.strip_prefix(token))
-    {
+    // Compare all bytes of the token, so the time of an answer does not tell how many were right.
+    let path = path.split('?').next().unwrap_or("");
+    let given = path.as_bytes().get(1..=token.len()).unwrap_or(&[]);
+    let same = given.len() == token.len()
+      && path.starts_with('/')
+      && std::hint::black_box(
+        given
+          .iter()
+          .zip(token.as_bytes())
+          .fold(0, |diff, (a, b)| diff | (a ^ b)),
+      ) == 0;
+    let path = match same.then(|| &path[1 + token.len()..]) {
       Some("") if allowed => "/",
       Some(path) if allowed && path.starts_with('/') => path,
       _ => {
@@ -443,7 +450,7 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
           if size == 0 {
             break;
           }
-          ensure!(body.len() + size <= LIMIT, "Request is too large");
+          ensure!(size <= LIMIT - body.len(), "Request is too large");
           let start = body.len();
           body.resize(start + size, 0);
           reader.read_exact(&mut body[start..])?;
