@@ -684,3 +684,23 @@ fn synchronous_timeout_sends_a_numeric_kill_signal() {
     "#,
   );
 }
+
+#[test]
+fn crypto_exports_its_classes_cipher_info_and_sha512_256() {
+  run(
+    r#"
+        const crypto = __omapp.crypto, { assert } = __omapp;
+        assert.ok(crypto.createHash('sha256') instanceof crypto.Hash && crypto.createHmac('sha256', 'k') instanceof crypto.Hmac);
+        assert.ok(crypto.createCipheriv('aes-128-cbc', Buffer.alloc(16), Buffer.alloc(16)) instanceof crypto.Cipheriv && crypto.createDecipheriv('aes-128-cbc', Buffer.alloc(16), Buffer.alloc(16)) instanceof crypto.Decipheriv);
+        assert.strictEqual(new crypto.Hash('sha256', {}).update('a').digest('hex'), crypto.createHash('sha256').update('a').digest('hex'));
+        assert.strictEqual(crypto.createHash('SHA512-256').update('abc').digest('hex'), '53048e2681941ef99b2e29b76b4c7dabe4c2d0c634fc6d46e0e2f13107e7af23');
+        assert.strictEqual(crypto.createHmac('sha512-256', 'k'.repeat(200)).update('abc').digest('hex'), '596de2281574bd096389c38b3fa876b5e7ab7529fb4d30f84a14a3052fa362f9');
+        assert.strictEqual(crypto.pbkdf2Sync('p', 's', 2, 40, 'sha512-256').toString('hex'), 'e00539fd760940064d6c0253214338a2232fc778b4e7d875d0014bff48edf19cdbd3b13985a46805');
+        assert.ok(crypto.getHashes().includes('sha512-256'));
+        assert.deepStrictEqual([crypto.getCipherInfo('aes-256-gcm'), crypto.getCipherInfo('aes192'), crypto.getCipherInfo(904), crypto.getCipherInfo('chacha20-poly1305'), crypto.getCipherInfo('nope'), crypto.getCipherInfo('aes-256-cbc', { keyLength: 16 })], [
+          { mode: 'gcm', name: 'id-aes256-gcm', nid: 901, keyLength: 32, blockSize: 1, ivLength: 12 }, { mode: 'cbc', name: 'aes-192-cbc', nid: 423, keyLength: 24, blockSize: 16, ivLength: 16 },
+          { mode: 'ctr', name: 'aes-128-ctr', nid: 904, keyLength: 16, blockSize: 1, ivLength: 16 }, { mode: 'stream', name: 'chacha20-poly1305', nid: 1018, keyLength: 32, ivLength: 12 }, undefined, undefined]);
+        assert.throws(() => crypto.getCipherInfo({}), { code: 'ERR_INVALID_ARG_TYPE' });
+    "#,
+  );
+}

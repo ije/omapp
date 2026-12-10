@@ -110,13 +110,14 @@ impl Hasher {
         "sha384" => ring::hmac::HMAC_SHA384,
         "sha512" => ring::hmac::HMAC_SHA512,
         _ => {
+          let size = if name == "sha512-256" { 128 } else { 64 };
           let mut block = key.to_vec();
-          if block.len() > 64 {
+          if block.len() > size {
             let mut hasher = Self::new(name, None)?;
             hasher.update(&block);
             block = hasher.digest();
           }
-          block.resize(64, 0);
+          block.resize(size, 0);
           let mut pads = [Self::new(name, None)?, Self::new(name, None)?];
           for (hasher, pad) in pads.iter_mut().zip([0x36, 0x5c]) {
             hasher.update(&block.iter().map(|byte| byte ^ pad).collect::<Vec<_>>());
@@ -136,6 +137,7 @@ impl Hasher {
       "sha256" => &ring::digest::SHA256,
       "sha384" => &ring::digest::SHA384,
       "sha512" => &ring::digest::SHA512,
+      "sha512-256" => &ring::digest::SHA512_256,
       name => bail!("Digest method not supported: {name}"),
     };
     Ok(Self::Digest(ring::digest::Context::new(algorithm)))
@@ -584,7 +586,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         "sha256" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA256),
         "sha384" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA384),
         "sha512" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA512),
-        "md5" | "sha224" => None,
+        "md5" | "sha224" | "sha512-256" => None,
         name => bail!("Invalid digest: {name}"),
       };
       let iterations = u32::try_from(args[2].as_u64().context("Expected iterations")?)
@@ -608,7 +610,11 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         let mac = Hasher::new(args[4].as_str().unwrap_or(""), Some(bytes(&args[0])?))?;
         let salt = bytes(&args[1])?;
         for (index, block) in key
-          .chunks_mut(if args[4] == "md5" { 16 } else { 28 })
+          .chunks_mut(match args[4].as_str() {
+            Some("md5") => 16,
+            Some("sha224") => 28,
+            _ => 32,
+          })
           .enumerate()
         {
           let mut next = mac.clone();

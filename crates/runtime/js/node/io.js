@@ -138,12 +138,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
     promises: { Interface: PromiseInterface, Readline, createInterface: (...args) => new PromiseInterface(...args) },
   };
 
-  const hashes = ['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512'];
-  const digest = algorithm => { const name = String(algorithm).toLowerCase().replace(/^rsa-/, '').replace('-', ''); if (!hashes.includes(name)) throw new Error('Digest method not supported'); return name; };
+  const hashes = ['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha512-256'];
+  const digest = algorithm => { const lower = String(algorithm).toLowerCase(), name = hashes.includes(lower) ? lower : lower.replace(/^rsa-/, '').replace('-', ''); if (!hashes.includes(name)) throw new Error('Digest method not supported'); return name; };
   const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} });
   class Hash extends stream.Transform {
     #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false;
-    constructor(algorithm, secret, state) {
+    constructor(algorithm, _options, secret = null, state) {
       super();
       this.#algorithm = digest(algorithm); this.#secret = secret;
       if (state) { this.#chunks = [...state.chunks]; this.#size = state.size; if (state.id !== null) { this.#id = sync('hash.copy', state.id); handles.register(this, this.#id, this); } }
@@ -171,7 +171,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
       else { if (data.length) sync('hash.update', this.#id, data); result = sync('hash.digest', this.#id); handles.unregister(this); }
       return encoded(output(result), encoding);
     }
-    copy() { if (this.#done || this.#secret) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' }); return new Hash(this.#algorithm, null, { chunks: this.#chunks, size: this.#size, id: this.#id }); }
+    copy() { if (this.#done || this.#secret) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' }); return new Hash(this.#algorithm, undefined, null, { chunks: this.#chunks, size: this.#size, id: this.#id }); }
   }
   const invalidTag = length => Object.assign(new TypeError(`Invalid authentication tag length: ${length}`), { code: 'ERR_CRYPTO_INVALID_AUTH_TAG' });
   const invalidState = name => Object.assign(new Error(`Invalid state for operation ${name}`), { code: 'ERR_CRYPTO_INVALID_STATE' });
@@ -400,6 +400,20 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
     _write(chunk, encoding, callback) { this.update(chunk, encoding); callback(); }
     update(data, encoding) { this.#chunks.push(Buffer.from(input(data, encoding))); return this; }
   }
+  class Hmac extends Hash { constructor(algorithm, secret, options) { super(digest(algorithm), options, key(secret)); } }
+  class Cipheriv extends Cipher { constructor(algorithm, secret, iv, options) { super(false, algorithm, secret, iv, options); } }
+  class Decipheriv extends Cipher { constructor(algorithm, secret, iv, options) { super(true, algorithm, secret, iv, options); } }
+  // The ciphers of createCipheriv(), with the names and numbers of OpenSSL. GCM and ChaCha20-Poly1305 take only 12-byte IVs here.
+  const ciphers = [['aes-128-cbc', 'cbc', 419, 16], ['aes-192-cbc', 'cbc', 423, 24], ['aes-256-cbc', 'cbc', 427, 32], ['aes-128-ctr', 'ctr', 904, 16], ['aes-192-ctr', 'ctr', 905, 24], ['aes-256-ctr', 'ctr', 906, 32], ['aes-128-gcm', 'gcm', 895, 16, 'id-aes128-gcm'], ['aes-256-gcm', 'gcm', 901, 32, 'id-aes256-gcm'], ['chacha20-poly1305', 'stream', 1018, 32]];
+  const getCipherInfo = (nameOrNid, { keyLength, ivLength } = {}) => {
+    if (typeof nameOrNid !== 'string' && typeof nameOrNid !== 'number') throw Object.assign(new TypeError(`The "nameOrNid" argument must be one of type string or number. Received ${inspect(nameOrNid)}`), { code: 'ERR_INVALID_ARG_TYPE' });
+    const name = typeof nameOrNid === 'string' ? nameOrNid.toLowerCase().replace(/^aes(128|192|256)$/, 'aes-$1-cbc') : null;
+    const found = ciphers.find(([cipher, , nid, , alias]) => cipher === name || alias === name || nid === nameOrNid);
+    if (!found) return undefined;
+    const [cipher, mode, nid, size, alias] = found, iv = mode === 'cbc' || mode === 'ctr' ? 16 : 12;
+    if (keyLength !== undefined && keyLength !== size || ivLength !== undefined && ivLength !== iv) return undefined;
+    return { mode, name: alias ?? cipher, nid, keyLength: size, ...(mode === 'stream' ? {} : { blockSize: mode === 'cbc' ? 16 : 1 }), ivLength: iv };
+  };
   class Sign extends Signer { sign(key, encoding) { return encoded(signed(this, key), encoding); } }
   class Verify extends Signer { verify(key, value, encoding) { return signed(this, key, typeof value === 'string' ? Buffer.from(value, encoding) : value); } }
   const later = (callback, run) => { let result, failure = null; try { result = run(); } catch (error) { failure = error; } queueMicrotask(() => failure ? callback(failure) : callback(null, ...(Array.isArray(result) ? result : [result]))); };
@@ -421,7 +435,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
   };
   const hkdf = (name, ikm, salt, info, length) => {
     name = String(name).toLowerCase();
-    const size = { md5: 16, sha1: 20, sha224: 28, sha256: 32, sha384: 48, sha512: 64 }[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError);
+    const size = { md5: 16, sha1: 20, sha224: 28, sha256: 32, sha384: 48, sha512: 64, 'sha512-256': 32 }[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError);
     info = secret(info);
     if (info.length > 1024) fail('ERR_OUT_OF_RANGE', `The value of "info" is out of range. It must be <= 1024. Received ${info.length}`, RangeError);
     if (!Number.isInteger(length) || length < 0 || length > 255 * size) fail('ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length', RangeError);
@@ -439,8 +453,9 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
   const fill = (target, offset = 0, size) => { const bytes = input(target, undefined, true); size ??= bytes.length - offset; for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size))); return target; };
   const crypto = {
     webcrypto, subtle: webcrypto.subtle, getRandomValues: array => webcrypto.getRandomValues(array),
-    createHash: algorithm => new Hash(algorithm),
-    createHmac: (algorithm, secret) => new Hash(digest(algorithm), key(secret)),
+    Hash, Hmac, Cipheriv, Decipheriv, getCipherInfo,
+    createHash: (algorithm, options) => new Hash(algorithm, options),
+    createHmac: (algorithm, secret, options) => new Hmac(algorithm, secret, options),
     hash: (algorithm, data, encoding = 'hex') => new Hash(algorithm).update(data).digest(encoding),
     getHashes: () => [...hashes],
     getCiphers: () => ['aes-128-cbc', 'aes-128-ctr', 'aes-128-gcm', 'aes-192-cbc', 'aes-192-ctr', 'aes-256-cbc', 'aes-256-ctr', 'aes-256-gcm', 'aes128', 'aes192', 'aes256', 'chacha20-poly1305'],
@@ -464,8 +479,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
     scrypt: (password, salt, length, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; asyncCall('scrypt', ...scrypt(password, salt, length, o)).then(result => callback(null, output(result)), error => callback(scryptError(error))); },
     timingSafeEqual: (a, b) => { a = input(a); b = input(b); if (a.length !== b.length) throw Object.assign(new RangeError('Input buffers must have the same byte length'), { code: 'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH' }); return codec.equal(a, b); },
     constants: { RSA_PKCS1_PADDING: 1, RSA_NO_PADDING: 3, RSA_PKCS1_OAEP_PADDING: 4, RSA_X931_PADDING: 5, RSA_PKCS1_PSS_PADDING: 6, RSA_PSS_SALTLEN_DIGEST: -1, RSA_PSS_SALTLEN_MAX_SIGN: -2, RSA_PSS_SALTLEN_AUTO: -2, POINT_CONVERSION_COMPRESSED: 2, POINT_CONVERSION_UNCOMPRESSED: 4, POINT_CONVERSION_HYBRID: 6 },
-    createCipheriv: (algorithm, secret, iv, options) => new Cipher(false, algorithm, secret, iv, options),
-    createDecipheriv: (algorithm, secret, iv, options) => new Cipher(true, algorithm, secret, iv, options),
+    createCipheriv: (algorithm, secret, iv, options) => new Cipheriv(algorithm, secret, iv, options),
+    createDecipheriv: (algorithm, secret, iv, options) => new Decipheriv(algorithm, secret, iv, options),
     pbkdf2Sync: (...args) => output(sync('pbkdf2', ...pbkdf2(...args))),
     pbkdf2: (password, salt, iterations, length, name, callback) => { asyncCall('pbkdf2', ...pbkdf2(password, salt, iterations, length, name)).then(result => callback(null, output(result)), callback); },
     randomFillSync: fill,
