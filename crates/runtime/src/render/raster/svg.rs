@@ -313,11 +313,33 @@ mod tests {
 
   #[test]
   fn text_draws_with_its_family_and_fallback_faces() {
-    let tree = svg_tree(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><text x="0" y="32" font-family="Helvetica, sans-serif" font-size="32">I水</text></svg>"##).unwrap();
-    let pixels = svg_pixels(&tree, 120, 40, None).unwrap();
+    // A web font of the test, so the family does not depend on the fonts of the machine. Its glyphs are boxes.
+    let mut page = crate::render::page::PageState::default();
+    page.fonts.system = Some(std::rc::Rc::new(renderer::TextSystem::new()));
+    let font = std::fs::read(concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/tests/fonts/test.woff2"
+    ))
+    .unwrap();
+    page
+      .add_font("SVG Boxes", font, Default::default(), 0)
+      .unwrap();
+    let draw = |text: &str| {
+      let tree = svg_tree(&format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><text x="0" y="32" font-family="SVG Boxes" font-size="32">{text}</text></svg>"##)).unwrap();
+      svg_pixels(&tree, 120, 40, None).unwrap()
+    };
+    let pixels = draw("A");
+    assert!(
+      (2..26).all(|x| (16..30).all(|y| pixels.pixel(x, y).unwrap().alpha() == 255)),
+      "the family draws the box of the letter"
+    );
+    // The test font has no arrow. usvg draws the whole run with the fallback face when that face has all of it.
+    let pixels = draw("A→");
     let ink =
       |x0: u32, x1: u32| (x0..x1).any(|x| (0..40).any(|y| pixels.pixel(x, y).unwrap().alpha() > 0));
-    assert!(ink(0, 10), "the family draws the Latin letter");
-    assert!(ink(16, 120), "a fallback face draws the Han character");
+    assert!(
+      ink(0, 10) && ink(24, 120),
+      "a fallback face draws the arrow"
+    );
   }
 }
