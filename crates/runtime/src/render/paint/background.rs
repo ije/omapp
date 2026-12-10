@@ -81,6 +81,8 @@ pub(crate) fn load(
         if done.is_none() {
           window.next_frame(redraw_when_decoded(decode(view, id, file, path)));
         }
+        // The decode can end before the next paint, so that paint must not copy this one.
+        window.paint_volatile();
         return None;
       };
       view.decoding.borrow_mut().remove(file);
