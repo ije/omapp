@@ -110,6 +110,7 @@ struct Library {
   resize: unsafe extern "C" fn(Raw, u16, u16, u32, u32),
   theme: unsafe extern "C" fn(Raw, *const u32, bool),
   poll: unsafe extern "C" fn(Raw, *mut c_void, Alloc) -> bool,
+  woken: unsafe extern "C" fn(Raw) -> bool,
   info: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
   text: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc) -> bool,
   frame: unsafe extern "C" fn(Raw, *mut Frame) -> bool,
@@ -146,6 +147,7 @@ fn load() -> Result<Library> {
       resize: *library.get(b"omapp_terminal_resize\0")?,
       theme: *library.get(b"omapp_terminal_theme\0")?,
       poll: *library.get(b"omapp_terminal_poll\0")?,
+      woken: *library.get(b"omapp_terminal_woken\0")?,
       info: *library.get(b"omapp_terminal_info\0")?,
       text: *library.get(b"omapp_terminal_text\0")?,
       frame: *library.get(b"omapp_terminal_frame\0")?,
@@ -180,6 +182,8 @@ pub(crate) struct Terminal {
   title: Value,
   status: Value,
   wheel: f32,
+  /// A call of the app can have made events since the last poll.
+  touched: bool,
 }
 
 impl Drop for Terminal {
@@ -212,6 +216,7 @@ impl Terminal {
       title: json!(""),
       status: json!([]),
       wheel: 0.,
+      touched: false,
     })
   }
 
@@ -227,6 +232,7 @@ impl Terminal {
       bytes
     };
     let (argv, env) = (list(argv), list(env));
+    self.touched = true;
     let mut output = Output::default();
     let pid = unsafe {
       (self.library.spawn)(
@@ -252,10 +258,12 @@ impl Terminal {
 
   /// `kind` is 0 for typed input, 1 for a paste, and 2 for output of the program.
   pub fn write(&mut self, kind: u32, bytes: &[u8]) {
+    self.touched = true;
     unsafe { (self.library.write)(self.raw.as_ptr(), kind, bytes.as_ptr(), bytes.len()) };
   }
 
   pub fn control(&mut self, op: u32, value: f64) {
+    self.touched = true;
     unsafe { (self.library.control)(self.raw.as_ptr(), op, value) };
   }
 
@@ -272,6 +280,7 @@ impl Terminal {
     // The program sees cells of whole pixels.
     self.cell_pixels = cell.map(|side| (side * scale).round().max(1.) as u32);
     let [width, height] = self.cell_pixels;
+    self.touched = true;
     unsafe { (self.library.resize)(self.raw.as_ptr(), size[0], size[1], width, height) };
     self.events.push(json!(["resize"]));
     true
@@ -302,6 +311,7 @@ impl Terminal {
   }
 
   pub(crate) fn key(&mut self, action: u32, name: &str, mods: u32, text: &str) -> bool {
+    self.touched = true;
     unsafe {
       (self.library.key)(
         self.raw.as_ptr(),
@@ -325,6 +335,7 @@ impl Terminal {
     any: bool,
   ) -> bool {
     let [x, y] = self.at(x, y);
+    self.touched = true;
     unsafe { (self.library.mouse)(self.raw.as_ptr(), action, button, mods, x, y, any) }
   }
 
@@ -351,6 +362,12 @@ impl Terminal {
 
   /// Events for the scripts, from this side and from the library. Returns whether the screen changed.
   fn poll(&mut self) -> (bool, Vec<Value>) {
+    if !std::mem::take(&mut self.touched)
+      && self.events.is_empty()
+      && !unsafe { (self.library.woken)(self.raw.as_ptr()) }
+    {
+      return (false, Vec::new());
+    }
     let (changed, json) =
       self.json(|library, raw, output| unsafe { (library.poll)(raw, output, alloc) });
     // Only this session loses its events when they are invalid.
@@ -374,6 +391,7 @@ impl Terminal {
 
   /// Sets the default colors: foreground, background, cursor and the 16 palette colors.
   pub fn theme(&mut self, colors: &[u32; 19], dark: bool) {
+    self.touched = true;
     unsafe { (self.library.theme)(self.raw.as_ptr(), colors.as_ptr(), dark) };
   }
 
@@ -414,6 +432,7 @@ impl Terminal {
     }
     self.wheel -= rows;
     let [x, y] = self.at(x as f64, y as f64);
+    self.touched = true;
     unsafe { (self.library.wheel)(self.raw.as_ptr(), rows as i32, mods, x, y) };
   }
 
@@ -500,7 +519,7 @@ impl Terminals {
     Ok(())
   }
 
-  /// The events of all sessions for one world.
+  /// The events of all sessions for one world. Only sessions that can have events are read.
   pub(crate) fn poll(&mut self, world: usize) -> (bool, Vec<Value>) {
     let mut dirty = false;
     for (session, terminal) in &mut self.sessions {

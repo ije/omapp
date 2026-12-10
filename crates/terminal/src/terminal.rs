@@ -960,6 +960,16 @@ pub unsafe extern "C" fn omapp_terminal_poll(
   std::mem::take(&mut state.changed)
 }
 
+/// Returns true when the threads of the program changed the terminal since the last poll. Changes from
+/// calls of the app are not in it. It takes no lock.
+///
+/// # Safety
+/// `terminal` comes from `omapp_terminal_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omapp_terminal_woken(terminal: *mut Terminal) -> bool {
+  unsafe { &*terminal }.shared.woken.load(Ordering::Acquire)
+}
+
 /// Writes the state of the terminal as a JSON object. With `process` it has the foreground process and its
 /// directory, which take longer to find.
 ///

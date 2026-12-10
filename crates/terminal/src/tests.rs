@@ -712,3 +712,20 @@ fn env_changes_the_environment_of_the_app() {
       .is_some_and(|text| text.contains("[set||path|xterm-256color]"))
   });
 }
+
+#[test]
+fn only_output_of_the_program_marks_a_session_to_poll() {
+  let test = Test::new(40, 4);
+  let woken = || unsafe { omapp_terminal_woken(test.0) };
+  test.feed("from the app");
+  assert!(!woken());
+  let argv: &[&str] = if cfg!(windows) {
+    &["cmd.exe", "/d", "/c", "echo out"]
+  } else {
+    &["/bin/sh", "-c", "echo out"]
+  };
+  test.spawn(argv, "");
+  test.wait(&mut || woken());
+  test.wait(&mut || test.poll().contains("exit"));
+  assert!(!woken());
+}
