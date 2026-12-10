@@ -241,7 +241,9 @@ const fireClick = (target, init = {}, native = false) => {
 const activateClick = (target, event, init = {}, native = false) => {
   const activator = path(target).find(node => node.nodeType === 1 && activation(node)),
     kind = activator?.localName === 'input' ? activator.type : '';
-  if (activator && disabled(activator)) return dispatch(target, event);
+  // As in browsers, a script click still checks a disabled checkbox or radio.
+  if (activator && disabled(activator) && (native || (kind !== 'checkbox' && kind !== 'radio')))
+    return dispatch(target, event);
   const checked = node => node._checked ?? node.hasAttribute('checked');
   const previous =
       kind === 'checkbox'
@@ -263,7 +265,7 @@ const activateClick = (target, event, init = {}, native = false) => {
         activator.indeterminate = indeterminate;
       } else if (previous) setChecked(previous, true);
       else setChecked(activator, false);
-    } else if (kind === 'checkbox' || previous !== activator) {
+    } else if ((kind === 'checkbox' || previous !== activator) && activator.isConnected) {
       dispatch(activator, new Event('input', { bubbles: true, composed: true }));
       if (native) interacted(activator);
       dispatch(activator, new Event('change', { bubbles: true }));
@@ -273,7 +275,7 @@ const activateClick = (target, event, init = {}, native = false) => {
     const first = target.open && target.firstElementChild;
     if (!first || event.clientY < first.getBoundingClientRect().top - parseFloat(getComputedStyle(first).marginTop))
       target.open = !target.open;
-  } else if (allowed && activator) {
+  } else if (allowed && activator && !disabled(activator)) {
     const tag = activator.localName,
       type = tag === 'button' ? activator.type : kind;
     if (tag === 'label') {

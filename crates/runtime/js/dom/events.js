@@ -34,7 +34,8 @@ class DOMRect {
   }
 }
 class UIEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.view = options.view ?? null;
     this.detail = options.detail ?? 0;
@@ -67,7 +68,8 @@ const layerOffset = (event, axis) => {
   return axis ? event.pageY : event.pageX;
 };
 class MouseEvent extends UIEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     for (const key in mouseFields) this[key] = options[key] ?? mouseFields[key];
     // Like Chrome, mouse events have whole coordinates, and their offsets are rounded from the exact point. Pointer events keep fractions.
@@ -159,7 +161,8 @@ class MouseEvent extends UIEvent {
   }
 }
 class WheelEvent extends MouseEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.deltaX = options.deltaX ?? 0;
     this.deltaY = options.deltaY ?? 0;
@@ -172,7 +175,8 @@ for (const [name, value] of Object.entries({ DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE:
   WheelEvent.prototype[name] = value;
 }
 class ToggleEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.oldState = options.oldState ?? '';
     this.newState = options.newState ?? '';
@@ -180,19 +184,22 @@ class ToggleEvent extends Event {
   }
 }
 class ContentVisibilityAutoStateChangeEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.skipped = !!options.skipped;
   }
 }
 class SubmitEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.submitter = options.submitter ?? null;
   }
 }
 class TransitionEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.propertyName = String(options.propertyName ?? '');
     this.elapsedTime = Number(options.elapsedTime ?? 0);
@@ -200,7 +207,8 @@ class TransitionEvent extends Event {
   }
 }
 class AnimationEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.animationName = String(options.animationName ?? '');
     this.elapsedTime = Number(options.elapsedTime ?? 0);
@@ -208,14 +216,16 @@ class AnimationEvent extends Event {
   }
 }
 class HashChangeEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.oldURL = String(options.oldURL ?? '');
     this.newURL = String(options.newURL ?? '');
   }
 }
 class PopStateEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.state = options.state ?? null;
     this.hasUAVisualTransition = !!options.hasUAVisualTransition;
@@ -235,13 +245,15 @@ class SnapEvent extends Event {
   }
 }
 class PageTransitionEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.persisted = !!options.persisted;
   }
 }
 class StorageEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.key = options.key ?? null;
     this.oldValue = options.oldValue ?? null;
@@ -251,7 +263,8 @@ class StorageEvent extends Event {
   }
 }
 class FormDataEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     if (!(options?.formData instanceof FormData)) throw new TypeError('formData is required');
     super(type, options);
     this.formData = options.formData;
@@ -261,7 +274,8 @@ class BeforeUnloadEvent extends Event {
   returnValue = '';
 }
 class KeyboardEvent extends UIEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     const { bubbles, cancelable, composed, which, view, detail, ...fields } = options;
     Object.assign(
@@ -300,7 +314,8 @@ for (const [name, value] of Object.entries({
   KeyboardEvent.prototype[name] = value;
 }
 class PointerEvent extends MouseEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     Object.assign(this, {
       pointerId: options.pointerId ?? 0,
@@ -325,13 +340,15 @@ class PointerEvent extends MouseEvent {
   }
 }
 class FocusEvent extends UIEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.relatedTarget = options.relatedTarget ?? null;
   }
 }
 class InputEvent extends UIEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.data = options.data ?? null;
     this.inputType = options.inputType ?? '';
@@ -453,19 +470,22 @@ class DataTransfer {
   }
 }
 class ClipboardEvent extends Event {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.clipboardData = options.clipboardData ?? null;
   }
 }
 class DragEvent extends MouseEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.dataTransfer = options.dataTransfer ?? null;
   }
 }
 class CompositionEvent extends UIEvent {
-  constructor(type, options = {}) {
+  constructor(type, options) {
+    options ??= {};
     super(type, options);
     this.data = options.data ?? '';
   }

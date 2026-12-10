@@ -18,8 +18,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   // `parents` gives the next target of a path for targets that are not nodes, like an IndexedDB request.
   const eventStates = new WeakMap(), eventTargets = new WeakMap(), parents = new WeakMap();
   class Event {
-    constructor(type, options = {}) {
+    constructor(type, options) {
       if (!arguments.length) throw new TypeError('Event type is required');
+      options ??= {};
       eventStates.set(this, { type: String(type), bubbles: !!options.bubbles, cancelable: !!options.cancelable, composed: !!options.composed,
         defaultPrevented: false, target: null, currentTarget: null, eventPhase: 0, timeStamp: globalThis.performance?.now() ?? 0, dispatching: false, stopped: false, immediate: false, passive: false });
     }
@@ -35,7 +36,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     get isTrusted() { return !!eventStates.get(this).trusted; }
     initEvent(type, bubbles = false, cancelable = false) {
       const state = eventStates.get(this); if (state.dispatching) return;
-      Object.assign(state, { type: String(type), bubbles: !!bubbles, cancelable: !!cancelable, defaultPrevented: false, target: null, stopped: false, immediate: false });
+      Object.assign(state, { type: String(type), bubbles: !!bubbles, cancelable: !!cancelable, defaultPrevented: false, target: null, stopped: false, immediate: false, uninitialized: false });
     }
   }
   for (const name of ['type', 'bubbles', 'cancelable', 'composed', 'defaultPrevented', 'target', 'currentTarget', 'eventPhase', 'timeStamp']) Object.defineProperty(Event.prototype, name, { enumerable: true, get() { return eventStates.get(this)[name]; } });
@@ -43,11 +44,11 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     Object.defineProperty(Event, name, { value, enumerable: true }); Object.defineProperty(Event.prototype, name, { value, enumerable: true });
   }
   class CustomEvent extends Event {
-    constructor(type, options = {}) { super(type, options); this.detail = options.detail ?? null; }
+    constructor(type, options) { options ??= {}; super(type, options); this.detail = options.detail ?? null; }
     initCustomEvent(type, bubbles, cancelable, detail = null) { this.initEvent(type, bubbles, cancelable); this.detail = detail; }
   }
   class ErrorEvent extends Event {
-    constructor(type, options = {}) { super(type, options); this.message = String(options.message ?? ''); this.filename = String(options.filename ?? ''); this.lineno = options.lineno >>> 0; this.colno = options.colno >>> 0; this.error = options.error ?? null; }
+    constructor(type, options) { options ??= {}; super(type, options); this.message = String(options.message ?? ''); this.filename = String(options.filename ?? ''); this.lineno = options.lineno >>> 0; this.colno = options.colno >>> 0; this.error = options.error ?? null; }
   }
   class EventTarget {
     constructor() { eventTargets.set(this, new Map()); }
@@ -74,7 +75,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     dispatchEvent(event) {
       if (!(event instanceof Event)) throw new TypeError('Expected an Event');
       const state = eventStates.get(event);
-      if (state.dispatching) throw new DOMException('Event is already in dispatch', 'InvalidStateError');
+      if (state.dispatching || state.uninitialized) throw new DOMException('Event is already in dispatch or not initialized', 'InvalidStateError');
       Object.assign(state, { target: this, currentTarget: this, eventPhase: 2, dispatching: true, trusted: false, path: null, hidden: null, threw: false });
       // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
       const invoke = (node, phase) => {
@@ -92,11 +93,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       };
       let path = null;
       for (let node = parents.get(this); node; node = parents.get(node)) (path ??= [this]).push(node);
+      // As in browsers, a window has `event` during a dispatch.
+      const page = globalThis.document !== undefined, outer = page ? globalThis.event : undefined;
+      if (page) globalThis.event = event;
       try {
         if (path) { state.path = path; for (let i = path.length - 1; i > 0 && !state.stopped; i--) invoke(path[i], 1); }
         if (!state.stopped) invoke(this, 2);
         if (path && state.bubbles) for (let i = 1; i < path.length && !state.stopped; i++) invoke(path[i], 3);
-      } finally { Object.assign(state, { currentTarget: null, eventPhase: 0, dispatching: false, stopped: false, immediate: false, passive: false }); }
+      } finally { if (page) globalThis.event = outer; Object.assign(state, { currentTarget: null, eventPhase: 0, dispatching: false, stopped: false, immediate: false, passive: false }); }
       return !event.defaultPrevented;
     }
   }
@@ -733,10 +737,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   for (const key of ['status', 'statusText', 'headers', 'url', 'redirected', 'type']) Object.defineProperty(Response.prototype, key, { get() { return responses.get(this)[key]; }, enumerable: true });
   class MessageEvent extends Event {
-    constructor(type, options = {}) { super(type, options); this.data = options.data ?? null; this.origin = options.origin ?? ''; this.ports = options.ports ?? []; this.source = options.source ?? null; this.lastEventId = options.lastEventId ?? ''; }
+    constructor(type, options) { options ??= {}; super(type, options); this.data = options.data ?? null; this.origin = options.origin ?? ''; this.ports = options.ports ?? []; this.source = options.source ?? null; this.lastEventId = options.lastEventId ?? ''; }
   }
   class CloseEvent extends Event {
-    constructor(type, options = {}) { super(type, options); this.code = options.code ?? 0; this.reason = options.reason ?? ''; this.wasClean = !!options.wasClean; }
+    constructor(type, options) { options ??= {}; super(type, options); this.code = options.code ?? 0; this.reason = options.reason ?? ''; this.wasClean = !!options.wasClean; }
   }
   const sockets = new Map(), acceptSocket = Symbol();
   // Fetch errors of addresses that the private-network rule blocks.
