@@ -2807,9 +2807,9 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_the_next_width() {
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
-            await step('one', () => win.setContentSize(700, 300));
+            await step('one', () => resize(700, 300));
             await step('rest', () => {{}});
-            await step('two', () => win.setContentSize(600, 300));
+            await step('two', () => resize(600, 300));
             console.log('RESIZED ' + await read());
             await load('page.html');
             console.log('FRESH ' + await read());
@@ -2934,9 +2934,9 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_a_scroll_while_the_
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight + ' ' + scrollY + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
-            await step('one', () => win.setContentSize(700, 300));
+            await step('one', () => resize(700, 300));
             await step('scroll', () => run('scrollBy(0, 200)'));
-            await step('two', () => win.setContentSize(600, 300));
+            await step('two', () => resize(600, 300));
             console.log('RESIZED ' + await read());
             await load('page.html');
             await run('scrollBy(0, 200)');

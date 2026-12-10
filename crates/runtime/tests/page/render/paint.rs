@@ -2028,6 +2028,8 @@ fn scroll_snaps_follow_chrome_in_events_focus_and_bars() {
             for (let i = 0; i < 4; i++) { await win.webContents.capturePage(); await run('new Promise(done => setTimeout(done, 20))'); }
             console.log('SNAP ' + name + ' ' + await run("log.splice(0).join(' ')"));
         };
+        // The first snap of each box comes in a frame at rest after the load.
+        while (await run("log.filter(event => event.endsWith(':change0')).length") < 2) await win.webContents.capturePage();
         await step('load', 'log.length = 0; log.push(gap.scrollLeft, gutter.scrollLeft, gutter.clientWidth)');
         await step('order', 'b.scrollTop = 85; a.scrollTop = 85; b.scrollTop = 170', 2);
         await step('anchor', "a.children[0].style.height = '120px'", 1);

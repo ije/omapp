@@ -144,6 +144,11 @@ const STEPS: &str = r#"
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).join();
     const inside = async id => pixel(...JSON.parse(await run(`(r => JSON.stringify([r.x + 5, r.y + 5]))(document.getElementById('${id}').getBoundingClientRect())`)));
+    // A new size reaches the page in a later frame.
+    const resize = async (width, height) => {
+        win.setContentSize(width, height);
+        while (await run('innerWidth + "," + innerHeight') !== width + ',' + height) await win.webContents.capturePage();
+    };
     const step = async (name, code) => {
         console.error('STEP ' + name);
         const value = await code();
