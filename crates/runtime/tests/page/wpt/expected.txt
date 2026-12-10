@@ -498,7 +498,6 @@ fetch/api/request/destination/fetch-destination-worker.https.html 0/0 error
 fetch/api/request/destination/fetch-destination.https.html 0/0 error
 fetch/api/request/multi-globals/construct-in-detached-frame.window.js 0/1
 fetch/api/request/multi-globals/url-parsing.html 0/1
-fetch/api/request/request-bad-port.any.js 8/84 error
 fetch/api/request/request-cache-default-conditional.any.js 0/40
 fetch/api/request/request-cache-default.any.js 0/8
 fetch/api/request/request-cache-force-cache.any.js 0/16

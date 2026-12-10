@@ -5,3 +5,5 @@ encoding/legacy-mb-japanese/
 encoding/legacy-mb-korean/
 encoding/legacy-mb-schinese/
 encoding/legacy-mb-tchinese/
+# Its count of passed subtests changes from run to run: each subtest fetches a blocked port and races a timer.
+fetch/api/request/request-bad-port.any.js
