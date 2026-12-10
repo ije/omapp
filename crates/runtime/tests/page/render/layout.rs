@@ -5001,3 +5001,25 @@ fn absolute_boxes_center_with_auto_margins_in_the_root_and_ancestors() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn closed_details_show_only_their_first_summary_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const boxes = await run(`['a', 's1', 'c', 't1', 't2'].map(id => {
+        const box = document.getElementById(id).getBoundingClientRect();
+        return [box.y, box.height].map(Math.round).join(' ') + ' ' + getComputedStyle(document.getElementById(id)).display;
+      }).join()`);
+      // Chrome's boxes: an author rule shows no content of a closed details, and a second summary is content.
+      if (boxes !== '0 20 block,0 20 list-item,20 40 block,20 20 list-item,40 20 block') fail(boxes);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Arial'><style>details p{display:block}</style>\
+       <details id=a><summary id=s1>One</summary><summary id=s2>Two</summary><p id=p>Hidden</p>text</details>\
+       <details id=c open><summary id=t1>One</summary><summary id=t2>Two</summary></details></body>",
+    )],
+  );
+}

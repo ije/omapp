@@ -440,6 +440,13 @@ pub(super) fn create(
       | "audio"
   ) {
     Vec::new()
+  } else if node.tag == "details" && !node.attrs.contains_key("open") {
+    // Like Chrome, a closed <details> shows only its first summary, whatever the display of its other children.
+    let summary = node.children.iter().copied();
+    summary
+      .filter(|&child| doc.nodes[child].tag == "summary")
+      .take(1)
+      .collect()
   } else {
     node.children.iter().rev().copied().collect()
   };
@@ -476,10 +483,7 @@ pub(super) fn create(
       }
     } else if !matches!(doc.nodes[child].tag.as_str(), "#comment" | "#doctype")
       && !(doc.nodes[child].tag == "br" && styles.values[child].display() == Some(Display::None))
-      && !(doc.nodes[child].tag == "#text"
-        && (matches!(node.tag.as_str(), "select" | "optgroup")
-                    // A closed <details> shows only its summary.
-                    || node.tag == "details" && !node.attrs.contains_key("open")))
+      && !(doc.nodes[child].tag == "#text" && matches!(node.tag.as_str(), "select" | "optgroup"))
     {
       flat.push(child);
     }
