@@ -21,7 +21,7 @@ The project has about 265,000 lines of Rust and 32,000 lines of runtime JavaScri
 | Plugins | `crates/{abi,media,terminal,webgpu,webview,devtools}`, `src` |
 | Outside the code | `docs`, `AGENTS.md`, `skills`, `examples`, `benchmarks`, `Cargo.toml` |
 
-Skip `target`, `dist`, `node_modules`, `packages/omapp-*/bin` and the generated parts of `scripts/jsc.patch`.
+Skip `target`, `dist`, `node_modules`, `packages/omapp-*/bin` and the generated parts of `scripts/jsc-patches`.
 
 ## Look for
 

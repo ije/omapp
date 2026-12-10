@@ -1,0 +1,49 @@
+diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
+--- a/Source/JavaScriptCore/CMakeLists.txt
++++ b/Source/JavaScriptCore/CMakeLists.txt
+@@ -2411,7 +2411,7 @@ endif ()
+ # CombinedDomains.json will be generated in both projects.
+ # However, for static JSC builds, we cannot have this dependency as it creates
+ # a cycle - instead, we ensure headers are copied by adding them to the default target.
+-if(NOT INTERNAL_BUILD AND NOT ENABLE_STATIC_JSC)
++if(CMAKE_GENERATOR MATCHES "Visual Studio" AND NOT INTERNAL_BUILD AND NOT ENABLE_STATIC_JSC)
+     add_dependencies(JavaScriptCore_CopyPrivateHeaders JavaScriptCore)
+ endif()
+ 
+diff --git a/Source/JavaScriptCore/runtime/TypedArrayController.h b/Source/JavaScriptCore/runtime/TypedArrayController.h
+--- a/Source/JavaScriptCore/runtime/TypedArrayController.h
++++ b/Source/JavaScriptCore/runtime/TypedArrayController.h
+@@ -41,15 +41,15 @@ class JSGlobalObject;
+ 
+ class JS_EXPORT TypedArrayController : public RefCounted<TypedArrayController> {
+ public:
+-    JS_EXPORT TypedArrayController();
++    TypedArrayController();
+     virtual ~TypedArrayController();
+     
+-    JS_EXPORT virtual JSArrayBuffer* toJS(JSGlobalObject*, JSGlobalObject*, ArrayBuffer&) = 0;
+-    JS_EXPORT virtual void registerWrapper(JSGlobalObject*, ArrayBuffer&, JSArrayBuffer&) = 0;
+-    JS_EXPORT virtual bool isAtomicsWaitAllowedOnCurrentThread() = 0;
+-    JS_EXPORT virtual bool isWrapperCachedInArrayBuffer() const { return false; }
++    virtual JSArrayBuffer* toJS(JSGlobalObject*, JSGlobalObject*, ArrayBuffer&) = 0;
++    virtual void registerWrapper(JSGlobalObject*, ArrayBuffer&, JSArrayBuffer&) = 0;
++    virtual bool isAtomicsWaitAllowedOnCurrentThread() = 0;
++    virtual bool isWrapperCachedInArrayBuffer() const { return false; }
+ 
+-    JS_EXPORT virtual bool isWebCoreTypedArrayController() const { return false; }
++    virtual bool isWebCoreTypedArrayController() const { return false; }
+ };
+ 
+ } // namespace JSC
+diff --git a/Source/cmake/OptionsJSCOnly.cmake b/Source/cmake/OptionsJSCOnly.cmake
+--- a/Source/cmake/OptionsJSCOnly.cmake
++++ b/Source/cmake/OptionsJSCOnly.cmake
+@@ -41,7 +41,7 @@ WEBKIT_OPTION_END()
+ if(USE_BUN_JSC_ADDITIONS)
+     SET_AND_EXPOSE_TO_BUILD(USE_BUN_JSC_ADDITIONS 1)
+ 
+-    if(WIN32)
++    if(WIN32 AND ENABLE_STATIC_JSC)
+         SET_AND_EXPOSE_TO_BUILD(JS_NO_EXPORT 1)
+     endif()
+ 

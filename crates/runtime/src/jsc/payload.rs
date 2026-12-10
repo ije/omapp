@@ -16,7 +16,7 @@ thread_local! { static HELD: RefCell<std::collections::HashMap<u64, Bytes>> = Re
 static TAKEN: std::sync::Mutex<Vec<(usize, usize, i32)>> = std::sync::Mutex::new(Vec::new());
 static TAKEN_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-// The functions of scripts/jsc.patch that give an object of one VM to another VM.
+// The functions of scripts/jsc-patches that give an object of one VM to another VM.
 #[derive(Clone, Copy)]
 pub(crate) struct Contents {
   pub(crate) take: unsafe extern "C" fn(Ptr, Ptr) -> Ptr,

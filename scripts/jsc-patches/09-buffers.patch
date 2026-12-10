@@ -1,0 +1,195 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -178,6 +178,47 @@ JS_EXPORT JSValueRef JSValueMakeStringUTF8(JSContextRef ctx, const char* bytes,
+ */
+ JS_EXPORT size_t JSStringConvertCharactersToUTF8(const void* characters, size_t length, bool latin1, char* output);
+ 
++/*!
++@function
++@abstract Gets the bytes of an ArrayBuffer, a SharedArrayBuffer or a view without pinning them, so the buffer can still be transferred later.
++@result false if the value holds no bytes. The bytes stay valid while the value is alive and no JavaScript runs.
++*/
++JS_EXPORT bool JSValueGetBytes(JSContextRef ctx, JSValueRef value, void** bytes, size_t* length);
++
++/*!
++@function
++@abstract Makes a Uint8Array whose bytes the caller must fill, without zeroing them.
++@param bytes Receives the bytes, valid while the array is alive and no JavaScript runs.
++*/
++JS_EXPORT JSObjectRef JSObjectMakeUint8ArrayUninitialized(JSContextRef ctx, size_t length, void** bytes, JSValueRef* exception);
++
++/*!
++@function
++@abstract Takes what another VM needs to get the same object: the memory of an ArrayBuffer, which is detached, the shared memory of a SharedArrayBuffer or of a shared WebAssembly.Memory, or the code of a WebAssembly.Module.
++@result The contents, which any thread can use and must release. NULL for an empty, pinned or WebAssembly-owned ArrayBuffer, for a WebAssembly.Memory that is not shared, and for other values.
++*/
++JS_EXPORT void* JSObjectTakeContents(JSContextRef ctx, JSObjectRef object);
++
++/*!
++@function
++@abstract Gets the bytes of contents from JSObjectTakeContents. They stay valid until the contents are released.
++@param kind Receives 0 for the memory of an ArrayBuffer, 1 for the memory of a SharedArrayBuffer and 2 for contents without bytes.
++*/
++JS_EXPORT void* JSContentsGetBytes(void* contents, size_t* length, int* kind);
++
++/*!
++@function
++@abstract Makes the object of shared contents in this VM: a SharedArrayBuffer, a WebAssembly.Memory or a WebAssembly.Module. The contents stay valid, so every VM can make its own object.
++@result NULL for the memory of an ArrayBuffer, which has one owner.
++*/
++JS_EXPORT JSObjectRef JSObjectMakeWithContents(JSContextRef ctx, void* contents);
++
++/*!
++@function
++@abstract Releases contents from JSObjectTakeContents, on any thread.
++*/
++JS_EXPORT void JSContentsRelease(void* contents);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.
+diff --git a/Source/JavaScriptCore/API/JSTypedArray.cpp b/Source/JavaScriptCore/API/JSTypedArray.cpp
+--- a/Source/JavaScriptCore/API/JSTypedArray.cpp
++++ b/Source/JavaScriptCore/API/JSTypedArray.cpp
+@@ -26,6 +26,7 @@
+ 
+ #include "config.h"
+ #include "JSTypedArray.h"
++#include "JSContextRefPrivate.h"
+ 
+ #include "APICast.h"
+ #include "APIUtils.h"
+@@ -35,6 +36,13 @@
+ #include "JSGenericTypedArrayViewInlines.h"
+ #include "JSTypedArrays.h"
+ #include "TypedArrayController.h"
++
++#if ENABLE(WEBASSEMBLY)
++#include "JSWebAssemblyMemory.h"
++#include "JSWebAssemblyModule.h"
++#include "WasmMemory.h"
++#include "WasmModule.h"
++#endif
+ #include <wtf/RefPtr.h>
+ 
+ #if PLATFORM(IOS) || PLATFORM(VISION)
+@@ -382,3 +390,118 @@ size_t JSObjectGetArrayBufferByteLength(JSContextRef ctx, JSObjectRef objectRef,
+ }
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++bool JSValueGetBytes(JSContextRef ctx, JSValueRef value, void** bytes, size_t* length)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject);
++    JSValue jsValue = toJS(globalObject, value);
++    if (!jsValue.isCell())
++        return false;
++    if (auto* view = dynamicDowncast<JSArrayBufferView>(jsValue.asCell())) {
++        *bytes = view->vector();
++        *length = view->isOutOfBounds() ? 0 : view->byteLength();
++        return true;
++    }
++    if (auto* buffer = dynamicDowncast<JSArrayBuffer>(jsValue.asCell())) {
++        *bytes = buffer->impl()->data();
++        *length = buffer->impl()->byteLength();
++        return true;
++    }
++    return false;
++}
++
++JSObjectRef JSObjectMakeUint8ArrayUninitialized(JSContextRef ctx, size_t length, void** bytes, JSValueRef* exception)
++{
++    JSLockHolder locker(toJS(ctx));
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
++    auto* array = JSUint8Array::createUninitialized(globalObject, globalObject->typedArrayStructure(TypeUint8, false), length);
++    if (handleExceptionIfNeeded(scope, ctx, exception) == ExceptionStatus::DidThrow || !array)
++        return nullptr;
++    *bytes = array->typedVector();
++    return toRef(array);
++}
++
++struct TakenContents {
++    ArrayBufferContents buffer;
++#if ENABLE(WEBASSEMBLY)
++    RefPtr<SharedArrayBufferContents> memory;
++    RefPtr<Wasm::Module> module;
++    bool memory64 { false };
++#endif
++};
++
++void* JSObjectTakeContents(JSContextRef ctx, JSObjectRef objectRef)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    JSObject* object = toJS(objectRef);
++    auto contents = std::unique_ptr<TakenContents>(new TakenContents);
++    if (auto* jsBuffer = dynamicDowncast<JSArrayBuffer>(object)) {
++        RefPtr buffer = jsBuffer->impl();
++        // transferTo copies a buffer that it can't detach, and the caller expects a move.
++        if (!buffer || (!buffer->isShared() && !buffer->isDetachable()) || !buffer->transferTo(vm, contents->buffer))
++            return nullptr;
++        return contents.release();
++    }
++#if ENABLE(WEBASSEMBLY)
++    if (auto* memory = dynamicDowncast<JSWebAssemblyMemory>(object)) {
++        if (memory->memory().sharingMode() != MemorySharingMode::Shared || !memory->memory().shared())
++            return nullptr;
++        contents->memory = memory->memory().shared();
++        contents->memory64 = memory->memory().addressType().is64Bit();
++        return contents.release();
++    }
++    if (auto* module = dynamicDowncast<JSWebAssemblyModule>(object)) {
++        contents->module = &module->module();
++        return contents.release();
++    }
++#endif
++    return nullptr;
++}
++
++void* JSContentsGetBytes(void* pointer, size_t* length, int* kind)
++{
++    auto* contents = static_cast<TakenContents*>(pointer);
++    if (!contents->buffer) {
++        *length = 0;
++        *kind = 2;
++        return nullptr;
++    }
++    *length = contents->buffer.sizeInBytes();
++    *kind = contents->buffer.isShared();
++    return contents->buffer.data();
++}
++
++JSObjectRef JSObjectMakeWithContents(JSContextRef ctx, void* pointer)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    auto* contents = static_cast<TakenContents*>(pointer);
++    if (contents->buffer.isShared()) {
++        ArrayBufferContents shared;
++        contents->buffer.shareWith(shared);
++        auto buffer = ArrayBuffer::create(WTF::move(shared));
++        return toRef(JSArrayBuffer::create(vm, globalObject->arrayBufferStructure(ArrayBufferSharingMode::Shared), WTF::move(buffer)));
++    }
++#if ENABLE(WEBASSEMBLY)
++    if (contents->module)
++        return toRef(JSWebAssemblyModule::create(vm, globalObject->webAssemblyModuleStructure(), Ref { *contents->module }));
++    if (contents->memory && contents->memory->memoryHandle()) {
++        JSWebAssemblyMemory* result = JSWebAssemblyMemory::create(vm, globalObject->webAssemblyMemoryStructure());
++        auto handler = [&vm, result](Wasm::Memory::GrowSuccess, PageCount oldPageCount, PageCount newPageCount) { result->growSuccessCallback(vm, oldPageCount, newPageCount); };
++        result->adopt(Wasm::Memory::create(Ref { *contents->memory }, Wasm::AddressType { contents->memory64 }, WTF::move(handler)));
++        return toRef(result);
++    }
++#endif
++    return nullptr;
++}
++
++void JSContentsRelease(void* contents)
++{
++    delete static_cast<TakenContents*>(contents);
++}

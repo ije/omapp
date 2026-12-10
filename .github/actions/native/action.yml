@@ -31,7 +31,7 @@ runs:
       id: jsc
       with:
         path: target/bun-jsc/*-*/*.*
-        key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.aot == 'true' && format('aot-{0}', hashFiles('scripts/build-jsc.sh', 'scripts/jsc*', 'scripts/aot-front-end/**')) || hashFiles('scripts/build-jsc.sh', 'scripts/jsc.patch', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
+        key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.aot == 'true' && format('aot-{0}', hashFiles('scripts/build-jsc.sh', 'scripts/jsc*', 'scripts/jsc-patches/**', 'scripts/aot-front-end/**')) || hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
     - if: steps.jsc.outputs.cache-hit != 'true' && runner.os == 'Windows'
       uses: ilammy/msvc-dev-cmd@v1
       with:

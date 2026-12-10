@@ -1,0 +1,204 @@
+diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp b/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
+--- a/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
++++ b/Source/JavaScriptCore/API/JSAPIGlobalObject.cpp
+@@ -28,6 +28,22 @@
+ 
+ #include "GlobalObjectMethodTable.h"
+ #include "JSCellInlines.h"
++#if !JSC_OBJC_API_ENABLED
++#include "CallFrameInlines.h"
++#include "Completion.h"
++#include "Error.h"
++#include "IdentifierInlines.h"
++#include "JSModuleLoader.h"
++#include "JSNativeStdFunction.h"
++#include "JSObjectInlines.h"
++#include "JSPromise.h"
++#include "JSSourceCode.h"
++#include "MicrotaskQueue.h"
++#include "ObjectConstructor.h"
++#include "SourceOrigin.h"
++#include <wtf/URL.h>
++#include <wtf/text/MakeString.h>
++#endif
+ #include "StructureCreateInlines.h"
+ #include "TopExceptionScope.h"
+ 
+@@ -45,10 +61,10 @@ const GlobalObjectMethodTable* JSAPIGlobalObject::globalObjectMethodTable()
+         &javaScriptRuntimeFlags,
+         &shouldInterruptScriptBeforeTimeout,
+         nullptr, // moduleTypeIsAllowed
+-        nullptr, // moduleLoaderImportModule
+-        nullptr, // moduleLoaderResolve
+-        nullptr, // moduleLoaderFetch
+-        nullptr, // moduleLoaderCreateImportMetaProperties
++        &moduleLoaderImportModule,
++        &moduleLoaderResolve,
++        &moduleLoaderFetch,
++        &moduleLoaderCreateImportMetaProperties,
+         nullptr, // moduleLoaderEvaluate
+         &promiseRejectionTracker,
+         &reportUncaughtExceptionAtEventLoop,
+@@ -95,8 +111,109 @@ void JSAPIGlobalObject::promiseRejectionTracker(JSGlobalObject* globalObject, JS
+         vm.queueMicrotask(QueuedTask { nullptr, InternalMicrotask::BunInvokeJobWithArguments, 0, globalObject, callback, promise, promise->result(), jsBoolean(true) });
+ }
+ 
++// Like browsers: absolute URLs stay, and "/", "./" and "../" resolve against the importing module's URL.
++Identifier JSAPIGlobalObject::moduleLoaderResolve(JSGlobalObject* globalObject, JSModuleLoader*, JSValue key, JSValue referrer, RefPtr<ScriptFetcher>, bool)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    String name = key.toWTFString(globalObject);
++    RETURN_IF_EXCEPTION(scope, { });
++    URL url { name };
++    if (!url.isValid()) {
++        URL base;
++        if (auto* string = dynamicDowncast<JSString>(referrer)) {
++            String value = string->value(globalObject);
++            RETURN_IF_EXCEPTION(scope, { });
++            base = URL { { }, value };
++        }
++        if (!name.startsWith('/') && !name.startsWith("./"_s) && !name.startsWith("../"_s)) {
++            throwVMError(globalObject, scope, createTypeError(globalObject, makeString("Cannot resolve module specifier \""_s, name, "\". Use a URL"_s)));
++            return { };
++        }
++        url = URL { base, name };
++        if (!base.isValid() || !url.isValid()) {
++            throwVMError(globalObject, scope, createTypeError(globalObject, makeString("Cannot resolve \""_s, name, "\" from \""_s, base.string(), "\""_s)));
++            return { };
++        }
++    }
++    return Identifier::fromString(vm, url.string());
++}
++
++JSPromise* JSAPIGlobalObject::moduleLoaderImportModule(JSGlobalObject* globalObject, JSModuleLoader*, JSString* specifierValue, RefPtr<ScriptFetchParameters> fetchParams, const SourceOrigin& sourceOrigin, bool deferred)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    auto reject = [&] {
++        auto* promise = JSPromise::create(vm, globalObject->promiseStructure());
++        return promise->rejectWithCaughtException(vm, scope);
++    };
++    auto specifier = specifierValue->value(globalObject);
++    RETURN_IF_EXCEPTION(scope, reject());
++    Identifier origin;
++    if (const String& string = sourceOrigin.string(); !string.isNull())
++        origin = Identifier::fromString(vm, string);
++    auto* result = importModule(globalObject, Identifier::fromString(vm, specifier), origin, WTF::move(fetchParams), nullptr, deferred);
++    RETURN_IF_EXCEPTION(scope, reject());
++    return result;
++}
++
++// Calls the loader function with (url, resolve, reject). resolve takes the module source as a string.
++JSPromise* JSAPIGlobalObject::moduleLoaderFetch(JSGlobalObject* globalObject, JSModuleLoader*, JSValue key, const String&, RefPtr<ScriptFetchParameters>, RefPtr<ScriptFetcher>)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    auto* promise = JSPromise::create(vm, globalObject->promiseStructure());
++    String url = key.toWTFString(globalObject);
++    RETURN_IF_EXCEPTION(scope, promise->rejectWithCaughtException(vm, scope));
++    JSObject* loader = uncheckedDowncast<JSAPIGlobalObject>(globalObject)->m_moduleLoader.get();
++    if (!loader) {
++        scope.release();
++        promise->reject(vm, createTypeError(globalObject, makeString("Cannot import "_s, url)));
++        return promise;
++    }
++    auto* resolve = JSNativeStdFunction::create(vm, globalObject, 1, "resolve"_s, [promise, url] (JSGlobalObject* globalObject, CallFrame* callFrame) {
++        VM& vm = globalObject->vm();
++        auto scope = DECLARE_THROW_SCOPE(vm);
++        String source = callFrame->argument(0).toWTFString(globalObject);
++        RETURN_IF_EXCEPTION(scope, encodedJSValue());
++        URL origin { { }, url };
++        promise->resolve(globalObject, vm, JSSourceCode::create(vm, makeSource(source, SourceOrigin { origin }, SourceTaintedOrigin::Untainted, url, TextPosition(), SourceProviderSourceType::Module)));
++        return encodedJSUndefined();
++    }, promise);
++    auto* reject = JSNativeStdFunction::create(vm, globalObject, 1, "reject"_s, [promise] (JSGlobalObject* globalObject, CallFrame* callFrame) {
++        promise->reject(globalObject->vm(), callFrame->argument(0));
++        return encodedJSUndefined();
++    }, promise);
++    auto callData = JSC::getCallData(loader);
++    MarkedArgumentBuffer arguments;
++    arguments.append(key);
++    arguments.append(resolve);
++    arguments.append(reject);
++    call(globalObject, loader, callData, jsUndefined(), arguments);
++    RETURN_IF_EXCEPTION(scope, promise->rejectWithCaughtException(vm, scope));
++    return promise;
++}
++
++JSObject* JSAPIGlobalObject::moduleLoaderCreateImportMetaProperties(JSGlobalObject* globalObject, JSModuleLoader*, JSValue key, JSModuleRecord*, RefPtr<ScriptFetcher>)
++{
++    VM& vm = globalObject->vm();
++    JSObject* meta = constructEmptyObject(vm, globalObject->nullPrototypeObjectStructure());
++    meta->putDirect(vm, Identifier::fromString(vm, "url"_s), key);
++    return meta;
++}
++
+ #endif
+ 
++template<typename Visitor>
++void JSAPIGlobalObject::visitChildrenImpl(JSCell* cell, Visitor& visitor)
++{
++    auto* thisObject = uncheckedDowncast<JSAPIGlobalObject>(cell);
++    Base::visitChildren(thisObject, visitor);
++    visitor.append(thisObject->m_moduleLoader);
++}
++
++DEFINE_VISIT_CHILDREN(JSAPIGlobalObject);
++
+ JSAPIGlobalObject::JSAPIGlobalObject(VM& vm, Structure* structure)
+     : Base(vm, structure, globalObjectMethodTable())
+ {
+diff --git a/Source/JavaScriptCore/API/JSAPIGlobalObject.h b/Source/JavaScriptCore/API/JSAPIGlobalObject.h
+--- a/Source/JavaScriptCore/API/JSAPIGlobalObject.h
++++ b/Source/JavaScriptCore/API/JSAPIGlobalObject.h
+@@ -58,7 +58,13 @@ public:
+ 
+     JSValue loadAndEvaluateJSScriptModule(const JSLockHolder&, JSScript *);
+ 
++    void setModuleLoader(VM& vm, JSObject* loader) { m_moduleLoader.setMayBeNull(vm, this, loader); }
++
++    DECLARE_VISIT_CHILDREN;
++
+ private:
++    WriteBarrier<JSObject> m_moduleLoader;
++
+     static const GlobalObjectMethodTable* globalObjectMethodTable();
+     JSAPIGlobalObject(VM&, Structure*);
+ 
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -85,6 +85,14 @@ void JSContextGroupRelease(JSContextGroupRef group)
+     vm.derefSuppressingSaferCPPChecking();
+ }
+ 
++void JSGlobalContextSetModuleLoader(JSGlobalContextRef ctx, JSObjectRef loader)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    uncheckedDowncast<JSAPIGlobalObject>(globalObject)->setModuleLoader(vm, toJS(loader));
++}
++
+ static bool internalScriptTimeoutCallback(JSGlobalObject* globalObject, void* callbackPtr, void* callbackData)
+ {
+     JSShouldTerminateCallback callback = reinterpret_cast<JSShouldTerminateCallback>(callbackPtr);
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -69,6 +69,14 @@ JS_EXPORT JSStringRef JSContextCreateBacktrace(JSContextRef ctx, unsigned maxSta
+ typedef bool
+ (*JSShouldTerminateCallback) (JSContextRef ctx, void* context);
+ 
++/*!
++@function
++@abstract Loads ES modules for import() and import statements in a context made without a global object class.
++@param ctx The JSGlobalContext.
++@param loader A function called with (url, resolve, reject) for each module. Call resolve with the module source as a string.
++*/
++JS_EXPORT void JSGlobalContextSetModuleLoader(JSGlobalContextRef ctx, JSObjectRef loader);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.

@@ -119,11 +119,21 @@ fi
 
 git -C "$source_dir" sparse-checkout set "${sparse[@]}"
 
-patch=$root/scripts/jsc.patch
-# Bun removes C API locks. Keep this patch when updating the pinned source.
-if ! git -C "$source_dir" apply --reverse --check "$patch" 2>/dev/null; then
-  git -C "$source_dir" apply "$patch"
-fi
+# Apply the series in jsc-patches to a separate index, and write only the files that differ from it. So a checkout
+# with an older series gets the new one, and the other files keep their times for an incremental build.
+patches=("$root"/scripts/jsc-patches/*.patch)
+paths=$({
+  git -C "$source_dir" diff --name-only
+  git -C "$source_dir" apply --numstat "${patches[@]}" | cut -f3
+} | LC_ALL=C sort -u)
+# Relative to the checkout: Git for Windows does not read a POSIX path of Git Bash here.
+expected=.git/omapp-patches.index
+rm -f "$source_dir/$expected"
+git -C "$source_dir" ls-tree HEAD -- $paths | GIT_INDEX_FILE=$expected git -C "$source_dir" update-index --index-info
+GIT_INDEX_FILE=$expected git -C "$source_dir" apply --cached "${patches[@]}"
+changed=$(GIT_INDEX_FILE=$expected git -C "$source_dir" diff --name-only -- $paths)
+[[ -z $changed ]] || GIT_INDEX_FILE=$expected git -C "$source_dir" checkout-index -f -- $changed
+rm -f "$source_dir/$expected"
 
 options=(
   -DPORT=JSCOnly
@@ -249,13 +259,10 @@ if ((aot)); then
     git -C "$bun_source" remote add origin https://github.com/oven-sh/bun.git
   fi
   git -C "$bun_source" sparse-checkout set --cone src scripts packages completions patches docs/lint test/aot/native
-  if ! git -C "$bun_source" rev-parse -q --verify HEAD >/dev/null; then
+  if [[ $(git -C "$bun_source" rev-parse -q --verify HEAD || true) != "$bun_revision" ]]; then
     git -C "$bun_source" fetch --depth 1 origin "$bun_revision"
-    git -C "$bun_source" checkout --detach FETCH_HEAD
-  fi
-  if [[ $(git -C "$bun_source" rev-parse HEAD) != "$bun_revision" ]]; then
-    printf '%s must be at %s\n' "$bun_source" "$bun_revision" >&2
-    exit 1
+    # jsc-aot-front-end.ts changes Cargo.toml and Cargo.lock and adds src/omapp_aot. It does that again below.
+    git -C "$bun_source" checkout -q --force --detach FETCH_HEAD
   fi
   # Both builds need identical sources, options and Bun built-in tables: AOT code embeds field offsets and
   # built-in IDs. These builds are separate from the runtime library above.
@@ -277,7 +284,7 @@ if ((aot)); then
     [[ $system == linux ]] && aot_options+=("-DCMAKE_C_COMPILER_LAUNCHER=$size_launcher" "-DCMAKE_CXX_COMPILER_LAUNCHER=$size_launcher")
     if ((runtime)); then
       build=$output/build-aot
-      # The runtime drops the inspector and keeps the compiler's field offsets with the padding in jsc.patch.
+      # The runtime drops the inspector and keeps the compiler's field offsets with the padding in jsc-patches.
       # macOS links the static archives by hand. Linux uses the shared library CMake already links.
       if [[ $system == macos ]]; then
         aot_options+=(-DENABLE_STATIC_JSC=ON -DENABLE_REMOTE_INSPECTOR=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DOMAPP_JSC_AOT_RUNTIME=ON)

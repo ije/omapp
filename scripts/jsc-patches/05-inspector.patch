@@ -1,0 +1,131 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -43,7 +43,9 @@
+ #include <wtf/text/StringBuilder.h>
+ 
+ #if ENABLE(REMOTE_INSPECTOR)
++#include "InspectorFrontendChannel.h"
+ #include "JSGlobalObjectDebuggable.h"
++#include "JSGlobalObjectDebugger.h"
+ #include "JSGlobalObjectInspectorController.h"
+ #include "JSRemoteInspector.h"
+ #endif
+@@ -298,6 +300,67 @@ void JSGlobalContextSetInspectable(JSGlobalContextRef ctx, bool inspectable)
+     globalObject->setInspectable(inspectable);
+ }
+ 
++#if ENABLE(REMOTE_INSPECTOR)
++namespace {
++
++class JSAPIInspectorChannel final : public Inspector::FrontendChannel {
++public:
++    JSAPIInspectorChannel(JSInspectorMessageCallback callback, void* data)
++        : m_callback(callback)
++        , m_data(data)
++    {
++    }
++
++    ConnectionType connectionType() const final { return ConnectionType::Local; }
++
++    void sendMessageToFrontend(const String& message) final
++    {
++        auto utf8 = makeUTF8CString(message);
++        m_callback(m_data, reinterpret_cast<const char*>(utf8.data()), utf8.length());
++    }
++
++private:
++    JSInspectorMessageCallback m_callback;
++    void* m_data;
++};
++
++JSInspectorPauseCallback apiInspectorPauseCallback;
++
++}
++
++void* JSGlobalContextConnectInspector(JSGlobalContextRef ctx, JSInspectorMessageCallback message, JSInspectorPauseCallback pause, void* data)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject->vm());
++    apiInspectorPauseCallback = pause;
++    auto* channel = new JSAPIInspectorChannel(message, data);
++    globalObject->inspectorController().connectFrontend(*channel, false, false);
++    return channel;
++}
++
++void JSGlobalContextDispatchInspectorMessage(JSGlobalContextRef ctx, const char* message, size_t length)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject->vm());
++    globalObject->inspectorController().dispatchMessageFromFrontend(String::fromUTF8(std::span { message, length }));
++    // The debugger exists once Debugger.enable ran. Without this callback a pause would wait on a run loop that never cycles.
++    if (auto* debugger = globalObject->debugger()) {
++        static_cast<Inspector::JSGlobalObjectDebugger*>(debugger)->runWhilePausedCallback = [](JSGlobalObject& globalObject, bool& done) {
++            apiInspectorPauseCallback(toGlobalRef(&globalObject), &done);
++        };
++    }
++}
++
++void JSGlobalContextDisconnectInspector(JSGlobalContextRef ctx, void* connection)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject->vm());
++    auto* channel = static_cast<JSAPIInspectorChannel*>(connection);
++    globalObject->inspectorController().disconnectFrontend(*channel);
++    delete channel;
++}
++#endif
++
+ void JSGlobalContextSetUnhandledRejectionCallback(JSGlobalContextRef ctx, JSObjectRef function, JSValueRef* exception)
+ {
+     if (!ctx) {
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -91,6 +91,32 @@ JS_EXPORT void JSGlobalContextDrainMicrotasks(JSContextRef ctx);
+ */
+ JS_EXPORT void JSGlobalContextSetModuleLoader(JSGlobalContextRef ctx, JSObjectRef loader);
+ 
++typedef void (*JSInspectorMessageCallback)(void* data, const char* message, size_t length);
++typedef void (*JSInspectorPauseCallback)(JSGlobalContextRef ctx, bool* done);
++
++/*!
++@function
++@abstract Connects a Web Inspector protocol frontend to a context. Call the other inspector functions on the context's thread.
++@param ctx The JSGlobalContext to inspect.
++@param message Receives every protocol response and event as UTF-8 JSON.
++@param pause Runs while the debugger is paused. It must dispatch messages until done is true.
++@param data Passed to message.
++@result The connection, for JSGlobalContextDisconnectInspector.
++*/
++JS_EXPORT void* JSGlobalContextConnectInspector(JSGlobalContextRef ctx, JSInspectorMessageCallback message, JSInspectorPauseCallback pause, void* data);
++
++/*!
++@function
++@abstract Sends a UTF-8 JSON protocol message to the context's inspector.
++*/
++JS_EXPORT void JSGlobalContextDispatchInspectorMessage(JSGlobalContextRef ctx, const char* message, size_t length);
++
++/*!
++@function
++@abstract Disconnects and frees a connection from JSGlobalContextConnectInspector. Call it before the context is released.
++*/
++JS_EXPORT void JSGlobalContextDisconnectInspector(JSGlobalContextRef ctx, void* connection);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.
+diff --git a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp b/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
+--- a/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
++++ b/Source/JavaScriptCore/inspector/InspectorAgentRegistry.cpp
+@@ -39,6 +39,10 @@ AgentRegistry::~AgentRegistry()
+     // make it difficult to establish a correct destruction order for all agents.
+     for (auto& agent : m_agents)
+         agent->discardAgent();
++
++    // Agents keep CheckedPtrs to agents made before them, like the debugger agent to the console agent.
++    while (!m_agents.isEmpty())
++        m_agents.removeLast();
+ }
+ 
+ void AgentRegistry::append(UniqueRef<InspectorAgentBase>&& agent)

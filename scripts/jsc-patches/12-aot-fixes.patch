@@ -1,0 +1,72 @@
+diff --git a/Source/JavaScriptCore/aot/image/AOTFunctionSources.cpp b/Source/JavaScriptCore/aot/image/AOTFunctionSources.cpp
+--- a/Source/JavaScriptCore/aot/image/AOTFunctionSources.cpp
++++ b/Source/JavaScriptCore/aot/image/AOTFunctionSources.cpp
+@@ -156,7 +156,8 @@ static Vector<ClosureFunctionWithSource> collectClosureFunctionsWithSource(const
+     const FunctionNumbers& numbers = encoder.numbers.functions();
+     return collectInParallel<ClosureFunctionWithSource>(encoder.build.parallelLoops(), static_cast<unsigned>(program.functions.size()), [&](unsigned index, Vector<ClosureFunctionWithSource>& functions) {
+         const Typed::Function& function = program.functions[index];
+-        if (function.sourceRange.start >= function.sourceRange.end || !shouldEmbedFunctionSource(program, function))
++        // omapp gives no source for its runtime scripts: their functions show `[native code]`, like Node's built-ins.
++        if (function.sourceRange.start >= function.sourceRange.end || !shouldEmbedFunctionSource(program, function) || !functionSourceSizes[function.module.index()])
+             return;
+         FunctionID id(index);
+         std::optional<FunctionID> closureEntry = encoder.findEntrypoint(id);
+@@ -374,7 +375,9 @@ static void collectModuleQuotedSources(const TableEncoder& encoder, const Quoted
+             encoder.fail("QuotedSourceOutOfBounds"_s, ModuleID(index));
+             continue;
+         }
+-        if (!isReportable[text])
++        // omapp keeps quoted texts of up to 1 KB. Longer ones, mostly calls with JSON or Wasm in their arguments,
++        // took 4.4 MB of DiffsHub's image. Errors there quote a shorter form, like `f()` for a call.
++        if (!isReportable[text] || quoted.end - quoted.start > 1024)
+             continue;
+         uint64_t location = locations[text];
+         result.quoted.append({ static_cast<uint32_t>(location >> 32), static_cast<uint32_t>(location), quoted.start, quoted.end });
+diff --git a/Source/JavaScriptCore/aot/runtime/AOTBuiltinCells.cpp b/Source/JavaScriptCore/aot/runtime/AOTBuiltinCells.cpp
+--- a/Source/JavaScriptCore/aot/runtime/AOTBuiltinCells.cpp
++++ b/Source/JavaScriptCore/aot/runtime/AOTBuiltinCells.cpp
+@@ -370,10 +370,7 @@ static JSFunction* makeFunctionOfMissingHost(JSGlobalObject* realm, const Builti
+ {
+     if (key.kind() != BuiltinCellKey::Kind::Object || BuiltinBindings::provides(table.at(key.builtin()).origin))
+         return nullptr;
+-    bool hasFunctionOfCompiler = std::ranges::any_of(table.overloadSummariesOf(key.builtin()), [](const BuiltinOverloadSummary& overload) {
+-        return overload.kind == BuiltinImplementationKind::Compiled || overload.kind == BuiltinImplementationKind::Inline;
+-    });
+-    if (!hasFunctionOfCompiler)
++    if (table.overloadSummariesOf(key.builtin()).empty())
+         return nullptr;
+     VM& vm = realm->vm();
+     return JSFunction::create(vm, realm, 0, table.identifierOf(vm, table.at(key.builtin()).name).string(), exitForFunctionOfMissingHost, ImplementationVisibility::Public);
+diff --git a/Source/JavaScriptCore/aot/runtime/AOTModuleInstances.cpp b/Source/JavaScriptCore/aot/runtime/AOTModuleInstances.cpp
+--- a/Source/JavaScriptCore/aot/runtime/AOTModuleInstances.cpp
++++ b/Source/JavaScriptCore/aot/runtime/AOTModuleInstances.cpp
+@@ -874,7 +874,7 @@ auto Modules::findMockForField(ModuleID module, unsigned index, Environment* ins
+         if (passed.size() > m_table.size()) [[unlikely]]
+             break;
+         if (ModuleNamespace* word = link ? mockWord(*link, instance) : nullptr) {
+-            found = { word, reexported->importName, m_table.exports(module)[index].isFromStarExport };
++            found = { word, reexported->importName, static_cast<bool>(m_table.exports(module)[index].isFromStarExport) };
+             break;
+         }
+         std::optional<unsigned> next = hasNoLinks || link->hasLink ? m_table.findExport(named, identifier(reexported->importName).impl()) : std::nullopt;
+@@ -1036,7 +1036,7 @@ auto Modules::resolveVariable(ModuleID module, unsigned index, Environment* inst
+         passed.append({ instance, index });
+         resolved.isFollowed = true;
+         if (ModuleNamespace* word = mockWord(*link, instance)) {
+-            resolved = { true, word, reexported->importName, m_table.exports(module)[index].isFromStarExport };
++            resolved = { true, word, reexported->importName, static_cast<bool>(m_table.exports(module)[index].isFromStarExport) };
+             break;
+         }
+         std::optional<unsigned> next = m_table.findExport(link->targetModule(), identifier(reexported->importName).impl());
+diff --git a/Source/JavaScriptCore/aot/runtime/AOTModules.cpp b/Source/JavaScriptCore/aot/runtime/AOTModules.cpp
+--- a/Source/JavaScriptCore/aot/runtime/AOTModules.cpp
++++ b/Source/JavaScriptCore/aot/runtime/AOTModules.cpp
+@@ -11674,7 +11674,7 @@ auto ModuleRecord::resolveOwnExport(JSGlobalObject* globalObject, const Identifi
+         return absent;
+     auto follow = [&](AbstractModuleRecord* record, const Identifier& name) {
+         auto* compiled = dynamicDowncast<ModuleRecord>(record);
+-        statement = { record, name, compiled && compiled->resolvesPerReexporter() ? this : nullptr, entry->isFromStarExport };
++        statement = { record, name, compiled && compiled->resolvesPerReexporter() ? this : nullptr, static_cast<bool>(entry->isFromStarExport) };
+         return Resolution::notFound();
+     };
+     auto mockOfModule = keepsToModule() ? Modules::MockMode::Bypass : Modules::MockMode::Use;

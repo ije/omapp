@@ -417,7 +417,7 @@ impl JavaScriptCore {
         let path = library_path(&std::env::current_exe()?, std::env::consts::OS)?;
         let library = unsafe { open_library(&path) }
           .with_context(|| format!("Cannot load Bun JavaScriptCore from {}", path.display()))?;
-        // The newest function of jsc.patch.
+        // The newest function of scripts/jsc-patches.
         ensure!(
           unsafe { library.get::<Ptr>(b"JSContextGroupCreateWithAsyncWait\0") }.is_ok(),
           "{} is older than this runtime. Run bash scripts/build-jsc.sh",

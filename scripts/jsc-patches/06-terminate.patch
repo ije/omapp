@@ -1,0 +1,32 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -129,6 +129,12 @@ void JSContextGroupSetExecutionTimeLimit(JSContextGroupRef group, double limit,
+         watchdog->setTimeLimit(Seconds { limit });
+ }
+ 
++// No lock: the thread of the group holds it while its script runs or waits.
++void JSContextGroupTerminate(JSContextGroupRef group)
++{
++    toJS(group)->notifyNeedTermination();
++}
++
+ void JSContextGroupClearExecutionTimeLimit(JSContextGroupRef group)
+ {
+     VM& vm = *toJS(group);
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -76,6 +76,12 @@ typedef bool
+ */
+ JS_EXPORT void JSContextGroupShrinkFootprint(JSContextGroupRef group);
+ 
++/*!
++@function
++@abstract Stops the script of a context group from any thread, also while it waits in Atomics.wait.
++*/
++JS_EXPORT void JSContextGroupTerminate(JSContextGroupRef group);
++
+ /*!
+ @function
+ @abstract Runs the queued microtasks, and those they queue, now. A host function can call it between two tasks of its own.

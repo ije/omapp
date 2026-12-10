@@ -1,0 +1,151 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -140,6 +140,44 @@ JS_EXPORT void JSGlobalContextDispatchInspectorMessage(JSGlobalContextRef ctx, c
+ */
+ JS_EXPORT void JSGlobalContextDisconnectInspector(JSGlobalContextRef ctx, void* connection);
+ 
++/*!
++@function
++@abstract Gets the characters of a string value without copying them. A rope is joined first.
++@param length Receives the length in code units.
++@param latin1 Receives true for 8-bit Latin-1 characters, false for UTF-16.
++@result The characters, or NULL if the value is not a string. They stay valid while the value is alive and no JavaScript runs.
++*/
++JS_EXPORT const void* JSValueGetStringCharacters(JSContextRef ctx, JSValueRef value, size_t* length, bool* latin1);
++
++/*!
++@function
++@abstract Makes a string value from Latin-1 characters, with one copy.
++@result The string, or NULL if it is too long.
++*/
++JS_EXPORT JSValueRef JSValueMakeStringLatin1(JSContextRef ctx, const unsigned char* characters, size_t length);
++
++/*!
++@function
++@abstract Makes a string value from UTF-16 code units, with one copy.
++@result The string, or NULL if it is too long.
++*/
++JS_EXPORT JSValueRef JSValueMakeStringUTF16(JSContextRef ctx, const unsigned short* characters, size_t length);
++
++/*!
++@function
++@abstract Makes a string value from UTF-8 bytes. Invalid sequences become U+FFFD. ASCII is copied once into an 8-bit string.
++@result The string, or NULL if it is too long.
++*/
++JS_EXPORT JSValueRef JSValueMakeStringUTF8(JSContextRef ctx, const char* bytes, size_t length);
++
++/*!
++@function
++@abstract Converts Latin-1 characters or UTF-16 code units to UTF-8 with SIMD.
++@param output Must have room for the whole UTF-8 text. Without it, the function returns the size of the text in UTF-8, counting 2 bytes for a lone surrogate.
++@result The bytes written, or 0 if the UTF-16 has a lone surrogate.
++*/
++JS_EXPORT size_t JSStringConvertCharactersToUTF8(const void* characters, size_t length, bool latin1, char* output);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.
+diff --git a/Source/JavaScriptCore/API/JSValueRef.cpp b/Source/JavaScriptCore/API/JSValueRef.cpp
+--- a/Source/JavaScriptCore/API/JSValueRef.cpp
++++ b/Source/JavaScriptCore/API/JSValueRef.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "config.h"
+ #include "JSValueRef.h"
++#include "JSContextRefPrivate.h"
+ 
+ #include "APICast.h"
+ #include "APIUtils.h"
+@@ -37,6 +38,7 @@
+ #include "LiteralParser.h"
+ #include "Protect.h"
+ #include <wtf/Assertions.h>
++#include <wtf/SIMDUTF.h>
+ #include <wtf/text/WTFString.h>
+ 
+ #if PLATFORM(MAC)
+@@ -816,4 +818,81 @@ void JSValueUnprotect(JSContextRef ctx, JSValueRef value)
+ 
+     JSValue jsValue = toJSForGC(globalObject, value);
+     gcUnprotect(jsValue);
+-}
+\ No newline at end of file
++}
++const void* JSValueGetStringCharacters(JSContextRef ctx, JSValueRef value, size_t* length, bool* latin1)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
++
++    JSValue jsValue = toJS(globalObject, value);
++    if (!jsValue.isString())
++        return nullptr;
++    const String& string = asString(jsValue)->value(globalObject).data;
++    if (handleExceptionIfNeeded(scope, ctx, nullptr) == ExceptionStatus::DidThrow)
++        return nullptr;
++    *length = string.length();
++    *latin1 = string.is8Bit() || string.isEmpty();
++    if (string.isEmpty())
++        return "";
++    return string.is8Bit() ? static_cast<const void*>(string.span8().data()) : static_cast<const void*>(string.span16().data());
++}
++
++JSValueRef JSValueMakeStringLatin1(JSContextRef ctx, const unsigned char* characters, size_t length)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    if (length > JSString::MaxLength)
++        return nullptr;
++    if (!length)
++        return toRef(globalObject, jsEmptyString(vm));
++    return toRef(globalObject, jsString(vm, String(unsafeMakeSpan(byteCast<Latin1Character>(characters), length))));
++}
++
++JSValueRef JSValueMakeStringUTF16(JSContextRef ctx, const unsigned short* characters, size_t length)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    if (length > JSString::MaxLength)
++        return nullptr;
++    if (!length)
++        return toRef(globalObject, jsEmptyString(vm));
++    return toRef(globalObject, jsString(vm, String(unsafeMakeSpan(reinterpret_cast<const char16_t*>(characters), length))));
++}
++
++JSValueRef JSValueMakeStringUTF8(JSContextRef ctx, const char* bytes, size_t length)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    if (length > JSString::MaxLength)
++        return nullptr;
++    if (!length)
++        return toRef(globalObject, jsEmptyString(vm));
++    if (simdutf::validate_ascii(bytes, length))
++        return toRef(globalObject, jsString(vm, String(unsafeMakeSpan(byteCast<Latin1Character>(bytes), length))));
++    String string;
++    if (simdutf::validate_utf8(bytes, length)) {
++        std::span<char16_t> characters;
++        if (auto impl = StringImpl::tryCreateUninitialized(simdutf::utf16_length_from_utf8(bytes, length), characters)) {
++            (void)simdutf::convert_valid_utf8_to_utf16le(bytes, length, characters.data());
++            string = WTF::move(impl);
++        }
++    } else
++        string = String::fromUTF8ReplacingInvalidSequences(unsafeMakeSpan(byteCast<char8_t>(bytes), length));
++    if (string.isNull())
++        return nullptr;
++    return toRef(globalObject, jsString(vm, WTF::move(string)));
++}
++
++size_t JSStringConvertCharactersToUTF8(const void* characters, size_t length, bool latin1, char* output)
++{
++    if (!output)
++        return latin1 ? simdutf::utf8_length_from_latin1(static_cast<const char*>(characters), length) : simdutf::utf8_length_from_utf16le(static_cast<const char16_t*>(characters), length);
++    if (latin1)
++        return simdutf::convert_latin1_to_utf8(static_cast<const char*>(characters), length, output);
++    return simdutf::convert_utf16le_to_utf8(static_cast<const char16_t*>(characters), length, output);
++}

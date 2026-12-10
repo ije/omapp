@@ -1,0 +1,307 @@
+diff --git a/Source/JavaScriptCore/API/APICallbackFunction.h b/Source/JavaScriptCore/API/APICallbackFunction.h
+--- a/Source/JavaScriptCore/API/APICallbackFunction.h
++++ b/Source/JavaScriptCore/API/APICallbackFunction.h
+@@ -65,10 +65,9 @@ EncodedJSValue APICallbackFunction::callImpl(JSGlobalObject* globalObject, CallF
+ 
+     JSValueRef exception = nullptr;
+     JSValueRef result;
+-    {
+-        JSLock::DropAllLocks dropAllLocks(globalObject);
+-        result = uncheckedDowncast<T>(toJS(functionRef))->functionCallback()(execRef, functionRef, thisObjRef, argumentsSpan.size(), argumentsSpanData, &exception);
+-    }
++    // The callback keeps the lock, so the API calls it makes only count it up. JSLockHolder switches atom tables
++    // when another VM of this thread calls back into this one.
++    result = uncheckedDowncast<T>(toJS(functionRef))->functionCallback()(execRef, functionRef, thisObjRef, argumentsSpan.size(), argumentsSpanData, &exception);
+     if (exception) {
+         throwException(globalObject, scope, toJS(globalObject, exception));
+         return JSValue::encode(jsUndefined());
+diff --git a/Source/JavaScriptCore/API/JSBase.cpp b/Source/JavaScriptCore/API/JSBase.cpp
+--- a/Source/JavaScriptCore/API/JSBase.cpp
++++ b/Source/JavaScriptCore/API/JSBase.cpp
+@@ -99,6 +99,7 @@ bool JSCheckScriptSyntax(JSContextRef ctx, JSStringRef script, JSStringRef sourc
+     }
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
+ 
+     startingLineNumber = std::max(1, startingLineNumber);
+ 
+@@ -133,7 +134,7 @@ void JSGarbageCollect(JSContextRef ctx)
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     vm.heap.reportAbandonedObjectGraph();
+ }
+@@ -146,7 +147,7 @@ void JSReportExtraMemoryCost(JSContextRef ctx, size_t size)
+     }
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     vm.heap.deprecatedReportExtraMemory(size);
+ }
+@@ -161,6 +162,7 @@ void JSSynchronousGarbageCollectForDebugging(JSContextRef ctx)
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
+ 
+     vm.heap.collectNow(Sync, CollectionScope::Full);
+ }
+@@ -172,6 +174,7 @@ void JSSynchronousEdenCollectForDebugging(JSContextRef ctx)
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
+ 
+     vm.heap.collectSync(CollectionScope::Eden);
+ }
+@@ -201,7 +204,7 @@ JSObjectRef JSGetMemoryUsageStatistics(JSContextRef ctx)
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     auto typeCounts = vm.heap.objectTypeCounts();
+     JSObject* objectTypeCounts = constructEmptyObject(globalObject);
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -166,7 +166,7 @@ JSGlobalContextRef JSGlobalContextRetain(JSGlobalContextRef ctx)
+ {
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     gcProtect(globalObject);
+     vm.refSuppressingSaferCPPChecking();
+@@ -177,7 +177,7 @@ void JSGlobalContextRelease(JSGlobalContextRef ctx)
+ {
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     bool protectCountIsZero = vm.heap.unprotect(globalObject);
+     if (protectCountIsZero)
+@@ -192,7 +192,7 @@ JSObjectRef JSContextGetGlobalObject(JSContextRef ctx)
+         return nullptr;
+     }
+     JSGlobalObject* globalObject = toJS(ctx);
+-
++    JSLockHolder locker(globalObject);
+ 
+     return toRef(uncheckedDowncast<JSObject>(JSValue(globalObject).toThis(globalObject, ECMAMode::sloppy())));
+ }
+@@ -214,7 +214,7 @@ JSGlobalContextRef JSContextGetGlobalContext(JSContextRef ctx)
+         return nullptr;
+     }
+     JSGlobalObject* globalObject = toJS(ctx);
+-
++    JSLockHolder locker(globalObject);
+ 
+     return toGlobalRef(globalObject);
+ }
+@@ -227,6 +227,7 @@ JSStringRef JSGlobalContextCopyName(JSGlobalContextRef ctx)
+     }
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject);
+ 
+     String name = globalObject->name();
+     if (name.isNull())
+@@ -243,6 +244,7 @@ void JSGlobalContextSetName(JSGlobalContextRef ctx, JSStringRef name)
+     }
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
++    JSLockHolder locker(globalObject);
+     globalObject->setName(name ? name->string() : String());
+ }
+ 
+@@ -283,7 +285,7 @@ void JSGlobalContextSetUnhandledRejectionCallback(JSGlobalContextRef ctx, JSObje
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+-
++    JSLockHolder locker(vm);
+ 
+     JSObject* object = toJS(function);
+     if (!object->isCallable()) {
+diff --git a/Source/JavaScriptCore/API/JSTypedArray.cpp b/Source/JavaScriptCore/API/JSTypedArray.cpp
+--- a/Source/JavaScriptCore/API/JSTypedArray.cpp
++++ b/Source/JavaScriptCore/API/JSTypedArray.cpp
+@@ -31,6 +31,7 @@
+ #include "APIUtils.h"
+ #include "ClassInfo.h"
+ #include "JSCInlines.h"
++#include "JSLock.h"
+ #include "JSGenericTypedArrayViewInlines.h"
+ #include "JSTypedArrays.h"
+ #include "TypedArrayController.h"
+@@ -137,6 +138,7 @@ static JSObject* createTypedArray(JSGlobalObject* globalObject, JSTypedArrayType
+ 
+ JSTypedArrayType JSValueGetTypedArrayType(JSContextRef ctx, JSValueRef valueRef, JSValueRef*)
+ {
++    JSLockHolder locker(toJS(ctx));
+ 
+     JSGlobalObject* globalObject = toJS(ctx);
+ 
+@@ -154,6 +156,7 @@ JSTypedArrayType JSValueGetTypedArrayType(JSContextRef ctx, JSValueRef valueRef,
+ 
+ JSObjectRef JSObjectMakeTypedArray(JSContextRef ctx, JSTypedArrayType arrayType, size_t length, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -172,6 +175,7 @@ JSObjectRef JSObjectMakeTypedArray(JSContextRef ctx, JSTypedArrayType arrayType,
+ 
+ JSObjectRef JSObjectMakeTypedArrayWithBytesNoCopy(JSContextRef ctx, JSTypedArrayType arrayType, void* bytes, size_t length, JSTypedArrayBytesDeallocator destructor, void* destructorContext, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -193,6 +197,7 @@ JSObjectRef JSObjectMakeTypedArrayWithBytesNoCopy(JSContextRef ctx, JSTypedArray
+ 
+ JSObjectRef JSObjectMakeTypedArrayWithArrayBuffer(JSContextRef ctx, JSTypedArrayType arrayType, JSObjectRef jsBufferRef, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -220,6 +225,7 @@ JSObjectRef JSObjectMakeTypedArrayWithArrayBuffer(JSContextRef ctx, JSTypedArray
+ 
+ JSObjectRef JSObjectMakeTypedArrayWithArrayBufferAndOffset(JSContextRef ctx, JSTypedArrayType arrayType, JSObjectRef jsBufferRef, size_t offset, size_t length, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -241,6 +247,7 @@ JSObjectRef JSObjectMakeTypedArrayWithArrayBufferAndOffset(JSContextRef ctx, JST
+ 
+ void* JSObjectGetTypedArrayBytesPtr(JSContextRef ctx, JSObjectRef objectRef, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+ 
+     JSObject* object = toJS(objectRef);
+@@ -256,8 +263,9 @@ void* JSObjectGetTypedArrayBytesPtr(JSContextRef ctx, JSObjectRef objectRef, JSV
+     return nullptr;
+ }
+ 
+-size_t JSObjectGetTypedArrayLength(JSContextRef, JSObjectRef objectRef, JSValueRef*)
++size_t JSObjectGetTypedArrayLength(JSContextRef ctx, JSObjectRef objectRef, JSValueRef*)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSObject* object = toJS(objectRef);
+ 
+     if (JSArrayBufferView* typedArray = dynamicDowncast<JSArrayBufferView>(object))
+@@ -266,8 +274,9 @@ size_t JSObjectGetTypedArrayLength(JSContextRef, JSObjectRef objectRef, JSValueR
+     return 0;
+ }
+ 
+-size_t JSObjectGetTypedArrayByteLength(JSContextRef, JSObjectRef objectRef, JSValueRef*)
++size_t JSObjectGetTypedArrayByteLength(JSContextRef ctx, JSObjectRef objectRef, JSValueRef*)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSObject* object = toJS(objectRef);
+ 
+     if (JSArrayBufferView* typedArray = dynamicDowncast<JSArrayBufferView>(object))
+@@ -276,8 +285,9 @@ size_t JSObjectGetTypedArrayByteLength(JSContextRef, JSObjectRef objectRef, JSVa
+     return 0;
+ }
+ 
+-size_t JSObjectGetTypedArrayByteOffset(JSContextRef, JSObjectRef objectRef, JSValueRef*)
++size_t JSObjectGetTypedArrayByteOffset(JSContextRef ctx, JSObjectRef objectRef, JSValueRef*)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSObject* object = toJS(objectRef);
+ 
+     if (JSArrayBufferView* typedArray = dynamicDowncast<JSArrayBufferView>(object))
+@@ -288,6 +298,7 @@ size_t JSObjectGetTypedArrayByteOffset(JSContextRef, JSObjectRef objectRef, JSVa
+ 
+ JSObjectRef JSObjectGetTypedArrayBuffer(JSContextRef ctx, JSObjectRef objectRef, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     auto &vm = globalObject->vm();
+     
+@@ -306,6 +317,7 @@ JSObjectRef JSObjectGetTypedArrayBuffer(JSContextRef ctx, JSObjectRef objectRef,
+ 
+ JSObjectRef JSObjectMakeArrayBufferWithBytesNoCopy(JSContextRef ctx, void* bytes, size_t byteLength, JSTypedArrayBytesDeallocator bytesDeallocator, void* deallocatorContext, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+@@ -324,6 +336,7 @@ JSObjectRef JSObjectMakeArrayBufferWithBytesNoCopy(JSContextRef ctx, void* bytes
+ 
+ void* JSObjectGetArrayBufferBytesPtr(JSContextRef ctx, JSObjectRef objectRef, JSValueRef* exception)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSGlobalObject* globalObject = toJS(ctx);
+     JSObject* object = toJS(objectRef);
+ 
+@@ -349,8 +362,9 @@ inline static bool isLinkedBeforeTypedArrayLengthQuirk()
+ inline static bool isLinkedBeforeTypedArrayLengthQuirk() { return false; }
+ #endif
+ 
+-size_t JSObjectGetArrayBufferByteLength(JSContextRef, JSObjectRef objectRef, JSValueRef*)
++size_t JSObjectGetArrayBufferByteLength(JSContextRef ctx, JSObjectRef objectRef, JSValueRef*)
+ {
++    JSLockHolder locker(toJS(ctx));
+     JSObject* object = toJS(objectRef);
+ 
+     if (!object) {
+diff --git a/Source/JavaScriptCore/runtime/JSLock.cpp b/Source/JavaScriptCore/runtime/JSLock.cpp
+--- a/Source/JavaScriptCore/runtime/JSLock.cpp
++++ b/Source/JavaScriptCore/runtime/JSLock.cpp
+@@ -53,16 +53,29 @@ JSLockHolder::JSLockHolder(VM* vm)
+ }
+ 
+ JSLockHolder::JSLockHolder(VM& vm)
+-    : m_vm(&vm)
+ {
++    // A callback keeps its VM's lock, so the API calls it makes find the lock held with the VM's atom table current
++    // and skip it: counting it up would change nothing, and the outermost holder keeps the VM alive.
++    auto& thread = Thread::currentSingleton();
++    if (thread.atomStringTable() == vm.atomStringTable() && vm.apiLock().currentThreadIsHoldingLock()) [[likely]]
++        return;
++    m_vm = &vm;
+     protect(m_vm->apiLock())->lock();
++    // Another VM of this thread can call back into this one, which then only counts the lock up. Its atom table
++    // must still be current, or names find no properties.
++    if (thread.atomStringTable() != m_vm->atomStringTable())
++        m_previousAtomStringTable = thread.setCurrentAtomStringTable(m_vm->atomStringTable());
+ }
+ 
+ JSLockHolder::~JSLockHolder()
+ {
++    if (!m_vm)
++        return;
+     RefPtr<JSLock> apiLock(&m_vm->apiLock());
+     m_vm = nullptr;
+     apiLock->unlock();
++    if (m_previousAtomStringTable)
++        Thread::currentSingleton().setCurrentAtomStringTable(m_previousAtomStringTable);
+ }
+ 
+ JSLock::JSLock(VM* vm)
+diff --git a/Source/JavaScriptCore/runtime/JSLock.h b/Source/JavaScriptCore/runtime/JSLock.h
+--- a/Source/JavaScriptCore/runtime/JSLock.h
++++ b/Source/JavaScriptCore/runtime/JSLock.h
+@@ -68,6 +68,7 @@ public:
+ 
+ private:
+     RefPtr<VM> m_vm;
++    AtomStringTable* m_previousAtomStringTable { nullptr };
+ };
+ 
+ class JSLock : public ThreadSafeRefCounted<JSLock> {
