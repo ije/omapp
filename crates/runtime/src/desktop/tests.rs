@@ -162,7 +162,7 @@ fn loads_return_promises_and_failures_never_quit() {
   );
   eval(
     &desktop,
-    "globalThis.results = []; for (const code of ['document.title', 'new Promise(r => setTimeout(() => r({list: [1, 2]}), 0))', 'throw new TypeError(\"inner\")', 'undefined']) win.webContents.executeJavaScript(code).then(v => results.push(JSON.stringify(v) ?? 'undefined'), e => results.push('error:' + e.message))",
+    "globalThis.results = []; for (const code of ['document.title', 'new Promise(r => setTimeout(() => r({list: [1, 2]}), 0))', 'throw new TypeError(\"inner\")', 'undefined']) win.webContents.executeJavaScript(code).then(v => results.push(JSON.stringify(v) ?? 'undefined'), e => results.push('error:' + e.message)); win.webContents.executeJavaScript('[new Map([[1, 2]]), new Date(5), 7n, new Uint8Array([3])]').then(([map, date, big, bytes]) => globalThis.cloned = [map.get(1), date.getTime(), typeof big, bytes[0]].join())",
   );
   desktop.pump(None, None).unwrap();
   for engine in [desktop.js(), desktop.views[&1].renderer.as_deref().unwrap()] {
@@ -173,6 +173,7 @@ fn loads_return_promises_and_failures_never_quit() {
     eval(&desktop, "results.join('|')"),
     r#""T"|error:inner|undefined|{"list":[1,2]}"#
   );
+  assert_eq!(eval(&desktop, "cloned"), "2,5,bigint,3");
   assert!(
     desktop.views[&1]
       .renderer

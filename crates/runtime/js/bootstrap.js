@@ -351,7 +351,7 @@
     globalThis.__omappDrain = codec.drain;
     globalThis.__omappReport = report => { uncaught = error => (report(error), true); return workers.report; };
     const executed = (id, data) => call('dom.executed', id, stringify(data));
-    Object.defineProperty(internal, '__omappExecuted', { value: (id, value, failed) => (failed ? Promise.reject(value) : Promise.resolve(value)).then(value => executed(id, { value })).catch(error => executed(id, { error: String(error?.message ?? error) })) });
+    Object.defineProperty(internal, '__omappExecuted', { value: (id, value, failed) => (failed ? Promise.reject(value) : Promise.resolve(value)).then(value => executed(id, { value: workers.codec.encode(value) })).catch(error => executed(id, { error: String(error?.message ?? error) })) });
     if (!disabled.has('webgpu')) globalThis.__omappGPU = [call, (op, json) => native(0, op, json)];
     else { globalThis.navigator.gpu = feature('webgpu'); globalThis.GPUCanvasContext = feature('webgpu'); }
     globalThis.__omappMedia = !disabled.has('media');
@@ -1182,7 +1182,7 @@
       if (request?.win !== id || request.op !== 'execute') return;
       captures.delete(data.request);
       const result = parse(data.data);
-      if (result.error !== undefined) request.reject(new Error(result.error)); else request.resolve(result.value);
+      if (result.error !== undefined) request.reject(new Error(result.error)); else request.resolve(workers.codec.decode(result.value, () => []));
     }
     else if (name === 'captured') {
       const request = captures.get(data.id);
