@@ -351,7 +351,7 @@ impl JsContext {
       ctx,
       &[
         ("digest", crate::node::system::digest),
-        ("url", crate::web::url_parts),
+        ("url", crate::web::url_parser::parts),
       ],
     );
     let natives = [

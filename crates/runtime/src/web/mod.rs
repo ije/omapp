@@ -6,6 +6,7 @@ pub(crate) mod serve;
 pub(crate) mod storage;
 pub(crate) mod tcp;
 pub(crate) mod terminal;
+pub(crate) mod url_parser;
 pub(crate) mod websocket;
 pub(crate) mod worker;
 
@@ -22,7 +23,7 @@ use std::{
   time::Duration,
 };
 use tokio::sync::mpsc::{self, Receiver, Sender, error::TryRecvError};
-use url::{Url, quirks};
+use url::Url;
 
 static NETWORK: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static TLS: [OnceLock<Arc<rustls::ClientConfig>>; 2] = [OnceLock::new(), OnceLock::new()];
@@ -824,39 +825,6 @@ pub struct State {
   canceled: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
-pub(crate) fn url(input: &str, base: Option<&str>, set: Option<(&str, &str)>) -> Result<Url> {
-  let base = base.map(Url::parse).transpose()?;
-  let mut url = Url::options().base_url(base.as_ref()).parse(input)?;
-  if let Some((key, value)) = set {
-    match key {
-      "href" => quirks::set_href(&mut url, value)?,
-      "protocol" => {
-        let _ = quirks::set_protocol(&mut url, value);
-      }
-      "username" => {
-        let _ = quirks::set_username(&mut url, value);
-      }
-      "password" => {
-        let _ = quirks::set_password(&mut url, value);
-      }
-      "host" => {
-        let _ = quirks::set_host(&mut url, value);
-      }
-      "hostname" => {
-        let _ = quirks::set_hostname(&mut url, value);
-      }
-      "port" => {
-        let _ = quirks::set_port(&mut url, value);
-      }
-      "pathname" => quirks::set_pathname(&mut url, value),
-      "search" => quirks::set_search(&mut url, value),
-      "hash" => quirks::set_hash(&mut url, value),
-      _ => bail!("Invalid URL component"),
-    }
-  }
-  Ok(url)
-}
-
 impl State {
   pub(crate) fn new(
     role: crate::jsc::Role,
@@ -1261,61 +1229,6 @@ impl State {
       },
     }
   }
-}
-
-pub(crate) unsafe extern "C" fn url_parts(
-  ctx: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  _: crate::jsc::Ptr,
-  count: usize,
-  args: *const crate::jsc::Ptr,
-  exception: *mut crate::jsc::Ptr,
-) -> crate::jsc::Ptr {
-  crate::jsc::encoding::native(ctx, count, args, exception, |api, arg| {
-    use ::url::Position::*;
-    let text = |index| {
-      api
-        .chars(ctx, arg(index))
-        .map(|chars| api.utf8_string(chars))
-    };
-    let (input, base) = (text(0).context("Expected URL")?, text(1));
-    let (key, value) = (text(2), text(3));
-    let url = url(
-      &input,
-      base.as_deref(),
-      key.as_deref().zip(value.as_deref()),
-    )?;
-    let href = url.as_str();
-    let ascii = href.is_ascii();
-    let mut items = [std::ptr::null_mut(); 11];
-    items[0] = api.utf8(ctx, href.as_bytes())?;
-    for (item, position) in items[1..].iter_mut().zip([
-      AfterScheme,
-      BeforeUsername,
-      AfterUsername,
-      BeforePassword,
-      AfterPassword,
-      BeforeHost,
-      AfterHost,
-      AfterPort,
-      AfterPath,
-      AfterQuery,
-    ]) {
-      // Without a password, the url crate puts the end of the password after the `@`.
-      let position = match position {
-        BeforePassword | AfterPassword if url.password().is_none() => AfterUsername,
-        position => position,
-      };
-      let end = url[..position].len();
-      let end = if ascii {
-        end
-      } else {
-        href[..end].encode_utf16().count()
-      };
-      *item = api.make_number(ctx, end as f64);
-    }
-    Ok(api.array(ctx, &items))
-  })
 }
 
 #[cfg(test)]
