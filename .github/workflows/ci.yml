@@ -31,6 +31,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
       - run: cargo test --workspace --locked --no-fail-fast
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - if: runner.os == 'Windows'
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test -p omapp-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1
