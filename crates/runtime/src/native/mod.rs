@@ -156,6 +156,8 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "app.emojiPanel"
     | "app.state"
     | "window.titleBar"
+    | "app.recentDocuments"
+    | "app.gpu"
     | "screen.displays"
     | "screen.cursor"
     | "prefs.appearance"
@@ -200,6 +202,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     ),
     "prefs.registerDefaults" => ensure!(arguments.is_object(), "Expected user defaults"),
     "app.hidden" => ensure!(arguments.is_boolean(), "Expected boolean argument"),
+    "app.secureInput" => ensure!(arguments.is_boolean(), "Expected boolean argument"),
     "app.loginItem" => ensure!(
       arguments.is_null() || arguments.is_boolean(),
       "Expected login item state"
@@ -353,6 +356,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "app.badge"
     | "app.icon"
     | "app.downloadFinished"
+    | "app.protocolApp"
     | "prefs.removeDefault" => {
       ensure!(arguments.is_string(), "Expected text argument");
     }

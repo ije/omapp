@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <dlfcn.h>
 #include <pwd.h>
+#include <sys/sysctl.h>
 
 static NSString *OmappThemeSource = @"system";
 static NSDictionary *OmappAboutOptions;
@@ -898,6 +899,24 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     }
     else if ([op isEqualToString:@"app.locale"]) result = @{ @"system": [[NSLocale.currentLocale.localeIdentifier componentsSeparatedByString:@"@"][0] stringByReplacingOccurrencesOfString:@"_" withString:@"-"], @"languages": NSLocale.preferredLanguages };
     else if ([op isEqualToString:@"app.hidden"]) { if ([args boolValue]) [NSApp hide:nil]; else [NSApp unhide:nil]; }
+    else if ([op isEqualToString:@"app.protocolApp"]) {
+        NSURL *url = [NSURL URLWithString:args], *application = url ? [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:url] : nil;
+        NSString *name = [NSFileManager.defaultManager displayNameAtPath:application.path ?: @""];
+        if (application) result = @{ @"name": [name.pathExtension isEqual:@"app"] ? name.stringByDeletingPathExtension : name, @"path": application.path };
+    }
+    // The system counts the calls of each process, so the caller sends only changes.
+    else if ([op isEqualToString:@"app.secureInput"]) { if ([args boolValue]) EnableSecureEventInput(); else DisableSecureEventInput(); }
+    else if ([op isEqualToString:@"app.recentDocuments"]) result = [NSDocumentController.sharedDocumentController.recentDocumentURLs valueForKey:@"path"];
+    else if ([op isEqualToString:@"app.gpu"]) {
+        // Load Metal only on first use to avoid startup costs.
+        void *metal = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY);
+        id (*create)(void) = metal ? (id (*)(void))dlsym(metal, "MTLCreateSystemDefaultDevice") : NULL;
+        id device = create ? create() : nil;
+        char model[256] = "";
+        size_t size = sizeof(model);
+        sysctlbyname("hw.model", model, &size, NULL, 0);
+        result = @{ @"device": [device valueForKey:@"name"] ?: @"", @"model": @(model) };
+    }
     else if ([op isEqualToString:@"app.state"]) result = @{ @"hidden": @(NSApp.isHidden), @"active": @(NSApp.isActive) };
     else if ([op isEqualToString:@"app.attention"]) result = @([NSApp requestUserAttention:[args isEqual:@"critical"] ? NSCriticalRequest : NSInformationalRequest]);
     else if ([op isEqualToString:@"app.emojiPanel"]) [NSApp orderFrontCharacterPalette:nil];

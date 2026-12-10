@@ -12,7 +12,12 @@
   check(('dock' in app) === (os === 'darwin'), 'app.dock');
   check(Notification.isSupported() === (os === 'darwin'), 'Notification.isSupported');
   throws(() => dialog.showMessageBoxSync({ title: 42 }), 'Expected text option: title');
+  check(('isInApplicationsFolder' in app) === (os === 'darwin') && ('setSecureKeyboardEntryEnabled' in app) === (os === 'darwin'), 'macOS app methods');
   if (os === 'darwin') return;
+  check(app.getApplicationNameForProtocol('https://') === '' && (await app.getGPUInfo('basic')).gpuDevice.length === 0, 'Protocol app and GPU');
+  check(await app.getApplicationInfoForProtocol('https://').then(() => false, error => error.message === 'Unable to retrieve installation path to app'), 'Protocol app info');
+  win.setEnabled(false);
+  check(win.isEnabled() && win.isFullScreenable(), 'Window flags do nothing');
   const menu = new Menu();
   Menu.setApplicationMenu(menu);
   check(Menu.getApplicationMenu() === menu, 'Menu state');

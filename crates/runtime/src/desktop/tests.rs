@@ -1547,3 +1547,14 @@ fn navigation_history_follows_documents_and_page_entries() {
     r#"true,[0,1,false,false,["file:///c.html "]]"#
   );
 }
+
+#[test]
+fn app_proxy_gpu_and_sandbox_follow_electron() {
+  let code = "globalThis.created=0;__omapp.app.on('session-created',()=>created++);__omapp.app.whenReady().then(async()=>{const {app,session}=__omapp;session.fromPartition('persist:one');session.fromPartition('persist:one');let sandbox;try{app.enableSandbox()}catch(error){sandbox=error.message}await app.setProxy({proxyRules:'http=a.test:81;b.test:82',proxyBypassRules:'<local>,skip.test'});const rules=await Promise.all(['http://example.com','https://example.com','http://intranet','https://x.skip.test','http://localhost'].map(url=>app.resolveProxy(url)));await app.setProxy({mode:'direct'});rules.push(await app.resolveProxy('http://example.com'));const pac=await app.setProxy({pacScript:'http://x/pac'}).catch(error=>error.message);await app.setProxy({mode:'system'});globalThis.result=JSON.stringify([created,sandbox,rules,pac,app.getGPUFeatureStatus().webgl,await app.getGPUInfo('none').catch(error=>error.message)])}).catch(error=>globalThis.result=String(error))";
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.js().tick().unwrap();
+  assert_eq!(
+    desktop.js().eval("result", "test").unwrap(),
+    r#"[1,"app.enableSandbox() can only be called before app is ready",["PROXY a.test:81","PROXY b.test:82","DIRECT","DIRECT","DIRECT","DIRECT"],"The proxy mode pac_script is not supported","unavailable_off","Invalid info type. Use 'basic' or 'complete'"]"#
+  );
+}

@@ -467,7 +467,7 @@
   const ptyModule = once(() => pty = installPty(call, each));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
   for (const name of ['FileReader', 'ProgressEvent', 'XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload']) delete globalThis[name];
-  browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc(), each);
+  browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc(), each, session => app.emit('session-created', session));
   delete globalThis.__omappBrowser;
   nativeShell = globalThis.__omappNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage, each);
   delete globalThis.__omappNativeShell;
@@ -1403,7 +1403,32 @@
     runningUnderARM64Translation: false,
     runningUnderRosettaTranslation: false,
     isPackaged: info.isPackaged, platform: info.platform,
+    setAppPath: path => { info.appPath = String(path); },
+    setVersion: version => { info.appVersion = String(version); },
+    setAppLogsPath: path => { if (path != null) app.setPath('logs', path); fs.mkdirSync(app.getPath('logs'), { recursive: true }); },
+    // omapp draws with Metal, Direct3D or Vulkan, and has no WebGL.
+    getGPUFeatureStatus: () => ({ '2d_canvas': 'enabled', gpu_compositing: 'enabled', rasterization: 'enabled', multiple_raster_threads: 'enabled_on', video_decode: 'enabled', webgl: 'unavailable_off', webgl2: 'unavailable_off' }),
+    async getGPUInfo(type) {
+      if (type !== 'basic' && type !== 'complete') throw new Error("Invalid info type. Use 'basic' or 'complete'");
+      if (!__platformAvailable('app.getGPUInfo')) return { auxAttributes: {}, gpuDevice: [] };
+      const { device, model } = call('native.app.gpu'), [, name = model, major = '', minor = ''] = /^(\D+)(\d+),(\d+)$/.exec(model) ?? [];
+      return { auxAttributes: {}, gpuDevice: [{ active: true, vendorId: /^Apple/.test(device) ? 0x106b : 0, deviceId: 0, deviceString: device }], machineModelName: name, machineModelVersion: major && `${major}.${minor}` };
+    },
+    getApplicationNameForProtocol: url => __platformAvailable('app.getApplicationNameForProtocol') ? call('native.app.protocolApp', String(url))?.name ?? '' : '',
+    async getApplicationInfoForProtocol(url) {
+      const found = __platformAvailable('app.getApplicationInfoForProtocol') ? call('native.app.protocolApp', String(url)) : null;
+      if (!found) throw new Error('Unable to retrieve installation path to app');
+      return { ...found, icon: await electron.fileIcon(found.path) };
+    },
+    resolveProxy: async url => call('web.proxy', String(url)),
+    setProxy: async config => { call('web.proxy', null, { ...config }); },
+    enableSandbox: () => { if (ready) throw new Error('app.enableSandbox() can only be called before app is ready'); },
+    isAccessibilitySupportEnabled: () => false,
+    getAccessibilitySupportFeatures: () => [],
+    // These do nothing: they tune Chromium.
+    setAccessibilitySupportEnabled() {}, setAccessibilitySupportFeatures() {}, configureHostResolver() {}, disableDomainBlockingFor3DAPIs() {}, setClientCertRequestPasswordHandler() {}, configureWebAuthn() {}, startAppShimServer() {}, stopAppShimServer() {},
   });
+  Object.defineProperty(app, 'accessibilitySupportEnabled', { get: () => false, set() {}, enumerable: true });
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });
   nativeShell.bindApp?.(app, info.appName, () => BrowserWindow.getFocusedWindow(), () => { for (const win of windows.values()) win.webContents._listen(); });

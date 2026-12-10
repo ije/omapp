@@ -1,4 +1,4 @@
-globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc, each = (events, handle) => events.forEach(handle)) => {
+globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc, each = (events, handle) => events.forEach(handle), sessionCreated = () => {}) => {
   const contents = new Map(), pending = new Map(), partitions = new Map(), layouts = new WeakMap(), owners = new WeakMap();
   const safe = { nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, allowRunningInsecureContent: false, experimentalFeatures: false };
   const eventOf = (fields = {}) => ({ ...fields, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -409,7 +409,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     fromPartition(partition) {
       if (typeof partition !== 'string') throw new TypeError('Expected partition name');
       partition ||= 'persist:default';
-      if (!sessions.has(partition)) sessions.set(partition, new Session(partition));
+      if (!sessions.has(partition)) { sessions.set(partition, new Session(partition)); sessionCreated(sessions.get(partition)); }
       return sessions.get(partition);
     },
     get defaultSession() { return this.fromPartition('persist:default'); },
@@ -446,7 +446,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     nativeApp = app;
     focused = focusedWindow;
     menuKeysChanged = keysChanged;
-    let ownsInstance = false, badge = '', badgeCount = 0;
+    let ownsInstance = false, badge = '', badgeCount = 0, secureInput = false;
     app.requestSingleInstanceLock = (additionalData = null) => {
       ownsInstance = !__platformAvailable('app.requestSingleInstanceLock') || native('app.singleInstance', { id: String(identifier), argv: process.argv, cwd: process.cwd(), dir: app.getPath('userData'), data: additionalData });
       observeApp ||= __platformAvailable('app.requestSingleInstanceLock'); return ownsInstance;
@@ -464,7 +464,16 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     Object.defineProperty(app, 'applicationMenu', { enumerable: true, get: () => Menu.getApplicationMenu(), set: menu => Menu.setApplicationMenu(menu) });
     if (!__platformAvailable('app.dock')) return;
     const setBadge = text => { native('app.badge', badge = String(text)); };
+    const bundle = () => /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath ?? '')?.[1];
     Object.assign(app, {
+      isInApplicationsFolder: () => [`/Applications/`, `${process.env.HOME}/Applications/`].some(folder => bundle()?.startsWith(folder) ?? false),
+      // Moving the bundle can lose data of the app, so it is not done silently.
+      moveToApplicationsFolder() { throw new Error('app.moveToApplicationsFolder() is not supported. Move the app with the installer'); },
+      setSecureKeyboardEntryEnabled: enabled => { if (!!enabled !== secureInput) native('app.secureInput', secureInput = !!enabled); },
+      isSecureKeyboardEntryEnabled: () => secureInput,
+      getRecentDocuments: () => native('app.recentDocuments'),
+      // Handoff needs an app with the right entitlements, so these do nothing.
+      setUserActivity() {}, getCurrentActivityType: () => '', invalidateCurrentActivity() {}, resignCurrentActivity() {}, updateCurrentActivity() {},
       hide: () => native('app.hidden', true),
       show: () => native('app.hidden', false),
       isHidden: () => native('app.state').hidden,

@@ -34,6 +34,25 @@ export interface AppEvents {
   'browser-window-blur': [event: Event, window: BrowserWindow]
   'web-contents-created': [event: Event, webContents: WebContents]
   'second-instance': [event: Event, argv: string[], workingDirectory: string, additionalData: unknown]
+  'session-created': [session: Session]
+  // These never fire: omapp has no renderer or GPU processes, certificate prompts, accessibility mode or Handoff.
+  'render-process-gone': [event: Event, webContents: WebContents, details: { reason: string; exitCode: number }]
+  'child-process-gone': [event: Event, details: { type: string; reason: string; exitCode: number }]
+  login: [event: Event, webContents: WebContents | null, authenticationResponseDetails: { url: string }, authInfo: object, callback: (username?: string, password?: string) => void]
+  'certificate-error': [event: Event, webContents: WebContents, url: string, error: string, certificate: object, callback: (isTrusted: boolean) => void, isMainFrame: boolean]
+  'select-client-certificate': [event: Event, webContents: WebContents, url: string, certificateList: object[], callback: (certificate?: object) => void]
+  'gpu-info-update': []
+  'accessibility-support-changed': [event: Event, accessibilitySupportEnabled: boolean]
+  'did-become-active': [event: Event]
+  'did-resign-active': [event: Event]
+  'new-window-for-tab': [event: Event]
+  'continue-activity': [event: Event, type: string, userInfo: unknown, details: { webpageURL?: string }]
+  'will-continue-activity': [event: Event, type: string]
+  'continue-activity-error': [event: Event, type: string, error: string]
+  'activity-was-continued': [event: Event, type: string, userInfo: unknown]
+  'update-activity-state': [event: Event, type: string, userInfo: unknown]
+  'app-shim-connected': [event: Event]
+  'app-shim-version-mismatch': [event: Event]
 }
 
 export interface CommandLine {
@@ -129,6 +148,52 @@ export interface App extends EventEmitter<AppEvents> {
   showEmojiPanel(): void
   /** macOS only. */
   readonly dock?: Dock
+  getAppMetrics(): { pid: number; type: string; creationTime: number; cpu: { percentCPUUsage: number; cumulativeCPUUsage: number; idleWakeupsPerSecond: number }; memory: { workingSetSize: number; peakWorkingSetSize: number } }[]
+  /** Changes the value of `getAppPath()` and the folder of relative `loadFile()` paths. */
+  setAppPath(path: string): void
+  setVersion(version: string): void
+  /** Creates the folder of `getPath('logs')`, after it sets it to `path`. */
+  setAppLogsPath(path?: string): void
+  getGPUFeatureStatus(): Record<string, string>
+  /** The GPU name and the Mac model on macOS. No devices on Windows and Linux. */
+  getGPUInfo(infoType: 'basic' | 'complete'): Promise<{ auxAttributes: object; gpuDevice: { active: boolean; vendorId: number; deviceId: number; deviceString?: string }[]; machineModelName?: string; machineModelVersion?: string }>
+  /** macOS only. An empty string on Windows and Linux. */
+  getApplicationNameForProtocol(url: string): string
+  /** macOS only. Rejects on Windows and Linux. */
+  getApplicationInfoForProtocol(url: string): Promise<{ icon: NativeImage; path: string; name: string }>
+  /** The proxy of `setProxy()`, or else of the environment and the system settings, for the requests of `BrowserWindow` pages and `fetch()`. */
+  resolveProxy(url: string): Promise<string>
+  /** Sets the proxy of `BrowserWindow` pages and `fetch()`. Takes `direct`, `system` and `fixed_servers` with HTTP proxies, and rejects other modes. */
+  setProxy(config: { mode?: 'direct' | 'auto_detect' | 'pac_script' | 'fixed_servers' | 'system'; pacScript?: string; proxyRules?: string; proxyBypassRules?: string }): Promise<void>
+  /** Throws after ready. Pages always run sandboxed. */
+  enableSandbox(): void
+  /** macOS only. */
+  isInApplicationsFolder?(): boolean
+  /** macOS only. Throws: move the app with the installer. */
+  moveToApplicationsFolder?(options?: { conflictHandler?: (conflictType: 'exists' | 'existsAndRunning') => boolean }): boolean
+  /** macOS only. */
+  setSecureKeyboardEntryEnabled?(enabled: boolean): void
+  isSecureKeyboardEntryEnabled?(): boolean
+  /** macOS only. */
+  getRecentDocuments?(): string[]
+  // macOS only. These do nothing: Handoff needs entitlements.
+  setUserActivity?(type: string, userInfo: any, webpageURL?: string): void
+  getCurrentActivityType?(): string
+  invalidateCurrentActivity?(): void
+  resignCurrentActivity?(): void
+  updateCurrentActivity?(type: string, userInfo: any): void
+  // These do nothing.
+  accessibilitySupportEnabled: boolean
+  isAccessibilitySupportEnabled(): boolean
+  setAccessibilitySupportEnabled(enabled: boolean): void
+  getAccessibilitySupportFeatures(): string[]
+  setAccessibilitySupportFeatures(features: string[]): void
+  configureHostResolver(options: object): void
+  disableDomainBlockingFor3DAPIs(): void
+  setClientCertRequestPasswordHandler(handler: (details: object) => Promise<string>): void
+  configureWebAuthn(options: object): void
+  startAppShimServer(): void
+  stopAppShimServer(): void
 }
 
 export declare const app: App

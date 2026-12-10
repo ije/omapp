@@ -402,9 +402,47 @@ pub(crate) struct Proxy {
   auth: Option<String>,
 }
 
-// The proxy of a host: from `HTTPS_PROXY` or `HTTP_PROXY`, then `ALL_PROXY`, with the hosts of `NO_PROXY` that skip
-// it. Without these variables, the proxies of the system settings on macOS. Each new connection reads them, as the
-// settings can change. As in Chrome, loopback hosts never go through a proxy.
+// The fixed proxies of `app.setProxy()` for HTTP and HTTPS, and the hosts that skip them. `None` follows the
+// environment and the system.
+static RULES: std::sync::Mutex<Option<[Option<String>; 3]>> = std::sync::Mutex::new(None);
+
+// Reads the `proxyRules` of Chromium, like `http=a:80;https=b:80` or `a:80`. Only HTTP proxies work.
+fn proxy_rules(config: &serde_json::Map<String, Value>) -> Result<Option<[Option<String>; 3]>> {
+  let text = |name: &str| config.get(name).and_then(Value::as_str).unwrap_or("");
+  let mode = match text("mode") {
+    "" if !text("proxyRules").is_empty() => "fixed_servers",
+    "" if !text("pacScript").is_empty() => "pac_script",
+    "" => "direct",
+    mode => mode,
+  };
+  let (mut all, mut http, mut https) = (None, None, None);
+  match mode {
+    "system" => return Ok(None),
+    "direct" => {}
+    "fixed_servers" => {
+      for rule in text("proxyRules").split(';') {
+        let (scheme, list) = rule.split_once('=').unwrap_or(("", rule));
+        let first = list
+          .split([',', ' '])
+          .find(|entry| !entry.is_empty() && *entry != "direct://")
+          .map(str::to_owned);
+        match scheme.trim() {
+          "" => all = first,
+          "http" => http = first,
+          "https" => https = first,
+          _ => {}
+        }
+      }
+    }
+    _ => bail!("The proxy mode {mode} is not supported"),
+  }
+  let bypass = Some(text("proxyBypassRules").to_owned());
+  Ok(Some([http.or(all.clone()), https.or(all), bypass]))
+}
+
+// The proxy of a host: from `app.setProxy()`, or `HTTPS_PROXY` or `HTTP_PROXY`, then `ALL_PROXY`, with the hosts of
+// `NO_PROXY` that skip it. Without these variables, the proxies of the system settings on macOS. Each new connection
+// reads them, as the settings can change. As in Chrome, loopback hosts never go through a proxy.
 pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
   let variable = |names: &[&str]| {
     names
@@ -423,9 +461,19 @@ pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
   } else {
     ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
   };
-  let (mut value, mut bypass) = (variable(&names), variable(&["NO_PROXY", "no_proxy"]));
+  let rules = RULES
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+    .clone();
   #[cfg(target_os = "macos")]
-  if value.is_none()
+  let fixed = rules.is_some();
+  let (mut value, mut bypass) = match rules {
+    Some([http, https, bypass]) => (if secure { https } else { http }, bypass),
+    None => (variable(&names), variable(&["NO_PROXY", "no_proxy"])),
+  };
+  #[cfg(target_os = "macos")]
+  if !fixed
+    && value.is_none()
     && variable(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]).is_none()
   {
     unsafe extern "C" {
@@ -457,7 +505,9 @@ pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
     let entry = (entry.rsplit_once(':'))
       .filter(|(_, port)| port.parse::<u16>().is_ok())
       .map_or(entry, |(name, _)| name);
-    entry == "*" || !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
+    entry == "*"
+      || entry == "<local>" && !host.contains('.')
+      || !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
   });
   let value = value.filter(|_| !skipped)?;
   let url = Url::parse(&if value.contains("://") {
@@ -1139,6 +1189,24 @@ impl State {
             .insert(window, agent.into());
         }
         Ok(json!(&*user_agent(window)))
+      }
+      // Main can set the proxy rules. Gives the proxy of a URL in the form of a PAC result.
+      "proxy" => {
+        if let (crate::jsc::Role::Main, Some(config)) = (self.role, args[1].as_object()) {
+          let rules = proxy_rules(config)?;
+          *RULES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = rules;
+        }
+        let Some(url) = args[0].as_str() else {
+          return Ok(Value::Null);
+        };
+        let url = Url::parse(url)?;
+        let secure = matches!(url.scheme(), "https" | "wss");
+        Ok(json!(proxy(secure, url.host_str().unwrap_or("")).map_or(
+          "DIRECT".to_owned(),
+          |proxy| format!("PROXY {}:{}", proxy.host, proxy.port)
+        )))
       }
       // A CSS color as `#RRGGBB`, without its alpha.
       "color" => Ok(

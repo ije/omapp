@@ -83,6 +83,14 @@ const OPERATIONS: &[Group] = operations! {
     "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Absent, Absent;
     "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, HostLocale, HostLocale;
     "getFileIcon" => "image.fileIcon", Native, EmptyImage, EmptyImage;
+    "getGPUInfo" => "app.gpu", Native, Empty, Empty;
+    "getApplicationNameForProtocol" => "app.protocolApp", Native, Empty, Empty;
+    "getApplicationInfoForProtocol" => "app.protocolApp", Native, Reject, Reject;
+    "isInApplicationsFolder setSecureKeyboardEntryEnabled isSecureKeyboardEntryEnabled getRecentDocuments" => "", Native, Absent, Absent;
+    "setUserActivity getCurrentActivityType invalidateCurrentActivity resignCurrentActivity updateCurrentActivity" => "", Ignore, Absent, Absent;
+    "moveToApplicationsFolder" => "", Throw, Absent, Absent;
+    "setAccessibilitySupportEnabled setAccessibilitySupportFeatures configureHostResolver disableDomainBlockingFor3DAPIs setClientCertRequestPasswordHandler configureWebAuthn startAppShimServer stopAppShimServer" => "", Ignore, Ignore, Ignore;
+    "render-process-gone child-process-gone login certificate-error select-client-certificate gpu-info-update accessibility-support-changed did-become-active did-resign-active continue-activity" => "", NoEvent, NoEvent, NoEvent;
     "activate open-url open-file" => "", Native, NoEvent, NoEvent;
     "second-instance" => "", Native, Native, Native;
   }
