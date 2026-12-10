@@ -123,6 +123,8 @@ fn process_exit_argv_and_non_utf8_environment() {
         process.stdout.write([process.env.OMAPP_NUMBER, process.env.OMAPP_UNDEFINED, 'OMAPP_UNDEFINED' in process.env].join() + '\n');
         setTimeout(() => process.stdout.write('timer\n'), 0);
         process.exitCode = 2;
+        const reallyExit = process.reallyExit;
+        process.reallyExit = code => { process.stdout.write(`really ${code}\n`); reallyExit(code); };
         process.exit(3);
         process.stdout.write('after\n');
     "#;
@@ -157,7 +159,7 @@ fn process_exit_argv_and_non_utf8_environment() {
   );
   assert_eq!(
     String::from_utf8_lossy(&output.stdout),
-    "42,undefined,true\nexit 3 [\"/app/main.js\",\"a\",\"--b\"] \u{fffd}\n"
+    "42,undefined,true\nexit 3 [\"/app/main.js\",\"a\",\"--b\"] \u{fffd}\nreally 3\n"
   );
 }
 

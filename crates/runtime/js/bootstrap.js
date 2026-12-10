@@ -445,8 +445,7 @@
     return Number(process.exitCode ?? 0) | 0;
   };
   const quitApp = code => call('quit', finish(code));
-  // Wait for the watchdog to stop the worker. Code after exit() must not run.
-  const exit = code => { call('process.exit', finish(code)); for (;;); };
+  const exit = code => { process.reallyExit(finish(code)); };
   const store = (target, name, value) => { target[name] = String(value); if (name === 'UV_THREADPOOL_SIZE' && nodeRole) call('node.pool', target[name]); return true; };
   const env = new Proxy(info.env, {
     set: store,
@@ -467,7 +466,10 @@
       call('chdir', path);
     },
     nextTick: (fn, ...args) => { callable(fn, 'callback'); ticks.push([fn, args]); },
-    exit, kill: (pid, signal = 'SIGTERM') => { call('process.kill', pid, signal); return true; },
+    exit,
+    // Wait for the watchdog to stop the worker. Code after exit() must not run.
+    reallyExit: code => { call('process.exit', Number(code) | 0); for (;;); },
+    kill: (pid, signal = 'SIGTERM') => { call('process.kill', pid, signal); return true; },
     hrtime: previous => { const now = performance.now() * 1e6, value = [Math.floor(now / 1e9), Math.floor(now % 1e9)]; if (previous) { value[0] -= previous[0]; value[1] -= previous[1]; if (value[1] < 0) { value[0]--; value[1] += 1e9; } } return value; },
     uptime: () => performance.now() / 1000,
     memoryUsage,
