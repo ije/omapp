@@ -60,7 +60,7 @@ The bundler follows the usual resolution rules:
 
 - Package `exports` and `imports` match the conditions of the realm (`browser`, or `node` and its related conditions), `import` or `require`, and the build mode. The order of the package decides.
 - In page code, the object form of the `browser` field replaces files and modules.
-- App code takes its compiler options from the nearest `tsconfig.json`, also through `extends`. Of the decorators, only `experimentalDecorators` works.
+- App code takes its compiler options from the nearest `tsconfig.json`, also through `extends`. Of the decorators, only `experimentalDecorators` works. Standard decorators fail the build.
 - `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. No other variable goes into a bundle. `omapp run` gives all variables of the `.env` files to the app process.
 
 [Electron platform rules](../crates/runtime/electron_platform.rs) select JavaScript overrides and native operations for the Cargo target at build time. The same rules generate the [platform matrix](COMPATIBILITY_ELECTRON.md#platform-support). Run `OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix` to update it.

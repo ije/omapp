@@ -238,7 +238,10 @@ impl Builder {
             .filter(|key| super::identifier(key) && *key != "default")
             .enumerate()
           {
-            let _ = write!(code, "const k{index}=json.{key};export{{k{index} as {key:?}}};");
+            let _ = write!(
+              code,
+              "const k{index}=json.{key};export{{k{index} as {key:?}}};"
+            );
           }
           code
         }
@@ -267,6 +270,23 @@ impl Builder {
       return Err(report(parsed.diagnostics, &path, &source));
     }
     let mut program = parsed.program;
+    // JavaScriptCore can't run standard decorators and oxc doesn't lower them.
+    if !transform.legacy_decorators && source.contains('@') {
+      struct First(Option<u32>);
+      impl<'a> Visit<'a> for First {
+        fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
+          self.0.get_or_insert(decorator.span.start);
+        }
+      }
+      let mut first = First(None);
+      first.visit_program(&program);
+      if let Some(offset) = first.0 {
+        bail!(
+          "Standard decorators are not supported, at {}. For TypeScript decorators, set \"experimentalDecorators\": true in tsconfig.json",
+          place(&path, &source, offset)
+        );
+      }
+    }
     let react = self.realm == Realm::Renderer
       && !dependency
       && self
@@ -434,9 +454,12 @@ impl Builder {
             })
           });
           let specifier = attributed(source.value.as_str().context("Invalid module path")?, text);
-          let (target, inline) = self
-            .locate(folder, &specifier, false)
-            .with_context(|| unresolved(&specifier, &path, code, source.span.start))?;
+          let (target, inline) = self.locate(folder, &specifier, false).with_context(|| {
+            format!(
+              "Cannot resolve {specifier:?} imported in {}",
+              place(&path, code, source.span.start)
+            )
+          })?;
           let dep = self.visit(target, inline)?;
           self
             .requests
@@ -1279,11 +1302,14 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         && self.builder.realm == Realm::Main
         && self.global(name)
       {
-        *expression = self.parse(span, if name.name == "__dirname" {
-          "import.meta.dirname"
-        } else {
-          "import.meta.filename"
-        })?;
+        *expression = self.parse(
+          span,
+          if name.name == "__dirname" {
+            "import.meta.dirname"
+          } else {
+            "import.meta.filename"
+          },
+        )?;
         self.visit_expression(expression);
         return Ok(());
       }
@@ -1406,10 +1432,13 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           )
         };
         let [Argument::StringLiteral(specifier)] = call.arguments.as_slice() else {
-          *expression = self.parse(span, &throw(format!(
-            "import.meta.resolve needs one string literal in {}",
-            self.path.display()
-          )))?;
+          *expression = self.parse(
+            span,
+            &throw(format!(
+              "import.meta.resolve needs one string literal in {}",
+              self.path.display()
+            )),
+          )?;
           return Ok(());
         };
         ensure!(
@@ -1437,7 +1466,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               return Ok(());
             }
             Err(error) if !in_packages(self.path) => {
-              return Err(error.context(unresolved(specifier, self.path, self.source, span.start)));
+              return Err(error.context(format!(
+                "Cannot resolve {specifier:?} imported in {}",
+                place(self.path, self.source, span.start)
+              )));
             }
             Err(error) => {
               self.cacheable = false;
@@ -1582,12 +1614,15 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               // Unresolved imports in node_modules fail at run time, so unused paths do not
               // break the build.
               if !enabled && in_packages(self.path) {
-                *expression = self.parse(span, &format!(
-                  "Promise.reject(new Error({}))",
-                  json!(format!(
-                    "import() without a string literal needs the {feature} feature"
-                  ))
-                ))?;
+                *expression = self.parse(
+                  span,
+                  &format!(
+                    "Promise.reject(new Error({}))",
+                    json!(format!(
+                      "import() without a string literal needs the {feature} feature"
+                    ))
+                  ),
+                )?;
                 return Ok(());
               }
               ensure!(
@@ -1641,13 +1676,21 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           let (path, inline) = self
             .builder
             .locate(base, specifier, false)
-            .with_context(|| unresolved(specifier, self.path, self.source, span.start))?;
+            .with_context(|| {
+              format!(
+                "Cannot resolve {specifier:?} imported in {}",
+                place(self.path, self.source, span.start)
+              )
+            })?;
           self.builder.visit(path, inline)?
         } else {
           match self.builder.locate(base, specifier, true) {
             Ok((path, inline)) => self.builder.visit(path, inline)?,
             Err(error) if !in_packages(self.path) => {
-              return Err(error.context(unresolved(specifier, self.path, self.source, span.start)));
+              return Err(error.context(format!(
+                "Cannot resolve {specifier:?} imported in {}",
+                place(self.path, self.source, span.start)
+              )));
             }
             Err(_) => {
               self.cacheable = false;
@@ -1695,12 +1738,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
   }
 }
 
-fn unresolved(specifier: &str, path: &Path, source: &str, offset: u32) -> String {
+// `path:line:column` of a byte offset in the source.
+fn place(path: &Path, source: &str, offset: u32) -> String {
   let before = source.get(..offset as usize).unwrap_or(source);
   let line = before.matches('\n').count() + 1;
   let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1) + 1;
-  format!(
-    "Cannot resolve {specifier:?} imported in {}:{line}:{column}",
-    path.display()
-  )
+  format!("{}:{line}:{column}", path.display())
 }

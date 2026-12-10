@@ -1402,3 +1402,39 @@ fn resolve_errors_name_the_importer_line_and_tried_paths() {
     }
   }
 }
+
+#[test]
+fn standard_decorators_fail_and_legacy_ones_emit_metadata() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[(
+      "app.ts",
+      "function mark(value: unknown) { return value; }\n@mark class A {}",
+    )],
+  );
+  let entry = dir.path().join("app.ts");
+  let error = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap_err();
+  let text = format!("{error:#}");
+  assert!(
+    text.contains("Standard decorators are not supported, at") && text.contains("app.ts:2:1"),
+    "{text}"
+  );
+  write_files(
+    dir.path(),
+    &[
+      (
+        "tsconfig.json",
+        r#"{"compilerOptions":{"experimentalDecorators":true,"emitDecoratorMetadata":true}}"#,
+      ),
+      (
+        "app.ts",
+        "const seen: unknown[] = []; (Reflect as any).metadata = (key: string, value: unknown) => () => { if (Array.isArray(value)) seen.push(key + '=' + value.map((type: any) => type.name).join()); }; function mark(target: object, key: string) {} class A { @mark method(name: string, count: number) {} } globalThis.result = seen.join(';');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    assert!(run_main(&files, "result").contains("design:paramtypes=String,Number"));
+  }
+}
