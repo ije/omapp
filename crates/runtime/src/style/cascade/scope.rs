@@ -7,7 +7,7 @@ use crate::dom::{Document, SelectorCache};
 use crate::style::StyleCache;
 use crate::style::cascade::TreeWalk;
 use crate::style::cascade::container::{ContainerQuery, style_query};
-use crate::style::cascade::memo::{CachedNode, CachedStyle, Share};
+use crate::style::cascade::memo::{CachedNode, CachedStyle, Share, StyleKey};
 use crate::style::cascade::rank::{AGENT, AUTHOR, DELETED, Layer, UNLAYERED, USER};
 use crate::style::cascade::shadow::{HIGHLIGHT, PART, SLOTTED, TRANSITION};
 #[cfg(target_os = "macos")]
@@ -185,10 +185,10 @@ impl StyleScope {
   pub(crate) fn insert(
     &mut self,
     update: &crate::style::tailwind::Update,
-    rules: &[Collected],
-    blocks: &[Rc<MediaBlock>],
+    added: &Collect,
     doc: &Document,
     matches: &mut SelectorCache,
+    values: &mut rustc_hash::FxHashMap<StyleKey, Vec<Rc<CachedStyle>>>,
   ) -> Option<bool> {
     let generated = |key: &u128| Some((key >> 64) as u64) == self.block && *key as u64 != 0;
     let layer = self.rules[self.keys.iter().position(generated)?].2;
@@ -218,16 +218,104 @@ impl StyleScope {
         }
       }
     }
+    // No node holds the classes of removed rules, so their places stay empty. A scope with more empty places
+    // than rules is built again.
+    if !update.removed.is_empty() {
+      let removed: rustc_hash::FxHashSet<_> = update.removed.iter().copied().collect();
+      let deleted: Vec<_> = (self.rules.iter().enumerate())
+        .map(|(order, (selectors, ..))| {
+          generated(&self.keys[order]) && removed.contains(&(Rc::as_ptr(selectors) as usize))
+        })
+        .collect();
+      let dead = (self.rules.iter().zip(&deleted))
+        .filter(|(rule, deleted)| **deleted || rule.2.origin == DELETED)
+        .count();
+      if dead > 4096 && dead * 2 > self.rules.len() {
+        return None;
+      }
+      self.delete(deleted, matches, values);
+    }
     let start = self.rules.len();
-    let rules = rules
-      .iter()
+    let rules = (added.rules.iter())
       .map(|(selectors, body, _, container, media)| {
         (*selectors, *body, layer, container.clone(), media.clone())
       })
       .collect();
     self.push(rules, Some(update.keys), matches);
-    self.blocks.extend(blocks.iter().cloned());
+    self.blocks.extend(added.blocks.iter().cloned());
     Some(self.rematch(start, doc, matches, Some((update.compiled, update.holders))))
+  }
+
+  // Forget the rules marked in `deleted`, and keep their places so the orders of the others stay. The nodes
+  // that matched them get dirty marks.
+  pub(crate) fn delete(
+    &mut self,
+    mut deleted: Vec<bool>,
+    matches: &mut SelectorCache,
+    values: &mut rustc_hash::FxHashMap<StyleKey, Vec<Rc<CachedStyle>>>,
+  ) {
+    deleted.resize(self.rules.len(), false);
+    for order in (0..deleted.len()).filter(|&order| deleted[order]) {
+      self.rules[order].1 = Rc::new([]);
+      self.rules[order].2.origin = DELETED;
+      self.elements[order].clear();
+    }
+    let gone = |entry: &usize| {
+      if *entry >= PSEUDO {
+        deleted[self.pseudos[entry & !PSEUDO].2]
+      } else {
+        deleted[entry >> SELECTOR]
+      }
+    };
+    for bucket in &mut self.buckets {
+      bucket.retain(|_, list| {
+        list.retain(|entry| !gone(entry));
+        !list.is_empty()
+      });
+    }
+    self.universal.retain(|entry| !gone(entry));
+    let stale = |rules: &[(usize, [usize; 3])], pseudos: &[usize]| {
+      rules.iter().any(|&(order, _)| deleted[order])
+        || pseudos.iter().any(|&index| deleted[self.pseudos[index].2])
+    };
+    // A fast pass styles these nodes again by their dirty marks.
+    for (id, matched) in self.nodes.iter_mut().enumerate() {
+      if matched
+        .as_ref()
+        .is_some_and(|matched| stale(&matched.rules, &matched.pseudos))
+      {
+        *matched = None;
+        matches.mark(id);
+      }
+    }
+    values.retain(|key, _| key.scope != self.id || !stale(&key.rules.0, &key.pseudos));
+    // The interaction states come from the rules that are left, so they change only when a deleted
+    // rule reads one.
+    let states = |mut lists: Vec<SelectorList>| {
+      let (mut seen, mut parents, mut subject, mut states) =
+        (std::collections::HashSet::new(), Vec::new(), true, 0);
+      while let Some(list) = lists.pop().or_else(|| {
+        subject = false;
+        parents.pop()
+      }) {
+        if seen.insert((Rc::as_ptr(&list), subject)) {
+          for selector in list.iter() {
+            states |= selector.states(&mut parents);
+          }
+        }
+      }
+      states
+    };
+    let rules = self.rules.iter().zip(&deleted);
+    let gone = rules.filter(|(_, deleted)| **deleted);
+    if states(gone.map(|(rule, _)| rule.0.clone()).collect()) != 0 {
+      self.states = states(
+        (self.rules.iter())
+          .filter(|rule| rule.2.origin != DELETED)
+          .map(|rule| rule.0.clone())
+          .collect(),
+      );
+    }
   }
 
   // Forget the matched rules of the nodes that the rules from `start` can match, and mark them dirty. False
@@ -685,7 +773,7 @@ impl StyleCache {
           .chain(update.added.iter().map(|(old, _)| old))
           .collect();
         let count = self.scopes.len();
-        let (matches, styled) = (&mut self.matches, &mut self.styled);
+        let (matches, styled, values) = (&mut self.matches, &mut self.styled, &mut self.values);
         let plain = added.keyframes.is_empty() && added.properties.is_empty();
         self.scopes.retain_mut(|scope| {
           if lists.values().any(|&id| id == scope.id)
@@ -696,7 +784,7 @@ impl StyleCache {
           {
             return true;
           }
-          let local = scope.insert(update, &added.rules, &added.blocks, doc, matches);
+          let local = scope.insert(update, &added, doc, matches, values);
           // The dirty marks stand for the new rules in the last stored pass.
           match styled.as_mut().filter(|_| plain && local == Some(true)) {
             Some(styled) => {
@@ -818,7 +906,7 @@ impl StyleCache {
             .iter()
             .map(|rule| Rc::as_ptr(rule.0))
             .collect();
-          let mut deleted: Vec<bool> = (cached.rules.iter())
+          let deleted: Vec<bool> = (cached.rules.iter())
             .map(|rule| removed.contains(&Rc::as_ptr(&rule.0)))
             .collect();
           // Preserve deleted rule positions with DELETED origin and no declarations or keys.
@@ -913,72 +1001,7 @@ impl StyleCache {
               None => *fast = false,
             }
             if deleted.contains(&true) {
-              deleted.resize(cached.rules.len(), false);
-              for order in (0..deleted.len()).filter(|&order| deleted[order]) {
-                cached.rules[order].1 = Rc::new([]);
-                cached.rules[order].2.origin = DELETED;
-                cached.elements[order].clear();
-              }
-              let gone = |entry: &usize| {
-                if *entry >= PSEUDO {
-                  deleted[cached.pseudos[entry & !PSEUDO].2]
-                } else {
-                  deleted[entry >> SELECTOR]
-                }
-              };
-              for bucket in &mut cached.buckets {
-                bucket.retain(|_, list| {
-                  list.retain(|entry| !gone(entry));
-                  !list.is_empty()
-                });
-              }
-              cached.universal.retain(|entry| !gone(entry));
-              let stale = |rules: &[(usize, [usize; 3])], pseudos: &[usize]| {
-                rules.iter().any(|&(order, _)| deleted[order])
-                  || pseudos
-                    .iter()
-                    .any(|&index| deleted[cached.pseudos[index].2])
-              };
-              // A fast pass styles these nodes again by their dirty marks.
-              for (id, matched) in cached.nodes.iter_mut().enumerate() {
-                if matched
-                  .as_ref()
-                  .is_some_and(|matched| stale(&matched.rules, &matched.pseudos))
-                {
-                  *matched = None;
-                  self.matches.mark(id);
-                }
-              }
-              self
-                .values
-                .retain(|key, _| key.scope != cached.id || !stale(&key.rules.0, &key.pseudos));
-              // The interaction states come from the rules that are left, so they change only when a deleted
-              // rule reads one.
-              let states = |mut lists: Vec<SelectorList>| {
-                let (mut seen, mut parents, mut subject, mut states) =
-                  (std::collections::HashSet::new(), Vec::new(), true, 0);
-                while let Some(list) = lists.pop().or_else(|| {
-                  subject = false;
-                  parents.pop()
-                }) {
-                  if seen.insert((Rc::as_ptr(&list), subject)) {
-                    for selector in list.iter() {
-                      states |= selector.states(&mut parents);
-                    }
-                  }
-                }
-                states
-              };
-              let rules = cached.rules.iter().zip(&deleted);
-              let gone = rules.filter(|(_, deleted)| **deleted);
-              if states(gone.map(|(rule, _)| rule.0.clone()).collect()) != 0 {
-                cached.states = states(
-                  (cached.rules.iter())
-                    .filter(|rule| rule.2.origin != DELETED)
-                    .map(|rule| rule.0.clone())
-                    .collect(),
-                );
-              }
+              cached.delete(deleted, &mut self.matches, &mut self.values);
             }
             if cached.tries != tries {
               self.rules += 1;

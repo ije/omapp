@@ -190,6 +190,7 @@ pub(crate) struct Update<'a> {
   pub(crate) rules: Vec<&'a Rule>,
   pub(crate) keys: &'a FxHashMap<usize, u64>,
   pub(crate) moved: &'a [usize],
+  pub(crate) removed: &'a [usize],
   // The classes that this update compiled first, and the nodes that hold them.
   pub(crate) compiled: &'a FxHashSet<Box<str>>,
   pub(crate) holders: &'a [usize],
@@ -251,8 +252,11 @@ struct Config {
   sorted: Vec<(Sort, u64, Vec<Rule>)>,
   chunks: Vec<(u64, Rc<Stylesheet>)>,
   keys: FxHashMap<usize, u64>,
-  // The selector lists whose keys the last update changed.
+  // The selector lists whose keys the last update changed, and the ones it removed.
   moved: Vec<usize>,
+  removed: Vec<usize>,
+  // The count of compiled classes after the last removal of unused ones.
+  live: usize,
   header: Option<Rc<Stylesheet>>,
   vars: BTreeMap<String, String>,
   properties: BTreeSet<&'static str>,
@@ -613,8 +617,46 @@ impl Config {
         }
       }
     }
-    if self.classes.len() > 1 << 16 {
-      self.classes.retain(|_, compiled| *compiled);
+    // Classes that come and go, like `w-[${x}px]` in a drag, leave rules that no node uses. When they are as
+    // many as the used ones, they go, so the work is small for each new class.
+    let mut gone = BTreeSet::new();
+    self.removed.clear();
+    if self.classes.len() > 2 * self.live + 1024 {
+      let mut held = FxHashSet::default();
+      for &(id, _) in walk.order() {
+        if let Some(classes) = doc.nodes[id as usize].attrs.get("class") {
+          held.extend(classes.split_ascii_whitespace());
+        }
+      }
+      self
+        .classes
+        .retain(|class, _| held.contains(class.as_str()));
+      self.sorted.retain(|(sort, key, rules)| {
+        if held.contains(sort.name.as_str()) {
+          return true;
+        }
+        gone.insert(*key);
+        for rule in rules {
+          selectors(rule, &mut |list| {
+            let list = Rc::as_ptr(list) as usize;
+            self.keys.remove(&list);
+            self.removed.push(list);
+          });
+        }
+        false
+      });
+      // A chunk ends at the key of the first class of the next one, so a renumbered key can move it.
+      for (bound, _) in &mut self.chunks {
+        let next = self.sorted.partition_point(|(_, key, _)| key < bound);
+        *bound = self.sorted.get(next).map_or(u64::MAX, |(_, key, _)| *key);
+      }
+      // A node that leaves the page and joins again with the same revision must be read again.
+      for (id, revision) in self.scanned.iter_mut().enumerate() {
+        if !walk.contains(id) {
+          *revision = 0;
+        }
+      }
+      self.live = self.classes.len();
     }
     for sheet in sheets.iter_mut() {
       if let Some((_, applied)) = self
@@ -702,6 +744,7 @@ impl Config {
     }
     let mut new = BTreeSet::new();
     self.moved.clear();
+    let changed = !fresh.is_empty() || !gone.is_empty();
     if !fresh.is_empty() {
       fresh.sort_unstable_by(|a, b| a.0.cmp(&b.0));
       // Keys must stay below 2^56, so a selector index fits below them in 64 bits.
@@ -786,9 +829,10 @@ impl Config {
           *bound = *key;
         }
       }
+    }
+    if changed {
       let layer = self.imports[UTILITIES].as_deref().unwrap_or_default();
       if self.chunks.is_empty() {
-        replaced.extend(self.chunks.drain(..).map(|(_, sheet)| sheet));
         for start in (0..self.sorted.len()).step_by(128) {
           let end = (start + 128).min(self.sorted.len());
           let next = self.sorted.get(end).map_or(u64::MAX, |(_, key, _)| *key);
@@ -806,7 +850,8 @@ impl Config {
           let start = self.sorted.partition_point(|(_, key, _)| *key < low);
           let end = self.sorted.partition_point(|(_, key, _)| *key < high);
           let range = &self.sorted[start..end];
-          if new.range(low..).next().is_none_or(|key| *key >= high) {
+          let touched = |keys: &BTreeSet<u64>| keys.range(low..high).next().is_some();
+          if !touched(&new) && !touched(&gone) {
             index += 1;
             continue;
           }
@@ -856,6 +901,7 @@ impl Config {
       rules,
       keys: &self.keys,
       moved: &self.moved,
+      removed: &self.removed,
       compiled: &self.compiled,
       holders: &self.holders,
     }

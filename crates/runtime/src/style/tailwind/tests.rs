@@ -558,6 +558,48 @@ fn classes_added_one_by_one_at_one_place_keep_the_scope() {
 }
 
 #[test]
+fn classes_that_no_node_holds_go_without_a_full_pass() {
+  let mut doc = Document::parse(
+    "<html><style>@import 'tailwindcss';</style><body><i class='m-1 w-[7px]'></i><p></p></body></html>",
+  );
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  restyle(&doc, &mut cache, &mut last);
+  let [p, i] = ["p", "i"].map(|tag| id(&doc, tag));
+  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
+  let base = cache.incremental;
+  for step in 1..=1200 {
+    doc.nodes[p]
+      .attrs
+      .set("class", &format!("w-[{step}px] m-1"));
+    let fast = restyle(&doc, &mut cache, &mut last) - base;
+    let styles = last.as_ref().unwrap();
+    assert_eq!(
+      length(&styles.values[p]["width"], 0., 16., 800., 600.),
+      step as f32
+    );
+    assert_eq!(fast, step, "a full pass at step {step}");
+  }
+  let config = cache.tailwind.0.last().unwrap();
+  assert!(config.sorted.len() < 1100 && config.classes.len() < 1100);
+  assert!(
+    config
+      .sorted
+      .iter()
+      .any(|(sort, ..)| sort.name == "w-[7px]")
+  );
+  assert_eq!(
+    cache
+      .scopes
+      .iter()
+      .map(|scope| scope.id)
+      .collect::<Vec<_>>(),
+    scopes
+  );
+  let styles = last.as_ref().unwrap();
+  assert_eq!(length(&styles.values[i]["width"], 0., 16., 800., 600.), 7.);
+}
+
+#[test]
 fn new_classes_restyle_their_holders_and_the_nodes_their_rules_reach() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><p class='px-2'>a</p><b>b<i>c</i></b></body></html>",
