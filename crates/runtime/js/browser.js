@@ -289,7 +289,9 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       } else contents.get(view)?._event(event);
     }
   };
-  const sessions = new Map();
+  const sessions = new Map(), warned = new Set();
+  // A handler that does nothing must not look like a safety check that works.
+  const unapplied = (name, value) => { if (value != null && !warned.has(name)) { warned.add(name); console.warn(`omapp: session.${name}() has no effect`); } };
   class Session extends EventEmitter {
     #partition; #agent = null;
     constructor(partition) {
@@ -318,14 +320,14 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     clearAuthCache() { return Promise.resolve(); }
     clearHostResolverCache() { return Promise.resolve(); }
     flushStorageData() {}
-    setPermissionRequestHandler() {}
-    setPermissionCheckHandler() {}
-    setDisplayMediaRequestHandler() {}
-    setDevicePermissionHandler() {}
-    setCertificateVerifyProc() {}
+    setPermissionRequestHandler(handler) { unapplied('setPermissionRequestHandler', handler); }
+    setPermissionCheckHandler(handler) { unapplied('setPermissionCheckHandler', handler); }
+    setDisplayMediaRequestHandler(handler) { unapplied('setDisplayMediaRequestHandler', handler); }
+    setDevicePermissionHandler(handler) { unapplied('setDevicePermissionHandler', handler); }
+    setCertificateVerifyProc(handler) { unapplied('setCertificateVerifyProc', handler); }
     setUserAgent(agent) { this.#agent = String(agent); }
     getUserAgent() { return this.#agent ?? `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15`; }
-    setDownloadPath() {}
+    setDownloadPath(path) { unapplied('setDownloadPath', path); }
     setSpellCheckerEnabled() {}
     isSpellCheckerEnabled() { return false; }
     setSpellCheckerLanguages() {}
