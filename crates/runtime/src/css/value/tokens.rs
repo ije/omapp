@@ -325,3 +325,35 @@ fn quoted_strings_split_like_the_tokenizer() {
     );
   }
 }
+
+// The calls of `function`, which is like `attr(`, that don't continue a name: the start of each, and the
+// arguments and the end of its call when it is closed.
+pub(crate) fn calls<'a>(
+  value: &'a str,
+  function: &'a str,
+) -> impl Iterator<Item = (usize, &'a str, usize)> + 'a {
+  value.match_indices(function).filter_map(move |(start, _)| {
+    if value[..start].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) {
+      return None;
+    }
+    let body = start + function.len();
+    let (mut depth, mut quote, mut escaped) = (1, None, false);
+    for (index, c) in value[body..].char_indices() {
+      match c {
+        _ if escaped => escaped = false,
+        '\\' => escaped = true,
+        _ if quote.is_some() => quote = quote.filter(|&quote| quote != c),
+        '"' | '\'' => quote = Some(c),
+        '(' => depth += 1,
+        ')' => {
+          depth -= 1;
+          if depth == 0 {
+            return Some((start, &value[body..body + index], body + index + 1));
+          }
+        }
+        _ => {}
+      }
+    }
+    None
+  })
+}

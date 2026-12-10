@@ -2,7 +2,8 @@ use crate::css::{
   properties::Prop, properties::Registry, properties::Style, properties::Vars,
   properties::physical, value::color::serialize as serialize_color,
   value::color::system as system_color, value::grammar::computed, value::grammar::fold,
-  value::grammar::registered_matches, value::shorthand::expand,
+  value::grammar::registered_matches, value::grammar::syntax_matches, value::shorthand::expand,
+  value::tokens::calls, value::tokens::components,
 };
 use crate::style::used::dark;
 use std::rc::Rc;
@@ -128,6 +129,64 @@ pub(crate) fn substitute(
   }
   out.push_str(rest);
   true
+}
+
+// Replaces each `attr()` with the attribute of the node: as a string, a number with the unit it names, or a value
+// of the syntax in `type()`, else its fallback. None means that the value is invalid.
+pub(crate) fn substitute_attributes(
+  value: &str,
+  attribute: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+  let mut out = String::with_capacity(value.len());
+  let mut from = 0;
+  for (start, args, end) in calls(value, "attr(") {
+    let mut depth = 0;
+    let comma = args.char_indices().find(|&(_, c)| {
+      depth += i32::from(c == '(') - i32::from(c == ')');
+      c == ',' && depth == 0
+    });
+    let (head, fallback) = match comma {
+      Some((at, _)) => (&args[..at], Some(args[at + 1..].trim())),
+      None => (args, None),
+    };
+    let parts = components(head, ' ');
+    let name = parts.first()?.trim();
+    let kind = parts.get(1).map(|kind| kind.trim().to_ascii_lowercase());
+    let found = attribute(name).and_then(|text| match kind.as_deref() {
+      None | Some("raw-string" | "string") => Some(format!(
+        "\"{}\"",
+        text
+          .replace('\\', "\\\\")
+          .replace('"', "\\\"")
+          .replace('\n', "\\a ")
+      )),
+      Some(kind) => match kind
+        .strip_prefix("type(")
+        .and_then(|kind| kind.strip_suffix(')'))
+      {
+        Some(syntax) => registered_matches(syntax, text.trim()).then(|| text.trim().to_owned()),
+        None => {
+          let number = text.trim();
+          (number.parse::<f64>().is_ok_and(f64::is_finite)
+            && syntax_matches(
+              "<length>|<angle>|<time>|<percentage>|<resolution>|<flex>",
+              &format!("{number}{kind}"),
+            ))
+          .then(|| format!("{number}{kind}"))
+        }
+      },
+    });
+    out.push_str(&value[from..start]);
+    match (found, fallback) {
+      (Some(found), _) => out.push_str(&found),
+      (None, Some(fallback)) => out.push_str(&substitute_attributes(fallback, attribute)?),
+      (None, None) if kind.is_none() && attribute(name).is_none() => out.push_str("\"\""),
+      (None, None) => return None,
+    }
+    from = end;
+  }
+  out.push_str(&value[from..]);
+  Some(out)
 }
 
 pub(crate) struct Substitution<'a> {

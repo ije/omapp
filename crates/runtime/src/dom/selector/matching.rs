@@ -237,6 +237,13 @@ impl SelectorCache {
   }
 
   // Records the classes and attributes that the selector reads.
+  // An `attr()` in a value reads the attribute on its node.
+  pub(crate) fn note_attribute(&mut self, name: &str) {
+    let (names, name) = (&mut self.attributes, name.to_ascii_lowercase());
+    names.generation +=
+      u32::from(names.valued.insert(name.clone())) + u32::from(names.names.insert(name));
+  }
+
   pub(crate) fn note_selector(&mut self, selector: &Selector, subject: bool) {
     // The parents of nested rules can stand before any combinator.
     for above in if subject { &[0][..] } else { &[NAMED, SIBLING] } {

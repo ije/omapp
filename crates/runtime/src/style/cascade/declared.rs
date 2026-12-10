@@ -38,7 +38,11 @@ impl NodePass<'_> {
         put(&mut cascade, prop, rank, value.clone());
       }
     }
-    for (prop, value) in &key.hints {
+    for (prop, value) in key
+      .hints
+      .iter()
+      .filter(|(prop, _)| *prop != Prop::INTERNAL_NODE)
+    {
       let rank = CascadeRank::new(HINT, false, 0, [0; 3], 0);
       put(&mut cascade, *prop, rank, value.clone());
     }

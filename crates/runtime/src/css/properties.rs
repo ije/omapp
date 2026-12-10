@@ -45,6 +45,9 @@ props! {
     INTERNAL_BOX "-internal-box",
     // The `writing-mode` of a box that starts vertical lines. The boxes in it lay out in its turned frame.
     INTERNAL_LINES "-internal-lines",
+    // A hint of a node with `attr()` or `sibling-index()` in its rules: its attributes and place, so its style is
+    // its own.
+    INTERNAL_NODE "-internal-node",
     // Set by blockification on an out-of-flow box that was inline-level, whose static place is then in its line.
     INTERNAL_STATIC_INLINE "-internal-static-inline",
     MACOS_GLASS "-macos-glass" "none|regular|clear",

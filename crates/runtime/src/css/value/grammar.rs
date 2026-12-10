@@ -26,6 +26,22 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
   if name.starts_with("--") {
     return Some(true);
   }
+  // The place functions are integers that each element computes.
+  if value.contains("sibling-") {
+    let value = value
+      .replace("sibling-index()", "1")
+      .replace("sibling-count()", "1");
+    if !value.contains("sibling-") {
+      return supports(name, &value);
+    }
+  }
+  // Like `var()`, `attr()` makes a value that is checked when it computes.
+  if name != "content" {
+    let mut calls = crate::css::value::tokens::calls(value, "attr(").peekable();
+    if calls.peek().is_some() {
+      return Some(grammar(name).is_some() && calls.all(|(_, args, _)| !args.trim().is_empty()));
+    }
+  }
   // Grid lines and counters take `<integer>`: a number token with `.` or an exponent is not one.
   if (name.starts_with("grid-row") || name.starts_with("grid-column") || name == "grid-area")
     && !name.ends_with("-gap")

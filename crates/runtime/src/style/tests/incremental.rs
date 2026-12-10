@@ -1308,3 +1308,57 @@ fn flat_lists_change_only_around_the_nodes_that_changed() {
   flat.push(*doc.nodes[main].children.last().unwrap());
   assert_eq!(styles.children[&main], flat);
 }
+
+#[test]
+fn attr_and_sibling_functions_take_each_node_and_follow_its_changes() {
+  let mut doc = Document::parse(
+    "<style>#a{width:attr(data-w type(<length>), 7px);height:attr(data-h px, 3px);--t:attr(data-s)} li{order:sibling-index();z-index:sibling-count()} b{width:attr(data-w type(<length>), 7px);color:attr(data-w)}</style><div id=a data-w=42px data-h=9 data-s=hello></div><ul><li id=l1></li><li id=l2></li><li id=l3></li></ul><b id=b1 data-w=1px></b><b id=b2 data-w=2px></b><b id=b3 data-w=bad></b>",
+  );
+  let [a, l1, l2, b1, b3] =
+    ["#a", "#l1", "#l2", "#b1", "#b3"].map(|selector| element(&doc, selector));
+  let mut sheets = HashMap::new();
+  let mut cache = StyleCache::default();
+  for step in 0..3 {
+    match step {
+      1 => {
+        doc.nodes[b1].attrs.insert("data-w".into(), "5px".into());
+      }
+      2 => {
+        let list = doc.nodes[l1].parent.unwrap();
+        doc.nodes[list].children.retain(|&id| id != l1);
+      }
+      _ => {}
+    }
+    let cached = compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
+    let fresh = compute_styles(
+      &doc,
+      800.,
+      600.,
+      None,
+      &mut sheets,
+      &mut StyleCache::default(),
+      None,
+    );
+    assert_eq!(cached.values, fresh.values, "mutation {step}");
+    let get = |id: usize, prop: &str| cached.values[id].get(Prop::new(prop)).map(str::to_owned);
+    match step {
+      0 => {
+        assert_eq!(get(a, "width").as_deref(), Some("42px"));
+        assert_eq!(get(a, "height").as_deref(), Some("9px"));
+        assert_eq!(
+          crate::style::vars::var(&cached.vars[a], Prop::new("--t")).map(|value| &**value),
+          Some("\"hello\"")
+        );
+        assert_eq!(get(l2, "order").as_deref(), Some("2"));
+        assert_eq!(get(l2, "z-index").as_deref(), Some("3"));
+        assert_eq!(get(b1, "width").as_deref(), Some("1px"));
+        assert_eq!(get(b3, "width").as_deref(), Some("7px"));
+      }
+      1 => assert_eq!(get(b1, "width").as_deref(), Some("5px")),
+      _ => {
+        assert_eq!(get(l2, "order").as_deref(), Some("1"));
+        assert_eq!(get(l2, "z-index").as_deref(), Some("2"));
+      }
+    }
+  }
+}

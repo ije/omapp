@@ -60,6 +60,8 @@ pub(crate) struct StyleScope {
   pub(crate) named: bool,
   // The `@scope` root of each rule in one, by order.
   pub(crate) roots: FxHashMap<usize, SelectorList>,
+  // The rules with `attr()` outside `content`, `sibling-index()` or `sibling-count()`.
+  pub(crate) dynamic: rustc_hash::FxHashSet<usize>,
 }
 
 pub(crate) type Collected<'a> = (
@@ -167,9 +169,19 @@ impl StyleScope {
       });
       self.containers.push(container);
       self.medias.push(media);
-      self
-        .rules
-        .push((selectors.clone(), body.resolved(false).into(), layer));
+      let declared: Rc<[Declared]> = body.resolved(false).into();
+      let reads = |prop: &Prop, value: &str| {
+        value.contains("attr(") && *prop != Prop::CONTENT || value.contains("sibling-")
+      };
+      if declared.iter().any(|(prop, value, ..)| reads(prop, value)) {
+        self.dynamic.insert(order);
+        for (_, value, ..) in declared.iter() {
+          for (_, args, _) in crate::css::value::tokens::calls(value, "attr(") {
+            matches.note_attribute(args.split([' ', ',']).next().unwrap_or_default().trim());
+          }
+        }
+      }
+      self.rules.push((selectors.clone(), declared, layer));
       lists.push(selectors.clone());
     }
     // Parent selectors of nested rules are queued once each, so `& &` chains stay linear.
@@ -1481,6 +1493,15 @@ impl StyleScope {
           true
         }
       });
+      // `sibling-index()` and `sibling-count()` read the children of the parent.
+      if !self.dynamic.is_empty()
+        && let Some(parent) = node.parent
+        && matched
+          .iter()
+          .any(|(order, ..)| self.dynamic.contains(order))
+      {
+        matches.depend(parent, 2);
+      }
       // The nearer root of an `@scope` wins at equal specificity, and a rule out of any scope loses.
       for (order, _, proximity) in matched.iter_mut().filter(|_| !self.roots.is_empty()) {
         if let Some(root) = self.roots.get(order) {

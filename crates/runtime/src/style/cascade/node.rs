@@ -22,7 +22,7 @@ use crate::style::cascade::{Container, Passed, TreeWalk};
 use crate::style::keyframes::Animation;
 use crate::style::ua::svg_transform;
 use crate::style::used::{blockify, resolve_keywords};
-use crate::style::vars::{references, resolve_style, var};
+use crate::style::vars::{references, resolve_style, substitute_attributes, var};
 use crate::style::{Shadows, StyleCache, StyleContext, drawable_canvas, presentation};
 use bbtree::unsync::BBTreeMap;
 use rustc_hash::FxHashMap;
@@ -929,6 +929,24 @@ impl NodePass<'_> {
                                 .as_ref()
                                 .map(|inline| Cow::Owned(inline.source()))
                         });
+                    // The style of a node with `attr()` or `sibling-index()` in its rules takes its attributes and
+                    // place.
+                    if (!scoped.dynamic.is_empty()
+                        && matched.iter().any(|(order, ..)| scoped.dynamic.contains(order)))
+                        || source
+                            .as_deref()
+                            .is_some_and(|source| source.contains("attr(") || source.contains("sibling-"))
+                    {
+                        let siblings = node.parent.map_or(&[][..], |parent| &doc.nodes[parent].children);
+                        let mut elements = siblings.iter().filter(|&&at| !doc.nodes[at].tag.starts_with('#'));
+                        let index = elements.position(|&at| at == id).map_or(1, |index| index + 1);
+                        let count = index + elements.count();
+                        let mut place = format!("{index} {count}");
+                        for (name, value) in node.attrs.iter() {
+                            place.push_str(&format!(" {name:?}={value:?}"));
+                        }
+                        hints.push((Prop::INTERNAL_NODE, place.into()));
+                    }
                     let mut resolved = StyleKey {
                         scope,
                         tag: match style_cache.tags.get(node.tag.as_str()) {
@@ -1114,6 +1132,49 @@ impl NodePass<'_> {
         }
         Some((prop, value))
       }));
+      if let Some((_, place)) = key
+        .hints
+        .iter()
+        .find(|(prop, _)| *prop == Prop::INTERNAL_NODE)
+      {
+        let mut numbers = place.split(' ');
+        let [index, count] = [numbers.next(), numbers.next()].map(Option::unwrap_or_default);
+        let attribute = |name: &str| node.attrs.get(name).cloned();
+        let replace = |value: &str, places: bool| {
+          let value = match places {
+            true => value
+              .replace("sibling-index()", index)
+              .replace("sibling-count()", count),
+            false => value.to_owned(),
+          };
+          substitute_attributes(&value, &attribute)
+        };
+        // A value that its functions make invalid is unset.
+        style.retain(|prop, slot| {
+          if prop == Prop::CONTENT || !slot.contains("attr(") && !slot.contains("sibling-") {
+            return true;
+          }
+          let value = replace(slot, true).filter(|value| {
+            value.contains("var(") || !crate::css::sheet::parser::invalid(prop.name(), value)
+          });
+          match value.map(Rc::from).or_else(|| {
+            parent_style
+              .filter(|_| prop.inherited())
+              .and_then(|parent| parent.value(prop).cloned())
+          }) {
+            Some(value) => {
+              *slot = value;
+              true
+            }
+            None => false,
+          }
+        });
+        for (_, value) in &mut declared {
+          if value.contains("attr(") {
+            *value = replace(value, false).map_or_else(|| "unset".into(), Rc::from);
+          }
+        }
+      }
       resolve_style(
         &mut style,
         parent_style.map(Rc::as_ref),
