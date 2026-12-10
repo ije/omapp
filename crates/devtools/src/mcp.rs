@@ -628,6 +628,33 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       }
       Ok(Value::from("Done").into())
     }
+    "emulate" => {
+      let mut text = String::new();
+      if args["color_scheme"].is_string() || args["reduced_motion"].is_string() {
+        desktop_now(std::ptr::null_mut(), "emulate", &args)?;
+        text += "Media features set for all windows.";
+      }
+      if args["width"].is_number() || args["height"].is_number() {
+        let window = match args["window"].as_u64() {
+          Some(id) => format!("__omapp.BrowserWindow.fromId({id})"),
+          None => "__omapp.BrowserWindow.getAllWindows().sort((a,b)=>a.id-b.id)[0]".into(),
+        };
+        let (width, height) = (args["width"].as_f64(), args["height"].as_f64());
+        // Answers when the page sees the new size.
+        let expression = format!(
+          "(async()=>{{const w={window};if(!w)throw 'No window';const [a,b]=w.getContentSize(),c=w.webContents,size=()=>c.executeJavaScript('innerWidth+\"x\"+innerHeight');w.setContentSize(Math.round({}??a),Math.round({}??b));const [x,y]=w.getContentSize();for(let n=0;n<50&&await size()!==x+'x'+y;n++)await new Promise(r=>setTimeout(r,20));return 'Window '+w.id+' viewport: '+await size()}})()",
+          json!(width),
+          json!(height)
+        );
+        let answer = dispatch("evaluate", json!({"expression": expression}), None)?;
+        text = format!("{} {text}", answer.value.as_str().unwrap_or_default());
+      }
+      ensure!(
+        !text.is_empty(),
+        "Pass width, height, color_scheme or reduced_motion"
+      );
+      Ok(Value::from(text.trim_end()).into())
+    }
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
       let load = match args["url"].as_str() {
@@ -826,6 +853,13 @@ const TOOLS: &str = r#"[
     "window": {"type": "integer", "description": "Window id from `windows`."},
     "url": {"type": "string", "description": "An omapp:, file: or data:text/html URL. Omit to reload."}
   }, "required": ["window"]}},
+  {"name": "emulate", "description": "Resizes the content of a window, and sets the media features of all windows until the app quits or they are set to `system`.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
+    "width": {"type": "number", "description": "Content width in CSS pixels."},
+    "height": {"type": "number", "description": "Content height in CSS pixels."},
+    "color_scheme": {"type": "string", "enum": ["light", "dark", "system"], "description": "prefers-color-scheme."},
+    "reduced_motion": {"type": "string", "enum": ["reduce", "no-preference", "system"], "description": "prefers-reduced-motion."}
+  }}},
   {"name": "input", "description": "Sends real mouse and keyboard input to a window: click, move, press, pressed_move and release for a paced drag, drag (from x, y to to_x, to_y), drop (paths dragged from another app, from x, y to to_x, to_y, canceled with leave), scroll, key (for example `enter`, `cmd-a`, `shift-tab`) or type (text into the focused element).", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
     "action": {"type": "string", "enum": ["click", "move", "press", "pressed_move", "release", "drag", "drop", "scroll", "key", "type"]},

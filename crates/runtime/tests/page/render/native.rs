@@ -30,6 +30,10 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         if (busy !== 400 || !busyText.includes('still false')) fail('idle while it animates: ' + busy + ' ' + busyText);
         await run("clearInterval(spin); document.body.style.background = ''");
         await check('wait for idle', 'wait', { window: win.id, until: 'idle' }, text => text === 'Done');
+        await check('emulate', 'emulate', { window: win.id, width: 320, height: 200, reduced_motion: 'reduce', color_scheme: 'dark' }, text => text === 'Window ' + win.id + ' viewport: 320x200 Media features set for all windows.');
+        await check('emulated media', 'wait', { window: win.id, expression: "matchMedia('(prefers-reduced-motion: reduce)').matches && matchMedia('(prefers-color-scheme: dark)').matches && getComputedStyle(document.body).color === 'rgb(0, 0, 255)'" }, text => text === 'Done');
+        await check('system media', 'emulate', { reduced_motion: 'system', color_scheme: 'system' }, () => true);
+        await check('system motion', 'wait', { window: win.id, expression: "!matchMedia('(prefers-reduced-motion: reduce)').matches" }, text => text === 'Done');
         await run("console.log('first')");
         const first = await check('console', 'console', {}, text => /^\d+ \[log\] .*first$/m.test(text));
         const number = parseInt(first.trim().split('\n').at(-1));
@@ -52,7 +56,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
     &[
       (
         "page.html",
-        "<style>#box{color:red} @media (min-width: 1px){.a{color:blue}} @media (max-width: 1px){.a{color:green}} .a{& span{color:gray}} @supports (display: grid){#box{order:3}} @supports (display: nonsense){#box{order:4}} @container (min-width: 99999px){#box{order:5}} #box{order:6}</style><body><div id='box' class='a' style='margin:1px'></div><div id='host'></div><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>b{color:red}</style><b id=\"inner\">in</b>'</script><script>setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { id: 'late' })), 100)</script></body>",
+        "<style>@media (prefers-reduced-motion: reduce){body{color:blue}} #box{color:red} @media (min-width: 1px){.a{color:blue}} @media (max-width: 1px){.a{color:green}} .a{& span{color:gray}} @supports (display: grid){#box{order:3}} @supports (display: nonsense){#box{order:4}} @container (min-width: 99999px){#box{order:5}} #box{order:6}</style><body><div id='box' class='a' style='margin:1px'></div><div id='host'></div><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>b{color:red}</style><b id=\"inner\">in</b>'</script><script>setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { id: 'late' })), 100)</script></body>",
       ),
       (
         "other.html",

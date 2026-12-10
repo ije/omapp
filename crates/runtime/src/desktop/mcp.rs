@@ -138,6 +138,31 @@ extern "C" fn call(
   let app = unsafe { app.cast::<(&Desktop, &mut App)>().as_mut() };
   let result = match (op, app) {
     (b"cpu", _) => crate::node::system::call("process.cpu", &Value::Null).map(Some),
+    (b"emulate", _) => (|| {
+      use std::sync::atomic::Ordering;
+      let emulated = &crate::native::devtools::EMULATED;
+      let mut state = emulated.load(Ordering::Relaxed);
+      for (key, bit, on, off) in [
+        ("color_scheme", 1, "dark", "light"),
+        ("reduced_motion", 32, "reduce", "no-preference"),
+      ] {
+        let Some(value) = args[key].as_str() else {
+          continue;
+        };
+        let set = match value {
+          "system" => 0,
+          _ if value == on => bit << 32 | bit,
+          _ if value == off => bit << 32,
+          _ => bail!("Invalid {key}: {value}"),
+        };
+        state = state & !(bit << 32 | bit) | set;
+      }
+      emulated.store(state, Ordering::Relaxed);
+      if let Some(link) = LINK.get() {
+        link.wake_main();
+      }
+      Ok(Some(Value::Null))
+    })(),
     (b"windows", Some((desktop, cx))) => Ok(Some(desktop.windows(cx))),
     (b"screenshot", Some((desktop, cx))) => screenshot(&args, desktop, cx, &reply),
     (b"input", Some((desktop, cx))) => input(&args, desktop, cx, &reply),

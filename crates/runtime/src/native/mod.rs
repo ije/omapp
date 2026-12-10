@@ -38,17 +38,13 @@ unsafe extern "C" {
 
 pub(crate) fn theme_state() -> u32 {
   #[cfg(target_os = "macos")]
-  unsafe {
-    omapp_theme_state()
-  }
+  let state = unsafe { omapp_theme_state() };
   #[cfg(target_os = "linux")]
-  {
-    linux::theme_state()
-  }
+  let state = linux::theme_state();
   #[cfg(windows)]
-  {
-    0
-  }
+  let state = 0;
+  let emulated = devtools::EMULATED.load(std::sync::atomic::Ordering::Relaxed);
+  state & !(emulated >> 32) as u32 | emulated as u32
 }
 
 /// The patterns of dates, times and months, the names of the halves of the day and of the months, one on each line.

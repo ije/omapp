@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
   ffi::{CStr, c_char, c_void},
-  sync::OnceLock,
+  sync::{OnceLock, atomic::AtomicU64},
   time::Instant,
 };
 
@@ -63,6 +63,9 @@ struct Library {
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
+// The bits of `theme_state` that the devtools `emulate` tool sets: which ones in the high half, their values in
+// the low half.
+pub(crate) static EMULATED: AtomicU64 = AtomicU64::new(0);
 
 // Starts the MCP server of the library with the functions of `host`, which the library calls.
 pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
