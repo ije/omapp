@@ -491,6 +491,7 @@ export interface WebContentsEvents {
   'did-navigate': [event: Event, url: string, httpResponseCode: number, httpStatusText: string]
   'did-navigate-in-page': [event: Event, url: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'dom-ready': [event: Event]
+  'did-frame-finish-load': [event: Event, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'did-finish-load': [event: Event]
   'did-fail-load': [event: Event, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
   'page-title-updated': [event: Event, title: string, explicitSet: boolean]
@@ -499,6 +500,8 @@ export interface WebContentsEvents {
   'did-create-window': [window: BrowserWindow | WebContentsViewWebContents, details: HandlerDetails]
   'console-message': [event: Event<{ level: 'info' | 'warning' | 'error' | 'debug'; message: string; lineNumber: number; sourceId: string }>, level: number, message: string, line: number, sourceId: string]
   'ipc-message': [event: Event, channel: string, ...args: any[]]
+  'ipc-message-sync': [event: Event, channel: string, ...args: any[]]
+  'found-in-page': [event: Event, result: { requestId: number; activeMatchOrdinal: number; matches: number; selectionArea: Rectangle; finalUpdate: boolean }]
   'render-process-gone': [event: Event, details: { reason: string; exitCode: number }]
   'before-input-event': [event: Event, input: Input]
   'input-event': [event: Event, inputEvent: object]
@@ -596,7 +599,8 @@ export interface WebContents extends EventEmitter<WebContentsEvents> {
   capturePage(rect?: Rectangle): Promise<NativeImage>
   copyImageAt(x: number, y: number): void
   startDrag(item: { file: string; files?: string[]; icon: string | NativeImage }): void
-  sendInputEvent(inputEvent: object): void
+  /** Does nothing for a `WebContentsView`. */
+  sendInputEvent(inputEvent: { type: 'mouseDown' | 'mouseUp' | 'mouseMove' | 'mouseEnter' | 'mouseWheel' | 'keyDown' | 'keyUp' | 'char'; x?: number; y?: number; button?: 'left' | 'middle' | 'right'; clickCount?: number; keyCode?: string; modifiers?: string[]; deltaX?: number; deltaY?: number }): void
   setZoomFactor(factor: number): void
   getZoomFactor(): number
   setZoomLevel(level: number): void
@@ -628,6 +632,8 @@ export interface BrowserWindowWebContents extends WebContents {
   getFrameRate(): number
   setFrameRate(fps: number): void
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
+  findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
+  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
 
 /** The web contents of a `WebContentsView` or a `<webview>`. `send()` does nothing, as the page has no preload. */
