@@ -350,10 +350,16 @@ impl Terminal {
   }
 
   /// Events for the scripts, from this side and from the library. Returns whether the screen changed.
-  fn poll(&mut self) -> Result<(bool, Vec<Value>)> {
+  fn poll(&mut self) -> (bool, Vec<Value>) {
     let (changed, json) =
       self.json(|library, raw, output| unsafe { (library.poll)(raw, output, alloc) });
-    let polled: Vec<Value> = serde_json::from_slice(&json)?;
+    // Only this session loses its events when they are invalid.
+    let polled: Vec<Value> = serde_json::from_slice(&json).unwrap_or_else(|error| {
+      vec![json!([
+        "error",
+        format!("Invalid terminal events: {error}")
+      ])]
+    });
     let mut events = std::mem::take(&mut self.events);
     for mut event in polled {
       match event[0].as_str() {
@@ -363,7 +369,7 @@ impl Terminal {
       }
       events.push(event);
     }
-    Ok((changed, events))
+    (changed, events)
   }
 
   /// Sets the default colors: foreground, background, cursor and the 16 palette colors.
@@ -504,7 +510,7 @@ impl Terminals {
     revision: u64,
     world: usize,
     attached: impl Fn(usize) -> bool,
-  ) -> Result<(bool, Vec<Value>)> {
+  ) -> (bool, Vec<Value>) {
     if std::mem::replace(&mut self.revision, revision) != revision {
       let mut gone = Vec::new();
       for (&node, view) in &mut self.views {
@@ -520,7 +526,7 @@ impl Terminals {
     }
     let mut dirty = false;
     for (session, terminal) in &mut self.sessions {
-      let (changed, events) = terminal.poll()?;
+      let (changed, events) = terminal.poll();
       dirty |= changed;
       for mut event in events {
         if let Some(event) = event.as_array_mut() {
@@ -533,7 +539,7 @@ impl Terminals {
         }
       }
     }
-    Ok((dirty, std::mem::take(&mut self.events[world])))
+    (dirty, std::mem::take(&mut self.events[world]))
   }
 
   /// Ends the session of an element that is gone.

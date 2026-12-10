@@ -42,7 +42,7 @@ pub(crate) fn call(
   if op == "poll" {
     let (changed, events) = terminals.poll(page.doc.nodes.latest(), world, |node| {
       state.tree.reaches(&page.doc, node, 0)
-    })?;
+    });
     page.dirty |= changed;
     return Ok(json!(events));
   }
