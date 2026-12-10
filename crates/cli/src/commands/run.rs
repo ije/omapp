@@ -282,8 +282,10 @@ pub fn run(
         child.take().unwrap().end();
         // Ctrl+C goes to the app, which owns the terminal, so its end by SIGINT ends the run.
         #[cfg(unix)]
-        if std::os::unix::process::ExitStatusExt::signal(&status) == Some(libc::SIGINT) {
-          return Ok(130);
+        if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status)
+          && (!watch || signal == libc::SIGINT)
+        {
+          return Ok(128 + signal);
         }
         if !watch {
           return Ok(status.code().unwrap_or(1));

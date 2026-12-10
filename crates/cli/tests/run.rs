@@ -208,6 +208,8 @@ mod process {
     for (args, signal, code) in [
       (vec!["."], "", 0),
       (vec!["other"], "", 0),
+      (vec!["."], "TERM", 128 + libc::SIGTERM),
+      (vec!["."], "KILL", 128 + libc::SIGKILL),
     ] {
       let output = app
         .command()
@@ -229,7 +231,7 @@ mod process {
     let (main, other) = (main.display(), other.display());
     assert_eq!(
       app.launches(),
-      format!("-- {main}\n-- {other}\n")
+      format!("-- {main}\n-- {other}\n-- {main}\n-- {main}\n")
     );
   }
 
