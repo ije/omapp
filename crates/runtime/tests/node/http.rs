@@ -771,3 +771,17 @@ fn tls_and_https_servers_take_pem_keys() {
     "#),
   );
 }
+
+#[test]
+fn worker_threads_have_the_globals_of_node_workers() {
+  run(
+    r#"
+        const {assert}=__omapp,{Worker}=__omapp.worker_threads;
+        const probe="const r={};for(const k of ['postMessage','close','self','onmessage','localStorage','sessionStorage'])r[k]=typeof globalThis[k];sessionStorage.setItem('a','1');r.session=sessionStorage.getItem('a');require('worker_threads').parentPort.postMessage(r);";
+        const worker=new Worker(probe,{eval:true});
+        const seen=await new Promise((resolve,reject)=>worker.once('message',resolve).once('error',reject));
+        assert.deepStrictEqual(seen,{postMessage:'undefined',close:'undefined',self:'undefined',onmessage:'undefined',localStorage:'object',sessionStorage:'object',session:'1'});
+        await worker.terminate();
+    "#,
+  );
+}

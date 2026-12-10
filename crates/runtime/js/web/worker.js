@@ -200,10 +200,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   if (parentPort) {
     parentPort.postMessage = (value, options) => { call('web.worker.post', 0, ...message(value, options)); };
     parentPort.close = () => call('web.worker.close');
-    globalThis.postMessage = parentPort.postMessage;
-    globalThis.close = parentPort.close;
-    internal.__omappHandlers(globalThis, ['message', 'messageerror']);
-    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers); parentPort._emit('message', data); dispatchEvent(new MessageEvent('message', { data })); };
+    // As in Node.js, a worker of `node:worker_threads` has only `parentPort`, and no global `postMessage`, `close` or `onmessage`.
+    if (!info.node) {
+      globalThis.postMessage = parentPort.postMessage;
+      globalThis.close = parentPort.close;
+      internal.__omappHandlers(globalThis, ['message', 'messageerror']);
+    }
+    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers); parentPort._emit('message', data); if (!info.node) dispatchEvent(new MessageEvent('message', { data })); };
   }
   // As in browsers, a page worker stays alive after an error that it does not handle, and its `Worker` gets it.
   const report = parentPort && !nativeAccess ? event => call('web.worker.error', String(event.message), String(event.filename ?? ''), event.lineno >>> 0, event.colno >>> 0) : undefined;

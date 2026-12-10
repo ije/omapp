@@ -50,11 +50,16 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api.terminator());
   let _clear = Clear(job.running.clone());
   // A shared worker keeps its own `name` and `close()`.
-  // Workers of `node:worker_threads` have no `self`, as in Node.js.
-  engine.eval(&format!("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', 'localStorage', 'sessionStorage', 'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...('onconnect' in globalThis ? [] : ['name', 'close'])]) delete globalThis[name];{}", if job.ends {""} else {"globalThis.self=globalThis;"}), "omapp:worker-scope")?;
+  // Workers of `node:worker_threads` have no `self`, and they keep the web storage of the main process, as in Node.js.
+  let node = job.ends;
+  engine.eval(&format!("for (const name of ['document', 'window', 'screen', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'outerWidth', 'outerHeight', {}'opener', 'closed', 'focus', 'blur', 'print', 'stop', ...('onconnect' in globalThis ? [] : ['name', 'close'])]) delete globalThis[name];{}", if node {""} else {"'localStorage', 'sessionStorage', "}, if node {""} else {"globalThis.self=globalThis;"}), "omapp:worker-scope")?;
   if job.native {
     engine.eval(
-      "globalThis.require = globalThis.__omapp.module.createRequire(); globalThis.onmessage = null;",
+      if node {
+        "globalThis.require = globalThis.__omapp.module.createRequire();"
+      } else {
+        "globalThis.require = globalThis.__omapp.module.createRequire(); globalThis.onmessage = null;"
+      },
       "omapp:worker-modules",
     )?;
   }
