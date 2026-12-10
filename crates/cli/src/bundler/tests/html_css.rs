@@ -335,6 +335,28 @@ fn tailwind_plugins_and_configs_fail_the_build() {
 }
 
 #[test]
+fn unknown_classes_in_apply_fail_the_build() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("index.html");
+  fs::write(&path, "<link rel='stylesheet' href='./style.css'>").unwrap();
+  fs::write(
+    dir.path().join("style.css"),
+    "@import 'tailwindcss'; @utility u-* { @apply m-1 zz; }",
+  )
+  .unwrap();
+  let error = Rc::new(Shared::default())
+    .html(&path)
+    .unwrap_err()
+    .to_string();
+  assert!(
+    error.starts_with("Cannot apply unknown utility class `zz`: "),
+    "{error}"
+  );
+  fs::write(dir.path().join("style.css"), ".a { @apply nope; }").unwrap();
+  assert!(Rc::new(Shared::default()).html(&path).is_ok());
+}
+
+#[test]
 fn tailwind_import_survives_nested_css_without_a_package() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(

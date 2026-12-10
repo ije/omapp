@@ -231,6 +231,8 @@ struct Config {
   // point.
   expanded: std::cell::RefCell<FxHashMap<Expansion, Option<Body>>>,
   cut: std::cell::Cell<bool>,
+  // A class or rule went past a size limit. Its first caller reports it.
+  limited: std::cell::Cell<bool>,
   // The variants of `@custom-variant` that are open, and the bytes made for one class or rule.
   open: std::cell::RefCell<Vec<usize>>,
   work: std::cell::Cell<usize>,
@@ -587,7 +589,13 @@ impl Config {
             continue;
           }
           self.work.set(0);
+          self.limited.set(false);
           let compiled = self.compile(class, &escape(class), self.important);
+          if compiled.is_none() && self.limited.get() {
+            error(format!(
+              "Tailwind class `{class}` is ignored: its CSS is past the size limits."
+            ));
+          }
           self.classes.insert(class.to_owned(), compiled.is_some());
           if let Some(compiled) = compiled {
             self.compiled.insert(class.into());
@@ -819,10 +827,29 @@ impl Config {
   fn spend(&self, bytes: usize) -> Option<()> {
     self.work.set(self.work.get() + bytes + 16);
     if self.work.get() > 1 << 20 {
-      self.cut.set(true);
-      return None;
+      return self.limit();
     }
     Some(())
+  }
+
+  fn limit<T>(&self) -> Option<T> {
+    self.cut.set(true);
+    self.limited.set(true);
+    None
+  }
+
+  // Reports a class of `@apply` that did not compile, like Tailwind.
+  fn unapplied(&self, class: &str, cut: bool) {
+    error(match () {
+      _ if self.limited.get() => {
+        format!("Tailwind `@apply {class}` is ignored: its CSS is past the size limits.")
+      }
+      _ if cut => return,
+      _ if self.excluded.contains(class) => {
+        format!("Cannot apply utility class `{class}` because it has been explicitly disabled")
+      }
+      _ => format!("Cannot apply unknown utility class `{class}`"),
+    });
   }
 
   fn vars(&mut self, css: &str) -> bool {
@@ -950,10 +977,16 @@ impl Config {
             let Some(base) = parent else {
               continue;
             };
-            let mut compiled: Vec<_> = classes
-              .iter()
-              .filter_map(|class| self.compile(class, base, false))
-              .collect();
+            let mut compiled = Vec::with_capacity(classes.len());
+            for class in classes {
+              let outer = self.cut.replace(false);
+              self.limited.set(false);
+              match self.compile(class, base, false) {
+                Some(class) => compiled.push(class),
+                None => self.unapplied(class, self.cut.get()),
+              }
+              self.cut.set(outer || self.cut.get());
+            }
             compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
             for (at, selector, pairs) in compiled.into_iter().flat_map(|c| c.rules) {
               if at.is_empty() && selector == base {
@@ -975,10 +1008,16 @@ impl Config {
           let depth = self.nested.get();
           let base = parent.unwrap_or(":scope");
           let mut css = String::new();
+          self.limited.set(false);
           let list = match depth < 32 {
             true => self.variant_list(name, base, 0),
-            false => None,
+            false => self.limit(),
           };
+          if list.is_none() && self.limited.get() {
+            error(format!(
+              "Tailwind `@variant {name}` is ignored: its CSS is past the size limits."
+            ));
+          }
           for (at, selectors) in list.into_iter().flatten() {
             if self.spend(body.len()).is_none() {
               break;
@@ -1072,6 +1111,14 @@ impl Config {
   }
 }
 
+fn error(message: String) {
+  crate::css::sheet::parser::ERRORS.with_borrow_mut(|errors| {
+    if errors.len() < 256 {
+      errors.insert(message);
+    }
+  });
+}
+
 fn imports(rule: &Rule) -> bool {
   match rule {
     Rule::Layer(_, children) => matches!(children.first(), Some(Rule::Tailwind(_))),
@@ -1148,6 +1195,33 @@ fn names<'a>(text: &'a str, prefix: &'a str) -> impl Iterator<Item = &'a str> {
 
 #[cfg(test)]
 mod tests;
+
+/// The mistakes in a stylesheet that Tailwind reports as errors, like an unknown class in `@apply`, also in a
+/// `@utility` that no class uses.
+pub fn errors(css: &str) -> Vec<String> {
+  crate::css::sheet::parser::ERRORS.take();
+  let mut sheets = vec![Rc::new(Stylesheet::parse(css))];
+  let mut compiler = Compiler::default();
+  let doc = Document::parse("");
+  if compiler
+    .update(&mut sheets, &doc, &Walk::default())
+    .is_some()
+    && let Some(config) = compiler.0.last()
+  {
+    for (name, _) in &config.utilities {
+      config.work.set(0);
+      config.custom(
+        &name
+          .strip_suffix('*')
+          .map_or(name.clone(), |name| format!("{name}1")),
+      );
+    }
+  }
+  crate::css::sheet::parser::ERRORS
+    .take()
+    .into_iter()
+    .collect()
+}
 
 // Compiles Tailwind for a page that a system web view shows, like the developer tools: `css`, and the
 // classes among the words of `text`.

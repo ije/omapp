@@ -27,7 +27,7 @@ impl Config {
     }
     let mut parts = split(class, ':');
     if parts.len() > 16 {
-      return None;
+      return self.limit();
     }
     if !self.prefix.is_empty() && (parts.len() == 1 || parts.remove(0) != self.prefix) {
       return None;
@@ -128,7 +128,7 @@ impl Config {
                   let part = part.trim();
                   size += part.len() + part.matches('&').count() * selector.len();
                   if size > limit {
-                    return None;
+                    return self.limit();
                   }
                   let selector = nest(part, selector);
                   self.spend(selector.len())?;
@@ -143,7 +143,7 @@ impl Config {
         }
       }
       if next.len() > 16 {
-        return None;
+        return self.limit();
       }
       if variant.content {
         content.extend(next.iter().cloned());
@@ -160,7 +160,10 @@ impl Config {
       let names: Vec<_> = split(variants, ':').into_iter().map(str::trim).collect();
       all.extend(self.branches(&names, base, depth)?.0);
     }
-    (all.len() <= 64).then_some(all)
+    match all.len() <= 64 {
+      true => Some(all),
+      false => self.limit(),
+    }
   }
 
   // The bodies of the custom utilities for a class, the first one first.
@@ -193,8 +196,14 @@ impl Config {
         }
         // Bound recursive @apply expansion to stop cycles and deep chains.
         let expanding = self.expanding.borrow().len();
-        if expanding > 16 || self.expanding.borrow().contains(&index) {
+        if expanding > 16 {
+          return self.limit();
+        }
+        if self.expanding.borrow().contains(&index) {
           self.cut.set(true);
+          error(format!(
+            "You cannot `@apply` the `{class}` utility here because it creates a circular dependency."
+          ));
           return None;
         }
         self.spend(0)?;
@@ -252,14 +261,20 @@ impl Config {
     };
     for (prelude, block) in statements(source) {
       if size > 1 << 16 {
-        return None;
+        return self.limit();
       }
       let Some(inner) = block else {
         if let Some(classes) = prelude.strip_prefix("@apply") {
-          let mut compiled: Vec<_> = classes
-            .split_ascii_whitespace()
-            .filter_map(|class| self.compile(class, "&", false))
-            .collect();
+          let mut compiled = Vec::new();
+          for class in classes.split_ascii_whitespace() {
+            let outer = self.cut.replace(false);
+            match self.compile(class, "&", false) {
+              Some(class) => compiled.push(class),
+              None if self.limited.get() => {}
+              None => self.unapplied(class, self.cut.get()),
+            }
+            self.cut.set(outer || self.cut.get());
+          }
           compiled.sort_unstable_by(|a, b| a.sort.cmp(&b.sort));
           for (at, selector, pairs) in compiled.into_iter().flat_map(|c| c.rules) {
             self.spend(weigh(&pairs) + selector.len())?;
@@ -338,7 +353,7 @@ impl Config {
         for (nested, template, pairs) in &inner.nested {
           size += weigh(pairs) + template.len() + template.matches('&').count() * selector.len();
           if size > 1 << 16 {
-            return None;
+            return self.limit();
           }
           self.spend(weigh(pairs) + template.len() + selector.len())?;
           let mut rules = at.clone();
@@ -351,7 +366,10 @@ impl Config {
         }
       }
     }
-    (size <= 1 << 16).then_some(body)
+    match size <= 1 << 16 {
+      true => Some(body),
+      false => self.limit(),
+    }
   }
 
   pub(super) fn utility(&self, class: &str) -> Option<Body> {

@@ -319,6 +319,15 @@ pub(super) fn css(
     path.display()
   );
   stack.pop();
+  if stack.is_empty() {
+    let errors = omapp_runtime::style::tailwind_errors(&result);
+    ensure!(
+      errors.is_empty(),
+      "{}: {}",
+      errors.join("\n"),
+      path.display()
+    );
+  }
   Ok(result)
 }
 

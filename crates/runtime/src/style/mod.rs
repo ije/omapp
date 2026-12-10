@@ -38,6 +38,8 @@ pub(crate) use text::{
 };
 pub(crate) use used::{dark, drawable_canvas};
 
+pub use tailwind::errors as tailwind_errors;
+
 pub fn styles(doc: &Document, width: f32, height: f32) -> Vec<BBTreeMap<String, String>> {
   let out = compute_styles(
     doc,

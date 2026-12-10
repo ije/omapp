@@ -125,6 +125,52 @@ fn custom_utility_bodies_with_strings_and_unicode_do_not_panic() {
 }
 
 #[test]
+fn apply_mistakes_and_limits_are_errors() {
+  let errors = |css: &str, classes: &str| {
+    crate::css::sheet::parser::ERRORS.take();
+    computed(
+      &format!("<style>@import 'tailwindcss';{css}</style><p class='{classes}'></p>"),
+      None,
+    );
+    crate::css::sheet::parser::ERRORS
+      .take()
+      .into_iter()
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(
+    errors(".a { @apply p-2 nope; }", "p-2"),
+    ["Cannot apply unknown utility class `nope`"]
+  );
+  assert_eq!(
+    errors("@utility u { @apply m-1 zz; }", "u"),
+    ["Cannot apply unknown utility class `zz`"]
+  );
+  assert_eq!(
+    errors("@utility c { color: red; @apply c; }", "c"),
+    ["You cannot `@apply` the `c` utility here because it creates a circular dependency."]
+  );
+  let deep = "hover:".repeat(17) + "p-2";
+  assert_eq!(
+    errors("", &deep),
+    [format!(
+      "Tailwind class `{deep}` is ignored: its CSS is past the size limits."
+    )]
+  );
+  let parts: String = (0..70)
+    .map(|i| format!("@utility v{i} {{ --v: {}; }}", "x".repeat(1000)))
+    .collect();
+  let names: Vec<_> = (0..70).map(|i| format!("v{i}")).collect();
+  assert_eq!(
+    errors(
+      &format!("{parts} @utility big {{ @apply {}; }}", names.join(" ")),
+      "big"
+    ),
+    ["Tailwind class `big` is ignored: its CSS is past the size limits."]
+  );
+  assert!(errors(".a { @apply p-2 hover:m-1; }", "p-2 m-1 hover:p-3").is_empty());
+}
+
+#[test]
 fn hostile_candidates_never_panic() {
   let parts = [
     "w-",
