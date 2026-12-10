@@ -219,6 +219,9 @@ impl<B: PageStore> Atlas<B> {
       return entry.tile;
     }
     let size = image.size();
+    if image.is_dropped() {
+      return None;
+    }
     if let Some(stream) = image.stream() {
       let mut streams = self.streams.borrow_mut();
       let spares = streams.entry(stream.id).or_default();
@@ -283,6 +286,10 @@ impl<B: PageStore> Atlas<B> {
         )))
       })
       .map(|(tile, _)| tile)
+  }
+
+  pub fn has_image(&self, image: &crate::RenderImage) -> bool {
+    (self.tiles.borrow().get(&TileKey::Image(image.id))).is_some_and(|entry| entry.tile.is_some())
   }
 
   // The tile of a stream frame stays for a later frame of the stream.

@@ -11,12 +11,91 @@ use std::{
   sync::{Arc, Mutex, PoisonError},
 };
 
-// A decoded image with the later frames of an animation, or the text and size of an SVG image.
-pub(crate) type Decoded = anyhow::Result<Result<Bitmap, (String, [f32; 2])>>;
-pub(crate) type Bitmap = (
-  renderer::RenderImage,
-  Option<(crate::render::raster::image::Frames, std::time::Duration)>,
+// The later frames of an animation, and the decoded image of a CSS file with them.
+pub(crate) use crate::render::raster::image::Animated;
+pub(crate) type Bitmap = (renderer::RenderImage, Animated);
+// An `<img>` image: its pixels, its natural size, its animation, its file and its URL.
+type Loaded = (
+  Arc<renderer::RenderImage>,
+  [u32; 2],
+  Animated,
+  File,
+  Option<Arc<str>>,
 );
+// A decoded `<img>` file, or the text and size of an SVG image.
+pub(crate) type Decoded = anyhow::Result<Result<Loaded, (String, [f32; 2])>>;
+// The file of an `<img>`, its natural size and its URL.
+pub(crate) type Image = (File, [u32; 2], Option<Arc<str>>);
+
+// The file of an `<img>`, which decodes again at another size, or at its natural size for a canvas.
+#[derive(Clone)]
+pub(crate) enum File {
+  Path(std::path::PathBuf),
+  Bytes(Arc<[u8]>),
+}
+
+impl File {
+  pub(crate) fn read(&self) -> anyhow::Result<Arc<[u8]>> {
+    Ok(match self {
+      File::Bytes(bytes) => bytes.clone(),
+      File::Path(path) => {
+        let metadata = std::fs::metadata(path)?;
+        ensure!(
+          metadata.is_file() && metadata.len() <= 64 * 1024 * 1024,
+          "Image is not a file or is too large"
+        );
+        std::fs::read(path)?.into()
+      }
+    })
+  }
+}
+
+// The images of `<img>` files by URL and decode size, which elements share, while one holds them.
+type Shared = rustc_hash::FxHashMap<
+  (Arc<str>, [u32; 2]),
+  Arc<Mutex<(std::sync::Weak<renderer::RenderImage>, [u32; 2])>>,
+>;
+static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+
+// A decode of an image at another size.
+type Redecode = ([u32; 2], Arc<Mutex<Option<Arc<renderer::RenderImage>>>>);
+
+fn decode_file(
+  file: &File,
+  want: [u32; 2],
+) -> anyhow::Result<(renderer::RenderImage, [u32; 2], Animated)> {
+  crate::render::raster::image::decode_at(file.read()?, want)
+}
+
+// Decodes `file` at `want`, or takes the image of an element that decoded the URL `key` at that size. A second
+// element waits for the decode of the first.
+fn decode_shared(
+  key: Option<Arc<str>>,
+  want: [u32; 2],
+  file: &File,
+) -> anyhow::Result<(Arc<renderer::RenderImage>, [u32; 2], Animated)> {
+  let shared = key.map(|key| {
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    let shared = shared.get_or_insert_default();
+    shared.retain(|_, slot| {
+      Arc::strong_count(slot) > 1 || slot.lock().is_ok_and(|slot| slot.0.strong_count() > 0)
+    });
+    shared.entry((key, want)).or_default().clone()
+  });
+  let mut slot = (shared.as_ref()).map(|slot| slot.lock().unwrap_or_else(PoisonError::into_inner));
+  if let Some((image, natural)) = slot
+    .as_ref()
+    .and_then(|slot| Some((slot.0.upgrade()?, slot.1)))
+  {
+    return Ok((image, natural, None));
+  }
+  let (image, natural, frames) = decode_file(file, want)?;
+  let image = Arc::new(image);
+  if let Some(slot) = slot.as_mut().filter(|_| frames.is_none()) {
+    **slot = (Arc::downgrade(&image), natural);
+  }
+  Ok((image, natural, frames))
+}
 
 #[derive(Clone)]
 pub(crate) struct Placeholder {
@@ -63,6 +142,13 @@ pub struct Media {
   pub(crate) recycled: Vec<(usize, Arc<renderer::RenderImage>)>,
   pub(crate) recycled_nodes: HashSet<usize>,
   pub(crate) decoded: Arc<Mutex<Vec<(usize, u64, Decoded)>>>,
+  // The file, URL and natural size of each `<img>` image.
+  pub(crate) files: rustc_hash::FxHashMap<usize, Image>,
+  // The device size that each loading `<img>` draws at, after the last layout, as two `u32`.
+  pub(crate) wants: rustc_hash::FxHashMap<usize, Arc<AtomicU64>>,
+  pub(crate) redecodes: std::cell::RefCell<rustc_hash::FxHashMap<usize, Redecode>>,
+  // Images whose pixels go after the window uploads them.
+  pub(crate) fresh: Vec<usize>,
   // The text of local style sheets that `<link>` elements read on the image threads.
   pub(crate) sheets: Arc<Mutex<Vec<Sheet>>>,
   pub(crate) frames: Frames,
@@ -115,6 +201,9 @@ impl Media {
     self.svg_sources.remove(&id);
     self.svg_images.remove(&id);
     self.animations.remove(&id);
+    self.files.remove(&id);
+    self.wants.remove(&id);
+    self.redecodes.get_mut().remove(&id);
     self.sources.get_mut().remove(&id);
     self.decoding.remove(&id);
     self.densities.remove(&id);
@@ -148,6 +237,10 @@ impl Media {
     }
     cache.remove(&id);
     let pixels = Rc::new(match (image, svg) {
+      (Some(_), _) if frame.is_none() => {
+        let natural = self.natural_image(id)?;
+        raster::pixmap(&natural)?
+      }
       (Some(image), _) => raster::pixmap(image)?,
       (_, Some((source, _))) => raster::svg::svg_pixels(
         &raster::svg::svg_tree(source, &Default::default()).ok()?,
@@ -186,35 +279,38 @@ impl Media {
     json!({ "request": request })
   }
 
-  pub(crate) fn load_image(
-    &mut self,
-    id: usize,
-    read: impl FnOnce() -> anyhow::Result<Vec<u8>> + Send + 'static,
-  ) -> Value {
+  // Decodes the file of an `<img>` at the size of its box after the next layout, as far as that is known then.
+  pub(crate) fn load_image(&mut self, id: usize, key: Option<Arc<str>>, file: File) -> Value {
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     self.decoding.insert(id, request);
+    let want = self.wants.entry(id).or_default().clone();
     let (decoded, wake) = (self.decoded.clone(), crate::jsc::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
-      let result = read().and_then(|bytes| {
-        ensure!(bytes.len() <= 64 * 1024 * 1024, "Image is too large");
-        crate::render::raster::image::decode_frames(bytes.as_slice().into())
-          .map(Ok)
-          .or_else(|error| {
-            let options = crate::render::raster::svg::svg_options(false, &Default::default());
-            let size = usvg::Tree::from_data(&bytes, &options)
-              .map_err(|_| error)?
-              .size();
-            let text = if bytes.starts_with(&[0x1f, 0x8b]) {
-              usvg::decompress_svgz(&bytes)?
-            } else {
-              bytes
-            };
-            Ok(Err((
-              String::from_utf8_lossy(&text).into_owned(),
-              [size.width(), size.height()],
-            )))
-          })
-      });
+      // The first paint after the load gives the size of the box. An element that doesn't paint soon decodes at
+      // the natural size.
+      let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+      while want.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+      }
+      let want = want.load(Ordering::Relaxed);
+      let want = [want as u32, (want >> 32) as u32].map(|side| side.min(1 << 20));
+      let result = match decode_shared(key.clone(), want, &file) {
+        Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key))),
+        Err(error) => file.read().and_then(|bytes| {
+          let options = crate::render::raster::svg::svg_options(false, &Default::default());
+          let size = usvg::Tree::from_data(&bytes, &options)
+            .map_err(|_| error)?
+            .size();
+          let text = match bytes.starts_with(&[0x1f, 0x8b]) {
+            true => usvg::decompress_svgz(&bytes)?,
+            false => bytes.to_vec(),
+          };
+          Ok(Err((
+            String::from_utf8_lossy(&text).into_owned(),
+            [size.width(), size.height()],
+          )))
+        }),
+      };
       decoded
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -222,6 +318,73 @@ impl Media {
       wake.wake();
     }));
     json!(request)
+  }
+
+  // Decodes the image of `id` again at `size`, and wakes the window when it is done.
+  pub(crate) fn redecode(&self, id: usize, size: [u32; 2], window: &mut renderer::Window) {
+    let Some((file, _, key)) = self.files.get(&id) else {
+      return;
+    };
+    let mut redecodes = self.redecodes.borrow_mut();
+    if redecodes.get(&id).is_some_and(|(old, _)| *old == size) {
+      return;
+    }
+    let slot = Redecode::default().1;
+    redecodes.insert(id, (size, slot.clone()));
+    let (file, key, done) = (file.clone(), key.clone(), slot.clone());
+    crate::render::raster::image::decode_later(Box::new(move || {
+      if let Ok((image, ..)) = decode_shared(key, size, &file) {
+        *done.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
+      }
+    }));
+    fn poll(
+      slot: Arc<Mutex<Option<Arc<renderer::RenderImage>>>>,
+    ) -> impl FnOnce(&mut renderer::Window, &mut renderer::App) {
+      move |window, _| match Arc::strong_count(&slot) == 1
+        || slot.lock().is_ok_and(|slot| slot.is_some())
+      {
+        true => window.refresh(),
+        false => window.next_frame(poll(slot)),
+      }
+    }
+    window.next_frame(poll(slot));
+  }
+
+  // Takes the images that decoded again. Returns true when one changed.
+  pub(crate) fn take_redecoded(&mut self) -> bool {
+    let redecodes = self.redecodes.get_mut();
+    if redecodes.is_empty() {
+      return false;
+    }
+    let done: Vec<_> = redecodes
+      .extract_if(|_, (_, slot)| slot.lock().is_ok_and(|slot| slot.is_some()))
+      .collect();
+    for (id, (_, slot)) in &done {
+      let image = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+      if let Some(image) = image
+        && self.images.contains_key(id)
+      {
+        self.retired.extend(self.images.insert(*id, image));
+        self.fresh.push(*id);
+      }
+    }
+    !done.is_empty()
+  }
+
+  // An `<img>` at its natural size, for a canvas: its pixels are smaller or gone after their upload.
+  pub(crate) fn natural_image(&self, id: usize) -> Option<Arc<renderer::RenderImage>> {
+    let image = self.images.get(&id)?;
+    match self.files.get(&id) {
+      Some((file, natural, _))
+        if image.is_dropped()
+          || [image.size().width, image.size().height] != natural.map(|side| side as i32) =>
+      {
+        decode_file(file, [0; 2])
+          .ok()
+          .map(|(image, ..)| Arc::new(image))
+      }
+      _ => Some(image.clone()),
+    }
   }
 }
 

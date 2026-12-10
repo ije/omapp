@@ -427,10 +427,22 @@ impl Hooks for Picture {
     let image = view.store.try_borrow().ok().and_then(|store| {
       let dom = store.page_state(view.id);
       match self.source {
-        Source::Element => match dom?.media.animations.get(&self.id) {
-          Some(animation) => Some(animation.show(cx.window)),
-          None => dom?.media.images.get(&self.id).cloned(),
-        },
+        Source::Element => {
+          let media = &dom?.media;
+          if let Some(want) = media.wants.get(&self.id) {
+            let [width, height] = [cx.bounds.size.width, cx.bounds.size.height]
+              .map(|side| (f32::from(side) * cx.window.scale_factor()).ceil() as u64);
+            let size = width | height << 32;
+            want.store(
+              if size == 0 { u64::MAX } else { size },
+              std::sync::atomic::Ordering::Relaxed,
+            );
+          }
+          match media.animations.get(&self.id) {
+            Some(animation) => Some(animation.show(cx.window)),
+            None => media.images.get(&self.id).cloned(),
+          }
+        }
         Source::Presented => view
           .images
           .borrow()
@@ -458,6 +470,31 @@ impl Hooks for Picture {
           units,
         );
         fitted.origin = bounds.origin + point(px(x), px(y));
+      }
+      // A file decodes again when the box grows past its pixels or gets much smaller, or after its tile went.
+      if let Source::Element = self.source
+        && let Ok(store) = view.store.try_borrow()
+        && let Some(media) = store.page_state(view.id).map(|dom| &dom.media)
+        && let Some((_, natural, _)) = media.files.get(&self.id)
+        && !media.animations.contains_key(&self.id)
+      {
+        let scale = cx.window.scale_factor();
+        let want = [fitted.size.width, fitted.size.height]
+          .map(|side| (f32::from(side) * scale).ceil() as u32);
+        let target = crate::render::raster::image::smaller(*natural, want).unwrap_or(*natural);
+        let have = [image.size().width as u32, image.size().height as u32];
+        let gone = image.is_dropped() && !cx.window.has_image(&image);
+        if gone
+          || have[0] < target[0]
+          || have[1] < target[1]
+          || have[0] >= target[0] * 2 && have[1] >= target[1] * 2
+        {
+          media.redecode(self.id, target, cx.window);
+        }
+        if gone {
+          inner(cx.window);
+          return;
+        }
       }
       match self.cropped {
         Some(corners) => cx

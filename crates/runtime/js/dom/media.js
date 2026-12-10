@@ -144,7 +144,7 @@ class HTMLImageElement extends HTMLElement {
     const loading = (async () => {
       const data = await resource(source, 'Image');
       if (!current()) return;
-      const result = await decode(this, data, density);
+      const result = await decode(this, data, density, source);
       if (!current()) return;
       if (typeof result === 'string') throw new Error(result);
       this._decodedSource = source;
@@ -180,10 +180,11 @@ const resource = async (source, kind) => {
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
 };
-const decode = (node, data, density = 1) =>
+// Elements with the same `source` share its decoded image.
+const decode = (node, data, density = 1, source = '') =>
   new Promise(resolve =>
     decodes.set(
-      call(typeof data === 'string' ? 'dom.imageURL' : 'dom.image', node._id, data, density),
+      call(typeof data === 'string' ? 'dom.imageURL' : 'dom.image', node._id, data, density, source),
       resolve
     )
   );

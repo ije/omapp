@@ -1187,6 +1187,7 @@ pub struct RenderImage {
   premultiplied: bool,
   display_p3: bool,
   stream: Option<Stream>,
+  dropped: bool,
 }
 
 /// The place of an image in a source that changes each frame: a canvas, a video or an animated image. The atlas
@@ -1218,6 +1219,7 @@ impl RenderImage {
       premultiplied: false,
       display_p3: false,
       stream: None,
+      dropped: false,
     }
   }
   pub fn from_surface(width: u32, height: u32, surface: Arc<dyn Surface>) -> Self {
@@ -1260,6 +1262,27 @@ impl RenderImage {
   }
   pub fn stream(&self) -> Option<Stream> {
     self.stream
+  }
+  /// The same image with no pixels, for when its tile holds them: it draws while the tile stays.
+  pub fn without_bytes(&self) -> Self {
+    Self {
+      id: self.id,
+      dropped: true,
+      display_p3: self.display_p3,
+      premultiplied: self.premultiplied,
+      ..Self::new(0, 0, Vec::new())
+    }
+    .sized(self.width, self.height)
+  }
+  fn sized(self, width: u32, height: u32) -> Self {
+    Self {
+      width,
+      height,
+      ..self
+    }
+  }
+  pub fn is_dropped(&self) -> bool {
+    self.dropped
   }
   #[cfg(test)]
   pub(crate) fn with_id(self, id: u64) -> Self {

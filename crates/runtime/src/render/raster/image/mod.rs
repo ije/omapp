@@ -47,6 +47,9 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<renderer::RenderImage> {
   ))
 }
 
+// The later frames of an animated image, and how long the first frame shows.
+pub type Animated = Option<(Frames, std::time::Duration)>;
+
 // Chrome shows frames of 10 ms or less for 100 ms, as Firefox and Safari do.
 fn delay(ms: u32) -> std::time::Duration {
   std::time::Duration::from_millis(if ms <= 10 { 100 } else { ms.into() })
@@ -452,6 +455,66 @@ pub fn decode_frames(
     return Ok((first, Some((frames, delay))));
   }
   Ok((decode(&bytes)?, None))
+}
+
+// The size to decode an image of `natural` pixels that draws at `want` device pixels: `None` for the natural size,
+// when the box is not much smaller or has no size.
+pub fn smaller(natural: [u32; 2], want: [u32; 2]) -> Option<[u32; 2]> {
+  let scale = (0..2)
+    .filter(|&axis| want[axis] > 0 && natural[axis] > 0)
+    .map(|axis| want[axis] as f32 / natural[axis] as f32)
+    .reduce(f32::max)?;
+  (scale <= 0.5).then(|| natural.map(|side| ((side as f32 * scale).ceil() as u32).max(1)))
+}
+
+// The image of a file, at about `want` device pixels when that is much smaller than the image, with its natural size
+// and the later frames of an animation, which keeps its natural size.
+pub fn decode_at(
+  bytes: Arc<[u8]>,
+  want: [u32; 2],
+) -> anyhow::Result<(renderer::RenderImage, [u32; 2], Animated)> {
+  let (image, frames) = decode_frames(bytes)?;
+  let natural = [image.size().width as u32, image.size().height as u32];
+  let Some([width, height]) = smaller(natural, want).filter(|_| frames.is_none()) else {
+    return Ok((image, natural, frames));
+  };
+  // Each pixel is the mean of the pixels it covers, weighted by alpha.
+  let [from_width, from_height] = natural.map(|side| side as usize);
+  let (source, [width, height]) = (image.bytes(), [width as usize, height as usize]);
+  let mut sums = vec![[0u64; 4]; width];
+  let mut columns = vec![0u64; width];
+  for x in 0..from_width {
+    columns[x * width / from_width] += 1;
+  }
+  let mut out = vec![0; width * height * 4];
+  let (mut y, mut ty) = (0, 0);
+  while ty < height {
+    let end = ((ty + 1) * from_height).div_ceil(height).min(from_height);
+    sums.fill([0; 4]);
+    let rows = end - y;
+    for row in y..end {
+      let line = &source[row * from_width * 4..][..from_width * 4];
+      for (x, &[b, g, r, a]) in line.as_chunks::<4>().0.iter().enumerate() {
+        let sum = &mut sums[x * width / from_width];
+        let a = u64::from(a);
+        sum[0] += u64::from(b) * a;
+        sum[1] += u64::from(g) * a;
+        sum[2] += u64::from(r) * a;
+        sum[3] += a;
+      }
+    }
+    let target = out[ty * width * 4..].as_chunks_mut::<4>().0;
+    for ((&[b, g, r, a], out), columns) in sums.iter().zip(target).zip(&columns) {
+      let count = rows as u64 * columns;
+      *out = match a {
+        0 => [0; 4],
+        a => [b / a, g / a, r / a, a / count].map(|value| value.min(255) as u8),
+      };
+    }
+    (y, ty) = (end, ty + 1);
+  }
+  let image = renderer::RenderImage::new(width as u32, height as u32, out);
+  Ok((image, natural, None))
 }
 
 pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {

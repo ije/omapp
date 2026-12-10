@@ -158,8 +158,29 @@ impl ViewState {
       }
       seen.extend(current.drain());
     }
+    dom.media.take_redecoded();
+    // The pixels of `<img>` files go once the window uploaded them: a later draw without the tile decodes again.
+    if !dom.media.fresh.is_empty() {
+      let media = &mut dom.media;
+      let (images, files, animations) = (&mut media.images, &media.files, &media.animations);
+      media.fresh.retain(|id| {
+        let Some(image) = (images.get_mut(id)).filter(|image| {
+          files.contains_key(id) && !animations.contains_key(id) && !image.is_dropped()
+        }) else {
+          return false;
+        };
+        if !window.has_image(image) {
+          return true;
+        }
+        *image = Arc::new(image.without_bytes());
+        false
+      });
+    }
+    // Elements with one file share its image.
     for image in dom.media.retired.drain(..) {
-      window.release_image(image);
+      if Arc::strong_count(&image) == 1 {
+        window.release_image(image);
+      }
     }
     for (node, image) in dom.media.recycled.drain(..) {
       window.release_image(image.clone());

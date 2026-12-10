@@ -338,11 +338,11 @@ impl<'a, M: Observe> Inputs<'_, 'a, M> {
             .and_then(|dom| dom.media.densities.get(&id).copied())
             .unwrap_or(1.)
         };
-        let size = image.size();
-        [
-          size.width as u32 as f32 / density,
-          size.height as u32 as f32 / density,
-        ]
+        let size = match dom.and_then(|dom| dom.media.files.get(&id)) {
+          Some((_, natural, _)) => *natural,
+          None => [image.size().width as u32, image.size().height as u32],
+        };
+        size.map(|side| side as f32 / density)
       })
       .or_else(|| vector.map(|(_, size)| *size))
       .or_else(|| dom?.transition.as_ref()?.size(id));

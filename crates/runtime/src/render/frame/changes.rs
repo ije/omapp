@@ -760,7 +760,7 @@ pub(super) fn repaint(state: &mut PageState, window: &mut renderer::Window) {
     std::hash::Hasher::finish(&hasher)
   };
   let images = (state.media.images.iter())
-    .map(|(id, image)| hash(&|h| (id, Arc::as_ptr(image)).hash(h)))
+    .map(|(id, image)| hash(&|h| (id, image.id).hash(h)))
     .chain(
       state
         .rasters

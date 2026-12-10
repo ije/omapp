@@ -73,6 +73,42 @@ fn jpeg_images_follow_their_exif_orientation() {
 }
 
 #[test]
+fn images_decode_at_the_size_of_their_box_and_elements_share_them() {
+  use omapp_runtime::render::raster::image::decode_at;
+  let mut bytes = Vec::new();
+  image::RgbImage::from_pixel(400, 300, image::Rgb([32, 128, 224]))
+    .write_to(
+      &mut std::io::Cursor::new(&mut bytes),
+      image::ImageFormat::Png,
+    )
+    .unwrap();
+  // A box of a fourth or less takes a smaller image, and a larger box takes all of it.
+  for (want, size) in [
+    ([100, 75], [100, 75]),
+    ([100, 0], [100, 75]),
+    ([30, 75], [100, 75]),
+    ([0, 0], [400, 300]),
+    ([250, 150], [400, 300]),
+  ] {
+    let (image, natural, _) = decode_at(bytes.as_slice().into(), want).unwrap();
+    assert_eq!(natural, [400, 300]);
+    assert_eq!([image.size().width, image.size().height], size, "{want:?}");
+    for pixel in image.bytes().as_chunks::<4>().0 {
+      assert_eq!(*pixel, [224, 128, 32, 255]);
+    }
+  }
+  let mut doc = Document::parse("<body><img><img></body>");
+  let mut state = omapp_runtime::render::PageState::default();
+  for node in [3, 4] {
+    let args = json!([node, bytes, 1, "omapp:///a.png"]);
+    omapp_runtime::dom_call("dom.image", &args, &mut doc, &mut state, [640., 480.]).unwrap();
+    assert_eq!(decoded(&mut doc, &mut state), json!([400, 300]));
+  }
+  let images = &state.media.images;
+  assert!(std::sync::Arc::ptr_eq(&images[&3], &images[&4]));
+}
+
+#[test]
 fn animated_images_decode_one_frame_at_a_time() {
   use std::time::Duration;
   let ms = Duration::from_millis;

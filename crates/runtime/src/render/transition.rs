@@ -165,6 +165,7 @@ fn show(state: &mut PageState, keys: impl Fn(u64) -> bool) {
   for &(node, key, _) in capture.images().iter().filter(|image| keys(image.1)) {
     if let Some((pixels, _)) = state.media.snapshots.remove(&(key as usize)) {
       let image = crate::render::raster::render_image(&pixels, Vec::new());
+      state.media.files.remove(&node);
       state
         .media
         .retired

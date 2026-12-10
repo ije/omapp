@@ -1278,14 +1278,12 @@ impl Host {
         )?
         .context("Image is not a bundled asset or local file")?;
         state.media.set_density(node, &args[2]);
-        return Ok(state.media.load_image(node, move || {
-          let metadata = std::fs::metadata(&path)?;
-          ensure!(
-            metadata.is_file() && metadata.len() <= 64 * 1024 * 1024,
-            "Image is not a file or is too large"
-          );
-          Ok(std::fs::read(&path)?)
-        }));
+        let key = path.to_string_lossy().into();
+        return Ok((state.media).load_image(
+          node,
+          Some(key),
+          crate::render::media::File::Path(path),
+        ));
       }
       if op == "dom.font"
         || op == "dom.html"

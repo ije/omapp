@@ -950,6 +950,11 @@ impl Window {
     self.scene.push(instance);
   }
 
+  /// The atlas holds the pixels of the image.
+  pub fn has_image(&self, image: &RenderImage) -> bool {
+    self.atlas.has_image(image)
+  }
+
   pub fn release_image(&mut self, image: Arc<RenderImage>) {
     self.atlas.remove_image(&image);
   }

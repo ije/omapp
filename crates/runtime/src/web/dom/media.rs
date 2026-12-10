@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
   collections::HashMap,
   rc::Rc,
-  sync::{Arc, LazyLock, Mutex, PoisonError},
+  sync::{LazyLock, Mutex, PoisonError},
 };
 
 static PLACEHOLDERS: LazyLock<Mutex<HashMap<u64, Placeholder>>> = LazyLock::new(Default::default);
@@ -68,6 +68,7 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
       continue;
     }
     state.media.decoding.remove(&id);
+    state.media.wants.remove(&id);
     let density = state.media.densities.get(&id).copied().unwrap_or(1.);
     state.dirty |= result.is_ok();
     if result.is_ok() {
@@ -76,10 +77,10 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
     results.push(json!([
       request,
       match result {
-        Ok(Ok((image, frames))) => {
-          let size = image.size();
-          let image = Arc::new(image);
+        Ok(Ok((image, natural, frames, file, key))) => {
           state.media.svg_images.remove(&id);
+          state.media.files.insert(id, (file, natural, key));
+          state.media.fresh.push(id);
           match frames {
             Some((frames, delay)) => state.media.animations.insert(
               id,
@@ -95,11 +96,12 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
             .media
             .retired
             .extend(state.media.images.insert(id, image));
-          json!([size.width as u32, size.height as u32])
+          json!(natural)
         }
         Ok(Err((text, size))) => {
           let natural = size.map(|side| side / density);
           state.media.animations.remove(&id);
+          state.media.files.remove(&id);
           state.media.retired.extend(state.media.images.remove(&id));
           state.media.svg_images.insert(id, (text.into(), natural));
           json!(size)
@@ -392,8 +394,14 @@ pub(super) fn canvas_bind(id: usize, args: &Value, state: &mut PageState) -> Res
 
 pub(super) fn image(id: usize, args: &Value, state: &mut PageState) -> Result<Value> {
   let bytes = crate::web::bytes(&args[1])?;
+  ensure!(bytes.len() <= 64 * 1024 * 1024, "Image is too large");
   state.media.set_density(id, &args[2]);
-  Ok(state.media.load_image(id, move || Ok(bytes)))
+  let key = args[3]
+    .as_str()
+    .filter(|key| !key.is_empty())
+    .map(Into::into);
+  let file = crate::render::media::File::Bytes(bytes.into());
+  Ok(state.media.load_image(id, key, file))
 }
 
 pub(super) fn canvas_font(args: &Value) -> Result<Value> {
