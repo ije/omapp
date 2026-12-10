@@ -179,6 +179,7 @@ pub(super) const ELECTRON: &[&str] = &[
   "webFrame",
   "autoUpdater",
   "desktopCapturer",
+  "crashReporter",
   "ClipboardItem",
   "utilityProcess",
   "terminal",

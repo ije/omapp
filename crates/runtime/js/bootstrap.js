@@ -1303,7 +1303,7 @@
   const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
-  const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer } : {};
+  const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter } : {};
   const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
   for (const name of ['bindApp', 'poll', 'rpc', 'send']) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
@@ -1311,5 +1311,7 @@
   lazy(omapp, 'pty', () => ptyModule().api);
   lazy(omapp, 'ws', () => http().ws);
   if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
+  // An import of these fails at build time, but `require('electron')` reaches them only here.
+  if (role === 'main') for (const name of ['BaseWindow', 'BrowserView', 'ImageView', 'TouchBar', 'ShareMenu', 'MessageChannelMain', 'MessagePortMain', 'webFrameMain', 'contentTracing', 'netLog', 'inAppPurchase', 'pushNotifications']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
   globalThis.__omapp = Object.freeze(omapp);
 })();

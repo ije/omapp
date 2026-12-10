@@ -917,16 +917,16 @@ fn unsupported_electron_exports_fail_at_build_time() {
   let entry = dir.path().join("main.js");
   for (source, error) in [
     (
-      "import {app, crashReporter} from 'electron'; app.quit();",
-      "electron.crashReporter is not supported",
+      "import {app, contentTracing} from 'electron'; app.quit();",
+      "electron.contentTracing is not supported",
     ),
     (
       "import {MessageChannelMain} from 'omapp';",
       "omapp.MessageChannelMain is not supported",
     ),
     (
-      "export {app, crashReporter} from 'electron';",
-      "electron.crashReporter is not supported",
+      "export {app, contentTracing} from 'electron';",
+      "electron.contentTracing is not supported",
     ),
   ] {
     fs::write(&entry, source).unwrap();
@@ -938,7 +938,18 @@ fn unsupported_electron_exports_fail_at_build_time() {
     }
   }
   let entry = dir.path().join("main.ts");
-  fs::write(&entry, "import electron, {screen, MenuItem, Tray, webContents, powerSaveBlocker, systemPreferences, webUtils, net} from 'electron'; import {Tray as OmappTray} from 'omapp'; import {Socket} from 'node:net'; if (electron.Tray !== Tray || OmappTray !== Tray || typeof Tray !== 'function' || electron.screen !== screen || typeof MenuItem !== 'function' || typeof webContents.fromId !== 'function' || typeof powerSaveBlocker.start !== 'function' || typeof systemPreferences.getColor !== 'function' || typeof webUtils.getPathForFile !== 'function' || typeof net.request !== 'function' || electron.net !== net || typeof Socket !== 'function') throw Error('exports');").unwrap();
+  let cjs_entry = dir.path().join("cjs.mjs");
+  fs::write(&cjs_entry, "import 'check';").unwrap();
+  fs::create_dir_all(dir.path().join("node_modules/check")).unwrap();
+  fs::write(
+    dir.path().join("node_modules/check/package.json"),
+    r#"{"main":"index.js"}"#,
+  )
+  .unwrap();
+  fs::write(dir.path().join("node_modules/check/index.js"), "const cjs = require('electron'); let error; try { cjs.BrowserView; } catch (e) { error = e.message; } if (error !== 'electron.BrowserView is not supported' || typeof cjs.crashReporter.start !== 'function') throw Error('CommonJS exports');").unwrap();
+  let files = compile(&cjs_entry, Realm::Main, None, Rc::default(), true, None).unwrap();
+  omapp_runtime::desktop::Desktop::new(&files).unwrap();
+  fs::write(&entry, "import electron, {crashReporter, screen, MenuItem, Tray, webContents, powerSaveBlocker, systemPreferences, webUtils, net} from 'electron'; import {Tray as OmappTray} from 'omapp'; import {Socket} from 'node:net'; if (electron.crashReporter !== crashReporter || electron.Tray !== Tray || OmappTray !== Tray || typeof Tray !== 'function' || electron.screen !== screen || typeof MenuItem !== 'function' || typeof webContents.fromId !== 'function' || typeof powerSaveBlocker.start !== 'function' || typeof systemPreferences.getColor !== 'function' || typeof webUtils.getPathForFile !== 'function' || typeof net.request !== 'function' || electron.net !== net || typeof Socket !== 'function') throw Error('exports');").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   omapp_runtime::desktop::Desktop::new(&files).unwrap();
 }

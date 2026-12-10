@@ -54,6 +54,8 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
   });
 
   const desktopCapturer = Object.freeze({ getSources: async () => [] });
+  // Crash reports are not collected.
+  const crashReporter = Object.freeze({ start() {}, getLastCrashReport: () => null, getUploadedReports: () => [], getUploadToServer: () => false, setUploadToServer() {}, addExtraParameter() {}, removeExtraParameter() {}, getParameters: () => ({}) });
   class ClipboardItem {
     #items;
     constructor(items) { this.#items = new Map(Object.entries(items)); }
@@ -67,5 +69,5 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     } catch {}
     return empty();
   };
-  return { nativeImage, protocol, handled, autoUpdater, desktopCapturer, ClipboardItem, fileIcon };
+  return { nativeImage, protocol, handled, autoUpdater, desktopCapturer, crashReporter, ClipboardItem, fileIcon };
 };
