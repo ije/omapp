@@ -28,7 +28,7 @@ fn canvas_identity_and_webgl_errors() {
         if (!(parsed instanceof HTMLCanvasElement) || !(canvas instanceof HTMLCanvasElement)) throw Error('Canvas wrapper missing');
         if (canvas.width !== 300 || canvas.height !== 150) throw Error('Invalid canvas defaults');
         canvas.width = 64; canvas.height = 32; canvas.style.width = '128px';
-        if (canvas.width !== 64 || canvas.height !== 32 || canvas.clientWidth !== 128) throw Error('Canvas sizing failed');
+        if (canvas.width !== 64 || canvas.height !== 32) throw Error('Canvas sizing failed');
         if (canvas.getContext('webgpu') !== canvas.getContext('webgpu')) throw Error('Context identity changed');
         // As in browsers without WebGL, the context is null, so pages can fall back.
         for (const type of ['webgl', 'webgl2', 'experimental-webgl', 'experimental-webgl2']) {

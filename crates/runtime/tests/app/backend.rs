@@ -1,11 +1,34 @@
-use omapp_runtime::{host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+use omapp_runtime::{
+  dom::Document,
+  host::Host,
+  host::context::JsContext,
+  jsc::{JavaScriptCore, Role},
+  render::Page,
+};
 use std::{
+  cell::RefCell,
   rc::Rc,
   time::{Duration, Instant},
 };
 
 fn run(source: &str) {
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  run_as(Role::Main, source);
+}
+
+// The main process has no `indexedDB`, as in Node.js, so its tests run in a page or a preload context.
+fn run_as(role: Role, source: &str) {
+  let host = Rc::new(RefCell::new(Host::default()));
+  if let Role::Renderer(id) = role {
+    omapp_runtime::host::context::expose_hooks();
+    host.borrow().store.borrow_mut().pages.insert(
+      id,
+      Page {
+        doc: Document::parse(""),
+        ..Default::default()
+      },
+    );
+  }
+  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, role).unwrap();
   engine.eval(&format!("globalThis.result='pending'; (async()=>{{{source}}})().then(()=>result='ok',error=>result=String(error)+'\\n'+String(error.stack??''));"), "backend-tests").unwrap();
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
@@ -207,7 +230,8 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
     );
     return;
   }
-  run(
+  run_as(
+    Role::Renderer(1),
     r#"
         const assert=(v,m)=>{if(!v)throw Error(m)};
         const req=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
@@ -244,7 +268,8 @@ fn durable_browser_storage_crypto_keys_and_transactions() {
         assert(globalThis.__omappStorageClone===undefined&&globalThis.__omappCryptoCodec===undefined&&globalThis.__omappBytes===undefined&&globalThis.__omappRetries===undefined,'Private key codecs hidden');
     "#,
   );
-  run(
+  run_as(
+    Role::Renderer(1),
     r#"
         const assert=(v,m)=>{if(!v)throw Error(m)};
         const req=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
@@ -352,8 +377,10 @@ fn indexeddb_reads_values_of_the_first_clone_format() {
     );
     return;
   }
-  run(&format!(
-    r#"
+  run_as(
+    Role::Preload(1),
+    &format!(
+      r#"
         const records={},fs=__omapp.fs;
         const req=request=>new Promise((resolve,reject)=>{{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)}});
         const opening=indexedDB.open('old',1);opening.onupgradeneeded=()=>opening.result.createObjectStore('values');
@@ -373,10 +400,11 @@ fn indexeddb_reads_values_of_the_first_clone_format() {
         const want='5|Blob|text/plain|hi|a.txt|7|yo|true|r|1|RangeError: r\n    at old|2|true|Int8Array:8:8,Uint8Array:8:8,Uint8ClampedArray:8:8,Int16Array:8:4,Uint16Array:8:4,Int32Array:8:2,Uint32Array:8:2,Float32Array:8:2,Float64Array:8:1,BigInt64Array:8:1,BigUint64Array:8:1|9|5|Uint8Array:3,4,5:2|10|true|16|16|xgi|true|true|Infinity|true';
         db.close();if(got!==want)throw Error(got);
     "#,
-    std::fs::read_to_string(concat!(
-      env!("CARGO_MANIFEST_DIR"),
-      "/tests/app/clone-v1.json"
-    ))
-    .unwrap()
-  ));
+      std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/app/clone-v1.json"
+      ))
+      .unwrap()
+    ),
+  );
 }
