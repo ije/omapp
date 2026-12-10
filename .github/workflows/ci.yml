@@ -35,3 +35,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test -p omapp-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1
+      # The render and desktop tests need the window server. Remove continue-on-error after the first green run.
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        continue-on-error: true
+        run: cargo test -p omapp-runtime --locked --no-fail-fast --test render --test desktop -- --ignored
