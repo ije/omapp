@@ -71,6 +71,8 @@ fn native_desktop_dispatches_application_events() {
       "-framework",
       "ServiceManagement",
       "-framework",
+      "SystemConfiguration",
+      "-framework",
       "UniformTypeIdentifiers",
       "-o",
     ])
