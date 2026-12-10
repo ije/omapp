@@ -643,3 +643,35 @@ fn exit_comes_after_the_last_output_and_ends_the_hold() {
   assert!(test.text(false).is_some_and(|text| text.contains("last")));
   assert!(test.frame().1.iter().any(|row| row.1[0].ch == 'l' as u32));
 }
+
+#[test]
+fn input_that_the_program_does_not_read_has_a_limit() {
+  let argv: &[&str] = if cfg!(windows) {
+    &[
+      "cmd.exe",
+      "/d",
+      "/k",
+      "echo started& ping -n 60 127.0.0.1 > nul",
+    ]
+  } else {
+    &["/bin/sh", "-c", "echo started; sleep 60"]
+  };
+  let test = Test::new(80, 24);
+  test.spawn(argv, "");
+  test.wait(&mut || {
+    test
+      .text(false)
+      .is_some_and(|text| text.contains("started"))
+  });
+  let chunk = vec![b'a'; 1 << 20];
+  for _ in 0..20 {
+    unsafe { omapp_terminal_write(test.0, INPUT, chunk.as_ptr(), chunk.len()) };
+  }
+  let events = test.poll();
+  assert!(
+    events.contains(
+      r#"["error","The program does not read its input, so 1048576 bytes were not sent"]"#
+    ),
+    "{events}"
+  );
+}

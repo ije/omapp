@@ -4,7 +4,7 @@ use std::{
   io::Write,
   sync::{
     Arc, Mutex, MutexGuard,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     mpsc,
   },
   time::{Duration, Instant},
@@ -185,7 +185,8 @@ struct State {
   vt: *mut Vt,
   // Boxed, because the C side keeps its address.
   effects: Box<Effects>,
-  input: Option<mpsc::Sender<Vec<u8>>>,
+  // With the count of bytes that wait for the program.
+  input: Option<(mpsc::Sender<Vec<u8>>, Arc<AtomicUsize>)>,
   pty: Option<pty::Pty>,
   // Of the program, until it is reaped.
   pid: Option<u32>,
@@ -259,8 +260,18 @@ impl State {
     if bytes.is_empty() {
       return;
     }
+    // A program that does not read its input must not make the queue grow without end.
+    const QUEUE: usize = 16 << 20;
     match &self.input {
-      Some(input) => {
+      Some((_, queued)) if queued.load(Ordering::Acquire) + bytes.len() > QUEUE => {
+        let _ = write!(
+          self.events,
+          "[\"error\",\"The program does not read its input, so {} bytes were not sent\"],",
+          bytes.len()
+        );
+      }
+      Some((input, queued)) => {
+        queued.fetch_add(bytes.len(), Ordering::AcqRel);
         let _ = input.send(bytes);
       }
       // Without a program, the page gets the input.
@@ -508,8 +519,9 @@ impl Terminal {
       pid,
     } = pty::spawn(argv, shell, env, cwd, state.size)?;
     let (input, bytes) = mpsc::channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
     state.pty = Some(pty);
-    state.input = Some(input);
+    state.input = Some((input, queued.clone()));
     state.pid = Some(pid);
     let program = state.program;
     let thread = |name: &str, run: Box<dyn FnOnce() + Send>| {
@@ -546,6 +558,7 @@ impl Terminal {
           if writer.write_all(&bytes).is_err() {
             break;
           }
+          queued.fetch_sub(bytes.len(), Ordering::AcqRel);
         }
       }),
     )?;
