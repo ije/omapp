@@ -831,9 +831,9 @@ impl Config {
           let count = (end - start) as u64 + 1;
           if (high - low) / count >= 1 << 32 || start == 0 && end == merged.len() {
             let step = (high - low) / count;
-            for index in start..end {
-              let key = low + step * (index - start + 1) as u64;
-              let old = std::mem::replace(&mut merged[index].1, key);
+            for (index, entry) in merged[start..end].iter_mut().enumerate() {
+              let old = std::mem::replace(&mut entry.1, low + step * (index as u64 + 1));
+              let index = start + index;
               if old != 0 && inserted.binary_search(&index).is_err() {
                 moved.entry(index).or_insert(old);
               }
