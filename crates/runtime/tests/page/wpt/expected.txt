@@ -517,7 +517,6 @@ dom/traversal/TreeWalker-basic.html 2/6
 dom/traversal/TreeWalker-currentNode.html 3/4
 dom/traversal/TreeWalker-realm.html 0/2
 dom/traversal/TreeWalker.html 0/0 error
-encoding/api-invalid-label.any.js 3025/3421
 encoding/big5-encoder.html 1/13
 encoding/encodeInto-tail-unmodified.any.js 0/0 error
 encoding/idlharness.any.js 0/1
@@ -527,19 +526,15 @@ encoding/json-document-utf8.html 0/5 error
 encoding/remove-only-one-bom.html 0/0 error
 encoding/replacement-encodings.any.js 6/12
 encoding/single-byte-decoder-iframe.window.js 0/168 error
-encoding/single-byte-decoder.any.js 17/336
+encoding/single-byte-decoder.any.js 168/336
 encoding/sniffing.html 0/1
-encoding/streams/decode-attributes.any.js 27/28
-encoding/streams/decode-bad-chunks.any.js 4/5
-encoding/streams/decode-non-utf8.any.js 6/13
+encoding/streams/decode-non-utf8.any.js 7/13
 encoding/streams/invalid-realm.window.js 0/4
 encoding/streams/realms.window.js 0/0 error
-encoding/textdecoder-copy.any.js 1/2
 encoding/textdecoder-eof.any.js 0/2
-encoding/textdecoder-fatal-single-byte.any.js 256/7168
-encoding/textdecoder-labels.any.js 33/222
-encoding/textdecoder-mistakes.any.js 27/108
-encoding/textencoder-constructor-non-utf.any.js 45/79
+encoding/textdecoder-labels.any.js 184/222
+encoding/textdecoder-mistakes.any.js 51/108
+encoding/textencoder-constructor-non-utf.any.js 72/79
 encoding/unsupported-encodings.any.js 10/14
 encoding/unsupported-labels.window.js 0/158 error
 encoding/utf-32-from-win1252.html 0/8 error

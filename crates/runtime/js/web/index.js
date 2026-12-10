@@ -6,6 +6,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const bytes = value => {
     if (value instanceof ArrayBuffer) return new Uint8Array(value);
     if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer) return new Uint8Array(value);
     throw new TypeError('Expected an ArrayBuffer or a view');
   };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
@@ -246,9 +247,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
   }
   const encoder = new TextEncoder();
-  // The labels of the Encoding standard for the encodings that need no tables.
-  const decoderLabels = { 'unicode-1-1-utf-8': 'utf-8', unicode11utf8: 'utf-8', unicode20utf8: 'utf-8', 'utf-8': 'utf-8', utf8: 'utf-8', 'x-unicode20utf8': 'utf-8', csunicode: 'utf-16le', 'iso-10646-ucs-2': 'utf-16le', 'ucs-2': 'utf-16le', unicode: 'utf-16le', unicodefeff: 'utf-16le', 'utf-16': 'utf-16le', 'utf-16le': 'utf-16le', unicodefffe: 'utf-16be', 'utf-16be': 'utf-16be', 'ansi_x3.4-1968': 'windows-1252', ascii: 'windows-1252', cp1252: 'windows-1252', cp819: 'windows-1252', csisolatin1: 'windows-1252', ibm819: 'windows-1252', 'iso-8859-1': 'windows-1252', 'iso-ir-100': 'windows-1252', 'iso8859-1': 'windows-1252', iso88591: 'windows-1252', 'iso_8859-1': 'windows-1252', 'iso_8859-1:1987': 'windows-1252', l1: 'windows-1252', latin1: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252', 'x-cp1252': 'windows-1252', 'x-user-defined': 'x-user-defined' };
-  const decoderKinds = { 'utf-8': 0, 'utf-16le': 4, 'utf-16be': 5, 'windows-1252': 6 };
+  // The labels of the Encoding standard. The legacy multi-byte encodings are not supported.
+  const decoderLabels = { '866': 'ibm866', cp866: 'ibm866', csibm866: 'ibm866', ibm866: 'ibm866', csisolatin2: 'iso-8859-2', 'iso-8859-2': 'iso-8859-2', 'iso-ir-101': 'iso-8859-2', 'iso8859-2': 'iso-8859-2', iso88592: 'iso-8859-2', 'iso_8859-2': 'iso-8859-2', 'iso_8859-2:1987': 'iso-8859-2', l2: 'iso-8859-2', latin2: 'iso-8859-2', csisolatin3: 'iso-8859-3', 'iso-8859-3': 'iso-8859-3', 'iso-ir-109': 'iso-8859-3', 'iso8859-3': 'iso-8859-3', iso88593: 'iso-8859-3', 'iso_8859-3': 'iso-8859-3', 'iso_8859-3:1988': 'iso-8859-3', l3: 'iso-8859-3', latin3: 'iso-8859-3', csisolatin4: 'iso-8859-4', 'iso-8859-4': 'iso-8859-4', 'iso-ir-110': 'iso-8859-4', 'iso8859-4': 'iso-8859-4', iso88594: 'iso-8859-4', 'iso_8859-4': 'iso-8859-4', 'iso_8859-4:1988': 'iso-8859-4', l4: 'iso-8859-4', latin4: 'iso-8859-4', csisolatincyrillic: 'iso-8859-5', cyrillic: 'iso-8859-5', 'iso-8859-5': 'iso-8859-5', 'iso-ir-144': 'iso-8859-5', 'iso8859-5': 'iso-8859-5', iso88595: 'iso-8859-5', 'iso_8859-5': 'iso-8859-5', 'iso_8859-5:1988': 'iso-8859-5', arabic: 'iso-8859-6', 'asmo-708': 'iso-8859-6', csiso88596e: 'iso-8859-6', csiso88596i: 'iso-8859-6', csisolatinarabic: 'iso-8859-6', 'ecma-114': 'iso-8859-6', 'iso-8859-6': 'iso-8859-6', 'iso-8859-6-e': 'iso-8859-6', 'iso-8859-6-i': 'iso-8859-6', 'iso-ir-127': 'iso-8859-6', 'iso8859-6': 'iso-8859-6', iso88596: 'iso-8859-6', 'iso_8859-6': 'iso-8859-6', 'iso_8859-6:1987': 'iso-8859-6', csisolatingreek: 'iso-8859-7', 'ecma-118': 'iso-8859-7', elot_928: 'iso-8859-7', greek: 'iso-8859-7', greek8: 'iso-8859-7', 'iso-8859-7': 'iso-8859-7', 'iso-ir-126': 'iso-8859-7', 'iso8859-7': 'iso-8859-7', iso88597: 'iso-8859-7', 'iso_8859-7': 'iso-8859-7', 'iso_8859-7:1987': 'iso-8859-7', sun_eu_greek: 'iso-8859-7', csiso88598e: 'iso-8859-8', csisolatinhebrew: 'iso-8859-8', hebrew: 'iso-8859-8', 'iso-8859-8': 'iso-8859-8', 'iso-8859-8-e': 'iso-8859-8', 'iso-ir-138': 'iso-8859-8', 'iso8859-8': 'iso-8859-8', iso88598: 'iso-8859-8', 'iso_8859-8': 'iso-8859-8', 'iso_8859-8:1988': 'iso-8859-8', visual: 'iso-8859-8', csiso88598i: 'iso-8859-8-i', 'iso-8859-8-i': 'iso-8859-8-i', logical: 'iso-8859-8-i', csisolatin6: 'iso-8859-10', 'iso-8859-10': 'iso-8859-10', 'iso-ir-157': 'iso-8859-10', 'iso8859-10': 'iso-8859-10', iso885910: 'iso-8859-10', l6: 'iso-8859-10', latin6: 'iso-8859-10', 'iso-8859-13': 'iso-8859-13', 'iso8859-13': 'iso-8859-13', iso885913: 'iso-8859-13', 'iso-8859-14': 'iso-8859-14', 'iso8859-14': 'iso-8859-14', iso885914: 'iso-8859-14', csisolatin9: 'iso-8859-15', 'iso-8859-15': 'iso-8859-15', 'iso8859-15': 'iso-8859-15', iso885915: 'iso-8859-15', 'iso_8859-15': 'iso-8859-15', l9: 'iso-8859-15', 'iso-8859-16': 'iso-8859-16', cskoi8r: 'koi8-r', koi: 'koi8-r', koi8: 'koi8-r', 'koi8-r': 'koi8-r', koi8_r: 'koi8-r', 'koi8-ru': 'koi8-u', 'koi8-u': 'koi8-u', csmacintosh: 'macintosh', mac: 'macintosh', macintosh: 'macintosh', 'x-mac-roman': 'macintosh', 'dos-874': 'windows-874', 'iso-8859-11': 'windows-874', 'iso8859-11': 'windows-874', iso885911: 'windows-874', 'tis-620': 'windows-874', 'windows-874': 'windows-874', cp1250: 'windows-1250', 'windows-1250': 'windows-1250', 'x-cp1250': 'windows-1250', cp1251: 'windows-1251', 'windows-1251': 'windows-1251', 'x-cp1251': 'windows-1251', cp1253: 'windows-1253', 'windows-1253': 'windows-1253', 'x-cp1253': 'windows-1253', cp1254: 'windows-1254', csisolatin5: 'windows-1254', 'iso-8859-9': 'windows-1254', 'iso-ir-148': 'windows-1254', 'iso8859-9': 'windows-1254', iso88599: 'windows-1254', 'iso_8859-9': 'windows-1254', 'iso_8859-9:1989': 'windows-1254', l5: 'windows-1254', latin5: 'windows-1254', 'windows-1254': 'windows-1254', 'x-cp1254': 'windows-1254', cp1255: 'windows-1255', 'windows-1255': 'windows-1255', 'x-cp1255': 'windows-1255', cp1256: 'windows-1256', 'windows-1256': 'windows-1256', 'x-cp1256': 'windows-1256', cp1257: 'windows-1257', 'windows-1257': 'windows-1257', 'x-cp1257': 'windows-1257', cp1258: 'windows-1258', 'windows-1258': 'windows-1258', 'x-cp1258': 'windows-1258', 'x-mac-cyrillic': 'x-mac-cyrillic', 'x-mac-ukrainian': 'x-mac-cyrillic', 'unicode-1-1-utf-8': 'utf-8', unicode11utf8: 'utf-8', unicode20utf8: 'utf-8', 'utf-8': 'utf-8', utf8: 'utf-8', 'x-unicode20utf8': 'utf-8', csunicode: 'utf-16le', 'iso-10646-ucs-2': 'utf-16le', 'ucs-2': 'utf-16le', unicode: 'utf-16le', unicodefeff: 'utf-16le', 'utf-16': 'utf-16le', 'utf-16le': 'utf-16le', unicodefffe: 'utf-16be', 'utf-16be': 'utf-16be', 'ansi_x3.4-1968': 'windows-1252', ascii: 'windows-1252', cp1252: 'windows-1252', cp819: 'windows-1252', csisolatin1: 'windows-1252', ibm819: 'windows-1252', 'iso-8859-1': 'windows-1252', 'iso-ir-100': 'windows-1252', 'iso8859-1': 'windows-1252', iso88591: 'windows-1252', 'iso_8859-1': 'windows-1252', 'iso_8859-1:1987': 'windows-1252', l1: 'windows-1252', latin1: 'windows-1252', 'us-ascii': 'windows-1252', 'windows-1252': 'windows-1252', 'x-cp1252': 'windows-1252', 'x-user-defined': 'x-user-defined' };
+  const decoderKinds = { 'utf-8': 0, 'utf-16le': 4, 'utf-16be': 5, 'windows-1252': 6, 'ibm866': 8, 'iso-8859-2': 9, 'iso-8859-3': 10, 'iso-8859-4': 11, 'iso-8859-5': 12, 'iso-8859-6': 13, 'iso-8859-7': 14, 'iso-8859-8': 15, 'iso-8859-8-i': 15, 'iso-8859-10': 16, 'iso-8859-13': 17, 'iso-8859-14': 18, 'iso-8859-15': 19, 'iso-8859-16': 20, 'koi8-r': 21, 'koi8-u': 22, 'macintosh': 23, 'windows-874': 24, 'windows-1250': 25, 'windows-1251': 26, 'windows-1253': 27, 'windows-1254': 28, 'windows-1255': 29, 'windows-1256': 30, 'windows-1257': 31, 'windows-1258': 32, 'x-mac-cyrillic': 33 };
   const xUserDefined = (data, stream) => {
     let text = '';
     const view = bytes(data);
@@ -258,7 +259,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   class TextDecoder {
     #pending = null; #started = false; #fatal; #ignoreBOM; #encoding;
     constructor(label = 'utf-8', options = {}) {
-      this.#encoding = Object.hasOwn(decoderLabels, String(label).trim().toLowerCase()) ? decoderLabels[String(label).trim().toLowerCase()] : null;
+      label = String(label).replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '').replace(/[A-Z]+/g, upper => upper.toLowerCase());
+      this.#encoding = Object.hasOwn(decoderLabels, label) ? decoderLabels[label] : null;
       if (!this.#encoding) throw new RangeError(`The encoding label provided ('${label}') is invalid.`);
       this.#fatal = !!options.fatal; this.#ignoreBOM = !!options.ignoreBOM;
     }
@@ -268,7 +270,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     decode(input = new Uint8Array(), options = {}) {
       let data = input;
       if (this.#pending) { const head = bytes(input), combined = new Uint8Array(this.#pending.length + head.length); combined.set(this.#pending); combined.set(head, this.#pending.length); data = combined; }
-      else if (!ArrayBuffer.isView(data) && !(data instanceof ArrayBuffer) && !(typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
+      else if (typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer) data = new Uint8Array(data).slice();
+      else if (!ArrayBuffer.isView(data) && !(data instanceof ArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
       const stream = !!options.stream;
       let text;
       try { text = this.#encoding === 'x-user-defined' ? xUserDefined(data, stream) : codec.decode(data, decoderKinds[this.#encoding], this.#fatal, stream); }
@@ -300,7 +303,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     constructor(label, options) {
       const decoder = this._decoder = new TextDecoder(label, options);
       const stream = new TransformStream({
-        transform(value, controller) { const text = decoder.decode(value, { stream: true }); if (text) controller.enqueue(text); },
+        transform(value, controller) {
+          if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer) && !(typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) throw new TypeError('Expected an ArrayBuffer or a view');
+          const text = decoder.decode(value, { stream: true }); if (text) controller.enqueue(text);
+        },
         flush(controller) { const text = decoder.decode(); if (text) controller.enqueue(text); },
       });
       this.readable = stream.readable; this.writable = stream.writable;

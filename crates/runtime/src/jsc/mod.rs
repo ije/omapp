@@ -1,6 +1,7 @@
 pub mod aot;
 pub(crate) mod context;
 pub(crate) mod encoding;
+mod single_byte;
 pub(crate) mod payload;
 
 use anyhow::{Context, Result, bail, ensure};

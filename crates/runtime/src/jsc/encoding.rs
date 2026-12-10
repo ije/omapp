@@ -409,6 +409,8 @@ unsafe extern "C" fn decode(
             pending += 2;
             units.to_mut().pop();
           }
+          // A lead surrogate cut by the end of the input is one error with its odd byte.
+          let cut = units.last().is_some_and(|&unit| unit & 0xFC00 == 0xD800);
           let mut from = 0;
           while let Some(index) = lone(&units[from..]) {
             ensure!(!fatal, INVALID);
@@ -417,7 +419,9 @@ unsafe extern "C" fn decode(
           }
           if !stream && pending > 0 {
             ensure!(!fatal, INVALID);
-            units.to_mut().push(0xFFFD);
+            if !cut {
+              units.to_mut().push(0xFFFD);
+            }
             pending = 0;
           }
         }
@@ -434,6 +438,21 @@ unsafe extern "C" fn decode(
           })
           .collect::<Vec<_>>(),
       )?,
+      8.. if bytes.is_ascii() => api.latin1(ctx, bytes)?,
+      8.. => {
+        let table = super::single_byte::SINGLE_BYTE
+          .get(kind as usize - 8)
+          .context("Unknown encoding")?;
+        let units = bytes
+          .iter()
+          .map(|&byte| match byte {
+            0x80.. => table[byte as usize - 0x80],
+            _ => byte as u16,
+          })
+          .collect::<Vec<_>>();
+        ensure!(!fatal || !units.contains(&0xFFFD), INVALID);
+        api.utf16(ctx, &units)?
+      }
       _ => bail!("Unknown encoding"),
     };
     if !stream {

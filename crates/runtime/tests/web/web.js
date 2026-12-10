@@ -32,6 +32,8 @@ globalThis.testStep = 'start';
   const legacy = Uint8Array.of(0x80, 0x9f, 0xe9, 0x41);
   assert(['latin1', 'ascii', 'iso_8859-1:1987', 'l1'].every(label => new TextDecoder(label).encoding === 'windows-1252' && new TextDecoder(label).decode(legacy) === '€ŸéA') && new TextDecoder('csunicode').decode(legacy) === '龀䇩' && new TextDecoder('unicode11utf8').encoding === 'utf-8', 'Encoding labels');
   assert(new TextDecoder('x-user-defined').decode(legacy) === '\uf780\uf79f\uf7e9A', 'x-user-defined');
+  assert(new TextDecoder(' KOI8-R\n').decode(new Uint8Array([0xc1, 0x41])) === '\u0430A' && new TextDecoder('cp1251').encoding === 'windows-1251', 'single-byte encodings');
+  await rejects(() => new TextDecoder('\vutf-8'), 'RangeError'); await rejects(() => new TextDecoder('windows-874', { fatal: true }).decode(new Uint8Array([0xdb])), 'TypeError');
   testStep = 'crypto';
   const random = new Uint16Array(32), randomView = new Uint8Array(40); randomView.fill(7);
   assert(crypto.getRandomValues(random) === random && random.some(value => value !== 0), 'secure random values');
