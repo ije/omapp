@@ -1,4 +1,4 @@
-use crate::{Button, Event, Key, Modifiers, WheelPhase, point, px};
+use crate::{Button, Event, Key, Modifiers, Pen, WheelPhase, point, px};
 use core_foundation_sys::{
   data::{CFDataGetBytePtr, CFDataRef},
   string::CFStringRef,
@@ -55,6 +55,16 @@ pub(crate) fn translate(native: &NSEvent, frame: NSRect) -> Option<Event> {
       px(frame.size.height as f32) - px(location.y as f32),
     )
   };
+  // A mouse event from a tablet pen.
+  let pen = || {
+    (native.subtype() == kit::NSEventSubtype::TabletPoint).then(|| {
+      let tilt = native.tilt();
+      Pen {
+        pressure: native.pressure(),
+        tilt: [tilt.x as f32 * 90., tilt.y as f32 * 90.],
+      }
+    })
+  };
   Some(match kind {
     Kind::FlagsChanged => Event::ModifiersChanged {
       modifiers: modifiers(),
@@ -80,24 +90,28 @@ pub(crate) fn translate(native: &NSEvent, frame: NSRect) -> Option<Event> {
       button: button(native.buttonNumber())?,
       modifiers: modifiers(),
       clicks: native.clickCount() as usize,
+      pen: pen(),
     },
     Kind::LeftMouseUp | Kind::RightMouseUp | Kind::OtherMouseUp => Event::PointerUp {
       at: at(),
       button: button(native.buttonNumber())?,
       modifiers: modifiers(),
       clicks: native.clickCount() as usize,
+      pen: pen(),
     },
     Kind::LeftMouseDragged | Kind::RightMouseDragged | Kind::OtherMouseDragged => {
       Event::PointerMove {
         at: at(),
         held: Some(button(native.buttonNumber())?),
         modifiers: modifiers(),
+        pen: pen(),
       }
     }
     Kind::MouseMoved => Event::PointerMove {
       at: at(),
       held: None,
       modifiers: modifiers(),
+      pen: pen(),
     },
     Kind::MouseExited => Event::PointerLeave { at: at() },
     Kind::Magnify => Event::Pinch {

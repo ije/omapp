@@ -1145,6 +1145,7 @@ impl Client {
             at,
             held: None,
             modifiers,
+            pen: None,
           },
         );
         drop(live);
@@ -1172,6 +1173,7 @@ impl Client {
             at,
             held,
             modifiers,
+            pen: None,
           },
         );
       }
@@ -1204,6 +1206,7 @@ impl Client {
               button,
               modifiers,
               clicks,
+              pen: None,
             },
           );
           return;
@@ -1237,6 +1240,7 @@ impl Client {
               button,
               modifiers,
               clicks,
+              pen: None,
             },
           );
         });

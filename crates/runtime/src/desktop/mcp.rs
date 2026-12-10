@@ -335,22 +335,29 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
     }
     None => Modifiers::NONE,
   };
+  let pen = args["pressure"].as_f64().map(|pressure| renderer::Pen {
+    pressure: pressure as f32,
+    tilt: ["tilt_x", "tilt_y"].map(|name| args[name].as_f64().unwrap_or(0.) as f32),
+  });
   let moved = |at, held| Event::PointerMove {
     at,
     held,
     modifiers,
+    pen,
   };
   let down = |at, clicks| Event::PointerDown {
     at,
     button,
     modifiers,
     clicks,
+    pen,
   };
   let up = |at, clicks| Event::PointerUp {
     at,
     button,
     modifiers,
     clicks,
+    pen,
   };
   let mut events = Vec::new();
   let mut keys = Vec::new();

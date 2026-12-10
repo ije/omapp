@@ -1289,6 +1289,7 @@ impl Shared {
               at,
               held,
               modifiers: keys::held(),
+              pen: None,
             },
           );
           Some(0)
@@ -1303,6 +1304,7 @@ impl Shared {
               at,
               held: None,
               modifiers: keys::held(),
+              pen: None,
             },
           );
           taken.then_some(0)
@@ -1329,6 +1331,7 @@ impl Shared {
               button,
               modifiers: keys::held(),
               clicks: self.press(button, at),
+              pen: None,
             },
           );
           // X buttons report that they were handled.
@@ -1347,6 +1350,7 @@ impl Shared {
               button,
               modifiers: keys::held(),
               clicks: self.press.get().3,
+              pen: None,
             },
           );
           Some(isize::from(msg == WM_XBUTTONUP))
@@ -1373,6 +1377,7 @@ impl Shared {
               button,
               modifiers: keys::held(),
               clicks: self.press(button, at),
+              pen: None,
             },
           );
           let hit = wparam.0 as u32;
@@ -1395,6 +1400,7 @@ impl Shared {
               button,
               modifiers: keys::held(),
               clicks: 1,
+              pen: None,
             },
           );
           if taken {

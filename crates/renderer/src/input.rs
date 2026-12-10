@@ -218,6 +218,14 @@ pub enum WheelPhase {
   MomentumEnded,
 }
 
+/// A pen on a tablet: its pressure from 0 to 1, and its tilt from the vertical in degrees, positive to the right
+/// and toward the user.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pen {
+  pub pressure: f32,
+  pub tilt: [f32; 2],
+}
+
 /// Positions are in window pixels from the top left of the content.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -241,17 +249,20 @@ pub enum Event {
     button: Button,
     modifiers: Modifiers,
     clicks: usize,
+    pen: Option<Pen>,
   },
   PointerUp {
     at: Point<Pixels>,
     button: Button,
     modifiers: Modifiers,
     clicks: usize,
+    pen: Option<Pen>,
   },
   PointerMove {
     at: Point<Pixels>,
     held: Option<Button>,
     modifiers: Modifiers,
+    pen: Option<Pen>,
   },
   PointerLeave {
     at: Point<Pixels>,

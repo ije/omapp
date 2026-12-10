@@ -735,18 +735,21 @@ impl Desktop {
                 at,
                 held: None,
                 modifiers,
+                pen: None,
               },
               "mouseDown" => Event::PointerDown {
                 at,
                 button,
                 modifiers,
                 clicks,
+                pen: None,
               },
               "mouseUp" => Event::PointerUp {
                 at,
                 button,
                 modifiers,
                 clicks,
+                pen: None,
               },
               "mouseWheel" => Event::Wheel {
                 at,

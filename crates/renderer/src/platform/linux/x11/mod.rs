@@ -894,6 +894,7 @@ impl Client {
                 button,
                 modifiers,
                 clicks,
+                pen: None,
               },
             );
             return Some(());
@@ -920,6 +921,7 @@ impl Client {
             button,
             modifiers,
             clicks,
+            pen: None,
           },
         );
       }
@@ -950,6 +952,7 @@ impl Client {
               at,
               held,
               modifiers,
+              pen: None,
             },
           );
         }

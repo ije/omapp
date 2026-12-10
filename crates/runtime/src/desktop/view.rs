@@ -278,9 +278,16 @@ impl Input {
     window: &Window,
     at: Point<Pixels>,
     modifiers: renderer::Modifiers,
+    pen: Option<renderer::Pen>,
   ) -> serde_json::Value {
     let [x, y] = self.screen(window, at);
-    serde_json::json!({"clientX":f32::from(at.x),"clientY":f32::from(at.y),"screenX":x,"screenY":y,"buttons":self.buttons.get(),"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift()})
+    let mut fields = serde_json::json!({"clientX":f32::from(at.x),"clientY":f32::from(at.y),"screenX":x,"screenY":y,"buttons":self.buttons.get(),"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift()});
+    if let Some(pen) = pen {
+      fields["pointerType"] = "pen".into();
+      fields["pressure"] = pen.pressure.into();
+      (fields["tiltX"], fields["tiltY"]) = (pen.tilt[0].round().into(), pen.tilt[1].round().into());
+    }
+    fields
   }
 }
 
@@ -1242,7 +1249,11 @@ fn events(data: PageView) -> renderer::Node {
                 }
                 _ => return,
             };
-            let mut fields = view.pointer(window, position, event.modifiers().unwrap_or_default());
+            let pen = match *event {
+                Event::PointerMove { pen, .. } | Event::PointerUp { pen, .. } => pen,
+                _ => None,
+            };
+            let mut fields = view.pointer(window, position, event.modifiers().unwrap_or_default(), pen);
             if let Some(button) = button {
                 fields["button"] = button.into();
             }
@@ -1250,10 +1261,10 @@ fn events(data: PageView) -> renderer::Node {
         });
         let view = data.input.clone();
         window.on_bubble(move |event, window, cx| {
-            if let Event::PointerDown { at, button, modifiers, clicks, .. } = *event {
+            if let Event::PointerDown { at, button, modifiers, clicks, pen } = *event {
                 let button = button as u8;
                 view.buttons.set(view.buttons.get() | BUTTONS[usize::from(button)]);
-                let mut fields = view.pointer(window, at, modifiers);
+                let mut fields = view.pointer(window, at, modifiers, pen);
                 (fields["button"], fields["detail"]) = (button.into(), clicks.into());
                 Desktop::dispatch(view.desktop.clone(), view.id, "pointerdown", &[], fields, Some(window), cx);
             }
@@ -1332,7 +1343,7 @@ fn events(data: PageView) -> renderer::Node {
             }
             if wheel {
                 let delta = if lines { delta.map(|value| value * 16.) } else { delta };
-                let mut fields = view.pointer(window, position, modifiers);
+                let mut fields = view.pointer(window, position, modifiers, None);
                 (fields["deltaX"], fields["deltaY"]) = ((-delta.x).into(), (-delta.y).into());
                 if !Desktop::dispatch(view.desktop.clone(), view.id, "wheel", target.as_slice(), fields, Some(window), cx) {
                     cx.stop_event();

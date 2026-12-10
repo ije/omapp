@@ -286,6 +286,25 @@ fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn pen_input_has_its_type_pressure_and_tilt() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await tool('input', { window: win.id, action: 'click', x: 20, y: 20, pressure: 0.25, tilt_x: 30, tilt_y: -15 });
+        await tool('input', { window: win.id, action: 'click', x: 20, y: 20 });
+        const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|")), 300))');
+        if (seen !== 'pointerdown pen 0.25 30 -15|pointerup pen 0.25 30 -15|pointerdown mouse 0.5 0 0|pointerup mouse 0 0 0') fail('pen: ' + seen);
+        "#,
+    &[(
+      "page.html",
+      "<body style='height:100vh'><script>globalThis.seen = []; for (const name of ['pointerdown', 'pointerup']) addEventListener(name, event => seen.push([name, event.pointerType, event.pressure, event.tiltX, event.tiltY].join(' ')));</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pinches_are_wheels_with_ctrl_that_scroll_nothing() {
   run_hidden(
     r#"

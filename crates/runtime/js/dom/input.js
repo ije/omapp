@@ -295,7 +295,10 @@ const mouseInit = (data, extra) => ({
   movementX: last ? data.clientX - last[0] : 0,
   movementY: last ? data.clientY - last[1] : 0,
   pointerId: 1,
-  pointerType: 'mouse',
+  pointerType: data.pointerType ?? 'mouse',
+  pressure: data.pressure,
+  tiltX: data.tiltX,
+  tiltY: data.tiltY,
   isPrimary: true,
   ...extra
 });
