@@ -411,7 +411,12 @@ impl Builder {
               let manifest = self.shared.manifest(&scope.join("package.json")).ok()?;
               (manifest["name"] == package.as_str()).then(|| scope.to_owned())
             })
-            .with_context(|| format!("Cannot resolve {specifier} from {}", base.display()))?
+            .with_context(|| {
+              format!(
+                "Cannot find the package {package} in node_modules of {} or of a parent folder",
+                base.display()
+              )
+            })?
             .canonicalize()?,
           if subpath.is_empty() {
             ".".to_owned()
@@ -439,7 +444,8 @@ impl Builder {
         "development" => !production,
         _ => false,
       };
-      let value = exported(exports, &key, &condition, imports)?;
+      let value = exported(exports, &key, &condition, imports)
+        .with_context(|| format!("Cannot resolve {key} in {}", package_file.display()))?;
       if imports && !value.starts_with(['.', '/', '#']) {
         ensure!(
           !self.shared.aliased(&value),
@@ -713,7 +719,20 @@ pub(super) fn resolve_file(
       }
     }
   }
-  bail!("Cannot resolve {}", path.display())
+  bail!(
+    "Cannot resolve {}: tried the extensions .ts .tsx .mts .js .jsx .mjs .cjs .json .node{}{}",
+    path.display(),
+    if typescript {
+      ", .ts in place of .js"
+    } else {
+      ""
+    },
+    if path.is_dir() {
+      ", the package.json entry and index files of the folder"
+    } else {
+      ""
+    }
+  )
 }
 
 pub(super) fn exported(

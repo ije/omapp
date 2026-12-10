@@ -376,6 +376,7 @@ impl Builder {
       scoping: &transformed.scoping,
       path: &path,
       folder,
+      source: &source,
       commonjs,
       // CSS keeps no record of its `@import` and `url()` files, so it can't be cached.
       cacheable: stamp.is_some() && !path.extension().is_some_and(|e| e == "html" || e == "css"),
@@ -416,6 +417,7 @@ impl Builder {
     let mut aliases = Vec::new();
     let mut defers = Vec::new();
     let mut body = ArenaVec::new_in(&ast);
+    let code = source.as_str();
     for statement in program.body {
       let source = match &statement {
         Statement::ImportDeclaration(s) => Some((&s.source, s.with_clause.as_deref())),
@@ -432,7 +434,10 @@ impl Builder {
             })
           });
           let specifier = attributed(source.value.as_str().context("Invalid module path")?, text);
-          let dep = self.resolve(folder, &specifier, false)?;
+          let (target, inline) = self
+            .locate(folder, &specifier, false)
+            .with_context(|| unresolved(&specifier, &path, code, source.span.start))?;
+          let dep = self.visit(target, inline)?;
           self
             .requests
             .push((folder.to_owned(), specifier.clone(), false, dep));
@@ -793,6 +798,7 @@ struct Linker<'a, 'b> {
   scoping: &'b oxc_semantic::Scoping,
   path: &'b Path,
   folder: &'b Path,
+  source: &'b str,
   commonjs: bool,
   cacheable: bool,
   imported: Vec<usize>,
@@ -1430,7 +1436,9 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               *expression = Expression::new_string_literal(span, value, None, &self.ast);
               return Ok(());
             }
-            Err(error) if !in_packages(self.path) => return Err(error),
+            Err(error) if !in_packages(self.path) => {
+              return Err(error.context(unresolved(specifier, self.path, self.source, span.start)));
+            }
             Err(error) => {
               self.cacheable = false;
               *expression = self.parse(span, &throw(format!("{error:#}")))?;
@@ -1630,11 +1638,17 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let base = self.folder;
         // Unresolved require() calls in packages throw MODULE_NOT_FOUND at run time.
         let dep = if name == "$omappImport" {
-          self.builder.resolve(base, specifier, false)?
+          let (path, inline) = self
+            .builder
+            .locate(base, specifier, false)
+            .with_context(|| unresolved(specifier, self.path, self.source, span.start))?;
+          self.builder.visit(path, inline)?
         } else {
           match self.builder.locate(base, specifier, true) {
             Ok((path, inline)) => self.builder.visit(path, inline)?,
-            Err(error) if !in_packages(self.path) => return Err(error),
+            Err(error) if !in_packages(self.path) => {
+              return Err(error.context(unresolved(specifier, self.path, self.source, span.start)));
+            }
             Err(_) => {
               self.cacheable = false;
               walk_mut::walk_expression(self, expression);
@@ -1679,4 +1693,14 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       self.error = Some(error);
     }
   }
+}
+
+fn unresolved(specifier: &str, path: &Path, source: &str, offset: u32) -> String {
+  let before = source.get(..offset as usize).unwrap_or(source);
+  let line = before.matches('\n').count() + 1;
+  let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1) + 1;
+  format!(
+    "Cannot resolve {specifier:?} imported in {}:{line}:{column}",
+    path.display()
+  )
 }

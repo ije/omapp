@@ -161,7 +161,7 @@ const setup = root => {
   for (const module of fresh) {
     for (const item of module.definition.imports ?? []) {
       const target = modules.get(item.id);
-      if (item.local && item.name !== '*' && !target.dynamicStars && !Object.hasOwn(namespaceOf(target), item.name)) throw Error(`Missing export ${item.name} from ${item.id}`);
+      if (item.local && item.name !== '*' && !target.dynamicStars && !Object.hasOwn(namespaceOf(target), item.name)) throw SyntaxError(`Missing export ${item.name} from ${modules.get(item.id).definition.url ?? 'module ' + item.id}, imported in ${module.definition.url ?? 'module ' + module.definition.id}`);
     }
     if (!module.dynamicStars && !module.definition.flat) Object.preventExtensions(module.namespace);
   }
@@ -196,7 +196,7 @@ const load = (id, ancestors = new Set()) => {
   const pending = [];
   const execute = () => {
     for (const item of module.definition.imports ?? []) {
-      if (item.local && item.name !== '*' && !modules.get(item.id).commonjs && !Object.hasOwn(namespaceOf(modules.get(item.id)), item.name)) throw Error(`Missing export ${item.name} from ${item.id}`);
+      if (item.local && item.name !== '*' && !modules.get(item.id).commonjs && !Object.hasOwn(namespaceOf(modules.get(item.id)), item.name)) throw SyntaxError(`Missing export ${item.name} from ${modules.get(item.id).definition.url ?? 'module ' + item.id}, imported in ${module.definition.url ?? 'module ' + module.definition.id}`);
     }
     if (module.definition.flat) {
       const { factory, args } = module.definition;

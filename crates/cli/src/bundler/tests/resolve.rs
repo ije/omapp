@@ -1097,7 +1097,7 @@ fn broken_tsconfigs_only_warn() {
   .unwrap();
   let error = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap_err();
   assert!(
-    format!("{error:#}").contains("Cannot resolve @oxc-project/runtime"),
+    format!("{error:#}").contains("Cannot find the package @oxc-project/runtime"),
     "{error:#}"
   );
 }
@@ -1223,7 +1223,10 @@ fn css_imports_without_a_dot_are_relative_first() {
       ("node_modules/kit/kit.css", ".kit{color:red}"),
       ("style.css", "@import \"theme.css\"; @import 'kit';"),
       ("index.html", "<link rel='stylesheet' href='style.css'>"),
-      ("app.js", "console.log(import.meta.resolve('./index.html'));"),
+      (
+        "app.js",
+        "console.log(import.meta.resolve('./index.html'));",
+      ),
     ],
   );
   let files = compile(
@@ -1259,10 +1262,7 @@ fn tsconfig_base_url_and_references() {
         ),
         ("tsconfig.app.json", extra),
         ("src/lib/a.ts", "export const a = 'a';"),
-        (
-          "app.ts",
-          "import {a} from 'lib/a'; globalThis.result = a;",
-        ),
+        ("app.ts", "import {a} from 'lib/a'; globalThis.result = a;"),
       ],
     );
     let files = compile(
@@ -1284,12 +1284,18 @@ fn node_builtins_in_page_packages_are_empty() {
   write_files(
     dir.path(),
     &[
-      ("node_modules/uni/package.json", r#"{"type":"module","main":"index.js"}"#),
+      (
+        "node_modules/uni/package.json",
+        r#"{"type":"module","main":"index.js"}"#,
+      ),
       (
         "node_modules/uni/index.js",
         "import fs from 'fs'; export const read = async () => { try { return (await import('node:fs')).readFileSync; } catch { return null; } }; export const kind = typeof fs.readFileSync;",
       ),
-      ("app.js", "import {kind, read} from 'uni'; console.log(kind, read);"),
+      (
+        "app.js",
+        "import {kind, read} from 'uni'; console.log(kind, read);",
+      ),
     ],
   );
   compile(
@@ -1345,4 +1351,54 @@ fn import_meta_resolve_takes_packages_and_expressions() {
     run_main(&files, "result.join()"),
     "node:fs,true,ERR_MODULE_NOT_FOUND,ERR_MODULE_NOT_FOUND"
   );
+}
+
+#[test]
+fn resolve_errors_name_the_importer_line_and_tried_paths() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "node_modules/kit/package.json",
+        r#"{"exports":{".":"./index.js"}}"#,
+      ),
+      ("node_modules/kit/index.js", "export default 1;"),
+      ("a.js", "\n  import x from './nope.js';"),
+      ("b.js", "import x from 'missing-package';"),
+      ("c.js", "const x = await import('kit/sub');"),
+    ],
+  );
+  for (file, messages) in [
+    (
+      "a.js",
+      &[
+        "\"./nope.js\" imported in",
+        "a.js:2:17",
+        "tried the extensions .ts",
+      ][..],
+    ),
+    (
+      "b.js",
+      &["b.js:1:15", "Cannot find the package missing-package"],
+    ),
+    (
+      "c.js",
+      &["c.js:1:17", "Cannot resolve ./sub in", "package.json"],
+    ),
+  ] {
+    let error = compile(
+      &dir.path().join(file),
+      Realm::Main,
+      None,
+      Rc::default(),
+      false,
+      None,
+    )
+    .unwrap_err();
+    let text = format!("{error:#}");
+    for message in messages {
+      assert!(text.contains(message), "{text}");
+    }
+  }
 }

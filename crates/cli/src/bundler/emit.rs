@@ -148,23 +148,24 @@ pub(super) fn bundle(
         break;
       }
     }
-    for module in modules.iter() {
+    let name = |dep: usize| {
+      builder
+        .ids
+        .iter()
+        .find(|(_, id)| **id == dep)
+        .map_or_else(|| dep.to_string(), |(path, _)| path.display().to_string())
+    };
+    for (id, module) in modules.iter().enumerate() {
       for import in &module.imports {
         ensure!(
           import.local.is_none()
             || import.name == "*"
             || dynamic_stars[import.dep]
             || available[import.dep].contains(&import.name),
-          "Missing export {} from {}",
+          "Missing export {} from {}, imported in {}",
           import.name,
-          builder
-            .ids
-            .iter()
-            .find(|(_, id)| **id == import.dep)
-            .map_or_else(
-              || import.dep.to_string(),
-              |(path, _)| path.display().to_string()
-            )
+          name(import.dep),
+          name(id)
         );
       }
     }

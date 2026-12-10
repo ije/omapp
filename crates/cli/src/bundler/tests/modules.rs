@@ -841,7 +841,7 @@ fn dynamic_imports_set_up_on_first_use_and_share_static_modules() {
   )
   .unwrap();
   let entry = dir.path().join("app.js");
-  fs::write(&entry, "import {count} from './eager.js'; import pick from 'pick'; if (globalThis.never) await import('./lazy.js'); const {other} = await import('./other.js'); if (other !== 1) throw Error('other'); const lazy = await import('./lazy.js'); const again = await import('./lazy.js'); const broken = globalThis.dev ? await import('./broken.js').then(() => 'loaded', error => error.message) : 'skipped'; globalThis.result = [count, lazy.count, lazy.extra, lazy === again, pick.value, globalThis.unused ?? false, broken].join(':');").unwrap();
+  fs::write(&entry, "import {count} from './eager.js'; import pick from 'pick'; if (globalThis.never) await import('./lazy.js'); const {other} = await import('./other.js'); if (other !== 1) throw Error('other'); const lazy = await import('./lazy.js'); const again = await import('./lazy.js'); const broken = globalThis.dev ? await import('./broken.js').then(() => 'loaded', error => error.message.replace(/file:[^ ]*[/]/g, '')) : 'skipped'; globalThis.result = [count, lazy.count, lazy.extra, lazy === again, pick.value, globalThis.unused ?? false, broken].join(':');").unwrap();
   for production in [false, true] {
     if production {
       fs::write(dir.path().join("broken.js"), "export default 1;").unwrap();
@@ -869,7 +869,7 @@ fn dynamic_imports_set_up_on_first_use_and_share_static_modules() {
     let broken = if production {
       "skipped"
     } else {
-      "Missing export missing from 2"
+      "Missing export missing from eager.js, imported in broken.js"
     };
     assert_eq!(
       engine.eval("result", "test").unwrap(),
