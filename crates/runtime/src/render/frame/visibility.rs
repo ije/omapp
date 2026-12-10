@@ -383,23 +383,34 @@ pub(super) fn update(
   // so their lists must be the same.
   let touched = dom.layout.cull.walk.since(serial).filter(|_| patched);
   // A `content-visibility: auto` box that shows or skips its contents shows or hides all nodes in it.
-  let steady = !std::mem::take(&mut dom.layout.cull.reskipped)
+  let reskipped = std::mem::take(&mut dom.layout.cull.reskipped);
+  // The nodes that got or lost `display: none` or skip their contents in another way. The nodes in them show or
+  // hide, but a table cell in them also shows its rows.
+  let mut styled = Vec::new();
+  let walk = &dom.layout.cull.walk;
+  let steady = !reskipped
     && (same
       || dom.layout.cull.cascaded
         && (!rewalked || touched.is_some())
         && last.as_ref().is_some_and(|(.., computed)| {
-          styles
-            .values
-            .differing(&computed.values)
-            .flatten()
-            .all(|id| {
-              computed.values.get(id).is_none_or(|old| {
-                styles
-                  .values
-                  .get(id)
-                  .is_some_and(|new| none(old) == none(new) && skips(id, old) == skips(id, new))
-              })
-            })
+          (styles.values.differing(&computed.values).flatten()).all(|id| {
+            let (Some(old), Some(new)) = (computed.values.get(id), styles.values.get(id)) else {
+              return computed.values.get(id).is_none();
+            };
+            if none(old) != none(new) || skips(id, old) != skips(id, new) {
+              styled.push(id);
+            }
+            true
+          })
+        })
+        && styled.iter().all(|&id| {
+          walk.place(id).is_none_or(|at| {
+            let nodes = &walk.order()[at as usize..at as usize + walk.span(id)];
+            let kinds = &dom.layout.cull.kinds;
+            nodes
+              .iter()
+              .all(|&(node, _)| kinds.get(node as usize) != Some(&1))
+          })
         }));
   // The nodes that a patched walk showed or hid.
   let mut flips = Vec::new();
@@ -414,6 +425,11 @@ pub(super) fn update(
     }
     let walk = &dom.layout.cull.walk;
     let mut placed: Vec<(u32, u32)> = Vec::new();
+    for &id in &styled {
+      if let Some(at) = walk.place(id) {
+        placed.extend((at..at + walk.span(id) as u32).map(|at| (at, walk.order()[at as usize].0)));
+      }
+    }
     for &id in touched.into_iter().flatten() {
       match walk.place(id as usize) {
         Some(at) => placed.push((at, id)),
@@ -446,6 +462,19 @@ pub(super) fn update(
     }
   } else {
     renderer::count!(FullVisibility);
+    if renderer::perf::counting() {
+      if reskipped {
+        renderer::count!(VisReskipped);
+      } else if !dom.layout.cull.cascaded {
+        renderer::count!(VisUncascaded);
+      } else if rewalked && touched.is_none() {
+        renderer::count!(VisRewalked);
+      } else if last.is_none() {
+        renderer::count!(VisNoLast);
+      } else {
+        renderer::count!(VisFlipped);
+      }
+    }
     previous = Some(std::mem::replace(
       &mut visible,
       visibility(doc, dom, styles),
@@ -679,6 +708,69 @@ mod tests {
     assert_eq!(park(&bounds, "c", true), None);
     bounds.insert(id("track"), [10., 300., 100., 4.]);
     assert_eq!(park(&bounds, "a", true), None);
+  }
+
+  #[test]
+  fn a_node_that_gets_or_loses_display_none_shows_or_hides_only_the_nodes_in_it() {
+    let mut doc = crate::dom::Document::parse(
+      "<div id=a><p><i>x</i></p></div><div id=b><p>y</p></div><p>z</p>",
+    );
+    let id = |doc: &Document, name: &str| {
+      (0..doc.nodes.len())
+        .find(|&id| {
+          doc.nodes[id]
+            .attrs
+            .get("id")
+            .is_some_and(|value| value == name)
+        })
+        .unwrap()
+    };
+    let (a, b) = (id(&doc, "a"), id(&doc, "b"));
+    let full = || {
+      let names = renderer::perf::names().split(' ');
+      let at = names
+        .clone()
+        .position(|name| name == "FullVisibility")
+        .unwrap();
+      renderer::perf::take()[at]
+    };
+    let mut dom = crate::render::PageState::default();
+    let mut last = None;
+    for step in 0..3 {
+      let none = || Some(css::sheet::Declarations::parse("display:none"));
+      match step {
+        0 => doc.nodes[b].inline = none(),
+        1 => doc.nodes[a].inline = none(),
+        _ => doc.nodes[b].inline = None,
+      }
+      dom.styles.invalidate();
+      let styles = dom.restyle(&mut doc, [800., 600.]);
+      let (walked, serial) = (dom.layout.cull.walk.snapshot(), dom.layout.cull.walk.serial);
+      full();
+      let (visible, ..) = update(
+        &doc,
+        &mut dom,
+        &styles,
+        last.as_ref(),
+        false,
+        &walked,
+        serial,
+      );
+      assert_eq!(full(), u64::from(step == 0), "step {step}");
+      let inside = |root: usize| {
+        let mut nodes = vec![root];
+        let mut at = 0;
+        while let Some(&node) = nodes.get(at) {
+          nodes.extend(&doc.nodes[node].children);
+          at += 1;
+        }
+        nodes
+      };
+      assert!(inside(a).iter().all(|&node| visible[node] == (step == 0)));
+      assert!(inside(b).iter().all(|&node| visible[node] == (step == 2)));
+      dom.layout.cull.visible = visible;
+      last = Some((0, None, styles));
+    }
   }
 
   #[test]
