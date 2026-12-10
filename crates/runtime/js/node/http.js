@@ -26,6 +26,16 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
   class OutgoingMessage extends stream.Writable {
     constructor(options){super(options);Object.assign(this,{[kHeaders]:null,headersSent:false,sendDate:false,socket:null});}
     get connection(){return this.socket;}
+    get finished(){return this.writableEnded;}
+    setHeaders(headers){
+      if(!(headers instanceof Headers||headers instanceof Map))throw fail(TypeError,'ERR_INVALID_ARG_TYPE','The "headers" argument must be an instance of Headers or Map');
+      const cookies=headers instanceof Headers?headers.getSetCookie():[];
+      for(const[name,value]of headers)if(!cookies.length||name.toLowerCase()!=='set-cookie')this.setHeader(name,value);
+      if(cookies.length)this.setHeader('set-cookie',cookies);
+      return this;
+    }
+    // Trailers are checked but not sent.
+    addTrailers(headers){for(const[name,value]of Array.isArray(headers)?headers:Object.entries(headers)){validateHeaderName(name,'Trailer name');validateHeaderValue(name,value);}}
     setHeader(name,value){if(this.headersSent)throw fail(Error,'ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(name);validateHeaderValue(name,value);(this[kHeaders]??={__proto__:null})[name.toLowerCase()]=[name,value];return this;}
     appendHeader(name,value){const previous=this.getHeader(name);return this.setHeader(name,previous===undefined?value:[...[previous].flat(),...[value].flat()]);}
     getHeader(name){return this[kHeaders]?.[String(name).toLowerCase()]?.[1];}
@@ -49,6 +59,9 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
       this.headersSent=true;return this;
     }
     flushHeaders(){this._stream();}
+    // The server answers `Expect: 100-continue` at once and sends no 103 responses, so these only call back.
+    writeContinue(callback){if(callback)process.nextTick(callback);}
+    writeEarlyHints(hints,callback){if(typeof hints!=='object'||hints===null)throw fail(TypeError,'ERR_INVALID_ARG_TYPE','The "hints" argument must be of type object');if(callback)process.nextTick(callback);}
     _empty(){return this.req?.method==='HEAD'||this.statusCode===204||this.statusCode===304;}
     _respond(body){if(this._started)return;this._started=this.headersSent=true;this._resolve?.(new Response(this._empty()?null:body,{status:this.statusCode,statusText:this.statusMessage??STATUS_CODES[this.statusCode]??'',headers:this._webHeaders()}));}
     _stream(){if(this._started)return;this._respond(this._empty()?null:new ReadableStream({start:controller=>{this._controller=controller;},pull:()=>{const next=this._drain;this._drain=null;next?.();},cancel:()=>{this._controller=null;this.destroy();}}));}

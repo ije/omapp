@@ -639,3 +639,27 @@ fn a_listener_that_throws_keeps_the_other_events_of_its_poll() {
     "#,
   );
 }
+
+#[test]
+fn server_responses_have_the_node_response_api() {
+  run(
+    r#"
+        const {assert,http}=__omapp,seen=[];
+        const server=http.createServer((req,res)=>{
+          seen.push(res.finished);
+          res.setHeaders(new Headers([['x-a','1'],['set-cookie','a=1'],['set-cookie','b=2']]));
+          res.setHeaders(new Map([['x-b','2']]));
+          assert.throws(()=>res.setHeaders({}),{code:'ERR_INVALID_ARG_TYPE'});
+          res.addTrailers({'x-trailer':'1'});
+          assert.throws(()=>res.addTrailers({'bad name':'1'}),{code:'ERR_INVALID_HTTP_TOKEN'});
+          res.writeEarlyHints({link:'</a.css>; rel=preload'},()=>seen.push('hints'));
+          res.writeContinue(()=>{seen.push('continue');res.end('ok');seen.push(res.finished);});
+        });
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const response=await fetch(`http://127.0.0.1:${server.address().port}/`);
+        assert.deepStrictEqual([await response.text(),response.headers.get('x-a'),response.headers.get('x-b'),response.headers.getSetCookie()],['ok','1','2',['a=1','b=2']]);
+        assert.deepStrictEqual(seen,[false,'hints','continue',true]);
+        server.close();
+    "#,
+  );
+}
