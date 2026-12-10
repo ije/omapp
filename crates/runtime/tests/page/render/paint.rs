@@ -2514,3 +2514,49 @@ fn fixed_backgrounds_of_boxes_take_the_viewport_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn inline_backgrounds_and_borders_break_over_lines_like_chrome() {
+  let page = "<body style='margin:0;background:white'><style>div{position:absolute;left:0;width:130px;font:20px/40px Menlo;color:transparent}\
+    span{background:linear-gradient(to right,#f00 50%,#00f 50%)}</style>\
+    <div style='top:0'>xx <span>aaaa bbbb cccc</span></div>\
+    <div style='top:120px'>xx <span style='box-decoration-break:clone'>aaaa bbbb cccc</span></div>\
+    <div style='top:200px;width:400px'><span style='background:none;border-style:solid dashed dotted double;border-width:6px;border-color:#f00 #0f0 #00f #000'>abcd</span></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            const out = [];
+            for (const [x, y] of [[45, 20], [80, 20], [10, 60], [25, 60], [40, 60], [100, 60]]) out.push(await pixel(x, y));
+            console.log('SLICE ' + out.join(' '));
+            out.length = 0;
+            for (const [x, y] of [[45, 140], [75, 140], [40, 180], [70, 180]]) out.push(await pixel(x, y));
+            console.log('CLONE ' + out.join(' '));
+            out.length = 0;
+            for (const [x, y] of [[30, 204], [57, 210], [57, 220], [14, 235], [1, 220], [2, 220], [4, 220]]) out.push(await pixel(x, y));
+            console.log('SIDES ' + out.join(' '));
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  // Chrome's pixels, in the BGR order of the bitmap. `slice` lays the gradient over both lines as one.
+  let (red, blue, green, black, white) = ("0,0,255", "255,0,0", "0,255,0", "0,0,0", "255,255,255");
+  let line = |name: &str, pixels: &[&str]| format!("{name} {}", pixels.join(" "));
+  assert!(
+    text.contains(&line("SLICE", &[red, red, red, red, blue, blue])),
+    "{text}"
+  );
+  assert!(
+    text.contains(&line("CLONE", &[red, blue, red, blue])),
+    "{text}"
+  );
+  // Each side keeps its own color and style.
+  assert!(
+    text.contains(&line(
+      "SIDES",
+      &[red, green, white, blue, black, white, black]
+    )),
+    "{text}"
+  );
+}

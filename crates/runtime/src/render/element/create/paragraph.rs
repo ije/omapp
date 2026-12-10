@@ -147,6 +147,7 @@ pub(super) fn paragraph(
     view: view.clone(),
     shaped: Default::default(),
     prepainted: Default::default(),
+    backgrounds: Default::default(),
     rtl,
     plaintext,
     justify,

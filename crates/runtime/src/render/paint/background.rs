@@ -380,6 +380,16 @@ fn image_layers(
   })
 }
 
+/// Draws a background layer over its clip box.
+pub(crate) type Painter = Rc<dyn Fn(renderer::Rect<renderer::Pixels>, &mut renderer::Window)>;
+
+fn pick<'a>(values: &[&'a str], index: usize) -> &'a str {
+  values
+    .get(index % values.len().max(1))
+    .copied()
+    .unwrap_or_default()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn css_background(
   style: &css::properties::Style,
@@ -388,13 +398,124 @@ pub(crate) fn css_background(
   slot: usize,
   radius: renderer::Radii<renderer::Length>,
   // `under` is a border that the layers keep out of, while their corners follow its inner edge.
-  [borders, padding, under]: [[f32; 4]; 3],
+  edges: [[f32; 4]; 3],
   view: Rc<super::super::ViewState>,
   base: Option<&url::Url>,
   assets: &HashMap<String, std::path::PathBuf>,
   // Layers of the canvas tile over the whole viewport, from the box of the root element.
   canvas: bool,
 ) -> Vec<Child> {
+  let painters = background_painters(
+    style, units, id, slot, radius, edges, view, base, assets, canvas,
+  );
+  let mut layers = Vec::new();
+  let mut indexes = Vec::new();
+  for (index, share, clip, draw) in painters {
+    // Canvas layers paint outside their box.
+    let draw = move |bounds, _: &(), window: &mut renderer::Window| draw(bounds, window);
+    let node = match canvas {
+      true => renderer::canvas(|_, _| (), draw),
+      false => renderer::canvas_within(|_, _| (), draw),
+    };
+    layers.push(
+      node
+        .absolute()
+        .top(px(clip[0]))
+        .right(px(clip[1]))
+        .bottom(px(clip[2]))
+        .left(px(clip[3])),
+    );
+    indexes.push((index, share));
+  }
+  if indexes.iter().any(|(_, share)| share.is_some()) {
+    let mut joined: Vec<(renderer::Node, usize)> = Vec::new();
+    for (node, (index, share)) in layers.into_iter().zip(indexes) {
+      let Some(share) = share else {
+        joined.push((node, index));
+        continue;
+      };
+      let part = node.hooks(Effected {
+        effect: renderer::PaintEffect {
+          opacity: share,
+          blend_mode: renderer::BlendMode::PlusLighter,
+          ..Default::default()
+        },
+        backdrop: None,
+      });
+      match joined.last_mut().filter(|(_, last)| *last == index) {
+        Some((group, _)) => *group = std::mem::take(group).child(part),
+        None => joined.push((
+          renderer::node()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(part)
+            .hooks(Effected {
+              effect: renderer::PaintEffect::default(),
+              backdrop: None,
+            }),
+          index,
+        )),
+      }
+    }
+    (layers, indexes) = joined
+      .into_iter()
+      .map(|(node, index)| (node, (index, None)))
+      .unzip();
+  }
+  let modes =
+    css::value::tokens::components(style.get(Prop::BACKGROUND_BLEND_MODE).unwrap_or(""), ',');
+  if modes
+    .iter()
+    .all(|mode| matches!(mode.trim(), "" | "normal"))
+  {
+    return layers.into_iter().map(Into::into).collect();
+  }
+  let mut group = renderer::node().absolute().top_0().left_0().size_full();
+  if let Some(ink) = style
+    .get(Prop::BACKGROUND_COLOR)
+    .and_then(css::value::color::paint)
+  {
+    let mut color = renderer::node().absolute().size_full().bg(ink);
+    color.style().corner_radii = radius;
+    group = group.child(color);
+  }
+  for (layer, (index, _)) in layers.into_iter().zip(indexes) {
+    let blend_mode = super::super::effects::filter::blend_mode(pick(&modes, index));
+    group = group.child(layer.hooks(Effected {
+      effect: renderer::PaintEffect {
+        blend_mode,
+        ..Default::default()
+      },
+      backdrop: None,
+    }));
+  }
+  vec![
+    group
+      .hooks(Effected {
+        effect: renderer::PaintEffect::default(),
+        backdrop: None,
+      })
+      .into(),
+  ]
+}
+
+/// The layers of `background-image`, from the bottom one, with the index of each layer, its share of a cross-fade,
+/// and the insets of its clip box from the padding box.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn background_painters(
+  style: &css::properties::Style,
+  units: css::value::units::Lengths,
+  id: usize,
+  slot: usize,
+  radius: renderer::Radii<renderer::Length>,
+  [borders, padding, under]: [[f32; 4]; 3],
+  view: Rc<super::super::ViewState>,
+  base: Option<&url::Url>,
+  assets: &HashMap<String, std::path::PathBuf>,
+  canvas: bool,
+) -> Vec<(usize, Option<f32>, [f32; 4], Painter)> {
   let scale = {
     let store = view.store.borrow();
     store
@@ -410,29 +531,11 @@ pub(crate) fn css_background(
     list(Prop::BACKGROUND_ORIGIN),
   );
   let attachments = list(Prop::BACKGROUND_ATTACHMENT);
-  fn pick<'a>(values: &[&'a str], index: usize) -> &'a str {
-    values
-      .get(index % values.len().max(1))
-      .copied()
-      .unwrap_or_default()
-  }
   let pixelated = matches!(
     style.get(Prop::IMAGE_RENDERING),
     Some("pixelated" | "crisp-edges")
   );
-  // Canvas layers paint outside their box.
-  fn paint(
-    canvas: bool,
-    draw: impl Fn(renderer::Rect<renderer::Pixels>, &(), &mut renderer::Window) + 'static,
-  ) -> renderer::Node {
-    if canvas {
-      renderer::canvas(|_, _| (), draw)
-    } else {
-      renderer::canvas_within(|_, _| (), draw)
-    }
-  }
-  let mut layers = Vec::new();
-  let mut indexes = Vec::new();
+  let mut painters: Vec<(usize, Option<f32>, [f32; 4], Painter)> = Vec::new();
   let images = image_layers(style, base, assets, scale);
   for (position, (index, image, share)) in images.iter().enumerate().rev() {
     let index = *index;
@@ -513,14 +616,6 @@ pub(crate) fn css_background(
         .inset(inset[0], inset[1], inset[2], inset[3])
         .fit(bounds.size)
     };
-    let layer = |node: renderer::Node| {
-      node
-        .absolute()
-        .top(px(clip[0]))
-        .right(px(clip[1]))
-        .bottom(px(clip[2]))
-        .left(px(clip[3]))
-    };
     if let ImageLayer::File(path, resolution) = image {
       let resolution = *resolution;
       if let Some(path) = path.clone() {
@@ -538,328 +633,332 @@ pub(crate) fn css_background(
           Inputs,
         );
         let laid = std::cell::RefCell::new(None::<([u32; 5], Tiles)>);
-        layers.push(layer(paint(canvas, move |bounds, _, window| {
-          let (bounds, clip, fixed) = areas(bounds, window);
-          let area = if fixed { [0.; 4] } else { area };
-          let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-          if width <= 0. || height <= 0. {
-            return;
-          }
-          let view = &*view;
-          let mut store = view.store.borrow_mut();
-          let dom = store.state(view.id);
-          let (backgrounds, bitmaps, sources) = (
-            &mut dom.rasters.backgrounds,
-            &mut dom.rasters.bitmaps,
-            &mut dom.rasters.layer_sources,
-          );
-          let scale = window.scale_factor();
-          let key = (id, slot * 64 + raster);
-          let modes = super::super::effects::gradient::repeat_modes(&repeat);
-          let limit = super::super::raster::RASTER_MAX as f32;
-          let tiles = |natural: [f32; 2]| {
-            let extent = [width + area[2], height + area[3]];
-            let [mut tile, mut at] = super::super::effects::gradient::tile(
-              &size,
-              &position,
-              &units,
-              extent[0],
-              extent[1],
-              Some(natural),
-            );
-            // `round` scales tiles to fit a whole number, and `space` puts whole tiles at
-            // both edges with even gaps between them.
-            let mut gap = [0.; 2];
-            let mut repeats = [false; 2];
-            for axis in 0..2 {
-              let fit = extent[axis] / tile[axis];
-              repeats[axis] = match modes[axis] {
-                "no-repeat" => false,
-                "round" => {
-                  tile[axis] = extent[axis] / fit.round().max(1.);
-                  true
-                }
-                "space" if fit.floor() >= 2. => {
-                  let count = fit.floor();
-                  gap[axis] = (extent[axis] - count * tile[axis]) / (count - 1.);
-                  at[axis] = 0.;
-                  true
-                }
-                "space" => {
-                  if fit < 1. {
-                    tile[axis] = 0.;
-                  }
-                  false
-                }
-                _ => true,
-              };
+        painters.push((
+          index,
+          *share,
+          clip,
+          Rc::new(move |bounds, window: &mut renderer::Window| {
+            let (bounds, clip, fixed) = areas(bounds, window);
+            let area = if fixed { [0.; 4] } else { area };
+            let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+            if width <= 0. || height <= 0. {
+              return;
             }
-            let [[tile_width, tile_height], [x, y]] = [tile, at];
-            // Repeated tiles group into bitmaps of at least 256 device pixels per side. This
-            // bounds draw calls, and tiles in a bitmap have no seams from filtering.
-            let group = |axis: usize, side: f32| {
-              if repeats[axis] && gap[axis] == 0. {
-                (256. / (side * scale)).ceil().max(1.)
-              } else {
-                1.
+            let view = &*view;
+            let mut store = view.store.borrow_mut();
+            let dom = store.state(view.id);
+            let (backgrounds, bitmaps, sources) = (
+              &mut dom.rasters.backgrounds,
+              &mut dom.rasters.bitmaps,
+              &mut dom.rasters.layer_sources,
+            );
+            let scale = window.scale_factor();
+            let key = (id, slot * 64 + raster);
+            let modes = super::super::effects::gradient::repeat_modes(&repeat);
+            let limit = super::super::raster::RASTER_MAX as f32;
+            let tiles = |natural: [f32; 2]| {
+              let extent = [width + area[2], height + area[3]];
+              let [mut tile, mut at] = super::super::effects::gradient::tile(
+                &size,
+                &position,
+                &units,
+                extent[0],
+                extent[1],
+                Some(natural),
+              );
+              // `round` scales tiles to fit a whole number, and `space` puts whole tiles at
+              // both edges with even gaps between them.
+              let mut gap = [0.; 2];
+              let mut repeats = [false; 2];
+              for axis in 0..2 {
+                let fit = extent[axis] / tile[axis];
+                repeats[axis] = match modes[axis] {
+                  "no-repeat" => false,
+                  "round" => {
+                    tile[axis] = extent[axis] / fit.round().max(1.);
+                    true
+                  }
+                  "space" if fit.floor() >= 2. => {
+                    let count = fit.floor();
+                    gap[axis] = (extent[axis] - count * tile[axis]) / (count - 1.);
+                    at[axis] = 0.;
+                    true
+                  }
+                  "space" => {
+                    if fit < 1. {
+                      tile[axis] = 0.;
+                    }
+                    false
+                  }
+                  _ => true,
+                };
+              }
+              let [[tile_width, tile_height], [x, y]] = [tile, at];
+              // Repeated tiles group into bitmaps of at least 256 device pixels per side. This
+              // bounds draw calls, and tiles in a bitmap have no seams from filtering.
+              let group = |axis: usize, side: f32| {
+                if repeats[axis] && gap[axis] == 0. {
+                  (256. / (side * scale)).ceil().max(1.)
+                } else {
+                  1.
+                }
+              };
+              let [nx, ny] = [group(0, tile_width), group(1, tile_height)];
+              let cell = [tile_width * nx, tile_height * ny]
+                .map(|extent| (extent * scale).ceil().clamp(1., limit) as u32);
+              let source = Inputs::new(name.clone(), [nx, ny]);
+              (
+                [tile_width, tile_height],
+                [x + area[0], y + area[1]],
+                [nx, ny],
+                [gap, repeats.map(f32::from)],
+                cell,
+                source,
+              )
+            };
+            let layout = |natural: [f32; 2]| {
+              let key = [width, height, natural[0], natural[1], scale].map(f32::to_bits);
+              let mut laid = laid.borrow_mut();
+              match &*laid {
+                Some((old, tiles)) if *old == key => tiles.clone(),
+                _ => laid.insert((key, tiles(natural))).1.clone(),
               }
             };
-            let [nx, ny] = [group(0, tile_width), group(1, tile_height)];
-            let cell = [tile_width * nx, tile_height * ny]
-              .map(|extent| (extent * scale).ceil().clamp(1., limit) as u32);
-            let source = Inputs::new(name.clone(), [nx, ny]);
-            (
-              [tile_width, tile_height],
-              [x + area[0], y + area[1]],
-              [nx, ny],
-              [gap, repeats.map(f32::from)],
-              cell,
-              source,
-            )
-          };
-          let layout = |natural: [f32; 2]| {
-            let key = [width, height, natural[0], natural[1], scale].map(f32::to_bits);
-            let mut laid = laid.borrow_mut();
-            match &*laid {
-              Some((old, tiles)) if *old == key => tiles.clone(),
-              _ => laid.insert((key, tiles(natural))).1.clone(),
-            }
-          };
-          let fixed = |bitmaps: &Bitmaps, image: &Arc<renderer::RenderImage>| {
-            bitmaps
-              .get(&file)
-              .is_some_and(|bitmap| Arc::ptr_eq(bitmap, image))
-          };
-          let stale =
-            |backgrounds: &Backgrounds, bitmaps: &Bitmaps, source: &Inputs, cell: [u32; 2]| {
-              backgrounds.get(&key).is_none_or(|(old, image)| {
-                old != source
-                  || !fixed(bitmaps, image)
-                    && [image.size().width, image.size().height].map(|side| side as u32) != cell
-              })
+            let fixed = |bitmaps: &Bitmaps, image: &Arc<renderer::RenderImage>| {
+              bitmaps
+                .get(&file)
+                .is_some_and(|bitmap| Arc::ptr_eq(bitmap, image))
             };
-          let load_now = match natural.get() {
-            Natural::Unknown => true,
-            Natural::Ready(natural) => {
-              let (.., cell, source) = layout(natural);
-              stale(backgrounds, bitmaps, &source, cell)
-            }
-            Natural::Broken => return,
-          };
-          let bitmap = if load_now {
-            let Some((bitmap, tree)) = load(view, bitmaps, id, &file, &path, window) else {
+            let stale =
+              |backgrounds: &Backgrounds, bitmaps: &Bitmaps, source: &Inputs, cell: [u32; 2]| {
+                backgrounds.get(&key).is_none_or(|(old, image)| {
+                  old != source
+                    || !fixed(bitmaps, image)
+                      && [image.size().width, image.size().height].map(|side| side as u32) != cell
+                })
+              };
+            let load_now = match natural.get() {
+              Natural::Unknown => true,
+              Natural::Ready(natural) => {
+                let (.., cell, source) = layout(natural);
+                stale(backgrounds, bitmaps, &source, cell)
+              }
+              Natural::Broken => return,
+            };
+            let bitmap = if load_now {
+              let Some((bitmap, tree)) = load(view, bitmaps, id, &file, &path, window) else {
+                return;
+              };
+              if let Natural::Unknown = natural.get() {
+                let size = match &tree {
+                  Some((tree, _)) => [tree.size().width(), tree.size().height()],
+                  None => {
+                    [bitmap.size().width, bitmap.size().height].map(|side| side as f32 / resolution)
+                  }
+                };
+                natural.set(if size[0] > 0. && size[1] > 0. {
+                  Natural::Ready(size)
+                } else {
+                  Natural::Broken
+                });
+              }
+              Some((bitmap, tree))
+            } else {
+              None
+            };
+            let Natural::Ready(natural) = natural.get() else {
               return;
             };
-            if let Natural::Unknown = natural.get() {
-              let size = match &tree {
-                Some((tree, _)) => [tree.size().width(), tree.size().height()],
+            let ([tile_width, tile_height], [x, y], [nx, ny], [gap, repeats], cell, source) =
+              layout(natural);
+            if tile_width <= 0. || tile_height <= 0. {
+              return;
+            }
+            if let Some((bitmap, tree)) = bitmap
+              && stale(backgrounds, bitmaps, &source, cell)
+            {
+              // Boxes with the same tiles share one grouped bitmap.
+              let group = (nx * ny > 1.).then(|| {
+                use std::hash::{Hash, Hasher};
+                let [cx, cy] = cell.map(|side| side as f32);
+                let inputs = Inputs::new(
+                  name.clone(),
+                  [nx, ny, cx, cy, tile_width, tile_height, scale],
+                );
+                let mut hasher = std::hash::DefaultHasher::new();
+                inputs.hash(&mut hasher);
+                ((usize::MAX, hasher.finish() as usize), inputs)
+              });
+              let held = group
+                .as_ref()
+                .and_then(|(at, name)| backgrounds.get(at).filter(|(old, _)| old == name));
+              let image = match held.map(|(_, image)| image.clone()) {
+                Some(image) => image,
                 None => {
-                  [bitmap.size().width, bitmap.size().height].map(|side| side as f32 / resolution)
+                  let raster = [tile_width, tile_height]
+                    .map(|extent| (extent * scale).ceil().clamp(1., limit) as u32);
+                  let image = match tree {
+                    Some((tree, kept)) => {
+                      let size = [tree.size().width(), tree.size().height()];
+                      let [w, h] = raster.map(|side| side as f32);
+                      let scale = (w / size[0]).min(h / size[1]);
+                      let [fw, fh] = size.map(|side| side * scale);
+                      let [x, y] = [(w - fw) / 2., (h - fh) / 2.];
+                      let fit = ([fw, fh], [1., 0., 0., 1., x, y]);
+                      match super::super::raster::svg::render_svg(
+                        &tree,
+                        raster[0],
+                        raster[1],
+                        kept.then_some(fit),
+                      ) {
+                        Ok(image) => image,
+                        Err(_) => return,
+                      }
+                    }
+                    None => bitmap.clone(),
+                  };
+                  let image = match super::super::raster::pixmap(&image)
+                    .filter(|_| nx * ny > 1.)
+                    .zip(tiny_skia::Pixmap::new(cell[0], cell[1]))
+                  {
+                    Some((mut tile, mut pixels)) => {
+                      use tiny_skia as skia;
+                      // Scale a bitmap to its tile first, with clamped edges, so repeats don't
+                      // blend the opposite edges into each other.
+                      if [tile.width(), tile.height()] != raster
+                        && let Some(mut scaled) = skia::Pixmap::new(raster[0], raster[1])
+                        && let Some(rect) =
+                          skia::Rect::from_xywh(0., 0., raster[0] as f32, raster[1] as f32)
+                      {
+                        scaled.fill_rect(
+                          rect,
+                          &skia::Paint {
+                            shader: skia::Pattern::new(
+                              tile.as_ref(),
+                              skia::SpreadMode::Pad,
+                              skia::FilterQuality::Bilinear,
+                              1.,
+                              skia::Transform::from_scale(
+                                raster[0] as f32 / tile.width() as f32,
+                                raster[1] as f32 / tile.height() as f32,
+                              ),
+                            ),
+                            ..Default::default()
+                          },
+                          skia::Transform::identity(),
+                          None,
+                        );
+                        tile = scaled;
+                      }
+                      let [w, h] = cell.map(|side| side as f32);
+                      if let Some(rect) = skia::Rect::from_xywh(0., 0., w, h) {
+                        pixels.fill_rect(
+                          rect,
+                          &skia::Paint {
+                            shader: skia::Pattern::new(
+                              tile.as_ref(),
+                              skia::SpreadMode::Repeat,
+                              skia::FilterQuality::Bilinear,
+                              1.,
+                              skia::Transform::from_scale(
+                                w / nx / tile.width() as f32,
+                                h / ny / tile.height() as f32,
+                              ),
+                            ),
+                            ..Default::default()
+                          },
+                          skia::Transform::identity(),
+                          None,
+                        );
+                      }
+                      super::super::raster::render_image(&pixels, Vec::new())
+                    }
+                    None => image,
+                  };
+                  if let Some((at, name)) = group {
+                    backgrounds.insert(at, (name, image.clone()));
+                  }
+                  image
                 }
               };
-              natural.set(if size[0] > 0. && size[1] > 0. {
-                Natural::Ready(size)
-              } else {
-                Natural::Broken
-              });
+              if let Some((_, old)) = backgrounds.insert(key, (source, image))
+                && Arc::strong_count(&old) == 1
+              {
+                window.release_image(old);
+              }
+              sources.insert(key, bitmap);
             }
-            Some((bitmap, tree))
-          } else {
-            None
-          };
-          let Natural::Ready(natural) = natural.get() else {
-            return;
-          };
-          let ([tile_width, tile_height], [x, y], [nx, ny], [gap, repeats], cell, source) =
-            layout(natural);
-          if tile_width <= 0. || tile_height <= 0. {
-            return;
-          }
-          if let Some((bitmap, tree)) = bitmap
-            && stale(backgrounds, bitmaps, &source, cell)
-          {
-            // Boxes with the same tiles share one grouped bitmap.
-            let group = (nx * ny > 1.).then(|| {
-              use std::hash::{Hash, Hasher};
-              let [cx, cy] = cell.map(|side| side as f32);
-              let inputs = Inputs::new(
-                name.clone(),
-                [nx, ny, cx, cy, tile_width, tile_height, scale],
-              );
-              let mut hasher = std::hash::DefaultHasher::new();
-              inputs.hash(&mut hasher);
-              ((usize::MAX, hasher.finish() as usize), inputs)
-            });
-            let held = group
-              .as_ref()
-              .and_then(|(at, name)| backgrounds.get(at).filter(|(old, _)| old == name));
-            let image = match held.map(|(_, image)| image.clone()) {
-              Some(image) => image,
-              None => {
-                let raster = [tile_width, tile_height]
-                  .map(|extent| (extent * scale).ceil().clamp(1., limit) as u32);
-                let image = match tree {
-                  Some((tree, kept)) => {
-                    let size = [tree.size().width(), tree.size().height()];
-                    let [w, h] = raster.map(|side| side as f32);
-                    let scale = (w / size[0]).min(h / size[1]);
-                    let [fw, fh] = size.map(|side| side * scale);
-                    let [x, y] = [(w - fw) / 2., (h - fh) / 2.];
-                    let fit = ([fw, fh], [1., 0., 0., 1., x, y]);
-                    match super::super::raster::svg::render_svg(
-                      &tree,
-                      raster[0],
-                      raster[1],
-                      kept.then_some(fit),
-                    ) {
-                      Ok(image) => image,
-                      Err(_) => return,
-                    }
-                  }
-                  None => bitmap.clone(),
-                };
-                let image = match super::super::raster::pixmap(&image)
-                  .filter(|_| nx * ny > 1.)
-                  .zip(tiny_skia::Pixmap::new(cell[0], cell[1]))
-                {
-                  Some((mut tile, mut pixels)) => {
-                    use tiny_skia as skia;
-                    // Scale a bitmap to its tile first, with clamped edges, so repeats don't
-                    // blend the opposite edges into each other.
-                    if [tile.width(), tile.height()] != raster
-                      && let Some(mut scaled) = skia::Pixmap::new(raster[0], raster[1])
-                      && let Some(rect) =
-                        skia::Rect::from_xywh(0., 0., raster[0] as f32, raster[1] as f32)
-                    {
-                      scaled.fill_rect(
-                        rect,
-                        &skia::Paint {
-                          shader: skia::Pattern::new(
-                            tile.as_ref(),
-                            skia::SpreadMode::Pad,
-                            skia::FilterQuality::Bilinear,
-                            1.,
-                            skia::Transform::from_scale(
-                              raster[0] as f32 / tile.width() as f32,
-                              raster[1] as f32 / tile.height() as f32,
-                            ),
-                          ),
-                          ..Default::default()
-                        },
-                        skia::Transform::identity(),
-                        None,
-                      );
-                      tile = scaled;
-                    }
-                    let [w, h] = cell.map(|side| side as f32);
-                    if let Some(rect) = skia::Rect::from_xywh(0., 0., w, h) {
-                      pixels.fill_rect(
-                        rect,
-                        &skia::Paint {
-                          shader: skia::Pattern::new(
-                            tile.as_ref(),
-                            skia::SpreadMode::Repeat,
-                            skia::FilterQuality::Bilinear,
-                            1.,
-                            skia::Transform::from_scale(
-                              w / nx / tile.width() as f32,
-                              h / ny / tile.height() as f32,
-                            ),
-                          ),
-                          ..Default::default()
-                        },
-                        skia::Transform::identity(),
-                        None,
-                      );
-                    }
-                    super::super::raster::render_image(&pixels, Vec::new())
-                  }
-                  None => image,
-                };
-                if let Some((at, name)) = group {
-                  backgrounds.insert(at, (name, image.clone()));
-                }
-                image
+            let Some((_, image)) = backgrounds.get(&key) else {
+              return;
+            };
+            // Calculate visible tile indices directly. Iteration from distant origins or across
+            // tiny tiles can run indefinitely.
+            let visible = window.content_mask().bounds.intersect(clip);
+            if visible != clip {
+              window.cull();
+            }
+            let [width, height] = [tile_width * nx, tile_height * ny];
+            let [step_x, step_y] = [width + gap[0], height + gap[1]];
+            let snap = |at: f32| (at * scale).round() / scale;
+            let origin = [
+              f32::from(bounds.origin.x) + x,
+              f32::from(bounds.origin.y) + y,
+            ];
+            let span = |repeats: bool, start: f32, side: f32, low, high| {
+              if repeats {
+                let [low, high]: [f32; 2] = [f32::from(low), f32::from(high)];
+                ((low - start) / side).floor() as i64..((high - start) / side).ceil() as i64
+              } else {
+                0..1
               }
             };
-            if let Some((_, old)) = backgrounds.insert(key, (source, image))
-              && Arc::strong_count(&old) == 1
+            let columns = span(
+              repeats[0] > 0.,
+              origin[0],
+              step_x,
+              visible.left(),
+              visible.right(),
+            );
+            let rows = span(
+              repeats[1] > 0.,
+              origin[1],
+              step_y,
+              visible.top(),
+              visible.bottom(),
+            );
+            if columns
+              .end
+              .saturating_sub(columns.start)
+              .saturating_mul(rows.end.saturating_sub(rows.start))
+              > 1 << 16
             {
-              window.release_image(old);
+              return;
             }
-            sources.insert(key, bitmap);
-          }
-          let Some((_, image)) = backgrounds.get(&key) else {
-            return;
-          };
-          // Calculate visible tile indices directly. Iteration from distant origins or across
-          // tiny tiles can run indefinitely.
-          let visible = window.content_mask().bounds.intersect(clip);
-          if visible != clip {
-            window.cull();
-          }
-          let [width, height] = [tile_width * nx, tile_height * ny];
-          let [step_x, step_y] = [width + gap[0], height + gap[1]];
-          let snap = |at: f32| (at * scale).round() / scale;
-          let origin = [
-            f32::from(bounds.origin.x) + x,
-            f32::from(bounds.origin.y) + y,
-          ];
-          let span = |repeats: bool, start: f32, side: f32, low, high| {
-            if repeats {
-              let [low, high]: [f32; 2] = [f32::from(low), f32::from(high)];
-              ((low - start) / side).floor() as i64..((high - start) / side).ceil() as i64
-            } else {
-              0..1
+            let radii = corners(if canvas { bounds } else { clip });
+            // Grouped tiles snap to device pixels, so they meet without seams.
+            let grouped = nx * ny > 1.;
+            for row in rows {
+              for column in columns.clone() {
+                let [left, top] = [
+                  origin[0] + column as f32 * step_x,
+                  origin[1] + row as f32 * step_y,
+                ];
+                let [left, top, right, bottom] = [left, top, left + width, top + height]
+                  .map(|at| if grouped { snap(at) } else { at });
+                window.draw_image(
+                  clip,
+                  renderer::Rect::between(
+                    renderer::point(px(left), px(top)),
+                    renderer::point(px(right), px(bottom)),
+                  ),
+                  radii,
+                  image.clone(),
+                  pixelated,
+                );
+              }
             }
-          };
-          let columns = span(
-            repeats[0] > 0.,
-            origin[0],
-            step_x,
-            visible.left(),
-            visible.right(),
-          );
-          let rows = span(
-            repeats[1] > 0.,
-            origin[1],
-            step_y,
-            visible.top(),
-            visible.bottom(),
-          );
-          if columns
-            .end
-            .saturating_sub(columns.start)
-            .saturating_mul(rows.end.saturating_sub(rows.start))
-            > 1 << 16
-          {
-            return;
-          }
-          let radii = corners(if canvas { bounds } else { clip });
-          // Grouped tiles snap to device pixels, so they meet without seams.
-          let grouped = nx * ny > 1.;
-          for row in rows {
-            for column in columns.clone() {
-              let [left, top] = [
-                origin[0] + column as f32 * step_x,
-                origin[1] + row as f32 * step_y,
-              ];
-              let [left, top, right, bottom] = [left, top, left + width, top + height]
-                .map(|at| if grouped { snap(at) } else { at });
-              window.draw_image(
-                clip,
-                renderer::Rect::between(
-                  renderer::point(px(left), px(top)),
-                  renderer::point(px(right), px(bottom)),
-                ),
-                radii,
-                image.clone(),
-                pixelated,
-              );
-            }
-          }
-        })));
-        indexes.push((index, *share));
+          }),
+        ));
       }
       continue;
     }
@@ -877,162 +976,96 @@ pub(crate) fn css_background(
     let text: Rc<str> = [&*kind, &body, &size, &position, &repeat].join("\0").into();
     // The gradient of the last inputs, and its ramp in `rasters.backgrounds`.
     let made = std::cell::RefCell::new(None::<(Inputs, Option<renderer::Gradient>)>);
-    layers.push(layer(paint(canvas, move |bounds, _, window| {
-      let (bounds, clip, fixed) = areas(bounds, window);
-      let area = if fixed { [0.; 4] } else { area };
-      let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-      // A canvas layer tiles the whole canvas, also around an empty root box.
-      if !canvas && (width <= 0. || height <= 0.) {
-        return;
-      }
-      let scale = window.scale_factor();
-      let within = [area[0], area[1], width + area[2], height + area[3]];
-      let inputs = Inputs::new(
-        text.clone(),
-        sized([width, height], &units).chain(within).chain([scale]),
-      );
-      let view = &*view;
-      let mut store = view.store.borrow_mut();
-      let dom = store.state(view.id);
-      let key = (id, slot * 64 + raster);
-      let mut made = made.borrow_mut();
-      let entry = dom.rasters.backgrounds.get(&key);
-      if entry.is_none_or(|(old, _)| old != &inputs)
-        || made.as_ref().is_none_or(|(old, _)| old != &inputs)
-      {
-        // Boxes with the same gradient share a ramp. Only new boxes share, or animated gradients would
-        // fill the list.
-        let new = entry.is_none_or(|(old, _)| old == &inputs);
-        let shared = new
-          .then(|| {
-            let gradients = &dom.rasters.gradients;
-            let at = gradients.iter().rposition(|(old, ..)| old == &inputs)?;
-            Some((gradients[at].1.clone(), gradients[at].2))
-          })
-          .flatten();
-        let found = shared.or_else(|| {
-          let (ramp, gradient) = super::super::effects::gradient::gradient_ramp(
-            &kind, &body, &size, &position, &repeat, units, within, scale,
-          )?;
-          let ramp = Arc::new(ramp);
-          if new {
-            let gradients = &mut dom.rasters.gradients;
-            gradients.push((inputs.clone(), ramp.clone(), gradient));
-            if gradients.len() > 64 {
-              let (_, old, _) = gradients.remove(0);
-              if Arc::strong_count(&old) == 1 {
-                window.release_image(old);
+    painters.push((
+      index,
+      *share,
+      clip,
+      Rc::new(move |bounds, window: &mut renderer::Window| {
+        let (bounds, clip, fixed) = areas(bounds, window);
+        let area = if fixed { [0.; 4] } else { area };
+        let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+        // A canvas layer tiles the whole canvas, also around an empty root box.
+        if !canvas && (width <= 0. || height <= 0.) {
+          return;
+        }
+        let scale = window.scale_factor();
+        let within = [area[0], area[1], width + area[2], height + area[3]];
+        let inputs = Inputs::new(
+          text.clone(),
+          sized([width, height], &units).chain(within).chain([scale]),
+        );
+        let view = &*view;
+        let mut store = view.store.borrow_mut();
+        let dom = store.state(view.id);
+        let key = (id, slot * 64 + raster);
+        let mut made = made.borrow_mut();
+        let entry = dom.rasters.backgrounds.get(&key);
+        if entry.is_none_or(|(old, _)| old != &inputs)
+          || made.as_ref().is_none_or(|(old, _)| old != &inputs)
+        {
+          // Boxes with the same gradient share a ramp. Only new boxes share, or animated gradients would
+          // fill the list.
+          let new = entry.is_none_or(|(old, _)| old == &inputs);
+          let shared = new
+            .then(|| {
+              let gradients = &dom.rasters.gradients;
+              let at = gradients.iter().rposition(|(old, ..)| old == &inputs)?;
+              Some((gradients[at].1.clone(), gradients[at].2))
+            })
+            .flatten();
+          let found = shared.or_else(|| {
+            let (ramp, gradient) = super::super::effects::gradient::gradient_ramp(
+              &kind, &body, &size, &position, &repeat, units, within, scale,
+            )?;
+            let ramp = Arc::new(ramp);
+            if new {
+              let gradients = &mut dom.rasters.gradients;
+              gradients.push((inputs.clone(), ramp.clone(), gradient));
+              if gradients.len() > 64 {
+                let (_, old, _) = gradients.remove(0);
+                if Arc::strong_count(&old) == 1 {
+                  window.release_image(old);
+                }
               }
             }
+            Some((ramp, gradient))
+          });
+          let old = match &found {
+            Some((ramp, _)) => dom
+              .rasters
+              .backgrounds
+              .insert(key, (inputs.clone(), ramp.clone())),
+            None => dom.rasters.backgrounds.remove(&key),
+          };
+          if let Some((_, old)) = old
+            && Arc::strong_count(&old) == 1
+          {
+            window.release_image(old);
           }
-          Some((ramp, gradient))
-        });
-        let old = match &found {
-          Some((ramp, _)) => dom
-            .rasters
-            .backgrounds
-            .insert(key, (inputs.clone(), ramp.clone())),
-          None => dom.rasters.backgrounds.remove(&key),
-        };
-        if let Some((_, old)) = old
-          && Arc::strong_count(&old) == 1
-        {
-          window.release_image(old);
+          *made = Some((inputs, found.map(|(_, gradient)| gradient)));
         }
-        *made = Some((inputs, found.map(|(_, gradient)| gradient)));
-      }
-      let (Some((_, Some(gradient))), Some((_, ramp))) =
-        (made.as_ref(), dom.rasters.backgrounds.get(&key))
-      else {
-        return;
-      };
-      let mut gradient = *gradient;
-      gradient.tile.origin += bounds.origin;
-      // The canvas has no corners, and paints all that its mask shows.
-      match canvas {
-        true => window.draw_gradient(
-          clip,
-          renderer::Radii::<renderer::Pixels>::default(),
-          ramp,
-          &gradient,
-        ),
-        // A fixed layer draws only in its box.
-        false => window.draw_gradient(clip, corners(clip), ramp, &gradient),
-      }
-    })));
-    indexes.push((index, *share));
+        let (Some((_, Some(gradient))), Some((_, ramp))) =
+          (made.as_ref(), dom.rasters.backgrounds.get(&key))
+        else {
+          return;
+        };
+        let mut gradient = *gradient;
+        gradient.tile.origin += bounds.origin;
+        // The canvas has no corners, and paints all that its mask shows.
+        match canvas {
+          true => window.draw_gradient(
+            clip,
+            renderer::Radii::<renderer::Pixels>::default(),
+            ramp,
+            &gradient,
+          ),
+          // A fixed layer draws only in its box.
+          false => window.draw_gradient(clip, corners(clip), ramp, &gradient),
+        }
+      }),
+    ));
   }
-  if images.iter().any(|image| image.2.is_some()) {
-    let mut joined: Vec<(renderer::Node, usize)> = Vec::new();
-    for (node, (index, share)) in layers.into_iter().zip(indexes) {
-      let Some(share) = share else {
-        joined.push((node, index));
-        continue;
-      };
-      let part = node.hooks(Effected {
-        effect: renderer::PaintEffect {
-          opacity: share,
-          blend_mode: renderer::BlendMode::PlusLighter,
-          ..Default::default()
-        },
-        backdrop: None,
-      });
-      match joined.last_mut().filter(|(_, last)| *last == index) {
-        Some((group, _)) => *group = std::mem::take(group).child(part),
-        None => joined.push((
-          renderer::node()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(part)
-            .hooks(Effected {
-              effect: renderer::PaintEffect::default(),
-              backdrop: None,
-            }),
-          index,
-        )),
-      }
-    }
-    (layers, indexes) = joined
-      .into_iter()
-      .map(|(node, index)| (node, (index, None)))
-      .unzip();
-  }
-  let modes = list(Prop::BACKGROUND_BLEND_MODE);
-  if modes
-    .iter()
-    .all(|mode| matches!(mode.trim(), "" | "normal"))
-  {
-    return layers.into_iter().map(Into::into).collect();
-  }
-  let mut group = renderer::node().absolute().top_0().left_0().size_full();
-  if let Some(ink) = style
-    .get(Prop::BACKGROUND_COLOR)
-    .and_then(css::value::color::paint)
-  {
-    let mut color = renderer::node().absolute().size_full().bg(ink);
-    color.style().corner_radii = radius;
-    group = group.child(color);
-  }
-  for (layer, (index, _)) in layers.into_iter().zip(indexes) {
-    let blend_mode = super::super::effects::filter::blend_mode(pick(&modes, index));
-    group = group.child(layer.hooks(Effected {
-      effect: renderer::PaintEffect {
-        blend_mode,
-        ..Default::default()
-      },
-      backdrop: None,
-    }));
-  }
-  vec![
-    group
-      .hooks(Effected {
-        effect: renderer::PaintEffect::default(),
-        backdrop: None,
-      })
-      .into(),
-  ]
+  painters
 }
 
 // The cache layer of the border image of a box, plus the slot of its pseudo-element, beside the control rasters.

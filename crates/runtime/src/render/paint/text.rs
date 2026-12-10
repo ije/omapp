@@ -159,14 +159,35 @@ pub(crate) struct TextHighlight {
   pub(crate) lines: [Option<renderer::Decoration>; 3],
 }
 
-// A background or border of an inline box in a group of the text: the group, rect, radii, fill and border.
-type Grouped = (
-  usize,
-  Rect<Pixels>,
-  renderer::Radii<Pixels>,
-  Color,
-  renderer::Border,
-);
+// A background or border of an inline box, which the text draws after it reads the page.
+enum Fill {
+  Box(
+    Rect<Pixels>,
+    renderer::Radii<Pixels>,
+    Color,
+    renderer::Border,
+  ),
+  // A layer, the area that it lays its image out in, and the part it draws in.
+  Image(
+    super::background::Painter,
+    Rect<Pixels>,
+    renderer::Clip<Pixels>,
+  ),
+}
+
+impl Fill {
+  fn draw(&self, window: &mut Window) {
+    match self {
+      Fill::Box(rect, corners, fill, border) => window.draw_box(*rect, *corners, *fill, *border),
+      Fill::Image(draw, area, clip) => window.scope(renderer::Scope::Clip(Some(*clip)), |window| {
+        draw(*area, window)
+      }),
+    }
+  }
+}
+
+// A background or border of an inline box in a group of the text.
+type Grouped = (usize, Fill);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_text(
@@ -1103,7 +1124,12 @@ pub(crate) struct InlineText {
   pub(crate) room: f32,
   pub(crate) shaped: std::cell::RefCell<Option<(renderer::Paragraph, Rc<[renderer::TextRun]>)>>,
   pub(crate) prepainted: std::cell::RefCell<Prepainted>,
+  // The background image layers of each inline box that has them, by its range and part.
+  pub(crate) backgrounds: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Layers>>,
 }
+
+type Layer = (usize, Option<f32>, [f32; 4], super::background::Painter);
+type Layers = Rc<[Layer]>;
 
 #[derive(Default)]
 pub(crate) struct Prepainted {
@@ -2406,6 +2432,8 @@ impl renderer::Hooks for InlineText {
     };
     // The backgrounds and borders of the boxes in each group.
     let mut grouped: Vec<Grouped> = Vec::new();
+    // Paint can't draw images while it reads the page, so the other backgrounds and borders wait too.
+    let mut plain: Vec<Fill> = Vec::new();
     {
       let view = &*self.view;
       let store = view.store.borrow();
@@ -2566,7 +2594,9 @@ impl renderer::Hooks for InlineText {
         for inline in &self.data.boxes {
           let shadowed = self.data.cuts.contains(&self.data.ranges[inline.index].0);
           if inline.fill.is_transparent()
-            && (inline.border.is_transparent() || inline.borders == [0.; 4])
+            && !inline.image
+            && (inline.border.iter().all(|side| side.0.is_transparent())
+              || inline.borders == [0.; 4])
             && !shadowed
           {
             continue;
@@ -2616,22 +2646,136 @@ impl renderer::Hooks for InlineText {
           }
           let [width_above, width_right, width_below, width_left] = inline.borders.map(px);
           let group = group_of(&self.data.ranges[inline.index].1);
-          for (rect, [left_side, right_side]) in parts {
+          let clone = style.get(Prop::BOX_DECORATION_BREAK) == Some("clone");
+          // Each part of a `clone` box has its own layers, so their rasters of other sizes stay.
+          let layers = |part: usize| -> Rc<[Layer]> {
+            if !inline.image {
+              return Rc::from([]);
+            }
+            let mut backgrounds = self.backgrounds.borrow_mut();
+            let layers = backgrounds.entry((inline.index, part)).or_insert_with(|| {
+              let padding = std::array::from_fn(|side| inline.edges[side] - inline.borders[side]);
+              super::background::background_painters(
+                style,
+                units,
+                self.data.ranges[inline.index].0,
+                match part {
+                  0 => inline.pseudo as usize,
+                  // Past the slots of pseudo-elements, content images and controls.
+                  _ => (1 << 16) + part * 3 + inline.pseudo as usize,
+                },
+                Default::default(),
+                [inline.borders, padding, [0.; 4]],
+                self.view.clone(),
+                dom.base.as_ref(),
+                &store.app.assets,
+                false,
+              )
+              .into()
+            });
+            layers.clone()
+          };
+          // Like Chrome, `slice` lays the image out over the parts put side by side, and `clone` over each part.
+          let total = parts
+            .iter()
+            .map(|(rect, _)| rect.size.width)
+            .sum::<Pixels>();
+          let mut before = px(0.);
+          for (part, (rect, [left_side, right_side])) in parts.into_iter().enumerate() {
+            let layers = layers(if clone { part } else { 0 });
             let corners = part_radii(radii, [left_side, right_side], px(0.));
-            let border = renderer::Border {
-              widths: renderer::Edges {
-                top: width_above,
-                right: if right_side { width_right } else { px(0.) },
-                bottom: width_below,
-                left: if left_side { width_left } else { px(0.) },
-              },
-              color: inline.border,
-              style: renderer::BorderStyle::Solid,
-              sides: 0,
+            let widths = renderer::Edges {
+              top: width_above,
+              right: if right_side { width_right } else { px(0.) },
+              bottom: width_below,
+              left: if left_side { width_left } else { px(0.) },
             };
+            let mut fills = Vec::new();
+            let sides = [0, 1, 2, 3].map(|side| inline.border[side]);
+            let shown =
+              |side: usize| [widths.top, widths.right, widths.bottom, widths.left][side] > px(0.);
+            let same = (0..4).filter(|&side| shown(side)).all(|side| {
+              (0..4)
+                .filter(|&other| shown(other))
+                .all(|other| sides[other] == sides[side])
+            });
+            if same && layers.is_empty() {
+              let (color, style) = (0..4)
+                .find(|&side| shown(side))
+                .map_or(sides[0], |side| sides[side]);
+              fills.push(Fill::Box(
+                rect,
+                corners,
+                inline.fill,
+                renderer::Border {
+                  widths,
+                  color,
+                  style,
+                  sides: 0,
+                },
+              ));
+            } else {
+              if !inline.fill.is_transparent() {
+                fills.push(Fill::Box(
+                  rect,
+                  corners,
+                  inline.fill,
+                  renderer::Border::default(),
+                ));
+              }
+              let area = match clone {
+                true => rect,
+                false => Rect::new(
+                  point(rect.left() - before, rect.top()),
+                  size(total, rect.size.height),
+                ),
+              };
+              for (_, _, clip, draw) in layers.iter().filter(|layer| layer.1.is_none()) {
+                let inset = |side: usize| inline.borders[side] + clip[side];
+                let open =
+                  |closed: bool, side: usize| if closed { px(inset(side)) } else { px(0.) };
+                let part = Rect::between(
+                  point(rect.left() + open(left_side, 3), rect.top() + px(inset(0))),
+                  point(
+                    rect.right() - open(right_side, 1),
+                    rect.bottom() - px(inset(2)),
+                  ),
+                );
+                fills.push(Fill::Image(
+                  draw.clone(),
+                  Rect::between(
+                    point(area.left() + px(inset(3)), area.top() + px(inset(0))),
+                    point(area.right() - px(inset(1)), area.bottom() - px(inset(2))),
+                  ),
+                  renderer::Clip::rounded(part, corners),
+                ));
+              }
+              // Sides that look the same draw at once, so their joins have no seams.
+              for side in (0..4).filter(|&side| shown(side)) {
+                if (0..side).any(|other| shown(other) && sides[other] == sides[side]) {
+                  continue;
+                }
+                let mask = (side..4)
+                  .filter(|&other| shown(other) && sides[other] == sides[side])
+                  .fold(0, |mask, other| mask | 1 << other);
+                let (color, style) = sides[side];
+                fills.push(Fill::Box(
+                  rect,
+                  corners,
+                  Color::TRANSPARENT,
+                  renderer::Border {
+                    widths,
+                    color,
+                    style,
+                    sides: if mask == 15 { 0 } else { mask },
+                  },
+                ));
+              }
+            }
+            before += rect.size.width;
             match group {
-              Some(group) => grouped.push((group, rect, corners, inline.fill, border)),
-              None => window.draw_box(rect, corners, inline.fill, border),
+              Some(group) => grouped.extend(fills.into_iter().map(|fill| (group, fill))),
+              None => plain.extend(fills),
             }
           }
         }
@@ -2853,6 +2997,9 @@ impl renderer::Hooks for InlineText {
         }
       }
     }
+    for fill in &plain {
+      fill.draw(window);
+    }
     // Runs whose text is in a group, or out of it, draw clear.
     let clear = |runs: &[renderer::TextRun], keep: &dyn Fn(usize) -> bool| {
       let mut at = 0;
@@ -2966,8 +3113,8 @@ impl renderer::Hooks for InlineText {
         ..Default::default()
       };
       window.with_effect(effect, |window| {
-        for (_, rect, corners, fill, border) in grouped.iter().filter(|draw| draw.0 == group) {
-          window.draw_box(*rect, *corners, *fill, *border);
+        for (_, fill) in grouped.iter().filter(|draw| draw.0 == group) {
+          fill.draw(window);
         }
         lines(window, &runs, point(px(0.), px(0.)), None, &highlights);
       });

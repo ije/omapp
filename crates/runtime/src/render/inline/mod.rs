@@ -115,7 +115,10 @@ pub(crate) struct InlineBox {
   pub margins: [f32; 2],
   pub edges: [f32; 4],
   pub borders: [f32; 4],
-  pub border: renderer::Color,
+  /// The color and style of each side.
+  pub border: [(renderer::Color, renderer::BorderStyle); 4],
+  /// The box has a `background-image`, which the text draws on each part of the box.
+  pub image: bool,
   pub lead: f32,
   pub trail: f32,
   /// The opacity of the spliced boxes around the box and of the box, which its colors take.
@@ -126,6 +129,22 @@ pub(crate) struct InlineBox {
   pub open: [bool; 2],
   /// 1 for `::before` and 2 for `::after` of the node of the range, else 0.
   pub pseudo: u8,
+}
+
+fn border_sides(style: &Style, faded: f32) -> [(renderer::Color, renderer::BorderStyle); 4] {
+  let text = style.get(Prop::COLOR).and_then(paint).unwrap_or_default();
+  BORDERS.map(|[_, kind, color]| {
+    (
+      style.get(color).and_then(paint).unwrap_or(text).fade(faded),
+      crate::render::effects::border_style(style.get(kind).unwrap_or("none")),
+    )
+  })
+}
+
+fn imaged(style: &Style) -> bool {
+  style
+    .get(Prop::BACKGROUND_IMAGE)
+    .is_some_and(|value| value != "none")
 }
 
 /// An absolute or fixed box with an inset on both axes, which needs no static place in a line.
@@ -654,6 +673,13 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
             | Prop::FILL
             | Prop::TEXT_ALIGN
             | Prop::BACKGROUND_COLOR
+            | Prop::BACKGROUND_IMAGE
+            | Prop::BACKGROUND_SIZE
+            | Prop::BACKGROUND_POSITION
+            | Prop::BACKGROUND_POSITION_X
+            | Prop::BACKGROUND_POSITION_Y
+            | Prop::BACKGROUND_REPEAT
+            | Prop::BACKGROUND_ORIGIN
             | Prop::BORDER_TOP_LEFT_RADIUS
             | Prop::BORDER_TOP_RIGHT_RADIUS
             | Prop::BORDER_BOTTOM_RIGHT_RADIUS
@@ -1288,13 +1314,8 @@ pub(crate) fn inline_text(
             margins: [margin[3], margin[1]],
             edges,
             borders,
-            border: BORDERS
-              .iter()
-              .enumerate()
-              .filter(|(side, _)| borders[*side] > 0.)
-              .find_map(|(_, [_, _, color])| style.get(*color).and_then(paint))
-              .unwrap_or_default()
-              .fade(faded),
+            border: border_sides(style, faded),
+            image: imaged(style),
             lead: f32::NAN,
             trail: f32::NAN,
             fade: faded,
@@ -1472,6 +1493,7 @@ pub(crate) fn inline_text(
         let edges: [f32; 4] = std::array::from_fn(|side| padding[side] + borders[side]);
         // The parts of a spliced box draw its shadow.
         if !fill.is_transparent()
+          || imaged(style)
           || edges != [0.; 4]
           || margin[1] != 0.
           || margin[3] != 0.
@@ -1493,13 +1515,8 @@ pub(crate) fn inline_text(
             margins: [margin[3], margin[1]],
             edges,
             borders,
-            border: BORDERS
-              .iter()
-              .enumerate()
-              .filter(|(side, _)| borders[*side] > 0.)
-              .find_map(|(_, [_, _, color])| style.get(*color).and_then(paint))
-              .unwrap_or_default()
-              .fade(faded),
+            border: border_sides(style, faded),
+            image: imaged(style),
             lead: f32::NAN,
             trail: f32::NAN,
             fade: faded,
