@@ -31,9 +31,13 @@ static id OmappValue(const char *text) {
 static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     if (!owner.callback) return;
     NSData *data = [NSJSONSerialization isValidJSONObject:event] ? [NSJSONSerialization dataWithJSONObject:event options:0 error:nil] : nil;
-    if (!data || data.length > 4 * 1024 * 1024) {
-        if (![event[@"type"] isEqual:@"evaluation"]) return;
-        data = [NSJSONSerialization dataWithJSONObject:@{ @"type": @"evaluation", @"id": event[@"id"], @"error": data ? @"Browser result exceeds 4 MiB" : @"Browser result cannot be serialized" } options:0 error:nil];
+    // A snapshot has the size of the view, so only its encoding can fail.
+    BOOL capture = [event[@"value"] isKindOfClass:[NSDictionary class]] && event[@"value"][@"png"];
+    if (!data || (data.length > 4 * 1024 * 1024 && !capture)) {
+        if ([event[@"type"] isEqual:@"message"]) event = @{ @"type": @"message", @"data": @{ @"kind": @"error", @"message": data ? @"A message of the page exceeds 4 MiB and was dropped" : @"A message of the page cannot be serialized and was dropped" }, @"url": event[@"url"], @"mainFrame": event[@"mainFrame"] };
+        else if ([event[@"type"] isEqual:@"evaluation"]) event = @{ @"type": @"evaluation", @"id": event[@"id"], @"error": data ? @"Browser result exceeds 4 MiB" : @"Browser result cannot be serialized" };
+        else return;
+        data = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
     }
     owner.callback(owner.context, [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }

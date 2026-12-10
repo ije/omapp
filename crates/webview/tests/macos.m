@@ -31,7 +31,23 @@ static void event(void *context,const char *message) {
         if (![value[@"value"] isKindOfClass:[NSArray class]] || [value[@"value"] count]!=0) { done=2; return; }
         omapp_browser_free(omapp_browser_command(browser,"evaluate","{\"id\":6,\"script\":\"'x'.repeat(4 * 1024 * 1024)\"}"));
     } else if ([value[@"type"] isEqual:@"evaluation"] && [value[@"id"] intValue]==6) {
-        done=[value[@"error"] isEqual:@"Browser result exceeds 4 MiB"]?1:2;
+        if (![value[@"error"] isEqual:@"Browser result exceeds 4 MiB"]) { done=2; return; }
+        // A guest message over the limit throws in the guest. One that goes around the check comes as an error.
+        omapp_browser_free(omapp_browser_command(browser,"evaluate","{\"id\":8,\"script\":\"try { omapp.postMessage('x'.repeat(5 * 1024 * 1024)); 'sent' } catch (error) { error.message }\"}"));
+    } else if ([value[@"type"] isEqual:@"evaluation"] && [value[@"id"] intValue]==8) {
+        if (![value[@"value"] isEqual:@"The message exceeds 4 MiB"]) { done=2; return; }
+        omapp_browser_free(omapp_browser_command(browser,"evaluate","{\"id\":9,\"script\":\"window.webkit.messageHandlers.omapp.postMessage({ kind: 'message', data: 'x'.repeat(5 * 1024 * 1024) })\"}"));
+    } else if ([value[@"type"] isEqual:@"message"]) {
+        if (![value[@"data"][@"kind"] isEqual:@"error"] || ![value[@"data"][@"message"] hasPrefix:@"A message of the page exceeds 4 MiB"]) { done=2; return; }
+        // A capture of a big view with noise is larger than 4 MiB.
+        omapp_browser_bounds(browser,0,0,1600,1200);
+        omapp_browser_free(omapp_browser_command(browser,"evaluate","{\"id\":10,\"script\":\"const c = document.body.appendChild(document.createElement('canvas')); c.width = 1600; c.height = 1200; c.style = 'position:fixed;inset:0'; const x = c.getContext('2d'), d = x.createImageData(1600, 1200); crypto.getRandomValues(d.data.subarray(0, 65536)); for (let i = 65536; i < d.data.length; i += 65536) d.data.copyWithin(i, 0, 65536); for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = 255, d.data[i] ^= i >> 7; x.putImageData(d, 0, 0); new Promise(r => setTimeout(r, 200))\"}"));
+    } else if ([value[@"type"] isEqual:@"evaluation"] && [value[@"id"] intValue]==10) {
+        omapp_browser_free(omapp_browser_command(browser,"capture","{\"id\":11}"));
+    } else if ([value[@"type"] isEqual:@"evaluation"] && [value[@"id"] intValue]==11) {
+        NSString *png=value[@"value"][@"png"];
+        if (png.length <= 4 * 1024 * 1024) fprintf(stderr,"capture: %s\n",[[value description] substringToIndex:MIN(300,[value description].length)].UTF8String);
+        done=png.length > 4 * 1024 * 1024?1:2;
     } else if ([value[@"type"] isEqual:@"did-fail-load"]) done=2;
 }
 int main(int argc, const char *argv[]) {
@@ -40,15 +56,17 @@ int main(int argc, const char *argv[]) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         __weak id owner;
         @autoreleasepool {
-        browser=omapp_browser_create(NULL,"{\"show\":false,\"inspectable\":true}",NULL,event,NULL);
+        // The first argument is the bridge script of the crate.
+        NSString *bridge=argc>1?[NSString stringWithFormat:@"(%@)(data=>window.webkit.messageHandlers.omapp.postMessage(data))",[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil]]:nil;
+        browser=omapp_browser_create(NULL,"{\"show\":false,\"inspectable\":true}",bridge.UTF8String,event,NULL);
         if (!browser) return 3;
         owner=(__bridge id)browser;
-        NSWindow *parent=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,800) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        NSWindow *parent=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1600,1200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         parent.releasedWhenClosed=NO;
         omapp_browser_bounds(browser,10,20,300,200);
         omapp_browser_attach(browser,(__bridge void *)parent.contentView);
         NSRect frame=parent.contentView.subviews.lastObject.frame;
-        if (frame.origin.x!=10 || frame.origin.y!=580 || frame.size.width!=300 || frame.size.height!=200) return 6;
+        if (frame.origin.x!=10 || frame.origin.y!=980 || frame.size.width!=300 || frame.size.height!=200) return 6;
         NSView *native=parent.contentView.subviews.lastObject;
         omapp_browser_free(omapp_browser_command(browser,"visible","false"));
         omapp_browser_bounds(browser,10,20,300,200);
@@ -58,7 +76,7 @@ int main(int argc, const char *argv[]) {
         omapp_browser_attach(browser,NULL);
         if (native.superview) return 9;
         omapp_browser_attach(browser,(__bridge void *)parent.contentView);
-        if (native.superview!=parent.contentView || native.frame.origin.y!=580) return 10;
+        if (native.superview!=parent.contentView || native.frame.origin.y!=980) return 10;
         [parent.contentView addSubview:[[NSView alloc] initWithFrame:NSZeroRect]];
         omapp_browser_attach(browser,(__bridge void *)parent.contentView);
         if (parent.contentView.subviews.lastObject!=native) return 11;

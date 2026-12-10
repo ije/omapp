@@ -28,12 +28,17 @@ pub(crate) struct Events(Mutex<VecDeque<Value>>);
 
 impl Events {
   fn push(&self, mut event: Value) {
-    if event.to_string().len() > 4 * 1024 * 1024 {
-      if event["type"] != "evaluation" {
-        return;
-      }
-      event =
-        json!({"type":"evaluation", "id":event["id"], "error":"Browser result exceeds 4 MiB"});
+    // A snapshot has the size of the view.
+    if event["value"]["png"].is_null() && event.to_string().len() > 4 * 1024 * 1024 {
+      event = match event["type"].as_str() {
+        Some("evaluation") => {
+          json!({"type":"evaluation", "id":event["id"], "error":"Browser result exceeds 4 MiB"})
+        }
+        Some("message") => {
+          json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":event["url"], "mainFrame":event["mainFrame"]})
+        }
+        _ => return,
+      };
     }
     let mut queue = self.0.lock().unwrap();
     // Never drop results or navigation events: callers wait for them.
@@ -185,7 +190,10 @@ impl Browser {
                 false,
             )
             .with_ipc_handler(move |request| {
-                if request.body().len() > 4 * 1024 * 1024 { return; }
+                if request.body().len() > 4 * 1024 * 1024 {
+                    ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":request.uri().to_string(), "mainFrame":null}));
+                    return;
+                }
                 let Ok(data) = serde_json::from_str::<Value>(request.body()) else { return; };
                 if data["type"] == "evaluation" { ipc_events.evaluation(&ipc_token, &ipc_waiting, data); }
                 else if data["message"]["kind"] == "dom-ready" {
@@ -361,6 +369,24 @@ mod tests {
       );
       std::thread::sleep(Duration::from_millis(5));
     }
+  }
+
+  #[test]
+  fn big_messages_become_errors_and_big_captures_pass() {
+    let events = Events::default();
+    let big = "x".repeat(5 << 20);
+    events.push(
+      json!({"type":"message", "data":{"kind":"message", "data":big}, "url":"a", "mainFrame":null}),
+    );
+    events.push(json!({"type":"evaluation", "id":1, "value":{"png":big, "width":1, "height":1}}));
+    events.push(json!({"type":"console", "data":big}));
+    let events = events.0.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["data"]["kind"], "error");
+    assert_eq!(
+      events[1]["value"]["png"].as_str().map(str::len),
+      Some(5 << 20)
+    );
   }
 
   #[test]

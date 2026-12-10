@@ -27,7 +27,10 @@ fn native_webkit_loads_html_and_evaluates_javascript() {
     "{}",
     String::from_utf8_lossy(&result.stderr)
   );
-  let result = Command::new(binary).output().unwrap();
+  let result = Command::new(binary)
+    .arg(root.join("js/bridge.js"))
+    .output()
+    .unwrap();
   assert!(
     result.status.success(),
     "{}",

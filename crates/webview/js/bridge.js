@@ -1,5 +1,8 @@
 send => {
-  Object.defineProperty(window, 'omapp', { value: Object.freeze({ postMessage: data => send({ kind: 'message', data }) }) });
+  Object.defineProperty(window, 'omapp', { value: Object.freeze({ postMessage: data => {
+    if (new TextEncoder().encode(JSON.stringify(data) ?? '').length > 4 << 20) throw new RangeError('The message exceeds 4 MiB');
+    send({ kind: 'message', data });
+  } }) });
   if (window === window.top) addEventListener('DOMContentLoaded', () => send({ kind: 'dom-ready' }), { once: true });
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
     const original = console[level];
