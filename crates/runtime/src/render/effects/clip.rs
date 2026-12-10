@@ -264,6 +264,15 @@ pub(crate) fn radii(style: &Style, units: &Lengths, basis: impl Fn() -> [f32; 2]
   radii
 }
 
+/// A rounded clip as a mask shape, with its reach.
+pub(crate) fn rounded_shape([x, y, w, h]: [f32; 4], radii: [f32; 4]) -> (String, Option<[f32; 4]>) {
+  let outline = crate::css::value::shape::rounded([x, y, w, h], radii.map(|r| [r; 2]));
+  (
+    format!("<path d=\"{}\"/>", crate::css::value::shape::svg(&outline)),
+    Some([x, y, x + w, y + h]),
+  )
+}
+
 pub(crate) fn corners(radii: [f32; 4]) -> Corners<Pixels> {
   Corners {
     top_left: px(radii[0]),

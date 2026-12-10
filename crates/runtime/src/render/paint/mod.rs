@@ -210,15 +210,17 @@ impl Hooks for Effected {
   }
 }
 
-// The mask layers of a pseudo-element.
+// The mask layers and the `clip-path` of a pseudo-element.
 pub(crate) struct Masked {
   pub(crate) view: Rc<super::ViewState>,
   pub(crate) key: (usize, u8),
   pub(crate) style: Rc<css::properties::Style>,
   pub(crate) units: css::value::units::Lengths,
   pub(crate) ids: Rc<super::effects::Ids>,
-  // A layer reads an SVG `<mask>` of the page.
+  // A layer reads an SVG `<mask>` or `<clipPath>` of the page.
   pub(crate) reads_page: bool,
+  // A filter draws before the clip, so a rounded clip takes a mask.
+  pub(crate) filtered: bool,
 }
 
 impl Hooks for Masked {
@@ -248,29 +250,61 @@ impl Hooks for Masked {
   }
 
   fn paint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
-    let mask = {
+    use super::effects::clip::Clip;
+    let (clip, mask) = {
       let mut store = self.view.store.borrow_mut();
       let empty = crate::dom::Document::default();
       let (doc, state, app) = store.page_parts(self.view.id);
-      mask::mask(
+      let doc = doc.unwrap_or(&empty);
+      let size = [cx.bounds.size.width, cx.bounds.size.height].map(f32::from);
+      let (clip, shapes) = match [Prop::CLIP_PATH, Prop::WEBKIT_CLIP_PATH]
+        .into_iter()
+        .find_map(|prop| self.style.get(prop))
+        .filter(|value| *value != "none")
+        .and_then(|value| {
+          super::effects::clip::clip(value, &self.style, &self.units, size, doc, &self.ids)
+        }) {
+        Some(Clip::Rounded(rect, radii)) if self.filtered => {
+          (None, Some(super::effects::clip::rounded_shape(rect, radii)))
+        }
+        Some(Clip::Rounded(rect, radii)) => (
+          Some(renderer::Clip::rounded(
+            Rect::new(
+              cx.bounds.origin + point(px(rect[0]), px(rect[1])),
+              renderer::size(px(rect[2]), px(rect[3])),
+            ),
+            super::effects::clip::corners(radii),
+          )),
+          None,
+        ),
+        Some(Clip::Shape(shape, reach)) => (None, Some((shape, reach))),
+        None => (None, None),
+      };
+      let mask = mask::mask(
         &self.view,
         state,
         app,
         self.key,
         &self.style,
         self.units,
-        None,
-        doc.unwrap_or(&empty),
+        shapes,
+        doc,
         &self.ids,
         cx.bounds,
         cx.window,
-      )
+      );
+      (clip, mask)
     };
     let effect = renderer::PaintEffect {
       mask,
       ..Default::default()
     };
-    cx.window.with_effect(effect, inner);
+    match clip {
+      Some(clip) => cx
+        .window
+        .with_group_clip(clip, |window| window.with_effect(effect, inner)),
+      None => cx.window.with_effect(effect, inner),
+    }
   }
 }
 
@@ -1985,12 +2019,8 @@ impl DomBox {
       .and_then(|value| effects::clip::clip(value, style, &units, size, doc, &self.ids))
     {
       // A filter draws before the clip, so its layer takes a mask.
-      Some(Clip::Rounded([x, y, w, h], radii)) if !layers.is_empty() => {
-        let outline = css::value::shape::rounded([x, y, w, h], radii.map(|r| [r; 2]));
-        shapes = Some((
-          format!("<path d=\"{}\"/>", css::value::shape::svg(&outline)),
-          Some([x, y, x + w, y + h]),
-        ));
+      Some(Clip::Rounded(rect, radii)) if !layers.is_empty() => {
+        shapes = Some(effects::clip::rounded_shape(rect, radii));
       }
       Some(Clip::Rounded(rect, radii)) => {
         clip = Some(renderer::Clip::rounded(

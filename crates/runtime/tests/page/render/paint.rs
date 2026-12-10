@@ -2596,3 +2596,30 @@ fn resize_grips_size_their_boxes_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn pseudo_elements_take_clip_path_and_outline_like_chrome() {
+  let page = "<!DOCTYPE html><body style='margin:0;background:white'><style>\
+    #a::before{content:'';position:absolute;left:20px;top:20px;width:60px;height:60px;background:blue;clip-path:circle(30px at 30px 30px)}\
+    #b{position:absolute;left:150px;top:20px}#b::before{content:'';display:block;width:40px;height:40px;background:#0f0;outline:4px solid red;outline-offset:2px}\
+    #c::before{content:'';position:absolute;left:250px;top:20px;width:60px;height:60px;background:blue;clip-path:inset(10px)}\
+    </style><div id=a></div><div id=b></div><div id=c></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            const out = [];
+            for (const [x, y] of [[22, 22], [50, 50], [147, 40], [193, 40], [170, 40], [255, 25], [280, 50]]) out.push(await pixel(x, y));
+            console.log('PIXELS ' + out.join(' '));
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  // Chrome's pixels, in the BGR order of the bitmap: the shape and the inset cut the boxes, and the outline
+  // goes around the box.
+  assert!(
+    text.contains("PIXELS 255,255,255 255,0,0 0,0,255 0,0,255 0,255,0 255,255,255 255,0,0"),
+    "{text}"
+  );
+}

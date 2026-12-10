@@ -714,10 +714,31 @@ pub(super) fn pseudo_elements(
         });
       }
     }
-    if [Prop::MASK_IMAGE, Prop::WEBKIT_MASK_IMAGE]
-      .into_iter()
-      .find_map(|prop| pseudo.get(prop))
-      .is_some_and(|value| value != "none")
+    let pseudo_ink = pseudo
+      .get(Prop::COLOR)
+      .and_then(css::value::color::paint)
+      .unwrap_or(ink);
+    let dark = || {
+      pseudo.get(Prop::COLOR_SCHEME).is_some_and(|value| {
+        value.contains("dark") && (!value.contains("light") || reader.inputs().theme() != 0)
+      })
+    };
+    decoration = super::outline::outline_of(
+      (pseudo, pseudo_units, base, pseudo_ink),
+      pseudo_borders,
+      pseudo_radius,
+      dark,
+      decoration,
+    );
+    let effects = [
+      Prop::MASK_IMAGE,
+      Prop::WEBKIT_MASK_IMAGE,
+      Prop::CLIP_PATH,
+      Prop::WEBKIT_CLIP_PATH,
+    ];
+    if effects
+      .iter()
+      .any(|&prop| pseudo.get(prop).is_some_and(|value| value != "none"))
     {
       decoration = decoration.hooks(crate::render::paint::Masked {
         view: view.clone(),
@@ -725,13 +746,14 @@ pub(super) fn pseudo_elements(
         style: Rc::new(pseudo.clone()),
         units: pseudo_units,
         ids: ids.clone(),
-        reads_page: [Prop::MASK_IMAGE, Prop::WEBKIT_MASK_IMAGE]
+        reads_page: effects.iter().any(|&prop| {
+          pseudo
+            .get(prop)
+            .is_some_and(|value| value.contains("url(#"))
+        }),
+        filtered: [Prop::FILTER, Prop::WEBKIT_FILTER]
           .into_iter()
-          .any(|prop| {
-            pseudo
-              .get(prop)
-              .is_some_and(|value| value.contains("url(#"))
-          }),
+          .any(|prop| pseudo.get(prop).is_some_and(|value| value != "none")),
       });
     }
     if let Some(value) = pseudo

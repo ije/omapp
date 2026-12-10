@@ -10,18 +10,27 @@ use renderer::{Rect, point, px};
 pub(super) fn outline(
   cx: &Cx<'_>,
   fr: &Frame,
-  mut el: renderer::Node,
+  el: renderer::Node,
   radius: Radii<renderer::Length>,
 ) -> renderer::Node {
-  let Cx {
-    style,
-    units,
-    parsed,
-    containing,
-    ..
-  } = *cx;
-  let borders = fr.borders;
-  let ink = parsed.ink.unwrap_or(Color::BLACK);
+  let ink = cx.parsed.ink.unwrap_or(Color::BLACK);
+  let look = (&**cx.style, cx.units, cx.containing[0], ink);
+  outline_of(look, fr.borders, radius, || cx.dark(), el)
+}
+
+/// The outline of a box or a pseudo-element of `style`, with its text color, inside its `borders`.
+pub(super) fn outline_of(
+  (style, units, containing, ink): (
+    &css::properties::Style,
+    css::value::units::Lengths,
+    f32,
+    Color,
+  ),
+  borders: [f32; 4],
+  radius: Radii<renderer::Length>,
+  dark: impl Fn() -> bool,
+  mut el: renderer::Node,
+) -> renderer::Node {
   if style.get(Prop::OUTLINE_STYLE) == Some("auto") {
     // Like Chrome, a focus ring ignores the outline width: a 2px ring of the outline color, centered on the border
     // edge moved out by `outline-offset`, or 1px inside it with a border, above a 1px ring outside it of white, or
@@ -29,7 +38,7 @@ pub(super) fn outline(
     let z = units.font.zoom;
     let offset = style
       .get(Prop::OUTLINE_OFFSET)
-      .and_then(|v| units.resolve(v, containing[0]))
+      .and_then(|v| units.resolve(v, containing))
       .unwrap_or(0.)
       .trunc()
       - if borders.iter().all(|width| *width >= z) {
@@ -41,7 +50,7 @@ pub(super) fn outline(
       .get(Prop::OUTLINE_COLOR)
       .and_then(css::value::color::paint)
       .unwrap_or(ink);
-    let under = renderer::Color::hex(if cx.dark() { 0x101010ff } else { 0xffffffff });
+    let under = renderer::Color::hex(if dark() { 0x101010ff } else { 0xffffffff });
     let mut ring = renderer::canvas(
       |_, _| (),
       move |bounds, _, window| {
@@ -96,18 +105,13 @@ pub(super) fn outline(
   } else if let Some(width) = style
     .get(Prop::OUTLINE_STYLE)
     .filter(|kind| !matches!(*kind, "none" | "hidden"))
-    .and_then(|_| {
-      units.resolve(
-        style.get(Prop::OUTLINE_WIDTH).unwrap_or("3px"),
-        containing[0],
-      )
-    })
+    .and_then(|_| units.resolve(style.get(Prop::OUTLINE_WIDTH).unwrap_or("3px"), containing))
     .filter(|width| *width > 0.)
   {
     let grow = width
       + style
         .get(Prop::OUTLINE_OFFSET)
-        .and_then(|v| units.resolve(v, containing[0]))
+        .and_then(|v| units.resolve(v, containing))
         .unwrap_or(0.);
     let color = style
       .get(Prop::OUTLINE_COLOR)
