@@ -4,6 +4,8 @@ The [build script](build-jsc.sh) pins Bun’s WebKit fork and applies the patche
 
 The build script applies the series to a separate index and writes only the files that differ from it. So a checkout with an older series gets the new one, and the other files keep their times for an incremental build.
 
+To move the pins, run [bump-jsc.sh](bump-jsc.sh) `<webkit-commit> <bun-commit>`, with `--dry-run` to change no file. It fetches the new sources into `target/bump-jsc`, applies the series there, and lists the hunks that fail, for each patch file. It also sets the revisions in `jsc-aot.cpp` and the npm version of Bun that builds the AOT codegen in `.github/actions/native/action.yml`.
+
 To change a patch file: apply the files before it to a clean checkout and commit them there, apply the file, make the change, and write `git diff` without its `index` lines back to the file. Then check that the files after it still apply.
 
 ## 01-locks

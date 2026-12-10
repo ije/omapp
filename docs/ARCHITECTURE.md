@@ -90,7 +90,7 @@ On macOS, the package uses `Contents/MacOS`, `Contents/Resources`, and `Contents
 
 ### JavaScriptCore build modes
 
-The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-jsc.sh](../scripts/build-jsc.sh) builds it with the patches in [jsc-patches](../scripts/jsc-patches) and the generic event loop. The [patch guide](../scripts/jsc-patch.md) lists the purpose of each hunk. The runtime supplies timers, task queues, native operations, and microtask checkpoints.
+The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-jsc.sh](../scripts/build-jsc.sh) builds it with the patches in [jsc-patches](../scripts/jsc-patches) and the generic event loop. The [patch guide](../scripts/jsc-patch.md) lists the purpose of each hunk. [bump-jsc.sh](../scripts/bump-jsc.sh) moves the pins and lists the hunks that no longer apply. The runtime supplies timers, task queues, native operations, and microtask checkpoints.
 
 | Mode | Execution |
 |---|---|
