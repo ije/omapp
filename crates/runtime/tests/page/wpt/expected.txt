@@ -23,7 +23,6 @@ FileAPI/file/send-file-formdata-controls.any.js 0/12
 FileAPI/file/send-file-formdata-punctuation.any.js 0/27
 FileAPI/file/send-file-formdata-utf-8.any.js 0/6
 FileAPI/file/send-file-formdata.any.js 0/1
-FileAPI/fileReader.any.js 3/4
 FileAPI/filelist-section/filelist.html 6/7
 FileAPI/filelist-section/filelist_multiple_selected_files-manual.html 0/0 error
 FileAPI/filelist-section/filelist_selected_file-manual.html 0/0 error
@@ -32,17 +31,8 @@ FileAPI/idlharness-manual.html 0/1
 FileAPI/idlharness.any.js 0/1
 FileAPI/idlharness.html 0/1
 FileAPI/progress-manual.html 0/0 error
-FileAPI/reading-data-section/Determining-Encoding.any.js 4/6
-FileAPI/reading-data-section/FileReader-multiple-reads.any.js 7/9
-FileAPI/reading-data-section/filereader_abort.any.js 2/3
-FileAPI/reading-data-section/filereader_events.any.js 0/2
 FileAPI/reading-data-section/filereader_file-manual.html 0/0 error
 FileAPI/reading-data-section/filereader_file_img-manual.html 0/0 error
-FileAPI/reading-data-section/filereader_readAsArrayBuffer.any.js 0/1
-FileAPI/reading-data-section/filereader_readAsBinaryString.any.js 0/1
-FileAPI/reading-data-section/filereader_readAsDataURL.any.js 3/4
-FileAPI/reading-data-section/filereader_readAsText.any.js 1/2
-FileAPI/reading-data-section/filereader_result.any.js 4/12
 FileAPI/url/cross-global-revoke.sub.html 0/3 error
 FileAPI/url/multi-global-origin-serialization.sub.html 0/1
 FileAPI/url/sandboxed-iframe.html 0/0 error

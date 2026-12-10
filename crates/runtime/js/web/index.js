@@ -1247,36 +1247,45 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     EMPTY = 0; LOADING = 1; DONE = 2;
     readyState = 0; result = null; error = null;
     #run = 0;
-    #fire(type, blob) { const event = new ProgressEvent(type, { lengthComputable: true, loaded: this.result === null ? 0 : blob.size, total: blob.size }); this.dispatchEvent(event); }
+    #fire(type, loaded, total) { this.dispatchEvent(new ProgressEvent(type, { lengthComputable: true, loaded, total })); }
     #read(blob, convert) {
       if (!(blob instanceof Blob)) throw new TypeError('Expected a Blob');
       if (this.readyState === 1) throw new DOMException('The reader is already busy', 'InvalidStateError');
       this.readyState = 1; this.result = this.error = null;
-      const run = ++this.#run;
-      setTimeout(() => {
-        if (run !== this.#run) return;
-        this.#fire('loadstart', blob);
-        blob.arrayBuffer().then(buffer => {
-          if (run !== this.#run) return;
-          this.result = convert(buffer); this.readyState = 2;
-          this.#fire('progress', blob); this.#fire('load', blob); if (run === this.#run && this.readyState === 2) this.#fire('loadend', blob);
-        }, error => {
-          if (run !== this.#run) return;
+      // Each event fires in its own task, so the promise jobs of a listener run before the next event, as in browsers.
+      const run = ++this.#run, size = blob.size, task = fn => setTimeout(() => { if (run === this.#run) fn(); }, 0);
+      task(() => {
+        this.#fire('loadstart', 0, size);
+        blob.arrayBuffer().then(buffer => task(() => {
+          if (size) this.#fire('progress', size, size);
+          task(() => {
+            this.result = convert(buffer); this.readyState = 2;
+            this.#fire('load', size, size);
+            task(() => { if (this.readyState !== 1) this.#fire('loadend', size, size); });
+          });
+        }), error => task(() => {
           this.error = error; this.readyState = 2;
-          this.#fire('error', blob); this.#fire('loadend', blob);
-        });
-      }, 0);
+          this.#fire('error', 0, size);
+          task(() => { if (this.readyState !== 1) this.#fire('loadend', 0, size); });
+        }));
+      });
     }
     readAsArrayBuffer(blob) { this.#read(blob, buffer => buffer); }
     readAsBinaryString(blob) { this.#read(blob, buffer => codec.decode(buffer, 1)); }
-    // An unknown label falls back to the charset of the blob type, then to UTF-8.
+    // A BOM picks the encoding. Else an unknown label falls back to the charset of the blob type, then to UTF-8.
     readAsText(blob, encoding) {
       this.#read(blob, buffer => {
-        for (const label of [encoding, /;\s*charset="?([^";\s]+)/i.exec(blob.type)?.[1], 'utf-8']) if (label !== undefined) try { return new TextDecoder(label).decode(buffer); } catch {}
+        const head = new Uint8Array(buffer, 0, Math.min(3, buffer.byteLength));
+        const bom = head[0] === 0xEF && head[1] === 0xBB && head[2] === 0xBF ? 'utf-8' : head[0] === 0xFE && head[1] === 0xFF ? 'utf-16be' : head[0] === 0xFF && head[1] === 0xFE ? 'utf-16le' : undefined;
+        for (const label of [bom, encoding, /;\s*charset="?([^";\s]+)/i.exec(blob.type)?.[1], 'utf-8']) if (label !== undefined) try { return new TextDecoder(label).decode(buffer); } catch {}
       });
     }
     readAsDataURL(blob) { this.#read(blob, buffer => `data:${blob.type || 'application/octet-stream'};base64,${new Uint8Array(buffer).toBase64()}`); }
-    abort() { if (this.readyState !== 1) { return; } this.#run++; this.readyState = 2; this.result = null; const blob = new Blob(); this.#fire('abort', blob); this.#fire('loadend', blob); }
+    abort() {
+      if (this.readyState !== 1) { this.result = null; return; }
+      this.#run++; this.readyState = 2; this.result = null;
+      this.#fire('abort', 0, 0); if (this.readyState !== 1) this.#fire('loadend', 0, 0);
+    }
   }
   const progress = ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
   for (const [Type, names] of [[WebSocket, ['open', 'message', 'error', 'close']], [EventSource, ['open', 'message', 'error']], [XMLHttpRequestEventTarget, progress], [XMLHttpRequest, ['readystatechange']], [FileReader, progress]]) defineHandlers(Type.prototype, names);
