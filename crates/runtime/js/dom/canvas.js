@@ -19,11 +19,10 @@ class ImageData {
     Object.assign(this, { data, width, height, colorSpace: 'srgb' });
   }
 }
-// Match render's dimension(): leading HTML non-negative integers after whitespace and an optional +.
+// Match render's dimension(): the HTML rules for parsing non-negative integers.
 const canvasSize = (value, fallback) => {
-  const digits = /^[\t\n\f\r ]*\+?(\d+)/.exec(value ?? '')?.[1],
-    size = digits ? Number(digits) : NaN;
-  return size <= 2147483647 ? size : fallback;
+  const size = int(value);
+  return size >= 0 && size <= 2147483647 ? size : fallback;
 };
 let webglWarned = false;
 class HTMLCanvasElement extends HTMLElement {
@@ -32,14 +31,14 @@ class HTMLCanvasElement extends HTMLElement {
   }
   set width(v) {
     if (this._offscreen) throw transferred();
-    this.setAttribute('width', Number(v) >>> 0);
+    this.setAttribute('width', (v >>>= 0) > 2147483647 ? 300 : v);
   }
   get height() {
     return canvasSize(this.getAttribute('height'), 150);
   }
   set height(v) {
     if (this._offscreen) throw transferred();
-    this.setAttribute('height', Number(v) >>> 0);
+    this.setAttribute('height', (v >>>= 0) > 2147483647 ? 150 : v);
   }
   setAttribute(name, value) {
     super.setAttribute(name, value);

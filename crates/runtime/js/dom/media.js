@@ -79,13 +79,13 @@ class HTMLImageElement extends HTMLElement {
     return Number(this.getAttribute('width') ?? this.naturalWidth);
   }
   set width(value) {
-    this.setAttribute('width', value);
+    this.setAttribute('width', (value >>>= 0) > 2147483647 ? 0 : value);
   }
   get height() {
     return Number(this.getAttribute('height') ?? this.naturalHeight);
   }
   set height(value) {
-    this.setAttribute('height', value);
+    this.setAttribute('height', (value >>>= 0) > 2147483647 ? 0 : value);
   }
   get complete() {
     return this._complete ?? !(this.src || this.srcset);

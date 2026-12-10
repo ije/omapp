@@ -142,7 +142,16 @@ pub(crate) fn aspect_ratio(value: &str) -> Option<f32> {
 pub(crate) fn dimension(value: &str, integer: bool) -> Option<f32> {
   let value = value.trim_start_matches(['\t', '\n', '\x0c', '\r', ' ']);
   let value = if integer {
-    value.strip_prefix('+').unwrap_or(value)
+    match value.strip_prefix('-') {
+      // `-0` is 0 in the HTML rules for parsing non-negative integers.
+      Some(rest)
+        if rest.starts_with('0')
+          && !(rest.trim_start_matches('0')).starts_with(|c: char| c.is_ascii_digit()) =>
+      {
+        rest
+      }
+      _ => value.strip_prefix('+').unwrap_or(value),
+    }
   } else {
     value
   };
@@ -657,6 +666,8 @@ mod tests {
       ("50%", true, Some(50.)),
       ("+7", true, Some(7.)),
       ("+7", false, None),
+      ("-0", true, Some(0.)),
+      ("-007", true, None),
       ("2147483648", true, None),
       ("", true, None),
       ("99999999999", true, None),
