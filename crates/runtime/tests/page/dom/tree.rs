@@ -699,6 +699,7 @@ fn reflected_attributes_follow_html_rules() {
         check('tabIndex', () => reads(el('div'), 'tabIndex', 'tabindex', [['-0', 0], ['2147483648', -1], ['\v1', -1]]));
         const d = el('div'); d.getAttribute = d.setAttribute = () => { throw new Error('called'); };
         check('own methods', () => (d.title = 'x', d.title === 'x'));
+        check('body setter', () => (doc => (f => (doc.body = f, doc.body === f && !doc.querySelector('body') && throws(() => doc.body = doc.createElement('div'), 'HierarchyRequestError')))(doc.createElement('frameset')))(document.implementation.createHTMLDocument('')));
     "#,
   );
 }

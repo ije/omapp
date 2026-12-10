@@ -204,9 +204,20 @@ class Document extends Node {
   }
   get body() {
     const html = this._m.kids.find(rec => rec.tag[0] !== '#');
-    return html?.tag === 'html'
-      ? of(html.kids.find(rec => rec.tag === 'body' || rec.tag === 'frameset'))
-      : null;
+    if (html?.tag === 'html' && of(html).namespaceURI === XHTML)
+      for (const rec of html.kids)
+        if ((rec.tag === 'body' || rec.tag === 'frameset') && of(rec).namespaceURI === XHTML) return of(rec);
+    return null;
+  }
+  set body(value) {
+    if (!(value instanceof HTMLElement)) throw new TypeError('The value is not an HTML element');
+    if (value.localName !== 'body' && value.localName !== 'frameset')
+      throw new DOMException('The value is not a body or frameset element', 'HierarchyRequestError');
+    const body = this.body;
+    if (value === body) return;
+    if (body) body.parentNode.replaceChild(value, body);
+    else if (this.documentElement) this.documentElement.appendChild(value);
+    else throw new DOMException('The document has no root element', 'HierarchyRequestError');
   }
   get head() {
     const html = this._m.kids.find(rec => rec.tag[0] !== '#');

@@ -601,7 +601,6 @@ fetch/api/request/request-keepalive.any.js 0/2
 fetch/api/request/request-reset-attributes.https.html 0/0 error
 fetch/api/request/request-structure.any.js 17/24
 html/dom/access-key-label.html 1/2
-html/dom/documents/dom-tree-accessors/Document.body.html 13/26
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
 html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html 2/5
 html/dom/documents/dom-tree-accessors/document.forms.html 3/6
@@ -691,17 +690,6 @@ html/dom/partial-updates/tentative/fragment/streaming-target-marker-removed.html
 html/dom/partial-updates/tentative/template-for-case-sensitive-dom-inserted.html 0/1
 html/dom/partial-updates/tentative/template-for-case-sensitive.html 0/1
 html/dom/partial-updates/tentative/template-for-mutation-observer.html 0/13 error
-html/dom/reflection-embedded.html 7347/9429
-html/dom/reflection-forms-weekmonth.html 1400/1618
-html/dom/reflection-forms.html 8314/8856
-html/dom/reflection-grouping.html 5381/5904
-html/dom/reflection-metadata.html 3065/3344
-html/dom/reflection-misc.html 5104/5345
-html/dom/reflection-obsolete.html 1823/2816
-html/dom/reflection-overridden-methods.html 0/1
-html/dom/reflection-sections.html 5528/6189
-html/dom/reflection-tabular.html 6180/6506
-html/dom/reflection-text.html 11038/11333
 html/dom/render-blocking/blocking-idl-attr.html 0/6
 html/dom/render-blocking/element-render-blocking-001.html 1/1 error
 html/dom/render-blocking/element-render-blocking-002.html 0/1 error
