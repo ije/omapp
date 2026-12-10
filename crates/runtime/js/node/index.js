@@ -1,7 +1,7 @@
 globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec, each) => {
   const windows = info.platform === 'win32';
   // Results are new arrays. Reading `.buffer` of a new array makes JSC allocate an ArrayBuffer and move the bytes.
-  const bytes = data => Object.getPrototypeOf(data) === Uint8Array.prototype ? Object.setPrototypeOf(data, Buffer.prototype) : new Buffer(data.buffer, data.byteOffset, data.byteLength);
+  const bytes = data => Object.getPrototypeOf(data) === Uint8Array.prototype ? Object.setPrototypeOf(data, Buffer.prototype) : new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
   // Own byte arrays skip `subarray()`: it allocates an ArrayBuffer, and subclasses run species code. Empty ones may be detached.
   const plain = value => { if (!(value instanceof Uint8Array) || !value.length) return false; const proto = Object.getPrototypeOf(value); return proto === Buffer.prototype || proto === Uint8Array.prototype; };
   const view = (value, encoding) => typeof value === 'string' ? Buffer.from(value, encoding) : plain(value) ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : Buffer.from(value);
@@ -58,16 +58,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   // Little-endian on all targets. Floats and 64-bit integers pass through these bytes: a DataView per call costs 15x more.
   const scratch = new Uint8Array(32), f32 = new Float32Array(scratch.buffer, 0, 1), f64 = new Float64Array(scratch.buffer, 0, 1), i64 = new BigInt64Array(scratch.buffer, 0, 1), u64 = new BigUint64Array(scratch.buffer, 0, 1);
   const short = text => { if (text.length > 32) return false; for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) return false; return true; };
-  class Buffer extends Uint8Array {
-    // The runtime and typed array methods pass a length, a buffer with offset and length, or an array-like.
-    constructor(value, offset, length) {
-      if (typeof value === 'number' || typeof value === 'object' && value !== null && (typeof value.length === 'number' || value instanceof ArrayBuffer || typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) super(value, offset, length);
-      else return Buffer.from(value, offset, length);
-    }
+  // As in Node.js, `Buffer` is a function that works with and without `new`, and buffers are made by this class.
+  class FastBuffer extends Uint8Array {
     static from(value, encoding, length) {
       if (typeof value === 'string') {
         encoding = typeof encoding === 'string' && encoding ? encodingOf(encoding) : 'utf8';
-        if ((encoding === 'utf8' || encoding === 'latin1' || encoding === 'ascii') && short(value)) { const out = new Buffer(value.length); for (let i = 0; i < value.length; i++) out[i] = value.charCodeAt(i); return out; }
+        if ((encoding === 'utf8' || encoding === 'latin1' || encoding === 'ascii') && short(value)) { const out = new FastBuffer(value.length); for (let i = 0; i < value.length; i++) out[i] = value.charCodeAt(i); return out; }
         return Object.setPrototypeOf(encode(value, encoding), Buffer.prototype);
       }
       if (typeof value === 'object' && value !== null) {
@@ -75,19 +71,19 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
           const offset = +encoding || 0, max = value.byteLength - offset;
           if (max < 0) throw error(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"offset" is outside of buffer bounds');
           if (length === undefined) length = max; else if ((length = +length) > 0) { if (length > max) throw error(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', '"length" is outside of buffer bounds'); } else length = 0;
-          return new Buffer(value, offset, length);
+          return new FastBuffer(value, offset, length);
         }
         const primitive = value.valueOf?.();
         if (primitive != null && primitive !== value && (typeof primitive === 'string' || typeof primitive === 'object')) return Buffer.from(primitive, encoding, length);
-        if (value.length !== undefined || value.buffer instanceof ArrayBuffer) return typeof value.length === 'number' ? new Buffer(value) : new Buffer(0);
-        if (value.type === 'Buffer' && Array.isArray(value.data)) return new Buffer(value.data);
+        if (value.length !== undefined || value.buffer instanceof ArrayBuffer) return typeof value.length === 'number' ? new FastBuffer(value) : new FastBuffer(0);
+        if (value.type === 'Buffer' && Array.isArray(value.data)) return new FastBuffer(value.data);
         if (typeof value[Symbol.toPrimitive] === 'function') { const text = value[Symbol.toPrimitive]('string'); if (typeof text === 'string') return Buffer.from(text, encoding); }
       }
       throw typeError('first argument', 'of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object', value);
     }
-    static alloc(length, fill, encoding) { const out = new Buffer(size(length)); return fill === undefined || fill === 0 || !out.length ? out : out.fill(fill, 0, out.length, encoding); }
-    static allocUnsafe(length) { return new Buffer(size(length)); }
-    static of(...items) { return new Buffer(items); }
+    static alloc(length, fill, encoding) { const out = new FastBuffer(size(length)); return fill === undefined || fill === 0 || !out.length ? out : out.fill(fill, 0, out.length, encoding); }
+    static allocUnsafe(length) { return new FastBuffer(size(length)); }
+    static of(...items) { return new FastBuffer(items); }
     static copyBytesFrom(view, offset, length) {
       if (!ArrayBuffer.isView(view) || view instanceof DataView) throw typeError('view', 'an instance of TypedArray', view);
       if (offset !== undefined) integer(offset, 'offset', 0, Number.MAX_SAFE_INTEGER);
@@ -95,8 +91,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       const part = offset === undefined && length === undefined ? view : Object.getPrototypeOf(Uint8Array.prototype).slice.call(view, offset, length === undefined ? undefined : (offset ?? 0) + length);
       return Buffer.from(new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
     }
-    static allocUnsafeSlow(length) { return new Buffer(size(length)); }
-    static isBuffer(value) { return value instanceof Buffer; }
+    static allocUnsafeSlow(length) { return new FastBuffer(size(length)); }
+    static isBuffer(value) { return value instanceof FastBuffer; }
     static isEncoding(value) { return typeof value === 'string' && value.length !== 0 && normalize(value) !== undefined; }
     static byteLength(value, encoding) {
       if (typeof value !== 'string') { if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) return value.byteLength; throw typeError('string', 'of type string or an instance of Buffer or ArrayBuffer', value); }
@@ -109,10 +105,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     }
     static concat(list, length) {
       if (!Array.isArray(list)) throw typeError('list', 'an instance of Array', list);
-      if (!list.length) return new Buffer(0);
+      if (!list.length) return new FastBuffer(0);
       for (let i = 0; i < list.length; i++) if (!(list[i] instanceof Uint8Array)) throw typeError(`list[${i}]`, bufferTypes, list[i]);
       length = length === undefined ? list.reduce((n, v) => n + v.length, 0) : integer(length, 'length');
-      const out = new Buffer(length);
+      const out = new FastBuffer(length);
       let offset = 0;
       for (const value of list) { if (offset >= length) break; const n = Math.min(value.length, length - offset); out.set(n === value.length ? value : value.subarray(0, n), offset); offset += n; }
       return out;
@@ -138,7 +134,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       const length = this.length;
       start = start === undefined ? 0 : (start = Math.trunc(start) || 0) < 0 ? Math.max(length + start, 0) : Math.min(start, length);
       end = end === undefined ? length : (end = Math.trunc(end) || 0) < 0 ? Math.max(length + end, 0) : Math.min(end, length);
-      return new Buffer(this.buffer, this.byteOffset + start, Math.max(end - start, 0));
+      return new FastBuffer(this.buffer, this.byteOffset + start, Math.max(end - start, 0));
     }
     slice(start, end) { return this.subarray(start, end); }
     copy(target, targetStart, start, end) {
@@ -189,6 +185,16 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     includes(value, offset, encoding) { return search(this, value, offset, encoding, false) !== -1; }
     [inspect.custom]() { const max = buffer.INSPECT_MAX_BYTES, more = this.length - max; return `<${this.constructor.name} ${this.subarray(0, max).toHex().replace(/(..)(?!$)/g, '$1 ')}${more > 0 ? ` ... ${more} more byte${more > 1 ? 's' : ''}` : ''}>`; }
   }
+  function Buffer(value, encodingOrOffset, length) {
+    if (typeof value !== 'number') return FastBuffer.from(value, encodingOrOffset, length);
+    if (typeof encodingOrOffset === 'string') throw typeError('string', 'of type string', value);
+    return FastBuffer.alloc(value);
+  }
+  Buffer.prototype = FastBuffer.prototype;
+  FastBuffer.prototype.constructor = Buffer;
+  Object.setPrototypeOf(Buffer, Uint8Array);
+  for (const name of Object.getOwnPropertyNames(FastBuffer)) if (typeof FastBuffer[name] === 'function') Object.defineProperty(Buffer, name, { value: FastBuffer[name], enumerable: true, writable: true, configurable: true });
+
   // Access up to 32-bit integers directly: a DataView per call costs 5x more.
   const check = (buffer, offset, size) => { if (typeof offset !== 'number' || buffer[offset] === undefined || buffer[offset + size - 1] === undefined) at(buffer, offset, size); };
   Object.assign(Buffer.prototype, {
@@ -241,7 +247,6 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     return this;
   };
   Buffer.poolSize = 8192;
-  for (const name of Object.getOwnPropertyNames(Buffer)) if (typeof Buffer[name] === 'function') Object.defineProperty(Buffer, name, { enumerable: true });
   globalThis.Buffer = Buffer;
   const transcodeError = code => Object.assign(new Error(`Unable to transcode Buffer [${code}]`), { code, errno: code === 'U_ILLEGAL_ARGUMENT_ERROR' ? 1 : 10 });
   const buffer = { Buffer, Blob, File, atob, btoa, kMaxLength, kStringMaxLength: 2 ** 30 - 25, constants: { MAX_LENGTH: kMaxLength, MAX_STRING_LENGTH: 2 ** 30 - 25 }, INSPECT_MAX_BYTES: 50,
@@ -249,7 +254,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     isAscii: value => codec.valid(view(value), true),
     transcode(source, from, to) {
       if (!(source instanceof Uint8Array)) throw typeError('source', bufferTypes, source);
-      if (!source.length) return new Buffer(0);
+      if (!source.length) return new FastBuffer(0);
       [from, to] = [normalize(from) ?? from, normalize(to) ?? to];
       if (![from, to].every(name => ['ascii', 'latin1', 'utf16le', 'utf8'].includes(name))) throw transcodeError('U_ILLEGAL_ARGUMENT_ERROR');
       let text;
@@ -1035,48 +1040,55 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     urlToHttpOptions: u => ({ protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), hash: u.hash, search: u.search, pathname: u.pathname, path: u.pathname + u.search, href: u.href, ...(u.port ? { port: Number(u.port) } : {}), ...(u.username || u.password ? { auth: `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}` } : {}) }),
   };
 
-  class StringDecoder {
-    #need = 0; #have = 0; #char = Buffer.alloc(4);
-    constructor(encoding) { this.encoding = normalize(encoding); if (!this.encoding) throw error(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${encoding}`); }
-    get lastChar() { return this.#char; }
-    get lastNeed() { return this.#need; }
-    get lastTotal() { return this.#have + this.#need; }
+  // A function, as in Node.js, so `StringDecoder.call(object)` makes a decoder of the object.
+  const decoding = Symbol('decoder');
+  function StringDecoder(encoding) {
+    this.encoding = normalize(encoding);
+    if (!this.encoding) throw error(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${encoding}`);
+    this[decoding] = { need: 0, have: 0, char: Buffer.alloc(4) };
+  }
+  Object.defineProperties(StringDecoder.prototype, Object.getOwnPropertyDescriptors({
+    get lastChar() { return this[decoding].char; },
+    get lastNeed() { return this[decoding].need; },
+    get lastTotal() { return this[decoding].have + this[decoding].need; },
     write(data) {
       if (typeof data === 'string') return data;
       if (!ArrayBuffer.isView(data)) throw typeError('buf', 'an instance of Buffer, TypedArray, or DataView', data);
-      const encoding = this.encoding, char = this.#char, n = data.byteLength;
+      if (!this?.[decoding]) throw error(TypeError, 'ERR_INVALID_THIS', 'Value of "this" must be of type StringDecoder');
+      const state = this[decoding], encoding = this.encoding, char = state.char, n = data.byteLength;
       if (!plain(data)) data = new Uint8Array(data.buffer, data.byteOffset, n);
       if (encoding === 'ascii' || encoding === 'hex' || encoding === 'latin1') return decode(data, encoding);
       let prefix = '', at = 0;
-      if (this.#need) {
-        if (encoding === 'utf8') for (let i = 0; i < n && i < this.#need; i++) if ((data[i] & 0xC0) !== 0x80) { this.#need = 0; for (let j = 0; j < i; j++) char[this.#have + j] = data[j]; this.#have += i; at = i; break; }
-        const found = Math.min(n - at, this.#need);
-        for (let j = 0; j < found; j++) char[this.#have + j] = data[at + j]; at += found; this.#need -= found; this.#have += found;
-        if (!this.#need) { prefix = decode(char, encoding, 0, this.#have); this.#have = 0; }
+      if (state.need) {
+        if (encoding === 'utf8') for (let i = 0; i < n && i < state.need; i++) if ((data[i] & 0xC0) !== 0x80) { state.need = 0; for (let j = 0; j < i; j++) char[state.have + j] = data[j]; state.have += i; at = i; break; }
+        const found = Math.min(n - at, state.need);
+        for (let j = 0; j < found; j++) char[state.have + j] = data[at + j]; at += found; state.need -= found; state.have += found;
+        if (!state.need) { prefix = decode(char, encoding, 0, state.have); state.have = 0; }
       }
       if (at === n) return prefix;
       if (encoding === 'utf8') {
         if (data[n - 1] & 0x80) for (let i = n - 1; ; --i) {
-          this.#have++;
-          if ((data[i] & 0xC0) === 0x80) { if (this.#have >= 4 || i === at) { this.#have = 0; break; } continue; }
+          state.have++;
+          if ((data[i] & 0xC0) === 0x80) { if (state.have >= 4 || i === at) { state.have = 0; break; } continue; }
           const need = (data[i] & 0xE0) === 0xC0 ? 2 : (data[i] & 0xF0) === 0xE0 ? 3 : (data[i] & 0xF8) === 0xF0 ? 4 : 0;
-          this.#need = need && this.#have < need ? need - this.#have : 0;
-          if (!this.#need) this.#have = 0;
+          state.need = need && state.have < need ? need - state.have : 0;
+          if (!state.need) state.have = 0;
           break;
         }
-      } else if (encoding === 'utf16le') { if ((n - at) % 2) this.#have = this.#need = 1; else if ((data[n - 1] & 0xFC) === 0xD8) this.#have = this.#need = 2; }
-      else if ((this.#have = (n - at) % 3)) this.#need = 3 - this.#have;
-      for (let j = 0; j < this.#have; j++) char[j] = data[n - this.#have + j];
-      return prefix + (n - this.#have > at ? decode(data, encoding, at, n - this.#have) : '');
-    }
+      } else if (encoding === 'utf16le') { if ((n - at) % 2) state.have = state.need = 1; else if ((data[n - 1] & 0xFC) === 0xD8) state.have = state.need = 2; }
+      else if ((state.have = (n - at) % 3)) state.need = 3 - state.have;
+      for (let j = 0; j < state.have; j++) char[j] = data[n - state.have + j];
+      return prefix + (n - state.have > at ? decode(data, encoding, at, n - state.have) : '');
+    },
+    text(data, offset) { const state = this[decoding]; state.need = state.have = 0; return this.write(data.subarray(offset)); },
     end(data) {
+      const state = this[decoding];
       let text = data === undefined ? '' : this.write(data);
-      if (this.#have && this.encoding === 'utf16le' && this.#have % 2) { this.#need--; this.#have--; }
-      if (this.#have) { text += decode(this.#char, this.encoding, 0, this.#have); this.#need = this.#have = 0; }
+      if (state.have && this.encoding === 'utf16le' && state.have % 2) { state.need--; state.have--; }
+      if (state.have) { text += decode(state.char, this.encoding, 0, state.have); state.need = state.have = 0; }
       return text;
     }
-  }
-
+  }));
   class AssertionError extends Error {
     constructor({ message, actual, expected, operator } = {}) { super(message ?? `${inspect(actual)} ${operator} ${inspect(expected)}`); Object.assign(this, { name: 'AssertionError', code: 'ERR_ASSERTION', actual, expected, operator, generatedMessage: message === undefined }); }
   }
