@@ -309,3 +309,53 @@ fn sessions_need_the_terminal_feature() {
   );
   contexts.tick();
 }
+
+#[test]
+fn sessions_find_text_jump_to_prompts_and_report_links() {
+  omapp_runtime::host::context::expose_hooks();
+  let contexts = contexts(r#"["terminal"]"#);
+  let value = |code: &str| contexts.page.eval(code, "terminal-test").unwrap();
+  value(SETUP);
+  value(
+    "globalThis.term = create({ manual: true, scrollback: 0 }); el.session = term;
+     term.output('\\x1b]133;A\\x07$ \\x1b]133;B\\x07grep Foo\\r\\n\\x1b]133;C\\x07foo bar\\r\\n日本 foo\\r\\n\\x1b]133;A\\x07$ ')",
+  );
+  let found = |code: &str| value(&format!("JSON.stringify({code}) + '|' + term.selectedText"));
+  assert_eq!(
+    found("term.find('foo')"),
+    r#"{"start":{"x":7,"y":0},"end":{"x":9,"y":0},"index":0,"count":3}|Foo"#
+  );
+  assert_eq!(
+    found("term.find('foo', { caseSensitive: true })"),
+    r#"{"start":{"x":0,"y":1},"end":{"x":2,"y":1},"index":0,"count":2}|foo"#
+  );
+  assert_eq!(
+    found("term.find('foo', { caseSensitive: true })"),
+    r#"{"start":{"x":5,"y":2},"end":{"x":7,"y":2},"index":1,"count":2}|foo"#
+  );
+  assert_eq!(
+    found("term.find('foo', { caseSensitive: true, backwards: true })"),
+    r#"{"start":{"x":0,"y":1},"end":{"x":2,"y":1},"index":0,"count":2}|foo"#
+  );
+  assert_eq!(
+    found("term.find('本 f.o', { regex: true })"),
+    r#"{"start":{"x":2,"y":2},"end":{"x":7,"y":2},"index":0,"count":1}|本 foo"#
+  );
+  assert_eq!(found("term.find('f.o')"), "null|");
+  assert_eq!(value("term.prompts.join()"), "0,3");
+  // The scrollback holds no rows, so the screen keeps all rows.
+  value("term.output('\\r\\n'.repeat(30))");
+  assert_eq!(value("term.prompts.join()"), "");
+  // A click on a link gives its URL, and the app opens it if it wants.
+  value(
+    "term.reset(); term.output('\\x1b]8;;https://a.test/\\x1b\\\\link\\x1b]8;;\\x1b\\\\');
+     term.addEventListener('link', event => events.push(['link', event.url]));
+     __omappDispatch('pointerdown', [el._id], { pointerId: 1, clientX: 12, clientY: 4, buttons: 1 });
+     __omappDispatch('pointerup', [el._id], { pointerId: 1, clientX: 12, clientY: 4, buttons: 0 })",
+  );
+  contexts.tick();
+  assert_eq!(
+    value("JSON.stringify(events.splice(0))"),
+    r#"[["link","https://a.test/"]]"#
+  );
+}

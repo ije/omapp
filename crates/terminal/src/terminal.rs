@@ -90,9 +90,19 @@ unsafe extern "C" {
     y: f64,
     held: bool,
     time: u64,
-  ) -> bool;
+  ) -> u32;
   fn vt_wheel(vt: *mut Vt, rows: i32, mods: u32, x: f64, y: f64);
   fn vt_select(vt: *mut Vt, all: bool);
+  fn vt_select_cells(vt: *mut Vt, from: *const u32, to: *const u32);
+  fn vt_row(
+    vt: *mut Vt,
+    y: u32,
+    points: *mut u32,
+    cols: *mut u16,
+    cap: usize,
+    len: *mut usize,
+  ) -> i32;
+  fn vt_scrollback(vt: *mut Vt, bytes: usize);
   fn vt_reset(vt: *mut Vt);
   fn vt_text(vt: *mut Vt, selected: bool, text: *mut *mut u8, len: *mut usize) -> bool;
   fn vt_text_free(text: *mut u8, len: usize);
@@ -315,7 +325,11 @@ impl State {
         5 => self.held = Some(Instant::now()),
         6 => self.held = None,
         _ => {
-          self.events.push_str("[\"copy\",");
+          self.events.push_str(if kind == 7 {
+            "[\"copy\","
+          } else {
+            "[\"link\","
+          });
           quote(&mut self.events, &text);
           self.events.push_str("],");
         }
@@ -820,7 +834,8 @@ pub unsafe extern "C" fn omapp_terminal_key(
 
 /// A pointer event at a position in cell pixels from the top left of the grid. `kind` is 0 for a press,
 /// 1 for a release and 2 for a move. `button` is 1 left, 2 right, 3 middle, or 0. `held` says that the left
-/// button is down. Returns true when the program got the event, and false when it changed the selection.
+/// button is down. Returns bit 0 when the program got the event, and bit 1 when the link under the pointer
+/// changed, which draws it with an underline. A click on a link (OSC 8) gives a `link` event.
 ///
 /// # Safety
 /// `terminal` comes from `omapp_terminal_new`.
@@ -833,7 +848,7 @@ pub unsafe extern "C" fn omapp_terminal_mouse(
   x: f64,
   y: f64,
   held: bool,
-) -> bool {
+) -> u32 {
   let terminal = unsafe { &*terminal };
   let mut state = terminal.shared.state();
   let time = terminal.start.elapsed().as_nanos() as u64;
@@ -868,9 +883,11 @@ pub const SELECT_NONE: u32 = 5;
 pub const RESET: u32 = 6;
 pub const KILL: u32 = 7;
 pub const SCROLL_ROW: u32 = 8;
+pub const SCROLLBACK: u32 = 9;
+pub const SCROLL_PROMPTS: u32 = 10;
 
 /// Runs one of the operations above. `value` is the focus state, the row count, the row from the top of the
-/// scrollback, or the signal number.
+/// scrollback, the signal number, the most bytes of the scrollback, or the prompt count.
 ///
 /// # Safety
 /// `terminal` comes from `omapp_terminal_new`.
@@ -885,6 +902,8 @@ pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32
       SCROLL_BOTTOM => vt_scroll(vt, 1, 0),
       SCROLL_ROWS => vt_scroll(vt, 2, value as i32),
       SCROLL_ROW => vt_scroll(vt, 3, value as i32),
+      SCROLL_PROMPTS => vt_scroll(vt, 4, value as i32),
+      SCROLLBACK => vt_scrollback(vt, value as usize),
       SELECT_ALL => vt_select(vt, true),
       SELECT_NONE => vt_select(vt, false),
       RESET => vt_reset(vt),
@@ -900,6 +919,107 @@ pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32
     }
   }
   state.settle();
+}
+
+/// Selects from cell `cells[0..2]` to cell `cells[2..4]`, both included, each as the column and the row from
+/// the top of the scrollback, and scrolls the selection into view.
+///
+/// # Safety
+/// `terminal` comes from `omapp_terminal_new`, and `cells` points to 4 numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omapp_terminal_select(terminal: *mut Terminal, cells: *const u32) {
+  let state = unsafe { &*terminal }.shared.state();
+  unsafe { vt_select_cells(state.vt, cells, cells.add(2)) };
+}
+
+/// Writes the rows of the screen with the scrollback as a JSON object: `cols`, and `prompts` with the rows
+/// where a shell prompt starts (OSC 133). With `text` it also has `lines`, the lines that are not empty,
+/// each as its first row, its text, and when a cell is not one UTF-16 unit, the cell of each unit. A cell
+/// counts from the first cell of the line, so a cell of a wrapped line is past `cols`. Rows count from the
+/// top of the scrollback.
+///
+/// # Safety
+/// `terminal` comes from `omapp_terminal_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omapp_terminal_rows(
+  terminal: *mut Terminal,
+  text: bool,
+  out: *mut c_void,
+  alloc: Alloc,
+) {
+  let state = unsafe { &*terminal }.shared.state();
+  let cols = state.size[0];
+  let cap = if text { cols as usize * 4 } else { 0 };
+  let (mut points, mut columns) = (vec![0; cap], vec![0; cap]);
+  let (mut lines, mut prompts) = (String::new(), String::new());
+  // The line so far: its first row, its text, and the cell of each UTF-16 unit.
+  let (mut start, mut line, mut cells) = (0, String::new(), Vec::<u32>::new());
+  let mut flush = |start: u32, line: &mut String, cells: &mut Vec<u32>| {
+    let kept = line.trim_end_matches(' ').len();
+    cells.truncate(cells.len() - (line.len() - kept));
+    line.truncate(kept);
+    if !line.is_empty() {
+      let _ = write!(lines, "[{start},");
+      quote(&mut lines, line);
+      if cells
+        .iter()
+        .enumerate()
+        .any(|(index, cell)| *cell != index as u32)
+      {
+        lines.push_str(",[");
+        for cell in cells.iter() {
+          let _ = write!(lines, "{cell},");
+        }
+        lines.pop();
+        lines.push(']');
+      }
+      lines.push_str("],");
+    }
+    line.clear();
+    cells.clear();
+  };
+  for y in 0.. {
+    let mut len = 0;
+    let points = if text {
+      points.as_mut_ptr()
+    } else {
+      std::ptr::null_mut()
+    };
+    let flags = unsafe { vt_row(state.vt, y, points, columns.as_mut_ptr(), cap, &mut len) };
+    if flags < 0 {
+      break;
+    }
+    if flags & 2 != 0 {
+      let _ = write!(prompts, "{y},");
+    }
+    if !text {
+      continue;
+    }
+    let offset = (y - start) * cols;
+    for (point, column) in unsafe { std::slice::from_raw_parts(points, len) }
+      .iter()
+      .zip(&columns)
+    {
+      let point = char::from_u32(*point).unwrap_or(char::REPLACEMENT_CHARACTER);
+      line.push(point);
+      cells.extend(std::iter::repeat_n(
+        offset + u32::from(*column),
+        point.len_utf16(),
+      ));
+    }
+    if flags & 1 == 0 {
+      flush(start, &mut line, &mut cells);
+      start = y + 1;
+    }
+  }
+  flush(start, &mut line, &mut cells);
+  for list in [&mut lines, &mut prompts] {
+    if list.ends_with(',') {
+      list.pop();
+    }
+  }
+  let json = format!("{{\"cols\":{cols},\"prompts\":[{prompts}],\"lines\":[{lines}]}}");
+  output(out, alloc, json.as_bytes());
 }
 
 /// Sets the grid size in cells and the cell size in pixels.

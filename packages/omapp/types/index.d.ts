@@ -1242,10 +1242,12 @@ export interface TerminalSessionOptions {
   /** A string is a command line for the login shell, an array is the program and its arguments. The default is the login shell. On Windows the shell is `cmd.exe`. */
   command?: string | string[] | null
   cwd?: string
-  /** The environment of the program. The default is the environment of the app. */
-  env?: Record<string, string>
+  /** Changes to the environment of the app: a value of `null` or `undefined` removes a variable. */
+  env?: Record<string, string | null | undefined>
   /** Start no program: show data with `output()` and read the input from `data` events. */
   manual?: boolean
+  /** The most bytes that the scrollback keeps. The default is 10 MB, about 10,000 rows of 100 columns, and 0 keeps no scrollback. */
+  scrollback?: number
 }
 
 /** Preload only. Sessions for the `<terminal>` elements of the page. It needs the `terminal` feature. */

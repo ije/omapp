@@ -10,7 +10,8 @@ typedef struct {
   void *user;
   void (*reply)(void *user, const uint8_t *data, size_t len);
   // kind: 0 bell, 1 title, 2 working directory, 3 full reset, 4 new shell prompt, 5 and 6: the program
-  // holds the screen for a synchronized update, and lets it go, 7 the program copies text (OSC 52)
+  // holds the screen for a synchronized update, and lets it go, 7 the program copies text (OSC 52), 8 a click
+  // on a link (OSC 8)
   void (*event)(void *user, uint32_t kind, const uint8_t *text, size_t len);
   // strings: id, app, title, message
   void (*status)(void *user, uint32_t state, uint32_t kind, int32_t progress, const GhosttyString *strings);
@@ -54,6 +55,12 @@ typedef struct {
   size_t placed_cap;
   uint32_t wait;
   uint32_t scroll[3];
+  // The link under the pointer and the link that the left button pressed, with their lengths.
+  uint8_t *hover, *pressed;
+  size_t hover_len, pressed_len;
+  // For each cell of the screen, 1 when it is part of the link under the pointer.
+  uint8_t *linked;
+  size_t linked_cap;
 } Vt;
 
 static bool (*decode_png)(const uint8_t *data, size_t len, uint32_t *size, void *out, VtAlloc alloc);
@@ -185,6 +192,9 @@ void vt_free(Vt *vt) {
   free(vt->cells);
   free(vt->extras);
   free(vt->placed);
+  free(vt->hover);
+  free(vt->pressed);
+  free(vt->linked);
   free(vt);
 }
 
@@ -422,10 +432,14 @@ void vt_focus(Vt *vt, bool focused) {
     vt->host.reply(vt->host.user, report, len);
 }
 
-// kind: 0 top, 1 bottom, 2 by rows, 3 to a row from the top of the scrollback
+// kind: 0 top, 1 bottom, 2 by rows, 3 to a row from the top of the scrollback, 4 by prompts
 void vt_scroll(Vt *vt, uint32_t kind, int32_t rows) {
   GhosttyTerminalScrollViewport behavior = {.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP};
   if (kind == 1) behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+  if (kind == 4) {
+    behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+    behavior.value.delta_prompt = rows;
+  }
   if (kind == 3) {
     behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
     behavior.value.row = rows < 0 ? 0 : rows;
@@ -471,17 +485,119 @@ static void report_mouse(Vt *vt, GhosttyMouseAction action, uint32_t button, uin
     vt->host.reply(vt->host.user, report, len);
 }
 
+// The link of the cell at a point of the viewport, or none. It writes into `*buf`, which it grows.
+static size_t link_at(Vt *vt, GhosttyPoint point, uint8_t **buf, size_t *cap) {
+  GhosttyGridRef ref = {0};
+  size_t len = 0;
+  if (ghostty_terminal_grid_ref(vt->terminal, point, &ref) != GHOSTTY_SUCCESS) return 0;
+  if (ghostty_grid_ref_hyperlink_uri(&ref, *buf, *cap, &len) == GHOSTTY_OUT_OF_SPACE) {
+    uint8_t *grown = realloc(*buf, len);
+    if (!grown) return 0;
+    *buf = grown;
+    *cap = len;
+    if (ghostty_grid_ref_hyperlink_uri(&ref, *buf, *cap, &len) != GHOSTTY_SUCCESS) return 0;
+  }
+  return len;
+}
+
+// Marks the cells of the screen that hold the link under the pointer. Returns true when the marks changed.
+static bool mark_link(Vt *vt) {
+  size_t count = (size_t)vt->cols * vt->rows;
+  if (count > vt->linked_cap) {
+    uint8_t *linked = realloc(vt->linked, count);
+    if (!linked) return false;
+    memset(linked, 0, count);
+    vt->linked = linked;
+    vt->linked_cap = count;
+  }
+  bool changed = false;
+  uint8_t *buf = NULL;
+  size_t cap = 0;
+  for (uint16_t y = 0; y < vt->rows; y++) {
+    GhosttyGridRef ref = {0};
+    GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_VIEWPORT};
+    point.value.coordinate.y = y;
+    bool links = false;
+    GhosttyRow row = 0;
+    if (vt->hover && ghostty_terminal_grid_ref(vt->terminal, point, &ref) == GHOSTTY_SUCCESS &&
+        ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS)
+      ghostty_row_get(row, GHOSTTY_ROW_DATA_HYPERLINK, &links);
+    for (uint16_t x = 0; x < vt->cols; x++) {
+      uint8_t on = 0;
+      if (links) {
+        ref.x = x;
+        GhosttyCell cell = 0;
+        bool has = false;
+        size_t len = 0;
+        if (ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS &&
+            ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &has) == GHOSTTY_SUCCESS && has) {
+          if (ghostty_grid_ref_hyperlink_uri(&ref, buf, cap, &len) == GHOSTTY_OUT_OF_SPACE) {
+            uint8_t *grown = realloc(buf, len);
+            if (grown) buf = grown, cap = len;
+            ghostty_grid_ref_hyperlink_uri(&ref, buf, cap, &len);
+          }
+          on = len == vt->hover_len && buf && !memcmp(buf, vt->hover, len);
+        }
+      }
+      uint8_t *mark = vt->linked + (size_t)y * vt->cols + x;
+      changed |= *mark != on;
+      *mark = on;
+    }
+  }
+  free(buf);
+  return changed;
+}
+
 // A pointer event at a position in cell pixels, from the top left of the grid. kind: 0 press, 1 release,
-// 2 move. button: 1 left, 2 right, 3 middle, or 0. Returns true if the program got the event.
-bool vt_mouse(Vt *vt, uint32_t kind, uint32_t button, uint32_t mods, double x, double y, bool held,
-              uint64_t time) {
+// 2 move. button: 1 left, 2 right, 3 middle, or 0. Returns bit 0 when the program got the event, and bit 1
+// when the link under the pointer changed.
+uint32_t vt_mouse(Vt *vt, uint32_t kind, uint32_t button, uint32_t mods, double x, double y, bool held,
+                  uint64_t time) {
   if (tracking(vt, mods)) {
     static const GhosttyMouseAction actions[3] = {GHOSTTY_MOUSE_ACTION_PRESS, GHOSTTY_MOUSE_ACTION_RELEASE,
                                                   GHOSTTY_MOUSE_ACTION_MOTION};
     report_mouse(vt, actions[kind], button, mods, x, y, held);
-    return true;
+    return 1;
   }
-  if (button != 1 && !(kind == 2 && held)) return false;
+  uint32_t bits = 0;
+  if (!held || kind == 0) {
+    bool inside = x >= 0 && y >= 0 && x < (double)vt->cols * vt->cell_w && y < (double)vt->rows * vt->cell_h;
+    GhosttyPoint at = {.tag = GHOSTTY_POINT_TAG_VIEWPORT};
+    at.value.coordinate.x = inside ? x / vt->cell_w : 0;
+    at.value.coordinate.y = inside ? y / vt->cell_h : 0;
+    uint8_t *link = NULL;
+    size_t cap = 0, len = inside ? link_at(vt, at, &link, &cap) : 0;
+    if (len != vt->hover_len || (len && memcmp(link, vt->hover, len))) {
+      free(vt->hover);
+      vt->hover = len ? link : NULL;
+      vt->hover_len = len;
+      link = NULL;
+      mark_link(vt);
+      atomic_store_explicit(&vt->full, true, memory_order_release);
+      bits = 2;
+    }
+    free(link);
+    if (kind == 0 && button == 1) {
+      free(vt->pressed);
+      vt->pressed = NULL;
+      vt->pressed_len = 0;
+      if (vt->hover_len && (vt->pressed = malloc(vt->hover_len))) {
+        memcpy(vt->pressed, vt->hover, vt->hover_len);
+        vt->pressed_len = vt->hover_len;
+      }
+    }
+  }
+  if (kind == 1 && button == 1 && vt->pressed) {
+    GhosttySelection selection = {0};
+    // A click, not a drag that selects text.
+    if (vt->pressed_len == vt->hover_len && !memcmp(vt->pressed, vt->hover, vt->hover_len) &&
+        ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) != GHOSTTY_SUCCESS)
+      vt->host.event(vt->host.user, 8, vt->pressed, vt->pressed_len);
+    free(vt->pressed);
+    vt->pressed = NULL;
+    vt->pressed_len = 0;
+  }
+  if (button != 1 && !(kind == 2 && held)) return bits;
   double max_x = (double)vt->cols * vt->cell_w - 1, max_y = (double)vt->rows * vt->cell_h - 1;
   double in_x = x < 0 ? 0 : x > max_x ? max_x : x, in_y = y < 0 ? 0 : y > max_y ? max_y : y;
   GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_VIEWPORT};
@@ -530,7 +646,7 @@ bool vt_mouse(Vt *vt, uint32_t kind, uint32_t button, uint32_t mods, double x, d
     }
   }
   if (result == GHOSTTY_SUCCESS) ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
-  return false;
+  return bits;
 }
 
 // Scrolls by rows: down when positive. The program gets the wheel when it tracks the mouse, and arrow keys
@@ -556,6 +672,68 @@ void vt_wheel(Vt *vt, int32_t rows, uint32_t mods, double x, double y) {
     return;
   }
   vt_scroll(vt, 2, rows);
+}
+
+// Selects from cell `from` to cell `to`, both included, as x and y from the top of the scrollback, and
+// scrolls the selection into view.
+void vt_select_cells(Vt *vt, const uint32_t *from, const uint32_t *to) {
+  GhosttySelection selection = {0};
+  GhosttyPoint start = {.tag = GHOSTTY_POINT_TAG_SCREEN}, end = start;
+  start.value.coordinate.x = from[0], start.value.coordinate.y = from[1];
+  end.value.coordinate.x = to[0], end.value.coordinate.y = to[1];
+  if (ghostty_terminal_grid_ref(vt->terminal, start, &selection.start) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_grid_ref(vt->terminal, end, &selection.end) != GHOSTTY_SUCCESS)
+    return;
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
+  GhosttyTerminalScrollbar bar = {0};
+  ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+  if (from[1] < bar.offset || to[1] >= bar.offset + bar.len)
+    vt_scroll(vt, 3, from[1] > bar.len / 2 ? from[1] - bar.len / 2 : 0);
+}
+
+// Reads row `y` of the screen, from the top of the scrollback. It writes the codepoints of the row and the
+// column of each, `cap` at most, and their count to `len`. An empty cell is a space, and the spacer of a
+// wide cell has none. Returns -1 past the last row, or else bit 0 when the row wraps into the next one and
+// bit 1 when a shell prompt starts on it.
+int32_t vt_row(Vt *vt, uint32_t y, uint32_t *points, uint16_t *cols, size_t cap, size_t *len) {
+  GhosttyGridRef ref = {0};
+  GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_SCREEN};
+  point.value.coordinate.y = y;
+  GhosttyRow row = 0;
+  *len = 0;
+  if (ghostty_terminal_grid_ref(vt->terminal, point, &ref) != GHOSTTY_SUCCESS ||
+      ghostty_grid_ref_row(&ref, &row) != GHOSTTY_SUCCESS)
+    return -1;
+  bool wrap = false, graphemes = false;
+  GhosttyRowSemanticPrompt prompt = GHOSTTY_ROW_SEMANTIC_NONE;
+  ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrap);
+  ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &prompt);
+  ghostty_row_get(row, GHOSTTY_ROW_DATA_GRAPHEME, &graphemes);
+  for (uint16_t x = 0; points && x < vt->cols && *len < cap; x++) {
+    ref.x = x;
+    GhosttyCell cell = 0;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    uint32_t code = 0;
+    if (ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS) break;
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+    if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+    size_t count = 0;
+    if (graphemes && ghostty_grid_ref_graphemes(&ref, points + *len, cap - *len, &count) == GHOSTTY_SUCCESS &&
+        count) {
+      for (size_t i = 0; i < count; i++) cols[*len + i] = x;
+      *len += count;
+      continue;
+    }
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &code);
+    points[*len] = code ? code : ' ';
+    cols[(*len)++] = x;
+  }
+  return (wrap ? 1 : 0) | (prompt == GHOSTTY_ROW_SEMANTIC_PROMPT ? 2 : 0);
+}
+
+// Sets the most bytes that the scrollback keeps.
+void vt_scrollback(Vt *vt, size_t bytes) {
+  ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &bytes);
 }
 
 void vt_select(Vt *vt, bool all) {
@@ -629,6 +807,8 @@ void vt_frame_begin(Vt *vt, uint64_t now) {
   GhosttyTerminalScrollbar bar = {0};
   ghostty_terminal_get(vt->terminal, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
   vt->scroll[0] = bar.total, vt->scroll[1] = bar.offset, vt->scroll[2] = bar.len;
+  // Output and scrolling move the link under the pointer.
+  if (vt->hover && mark_link(vt)) atomic_store_explicit(&vt->full, true, memory_order_release);
   ghostty_render_state_begin_update(vt->render, vt->terminal);
 }
 
@@ -775,6 +955,10 @@ bool vt_frame_end(Vt *vt, VtFrame *frame) {
       if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD)
         cell->flags |= 1 << 12;
       if (selected && x >= selection.start_x && x <= selection.end_x) cell->flags |= 1 << 13;
+      // The link under the pointer has a single underline.
+      size_t mark = (size_t)y * vt->cols + x;
+      if (vt->hover && y < vt->rows && x < vt->cols && mark < vt->linked_cap && vt->linked[mark])
+        cell->flags |= 1 << 8;
       uint32_t points[16];
       GhosttyCodepointBuffer text = {points, 16, 0};
       ghostty_render_state_row_cells_get(vt->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,

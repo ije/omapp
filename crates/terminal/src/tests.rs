@@ -88,6 +88,12 @@ impl Test {
     (frame, rows)
   }
 
+  fn rows(&self, text: bool) -> String {
+    let mut out = Vec::new();
+    unsafe { omapp_terminal_rows(self.0, text, (&raw mut out).cast(), alloc) };
+    String::from_utf8(out).unwrap()
+  }
+
   fn key(&self, name: &str, mods: u32, text: &str) -> bool {
     unsafe {
       omapp_terminal_key(
@@ -300,7 +306,7 @@ fn the_mouse_selects_text_or_goes_to_the_program() {
   test.feed("hello world\r\nsecond line");
   unsafe { omapp_terminal_resize(test.0, 20, 4, 10, 20) };
   let mouse = |kind, button, x: f64, y: f64, held| unsafe {
-    omapp_terminal_mouse(test.0, kind, button, 0, x, y, held)
+    omapp_terminal_mouse(test.0, kind, button, 0, x, y, held) & 1 != 0
   };
   assert!(!mouse(0, 1, 2., 8., true));
   assert!(!mouse(2, 0, 46., 8., true));
@@ -728,4 +734,72 @@ fn only_output_of_the_program_marks_a_session_to_poll() {
   test.wait(&mut || woken());
   test.wait(&mut || test.poll().contains("exit"));
   assert!(!woken());
+}
+
+#[test]
+fn links_underline_under_the_pointer_and_a_click_reports_them() {
+  let test = Test::new(20, 2);
+  test.feed("\x1b]8;;https://a.test/\x1b\\link\x1b]8;;\x1b\\ plain");
+  unsafe { omapp_terminal_resize(test.0, 20, 2, 10, 20) };
+  let mouse = |kind, button, x: f64, held| unsafe {
+    omapp_terminal_mouse(test.0, kind, button, 0, x, 10., held)
+  };
+  let underlined = |test: &Test| {
+    let (_, rows) = test.frame();
+    rows[0].1[..6]
+      .iter()
+      .map(|cell| cell.flags & 7 << 8 != 0)
+      .collect::<Vec<_>>()
+  };
+  test.frame();
+  assert_eq!(mouse(2, 0, 15., false), 2);
+  assert_eq!(underlined(&test), [true, true, true, true, false, false]);
+  assert_eq!(mouse(2, 0, 25., false), 0);
+  // A click gives the link to the app, and a drag selects text.
+  mouse(0, 1, 15., true);
+  mouse(1, 1, 15., false);
+  assert_eq!(test.poll(), r#"[["link","https://a.test/"]]"#);
+  mouse(0, 1, 5., true);
+  mouse(2, 0, 25., true);
+  mouse(1, 1, 25., false);
+  assert_eq!(test.poll(), "[]");
+  assert_eq!(test.text(true).unwrap(), "li");
+  assert_eq!(mouse(2, 0, 75., false), 2);
+  assert_eq!(underlined(&test), [false; 6]);
+}
+
+#[test]
+fn rows_have_the_lines_and_the_prompts() {
+  let test = Test::new(6, 3);
+  test.feed(
+    "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07abcdefgh\r\n日本 x\r\n\x1b]133;A\x07$ ",
+  );
+  assert_eq!(
+    test.rows(true),
+    r#"{"cols":6,"prompts":[0,4],"lines":[[0,"$ ls"],[1,"abcdefgh"],[3,"日本 x",[0,2,4,5]],[4,"$"]]}"#
+  );
+  assert_eq!(test.rows(false), r#"{"cols":6,"prompts":[0,4],"lines":[]}"#);
+  let top = |test: &Test| char::from_u32(test.frame().1[0].1[0].ch).unwrap();
+  test.frame();
+  unsafe { omapp_terminal_control(test.0, SCROLL_PROMPTS, -1.) };
+  assert_eq!(top(&test), '$');
+  // A selection of cells scrolls into view.
+  unsafe { omapp_terminal_control(test.0, SCROLL_BOTTOM, 0.) };
+  unsafe { omapp_terminal_select(test.0, [2, 1, 4, 1].as_ptr()) };
+  assert_eq!(test.text(true).unwrap(), "cde");
+  assert!(
+    test.info().contains(r#""total":5,"offset":0"#),
+    "{}",
+    test.info()
+  );
+}
+
+#[test]
+fn the_scrollback_size_is_an_option() {
+  let test = Test::new(10, 2);
+  unsafe { omapp_terminal_control(test.0, SCROLLBACK, 0.) };
+  for row in 1..=5000 {
+    test.feed(&format!("{row}\r\n"));
+  }
+  assert!(test.info().contains(r#""total":2,"#), "{}", test.info());
 }

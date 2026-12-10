@@ -63,8 +63,24 @@ interface TerminalSessionEventMap {
   bell: Event
   /** `programStatus` changed. */
   statuschange: Event
-  /** The session ended: `close()` was called, or its element left the document. */
+  /** The program copied text with OSC 52. The clipboard does not change unless the app writes the text. */
+  copy: Event & { readonly text: string }
+  /** A click on a link of the program (OSC 8). Nothing opens unless the app opens the URL. */
+  link: Event & { readonly url: string }
+  /** The input queue of the program is full, so input was not sent. */
+  error: Event & { readonly message: string }
+  /** The session ended: `close()` was called. */
   close: Event
+}
+
+/** A match of `find()`. Columns and rows count from 0, and rows from the top of the scrollback. */
+interface TerminalMatch {
+  readonly start: { readonly x: number; readonly y: number }
+  /** The last cell of the match. */
+  readonly end: { readonly x: number; readonly y: number }
+  /** The index of the match in all matches, from the top of the scrollback. */
+  readonly index: number
+  readonly count: number
 }
 
 /**
@@ -117,6 +133,18 @@ interface TerminalSession extends EventTarget {
   scrollToBottom(): void
   /** Scrolls down by rows, or up when `count` is negative. */
   scrollLines(count: number): void
+  /** Scrolls so that a row, counted from the top of the scrollback, is the first row of the screen. */
+  scrollToRow(row: number): void
+  /** The rows where a shell prompt starts, from the top of the scrollback. The shell must mark its prompts with OSC 133. */
+  readonly prompts: readonly number[]
+  /** Scrolls to the prompt `count` prompts down, or up when it is negative. The default is the prompt above. */
+  scrollToPrompt(count?: number): void
+  /**
+   * Searches the screen and the scrollback, selects the next match after the last one, or the one before it
+   * with `backwards`, and scrolls to it. The search goes around at the end. A new search can match at the
+   * start of the last match. Returns `null` and clears the selection when nothing matches.
+   */
+  find(text: string, options?: { caseSensitive?: boolean; regex?: boolean; backwards?: boolean }): TerminalMatch | null
   /** Ends the program and the session. */
   close(): void
   addEventListener<K extends keyof TerminalSessionEventMap>(type: K, listener: (this: TerminalSession, event: TerminalSessionEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void
@@ -132,7 +160,7 @@ interface TerminalSession extends EventTarget {
 interface HTMLTerminalElement extends HTMLElement {
   /**
    * The session that the element shows. Without one, the element is an empty box. A session shows in one
-   * element, and it ends when its element leaves the document.
+   * element, and it stays open when its element leaves the document.
    */
   session: TerminalSession | null
 }

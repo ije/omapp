@@ -104,7 +104,7 @@ struct Library {
   ) -> i64,
   write: unsafe extern "C" fn(Raw, u32, *const u8, usize),
   key: unsafe extern "C" fn(Raw, u32, *const u8, usize, u32, *const u8, usize) -> bool,
-  mouse: unsafe extern "C" fn(Raw, u32, u32, u32, f64, f64, bool) -> bool,
+  mouse: unsafe extern "C" fn(Raw, u32, u32, u32, f64, f64, bool) -> u32,
   wheel: unsafe extern "C" fn(Raw, i32, u32, f64, f64),
   control: unsafe extern "C" fn(Raw, u32, f64),
   resize: unsafe extern "C" fn(Raw, u16, u16, u32, u32),
@@ -113,6 +113,8 @@ struct Library {
   woken: unsafe extern "C" fn(Raw) -> bool,
   info: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
   text: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc) -> bool,
+  rows: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
+  select: unsafe extern "C" fn(Raw, *const u32),
   frame: unsafe extern "C" fn(Raw, *mut Frame) -> bool,
   image: unsafe extern "C" fn(Raw, u32, u64, *mut u32, *mut c_void, Alloc) -> bool,
 }
@@ -150,6 +152,8 @@ fn load() -> Result<Library> {
       woken: *library.get(b"omapp_terminal_woken\0")?,
       info: *library.get(b"omapp_terminal_info\0")?,
       text: *library.get(b"omapp_terminal_text\0")?,
+      rows: *library.get(b"omapp_terminal_rows\0")?,
+      select: *library.get(b"omapp_terminal_select\0")?,
       frame: *library.get(b"omapp_terminal_frame\0")?,
       image: *library.get(b"omapp_terminal_image\0")?,
     })
@@ -159,6 +163,7 @@ fn load() -> Result<Library> {
 pub(crate) const FOCUS: u32 = 0;
 pub(crate) const SCROLL_ROW: u32 = 8;
 pub(crate) const KILL: u32 = 7;
+pub(crate) const SCROLLBACK: u32 = 9;
 
 pub(crate) struct Terminal {
   raw: NonNull<c_void>,
@@ -333,7 +338,7 @@ impl Terminal {
     x: f64,
     y: f64,
     any: bool,
-  ) -> bool {
+  ) -> u32 {
     let [x, y] = self.at(x, y);
     self.touched = true;
     unsafe { (self.library.mouse)(self.raw.as_ptr(), action, button, mods, x, y, any) }
@@ -358,6 +363,20 @@ impl Terminal {
     let (found, text) =
       self.json(|library, raw, output| unsafe { (library.text)(raw, selected, output, alloc) });
     found.then(|| String::from_utf8_lossy(&text).into_owned())
+  }
+
+  /// The rows with the scrollback: `cols`, `prompts`, and with `text` the `lines`.
+  pub(crate) fn rows(&mut self, text: bool) -> Result<Value> {
+    let (_, json) = self.json(|library, raw, output| unsafe {
+      (library.rows)(raw, text, output, alloc);
+      true
+    });
+    Ok(serde_json::from_slice(&json)?)
+  }
+
+  /// Selects from one cell to another, both included, as columns and rows from the top of the scrollback.
+  pub(crate) fn select(&mut self, cells: [u32; 4]) {
+    unsafe { (self.library.select)(self.raw.as_ptr(), cells.as_ptr()) };
   }
 
   /// Events for the scripts, from this side and from the library. Returns whether the screen changed.

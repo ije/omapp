@@ -123,7 +123,8 @@ const terminalMouse = (session, kind, button, data) =>
     data.clientY,
     !!(data.buttons & 1)
   );
-let terminalDrag = null;
+let terminalDrag = null,
+  terminalHover = null;
 class HTMLTerminalElement extends HTMLElement {
   _preedit = '';
   get session() {

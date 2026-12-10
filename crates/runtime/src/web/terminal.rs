@@ -1,6 +1,6 @@
 //! The operations of terminal sessions for page and preload scripts.
 
-use crate::render::media::terminal::{KILL, Terminal};
+use crate::render::media::terminal::{KILL, SCROLLBACK, Terminal};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
@@ -79,6 +79,13 @@ pub(crate) fn call(
   match op {
     "create" => {
       let mut terminal = Terminal::new()?;
+      if let Some(bytes) = args[2].get("scrollback").filter(|bytes| !bytes.is_null()) {
+        let bytes = bytes.as_f64().filter(|bytes| *bytes >= 0.);
+        terminal.control(
+          SCROLLBACK,
+          bytes.context("scrollback must be a byte count")?,
+        );
+      }
       if args[0] != true {
         let (argv, shell, env, cwd) = program()?;
         terminal.spawn(&argv, shell, &env, cwd)?;
@@ -116,7 +123,7 @@ pub(crate) fn call(
   let terminal = terminal.context("The terminal session is closed")?;
   // Reads draw no frame, and neither does a pointer that only moves above the terminal.
   page.dirty |=
-    !matches!(op, "info" | "text") && !(op == "mouse" && args[1] == 2 && args[6] != true);
+    !matches!(op, "info" | "text" | "rows") && !(op == "mouse" && args[1] == 2 && args[6] != true);
   match op {
     "spawn" => {
       let (argv, shell, env, cwd) = program()?;
@@ -134,14 +141,17 @@ pub(crate) fn call(
       )));
     }
     "mouse" => {
-      return Ok(json!(terminal.mouse(
+      let result = terminal.mouse(
         number(1) as u32,
         number(2) as u32,
         number(3) as u32,
         number(4),
         number(5),
         args[6].as_bool().unwrap_or(false),
-      )));
+      );
+      // The link under the pointer changed its underline.
+      page.dirty |= result & 2 != 0;
+      return Ok(json!(result & 1 != 0));
     }
     "control" => {
       let op = number(1) as u32;
@@ -159,6 +169,8 @@ pub(crate) fn call(
     }
     "info" => return terminal.info(args[1] == true),
     "text" => return Ok(json!(terminal.text(args[1].as_bool().unwrap_or(false)))),
+    "rows" => return terminal.rows(args[1] == true),
+    "select" => terminal.select([1, 2, 3, 4].map(|index| number(index) as u32)),
     "preedit" => terminal.set_preedit(args[1].as_str().unwrap_or("")),
     _ => bail!("Unknown terminal operation: {op}"),
   }

@@ -244,9 +244,11 @@
   const sessions = new Map();
   let adopted = 0, sessionId;
   const terminalBytes = data => typeof data === 'string' ? data : new Uint8Array(ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data);
-  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env && Object.fromEntries(Object.entries(options.env).map(([key, value]) => [key, value ?? null])) }];
+  const terminalProgram = (command, options) => [command === null || command === undefined ? null : Array.isArray(command) ? command.map(String) : String(command), { cwd: options?.cwd === undefined ? undefined : String(options.cwd), env: options?.env && Object.fromEntries(Object.entries(options.env).map(([key, value]) => [key, value ?? null])), scrollback: options?.scrollback === undefined ? undefined : Number(options.scrollback) }];
   class Session extends EventTarget {
     #id;
+    // The start of the last match of `find`, and its search.
+    #found = null;
     // 0 for a closed session.
     static { sessionId = value => typeof value === 'object' && value !== null && #id in value ? sessions.get(value.#id) === value ? value.#id : 0 : undefined; }
     // The native side rejects a new session in a page. Only `adopt` makes the object of a session that exists.
@@ -276,6 +278,33 @@
     scrollToTop() { this.#control(1); }
     scrollToBottom() { this.#control(2); }
     scrollLines(count) { this.#control(3, Math.trunc(count) || 0); }
+    scrollToRow(row) { this.#control(8, Math.max(0, Math.trunc(row) || 0)); }
+    scrollToPrompt(count = -1) { this.#control(10, Math.trunc(count) || 0); }
+    get prompts() { return call('terminal.rows', this.#id, false).prompts; }
+    // Selects the next match after the last one, or the one before it with `backwards`, and scrolls to it.
+    find(text, { caseSensitive = false, regex = false, backwards = false } = {}) {
+      text = String(text);
+      const search = `${+!!caseSensitive}${+!!regex}${text}`, last = this.#found, matches = [];
+      this.#found = null;
+      if (text) {
+        const pattern = new RegExp(regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
+        const { cols, lines } = call('terminal.rows', this.#id, true);
+        for (const [row, line, cells] of lines) for (const match of line.matchAll(pattern)) {
+          if (!match[0]) continue;
+          const at = index => { const cell = cells ? cells[index] : index; return { x: cell % cols, y: row + Math.floor(cell / cols) }; };
+          matches.push({ start: at(match.index), end: at(match.index + match[0].length - 1) });
+        }
+      }
+      if (!matches.length) { this.#control(5); return null; }
+      // A new search can match at the start of the last match, and the same search goes past it.
+      const order = match => match.start.y - last.y || match.start.x - last.x, same = last?.search === search;
+      let index = !last ? (backwards ? matches.length - 1 : 0) : backwards ? matches.findLastIndex(match => order(match) < 0 || (!same && order(match) === 0)) : matches.findIndex(match => order(match) > 0 || (!same && order(match) === 0));
+      if (index < 0) index = backwards ? matches.length - 1 : 0;
+      const { start, end } = matches[index];
+      call('terminal.select', this.#id, start.x, start.y, end.x, end.y);
+      this.#found = { ...start, search };
+      return { start, end, index, count: matches.length };
+    }
     close() { if (!sessionId(this)) return; sessions.delete(this.#id); call('terminal.close', this.#id); this.dispatchEvent(new Event('close')); }
   }
   const adopt = id => sessions.get(id) ?? (call('terminal.open', id) ? (adopted = id, new Session()) : null);
@@ -286,7 +315,7 @@
       const session = sessions.get(id);
       if (!session) return;
       if (kind === 'close') sessions.delete(id);
-      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'copy' ? { text: values[0] } : kind === 'error' ? { message: values[0] } : null));
+      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0] } : kind === 'error' ? { message: values[0] } : null));
     });
   };
   const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);

@@ -963,7 +963,12 @@ const nativeEvent = (name, ids, data) => {
         data
       );
     if (name === 'pointerup' && !data.buttons) terminalDrag = null;
-  } else if (name === 'pointermove' && terminalOf(element)) terminalMouse(terminalOf(element), 2, 0, data);
+  } else if (name === 'pointermove') {
+    // The terminal that the pointer leaves takes away the underline of its link.
+    if (terminalHover !== element && terminalOf(terminalHover)) terminalMouse(terminalOf(terminalHover), 2, 0, data);
+    terminalHover = terminalOf(element) ? element : null;
+    if (terminalHover) terminalMouse(terminalOf(element), 2, 0, data);
+  }
   const target = element ?? sliding?.[0] ?? (selectionDrag ? selectionDrag.host : null),
     button = data.button ?? 0,
     init = mouseInit(data, name === 'pointermove' ? { button: -1, detail: 0 } : { detail: 0 });

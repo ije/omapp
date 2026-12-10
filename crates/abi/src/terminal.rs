@@ -4,7 +4,7 @@ use core::ffi::c_void;
 mod records;
 pub use records::{Cell, Frame, Placement};
 
-pub const ABI: u32 = 5;
+pub const ABI: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
