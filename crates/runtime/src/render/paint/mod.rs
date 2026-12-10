@@ -81,6 +81,58 @@ impl Hooks for Turned {
   }
 }
 
+// A scale from the top left corner of the box, like the view box of an SVG gives the HTML in it.
+pub(crate) struct Scaled([f32; 2], Cell<crate::css::value::transform::Matrix>);
+
+impl Scaled {
+  pub(crate) fn new(scale: [f32; 2]) -> Self {
+    Self(scale, Cell::new(crate::css::value::transform::IDENTITY))
+  }
+}
+
+impl Hooks for Scaled {
+  fn cached(&self) -> bool {
+    true
+  }
+
+  fn shifts(&self) -> bool {
+    true
+  }
+
+  fn volatile(&self) -> bool {
+    false
+  }
+
+  fn kept(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
+    self.prepaint(cx, inner)
+  }
+
+  fn skippable(&self) -> bool {
+    true
+  }
+
+  fn paint_reach(&self, reach: Rect<Pixels>) -> Option<Rect<Pixels>> {
+    super::effects::transform::bounds(&self.1.get(), reach)
+  }
+
+  fn prepaint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
+    let [x, y] = [cx.bounds.origin.x, cx.bounds.origin.y].map(f32::from);
+    let mut m = crate::css::value::transform::IDENTITY;
+    [m[0], m[5]] = self.0;
+    [m[12], m[13]] = [x * (1. - self.0[0]), y * (1. - self.0[1])];
+    self.1.set(m);
+    cx.window.with_keyed_hit_transform(m, None, inner);
+  }
+
+  fn paint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
+    let effect = renderer::PaintEffect {
+      transform: Some(self.1.get()),
+      ..Default::default()
+    };
+    cx.window.with_effect(effect, inner);
+  }
+}
+
 // The box of a turned grid in its frame, whose hooks are on the frame: it gives the page its used tracks.
 pub(crate) struct TurnedGrid(pub(crate) Rc<super::ViewState>, pub(crate) usize);
 

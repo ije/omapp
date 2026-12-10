@@ -74,7 +74,8 @@ details[open]:not(:has(>summary))::before{list-style-type:disclosure-open}
 button,input,select,textarea{margin:0;font-family:Arial;font-size:13.333333px;font-weight:normal;font-style:normal;line-height:normal;letter-spacing:normal;word-spacing:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;color:light-dark(#000,#fff)}
 button,select,meter,progress{user-select:none}
 label,button,select,input[type=button i],input[type=submit i],input[type=reset i],input[type=checkbox i],input[type=radio i],input[type=range i],input[type=color i],input[type=file i]{cursor:default}
-svg:not(:root){overflow:hidden}
+svg:not(:root),foreignObject{overflow:hidden}
+foreignObject{display:block}
 input{padding:1px 2px;border:2px inset light-dark(#767676,#858585);background-color:light-dark(#fff,#3b3b3b)}
 textarea{font-family:monospace;padding:2px;overflow:auto;resize:both;border:1px solid light-dark(#767676,#858585);background-color:light-dark(#fff,#3b3b3b)}
 select{border:1px solid light-dark(#767676,#858585);background-color:light-dark(#fff,#3b3b3b);box-sizing:border-box;white-space:pre}

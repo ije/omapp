@@ -307,7 +307,7 @@ pub(super) fn detect(
             .any(|prop| style.get(prop).is_some_and(|value| value.contains('%')))
           || node.tag == "svg"
           && (free(Prop::WIDTH, "width") && free(Prop::HEIGHT, "height")
-            || [Prop::WIDTH, Prop::HEIGHT]
+            || [Prop::WIDTH, Prop::HEIGHT, Prop::MIN_WIDTH, Prop::MAX_WIDTH]
               .into_iter()
               .any(|prop| style.get(prop).is_some_and(|value| value.contains('%'))))
           || node.tag == "video"

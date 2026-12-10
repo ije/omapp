@@ -1251,6 +1251,72 @@ fn inline_svgs_with_visible_overflow_paint_outside_their_box_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn svg_foreign_objects_lay_out_their_html_over_the_drawing_like_chrome() {
+  // HTML in a `<foreignObject>` in translated groups of an SVG that its view box scales by 2.
+  let page = "<body style='margin:0;background:white'><svg width=300 height=200 viewBox='0 0 150 100' style='display:block'>\
+        <rect width=150 height=100 fill='#eee'/><g id=g transform='translate(20, 10)'><g transform='translate(5, 5)'>\
+        <foreignObject id=fo x=2 y=3 width=60 height=24><div id=d xmlns='http://www.w3.org/1999/xhtml' \
+        style='display:table-cell;white-space:nowrap;font:16px Helvetica;line-height:1.5;background:#00f;color:#fff'>\
+        <span id=sp>Start</span></div></foreignObject></g></g></svg></body>";
+  // The shape of a Mermaid flowchart with HTML labels, in an SVG with a maximum width.
+  let label = |x: f32, y: f32, width: f32, id: &str, text: &str, class: &str| {
+    format!(
+      "<g transform='translate({x}, {y})'><g class=label transform='translate({}, -12)'><rect/><foreignObject width={width} height=24>\
+       <div xmlns='http://www.w3.org/1999/xhtml' style='display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; \
+       text-align: center;'><span class={class}><p id={id}>{text}</p></span></div></foreignObject></g></g>",
+      -width / 2.
+    )
+  };
+  let mermaid = format!(
+    "<body style='margin:0;background:white'><svg id=m width='100%' xmlns='http://www.w3.org/2000/svg' style='max-width: 138.5px;' \
+     viewBox='-8 -8 138.5 216'><style>#m{{font-family:'trebuchet ms',verdana,arial,sans-serif;font-size:16px;fill:#333}}\
+     #m .label{{color:#333}}#m .node rect{{fill:#ECECFF;stroke:#9370DB;stroke-width:1px}}#m p{{margin:0}}\
+     #m .edgeLabel{{background-color:rgba(232,232,232,0.8);text-align:center}}</style><g class=root>\
+     <path d='M61.25,54L61.25,146' style='stroke:#333;fill:none'/><g class=edgeLabels>{}</g><g class=nodes>\
+     <g class=node transform='translate(61.25, 27)'><rect x=-61.25 y=-27 width=122.5 height=54/></g>{}\
+     <g class=node transform='translate(61.25, 173)'><rect x=-48 y=-27 width=96 height=54/></g>{}</g></g></svg></body>",
+    label(61.25, 100., 27., "e", "yes", "edgeLabel"),
+    label(61.25, 27., 62.5, "a", "Christmas", "nodeLabel"),
+    label(61.25, 173., 36., "b", "Shop", "nodeLabel"),
+  );
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            const rect = id => run(`(b => [b.x, b.y, b.width, b.height].map(v => Math.round(v)).join())(document.getElementById('${{id}}').getBoundingClientRect())`);
+            const hit = (x, y) => run(`document.elementFromPoint(${{x}}, ${{y}}).id`);
+            console.log('RECTS ' + [await rect('fo'), await rect('d'), await hit(60, 40), await hit(160, 80)].join(' '));
+            console.log('PIXELS ' + [await pixel(56, 38), await pixel(160, 80)].join(' '));
+            await step('move', () => run(`document.getElementById('g').setAttribute('transform', 'translate(40, 30)')`));
+            console.log('MOVED ' + [await rect('d'), await pixel(96, 78), await pixel(56, 38)].join(' '));
+            await step('text', () => run(`document.getElementById('sp').textContent = 'S'`));
+            console.log('TEXT ' + await rect('d'));
+            await load('mermaid.html');
+            console.log('MERMAID ' + [await rect('m'), await rect('a'), await rect('b'), await rect('e')].join(' '));
+            "#
+    ),
+    &[("page.html", page), ("mermaid.html", &mermaid)],
+  );
+  // Numbers from Chrome: the label is a shrunk table cell, and the box of the `<foreignObject>` takes the pointer
+  // around it.
+  assert!(
+    text.contains("RECTS 54,36,120,48 54,36,68,48 d fo"),
+    "{text}"
+  );
+  assert!(text.contains("PIXELS 255,0,0 238,238,238"), "{text}");
+  assert!(
+    text.contains("MOVED 94,76,68,48 255,0,0 238,238,238"),
+    "{text}"
+  );
+  assert!(text.contains("TEXT 94,76,21,48"), "{text}");
+  assert!(
+    text.contains("MERMAID 0,0,139,216 38,23,70,24 51,169,34,24 56,96,23,24"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn plain_ranges_progress_bars_and_clipped_fields_paint_like_chrome() {
   let text = run_hidden(
     r#"await load('parts.html');

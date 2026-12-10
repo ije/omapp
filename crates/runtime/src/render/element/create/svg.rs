@@ -2,10 +2,10 @@ use super::super::Build;
 use super::super::svg::{SVG_SOURCE, SvgSource, svg_layer};
 use super::cx::Cx;
 use crate::css;
-use crate::css::properties::{Overflow, Prop};
+use crate::css::properties::{Display, Overflow, Prop};
 use crate::render::layout::size::dimension;
 use crate::style::{self};
-use renderer::{Child, px};
+use renderer::{Child, Rect, point, px, size};
 use std::{rc::Rc, sync::Arc};
 
 /// Writes the SVG source of an inline `<svg>` for its raster, and sizes its box.
@@ -51,6 +51,29 @@ pub(super) fn svg_box(
     ]
   };
   let border_box = style.get(Prop::BOX_SIZING) == Some("border-box");
+  // As in Chrome, min and max sizes limit a size before the ratio gives the other one.
+  let limit = |axis: usize, size: f32| {
+    let [min, max] = [
+      [Prop::MIN_WIDTH, Prop::MAX_WIDTH],
+      [Prop::MIN_HEIGHT, Prop::MAX_HEIGHT],
+    ][axis]
+      .map(|prop| {
+        style
+          .get(prop)
+          .filter(|value| axis == 0 || !value.contains('%'))
+          .and_then(|value| units.resolve(value, containing[axis]))
+          .map(|value| {
+            if border_box {
+              value - frame[axis]
+            } else {
+              value
+            }
+          })
+      });
+    size
+      .min(max.unwrap_or(f32::INFINITY))
+      .max(min.unwrap_or(0.))
+  };
   let [width, height] = [(Prop::WIDTH, "width"), (Prop::HEIGHT, "height")]
     .into_iter()
     .enumerate()
@@ -64,7 +87,7 @@ pub(super) fn svg_box(
           (node.attrs.get(attr).and_then(|v| dimension(v, false))).map(|v| v * units.font.zoom)
         }
       }
-      .map(|size| if border_box { size - frame[axis] } else { size })
+      .map(|size| limit(axis, if border_box { size - frame[axis] } else { size }))
     })
     .collect::<Vec<_>>()[..]
   else {
@@ -124,7 +147,7 @@ pub(super) fn svg_box(
       [height * ratio, height]
     }
     (None, None, Some(ratio)) => {
-      let width = available() - frame[0];
+      let width = limit(0, available() - frame[0]);
       [width, width / ratio]
     }
     _ => [
@@ -285,12 +308,101 @@ pub(super) fn svg_box(
     .overflow()
     .into_iter()
     .all(|axis| axis.is_none_or(|value| value == Overflow::Visible));
-  content_layers.push(svg_layer(
-    id,
-    true,
-    spill,
-    view.clone(),
-    units.edges(style, css::properties::PADDING, containing[0]),
-  ));
+  let padding = units.edges(style, css::properties::PADDING, containing[0]);
+  content_layers.push(svg_layer(id, true, spill, view.clone(), padding));
+  if fill {
+    return el;
+  }
+  // The HTML of a `<foreignObject>` lays out as boxes over the drawing, which resvg can't draw. Only translations
+  // and scales place them, as `[a, d, e, f]` from user units to the content box in CSS pixels.
+  let zoom = units.font.zoom;
+  let [vx, vy, vw, vh] = view_box
+    .as_deref()
+    .map_or([0., 0., inner_width, inner_height], |parts| {
+      [parts[0], parts[1], parts[2], parts[3]]
+    });
+  let [mut a, mut d] = [inner_width / vw, inner_height / vh];
+  let mut origin = [0.; 2];
+  let aspect = node
+    .attrs
+    .get("preserveAspectRatio")
+    .map_or("", |v| v.trim());
+  if view_box.is_some() && !aspect.starts_with("none") {
+    let scale = match aspect.ends_with("slice") {
+      true => a.max(d),
+      false => a.min(d),
+    };
+    let align = |min, max| match () {
+      _ if aspect.contains(min) => 0.,
+      _ if aspect.contains(max) => 1.,
+      _ => 0.5,
+    };
+    origin = [
+      (inner_width - vw * scale) * align("xMin", "xMax"),
+      (inner_height - vh * scale) * align("YMin", "YMax"),
+    ];
+    [a, d] = [scale; 2];
+  }
+  let bounds = Rect::new(point(px(0.), px(0.)), size(px(vw), px(vh)));
+  let mut pending: Vec<_> = (node.children.iter().rev())
+    .map(|&child| (child, [a, d, origin[0] - vx * a, origin[1] - vy * d]))
+    .collect();
+  while let Some((child, [a, d, e, f])) = pending.pop() {
+    let own = &styles.values[child];
+    if !matches!(doc.nodes[child].tag.as_str(), "g" | "a" | "foreignObject")
+      || own.display() == Some(Display::None)
+    {
+      continue;
+    }
+    let lengths = styles.lengths[child].unzoomed();
+    let m = css::value::transform::transform(own, &lengths, bounds, None)
+      .unwrap_or(css::value::transform::IDENTITY);
+    let moves = [m[0], m[1], m[4], m[5]] == [1., 0., 0., 1.];
+    if doc.nodes[child].tag != "foreignObject" {
+      let boxed = own
+        .get(Prop::TRANSFORM_BOX)
+        .is_some_and(|value| value != "view-box");
+      if m[1] != 0.
+        || m[4] != 0.
+        || m[0] <= 0.
+        || m[5] <= 0.
+        || [m[2], m[3], m[6], m[7], m[8], m[9], m[11]] != [0.; 7]
+        || boxed && !moves
+      {
+        continue;
+      }
+      let [a, d, e, f] = [a * m[0], d * m[5], e + a * m[12], f + d * m[13]];
+      pending.extend((doc.nodes[child].children.iter().rev()).map(|&kid| (kid, [a, d, e, f])));
+      continue;
+    }
+    let [x, y] = [(Prop::X, vw), (Prop::Y, vh)].map(|(prop, base)| {
+      own
+        .get(prop)
+        .and_then(|value| lengths.resolve(value, base))
+        .unwrap_or(0.)
+    });
+    // The box takes its own transform from CSS, around its corner, where SVG turns its user space.
+    if !moves && [x, y] != [0.; 2] {
+      continue;
+    }
+    let mut holder = renderer::node()
+      .absolute()
+      .left(px(padding[3] + e * zoom))
+      .top(px(padding[0] + f * zoom))
+      .pl(px(x * zoom))
+      .pt(px(y * zoom))
+      .flex()
+      .flex_col()
+      .child(super::super::element(
+        cx.build,
+        child,
+        [vw * zoom, vh * zoom],
+        cx.container,
+      ));
+    if [a, d] != [1.; 2] {
+      holder = holder.hooks(crate::render::paint::Scaled::new([a, d]));
+    }
+    content_layers.push(holder.into());
+  }
   el
 }

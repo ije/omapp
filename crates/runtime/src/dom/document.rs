@@ -604,6 +604,10 @@ impl Document {
       {
         pending.push((id, true, foreign));
       }
+      // The page lays out the HTML of a `<foreignObject>`, so an SVG raster leaves it out.
+      if svg.is_some() && node.tag == "foreignObject" {
+        continue;
+      }
       let inner = node.tag == "svg"
         || foreign && !matches!(node.tag.as_str(), "foreignObject" | "desc" | "title");
       pending.extend(
