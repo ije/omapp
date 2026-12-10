@@ -45,7 +45,9 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
         if (!this.push(data)) { this._pending = () => this.#write(chunk, flush, callback); return; }
       }
     }
-    _transform(chunk, _encoding, callback) { this.bytesWritten += chunk.length; this.#write(chunk, flushes.get(chunk) ?? this._defaultFlushFlag, callback); }
+    _read() { const pending = this._pending; this._pending = null; if (pending) pending(); else super._read(); }
+    // As in Node.js, a chunk is processed after the write call returns, so the stream works the same as with an async codec.
+    _transform(chunk, _encoding, callback) { this.bytesWritten += chunk.length; const flush = flushes.get(chunk) ?? this._defaultFlushFlag; process.nextTick(() => this.destroyed ? callback() : this.#write(chunk, flush, callback)); }
     _flush(callback) { this.#write(Buffer.alloc(0), this._finishFlushFlag, (error, data) => callback(error ?? (this.#inflate && !this.#ended ? Object.assign(new Error('unexpected end of file'), { code: 'Z_BUF_ERROR', errno: -5 }) : null), data)); }
     _destroy(error, callback) { if (this.#id !== null) { codecs.unregister(this); sync('zlib.free', this.#id); this.#id = null; } callback(error); }
     flush(kind = zlib.constants.Z_FULL_FLUSH, callback) {

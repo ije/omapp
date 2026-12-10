@@ -408,7 +408,7 @@ fn node_stream_helpers_match_node() {
         const euro=pulled([Buffer.from([0xe2]),Buffer.alloc(0),Buffer.from([0x82,0xac]),null]),flowed=[];euro.setEncoding('utf8');euro.on('data',chunk=>flowed.push(chunk));await new Promise(resolve=>euro.on('end',resolve));assert.deepStrictEqual(flowed,['\u20ac']);
         const waiting=pulled([Buffer.alloc(0),Buffer.from('x'),null]);let read='';waiting.on('readable',()=>{let chunk;while((chunk=waiting.read())!==null)read+=chunk;});await new Promise(resolve=>waiting.on('end',resolve));assert.strictEqual(read,'x');
         const codes=[],corked=new Writable({write(){}});corked.cork();corked.write('a',error=>codes.push(error?.code));corked.write('b',error=>codes.push(error?.code));corked.destroy();await sleep(5);assert.deepStrictEqual([codes,corked.writableLength],[['ERR_STREAM_DESTROYED','ERR_STREAM_DESTROYED'],0]);
-        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'ERR_STREAM_DESTROYED');
+        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'resolved');
         const numbers=()=>Readable.from([1,2,3,4,5]);
         assert.deepStrictEqual([await numbers().map(async x=>x*2).toArray(),await numbers().filter(x=>x%2).toArray(),await numbers().take(2).toArray(),await numbers().drop(3).toArray(),await numbers().reduce((a,b)=>a+b),await numbers().reduce((a,b)=>a+b,10)],[[2,4,6,8,10],[1,3,5],[1,2],[4,5],15,25]);
         const each=[];await numbers().forEach(x=>{each.push(x);});assert.deepStrictEqual(each,[1,2,3,4,5]);
@@ -2675,7 +2675,7 @@ fn node_unzip_waits_for_the_whole_header() {
             const unzip=zlib.createUnzip();unzip.write(packed.subarray(0,1));unzip.end(packed.subarray(1));
             assert.strictEqual(await stream.consumers.text(unzip),'split header');
         }
-        const reset=zlib.createUnzip(),packed=zlib.gzipSync('after reset');reset.write(packed.subarray(0,1));reset.reset();reset.end(packed);
+        const reset=zlib.createUnzip(),packed=zlib.gzipSync('after reset');await new Promise(done=>reset.write(packed.subarray(0,1),done));reset.reset();reset.end(packed);
         assert.strictEqual(await stream.consumers.text(reset),'after reset');
     "#,
   );

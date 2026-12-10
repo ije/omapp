@@ -483,7 +483,7 @@
   delete globalThis.__omappServe;
   node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec, each);
   delete globalThis.__omappNode;
-  const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder));
+  const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder, (fn, ...args) => process.nextTick(fn, ...args), inspect));
   const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each));
   let ioMade;
   const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, inspect, codec }));
