@@ -561,6 +561,8 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     NSString *op = OmappString(operation);
     id args = OmappValue(argumentsJSON);
     id result = [NSNull null];
+    // The height of a standard title bar, which the main script reads before the native window exists.
+    if ([op isEqualToString:@"window.titleBar"]) return strdup(OmappJSON(@{ @"value": @(400 - NSHeight([NSWindow contentRectForFrameRect:NSMakeRect(0, 0, 400, 400) styleMask:NSWindowStyleMaskTitled])) }).UTF8String);
     if (![NSThread isMainThread]) return strdup("{\"error\":\"Native desktop APIs require the main thread\"}");
     if (([op hasPrefix:@"dialog."] || [op hasPrefix:@"menu."] || [op hasPrefix:@"shortcut."] || [op hasPrefix:@"tray."]) && !NSApp) return strdup("{\"error\":\"This operation requires a native app on the main thread\"}");
     if ([op isEqualToString:@"poll"]) {

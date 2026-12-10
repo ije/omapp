@@ -1018,6 +1018,7 @@
   const material = type => { if (!type) return null; if (!Object.hasOwn(materials, type)) throw new TypeError(`Invalid vibrancy type: ${type}`); return materials[type]; };
   const effectStates = ['followWindow', 'active', 'inactive'];
   const warned = new Set();
+  let titleBar;
   const windowOptions = new Set(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'x', 'y', 'useContentSize', 'center', 'resizable', 'movable', 'minimizable', 'maximizable', 'closable', 'alwaysOnTop', 'fullscreen', 'show', 'frame', 'transparent', 'hasShadow', 'focusable', 'modal', 'skipTaskbar', 'title', 'opacity', 'parent', 'vibrancy', 'visualEffectState', 'titleBarStyle', 'backgroundColor', 'trafficLightPosition']);
   const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners']);
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
@@ -1065,8 +1066,11 @@
       this.id = ++nextWindow;
       call('window', 'create', this.id, options);
       Object.defineProperty(this, 'webContents', { value: new WebContents(this.id), enumerable: true });
-      const { x = 0, y = 0, width = 800, height = 600 } = options;
-      states.set(this, { bounds: { x, y, width, height }, content: { x, y, width, height }, normal: { x, y, width, height }, minimized: false, maximized: false, fullscreen: false, visible: options.show !== false, focused: false,
+      // The native window reports its bounds later, so the first content bounds come from the title bar height.
+      const { x = 0, y = 0, width = 800, height = 600 } = options, inner = options.useContentSize === true;
+      const bar = info.platform === 'darwin' && options.frame !== false && (options.titleBarStyle ?? 'default') === 'default' ? titleBar ??= call('native.window.titleBar') : 0;
+      const bounds = { x, y, width, height: inner ? height + bar : height };
+      states.set(this, { bounds, content: { x, y: y + bar, width, height: bounds.height - bar }, normal: { ...bounds }, minimized: false, maximized: false, fullscreen: false, visible: options.show !== false, focused: false,
         title: options.title, min: [options.minWidth ?? 0, options.minHeight ?? 0], max: [options.maxWidth ?? 0, options.maxHeight ?? 0], alwaysOnTop: options.alwaysOnTop === true,
         resizable: options.resizable !== false, movable: options.movable !== false, minimizable: options.minimizable !== false, maximizable: options.maximizable !== false, closable: options.closable !== false, native: null, closing: false,
         opacity: options.opacity ?? 1, sized: 0, shadow: options.hasShadow !== false, focusable: options.focusable !== false, contentProtection: false, workspaces: false, attention: -1,

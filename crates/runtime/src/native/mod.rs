@@ -155,6 +155,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "app.locale"
     | "app.emojiPanel"
     | "app.state"
+    | "window.titleBar"
     | "screen.displays"
     | "screen.cursor"
     | "prefs.appearance"

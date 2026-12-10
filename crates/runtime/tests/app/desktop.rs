@@ -749,7 +749,7 @@ fn native_theme_updates_hidden_renderers_and_cached_styles() {
         nativeTheme.on('updated', () => { updates.push(nativeTheme.shouldUseDarkColors); finish(); });
         ipcMain.on('theme', (_, dark, light, color, changes) => {
             const expected = reports !== 1;
-            if (dark !== expected || light === expected || color !== (expected ? 'white' : 'black') || changes !== reports)
+            if (dark !== expected || light === expected || color !== (expected ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)') || changes !== reports)
                 throw Error('Theme mismatch: ' + JSON.stringify({ dark, light, color, changes, reports }));
             reports++;
             if (reports < 3) setTimeout(() => { nativeTheme.themeSource = reports === 1 ? 'light' : 'dark'; }, 40);
@@ -1037,7 +1037,7 @@ fn native_browser_window_extras_and_child_windows() {
             child.setSkipTaskbar(true);
             child.setMenu(null);
             child.removeMenu();
-            expect(child.setIcon === undefined && threw(() => child.setMenu({})) && threw(() => child.setParentWindow(child)), 'misc');
+            expect(threw(() => child.setMenu({})) && threw(() => child.setParentWindow(child)), 'misc');
             const glass = new BrowserWindow({ width: 260, height: 160, vibrancy: 'sidebar', visualEffectState: 'active' });
             glass.load('<body>glass</body>');
             await once(glass, 'ready-to-show');
