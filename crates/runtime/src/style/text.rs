@@ -199,13 +199,26 @@ pub(crate) fn case(c: char, mode: &str, word: bool) -> char {
 
 pub(crate) fn cursor(value: &str) -> Option<renderer::Cursor> {
   use renderer::Cursor::*;
+  // Images are not supported, so a list takes its fallback keyword.
+  let value = crate::css::value::tokens::components(value, ',')
+    .pop()
+    .unwrap_or_default()
+    .trim();
   Some(match value {
     "default" => Default,
     "pointer" => Pointer,
     "text" => Text,
     "vertical-text" => VerticalText,
     "crosshair" => Crosshair,
-    "grab" | "move" | "all-scroll" => Grab,
+    "grab" => Grab,
+    "move" => Move,
+    "all-scroll" => AllScroll,
+    "help" => Help,
+    "wait" => Wait,
+    "progress" => Progress,
+    "cell" => Cell,
+    "zoom-in" => ZoomIn,
+    "zoom-out" => ZoomOut,
     "grabbing" => Grabbing,
     "not-allowed" | "no-drop" => NotAllowed,
     "col-resize" => ColResize,
@@ -790,6 +803,26 @@ mod tests {
     assert_eq!(synthesis(Some("none")), [false, false, false]);
     assert_eq!(synthesis(Some("style")), [false, true, false]);
     assert_eq!(synthesis(Some("weight small-caps")), [true, false, true]);
+  }
+
+  #[test]
+  fn cursors_take_every_keyword_and_the_fallback_of_an_image_list() {
+    use renderer::Cursor;
+    for (value, cursor) in [
+      ("help", Some(Cursor::Help)),
+      ("wait", Some(Cursor::Wait)),
+      ("progress", Some(Cursor::Progress)),
+      ("cell", Some(Cursor::Cell)),
+      ("zoom-in", Some(Cursor::ZoomIn)),
+      ("zoom-out", Some(Cursor::ZoomOut)),
+      ("move", Some(Cursor::Move)),
+      ("all-scroll", Some(Cursor::AllScroll)),
+      ("url(a.png), pointer", Some(Cursor::Pointer)),
+      ("url(\"a,b.png\") 2 3, image-set(\"c.png\" 1x), grab", Some(Cursor::Grab)),
+      ("auto", None),
+    ] {
+      assert_eq!(super::cursor(value), cursor, "{value}");
+    }
   }
 
   #[test]

@@ -483,13 +483,19 @@ pub(super) fn cursor(cursor: Cursor) -> Option<HCURSOR> {
     Cursor::None => return None,
     Cursor::Text | Cursor::VerticalText => IDC_IBEAM,
     Cursor::Pointer | Cursor::Grab | Cursor::Grabbing | Cursor::Alias => IDC_HAND,
-    Cursor::Crosshair => IDC_CROSS,
+    Cursor::Crosshair | Cursor::Cell => IDC_CROSS,
+    Cursor::Help => IDC_HELP,
+    Cursor::Wait => IDC_WAIT,
+    Cursor::Progress => IDC_APPSTARTING,
+    Cursor::Move | Cursor::AllScroll => IDC_SIZEALL,
     Cursor::NotAllowed => IDC_NO,
     Cursor::ColResize | Cursor::EwResize | Cursor::EResize | Cursor::WResize => IDC_SIZEWE,
     Cursor::RowResize | Cursor::NsResize | Cursor::NResize | Cursor::SResize => IDC_SIZENS,
     Cursor::NwseResize => IDC_SIZENWSE,
     Cursor::NeswResize => IDC_SIZENESW,
-    Cursor::Default | Cursor::Copy | Cursor::ContextMenu => IDC_ARROW,
+    Cursor::Default | Cursor::Copy | Cursor::ContextMenu | Cursor::ZoomIn | Cursor::ZoomOut => {
+      IDC_ARROW
+    }
   };
   // SAFETY: system cursors are shared and never freed.
   unsafe { LoadCursorW(None, name) }.ok()

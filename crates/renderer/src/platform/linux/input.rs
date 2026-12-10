@@ -304,6 +304,14 @@ pub(super) fn cursor_names(cursor: Cursor) -> &'static str {
     Cursor::Alias => "alias",
     Cursor::Copy => "copy",
     Cursor::ContextMenu => "context-menu",
+    Cursor::Help => "help question_arrow",
+    Cursor::Wait => "wait watch",
+    Cursor::Progress => "progress left_ptr_watch",
+    Cursor::Cell => "cell plus",
+    Cursor::ZoomIn => "zoom-in",
+    Cursor::ZoomOut => "zoom-out",
+    Cursor::Move => "move fleur",
+    Cursor::AllScroll => "all-scroll fleur",
   }
 }
 

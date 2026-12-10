@@ -952,6 +952,13 @@ define_class!(
                 Cursor::Alias => c"dragLinkCursor",
                 Cursor::Copy => c"dragCopyCursor",
                 Cursor::ContextMenu => c"contextualMenuCursor",
+                // Chrome's choices. AppKit has no cell cursor.
+                Cursor::Help => c"_helpCursor",
+                Cursor::Wait | Cursor::Progress => c"busyButClickableCursor",
+                Cursor::Cell => c"crosshairCursor",
+                Cursor::ZoomIn => c"_zoomInCursor",
+                Cursor::ZoomOut => c"_zoomOutCursor",
+                Cursor::Move | Cursor::AllScroll => c"_moveCursor",
             };
             // SAFETY: each name is an NSCursor class method that returns a cursor.
             let cursor: *mut NSCursor = unsafe { NSCursor::class().send_message(Sel::register(name), ()) };

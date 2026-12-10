@@ -179,7 +179,7 @@ keywords! {
     Cursor {
         Default, Text, VerticalText, Pointer, Crosshair, Grab, Grabbing, NotAllowed, ColResize, RowResize,
         EwResize, NsResize, EResize, WResize, NResize, SResize, NwseResize, NeswResize, Alias, Copy,
-        ContextMenu, None
+        ContextMenu, Help, Wait, Progress, Cell, ZoomIn, ZoomOut, Move, AllScroll, None
     }
 }
 
