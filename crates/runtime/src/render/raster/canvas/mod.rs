@@ -230,6 +230,8 @@ pub struct Canvas {
   pub pixels: skia::Pixmap,
   pub image: Arc<renderer::RenderImage>,
   pub present: bool,
+  // `alpha: false`: each pixel stays opaque, so a draw shows on black.
+  opaque: bool,
   // The area that changed since `image`: left, top, right and bottom.
   changed: Option<[i32; 4]>,
   state: State,
@@ -325,6 +327,7 @@ impl Canvas {
       pixels,
       image,
       present: true,
+      opaque: false,
       changed: Some(ALL),
       state: State {
         transform: [1., 0., 0., 1., 0., 0.],
@@ -551,7 +554,7 @@ impl Canvas {
         7 => {
           state.align = match string(a[0]) {
             "center" => 0.5,
-            "end" | "right" => 1.,
+            "right" => 1.,
             _ => 0.,
           }
         }
@@ -1072,11 +1075,29 @@ impl Canvas {
             }
           }
         }
+        45 => {
+          self.opaque = true;
+          touch(&mut self.changed, ALL);
+        }
         _ => bail!("Invalid canvas operation"),
       }
     }
     if let Some(drawn) = layer.take() {
       finish(&mut self.pixels, &mut self.changed, drawn, &self.state);
+    }
+    if self.opaque
+      && let Some([left, top, right, bottom]) = self.changed
+    {
+      let [left, right] = [left, right].map(|x| x.clamp(0, width as i32) as usize);
+      let [top, bottom] = [top, bottom].map(|y| y.clamp(0, height as i32) as usize);
+      let pixels = self.pixels.pixels_mut();
+      for row in top..bottom {
+        for pixel in &mut pixels[row * width as usize..][left..right] {
+          *pixel =
+            skia::PremultipliedColorU8::from_rgba(pixel.red(), pixel.green(), pixel.blue(), 255)
+              .unwrap_or(*pixel);
+        }
+      }
     }
     // The page holds the last image only while it paints, so the new one mostly gets its buffer, which holds the
     // pixels of the last image, so only the changed area is copied. The caller releases the tile of the last image.

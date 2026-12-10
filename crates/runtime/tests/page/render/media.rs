@@ -465,3 +465,40 @@ fn changing_the_density_of_a_decoded_image_updates_its_sibling_immediately() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn canvas_text_follows_direction_and_spacing_units_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const result = await run('result');
+        if (result !== 'ok') fail(result);
+        "#,
+    &[(
+      "page.html",
+      r#"<body><canvas id=r dir=rtl width=100 height=50></canvas><canvas id=l width=100 height=50></canvas><script>
+        const check = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(what + ': ' + JSON.stringify(got)); };
+        try {
+        for (const [id, left] of [['r', true], ['l', false]]) {
+        const context = document.getElementById(id).getContext('2d'); context.font = '20px sans-serif';
+        check(context.measureText('abc').actualBoundingBoxLeft > 20, left, id + ' start');
+        context.textAlign = 'end'; check(context.measureText('abc').actualBoundingBoxLeft > 20, !left, id + ' end');
+        context.direction = 'ltr'; check(context.measureText('abc').actualBoundingBoxLeft > 20, true, id + ' ltr end');
+        context.direction = 'bogus'; context.textAlign = 'bogus'; check([context.direction, context.textAlign], ['ltr', 'end'], 'bad values');
+        }
+        const rtl = document.getElementById('r').getContext('2d'); rtl.fillStyle = '#000'; rtl.font = '20px sans-serif'; rtl.fillText('III', 50, 30);
+        const ink = [...rtl.getImageData(0, 0, 100, 50).data].some((value, index) => index % 4 === 3 && value && (index / 4) % 100 > 50);
+        check(ink, false, 'rtl start draws left of x');
+        const text = document.createElement('canvas').getContext('2d'); text.font = '20px sans-serif';
+        const base = text.measureText('abc').width, grown = value => { text.letterSpacing = '0px'; text.letterSpacing = value; return [text.letterSpacing, Math.round(text.measureText('abc').width - base)]; };
+        check([grown('1em'), grown('1rem'), grown('2pt'), grown('1.25PX'), grown('1e1px'), grown('1in'), grown('-2px')], [['1em', 60], ['1rem', 60], ['2pt', 8], ['1.25px', 4], ['10px', 30], ['1in', 288], ['-2px', -6]], 'letterSpacing units');
+        check([grown('10%'), grown(' 3px'), grown('calc(1px + 1px)')], [['0px', 0], ['0px', 0], ['0px', 0]], 'bad letterSpacing');
+        text.letterSpacing = '1em'; text.font = '40px sans-serif'; const wide = text.measureText('abc').width; text.letterSpacing = '0px';
+        check(Math.round(wide - text.measureText('abc').width), 120, 'em follows the font');
+        window.result = 'ok';
+        } catch (error) { window.result = String(error); }
+        </script></body>"#,
+    )],
+  );
+}

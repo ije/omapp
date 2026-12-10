@@ -39,6 +39,28 @@ fn visibility_observers_option_lists_and_canvas_current_color_follow_chrome() {
 }
 
 #[test]
+fn canvas_opacity_and_dirty_rects_follow_chrome() {
+  let (_, engine) = css_page("<html><body></body></html>");
+  engine.eval(r#"
+        const check = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(what + ': ' + JSON.stringify(got)); };
+        const pixel = (context, x = 0, y = 0) => [...context.getImageData(x, y, 1, 1).data];
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 2;
+        const opaque = canvas.getContext('2d', { alpha: false });
+        check([opaque.getContextAttributes().alpha, pixel(opaque)], [false, [0, 0, 0, 255]], 'opaque start');
+        opaque.fillStyle = 'rgba(255, 0, 0, 0.5)'; opaque.fillRect(0, 0, 1, 1); check(pixel(opaque), [128, 0, 0, 255], 'opaque blend');
+        opaque.clearRect(0, 0, 2, 2); check(pixel(opaque), [0, 0, 0, 255], 'opaque clear');
+        opaque.globalCompositeOperation = 'copy'; opaque.fillStyle = 'rgba(0, 255, 0, 0.5)'; opaque.fillRect(0, 0, 1, 1); check(pixel(opaque), [0, 128, 0, 255], 'opaque copy');
+        canvas.width = 2; check(pixel(opaque), [0, 0, 0, 255], 'opaque after a resize');
+
+        const target = document.createElement('canvas'); target.width = target.height = 4; const put = target.getContext('2d');
+        const data = new ImageData(2, 2); data.data.fill(255);
+        put.putImageData(data, 1, 1, -1, 1, 5, -3);
+        check([...put.getImageData(0, 0, 4, 4).data].filter((_, index) => index % 4 === 3).join(''), '00000255255000000000', 'dirty rect');
+        for (const args of [[0, 0, 0, 0], [NaN, 0], [0, 0, 1, 1, Infinity, 1], [2 ** 32, 0]]) { let threw = null; try { put.putImageData(data, ...args); } catch (error) { threw = error.name; } check(threw, 'TypeError', 'putImageData ' + args); }
+    "#, "test").unwrap();
+}
+
+#[test]
 fn canvas_pixels_survive_partial_updates_and_clipping() {
   let (_, engine) = css_page("<html><body></body></html>");
   engine.eval(r#"

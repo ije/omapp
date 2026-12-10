@@ -135,6 +135,7 @@ class CanvasRenderingContext2D extends CanvasPath {
       lang: 'inherit'
     };
     this._stack = [];
+    if (!this._alpha) this._op(45);
   }
   _op(code, ...args) {
     const size = this._size;
@@ -254,8 +255,26 @@ class CanvasRenderingContext2D extends CanvasPath {
     text = String(text);
     if (arguments.length > 4 && arguments[4] !== undefined && !(Number.isFinite(+maxWidth) && maxWidth > 0))
       return;
+    this._side();
     this._texts.push(alone(text));
     this._op(code, text.length, x, y, maxWidth);
+  }
+  // `start` and `end` follow `direction`. With `inherit`, the first text after a change reads the direction of the
+  // canvas element.
+  _side() {
+    const state = this._state;
+    if (state.side) return state.side;
+    let side = state.textAlign;
+    if (side === 'start' || side === 'end') {
+      const direction =
+        state.direction === 'inherit' && this.canvas.isConnected
+          ? getComputedStyle(this.canvas).direction
+          : state.direction;
+      side = (side === 'end') === (direction === 'rtl') ? 'left' : 'right';
+    }
+    this._texts.push(side);
+    this._op(7, side.length);
+    return (state.side = side);
   }
   measureText(text) {
     const state = this._state,
@@ -264,8 +283,8 @@ class CanvasRenderingContext2D extends CanvasPath {
         this.canvas._id,
         String(text),
         this.font,
-        parseFloat(state.letterSpacing),
-        parseFloat(state.wordSpacing)
+        spacing(this, 'letterSpacing'),
+        spacing(this, 'wordSpacing')
       );
     const base =
         {
@@ -275,7 +294,7 @@ class CanvasRenderingContext2D extends CanvasPath {
           bottom: -emDescent,
           ideographic: -descent
         }[state.textBaseline] ?? 0,
-      anchor = width * ({ center: 0.5, right: 1, end: 1 }[state.textAlign] ?? 0);
+      anchor = width * ({ center: 0.5, right: 1 }[this._side()] ?? 0);
     return Object.assign(Object.create(TextMetrics.prototype), {
       width,
       actualBoundingBoxLeft: left === right ? anchor : anchor - left,
@@ -388,10 +407,46 @@ class CanvasRenderingContext2D extends CanvasPath {
       height
     );
   }
-  putImageData(data, x, y) {
+  putImageData(data, ...args) {
     if (!(data instanceof ImageData)) throw new TypeError('Expected ImageData');
-    this._data.push(data.data.slice());
-    this._op(26, this._data.length - 1, x | 0, y | 0, data.width, data.height);
+    if (args.length !== 2 && args.length < 6) throw new TypeError('putImageData takes 3 or 7 arguments');
+    const { width, height } = data;
+    let [x, y, left = 0, top = 0, w = width, h = height] = args.slice(0, 6).map(value => {
+      value = Math.trunc(Number(value));
+      if (!(value >= -(2 ** 31) && value < 2 ** 31)) throw new TypeError('Value is not of type long');
+      return value;
+    });
+    if (w < 0) {
+      left += w;
+      w = -w;
+    }
+    if (h < 0) {
+      top += h;
+      h = -h;
+    }
+    if (left < 0) {
+      w += left;
+      left = 0;
+    }
+    if (top < 0) {
+      h += top;
+      top = 0;
+    }
+    w = Math.min(w, width - left);
+    h = Math.min(h, height - top);
+    if (w <= 0 || h <= 0) return;
+    let bytes = data.data;
+    if (w === width) bytes = bytes.slice(top * width * 4, (top + h) * width * 4);
+    else {
+      const rect = new Uint8ClampedArray(w * h * 4);
+      for (let row = 0; row < h; row++) {
+        const at = ((top + row) * width + left) * 4;
+        rect.set(bytes.subarray(at, at + w * 4), row * w * 4);
+      }
+      bytes = rect;
+    }
+    this._data.push(bytes);
+    this._op(26, this._data.length - 1, x + left, y + top, w, h);
   }
   drawImage(image, ...args) {
     if (!drawable(image)) throw new TypeError('Expected an image, canvas, video or bitmap');
@@ -598,7 +653,6 @@ for (const [name, code] of [
   ['fillStyle', 4],
   ['strokeStyle', 5],
   ['font', 6],
-  ['textAlign', 7],
   ['textBaseline', 8],
   ['globalAlpha', 9],
   ['lineWidth', 10]
@@ -636,6 +690,12 @@ for (const [name, code] of [
         this._texts.push(alone(value));
         this._op(code, value.length);
       } else this._op(code, value);
+      if (code === 6)
+        for (const [name, spaced] of [
+          ['letterSpacing', 38],
+          ['wordSpacing', 39]
+        ])
+          if (this._state[name].endsWith('em')) this._op(spaced, spacing(this, name));
     }
   });
 for (const [name, code, list] of [
@@ -681,6 +741,12 @@ for (const [name, code, valid] of [
       }
     }
   });
+const spacingUnits = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
+// As in Chrome, `em` and `rem` are the font size of the context.
+const spacing = (context, name) => {
+  const [, number, unit] = /^(.*?)([a-z]+)$/.exec(context._state[name]);
+  return number * (spacingUnits[unit] ?? +/(\d*\.?\d+)px/.exec(context._state.font)[1]);
+};
 for (const [name, code] of [
   ['letterSpacing', 38],
   ['wordSpacing', 39]
@@ -692,11 +758,27 @@ for (const [name, code] of [
       return this._state[name];
     },
     set(value) {
-      const px = /^(-?[\d.]+)px$/.exec(String(value).trim());
-      if (px) {
-        this._state[name] = `${+px[1]}px`;
-        this._op(code, +px[1]);
-      }
+      const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|pt|pc|in|cm|mm|q)$/i.exec(String(value));
+      if (!match) return;
+      this._state[name] = `${+match[1]}${match[2].toLowerCase()}`;
+      this._op(code, spacing(this, name));
+    }
+  });
+for (const [name, values] of [
+  ['textAlign', ['start', 'end', 'left', 'right', 'center']],
+  ['direction', ['ltr', 'rtl', 'inherit']]
+])
+  Object.defineProperty(CanvasRenderingContext2D.prototype, name, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return this._state[name];
+    },
+    set(value) {
+      value = String(value);
+      if (!values.includes(value) || this._state[name] === value) return;
+      this._state[name] = value;
+      this._state.side = undefined;
     }
   });
 Object.defineProperty(CanvasRenderingContext2D.prototype, 'imageSmoothingEnabled', {
@@ -752,7 +834,6 @@ for (const name of [
   'fontStretch',
   'fontVariantCaps',
   'textRendering',
-  'direction',
   'lang'
 ])
   Object.defineProperty(CanvasRenderingContext2D.prototype, name, {
