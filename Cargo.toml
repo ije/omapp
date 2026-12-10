@@ -181,6 +181,17 @@ xmlwriter.opt-level = "s"
 kurbo.opt-level = "s"
 hyper-rustls.opt-level = "s"
 coreaudio-rs.opt-level = "s"
+# WebCrypto beyond ring: EC curves, X25519 and RSA.
+p256.opt-level = "s"
+p384.opt-level = "s"
+p521.opt-level = "s"
+primeorder.opt-level = "s"
+primefield.opt-level = "s"
+elliptic-curve.opt-level = "s"
+ecdsa.opt-level = "s"
+rsa.opt-level = "s"
+crypto-bigint.opt-level = "s"
+curve25519-dalek.opt-level = "s"
 
 # avif-parse asserts on truncated input before returning its decoding error.
 [profile.dev.package.avif-parse]

@@ -2051,7 +2051,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         const psVerifier=await subtle.importKey('spki',rsaSpki,ps384,false,['verify']),psSigner=await subtle.importKey('pkcs8',der,ps384,false,['sign']);
         assert.ok(await subtle.verify({name:'RSA-PSS',saltLength:48},psVerifier,Buffer.from(pss,'base64'),msg));
         assert.ok(crypto.verify('sha384',msg,{key:rsaPublic,padding},Buffer.from(await subtle.sign({name:'RSA-PSS',saltLength:48},psSigner,msg))));
-        await assert.rejects(subtle.sign({name:'RSA-PSS',saltLength:32},psSigner,msg),{name:'NotSupportedError'});
+        assert.ok(await subtle.verify({name:'RSA-PSS',saltLength:32},psVerifier,await subtle.sign({name:'RSA-PSS',saltLength:32},psSigner,msg),msg));
         await assert.rejects(subtle.exportKey('raw',rsaVerifier),{name:'NotSupportedError'});
         await assert.rejects(subtle.importKey('jwk',{...rsaJwk,alg:'RS512'},rs256,true,['sign']),{name:'DataError'});
         await assert.rejects(subtle.importKey('spki',rsaSpki,{name:'ECDSA',namedCurve:'P-256'},true,['verify']),{name:'DataError'});
@@ -2069,7 +2069,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         assert.ok(crypto.verify('sha384',msg,{key:Buffer.from(await subtle.exportKey('spki',pair384.publicKey)),format:'der',type:'spki',dsaEncoding:'ieee-p1363'},signed384));
         assert.strictEqual(crypto.createPrivateKey({key:Buffer.from(await subtle.exportKey('pkcs8',pair384.privateKey)),format:'der',type:'pkcs8'}).asymmetricKeyDetails.namedCurve,'secp384r1');
         const jwk384=await subtle.exportKey('jwk',pair384.privateKey);assert.ok(jwk384.crv==='P-384'&&await subtle.verify(es384,pair384.publicKey,await subtle.sign(es384,await subtle.importKey('jwk',jwk384,p384,false,['sign']),msg),msg));
-        await assert.rejects(subtle.sign(es256,pair384.privateKey,msg),{name:'NotSupportedError'});
+        assert.ok(await subtle.verify(es256,pair384.publicKey,await subtle.sign(es256,pair384.privateKey,msg),msg));
         await assert.rejects(subtle.importKey('spki',ecSpki,p384,true,['verify']),{name:'DataError'});
         await assert.rejects(subtle.exportKey('raw',pair384.privateKey),{name:'InvalidAccessError'});
         const chachaKey=Buffer.from('808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f','hex'),nonce=Buffer.from('070000004041424344454647','hex'),aad=Buffer.from('50515253c0c1c2c3c4c5c6c7','hex');

@@ -7,6 +7,88 @@ use ring::{
 };
 use serde_json::{Value, json};
 
+// Runs `$body` with `$curve` as the crate of the named curve.
+macro_rules! curve {
+  ($name:expr, $curve:ident => $body:expr) => {
+    match $name {
+      "P-256" => {
+        use p256 as $curve;
+        $body
+      }
+      "P-384" => {
+        use p384 as $curve;
+        $body
+      }
+      "P-521" => {
+        use p521 as $curve;
+        $body
+      }
+      _ => bail!("Unsupported named curve"),
+    }
+  };
+}
+
+// Runs `$body` with `$hash` as the digest type of a WebCrypto hash name.
+macro_rules! hash {
+  ($name:expr, $hash:ident => $body:expr) => {
+    match $name {
+      "SHA-1" => {
+        type $hash = sha1::Sha1;
+        $body
+      }
+      "SHA-256" => {
+        type $hash = sha2::Sha256;
+        $body
+      }
+      "SHA-384" => {
+        type $hash = sha2::Sha384;
+        $body
+      }
+      "SHA-512" => {
+        type $hash = sha2::Sha512;
+        $body
+      }
+      _ => bail!("Unsupported digest algorithm"),
+    }
+  };
+}
+
+struct Random;
+impl rsa::rand_core::TryRng for Random {
+  type Error = getrandom::Error;
+  fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes)?;
+    Ok(u32::from_le_bytes(bytes))
+  }
+  fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes)?;
+    Ok(u64::from_le_bytes(bytes))
+  }
+  fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+    getrandom::fill(bytes)
+  }
+}
+impl rsa::rand_core::TryCryptoRng for Random {}
+
+// An RSA key from the DER of a PKCS #1 private or public key.
+fn rsa_key(der_key: &[u8], private: bool) -> Result<(rsa::PublicKey, Option<rsa::PrivateKey>)> {
+  let mut input = der_key;
+  let mut fields = der(&mut input, 0x30)?;
+  if private {
+    der(&mut fields, 2)?;
+  }
+  let mut next = || der(&mut fields, 2).map(rsa::BoxedUint::from_be_slice_vartime);
+  let (n, e) = (next()?, next()?);
+  if !private {
+    return Ok((rsa::PublicKey::new(n, e)?, None));
+  }
+  let (d, p, q) = (next()?, next()?, next()?);
+  let key = rsa::PrivateKey::from_components(n, e, d, vec![p, q])?;
+  Ok((key.to_public_key(), Some(key)))
+}
+
 fn der<'a>(input: &mut &'a [u8], tag: u8) -> Result<&'a [u8]> {
   ensure!(input.len() >= 2 && input[0] == tag, "Invalid DER key");
   let mut length = usize::from(input[1]);
@@ -105,6 +187,9 @@ mod os {
   }
   pub(super) fn ctr(key: &[u8], counter: &[u8; 16], skip: usize, data: &mut [u8]) -> Result<()> {
     run(key, counter, 4, false, [&mut [0; 16][..skip], data])
+  }
+  pub(super) fn ecb(key: &[u8], decrypt: bool, data: &mut [u8]) -> Result<()> {
+    run(key, &[0; 16], 1, decrypt, [data, &mut []])
   }
 }
 
@@ -329,6 +414,10 @@ mod os {
     bcrypt::Key::new(key, "ChainingModeCBC")?.run(Some(*iv), decrypt, data, &mut Vec::new())
   }
 
+  pub(super) fn ecb(key: &[u8], decrypt: bool, data: &mut [u8]) -> Result<()> {
+    with(key, |ecb| ecb(data, decrypt))
+  }
+
   pub(super) fn ctr(key: &[u8], counter: &[u8; 16], skip: usize, data: &mut [u8]) -> Result<()> {
     with(key, |ecb| {
       let (start, mut block, mut at, mut skip) = (u128::from_be_bytes(*counter), 0u128, 0, skip);
@@ -352,13 +441,10 @@ mod os {
 }
 
 // CBC with PKCS #7 padding when `args[5]` is set, after the bytes of `args[7]`. Or CTR from byte `args[5]`, with the
-// counter in the low `args[6]` bits.
+// counter in the low `args[6]` bits. Or AES-KW, which unwraps when `args[4]` is set.
 fn aes(args: &Value) -> Result<Vec<u8>> {
   let key = bytes(&args[1])?;
   ensure!(matches!(key.len(), 16 | 24 | 32), "Invalid key length");
-  let iv: [u8; 16] = bytes(&args[2])?
-    .try_into()
-    .map_err(|_| anyhow::anyhow!("Invalid initialization vector"))?;
   let mut data = if args[7].is_null() {
     Vec::new()
   } else {
@@ -368,6 +454,57 @@ fn aes(args: &Value) -> Result<Vec<u8>> {
     Some(input) => data.extend_from_slice(input?),
     None => data.extend(bytes(&args[3])?),
   }
+  if args[0] == "kw" {
+    // RFC 3394. A wrap adds the 8 bytes of the check value, and an unwrap removes them.
+    let unwrap = args[4] == true;
+    ensure!(
+      data.len().is_multiple_of(8) && data.len() >= if unwrap { 24 } else { 16 },
+      "Invalid key wrap data length"
+    );
+    const CHECK: [u8; 8] = [0xa6; 8];
+    let mut check = if unwrap {
+      data
+        .drain(..8)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap_or_default()
+    } else {
+      CHECK
+    };
+    let count = data.len() / 8;
+    let mut block = [0; 16];
+    for step in 0..6 * count {
+      let step = if unwrap { 6 * count - 1 - step } else { step };
+      let index = step % count;
+      let turn = (step + 1) as u64;
+      let item = &mut data[index * 8..index * 8 + 8];
+      if unwrap {
+        for (byte, mix) in check.iter_mut().zip(turn.to_be_bytes()) {
+          *byte ^= mix;
+        }
+      }
+      block[..8].copy_from_slice(&check);
+      block[8..].copy_from_slice(item);
+      os::ecb(&key, unwrap, &mut block)?;
+      check.copy_from_slice(&block[..8]);
+      item.copy_from_slice(&block[8..]);
+      if !unwrap {
+        for (byte, mix) in check.iter_mut().zip(turn.to_be_bytes()) {
+          *byte ^= mix;
+        }
+      }
+    }
+    if unwrap {
+      ensure!(check == CHECK, "The wrapped key is not valid");
+      return Ok(data);
+    }
+    let mut wrapped = check.to_vec();
+    wrapped.extend(data);
+    return Ok(wrapped);
+  }
+  let iv: [u8; 16] = bytes(&args[2])?
+    .try_into()
+    .map_err(|_| anyhow::anyhow!("Invalid initialization vector"))?;
   if args[0] == "ctr" {
     let offset = args[5].as_u64().unwrap_or(0);
     let mask = u128::MAX >> (128 - args[6].as_u64().unwrap_or(128).clamp(1, 128));
@@ -431,26 +568,100 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         .map_err(|_| anyhow::anyhow!("Invalid Ed25519 key"))?;
       Ok(json!({"private":write(seed.to_vec()),"public":write(key.public_key().as_ref().to_vec())}))
     }
-    "generate" => {
-      let signing = if args[0] == "P-384" {
-        &signature::ECDSA_P384_SHA384_FIXED_SIGNING
+    "generate" if args[0] == "x25519" => {
+      let mut seed = [0; 32];
+      if args[1].is_null() {
+        getrandom::fill(&mut seed)?;
       } else {
-        &signature::ECDSA_P256_SHA256_FIXED_SIGNING
+        seed = bytes(&args[1])?
+          .try_into()
+          .map_err(|_| anyhow::anyhow!("Invalid X25519 key"))?;
+      }
+      let public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(seed));
+      Ok(json!({"private":write(seed.to_vec()),"public":write(public.as_bytes().to_vec())}))
+    }
+    "generate" if args[0] == "rsa" => {
+      let bits = args[1].as_u64().context("Expected a modulus length")? as usize;
+      let exponent = rsa::BoxedUint::from_be_slice_vartime(&bytes(&args[2])?);
+      let key = rsa::PrivateKey::new_with_exp(&mut Random, bits, exponent)?;
+      use rsa::traits::{PrivateKeyParts, PublicKeyParts};
+      let [p, q] = key.primes() else {
+        bail!("Key generation failed");
       };
-      let document = signature::EcdsaKeyPair::generate_pkcs8(signing, &rng)
-        .map_err(|_| anyhow::anyhow!("Key generation failed"))?;
-      let key = signature::EcdsaKeyPair::from_pkcs8(signing, document.as_ref(), &rng)
-        .map_err(|_| anyhow::anyhow!("Invalid ECDSA key"))?;
-      let mut outer = der(&mut document.as_ref(), 0x30)?;
-      der(&mut outer, 2)?;
-      der(&mut outer, 0x30)?;
-      let mut octets = der(&mut outer, 4)?;
-      let mut inner = der(&mut octets, 0x30)?;
-      der(&mut inner, 2)?;
-      let private = der(&mut inner, 4)?;
-      Ok(
-        json!({"private":write(private.to_vec()),"public":write(key.public_key().as_ref().to_vec())}),
-      )
+      let parts = [
+        Some(key.n().as_ref().clone()),
+        Some(key.e().clone()),
+        Some(key.d().clone()),
+        Some(p.as_ref().clone()),
+        Some(q.as_ref().clone()),
+        key.dp().cloned(),
+        key.dq().cloned(),
+        key.crt_coefficient(),
+      ];
+      Ok(json!(
+        parts
+          .into_iter()
+          .map(|part| Ok(write(
+            part
+              .context("Key generation failed")?
+              .to_be_bytes_trimmed_vartime()
+              .to_vec()
+          )))
+          .collect::<Result<Vec<_>>>()?
+      ))
+    }
+    // An EC key pair, or the public key of the private key in `args[1]`.
+    "generate" => curve!(args[0].as_str().unwrap_or(""), c => {
+      let secret = if args[1].is_null() {
+        loop {
+          let mut seed = vec![0; c::FieldBytes::default().len()];
+          getrandom::fill(&mut seed)?;
+          if let Ok(secret) = c::SecretKey::from_slice(&seed) {
+            break secret;
+          }
+        }
+      } else {
+        c::SecretKey::from_slice(&bytes(&args[1])?).map_err(|_| anyhow::anyhow!("Invalid EC key"))?
+      };
+      Ok(json!({"private":write(secret.to_bytes().to_vec()),"public":write(secret.public_key().to_sec1_bytes().to_vec())}))
+    }),
+    "ecdh" => {
+      let (private, public) = (bytes(&args[1])?, bytes(&args[2])?);
+      let shared = if args[0] == "X25519" {
+        let private: [u8; 32] = private
+          .try_into()
+          .map_err(|_| anyhow::anyhow!("Invalid X25519 key"))?;
+        let public: [u8; 32] = public
+          .try_into()
+          .map_err(|_| anyhow::anyhow!("Invalid X25519 key"))?;
+        let shared = x25519_dalek::StaticSecret::from(private).diffie_hellman(&public.into());
+        ensure!(
+          shared.was_contributory(),
+          "The X25519 public key is not valid"
+        );
+        shared.as_bytes().to_vec()
+      } else {
+        curve!(args[0].as_str().unwrap_or(""), c => {
+          let secret = c::SecretKey::from_slice(&private).map_err(|_| anyhow::anyhow!("Invalid EC key"))?;
+          let public = c::PublicKey::from_sec1_bytes(&public).map_err(|_| anyhow::anyhow!("Invalid EC public key"))?;
+          c::ecdh::diffie_hellman(secret.to_nonzero_scalar(), public.as_affine()).raw_secret_bytes().to_vec()
+        })
+      };
+      Ok(write(shared))
+    }
+    "oaep" => {
+      let (data, label) = (bytes(&args[2])?, bytes(&args[4])?);
+      let (public, private) = rsa_key(&bytes(&args[1])?, args[0] == true)?;
+      let result = hash!(args[3].as_str().unwrap_or(""), H => {
+        let padding = rsa::Oaep::<H>::new_with_label(label);
+        match private {
+          Some(key) => key.decrypt_blinded(&mut Random, padding, &data),
+          None => public.encrypt(&mut Random, padding, &data),
+        }
+      });
+      Ok(write(
+        result.map_err(|_| anyhow::anyhow!("RSA-OAEP failed"))?,
+      ))
     }
     "sign" | "verify" => {
       let algorithm = args[0].as_str().context("Expected algorithm")?;
@@ -460,6 +671,40 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       let signature = bytes(&args[4])?;
       let hash = args[5].as_str().unwrap_or("SHA-256");
       let p384 = public.len() == 97;
+      if algorithm == "ECDSA" {
+        use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
+        let digest = hash!(hash, H => { use sha2::Digest; H::digest(&data).to_vec() });
+        // Node.js gives no curve: the key length tells it.
+        let named = match (op, secret.len(), public.len()) {
+          ("sign", 32, _) | ("verify", _, 65) => "P-256",
+          ("sign", 48, _) | ("verify", _, 97) => "P-384",
+          _ => "P-521",
+        };
+        return curve!(args[6].as_str().unwrap_or(named), c => {
+          if op == "verify" {
+            let key = c::ecdsa::VerifyingKey::from_sec1_bytes(&public).map_err(|_| anyhow::anyhow!("Invalid ECDSA key"))?;
+            Ok(json!(c::ecdsa::Signature::from_slice(&signature).is_ok_and(|signature| key.verify_prehash(&digest, &signature).is_ok())))
+          } else {
+            let key = c::ecdsa::SigningKey::from_slice(&secret).map_err(|_| anyhow::anyhow!("Invalid ECDSA key"))?;
+            let signature: c::ecdsa::Signature = key.sign_prehash(&digest).map_err(|_| anyhow::anyhow!("Signing failed"))?;
+            Ok(write(signature.to_bytes().to_vec()))
+          }
+        });
+      }
+      if algorithm == "rsa-pss" {
+        let (key, private) = rsa_key(if op == "verify" { &public } else { &secret }, op == "sign")?;
+        return hash!(hash, H => {
+          use sha2::Digest;
+          let digest = H::digest(&data);
+          // Node.js gives no salt length: it is the digest length.
+          let salt = args[6].as_u64().map_or(digest.len(), |salt| salt as usize);
+          let padding = rsa::Pss::<H>::new_with_salt(salt);
+          match private {
+            Some(private) => Ok(write(private.sign_with_rng(&mut Random, padding, &digest).map_err(|_| anyhow::anyhow!("Signing failed"))?)),
+            None => Ok(json!(key.verify(padding, &digest, &signature).is_ok())),
+          }
+        });
+      }
       if op == "verify" && algorithm != "HMAC" {
         let verification: &'static dyn signature::VerificationAlgorithm =
           match (algorithm, hash, p384) {
@@ -560,6 +805,87 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           tag.len()
         );
         data.extend_from_slice(&tag);
+      }
+      let tag_length = args[6].as_u64().unwrap_or(16) as usize;
+      if args[5].is_null() && (key.len() == 24 || iv.len() != 12 || tag_length != 16) {
+        // GCM of SP 800-38D for what ring does not take: AES-192, an IV that is not 12 bytes, a short tag.
+        ensure!(matches!(key.len(), 16 | 24 | 32), "Invalid key length");
+        ensure!(!iv.is_empty(), "The IV is empty");
+        let gmul = |x: u128, y: u128| {
+          let (mut z, mut v) = (0u128, y);
+          for bit in (0..128).rev() {
+            if x >> bit & 1 == 1 {
+              z ^= v;
+            }
+            v = (v >> 1) ^ if v & 1 == 1 { 0xe1 << 120 } else { 0 };
+          }
+          z
+        };
+        let mut h = [0; 16];
+        os::ecb(&key, false, &mut h)?;
+        let h = u128::from_be_bytes(h);
+        let ghash = |parts: [&[u8]; 2]| {
+          let mut y = 0;
+          for part in parts {
+            for block in part.chunks(16) {
+              let mut padded = [0; 16];
+              padded[..block.len()].copy_from_slice(block);
+              y = gmul(y ^ u128::from_be_bytes(padded), h);
+            }
+          }
+          gmul(
+            y ^ (((parts[0].len() as u128 * 8) << 64) | (parts[1].len() as u128 * 8)),
+            h,
+          )
+        };
+        let start = if iv.len() == 12 {
+          u128::from_be_bytes(
+            [&iv[..], &[0, 0, 0, 1]]
+              .concat()
+              .try_into()
+              .unwrap_or_default(),
+          )
+        } else {
+          ghash([&[], &iv])
+        };
+        let tag = if op == "decrypt" {
+          ensure!(data.len() >= tag_length, "Authentication failed");
+          data.split_off(data.len() - tag_length)
+        } else {
+          Vec::new()
+        };
+        let mut stream: Vec<u8> = (1..=data.len().div_ceil(16) as u32)
+          .flat_map(|block| {
+            (start & !0xffff_ffff | u128::from((start as u32).wrapping_add(block))).to_be_bytes()
+          })
+          .collect();
+        os::ecb(&key, false, &mut stream)?;
+        let cipher = |data: &mut Vec<u8>| {
+          data
+            .iter_mut()
+            .zip(&stream)
+            .for_each(|(byte, key)| *byte ^= key)
+        };
+        if op == "encrypt" {
+          cipher(&mut data);
+        }
+        let mut mask = start.to_be_bytes();
+        os::ecb(&key, false, &mut mask)?;
+        let expected = (u128::from_be_bytes(mask) ^ ghash([&aad, &data])).to_be_bytes();
+        if op == "encrypt" {
+          data.extend_from_slice(&expected[..tag_length]);
+        } else {
+          ensure!(
+            tag
+              .iter()
+              .zip(&expected)
+              .fold(0, |diff, (a, b)| diff | (a ^ b))
+              == 0,
+            "Authentication failed"
+          );
+          cipher(&mut data);
+        }
+        return Ok(write(data));
       }
       let algorithm = match (args[5].as_str(), key.len()) {
         (Some("chacha20-poly1305"), 32) => &aead::CHACHA20_POLY1305,
