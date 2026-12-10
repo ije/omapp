@@ -1,6 +1,21 @@
+// A packaged app must not open a console window.
+#![windows_subsystem = "windows"]
 use anyhow::Context;
 
 fn main() {
+  // A GUI program gets no console. Without redirected output, use the console of the terminal that started it.
+  #[cfg(windows)]
+  unsafe {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn GetStdHandle(id: u32) -> isize;
+      fn AttachConsole(process: u32) -> i32;
+    }
+    // STD_OUTPUT_HANDLE and ATTACH_PARENT_PROCESS.
+    if matches!(GetStdHandle(-11i32 as u32), 0 | -1) {
+      AttachConsole(u32::MAX);
+    }
+  }
   let result = (|| -> anyhow::Result<i32> {
     let mut check = false;
     let mut devtools = false;
