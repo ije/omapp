@@ -116,6 +116,10 @@ pub fn run(
     .as_ref()
     .filter(|_| rust.is_none())
     .map(|folder| folder.path().join("bundle.json"));
+  // ELECTRON_RUN_AS_NODE runs the main chunk headless from the dev bundle file, as Electron runs a script.
+  let as_node = dev_bundle.is_some()
+    && std::env::var_os("ELECTRON_RUN_AS_NODE")
+      .is_some_and(|value| !value.is_empty() && value != "0");
   let result = (|| -> Result<i32> {
     let mut fresh = true;
     let mut failed = bundle.is_none();
@@ -201,6 +205,9 @@ pub fn run(
           if let Some(port) = mcp {
             cmd.env("OMAPP_RUST_MCP_PORT", port.to_string());
           }
+        } else if as_node {
+          write_dev_bundle(dev_bundle.as_ref().unwrap(), &files, true)?;
+          cmd.arg("app.js");
         } else {
           cmd
             .arg(format!("--bundle-fd={fd}"))
@@ -235,24 +242,26 @@ pub fn run(
         let dev_bundle = dev_bundle.clone();
         running = watch.then(|| files.clone());
         updated = false;
-        writer = Some(
-          std::thread::Builder::new()
-            .name("omapp-bundle".into())
-            .spawn(move || -> Result<PipeWriter> {
-              // ELECTRON_RUN_AS_NODE reads script chunks from this file.
-              if let Some(path) = &dev_bundle {
-                write_dev_bundle(path, &files)?;
-              }
-              let bundle = Bundle {
-                files,
-                ..Default::default()
-              };
-              let mut sender = BufWriter::new(sender);
-              serde_json::to_writer(&mut sender, &bundle)?;
-              sender.write_all(b"\n")?;
-              Ok(sender.into_inner()?)
-            })?,
-        );
+        writer = (!as_node)
+          .then(|| {
+            std::thread::Builder::new()
+              .name("omapp-bundle".into())
+              .spawn(move || -> Result<PipeWriter> {
+                // ELECTRON_RUN_AS_NODE reads script chunks from this file.
+                if let Some(path) = &dev_bundle {
+                  write_dev_bundle(path, &files, false)?;
+                }
+                let bundle = Bundle {
+                  files,
+                  ..Default::default()
+                };
+                let mut sender = BufWriter::new(sender);
+                serde_json::to_writer(&mut sender, &bundle)?;
+                sender.write_all(b"\n")?;
+                Ok(sender.into_inner()?)
+              })
+          })
+          .transpose()?;
         if watch {
           println!("omapp: watching {} and its imports", entry.display());
         }
@@ -406,7 +415,7 @@ pub fn run(
               let chunks = headless(&next);
               if let Some(path) = &dev_bundle
                 && !main_files(old, &chunks).eq(main_files(&next, &chunks))
-                && let Err(error) = write_dev_bundle(path, &next)
+                && let Err(error) = write_dev_bundle(path, &next, false)
               {
                 eprintln!("omapp: {error:#}");
               }
@@ -587,9 +596,9 @@ fn headless(files: &BBTreeMap<String, String>) -> BTreeSet<String> {
 }
 
 // Children with ELECTRON_RUN_AS_NODE read their script chunks from this file, so replace it whole.
-fn write_dev_bundle(path: &Path, files: &BBTreeMap<String, String>) -> Result<()> {
+fn write_dev_bundle(path: &Path, files: &BBTreeMap<String, String>, always: bool) -> Result<()> {
   let chunks = headless(files);
-  if chunks.is_empty() {
+  if chunks.is_empty() && !always {
     return Ok(());
   }
   let bundle = Bundle {

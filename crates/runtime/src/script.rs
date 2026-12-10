@@ -9,6 +9,8 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   let name = script.strip_prefix("omapp:///").unwrap_or(script);
   let source = match bundle.scripts.remove(name) {
     Some(source) => source,
+    // `omapp run` gives the main module of the app.
+    None if name == "app.js" => crate::jsc::script_source(&bundle.files, true).into(),
     None => bundle
       .files
       .remove(name)

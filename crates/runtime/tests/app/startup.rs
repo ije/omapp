@@ -391,7 +391,13 @@ fn headless_scripts_exit_with_code_1_on_uncaught_errors() {
   let exit = "process.on('exit', code => console.log(`exit ${code}`));";
   let bundle = omapp_runtime::bundle::Bundle {
     files: bbtree::unsync::BBTreeMap::from([
-      ("app.js".into(), String::new()),
+      (
+        "app.js".into(),
+        format!(
+          "$omappDefine({{id:0,code:{:?},exports:[]}});",
+          format!("{exit} process.exitCode = 4;")
+        ),
+      ),
       ("package.json".into(), "{}".into()),
       (
         "rejection.js".into(),
@@ -413,6 +419,7 @@ fn headless_scripts_exit_with_code_1_on_uncaught_errors() {
   let path = directory.path().join("bundle.json");
   fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
   for (script, code, text) in [
+    ("app.js", 4, "exit 4"),
     ("rejection.js", 1, "exit 1"),
     ("throw.js", 1, "exit 1"),
     (
