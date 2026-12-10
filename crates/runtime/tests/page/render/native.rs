@@ -24,6 +24,12 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         if (inner.html !== '<b id="inner">in</b>' || inner.rules.map(rule => rule.selector).join() !== 'b') fail('shadow: ' + JSON.stringify(inner));
         await check('shadow root', 'dom', { window: win.id, selector: '#host' }, text => JSON.parse(text).shadow.includes('<b id="inner">in</b>'));
         await check('wait in a shadow root', 'wait', { window: win.id, selector: '#host >>> b' }, text => text === 'Done');
+        await check('wait for a frame', 'wait', { window: win.id, until: 'frame' }, text => text === 'Done');
+        await run("globalThis.spin = setInterval(() => document.body.style.background = `rgb(${Date.now() % 256}, 0, 0)`, 10)");
+        const [busy, busyText] = await tool('wait', { window: win.id, until: 'idle', timeout: 500 });
+        if (busy !== 400 || !busyText.includes('still false')) fail('idle while it animates: ' + busy + ' ' + busyText);
+        await run("clearInterval(spin); document.body.style.background = ''");
+        await check('wait for idle', 'wait', { window: win.id, until: 'idle' }, text => text === 'Done');
         await run("console.log('first')");
         const first = await check('console', 'console', {}, text => /^\d+ \[log\] .*first$/m.test(text));
         const number = parseInt(first.trim().split('\n').at(-1));

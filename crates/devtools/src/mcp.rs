@@ -597,6 +597,27 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
     "wait" => {
       let timeout = Duration::from_millis(args["timeout"].as_u64().unwrap_or(5000).min(60_000));
       let started = Instant::now();
+      let mut args = args;
+      if let Some(until) = args["until"].as_str() {
+        let window = match args["window"].as_u64() {
+          Some(id) => format!("__omapp.BrowserWindow.fromId({id})"),
+          None => "__omapp.BrowserWindow.getAllWindows().sort((a,b)=>a.id-b.id)[0]".into(),
+        };
+        // A frame that a capture waits for has all changes before it. Idle is a window whose pixels stay the
+        // same for 100 ms.
+        let check = match until {
+          "frame" => "await c.capturePage();return true",
+          "idle" => &format!(
+            "let last=(await c.capturePage()).toPNG();for(const end=Date.now()+{};Date.now()<end;){{await new Promise(r=>setTimeout(r,100));const shot=(await c.capturePage()).toPNG();if(shot.equals(last))return true;last=shot}}return false",
+            timeout.as_millis().min(20_000)
+          ),
+          _ => bail!("Pass until frame or idle"),
+        };
+        let expression = format!(
+          "(async()=>{{const c=({window})?.webContents;if(!c)throw 'No window';{check}}})()"
+        );
+        args = json!({"expression": expression});
+      }
       while route("wait", args.clone())?.value != "true" {
         ensure!(
           started.elapsed() < timeout,
@@ -793,11 +814,12 @@ const TOOLS: &str = r#"[
     "max_length": {"type": "integer", "description": "Maximum length of the HTML and of the shadow root HTML. Default 20000."},
     "rules": {"type": "boolean", "description": "Also list the CSS rules that match the element, in sheet order, with the at-rules around them, and its style attribute."}
   }}},
-  {"name": "wait", "description": "Waits until an element matches a selector in a page, or a JavaScript condition is true. Promises are awaited.", "inputSchema": {"type": "object", "properties": {
+  {"name": "wait", "description": "Waits until an element matches a selector in a page, a JavaScript condition is true, or the window drew a frame or is idle. Promises are awaited.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. A selector defaults to the first window, an expression to the main process."},
     "preload": {"type": "boolean", "description": "Use the preload context of the window."},
     "selector": {"type": "string"},
     "expression": {"type": "string"},
+    "until": {"type": "string", "enum": ["frame", "idle"], "description": "Wait until the window drew a frame with all changes before this call, or until its pixels stay the same for 100 ms."},
     "timeout": {"type": "integer", "description": "Milliseconds, at most 60000. Default 5000."}
   }}},
   {"name": "navigate", "description": "Loads a URL in a window, or reloads its page, and answers the URL when the page has loaded. Uses the main process JavaScript.", "inputSchema": {"type": "object", "properties": {
