@@ -17,19 +17,21 @@ globalThis.testStep = 'base64';
   aborted.abort('canceled'); await rejects(() => wait);
   await rejects(() => scheduler.wait(0, { signal: AbortSignal.abort() }), 'AbortError');
   let intervalCalls = 0, timerArgs;
-  const interval = setInterval(() => { if (++intervalCalls === 2) clearInterval(interval); }, 1);
   const canceled = setTimeout(() => { intervalCalls = 100; }, 1); clearTimeout(canceled);
   setTimeout((a, b) => { timerArgs = a + b; }, 0, 2, 3);
-  await scheduler.wait(15); assert(intervalCalls === 2 && timerArgs === 5, 'timer arguments and cancellation');
+  await new Promise(resolve => { const interval = setInterval(() => { if (++intervalCalls === 2) { clearInterval(interval); resolve(); } }, 1); });
+  await scheduler.wait(5); assert(intervalCalls === 2 && timerArgs === 5, 'timer arguments and cancellation');
   testStep = 'scheduler';
-  const order = [];
+  // A late turn of the event loop can queue the delayed task before the others run, so only its delay is sure.
+  const order = [], posted = performance.now();
+  let delayed = 0;
   await Promise.all([
     scheduler.postTask(() => order.push('background'), { priority: 'background' }),
     scheduler.postTask(() => order.push('visible')),
     scheduler.postTask(() => order.push('blocking'), { priority: 'user-blocking' }),
-    scheduler.postTask(() => order.push('delayed'), { priority: 'user-blocking', delay: 5 }),
+    scheduler.postTask(() => { delayed = performance.now() - posted; }, { priority: 'user-blocking', delay: 5 }),
   ]);
-  assert(order.join() === 'blocking,visible,background,delayed', 'postTask priorities ' + order);
+  assert(order.join() === 'blocking,visible,background' && delayed >= 4, `postTask priorities ${order} ${delayed}`);
   assert(await scheduler.postTask(() => 7) === 7, 'postTask result');
   await rejects(() => scheduler.postTask(() => { throw new RangeError('x'); }), 'RangeError');
   await rejects(() => scheduler.postTask(() => {}, { signal: AbortSignal.abort() }), 'AbortError');
