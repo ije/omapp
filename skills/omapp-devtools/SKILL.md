@@ -30,6 +30,7 @@ curl -s $D/windows -d '{}'
 curl -s $D/evaluate -d '{"expression":"document.title","window":1}'
 curl -s $D/screenshot -d '{"window":1}' -o /tmp/shot.png    # then read the PNG
 curl -s $D/storage -d '{"window":1,"area":"local","set":{"theme":"dark"}}'
+curl -s $D/dialog -d '{"answers":[{"paths":["/tmp/in.txt"]}]}'    # the next file dialog picks /tmp/in.txt
 ```
 
 Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Like Playwright, pages count as focused while this server runs, so hidden windows get focus events and `:focus` styles, and pages get no `focus` or `blur` on `window`.
@@ -41,6 +42,9 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `screenshot` | PNG of a window, or of one element with `selector` |
 | `dom` | HTML of the page or of an element, its box, computed `styles`, and with `"rules":true` the CSS rules that match it. `shadow` is the HTML of its shadow root. In the selectors of all tools, `>>>` goes into a shadow root: `my-app >>> button` |
 | `input` | Real input: `click`, `move`, `press`, `pressed_move` and `release` for a paced drag, `drag` (from `x`, `y` to `to_x`, `to_y`), `drop` (`paths` dragged in from another app, with `hold` or `leave`), `scroll` (trackpad pixels, or mouse wheel lines with `"lines":true`, and a gesture `"phase"`: `began`, `changed`, `ended`, `momentum`, `momentum_ended`, which spreads the scroll over the next frames), `key` (`enter`, `cmd-a`), `type`. `modifiers` holds keys during a mouse action, like `shift` or `cmd-shift` |
+| `text` | The visible text of a page, one line for each row on the screen from top to bottom, each with the `[x,y]` of its start |
+| `dialog` | Stub dialogs so that none stops the app: `dialog.show*`, page `alert`, `confirm` and `prompt`, and `<input type=file>` take the next of the queued `answers` (`{"paths":[...]}`, `{"path":"..."}`, `{"response":1,"checkbox":true,"text":"..."}`, `{"canceled":true}`), or cancel when none is left. Answers the dialogs that showed since the last call. `"off":true` removes the stub |
+| `clipboard` | Read the clipboard text, or write `text` |
 | `console` | Console messages and uncaught errors since the last call. Each message starts with its number. When more clients read, pass `since` with the last number you read |
 | `wait` | Wait until a `selector` matches in a page or an `expression` is true, or with `until` until the window drew a `frame` with all changes before the call, or is `idle` (its pixels stay the same for 100 ms). `timeout` in ms, default 5000 |
 | `emulate` | Resize the content of a window with `width` and `height`. Set `color_scheme` (`light`, `dark`) and `reduced_motion` (`reduce`, `no-preference`) for all windows, until you set them to `system` |

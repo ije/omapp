@@ -255,6 +255,37 @@ fn devtools_storage_reads_and_writes_the_areas_of_a_page() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
+        const [, queued] = await tool('dialog', { answers: [{ paths: ['/tmp/a.txt'] }, { response: 1 }] });
+        if (JSON.parse(queued).queued !== 2) fail('queue: ' + queued);
+        const { dialog } = __omapp;
+        const open = await dialog.showOpenDialog(win, { title: 'Pick' });
+        const box = dialog.showMessageBoxSync({ message: 'Sure?', buttons: ['Yes', 'No'] });
+        const confirmed = await run("confirm('Really?')");
+        if (open.filePaths.join() !== '/tmp/a.txt' || open.canceled || box !== 1 || confirmed !== false) fail('answers: ' + JSON.stringify([open, box, confirmed]));
+        const [, shown] = await tool('dialog', { off: true });
+        const names = JSON.parse(shown).shown.map(item => item.dialog + ' ' + (item.title ?? item.message)).join('|');
+        if (names !== 'showOpenDialog Pick|showMessageBoxSync Sure?|confirm Really?') fail('shown: ' + shown);
+        if (dialog.showOpenDialog === undefined || dialog[Symbol.for('omapp.devtools.dialog')]) fail('off');
+        const [, text] = await tool('text', { window: win.id });
+        if (!/^\[8,\d+\] Hello world\n\[50,100\] Below$/.test(text)) fail('text: ' + text);
+        await tool('clipboard', { text: 'devtools clip' });
+        const [, clip] = await tool('clipboard', {});
+        if (clip !== 'devtools clip') fail('clipboard: ' + clip);
+        "#,
+    &[(
+      "page.html",
+      "<body><p>Hello <b>world</b></p><div style='display:none'>hidden</div><p style='visibility:hidden'>ghost</p><div style='position:absolute;top:100px;left:50px'>Below</div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"

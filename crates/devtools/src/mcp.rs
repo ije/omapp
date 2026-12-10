@@ -662,10 +662,25 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       );
       Ok(Value::from(text.trim_end()).into())
     }
-    "storage" => route(tool, args).map(|answer| match &answer.value {
+    "storage" | "dialog" => match tool {
+      "dialog" => {
+        let answers = json!(args["answers"].as_array().cloned().unwrap_or_default());
+        let expression = format!("({DIALOG})({answers},{})", args["off"] == true);
+        dispatch("evaluate", json!({"expression": expression}), None)
+      }
+      _ => route(tool, args),
+    }
+    .map(|answer| match &answer.value {
       Value::String(text) => serde_json::from_str::<Value>(text).map_or(answer, Answer::from),
       _ => answer,
     }),
+    "clipboard" => {
+      let expression = match args["text"].as_str() {
+        Some(text) => format!("__omapp.clipboard.writeText({}),'Written'", json!(text)),
+        None => "__omapp.clipboard.readText()".into(),
+      };
+      dispatch("evaluate", json!({"expression": expression}), None)
+    }
     "network" | "ipc" => desktop_now(std::ptr::null_mut(), tool, &args).map(Answer::from),
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
@@ -911,6 +926,16 @@ const TOOLS: &str = r#"[
     "remove": {"type": "array", "items": {"type": "string"}, "description": "Keys to remove."},
     "clear": {"type": "boolean", "description": "Remove all keys of the area first."}
   }}},
+  {"name": "text", "description": "Returns the visible text of a page in layout order: one line of text for each row on the screen, from top to bottom, each with the x and y of its start in CSS pixels.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."}
+  }}},
+  {"name": "dialog", "description": "Stubs the file dialogs and message boxes of `dialog`, page alert, confirm and prompt, and <input type=file>, so that no dialog stops the app. Each dialog takes the next queued answer, or cancels when the queue is empty, and shows nothing. Answers the count of queued answers and the dialogs that showed since the last call.", "inputSchema": {"type": "object", "properties": {
+    "answers": {"type": "array", "items": {"type": "object"}, "description": "Answers to queue, like {\"paths\": [\"/tmp/a.txt\"]} for an open dialog, {\"path\": \"/tmp/b.txt\"} for a save dialog, {\"response\": 1, \"checkbox\": true, \"text\": \"input of prompt\"} for a message box, or {\"canceled\": true}."},
+    "off": {"type": "boolean", "description": "Remove the stub: dialogs show again."}
+  }}},
+  {"name": "clipboard", "description": "Reads the text of the system clipboard, or writes `text` to it.", "inputSchema": {"type": "object", "properties": {
+    "text": {"type": "string", "description": "Text to write."}
+  }}},
   {"name": "console", "description": "Returns console messages and uncaught errors from all contexts. Each message starts with its number. Without `since`, it gives the messages after the last call without `since`.", "inputSchema": {"type": "object", "properties": {
     "since": {"type": "integer", "description": "Give only the messages after this number, and leave the messages of the calls without `since` as they are. Use it when more clients read the console."}
   }}},
@@ -1155,9 +1180,10 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
       args["expression"] = check.into();
       evaluate(&args, &reply)
     })(),
-    "storage" => (|| {
+    "storage" | "text" => (|| {
       let mut args = args.clone();
-      args["expression"] = format!("({STORAGE})({args})").into();
+      let script = if tool == "storage" { STORAGE } else { TEXT };
+      args["expression"] = format!("({script})({args})").into();
       args["window"] = window(&args)?.into();
       args["preload"] = false.into();
       evaluate(&args, &reply)
@@ -1551,6 +1577,13 @@ fn screenshot(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Va
 // Finds the element of a selector. `>>>` goes into the shadow root of the element before it.
 const FIND: &str =
   "s=>s.split('>>>').reduce((n,p,i)=>(i?n?.shadowRoot:n)?.querySelector(p.trim())??null,document)";
+
+// The main script of `dialog`. While the stub is on, each dialog takes the next answer, or cancels, and shows nothing.
+// Page `alert`, `confirm` and `prompt` and `<input type=file>` use these functions too.
+const DIALOG: &str = r#"(q,off)=>{const d=__omapp.dialog,k=Symbol.for('omapp.devtools.dialog');let t=d[k];if(off){if(t)Object.assign(d,t.real);delete d[k];return JSON.stringify({queued:0,shown:t?.shown??[]})}if(!t){const real={},shown=[],answers=[],cancel=o=>o.cancelId??Math.max(0,(o.buttons??[]).findIndex(l=>/^(cancel|no)$/i.test(l))),paths=a=>a.canceled?[]:a.paths??[],map={showOpenDialog:a=>Promise.resolve({canceled:!paths(a).length,filePaths:paths(a)}),showOpenDialogSync:a=>paths(a).length?paths(a):undefined,showSaveDialog:a=>Promise.resolve({canceled:!!a.canceled||!a.path,filePath:a.canceled?'':a.path??''}),showSaveDialogSync:a=>a.canceled?undefined:a.path,showMessageBox:(a,o)=>Promise.resolve({response:a.canceled?cancel(o):a.response??0,checkboxChecked:!!a.checkbox}),showMessageBoxSync:(a,o)=>a.canceled?cancel(o):a.response??0};t=d[k]=Object.assign((name,o)=>{const a=answers.shift()??{canceled:true};shown.push({dialog:name,title:o.title,message:o.message,answer:a});return a},{real,shown,answers});for(const[n,f]of Object.entries(map)){real[n]=d[n];d[n]=(...args)=>{const o=(args.length>1?args[1]:args[0])??{};return f(t(n,o),o)}}real.showErrorBox=d.showErrorBox;d.showErrorBox=(title,message)=>{shown.push({dialog:'showErrorBox',title,message})}}t.answers.push(...q);return JSON.stringify({queued:t.answers.length,shown:t.shown.splice(0)})}"#;
+
+// The page script of `text`: the visible text nodes, in lines from top to bottom, each line from left to right.
+const TEXT: &str = r#"()=>{const w=document.createTreeWalker(document.body??document.documentElement,NodeFilter.SHOW_TEXT),r=document.createRange(),items=[];for(let n;n=w.nextNode();){const t=n.data.replace(/\s+/g,' ').trim(),p=n.parentElement;if(!t||!p||!p.checkVisibility({visibilityProperty:true,opacityProperty:true}))continue;r.selectNodeContents(n);const b=[...r.getClientRects()].find(b=>b.width&&b.height&&b.bottom>0&&b.right>0&&b.top<innerHeight&&b.left<innerWidth);if(b)items.push([b.top,b.left,b.height,t])}items.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const lines=[];for(const i of items){const l=lines.at(-1);if(l&&i[0]<l.top+l.height/2)l.parts.push(i);else lines.push({top:i[0],height:i[2],parts:[i]})}return lines.map(l=>{l.parts.sort((a,b)=>a[1]-b[1]);return`[${Math.round(l.parts[0][1])},${Math.round(l.top)}] `+l.parts.map(p=>p[3]).join(' ')}).join('\n')||'No visible text.'}"#;
 
 // The page script of `storage`. It writes, then reads all areas. IndexedDB only through its public API.
 const STORAGE: &str = r#"async a=>{const out={},wait=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});for(const[name,s]of[['local',localStorage],['session',sessionStorage]]){if(a.area===name){if(a.clear)s.clear();for(const k of a.remove??[])s.removeItem(k);for(const[k,v]of Object.entries(a.set??{}))s.setItem(k,String(v))}out[name+'Storage']=Object.fromEntries(Array.from({length:s.length},(_,i)=>[s.key(i),s.getItem(s.key(i))]))}if(a.area==='cookie'){const names=a.clear?document.cookie.split(';').map(c=>c.split('=')[0].trim()).filter(Boolean):a.remove??[];for(const k of names)document.cookie=k+'=; max-age=0';for(const[k,v]of Object.entries(a.set??{}))document.cookie=k+'='+v}out.cookies=document.cookie;out.indexedDB=[];for(const{name,version}of await indexedDB.databases()){const db=await wait(indexedDB.open(name)),stores={};for(const store of db.objectStoreNames)stores[store]=await wait(db.transaction(store).objectStore(store).count());db.close();out.indexedDB.push({name,version,stores})}return JSON.stringify(out)}"#;

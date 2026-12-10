@@ -957,7 +957,9 @@
     'console-message': (_event, level, message, line, sourceId) => ({ level, message, line, sourceId }), 'render-process-gone': (_event, details) => ({ details }), 'destroyed': () => ({}),
   };
   const modal = (kind, message, value) => {
-    const result = call('native.dialog.message', { message, ...(kind !== 'alert' && { buttons: ['OK', 'Cancel'], cancelId: 1 }), ...(kind === 'prompt' && { input: value }) });
+    // The devtools `dialog` tool can stub dialogs.
+    const stub = globalThis.__omapp?.dialog?.[Symbol.for('omapp.devtools.dialog')], answer = stub?.(kind, { message });
+    const result = answer ? { response: answer.canceled ? 1 : answer.response ?? 0, input: answer.text ?? value } : call('native.dialog.message', { message, ...(kind !== 'alert' && { buttons: ['OK', 'Cancel'], cancelId: 1 }), ...(kind === 'prompt' && { input: value }) });
     return kind === 'alert' ? null : kind === 'confirm' ? result.response === 0 : result.response === 0 ? result.input : null;
   };
   if (!info.node) dialogs(role === 'main' ? modal : askMain);
