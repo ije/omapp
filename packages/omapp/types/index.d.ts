@@ -73,6 +73,9 @@ export interface Dock {
   show(): Promise<void>
   isVisible(): boolean
   setIcon(image: string | NativeImage | null): void
+  /** The menu is kept, but the Dock doesn't show it. */
+  setMenu(menu: Menu): void
+  getMenu(): Menu | null
 }
 
 export interface AboutPanelOptions {
@@ -565,6 +568,11 @@ export declare class View extends EventEmitter<ViewEvents> {
   getBounds(): Rectangle
   setVisible(visible: boolean): void
   getVisible(): boolean
+  // These do nothing.
+  setBackgroundColor(color: string): void
+  setBorderRadius(radius: number): void
+  setBackgroundBlur(blur: number): void
+  setLayout(layout: object): void
 }
 
 export interface WebPreferences {
@@ -983,6 +991,14 @@ export interface DownloadItem extends EventEmitter<{ updated: [event: Event, sta
   getStartTime(): number
   getEndTime(): number
   hasUserGesture(): boolean
+  savePath: string
+  /** 0, as the speed is not measured. */
+  getCurrentBytesPerSecond(): number
+  // Empty strings.
+  getContentDisposition(): string
+  getETag(): string
+  getLastModifiedTime(): string
+  getInitiatorOrigin(): string
   cancel(): void
   /** Does nothing. */
   pause(): void
@@ -992,8 +1008,33 @@ export interface DownloadItem extends EventEmitter<{ updated: [event: Event, sta
   canResume(): boolean
 }
 
-/** `will-download` fires only for the default session. */
-export interface Session extends EventEmitter<{ 'will-download': [event: Event, item: DownloadItem, webContents: BrowserWindowWebContents] }> {
+/** `will-download` fires only for the default session. The other events never fire. */
+export interface Session extends EventEmitter<{
+  'will-download': [event: Event, item: DownloadItem, webContents: BrowserWindowWebContents | null]
+  'extension-loaded': [event: Event, extension: object]
+  'extension-unloaded': [event: Event, extension: object]
+  'extension-ready': [event: Event, extension: object]
+  'file-system-access-restricted': [event: Event, details: object, callback: (action: string) => void]
+  preconnect: [event: Event, preconnectUrl: string, allowCredentials: boolean]
+  'spellcheck-dictionary-initialized': [event: Event, languageCode: string]
+  'spellcheck-dictionary-download-begin': [event: Event, languageCode: string]
+  'spellcheck-dictionary-download-success': [event: Event, languageCode: string]
+  'spellcheck-dictionary-download-failure': [event: Event, languageCode: string]
+  'select-hid-device': [event: Event, details: object, callback: (deviceId?: string | null) => void]
+  'hid-device-added': [event: Event, details: object]
+  'hid-device-removed': [event: Event, details: object]
+  'hid-device-revoked': [event: Event, details: object]
+  'select-serial-port': [event: Event, portList: object[], webContents: WebContents, callback: (portId: string) => void]
+  'serial-port-added': [event: Event, port: object, webContents: WebContents]
+  'serial-port-removed': [event: Event, port: object, webContents: WebContents]
+  'serial-port-revoked': [event: Event, details: object]
+  'select-usb-device': [event: Event, details: object, callback: (deviceId?: string) => void]
+  'usb-device-added': [event: Event, device: object, webContents: WebContents]
+  'usb-device-removed': [event: Event, device: object, webContents: WebContents]
+  'usb-device-revoked': [event: Event, details: object]
+  'select-webauthn-account': [event: Event, details: object, callback: (accountId?: string | null) => void]
+  'select-webauthn-authenticator': [event: Event, details: object, callback: (authenticatorId?: string | null) => void]
+}> {
   readonly cookies: Cookies
   /** Listeners are accepted and never called. */
   readonly webRequest: Record<'onBeforeRequest' | 'onBeforeSendHeaders' | 'onSendHeaders' | 'onHeadersReceived' | 'onResponseStarted' | 'onBeforeRedirect' | 'onCompleted' | 'onErrorOccurred', (...args: any[]) => void>
@@ -1024,12 +1065,65 @@ export interface Session extends EventEmitter<{ 'will-download': [event: Event, 
   closeAllConnections(): Promise<void>
   getStoragePath(): string | null
   isPersistent(): boolean
+  /** The same as `clearStorageData()`. */
+  clearData(options?: object): Promise<void>
+  /** Uses the system resolver, as `net.resolveHost()`. */
+  resolveHost(host: string, options?: { queryType?: 'A' | 'AAAA' }): Promise<{ endpoints: { address: string; family: 'ipv4' | 'ipv6' }[] }>
+  /** Saves the file as a click on an `<a download>` link, with `will-download` and a `DownloadItem`. */
+  downloadURL(url: string, options?: { headers?: Record<string, string> }): void
+  /** Logs a warning the first time it gets a value: the TLS settings stay. */
+  setSSLConfig(config: object): void
+  /** Rejects: extensions are not supported. */
+  loadExtension(path: string, options?: object): Promise<never>
+  readonly extensions: EventEmitter & { loadExtension(path: string, options?: object): Promise<never>; getExtension(extensionId: string): null; getAllExtensions(): []; removeExtension(extensionId: string): void }
+  getExtension(extensionId: string): null
+  getAllExtensions(): []
+  removeExtension(extensionId: string): void
+  getPreloads(): []
+  getPreloadScripts(): []
+  /** Throws for a preload: use `webPreferences.preload` or a `<script type="preload">`. */
+  setPreloads(preloads: string[]): void
+  /** Throws: use `webPreferences.preload` or a `<script type="preload">`. */
+  registerPreloadScript(script: object): string
+  unregisterPreloadScript(id: string): void
+  /** Rejects. */
+  getBlobData(identifier: string): Promise<Buffer>
+  getCacheSize(): Promise<number>
+  /** `startLogging()` rejects. */
+  readonly netLog: { readonly currentlyLogging: boolean; startLogging(path: string, options?: object): Promise<void>; stopLogging(): Promise<void> }
+  // Spell checking is not supported: no words are kept.
+  spellCheckerEnabled: boolean
+  addWordToSpellCheckerDictionary(word: string): boolean
+  removeWordFromSpellCheckerDictionary(word: string): boolean
+  listWordsInSpellCheckerDictionary(): Promise<string[]>
+  setSpellCheckerDictionaryDownloadURL(url: string): void
+  // These do nothing.
+  clearCodeCaches(options: object): Promise<void>
+  clearSharedDictionaryCache(): Promise<void>
+  clearSharedDictionaryCacheForIsolationKey(options: object): Promise<void>
+  getSharedDictionaryInfo(options: object): Promise<[]>
+  getSharedDictionaryUsageInfo(): Promise<[]>
+  forceReloadProxyConfig(): Promise<void>
+  preconnect(options: object): void
+  enableNetworkEmulation(options: object): void
+  disableNetworkEmulation(): void
+  allowNTLMCredentialsForDomains(domains: string): void
+  setCodeCachePath(path: string): void
+  setBluetoothPairingHandler(handler: ((...args: any[]) => void) | null): void
+  setUSBProtectedClassesHandler(handler: ((...args: any[]) => string[]) | null): void
+  registerLocalAIHandler(handler: unknown): void
+  createInterruptedDownload(options: object): void
 }
 
 export declare const session: {
   readonly defaultSession: Session
   fromPartition(partition: string, options?: { cache?: boolean }): Session
+  /** Throws: use `fromPartition()`. */
+  fromPath(path: string, options?: { cache?: boolean }): Session
 }
+
+export interface ProtocolRequest { url: string; method: string; referrer: string; headers: Record<string, string> }
+export interface ProtocolResponse { data?: string | Buffer | Readable | null; path?: string; url?: string; method?: string; statusCode?: number; mimeType?: string; charset?: string; headers?: Record<string, string>; error?: number }
 
 export interface Protocol {
   registerSchemesAsPrivileged(customSchemes: { scheme: string; privileges?: Record<string, boolean> }[]): void
@@ -1037,6 +1131,22 @@ export interface Protocol {
   handle(scheme: string, handler: (request: Request) => Response | Promise<Response>): void
   unhandle(scheme: string): void
   isProtocolHandled(scheme: string): boolean
+  getStandardSchemes(): string[]
+  // The deprecated callback forms, with the same limits as `handle()`. `intercept*` handlers come before `handle()` handlers.
+  registerStringProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
+  registerBufferProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Buffer | ProtocolResponse) => void) => void): boolean
+  registerFileProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
+  registerHttpProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: ProtocolResponse) => void) => void): boolean
+  registerStreamProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Readable | ProtocolResponse) => void) => void): boolean
+  unregisterProtocol(scheme: string): boolean
+  isProtocolRegistered(scheme: string): boolean
+  interceptStringProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
+  interceptBufferProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Buffer | ProtocolResponse) => void) => void): boolean
+  interceptFileProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
+  interceptHttpProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: ProtocolResponse) => void) => void): boolean
+  interceptStreamProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Readable | ProtocolResponse) => void) => void): boolean
+  uninterceptProtocol(scheme: string): boolean
+  isProtocolIntercepted(scheme: string): boolean
 }
 
 export declare const protocol: Protocol
@@ -1048,6 +1158,8 @@ export declare const net: {
   readonly online: boolean
   /** Uses the system resolver. The options other than `queryType` are ignored. */
   resolveHost(host: string, options?: { queryType?: 'A' | 'AAAA' }): Promise<{ endpoints: { address: string; family: 'ipv4' | 'ipv6' }[] }>
+  /** The `WebSocket` of the main process. */
+  readonly WebSocket: typeof WebSocket
 }
 
 export interface ClientRequestConstructorOptions {
@@ -1170,7 +1282,10 @@ export declare class NativeImage {
   crop(rect: Rectangle): NativeImage
   setTemplateImage(option: boolean): void
   isTemplateImage(): boolean
+  isMacTemplateImage: boolean
   addRepresentation(options: object): void
+  /** Throws: there is no native image object. */
+  getNativeHandle(): Buffer
 }
 
 export declare const nativeImage: {
@@ -1181,6 +1296,10 @@ export declare const nativeImage: {
   createFromBitmap(buffer: Buffer | Uint8Array, options: { width: number; height: number }): NativeImage
   /** Always empty. */
   createFromNamedImage(imageName: string): NativeImage
+  /** Always empty. */
+  createMenuSymbol(imageName: string): NativeImage
+  /** Image files only. Rejects for other files, which have no Quick Look preview here. */
+  createThumbnailFromPath(path: string, size: Size): Promise<NativeImage>
 }
 
 // Menus
@@ -1213,6 +1332,11 @@ export interface MenuItemConstructorOptions {
   after?: string[]
   beforeGroupContaining?: string[]
   afterGroupContaining?: string[]
+  acceleratorWorksWhenHidden?: boolean
+  // Kept, but not shown.
+  accessibilityLabel?: string
+  badge?: object
+  sharingItem?: object
 }
 
 export interface KeyboardEvent {
@@ -1240,6 +1364,13 @@ export declare class MenuItem {
   submenu: Menu | undefined
   menu: Menu | null
   click: (event?: KeyboardEvent, window?: BrowserWindow, webContents?: BrowserWindowWebContents) => void
+  readonly commandId: number
+  readonly userAccelerator: null
+  acceleratorWorksWhenHidden: boolean
+  accessibilityLabel: string
+  badge: object | undefined
+  sharingItem: object | undefined
+  getDefaultRoleAccelerator(): string | undefined
 }
 
 export interface PopupOptions {
@@ -1263,6 +1394,10 @@ export declare class Menu extends EventEmitter<{ 'menu-will-show': [event: Event
   /** Returns at once, as in Electron. */
   popup(options?: PopupOptions): void
   closePopup(window?: BrowserWindow): void
+  /** macOS only. Does nothing on Windows and Linux. */
+  static sendActionToFirstResponder(action: string): void
+  /** Does nothing. */
+  static setHighlightColors(options: object | null): void
 }
 
 // Tray
@@ -1306,6 +1441,10 @@ export declare class Tray extends EventEmitter<TrayEvents> {
   setContextMenu(menu: Menu | null): void
   popUpContextMenu(menu?: Menu, position?: Point): void
   closeContextMenu(): void
+  // These do nothing.
+  displayBalloon(options: object): void
+  removeBalloon(): void
+  focus(): void
 }
 
 // Notifications
@@ -1322,17 +1461,46 @@ export interface NotificationConstructorOptions {
   urgency?: 'normal' | 'critical' | 'low'
   actions?: { type: 'button'; text?: string }[]
   closeButtonText?: string
+  id?: string
+  groupId?: string
+  groupTitle?: string
+  timeoutType?: 'default' | 'never'
+  toastXml?: string
 }
 
-/** Needs an app bundle identifier, so in `omapp run` `show()` emits `failed`. */
+/** Needs an app bundle identifier, so in `omapp run` `show()` emits `failed`. Only `title`, `subtitle`, `body`, `silent` and `sound` apply. */
 export declare class Notification extends EventEmitter<{
   show: [event: Event]
   click: [event: Event]
   close: [event: Event]
   failed: [event: Event, error: string]
+  /** Never fires. */
+  action: [event: Event, index: number]
+  /** Never fires. */
+  reply: [event: Event, reply: string]
 }> {
   constructor(options?: NotificationConstructorOptions)
   static isSupported(): boolean
+  /** The notifications that this run of the app shows. */
+  static getHistory(): Promise<Notification[]>
+  static remove(id: string | string[]): void
+  static removeAll(): void
+  static removeGroup(groupId: string): void
+  readonly id: string
+  title: string
+  subtitle: string
+  body: string
+  silent: boolean
+  sound: string
+  hasReply: boolean
+  replyPlaceholder: string
+  urgency: string
+  timeoutType: string
+  actions: { type: 'button'; text?: string }[]
+  closeButtonText: string
+  toastXml: string
+  groupId: string
+  groupTitle: string
   show(): void
   close(): void
 }
@@ -1394,6 +1562,8 @@ export declare const dialog: {
   showMessageBoxSync(window: BrowserWindow, options: MessageBoxOptions): number
   showMessageBoxSync(options: MessageBoxOptions): number
   showErrorBox(title: string, content: string): void
+  /** Rejects. */
+  showCertificateTrustDialog(window: BrowserWindow, options: { certificate: object; message: string }): Promise<void>
 }
 
 // System
@@ -1416,6 +1586,8 @@ export declare const clipboard: {
   has(format: string, type?: 'selection' | 'clipboard'): boolean
   write(data: { text?: string; html?: string; rtf?: string; image?: NativeImage }, type?: 'selection' | 'clipboard'): void
   clear(type?: 'selection' | 'clipboard'): void
+  /** The data of a pasteboard type as text. */
+  read(format: string): string
 }
 
 export declare const shell: {
@@ -1443,6 +1615,11 @@ export declare const safeStorage: {
   getSelectedStorageBackend(): string
   encryptString(plainText: string): Buffer
   decryptString(encrypted: Buffer): string
+  isAsyncEncryptionAvailable(): Promise<boolean>
+  encryptStringAsync(plainText: string): Promise<Buffer>
+  decryptStringAsync(encrypted: Buffer): Promise<{ shouldReEncrypt: boolean; result: string }>
+  /** Does nothing. */
+  setUsePlainTextEncryption(usePlainText: boolean): void
 }
 
 export declare const globalShortcut: {
@@ -1452,6 +1629,9 @@ export declare const globalShortcut: {
   unregister(accelerator: string): void
   unregisterAll(): void
   isRegistered(accelerator: string): boolean
+  /** While suspended, the keys go to other apps. */
+  setSuspended(suspended: boolean): void
+  isSuspended(): boolean
 }
 
 export declare const powerMonitor: EventEmitter<{
@@ -1461,6 +1641,7 @@ export declare const powerMonitor: EventEmitter<{
   'thermal-state-change': [details: { state: 'unknown' | 'nominal' | 'fair' | 'serious' | 'critical' }]
 }> & {
   isOnBatteryPower(): boolean
+  readonly onBatteryPower: boolean
   getSystemIdleTime(): number
   getSystemIdleState(idleThreshold: number): 'active' | 'idle' | 'locked' | 'unknown'
   getCurrentThermalState(): 'unknown' | 'nominal' | 'fair' | 'serious' | 'critical'
@@ -1549,6 +1730,17 @@ export declare const systemPreferences: {
   getAnimationSettings(): { shouldRenderRichAnimation: boolean; scrollAnimationsEnabledBySystem: boolean; prefersReducedMotion: boolean }
   canPromptTouchID(): boolean
   promptTouchID(reason: string): Promise<void>
+  readonly accessibilityDisplayShouldReduceTransparency: boolean
+  /** User info that isn't JSON, like dates and data, arrives as an empty object. */
+  subscribeNotification(event: string | null, callback: (event: string, userInfo: Record<string, unknown>, object: string) => void): number
+  unsubscribeNotification(id: number): void
+  postNotification(event: string, userInfo: Record<string, any>, deliverImmediately?: boolean): void
+  subscribeLocalNotification(event: string | null, callback: (event: string, userInfo: Record<string, unknown>, object: string) => void): number
+  unsubscribeLocalNotification(id: number): void
+  postLocalNotification(event: string, userInfo: Record<string, any>): void
+  subscribeWorkspaceNotification(event: string | null, callback: (event: string, userInfo: Record<string, unknown>, object: string) => void): number
+  unsubscribeWorkspaceNotification(id: number): void
+  postWorkspaceNotification(event: string, userInfo: Record<string, any>): void
 }
 
 /** `checkForUpdates()` emits `error`, as Electron does in an unsigned app. */
@@ -1580,6 +1772,7 @@ export declare const crashReporter: {
 /** Returns no sources. */
 export declare const desktopCapturer: {
   getSources(options: { types: ('screen' | 'window')[]; thumbnailSize?: Size; fetchWindowIcons?: boolean }): Promise<never[]>
+  isDisplayMediaSystemPickerAvailable(): false
 }
 
 export declare class ClipboardItem {

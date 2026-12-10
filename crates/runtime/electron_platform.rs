@@ -99,6 +99,10 @@ const OPERATIONS: &[Group] = operations! {
     "cancelBounce" => "app.cancelAttention", Native, Absent, Absent;
     "downloadFinished" => "app.downloadFinished", Native, Absent, Absent;
     "setIcon" => "app.icon", Native, Absent, Absent;
+    "setMenu" => "", Ignore, Absent, Absent;
+  }
+  "View" {
+    "setBackgroundColor setBorderRadius setBackgroundBlur setLayout" => "", Ignore, Ignore, Ignore;
   }
   "clipboard" {
     "readText" => "clipboard.readText", Native, Empty, Native;
@@ -136,6 +140,7 @@ const OPERATIONS: &[Group] = operations! {
   "Menu" {
     "setApplicationMenu" => "menu.set", Native, Keys, Keys;
     "popup" => "menu.popup", Native, Ignore, Ignore;
+    "sendActionToFirstResponder" => "menu.action", Native, Ignore, Ignore;
   }
   "Tray" {
     "constructor" => "tray.create", Native, Throw, Throw;
@@ -152,11 +157,13 @@ const OPERATIONS: &[Group] = operations! {
     "setContextMenu" => "tray.menu", Native, NoInstance, NoInstance;
     "popUpContextMenu" => "tray.popup", Native, NoInstance, NoInstance;
     "closeContextMenu" => "tray.close", Native, NoInstance, NoInstance;
+    "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, NoInstance;
   }
   "safeStorage" {
     "isEncryptionAvailable" => "safeStorage.available", Native, Throw, Throw;
     "encryptString" => "safeStorage.encrypt", Native, Throw, Throw;
     "decryptString" => "safeStorage.decrypt", Native, Throw, Throw;
+    "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Reject;
   }
   "globalShortcut" {
     "register" => "shortcut.register", Native, False, False;
@@ -171,7 +178,7 @@ const OPERATIONS: &[Group] = operations! {
     "on addListener prependListener" => "power.init", Native, NoEvent, NoEvent;
     "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Throw;
     "getCurrentThermalState" => "power.thermal", Native, Throw, Throw;
-    "isOnBatteryPower" => "power.battery", Native, Throw, Throw;
+    "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Throw;
   }
   "systemPreferences" {
     "getAccentColor getColor getSystemColor" => "prefs.color", Native, Throw, Throw;
@@ -187,6 +194,8 @@ const OPERATIONS: &[Group] = operations! {
     "registerDefaults" => "prefs.registerDefaults", Native, Throw, Throw;
     "isSwipeTrackingFromScrollEventsEnabled" => "prefs.swipe", Native, Throw, Throw;
     "getAnimationSettings" => "prefs.animation", Native, Throw, Throw;
+    "subscribeNotification subscribeLocalNotification subscribeWorkspaceNotification" => "prefs.subscribe", Native, Throw, Throw;
+    "postNotification postLocalNotification postWorkspaceNotification" => "prefs.post", Native, Throw, Throw;
   }
   "screen" {
     "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, OneDisplay, OneDisplay;

@@ -1558,3 +1558,33 @@ fn app_proxy_gpu_and_sandbox_follow_electron() {
     r#"[1,"app.enableSandbox() can only be called before app is ready",["PROXY a.test:81","PROXY b.test:82","DIRECT","DIRECT","DIRECT","DIRECT"],"The proxy mode pac_script is not supported","unavailable_off","Invalid info type. Use 'basic' or 'complete'"]"#
   );
 }
+
+#[test]
+fn protocol_callbacks_sessions_notifications_and_menus_follow_electron() {
+  let code = r#"__omapp.app.whenReady().then(async () => {
+    const { protocol, net, session, Notification, Menu, MenuItem } = __omapp, s = session.defaultSession, result = [];
+    result.push(protocol.registerStringProtocol('text', (request, callback) => callback({ data: request.url, mimeType: 'text/plain' })), protocol.registerStringProtocol('text', () => {}), protocol.isProtocolRegistered('text'));
+    protocol.registerBufferProtocol('bytes', (request, callback) => callback(Buffer.from('bytes')));
+    protocol.registerHttpProtocol('broken', (request, callback) => callback({ error: -6 }));
+    protocol.interceptStringProtocol('https', (request, callback) => callback('intercepted'));
+    for (const url of ['text://a/b', 'bytes://c', 'https://example.com']) { const response = await net.fetch(url); result.push(response.headers.get('content-type'), await response.text()); }
+    result.push(await net.fetch('broken://x').then(() => 'loaded', error => error.message));
+    result.push(protocol.uninterceptProtocol('https'), protocol.isProtocolIntercepted('https'), protocol.unregisterProtocol('text'), protocol.unregisterProtocol('text'));
+    const notification = new Notification({ title: 'Title', id: 'one' });
+    notification.body = 'Body';
+    result.push(notification.id, notification.body, notification.subtitle, notification.hasReply, (await Notification.getHistory()).length);
+    const item = new MenuItem({ role: 'copy' }), menu = Menu.buildFromTemplate([{ label: 'First' }, item]);
+    result.push(menu.getItemCount(), menu.getIndexOfCommandId(item.commandId), item.getDefaultRoleAccelerator(), item.userAccelerator);
+    let preload; try { s.setPreloads(['/preload.js']); } catch (error) { preload = error.message; }
+    result.push(preload, s.getPreloads().length, s.spellCheckerEnabled, s.addWordToSpellCheckerDictionary('word'), await s.loadExtension('/x').catch(error => error.message));
+    globalThis.result = JSON.stringify(result);
+  }).catch(error => globalThis.result = String(error))"#;
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  for _ in 0..3 {
+    desktop.js().tick().unwrap();
+  }
+  assert_eq!(
+    desktop.js().eval("result", "test").unwrap(),
+    r#"[true,false,true,"text/plain","text://a/b",null,"bytes","text/plain;charset=UTF-8","intercepted","Failed to load broken://x: -6",true,false,true,false,"one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported"]"#
+  );
+}

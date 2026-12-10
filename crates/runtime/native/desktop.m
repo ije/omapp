@@ -604,7 +604,7 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     else if ([op isEqualToString:@"power.thermal"]) result = @[@"nominal", @"fair", @"serious", @"critical"][MIN(3, MAX(0, NSProcessInfo.processInfo.thermalState))];
     else if ([op isEqualToString:@"power.battery"]) {
         CFTypeRef info = IOPSCopyPowerSourcesInfo();
-        result = @(info && CFEqual(IOPSGetProvidingPowerSourceType(info), CFSTR(kIOPSBatteryPowerValue)));
+        result = @((BOOL)(info && CFEqual(IOPSGetProvidingPowerSourceType(info), CFSTR(kIOPSBatteryPowerValue))));
         if (info) CFRelease(info);
     }
     else if ([op hasPrefix:@"tray."]) {
@@ -786,7 +786,8 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         UNMutableNotificationContent *content = [UNMutableNotificationContent new];
         content.title = args[@"title"] ?: @"";
         content.body = args[@"body"] ?: @"";
-        if (![args[@"silent"] boolValue]) content.sound = [UNNotificationSound defaultSound];
+        content.subtitle = args[@"subtitle"] ?: @"";
+        if (![args[@"silent"] boolValue]) content.sound = [args[@"sound"] length] ? [UNNotificationSound soundNamed:args[@"sound"]] : [UNNotificationSound defaultSound];
         NSString *identifier = args[@"id"] ?: NSUUID.UUID.UUIDString;
         [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL granted, NSError *error) {
             if (!granted || error) { OmappNativeEmit(@{ @"type": @"notification", @"id": identifier, @"event": @"failed", @"error": error.localizedDescription ?: @"Notification permission denied" }); return; }
@@ -879,6 +880,30 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         if (!set) [NSUserDefaults.standardUserDefaults registerDefaults:value];
         else if (url) [NSUserDefaults.standardUserDefaults setURL:value forKey:args[@"key"]];
         else [NSUserDefaults.standardUserDefaults setObject:value forKey:args[@"key"]];
+    } else if ([op hasPrefix:@"prefs.subscribe"] || [op isEqualToString:@"prefs.unsubscribe"] || [op isEqualToString:@"prefs.post"]) {
+        static NSMutableDictionary *observers;
+        observers = observers ?: [NSMutableDictionary new];
+        NSArray *entry = [op isEqualToString:@"prefs.unsubscribe"] ? observers[args] : nil;
+        NSDictionary *options = [args isKindOfClass:NSDictionary.class] ? args : nil;
+        NSString *kind = options[@"center"];
+        NSNotificationCenter *center = [kind isEqual:@"local"] ? NSNotificationCenter.defaultCenter : [kind isEqual:@"workspace"] ? NSWorkspace.sharedWorkspace.notificationCenter : NSDistributedNotificationCenter.defaultCenter;
+        id name = options[@"name"] == NSNull.null ? nil : options[@"name"];
+        if ([op isEqualToString:@"prefs.unsubscribe"]) {
+            [entry[0] removeObserver:entry[1]];
+            [observers removeObjectForKey:args];
+        } else if ([op isEqualToString:@"prefs.post"]) {
+            NSDictionary *info = [kind isEqual:@"workspace"] ? nil : args[@"userInfo"];
+            if (info && ![NSPropertyListSerialization propertyList:info isValidForFormat:NSPropertyListBinaryFormat_v1_0]) return strdup("{\"error\":\"Invalid notification user info\"}");
+            if ([kind isEqual:@"distributed"]) [(NSDistributedNotificationCenter *)center postNotificationName:name object:nil userInfo:info deliverImmediately:[args[@"deliverImmediately"] boolValue]];
+            else [center postNotificationName:name object:nil userInfo:info];
+        } else {
+            NSNumber *identifier = args[@"id"];
+            observers[identifier] = @[center, [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notice) {
+                // Dates and data in user info are not JSON.
+                NSDictionary *info = [NSJSONSerialization isValidJSONObject:notice.userInfo ?: @{}] ? notice.userInfo ?: @{} : @{};
+                OmappNativeEmit(@{ @"type": @"notice", @"id": identifier, @"name": notice.name, @"userInfo": info, @"object": [notice.object isKindOfClass:NSString.class] ? notice.object : @"" });
+            }]];
+        }
     } else if ([op isEqualToString:@"prefs.removeDefault"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:args];
     else if ([op isEqualToString:@"app.badge"]) NSApp.dockTile.badgeLabel = [args length] ? args : nil;
     else if ([op isEqualToString:@"app.progress"]) {
@@ -917,6 +942,7 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         sysctlbyname("hw.model", model, &size, NULL, 0);
         result = @{ @"device": [device valueForKey:@"name"] ?: @"", @"model": @(model) };
     }
+    else if ([op isEqualToString:@"menu.action"]) [NSApp sendAction:NSSelectorFromString(args) to:nil from:nil];
     else if ([op isEqualToString:@"app.state"]) result = @{ @"hidden": @(NSApp.isHidden), @"active": @(NSApp.isActive) };
     else if ([op isEqualToString:@"app.attention"]) result = @([NSApp requestUserAttention:[args isEqual:@"critical"] ? NSCriticalRequest : NSInformationalRequest]);
     else if ([op isEqualToString:@"app.emojiPanel"]) [NSApp orderFrontCharacterPalette:nil];

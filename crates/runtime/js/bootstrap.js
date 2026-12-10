@@ -462,7 +462,7 @@
   const isOnline = () => !__platformAvailable('net.isOnline') || Object.values(node.os.networkInterfaces()).flat().some(item => !item.internal && !/^(169\.254\.|fe80:)/i.test(item.address));
   const electron = globalThis.__omappElectron(call, events.EventEmitter, () => ready);
   delete globalThis.__omappElectron;
-  const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline,
+  const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline, WebSocket: globalThis.WebSocket,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
   const ptyModule = once(() => pty = installPty(call, each));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
@@ -909,6 +909,9 @@
     getContentDisposition() { return ''; }
     getETag() { return ''; }
     getLastModifiedTime() { return ''; }
+    getInitiatorOrigin() { return ''; }
+    get savePath() { return this.getSavePath(); }
+    set savePath(path) { this.setSavePath(path); }
     pause() {}
     resume() {}
     isPaused() { return false; }
@@ -916,14 +919,14 @@
     cancel() { const data = downloads.get(this); if (data.state === 'progressing') { data.cancelled = true; data.abort?.(); } }
   }
   // As in Electron, `will-download` can set the save path. Else a save dialog asks for it.
-  const saveDownload = async (contents, win, url, name, type, file) => {
+  const saveDownload = async (contents, win, url, name, type, file, session = contents.session) => {
     let fallback = '';
     try { fallback = decodeURIComponent(new URL(url).pathname.split('/').at(-1)); } catch {}
     const data = { url, name: name || (/^https?:|^file:/i.test(url) && fallback) || 'download', type, total: file ? fs.statSync(file).size : 0, received: 0, state: 'progressing', path: '', dialog: {}, start: Date.now() / 1000, end: 0 };
     const item = new DownloadItem(), started = event();
     downloads.set(item, data);
     const finish = state => { data.state = state; data.end = Date.now() / 1000; if (file) fs.rm(file, { force: true }, () => {}); item.emit('done', event(), state); };
-    try { contents.session.emit('will-download', started, item, contents); } catch (error) { hooks.report(error); }
+    try { session.emit('will-download', started, item, contents); } catch (error) { hooks.report(error); }
     if (started.defaultPrevented) return finish('cancelled');
     try {
       if (!data.path) {
@@ -951,6 +954,7 @@
       finish('completed');
     } catch { finish(data.cancelled ? 'cancelled' : 'interrupted'); }
   };
+  browsers.hooks.download = (session, url) => saveDownload(null, undefined, url, '', '', null, session);
   const webContents = Object.freeze({
     getAllWebContents: () => [...[...windows.values()].map(win => win.webContents), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),

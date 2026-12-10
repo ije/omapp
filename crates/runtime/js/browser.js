@@ -325,6 +325,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       sync(this);
     }
     getVisible() { return layouts.get(this).visible; }
+    // These do nothing: a view has no own layer to paint.
+    setBackgroundColor() {} setBorderRadius() {} setBackgroundBlur() {} setLayout() {}
   }
   class WebContentsView extends View {
     constructor(options = {}) {
@@ -404,7 +406,43 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     fetch(input, init) { return globalThis.__omapp.net.fetch(input, init); }
     getStoragePath() { return null; }
     isPersistent() { return this.#partition.startsWith('persist:'); }
+    get spellCheckerEnabled() { return this.isSpellCheckerEnabled(); }
+    set spellCheckerEnabled(enabled) { this.setSpellCheckerEnabled(enabled); }
+    addWordToSpellCheckerDictionary() { return false; }
+    removeWordFromSpellCheckerDictionary() { return false; }
+    listWordsInSpellCheckerDictionary() { return Promise.resolve([]); }
+    setSpellCheckerDictionaryDownloadURL() {}
+    clearData(options) { return this.clearStorageData(options); }
+    clearCodeCaches() { return Promise.resolve(); }
+    clearSharedDictionaryCache() { return Promise.resolve(); }
+    clearSharedDictionaryCacheForIsolationKey() { return Promise.resolve(); }
+    getSharedDictionaryInfo() { return Promise.resolve([]); }
+    getSharedDictionaryUsageInfo() { return Promise.resolve([]); }
+    getCacheSize() { return Promise.resolve(0); }
+    forceReloadProxyConfig() { return Promise.resolve(); }
+    resolveHost(host, options) { return globalThis.__omapp.net.resolveHost(host, options); }
+    getBlobData() { return Promise.reject(new Error('session.getBlobData() is not supported')); }
+    downloadURL(url) { hooks.download(this, String(url)); }
+    setSSLConfig(config) { unapplied('setSSLConfig', config); }
+    // These do nothing: they tune the network stack of Chromium, which the web views don't have.
+    preconnect() {} enableNetworkEmulation() {} disableNetworkEmulation() {} allowNTLMCredentialsForDomains() {} setCodeCachePath() {} setBluetoothPairingHandler() {} setUSBProtectedClassesHandler() {} registerLocalAIHandler() {} createInterruptedDownload() {}
+    // Extensions and session preload scripts would change what pages run, so they fail and are not silently dropped.
+    loadExtension() { return Promise.reject(new Error('Extensions are not supported')); }
+    getExtension() { return null; }
+    getAllExtensions() { return []; }
+    removeExtension() {}
+    get extensions() { return this.#extensions ??= Object.assign(new EventEmitter(), { loadExtension: (...args) => this.loadExtension(...args), getExtension: () => null, getAllExtensions: () => [], removeExtension() {} }); }
+    #extensions;
+    getPreloads() { return []; }
+    getPreloadScripts() { return []; }
+    setPreloads(preloads) { if (preloads?.length) throw unsupportedPreloads(); }
+    registerPreloadScript() { throw unsupportedPreloads(); }
+    unregisterPreloadScript() {}
+    get netLog() { return this.#netLog ??= { currentlyLogging: false, startLogging: () => Promise.reject(new Error('netLog is not supported')), stopLogging: () => Promise.resolve() }; }
+    #netLog;
   }
+  const unsupportedPreloads = () => new Error('Session preload scripts are not supported. Use webPreferences.preload or a <script type="preload">');
+  const hooks = { download() {} };
   const session = Object.freeze({
     fromPartition(partition) {
       if (typeof partition !== 'string') throw new TypeError('Expected partition name');
@@ -413,9 +451,10 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       return sessions.get(partition);
     },
     get defaultSession() { return this.fromPartition('persist:default'); },
+    fromPath() { throw new Error('session.fromPath() is not supported. Use session.fromPartition()'); },
   });
   // Linux webviews need GTK pumping from poll; other platforms wake the loop on events.
-  return { Contents, View, WebContentsView, session, safe, poll, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
+  return { Contents, View, WebContentsView, session, safe, poll, hooks, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
     contentView(window, options) {
       const view = new View(), state = layouts.get(view);
       state.root = state.window = window;
@@ -446,7 +485,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     nativeApp = app;
     focused = focusedWindow;
     menuKeysChanged = keysChanged;
-    let ownsInstance = false, badge = '', badgeCount = 0, secureInput = false;
+    let ownsInstance = false, badge = '', badgeCount = 0, secureInput = false, dockMenu = null;
     app.requestSingleInstanceLock = (additionalData = null) => {
       ownsInstance = !__platformAvailable('app.requestSingleInstanceLock') || native('app.singleInstance', { id: String(identifier), argv: process.argv, cwd: process.cwd(), dir: app.getPath('userData'), data: additionalData });
       observeApp ||= __platformAvailable('app.requestSingleInstanceLock'); return ownsInstance;
@@ -499,6 +538,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         show: async () => { native('app.activationPolicy', 'regular'); },
         isVisible: () => native('app.activationPolicy') === 'regular',
         setIcon: image => native('app.icon', icon(image)),
+        // The Dock menu is kept but not shown.
+        setMenu: menu => { if (!(menu instanceof Menu)) throw new TypeError('Expected a Menu'); dockMenu = menu; },
+        getMenu: () => dockMenu,
       }),
     });
     Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
@@ -524,6 +566,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type]).filter(Boolean))] : [],
     has: format => clip && (native('clipboard.formats').includes(format) || clipboard.availableFormats().includes(format)),
     clear: () => { if (clip) native('clipboard.clear'); }, write: data => write('clipboard.write', data),
+    read: format => read('clipboard.read', String(format)).toString(),
   });
   const shell = Object.freeze({
     async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
@@ -551,6 +594,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     showSaveDialogSync: (...args) => { const result = native(__platformOperation('dialog.showSaveDialogSync'), options(args)); return result.canceled ? undefined : result.filePath; },
     showMessageBox: async (...args) => __platformAvailable('dialog.showMessageBox') ? later('dialog.message', options(args)) : { response: canceled(options(args)), checkboxChecked: !!options(args).checkboxChecked },
     showMessageBoxSync: (...args) => __platformAvailable('dialog.showMessageBoxSync') ? native('dialog.message', options(args)).response : canceled(options(args)),
+    showCertificateTrustDialog: async () => { throw new Error('dialog.showCertificateTrustDialog() is not supported'); },
     showErrorBox: (title, content) => __platformAvailable('dialog.showErrorBox') ? native('dialog.message', { message: String(title), detail: String(content), type: 'error' }) : console.error(`${title}\n${content}`),
   };
   const nativeTheme = new EventEmitter();
@@ -572,6 +616,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   });
   const safeStorage = Object.freeze({
     isEncryptionAvailable: () => native('safeStorage.available'),
+    isAsyncEncryptionAvailable: async () => safeStorage.isEncryptionAvailable(),
+    encryptStringAsync: async value => safeStorage.encryptString(value),
+    decryptStringAsync: async bytes => ({ shouldReEncrypt: false, result: safeStorage.decryptString(bytes) }),
+    setUsePlainTextEncryption() {},
     getSelectedStorageBackend: () => 'unknown',
     encryptString: value => Buffer.from(native('safeStorage.encrypt', String(value)), 'base64'),
     decryptString: bytes => {
@@ -580,14 +628,24 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
   });
   class Notification extends EventEmitter {
-    #id;
+    #id; #shown = false;
     static isSupported() { return __platformAvailable('Notification.isSupported'); }
-    constructor(options = {}) { super(); this.options = { ...options }; }
+    // Only the shown notifications of this run.
+    static getHistory() { return Promise.resolve([...notifications.values()]); }
+    static remove(id) { for (const item of [id].flat()) notifications.get(item)?.close(); }
+    static removeAll() { for (const item of [...notifications.values()]) item.close(); }
+    static removeGroup(groupId) { for (const item of [...notifications.values()]) if (item.groupId === groupId) item.close(); }
+    constructor(options = {}) { super(); this.options = { ...options }; this.#id = String(options.id ?? globalThis.crypto.randomUUID()); }
+    get id() { return this.#id; }
     show() {
-      try { this.#id = native('notification.show', this.options); notifications.set(this.#id, this); }
+      try { native('notification.show', { ...this.options, id: this.#id }); this.#shown = true; notifications.set(this.#id, this); }
       catch (error) { setTimeout(() => this.emit('failed', eventOf(), error.message), 0); }
     }
-    close() { if (this.#id) { native('notification.close', this.#id); notifications.delete(this.#id); this.emit('close', eventOf()); } }
+    close() { if (this.#shown) { this.#shown = false; native('notification.close', this.#id); notifications.delete(this.#id); this.emit('close', eventOf()); } }
+    static {
+      const defaults = { title: '', subtitle: '', body: '', silent: false, replyPlaceholder: '', sound: '', urgency: '', timeoutType: '', hasReply: false, actions: [], closeButtonText: '', toastXml: '', groupId: '', groupTitle: '' };
+      for (const [name, value] of Object.entries(defaults)) Object.defineProperty(this.prototype, name, { get() { return this.options[name] ?? value; }, set(next) { this.options[name] = next; }, configurable: true });
+    }
   }
   const roles = { undo: ['Undo', 'CommandOrControl+Z'], redo: ['Redo', 'Shift+CommandOrControl+Z'], cut: ['Cut', 'CommandOrControl+X'], copy: ['Copy', 'CommandOrControl+C'], paste: ['Paste', 'CommandOrControl+V'], pasteandmatchstyle: ['Paste and Match Style', 'Shift+Option+CommandOrControl+V'], delete: ['Delete'], selectall: ['Select All', 'CommandOrControl+A'],
     reload: ['Reload', 'CommandOrControl+R'], forcereload: ['Force Reload', 'Shift+CommandOrControl+R'], toggledevtools: ['Toggle Developer Tools', 'Alt+CommandOrControl+I'], resetzoom: ['Actual Size', 'CommandOrControl+0'], zoomin: ['Zoom In', 'CommandOrControl+Plus'], zoomout: ['Zoom Out', 'CommandOrControl+-'], togglespellchecker: ['Check Spelling While Typing'], togglefullscreen: ['Toggle Full Screen', 'Control+Command+F'],
@@ -607,7 +665,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     constructor(options = {}) {
       const role = typeof options.role === 'string' ? options.role : undefined, key = role?.toLowerCase(), defaults = roles[key] ?? [], label = defaults[0];
       let submenu = options.submenu instanceof Menu ? options.submenu : Array.isArray(options.submenu) ? Menu.buildFromTemplate(options.submenu) : submenus[key] ? Menu.buildFromTemplate(submenus[key]()) : undefined;
-      Object.assign(this, { id: options.id, label: options.label ?? (typeof label === 'function' ? label(nativeApp?.getName() ?? '') : label ?? ''), sublabel: options.sublabel ?? '', toolTip: options.toolTip ?? '', role, type: options.type ?? (submenu ? 'submenu' : 'normal'), accelerator: options.accelerator ?? defaults[1], icon: options.icon, enabled: options.enabled ?? true, visible: options.visible ?? true, checked: options.checked ?? false, submenu, registerAccelerator: options.registerAccelerator ?? true, menu: null });
+      Object.assign(this, { commandId: ++nextCommand, userAccelerator: null, acceleratorWorksWhenHidden: options.acceleratorWorksWhenHidden ?? true, accessibilityLabel: options.accessibilityLabel ?? '', badge: options.badge, sharingItem: options.sharingItem, groupId: options.groupId, id: options.id, label: options.label ?? (typeof label === 'function' ? label(nativeApp?.getName() ?? '') : label ?? ''), sublabel: options.sublabel ?? '', toolTip: options.toolTip ?? '', role, type: options.type ?? (submenu ? 'submenu' : 'normal'), accelerator: options.accelerator ?? defaults[1], icon: options.icon, enabled: options.enabled ?? true, visible: options.visible ?? true, checked: options.checked ?? false, submenu, registerAccelerator: options.registerAccelerator ?? true, menu: null });
       const action = options.click;
       for (const key in options) if (!(key in this) && key !== 'click') this[key] = options[key];
       this.click = (event = {}, window = focused(), contents = window?.webContents) => {
@@ -624,7 +682,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         if (!key && typeof action === 'function') action(this, window, event);
       };
     }
+    getDefaultRoleAccelerator() { return roles[this.role?.toLowerCase()]?.[1]; }
   }
+  let nextCommand = 0;
   const serialize = (menu, items) => menu.items.map(item => {
     item.menu = menu;
     items.set(++nextNativeID, item);
@@ -682,6 +742,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       popups.set(request, { menu: this, items, callback: options.callback });
     }
     closePopup() {}
+    getItemCount() { return this.items.length; }
+    getIndexOfCommandId(commandId) { return this.items.findIndex(item => item.commandId === commandId); }
+    static sendActionToFirstResponder(action) { if (__platformAvailable('Menu.sendActionToFirstResponder')) native('menu.action', String(action)); }
+    static setHighlightColors() {}
   }
   let applicationItems = new Map();
   const popups = new Map();
@@ -756,6 +820,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     setContextMenu(menu) { this.#menu('menu', menu, 0); }
     popUpContextMenu(menu) { this.#menu('popup', menu, ++nextNativeID); }
     closeContextMenu() { this.#call('close'); }
+    // Balloons are for Windows, and a tray takes no focus.
+    displayBalloon() {} removeBalloon() {} focus() {}
   }
   globalThis.__omappInitMenu = () => {
     if (menuReady) return;
@@ -772,6 +838,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     menuReady = true;
     Menu.setApplicationMenu(applicationMenu);
   };
+  let shortcutsSuspended = false;
   const register = (accelerator, callback) => {
     if (typeof accelerator !== 'string' || typeof callback !== 'function') throw new TypeError('Expected accelerator and callback');
     if (shortcuts.has(accelerator) || !__platformAvailable('globalShortcut.register')) return false;
@@ -785,6 +852,13 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     unregister(accelerator) { const item = shortcuts.get(accelerator); if (item) { native('shortcut.unregister', item.id); shortcuts.delete(accelerator); } },
     unregisterAll() { for (const accelerator of [...shortcuts.keys()]) this.unregister(accelerator); },
     isRegistered: accelerator => shortcuts.has(accelerator),
+    // While suspended, the keys go to other apps.
+    setSuspended(suspended) {
+      if (!!suspended === shortcutsSuspended) return;
+      shortcutsSuspended = !!suspended;
+      for (const [accelerator, { id }] of shortcuts) native(suspended ? 'shortcut.unregister' : 'shortcut.register', suspended ? id : { id, accelerator });
+    },
+    isSuspended: () => shortcutsSuspended,
   });
   const blockers = new Map();
   let nextBlocker = 0;
@@ -819,6 +893,19 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     promptTouchID: async reason => { const value = await later('prefs.promptTouchID', { reason: String(reason) }); if (value !== true) throw new Error(value); },
   });
   Object.defineProperty(systemPreferences, 'effectiveAppearance', { enumerable: true, get: () => native(__platformOperation('systemPreferences.effectiveAppearance')) });
+  Object.defineProperty(systemPreferences, 'accessibilityDisplayShouldReduceTransparency', { enumerable: true, get: () => nativeTheme.prefersReducedTransparency });
+  const notices = new Map();
+  for (const [kind, center, subscribe, post] of [['', 'distributed', __platformOperation('systemPreferences.subscribeNotification'), __platformOperation('systemPreferences.postNotification')], ['Local', 'local', __platformOperation('systemPreferences.subscribeLocalNotification'), __platformOperation('systemPreferences.postLocalNotification')], ['Workspace', 'workspace', __platformOperation('systemPreferences.subscribeWorkspaceNotification'), __platformOperation('systemPreferences.postWorkspaceNotification')]]) Object.assign(systemPreferences, {
+    [`subscribe${kind}Notification`](event, callback) {
+      if (typeof callback !== 'function') throw new TypeError('Expected a callback');
+      const id = ++nextNativeID;
+      native(subscribe, { id, center, name: event ?? null });
+      notices.set(id, callback);
+      return id;
+    },
+    [`unsubscribe${kind}Notification`](id) { if (notices.delete(id)) native('prefs.unsubscribe', id); },
+    [`post${kind}Notification`](event, userInfo = {}, deliverImmediately = false) { native(post, { center, name: String(event), userInfo, deliverImmediately: !!deliverImmediately }); },
+  });
   const powerMonitor = new EventEmitter();
   Object.assign(powerMonitor, {
     isOnBatteryPower: () => native('power.battery'),
@@ -829,6 +916,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
     getCurrentThermalState: () => native('power.thermal'),
   });
+  Object.defineProperty(powerMonitor, 'onBatteryPower', { enumerable: true, get: () => powerMonitor.isOnBatteryPower() });
   for (const method of ['on', 'addListener', 'prependListener']) powerMonitor[method] = function (...args) { if (__platformAvailable('powerMonitor.on')) { native('power.init'); observePower = true; } return EventEmitter.prototype[method].apply(this, args); };
   let displays = null;
   const screen = new EventEmitter();
@@ -852,7 +940,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   });
   for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays'); return EventEmitter.prototype[method].apply(this, args); };
   const poll = () => {
-    if (!menuActive && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !observeTheme && !observePower && !observeApp && !displays) return;
+    if (!menuActive && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !notices.size && !observeTheme && !observePower && !observeApp && !displays) return;
     each(native('poll'), event => {
       if (event.type === 'reply') { replies.get(event.id)?.(event.value); replies.delete(event.id); }
       else if (event.type === 'shortcut') { for (const item of shortcuts.values()) if (item.id === event.id) item.callback(); }
@@ -881,6 +969,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         }
       }
       else if (event.type === 'theme') nativeTheme.emit('updated');
+      else if (event.type === 'notice') notices.get(event.id)?.(event.name, event.userInfo, event.object);
       else if (event.type === 'power') powerMonitor.emit(event.event, event.event === 'thermal-state-change' ? { state: native('power.thermal') } : undefined);
       else if (event.type === 'screen' && displays) {
         const next = native('screen.displays'), old = new Map(displays.map(display => [display.id, display]));

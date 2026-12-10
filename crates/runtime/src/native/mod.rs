@@ -201,6 +201,17 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       "Invalid user default"
     ),
     "prefs.registerDefaults" => ensure!(arguments.is_object(), "Expected user defaults"),
+    "prefs.subscribe" | "prefs.post" => ensure!(
+      matches!(
+        arguments["center"].as_str(),
+        Some("distributed" | "local" | "workspace")
+      ) && (arguments["name"].is_string()
+        || operation == "prefs.subscribe" && arguments["name"].is_null())
+        && (operation == "prefs.post" || arguments["id"].is_u64())
+        && (arguments["userInfo"].is_null() || arguments["userInfo"].is_object()),
+      "Invalid notification"
+    ),
+    "prefs.unsubscribe" => ensure!(arguments.is_u64(), "Expected a subscription id"),
     "app.hidden" => ensure!(arguments.is_boolean(), "Expected boolean argument"),
     "app.secureInput" => ensure!(arguments.is_boolean(), "Expected boolean argument"),
     "app.loginItem" => ensure!(
@@ -357,6 +368,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "app.icon"
     | "app.downloadFinished"
     | "app.protocolApp"
+    | "menu.action"
     | "prefs.removeDefault" => {
       ensure!(arguments.is_string(), "Expected text argument");
     }
@@ -380,6 +392,8 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
         "nameFieldLabel",
         "type",
         "input",
+        "subtitle",
+        "sound",
       ] {
         ensure!(
           options.get(name).is_none_or(Value::is_string),
