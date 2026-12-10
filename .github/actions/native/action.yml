@@ -33,7 +33,7 @@ runs:
         path: target/bun-jsc/*-*/*.*
         key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.aot == 'true' && format('aot-{0}', hashFiles('scripts/build-jsc.sh', 'scripts/jsc*', 'scripts/jsc-patches/**', 'scripts/aot-front-end/**')) || hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
     - if: steps.jsc.outputs.cache-hit != 'true' && runner.os == 'Windows'
-      uses: ilammy/msvc-dev-cmd@v1
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       with:
         arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
     - if: steps.jsc.outputs.cache-hit != 'true'
@@ -44,7 +44,8 @@ runs:
             sudo apt-get install -y --no-install-recommends clang-19 ninja-build ruby
             # The runtime library stays on Clang 19. build-jsc.sh uses Clang 21 for --aot when it is installed.
             if [[ '${{ inputs.aot }}' == true ]] && ! command -v clang-21 >/dev/null; then
-              curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+              curl -fsSL https://raw.githubusercontent.com/opencollab/llvm-jenkins.debian.net/076c86e05ebae0ab66edeecd2f0f438ae15de0bb/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+              echo "da89c676166fd38eebc669b6355c7da27eb3971437059580e86161256d603dc5 *$RUNNER_TEMP/llvm.sh" | sha256sum -c
               sudo bash "$RUNNER_TEMP/llvm.sh" 21
             fi
             options='-DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19'
@@ -95,7 +96,7 @@ runs:
         path: target/ffmpeg/*-*
         key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg.sh', 'crates/media/native/ffmpeg.c', 'crates/media/native/libva.c') }}
     - if: steps.ffmpeg.outputs.cache-hit != 'true' && runner.os == 'Windows'
-      uses: msys2/setup-msys2@v2
+      uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
       with:
         msystem: ${{ runner.arch == 'ARM64' && 'CLANGARM64' || 'MINGW64' }}
         install: make diffutils curl xz
@@ -122,7 +123,7 @@ runs:
         path: target/ghostty/*-*
         key: ghostty-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ghostty.sh') }}
     - if: steps.ghostty.outputs.cache-hit != 'true'
-      uses: mlugg/setup-zig@v2
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
       with:
         version: 0.17.0
         # build-ghostty.sh uses a new Zig cache for each build.
