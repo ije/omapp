@@ -699,6 +699,14 @@ pub(super) fn pseudo_elements(
         key: (id, index as u8 + 1),
         style: Rc::new(pseudo.clone()),
         units: pseudo_units,
+        ids: ids.clone(),
+        reads_page: [Prop::MASK_IMAGE, Prop::WEBKIT_MASK_IMAGE]
+          .into_iter()
+          .any(|prop| {
+            pseudo
+              .get(prop)
+              .is_some_and(|value| value.contains("url(#"))
+          }),
       });
     }
     if let Some(value) = pseudo

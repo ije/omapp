@@ -363,7 +363,10 @@ pub(super) fn finish(
         Prop::WEBKIT_CLIP_PATH,
       ]
       .into_iter()
-      .any(url),
+      .any(url)
+        || [Prop::MASK_IMAGE, Prop::WEBKIT_MASK_IMAGE]
+          .into_iter()
+          .any(|prop| style.get(prop).is_some_and(|value| value.contains("url(#"))),
       paint::STYLE_URL_EFFECT,
     )
     | flag(

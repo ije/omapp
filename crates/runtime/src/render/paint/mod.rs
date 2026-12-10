@@ -216,6 +216,9 @@ pub(crate) struct Masked {
   pub(crate) key: (usize, u8),
   pub(crate) style: Rc<css::properties::Style>,
   pub(crate) units: css::value::units::Lengths,
+  pub(crate) ids: Rc<super::effects::Ids>,
+  // A layer reads an SVG `<mask>` of the page.
+  pub(crate) reads_page: bool,
 }
 
 impl Hooks for Masked {
@@ -241,13 +244,14 @@ impl Hooks for Masked {
   }
 
   fn cached(&self) -> bool {
-    true
+    !self.reads_page
   }
 
   fn paint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
     let mask = {
       let mut store = self.view.store.borrow_mut();
-      let (_, state, app) = store.page_parts(self.view.id);
+      let empty = crate::dom::Document::default();
+      let (doc, state, app) = store.page_parts(self.view.id);
       mask::mask(
         &self.view,
         state,
@@ -256,6 +260,8 @@ impl Hooks for Masked {
         &self.style,
         self.units,
         None,
+        doc.unwrap_or(&empty),
+        &self.ids,
         cx.bounds,
         cx.window,
       )
@@ -750,7 +756,7 @@ pub(crate) const STYLE_TRANSFORM: u8 = 1;
 pub(crate) const STYLE_STACKED: u8 = 2;
 // An `offset-path` that reads the page.
 pub(crate) const STYLE_OFFSET_PAGE: u8 = 4;
-// A `filter` or `clip-path` with `url()`.
+// A `filter` or `clip-path` with `url()`, or a mask with `url(#id)`.
 pub(crate) const STYLE_URL_EFFECT: u8 = 8;
 pub(crate) const STYLE_FILTER: u8 = 16;
 pub(crate) const STYLE_FIXED: u8 = 32;
@@ -2006,6 +2012,8 @@ impl DomBox {
       style,
       units,
       shapes,
+      doc,
+      &self.ids,
       bounds,
       window,
     );

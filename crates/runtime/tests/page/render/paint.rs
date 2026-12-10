@@ -1480,6 +1480,41 @@ fn masks_place_and_repeat_image_layers_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn masks_use_svg_mask_elements_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        // Chrome's colors: a luminance mask in the user space of the border box, one in its bounding box, and one
+        // on a pseudo-element.
+        const first = await look([[5, 50], [15, 50], [45, 50], [60, 50], [90, 50], [110, 20], [140, 40], [160, 20], [110, 70], [210, 20], [240, 40], [260, 20]]);
+        if (first !== 'fff f00 f00 f88 fff 00f 00f fff fff 0f0 0f0 fff') fail('first: ' + first);
+        await run("document.querySelector('#m rect').setAttribute('width', '10')");
+        const changed = await look([[15, 50], [25, 50]]);
+        if (changed !== 'f00 fff') fail('changed: ' + changed);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex;background:#fff'><style>div{width:100px;height:100px}\
+       .p::before{content:'';display:block;width:100px;height:100px;background:#0f0;mask:url(\"#o\")}</style>\
+       <svg width=0 height=0 style='position:absolute'><mask id=m><rect x=10 y=0 width=40 height=100 fill=white />\
+       <rect x=50 y=0 width=20 height=100 fill='#808080'/></mask>\
+       <mask id=o maskContentUnits=objectBoundingBox><rect width=.5 height=.5 fill=white /></mask></svg>\
+       <div style='background:red;mask:url(#m)'></div><div style='background:blue;mask:url(#o)'></div><div class=p></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn bitmap_masks_draw_again_at_new_sizes() {
   run_hidden(
     r#"

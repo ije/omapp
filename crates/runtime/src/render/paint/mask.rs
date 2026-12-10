@@ -16,6 +16,8 @@ pub(crate) fn mask(
   style: &css::properties::Style,
   units: css::value::units::Lengths,
   shapes: Option<(String, Option<[f32; 4]>)>,
+  doc: &crate::dom::Document,
+  ids: &super::super::effects::Ids,
   bounds: Rect<Pixels>,
   window: &mut Window,
 ) -> Option<(std::sync::Arc<renderer::RenderImage>, Rect<Pixels>)> {
@@ -47,6 +49,22 @@ pub(crate) fn mask(
             }
         }
         let shapes = shapes.map(|shape| shape.0);
+        // The `<mask>` elements that `url(#id)` layers name, in the order of the layers.
+        let elements: Vec<_> = css::value::tokens::components(images.unwrap_or(""), ',')
+            .into_iter()
+            .map(|image| {
+                let id = image.trim().strip_prefix("url(")?.strip_suffix(')')?;
+                let id = id.trim().trim_matches(['"', '\'']).strip_prefix('#')?;
+                let node = super::super::effects::index(ids, doc)
+                    .get(id)?
+                    .iter()
+                    .copied()
+                    .find(|&node| doc.nodes[node].tag == "mask")?;
+                Some(doc.serialize_svg(node, false, &|node| {
+                    doc.nodes[node].attrs.get("style").map(|style| vec![("style", style.clone())]).unwrap_or_default()
+                }))
+            })
+            .collect();
         let mut text = String::new();
         // The boxes of layers read the style.
         let boxed = [Prop::MASK_ORIGIN, Prop::MASK_CLIP].iter().any(|&prop| style.contains(prop))
@@ -54,6 +72,7 @@ pub(crate) fn mask(
         for part in (MASK.iter().chain(BOXES.iter().filter(|_| boxed)))
             .map(|&prop| style.get(prop).unwrap_or(""))
             .chain(shapes.as_deref())
+            .chain(elements.iter().flatten().map(String::as_str))
         {
             text.push_str(part);
             text.push('\0');
@@ -95,7 +114,7 @@ pub(crate) fn mask(
                 })
             } else {
                 let mut files = Vec::new();
-                let layers = mask_svg(style, units, size, scale, base.as_ref(), assets, &mut files);
+                let layers = mask_svg(style, units, size, scale, base.as_ref(), assets, &elements, &mut files);
                 let shapes = shapes.as_ref().map(|shape| match left != 0. || top != 0. {
                     true => format!("<g transform=\"translate({} {})\">{shape}</g>", -left, -top),
                     false => shape.clone(),
@@ -257,6 +276,8 @@ pub(crate) fn mask_svg<'a>(
   scale: f32,
   base: Option<&url::Url>,
   assets: &HashMap<String, std::path::PathBuf>,
+  // The `<mask>` elements of the `url(#id)` layers.
+  elements: &[Option<String>],
   // The files of the `url()` layers, which the SVG names as `omapp-mask:<index>`.
   files: &mut Vec<std::path::PathBuf>,
 ) -> Option<String> {
@@ -298,7 +319,13 @@ pub(crate) fn mask_svg<'a>(
     .map(|(value, initial)| if value.is_empty() { initial } else { value });
     let (origin, outline) = layer_boxes(style, &units, border, index);
     // A layer without an image is transparent, and still joins the layers below it.
-    let layer = if let Some(source) = image.strip_prefix("url(").and_then(|v| v.strip_suffix(')'))
+    // An SVG `<mask>` covers the border box, which is its object bounding box and its user space.
+    let layer = if let Some(Some(element)) = elements.get(index) {
+      let id = image[4..image.len() - 1].trim().trim_matches(['"', '\'']);
+      format!(
+        "{element}<rect width=\"{width}\" height=\"{height}\" fill=\"#fff\" mask=\"url({id})\"/>"
+      )
+    } else if let Some(source) = image.strip_prefix("url(").and_then(|v| v.strip_suffix(')'))
       && let Some(path) = super::super::raster::image::url_file(source, base, assets)
     {
       let aspect = match size {
@@ -482,6 +509,7 @@ mod tests {
         1.,
         None,
         &Default::default(),
+        &[],
         &mut Vec::new(),
       )
       .unwrap();
