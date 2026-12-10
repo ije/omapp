@@ -253,7 +253,9 @@ struct Config {
   properties: BTreeSet<&'static str>,
   base: Option<Rc<Stylesheet>>,
   order: String,
-  keyframes: BTreeSet<&'static str>,
+  // The used keyframes, and the source of the ones of author `@theme` blocks.
+  keyframes: BTreeSet<String>,
+  frames: Vec<(String, String)>,
   root: Rc<Style>,
 }
 
@@ -354,6 +356,10 @@ impl Config {
       Rule::Theme(options, children) => {
         let options = self.options(options);
         for child in children {
+          if let Rule::Keyframes(name, _) = child {
+            self.frames.retain(|(other, _)| other != name);
+            self.frames.push((name.clone(), child.source()));
+          }
           let Rule::Declarations(values) = child else {
             continue;
           };
@@ -491,8 +497,11 @@ impl Config {
     let mut used = String::new();
     let first = self.header.is_none();
     if first {
+      // Like Tailwind, only `static` variables and the ones that some CSS uses go to `:root`.
       let statics = (self.options & STATIC_VALUE != 0).then(|| DEFAULTS.keys());
-      let names = self.theme.keys().map(String::as_str);
+      let names = (self.theme.iter())
+        .filter(|(_, theme)| theme.options & STATIC_VALUE != 0)
+        .map(|(name, _)| name.as_str());
       for name in names.chain(statics.into_iter().flatten().copied()) {
         let _ = write!(used, "var({})", self.prefixed(name));
       }
@@ -610,8 +619,16 @@ impl Config {
         || sheet.clone(),
         |rules| Rc::new(Stylesheet(rules.into_iter().map(Rc::new).collect())),
       );
+      // An unused `@utility` or `@theme` variable does not use the variables and keyframes it names.
+      fn plain(rule: &Rule, used: &mut String) {
+        match rule {
+          Rule::Layer(_, children) => children.iter().for_each(|child| plain(child, used)),
+          _ if !configures(rule) => used.push_str(&rule.source()),
+          _ => {}
+        }
+      }
       for rule in &applied.0 {
-        used.push_str(&rule.source());
+        plain(rule, &mut used);
       }
       self.applied.push((sheet.clone(), applied.clone()));
       *sheet = applied;
@@ -654,8 +671,13 @@ impl Config {
       }
       css.push_str(if layer.is_empty() { "}" } else { "}}" });
       for (name, frames) in KEYFRAMES {
-        if self.keyframes.contains(name) {
+        if self.keyframes.contains(*name) && self.frames.iter().all(|(other, _)| other != name) {
           let _ = write!(css, "@keyframes {name}{{{frames}}}");
+        }
+      }
+      for (name, source) in &self.frames {
+        if self.keyframes.contains(name) {
+          css.push_str(source);
         }
       }
       self.header = Some(Rc::new(Stylesheet::parse(&css)));
@@ -833,13 +855,18 @@ impl Config {
         }
       };
       pending.extend(names(&value, "var(--").filter_map(|name| self.unprefixed(name)));
-      if let Some(animation) = name.strip_prefix("--animate-")
-        && let Some((frames, _)) = KEYFRAMES.iter().find(|(frames, _)| *frames == animation)
-      {
-        self.keyframes.insert(frames);
+      if name.starts_with("--animate-") {
+        self.animations(&value);
       }
       self.vars.insert(self.prefixed(&name), value);
       changed = true;
+    }
+    // Like Tailwind, the keyframes of `@theme` are used when an `animation` declaration names them.
+    for (index, _) in css.match_indices("animation:") {
+      if !css[..index].ends_with(|c: char| c == '-' || c.is_ascii_alphanumeric()) {
+        let rest = &css[index + 10..];
+        changed |= self.animations(&rest[..rest.find([';', '}']).unwrap_or(rest.len())]);
+      }
     }
     for name in names(css, "--tw-") {
       if self.properties.contains(name) {
@@ -850,6 +877,19 @@ impl Config {
         changed |= self
           .properties
           .insert(&TEXT.properties[start..start + name.len()]);
+      }
+    }
+    changed
+  }
+
+  fn animations(&mut self, value: &str) -> bool {
+    let mut changed = false;
+    for word in value.split([' ', ',']) {
+      if !self.keyframes.contains(word)
+        && (KEYFRAMES.iter().any(|(name, _)| *name == word)
+          || self.frames.iter().any(|(name, _)| name == word))
+      {
+        changed |= self.keyframes.insert(word.to_owned());
       }
     }
     changed

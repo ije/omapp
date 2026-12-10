@@ -75,17 +75,9 @@ fn dump() {
   walk.update(&doc, &Default::default(), None);
   let mut sheets = vec![Rc::new(super::Stylesheet::parse(&author))];
   super::Compiler::default().update(&mut sheets, &doc, &walk);
-  // The cascade also reads the keyframes of `@theme` blocks.
   let page: String = (sheets.iter().flat_map(|sheet| &sheet.0))
-    .flat_map(|rule| match &**rule {
-      super::Rule::Theme(_, children) => (children.iter())
-        .filter(|rule| matches!(rule, super::Rule::Keyframes(..)))
-        .map(super::Rule::source)
-        .collect(),
-      super::Rule::Layer(..) => vec![rule.source()],
-      _ if super::configures(rule) => Vec::new(),
-      _ => vec![rule.source()],
-    })
+    .filter(|rule| matches!(***rule, super::Rule::Layer(..)) || !super::configures(rule))
+    .map(|rule| rule.source())
     .collect();
   let out = serde_json::json!({ "classes": classes, "css": page });
   std::fs::write(std::env::var("TW_OUT").unwrap(), out.to_string()).unwrap();
@@ -2092,6 +2084,34 @@ fn brace_patterns_expand_like_tailwind() {
   );
   assert_eq!(expand("{hover:,}m"), ["hover:m", "m"]);
   assert_eq!(expand("{-1..1}"), ["-1", "0", "1"]);
+}
+
+#[test]
+fn theme_writes_only_used_variables_and_keyframes() {
+  let doc = Document::parse("<p class='animate-x bg-b'>");
+  let mut compiler = super::Compiler::default();
+  let mut sheets = vec![Rc::new(super::Stylesheet::parse(
+    "@import 'tailwindcss';
+    @theme { --color-a: red; --color-unused: red; --animate-x: x 1s;
+      @keyframes x { to { opacity: 0 } } @keyframes y { to { opacity: 0 } } @keyframes z { to { opacity: 0 } } }
+    @theme inline { --color-b: var(--color-c); --color-c: blue; --color-d: green; }
+    @theme static { --color-s: red; }
+    @utility u { animation: z 1s; color: var(--color-unused); }
+    .q { color: var(--color-a); animation: y 1s; }",
+  ))];
+  compiler.update(&mut sheets, &doc, &walk(&doc));
+  let config = compiler.0.last().unwrap();
+  let vars: Vec<_> = (config.vars.keys())
+    .filter(|name| name.starts_with("--color-") || name.starts_with("--animate-"))
+    .collect();
+  assert_eq!(vars, ["--animate-x", "--color-a", "--color-c", "--color-s"]);
+  assert_eq!(config.keyframes.iter().collect::<Vec<_>>(), ["x", "y"]);
+  let header = config.header.as_ref().unwrap();
+  let frames = header
+    .0
+    .iter()
+    .filter(|rule| matches!(***rule, super::Rule::Keyframes(..)));
+  assert_eq!(frames.count(), 2);
 }
 
 #[test]

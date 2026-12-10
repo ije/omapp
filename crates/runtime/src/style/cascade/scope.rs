@@ -416,14 +416,9 @@ impl<'a> Collect<'a> {
           ));
         }
       }
-      Rule::Theme(_, children) => {
-        for rule in children {
-          if matches!(rule, Rule::Keyframes(..)) {
-            self.rule(rule, parent, layer);
-          }
-        }
-      }
-      Rule::CustomVariant(..)
+      // Tailwind writes the used keyframes of `@theme` blocks to its header.
+      Rule::Theme(..)
+      | Rule::CustomVariant(..)
       | Rule::VariantBlock(..)
       | Rule::Utility(..)
       | Rule::FontFace(_)
