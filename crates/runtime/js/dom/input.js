@@ -41,7 +41,58 @@ const keyCodes = {
   Insert: 45,
   Delete: 46,
   Meta: 91,
-  Process: 229
+  Process: 229,
+  CapsLock: 20,
+  NumLock: 144,
+  ScrollLock: 145,
+  Pause: 19,
+  PrintScreen: 44,
+  ContextMenu: 93,
+  Semicolon: 186,
+  Equal: 187,
+  Comma: 188,
+  Minus: 189,
+  Period: 190,
+  Slash: 191,
+  Backquote: 192,
+  BracketLeft: 219,
+  Backslash: 220,
+  BracketRight: 221,
+  Quote: 222,
+  IntlBackslash: 226,
+  NumpadMultiply: 106,
+  NumpadAdd: 107,
+  NumpadSubtract: 109,
+  NumpadDecimal: 110,
+  NumpadDivide: 111,
+  NumpadEnter: 13
+};
+// The code of a key of the US layout, when the platform does not tell the physical key.
+const usCodes = {
+  ' ': 'Space',
+  space: 'Space',
+  '-': 'Minus',
+  '=': 'Equal',
+  '[': 'BracketLeft',
+  ']': 'BracketRight',
+  '\\': 'Backslash',
+  ';': 'Semicolon',
+  "'": 'Quote',
+  ',': 'Comma',
+  '.': 'Period',
+  '/': 'Slash',
+  '`': 'Backquote',
+  _: 'Minus',
+  '+': 'Equal',
+  '{': 'BracketLeft',
+  '}': 'BracketRight',
+  '|': 'Backslash',
+  ':': 'Semicolon',
+  '"': 'Quote',
+  '<': 'Comma',
+  '>': 'Period',
+  '?': 'Slash',
+  '~': 'Backquote'
 };
 let modifiers = {},
   graphemes,
@@ -341,45 +392,38 @@ const nativeEvent = (name, ids, data) => {
       const raw = data.nativeKey,
         upper = raw.toUpperCase(),
         named = nativeKeys[raw] ?? (/^f\d{1,2}$/.test(raw) ? upper : null);
-      const code = /^[a-z]$/i.test(raw)
-        ? 'Key' + upper
-        : /^\d$/.test(raw)
-          ? 'Digit' + raw
-          : ({
-              ' ': 'Space',
-              space: 'Space',
-              '-': 'Minus',
-              '=': 'Equal',
-              '[': 'BracketLeft',
-              ']': 'BracketRight',
-              '\\': 'Backslash',
-              ';': 'Semicolon',
-              "'": 'Quote',
-              ',': 'Comma',
-              '.': 'Period',
-              '/': 'Slash',
-              '`': 'Backquote'
-            }[raw] ??
-            named ??
-            '');
+      const code =
+        data.code ||
+        (/^[a-z]$/i.test(raw)
+          ? 'Key' + upper
+          : /^\d$/.test(raw)
+            ? 'Digit' + raw
+            : (usCodes[raw] ?? named ?? ''));
       // Like Chrome, a key that the input method took has key code 229, and its key is `Process` except on macOS.
       const { ime, ...rest } = data,
         key =
           ime && !navigator.platform.includes('Mac')
             ? 'Process'
-            : (named ?? data.keyChar ?? (data.shiftKey ? upper : raw));
+            : (named ?? data.keyChar ?? (data.shiftKey ? upper : raw)),
+        numpad = /^Numpad(\d)$/.exec(code);
+      // Letters take the key code of the layout, other keys the one of their physical key.
       data = {
         ...rest,
         key,
         code,
+        location: code.startsWith('Numpad') ? 3 : /^(Shift|Control|Alt|Meta)Right$/.test(code) ? 2 : 0,
         keyCode: ime
           ? 229
           : (keyCodes[key] ??
-            (/^[a-z0-9]$/i.test(raw)
-              ? upper.charCodeAt(0)
-              : /^F\d+$/.test(code)
-                ? 111 + Number(code.slice(1))
-                : 0))
+            (numpad
+              ? 96 + Number(numpad[1])
+              : /^[a-z]$/i.test(raw)
+                ? upper.charCodeAt(0)
+                : /^Digit\d$/.test(code)
+                  ? code.charCodeAt(5)
+                  : /^F\d+$/.test(code)
+                    ? 111 + Number(code.slice(1))
+                    : (keyCodes[code] ?? (/^\d$/.test(raw) ? raw.charCodeAt(0) : 0))))
       };
     }
     if (name === 'keydown' && data.key === 'Escape' && fullscreens.length) {

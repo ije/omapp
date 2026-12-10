@@ -204,7 +204,32 @@ pub(super) fn key(state: &xkb::State, code: Keycode, mut modifiers: Modifiers) -
     (code_point >= 0x20 && code_point != 0x7f && !modifiers.ctrl() && !modifiers.command())
       .then(|| state.key_get_utf8(code))
       .filter(|text| !text.is_empty());
-  (Key { name, text }, modifiers)
+  // An X11 and Wayland key code is the evdev code plus 8.
+  let code = match code.raw().wrapping_sub(8) {
+    96 => "NumpadEnter",
+    97 => "ControlRight",
+    98 => "NumpadDivide",
+    99 => "PrintScreen",
+    100 => "AltRight",
+    102 => "Home",
+    103 => "ArrowUp",
+    104 => "PageUp",
+    105 => "ArrowLeft",
+    106 => "ArrowRight",
+    107 => "End",
+    108 => "ArrowDown",
+    109 => "PageDown",
+    110 => "Insert",
+    111 => "Delete",
+    117 => "NumpadEqual",
+    119 => "Pause",
+    121 => "NumpadComma",
+    125 => "MetaLeft",
+    126 => "MetaRight",
+    127 => "ContextMenu",
+    evdev => crate::input::scan_code(evdev),
+  };
+  (Key { name, text, code }, modifiers)
 }
 
 pub(super) struct Composer {

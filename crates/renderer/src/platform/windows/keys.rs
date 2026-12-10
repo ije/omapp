@@ -73,7 +73,32 @@ pub(super) fn key(seen: &Seen, wparam: WPARAM, lparam: LPARAM, pressed: bool) ->
       .filter(|&c| c != '\0')
       .map(|c| c.to_ascii_lowercase().to_string())
   };
+  let physical = match (lparam.0 & (1 << 24) != 0, scan) {
+    (true, 0x1C) => "NumpadEnter",
+    (true, 0x1D) => "ControlRight",
+    (true, 0x35) => "NumpadDivide",
+    (true, 0x37) => "PrintScreen",
+    (true, 0x38) => "AltRight",
+    (true, 0x45) => "NumLock",
+    (true, 0x47) => "Home",
+    (true, 0x48) => "ArrowUp",
+    (true, 0x49) => "PageUp",
+    (true, 0x4B) => "ArrowLeft",
+    (true, 0x4D) => "ArrowRight",
+    (true, 0x4F) => "End",
+    (true, 0x50) => "ArrowDown",
+    (true, 0x51) => "PageDown",
+    (true, 0x52) => "Insert",
+    (true, 0x53) => "Delete",
+    (true, 0x5B) => "MetaLeft",
+    (true, 0x5C) => "MetaRight",
+    (true, 0x5D) => "ContextMenu",
+    (true, _) => "",
+    (false, 0x45) => "Pause",
+    (false, scan) => crate::input::scan_code(scan),
+  };
   let key = Key {
+    code: physical,
     name: match name {
       Some(name) => name,
       None if ime => String::new(),

@@ -735,7 +735,7 @@ impl renderer::View for PageView {
           id,
           "keydown",
           &[],
-          serde_json::json!({"nativeKey":named.name,"keyChar":named.text,"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift(),"repeat":repeat,"ime":ime}),
+          serde_json::json!({"nativeKey":named.name,"keyChar":named.text,"code":named.code,"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift(),"repeat":repeat,"ime":ime}),
           Some(window),
           cx,
         );
@@ -785,7 +785,7 @@ impl renderer::View for PageView {
           id,
           "keyup",
           &[],
-          serde_json::json!({"nativeKey":key.name,"keyChar":key.text,"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift(),"ime":ime}),
+          serde_json::json!({"nativeKey":key.name,"keyChar":key.text,"code":key.code,"ctrlKey":modifiers.ctrl(),"metaKey":modifiers.command(),"altKey":modifiers.alt(),"shiftKey":modifiers.shift(),"ime":ime}),
           Some(window),
           cx,
         );

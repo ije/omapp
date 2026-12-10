@@ -1067,6 +1067,7 @@ impl Client {
             let key = Key {
               name: text.clone(),
               text: Some(text.clone()),
+              code: "",
             };
             input::press(calls, key, Modifiers::NONE, false, Vec::new());
             return;

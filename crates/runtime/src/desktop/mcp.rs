@@ -355,6 +355,7 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
           Key {
             name,
             text: Some(text),
+            code: "",
           },
           modifiers,
         ));

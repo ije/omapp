@@ -1004,6 +1004,7 @@ mod tests {
         Key {
           name: key.into(),
           text,
+          ..Default::default()
         },
         modifiers,
       )
