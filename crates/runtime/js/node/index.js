@@ -938,6 +938,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       return left + text + right;
     },
     aborted: (signal, _resource) => new Promise(resolve => signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve(), { once: true })),
+    getCallSites: (frames = 10) => new Error().stack.split('\n').slice(1, 1 + (typeof frames === 'number' ? frames : 10)).map(line => {
+      const [, name = '', file = line, row = 0, column = 0] = /^(.*?)@(.*?)(?::(\d+):(\d+))?$/.exec(line) ?? [];
+      return { functionName: name, scriptId: '0', scriptName: file, lineNumber: +row, columnNumber: +column, column: +column };
+    }),
     getSystemErrorName: errno => systemError(errno)[0],
     getSystemErrorMessage: errno => systemError(errno)[1],
     getSystemErrorMap: () => new Map(Object.entries(constants.errno).filter(([name]) => messages[name]).map(([name, errno]) => [-errno, [name, messages[name]]])),

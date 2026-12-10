@@ -344,6 +344,7 @@ fn node_stream_helpers_match_node() {
         assert.deepStrictEqual([['a/b/c.js','a/**/*.js'],['a/.b/c.js','a/**/*.js'],['.x','*'],['a/b','a/{b,c}'],['A/b','a/b'],['a\\b','a/b'],['abc','a?c'],['a/b/','a/*']].map(([file,glob])=>[path.posix.matchesGlob(file,glob),path.win32.matchesGlob(file,glob)].join()),['true,true','false,false','false,false','true,true','false,false','false,true','true,true','true,true']);
         fs.writeFileSync(env,'A=1\nexport B = two words # c\nC="x\\ny"\nD=\'s q\'\n# skip\nF="multi\nline"\nHOME=nope\nG=\n');
         assert.deepStrictEqual(util.parseEnv(fs.readFileSync(env,'utf8')),{A:'1',B:'two words',C:'x\ny',D:'s q',F:'multi\nline',G:'',HOME:'nope'});
+        const site=(function named(){return util.getCallSites(1)[0];})();assert.deepStrictEqual([site.functionName,typeof site.scriptName,site.lineNumber>0],['named','string',true]);
         const home=process.env.HOME;process.loadEnvFile(env);assert.deepStrictEqual([process.env.HOME,process.env.B],[home,'two words']);fs.rmSync(env);
         const memory=process.memoryUsage();assert.ok(memory.heapUsed>0&&memory.heapTotal>=memory.heapUsed,JSON.stringify(memory));
         let destroyed;const d=new Writable({write(chunk,encoding,callback){setTimeout(callback,5);}});d.write('a');d.end(error=>{destroyed=error?.code;});d.destroy();await sleep(10);assert.strictEqual(destroyed,'ERR_STREAM_DESTROYED');
