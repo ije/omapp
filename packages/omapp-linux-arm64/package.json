@@ -3,6 +3,11 @@
   "version": "0.0.0",
   "description": "The Linux arm64 binaries of omapp",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ije/omapp.git",
+    "directory": "packages/omapp-linux-arm64"
+  },
   "type": "module",
   "main": "index.mjs",
   "files": [
