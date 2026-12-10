@@ -324,11 +324,19 @@ const activateClick = (target, event, init = {}, native = false) => {
             ? 'new-window'
             : 'foreground-tab'
       );
-    } else if (
-      (tag === 'a' || tag === 'area') &&
-      !activator.hasAttribute('download') &&
-      activator.protocol !== 'javascript:'
-    )
+    } else if ((tag === 'a' || tag === 'area') && activator.hasAttribute('download')) {
+      // As in Chrome, the bytes of a blob URL are taken at the click, so the page can revoke it at once.
+      const href = activator.href,
+        blob = href.startsWith('blob:') ? blobs.objectURL(href) : null;
+      if (/^(https?|data):/i.test(href) || blob)
+        call(
+          'dom.download',
+          href,
+          activator.getAttribute('download'),
+          blob?.type ?? '',
+          blob ? blobs.bytes(blob) : null
+        );
+    } else if ((tag === 'a' || tag === 'area') && activator.protocol !== 'javascript:')
       location.assign(activator.href);
   }
   return allowed;

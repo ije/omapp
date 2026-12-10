@@ -1265,6 +1265,35 @@ fn window_pages_emit_ipc_messages_and_find_text() {
 }
 
 #[test]
+fn downloads_save_link_and_url_files_through_will_download() {
+  let dir = tempfile::tempdir().unwrap();
+  let code = format!(
+    "const {{app,BrowserWindow,session,fs,path}}=__omapp;globalThis.log=[];globalThis.warns=[];globalThis.console={{...console,warn:text=>warns.push(text)}};const dir={};let next=0;session.defaultSession.on('will-download',(event,item,contents)=>{{if(item.getFilename()==='no.txt')return event.preventDefault();item.setSavePath(path.join(dir,++next+'-'+item.getFilename()));item.on('done',(_,state)=>log.push([state,item.getFilename(),item.getMimeType(),item.getTotalBytes(),contents===win.webContents,fs.readFileSync(item.getSavePath(),'utf8')].join(':')))}});session.defaultSession.setProxy({{proxyRules:'x'}});session.defaultSession.setProxy({{proxyRules:'y'}});app.whenReady().then(()=>{{globalThis.win=new BrowserWindow({{webPreferences:{{partition:'persist:other'}}}});win.load('<body></body>')}})",
+    serde_json::json!(dir.path())
+  );
+  let mut desktop = app(&code, &[], std::path::PathBuf::new());
+  let renderer = desktop.views[&1].renderer.clone().unwrap();
+  renderer
+    .eval("for (const [href, name] of [[URL.createObjectURL(new Blob(['blob bytes'], {type: 'text/plain'})), 'saved.txt'], ['data:text/csv,a%2Cb', ''], ['data:text/plain,no', 'no.txt']]) { const link = Object.assign(document.createElement('a'), {href, download: name}); document.body.append(link); link.click(); URL.revokeObjectURL(href); }", "test")
+    .unwrap();
+  desktop
+    .js()
+    .eval("win.webContents.downloadURL('data:,url%20bytes')", "test")
+    .unwrap();
+  for _ in 0..6 {
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+  }
+  assert_eq!(
+    desktop
+      .js()
+      .eval("log.sort().join('|')+'|'+warns.join('|')", "test")
+      .unwrap(),
+    "completed:download::9:true:url bytes|completed:download:text/csv:3:true:a,b|completed:saved.txt:text/plain:10:true:blob bytes|omapp: session.setProxy() has no effect|omapp: webPreferences.partition is ignored. BrowserWindow pages use the default session"
+  );
+}
+
+#[test]
 fn web_contents_load_until_their_last_load_ends() {
   let code = "globalThis.log=[];__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.webContents.on('did-stop-loading',()=>log.push(win.webContents.isLoading()))})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());

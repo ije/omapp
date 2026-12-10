@@ -77,7 +77,7 @@ internal.__omappFilesPicked = (id, files) => {
   }
   input._files = fileList(
     files.map(({ name, file, size, lastModified }) => {
-      const picked = lazyFile(
+      const picked = blobs.lazyFile(
         { length: size, read: (start, end) => call('dom.readFile', file, start, end) },
         name,
         { lastModified, type: fileType(name) }
@@ -255,7 +255,7 @@ internal.__omappDrop = (files, x, y) => {
   }
   const data = new DataTransfer();
   for (const value of files) {
-    const file = lazyFile(
+    const file = blobs.lazyFile(
       { length: value.size, read: (start, end) => call('dom.readFile', value.file, start, end) },
       value.name,
       { lastModified: value.lastModified, type: value.directory ? '' : fileType(value.name) }

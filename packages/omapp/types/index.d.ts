@@ -634,6 +634,7 @@ export interface BrowserWindowWebContents extends WebContents {
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
   /** Sends ports to the preload, where they arrive in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
+  downloadURL(url: string): void
   findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
@@ -676,7 +677,34 @@ export interface Cookies extends EventEmitter {
   flushStore(): Promise<void>
 }
 
-export interface Session extends EventEmitter {
+export interface DownloadItem extends EventEmitter<{ updated: [event: Event, state: 'progressing' | 'interrupted']; done: [event: Event, state: 'completed' | 'cancelled' | 'interrupted'] }> {
+  setSavePath(path: string): void
+  getSavePath(): string
+  setSaveDialogOptions(options: SaveDialogOptions): void
+  getSaveDialogOptions(): SaveDialogOptions
+  getURL(): string
+  getURLChain(): string[]
+  getMimeType(): string
+  getFilename(): string
+  getTotalBytes(): number
+  getReceivedBytes(): number
+  getPercentComplete(): number
+  getState(): 'progressing' | 'completed' | 'cancelled' | 'interrupted'
+  isDone(): boolean
+  getStartTime(): number
+  getEndTime(): number
+  hasUserGesture(): boolean
+  cancel(): void
+  /** Does nothing. */
+  pause(): void
+  /** Does nothing. */
+  resume(): void
+  isPaused(): boolean
+  canResume(): boolean
+}
+
+/** `will-download` fires only for the default session. */
+export interface Session extends EventEmitter<{ 'will-download': [event: Event, item: DownloadItem, webContents: BrowserWindowWebContents] }> {
   readonly cookies: Cookies
   /** Listeners are accepted and never called. */
   readonly webRequest: Record<'onBeforeRequest' | 'onBeforeSendHeaders' | 'onSendHeaders' | 'onHeadersReceived' | 'onResponseStarted' | 'onBeforeRedirect' | 'onCompleted' | 'onErrorOccurred', (...args: any[]) => void>

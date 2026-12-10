@@ -371,7 +371,7 @@
     globalThis.__omappDOM = call;
     globalThis.__omappEventState = pollWeb.eventState;
     globalThis.__omappFiles = workers.codec.files;
-    globalThis.__omappLazyFile = pollWeb.lazyFile;
+    globalThis.__omappBlobs = pollWeb.blobs;
     globalThis.__omappDrain = codec.drain;
     globalThis.__omappReport = report => { uncaught = error => (report(error), true); return workers.report; };
     const executed = (id, data) => call('dom.executed', id, stringify(data));
@@ -763,6 +763,7 @@
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
     postMessage(channel, message, transfer = []) { bridge.post(this.#page().win, channel, message, transfer); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
+    downloadURL(url) { const { win } = this.#page(); saveDownload(this, windows.get(win), String(url), '', '', null); }
     sendInputEvent({ type, x, y, button, clickCount, keyCode, modifiers = [], deltaX, deltaY, isAutoRepeat }) { call('window', 'sendInput', this.#page().win, { type: String(type), x, y, button, clickCount, keyCode: keyCode === undefined ? undefined : String(keyCode), modifiers: [...modifiers].map(name => String(name).toLowerCase()), deltaX, deltaY, isAutoRepeat }); }
     // Finds text in the text nodes that show, and selects the active match. Other matches get no highlight.
     findInPage(text, { forward = true, findNext = false, matchCase = false } = {}) {
@@ -808,6 +809,70 @@
     getOSProcessId() { return info.pid; }
     getProcessId() { return info.pid; }
   }
+  const downloads = new WeakMap();
+  class DownloadItem extends events.EventEmitter {
+    setSavePath(path) { downloads.get(this).path = String(path); }
+    getSavePath() { return downloads.get(this).path; }
+    setSaveDialogOptions(options) { downloads.get(this).dialog = { ...options }; }
+    getSaveDialogOptions() { return { ...downloads.get(this).dialog }; }
+    getURL() { return downloads.get(this).url; }
+    getURLChain() { return [this.getURL()]; }
+    getMimeType() { return downloads.get(this).type; }
+    getFilename() { return downloads.get(this).name; }
+    getTotalBytes() { return downloads.get(this).total; }
+    getReceivedBytes() { return downloads.get(this).received; }
+    getPercentComplete() { const { total, received } = downloads.get(this); return total ? Math.round(received / total * 100) : 0; }
+    getCurrentBytesPerSecond() { return 0; }
+    getState() { return downloads.get(this).state; }
+    isDone() { return this.getState() !== 'progressing'; }
+    getStartTime() { return downloads.get(this).start; }
+    getEndTime() { return downloads.get(this).end; }
+    hasUserGesture() { return true; }
+    getContentDisposition() { return ''; }
+    getETag() { return ''; }
+    getLastModifiedTime() { return ''; }
+    pause() {}
+    resume() {}
+    isPaused() { return false; }
+    canResume() { return false; }
+    cancel() { const data = downloads.get(this); if (data.state === 'progressing') { data.cancelled = true; data.abort?.(); } }
+  }
+  // As in Electron, `will-download` can set the save path. Else a save dialog asks for it.
+  const saveDownload = async (contents, win, url, name, type, file) => {
+    let fallback = '';
+    try { fallback = decodeURIComponent(new URL(url).pathname.split('/').at(-1)); } catch {}
+    const data = { url, name: name || (/^https?:|^file:/i.test(url) && fallback) || 'download', type, total: file ? fs.statSync(file).size : 0, received: 0, state: 'progressing', path: '', dialog: {}, start: Date.now() / 1000, end: 0 };
+    const item = new DownloadItem(), started = event();
+    downloads.set(item, data);
+    const finish = state => { data.state = state; data.end = Date.now() / 1000; if (file) fs.rm(file, { force: true }, () => {}); item.emit('done', event(), state); };
+    try { contents.session.emit('will-download', started, item, contents); } catch (error) { hooks.report(error); }
+    if (started.defaultPrevented) return finish('cancelled');
+    try {
+      if (!data.path) {
+        const { canceled, filePath } = await nativeShell.dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), data.name), ...data.dialog });
+        if (canceled || !filePath) return finish('cancelled');
+        data.path = filePath;
+      }
+      const inline = /^data:([^,]*?)(;base64)?,(.*)$/s.exec(url);
+      if (data.cancelled) return finish('cancelled');
+      if (file || /^file:/i.test(url)) await fs.promises.copyFile(file ?? node.url.fileURLToPath(url), data.path);
+      else if (inline) { data.type ||= inline[1].split(';')[0]; await fs.promises.writeFile(data.path, inline[2] ? node.Buffer.from(inline[3], 'base64') : node.Buffer.from(decodeURIComponent(inline[3]))); }
+      else {
+        if (!/^https?:/i.test(url)) throw new Error('Unsupported download URL');
+        const controller = new AbortController();
+        data.abort = () => controller.abort();
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data.total = Number(response.headers.get('content-length') ?? 0);
+        data.type ||= response.headers.get('content-type') ?? '';
+        const handle = await fs.promises.open(data.path, 'w');
+        try { for await (const chunk of response.body) { await handle.write(chunk); data.received += chunk.length; item.emit('updated', event(), 'progressing'); } }
+        finally { await handle.close(); }
+      }
+      data.received = data.total ||= fs.statSync(data.path).size;
+      finish('completed');
+    } catch { finish(data.cancelled ? 'cancelled' : 'interrupted'); }
+  };
   const webContents = Object.freeze({
     getAllWebContents: () => [...[...windows.values()].map(win => win.webContents), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
@@ -963,6 +1028,7 @@
       const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
       for (const key in preferences) if (key !== 'webviewTag' && key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
       for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
+      for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
       if (/^omapp:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(9);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
@@ -1262,6 +1328,7 @@
       else console.warn(`omapp: a page can't go to ${url}. Call shell.openExternal() in a will-navigate listener`);
     }
     else if (name === 'context-menu') win?.webContents.emit('context-menu', event(), { ...data, frame: win.webContents.mainFrame });
+    else if (name === 'download') { if (win) saveDownload(win.webContents, win, data.url, data.name, data.type, data.file); else if (data.file) fs.rm(data.file, { force: true }, () => {}); }
     else if (name === 'input-event') win?.webContents.emit('input-event', event(), data);
     else if (name === 'file-picker') { if (win) pickFiles(win, data); }
     else if (name === 'select-popup') {

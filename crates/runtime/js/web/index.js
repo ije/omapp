@@ -936,7 +936,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   poll.pending = () => sockets.size > 0 || retries.size > 0 || reads.size > 0 || waiting();
   poll.eventState = event => eventStates.get(event);
   poll.blob = bytesOf;
-  poll.lazyFile = (data, name, options) => { adopted = data; return new File([], name, options); };
+  poll.blobs = { lazyFile: (data, name, options) => { adopted = data; return new File([], name, options); }, objectURL: url => objectURLs.get(url), bytes: bytesOf };
   poll.listeners = (target, type) => (eventTargets.get(target)?.get(String(type)) ?? []).map(item => item.callback);
   class ProgressEvent extends Event {
     constructor(type, init = {}) { super(type, init); this.lengthComputable = !!init.lengthComputable; this.loaded = Number(init.loaded) || 0; this.total = Number(init.total) || 0; }

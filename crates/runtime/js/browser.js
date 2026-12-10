@@ -338,7 +338,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     isSpellCheckerEnabled() { return false; }
     setSpellCheckerLanguages() {}
     getSpellCheckerLanguages() { return []; }
-    setProxy() { return Promise.resolve(); }
+    setProxy(config) { unapplied('setProxy', config); return Promise.resolve(); }
     resolveProxy() { return Promise.resolve('DIRECT'); }
     closeAllConnections() { return Promise.resolve(); }
     fetch(input, init) { return globalThis.__omapp.net.fetch(input, init); }

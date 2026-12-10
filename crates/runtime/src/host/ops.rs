@@ -616,6 +616,29 @@ pub(super) fn dispatch(
       .take(end.saturating_sub(start))
       .read_to_end(&mut bytes)?;
     Ok(crate::jsc::payload::write(bytes))
+  } else if let (Role::Renderer(id), "dom.download") = (role, op) {
+    // Main saves the bytes of a blob link, which only the page has, from a temporary file.
+    let url = values[0].as_str().context("Expected a URL")?;
+    let file = match crate::jsc::payload::slice(&values[3]).transpose()? {
+      Some(bytes) => {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+          std::env::temp_dir().join(format!("omapp-download-{}-{next}", std::process::id()));
+        std::io::Write::write_all(&mut std::fs::File::create_new(&path)?, bytes)?;
+        Some(path)
+      }
+      None => None,
+    };
+    if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
+      link.event(
+        "download",
+        id,
+        Some(json!({"url":url,"name":values[1].as_str().unwrap_or(""),"type":values[2].as_str().unwrap_or(""),"file":file})),
+        "omapp:download",
+      );
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.inPage") = (role, op) {
     let url = values[0].as_str().context("Expected a URL")?;
     if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
