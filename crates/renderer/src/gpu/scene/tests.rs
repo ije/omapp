@@ -970,3 +970,40 @@ fn backdrops_in_a_scroll_draw_again_when_their_filter_or_corners_change() {
     );
   }
 }
+
+#[test]
+fn copied_spans_keep_their_drawing_hashes() {
+  let mask = Clip::from(bounds([0., 0., 200., 200.]));
+  let round = Clip {
+    radii: Radii::from(crate::Corners::all(4.)),
+    ..mask
+  };
+  // A copy, a copy that moved, and one that moved into a clip with round corners, which only it hashes again.
+  for (copy, hashed) in [0, 1, 2].into_iter().zip([0, 0, 2]) {
+    let mut scene = Scene::default();
+    scene.begin_paint(1, &mut Vec::new());
+    let mark = scene.mark();
+    scene.push(Instance::new(BOX, bounds([10., 60., 10., 10.]), mask));
+    scene.push_effect(effect(mask), None);
+    scene.push(Instance::new(BOX, bounds([30., 80., 10., 10.]), mask));
+    scene.pop_effect();
+    let span = scene.span(mark).unwrap();
+    scene.diff(Some(&[]));
+    assert_eq!(crate::perf::take_count(crate::perf::Count::Hashed), 2);
+    scene.drawn();
+    scene.clear();
+    scene.begin_paint(2, &mut Vec::new());
+    scene.push(Instance::new(BOX, bounds([90., 90., 5., 5.]), mask));
+    match copy {
+      0 => scene.replay(&span),
+      1 => scene.replay_moved(&span, point(0., -8.), &mask, &mask),
+      _ => scene.replay_moved(&span, point(0., -8.), &mask, &round),
+    }
+    .unwrap();
+    scene.diff(Some(&[]));
+    assert_eq!(
+      crate::perf::take_count(crate::perf::Count::Hashed),
+      1 + hashed
+    );
+  }
+}

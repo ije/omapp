@@ -270,6 +270,8 @@ impl Scene {
     for at in span.layers[0]..span.layers[1] {
       let source = &self.last[at as usize];
       let mut layer = self.spare.pop().unwrap_or_default();
+      let count = source.instances.len() as u32;
+      (self.carried).push([self.layers.len() as u32, 0, at, 0, count]);
       layer.instances.extend_from_slice(&source.instances);
       layer
         .nested
@@ -290,6 +292,14 @@ impl Scene {
     for instance in &source.instances[start..end] {
       target.grow(instance.reach());
     }
+    let count = span.instances[1] - span.instances[0];
+    (self.carried).push([
+      mark.layer,
+      mark.instances,
+      span.layer,
+      span.instances[0],
+      count,
+    ]);
     target
       .instances
       .extend_from_slice(&source.instances[start..end]);
@@ -385,9 +395,15 @@ impl Scene {
     }
     let mark = self.mark();
     let shift = |layer: usize| layer + mark.layers as usize - span.layers[0] as usize;
+    // A move keeps what each instance draws, but a clip with other corners gives them to the instances.
+    let carries = old.radii == now.radii;
     for at in span.layers[0]..span.layers[1] {
       let source = &self.last[at as usize];
       let mut layer = self.spare.pop().unwrap_or_default();
+      if carries {
+        let count = source.instances.len() as u32;
+        (self.carried).push([self.layers.len() as u32, 0, at, 0, count]);
+      }
       (layer.instances).extend(
         source
           .instances
@@ -411,6 +427,16 @@ impl Scene {
       let instance = moved_instance(instance, by, old, now);
       target.grow(instance.reach());
       target.instances.push(instance);
+    }
+    if carries {
+      let count = span.instances[1] - span.instances[0];
+      (self.carried).push([
+        mark.layer,
+        mark.instances,
+        span.layer,
+        span.instances[0],
+        count,
+      ]);
     }
     let [first, last] = span.nested.map(|at| at as usize);
     for nested in &source.nested[first..last] {

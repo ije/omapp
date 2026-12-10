@@ -600,6 +600,7 @@ impl Scene {
       self.patched.clear();
     }
     self.bake();
+    self.carry();
     crate::count!(
       Instances,
       (self.layers.iter())
@@ -667,6 +668,9 @@ impl Scene {
       bits(viewport.radii.to_array()).hash(&mut hasher);
       frames.push(hasher.finish());
     }
+    let drawings = (self.layers.iter_mut())
+      .map(|layer| mem::take(&mut layer.drawings))
+      .collect();
     let mut walk = Walk {
       layers: &self.layers,
       scrolls: &self.scrolls,
@@ -677,6 +681,7 @@ impl Scene {
       maps: mem::take(&mut self.maps),
       digests: mem::take(&mut self.digests),
       reads: mem::take(&mut self.reads),
+      drawings,
     };
     walk.entries.clear();
     walk.reads.clear();
@@ -685,6 +690,7 @@ impl Scene {
     walk.digests.clear();
     walk.digests.resize(self.layers.len(), 0);
     walk.layer(0, 0, None, 0);
+    let drawings = walk.drawings;
     (
       self.entries,
       self.maps,
@@ -698,6 +704,9 @@ impl Scene {
       walk.reads,
       walk.owners,
     );
+    for (layer, drawings) in self.layers.iter_mut().zip(drawings) {
+      layer.drawings = drawings;
+    }
     self.stage = Stage::Diffed;
     self.moved.clear();
     let mut damage = mem::take(&mut self.patched);
@@ -1223,6 +1232,7 @@ struct Walk<'a> {
   maps: Vec<Map>,
   digests: Vec<u64>,
   reads: Vec<(Rect<f32>, u32)>,
+  drawings: Vec<Vec<u64>>,
 }
 
 impl Walk<'_> {
@@ -1237,6 +1247,7 @@ impl Walk<'_> {
     let shift = scroll.map_or_else(Point::default, |at| self.scrolls[at].shift);
     let context = mix(context, place(origin + shift));
     let mut digest = 1;
+    self.drawings[layer].resize(content.instances.len(), 0);
     let mut nested = content.nested.iter().enumerate().peekable();
     for (at, instance) in content.instances.iter().enumerate() {
       while let Some((index, _)) = nested.next_if(|(_, inner)| inner.at as usize <= at) {
@@ -1256,8 +1267,22 @@ impl Walk<'_> {
         continue;
       }
       let scroll = self.find(layer, at, false).or(scroll);
-      crate::count!(Hashed);
-      let drawing = drawing_hash(instance);
+      let drawing = match self.drawings[layer][at] {
+        0 => {
+          crate::count!(Hashed);
+          let drawing = drawing_hash(instance);
+          self.drawings[layer][at] = drawing;
+          drawing
+        }
+        drawing => {
+          debug_assert_eq!(
+            drawing,
+            drawing_hash(instance),
+            "carried drawing hash differs"
+          );
+          drawing
+        }
+      };
       // The window layer has no digest, so its entries in a scroll hash only their place in the content.
       let hash = match (layer, scroll) {
         (0, Some(_)) => 0,

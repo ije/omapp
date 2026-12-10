@@ -83,6 +83,9 @@ pub struct Scene {
   pub(crate) shift: Option<Shift>,
   // The window below what paints after the content of a scroll, when something there covers its viewport.
   pub(crate) under: Option<Under>,
+  // Instances that paint copied from `last` and that draw the same: (layer, start, layer of `last`, its start,
+  // count). Their drawing hashes come with them.
+  carried: Vec<[u32; 5]>,
   // The scroll of `under`, kept while frames don't move it, and the split of the last diff.
   under_scroll: Option<u64>,
   under_split: Option<[u32; 2]>,
@@ -224,6 +227,8 @@ pub(crate) struct SceneLayer {
   pub(crate) nested: Vec<Nested>,
   pub(crate) effect: Option<EffectState>,
   pub(crate) bounds: Option<Rect<f32>>,
+  // The drawing hash of each instance that the diff or a copy gave one, else 0.
+  drawings: Vec<u64>,
 }
 
 // Composited before the instance at `at` of its parent.
@@ -349,6 +354,7 @@ impl Default for Scene {
       under: None,
       under_scroll: None,
       under_split: None,
+      carried: Vec::new(),
     }
   }
 }
@@ -359,6 +365,7 @@ impl SceneLayer {
     self.nested.clear();
     self.effect = None;
     self.bounds = None;
+    self.drawings.clear();
   }
 
   fn grow(&mut self, reach: Rect<f32>) {
@@ -390,6 +397,7 @@ impl Scene {
     self.cutting.clear();
     // A painted scene stays as the source of the next paint's spans.
     if let Some(pass) = self.pass.take() {
+      self.carry();
       mem::swap(&mut self.last_scrolls, &mut self.scrolls);
       self.scrolls.clear();
       mem::swap(&mut self.last_cuts, &mut self.cuts);
@@ -408,6 +416,7 @@ impl Scene {
       return;
     }
     self.shots.clear();
+    self.carried.clear();
     for mut layer in self.layers.drain(1..).rev() {
       layer.clear();
       self.spare.push(layer);
@@ -415,6 +424,18 @@ impl Scene {
     self.layers[0].clear();
     self.scrolls.clear();
     self.cuts.clear();
+  }
+
+  // Gives the instances that paint copied the drawing hashes of their sources.
+  fn carry(&mut self) {
+    for [layer, start, from, at, count] in self.carried.drain(..) {
+      let (layer, source) = (&mut self.layers[layer as usize], &self.last[from as usize]);
+      let [start, at, count] = [start, at, count].map(|value| value as usize);
+      if let Some(hashes) = source.drawings.get(at..at + count) {
+        layer.drawings.resize(layer.instances.len(), 0);
+        layer.drawings[start..start + count].copy_from_slice(hashes);
+      }
+    }
   }
 
   // The paint of a scroll container's content starts. `by` is its scroll offset in device pixels, and `viewport`
