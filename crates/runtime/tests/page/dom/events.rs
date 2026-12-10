@@ -1691,3 +1691,39 @@ fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn the_fragment_of_a_loaded_page_reveals_its_target() {
+  checked_page(
+    "<html><body><div id=outer hidden=until-found><div id=inner hidden=until-found><p id=t>found</p></div></div></body></html>",
+    r#"
+        const log = [];
+        document.addEventListener('beforematch', e => log.push(e.target.id + ':' + e.target.getAttribute('hidden')));
+        history.replaceState(null, '', '#t');
+        __omappLoaded();
+        check('beforematch from the inside out ' + log, () => log.join() === 'inner:until-found,outer:until-found');
+        check('revealed', () => !document.getElementById('outer').hasAttribute('hidden') && !document.getElementById('inner').hasAttribute('hidden'));
+        check(':target', () => document.querySelector(':target')?.id === 't');
+        "#,
+  );
+}
+
+#[test]
+fn idle_callbacks_get_the_time_until_the_next_frame() {
+  let (.., result) = offscreen_page(
+    r#"
+        const idle = options => new Promise(resolve => requestIdleCallback(deadline => resolve([deadline.didTimeout, deadline.timeRemaining()]), options));
+        const [late, quiet] = await idle();
+        same(late, false, 'not late');
+        if (!(quiet > 40 && quiet <= 50)) throw Error('an idle page gets 50 ms: ' + quiet);
+        let animating = true; const spin = () => { if (animating) requestAnimationFrame(spin); }; requestAnimationFrame(spin);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const [, busy] = await idle();
+        animating = false;
+        if (!(busy <= 17)) throw Error('an animating page gets the time to the next frame: ' + busy);
+        const order = []; const first = requestIdleCallback(() => order.push(1)); requestIdleCallback(() => order.push(2)); cancelIdleCallback(first);
+        await idle(); same(order, [2], 'cancel');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}

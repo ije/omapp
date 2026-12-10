@@ -1132,6 +1132,11 @@ impl Window {
     self.frames_drawn
   }
 
+  /// The time between frames that come one after another.
+  pub fn frame_gap(&self) -> Duration {
+    self.frame_gap
+  }
+
   /// Looks for the next frame with text or images, which `contentful_at` then gives.
   pub fn watch_contentful(&mut self) {
     self.contentful = Some(None);

@@ -968,28 +968,56 @@ Object.assign(SVGGraphicsElement.prototype, {
     return new DOMMatrix([1, 0, 0, 1, left, top]).multiply(m);
   }
 });
-for (const name of ['x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2'])
-  Object.defineProperty(SVGElement.prototype, name, {
-    configurable: true,
-    get() {
-      const read = () => {
-        const text = this.getAttribute(name) ?? '0';
-        return {
-          value: parseFloat(text) || 0,
-          valueAsString: text,
-          valueInSpecifiedUnits: parseFloat(text) || 0
-        };
-      };
-      return {
-        get baseVal() {
-          return read();
-        },
-        get animVal() {
-          return read();
-        }
-      };
-    }
+// The length attributes of the SVG elements that have them, as in Chrome. Text positions are lists of lengths.
+{
+  const length = (element, name, text) => ({
+    get value() {
+      return parseFloat(text) || 0;
+    },
+    set value(value) {
+      element.setAttribute(name, String(value));
+    },
+    valueAsString: text,
+    valueInSpecifiedUnits: parseFloat(text) || 0
   });
+  const box = 'x y width height';
+  for (const [names, tags] of [
+    [box, 'rect image foreignObject use svg pattern mask filter'],
+    ['rx ry', 'rect'],
+    ['cx cy r', 'circle'],
+    ['cx cy rx ry', 'ellipse'],
+    ['cx cy r fx fy fr', 'radialGradient'],
+    ['x1 y1 x2 y2', 'line linearGradient'],
+    ['x y dx dy', 'text tspan']
+  ])
+    for (const tag of tags.split(' ')) {
+      const list = tag === 'text' || tag === 'tspan';
+      for (const name of names.split(' '))
+        Object.defineProperty(svgTypes.get(tag).prototype, name, {
+          configurable: true,
+          get() {
+            const read = () => {
+              const text = this.getAttribute(name) ?? (list ? '' : '0');
+              if (!list) return length(this, name, text);
+              const items = text.trim() ? text.trim().split(/[\s,]+/).map(item => length(this, name, item)) : [];
+              return Object.assign(items, { numberOfItems: items.length, getItem: index => items[index] });
+            };
+            return {
+              get baseVal() {
+                return read();
+              },
+              get animVal() {
+                return read();
+              }
+            };
+          }
+        });
+    }
+  for (const [tag, Type] of svgTypes)
+    if (tag.startsWith('fe') && !['feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feMergeNode', 'feDistantLight', 'fePointLight', 'feSpotLight'].includes(tag))
+      for (const name of box.split(' '))
+        Object.defineProperty(Type.prototype, name, Object.getOwnPropertyDescriptor(svgTypes.get('rect').prototype, name));
+}
 for (const [attr, Type] of [
   ['slot', Element],
   ['title', HTMLElement],

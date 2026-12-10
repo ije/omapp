@@ -666,9 +666,10 @@ pub(crate) fn queue_animation_frame(input: Rc<Input>, window: &mut Window) {
 
 fn animation_frame(input: Rc<Input>, window: &mut Window, cx: &mut App) {
   input.queued.set(false);
+  let gap = (window.frame_gap().as_secs_f64() * 1000.).to_string();
   if let Some(renderer) = input.try_renderer()
     && let Err(error) = scripted(cx, Some(window), || {
-      renderer.call_logged("__omappAnimationFrame", &[], "omapp:frame")
+      renderer.call_logged("__omappAnimationFrame", &[&gap], "omapp:frame")
     })
   {
     eprintln!("omapp: {error}");

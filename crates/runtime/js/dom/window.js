@@ -1083,6 +1083,13 @@ internal.__omappScript = node => {
 internal.__omappLoaded = () => {
   readyState = 'interactive';
   const interactive = performance.now();
+  // As in Chrome, the fragment of the URL shows its target when the page is parsed.
+  const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (target) {
+    document._reveal(target);
+    document._target(target);
+    target.scrollIntoView();
+  }
   dispatch(document, trusted(new Event('readystatechange')));
   dispatch(document, trusted(new Event('DOMContentLoaded', { bubbles: true })));
   // The page comes from app files, so the request and response times are the start of the navigation.
@@ -1162,12 +1169,39 @@ globalThis.postMessage ??= (message, options, transfer) => {
   Object.defineProperty(navigator, 'mediaDevices', { value: new MediaDevices(token), enumerable: true, configurable: true });
   globalThis.MediaDevices = MediaDevices;
 }
-globalThis.requestIdleCallback = fn =>
-  setTimeout(() => {
-    const end = performance.now() + 50;
-    fn({ didTimeout: false, timeRemaining: () => Math.max(0, end - performance.now()) });
-  }, 1);
-globalThis.cancelIdleCallback = id => clearTimeout(id);
+// As in Chrome, an idle period lasts until the next frame while the page animates, else 50 ms. Callbacks that wait
+// longer than their timeout run at once.
+const idleCallbacks = new Map();
+let idleId = 0,
+  idleTimer;
+const runIdle = () => {
+  idleTimer = undefined;
+  const now = performance.now(),
+    deadline =
+      frameRequested || animationFrames.size
+        ? lastFrame + Math.max(1, Math.ceil((now - lastFrame) / frameGap)) * frameGap
+        : now + 50;
+  for (const [id, [callback, timeout]] of [...idleCallbacks]) {
+    const late = performance.now() >= timeout;
+    if (!late && performance.now() >= deadline) continue;
+    idleCallbacks.delete(id);
+    try {
+      callback({ didTimeout: late, timeRemaining: () => (late ? 0 : Math.max(0, deadline - performance.now())) });
+    } catch (error) {
+      report(error);
+    }
+  }
+  if (idleCallbacks.size) idleTimer ??= setTimeout(runIdle, Math.max(1, deadline - performance.now()));
+};
+globalThis.requestIdleCallback = (callback, options) => {
+  if (typeof callback !== 'function') throw new TypeError('Expected an idle callback');
+  const id = ++idleId,
+    timeout = Number(options?.timeout) > 0 ? performance.now() + Number(options.timeout) : Infinity;
+  idleCallbacks.set(id, [callback, timeout]);
+  idleTimer ??= setTimeout(runIdle, 0);
+  return id;
+};
+globalThis.cancelIdleCallback = id => idleCallbacks.delete(id);
 globalThis.Image = function Image(width, height) {
   const image = document.createElement('img');
   if (width !== undefined) image.width = width;

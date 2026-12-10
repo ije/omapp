@@ -564,6 +564,10 @@ fn svg_geometry_methods_measure_shapes_like_chrome() {
         check('fill', () => [[35, 35], [10, 10], [9, 9], [60, 60], [61, 35]].map(([x, y]) => s.isPointInFill(new DOMPoint(x, y))).join() === 'true,true,false,true,false');
         check('stroke', () => [[35, 35], [10, 10], [6, 35], [4, 35], [64, 35], [66, 35]].map(([x, y]) => s.isPointInStroke({ x, y })).join() === 'false,true,true,false,true,false');
         check('only geometry elements', () => !('getTotalLength' in document.createElementNS('http://www.w3.org/2000/svg', 'g')));
+        const make = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+        check('length properties only where Chrome has them', () => !('x' in make('g')) && !('width' in make('circle')) && 'r' in make('circle') && 'width' in make('feBlend') && !('x' in make('feFuncA')) && 'x2' in make('linearGradient') && 'fr' in make('radialGradient'));
+        check('lengths', () => $('r').width.baseVal.value === 30 && $('c').r.animVal.value === 20 && ($('l').x2.baseVal.value = 7, $('l').getAttribute('x2') === '7'));
+        check('text position lists', () => { const text = make('text'); text.setAttribute('x', '1 2,3'); return text.x.baseVal.numberOfItems === 3 && text.x.baseVal.getItem(2).value === 3 && make('text').y.baseVal.length === 0; });
         "#,
   );
 }

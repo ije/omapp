@@ -2,12 +2,17 @@ const animationFrames = new Map();
 let animationFrameId = 0,
   animationTimer,
   frameRequested = false,
-  framed = false;
-internal.__omappAnimationFrame = () => {
+  framed = false,
+  // The start of the last frame and the time between frames, for the deadline of idle callbacks.
+  lastFrame = 0,
+  frameGap = 1000 / 60;
+internal.__omappAnimationFrame = gap => {
   animationTimer = undefined;
   frameRequested = false;
   const now = performance.now(),
     callbacks = [...animationFrames];
+  lastFrame = now;
+  if (gap > 0) frameGap = gap;
   if (!framed) {
     framed = true;
     if (callbacks.length) host('dom.beforeFrame');
