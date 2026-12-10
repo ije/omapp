@@ -7,6 +7,10 @@ use taffy::{
   AvailableSpace as Space, MaybeMath, MaybeResolve, RequestedAxis, ResolveOrZero, SizingMode,
 };
 
+// Chrome's limit of the lines of a grid. Placement makes at most a row or a column for each spanned cell of an
+// item, so the count stays within the items.
+const LINES: usize = 10_000_000;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sizing {
   Fixed(f32),
@@ -363,8 +367,8 @@ pub(super) fn placement(
       GridLine::Auto | GridLine::Line(0) => (None, 0, None),
       GridLine::Line(n) if n > 0 => (Some(isize::from(n) - 1), 0, None),
       GridLine::Line(n) => (Some(explicit as isize + 1 + isize::from(n)), 0, None),
-      GridLine::Span(n) => (None, usize::from(n).clamp(1, 4096), None),
-      GridLine::SpanName(name, n) => (None, usize::from(n).clamp(1, 4096), Some(name)),
+      GridLine::Span(n) => (None, usize::from(n).max(1), None),
+      GridLine::SpanName(name, n) => (None, usize::from(n).max(1), Some(name)),
       // As in Chrome, the lines after the explicit grid have every name that is missing.
       GridLine::Name { name, area, nth: 0 } => {
         let first = found(area).first().or(found(name).first());
@@ -391,7 +395,7 @@ pub(super) fn placement(
     }
   };
   let (start, end) = (side(lines[0]), side(lines[1]));
-  let [first, last] = [start.0, end.0].map(|line| line.map(|line| line.clamp(0, 4095) as usize));
+  let [first, last] = [start.0, end.0].map(|line| line.map(|line| line.clamp(0, LINES as isize - 1) as usize));
   let (line, span) = match (first, last) {
     (Some(first), Some(last)) => (Some(first.min(last)), first.abs_diff(last).max(1)),
     (Some(first), None) => (
@@ -419,7 +423,7 @@ pub(super) fn placement(
     (None, None) if start.2.or(end.2).is_some() => (None, 1),
     (None, None) => (None, if start.1 > 0 { start.1 } else { end.1.max(1) }),
   };
-  (line, span.clamp(1, 4096 - line.unwrap_or(0)))
+  (line, span.clamp(1, LINES - line.unwrap_or(0)))
 }
 
 // The sizes of the tracks of an axis from the contributions of the items.
@@ -1572,7 +1576,7 @@ impl LayoutTree<'_> {
             };
             while budget > 0
               && !fits(&occupied[..rows], at, *span)
-              && at[across] + span[across] < 4096
+              && at[across] + span[across] < LINES
             {
               budget = budget.saturating_sub(span[0] * span[1]);
               at[across] += 1;
@@ -1609,7 +1613,7 @@ impl LayoutTree<'_> {
               at[down] += 1;
             }
             at[across] = fixed;
-            while budget > 0 && !fits(&occupied[..rows], at, *span) && at[down] < 4096 {
+            while budget > 0 && !fits(&occupied[..rows], at, *span) && at[down] < LINES {
               budget = budget.saturating_sub(span[0] * span[1]);
               at[down] += 1;
             }
@@ -1619,14 +1623,14 @@ impl LayoutTree<'_> {
                 at[across] = 0;
                 at[down] += 1;
               }
-              if at[down] >= 4096 || budget == 0 || fits(&occupied[..rows], at, *span) {
+              if at[down] >= LINES || budget == 0 || fits(&occupied[..rows], at, *span) {
                 break;
               }
               budget = budget.saturating_sub(span[0] * span[1]);
               at[across] += 1;
             }
           }
-          at[down] = at[down].min(4096 - span[down]);
+          at[down] = at[down].min(LINES - span[down]);
           at_of[index] = at;
           mark(occupied, &mut rows, at, *span);
           cursor = at;
@@ -1680,7 +1684,7 @@ impl LayoutTree<'_> {
       let count = match shared[axis] {
         Some(_) => explicit[axis],
         None if table.is_some() && axis == 1 => count[axis],
-        None => count[axis].min(4096),
+        None => count[axis].min(LINES),
       };
       let (auto, base) = (&grid.axes[axis].auto, available[axis]);
       let defined = definitions[axis].len();

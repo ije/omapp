@@ -519,11 +519,11 @@ fn placement_resolves_numbers_names_and_spans() {
   assert_eq!(placement([GridLine::Auto, span(3)], &names, 3), (None, 3));
   assert_eq!(
     placement([line(i16::MAX), GridLine::Auto], &names, 3),
-    (Some(4095), 1)
+    (Some(32766), 1)
   );
   assert_eq!(
     placement([line(1), span(u16::MAX)], &names, 3),
-    (Some(0), 4096)
+    (Some(0), 65535)
   );
   let nth = |nth: i16| GridLine::Name {
     name: c,
@@ -652,6 +652,19 @@ fn dense_packing_fills_holes_and_stays_bounded() {
     (2usize..3002).map(|id| cell(node().id(id), [span(4096), GridLine::Auto], AUTO).h(px(1.)));
   let tree = laid_out(grid(style).children(items), 5000.);
   assert!((2usize..3002).all(|id| place(&tree, id)[..3] == [0., (id - 2) as f32, 4096.]));
+}
+
+#[test]
+fn auto_placement_goes_past_4096_rows() {
+  let style = columns(vec![fixed(10.)], Vec::new());
+  let items = (2usize..5002).map(|id| node().id(id).h(px(1.)));
+  let tree = laid_out(grid(style).children(items), 400.);
+  assert_eq!(place(&tree, 5001)[1], 4999.);
+  let mut style = columns(vec![fixed(10.)], Vec::new());
+  style.axes[1].auto = vec![fixed(1.)];
+  let far = cell(node().id(2usize), AUTO, [GridLine::Line(6000), GridLine::Auto]).h(px(1.));
+  let tree = laid_out(grid(style).children([far]), 400.);
+  assert_eq!(place(&tree, 2)[1], 5999.);
 }
 
 #[test]
