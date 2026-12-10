@@ -81,6 +81,8 @@ pub(crate) struct ViewState {
   // Text layouts of released hooks that a busy store kept, which the next frame takes out of `text_layouts`.
   unlaid: RefCell<Vec<(usize, layout::TextLayout)>>,
   plans: RefCell<element::plan::Plans>,
+  // The cull flags of each style, kept across frames. It holds the styles, so their addresses stay unused.
+  flags: RefCell<frame::Flags>,
   repaint: RefCell<rustc_hash::FxHashSet<usize>>,
   // The composed children lists of the last frame, kept for their memory.
   composed: RefCell<rustc_hash::FxHashMap<usize, Vec<usize>>>,
@@ -342,6 +344,7 @@ impl ViewState {
       kept: RefCell::default(),
       unlaid: RefCell::default(),
       plans: RefCell::default(),
+      flags: RefCell::default(),
       repaint: RefCell::default(),
       composed: RefCell::default(),
       built: RefCell::default(),

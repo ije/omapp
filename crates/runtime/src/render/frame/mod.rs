@@ -25,6 +25,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use visibility::{clips, parks};
 
+pub(super) type Flags = rustc_hash::FxHashMap<
+  (*const Style, u8),
+  Vec<(Rc<Style>, crate::css::value::units::Lengths, u32, u32)>,
+>;
+
 // What the stages of one page frame read: the page, the last frame and the box tree.
 struct Cx<'a> {
   view: &'a Rc<ViewState>,

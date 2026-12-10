@@ -157,7 +157,7 @@ pub(super) fn detect(
     );
     std::hash::Hasher::finish(&hasher)
   };
-  let mut memo = rustc_hash::FxHashMap::default();
+  let mut memo = cx.view.flags.borrow_mut();
   let mut parts = rustc_hash::FxHashMap::default();
   let mut pseudo_marks = rustc_hash::FxHashMap::default();
   let mut own_flags = |tag: &str, style: &Rc<css::properties::Style>, id: usize| {
@@ -166,15 +166,20 @@ pub(super) fn detect(
     } else {
       u8::from(cull::replaced(tag)) * 2
     };
-    memo
-      .entry((Rc::as_ptr(style), kind))
-      .or_insert_with(|| {
-        (
-          style.clone(),
-          cull::flags(tag, style, &styles.lengths[id], cx.frame[1]),
-        )
-      })
-      .1
+    let (lengths, height) = (&styles.lengths[id], cx.frame[1].to_bits());
+    let list = memo.entry((Rc::as_ptr(style), kind)).or_default();
+    if let Some(&(.., flags)) = list
+      .iter()
+      .find(|(_, units, at, _)| units == lengths && *at == height)
+    {
+      return flags;
+    }
+    let flags = cull::flags(tag, style, lengths, cx.frame[1]);
+    if list.len() == 4 {
+      list.remove(0);
+    }
+    list.push((style.clone(), *lengths, height, flags));
+    flags
   };
   for (id, style) in paint {
     info[*id].flags = own_flags(&cx.doc.nodes[*id].tag, style, *id)
@@ -576,6 +581,13 @@ pub(super) fn detect(
       },
     };
   }
+  if memo.len() > 2 * cx.doc.nodes.len() + 4096 {
+    memo.retain(|_, list| {
+      list.retain(|(style, ..)| Rc::strong_count(style) > 1);
+      !list.is_empty()
+    });
+  }
+  drop(memo);
   dom.layout.cull.walk = walk;
   // A partial pass marks the changed nodes with their ancestors. A full pass can change any node.
   dom.layout.cull.touched = partial.then(|| list.clone());
