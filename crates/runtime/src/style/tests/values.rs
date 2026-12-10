@@ -656,6 +656,23 @@ fn elliptical_border_radii_keep_both_axes() {
 }
 
 #[test]
+fn scroll_snap_type_takes_a_keyword_and_a_var() {
+  assert_eq!(
+    supports("scroll-snap-type", "x var(--tw-scroll-snap-strictness)"),
+    Some(true)
+  );
+  assert_eq!(supports("scroll-snap-type", "x y"), Some(false));
+  assert_eq!(supports("scroll-snap-type", "mandatory"), Some(false));
+  let doc = Document::parse(
+    "<style>div{--s:mandatory;scroll-snap-type:both var(--s)}</style><div></div>",
+  );
+  assert_eq!(
+    styles_of(&doc, "div", "scroll-snap-type").as_deref(),
+    Some("both mandatory")
+  );
+}
+
+#[test]
 fn overscroll_behavior_sets_both_axes() {
   let axes = |source: &str| {
     let style = declarations(source);

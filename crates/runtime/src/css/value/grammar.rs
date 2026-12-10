@@ -190,6 +190,7 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
   }
   // An axis, and then how strict it is.
   if name == "scroll-snap-type"
+    && !lower.contains("var(")
     && let parts = components(&lower, ' ')
     && (matches!(parts[..], ["mandatory" | "proximity", ..])
       || parts.len() == 2 && !matches!(parts[1], "mandatory" | "proximity"))
