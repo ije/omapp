@@ -782,6 +782,16 @@ fn worker_threads_have_the_globals_of_node_workers() {
         const seen=await new Promise((resolve,reject)=>worker.once('message',resolve).once('error',reject));
         assert.deepStrictEqual(seen,{postMessage:'undefined',close:'undefined',self:'undefined',onmessage:'undefined',localStorage:'object',sessionStorage:'object',session:'1'});
         await worker.terminate();
+        const threads=__omapp.worker_threads,{perf_hooks}=__omapp;
+        threads.setEnvironmentData('k',{a:1});threads.setEnvironmentData('gone',1);threads.setEnvironmentData('gone',undefined);
+        const limited=new Worker("const t=require('worker_threads');t.parentPort.postMessage([t.resourceLimits,t.getEnvironmentData('k'),t.getEnvironmentData('gone')])",{eval:true,resourceLimits:{maxOldGenerationSizeMb:64}});
+        const limits={maxYoungGenerationSizeMb:-1,maxOldGenerationSizeMb:64,codeRangeSizeMb:-1,stackSizeMb:4};
+        assert.deepStrictEqual(limited.resourceLimits,limits);
+        assert.deepStrictEqual(await new Promise(resolve=>limited.once('message',resolve)),[limits,{a:1},undefined]);
+        await new Promise(resolve=>{limited.once('exit',resolve);limited.terminate();});
+        assert.deepStrictEqual([limited.resourceLimits,threads.resourceLimits,threads.getEnvironmentData('k')],[{},{},{a:1}]);
+        assert.deepStrictEqual(Object.keys(perf_hooks.eventLoopUtilization()),['idle','active','utilization']);
+        assert.strictEqual(typeof perf_hooks.timerify,'function');
     "#,
   );
 }

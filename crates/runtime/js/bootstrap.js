@@ -1440,7 +1440,7 @@
       disable() { if (!timer) return false; clearInterval(timer); timer = null; return true; },
     });
   };
-  const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay };
+  const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay, eventLoopUtilization: performance.eventLoopUtilization, timerify: performance.timerify };
   // A context is a bare global of this VM, as for ShadowRealm. Its globals and the properties of the sandbox are copied both ways around each run.
   const vm = once(() => {
     const contexts = new WeakMap(), named = options => typeof options === 'string' ? options : options?.filename;

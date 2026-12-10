@@ -197,6 +197,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     }
   }
   const info = call('web.worker.info'), sharedScope = typeof info.name === 'string', parentPort = info.main || sharedScope ? null : new Endpoint();
+  const data = decode(info.data && parse(info.data), () => call('web.worker.buffers')), started = info.node ? data : [data], environment = started[1] ?? new Map();
   if (parentPort) {
     parentPort.postMessage = (value, options) => { call('web.worker.post', 0, ...message(value, options)); };
     parentPort.close = () => call('web.worker.close');
@@ -214,11 +215,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   class Worker extends Endpoint {
     _queue = [];
     _closed = false;
-    constructor(source, options = {}, node) {
+    constructor(source, options = {}, node, resourceLimits) {
       super();
+      if (node) this.resourceLimits = resourceLimits;
       const start = (text, bundled = false) => {
         if (this._closed) return;
-        this.threadId = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(options.workerData));
+        // A worker of `node:worker_threads` also gets the environment data and its resource limits.
+        this.threadId = call('web.worker.start', text, nativeAccess, bundled, node === true, ...message(node === true ? [options.workerData, environment, this.resourceLimits] : options.workerData));
         workers.set(this.threadId, this);
         for (const message of this._queue.splice(0)) call('web.worker.send', this.threadId, ...message);
       };
@@ -251,7 +254,14 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       return new Promise(resolve => this.once('exit', resolve));
     }
   }
-  class NodeWorker extends Worker { constructor(source, options) { super(source, options, true); } }
+  // Resource limits are reported, not enforced.
+  class NodeWorker extends Worker {
+    constructor(source, options = {}) {
+      const { maxYoungGenerationSizeMb = -1, maxOldGenerationSizeMb = -1, codeRangeSizeMb = -1, stackSizeMb = 4 } = options.resourceLimits ?? {};
+      super(source, options, true, { maxYoungGenerationSizeMb, maxOldGenerationSizeMb, codeRangeSizeMb, stackSizeMb });
+      this.once('exit', () => { this.resourceLimits = {}; });
+    }
+  }
   class MessagePort extends Endpoint {
     _closed = false;
     _started = false;
@@ -386,7 +396,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       for (const set of channels.values()) for (const channel of set) if (channel._referenced) return true;
       return false;
     },
-    api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, workerData: decode(info.data && parse(info.data), () => call('web.worker.buffers')) ?? null, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'),
+    api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, workerData: started[0] ?? null, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), resourceLimits: started[2] ?? {},
+      setEnvironmentData: (key, value) => { if (value === undefined) environment.delete(key); else environment.set(key, value); }, getEnvironmentData: key => environment.get(key),
       receiveMessageOnPort: port => port._pending?.length ? { message: port._pending.shift() } : undefined },
   };
 };

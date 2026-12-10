@@ -1431,8 +1431,15 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         {
           Some(&mut worker.arguments)
         }
+        // With `execPath`, another program like `node` runs the file as it is.
         Expression::CallExpression(fork)
-          if self.builder.realm != Realm::Renderer && name(&fork.callee) == Some("fork") =>
+          if self.builder.realm != Realm::Renderer
+            && name(&fork.callee) == Some("fork")
+            && !fork.arguments.iter().any(|argument| {
+              matches!(argument, Argument::ObjectExpression(options) if options.properties.iter().any(|property| {
+                matches!(property, ObjectPropertyKind::ObjectProperty(property) if property.key.is_specific_static_name("execPath"))
+              }))
+            }) =>
         {
           Some(&mut fork.arguments)
         }

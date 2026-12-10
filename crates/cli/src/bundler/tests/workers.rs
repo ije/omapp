@@ -470,6 +470,9 @@ if (threads.isMainThread) {
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   assert_eq!(files["app.js"].matches("omapp:///script-0.js").count(), 2);
   assert!(files.contains_key("script-0.js") && !files.contains_key("script-1.js"));
+  fs::write(&entry, "import {fork} from 'node:child_process'; import path from 'node:path'; fork(path.join(__dirname, 'lib', 'worker.ts'), [], {execPath: 'node'});").unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
+  assert!(!files.contains_key("script-0.js") && files["app.js"].contains("worker.ts"));
 }
 
 #[test]
