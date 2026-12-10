@@ -352,10 +352,16 @@
     };
   }
   // There is no stdin, so these show a message box of the app. Workers and headless scripts don't get them.
+  // Without a message box they warn one time and return the value of a dismissed dialog.
+  let dialogWarned = false;
+  const dialogFailed = error => {
+    if (!dialogWarned) console.warn(`alert(), confirm() and prompt() cannot show a message box: ${error?.message ?? error}`);
+    dialogWarned = true;
+  };
   const dialogs = ask => {
     if (workers.api.isMainThread) for (const kind of ['alert', 'confirm', 'prompt']) globalThis[kind] = (message = '', value = '') => {
       let result = null;
-      try { result = ask(kind, String(message), String(value)); } catch {}
+      try { result = ask(kind, String(message), String(value)); } catch (error) { dialogFailed(error); }
       return kind === 'alert' ? undefined : kind === 'confirm' ? result === true : result;
     };
   };
@@ -835,7 +841,7 @@
   internal.__omappWindowOpen = (id, args) => {
     const opener = windows.get(id), [kind, url, frameName, features, disposition] = args;
     if (!opener) return 'null';
-    if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch { return 'null'; }
+    if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch (error) { dialogFailed(error); return 'null'; }
     if (kind === 'webview') { const [, op, guestId, data] = args; try { return JSON.stringify(webview(opener, op, guestId, data) ?? null); } catch (error) { hooks.report(error); return 'null'; } }
     // `close` of id 0 is `window.close()` of the page itself. It waits for a task, so the page gets its answer first.
     if (kind === 'close' && url === 0) { setTimeout(() => opener.isDestroyed() || opener.close()); return 'true'; }

@@ -1029,6 +1029,24 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
 }
 
 #[test]
+fn dialogs_without_a_message_box_warn_once_and_return_the_dismissed_value() {
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
+  let code = "globalThis.logged=[];globalThis.__omappLogged=args=>{logged.push(String(args[0]))};__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('index.html'));";
+  let desktop = app(code, &[], dir.path().to_path_buf());
+  crate::host::context::NATIVE.set(Some(|_, _| anyhow::bail!("no message box")));
+  let script = "JSON.stringify([alert('hi'),confirm('yes'),prompt('name','x')])";
+  let page = desktop.views[&1].renderer.clone().unwrap();
+  for engine in [&*page, desktop.js()] {
+    assert_eq!(engine.eval(script, "test").unwrap(), "[null,false,null]");
+  }
+  assert_eq!(
+    desktop.js().eval("JSON.stringify(logged)", "test").unwrap(),
+    r#"["alert(), confirm() and prompt() cannot show a message box: no message box"]"#
+  );
+}
+
+#[test]
 fn main_runs_before_input_event_only_while_it_listens() {
   let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();globalThis.contents=win.webContents;globalThis.f=e=>e.preventDefault();globalThis.calls=0;const real=__omappBeforeInput;globalThis.__omappBeforeInput=(...args)=>(calls++,real(...args));win.load('<body></body>')})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
