@@ -51,6 +51,7 @@ const htmlTypes = new Map([
   ['img', HTMLImageElement],
   ['video', HTMLVideoElement],
   ['audio', HTMLAudioElement],
+  ['track', HTMLTrackElement],
   ['slot', HTMLSlotElement],
   ['input', HTMLInputElement],
   ['textarea', HTMLTextAreaElement],
@@ -115,7 +116,6 @@ for (const [name, tags] of Object.entries({
   TableSection: 'tbody tfoot thead',
   Time: 'time',
   Title: 'title',
-  Track: 'track',
   UList: 'ul',
   Unknown: ''
 })) {
@@ -342,11 +342,6 @@ for (const tag of ['a', 'area', 'link'])
       this.setAttribute(attr, value);
     }
   }));
-  define(
-    'track',
-    'kind=subtitles',
-    keyword(['subtitles', 'captions', 'descriptions', 'chapters', 'metadata'])
-  );
   define('area', 'shape', string);
   define('img', 'alt sizes srcset useMap', string);
   define('source', 'srcset sizes media type', string);
@@ -833,6 +828,13 @@ Object.assign(globalThis, {
   Audio,
   MediaError,
   TimeRanges,
+  HTMLTrackElement,
+  TextTrack,
+  TextTrackList,
+  TextTrackCue,
+  TextTrackCueList,
+  VTTCue,
+  TrackEvent,
   HTMLTemplateElement,
   Document,
   DocumentFragment,

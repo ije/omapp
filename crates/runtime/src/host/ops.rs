@@ -967,6 +967,13 @@ impl Host {
           )?;
         }
       }
+      // The text of a local WebVTT file.
+      "track" => {
+        let url = args[1].as_str().context("Expected a URL")?;
+        let path = crate::bundle::local_file(&self.app.assets, state.base.as_ref(), url)?
+          .context("The track is not a bundled asset or local file")?;
+        return Ok(json!(std::fs::read_to_string(path)?));
+      }
       "control" => media.control(
         node,
         args[1].as_u64().context("Expected a media operation")? as u32,

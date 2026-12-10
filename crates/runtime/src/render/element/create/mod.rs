@@ -2123,6 +2123,44 @@ pub(super) fn create(
     }
     el = el.child(image);
   }
+  // The cues of the showing text tracks, above the picture, as in Chrome: lines of white sans-serif text in 5% of the
+  // video height, each on a black box, at the bottom center.
+  if node.tag == "video"
+    && let Some(text) = reader.inputs().value(id).filter(|text| !text.is_empty())
+  {
+    let text: Rc<str> = text.into();
+    let cues = renderer::canvas(
+      |_, _| (),
+      move |bounds, _, window| {
+        let height = f32::from(bounds.size.height);
+        let (font, line) = (px(height * 0.05), px(height * 0.05 * 1.15));
+        let mut top = f32::from(bounds.origin.y) + height * 0.975
+          - f32::from(line) * text.split('\n').count() as f32;
+        for row in text.split('\n') {
+          let run = renderer::TextRun {
+            len: row.len(),
+            font: renderer::Font::new("Helvetica\nArial\nDejaVu Sans\nLiberation Sans"),
+            color: renderer::Color::WHITE,
+            ..Default::default()
+          };
+          let shaped = window.text_system().shape_line(row, font, &run);
+          let origin = point(
+            bounds.origin.x + (bounds.size.width - shaped.line.width) / 2.,
+            px(top),
+          );
+          window.draw_box(
+            Rect::new(origin, size(shaped.line.width, line)),
+            px(0.),
+            renderer::Color::BLACK,
+            renderer::Border::default(),
+          );
+          shaped.paint(origin, line, renderer::TextAlign::Left, None, window);
+          top += f32::from(line);
+        }
+      },
+    );
+    el = el.child(cues.absolute().top_0().left_0().size_full());
+  }
   if let Some(lines) = style
     .get(Prop::WEBKIT_LINE_CLAMP)
     .or_else(|| style.get(Prop::LINE_CLAMP))

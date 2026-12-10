@@ -21,7 +21,7 @@ fn html_and_css_images_become_bundled_assets() {
   fs::create_dir_all(dir.path().join("img")).unwrap();
   fs::write(dir.path().join("img/logo.png"), b"png").unwrap();
   fs::write(dir.path().join("img/icon.svg"), b"<svg/>").unwrap();
-  for name in ["clip.mp4", "clip.webm", "tone.mp3"] {
+  for name in ["clip.mp4", "clip.webm", "tone.mp3", "cues.vtt"] {
     fs::write(dir.path().join("img").join(name), b"media").unwrap();
   }
   fs::write(
@@ -31,13 +31,13 @@ fn html_and_css_images_become_bundled_assets() {
   .unwrap();
   fs::write(
             dir.path().join("web/index.html"),
-            r#"<link rel="stylesheet" href="css/style.css"><style>.b{background:url(../img/logo.png)}.c{background:url(data:image/png;base64,AA==)}</style><img src="../img/logo.png"><img src="https://example.com/x.png"><div style="background-image:url('../img/missing.png')"></div><video src="../img/clip.mp4" poster="../img/logo.png"><source src="../img/clip.webm"></video><audio src="../img/tone.mp3"></audio>"#,
+            r#"<link rel="stylesheet" href="css/style.css"><style>.b{background:url(../img/logo.png)}.c{background:url(data:image/png;base64,AA==)}</style><img src="../img/logo.png"><img src="https://example.com/x.png"><div style="background-image:url('../img/missing.png')"></div><video src="../img/clip.mp4" poster="../img/logo.png"><source src="../img/clip.webm"><track src="../img/cues.vtt"></video><audio src="../img/tone.mp3"></audio>"#,
         )
         .unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
   let assets: std::collections::BTreeMap<String, PathBuf> =
     serde_json::from_str(&files["assets.json"]).unwrap();
-  assert_eq!(assets.len(), 5);
+  assert_eq!(assets.len(), 6);
   let root = dir.path().canonicalize().unwrap();
   let logo = asset_name(&root, &root.join("img/logo.png")).unwrap();
   let icon = asset_name(&root, &root.join("img/icon.svg")).unwrap();
@@ -48,7 +48,7 @@ fn html_and_css_images_become_bundled_assets() {
   );
   let page = &files["web/index.html"];
   assert_eq!(page.matches(&format!("omapp:///{logo}")).count(), 3);
-  for name in ["clip.mp4", "clip.webm", "tone.mp3"] {
+  for name in ["clip.mp4", "clip.webm", "tone.mp3", "cues.vtt"] {
     let media = asset_name(&root, &root.join("img").join(name)).unwrap();
     assert!(
       page.contains(&format!("src=\"omapp:///{media}\"")),

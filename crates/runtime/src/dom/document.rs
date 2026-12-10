@@ -124,7 +124,7 @@ pub struct Node {
   pub(crate) inline: Option<crate::css::sheet::Declarations>,
   #[serde(skip)]
   pub(crate) state: u32,
-  // The value of a form control, or the states of a custom element.
+  // The value of a form control, the states of a custom element, or the cue text that a video shows.
   #[serde(skip)]
   pub(crate) value: Option<String>,
 }

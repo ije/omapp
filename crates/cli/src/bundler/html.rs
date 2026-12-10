@@ -69,7 +69,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
       *source = format!("omapp:///{}{}", shared.page(target)?, &source[at..]);
     }
     let references: &[&str] = match node.tag.as_str() {
-      "img" | "audio" | "source" | "iframe" => &["src"],
+      "img" | "audio" | "source" | "track" | "iframe" => &["src"],
       "video" => &["src", "poster"],
       "object" => &["data"],
       "use" => &["href", "xlink:href"],

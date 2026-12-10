@@ -1400,6 +1400,7 @@ pub(crate) fn is_asset(extension: &std::ffi::OsStr) -> bool {
         | "wav"
         | "flac"
         | "aac"
+        | "vtt"
         | "wasm"
         | "glb"
         | "bcmap"

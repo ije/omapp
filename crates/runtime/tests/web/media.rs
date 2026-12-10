@@ -332,6 +332,85 @@ fn media_plays_to_the_end_and_loops() {
 }
 
 #[test]
+fn text_tracks_load_webvtt_and_follow_the_time() {
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::default());
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); media.innerHTML = '<track default kind=subtitles src=\"{base}cues.vtt\" srclang=en label=English>';
+        globalThis.log = []; const element = media.querySelector('track'), track = element.track;
+        media.textTracks.onchange = () => log.push('change'); media.textTracks.onaddtrack = event => log.push('addtrack ' + event.track.kind);
+        element.onload = () => log.push('load'); element.addEventListener('cuechange', () => log.push('element cuechange'));
+        track.oncuechange = () => log.push('cuechange ' + [...track.activeCues].map(cue => cue.id || cue.text).join());
+        media.src = '{base}clip.mp4'"),
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "media.readyState === 4 && log.includes('element cuechange') ? (() => { const track = media.textTracks[0], [first, second] = track.cues; return [log.join(), media.textTracks.length, track === media.textTracks.getTrackById(''), track.mode, track.kind, track.label, track.language, media.querySelector('track').readyState, track.cues.length, first.id, first.startTime, first.endTime, JSON.stringify(first.text), first.align, first.line, first.snapToLines, first.getCueAsHTML().childNodes[1].outerHTML, second.id, second.endTime, track.cues.getCueById('intro') === first, first instanceof VTTCue && first instanceof TextTrackCue].join(' | '); })() : media.error?.message ?? 'pending'"
+    ),
+    "addtrack subtitles,change,load,cuechange intro,element cuechange | 1 | true | showing | subtitles | English | en | 2 | 2 | intro | 0 | 0.4 | \"Hello <b>world</b>\\nSecond line\" | start | 90 | false | <b>world</b> |  | 0.9 | true | true"
+  );
+  let id: usize = engine
+    .eval("media._id", "media-test")
+    .unwrap()
+    .parse()
+    .unwrap();
+  // The value of the video node is the text that its cue box shows.
+  let shown = || {
+    let node = format!("{:?}", host.borrow().store.borrow().pages[&1].doc.nodes[id]);
+    node[node.rfind("value: ").unwrap() + 7..node.len() - 2].to_owned()
+  };
+  assert_eq!(shown(), r#"Some("Hello world\nSecond line")"#);
+  for (time, active, text) in [
+    ("0.6", "Tom &amp; Jerry", r#"Some("Tom & Jerry")"#),
+    ("0.45", "", "None"),
+    ("0.2", "intro", r#"Some("Hello world\nSecond line")"#),
+  ] {
+    engine
+      .eval(
+        &format!("log.length = 0; media.currentTime = {time}"),
+        "media-test",
+      )
+      .unwrap();
+    assert_eq!(
+      wait(
+        &engine,
+        "log.includes('element cuechange') ? log.join() : 'pending'"
+      ),
+      format!("cuechange {active},element cuechange")
+    );
+    assert_eq!(shown(), text);
+  }
+  // A hidden track keeps its active cues and shows none. A disabled track has no cues.
+  engine
+    .eval("media.textTracks[0].mode = 'hidden'", "media-test")
+    .unwrap();
+  assert_eq!(shown(), "None");
+  assert_eq!(
+    engine
+      .eval("(() => { const track = media.textTracks[0], active = track.activeCues.length; track.mode = 'disabled'; return [active, track.cues, track.activeCues].join(); })()", "media-test")
+      .unwrap(),
+    "1,,"
+  );
+  // Cues of a script track fire enter and exit while the media plays.
+  engine
+    .eval(
+      "log.length = 0; globalThis.extra = media.addTextTrack('metadata', 'extra'); const cue = new VTTCue(0.5, 0.7, 'x'); cue.onenter = () => log.push('enter ' + (media.currentTime >= 0.5)); cue.onexit = () => log.push('exit ' + (media.currentTime >= 0.7)); extra.addCue(cue); globalThis.removed = (() => { try { media.textTracks[0].removeCue(cue); } catch (error) { return error.name; } })(); media.currentTime = 0; media.play()",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "media.ended && log.some(entry => entry.startsWith('exit')) ? [log.filter(entry => !entry.startsWith('cuechange ')).join(), extra.mode, media.textTracks.length, removed, extra.cues[0].track === extra].join(' | ') : 'pending'"
+    ),
+    "change,addtrack metadata,enter true,exit true | hidden | 2 | NotFoundError | true"
+  );
+}
+
+#[test]
 fn audio_params_clamp_and_periodic_waves_check_their_arrays() {
   let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
   let script = "(() => {

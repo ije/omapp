@@ -8,3 +8,4 @@ long.mp4 is 4 seconds of the same frames and the tone in mono at 22.05 kHz, made
 
     ffmpeg -f lavfi -i color=c=0xE08020:s=64x48:r=10 -f lavfi -i sine=frequency=440:sample_rate=22050 -t 4 \
       -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 1 -b:a 16k -movflags +faststart -map_metadata -1 -fflags +bitexact long.mp4
+cues.vtt has two WebVTT cues for the first second of clip.mp4.
