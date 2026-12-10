@@ -376,6 +376,12 @@ With `--watch`:
 
 The devtools panel, the server, and the FPS HUD are in the devtools library, which the runtime loads on first use. Production packages omit the library and reject developer tools.
 
+### Compatibility checks
+
+These tools compare omapp with the real Electron, Node.js and Chrome and find the next gaps. Each one has a checked-in list of known gaps. It fails on a new gap and on a listed gap that is fixed, so update the list in the same commit as the fix.
+
+- [api-diff.mjs](../scripts/api-diff.mjs) diffs the types of `electron.d.ts` with [index.d.ts](../packages/omapp/types/index.d.ts), and runs [api-walk.cjs](../scripts/api-walk.cjs), a walk of the exports with `getOwnPropertyNames`, in Electron, Node.js and omapp. It takes the folder of an installed `electron` package. Known gaps: [api-diff.expected](../scripts/api-diff.expected).
+
 ### Node compatibility
 
 The runtime implements Node compatibility through [JavaScript modules](../crates/runtime/js/node) and [Rust services](../crates/runtime/src/node). The `http` client is JavaScript on `net` and `tls` sockets, and `fetch()` uses hyper. Node-API addons and `node:ffi` call native code in the same process. There is no Node.js or libuv runtime.
