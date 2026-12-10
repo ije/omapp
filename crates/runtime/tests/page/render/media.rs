@@ -432,9 +432,10 @@ fn videos_without_frames_take_the_ratio_of_their_attributes_like_chrome() {
   run_hidden(
     r#"
         await load('video.html');
-        // The attributes are an `aspect-ratio: auto 20 / 10` hint, which author styles replace.
+        // The attributes are an `aspect-ratio: auto 20 / 10` hint, which author styles replace. Like Chrome, a video without a
+        // frame has the natural size 300x150, so `auto 1/1` takes its ratio.
         const heights = JSON.parse(await run(`JSON.stringify([...document.querySelectorAll('video')].map(v => v.getBoundingClientRect().height))`));
-        if (heights[0] !== 10 || heights[1] !== 100) fail('heights: ' + heights);
+        if (heights[0] !== 10 || heights[1] !== 50) fail('heights: ' + heights);
         "#,
     &[(
       "video.html",

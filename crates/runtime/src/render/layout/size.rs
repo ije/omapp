@@ -221,7 +221,7 @@ pub(crate) fn natural_size(
     ("img" | "video" | "::view-transition-old" | "::view-transition-new", Some(size)) => {
       Some(pictured(size))
     }
-    ("video", None) => Some(([300., 150.], None)),
+    ("video", None) => Some(pictured([300., 150.])),
     ("img", None) => {
       let (broken, alt) = (broken_image(node), node.attrs.get("alt"));
       match ["width", "height"].map(|name| {

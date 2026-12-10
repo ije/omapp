@@ -772,12 +772,12 @@ fn inline_pseudos_empty_boxes_grid_offsets_and_scroll_transforms_lay_out_like_ch
     ("det", "0,332,400,20"),
     ("floats", "0,372,400,60"),
     ("scroll", "0,432,150,60"),
-    ("video", "0,492,400,200"),
-    ("trail", "0,749,400,0"),
-    ("vpad", "0,749,400,0"),
-    ("etop", "0,789,400,0"),
-    ("clr", "0,804,400,30"),
-    ("fimg", "0,834,10,30"),
+    ("video", "0,492,300,150"),
+    ("trail", "0,699,400,0"),
+    ("vpad", "0,699,400,0"),
+    ("etop", "0,739,400,0"),
+    ("clr", "0,754,400,30"),
+    ("fimg", "0,784,10,30"),
   ] {
     assert_eq!(rects[id], rect, "{id}, as in Chrome: {text}");
   }

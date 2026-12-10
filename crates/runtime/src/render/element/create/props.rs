@@ -883,40 +883,7 @@ pub(super) fn natural_box(
       None => Some(natural[0]),
     }
   };
-  // Like Chrome, a video without a frame has no natural size when CSS gives it a ratio, so it fills the line.
-  if sized && css && natural_ratio.is_none() && node.tag == "video" && !position.is_absolute() {
-    match el.style().aspect_ratio {
-      Some(ratio) => {
-        // A box around it that shrinks to its content makes it as narrow as its frame.
-        let shrinks = reader.inputs().shrinks(id);
-        let limit = |prop| {
-          style
-            .get(prop)
-            .and_then(|value| units.resolve(value, containing[0]))
-            .map(|value| value + extra[0])
-        };
-        let width = if shrinks {
-          chrome[0]
-        } else {
-          containing[0] - margin[1] - margin[3]
-        }
-        .min(limit(Prop::MAX_WIDTH).unwrap_or(f32::INFINITY))
-        .max(limit(Prop::MIN_WIDTH).unwrap_or(0.));
-        // The ratio of the width and height attributes is for the content box.
-        let height = if style.get(Prop::BOX_SIZING) == Some("border-box")
-          && style
-            .get(Prop::ASPECT_RATIO)
-            .is_some_and(|v| !v.contains("auto"))
-        {
-          width / ratio
-        } else {
-          (width - chrome[0]).max(0.) / ratio + chrome[1]
-        };
-        el = el.w(px(width - inner[0])).h(px(height - inner[1]));
-      }
-      None => el = el.w(renderer::Length::Calc(1., px(-margin[1] - margin[3]))),
-    }
-  } else if sized {
+  if sized {
     if let Some(width) = width {
       el = el.w(px(width + chrome[0] - inner[0]));
       if let Some(min) = fr.floor(cx, 0, width + chrome[0]) {
