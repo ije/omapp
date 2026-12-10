@@ -834,6 +834,149 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use renderer::{Rect, point, px, size};
+  use std::cell::RefCell;
+
+  #[test]
+  fn window_options_use_the_option_names_of_browser_window() {
+    let options = WindowOptions {
+      x: Some(10),
+      min_width: Some(300),
+      title_bar_style: TitleBarStyle::HiddenInset,
+      ..Default::default()
+    };
+    let options = serde_json::to_value(options).unwrap();
+    assert_eq!(
+      options,
+      json!({"title":"omapp","width":800,"height":600,"x":10,"minWidth":300,"resizable":true,"frame":true,
+        "titleBarStyle":"hiddenInset","transparent":false,"alwaysOnTop":false,"show":true})
+    );
+    crate::host::window::route(&json!(["create", 1, options])).unwrap();
+    let message = dialog::MessageOptions {
+      kind: dialog::MessageKind::Warning,
+      message: "Sure?".into(),
+      buttons: vec!["Yes".into(), "No".into()],
+      cancel_id: Some(1),
+      ..Default::default()
+    };
+    assert_eq!(
+      serde_json::to_value(message).unwrap(),
+      json!({"type":"warning","message":"Sure?","buttons":["Yes","No"],"cancelId":1})
+    );
+  }
+
+  #[test]
+  fn window_methods_send_native_commands_and_window_events_reach_the_listener() -> Result<()> {
+    let mut bundle = Bundle::default();
+    bundle.files.insert("index.html".into(), "<p>".into());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let mut window = None;
+    let mut desktop = Desktop::rust(bundle, |app| {
+      let opened = BrowserWindow::new(app, WindowOptions::default())?;
+      opened.on_event(move |event| {
+        if let WindowEvent::CloseRequested(request) = event {
+          request.prevent();
+        }
+        seen.borrow_mut().push(format!("{event:?}"));
+      })?;
+      opened.load_file("index.html")?;
+      window = Some(opened);
+      Ok(())
+    })?;
+    let window = window.unwrap();
+    window.set_title("Notes");
+    window.set_size(640, 480);
+    window.set_position(5, 6);
+    window.maximize();
+    window.set_fullscreen(true);
+    window.hide();
+    assert_eq!(
+      desktop.link.native_commands(),
+      [
+        json!(["title", 1, "Notes"]),
+        json!(["bounds", 1, null, null, 640, 480, null, true]),
+        json!(["bounds", 1, 5, 6, null, null, null, true]),
+        json!(["maximize", 1]),
+        json!(["fullscreen", 1, true]),
+        json!(["hide", 1]),
+      ]
+    );
+    assert!(!window.is_visible() && !window.is_focused());
+    let main = desktop.main.clone().unwrap();
+    let mut state = renderer::WindowState {
+      frame: Rect::new(point(px(10.), px(20.)), size(px(800.), px(600.))),
+      ..Default::default()
+    };
+    changed(&main, 1, &state, false);
+    changed(&main, 1, &state, true);
+    state.frame.size.width = px(900.);
+    changed(&main, 1, &state, true);
+    state.frame.origin.x = px(30.);
+    changed(&main, 1, &state, false);
+    assert!(!close_requested(&main, 1));
+    assert!(close_requested(&main, 2));
+    window.close();
+    desktop.pump(None, None)?;
+    assert_eq!(
+      events.borrow().join(", "),
+      "Focus, Resize { width: 900, height: 600 }, Blur, Move { x: 30, y: 20 }, \
+       CloseRequested(CloseRequest(Cell { value: true })), Closed"
+    );
+    assert!(main.rust.borrow().listeners.is_empty() && desktop.link.quitting());
+    Ok(())
+  }
+
+  #[test]
+  fn menus_label_their_roles_and_keep_their_clicks() -> Result<()> {
+    let clicked = Rc::new(Cell::new(0));
+    let count = clicked.clone();
+    let menu = Menu::new()
+      .submenu("App", Menu::new().role("about").separator().role("quit"))
+      .submenu(
+        "File",
+        Menu::new().item("Open", "CmdOrCtrl+O", move || count.set(count.get() + 1)),
+      );
+    let id = menu.clicks[0].0;
+    let items = Value::Array(menu.items.clone());
+    let mut template = items.clone();
+    label_roles(&mut template, "Notes");
+    assert_eq!(
+      template,
+      json!([
+        {"label":"App","type":"submenu","submenu":[
+          {"role":"about","type":"normal","label":"About Notes"},
+          {"type":"separator"},
+          {"role":"quit","type":"normal","label":"Quit Notes","accelerator":"Command+Q"},
+        ]},
+        {"label":"File","type":"submenu","submenu":[
+          {"label":"Open","type":"normal","click":id,"accelerator":"CmdOrCtrl+O"},
+        ]},
+      ])
+    );
+    let mut name = String::new();
+    let desktop = Desktop::rust(Bundle::default(), |app| {
+      name.clone_from(&app.0.name);
+      assert_eq!(app.set_menu(menu).is_ok(), cfg!(target_os = "macos"));
+      Ok(())
+    })?;
+    let hooks = desktop.main.as_ref().unwrap().rust.borrow();
+    if cfg!(target_os = "macos") {
+      let mut template = items;
+      label_roles(&mut template, &name);
+      assert_eq!(hooks.menu.as_ref(), Some(&template));
+      hooks.clicks[&id]();
+      assert_eq!(clicked.get(), 1);
+      // An app without a menu gets the standard one.
+      let desktop = Desktop::rust(Bundle::default(), |_| Ok(()))?;
+      let hooks = desktop.main.as_ref().unwrap().rust.borrow();
+      assert_eq!(
+        hooks.menu.as_ref().unwrap()[0]["submenu"][6]["label"],
+        format!("Quit {name}").as_str()
+      );
+    }
+    Ok(())
+  }
 
   #[test]
   fn preload_invokes_rust_on_the_pool_and_threads_send_events() -> Result<()> {
@@ -867,7 +1010,11 @@ mod tests {
     desktop.pump(None, None)?;
     let handle = handle.unwrap();
     std::thread::spawn(move || {
-      handle.send(1, "progress", json!({"done":7})).unwrap();
+      #[derive(Serialize)]
+      struct Progress {
+        done: u32,
+      }
+      handle.send(1, "progress", Progress { done: 7 }).unwrap();
       handle.send(9, "progress", Value::Null).unwrap();
     })
     .join()

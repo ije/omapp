@@ -452,3 +452,51 @@ fn analyze_prints_the_size_of_each_module_and_asset() {
   assert!(size("app.js") < 1000, "{text}");
   assert!(!dir.path().join("dist/windows-x64/app.js.map").exists());
 }
+
+#[test]
+#[ignore = "builds the omapp crate with fat LTO, which takes minutes and needs crates.io or a full Cargo cache"]
+fn builds_the_rust_example_with_cargo() {
+  let dir = tempfile::tempdir().unwrap();
+  let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rust");
+  for name in ["package.json", "index.html", "preload.ts", "src/main.rs"] {
+    fs::create_dir_all(dir.path().join(name).parent().unwrap()).unwrap();
+    fs::copy(example.join(name), dir.path().join(name)).unwrap();
+  }
+  let platform = match std::env::consts::OS {
+    "macos" => "macos",
+    "windows" => "windows",
+    _ => "linux",
+  };
+  let arch = if cfg!(target_arch = "aarch64") {
+    "arm64"
+  } else {
+    "x64"
+  };
+  let runtime = dir.path().join("runtime");
+  fs::write(&runtime, binary(platform, arch)).unwrap();
+  let out = dir.path().join("output");
+  let result = omapp(dir.path(), &runtime)
+    .arg("--out-dir")
+    .arg(&out)
+    // Keep the build of the omapp crate for the next run.
+    .env(
+      "CARGO_TARGET_DIR",
+      Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/rust-example"),
+    )
+    .output()
+    .unwrap();
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  let executable = match platform {
+    "macos" => "my-app.app/Contents/MacOS/my-app",
+    "windows" => "my-app.exe",
+    _ => "my-app",
+  };
+  assert!(fs::metadata(out.join(executable)).unwrap().len() > 1 << 20);
+  let bundle = omapp_runtime::bundle::read(&out).unwrap();
+  assert!(bundle.main.is_none());
+  assert!(bundle.pages.contains_key("index.html") || bundle.files.contains_key("index.html"));
+}
