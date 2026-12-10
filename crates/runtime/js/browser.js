@@ -1,4 +1,4 @@
-globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc, each) => {
+globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created = () => {}, nativeImage, newIpc, each = (events, handle) => events.forEach(handle)) => {
   const contents = new Map(), pending = new Map(), partitions = new Map(), layouts = new WeakMap(), owners = new WeakMap();
   const safe = { nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, allowRunningInsecureContent: false, experimentalFeatures: false };
   const eventOf = (fields = {}) => ({ ...fields, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
@@ -370,7 +370,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
   };
 };
 
-globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImage, each) => {
+globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImage, each = (events, handle) => events.forEach(handle)) => {
   const native = (op, args = null) => call('native.' + op, args);
   const shortcuts = new Map(), notifications = new Map(), trays = new Map();
   const eventOf = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
