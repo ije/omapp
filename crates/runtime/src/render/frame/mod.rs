@@ -158,7 +158,10 @@ impl ViewState {
       }
       seen.extend(current.drain());
     }
-    dom.media.take_redecoded();
+    // A new decode takes another tile, so copies of the last paint would draw the old one.
+    if dom.media.take_redecoded() {
+      window.repaint();
+    }
     // The pixels of `<img>` files go once the window uploaded them: a later draw without the tile decodes again.
     if !dom.media.fresh.is_empty() {
       let media = &mut dom.media;
