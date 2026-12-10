@@ -25,10 +25,20 @@ fn wait_for(engine: &omapp_runtime::host::context::JsContext, condition: &str) {
   }
 }
 
+// Windows of parallel tests take the focus from each other, so the window tests run one at a time.
+#[cfg(target_os = "macos")]
+fn window_lock() -> std::sync::MutexGuard<'static, ()> {
+  static WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+  WINDOWS
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_desktop_dispatches_application_events() {
+  let _windows = window_lock();
   use std::{path::Path, process::Command};
   let root = Path::new(env!("CARGO_MANIFEST_DIR"));
   let output = tempfile::tempdir().unwrap();
@@ -154,6 +164,7 @@ fn power_save_blocker_and_system_preferences() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn oversized_windows_open_and_report_their_size() {
+  let _windows = window_lock();
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -213,6 +224,7 @@ fn oversized_windows_open_and_report_their_size() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
+  let _windows = window_lock();
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -317,6 +329,7 @@ fn run_window_test(main: &str, page: &str) -> std::process::Output {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_glass_appearance_preserves_focus() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -361,6 +374,7 @@ fn native_glass_appearance_preserves_focus() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn pages_see_the_window_frame_and_levels_apply() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
@@ -391,6 +405,7 @@ fn pages_see_the_window_frame_and_levels_apply() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn page_visibility_follows_the_window() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -423,6 +438,7 @@ fn page_visibility_follows_the_window() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn user_agents_reach_the_page() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, session } = __omapp;
         app.whenReady().then(async () => {
@@ -457,6 +473,7 @@ fn user_agents_reach_the_page() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn send_input_event_reaches_the_page_as_real_input() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -540,6 +557,7 @@ fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
+  let _windows = window_lock();
   let capture = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
@@ -568,6 +586,7 @@ fn native_captures_repeat_and_timer_errors_keep_the_app() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn closing_a_loading_window_keeps_the_app() {
+  let _windows = window_lock();
   // The big value makes the bridge sync of the page slow, so a close can stop it.
   let page = "<script type='preload'>__omapp.contextBridge.exposeInMainWorld('big', Array.from({length: 1500000}, (_, i) => ({i, s: 'x' + i})))</script><script>for (const end = Date.now() + 300; Date.now() < end;);</script><body>x</body>";
   let common = r#"
@@ -617,6 +636,7 @@ fn closing_a_loading_window_keeps_the_app() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn animation_end_handlers_run_before_the_final_frame() {
+  let _windows = window_lock();
   use base64::Engine;
 
   let main = r#"
@@ -679,6 +699,7 @@ fn animation_end_handlers_run_before_the_final_frame() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn textarea_content_sizing_follows_text_and_constraints() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         let finished = false;
@@ -746,6 +767,7 @@ three</textarea></main>
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn layout_callbacks_can_request_the_next_frame() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         ipcMain.on('done', () => { console.log('FRAME_OK'); app.quit(); });
@@ -779,6 +801,7 @@ fn layout_callbacks_can_request_the_next_frame() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_theme_updates_hidden_renderers_and_cached_styles() {
+  let _windows = window_lock();
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -860,6 +883,7 @@ fn native_theme_updates_hidden_renderers_and_cached_styles() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_browser_window_geometry_state_and_close() {
+  let _windows = window_lock();
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -957,6 +981,7 @@ fn native_browser_window_geometry_state_and_close() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn native_browser_window_extras_and_child_windows() {
+  let _windows = window_lock();
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -1138,6 +1163,7 @@ fn native_browser_window_extras_and_child_windows() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
+  let _windows = window_lock();
   use std::{
     io::{BufRead, Write},
     process::{Command, Stdio},
@@ -1244,6 +1270,7 @@ fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn late_window_states_keep_the_size_of_set_size() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
@@ -1273,6 +1300,7 @@ fn late_window_states_keep_the_size_of_set_size() {
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn session_data_works_without_a_web_view_and_stays_on_disk() {
+  let _windows = window_lock();
   let common = r#"
         const { app, session, webContents } = __omapp;
         const cookies = session.defaultSession.cookies, url = 'https://omapp-session-test.example/';
