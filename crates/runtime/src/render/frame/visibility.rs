@@ -389,7 +389,6 @@ pub(super) fn update(
   // The nodes that got or lost `display: none` or skip their contents in another way. The nodes in them show or
   // hide, but a table cell in them also shows its rows.
   let mut styled = Vec::new();
-  let walk = &dom.layout.cull.walk;
   let steady = !reskipped
     && (same
       || dom.layout.cull.cascaded
@@ -405,15 +404,10 @@ pub(super) fn update(
             true
           })
         })
-        && styled.iter().all(|&id| {
-          walk.place(id).is_none_or(|at| {
-            let nodes = &walk.order()[at as usize..at as usize + walk.span(id)];
-            let kinds = &dom.layout.cull.kinds;
-            nodes
-              .iter()
-              .all(|&(node, _)| kinds.get(node as usize) != Some(&1))
-          })
-        }));
+        // The rows that a cell in such a node shows are in it too, unless the node is a cell or in a row.
+        && styled
+          .iter()
+          .all(|&id| dom.layout.cull.kinds.get(id) != Some(&1)));
   // The nodes that a patched walk showed or hid.
   let mut flips = Vec::new();
   if steady {
@@ -444,6 +438,7 @@ pub(super) fn update(
     }
     placed.sort_unstable();
     placed.dedup();
+    let mut cells = Vec::new();
     for (at, id) in placed {
       let (id, parent) = (id as usize, walk.order()[at as usize].1);
       let style = &styles.values[id];
@@ -458,7 +453,35 @@ pub(super) fn update(
         visible[id] = shown;
         flips.push(id);
       }
+      if style::role(styles, id) == style::CELL {
+        cells.push(id);
+      }
     }
+    // As in the full pass, rows and row groups out of the walk show only when a cell in them shows.
+    let grouping = |id: usize| (style::ROW..=style::FOOTER).contains(&style::role(styles, id));
+    let mut rows = Vec::new();
+    for &cell in &cells {
+      let mut parent = doc.nodes[cell].parent;
+      while let Some(row) = parent.filter(|&row| grouping(row) && !walk.contains(row)) {
+        rows.push(row);
+        parent = doc.nodes[row].parent;
+      }
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    let old: Vec<bool> = (rows.iter())
+      .map(|&row| std::mem::replace(&mut visible[row], false))
+      .collect();
+    for cell in cells {
+      let mut parent = doc.nodes[cell].parent.filter(|_| visible[cell]);
+      while let Some(row) = parent.filter(|&row| !visible[row] && grouping(row)) {
+        visible[row] = true;
+        parent = doc.nodes[row].parent;
+      }
+    }
+    flips.extend(
+      (rows.into_iter().zip(old)).filter_map(|(row, old)| (visible[row] != old).then_some(row)),
+    );
     for &id in &flips {
       dom.geometry.mirror.show(id, visible[id]);
     }
@@ -727,7 +750,7 @@ mod tests {
   #[test]
   fn a_node_that_gets_or_loses_display_none_shows_or_hides_only_the_nodes_in_it() {
     let mut doc = crate::dom::Document::parse(
-      "<div id=a><p><i>x</i></p></div><div id=b><p>y</p></div><p>z</p>",
+      "<div id=a><p><i>x</i></p></div><div id=b><p>y</p></div><p>z</p><div id=c><table><tr><td>t</td></tr></table></div>",
     );
     let id = |doc: &Document, name: &str| {
       (0..doc.nodes.len())
@@ -739,7 +762,7 @@ mod tests {
         })
         .unwrap()
     };
-    let (a, b) = (id(&doc, "a"), id(&doc, "b"));
+    let (a, b, c) = (id(&doc, "a"), id(&doc, "b"), id(&doc, "c"));
     let full = || {
       let names = renderer::perf::names().split(' ');
       let at = names
@@ -750,12 +773,15 @@ mod tests {
     };
     let mut dom = crate::render::PageState::default();
     let mut last = None;
-    for step in 0..3 {
+    for step in 0..5 {
       let none = || Some(css::sheet::Declarations::parse("display:none"));
       match step {
         0 => doc.nodes[b].inline = none(),
         1 => doc.nodes[a].inline = none(),
-        _ => doc.nodes[b].inline = None,
+        2 => doc.nodes[b].inline = None,
+        // A table cell in the node shows its row.
+        3 => doc.nodes[c].inline = none(),
+        _ => doc.nodes[c].inline = None,
       }
       dom.styles.invalidate();
       let styles = dom.restyle(&mut doc, [800., 600.]);
@@ -781,7 +807,8 @@ mod tests {
         nodes
       };
       assert!(inside(a).iter().all(|&node| visible[node] == (step == 0)));
-      assert!(inside(b).iter().all(|&node| visible[node] == (step == 2)));
+      assert!(inside(b).iter().all(|&node| visible[node] == (step >= 2)));
+      assert!(inside(c).iter().all(|&node| visible[node] == (step != 3)));
       dom.layout.cull.visible = visible;
       last = Some((0, None, styles));
     }
