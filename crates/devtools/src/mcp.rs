@@ -1647,10 +1647,11 @@ mod tests {
       "{answer}"
     );
     // A head over 64 KB ends the connection before its deadline.
+    // macOS refuses socket options after the peer closed the connection, so set them before the writes.
     let mut big = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    big.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let started = Instant::now();
     let _ = big.write_all(&[b'a'; 128 << 10]);
-    big.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     assert!(!matches!(big.read(&mut [0; 16]), Ok(read) if read > 0));
     assert!(started.elapsed() < Duration::from_secs(2));
 
@@ -1678,12 +1679,12 @@ mod tests {
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     // A head that comes one byte at a time must still end 3 seconds after the accept.
     let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    slow
+      .set_read_timeout(Some(Duration::from_millis(1)))
+      .unwrap();
     let started = Instant::now();
     while slow.write_all(b"G").is_ok() && started.elapsed() < Duration::from_secs(8) {
       std::thread::sleep(Duration::from_millis(500));
-      slow
-        .set_read_timeout(Some(Duration::from_millis(1)))
-        .unwrap();
       if matches!(slow.read(&mut [0; 16]), Ok(0)) {
         break;
       }
