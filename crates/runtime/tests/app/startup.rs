@@ -377,5 +377,56 @@ fn ticks_of_the_module_body_run_before_ready_and_ready_listeners_can_throw() {
   let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
   assert!(output.status.success(), "{text}");
   assert!(text.contains("ORDER micro,tick\n"), "{text}");
-  assert!(text.contains("READY micro,tick,bad listener,ready tick\n"), "{text}");
+  assert!(
+    text.contains("READY micro,tick,bad listener,ready tick\n"),
+    "{text}"
+  );
+}
+
+#[test]
+fn headless_scripts_exit_with_code_1_on_uncaught_errors() {
+  let directory = tempfile::tempdir().unwrap();
+  let exit = "process.on('exit', code => console.log(`exit ${code}`));";
+  let bundle = omapp_runtime::bundle::Bundle {
+    files: bbtree::unsync::BBTreeMap::from([
+      ("app.js".into(), String::new()),
+      ("package.json".into(), "{}".into()),
+      (
+        "rejection.js".into(),
+        format!("{exit} Promise.reject(new Error('no handler'));"),
+      ),
+      (
+        "throw.js".into(),
+        format!("{exit} setTimeout(() => {{ throw new Error('no listener'); }});"),
+      ),
+      (
+        "caught.js".into(),
+        format!(
+          "{exit} process.on('uncaughtException', (error, origin) => console.log(origin)); Promise.reject(new Error('a')); setTimeout(() => {{ throw new Error('b'); }}, 20);"
+        ),
+      ),
+    ]),
+    ..Default::default()
+  };
+  let path = directory.path().join("bundle.json");
+  fs::write(&path, serde_json::to_vec(&bundle).unwrap()).unwrap();
+  for (script, code, text) in [
+    ("rejection.js", 1, "exit 1"),
+    ("throw.js", 1, "exit 1"),
+    (
+      "caught.js",
+      0,
+      "unhandledRejection\nuncaughtException\nexit 0",
+    ),
+  ] {
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
+      .arg(script)
+      .env("ELECTRON_RUN_AS_NODE", "1")
+      .env("OMAPP_DEV_BUNDLE", &path)
+      .output()
+      .unwrap();
+    let all = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(code), "{script}: {all}");
+    assert!(all.contains(text), "{script}: {all}");
+  }
 }

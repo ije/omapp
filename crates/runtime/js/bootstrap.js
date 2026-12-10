@@ -510,10 +510,12 @@
   if (info.platform !== 'win32') Object.assign(process, { getuid: () => node.details().ids[0], geteuid: () => node.details().ids[1], getgid: () => node.details().ids[2], getegid: () => node.details().ids[3] });
   // As in Electron, the main process of an app logs an uncaught exception and goes on. A packaged app on macOS
   // also shows it in a message box.
-  const desktop = role === 'main' && !info.node && workers.api.isMainThread;
-  uncaught = error => {
-    process.emit('uncaughtExceptionMonitor', error, 'uncaughtException');
-    if (process.listenerCount('uncaughtException')) process.emit('uncaughtException', error, 'uncaughtException');
+  const desktop = role === 'main' && !info.node && workers.api.isMainThread, headless = role === 'main' && info.node && workers.api.isMainThread;
+  uncaught = (error, origin = 'uncaughtException') => {
+    process.emit('uncaughtExceptionMonitor', error, origin);
+    if (process.listenerCount('uncaughtException')) process.emit('uncaughtException', error, origin);
+    // As in Node.js, a headless script ends with code 1 and the `exit` event.
+    else if (headless) { console.error(error); exit(1); }
     else if (!desktop) return false;
     else {
       console.error('Uncaught Exception:', error);
@@ -528,7 +530,13 @@
     dispatchEvent(event);
     if (!event.defaultPrevented) hooks.report(error);
   };
-  addEventListener('unhandledrejection', event => { if (!process.listenerCount('unhandledRejection')) return; event.preventDefault(); process.emit('unhandledRejection', event.reason, event.promise); });
+  addEventListener('unhandledrejection', event => {
+    const { reason } = event;
+    if (process.listenerCount('unhandledRejection')) process.emit('unhandledRejection', reason, event.promise);
+    else if (headless) uncaught(reason instanceof Error ? reason : Object.assign(new Error(`This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason "${inspect(reason)}".`), { code: 'ERR_UNHANDLED_REJECTION' }), 'unhandledRejection');
+    else return;
+    event.preventDefault();
+  });
   addEventListener('rejectionhandled', event => process.emit('rejectionHandled', event.promise));
   const output = fd => {
     const tty = node.tty.isatty(fd), writable = new (stream().Writable)({ write(data, _encoding, done) { call('process.write', fd, data); done(); } });
