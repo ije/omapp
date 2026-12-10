@@ -479,6 +479,11 @@ class Element extends Node {
     }
   }
   focus(options) {
+    // A host that delegates focus keeps a focus inside it, else gives it to its first focusable element.
+    if (this._shadow?.delegatesFocus) {
+      for (let node = active; node; node = node.parentNode ?? node.host) if (node === this) return;
+      return focusDelegate(this)?.focus(options);
+    }
     // Like Chrome, a label that can't take the focus gives it to its control.
     if (this.localName === 'label' && !focusable(this)) return labelControl(this)?.focus(options);
     if (active === this || !focusable(this)) return;

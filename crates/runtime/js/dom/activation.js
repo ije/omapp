@@ -86,6 +86,16 @@ const focusable = (node, press) => {
     (!press && scroller(node))
   );
 };
+// The element that a host with `delegatesFocus` gives the focus to: an `autofocus` one first, then the first in tree
+// order. A nested host that delegates focus gives its own.
+const focusDelegate = host => {
+  for (const selector of ['[autofocus]', '*'])
+    for (const node of host._shadow.querySelectorAll(selector)) {
+      const found = node._shadow?.delegatesFocus ? focusDelegate(node) : focusable(node) ? node : null;
+      if (found) return found;
+    }
+  return null;
+};
 // `:user-valid` and `:user-invalid` match with bit 256, which a change by the user and a submit of the form set.
 const interacted = node => formState(node, node._bits | 256);
 const edited = node => {

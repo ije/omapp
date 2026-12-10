@@ -1554,3 +1554,36 @@ fn inline_style_writes_check_each_value_shape() {
     )
     .unwrap();
 }
+
+#[test]
+fn hosts_that_delegate_focus_give_it_to_their_first_focusable_element() {
+  checked_page(
+    "<body><div id=host></div><div id=auto></div><div id=outer></div><div id=empty></div></body>",
+    r#"
+        const $ = id => document.getElementById(id);
+        const host = $('host'), root = host.attachShadow({ mode: 'open', delegatesFocus: true });
+        root.innerHTML = '<span>label</span><input id=first><input id=second>';
+        host.focus();
+        check('focus goes to the first focusable element', () => document.activeElement === host && root.activeElement === root.getElementById('first'));
+        root.getElementById('second').focus(); host.focus();
+        check('a focus inside the host stays', () => root.activeElement === root.getElementById('second'));
+        document.body.focus(); host.blur(); root.activeElement?.blur();
+        __omappDispatch('pointerdown', [root.querySelector('span').firstChild._id], { pointerId: 1, pointerType: 'mouse', clientX: 0, clientY: 0, button: 0, buttons: 1 });
+        __omappDispatch('pointerup', [], { pointerId: 1, pointerType: 'mouse', clientX: 0, clientY: 0, button: 0, buttons: 0 });
+        check('a press on a part that takes no focus focuses the delegate', () => root.activeElement === root.getElementById('first'));
+        const auto = $('auto').attachShadow({ mode: 'open', delegatesFocus: true });
+        auto.innerHTML = '<input id=a><input id=b autofocus>';
+        $('auto').focus();
+        check('an autofocus element comes first', () => auto.activeElement === auto.getElementById('b'));
+        const outer = $('outer').attachShadow({ mode: 'open', delegatesFocus: true });
+        outer.innerHTML = '<p>text</p><x-inner></x-inner>';
+        const inner = outer.querySelector('x-inner').attachShadow({ mode: 'open', delegatesFocus: true });
+        inner.innerHTML = '<button>go</button>';
+        $('outer').focus();
+        check('a nested host gives its own delegate', () => inner.activeElement === inner.querySelector('button'));
+        $('empty').attachShadow({ mode: 'open', delegatesFocus: true }).innerHTML = '<span>x</span>';
+        $('empty').focus();
+        check('a host with nothing to focus keeps the focus', () => inner.activeElement === inner.querySelector('button'));
+    "#,
+  );
+}

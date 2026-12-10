@@ -1011,7 +1011,9 @@ const nativeEvent = (name, ids, data) => {
   if (name === 'pointerdown' && mouse) {
     if (button === 0) selectionDrag = null;
     const focus = path(target).find(
-      node => focusable(node, true) && !(node.isContentEditable && node.parentElement?.isContentEditable)
+      node =>
+        node._shadow?.delegatesFocus ||
+        (focusable(node, true) && !(node.isContentEditable && node.parentElement?.isContentEditable))
     );
     const offset =
       editable(focus) && button === 0 ? textCall('dom.textIndex', focus._id, data.clientX, data.clientY) : 0;
