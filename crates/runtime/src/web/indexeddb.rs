@@ -980,8 +980,13 @@ impl State {
             !bits
           });
           let next = generator(active, store)?;
+          // 2^53 + 1 is not an f64, so an exhausted generator holds infinity.
           if number >= *next {
-            *next = (number.min(SAFE)).floor() + 1.;
+            *next = if number >= SAFE {
+              f64::INFINITY
+            } else {
+              number.floor() + 1.
+            };
           }
         }
         Ok(Value::Null)
@@ -993,7 +998,7 @@ impl State {
           "ConstraintError: The key generator has no keys left"
         );
         let key = *next;
-        *next += 1.;
+        *next = if key >= SAFE { f64::INFINITY } else { key + 1. };
         Ok(json!(key))
       }
       "index" => {

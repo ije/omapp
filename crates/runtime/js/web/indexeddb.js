@@ -154,13 +154,20 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     return bytes;
   };
 
+  const lists = new WeakMap();
   class DOMStringList {
     constructor() { throw new TypeError('Illegal constructor'); }
-    item(index) { return this[index] ?? null; }
-    contains(value) { return Array.prototype.includes.call(this, String(value)); }
+    get length() { return lists.get(this).length; }
+    item(index) { return lists.get(this)[index >>> 0] ?? null; }
+    contains(value) { return lists.get(this).includes(String(value)); }
+    [Symbol.iterator]() { return lists.get(this).values(); }
   }
-  DOMStringList.prototype[Symbol.iterator] = Array.prototype.values;
-  const stringList = names => Object.setPrototypeOf([...names].sort(), DOMStringList.prototype);
+  const stringList = names => {
+    const list = Object.create(DOMStringList.prototype), items = [...names].sort();
+    lists.set(list, items);
+    for (let i = 0; i < items.length; i++) Object.defineProperty(list, i, { value: items[i], enumerable: true });
+    return list;
+  };
 
   class IDBVersionChangeEvent extends Event {
     #oldVersion; #newVersion;
@@ -397,26 +404,31 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       }
       return list;
     }
-    _write(value, key, overwrite, source = this) {
-      const info = this._info, path = info.path, auto = info.autoIncrement;
+    // `expected` is the key of a cursor that updates its record.
+    _write(value, key, overwrite, source = this, expected = null) {
+      const info = this._info, path = info.path, auto = info.autoIncrement, tx = this._tx, state = tx._state;
       if (info.keyPath !== null && key !== undefined) throw fail('DataError', 'The object store uses in-line keys and a key was given');
       if (info.keyPath === null && !auto && key === undefined) throw fail('DataError', 'The object store uses out-of-line keys and has no key generator, and no key was given');
-      let bytes = key === undefined ? null : encodeKey(key), text, copy = null;
+      let bytes = key === undefined ? null : encodeKey(key), text;
       const buffers = [];
-      if (path !== null && auto) copy = codec.clone(value); else text = stringify(codec.encode(value, buffers));
+      // As the standard says, the transaction is inactive while the getters of the value run.
+      tx._state = 'inactive';
+      try { text = stringify(codec.encode(value, buffers)); } finally { tx._state = state; }
+      // Key paths read a copy, so they run no getters and see no expando properties.
+      const copy = path !== null || info.indexes.size ? codec.decode(parse(text), () => buffers.map(buffer => new Uint8Array(buffer.slice(0)))) : null;
       if (path !== null) {
-        const found = evaluate(copy ?? value, path);
+        const found = evaluate(copy, path);
         if (found !== undefined) bytes = encodeKey(found);
         else if (!auto || !injectable(copy, path)) throw fail('DataError', 'The key path gives no valid key');
+        if (expected && compare(bytes, expected) !== 0) throw fail('DataError', 'The key of the value is not the key of the cursor');
       }
-      if (copy && bytes) { text = stringify(codec.encode(copy, buffers)); copy = null; }
-      const entries = copy ? null : this._entries(value), data = buffers.length ? join(buffers) : null;
-      const flags = (overwrite ? 1 : 0) | (auto ? 2 : 0), tx = this._tx;
+      const entries = bytes ? copy ? this._entries(copy) : [] : null, data = buffers.length ? join(buffers) : null;
+      const flags = (overwrite ? 1 : 0) | (auto ? 2 : 0);
       return tx._request(source, () => {
         let own = bytes, generated;
         if (!own) {
           own = encodeKey(generated = native('generate', tx._id, info.id));
-          if (copy) {
+          if (path !== null) {
             inject(copy, path, generated);
             const list = [];
             text = stringify(codec.encode(copy, list));
@@ -425,7 +437,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
             return generated;
           }
         }
-        native('put', tx._id, info.id, own, text, data, flags, ...entries);
+        native('put', tx._id, info.id, own, text, data, flags, ...(entries ?? (copy ? this._entries(copy) : [])));
         tx._wrote++;
         return generated ?? decodeKey(own);
       });
@@ -591,10 +603,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       if (tx._mode === 'readonly') throw fail('ReadOnlyError', 'The transaction is read-only');
       if (store._info.deleted || this._source._target.deleted) throw fail('InvalidStateError', 'The source of the cursor was deleted');
       if (!this._got || !(this instanceof IDBCursorWithValue)) throw fail('InvalidStateError', 'The cursor has no value');
-      if (store._info.keyPath === null) return store._write(value, this._primaryKey, true, this);
-      const found = evaluate(value, store._info.path);
-      if (found === undefined || compare(tryKey(found) ?? BOTTOM, this._row.primary) !== 0) throw fail('DataError', 'The key of the value is not the key of the cursor');
-      return store._write(value, undefined, true, this);
+      return store._info.keyPath === null ? store._write(value, this._primaryKey, true, this) : store._write(value, undefined, true, this, this._row.primary);
     }
     delete() {
       const tx = this._tx, store = this._store;
