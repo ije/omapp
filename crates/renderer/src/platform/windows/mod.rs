@@ -47,6 +47,17 @@ pub(crate) fn on_main() -> bool {
   unsafe { GetCurrentThreadId() == MAIN.load(Acquire) }
 }
 
+// Another program can hold the clipboard for a short time. Try again like Chrome: 5 times, 5 ms apart.
+fn open_clipboard() -> bool {
+  (0..5).any(|attempt| {
+    if attempt > 0 {
+      thread::sleep(Duration::from_millis(5));
+    }
+    // SAFETY: the caller closes the clipboard.
+    unsafe { OpenClipboard(Some(host())).is_ok() }
+  })
+}
+
 fn current_cursor() -> Option<HCURSOR> {
   let handle = POINTER_SHAPE.load(Relaxed);
   (handle != 0).then_some(HCURSOR(handle as _))
@@ -227,7 +238,9 @@ impl Platform {
     // SAFETY: the clipboard handle stays locked while its text is copied, and the copy stops at the
     // terminator or the end of the allocation.
     unsafe {
-      OpenClipboard(Some(host())).ok()?;
+      if !open_clipboard() {
+        return None;
+      }
       let text = GetClipboardData(u32::from(CF_UNICODETEXT.0))
         .ok()
         .and_then(|handle| {
@@ -256,7 +269,7 @@ impl Platform {
       .collect::<Vec<u16>>();
     // SAFETY: the allocation holds the units, and the clipboard owns it once it takes it.
     unsafe {
-      if OpenClipboard(Some(host())).is_err() {
+      if !open_clipboard() {
         return;
       }
       let _ = EmptyClipboard();
