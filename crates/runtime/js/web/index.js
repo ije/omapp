@@ -593,10 +593,12 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       }
     }
   }
+  // A preload `document` is a proxy that asks the page, so a preload resolves against its location.
+  const apiBase = () => (node ? undefined : globalThis.document?.baseURI) ?? globalThis.location?.href;
   class Request extends Body {
     constructor(input, init = {}) {
       super(); const source = input instanceof Request ? input : null;
-      const url = new URL(source ? source.url : String(input));
+      const url = source ? new URL(source.url) : new URL(String(input), apiBase());
       if (url.username || url.password) throw new TypeError('Request URLs cannot contain credentials');
       let method = String(init.method ?? source?.method ?? 'GET');
       if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(method) || ['CONNECT', 'TRACE', 'TRACK'].includes(method.toUpperCase())) throw new TypeError('Invalid request method');
@@ -645,7 +647,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     static error() { const result = new Response(); Object.assign(responses.get(result), { status: 0, type: 'error' }); immutable.add(result.headers); return result; }
     static redirect(url, status = 302) {
       if (![301, 302, 303, 307, 308].includes(Number(status))) throw new RangeError('Invalid redirect status');
-      const result = new Response(null, { status, headers: { location: new URL(url).href } }); immutable.add(result.headers); return result;
+      const result = new Response(null, { status, headers: { location: new URL(url, apiBase()).href } }); immutable.add(result.headers); return result;
     }
     static json(data, init = {}) {
       const text = JSON.stringify(data); if (text === undefined) throw new TypeError('Value is not JSON serializable');
