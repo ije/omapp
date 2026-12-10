@@ -112,6 +112,7 @@ pub(super) fn bundle(
   let mut pieces: Vec<Option<(SourceMap<'static>, u32)>> =
     (0..builder.lines.len()).map(|_| None).collect();
   if production {
+    let _link = super::trace::phase(super::trace::LINK);
     let modules = &builder.modules;
     let mut available: Vec<BTreeSet<String>> = modules
       .iter()
@@ -311,6 +312,7 @@ pub(super) fn bundle(
       if module.asynchronous == 2 {
         source = source.replacen("=function*(", "=async function*(", 1);
       }
+      let minify = super::trace::phase(super::trace::MINIFY);
       let allocator = Allocator::default();
       let mut parsed = Parser::new(&allocator, &source, SourceType::cjs()).parse();
       if !parsed.diagnostics.is_empty() {
@@ -321,6 +323,7 @@ pub(super) fn bundle(
         ));
       }
       let result = Minifier::new(minifier(module)).minify(&allocator, &mut parsed.program);
+      drop(minify);
       let scoping = result.scoping.as_ref().unwrap();
       let references = scoping.root_unresolved_references();
       let eval = references.contains_key("eval");
@@ -389,6 +392,7 @@ pub(super) fn bundle(
       if flat[id] {
         continue;
       }
+      let _minify = super::trace::phase(super::trace::MINIFY);
       (factories[id], pieces[id]) = factory(&parsed.program, result, module, false)?;
     }
     // Barrel imports still need to run for their side effects.
@@ -454,6 +458,7 @@ pub(super) fn bundle(
     let mut arguments: Vec<Vec<Option<usize>>> = vec![Vec::new(); modules.len()];
     for id in (0..modules.len()).filter(|&id| flat[id]) {
       let module = &modules[id];
+      let _minify = super::trace::phase(super::trace::MINIFY);
       let source = format!("{}\n;{}", module.code, tails[id]);
       let allocator = Allocator::default();
       let mut parsed = Parser::new(&allocator, &source, SourceType::cjs()).parse();

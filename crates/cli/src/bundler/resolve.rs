@@ -210,6 +210,7 @@ impl Builder {
     specifier: &str,
     require: bool,
   ) -> Result<(PathBuf, Option<String>)> {
+    let _phase = super::trace::phase(super::trace::RESOLVE);
     let fields = entry_fields(self.realm == Realm::Renderer, require);
     if self.realm == Realm::Renderer
       && !self.browsing

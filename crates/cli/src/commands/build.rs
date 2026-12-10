@@ -74,6 +74,7 @@ pub fn run(
   let compiled = (aot && dynamic.is_none())
     .then(|| crate::aot::compile(&mut files, runtime))
     .transpose()?;
+  let write = bundler::trace::phase(bundler::trace::WRITE);
   let bytes = packaging::package_app(
     out,
     &files,
@@ -90,6 +91,7 @@ pub fn run(
       })
       .as_deref(),
   )?;
+  drop(write);
   if analyze {
     // Source map tokens give the bytes of each module in a script. The rest of a script is its own code.
     let mut sizes = std::collections::HashMap::<String, u64>::new();
@@ -170,6 +172,7 @@ pub fn run(
       std::fs::write(out.join(&name), map).with_context(|| format!("Cannot write {name}"))?;
     }
   }
+  bundler::trace::print(started.elapsed());
   println!(
     "omapp: built {} bytes in {} ms → {}",
     bytes,

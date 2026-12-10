@@ -62,6 +62,7 @@ pub(super) fn css(
   stack: &mut Vec<PathBuf>,
   shared: &Shared,
 ) -> Result<String> {
+  let _phase = super::trace::phase(super::trace::CSS);
   ensure!(
     !stack.contains(&path.to_owned()),
     "CSS import cycle: {}",

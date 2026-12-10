@@ -22,6 +22,7 @@ pub(super) struct Page {
 }
 
 pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
+  let _phase = super::trace::phase(super::trace::CSS);
   let mut doc = Document::parse(&fs::read_to_string(path)?);
   let parent = path.parent().context("Missing HTML directory")?;
   let http = shared.enabled(omapp_runtime::bundle::Feature::HttpImport);

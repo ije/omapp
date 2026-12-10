@@ -113,6 +113,7 @@ impl Builder {
         return Ok(id);
       }
     }
+    let _phase = super::trace::phase(super::trace::PARSE);
     let outer = std::mem::take(&mut self.requests);
     let mut loaded = None;
     let name = path.file_name().unwrap_or_default().to_string_lossy();

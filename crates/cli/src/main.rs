@@ -85,7 +85,8 @@ Options:
 
 Environment:
   OMAPP_RUNTIME      A runtime executable for the target. Needed for another platform.
-  OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.",
+  OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.
+  OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.",
     "init" => "Usage: omapp init <directory> [options]
 
 Create an app in a new or empty directory from a template.

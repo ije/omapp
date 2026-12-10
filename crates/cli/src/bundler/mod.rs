@@ -1413,6 +1413,77 @@ pub(crate) fn is_asset(extension: &std::ffi::OsStr) -> bool {
   })
 }
 
+// `OMAPP_TRACE_BUILD=1` adds the time of each build phase. A phase pauses the phase that it interrupts.
+pub(crate) mod trace {
+  use std::{
+    cell::Cell,
+    sync::{
+      LazyLock,
+      atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+  };
+
+  pub(crate) const RESOLVE: usize = 1;
+  pub(crate) const PARSE: usize = 2;
+  pub(crate) const CSS: usize = 3;
+  pub(crate) const LINK: usize = 4;
+  pub(crate) const MINIFY: usize = 5;
+  pub(crate) const WRITE: usize = 6;
+  const NAMES: [&str; 7] = [
+    "other",
+    "resolve",
+    "parse/transform",
+    "css/html",
+    "link",
+    "minify/emit",
+    "write",
+  ];
+  static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("OMAPP_TRACE_BUILD").is_some());
+  static TOTALS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+  thread_local! {
+    static CURRENT: Cell<(usize, Instant)> = Cell::new((0, Instant::now()));
+  }
+
+  fn switch(to: usize) -> usize {
+    CURRENT.with(|current| {
+      let (from, at) = current.get();
+      let now = Instant::now();
+      TOTALS[from].fetch_add((now - at).as_nanos() as u64, Ordering::Relaxed);
+      current.set((to, now));
+      from
+    })
+  }
+
+  pub(crate) struct Phase(Option<usize>);
+
+  pub(crate) fn phase(phase: usize) -> Phase {
+    Phase((*ON).then(|| switch(phase)))
+  }
+
+  impl Drop for Phase {
+    fn drop(&mut self) {
+      if let Some(previous) = self.0 {
+        switch(previous);
+      }
+    }
+  }
+
+  pub(crate) fn print(total: std::time::Duration) {
+    if !*ON {
+      return;
+    }
+    switch(0);
+    let mut rest = total.as_nanos() as u64;
+    for (name, total) in NAMES.iter().zip(&TOTALS).skip(1) {
+      let total = total.swap(0, Ordering::Relaxed);
+      rest = rest.saturating_sub(total);
+      eprintln!("omapp: {name:>16} {:>8.1} ms", total as f64 / 1e6);
+    }
+    eprintln!("omapp: {:>16} {:>8.1} ms", NAMES[0], rest as f64 / 1e6);
+  }
+}
+
 mod css;
 mod emit;
 mod html;
