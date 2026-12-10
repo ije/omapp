@@ -127,6 +127,10 @@ name = "dom"
 path = "tests/page/dom/main.rs"
 
 [[test]]
+name = "wpt"
+path = "tests/page/wpt/main.rs"
+
+[[test]]
 name = "editor"
 path = "tests/page/editor.rs"
 

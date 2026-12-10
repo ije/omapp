@@ -1,0 +1,1 @@
+# Files that hang or crash the runner. One path from the WPT root on each line.
