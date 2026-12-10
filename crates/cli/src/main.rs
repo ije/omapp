@@ -85,6 +85,13 @@ Options:
 Environment:
   OMAPP_RUNTIME      A runtime executable for the target. Needed for another platform.
   OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.",
+    "init" => "Usage: omapp init <directory> [options]
+
+Create an app in a new or empty directory from a template.
+
+Options:
+  -t, --template <name>  react, vue, svelte, shadcn or rust. Default react.
+  -h, --help             Show this help.",
     "doctor" => "Usage: omapp doctor
 
 Check the runtime, JavaScriptCore, the libraries of the optional features, the OS version and,
@@ -101,6 +108,7 @@ Usage: omapp <command> [options]
 Commands:
   run [entry]    Run an app in development.
   build [entry]  Build an app for distribution.
+  init <dir>     Create an app from a template.
   doctor         Check the runtime, its libraries and the system.
   skill          Print the agent skill that explains the devtools server.
 
@@ -116,6 +124,26 @@ The npm package also installs this command as oma.",
     }
     _ => bail!("Unknown command: {command}"),
   };
+  if command == "init" {
+    let mut directory = None;
+    let mut template = "react".to_owned();
+    while let Some(arg) = args.next() {
+      match arg.as_str() {
+        "--help" | "-h" => {
+          println!("{help}");
+          return Ok(0);
+        }
+        "--template" | "-t" => template = args.next().context("Expected template")?,
+        _ if !arg.starts_with('-') && directory.is_none() => directory = Some(PathBuf::from(arg)),
+        _ => bail!("Unknown option: {arg}"),
+      }
+    }
+    commands::init::run(
+      &directory.context("Expected the directory of the app")?,
+      &template,
+    )?;
+    return Ok(0);
+  }
   if command == "doctor" {
     if args
       .next()

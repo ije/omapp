@@ -362,6 +362,7 @@ With `--watch`:
 ### Tools
 
 - `omapp build --sourcemap` writes a source map for each script beside the app package. It cannot be combined with `--aot`.
+- `omapp init <directory> --template <name>` creates an app from `examples/react`, `vue`, `svelte`, `shadcn` or `rust`. The CLI build embeds the files of these examples, without `node_modules`, `dist` and lock files, so the templates are always the examples.
 - `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
 - `omapp build --analyze` prints the bytes of each module, script, page and asset of the bundle, largest first. The source maps give the bytes of each module in a script.
 - `OMAPP_TRACE_FCP=1` prints the time of the first frame with text or images. [fcp.mjs](../scripts/fcp.mjs) prints the median over several starts.

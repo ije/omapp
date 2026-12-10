@@ -72,6 +72,53 @@ fn doctor_reports_each_part_on_one_line() {
   );
 }
 
+#[test]
+fn init_copies_a_template_from_the_examples() {
+  let directory = tempfile::tempdir().unwrap();
+  for (template, files) in [
+    ("react", &["main.ts", "page.tsx", "index.html"][..]),
+    ("vue", &["App.vue", "vue-loader.ts"]),
+    ("svelte", &["App.svelte"]),
+    ("shadcn", &["src/components/ui/button.tsx", "tsconfig.json"]),
+    ("rust", &["src/main.rs", "preload.ts"]),
+  ] {
+    let app = directory.path().join(format!("@acme-{template}"));
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+      .args(["init", "--template", template])
+      .arg(&app)
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../examples")
+      .join(template);
+    for file in files {
+      assert_eq!(
+        std::fs::read(app.join(file)).unwrap(),
+        std::fs::read(example.join(file)).unwrap(),
+        "{template} {file}"
+      );
+    }
+    for skipped in ["package-lock.json", "node_modules", "dist"] {
+      assert!(!app.join(skipped).exists(), "{template} {skipped}");
+    }
+    let package: serde_json::Value =
+      serde_json::from_slice(&std::fs::read(app.join("package.json")).unwrap()).unwrap();
+    assert_eq!(package["name"], format!("@acme-{template}"));
+    assert!(package.get("productName").is_none());
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+      .args(["init", "--template", template])
+      .arg(&app)
+      .output()
+      .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("is not empty"));
+  }
+}
+
 #[cfg(unix)]
 mod process {
   use super::*;
