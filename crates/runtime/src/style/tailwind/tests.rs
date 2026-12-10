@@ -495,6 +495,7 @@ fn new_classes_join_the_scope_in_tailwind_order() {
   assert_eq!(left(&styles, p), 8.);
 }
 
+#[cfg(debug_assertions)]
 // Styles `doc` from the last pass, and gives the number of passes that started from the last one.
 fn restyle(
   doc: &Document,
@@ -520,6 +521,7 @@ fn restyle(
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn classes_added_one_by_one_at_one_place_keep_the_scope() {
   let others: String = (0..150)
     .map(|i| format!("<i class='m-{i} p-{i}'></i>"))
@@ -558,6 +560,7 @@ fn classes_added_one_by_one_at_one_place_keep_the_scope() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><p></p></body></html>",
@@ -606,6 +609,7 @@ fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 fn classes_that_no_node_holds_go_without_a_full_pass() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><i class='m-1 w-[7px]'></i><p></p></body></html>",

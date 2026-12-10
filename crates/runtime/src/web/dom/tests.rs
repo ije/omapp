@@ -370,6 +370,7 @@ fn incremental_styles_match_full_passes() {
 
 #[test]
 fn incremental_styles_follow_class_changes() {
+  #[cfg_attr(not(debug_assertions), allow(unused_variables))]
   let (host, engine) = engine("<html><head><style>
                 .on{color:red} .dark .leaf{color:blue} .a+.b{color:green} .box:has(.hit){background-color:yellow}
                 li:nth-child(1 of .pick){color:purple} .wrap:not(.off) .inner{color:teal} .nest{& .deep{color:navy}}
@@ -415,6 +416,7 @@ fn incremental_styles_follow_class_changes() {
 
 #[test]
 fn incremental_styles_follow_added_rules_and_places() {
+  #[cfg_attr(not(debug_assertions), allow(unused_variables))]
   let (host, engine) = engine("<html><head><style>li:last-child{padding-left:1px} li:nth-child(odd){padding-right:2px}
                 li+li{padding-top:3px} ul:has(.hit) b{color:red}</style><style>@import 'tailwindcss';</style></head>
                 <body><ul id=list><li id=one class=late><b>1</b></li><li><b>2</b></li><li><b>3</b></li></ul>
@@ -423,6 +425,7 @@ fn incremental_styles_follow_added_rules_and_places() {
   engine
         .eval(&format!("for(const id of ['list','one','leaf'])globalThis[id]=document.getElementById(id);globalThis.sheet=document.styleSheets[0];globalThis.css=(e,p)=>getComputedStyle(e)[p];{read}"), "test")
         .unwrap();
+  #[cfg(debug_assertions)]
   let mut passes = Vec::new();
   for (step, check) in [
     (
@@ -463,6 +466,7 @@ fn incremental_styles_follow_added_rules_and_places() {
     ),
     ("sheet.deleteRule(0)", "css(leaf,'marginLeft')==='0px'"),
   ] {
+    #[cfg(debug_assertions)]
     let before = host.borrow().store.borrow().pages[&1]
       .state
       .styles
@@ -472,6 +476,7 @@ fn incremental_styles_follow_added_rules_and_places() {
       .eval(&format!("{step};{read}{check}"), "test")
       .unwrap();
     assert_eq!(result, "true", "{step}");
+    #[cfg(debug_assertions)]
     passes.push(
       host.borrow().store.borrow().pages[&1]
         .state
@@ -482,6 +487,7 @@ fn incremental_styles_follow_added_rules_and_places() {
     );
   }
   // A rule that any node can match needs a full pass.
+  #[cfg(debug_assertions)]
   assert_eq!(
     passes,
     [true, true, true, true, true, true, true, true, false, true]
@@ -522,6 +528,7 @@ fn incremental_styles_renumber_counters() {
   engine
         .eval(&format!("for(const id of ['main','a','p','b','s','c'])globalThis[id]=document.getElementById(id);{read}"), "test")
         .unwrap();
+  #[cfg(debug_assertions)]
   let mut passes = Vec::new();
   for (step, expected) in [
     ("p.className='big'", &["1", "2", "3"][..]),
@@ -534,6 +541,7 @@ fn incremental_styles_renumber_counters() {
     ("s.style.counterReset=''", &["1", "2", "3"]),
     ("a.className='big'", &["1", "2", "3"]),
   ] {
+    #[cfg(debug_assertions)]
     let before = host.borrow().store.borrow().pages[&1]
       .state
       .styles
@@ -541,6 +549,7 @@ fn incremental_styles_renumber_counters() {
       .incremental;
     let result = text(engine.eval(&format!("{step};{read}"), "test").unwrap());
     assert_eq!(result, numbers(expected), "{step}");
+    #[cfg(debug_assertions)]
     passes.push(
       host.borrow().store.borrow().pages[&1]
         .state
@@ -550,6 +559,7 @@ fn incremental_styles_renumber_counters() {
         > before,
     );
   }
+  #[cfg(debug_assertions)]
   assert_eq!(passes, [true; 6]);
 }
 
@@ -608,6 +618,7 @@ fn cousins_that_share_matches_restyle_with_their_own_ancestors() {
 #[test]
 fn incremental_styles_adjust_collapsed_tables_again() {
   let rows = "<tr><td>a</td><td>b</td></tr>".repeat(4);
+  #[cfg_attr(not(debug_assertions), allow(unused_variables))]
   let (host, engine) = engine(&format!(
                 "<html><head><style>table{{border-collapse:collapse}} td{{border:1px solid #ccc}}
                 tr.danger td{{background-color:#fdd}} tr.thick td{{border-bottom:3px solid red}} tr.wide{{border-top:4px solid blue}}
