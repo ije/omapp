@@ -91,7 +91,7 @@ pub(crate) fn mark_moves(
     }
     const GONE: u32 = u32::MAX - 1;
     const KEPT: u32 = u32::MAX - 2;
-    let root = |tree: &[u32], trees: &[(usize, usize)], id: usize| {
+    let root = |tree: &crate::style::Chunked<u32>, trees: &[(usize, usize)], id: usize| {
       tree
         .get(id)
         .and_then(|&index| trees.get(index as usize))

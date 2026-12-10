@@ -119,7 +119,7 @@ pub(crate) struct Environment {
 pub(crate) struct Styled {
   pub(crate) nodes: Rc<Vec<(u32, u32)>>,
   pub(crate) serial: u64,
-  pub(crate) tree: Rc<Vec<u32>>,
+  pub(crate) tree: crate::style::Chunked<u32>,
   pub(crate) trees: Rc<Vec<(usize, usize)>>,
   pub(crate) environment: Environment,
   pub(crate) scopes: Vec<(usize, usize, usize)>,
@@ -153,11 +153,7 @@ impl StyleCache {
       });
       // Without shadow trees, every node is in the first tree, so `tree` stays as it is.
       if let Some(moved) = patched.filter(|_| walk.trees.len() > 1) {
-        if Rc::strong_count(&walk.tree) > 1 {
-          renderer::count!(ArenaCopies);
-          renderer::count!(ArenaBytes, walk.tree.len() * 4);
-        }
-        let tree = Rc::make_mut(&mut walk.tree);
+        let tree = &mut walk.tree;
         tree.resize(doc.nodes.len(), u32::MAX);
         let mut joined: Vec<(u32, u32)> = moved
           .iter()
@@ -178,7 +174,8 @@ impl StyleCache {
         }
       }
       if patched.is_none() || cfg!(debug_assertions) {
-        let mut tree = vec![u32::MAX; doc.nodes.len()];
+        let mut tree = crate::style::Chunked::default();
+        tree.resize(doc.nodes.len(), u32::MAX);
         let mut trees = vec![(0, usize::MAX)];
         let mut lists = vec![Vec::new()];
         let mut tables = Vec::new();
@@ -206,14 +203,14 @@ impl StyleCache {
         assert!(
           patched.is_none()
             || (&trees, &lists, &tables) == (&*walk.trees, &walk.special, &walk.tables)
-              && (trees.len() == 1 || tree == *walk.tree),
+              && (trees.len() == 1 || tree == walk.tree),
           "patched style walk lists differ"
         );
         if patched.is_none() {
           let mut listed: Vec<usize> = lists.iter().flatten().chain(&tables).copied().collect();
           listed.sort_unstable();
           walk.listed = listed;
-          walk.tree = Rc::new(tree);
+          walk.tree = tree;
           walk.trees = Rc::new(trees);
           (walk.special, walk.tables) = (lists, tables);
         }
@@ -349,7 +346,7 @@ pub(crate) struct TreeWalk {
   pub(crate) walk: crate::dom::Walk,
   pub(crate) built: (u64, Rc<Shadows>),
   pub(crate) used: std::cell::Cell<u64>,
-  pub(crate) tree: Rc<Vec<u32>>,
+  pub(crate) tree: crate::style::Chunked<u32>,
   pub(crate) trees: Rc<Vec<(usize, usize)>>,
   pub(crate) special: Vec<Vec<usize>>,
   pub(crate) tables: Vec<usize>,
