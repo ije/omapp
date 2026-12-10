@@ -82,6 +82,13 @@ pub fn package_app(
   );
   fs::create_dir_all(out.parent().context("Missing output parent")?)?;
   let root = root.canonicalize()?;
+  let output = out
+    .parent()
+    .unwrap()
+    .canonicalize()?
+    .join(out.file_name().context("Missing output name")?);
+  // The files and folders of package.json `files`, with the rules of npm: the items match in order and the
+  // last match wins, `!` excludes, a folder takes all its contents, and a file named literally always ships.
   let mut copies = Vec::new();
   if let Some(manifest) = root
     .ancestors()
@@ -90,6 +97,9 @@ pub fn package_app(
   {
     let package: serde_json::Value = serde_json::from_str(&fs::read_to_string(&manifest)?)
       .with_context(|| format!("Invalid package metadata in {}", manifest.display()))?;
+    let base = manifest.parent().unwrap();
+    let mut rules = Vec::new();
+    let mut strict = Vec::new();
     for item in package
       .get("files")
       .map(|files| {
@@ -104,32 +114,99 @@ pub fn package_app(
       let item = item
         .as_str()
         .context("package.json files must be strings")?;
-      let source = manifest
-        .parent()
-        .unwrap()
-        .join(item)
-        .canonicalize()
-        .with_context(|| format!("Cannot find {item} of package.json files"))?;
-      let relative = source
-        .strip_prefix(&root)
-        .ok()
-        .filter(|relative| !relative.as_os_str().is_empty())
-        .with_context(|| format!("{item} of package.json files must be inside the app folder"))?
-        .to_owned();
-      copies.push((item.to_owned(), source, relative));
+      let (include, pattern) = item
+        .strip_prefix('!')
+        .map_or((true, item), |pattern| (false, pattern));
+      let pattern = pattern
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .trim_end_matches('/');
+      let pattern = if pattern.ends_with("/*") {
+        format!("{pattern}*")
+      } else {
+        pattern.to_owned()
+      };
+      let kind = (!pattern.contains(['*', '?', '[']))
+        .then(|| fs::metadata(base.join(&pattern)).ok())
+        .flatten();
+      if let Some(kind) = &kind {
+        base
+          .join(&pattern)
+          .canonicalize()?
+          .strip_prefix(&root)
+          .ok()
+          .filter(|relative| !relative.as_os_str().is_empty())
+          .with_context(|| format!("{item} of package.json files must be inside the app folder"))?;
+        if kind.is_dir() {
+          rules.push((format!("{pattern}/**"), include));
+        } else if include {
+          strict.push(pattern.clone());
+        }
+      }
+      rules.push((pattern, include));
     }
-  }
-  let output = out
-    .parent()
-    .unwrap()
-    .canonicalize()?
-    .join(out.file_name().context("Missing output name")?);
-  for (name, source, _) in &copies {
-    ensure!(
-      !output.starts_with(source),
-      "Output directory must be outside {name}: {}",
-      out.display()
-    );
+    let prefix = root
+      .strip_prefix(base.canonicalize()?)
+      .unwrap_or(Path::new(""))
+      .to_string_lossy()
+      .replace('\\', "/");
+    let matches = |pattern: &str, path: &str| {
+      let name = if pattern.contains('/') {
+        path
+      } else {
+        path.rsplit('/').next().unwrap()
+      };
+      glob(pattern.as_bytes(), name.as_bytes())
+    };
+    let mut directories = if rules.is_empty() && strict.is_empty() {
+      Vec::new()
+    } else {
+      vec![(root.clone(), prefix)]
+    };
+    while let Some((directory, path)) = directories.pop() {
+      for entry in fs::read_dir(&directory)? {
+        let entry = entry?;
+        let source = entry.path();
+        let name = entry.file_name();
+        if source == output || matches!(name.to_str(), Some(".git" | "node_modules")) {
+          continue;
+        }
+        let name = name.to_string_lossy();
+        let path = if path.is_empty() {
+          name.into_owned()
+        } else {
+          format!("{path}/{name}")
+        };
+        let included = rules
+          .iter()
+          .rev()
+          .find(|(pattern, _)| matches(pattern, &path))
+          .is_some_and(|(_, include)| *include);
+        let relative = source.strip_prefix(&root)?.to_owned();
+        if entry.file_type()?.is_dir() {
+          // A folder that no rule takes is still searched when a rule with a path can match inside it.
+          if included
+            || rules.iter().any(|(pattern, include)| {
+              let mut parts = pattern.split('/');
+              *include
+                && pattern.contains('/')
+                && path.split('/').try_for_each(|segment| match parts.next() {
+                  Some("**") => Err(true),
+                  Some(part) if glob(part.as_bytes(), segment.as_bytes()) => Ok(()),
+                  _ => Err(false),
+                }) != Err(false)
+            })
+          {
+            if included {
+              copies.push((source.clone(), relative));
+            }
+            directories.push((source, path));
+          }
+        } else if included || strict.contains(&path) {
+          copies.push((source, relative));
+        }
+      }
+    }
   }
   let stage = tempfile::Builder::new()
     .prefix(".omapp-build-")
@@ -225,61 +302,54 @@ pub fn package_app(
     ensure!(!destination.exists(), "{name} conflicts with a build file");
     bytes += fs::copy(source, destination)? as usize;
   }
-  for (_, source, relative) in copies {
-    let mut entries = vec![(source, relative)];
-    while let Some((source, relative)) = entries.pop() {
-      let destination = assets.join(&relative);
-      let kind = fs::symlink_metadata(&source)?.file_type();
-      ensure!(
-        kind.is_file() || kind.is_dir(),
-        "App files must be regular files or directories: {}",
-        source.display()
-      );
-      ensure!(
-        relative
-          .file_name()
-          .and_then(|name| name.to_str())
-          .is_some_and(|name| !name.contains('\\')),
-        "App file names must be UTF-8 without backslashes: {}",
-        source.display()
-      );
-      ensure!(
-        !files.contains_key(relative.to_string_lossy().as_ref())
-          && !(target.platform == "windows"
-            && relative.to_str().is_some_and(|name| {
-              name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
-                || shipped
-                  .iter()
-                  .any(|(_, library, _)| name.eq_ignore_ascii_case(library))
-            }))
-          && relative != Path::new(&executable_name)
-          && !matches!(
-            relative.to_str(),
-            Some(
-              "app.bundle"
-                | "app.dylib"
-                | "app.so"
-                | "native.json"
-                | "assets.json"
-                | "package.json"
-                | ".omapp-build"
-            )
+  for (source, relative) in copies {
+    let destination = assets.join(&relative);
+    let kind = fs::symlink_metadata(&source)?.file_type();
+    ensure!(
+      kind.is_file() || kind.is_dir(),
+      "App files must be regular files or directories: {}",
+      source.display()
+    );
+    ensure!(
+      relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| !name.contains('\\')),
+      "App file names must be UTF-8 without backslashes: {}",
+      source.display()
+    );
+    ensure!(
+      !files.contains_key(relative.to_string_lossy().as_ref())
+        && !(target.platform == "windows"
+          && relative.to_str().is_some_and(|name| {
+            name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
+              || shipped
+                .iter()
+                .any(|(_, library, _)| name.eq_ignore_ascii_case(library))
+          }))
+        && relative != Path::new(&executable_name)
+        && !matches!(
+          relative.to_str(),
+          Some(
+            "app.bundle"
+              | "app.dylib"
+              | "app.so"
+              | "native.json"
+              | "assets.json"
+              | "package.json"
+              | ".omapp-build"
           )
-          && (!destination.try_exists()? || (kind.is_dir() && destination.is_dir())),
-        "App file conflicts with a build file: {}",
-        relative.display()
-      );
-      if kind.is_dir() {
-        fs::create_dir_all(&destination)?;
-        for entry in fs::read_dir(&source)? {
-          let entry = entry?;
-          entries.push((entry.path(), relative.join(entry.file_name())));
-        }
-      } else {
-        fs::create_dir_all(destination.parent().unwrap())?;
-        bytes += fs::copy(&source, &destination)
-          .with_context(|| format!("Cannot copy {}", source.display()))? as usize;
-      }
+        )
+        && (!destination.try_exists()? || (kind.is_dir() && destination.is_dir())),
+      "App file conflicts with a build file: {}",
+      relative.display()
+    );
+    if kind.is_dir() {
+      fs::create_dir_all(&destination)?;
+    } else {
+      fs::create_dir_all(destination.parent().unwrap())?;
+      bytes += fs::copy(&source, &destination)
+        .with_context(|| format!("Cannot copy {}", source.display()))? as usize;
     }
   }
   let archive = stage.path().join(format!("{product_name}.zip"));
@@ -342,6 +412,37 @@ pub fn package_app(
     return Err(error.into());
   }
   Ok(bytes)
+}
+
+// A glob of npm `files`: `*` and `?` stay in one path segment, and `**/` spans segments.
+fn glob(pattern: &[u8], text: &[u8]) -> bool {
+  match pattern {
+    [] => text.is_empty(),
+    [b'*', b'*', b'/', rest @ ..] => {
+      (0..=text.len()).any(|i| (i == 0 || text[i - 1] == b'/') && glob(rest, &text[i..]))
+    }
+    [b'*', b'*', rest @ ..] => (0..=text.len()).any(|i| glob(rest, &text[i..])),
+    [b'*', rest @ ..] => (0..=text.len())
+      .take_while(|&i| i == 0 || text[i - 1] != b'/')
+      .any(|i| glob(rest, &text[i..])),
+    [b'?', rest @ ..] => text.first().is_some_and(|&c| c != b'/') && glob(rest, &text[1..]),
+    [b'[', class @ ..] if class.iter().skip(1).any(|&c| c == b']') => {
+      let end = class.iter().skip(1).position(|&c| c == b']').unwrap() + 1;
+      let (negate, set) = match &class[..end] {
+        [b'!' | b'^', set @ ..] => (true, set),
+        set => (false, set),
+      };
+      text.first().is_some_and(|&c| {
+        c != b'/'
+          && (set.contains(&c)
+            || set
+              .windows(3)
+              .any(|range| range[1] == b'-' && (range[0]..=range[2]).contains(&c)))
+            != negate
+      }) && glob(&class[end + 1..], &text[1..])
+    }
+    [c, rest @ ..] => text.first() == Some(c) && glob(rest, &text[1..]),
+  }
 }
 
 #[cfg(test)]
@@ -915,17 +1016,149 @@ mod tests {
       assert!(error.to_string().contains("without backslashes"), "{error}");
       fs::remove_file(source).unwrap();
     }
-    let error = package_app(
-      &data.join("dist"),
-      &files,
-      &runtime,
-      dir.path(),
-      BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-      None,
-      None,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("outside data"), "{error}");
-    assert!(!data.join("dist").exists());
+    let out = data.join("dist");
+    for _ in 0..2 {
+      package_app(
+        &out,
+        &files,
+        &runtime,
+        dir.path(),
+        BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+        None,
+        None,
+      )
+      .unwrap();
+    }
+    let assets = if cfg!(target_os = "macos") {
+      out.join("App.app/Contents/Resources")
+    } else {
+      out.clone()
+    };
+    assert!(assets.join("data").is_dir() && !assets.join("data/dist").exists());
+  }
+
+  #[test]
+  fn package_files_match_globs_and_exclusions_as_npm() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in [
+      "a.bin",
+      "b.txt",
+      "lib/l.bin",
+      "lib/sub/s.bin",
+      "lib/sub/s.txt",
+      "lib/sub/sa.bin",
+      "data/d.txt",
+      "data/secret.txt",
+      "data/x/y.txt",
+      "sub/a.bin",
+      "sub/c.bin",
+      "sub/sa.bin",
+      "node_modules/m/index.js",
+    ] {
+      let path = dir.path().join(file);
+      fs::create_dir_all(path.parent().unwrap()).unwrap();
+      fs::write(path, file).unwrap();
+    }
+    let runtime = dir.path().join("runtime");
+    fs::write(&runtime, b"runtime").unwrap();
+    let out = dir.path().join("dist");
+    let assets = if cfg!(target_os = "macos") {
+      out.join("App.app/Contents/Resources")
+    } else {
+      out.clone()
+    };
+    // The results of npm pack 11 for the same files.
+    for (patterns, expected) in [
+      (
+        r#"["*.bin","lib","!lib/sub/*.txt","data/**/*.txt","!data/secret.txt","c.bin"]"#,
+        vec![
+          "a.bin",
+          "data/d.txt",
+          "data/x/y.txt",
+          "lib/l.bin",
+          "lib/sub/s.bin",
+          "lib/sub/sa.bin",
+        ],
+      ),
+      (
+        r#"["lib","!lib/sub","lib/sub/s.bin"]"#,
+        vec!["lib/l.bin", "lib/sub/s.bin"],
+      ),
+      (
+        r#"["!lib/sub","lib"]"#,
+        vec![
+          "lib/l.bin",
+          "lib/sub/s.bin",
+          "lib/sub/s.txt",
+          "lib/sub/sa.bin",
+        ],
+      ),
+      (
+        r#"["lib/*"]"#,
+        vec![
+          "lib/l.bin",
+          "lib/sub/s.bin",
+          "lib/sub/s.txt",
+          "lib/sub/sa.bin",
+        ],
+      ),
+      (
+        r#"["./lib/sub/","/data/x"]"#,
+        vec![
+          "data/x/y.txt",
+          "lib/sub/s.bin",
+          "lib/sub/s.txt",
+          "lib/sub/sa.bin",
+        ],
+      ),
+      (r#"["data/*.txt"]"#, vec!["data/d.txt", "data/secret.txt"]),
+      (r#"["l?b/[ls].bin"]"#, vec!["lib/l.bin"]),
+      (
+        r#"["data","!**/secret.txt"]"#,
+        vec!["data/d.txt", "data/x/y.txt"],
+      ),
+      (r#"["lib/s*"]"#, vec![]),
+      (r#"["s*"]"#, vec!["sub/sa.bin"]),
+      (r#"["*/sa.bin"]"#, vec!["sub/sa.bin"]),
+      (r#"["**/sa.bin"]"#, vec!["lib/sub/sa.bin", "sub/sa.bin"]),
+    ] {
+      fs::write(
+        dir.path().join("package.json"),
+        format!(r#"{{"files":{patterns}}}"#),
+      )
+      .unwrap();
+      package_app(
+        &out,
+        &BBTreeMap::from([("app.js".into(), String::new())]),
+        &runtime,
+        dir.path(),
+        BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+        None,
+        None,
+      )
+      .unwrap();
+      let mut found = Vec::new();
+      let mut directories = vec![assets.clone()];
+      while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory).unwrap() {
+          let path = entry.unwrap().path();
+          let relative = path
+            .strip_prefix(&assets)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+          if path.is_dir() {
+            directories.push(path);
+          } else if ["a.bin", "b.txt", "lib/", "data/", "sub/"]
+            .iter()
+            .any(|prefix| relative.starts_with(prefix))
+          {
+            found.push(relative);
+          }
+        }
+      }
+      found.sort();
+      assert_eq!(found, expected, "{patterns}");
+    }
   }
 }

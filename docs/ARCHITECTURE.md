@@ -353,6 +353,7 @@ With `--watch`:
 - `productName` is the name of the app bundle and of `app.getName()`. It defaults to `name` when that is a valid file name, else to the executable name.
 - `version` is a semantic version, like `1.2.3` or `1.0.0-beta.1+42`. `app.getVersion()` returns all of it.
 - `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
+- `files` lists app files that ship beside the bundle, with the meaning that npm gives it: globs, folders with all their contents, and `!` to exclude. The last item that matches a path wins. `node_modules`, `.git` and the output folder never ship.
 
 ### Tools
 
