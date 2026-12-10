@@ -1239,7 +1239,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           Expression::ImportMeta(_)
         )
         && let Some(path) = specifier.value.as_str()
-        && path.starts_with('.')
+        && !path.starts_with('/')
         && let Some(asset) = self.builder.shared.asset(self.folder, path)
       {
         self.cacheable = false;

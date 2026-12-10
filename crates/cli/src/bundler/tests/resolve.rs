@@ -584,6 +584,7 @@ fn package_folders_css_packages_and_asset_urls() {
   .unwrap();
   fs::write(style.join("anim.css"), ".spin{color:red}").unwrap();
   fs::write(dir.path().join("logo.png"), b"png").unwrap();
+  fs::write(dir.path().join("x_bg.wasm"), b"wasm").unwrap();
   fs::write(dir.path().join("style.css"), "@import 'anim';").unwrap();
   fs::write(
     dir.path().join("index.html"),
@@ -595,7 +596,8 @@ fn package_folders_css_packages_and_asset_urls() {
     &entry,
     "import { answer } from 'pkg/constants';
         const logo = new URL('./logo.png', import.meta.url).href;
-        if (answer !== 42 || !logo.startsWith('omapp:///assets/')) throw Error(logo);
+        const wasm = new URL('x_bg.wasm', import.meta.url).href;
+        if (answer !== 42 || !logo.startsWith('omapp:///assets/') || !wasm.endsWith('.wasm') || !wasm.startsWith('omapp:///assets/')) throw Error(logo + wasm);
         console.log(import.meta.resolve('./index.html'));",
   )
   .unwrap();
@@ -603,7 +605,7 @@ fn package_folders_css_packages_and_asset_urls() {
   assert!(files["index.html"].contains(".spin{color:red}"));
   let assets: std::collections::BTreeMap<String, PathBuf> =
     serde_json::from_str(&files["assets.json"]).unwrap();
-  assert_eq!(assets.len(), 1);
+  assert_eq!(assets.len(), 2);
   let engine = omapp_runtime::host::context::JsContext::new(
     omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
     Rc::default(),
