@@ -20,7 +20,7 @@ internal.__omappClipboard = (type, text = '') => {
     } else {
       data.setData(
         'text/plain',
-        state
+        state && !active.isContentEditable
           ? state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end))
           : selection.toString()
       );

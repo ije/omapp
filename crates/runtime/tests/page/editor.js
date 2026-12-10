@@ -66,7 +66,7 @@ globalThis.editorResult = 'pending';
   __omappClipboard('paste', 'pasted');
   assert(inputs[0].inputType === 'insertFromPaste' && inputs[0].data === null && inputs[0].dataTransfer.getData('text/plain') === 'pasted', 'Paste input metadata');
   selection.selectAllChildren(editor);
-  const copied = editor.textContent;
+  const copied = selection.toString();
   inputs.length = 0;
   assert(__omappClipboard('cut') === copied && editor.textContent === '', 'Cut selection');
   assert(inputs[0].inputType === 'deleteByCut' && inputs[0].data === null, 'Cut input type');

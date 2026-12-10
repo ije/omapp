@@ -378,7 +378,7 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
   omapp_runtime::host::context::expose_hooks();
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(1, Page {
-        doc: Document::parse("<html><body><div id=a contenteditable>ab</div><div id=b contenteditable><p>one</p><p>two <i>it</i></p></div><div id=c contenteditable>x <b id=cb>bold</b></div><div id=e contenteditable>one <b id=eb>twZo</b> three</div><div id=g contenteditable>x <b>bold</b> rest</div><div id=h contenteditable><p>one</p><p>two</p></div><div id=k contenteditable>start</div><div id=m contenteditable><p>a <b>b</b></p><p>c <i>d</i></p></div><div id=n contenteditable><p id=n0>alpha one</p><p>beta</p><p>gamma</p></div><div id=r contenteditable><p>one</p><p>two</p></div><div id=t contenteditable><p>bee</p></div><div id=q contenteditable>\n<p>one</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n</div></body></html>"),
+        doc: Document::parse("<html><body><div id=a contenteditable>ab</div><div id=b contenteditable><p>one</p><p>two <i>it</i></p></div><div id=c contenteditable>x <b id=cb>bold</b></div><div id=e contenteditable>one <b id=eb>twZo</b> three</div><div id=g contenteditable>x <b>bold</b> rest</div><div id=h contenteditable><p>one</p><p>two</p></div><div id=k contenteditable>start</div><div id=m contenteditable><p>a <b>b</b></p><p>c <i>d</i></p></div><div id=n contenteditable><p id=n0>alpha one</p><p>beta</p><p>gamma</p></div><div id=r contenteditable><p>one</p><p>two</p></div><div id=t contenteditable><p>bee</p></div><div id=cp contenteditable><p>one</p><p>two</p><div>three</div></div><div id=q contenteditable>\n<p>one</p>\n<blockquote>\n<p>two</p>\n</blockquote>\n</div></body></html>"),
         dirty: false, ..Default::default()
     });
   let engine = JsContext::new(
@@ -435,6 +435,10 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
         $('r').append(document.createElement('hr'));
         $('t').focus();s.collapse($('t').firstChild.firstChild,3);__omappInput('X');undo(false);
         assert($('t').innerHTML==='<p>bee</p>'&&$('r').lastChild.localName==='hr','A canceled composition leaves no open step: '+$('t').innerHTML+$('r').innerHTML);
+        $('cp').focus();s.setBaseAndExtent($('cp').firstChild.firstChild,1,$('cp').lastChild.firstChild,2);
+        const text=s.toString(), copied=__omappClipboard('copy');
+        assert(copied===text&&text==='ne\n\ntwo\n\nth','Copy keeps the breaks between blocks: '+JSON.stringify([copied,text]));
+        assert(__omappClipboard('cut')===text&&$('cp').innerHTML==='<p>oree</p>','Cut keeps the breaks between blocks: '+$('cp').innerHTML);
     "#, "contenteditable-editing").unwrap();
 }
 
