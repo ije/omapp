@@ -17,7 +17,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         const dom = JSON.parse(await check('rules', 'dom', { window: win.id, selector: '#box', rules: true }, () => true));
         const rules = dom.rules.map(rule => rule.selector + (rule.at ? ' ' + rule.at : '') + (rule.checked === false ? ' unchecked' : '')).join('|');
         if (rules !== '#box|.a @media (min-width: 1px)|.a|#box @supports (display: grid)|#box @container (min-width: 99999px) unchecked|#box|style attribute') fail('rules: ' + rules);
-        await run("const sheet = new CSSStyleSheet(); sheet.replaceSync('.a{order:1}'); document.adoptedStyleSheets = [sheet];");
+        await run("const sheet = new CSSStyleSheet(); sheet.replaceSync('.a{order:1}'); document.adoptedStyleSheets = [sheet]; void 0");
         const adopted = JSON.parse(await check('adopted rules', 'dom', { window: win.id, selector: '#box', rules: true }, () => true));
         if (!adopted.rules.some(rule => rule.style.includes('order: 1'))) fail('adopted rules: ' + JSON.stringify(adopted.rules));
         await run("console.log('first')");
@@ -725,7 +725,7 @@ fn bounds_keep_their_width_after_a_zoom_change() {
         for (const zoom of [1, 1.25, 1]) {
             win.webContents.setZoomFactor(zoom);
             await win.webContents.capturePage();
-            await run("{ const t = document.getElementById('t'); for (let i = 0; i < 200; i++) { t.style.width = `min(50%, ${300 + i}px)`; t.getBoundingClientRect(); } }");
+            await run("{ const t = document.getElementById('t'); for (let i = 0; i < 200; i++) { t.style.width = `min(50%, ${300 + i}px)`; t.getBoundingClientRect(); } } void 0");
             const got = await width();
             if (Math.abs(got - 250) > 0.5) fail('width at zoom ' + zoom + ': ' + got);
         }

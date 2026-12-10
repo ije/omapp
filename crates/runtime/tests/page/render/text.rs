@@ -258,7 +258,7 @@ fn positioned_boxes_that_leave_a_paragraph_give_back_its_height() {
         // Like Chrome, a placed out-of-flow child leaves the lines of the paragraph as they are.
         await run("for (const id of ['m', 'n']) { const f = document.createElement('i'); f.className = 'f'; f.style.cssText = 'position:fixed;width:10px;height:10px'; document.getElementById(id).after(f) }");
         await win.webContents.capturePage();
-        await run("for (const f of document.querySelectorAll('.f')) Object.assign(f.style, { left: '0px', top: '0px' })");
+        await run("for (const f of document.querySelectorAll('.f')) f.style.left = f.style.top = '0px'");
         await win.webContents.capturePage();
         const during = await height();
         const box = await run("JSON.stringify(document.querySelector('.f').getBoundingClientRect())");
