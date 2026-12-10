@@ -454,8 +454,12 @@ fn app_lifecycle_follows_electron() {
         let blocked = true;
         app.on('before-quit', event => { log.push('before-quit'); if (blocked) event.preventDefault(); blocked = false; });
         app.commandLine.appendSwitch('flag', 'on');
+        const {fs, path} = __omapp, data = path.join(app.getPath('temp'), `omapp-user-data-${process.pid}-${Date.now()}`);
+        app.setPath('userData', data);
+        const created = fs.existsSync(app.getPath('userData'));
+        fs.rmSync(data, {recursive: true, force: true});
         app.setPath('userData', app.getPath('temp'));
-        globalThis.state = [app.getPath('sessionData') === app.getPath('temp'), !!app.getAppPath(), app.commandLine.getSwitchValue('flag'), app.name].join();
+        globalThis.state = [created, app.getPath('sessionData') === app.getPath('temp'), !!app.getAppPath(), app.commandLine.getSwitchValue('flag'), app.name].join();
         app.whenReady().then(() => new BrowserWindow());
     "#;
   let files = BBTreeMap::from([(
@@ -478,7 +482,7 @@ fn app_lifecycle_follows_electron() {
   assert!(desktop.quit);
   assert_eq!(
     desktop.js().eval("state", "test").unwrap(),
-    "true,true,on,App"
+    "true,true,true,on,App"
   );
   assert_eq!(
     desktop.js().eval("log.join()", "test").unwrap(),

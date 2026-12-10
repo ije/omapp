@@ -28,7 +28,7 @@ These parts differ from Electron:
 | `webUtils` | `getPathForFile()` knows only files dropped on a page |
 | `open-url` | The URL scheme must be in the app's `Info.plist`, which `omapp build` doesn't add. `setAsDefaultProtocolClient()` works only in a built app |
 | `relaunch()` | Works in built apps. `omapp run` ignores it |
-| `setPath()`, `setName()` | Change only the values that `app` returns. Web storage keeps its own location. `getPath()` throws for `module`, `recent` and `crashDumps` |
+| `setPath()`, `setName()` | Change only the values that `app` returns. Web storage keeps its own location. `getPath()` throws for `module`, `recent` and `crashDumps`, and creates the `userData` and `sessionData` folders when they don't exist |
 | `commandLine` | Switches can be added and read, but they don't change omapp. `disableHardwareAcceleration()` does nothing, because omapp always draws on the GPU |
 | Login items | Need macOS 13 and a built app. Only `openAtLogin` and `status` are returned |
 | Images | `dock.setIcon()` takes a file path or a `nativeImage`, and `iconPath` takes a file path. `nativeImage` decodes, resizes, crops and encodes images, and has no scale factors, named images or `createThumbnailFromPath()`. `app.getFileIcon()` returns an icon on macOS only |

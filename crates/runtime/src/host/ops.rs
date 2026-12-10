@@ -1238,9 +1238,15 @@ impl Host {
         #[cfg(not(unix))]
         bail!("process.kill is unavailable on this platform")
       }
-      "app.path" => Ok(json!(
-        self.app_dir(args[0].as_str().context("Expected path name")?)?
-      )),
+      "app.path" => {
+        let name = args[0].as_str().context("Expected path name")?;
+        let path = self.app_dir(name)?;
+        // As in Electron, the folders of the app exist, because apps write files there at start.
+        if matches!(name, "userData" | "sessionData") {
+          let _ = std::fs::create_dir_all(&path);
+        }
+        Ok(json!(path))
+      }
       "app.setPath" => {
         let name = args[0].as_str().context("Expected path name")?;
         let path = PathBuf::from(args[1].as_str().context("Expected path")?);
