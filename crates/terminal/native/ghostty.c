@@ -2,6 +2,7 @@
 // of the terminal, because the PTY thread writes to it.
 #include <ghostty/vt.h>
 #include "terminal_records.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -39,7 +40,9 @@ typedef struct {
   VtHost host;
   uint16_t cols, rows;
   uint32_t cell_w, cell_h;
-  bool dark, full;
+  bool dark;
+  // Reset and theme changes set it under the lock, and vt_frame_end takes it without the lock.
+  atomic_bool full;
   uint64_t ticked;
   uint16_t *ys;
   size_t ys_cap;
@@ -177,7 +180,7 @@ Vt *vt_new(uint16_t cols, uint16_t rows, const VtHost *host) {
   vt->rows = rows;
   vt->cell_w = 8;
   vt->cell_h = 16;
-  vt->full = true;
+  atomic_init(&vt->full, true);
   GhosttyTerminal terminal = NULL;
   bool ok = ghostty_terminal_new(NULL, &terminal, cols, rows) == GHOSTTY_SUCCESS;
   vt->terminal = terminal;
@@ -231,7 +234,7 @@ void vt_write(Vt *vt, const uint8_t *data, size_t len) {
 // Clears the screen and the scrollback, and sets all modes to their defaults.
 void vt_reset(Vt *vt) {
   ghostty_terminal_reset(vt->terminal);
-  vt->full = true;
+  atomic_store_explicit(&vt->full, true, memory_order_release);
 }
 
 void vt_resize(Vt *vt, uint16_t cols, uint16_t rows, uint32_t cell_w, uint32_t cell_h) {
@@ -265,7 +268,7 @@ void vt_theme(Vt *vt, const uint32_t *colors, bool dark) {
   for (int i = 0; i < 16; i++)
     if (colors[3 + i]) palette[i] = rgb(colors[3 + i]);
   ghostty_terminal_set(vt->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette);
-  vt->full = true;
+  atomic_store_explicit(&vt->full, true, memory_order_release);
   if (vt->dark != dark && mode(vt, GHOSTTY_MODE_REPORT_COLOR_SCHEME)) {
     uint8_t report[16];
     size_t len = 0;
@@ -662,8 +665,7 @@ bool vt_frame_end(Vt *vt, VtFrame *frame) {
   ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
   ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLS, &frame->cols);
   ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_ROWS, &frame->rows);
-  if (vt->full) dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
-  vt->full = false;
+  if (atomic_exchange_explicit(&vt->full, false, memory_order_acq_rel)) dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
   GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
   ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
   frame->foreground = color(colors.foreground);

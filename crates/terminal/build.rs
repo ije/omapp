@@ -41,13 +41,18 @@ fn main() {
     .generate()
     .unwrap()
     .write_to_file(out.join("terminal_records.h"));
-  cc::Build::new()
+  let mut build = cc::Build::new();
+  build
     .include(&out)
     .file(root.join("native/ghostty.c"))
     .include(ghostty.join("include"))
     .define("GHOSTTY_STATIC", None)
-    .warnings(false)
-    .compile("omapp_ghostty");
+    .warnings(false);
+  // MSVC has C11 atomics only with these flags.
+  if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    build.flag("/std:c11").flag("/experimental:c11atomics");
+  }
+  build.compile("omapp_ghostty");
   println!("cargo:rustc-link-search=native={}", lib.display());
   println!("cargo:rustc-link-lib=static={name}");
   // Cargo 1.100 moved the output folder one level down, so find the profile folder by name.
