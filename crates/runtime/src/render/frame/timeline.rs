@@ -163,11 +163,21 @@ impl<'a> Timelines<'a> {
   /// The progress of a scroll-driven effect whose timeline is read from node `id`: 1/0 when it has no timeline, 1
   /// when the timeline is at its end, then the timeline, the start and the end of the range in percent of the
   /// timeline. None while the timeline is inactive.
-  pub(crate) fn progress(&self, id: usize, scroll: &Scroll) -> Option<[f64; 5]> {
+  pub(crate) fn progress(&self, id: usize, scroll: &Scroll) -> Option<[f64; 9]> {
     let (styles, geometry) = (self.styles, self.geometry);
     styles.values.get(id)?;
     let Some((scroller, axis, view)) = self.resolve(id, &scroll.timeline) else {
-      return Some([f64::INFINITY, 0., f64::NAN, f64::NAN, f64::NAN]);
+      return Some([
+        f64::INFINITY,
+        0.,
+        f64::NAN,
+        f64::NAN,
+        f64::NAN,
+        f64::NAN,
+        f64::NAN,
+        f64::NAN,
+        f64::NAN,
+      ]);
     };
     let handle = geometry.scroll.get(&scroller)?;
     let vertical = (styles.values.get(scroller)).and_then(|style| style.get(Prop::WRITING_MODE));
@@ -190,7 +200,7 @@ impl<'a> Timelines<'a> {
     }
     let size = |rect: [f32; 4]| f64::from(rect[2 + usize::from(!x)]);
     // The cover range, and the edges where the subject has entered and where it starts to leave.
-    let [cover, entered, leaving] = match view {
+    let [cover, entered, leaving] = match &view {
       None => [[0., max]; 3],
       Some((subject, inset)) => {
         let bounds = handle.bounds();
@@ -204,7 +214,7 @@ impl<'a> Timelines<'a> {
           ]
           .map(f32::from),
         };
-        let rect = *geometry.mirror.get(&subject)?;
+        let rect = *geometry.mirror.get(subject)?;
         let start = |rect: [f32; 4]| f64::from(rect[usize::from(!x)]);
         let reverse = match turned {
           true => x && vertical == Some("vertical-rl"),
@@ -265,14 +275,28 @@ impl<'a> Timelines<'a> {
     });
     let percent = |at: f64| (at - cover[0]) / (cover[1] - cover[0]) * 100.;
     let end = f64::from(u8::from(at >= max - 1e-3));
-    Some([0., end, percent(at), percent(from), percent(to)])
+    let [entered, leaving] = [entered, leaving].map(|range| match view {
+      Some(_) => range.map(percent),
+      None => [f64::NAN; 2],
+    });
+    Some([
+      0.,
+      end,
+      percent(at),
+      percent(from),
+      percent(to),
+      entered[0],
+      entered[1],
+      leaving[0],
+      leaving[1],
+    ])
   }
 
   /// What scripts read of a timeline at node `id`: the progress as `progress` gives it or nulls, then its scroller,
   /// its subject or -1, and its axis.
   pub(crate) fn read(&self, id: usize, scroll: &Scroll) -> serde_json::Value {
     let mut out: Vec<serde_json::Value> = match self.progress(id, scroll) {
-      Some(values) => values.iter().map(|&value| value.into()).collect(),
+      Some(values) => values[..5].iter().map(|&value| value.into()).collect(),
       None => vec![serde_json::Value::Null; 5],
     };
     if let Some((scroller, axis, view)) = self

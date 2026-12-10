@@ -326,7 +326,7 @@ pub(crate) fn drop_important(styles: &ComputedStyles, id: usize, out: &mut Style
 
 pub(crate) struct Scripted {
   pub(crate) id: u32,
-  pub(crate) rules: Vec<(f64, Style, Option<Easing>)>,
+  pub(crate) rules: Vec<((u8, f64), Style, Option<Easing>)>,
   pub(crate) effect: Animation,
   pub(crate) base: Option<(Rc<dyn std::any::Any>, crate::css::properties::Vars)>,
   pub(crate) playback: Playback,
@@ -346,7 +346,7 @@ impl Scripted {
         .iter()
         .map(|(offset, source, easing)| {
           (
-            *offset,
+            (0, *offset),
             crate::css::sheet::declarations(source),
             Easing::parse(easing),
           )
@@ -368,6 +368,7 @@ impl Scripted {
         pseudo,
         tracks: Vec::new(),
         scroll: None,
+        ranges: Default::default(),
       },
       base: None,
       playback: Playback {

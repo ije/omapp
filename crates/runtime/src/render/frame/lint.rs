@@ -29,13 +29,7 @@ pub(super) fn lint(
     mine
   });
   for (_, name) in dropped {
-    if let Some(selector) = name.strip_prefix("keyframe ") {
-      if dom.styles.warned.insert(name.clone()) {
-        warnings.push(format!(
-          "Unsupported CSS keyframe selector `{selector}`: timeline range names in keyframes are not supported, so its keyframe is ignored."
-        ));
-      }
-    } else if name.contains(':') {
+    if name.contains(':') {
       if dom.styles.warned.insert(name.clone()) {
         warnings.push(format!(
           "Unsupported CSS `{name}`: the value is not supported."

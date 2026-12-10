@@ -3,8 +3,7 @@ pub(crate) mod parser;
 
 use crate::css::{
   properties::Prop, properties::Style, selector::OWNER, selector::Selector, selector::SelectorList,
-  value::anchor,
-  value::grammar::computed, value::grammar::fold, value::grammar::supports,
+  value::anchor, value::grammar::computed, value::grammar::fold, value::grammar::supports,
   value::shorthand::BORDER_IMAGE, value::shorthand::BORDER_IMAGE_INITIAL, value::shorthand::expand,
   value::tokens::number,
 };
@@ -19,6 +18,21 @@ pub(crate) struct Declarations(pub(crate) Vec<Declaration>);
 pub(crate) enum Declaration {
   Property(String, String),
   Apply(Vec<String>),
+}
+
+// A keyframe selector: 1 + the index of its timeline range name in `RANGES`, or 0 without one, and the offset.
+pub(crate) type Offset = (u8, f32);
+
+// The text of a keyframe selector, as Chrome writes it.
+pub(crate) fn key_text((range, at): Offset) -> String {
+  let percent = number(f64::from(at) * 100.);
+  match range {
+    0 => format!("{percent}%"),
+    range => format!(
+      "{} {percent}%",
+      crate::css::value::timeline::RANGES[usize::from(range - 1)]
+    ),
+  }
 }
 
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -41,7 +55,7 @@ pub(crate) enum Rule {
   Utility(String, String),
   FontFace(Declarations),
   Tailwind(String),
-  Keyframes(String, Vec<(f32, Declarations)>),
+  Keyframes(String, Vec<(Offset, Declarations)>),
   Container(Option<String>, bool, MediaQuery, Vec<Rule>),
   Property(String, String, bool, Option<String>),
   Starting(Vec<Rule>),
@@ -221,7 +235,7 @@ impl Rule {
         "@keyframes {name}{{{}}}",
         frames
           .iter()
-          .map(|(at, values)| format!("{}%{{{}}}", number(f64::from(*at) * 100.), values.source()))
+          .map(|(at, values)| format!("{}{{{}}}", key_text(*at), values.source()))
           .collect::<String>()
       ),
       Self::Style(selectors, children) | Self::Scope(selectors, children) => format!(
@@ -412,10 +426,7 @@ impl Rule {
         name,
         frames
           .iter()
-          .map(|(at, values)| json!([
-            format!("{}%", number(f64::from(*at) * 100.)),
-            declarations(values)
-          ]))
+          .map(|(at, values)| json!([key_text(*at), declarations(values)]))
           .collect::<Vec<_>>()
       ]),
       Self::PositionTry(name, values) => {

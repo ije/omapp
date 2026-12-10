@@ -17,7 +17,7 @@ pub(crate) mod timing;
 
 // The held playback of a scroll-driven effect at its progress, with a NaN time while its timeline is inactive.
 fn scrolled(
-  progress: &FxHashMap<(usize, *const Scroll), [f64; 5]>,
+  progress: &FxHashMap<(usize, *const Scroll), [f64; 9]>,
   scrolls: &mut bool,
   id: usize,
   effect: &Animation,
@@ -66,7 +66,7 @@ pub(crate) struct Motion {
   backdrop: FxHashMap<usize, (Rc<Style>, Vec<Transition>)>,
   iterations: bool,
   // The progress of each scroll-driven effect by the node its timeline is read from, and whether there are any.
-  progress: FxHashMap<(usize, *const Scroll), [f64; 5]>,
+  progress: FxHashMap<(usize, *const Scroll), [f64; 9]>,
   pub(crate) scrolls: bool,
   // A script played, paused or moved a CSS animation since the last frame.
   pub(crate) controlled: bool,
@@ -144,7 +144,7 @@ impl Motion {
   pub(crate) fn measure(
     &mut self,
     styles: &ComputedStyles,
-    progress: &dyn Fn(usize, &Scroll) -> Option<[f64; 5]>,
+    progress: &dyn Fn(usize, &Scroll) -> Option<[f64; 9]>,
   ) -> bool {
     let old = std::mem::take(&mut self.progress);
     let scripted = self
@@ -158,7 +158,7 @@ impl Motion {
     {
       if let Some(scroll) = &effect.scroll {
         let key = (scroll.at.unwrap_or(id), Rc::as_ptr(scroll));
-        let value = progress(key.0, scroll).unwrap_or([f64::NAN; 5]);
+        let value = progress(key.0, scroll).unwrap_or([f64::NAN; 9]);
         self.progress.insert(key, value);
       }
     }
@@ -500,8 +500,15 @@ impl Motion {
           .iter()
           .flat_map(|(prop, keys)| {
             keys.iter().map(move |frame| {
+              let at = match frame.range {
+                0 => frame.at,
+                range => {
+                  let [start, length] = effect.ranges.0.get()[usize::from(range - 1)];
+                  start + frame.at * length
+                }
+              };
               serde_json::json!([
-                frame.at,
+                at,
                 prop.name(),
                 frame.value,
                 frame.timing.as_ref().unwrap_or(&effect.timing).to_string()

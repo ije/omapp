@@ -20,7 +20,7 @@ use std::rc::Rc;
 pub(crate) type Key = Box<[(u8, String)]>;
 
 thread_local! {
-    static UA_KEYFRAMES: Vec<(String, Vec<(f32, Declarations)>)> = UA_SHEET.with(|sheet| {
+    static UA_KEYFRAMES: Vec<(String, Vec<(crate::css::sheet::Offset, Declarations)>)> = UA_SHEET.with(|sheet| {
         (sheet.0.iter())
             .filter_map(|rule| match &**rule {
                 Rule::Keyframes(name, frames) => Some((name.clone(), frames.clone())),
@@ -48,7 +48,7 @@ pub(crate) struct StyleScope {
   pub(crate) containers: Vec<Option<ContainerQuery>>,
   pub(crate) blocks: Vec<Rc<MediaBlock>>,
   pub(crate) medias: Vec<Option<MediaStack>>,
-  pub(crate) keyframes: HashMap<String, Vec<(f32, Declarations)>>,
+  pub(crate) keyframes: HashMap<String, Vec<(crate::css::sheet::Offset, Declarations)>>,
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
   pub(crate) states: u32,
@@ -249,7 +249,14 @@ impl StyleScope {
           self.rules[order].2
         }
       };
-      rules.push((*selectors, *body, layer, container.clone(), media.clone(), *root));
+      rules.push((
+        *selectors,
+        *body,
+        layer,
+        container.clone(),
+        media.clone(),
+        *root,
+      ));
     }
     let start = self.rules.len();
     self.push(rules, Some(update.keys), matches);
@@ -471,7 +478,7 @@ pub(crate) struct Collect<'a> {
   pub(crate) root: Option<&'a SelectorList>,
   pub(crate) blocks: Vec<Rc<MediaBlock>>,
   pub(crate) layers: Vec<(String, Vec<u32>)>,
-  pub(crate) keyframes: HashMap<String, Vec<(f32, Declarations)>>,
+  pub(crate) keyframes: HashMap<String, Vec<(crate::css::sheet::Offset, Declarations)>>,
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
   // The layer of each `@keyframes` (0), `@property` (1) and `@position-try` (2) rule that wins its name.
@@ -799,7 +806,9 @@ impl StyleCache {
               while let Some(rule) = pending.pop() {
                 match rule {
                   Rule::Scope(root, _)
-                    if root.iter().any(|root| root.source().contains(":-internal-owner")) =>
+                    if root
+                      .iter()
+                      .any(|root| root.source().contains(":-internal-owner")) =>
                   {
                     let copy = copy.get_or_insert_with(|| (*sheet).clone());
                     OWNER.set(Some(parent));
@@ -1477,7 +1486,9 @@ impl StyleScope {
         if let Some(root) = self.roots.get(order) {
           let mut at = Some(id);
           while let Some(node) = at
-            && !root.iter().any(|selector| matches.matches(selector, doc, node, None))
+            && !root
+              .iter()
+              .any(|selector| matches.matches(selector, doc, node, None))
           {
             *proximity += 1;
             at = doc.nodes[node].parent;

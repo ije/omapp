@@ -2004,3 +2004,51 @@ fn shapes_interpolate_like_chrome() {
     assert_eq!(at(from, to), None, "{from} {to}");
   }
 }
+
+#[test]
+fn keyframes_in_timeline_ranges_take_their_offsets_from_the_view_timeline() {
+  let frames = HashMap::from([(
+    "fade".into(),
+    match &*crate::css::sheet::Stylesheet::parse(
+      "@keyframes fade { from { opacity: 0.5 } exit 0% { opacity: 1 } exit 100% { opacity: 0 } }",
+    )
+    .0[0]
+    {
+      crate::css::sheet::Rule::Keyframes(_, frames) => frames.clone(),
+      _ => unreachable!(),
+    },
+  )]);
+  let style = |timeline: &str| {
+    Style::from_iter([
+      (Prop::new("animation"), "fade linear both".into()),
+      (Prop::new("animation-timeline"), timeline.into()),
+      (Prop::new("opacity"), "1".into()),
+    ])
+  };
+  let effect = Animation::parse(&style("view()"), &frames, &Default::default(), 0).remove(0);
+  // A subject of 100px in a port of 200px: it has entered at a third of the cover range, and starts to leave at
+  // two thirds, as in Chrome.
+  let third = 100. / 3.;
+  let progress = |at: f64| [0., 0., at, 0., 100., third, 2. * third, third, 2. * third];
+  let opacity = |at: f64| {
+    let time = effect.scrolled(progress(at));
+    let mut out = Style::default();
+    effect.sample(
+      time,
+      true,
+      &style("view()"),
+      &Default::default(),
+      &mut out,
+      1.,
+    );
+    out
+      .get(Prop::OPACITY)
+      .map(|value| value.parse::<f64>().unwrap())
+  };
+  assert!((opacity(100. / 6.).unwrap() - 0.625).abs() < 1e-3);
+  assert!((opacity(2.5 * third).unwrap() - 0.5).abs() < 1e-3);
+  assert_eq!(opacity(100.), Some(0.));
+  // A time-based animation leaves keyframes in a range out.
+  let timed = Animation::parse(&style("auto"), &frames, &Default::default(), 0).remove(0);
+  assert_eq!(timed.tracks[0].1.len(), 1);
+}

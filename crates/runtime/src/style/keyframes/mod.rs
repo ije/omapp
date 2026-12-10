@@ -31,6 +31,24 @@ pub(crate) struct Animation {
   pub pseudo: u8,
   pub(crate) tracks: Vec<(Prop, Vec<Keyframe>)>,
   pub(crate) scroll: Option<Rc<Scroll>>,
+  pub(crate) ranges: Ranges,
+}
+
+// For each timeline range name, the offset of its start in the effect and its length, from the last progress of
+// the view timeline. NaN without one. This is a cache, so `Debug` skips it.
+#[derive(Clone)]
+pub(crate) struct Ranges(pub(crate) std::cell::Cell<[[f64; 2]; 6]>);
+
+impl Default for Ranges {
+  fn default() -> Self {
+    Self(std::cell::Cell::new([[f64::NAN; 2]; 6]))
+  }
+}
+
+impl std::fmt::Debug for Ranges {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("_")
+  }
 }
 
 pub(crate) const DIRECTIONS: [&str; 4] = ["normal", "reverse", "alternate", "alternate-reverse"];
@@ -46,6 +64,8 @@ pub(crate) fn keyword(table: &[&str], value: &str) -> Option<u8> {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Keyframe {
+  // In a timeline range, `at` is the offset in the range.
+  pub(crate) range: u8,
   pub(crate) at: f64,
   pub(crate) value: String,
   pub(crate) timing: Option<Easing>,
@@ -66,6 +86,7 @@ impl std::fmt::Debug for Implicit {
 pub(crate) struct Filled {
   pub(crate) under: Option<String>,
   pub(crate) composite: u8,
+  pub(crate) ranges: [[f64; 2]; 6],
   // Offset, value and the index of the frame that gives the timing.
   pub(crate) keys: Vec<(f64, String, Option<usize>)>,
   pub(crate) lerps: Vec<Option<Rc<Lerp>>>,
@@ -84,7 +105,7 @@ pub(crate) type Animated = Vec<(usize, Rc<Style>, bool)>;
 impl Animation {
   pub fn parse(
     style: &Style,
-    keyframes: &HashMap<String, Vec<(f32, Declarations)>>,
+    keyframes: &HashMap<String, Vec<(crate::css::sheet::Offset, Declarations)>>,
     registry: &Registry,
     theme: u32,
   ) -> Vec<Self> {
@@ -178,12 +199,14 @@ impl Animation {
           .get(name)
           .or_else(|| keyframes.get(shared?))?
           .iter()
+          // Keyframes in a timeline range apply only on a view timeline.
+          .filter(|((range, _), _)| *range == 0 || scroll.is_some())
           .map(|(offset, declarations)| {
             let declarations = declarations.resolve();
             let timing = declarations
               .get(Prop::ANIMATION_TIMING_FUNCTION)
               .and_then(Easing::parse);
-            (f64::from(*offset), declarations, timing)
+            ((offset.0, f64::from(offset.1)), declarations, timing)
           })
           .collect();
         Some(Self {
@@ -220,6 +243,7 @@ impl Animation {
           pseudo: 0,
           tracks: tracks(style, &rules, registry, theme, true),
           scroll,
+          ranges: Ranges::default(),
         })
       })
       .collect()
@@ -228,14 +252,14 @@ impl Animation {
 
 pub(crate) fn tracks(
   style: &Style,
-  rules: &[(f64, Style, Option<Easing>)],
+  rules: &[((u8, f64), Style, Option<Easing>)],
   registry: &Registry,
   theme: u32,
   merge: bool,
 ) -> Vec<(Prop, Vec<Keyframe>)> {
   let mut tracks: Vec<(Prop, Vec<Keyframe>)> = Vec::new();
   let physical = |key| crate::css::properties::physical(key, style);
-  for (offset, declarations, timing) in rules {
+  for ((range, offset), declarations, timing) in rules {
     let mut frame = style.clone();
     let mut custom = Vec::new();
     frame.extend(
@@ -264,6 +288,7 @@ pub(crate) fn tracks(
         continue;
       };
       let frame = Keyframe {
+        range: *range,
         at: *offset,
         value: value.to_owned(),
         timing: timing.clone(),
@@ -273,7 +298,7 @@ pub(crate) fn tracks(
       match tracks.iter_mut().find(|(name, _)| *name == key) {
         Some((_, frames)) => {
           if merge {
-            frames.retain(|other| other.at != frame.at);
+            frames.retain(|other| (other.range, other.at) != (frame.range, frame.at));
           }
           frames.push(frame);
         }
@@ -310,11 +335,26 @@ impl Animation {
   // The local time of a scroll-driven effect at `[1/0 without a timeline, 1 at the end of the timeline, the
   // timeline, the range start and end]`, the last three in percent. Like Chrome, the end of a timeline is in the
   // active phase, and an effect without a timeline holds the time 0, where an `auto` duration is 0.
-  pub(crate) fn scrolled(&self, [none, end, at, from, to]: [f64; 5]) -> f64 {
+  pub(crate) fn scrolled(&self, [none, end, at, from, to, ranges @ ..]: [f64; 9]) -> f64 {
     let total = self.delay + self.active();
     let Some(scroll) = &self.scroll else {
       return f64::NAN;
     };
+    let [entered, left, enter, leave] = ranges;
+    self.ranges.0.set(
+      [
+        [0., 100.],
+        [entered, left],
+        [0., entered],
+        [left, 100.],
+        [0., enter],
+        [leave, 100.],
+      ]
+      .map(|[low, high]| match entered.is_nan() {
+        true => [f64::NAN; 2],
+        false => [(low - from) / (to - from), (high - low) / (to - from)],
+      }),
+    );
     if none.is_infinite() {
       return if scroll.auto { total } else { 0. };
     }
@@ -406,26 +446,49 @@ impl Animation {
       }
     }
     let replace = self.composite == 0;
+    let ranges = self.ranges.0.get();
     for (property, frames) in &self.tracks {
+      let ranged = frames.iter().any(|frame| frame.range != 0);
       // Keyframes at 0 and 1 replace the value under them, so their stored segments apply.
-      let fixed = replace && frames[0].at <= 0. && frames[frames.len() - 1].at >= 1.;
+      let fixed = replace && !ranged && frames[0].at <= 0. && frames[frames.len() - 1].at >= 1.;
       let filled = (!fixed).then(|| {
         let under = out
           .get(*property)
           .or_else(|| computed(base, *property, registry));
         let cache = &frames[0].implicit.0;
-        if let Some(filled) = cache
-          .borrow()
-          .as_ref()
-          .filter(|filled| filled.under.as_deref() == under && filled.composite == self.composite)
-        {
+        let same = |a: &[[f64; 2]; 6]| {
+          !ranged
+            || a
+              .as_flattened()
+              .iter()
+              .zip(ranges.as_flattened())
+              .all(|(a, b)| a.to_bits() == b.to_bits())
+        };
+        if let Some(filled) = cache.borrow().as_ref().filter(|filled| {
+          filled.under.as_deref() == under
+            && filled.composite == self.composite
+            && same(&filled.ranges)
+        }) {
           return filled.clone();
         }
+        // A keyframe in a timeline range takes its offset from the timeline, and without one it is left out.
         let mut keys: Vec<(f64, String, Option<usize>)> = frames
           .iter()
           .enumerate()
-          .map(|(index, frame)| (frame.at, frame.value.clone(), Some(index)))
+          .filter_map(|(index, frame)| {
+            let at = match frame.range {
+              0 => frame.at,
+              range => {
+                let [start, length] = ranges[usize::from(range - 1)];
+                start + frame.at * length
+              }
+            };
+            (!at.is_nan()).then(|| (at, frame.value.clone(), Some(index)))
+          })
           .collect();
+        if ranged {
+          keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         if let Some(under) = under {
           if !replace {
             for key in &mut keys {
@@ -434,15 +497,15 @@ impl Animation {
               }
             }
           }
-          if keys[0].0 > 0. {
+          if keys.first().is_none_or(|key| key.0 > 0.) {
             keys.insert(0, (0., under.to_owned(), None));
           }
-          if keys[keys.len() - 1].0 < 1. {
+          if keys.last().is_none_or(|key| key.0 < 1.) {
             keys.push((1., under.to_owned(), None));
           }
         }
-        let last = keys.len() - 1;
-        let lerps = if property.is_custom() && !animatable(*property, registry) {
+        let last = keys.len().saturating_sub(1);
+        let lerps = if keys.is_empty() || property.is_custom() && !animatable(*property, registry) {
           Vec::new()
         } else {
           (0..last.max(1))
@@ -459,6 +522,7 @@ impl Animation {
         let filled = Rc::new(Filled {
           under: under.map(str::to_owned),
           composite: self.composite,
+          ranges,
           keys,
           lerps,
         });
@@ -468,6 +532,9 @@ impl Animation {
       let count = filled
         .as_ref()
         .map_or(frames.len(), |filled| filled.keys.len());
+      if count == 0 {
+        continue;
+      }
       let key = |index: usize| match &filled {
         None => {
           let frame = &frames[index];

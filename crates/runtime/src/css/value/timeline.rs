@@ -446,13 +446,16 @@ mod tests {
       None,
       ["scroll()", "normal", "normal"],
     )));
-    let at = |time: f64, end: f64| [0., end, time, 0., 100.];
+    let at = |time: f64, end: f64| [0., end, time, 0., 100., 0., 0., 0., 0.];
     assert_eq!(effect.scrolled(at(50., 0.)), 1.);
     assert_eq!(effect.scrolled(at(-50., 0.)), -1.);
     // The end of the timeline stays in the active phase.
     assert!(effect.scrolled(at(100., 1.)) < 2.);
     assert_eq!(effect.scrolled(at(100., 0.)), 2.);
-    assert_eq!(effect.scrolled([f64::INFINITY, 0., 0., 0., 0.]), 0.);
+    assert_eq!(
+      effect.scrolled([f64::INFINITY, 0., 0., 0., 0., 0., 0., 0., 0.]),
+      0.
+    );
     // A paused script animation holds its time.
     (scroll.hold, scroll.rate, scroll.start) = (Some(25.), 1., None);
     effect.scroll = Some(std::rc::Rc::new(scroll));

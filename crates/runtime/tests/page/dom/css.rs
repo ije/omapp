@@ -1259,6 +1259,11 @@ fn keyframes_append_rule_only_appends() {
         constructed.replaceSync('@keyframes k{from{opacity:0}}');
         constructed.cssRules[0].appendRule('bad');
         if (constructed.cssRules[0].cssRules.length !== 1) throw Error('constructed');
+        constructed.cssRules[0].appendRule('exit 10% {opacity:1}');
+        const exit = constructed.cssRules[0].findRule('EXIT  10%');
+        if (exit?.keyText !== 'exit 10%') throw Error('range ' + exit?.keyText);
+        exit.keyText = 'entry -20%';
+        if (constructed.cssRules[0].cssRules[1].keyText !== 'entry -20%') throw Error('range text');
     "#,
       "test",
     )

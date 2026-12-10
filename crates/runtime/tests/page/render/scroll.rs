@@ -1064,6 +1064,38 @@ fn scroll_timelines_follow_the_offset_in_the_same_frame() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn keyframes_in_timeline_ranges_follow_the_view_timeline_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const read = async top => {
+          await run(`document.getElementById('s').scrollTop = ${top}`);
+          await win.webContents.capturePage();
+          return run(`['t', 'u', 'x', 'w'].map(id => (+getComputedStyle(document.getElementById(id)).opacity).toFixed(3)).join()`);
+        };
+        // The values of Chrome 156.
+        const want = { 150: '0.000,0.000,0.500,1.000', 250: '0.500,0.333,0.625,1.000', 300: '1.000,0.667,0.750,1.000', 450: '1.000,1.000,0.500,1.000' };
+        for (const [top, values] of Object.entries(want)) {
+          const got = await read(top);
+          if (got !== values) fail(`at ${top}: ${got}`);
+        }
+        "#,
+    &[(
+      "page.html",
+      "<head><style>#s{height:200px;overflow:auto} #c{height:1000px;position:relative}\
+             #c div{position:absolute;top:400px;height:100px;width:10px;animation-timeline:view()}\
+             #t{animation:a linear both} #u{left:20px;animation:b linear both;animation-range:entry 0% exit 100%}\
+             #x{left:40px;animation:e linear both} #w{animation:a 1s linear both}\
+             @keyframes a{entry 0%{opacity:0} entry 100%{opacity:1}}\
+             @keyframes b{cover 0%{opacity:0} cover 50%{opacity:1}}\
+             @keyframes e{exit 0%{opacity:1} exit 100%{opacity:0} from{opacity:0.5}}</style></head><body style='margin:0'>\
+             <div id=s><div id=c><div id=t></div><div id=u></div><div id=x></div></div></div><p id=w>x</p></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn vertical_scroll_boxes_scroll_on_their_block_axis_like_chrome() {
   run_hidden(
     r#"

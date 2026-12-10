@@ -1,6 +1,6 @@
 use crate::css::{
-  properties::Prop, sheet::Declaration, sheet::Declarations, sheet::MediaQuery, sheet::Rule,
-  sheet::Stylesheet, value::grammar::computed, value::grammar::registered_matches,
+  properties::Prop, sheet::Declaration, sheet::Declarations, sheet::MediaQuery, sheet::Offset,
+  sheet::Rule, sheet::Stylesheet, value::grammar::computed, value::grammar::registered_matches,
   value::grammar::registrable, value::grammar::supports, value::tokens::components,
 };
 use crate::css::{
@@ -1178,46 +1178,39 @@ fn source(
 struct Keyframes;
 impl<'i> AtRuleParser<'i> for Keyframes {
   type Prelude = ();
-  type AtRule = Vec<(f32, Declarations)>;
+  type AtRule = Vec<(Offset, Declarations)>;
   type Error = ();
 }
 impl<'i> QualifiedRuleParser<'i> for Keyframes {
-  type Prelude = Vec<f32>;
-  type QualifiedRule = Vec<(f32, Declarations)>;
+  type Prelude = Vec<Offset>;
+  type QualifiedRule = Vec<(Offset, Declarations)>;
   type Error = ();
-  fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<f32>, ParseError<()>> {
+  fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<Offset>, ParseError<()>> {
     input.parse_comma_separated(|input| match input.next()?.clone() {
-      Token::Ident(name) if name.eq_ignore_ascii_case("from") => Ok(0.),
-      Token::Ident(name) if name.eq_ignore_ascii_case("to") => Ok(1.),
-      Token::Percentage { unit_value, .. } if (0. ..=1.).contains(&unit_value) => Ok(unit_value),
-      // Keyframes don't take the ranges of view timelines yet.
-      Token::Ident(range)
-        if let Ok(Token::Percentage { unit_value, .. }) = input.next()
-          && crate::css::value::timeline::RANGES
-            .iter()
-            .any(|name| range.eq_ignore_ascii_case(name)) =>
-      {
-        let selector = format!(
-          "keyframe {} {}%",
-          range.to_ascii_lowercase(),
-          unit_value * 100.
-        );
-        DROPPED.with_borrow_mut(|dropped| {
-          if dropped.len() < 256 {
-            dropped.insert((PAGE.get(), selector));
-          }
-        });
-        Err(ParseError::unexpected_token())
+      Token::Ident(name) if name.eq_ignore_ascii_case("from") => Ok((0, 0.)),
+      Token::Ident(name) if name.eq_ignore_ascii_case("to") => Ok((0, 1.)),
+      Token::Percentage { unit_value, .. } if (0. ..=1.).contains(&unit_value) => {
+        Ok((0, unit_value))
+      }
+      Token::Ident(range) => {
+        let range = crate::css::value::timeline::RANGES
+          .iter()
+          .position(|name| range.eq_ignore_ascii_case(name))
+          .ok_or_else(ParseError::unexpected_token)?;
+        match input.next()? {
+          Token::Percentage { unit_value, .. } => Ok((range as u8 + 1, *unit_value)),
+          _ => Err(ParseError::unexpected_token()),
+        }
       }
       _ => Err(ParseError::unexpected_token()),
     })
   }
   fn parse_block(
     &mut self,
-    offsets: Vec<f32>,
+    offsets: Vec<Offset>,
     _: &ParserState,
     input: &mut Parser<'i>,
-  ) -> Result<Vec<(f32, Declarations)>, ParseError<()>> {
+  ) -> Result<Vec<(Offset, Declarations)>, ParseError<()>> {
     let values = Declarations::parse_input(input, false);
     Ok(
       offsets
@@ -1863,19 +1856,25 @@ mod tests {
   }
 
   #[test]
-  fn keyframes_with_timeline_ranges_leave_a_warning() {
-    DROPPED.take();
+  fn keyframes_take_timeline_range_names() {
     let sheet = Stylesheet::parse(
-      "@keyframes a { Entry 0% { opacity: 0 } exit 100% { opacity: 0 } to { opacity: 1 } }",
+      "@keyframes a { Entry 0% { opacity: 0 } exit 150% { opacity: 0 } to { opacity: 1 } cover 0 { opacity: 1 } entry { opacity: 1 } }",
     );
     let Rule::Keyframes(_, frames) = &*sheet.0[0] else {
       panic!("no keyframes");
     };
-    assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), [1.]);
-    let dropped: Vec<_> = DROPPED.take().into_iter().map(|(_, name)| name).collect();
-    assert!(
-      dropped.contains(&"keyframe entry 0%".into())
-        && dropped.contains(&"keyframe exit 100%".into())
+    assert_eq!(
+      frames.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+      [(3, 0.), (4, 1.5), (0, 1.)]
+    );
+    assert_eq!(
+      sheet.cssom()[0][2]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame[0].as_str().unwrap())
+        .collect::<Vec<_>>(),
+      ["entry 0%", "exit 150%", "100%"]
     );
   }
 

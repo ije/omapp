@@ -219,10 +219,13 @@ class CSSKeyframeRule extends CSSRule {
     return this._data[0];
   }
   set keyText(value) {
-    value = keyText(value);
-    if (!/^(\d+|\d*\.\d+)%$/.test(value) || parseFloat(value) > 100)
+    const [, range, percent] =
+      /^(?:((?:entry|exit)(?:-crossing)?|cover|contain) )?([+-]?(?:\d+|\d*\.\d+))%$/.exec(
+        keyText(value)
+      ) ?? [];
+    if (percent === undefined || (!range && !(percent >= 0 && percent <= 100)))
       throw new DOMException('Invalid keyframe selector', 'SyntaxError');
-    this._data[0] = parseFloat(value) + '%';
+    this._data[0] = (range ? range + ' ' : '') + parseFloat(percent) + '%';
     this._parent._replace();
   }
   get type() {
@@ -247,6 +250,7 @@ const keyText = key =>
   String(key)
     .trim()
     .toLowerCase()
+    .replace(/\s+/g, ' ')
     .replace(/^from$/, '0%')
     .replace(/^to$/, '100%');
 class CSSKeyframesRule extends CSSRule {
