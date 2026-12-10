@@ -1238,3 +1238,37 @@ fn css_modules_scope_classes_and_export_them() {
     assert!(!sheet.contains("composes"), "{sheet}");
   }
 }
+
+#[test]
+fn inline_event_attributes_run_with_the_scope_of_the_spec() {
+  for production in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "<html><head><title>T</title></head><body onload=\"window.loaded = this === window\"><form><input name=q><button id=b onclick=\"window.out = [elements.length, id, URL.startsWith('omapp:'), event.type].join(); return false\">x</button></form><svg><rect id=r onclick='window.svg = id'></rect></svg></body></html>").unwrap();
+    let entry = dir.path().join("main.js");
+    fs::write(&entry, r#"
+      import {app, BrowserWindow} from 'electron';
+      app.whenReady().then(async () => {
+        const win = new BrowserWindow();
+        await win.loadFile('index.html');
+        const text = await win.webContents.executeJavaScript("try { const b = document.getElementById('b'); const kept = b.dispatchEvent(new MouseEvent('click', {cancelable: true})); document.getElementById('r').dispatchEvent(new MouseEvent('click')); window.dispatchEvent(new Event('load')); [out, kept, svg, loaded, b.getAttribute('onclick').length > 0].join() } catch (error) { String(error) }");
+        app.exit(text === "2,b,true,click,false,r,true,true" ? 7 : 8);
+      });
+    "#).unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    assert_eq!(
+      omapp_runtime::desktop::Desktop::new(&files)
+        .unwrap()
+        .check()
+        .unwrap(),
+      7,
+      "production={production}"
+    );
+    fs::write(
+      dir.path().join("index.html"),
+      "<p onclick=\"a}); globalThis.x = (1\">x</p>",
+    )
+    .unwrap();
+    let result = compile(&entry, Realm::Main, None, Rc::default(), production, None);
+    assert_eq!(result.is_err(), production);
+  }
+}

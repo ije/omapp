@@ -6,6 +6,7 @@ use super::{
 };
 use anyhow::{Context, Result};
 use omapp_runtime::dom::Document;
+use std::fmt::Write;
 use std::{
   collections::HashMap,
   fs,
@@ -34,7 +35,21 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
   {
     shared.webview.set(true);
   }
+  // The code of inline event handler attributes, and the attribute names.
+  let mut handlers: Vec<String> = Vec::new();
+  let mut names = std::collections::BTreeSet::new();
   for index in 0..doc.nodes.len() {
+    for (name, code) in &doc.nodes[index].attrs {
+      if name.len() > 2
+        && name.starts_with("on")
+        && name.bytes().all(|byte| byte.is_ascii_lowercase())
+      {
+        names.insert(name.clone());
+        if !handlers.contains(code) {
+          handlers.push(code.clone());
+        }
+      }
+    }
     let text = matches!(doc.nodes[index].tag.as_str(), "style" | "script")
       .then(|| doc.text(index))
       .unwrap_or_default();
@@ -229,6 +244,94 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
       text.parent = Some(index);
       doc.nodes.push(text);
     }
+  }
+  // Like browsers, a handler attribute is a function with the element, its form owner and the document in its
+  // scope. A script that runs before the others sets the handlers of the page HTML.
+  if !names.is_empty() {
+    let mut source = String::from("(()=>{const h=new Map([");
+    for code in handlers {
+      let function = format!("function(event){{{code}\n}}");
+      let allocator = oxc_allocator::Allocator::default();
+      let wrapped = format!("({function})");
+      // The body must be one function body, so it can't close the function and add code after it.
+      let valid = oxc_parser::Parser::new(&allocator, &wrapped, oxc_span::SourceType::script())
+        .parse_expression()
+        .is_ok_and(|expression| {
+          matches!(
+            expression.get_inner_expression(),
+            oxc_ast::ast::Expression::FunctionExpression(_)
+          )
+        });
+      if !valid {
+        let error = anyhow::anyhow!(
+          "Invalid event handler attribute in {}: {code}",
+          path.display()
+        );
+        if shared.production {
+          return Err(error);
+        }
+        eprintln!("omapp: warning: {error:#}");
+        continue;
+      }
+      let _ = write!(
+        source,
+        "[{},function($omappD,$omappF,$omappE){{with($omappD)with($omappF)with($omappE)return {function}}}],",
+        serde_json::to_string(&code)?
+      );
+    }
+    let selector = names
+      .iter()
+      .map(|name| format!("[{name}]"))
+      .collect::<Vec<_>>()
+      .join(",");
+    let _ = write!(
+      source,
+      "]);const w=new Set({});for(const e of document.querySelectorAll({}))for(const a of e.attributes){{const f=h.get(a.value);if(!f||!/^on[a-z]+$/.test(a.name))continue;const t=(e.localName==='body'||e.localName==='frameset')&&w.has(a.name)?window:e;t[a.name]=f(document,e.form??{{}},e)}}}})();",
+      serde_json::to_string(&[
+        "onafterprint",
+        "onbeforeprint",
+        "onbeforeunload",
+        "onblur",
+        "onerror",
+        "onfocus",
+        "onhashchange",
+        "onlanguagechange",
+        "onload",
+        "onmessage",
+        "onmessageerror",
+        "onoffline",
+        "ononline",
+        "onpagehide",
+        "onpageshow",
+        "onpopstate",
+        "onrejectionhandled",
+        "onresize",
+        "onscroll",
+        "onstorage",
+        "onunhandledrejection",
+        "onunload",
+      ])?,
+      serde_json::to_string(&selector)?
+    );
+    let parent = doc
+      .nodes
+      .iter()
+      .position(|node| node.tag == "head")
+      .unwrap_or(0);
+    let index = doc.nodes.len();
+    let mut node = omapp_runtime::dom::Node::default();
+    node.tag = "script".into();
+    node.parent = Some(parent);
+    doc.nodes.push(node);
+    doc.nodes[parent].children.insert(0, index);
+    let chunk = shared.script(source);
+    blocking.insert(
+      0,
+      (
+        index,
+        (PathBuf::from(format!("omapp:///script-{chunk}.js")), None),
+      ),
+    );
   }
   scripts[0].splice(0..0, blocking);
   if let Some(preload) = shared.preload_import() {
