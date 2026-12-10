@@ -1,8 +1,8 @@
 pub mod aot;
 pub(crate) mod context;
 pub(crate) mod encoding;
-mod single_byte;
 pub(crate) mod payload;
+mod single_byte;
 
 use anyhow::{Context, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
