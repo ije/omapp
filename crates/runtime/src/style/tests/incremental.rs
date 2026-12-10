@@ -1269,3 +1269,41 @@ fn style_media_attributes_parse_once_and_follow_changes() {
     .insert("media".into(), "(min-width: 900px)".into());
   assert_ne!(color(&mut state, &mut doc).as_deref(), Some("red"));
 }
+
+#[test]
+fn flat_lists_change_only_around_the_nodes_that_changed() {
+  let mut doc = Document::parse(
+    "<main><div id=a style='display:contents'><i>1</i></div><p id=b>x</p><p>y</p></main>",
+  );
+  let (main, a, b) = (
+    element(&doc, "main"),
+    element(&doc, "#a"),
+    element(&doc, "#b"),
+  );
+  let built = || {
+    let names = renderer::perf::names().split(' ');
+    let at = names.clone().position(|name| name == "FlatLists").unwrap();
+    renderer::perf::take()[at]
+  };
+  let mut state = crate::render::PageState::default();
+  state.restyle(&mut doc, [800., 600.]);
+  built();
+  let new = doc.nodes.len();
+  doc.nodes.push(crate::dom::Node {
+    tag: "b".into(),
+    parent: Some(b),
+    ..Default::default()
+  });
+  doc.nodes[b].children.push(new);
+  state.styles.invalidate();
+  state.restyle(&mut doc, [800., 600.]);
+  assert_eq!(built(), 0);
+  doc.nodes[b].inline = Some(Declarations::parse("display:contents"));
+  state.styles.invalidate();
+  let styles = state.restyle(&mut doc, [800., 600.]);
+  assert_eq!(built(), 0);
+  let mut flat = doc.nodes[a].children.clone();
+  flat.extend(&doc.nodes[b].children);
+  flat.push(*doc.nodes[main].children.last().unwrap());
+  assert_eq!(styles.children[&main], flat);
+}

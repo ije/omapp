@@ -420,18 +420,20 @@ impl Styles {
       bounds.mark_inert(id, unfocusable(id, marks));
     };
     let mut contents = None;
-    // Whether a node started or stopped to pass its children on, or changed its table role.
-    let mut regrouped = true;
+    // The nodes that started or stopped to pass their children on, or changed their table role.
+    let mut regrouped = None;
     match (base, touched) {
       (Some(previous), Some(touched)) => {
-        regrouped = false;
+        let regrouped = regrouped.insert(Vec::new());
         select.clone_from(&previous.user_select);
         select.resize(doc.nodes.len(), (super::UserSelect::None, 0));
         marks.resize(doc.nodes.len(), 0);
         let mut places = Vec::new();
         for id in result.flags.differing(&previous.flags).flatten() {
           let old = previous.flags.get(id).copied();
-          regrouped |= old.is_none_or(|old| (old ^ result.flags[id]) & PASSES_ON != 0);
+          if old.is_none_or(|old| (old ^ result.flags[id]) & PASSES_ON != 0) {
+            regrouped.push(id);
+          }
           if old != Some(result.flags[id])
             && let Some(at) = walk.place(id)
           {
@@ -505,31 +507,101 @@ impl Styles {
     }
     (self.select_marks, result.user_select) = (marks, select);
     let serial = walk.serial;
-    // The flat lists of the last pass hold when no node moved, passes its children on in another way, or changed
-    // the text in such a node, which tells whether a row is empty.
+    // The flat lists of the last pass hold but for the nodes that moved, changed, pass their children on in another
+    // way, or changed the text in such a node, which tells whether a row is empty, and the nodes around them that
+    // pass their children on.
     let composed = result.children.clone();
-    let kept = (base.filter(|_| {
-      flatten
-        && !regrouped
-        && touched.is_some_and(<[u32]>::is_empty)
-        && Rc::ptr_eq(&composed, &self.select_base.composed)
-    }))
-    .filter(|previous| {
-      !doc.nodes.changed_since(previous.revision).any(|id| {
-        doc.nodes[id].parent.is_some_and(|parent| {
-          result
-            .flags
-            .get(parent)
-            .is_some_and(|flags| flags & super::DISPLAY_CONTENTS != 0)
-        })
-      })
-    })
-    .map(|previous| previous.children.clone());
+    let contents = |child: usize| result.flags[child] & super::DISPLAY_CONTENTS != 0;
+    // The children of `id` with the flat lists in `lists` of the nodes in it that pass their children on, when it
+    // has such a node.
+    let flat = |lists: &FxHashMap<usize, Vec<usize>>, id: usize| {
+      let children = composed.get(&id).unwrap_or(&doc.nodes[id].children);
+      if !children.iter().any(|&child| contents(child)) {
+        return None;
+      }
+      let mut flattened = Vec::new();
+      for &child in children {
+        if contents(child) {
+          let kids = lists.get(&child).unwrap_or(&doc.nodes[child].children);
+          // A row or row group without nodes stays in its table, which lists it. White space and comments in it
+          // make no boxes.
+          let empty = kids.iter().all(|&kid| {
+            let node = &doc.nodes[kid];
+            node.tag == "#comment" || node.tag == "#text" && node.text.trim_ascii().is_empty()
+          });
+          match empty && (super::ROW..=super::FOOTER).contains(&(result.flags[child] >> 8)) {
+            true => flattened.push(child),
+            false => flattened.extend(kids),
+          }
+        } else {
+          flattened.push(child);
+        }
+      }
+      Some(flattened)
+    };
+    let kept = match (base, touched, regrouped) {
+      (Some(previous), Some(touched), Some(regrouped)) if flatten => {
+        let passes = |id: usize| {
+          [&result.flags, &previous.flags].iter().any(|flags| {
+            flags
+              .get(id)
+              .is_some_and(|flags| flags & super::DISPLAY_CONTENTS != 0)
+          })
+        };
+        let old = &self.select_base.composed;
+        let mut nodes: Vec<usize> = (touched.iter().map(|&id| id as usize))
+          .chain(regrouped)
+          .chain(
+            doc
+              .nodes
+              .changed_since(previous.revision)
+              .filter(|&id| doc.nodes[id].parent.is_some_and(passes)),
+          )
+          .chain(
+            (composed.iter())
+              .filter(|&(id, list)| old.get(id) != Some(list))
+              .map(|(&id, _)| id),
+          )
+          .chain(old.keys().copied().filter(|id| !composed.contains_key(id)))
+          .collect();
+        for at in 0..nodes.len() {
+          let mut node = nodes[at];
+          while let Some(parent) = walk.parent(node).filter(|&parent| parent != u32::MAX) {
+            nodes.push(parent as usize);
+            if !passes(parent as usize) {
+              break;
+            }
+            node = parent as usize;
+          }
+        }
+        // Children first, so a node reads the new lists of the nodes in it.
+        let mut places: Vec<(u32, usize)> = (nodes.into_iter())
+          .map(|id| (walk.place(id).unwrap_or(u32::MAX), id))
+          .collect();
+        places.sort_unstable_by(|a, b| b.cmp(a));
+        places.dedup();
+        let mut lists = previous.children.clone();
+        for (at, id) in places {
+          let list = match at {
+            u32::MAX => None,
+            _ => flat(&lists, id),
+          };
+          let list = list.or_else(|| composed.get(&id).cloned());
+          if lists.get(&id) != list.as_ref() {
+            match list {
+              Some(list) => Rc::make_mut(&mut lists).insert(id, list),
+              None => Rc::make_mut(&mut lists).remove(&id),
+            };
+          }
+        }
+        Some(lists)
+      }
+      _ => None,
+    };
     if flatten && kept.is_none() {
       renderer::count!(FlatLists);
     }
     if flatten && (kept.is_none() || cfg!(debug_assertions)) {
-      let contents = |child: usize| result.flags[child] & super::DISPLAY_CONTENTS != 0;
       let mut parents = vec![false; doc.nodes.len()];
       flatten = false;
       for &(id, parent) in self.walk.order().iter() {
@@ -542,30 +614,10 @@ impl Styles {
       }
       for &(id, _) in self.walk.order().iter().rev() {
         let id = id as usize;
-        if parents[id] {
-          let children = result.children.get(&id).unwrap_or(&doc.nodes[id].children);
-          let mut flattened = Vec::new();
-          for &child in children {
-            if contents(child) {
-              let kids = result
-                .children
-                .get(&child)
-                .unwrap_or(&doc.nodes[child].children);
-              // A row or row group without nodes stays in its table, which lists it. White space and comments in it
-              // make no boxes.
-              let empty = kids.iter().all(|&kid| {
-                let node = &doc.nodes[kid];
-                node.tag == "#comment" || node.tag == "#text" && node.text.trim_ascii().is_empty()
-              });
-              match empty && (super::ROW..=super::FOOTER).contains(&(result.flags[child] >> 8)) {
-                true => flattened.push(child),
-                false => flattened.extend(kids),
-              }
-            } else {
-              flattened.push(child);
-            }
-          }
-          Rc::make_mut(&mut result.children).insert(id, flattened);
+        if parents[id]
+          && let Some(list) = flat(&result.children, id)
+        {
+          Rc::make_mut(&mut result.children).insert(id, list);
         }
       }
       assert!(
