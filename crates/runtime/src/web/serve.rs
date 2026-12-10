@@ -70,7 +70,7 @@ struct Server {
   task: JoinHandle<()>,
   listener: Arc<Mutex<Option<(tokio::net::TcpListener, crate::web::Listening)>>>,
   stop: watch::Sender<bool>,
-  streams: HashMap<u64, (mpsc::Sender<Option<Bytes>>, Arc<AtomicBool>)>,
+  streams: HashMap<u64, (mpsc::Sender<Bytes>, Arc<AtomicBool>)>,
   sockets: Vec<u64>,
   uploads: HashMap<u64, mpsc::Sender<()>>,
 }
@@ -318,14 +318,14 @@ impl State {
         let body = crate::web::bytes(&value["body"])?;
         let response = head(value)?;
         let body = if value["stream"] == true {
-          let (sender, receiver) = mpsc::channel::<Option<Bytes>>(16);
+          let (sender, receiver) = mpsc::channel::<Bytes>(16);
           let full = Arc::new(AtomicBool::new(false));
           server.streams.insert(id, (sender, full.clone()));
           let closed = crate::jsc::WakeOnDrop(crate::jsc::Waker::current());
           StreamBody::new(futures_util::stream::unfold(
             (receiver, closed, full),
             |(mut receiver, closed, full)| async move {
-              let bytes = receiver.recv().await.flatten()?;
+              let bytes = receiver.recv().await?;
               // A writer that found the queue full waits for this wake.
               if full.swap(false, Ordering::AcqRel) {
                 closed.0.wake();
@@ -350,22 +350,19 @@ impl State {
           .get_mut(&args[0].as_u64().context("Expected server ID")?)
           .context("Server is closed")?;
         let id = args[1].as_u64().context("Expected request ID")?;
+        // The end drops the sender: the body ends after the queued chunks. Hyper can drop the body first, when it has sent all bytes of `content-length`.
+        if args[2].is_null() {
+          server.streams.remove(&id);
+          return Ok(json!(true));
+        }
         let (stream, full) = server
           .streams
           .get(&id)
           .context("Response stream is closed")?;
-        let chunk = if args[2].is_null() {
-          None
-        } else {
-          Some(Bytes::from(crate::web::bytes(&args[2])?))
-        };
         full.store(true, Ordering::Release);
-        match stream.try_send(chunk) {
+        match stream.try_send(Bytes::from(crate::web::bytes(&args[2])?)) {
           Ok(()) => {
             full.store(false, Ordering::Release);
-            if args[2].is_null() {
-              server.streams.remove(&id);
-            }
             Ok(json!(true))
           }
           Err(mpsc::error::TrySendError::Full(_)) => Ok(json!(false)),
