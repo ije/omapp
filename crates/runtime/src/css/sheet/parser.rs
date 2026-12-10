@@ -808,6 +808,7 @@ impl<'i> RuleBodyItemParser<'i, Item, ()> for Rules {
   }
 }
 
+// The at-rules that the parser keeps.
 const AT_RULES: [&str; 12] = [
   "-webkit-keyframes",
   "container",
@@ -816,7 +817,7 @@ const AT_RULES: [&str; 12] = [
   "keyframes",
   "layer",
   "media",
-  "namespace",
+  "position-try",
   "property",
   "scope",
   "starting-style",
@@ -1697,6 +1698,8 @@ mod tests {
       ("font-tech(variations)", Some(true)),
       ("at-rule(@Scope)", Some(true)),
       ("at-rule(@counter-style)", Some(false)),
+      ("at-rule(@position-try)", Some(true)),
+      ("at-rule(@namespace)", Some(false)),
       ("at-rule(scope)", Some(false)),
       ("not font-format(woff2)", Some(false)),
       ("font-format(opentype)", Some(true)),
