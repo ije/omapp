@@ -183,9 +183,7 @@
   delete globalThis.__omappWeb;
   const download = globalThis.fetch;
   const moduleLoader = globalThis.__omappModuleLoader = (url, resolve, reject) => {
-    const name = /^(?:data|blob):/.test(url) ? 'jsExecute' : /^https?:/.test(url) ? 'httpImport' : '';
-    if (!name) return reject(new TypeError(`Cannot import ${url}. Only bundled modules, data:, blob: and http(s) URLs can be imported`));
-    if (disabled.has(name)) return reject(new TypeError(`Importing ${url.slice(0, url.indexOf(':'))} URLs needs the ${name} feature. Add "${name}" to "features" in package.json`));
+    try { call('web.import', url); } catch (error) { return reject(new TypeError(error.message)); }
     download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, reject);
   };
   globalThis.__omappPlatform(call, nodeRole, codec, fn => immediates.set({}, [fn, []]), role !== 'main');

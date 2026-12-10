@@ -168,6 +168,28 @@ pub(super) unsafe extern "C" fn call(
       );
       return Ok(api.realm(values[1]));
     }
+    // The module loader asks before it downloads a module that is not bundled.
+    if op == "web.import" {
+      use crate::bundle::Feature;
+      let url = api.text(ctx, *values.get(1).context("Expected a module URL")?);
+      let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+      let feature = match scheme {
+        "data" | "blob" => Feature::JsExecute,
+        "http" | "https" => Feature::HttpImport,
+        _ => bail!(
+          "Cannot import {url}. Only bundled modules, data:, blob: and http(s) URLs can be imported"
+        ),
+      };
+      let name = feature.name();
+      ensure!(
+        binding
+          .host
+          .try_borrow()
+          .is_ok_and(|host| host.app.features.has(feature)),
+        "Importing {scheme} URLs needs the {name} feature. Add \"{name}\" to \"features\" in package.json"
+      );
+      return Ok(api.make_undefined(ctx));
+    }
     // A forced layout builds the page, which borrows the store (and the host to log lint warnings), so it runs
     // before any borrow.
     if let Role::Renderer(id) = role
