@@ -955,6 +955,11 @@ impl Window {
     self.atlas.has_image(image)
   }
 
+  /// Keeps the tile of the image, which has its only pixels, until `release_image`. False when it has no tile.
+  pub fn hold_image(&self, image: &RenderImage) -> bool {
+    self.atlas.hold_image(image)
+  }
+
   pub fn release_image(&mut self, image: Arc<RenderImage>) {
     self.atlas.remove_image(&image);
   }

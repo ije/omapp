@@ -616,3 +616,88 @@ fn canvas_text_follows_direction_and_spacing_units_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn images_draw_in_every_frame_and_capture() {
+  use base64::Engine;
+  let encode = |width, height| {
+    let mut bytes = Vec::new();
+    image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 255]))
+      .write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+      )
+      .unwrap();
+    format!(
+      "data:image/png;base64,{}",
+      base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+  };
+  // Each row has its own file, so no other box holds its image.
+  let (small, large) = (|rows| encode(20, rows), encode(800, 400));
+  // One row of 20 px for each user of image files. The large image decodes at the size of its box, and its pixels
+  // go after the upload, so the canvas decodes it again.
+  let [s0, s1, s2, s3, s4, s5, s6] = std::array::from_fn(|row| small(10 + row as u32));
+  let rows = [
+    format!(
+      "<div style='content:url({s0});width:36px;height:16px;border:2px solid red'>text</div>"
+    ),
+    format!("<div class=b style='--i:url({s1})'></div>"),
+    format!(
+      "<ul style='margin:0;padding-left:30px;list-style-image:url({s2});font:20px/20px Arial'><li>x</li></ul>"
+    ),
+    format!(
+      "<div style='width:40px;height:20px;background:url({s3});background-size:100% 100%'></div>"
+    ),
+    format!(
+      "<div style='width:20px;height:0;border:10px solid;border-image:url({s4}) 1 stretch'></div>"
+    ),
+    format!(
+      "<div style='width:40px;height:20px;background:red;mask:url({s5}) 0 0/100% 100%'></div>"
+    ),
+    format!("<img src='{s6}' style='display:block;width:40px;height:20px'>"),
+    format!("<img id=large src='{large}' style='display:block;width:40px;height:20px'>"),
+    "<canvas id=c width=40 height=20 style='display:block'></canvas>".to_owned(),
+  ];
+  let page = format!(
+    "<body style='margin:0'><style>.b{{height:20px}}.b::before{{content:var(--i);display:block;width:40px;height:20px}}</style>{}</body>",
+    rows.join("")
+  );
+  let text = run_hidden(
+    &format!(
+      r#"{INPUT}
+        await load('page.html');
+        await until("document.readyState === 'complete' && document.getElementById('large').complete");
+        const read = async full => {{
+          const shot = await win.webContents.capturePage(full ? undefined : {{ x: 0, y: 0, width: 50, height: 180 }});
+          const scale = shot.getSize().width / (full ? 400 : 50);
+          return Array.from({{ length: 9 }}, (_, row) => [...shot.crop({{ x: 10 * scale, y: (row * 20 + 10) * scale, width: 1, height: 1 }}).toBitmap()].slice(0, 3).join()).join(' ');
+        }};
+        const expected = '255,0,0 255,0,0 255,0,0 255,0,0 255,0,0 0,0,255 255,0,0 255,0,0 255,0,0';
+        // CSS images decode after the frame that needs them, and the canvas draws once the pixels of the large image
+        // went after its upload.
+        await run(`document.getElementById('c').getContext('2d').fillRect(0, 0, 40, 20), 0`);
+        await appears(() => read(true), shot => shot.replace(/ [^ ]+$/, '') === expected.replace(/ [^ ]+$/, ''), 'the images');
+        await run(`document.getElementById('c').getContext('2d').drawImage(document.getElementById('large'), 0, 0, 40, 20), 0`);
+        const seen = [];
+        for (let turn = 0; turn < 8; turn++) seen.push(await read(turn % 3 !== 0));
+        console.log('SEEN ' + JSON.stringify(seen));"#
+    ),
+    &[("page.html", &page)],
+  );
+  let seen: Vec<String> = serde_json::from_str(
+    text
+      .lines()
+      .find_map(|line| line.strip_prefix("SEEN "))
+      .unwrap_or_else(|| panic!("{text}")),
+  )
+  .unwrap();
+  // BGR: blue images, and red through the mask.
+  for shot in seen {
+    assert_eq!(
+      shot, "255,0,0 255,0,0 255,0,0 255,0,0 255,0,0 0,0,255 255,0,0 255,0,0 255,0,0",
+      "{text}"
+    );
+  }
+}

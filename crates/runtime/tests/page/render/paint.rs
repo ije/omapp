@@ -35,9 +35,7 @@ fn background_images_decode_and_draw() {
             for (let i = 0; i < bytes.length; i += 4) if (bytes[i + 2] > 200 && bytes[i + 1] < 60 && bytes[i] < 60) count++;
             return count;
         };
-        let count = 0;
-        for (let n = 0; n < 40 && count < 1600; n++) count = await red();
-        if (count < 1600) fail('background image did not draw: ' + count);
+        await appears(red, count => count >= 1600, 'the background image');
         "#,
     &[(
       "page.html",
@@ -885,8 +883,8 @@ fn backgrounds_borders_and_outlines_paint_like_chrome() {
   let text = run_hidden(
     r#"
         await load('paint.html');
-        await new Promise(done => setTimeout(done, 300));
-        await win.webContents.capturePage();
+        // The dots are teal.
+        await appears(async () => [...(await win.webContents.capturePage({ x: 120, y: 140, width: 1, height: 1 })).toBitmap()].slice(0, 3).join(), color => color === '128,128,0', 'the dots');
         for (const [x, y] of [[50, 5], [115, 5], [225, 60], [50, 150], [120, 140], [300, 160], [230, 160], [145, 195]]) {
             const image = await win.webContents.capturePage({ x, y, width: 1, height: 1 });
             const [b, g, r] = image.toBitmap();
@@ -1594,8 +1592,7 @@ fn bitmap_masks_draw_again_at_new_sizes() {
             }
             return out.join(' ');
         };
-        let first = '';
-        for (let n = 0; n < 40 && first !== 'f00 fff'; n++) first = await look(3, 37);
+        const first = await appears(() => look(3, 37), value => value === 'f00 fff', 'the mask');
         if (first !== 'f00 fff') fail('first frame: ' + first);
         await run("document.getElementById('m').style.width = '80px'");
         const wide = await look(5, 15, 75);
@@ -1626,8 +1623,7 @@ fn border_images_replace_the_border_and_follow_changes_like_chrome() {
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
             return [await color(4, 30), await color(30, 30), await color(84, 4), await color(110, 4), await color(84, 30)].join(' ');
         };
-        let first = '';
-        for (let n = 0; n < 40 && first !== 'f00 fff 00f 0f0 f00'; n++) first = await look();
+        const first = await appears(look, value => value === 'f00 fff 00f 0f0 f00', 'the border images');
         if (first !== 'f00 fff 00f 0f0 f00') fail('first frame: ' + first);
         await run("document.getElementById('g').style.borderImageSource = 'linear-gradient(#00f, #00f)'; document.getElementById('i').style.borderWidth = '0'");
         const changed = await look();
@@ -2400,7 +2396,7 @@ fn content_and_list_style_images_draw_like_chrome() {
     r#"
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
         await load('page.html');
-        for (let n = 0; n < 40 && (await pixel(10, 10))[0] < 200; n++) await new Promise(done => setTimeout(done, 25));
+        await appears(() => pixel(10, 10), color => color[0] >= 200, 'the content image');
         for (const [x, y] of [[10, 10], [10, 3], [4, 52], [30, 50], [15, 85], [15, 95], [29, 132], [35, 132], [50, 170], [28, 209], [36, 252], [229, 12]]) {
             console.log(`PIXEL ${x} ${y} ${(await pixel(x, y)).join(' ')}`);
         }

@@ -163,22 +163,37 @@ impl ViewState {
     if !dom.media.fresh.is_empty() {
       let media = &mut dom.media;
       let (images, files, animations) = (&mut media.images, &media.files, &media.animations);
+      // Elements that share an image share its stub, so the tile goes with the last of them.
+      let stubs = &mut media.stubs;
+      stubs.retain(|_, stub| stub.strong_count() > 0);
       media.fresh.retain(|id| {
         let Some(image) = (images.get_mut(id)).filter(|image| {
           files.contains_key(id) && !animations.contains_key(id) && !image.is_dropped()
         }) else {
           return false;
         };
-        if !window.has_image(image) {
+        if !window.hold_image(image) {
           return true;
         }
-        *image = Arc::new(image.without_bytes());
+        *image = match stubs.get(&image.id).and_then(std::sync::Weak::upgrade) {
+          Some(stub) => stub,
+          None => {
+            let stub = Arc::new(image.without_bytes());
+            stubs.insert(stub.id, Arc::downgrade(&stub));
+            stub
+          }
+        };
         false
       });
     }
     // Elements with one file share its image.
+    let stubs = &dom.media.stubs;
     for image in dom.media.retired.drain(..) {
-      if Arc::strong_count(&image) == 1 {
+      // A stub of the image holds the tile for other elements.
+      let shared = (stubs.get(&image.id)).is_some_and(|stub| {
+        stub.strong_count() > 0 && !std::ptr::eq(stub.as_ptr(), Arc::as_ptr(&image))
+      });
+      if Arc::strong_count(&image) == 1 && !shared {
         window.release_image(image);
       }
     }

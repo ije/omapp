@@ -5217,7 +5217,7 @@ fn content_images_replace_the_content_of_elements_like_chrome() {
     &format!(
       r#"{STEPS}
             await load('page.html');
-            await wait(100);
+            await appears(() => pixel(25, 65), color => color === '255,0,0', 'the content image');
             console.log('RECTS ' + await run(`['a', 'b', 'c', 'd', 'e', 'f'].map(id => {{
               const box = document.getElementById(id).getBoundingClientRect();
               return [box.x, box.y, box.width, box.height].join(',');

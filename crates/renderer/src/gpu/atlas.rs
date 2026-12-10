@@ -78,6 +78,8 @@ struct Entry {
   tile: Option<Tile>,
   bounds: Rect<i32>,
   used: Cell<u32>,
+  // The tile has the only copy of the pixels, so it stays until the image is removed.
+  held: Cell<bool>,
 }
 
 // The texels of a tile: (color page, page, texels).
@@ -206,6 +208,7 @@ impl<B: PageStore> Atlas<B> {
       tile: Some(tile),
       bounds: Rect::new(Default::default(), size),
       used: Cell::new(self.frame.get()),
+      held: Cell::new(false),
     };
     self.tiles.borrow_mut().insert(key, entry);
   }
@@ -272,6 +275,7 @@ impl<B: PageStore> Atlas<B> {
           tile: Some(tile),
           bounds: whole,
           used: Cell::new(self.frame.get()),
+          held: Cell::new(false),
         };
         self.tiles.borrow_mut().insert(key, entry);
         return Some(tile);
@@ -290,6 +294,15 @@ impl<B: PageStore> Atlas<B> {
 
   pub fn has_image(&self, image: &crate::RenderImage) -> bool {
     (self.tiles.borrow().get(&TileKey::Image(image.id))).is_some_and(|entry| entry.tile.is_some())
+  }
+
+  // Keeps the tile of the image until it is removed. False when it has none.
+  pub fn hold_image(&self, image: &crate::RenderImage) -> bool {
+    let tiles = self.tiles.borrow();
+    let entry = tiles
+      .get(&TileKey::Image(image.id))
+      .filter(|entry| entry.tile.is_some());
+    entry.inspect(|entry| entry.held.set(true)).is_some()
   }
 
   // The tile of a stream frame stays for a later frame of the stream.
@@ -394,6 +407,7 @@ impl<B: PageStore> Atlas<B> {
         tile,
         bounds,
         used: Cell::new(self.frame.get()),
+        held: Cell::new(false),
       },
     );
     tile.map(|tile| (tile, bounds))
@@ -516,7 +530,9 @@ impl<B: PageStore> Atlas<B> {
     let frame = self.frame.get();
     let mut tiles = self.tiles.borrow_mut();
     let old = |key: &TileKey, entry: &Entry| {
-      matches!(key, TileKey::Image(_)) && frame.wrapping_sub(entry.used.get()) > 1
+      matches!(key, TileKey::Image(_))
+        && !entry.held.get()
+        && frame.wrapping_sub(entry.used.get()) > 1
     };
     // Images can draw a part of their tile.
     let mut unread: FxHashMap<u32, Vec<Rect<i32>>> = FxHashMap::default();
@@ -1039,6 +1055,23 @@ mod tests {
       atlas.release([]);
       assert!(atlas.streams.borrow().is_empty());
     }
+  }
+
+  #[test]
+  fn held_tiles_stay_at_release_until_their_image_goes() {
+    let atlas = Atlas::new(Fake::default());
+    let image = crate::RenderImage::new(8, 8, vec![0; 256]);
+    atlas.insert_image(&image).unwrap();
+    assert!(atlas.hold_image(&image));
+    let stub = image.without_bytes();
+    for _ in 0..3 {
+      atlas.finish_frame([]);
+    }
+    atlas.release([]);
+    assert!(atlas.has_image(&stub), "the tile has the only pixels");
+    assert!(atlas.insert_image(&stub).is_some());
+    atlas.remove_image(&stub);
+    assert!(!atlas.has_image(&stub));
   }
 
   #[test]

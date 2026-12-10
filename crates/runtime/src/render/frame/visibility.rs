@@ -277,6 +277,8 @@ pub(super) fn drop_hidden_images(
                 Prop::CONTENT,
               )
             }
+            // An image in the `content` of the element itself.
+            3 => image(styles.values.get(id).map(|style| &**style), Prop::CONTENT),
             pseudo => image(
               styles.generated(id).and_then(|pseudos| pseudos.get(pseudo)),
               Prop::CONTENT,

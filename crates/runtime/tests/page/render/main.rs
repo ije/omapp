@@ -31,6 +31,14 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false, webPreferences: {{ webviewTag: {} }} }});
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
+            // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
+            const appears = async (look, done, what) => {{
+                for (const end = Date.now() + 8000; ; await win.webContents.capturePage()) {{
+                    const value = await look();
+                    if (done(value)) return value;
+                    if (Date.now() > end) fail(what + ' did not draw: ' + value);
+                }}
+            }};
             {main}
             console.log('RENDER_OK'); app.quit();
         }});",

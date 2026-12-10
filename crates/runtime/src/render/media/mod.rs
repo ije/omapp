@@ -147,8 +147,9 @@ pub struct Media {
   // The device size that each loading `<img>` draws at, after the last layout, as two `u32`.
   pub(crate) wants: rustc_hash::FxHashMap<usize, Arc<AtomicU64>>,
   pub(crate) redecodes: std::cell::RefCell<rustc_hash::FxHashMap<usize, Redecode>>,
-  // Images whose pixels go after the window uploads them.
+  // Images whose pixels go after the window uploads them, and the images without pixels by their id.
   pub(crate) fresh: Vec<usize>,
+  pub(crate) stubs: rustc_hash::FxHashMap<u64, std::sync::Weak<renderer::RenderImage>>,
   // The text of local style sheets that `<link>` elements read on the image threads.
   pub(crate) sheets: Arc<Mutex<Vec<Sheet>>>,
   pub(crate) frames: Frames,
