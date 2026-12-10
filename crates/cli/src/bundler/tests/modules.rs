@@ -1349,3 +1349,73 @@ fn reading_a_missing_export_of_a_namespace_gives_undefined() {
   engine.tick().unwrap();
   assert_eq!(engine.eval("result", "test").unwrap(), "undefined");
 }
+
+#[test]
+fn import_meta_glob_works_like_vite() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    (
+      "pages/a.ts",
+      "export default 'a'; export const kind = 'page';",
+    ),
+    ("pages/b.tsx", "export default 'b';"),
+    ("pages/deep/c.js", "export default 'c';"),
+    ("pages/skip.ts", "export default 'skip';"),
+    ("pages/node_modules/x.js", "export default 'x';"),
+    ("pages/notes.txt", "raw text"),
+    ("other/d.js", "export default 'd';"),
+    (
+      "app.js",
+      r#"
+        const lazy = import.meta.glob(['./pages/**/*.{ts,tsx,js}', '!./pages/skip.ts']);
+        const eager = import.meta.glob('./pages/*.ts', {eager: true, import: 'kind'});
+        const raw = import.meta.glob('./pages/*.txt', {query: '?raw', import: 'default', eager: true});
+        const based = import.meta.glob('./*.js', {base: './other', eager: true});
+        const rooted = import.meta.glob('/other/*.js');
+        const self = import.meta.glob('./*.js');
+        const values = await Promise.all(Object.values(lazy).map(load => load().then(module => module.default)));
+        globalThis.result = JSON.stringify([Object.keys(lazy), values, eager, raw, Object.keys(based), based['./d.js'].default, Object.keys(rooted), Object.keys(self)]);
+      "#,
+    ),
+  ] {
+    fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let watched: Rc<RefCell<BTreeSet<PathBuf>>> = Rc::default();
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::clone(&watched),
+      production,
+      None,
+    )
+    .unwrap();
+    let pages = dir.path().canonicalize().unwrap().join("pages");
+    assert!(watched.borrow().contains(&pages.join("deep/*")));
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    engine.tick().unwrap();
+    let result: Value = serde_json::from_str(&engine.eval("result", "test").unwrap()).unwrap();
+    assert_eq!(
+      result,
+      json!([
+        ["./pages/a.ts", "./pages/b.tsx", "./pages/deep/c.js"],
+        ["a", "b", "c"],
+        {"./pages/a.ts": "page"},
+        {"./pages/notes.txt": "raw text"},
+        ["./d.js"],
+        "d",
+        ["/other/d.js"],
+        []
+      ]),
+      "production={production}"
+    );
+  }
+}

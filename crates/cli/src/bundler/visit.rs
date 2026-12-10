@@ -485,6 +485,7 @@ impl Builder {
       // CSS keeps no record of its `@import` and `url()` files, so it can't be cached.
       cacheable: stamp.is_some() && !path.extension().is_some_and(|e| e == "html" || e == "css"),
       imported: Vec::new(),
+      eager: Vec::new(),
       required: Vec::new(),
       requires: Vec::new(),
       aliases: Vec::new(),
@@ -505,9 +506,10 @@ impl Builder {
     if let Some(error) = linker.error {
       return Err(error);
     }
-    let (cacheable, imported, mut required, resolved, webview) = (
+    let (cacheable, imported, eager, mut required, resolved, webview) = (
       linker.cacheable,
       linker.imported,
+      linker.eager,
       linker.required,
       linker.resolved,
       linker.webview == Some(true),
@@ -520,6 +522,14 @@ impl Builder {
     let mut bindings = HashMap::new();
     let mut aliases = Vec::new();
     let mut defers = Vec::new();
+    // Eager `import.meta.glob()` modules run before this one, like static imports.
+    for dep in eager {
+      imports.push(Import {
+        dep,
+        local: Some(format!("$omappN{dep}")),
+        name: "*".into(),
+      });
+    }
     let mut body = ArenaVec::new_in(&ast);
     let code = source.as_str();
     for statement in program.body {
@@ -899,6 +909,15 @@ impl Builder {
   }
 }
 
+#[derive(Default)]
+struct Glob {
+  eager: bool,
+  exhaustive: bool,
+  import: Option<String>,
+  query: String,
+  base: Option<String>,
+}
+
 struct Linker<'a, 'b> {
   builder: &'b mut Builder,
   allocator: &'a Allocator,
@@ -910,6 +929,7 @@ struct Linker<'a, 'b> {
   commonjs: bool,
   cacheable: bool,
   imported: Vec<usize>,
+  eager: Vec<usize>,
   required: Vec<usize>,
   resolved: serde_json::Map<String, Value>,
   requires: Vec<oxc_semantic::SymbolId>,
@@ -929,6 +949,149 @@ impl<'a> Linker<'a, '_> {
     self.cacheable = false;
     let name = self.builder.shared.page(target)?;
     Ok(self.allocator.alloc_str(&format!("omapp:///{name}")))
+  }
+
+  // The object of `import.meta.glob()`, as Vite makes it: keys relative to the base, and functions that import
+  // the files, or with `eager` the modules.
+  fn glob(
+    &mut self,
+    patterns: &[String],
+    options: &Glob,
+    span: oxc_span::Span,
+  ) -> Result<Expression<'a>> {
+    self.cacheable = false;
+    let root = self.builder.shared.root.clone();
+    let here = self.folder.canonicalize()?;
+    let base = match &options.base {
+      Some(base) => match base.strip_prefix('/') {
+        Some(base) => root.join(base),
+        None => self.folder.join(base),
+      }
+      .canonicalize()
+      .with_context(|| format!("Cannot find the import.meta.glob base {base}"))?,
+      None => here.clone(),
+    };
+    let relative = |from: &Path, path: &Path| {
+      let relative = super::app_relative(from, path)
+        .to_string_lossy()
+        .replace('\\', "/");
+      if relative.starts_with("../") {
+        relative
+      } else {
+        format!("./{relative}")
+      }
+    };
+    let mut found = std::collections::BTreeMap::new();
+    for pattern in patterns {
+      let (negative, pattern) = match pattern.strip_prefix('!') {
+        Some(pattern) => (true, pattern),
+        None => (false, pattern.as_str()),
+      };
+      ensure!(
+        pattern.starts_with(['.', '/']),
+        "An import.meta.glob pattern must start with ./, ../ or /: {pattern} in {}",
+        self.path.display()
+      );
+      for pattern in expand_braces(pattern) {
+        let (rooted, pattern) = match pattern.strip_prefix('/') {
+          Some(pattern) => (true, pattern.to_owned()),
+          None => (false, pattern),
+        };
+        // The folders before the first segment with a wildcard are fixed.
+        let segments: Vec<&str> = pattern.split('/').collect();
+        let fixed = segments
+          .iter()
+          .position(|segment| segment.contains(['*', '?', '[']))
+          .unwrap_or(segments.len() - 1);
+        let mut folder = if rooted { root.clone() } else { base.clone() };
+        for segment in &segments[..fixed] {
+          folder.push(segment);
+        }
+        let rest = segments[fixed..].join("/");
+        let deep = rest.contains('/') || rest.contains("**");
+        let mut pending = vec![(folder, String::new())];
+        while let Some((folder, prefix)) = pending.pop() {
+          let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+          };
+          // `omapp run` rebuilds when a file is added to a folder of this mark.
+          self
+            .builder
+            .shared
+            .files
+            .borrow_mut()
+            .insert(folder.join("*"));
+          for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+              continue;
+            };
+            if !options.exhaustive && (name.starts_with('.') || name == "node_modules") {
+              continue;
+            }
+            let path = folder.join(&name);
+            let name = format!("{prefix}{name}");
+            if path.is_dir() {
+              if deep {
+                pending.push((path, format!("{name}/")));
+              }
+            } else if glob(rest.as_bytes(), name.as_bytes())
+              && let Ok(path) = path.canonicalize()
+              && path != self.path
+              && Some(&path) != self.path.canonicalize().ok().as_ref()
+            {
+              if negative {
+                found.remove(&path);
+              } else {
+                let key = if rooted {
+                  format!(
+                    "/{}",
+                    super::app_relative(&root, &path)
+                      .to_string_lossy()
+                      .replace('\\', "/")
+                  )
+                } else {
+                  relative(&base, &path)
+                };
+                found.insert(path, key);
+              }
+            }
+          }
+        }
+      }
+    }
+    let mut entries: Vec<_> = found.into_iter().collect();
+    entries.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut code = String::from("({");
+    for (path, key) in entries {
+      let specifier = format!("{}{}", relative(&here, &path), options.query);
+      let dep = self.builder.resolve(self.folder, &specifier, false)?;
+      self
+        .builder
+        .requests
+        .push((self.folder.to_owned(), specifier, false, dep));
+      let member = options
+        .import
+        .as_ref()
+        .map(|name| format!("[{}]", json!(name)))
+        .unwrap_or_default();
+      if options.eager {
+        if !self.eager.contains(&dep) {
+          self.eager.push(dep);
+        }
+        let _ = write!(code, "{}:$omappN{dep}{member},", json!(key));
+      } else {
+        self.builder.dynamic.insert(dep);
+        self.imported.push(dep);
+        let then = if member.is_empty() {
+          String::new()
+        } else {
+          format!(".then(m=>m{member})")
+        };
+        let _ = write!(code, "{}:()=>$omappImport({dep}){then},", json!(key));
+      }
+    }
+    code.push_str("})");
+    self.parse(span, &code)
   }
 
   fn global(&self, ident: &IdentifierReference<'a>) -> bool {
@@ -1596,38 +1759,91 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         )
         && member.property.name == "glob"
       {
-        let Some(Argument::StringLiteral(pattern)) = call.arguments.first() else {
-          bail!(
-            "import.meta.glob needs one string literal in {}",
+        let invalid = || {
+          anyhow::anyhow!(
+            "import.meta.glob needs string literals and an object literal of literal options in {}",
             self.path.display()
-          );
+          )
         };
-        let base = self.folder;
-        let mut urls = serde_json::Map::new();
-        let pattern = pattern
-          .value
-          .as_str()
-          .context("Invalid import.meta.glob pattern")?;
-        for pattern in expand_braces(pattern) {
-          let (folder, name) = pattern.rsplit_once('/').unwrap_or((".", &pattern));
-          let Ok(entries) = fs::read_dir(base.join(folder)) else {
-            continue;
+        let text = |expression: &Expression<'a>| match expression {
+          Expression::StringLiteral(text) => text.value.as_str().map(str::to_owned),
+          _ => None,
+        };
+        let patterns = match call.arguments.first() {
+          Some(Argument::ArrayExpression(list)) => list
+            .elements
+            .iter()
+            .map(|element| element.as_expression().and_then(text).ok_or_else(invalid))
+            .collect::<Result<Vec<_>>>()?,
+          Some(argument) => vec![
+            argument
+              .as_expression()
+              .and_then(text)
+              .ok_or_else(invalid)?,
+          ],
+          None => return Err(invalid()),
+        };
+        let mut options = Glob::default();
+        if let Some(argument) = call.arguments.get(1) {
+          let Argument::ObjectExpression(object) = argument else {
+            return Err(invalid());
           };
-          let mut names: Vec<_> = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|file| glob(name.as_bytes(), file.as_bytes()))
-            .collect();
-          names.sort();
-          for file in names {
-            let key = format!("{folder}/{file}");
-            let path = base.join(&key).canonicalize()?;
-            if let Some(url) = self.builder.url_of(&path)? {
-              urls.insert(key, url.into());
+          for property in &object.properties {
+            let ObjectPropertyKind::ObjectProperty(property) = property else {
+              return Err(invalid());
+            };
+            let key = property
+              .key
+              .static_name()
+              .and_then(|name| name.as_js_str().as_str().map(str::to_owned))
+              .ok_or_else(invalid)?;
+            match (key.as_str(), &property.value) {
+              ("eager", Expression::BooleanLiteral(value)) => options.eager = value.value,
+              ("exhaustive", Expression::BooleanLiteral(value)) => options.exhaustive = value.value,
+              ("import", value) => options.import = Some(text(value).ok_or_else(invalid)?),
+              ("base", value) => options.base = Some(text(value).ok_or_else(invalid)?),
+              // Like Vite, `as` is a query that also imports `default`.
+              ("as", value) => {
+                options.query = format!("?{}", text(value).ok_or_else(invalid)?);
+                options.import.get_or_insert_with(|| "default".into());
+              }
+              ("query", Expression::ObjectExpression(query)) => {
+                for (index, property) in query.properties.iter().enumerate() {
+                  let ObjectPropertyKind::ObjectProperty(property) = property else {
+                    return Err(invalid());
+                  };
+                  let name = property
+                    .key
+                    .static_name()
+                    .and_then(|name| name.as_js_str().as_str().map(str::to_owned))
+                    .ok_or_else(invalid)?;
+                  options.query.push(if index == 0 { '?' } else { '&' });
+                  match &property.value {
+                    Expression::BooleanLiteral(value) if value.value => {
+                      options.query.push_str(&name)
+                    }
+                    value => {
+                      let _ = write!(options.query, "{name}={}", text(value).ok_or_else(invalid)?);
+                    }
+                  }
+                }
+              }
+              ("query", value) => {
+                let query = text(value).ok_or_else(invalid)?;
+                options.query = if query.starts_with('?') {
+                  query
+                } else {
+                  format!("?{query}")
+                };
+              }
+              _ => bail!(
+                "Unsupported import.meta.glob option {key} in {}",
+                self.path.display()
+              ),
             }
           }
         }
-        self.cacheable = false;
-        *expression = self.parse(span, &format!("({})", Value::Object(urls)))?;
+        *expression = self.glob(&patterns, &options, span)?;
         return Ok(());
       }
       if self.commonjs
