@@ -22,6 +22,12 @@ enum Behavior {
   NoEvent,
   HostLocale,
   Guarded,
+  Cancel,
+  Stderr,
+  OneDisplay,
+  Origin,
+  Empty,
+  NotAtLogin,
 }
 use Behavior::*;
 
@@ -42,11 +48,13 @@ macro_rules! operations {
 
 const OPERATIONS: &[Group] = operations! {
   "BrowserWindow" {
-    "center unmaximize showInactive moveTop hide blur setMinimumSize setMaximumSize setResizable setMovable setMinimizable setMaximizable setClosable setAlwaysOnTop" => "", Native, Native, Throw;
-    "setSkipTaskbar setIcon removeMenu" => "", Ignore, Throw, Throw;
-    "setMenu" => "", MenuCheck, Throw, Throw;
-    "setHasShadow setIgnoreMouseEvents setFocusable setAspectRatio flashFrame" => "", Native, Throw, Throw;
-    "setProgressBar" => "app.progress", Native, Throw, Throw;
+    "center hide setMinimumSize setResizable" => "", Native, Native, Ignore;
+    "unmaximize showInactive moveTop blur setMaximumSize setMovable setMinimizable setMaximizable setClosable setAlwaysOnTop" => "", Native, Native, Throw;
+    "setSkipTaskbar setIcon removeMenu" => "", Ignore, Ignore, Ignore;
+    "setMenu" => "", MenuCheck, MenuCheck, MenuCheck;
+    "setHasShadow setIgnoreMouseEvents setFocusable setAspectRatio" => "", Native, Throw, Throw;
+    "flashFrame" => "", Native, Ignore, Ignore;
+    "setProgressBar" => "app.progress", Native, Ignore, Ignore;
     "setVisibleOnAllWorkspaces" => "", Native, Ignore, Throw;
     "isVisibleOnAllWorkspaces" => "", Native, False, Native;
     "setVibrancy" => "", Native, Ignore, Ignore;
@@ -61,8 +69,9 @@ const OPERATIONS: &[Group] = operations! {
     "releaseSingleInstanceLock" => "app.releaseInstance", Native, Local, Local;
     "hasSingleInstanceLock" => "", Native, Local, Local;
     "setAsDefaultProtocolClient isDefaultProtocolClient" => "app.protocolClient", Native, False, False;
-    "showAboutPanel setAboutPanelOptions" => "app.about", Native, Throw, Throw;
-    "getLoginItemSettings setLoginItemSettings" => "app.loginItem", Native, Throw, Throw;
+    "showAboutPanel setAboutPanelOptions" => "app.about", Native, Ignore, Ignore;
+    "getLoginItemSettings" => "app.loginItem", Native, NotAtLogin, NotAtLogin;
+    "setLoginItemSettings" => "app.loginItem", Native, Ignore, Ignore;
     "dock getBadgeCount badgeCount isEmojiPanelSupported" => "", Native, Absent, Absent;
     "hide show" => "app.hidden", Native, Absent, Absent;
     "isHidden isActive" => "app.state", Native, Absent, Absent;
@@ -81,15 +90,16 @@ const OPERATIONS: &[Group] = operations! {
     "setIcon" => "app.icon", Native, Absent, Absent;
   }
   "clipboard" {
-    "readText" => "clipboard.readText", Native, Throw, Native;
-    "readHTML" => "clipboard.readHTML", Native, Throw, Native;
-    "readRTF readImage readBuffer" => "clipboard.read", Native, Throw, Native;
-    "write writeText writeHTML writeRTF writeImage writeBuffer" => "clipboard.write", Native, Throw, Native;
-    "availableFormats has" => "clipboard.formats", Native, Throw, Native;
-    "clear" => "clipboard.clear", Native, Throw, Native;
+    "readText" => "clipboard.readText", Native, Empty, Native;
+    "readHTML" => "clipboard.readHTML", Native, Empty, Native;
+    "readRTF readImage readBuffer" => "clipboard.read", Native, Empty, Native;
+    "write writeText writeHTML writeRTF writeImage writeBuffer" => "clipboard.write", Native, Ignore, Native;
+    "availableFormats" => "clipboard.formats", Native, Empty, Native;
+    "has" => "clipboard.formats", Native, False, Native;
+    "clear" => "clipboard.clear", Native, Ignore, Native;
   }
   "shell" {
-    "openExternal" => "shell.openExternal", Native, Reject, Native;
+    "openExternal" => "shell.openExternal", Native, Ignore, Native;
     "openPath" => "shell.openPath", Native, Reject, Native;
     "showItemInFolder" => "shell.showItemInFolder", Native, Throw, Native;
   }
@@ -98,8 +108,8 @@ const OPERATIONS: &[Group] = operations! {
     "showOpenDialogSync" => "dialog.open", Native, Throw, Native;
     "showSaveDialog" => "dialog.save", Native, Reject, Native;
     "showSaveDialogSync" => "dialog.save", Native, Throw, Native;
-    "showMessageBox" => "dialog.message", Native, Reject, Reject;
-    "showMessageBoxSync showErrorBox" => "dialog.message", Native, Throw, Throw;
+    "showMessageBox showMessageBoxSync" => "dialog.message", Native, Cancel, Cancel;
+    "showErrorBox" => "dialog.message", Native, Stderr, Stderr;
   }
   "Notification" {
     "isSupported" => "", Native, False, False;
@@ -112,7 +122,7 @@ const OPERATIONS: &[Group] = operations! {
   }
   "Menu" {
     "setApplicationMenu" => "menu.set", Native, Local, Local;
-    "popup" => "menu.popup", Native, Throw, Throw;
+    "popup" => "menu.popup", Native, Ignore, Ignore;
   }
   "Tray" {
     "constructor" => "tray.create", Native, Throw, Throw;
@@ -136,15 +146,16 @@ const OPERATIONS: &[Group] = operations! {
     "decryptString" => "safeStorage.decrypt", Native, Throw, Throw;
   }
   "globalShortcut" {
-    "register registerAll" => "shortcut.register", Native, Throw, Throw;
+    "register" => "shortcut.register", Native, False, False;
+    "registerAll" => "shortcut.register", Native, Ignore, Ignore;
     "unregister unregisterAll" => "shortcut.unregister", Native, Guarded, Guarded;
   }
   "powerSaveBlocker" {
-    "start" => "power.block", Native, Throw, Throw;
-    "stop" => "power.unblock", Native, Guarded, Guarded;
+    "start" => "power.block", Native, Ignore, Ignore;
+    "stop" => "power.unblock", Native, Ignore, Ignore;
   }
   "powerMonitor" {
-    "on addListener prependListener" => "power.init", Native, Throw, Throw;
+    "on addListener prependListener" => "power.init", Native, NoEvent, NoEvent;
     "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Throw;
     "getCurrentThermalState" => "power.thermal", Native, Throw, Throw;
     "isOnBatteryPower" => "power.battery", Native, Throw, Throw;
@@ -165,8 +176,9 @@ const OPERATIONS: &[Group] = operations! {
     "getAnimationSettings" => "prefs.animation", Native, Throw, Throw;
   }
   "screen" {
-    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching on addListener prependListener" => "screen.displays", Native, Throw, Throw;
-    "getCursorScreenPoint" => "screen.cursor", Native, Throw, Throw;
+    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, OneDisplay, OneDisplay;
+    "on addListener prependListener" => "screen.displays", Native, NoEvent, NoEvent;
+    "getCursorScreenPoint" => "screen.cursor", Native, Origin, Origin;
   }
   "net" {
     "isOnline online" => "", Native, True, Native;
@@ -348,6 +360,12 @@ mod tests {
         NoEvent => "Event does not fire",
         HostLocale => "Host locale",
         Guarded => "No active registration",
+        Cancel => "Answers as canceled",
+        Stderr => "Prints to stderr",
+        OneDisplay => "One 1920×1080 display",
+        Origin => "Returns (0, 0)",
+        Empty => "Returns empty",
+        NotAtLogin => "Returns `openAtLogin: false`",
       };
       let common = (
         group.owner,

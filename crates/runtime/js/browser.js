@@ -373,10 +373,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     app.isDefaultProtocolClient = scheme => __platformAvailable('app.isDefaultProtocolClient') && native('app.protocolClient', { action: 'is', scheme: String(scheme) });
     app.removeAsDefaultProtocolClient = () => false;
     app.userAgentFallback = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ${identifier}`;
-    app.showAboutPanel = () => native(__platformOperation('app.showAboutPanel'));
-    app.setAboutPanelOptions = options => native(__platformOperation('app.setAboutPanelOptions'), { ...options });
-    app.getLoginItemSettings = () => native(__platformOperation('app.getLoginItemSettings'));
-    app.setLoginItemSettings = settings => { native(__platformOperation('app.setLoginItemSettings'), !!settings?.openAtLogin); };
+    app.showAboutPanel = () => { if (__platformAvailable('app.showAboutPanel')) native('app.about'); };
+    app.setAboutPanelOptions = options => { if (__platformAvailable('app.setAboutPanelOptions')) native('app.about', { ...options }); };
+    app.getLoginItemSettings = () => __platformAvailable('app.getLoginItemSettings') ? native('app.loginItem') : { openAtLogin: false };
+    app.setLoginItemSettings = settings => { if (__platformAvailable('app.setLoginItemSettings')) native('app.loginItem', !!settings?.openAtLogin); };
     Object.defineProperty(app, 'applicationMenu', { enumerable: true, get: () => Menu.getApplicationMenu(), set: menu => Menu.setApplicationMenu(menu) });
     if (!__platformAvailable('app.dock')) return;
     const setBadge = text => { native('app.badge', badge = String(text)); };
@@ -412,26 +412,28 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   };
   const pasteboard = { text: 'public.utf8-plain-text', html: 'public.html', rtf: 'public.rtf', image: 'public.png' };
   const formats = { 'public.utf8-plain-text': 'text/plain', 'public.html': 'text/html', 'public.rtf': 'text/rtf', 'public.png': 'image/png', 'public.tiff': 'image/png', 'public.file-url': 'text/uri-list' };
-  const read = (operation, type) => Buffer.from(native(operation, type), 'base64');
+  const clip = __platformAvailable('clipboard.readText');
+  const read = (operation, type) => Buffer.from(clip ? native(operation, type) : '', 'base64');
   const write = (operation, data) => {
+    if (!clip) return;
     const items = {};
     for (const key in pasteboard) if (data?.[key] != null) items[pasteboard[key]] = (key === 'image' ? data.image.toPNG() : Buffer.from(String(data[key]))).toString('base64');
     native(operation, items);
   };
   const clipboard = Object.freeze({
-    readText: () => native('clipboard.readText'), writeText: text => write(__platformOperation('clipboard.writeText'), { text }),
-    readHTML: () => native('clipboard.readHTML'), writeHTML: html => write(__platformOperation('clipboard.writeHTML'), { html }),
-    readRTF: () => read(__platformOperation('clipboard.readRTF'), 'public.rtf').toString(), writeRTF: rtf => write(__platformOperation('clipboard.writeRTF'), { rtf }),
-    readImage() { const png = read(__platformOperation('clipboard.readImage'), 'public.png'); return nativeImage.createFromBuffer(png.length ? png : read(__platformOperation('clipboard.readImage'), 'public.tiff')); },
-    writeImage: image => write(__platformOperation('clipboard.writeImage'), { image }),
-    readBuffer: format => read(__platformOperation('clipboard.readBuffer'), String(format)),
-    writeBuffer: (format, buffer) => native(__platformOperation('clipboard.writeBuffer'), { [format]: Buffer.from(buffer).toString('base64') }),
-    availableFormats: () => [...new Set(native('clipboard.formats').map(type => formats[type]).filter(Boolean))],
-    has: format => native(__platformOperation('clipboard.has')).includes(format) || clipboard.availableFormats().includes(format),
-    clear: () => native('clipboard.clear'), write: data => write(__platformOperation('clipboard.write'), data),
+    readText: () => clip ? native('clipboard.readText') : '', writeText: text => write('clipboard.write', { text }),
+    readHTML: () => clip ? native('clipboard.readHTML') : '', writeHTML: html => write('clipboard.write', { html }),
+    readRTF: () => read('clipboard.read', 'public.rtf').toString(), writeRTF: rtf => write('clipboard.write', { rtf }),
+    readImage() { const png = read('clipboard.read', 'public.png'); return nativeImage.createFromBuffer(png.length ? png : read('clipboard.read', 'public.tiff')); },
+    writeImage: image => write('clipboard.write', { image }),
+    readBuffer: format => read('clipboard.read', String(format)),
+    writeBuffer: (format, buffer) => { if (clip) native('clipboard.write', { [format]: Buffer.from(buffer).toString('base64') }); },
+    availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type]).filter(Boolean))] : [],
+    has: format => clip && (native('clipboard.formats').includes(format) || clipboard.availableFormats().includes(format)),
+    clear: () => { if (clip) native('clipboard.clear'); }, write: data => write('clipboard.write', data),
   });
   const shell = Object.freeze({
-    async openExternal(url) { if (!native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
+    async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
     async openPath(path) { return native('shell.openPath', String(path)) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
   });
@@ -444,15 +446,17 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     replies.set(id, resolve);
     try { native(op, { ...value, async: id }); } catch (error) { replies.delete(id); throw error; }
   });
+  // As in Electron, the default cancel button is the first one named Cancel or No.
+  const canceled = ({ cancelId, buttons = [] }) => cancelId ?? Math.max(0, buttons.findIndex(label => /^(cancel|no)$/i.test(label)));
   // Not frozen, as in Electron, where tests replace its functions.
   const dialog = {
     showOpenDialog: async (...args) => later(__platformOperation('dialog.showOpenDialog'), options(args)),
     showOpenDialogSync: (...args) => { const result = native(__platformOperation('dialog.showOpenDialogSync'), options(args)); return result.canceled ? undefined : result.filePaths; },
     showSaveDialog: async (...args) => later(__platformOperation('dialog.showSaveDialog'), options(args)),
     showSaveDialogSync: (...args) => { const result = native(__platformOperation('dialog.showSaveDialogSync'), options(args)); return result.canceled ? undefined : result.filePath; },
-    showMessageBox: async (...args) => later(__platformOperation('dialog.showMessageBox'), options(args)),
-    showMessageBoxSync: (...args) => native(__platformOperation('dialog.showMessageBoxSync'), options(args)).response,
-    showErrorBox: (title, content) => native(__platformOperation('dialog.showErrorBox'), { message: String(title), detail: String(content), type: 'error' }),
+    showMessageBox: async (...args) => __platformAvailable('dialog.showMessageBox') ? later('dialog.message', options(args)) : { response: canceled(options(args)), checkboxChecked: !!options(args).checkboxChecked },
+    showMessageBoxSync: (...args) => __platformAvailable('dialog.showMessageBoxSync') ? native('dialog.message', options(args)).response : canceled(options(args)),
+    showErrorBox: (title, content) => __platformAvailable('dialog.showErrorBox') ? native('dialog.message', { message: String(title), detail: String(content), type: 'error' }) : console.error(`${title}\n${content}`),
   };
   const nativeTheme = new EventEmitter();
   let themeSource = 'system';
@@ -575,6 +579,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     insert(position, item) { if (!(item instanceof MenuItem)) throw new TypeError('Expected a MenuItem'); item.menu = this; this.items.splice(position, 0, item); }
     getMenuItemById(id) { for (const item of this.items) { const found = item.id === id ? item : item.submenu?.getMenuItemById(id); if (found) return found; } return null; }
     popup(options = {}) {
+      if (!__platformAvailable('Menu.popup')) return;
       const items = new Map(), template = serialize(this, items), request = ++nextNativeID;
       this.emit('menu-will-show', eventOf());
       native('menu.popup', { template, request, ...Object.fromEntries(['x', 'y', 'positioningItem', 'minWidth'].flatMap(key => options[key] === undefined ? [] : [[key, options[key]]])) });
@@ -638,16 +643,16 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     menuReady = true;
     Menu.setApplicationMenu(applicationMenu);
   };
-  const register = (operation, accelerator, callback) => {
+  const register = (accelerator, callback) => {
     if (typeof accelerator !== 'string' || typeof callback !== 'function') throw new TypeError('Expected accelerator and callback');
-    if (shortcuts.has(accelerator)) return false;
+    if (shortcuts.has(accelerator) || !__platformAvailable('globalShortcut.register')) return false;
     const id = ++nextNativeID;
-    if (!native(operation, { id, accelerator })) return false;
+    if (!native('shortcut.register', { id, accelerator })) return false;
     shortcuts.set(accelerator, { id, callback }); return true;
   };
   const globalShortcut = Object.freeze({
-    register(accelerator, callback) { return register(__platformOperation('globalShortcut.register'), accelerator, callback); },
-    registerAll(accelerators, callback) { for (const accelerator of accelerators) register(__platformOperation('globalShortcut.registerAll'), accelerator, callback); },
+    register: (accelerator, callback) => register(accelerator, callback),
+    registerAll(accelerators, callback) { for (const accelerator of accelerators) register(accelerator, callback); },
     unregister(accelerator) { const item = shortcuts.get(accelerator); if (item) { native('shortcut.unregister', item.id); shortcuts.delete(accelerator); } },
     unregisterAll() { for (const accelerator of [...shortcuts.keys()]) this.unregister(accelerator); },
     isRegistered: accelerator => shortcuts.has(accelerator),
@@ -657,10 +662,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const powerSaveBlocker = Object.freeze({
     start(type) {
       if (type !== 'prevent-app-suspension' && type !== 'prevent-display-sleep') throw new TypeError(`Invalid power save blocker type: ${type}`);
-      blockers.set(nextBlocker, native('power.block', type === 'prevent-display-sleep'));
+      blockers.set(nextBlocker, __platformAvailable('powerSaveBlocker.start') ? native('power.block', type === 'prevent-display-sleep') : null);
       return nextBlocker++;
     },
-    stop: id => { if (!blockers.has(id)) return false; native('power.unblock', blockers.get(id)); return blockers.delete(id); },
+    stop: id => { if (!blockers.has(id)) return false; if (__platformAvailable('powerSaveBlocker.stop')) native('power.unblock', blockers.get(id)); return blockers.delete(id); },
     isStarted: id => blockers.has(id),
   });
   const defaults = { string: value => typeof value === 'string', boolean: value => typeof value === 'boolean', integer: Number.isInteger, float: Number.isFinite, double: Number.isFinite, url: value => typeof value === 'string', array: Array.isArray, dictionary: value => value !== null && typeof value === 'object' && !Array.isArray(value) };
@@ -695,15 +700,16 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
     getCurrentThermalState: () => native('power.thermal'),
   });
-  for (const [method, operation] of [['on', __platformOperation('powerMonitor.on')], ['addListener', __platformOperation('powerMonitor.addListener')], ['prependListener', __platformOperation('powerMonitor.prependListener')]]) powerMonitor[method] = function (...args) { native(operation); observePower = true; return EventEmitter.prototype[method].apply(this, args); };
+  for (const method of ['on', 'addListener', 'prependListener']) powerMonitor[method] = function (...args) { if (__platformAvailable('powerMonitor.on')) { native('power.init'); observePower = true; } return EventEmitter.prototype[method].apply(this, args); };
   let displays = null;
   const screen = new EventEmitter();
   const distance = (display, x, y) => { const { x: left, y: top, width, height } = display.bounds; return Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height)); };
-  const nearest = (x, y) => native(__platformOperation('screen.getDisplayNearestPoint')).reduce((best, display) => distance(display, x, y) < distance(best, x, y) ? display : best);
+  const all = () => __platformAvailable('screen.getAllDisplays') ? native('screen.displays') : [{ id: 1, label: '', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, rotation: 0, internal: false, monochrome: false, touchSupport: 'unknown', accelerometerSupport: 'unknown', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, detected: true }];
+  const nearest = (x, y) => all().reduce((best, display) => distance(display, x, y) < distance(best, x, y) ? display : best);
   Object.assign(screen, {
-    getAllDisplays: () => native(__platformOperation('screen.getAllDisplays')),
-    getPrimaryDisplay: () => native(__platformOperation('screen.getPrimaryDisplay'))[0],
-    getCursorScreenPoint: () => native('screen.cursor'),
+    getAllDisplays: all,
+    getPrimaryDisplay: () => all()[0],
+    getCursorScreenPoint: () => __platformAvailable('screen.getCursorScreenPoint') ? native('screen.cursor') : { x: 0, y: 0 },
     getDisplayNearestPoint: point => nearest(point.x, point.y),
     screenToDipPoint: point => ({ ...point }),
     dipToScreenPoint: point => ({ ...point }),
@@ -711,11 +717,11 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     dipToScreenRect: (_window, rect) => ({ ...rect }),
     getDisplayMatching(rect) {
       const area = display => { const bounds = display.bounds; return Math.max(0, Math.min(bounds.x + bounds.width, rect.x + rect.width) - Math.max(bounds.x, rect.x)) * Math.max(0, Math.min(bounds.y + bounds.height, rect.y + rect.height) - Math.max(bounds.y, rect.y)); };
-      const best = native(__platformOperation('screen.getDisplayMatching')).reduce((best, display) => area(display) > area(best) ? display : best);
+      const best = all().reduce((best, display) => area(display) > area(best) ? display : best);
       return area(best) > 0 ? best : nearest(rect.x + rect.width / 2, rect.y + rect.height / 2);
     },
   });
-  for (const [method, operation] of [['on', __platformOperation('screen.on')], ['addListener', __platformOperation('screen.addListener')], ['prependListener', __platformOperation('screen.prependListener')]]) screen[method] = function (...args) { displays ??= native(operation); return EventEmitter.prototype[method].apply(this, args); };
+  for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays'); return EventEmitter.prototype[method].apply(this, args); };
   const poll = () => {
     if (!menuActive && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !observeTheme && !observePower && !observeApp && !displays) return;
     for (const event of native('poll')) {

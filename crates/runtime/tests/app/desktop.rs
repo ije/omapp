@@ -1203,29 +1203,47 @@ fn platform_methods_use_the_target_dispatch() {
     engine
       .eval(&format!("globalThis.testPlatform = '{os}'"), "platform")
       .unwrap();
-    engine.eval(r#"
-      (() => {
+    let result = engine.eval(r#"
+      (() => { try {
         const calls = [];
-        const shell = __omappNativeShell((name, value) => { calls.push(name); throw Error('Backend failure'); }, __omapp.events.EventEmitter);
+        const shell = __omappNativeShell((name, value) => { calls.push(name); throw Error('Backend failure'); }, __omapp.events.EventEmitter, false, __omapp.nativeImage);
         const app = {};
         shell.bindApp(app, 'platform');
         if (('dock' in app) !== (testPlatform === 'darwin')) throw Error('Dock presence');
+        const mac = testPlatform === 'darwin', windows = testPlatform === 'win32';
         try { shell.dialog.showErrorBox('x', 'y'); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        try { shell.dialog.showMessageBoxSync({}); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        const mac = testPlatform === 'darwin';
-        const expected = mac ? 'native.dialog.message,native.dialog.message' : 'native.dialog.showErrorBox,native.dialog.showMessageBoxSync';
-        if (calls.join() !== expected) throw Error(calls);
+        let response;
+        try { response = shell.dialog.showMessageBoxSync({ buttons: ['Delete', 'Cancel'] }); } catch (error) { if (error.message !== 'Backend failure') throw error; }
+        const expected = mac ? 'native.dialog.message,native.dialog.message' : '';
+        if (calls.join() !== expected || (!mac && response !== 1)) throw Error(calls);
+        if (!mac) {
+          calls.length = 0;
+          if (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0) throw Error('Shortcut or screen');
+          shell.screen.on('display-added', () => {}); shell.powerMonitor.on('resume', () => {});
+          if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
+          shell.Menu.buildFromTemplate([{ label: 'A' }]).popup();
+          app.showAboutPanel(); app.setLoginItemSettings({ openAtLogin: true });
+          if (app.getLoginItemSettings().openAtLogin !== false) throw Error('Login item');
+          if (windows) {
+            shell.clipboard.writeText('x'); shell.clipboard.clear();
+            if (shell.clipboard.readText() !== '' || shell.clipboard.has('text/plain') || shell.clipboard.availableFormats().length || !shell.clipboard.readImage().isEmpty()) throw Error('Clipboard');
+          }
+          if (calls.length) throw Error(calls);
+        }
         if (shell.Notification.isSupported() !== mac) throw Error('Notification support');
         if (!mac && (!app.requestSingleInstanceLock() || !app.hasSingleInstanceLock() || app.releaseSingleInstanceLock() || app.hasSingleInstanceLock())) throw Error('Local lock');
+        return 'ok'; } catch (error) { return testPlatform + ': ' + error; }
       })();
     "#,"platform").unwrap();
+    assert_eq!(result, "ok");
     let dispatch = platform.native_dispatch();
     assert_eq!(
       dispatch
-        .contains("\"dialog.showErrorBox\" => (\"dialog.message\", Some(\"dialog.showErrorBox\"))"),
+        .contains("\"powerMonitor.getSystemIdleState\" => (\"power.idle\", Some(\"powerMonitor.getSystemIdleState\"))"),
       target != "macos"
     );
     let window = platform.javascript(include_str!("../../js/bootstrap.js"));
     assert!(!window.contains("__platform"));
+    assert!(!window.contains("'setProgressBar'") && !window.contains("'flashFrame'"));
   }
 }

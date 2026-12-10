@@ -20,11 +20,11 @@
   app.releaseSingleInstanceLock();
   check(!app.hasSingleInstanceLock() && !app.setAsDefaultProtocolClient('item9'), 'Release and protocol client');
   throws(() => safeStorage.decryptString(1), 'Expected encrypted bytes');
-  throws(() => dialog.showMessageBoxSync({}), message('dialog.showMessageBoxSync'));
-  throws(() => dialog.showErrorBox('test', 'error'), message('dialog.showErrorBox'));
-  const promise = dialog.showMessageBox({});
-  check(promise instanceof Promise, 'Expected a promise');
-  check(await promise.then(() => false, error => error instanceof Error && error.message === message('dialog.showMessageBox')), 'Message box rejection');
+  check(dialog.showMessageBoxSync({ buttons: ['OK', 'No'] }) === 1, 'Canceled message box');
+  const promise = dialog.showMessageBox({ cancelId: 2 });
+  check(promise instanceof Promise && (await promise).response === 2, 'Canceled async message box');
+  win.setProgressBar(0.5);
+  win.flashFrame(true);
   const notification = new Notification({ title: 'test' });
   let failed = false;
   const failure = new Promise(resolve => notification.once('failed', (_, error) => { failed = true; resolve(error); }));
@@ -39,8 +39,8 @@
     try { __omapp.utilityProcess.fork('probe.js'); } catch (error) { failure = error; }
     check(failure?.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' && failure.message === message('utilityProcess.fork'), 'Utility process error');
     throws(() => win.setOpacity(0.5), message('BrowserWindow.setOpacity'));
-    throws(() => __omapp.clipboard.readRTF(), message('clipboard.readRTF'));
-    throws(() => __omapp.clipboard.writeText('test'), message('clipboard.writeText'));
+    __omapp.clipboard.writeText('test');
+    check(__omapp.clipboard.readRTF() === '', 'Empty clipboard');
   } else {
     win.setOpacity(0.5);
     check(win.getOpacity() === 1, 'Linux opacity');

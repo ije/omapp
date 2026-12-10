@@ -48,20 +48,20 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 <!-- electron-platform -->
 | API | Members | macOS | Windows | Linux |
 |---|---|---|---|---|
-| `BrowserWindow` | `setSkipTaskbar`, `setIcon`, `removeMenu` | No effect | Throws | Throws |
-| `BrowserWindow` | `setVibrancy` | Supported | No effect | No effect |
+| `BrowserWindow` | `setSkipTaskbar`, `setIcon`, `removeMenu` | No effect | No effect | No effect |
+| `BrowserWindow` | `flashFrame`, `setProgressBar`, `setVibrancy` | Supported | No effect | No effect |
 | `BrowserWindow` | `setVisibleOnAllWorkspaces` | Supported | No effect | Throws |
 | `BrowserWindow` | `isVisibleOnAllWorkspaces` | Supported | Returns false | Supported |
-| `BrowserWindow` | `setContentProtection` | Supported | Supported | No effect |
+| `BrowserWindow` | `center`, `hide`, `setMinimumSize`, `setResizable`, `setContentProtection` | Supported | Supported | No effect |
 | `BrowserWindow` | `getOpacity` | Supported | Supported | Returns 1 |
 | `BrowserWindow` | `isContentProtected` | Supported | Supported | Returns false |
 | `BrowserWindow` | `setBounds`, `setContentBounds`, `setPosition` | Supported | Supported | Same position only |
-| `BrowserWindow` | `center`, `unmaximize`, `showInactive`, `moveTop`, `hide`, `blur`, `setMinimumSize`, `setMaximumSize`, `setResizable`, `setMovable`, `setMinimizable`, `setMaximizable`, `setClosable`, `setAlwaysOnTop` | Supported | Supported | Throws |
-| `BrowserWindow` | `setHasShadow`, `setIgnoreMouseEvents`, `setFocusable`, `setAspectRatio`, `flashFrame`, `setProgressBar` | Supported | Throws | Throws |
+| `BrowserWindow` | `unmaximize`, `showInactive`, `moveTop`, `blur`, `setMaximumSize`, `setMovable`, `setMinimizable`, `setMaximizable`, `setClosable`, `setAlwaysOnTop` | Supported | Supported | Throws |
+| `BrowserWindow` | `setHasShadow`, `setIgnoreMouseEvents`, `setFocusable`, `setAspectRatio` | Supported | Throws | Throws |
 | `BrowserWindow` | `setOpacity` | Supported | Throws | Validates opacity only |
-| `BrowserWindow` | `setMenu` | Validates menu only | Throws | Throws |
+| `BrowserWindow` | `setMenu` | Validates menu only | Validates menu only | Validates menu only |
+| `Menu` | `popup` | Supported | No effect | No effect |
 | `Menu` | `setApplicationMenu` | Supported | Process-local | Process-local |
-| `Menu` | `popup` | Supported | Throws | Throws |
 | `Notification` | `show` | Supported | Emits `failed` | Emits `failed` |
 | `Notification` | `close` | Supported | No active registration | No active registration |
 | `Notification` | `isSupported` | Supported | Returns false | Returns false |
@@ -71,26 +71,33 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `app` | `getFileIcon` | Supported | Empty image | Empty image |
 | `app` | `activate`, `open-url`, `open-file`, `second-instance` | Supported | Event does not fire | Event does not fire |
 | `app` | `getLocale`, `getSystemLocale`, `getPreferredSystemLanguages`, `getLocaleCountryCode` | Supported | Host locale | Host locale |
+| `app` | `showAboutPanel`, `setAboutPanelOptions`, `setLoginItemSettings` | Supported | No effect | No effect |
 | `app` | `requestSingleInstanceLock`, `releaseSingleInstanceLock`, `hasSingleInstanceLock` | Supported | Process-local | Process-local |
+| `app` | `getLoginItemSettings` | Supported | Returns `openAtLogin: false` | Returns `openAtLogin: false` |
 | `app` | `setAsDefaultProtocolClient`, `isDefaultProtocolClient` | Supported | Returns false | Returns false |
-| `app` | `showAboutPanel`, `setAboutPanelOptions`, `getLoginItemSettings`, `setLoginItemSettings` | Supported | Throws | Throws |
 | `app.dock` | `bounce`, `cancelBounce`, `downloadFinished`, `setIcon` | Supported | Absent | Absent |
-| `clipboard` | `readText`, `readHTML`, `readRTF`, `readImage`, `readBuffer`, `write`, `writeText`, `writeHTML`, `writeRTF`, `writeImage`, `writeBuffer`, `availableFormats`, `has`, `clear` | Supported | Throws | Supported |
-| `dialog` | `showMessageBox` | Supported | Rejects promise | Rejects promise |
+| `clipboard` | `write`, `writeText`, `writeHTML`, `writeRTF`, `writeImage`, `writeBuffer`, `clear` | Supported | No effect | Supported |
+| `clipboard` | `readText`, `readHTML`, `readRTF`, `readImage`, `readBuffer`, `availableFormats` | Supported | Returns empty | Supported |
+| `clipboard` | `has` | Supported | Returns false | Supported |
+| `dialog` | `showMessageBox`, `showMessageBoxSync` | Supported | Answers as canceled | Answers as canceled |
+| `dialog` | `showErrorBox` | Supported | Prints to stderr | Prints to stderr |
 | `dialog` | `showOpenDialog`, `showSaveDialog` | Supported | Rejects promise | Supported |
 | `dialog` | `showOpenDialogSync`, `showSaveDialogSync` | Supported | Throws | Supported |
-| `dialog` | `showMessageBoxSync`, `showErrorBox` | Supported | Throws | Throws |
 | `globalShortcut` | `unregister`, `unregisterAll` | Supported | No active registration | No active registration |
-| `globalShortcut` | `register`, `registerAll` | Supported | Throws | Throws |
+| `globalShortcut` | `registerAll` | Supported | No effect | No effect |
+| `globalShortcut` | `register` | Supported | Returns false | Returns false |
 | `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Local theme defaults | Supported |
 | `net` | `isOnline`, `online` | Supported | Returns true | Supported |
-| `powerMonitor` | `on`, `addListener`, `prependListener`, `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState`, `isOnBatteryPower` | Supported | Throws | Throws |
-| `powerSaveBlocker` | `stop` | Supported | No active registration | No active registration |
-| `powerSaveBlocker` | `start` | Supported | Throws | Throws |
+| `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Event does not fire |
+| `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState`, `isOnBatteryPower` | Supported | Throws | Throws |
+| `powerSaveBlocker` | `start`, `stop` | Supported | No effect | No effect |
 | `safeStorage` | `isEncryptionAvailable`, `encryptString`, `decryptString` | Supported | Throws | Throws |
-| `screen` | `getAllDisplays`, `getPrimaryDisplay`, `getDisplayNearestPoint`, `getDisplayMatching`, `on`, `addListener`, `prependListener`, `getCursorScreenPoint` | Supported | Throws | Throws |
+| `screen` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Event does not fire |
+| `screen` | `getAllDisplays`, `getPrimaryDisplay`, `getDisplayNearestPoint`, `getDisplayMatching` | Supported | One 1920×1080 display | One 1920×1080 display |
+| `screen` | `getCursorScreenPoint` | Supported | Returns (0, 0) | Returns (0, 0) |
 | `session` | `clearStorageData`, `clearCache`, `cookies.get`, `cookies.remove` | Supported | Empty until first view¹ | Empty until first view¹ |
-| `shell` | `openExternal`, `openPath` | Supported | Rejects promise | Supported |
+| `shell` | `openExternal` | Supported | No effect | Supported |
+| `shell` | `openPath` | Supported | Rejects promise | Supported |
 | `shell` | `showItemInFolder` | Supported | Throws | Supported |
 | `systemPreferences` | `askForMediaAccess`, `promptTouchID` | Supported | Rejects promise | Rejects promise |
 | `systemPreferences` | `getAccentColor`, `getColor`, `getSystemColor`, `getEffectiveAppearance`, `effectiveAppearance`, `getMediaAccessStatus`, `canPromptTouchID`, `isTrustedAccessibilityClient`, `getUserDefault`, `setUserDefault`, `removeUserDefault`, `registerDefaults`, `isSwipeTrackingFromScrollEventsEnabled`, `getAnimationSettings` | Supported | Throws | Throws |
