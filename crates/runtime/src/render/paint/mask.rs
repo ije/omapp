@@ -269,6 +269,7 @@ pub(crate) fn whole(outline: &[css::value::shape::Op], size: [f32; 2]) -> bool {
       .any(|op| matches!(op, css::value::shape::Op::Cubic(..)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mask_svg<'a>(
   style: &'a css::properties::Style,
   units: css::value::units::Lengths,

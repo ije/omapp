@@ -1700,24 +1700,22 @@ fn web_fonts_of_a_page_stay_out_of_the_svg_text_of_others() {
   );
   let svg = "<svg width=300 height=60><text id=web x=0 y=20 font-family=Webby font-size=20>AAAA</text>\
              <text id=none x=0 y=50 font-family=Nothing font-size=20>AAAA</text></svg>";
-  let main = format!(
-    r#"
-      const widths = async (window) => {{
+  let main = r#"
+      const widths = async (window) => {
         for (let n = 0; n < 3; n++) await window.webContents.capturePage();
         return window.webContents.executeJavaScript("['web', 'none'].map(id => Math.round(document.getElementById(id).getBBox().width)).join()");
-      }};
+      };
       await load('fonts.html');
       await new Promise(resolve => setTimeout(resolve, 200));
       const [web, none] = (await widths(win)).split(',');
       if (web === none) fail('the page does not use its font: ' + web);
-      const other = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
+      const other = new BrowserWindow({ width: 400, height: 300, show: false, focusable: false });
       await other.loadFile('omapp:///plain.html');
       const [otherWeb, otherNone] = (await widths(other)).split(',');
       if (otherWeb !== otherNone) fail('another page sees the font: ' + otherWeb + ' ' + otherNone);
-    "#
-  );
+    "#;
   run_hidden(
-    &main,
+    main,
     &[
       (
         "fonts.html",
