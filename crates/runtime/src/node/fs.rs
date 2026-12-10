@@ -204,6 +204,17 @@ impl Files {
     Err(super::bad_file().into())
   }
 
+  // The descriptor of a handle, an inherited descriptor, or -1.
+  #[cfg(unix)]
+  pub(crate) fn raw(&self, id: u64) -> i32 {
+    use std::os::fd::AsRawFd;
+    match self.0.lock().unwrap().get(&id) {
+      Some(file) => file.as_raw_fd(),
+      None if id <= 2 || inherited(id) => id as i32,
+      None => -1,
+    }
+  }
+
   pub(crate) fn read_into(
     &self,
     id: &Value,

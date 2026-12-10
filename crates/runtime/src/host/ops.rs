@@ -377,7 +377,20 @@ pub(super) fn dispatch(
     let mut node = node.try_borrow_mut().context("Node is busy")?;
     return match service {
       "pty" => node.pty.call(op, values),
-      "child" => node.children.call(op, values),
+      "child" => {
+        // Descriptors of `fs` are handles of this context. The child gets the files behind them.
+        #[cfg(unix)]
+        if matches!(op, "spawn" | "sync")
+          && let Some(stdio) = args[2]["stdio"].as_array_mut()
+        {
+          for fd in stdio {
+            if let Some(id) = fd.as_u64() {
+              *fd = node.files.raw(id).into();
+            }
+          }
+        }
+        node.children.call(op, &args)
+      }
       _ => node.call(op, &mut args),
     };
   }

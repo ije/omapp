@@ -536,6 +536,76 @@ fn detached_children_get_signals_alone_and_are_reaped() {
   }
 }
 
+#[cfg(unix)]
+#[test]
+fn descriptors_and_streams_reach_any_stdio_index() {
+  run(
+    r#"
+        const { spawn, spawnSync } = __omapp.child_process, { once } = __omapp.events, fs = __omapp.fs;
+        const dir = fs.mkdtempSync(__omapp.os.tmpdir() + '/omapp-stdio-'), file = dir + '/out.txt', fd = fs.openSync(file, 'w');
+        const result = spawnSync('/bin/sh', ['-c', 'echo three >&3; echo one'], { stdio: ['ignore', fd, 'inherit', fd] });
+        if (result.status !== 0 || fs.readFileSync(file, 'utf8') !== 'three\none\n') throw Error('fd at 1 and 3: ' + fs.readFileSync(file, 'utf8'));
+        const stream = fs.createWriteStream(dir + '/stream.txt');
+        await once(stream, 'open');
+        const child = spawn('/bin/sh', ['-c', 'echo four >&4'], { stdio: ['ignore', 'ignore', 'ignore', 'ignore', stream] });
+        await once(child, 'close');
+        if (fs.readFileSync(dir + '/stream.txt', 'utf8') !== 'four\n' || child.stdio.length !== 5 || child.stdio[4] !== null) throw Error('stream at 4');
+        const [error] = await once(spawn('/bin/true', [], { stdio: ['ignore', 'ignore', 'ignore', 999] }), 'error');
+        if (error.code !== 'EBADF') throw Error('bad descriptor: ' + error.code);
+        fs.closeSync(fd); stream.destroy(); fs.rmSync(dir, { recursive: true });
+    "#,
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn inherit_above_2_gives_the_same_descriptor() {
+  let path = std::env::temp_dir().join(format!("omapp-inherit-{}.txt", std::process::id()));
+  let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+  let fd = unsafe {
+    libc::open(
+      name.as_ptr(),
+      libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+      0o600,
+    )
+  };
+  assert!(fd > 2);
+  run(&format!(
+    "const stdio = Array({fd}).fill('ignore').concat('inherit'), child = __omapp.child_process.spawn('/bin/sh', ['-c', 'echo inherited >/dev/fd/{fd}'], {{ stdio }}); await __omapp.events.once(child, 'close');"
+  ));
+  unsafe { libc::close(fd) };
+  assert_eq!(std::fs::read_to_string(&path).unwrap(), "inherited\n");
+  std::fs::remove_file(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn detached_children_lead_a_new_session() {
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  let pid: libc::pid_t = engine
+    .eval(
+      "globalThis.detached = __omapp.child_process.spawn('/bin/sleep', ['5'], { stdio: 'ignore', detached: true }); detached.pid",
+      "session",
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while unsafe { libc::getsid(pid) } != pid {
+    assert!(
+      Instant::now() < deadline,
+      "The detached child is not a session leader"
+    );
+    std::thread::sleep(Duration::from_millis(5));
+  }
+  engine.eval("detached.kill('SIGKILL')", "kill").unwrap();
+}
+
 // A failure kills the process by SIGPIPE, so the test runs in a child.
 #[cfg(unix)]
 #[test]

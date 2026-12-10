@@ -103,9 +103,9 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
   const stdioOf = (stdio, index) => {
     if (stdio == null || stdio === 'overlapped') return index < 3 ? 'pipe' : 'ignore';
     if (stdio === 'ipc') return index < 3 ? null : 'pipe';
-    if (stdio === 'pipe' || stdio === 'ignore' || stdio === 'inherit') return index < 3 || stdio !== 'inherit' ? stdio : null;
-    const fd = typeof stdio === 'number' ? stdio : typeof stdio?.fd === 'number' && typeof stdio.on === 'function' ? stdio.fd : -1;
-    return index < 3 && fd >= 0 && fd <= 2 ? fd : null;
+    if (stdio === 'pipe' || stdio === 'ignore') return stdio;
+    const fd = stdio === 'inherit' ? index : typeof stdio === 'number' ? stdio : typeof stdio?.fd === 'number' ? stdio.fd : -1;
+    return Number.isInteger(fd) && fd >= 0 && (index < 3 || process.platform !== 'win32') ? fd : null;
   };
   const utilityFork = __platformAvailable('utilityProcess.fork') ? null : Symbol();
   const config = (options, sync) => {

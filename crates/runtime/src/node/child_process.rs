@@ -430,19 +430,38 @@ impl Process {
     let command = args[0].as_str().context("Expected command")?;
     let arguments: Vec<String> = serde_json::from_value(args[1].clone())?;
     let options = &args[2];
+    let wake = Waker::current();
     let mut builder = Command::new(command);
     #[cfg(unix)]
     let mut builder_ends = Vec::new();
     builder.args(&arguments);
+    // As in Node.js: a new session on Unix, and no console and a new process group on Windows.
     #[cfg(unix)]
     if options["detached"] == true {
       use std::os::unix::process::CommandExt;
-      builder.process_group(0);
+      unsafe {
+        builder.pre_exec(|| {
+          if libc::setsid() < 0 {
+            return Err(io::Error::last_os_error());
+          }
+          Ok(())
+        });
+      }
     }
     #[cfg(windows)]
-    if options["windowsHide"] == true {
+    {
       use std::os::windows::process::CommandExt;
-      builder.creation_flags(0x08000000);
+      let hide = if options["windowsHide"] == true {
+        0x08000000
+      } else {
+        0
+      };
+      let detach = if options["detached"] == true {
+        0x00000008 | 0x00000200
+      } else {
+        0
+      };
+      builder.creation_flags(hide | detach);
     }
     if let Some(cwd) = options["cwd"].as_str() {
       builder.current_dir(cwd);
@@ -488,7 +507,21 @@ impl Process {
         Value::String(kind) if kind == "ignore" => Stdio::null(),
         Value::String(kind) if kind == "inherit" => Stdio::inherit(),
         fd if fd.as_u64() == Some(index as u64) => Stdio::inherit(),
+        #[cfg(unix)]
+        Value::Number(fd) => {
+          use std::os::fd::{FromRawFd, OwnedFd};
+          let fd = i32::try_from(fd.as_i64().context("Expected a file descriptor")?)?;
+          let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+          if copy < 0 {
+            let error = io::Error::last_os_error();
+            wake.wake();
+            return Ok(Err(error));
+          }
+          Stdio::from(unsafe { OwnedFd::from_raw_fd(copy) })
+        }
+        #[cfg(windows)]
         fd if fd == 1 => Stdio::from(io::stdout()),
+        #[cfg(windows)]
         fd if fd == 2 => Stdio::from(io::stderr()),
         _ => bail!("Unsupported stdio option"),
       };
@@ -515,7 +548,17 @@ impl Process {
         .enumerate()
         .skip(3)
       {
-        if kind == "pipe" {
+        // A number is a descriptor of this process that the child gets at this index.
+        if let Some(fd) = kind.as_i64() {
+          let raised =
+            unsafe { libc::fcntl(i32::try_from(fd)?, libc::F_DUPFD_CLOEXEC, 64 + index as i32) };
+          if raised < 0 {
+            let error = io::Error::last_os_error();
+            wake.wake();
+            return Ok(Err(error));
+          }
+          ends.push((index as i32, unsafe { OwnedFd::from_raw_fd(raised) }));
+        } else if kind == "pipe" {
           let (parent, child) = UnixStream::pair()?;
           let raised =
             unsafe { libc::fcntl(child.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 64 + index as i32) };
@@ -550,7 +593,6 @@ impl Process {
         builder_ends = ends;
       }
     }
-    let wake = Waker::current();
     let mut child = match builder.spawn() {
       Ok(child) => child,
       Err(error) => {
