@@ -895,7 +895,6 @@ impl Desktop {
       for view in app.views.values() {
         if let Some(data) = view.data.upgrade() {
           let frames = data.frames.borrow();
-          let active = !frames.is_empty();
           let events = frames
             .iter()
             .flat_map(|(&node, frame)| {
@@ -907,9 +906,6 @@ impl Desktop {
             })
             .collect::<Vec<_>>();
           drop(frames);
-          if active && cfg!(target_os = "linux") {
-            delay = delay.min(16);
-          }
           for (node, event) in events {
             if let Some(renderer) = &view.renderer
               && let Err(error) = view::scripted(cx, None, || {
