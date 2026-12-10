@@ -990,7 +990,6 @@ node string_decoder.StringDecoder# text
 node sys convertProcessSignalToExitCode
 node sys debounce
 node sys diff
-node sys getCallSites
 node sys isArray
 node sys isPartialDeepStrictEqual
 node sys markPromiseAsHandled
@@ -1155,7 +1154,6 @@ node url resolveObject
 node util convertProcessSignalToExitCode
 node util debounce
 node util diff
-node util getCallSites
 node util isArray
 node util isPartialDeepStrictEqual
 node util markPromiseAsHandled
