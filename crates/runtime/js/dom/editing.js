@@ -1,6 +1,16 @@
 // An input method composes `text` over `start..end`. It began at `at`, where it replaced `removed`.
 const marked = () => composition && [composition.start, composition.end];
-internal.__omappEditing = () =>
+// With a range, `text` is only that part of the text, and `length` is the length of all of it, so an input method
+// query does not copy a large document.
+internal.__omappEditing = (from, to) => {
+  const state = editing();
+  if (state && from != null) {
+    state.length = state.text.length;
+    state.text = state.text.slice(from, to);
+  }
+  return state;
+};
+const editing = () =>
   terminalOf(active)
     ? {
         id: active._id,

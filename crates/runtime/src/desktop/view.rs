@@ -137,10 +137,15 @@ impl Input {
       .clone()
   }
 
-  fn editing(&self) -> Option<serde_json::Value> {
+  // Only the text in `range`, when it is set.
+  fn editing(&self, range: Option<Range<usize>>) -> Option<serde_json::Value> {
+    let range = range.map_or_else(Vec::new, |range| {
+      vec![range.start.to_string(), range.end.to_string()]
+    });
+    let range: Vec<&str> = range.iter().map(String::as_str).collect();
     self
       .renderer()?
-      .call_value("__omappEditing", &[])
+      .call_value("__omappEditing", &range)
       .ok()
       .filter(|value| !value.is_null())
   }
@@ -1009,16 +1014,14 @@ impl renderer::View for PageView {
     _: &mut Window,
     _: &mut App,
   ) -> Option<String> {
-    let state = self.input.editing()?;
-    let text: Vec<_> = state["text"].as_str()?.encode_utf16().collect();
-    let end = range.end.min(text.len());
-    let range = range.start.min(end)..end;
-    *actual = Some(range.clone());
-    Some(String::from_utf16_lossy(&text[range]))
+    let state = self.input.editing(Some(range.clone()))?;
+    let end = range.end.min(state["length"].as_u64()? as usize);
+    *actual = Some(range.start.min(end)..end);
+    Some(state["text"].as_str()?.to_owned())
   }
 
   fn selection(&mut self, _: &mut Window, _: &mut App) -> Option<Utf16Selection> {
-    let state = self.input.editing()?;
+    let state = self.input.editing(Some(0..0))?;
     let start = state["start"].as_u64()? as usize;
     let end = state["end"].as_u64()? as usize;
     Some(Utf16Selection {
@@ -1028,13 +1031,13 @@ impl renderer::View for PageView {
   }
 
   fn composition(&mut self, _: &mut Window, _: &mut App) -> Option<Range<usize>> {
-    let state = self.input.editing()?;
+    let state = self.input.editing(Some(0..0))?;
     Some(state["marked"][0].as_u64()? as usize..state["marked"][1].as_u64()? as usize)
       .filter(|range| range.start <= range.end)
   }
 
   fn end_composition(&mut self, window: &mut Window, cx: &mut App) {
-    if let Some(state) = self.input.editing()
+    if let Some(state) = self.input.editing(None)
       && let (Some(start), Some(end), Some(text)) = (
         state["marked"][0].as_u64(),
         state["marked"][1].as_u64(),
@@ -1077,7 +1080,8 @@ impl renderer::View for PageView {
     window: &mut Window,
     cx: &mut App,
   ) -> Option<Rect<Pixels>> {
-    let state = self.input.editing()?;
+    // A password needs the text before the range.
+    let state = self.input.editing(Some(0..range.end))?;
     // The IME asks right after an edit, before the next frame lays out the new text, so reflow first.
     scripted(cx, Some(window), || reflow(self.input.id));
     let id = state["id"].as_u64()? as usize;
@@ -1140,7 +1144,7 @@ impl renderer::View for PageView {
   }
 
   fn index_at(&mut self, point: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {
-    let state = self.input.editing()?;
+    let state = self.input.editing(None)?;
     let id = state["id"].as_u64()? as usize;
     let store = self.page.store.borrow();
     let dom = store.page_state(self.input.id)?;

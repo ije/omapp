@@ -137,6 +137,8 @@ globalThis.editorResult = 'pending';
   assert(keys.at(-1).isComposing && editor.textContent === 'A中B', 'Composition keydown bypasses editing defaults');
   __omappInput('文', 1, 2);
   assert(editor.textContent === 'A文B' && __omappEditing().marked === null, 'Composition commit');
+  const part = __omappEditing(1, 2);
+  assert(part.text === '文' && part.length === 3 && part.start === __omappEditing().start, 'An input method query gets only its range of the text');
   assert(composition.map(event => event[0]).join() === 'compositionstart,compositionupdate,beforeinput,input,compositionupdate,beforeinput,input,compositionend', 'Composition event order');
   compositionController.abort();
   assert(__omappDispatch('keydown', [], { nativeKey: 'z', ...primary }) === false && editor.textContent === 'AB', 'Undo removes the committed composition');
