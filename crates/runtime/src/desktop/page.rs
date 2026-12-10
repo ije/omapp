@@ -327,6 +327,10 @@ impl Desktop {
       // Preload scripts see the page URL, like page scripts.
       host.store.borrow_mut().state(id).base = url::Url::parse(&location).ok();
     }
+    let event = serde_json::json!({"request":request,"url":location});
+    self
+      .link
+      .event("committed", id, Some(event.clone()), "omapp:committed");
     let view = self.views.get_mut(&id).context("Window is closed")?;
     view.focused = true;
     if let (Some(handle), Some(cx)) = (view.handle, cx.as_deref_mut()) {
@@ -444,7 +448,6 @@ impl Desktop {
     if let (Some(handle), Some(cx)) = (view.handle, cx) {
       cx.refresh_window(handle);
     }
-    let event = serde_json::json!({"request":request,"url":location});
     self.link.event("loaded", id, Some(event), "omapp:loaded");
     Ok(())
   }

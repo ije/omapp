@@ -133,7 +133,13 @@ impl Main {
     *self.spawner.borrow_mut() = Some(spawner);
   }
 
-  pub(crate) fn ready(&self) -> Result<()> {
+  // As in Electron, `will-finish-launching` runs with its microtasks first, then the files and URLs of the launch
+  // open, then `ready` comes.
+  pub(crate) fn ready(&self, launch: impl FnOnce()) -> Result<()> {
+    if self.engine.is_some() {
+      self.eval("__omappEvent('will-finish-launching')", "omapp:ready")?;
+    }
+    launch();
     if self.engine.is_some() {
       self.eval("__omappEvent('ready')", "omapp:ready")?;
     }

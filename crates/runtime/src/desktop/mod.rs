@@ -1093,7 +1093,7 @@ impl Desktop {
 
   pub fn check(mut self) -> Result<i32> {
     let main = self.main.clone().context("Missing the main side")?;
-    main.ready()?;
+    main.ready(|| {})?;
     self.pump(None, None)?;
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
@@ -1201,21 +1201,6 @@ impl Desktop {
         }
         quit
       });
-      let opened = main.clone();
-      renderer::native::on_open_urls(move |list| {
-        for url in list {
-          let (name, data) = match url::Url::parse(&url)
-            .ok()
-            .filter(|url| url.scheme() == "file")
-            .and_then(|url| url.to_file_path().ok())
-          {
-            Some(path) => ("open-file", serde_json::json!(path)),
-            None => ("open-url", serde_json::json!(url)),
-          };
-          opened.event(name, data, "omapp:open");
-        }
-        opened.drive();
-      });
       let relaunch = main.clone();
       let exit = link.clone();
       renderer::native::on_quit(move || {
@@ -1231,7 +1216,23 @@ impl Desktop {
       }));
       #[cfg(not(windows))]
       crate::native::observe();
-      if let Err(error) = main.ready() {
+      let opened = main.clone();
+      if let Err(error) = main.ready(|| {
+        renderer::native::on_open_urls(move |list| {
+          for url in list {
+            let (name, data) = match url::Url::parse(&url)
+              .ok()
+              .filter(|url| url.scheme() == "file")
+              .and_then(|url| url.to_file_path().ok())
+            {
+              Some(path) => ("open-file", serde_json::json!(path)),
+              None => ("open-url", serde_json::json!(url)),
+            };
+            opened.event(name, data, "omapp:open");
+          }
+          opened.drive();
+        })
+      }) {
         eprintln!("omapp: {error}");
         link.fail();
       }

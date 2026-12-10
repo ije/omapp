@@ -593,6 +593,12 @@ pub(super) fn dispatch(
       serde_json::json!({"op":"window","args":["composition",id]}),
     );
     Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.inPage") = (role, op) {
+    let url = values[0].as_str().context("Expected a URL")?;
+    if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
+      link.event("in-page", id, Some(url.into()), "omapp:in-page");
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.filePicker") = (role, op) {
     let picker = &values[0];
     anyhow::ensure!(

@@ -131,8 +131,8 @@ fn loads_return_promises_and_failures_never_quit() {
         globalThis.log = [];
         __omapp.app.whenReady().then(() => {
             globalThis.win = new __omapp.BrowserWindow();
-            for (const name of ['did-start-loading', 'did-navigate', 'dom-ready', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'destroyed'])
-                win.webContents.on(name, (event, ...args) => log.push(name + (name === 'did-fail-load' || name === 'did-navigate' ? ':' + args.slice(0, 3).join(' ') : '')));
+            for (const name of ['did-start-loading', 'did-start-navigation', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'did-navigate-in-page', 'destroyed'])
+                win.webContents.on(name, (event, ...args) => log.push(name + (/fail|navigat/.test(name) ? ':' + args.slice(0, 3).join(' ') : '')));
             win.loadFile('missing.html').then(() => log.push('resolved'), error => log.push('rejected:' + [error.message, error.code, error.errno].join(' ')));
         });
     "#;
@@ -144,21 +144,36 @@ fn loads_return_promises_and_failures_never_quit() {
   assert_eq!(
     eval(&desktop, "log.join('|')"),
     format!(
-      "did-fail-load:-6 ERR_FILE_NOT_FOUND {missing}|did-stop-loading|rejected:ERR_FILE_NOT_FOUND (-6) loading '{missing}' ERR_FILE_NOT_FOUND -6"
+      "did-start-loading|did-start-navigation:{missing} false true|did-fail-load:-6 ERR_FILE_NOT_FOUND {missing}|did-stop-loading|rejected:ERR_FILE_NOT_FOUND (-6) loading '{missing}' ERR_FILE_NOT_FOUND -6"
     )
   );
+  // The order of Electron 45 for `loadURL()` two times, then `history.replaceState()`:
+  // did-start-loading, did-start-navigation (first), did-start-navigation (second), ERR_ABORTED of the first,
+  // did-navigate, dom-ready, did-frame-finish-load, did-finish-load, resolved, did-stop-loading,
+  // did-start-loading, did-start-navigation (same document), did-navigate-in-page, did-stop-loading.
   eval(
     &desktop,
     "log.length = 0; win.load('<p>first</p>').catch(error => log.push(error.code)); win.load('<title>T</title><p>second</p>').then(() => log.push('resolved:' + win.webContents.getURL() + ':' + win.webContents.isLoading()))",
   );
   assert_eq!(
     eval(&desktop, "log.join('|')+':'+win.webContents.isLoading()"),
-    "ERR_ABORTED:true"
+    "did-start-loading|did-start-navigation:omapp://app/ false true|did-start-navigation:omapp://app/ false true|ERR_ABORTED:true"
   );
+  eval(&desktop, "log.length = 0");
+  desktop.pump(None, None).unwrap();
+  desktop.views[&1]
+    .renderer
+    .as_ref()
+    .unwrap()
+    .eval("history.replaceState(null, '', '#r')", "test")
+    .unwrap();
   desktop.pump(None, None).unwrap();
   assert_eq!(
-    eval(&desktop, "log.slice(1).join('|')"),
-    "did-start-loading|did-navigate:omapp://app/ -1 |dom-ready|did-finish-load|did-stop-loading|did-start-loading|did-navigate:omapp://app/ -1 |dom-ready|did-finish-load|did-stop-loading|resolved:omapp://app/:false"
+    eval(&desktop, "log.join('|')"),
+    format!(
+      "did-navigate:omapp://app/ 200 OK|dom-ready|did-frame-finish-load|did-finish-load|resolved:omapp://app/:false|did-stop-loading|did-start-loading|did-start-navigation:omapp://app/#r true true|did-navigate-in-page:omapp://app/#r true {}|did-stop-loading",
+      std::process::id()
+    )
   );
   eval(
     &desktop,
@@ -470,8 +485,27 @@ fn app_lifecycle_follows_electron() {
     ),
   )]);
   let mut desktop = Desktop::new(&files).unwrap();
-  desktop.js().eval("__omappEvent('ready')", "test").unwrap();
-  desktop.js().eval("__omappEvent('state',1,{frame:[0,0,800,600],content:[0,28,800,572],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false});__omappEvent('activate',0,true);__omappEvent('open-url',0,'myapp://x');__omappEvent('open-file',0,'/tmp/a');__omappEvent('before-quit')", "test").unwrap();
+  // Electron 45 runs the microtasks of `will-finish-launching` before `ready`.
+  desktop
+    .js()
+    .eval("__omapp.app.on('will-finish-launching',()=>{queueMicrotask(()=>log.push('micro'))})", "test")
+    .unwrap();
+  desktop
+    .main
+    .as_ref()
+    .unwrap()
+    .ready(|| {
+      desktop
+        .js()
+        .eval(
+          "__omappEvent('open-url',0,'myapp://x');__omappEvent('open-file',0,'/tmp/a')",
+          "test",
+        )
+        .unwrap();
+    })
+    .unwrap();
+  desktop.js().tick().unwrap();
+  desktop.js().eval("__omappEvent('state',1,{frame:[0,0,800,600],content:[0,28,800,572],minimized:false,maximized:false,fullscreen:false,visible:true,focused:true,resizing:false});__omappEvent('activate',0,true);__omappEvent('before-quit')", "test").unwrap();
   desktop.pump(None, None).unwrap();
   assert!(!desktop.quit);
   desktop
@@ -486,7 +520,7 @@ fn app_lifecycle_follows_electron() {
   );
   assert_eq!(
     desktop.js().eval("log.join()", "test").unwrap(),
-    "will-finish-launching,ready,web-contents-created,browser-window-created,browser-window-focus,activate:true,open-url:myapp://x,open-file:/tmp/a,before-quit,before-quit,will-quit,quit:0"
+    "will-finish-launching,micro,open-url:myapp://x,open-file:/tmp/a,ready,web-contents-created,browser-window-created,browser-window-focus,activate:true,before-quit,before-quit,will-quit,quit:0"
   );
   for (listener, quits) in [
     ("", true),
@@ -1156,7 +1190,7 @@ fn web_contents_load_until_their_last_load_ends() {
     "win.load('<p>first</p>').catch(()=>{});win.load('<p>second</p>').then(()=>log.push('resolved'))",
   );
   desktop.pump(None, None).unwrap();
-  assert_eq!(eval(&desktop, "log.join('|')"), "true|false|resolved");
+  assert_eq!(eval(&desktop, "log.join('|')"), "resolved|false");
   eval(
     &desktop,
     "win.load('<p>third</p>').catch(()=>{});win.destroy()",

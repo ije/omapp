@@ -648,24 +648,43 @@
       call('window', op, page.win, target, request);
       page.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
       if (op === 'load') page.html = target;
-      return new Promise((resolve, reject) => { page.load = { request, url, resolve, reject }; });
+      const promise = new Promise((resolve, reject) => { page.load = { request, url, resolve, reject }; });
+      this._event('start', { request, url });
+      return promise;
     }
+    // As in Electron: did-start-loading and did-start-navigation, did-navigate when the page commits, then
+    // dom-ready, did-frame-finish-load, did-finish-load and did-stop-loading after its scripts ran.
     _event(name, data) {
       const page = pages.get(this), load = page.load?.request === data?.request ? page.load : null;
       if (name === 'title') { page.title = data; return; }
+      if (name === 'in-page') {
+        page.url = data;
+        this.emit('did-start-loading');
+        this.emit('did-start-navigation', Object.assign(event(), { url: data, isSameDocument: true, isMainFrame: true, frame: this.mainFrame }), data, true, true, info.pid, 1);
+        this.emit('did-navigate-in-page', event(), data, true, info.pid, 1);
+        return this.emit('did-stop-loading');
+      }
+      // A load that a later load replaced has failed with ERR_ABORTED already.
+      if (typeof data.request === 'number' && !load) return;
+      if (page.started !== (data.request ?? data.url)) {
+        if (page.started == null) this.emit('did-start-loading');
+        page.started = data.request ?? data.url;
+        this.emit('did-start-navigation', Object.assign(event(), { url: data.url, isSameDocument: false, isMainFrame: true, frame: this.mainFrame }), data.url, false, true, info.pid, 1);
+      }
+      if (name === 'start') return;
+      if (name === 'committed') { page.url = data.url; return this.emit('did-navigate', event(), data.url, 200, 'OK'); }
+      page.started = null;
       if (load) page.load = null;
       if (name === 'failed') {
         this.emit('did-fail-load', event(), data.code, data.description, data.url, true, info.pid, 1);
         this.emit('did-stop-loading');
         return load?.reject(loadError(data.code, data.description, data.url));
       }
-      page.url = data.url;
-      this.emit('did-start-loading');
-      this.emit('did-navigate', event(), data.url, -1, '');
       this.emit('dom-ready', event());
+      this.emit('did-frame-finish-load', event(), true, info.pid, 1);
       this.emit('did-finish-load', event());
-      this.emit('did-stop-loading');
       load?.resolve();
+      queueMicrotask(() => this.emit('did-stop-loading'));
     }
     loadFile(file, options = {}) {
       let target = String(file);
@@ -1165,7 +1184,8 @@
   };
   const dispatch = (name, id, data) => {
     const win = windows.get(id);
-    if (name === 'ready') { try { app.emit('will-finish-launching'); } catch (error) { hooks.report(error); } ready = true; resolveReady(); app.emit('ready', event(), {}); }
+    if (name === 'will-finish-launching') app.emit(name);
+    else if (name === 'ready') { ready = true; resolveReady(); app.emit('ready', event(), {}); }
     else if (name === 'closed') { if (win) closed(win); }
     else if (name === 'resize') win?.contentView.setBounds({ x: 0, y: 0, ...data });
     else if (name === 'state') {
@@ -1197,7 +1217,7 @@
       win.emit('page-title-updated', updated, data, true);
       if (!updated.defaultPrevented) { states.get(win).title = data; call('window', 'title', id, data); }
     }
-    else if (name === 'loaded' || name === 'failed') { win?.webContents._event(name, data); if (name === 'loaded' && win && !states.get(win).shown) { states.get(win).shown = true; win.emit('ready-to-show'); } }
+    else if (name === 'loaded' || name === 'failed' || name === 'committed' || name === 'in-page') { win?.webContents._event(name, data); if (name === 'loaded' && win && !states.get(win).shown) { states.get(win).shown = true; win.emit('ready-to-show'); } }
     else if (name === 'navigate') {
       if (!win) return;
       const { url } = data, frame = win.webContents.mainFrame, details = Object.assign(event(), { url, isSameDocument: false, isMainFrame: true, frame, initiator: frame });
