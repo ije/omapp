@@ -57,6 +57,7 @@ pub(crate) mod ffi {
       vfs: *const c_char,
     ) -> c_int;
     pub fn sqlite3_close(db: *mut sqlite3) -> c_int;
+    pub fn sqlite3_libversion() -> *const c_char;
     pub fn sqlite3_errmsg(db: *mut sqlite3) -> *const c_char;
     pub fn sqlite3_errstr(code: c_int) -> *const c_char;
     pub fn sqlite3_extended_errcode(db: *mut sqlite3) -> c_int;

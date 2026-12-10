@@ -241,14 +241,15 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       Object.defineProperties(this, { promise: { value: options.promise, enumerable: true }, reason: { value: options.reason, enumerable: true } });
     }
   }
-  const rejections = new WeakMap();
+  // The main process has no global dispatchEvent(), as in Node.js, and a page replaces it with the one of its window.
+  const rejections = new WeakMap(), fire = node ? globalThis.dispatchEvent : event => dispatchEvent(event);
   // JSC calls this when a rejection has no handler after the microtasks, and with `handled` when a rejected promise gets its first handler.
   globalThis.__omappRejection = (promise, reason, handled) => {
     if (handled) {
       const record = rejections.get(promise);
       if (!record) return;
       record.handled = true;
-      if (record.reported) setTimeout(() => dispatchEvent(new PromiseRejectionEvent('rejectionhandled', { promise, reason })), 0);
+      if (record.reported) setTimeout(() => fire(new PromiseRejectionEvent('rejectionhandled', { promise, reason })), 0);
       return;
     }
     const record = { handled: false, reported: false }; rejections.set(promise, record);
@@ -256,7 +257,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       if (record.handled) return;
       record.reported = true;
       const event = new PromiseRejectionEvent('unhandledrejection', { promise, reason, cancelable: true });
-      if (dispatchEvent(event)) console.error('Unhandled promise rejection:', String(reason));
+      if (fire(event)) console.error('Unhandled promise rejection:', String(reason));
     }, 0);
   };
   Object.assign(globalThis, { CompressionStream, DecompressionStream, PromiseRejectionEvent });

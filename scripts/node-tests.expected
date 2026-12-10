@@ -281,7 +281,6 @@ fail test-util-stripvtcontrolcharacters.js
 fail test-util-styletext-hex.js
 fail test-util-styletext.js
 fail test-util-text-decoder.js
-fail test-whatwg-url-custom-global.js
 fail test-whatwg-url-custom-searchparams-append.js
 fail test-whatwg-url-custom-searchparams-constructor.js
 fail test-whatwg-url-custom-searchparams-delete.js
@@ -293,18 +292,15 @@ fail test-whatwg-url-custom-searchparams-has.js
 fail test-whatwg-url-custom-searchparams-inspect.js
 fail test-whatwg-url-custom-searchparams-keys.js
 fail test-whatwg-url-custom-searchparams-set.js
-fail test-whatwg-url-custom-searchparams-sort.js
 fail test-whatwg-url-custom-searchparams-stringifier.js
 fail test-whatwg-url-custom-searchparams-values.js
 fail test-whatwg-url-custom-searchparams.js
-fail test-whatwg-url-custom-setters.js
 fail test-whatwg-url-custom-tostringtag.js
 fail test-whatwg-url-invalidthis.js
 fail test-whatwg-url-properties.js
 fail test-zlib-brotli-dictionary.js
 fail test-zlib-brotli-flush-invalid-kind.js
 fail test-zlib-brotli-flush.js
-fail test-zlib-brotli-from-string.js
 fail test-zlib-brotli-kmaxlength-rangeerror.js
 fail test-zlib-brotli-reset.js
 fail test-zlib-brotli.js

@@ -269,6 +269,12 @@ pub struct JsContext {
   _interrupt: Option<Box<Interrupt>>,
 }
 
+// The main process and Node.js workers get the global names of Node.js v26, and enumerable only where Node.js
+// has them enumerable. Internals stay as hidden names.
+const NODE_GLOBALS: &str = "for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle', 'Worker']) delete globalThis[name];
+const shown = new Set(['global', 'clearImmediate', 'setImmediate', 'clearInterval', 'clearTimeout', 'setInterval', 'setTimeout', 'queueMicrotask', 'structuredClone', 'atob', 'btoa', 'performance', 'fetch', 'crypto', 'navigator', 'sessionStorage']);
+for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) });";
+
 impl JsContext {
   pub fn new(api: Rc<JavaScriptCore>, host: Rc<RefCell<Host>>, role: Role) -> Result<Self> {
     Self::new_interruptible(api, host, role, None)
@@ -446,6 +452,9 @@ impl JsContext {
       "delete globalThis.__omappRejection;delete globalThis.__omappModuleLoader;delete globalThis.__omappInternal",
       "omapp:internal",
     )?;
+    if role == Role::Main {
+      engine.eval(NODE_GLOBALS, "omapp:node-globals")?;
+    }
     Ok(engine)
   }
 

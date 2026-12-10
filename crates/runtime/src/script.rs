@@ -30,7 +30,7 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   }));
   let engine = JsContext::new(JavaScriptCore::load()?, host, Role::Main)?;
   engine.eval(
-    "globalThis.require = globalThis.__omapp.module.createRequire();",
+    "Object.defineProperty(globalThis, 'require', { value: globalThis.__omapp.module.createRequire(), writable: true, configurable: true });",
     "omapp:node",
   )?;
   engine.eval_page(std::str::from_utf8(&source)?, "omapp:node")?;

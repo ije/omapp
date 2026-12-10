@@ -76,7 +76,7 @@ const failed = [], errors = []
 const run = (test, slot) => new Promise(resolve => {
   const child = spawn(omapp, ['run', test.name], {
     cwd: parallel,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_TEST_KNOWN_GLOBALS: '0', TEST_THREAD_ID: String(slot) },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TEST_THREAD_ID: String(slot) },
     stdio: ['ignore', 'pipe', 'pipe']
   })
   let output = ''

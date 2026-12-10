@@ -86,7 +86,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
           if (item.once) node.removeEventListener(event.type, item.callback, item.capture);
           state.passive = item.passive;
           try { if (typeof item.callback === 'function') item.callback.call(node, event); else item.callback.handleEvent(event); }
-          catch (error) { state.threw = true; (globalThis.reportError ?? console.error)(error); }
+          catch (error) { state.threw = true; (globalThis.reportError ?? internal.__omappReportError ?? console.error)(error); }
           state.passive = false;
         }
       };

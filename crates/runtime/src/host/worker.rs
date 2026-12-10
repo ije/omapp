@@ -56,7 +56,7 @@ pub(crate) fn run(mut job: Job) -> Result<()> {
   if job.native {
     engine.eval(
       if node {
-        "globalThis.require = globalThis.__omapp.module.createRequire();"
+        "Object.defineProperty(globalThis, 'require', { value: globalThis.__omapp.module.createRequire(), writable: true, configurable: true });"
       } else {
         "globalThis.require = globalThis.__omapp.module.createRequire(); globalThis.onmessage = null;"
       },
