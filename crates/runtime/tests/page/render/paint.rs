@@ -2021,15 +2021,17 @@ fn scroll_snaps_follow_chrome_in_events_focus_and_bars() {
   let text = run_hidden(
     r#"
         await load('snap.html');
-        const step = async (name, code) => {
+        // `ends` scrolls come to rest in the step, and then its snap events come.
+        const step = async (name, code, ends = 0) => {
             await run(code + ';0');
+            while (await run("log.filter(event => String(event).endsWith('scrollend')).length") < ends) await win.webContents.capturePage();
             for (let i = 0; i < 4; i++) { await win.webContents.capturePage(); await run('new Promise(done => setTimeout(done, 20))'); }
             console.log('SNAP ' + name + ' ' + await run("log.splice(0).join(' ')"));
         };
         await step('load', 'log.length = 0; log.push(gap.scrollLeft, gutter.scrollLeft, gutter.clientWidth)');
-        await step('order', 'b.scrollTop = 85; a.scrollTop = 85; b.scrollTop = 170');
-        await step('anchor', "a.children[0].style.height = '120px'");
-        await step('focus', "b.children[1].firstChild.focus({ preventScroll: true }); b.scrollTop = 0; b.scrollTop = 85; log.push(b.scrollTop)");
+        await step('order', 'b.scrollTop = 85; a.scrollTop = 85; b.scrollTop = 170', 2);
+        await step('anchor', "a.children[0].style.height = '120px'", 1);
+        await step('focus', "b.children[1].firstChild.focus({ preventScroll: true }); b.scrollTop = 0; b.scrollTop = 85; log.push(b.scrollTop)", 1);
         await step('page', 'const d = document.documentElement; scrollTo(9999, 0); log.push(d.clientWidth - innerWidth, d.clientHeight - innerHeight, d.scrollWidth, scrollX + d.clientWidth)');
         "#,
     &[(

@@ -186,7 +186,7 @@ fn inert_subtrees_lose_focus_and_take_no_presses_or_typing() {
       r#"{INPUT}
         await load('inert.html');
         await expect('focus', "$('f').focus(), $('wrap').inert = true, document.activeElement.id", 'f');
-        await frames(150);
+        await until('log.length');
         await expect('fixup', "[document.activeElement.localName, log.join()].join()", 'body,blur:f');
         await input({{ action: 'click', x: 20, y: 15 }});
         await input({{ action: 'type', text: 'x' }});

@@ -372,11 +372,12 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
                 const top = s.scrollTop;
                 // Layout offsets snap to device pixels, and scrollTop doesn't.
                 steps.push([top, ...[at('r1') + top, at('r2') + top, at('f') + top, at('out'), at('pop')].map(Math.round)]);
-                if (top < 120) requestAnimationFrame(step);
+                if (top < 1800) requestAnimationFrame(step);
             };
-            s.scrollTo({ top: 120, behavior: 'smooth' });
+            // A long scroll takes the longest time, 0.7 s, so a loaded machine also draws steps in it.
+            s.scrollTo({ top: 1800, behavior: 'smooth' });
             requestAnimationFrame(step)`);
-        for (let i = 0; i < 200 && await run('s.scrollTop') < 120; i++) await win.webContents.capturePage();
+        while (await run('s.scrollTop') < 1800) await win.webContents.capturePage();
         await win.webContents.capturePage();
         const got = await run('JSON.stringify(steps)');
         const steps = JSON.parse(got);
@@ -388,7 +389,7 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
       "rows.html",
       "<body style='margin:0'>\
        <div id=s style='margin-top:20px;height:100px;overflow:auto'>\
-       <div style='position:relative;height:400px'>\
+       <div style='position:relative;height:2000px'>\
        <i id=r1 style='position:absolute;top:0;width:10px;height:10px;transform:translateY(50px)'></i>\
        <i id=r2 style='position:absolute;top:0;width:10px;height:10px;translate:0 90px'></i>\
        <div style='transform:translateZ(0)'><i id=f style='position:fixed;top:20px;width:10px;height:10px'></i></div>\
@@ -1223,7 +1224,7 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
         await frames(50);
         await step('a scroll to the same place', '');
         await run("c.style.height = '200px'");
-        await frames(100);
+        await until('log.length > 1');
         await step('a layout that clamps the offset', 's80,end80');
         await run("c.style.height = '2000px'; s.scrollHeight; s.scrollTo({{ top: 300, behavior: 'smooth' }})");
         await frames(900);

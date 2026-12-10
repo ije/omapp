@@ -124,6 +124,8 @@ const INPUT: &str = r#"
         await frames(50);
     };
     const expect = async (step, code, value) => { const got = await run(code); if (got !== value) fail(step + ': ' + got + ' instead of ' + value); };
+    // Draws frames until the page code is true, for work that a frame does.
+    const until = async code => { while (!await run(code)) await win.webContents.capturePage(); };
 "#;
 
 fn built<'a>(text: &'a str, step: &str) -> Vec<&'a str> {
