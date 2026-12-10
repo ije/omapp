@@ -656,6 +656,35 @@ fn elliptical_border_radii_keep_both_axes() {
 }
 
 #[test]
+fn shadows_with_no_color_take_the_current_color() {
+  let doc = Document::parse(
+    "<style>div{color:red;box-shadow:1px 2px, inset 0 0 3px blue;filter:drop-shadow(1px 1px) blur(1px)}.b{color:lime}</style><div id=a></div><div id=b class=b></div>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let style = |selector| &computed.values[element(&doc, selector)];
+  assert_eq!(
+    style("#a").get(Prop::BOX_SHADOW),
+    Some("red 1px 2px, inset 0 0 3px blue")
+  );
+  assert_eq!(
+    style("#a").get(Prop::FILTER),
+    Some("drop-shadow(red 1px 1px) blur(1px)")
+  );
+  assert_eq!(
+    style("#b").get(Prop::BOX_SHADOW),
+    Some("lime 1px 2px, inset 0 0 3px blue")
+  );
+}
+
+#[test]
 fn scroll_snap_type_takes_a_keyword_and_a_var() {
   assert_eq!(
     supports("scroll-snap-type", "x var(--tw-scroll-snap-strictness)"),

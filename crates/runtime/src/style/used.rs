@@ -202,6 +202,42 @@ pub(crate) fn resolve_keywords(
     if let Some(value) = value {
       *slot = value.into();
     }
+    // A shadow with no color takes `currentcolor`.
+    let filter = matches!(
+      prop,
+      Prop::FILTER | Prop::WEBKIT_FILTER | Prop::BACKDROP_FILTER | Prop::WEBKIT_BACKDROP_FILTER
+    );
+    if prop == Prop::BOX_SHADOW && &**slot != "none" || filter && slot.contains("drop-shadow(") {
+      let units = Lengths::new(16., 100., 100.);
+      let (separator, parts) = match filter {
+        true => (" ", components(slot, ' ')),
+        false => (", ", components(slot, ',')),
+      };
+      // The shadow of each part that has no color.
+      let colorless: Vec<Option<&str>> = (parts.iter())
+        .map(|&part| {
+          let shadow = match filter {
+            true => part.strip_prefix("drop-shadow(")?.strip_suffix(')')?,
+            false => part,
+          }
+          .trim();
+          (components(shadow, ' ').iter())
+            .all(|part| *part == "inset" || units.math(part, 0., &[]).is_some())
+            .then_some(shadow)
+        })
+        .collect();
+      if colorless.iter().any(Option::is_some) {
+        let value = (parts.iter().zip(colorless))
+          .map(|(part, colorless)| match (colorless, filter) {
+            (Some(shadow), true) => format!("drop-shadow({current} {shadow})"),
+            (Some(shadow), false) => format!("{current} {shadow}"),
+            (None, _) => part.trim().to_owned(),
+          })
+          .collect::<Vec<_>>()
+          .join(separator);
+        *slot = value.into();
+      }
+    }
     (true, false)
   });
   keyword
