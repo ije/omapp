@@ -345,7 +345,7 @@ pub(crate) fn field_size(
       .map(|value| value.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
       .unwrap_or_default();
     let id = text.face(&face);
-    let scale = pixel_ratio;
+    let scale = renderer::line_ratio(pixel_ratio);
     let (char_width, extra) = if "|american typewriter|arial hebrew|chalkboard|cochin|\
             corsiva hebrew|courier|euphemia ucas|geneva|gill sans|hei|helvetica|hoefler text|\
             inaimathi|kai|lucida grande|marker felt|monaco|mshtakan|new peninim mt|osaka|\
@@ -358,16 +358,17 @@ pub(crate) fn field_size(
         .map_or(units.font.em / 2., f32::from);
       (zero * scale, 0.)
     } else {
-      let average = if face.family.as_ref() == ".SystemUIFont" {
-        (text.metrics(id).x_height * em.0 * scale).round()
+      let average = text
+        .advance(id, em, 'x')
+        .map_or(units.font.em / 2., f32::from)
+        * scale;
+      // Like Chrome, a single-line field rounds the average and adds the widest character, which is the ascent.
+      if textarea {
+        (average, 0.)
       } else {
-        text
-          .advance(id, em, 'x')
-          .map_or(units.font.em / 2., f32::from)
-          * scale
-      };
-      let ascent = f32::from(text.line_metrics(id, em * scale)[0]);
-      (average, if textarea { 0. } else { ascent - average })
+        let ascent = f32::from(text.line_metrics(id, em * scale)[0]);
+        (average.round(), ascent - average.round())
+      }
     };
     if textarea {
       let bar = match style.get(Prop::SCROLLBAR_WIDTH) {

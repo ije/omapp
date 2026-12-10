@@ -1304,7 +1304,7 @@ fn boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_
     ("f", "140,0,60,20"),
     ("g", "216.5,0,83.5,19"),
     ("h", "220,0,50,10"),
-    ("i", "153,0,147,21"),
+    ("i", "147,0,153,21"),
     ("j", "121.25,0,57.5,19"),
     ("k", "-100,20,400,10"),
   ];
@@ -4807,6 +4807,31 @@ fn a_box_with_a_ratio_takes_its_new_content_height_after_a_padding_change() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn text_inputs_take_their_width_from_the_average_and_widest_characters_like_chrome() {
+  let (text, rects) = picture_rects(
+    "inputs.html",
+    "<body style='margin:0'><div class=w><input id=a></div><div class=w><input id=b size=5></div>\
+     <div class=w><input id=c style='font:13.333px Arial;padding:0;border:0'></div>\
+     <div class=w><input id=d size=2 style='font:16px Arial;padding:0;border:0'></div>\
+     <div class=w><input id=e style='font:20px Helvetica;padding:0;border:0'></div></body>",
+  );
+  // Chrome's sizes.
+  for (id, size) in [
+    ("a", "153,21"),
+    ("b", "48,21"),
+    ("c", "145,15"),
+    ("d", "22,18"),
+    ("e", "223,23"),
+  ] {
+    assert!(
+      rects[id].ends_with(&format!(",{size}")),
+      "{id} is {size}, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn turned_grid_items_cells_controls_and_absolute_boxes_take_their_sizes_like_chrome() {
   // A turned item shrinks to a fixed area, a cell has no ratio, a control adds its padding once, and an absolute
   // box takes its width from its insets' height, or the height of its ratio from its insets' width.
@@ -4836,10 +4861,10 @@ fn turned_grid_items_cells_controls_and_absolute_boxes_take_their_sizes_like_chr
     ("a", [0., 0., 60., 50.]),
     ("b", [0., 50., 130., 49.59]),
     ("c", [130., 50., 102., 49.59]),
-    ("d", [0., 125.59, 169., 99.5]),
-    ("e", [169., 99.59, 130., 80.]),
-    ("f", [0., 225.09, 210., 120.]),
-    ("g", [300., 225.09, 300., 165.]),
+    ("d", [0., 123.84, 175., 102.5]),
+    ("e", [175., 99.59, 130., 80.]),
+    ("f", [0., 226.34, 210., 120.]),
+    ("g", [300., 226.34, 300., 165.]),
   ];
   assert!(near(&rects, &expected), "{text}");
 }
