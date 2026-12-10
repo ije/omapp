@@ -2802,8 +2802,7 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_the_next_width() {
     &format!(
       r#"{STEPS}
             // BUILT
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
@@ -2929,8 +2928,7 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_a_scroll_while_the_
     &format!(
       r#"{STEPS}
             // BUILT
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight + ' ' + scrollY + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
