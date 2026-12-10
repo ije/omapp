@@ -107,6 +107,11 @@ pub(super) unsafe extern "C" fn call(
     };
     access(binding.role, op)?;
     renderer::count!(HostCalls);
+    if op == "bridge.dispatch"
+      && let Some(result) = bridge_local(&binding, ctx, values)?
+    {
+      return Ok(result);
+    }
     // This one needs the buffer itself, not its bytes. A number gives back memory that was never sent.
     if op == "web.buffer.take" {
       let value = *values.get(1).context("Expected a buffer")?;
@@ -319,6 +324,102 @@ pub(super) unsafe extern "C" fn call(
     .map(crate::node::code);
   api.throw_error(ctx, exception, &error.to_string(), code);
   api.make_undefined(ctx)
+}
+
+// A page and its preload share a thread and a VM, so a message between them skips Rust: its text goes as the same
+// string, which no context can change, and its buffers as copies. `None` takes the general path.
+fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Ptr>> {
+  let api = &binding.api;
+  // The values are the op, target, kind, call ID, extra word, text and buffers.
+  let [_, target, kind, id, extra, text, buffers] = *values else {
+    return Ok(None);
+  };
+  let primitive = |value| api.kind(ctx, value) <= 4;
+  if crate::native::devtools::enabled()
+    || ![target, kind, id, extra, text].into_iter().all(primitive)
+    || api.kind(ctx, target) != 4
+  {
+    return Ok(None);
+  }
+  let target = api.text(ctx, target).parse::<Role>().ok();
+  let local = match (binding.role, target) {
+    (Role::Renderer(page), Some(Role::Preload(other))) => {
+      page == other && matches!(api.text(ctx, kind).as_str(), "call" | "reply" | "release")
+    }
+    (Role::Preload(page), Some(Role::Renderer(other))) => page == other,
+    _ => false,
+  };
+  let Some((destination, receiver)) = jsc::find::<Binding>(|other| {
+    // Values cross only inside one VM.
+    local
+      && Rc::ptr_eq(&binding.host, &other.host)
+      && Rc::ptr_eq(&binding.api, &other.api)
+      && target == Some(other.role)
+  }) else {
+    return Ok(None);
+  };
+  let copies = |from: Ptr, list: Ptr, into: Ptr| -> Result<Ptr> {
+    let items: Vec<Ptr> = match api.kind(from, list) {
+      5 => payload::input(api, from, list)?
+        .0
+        .iter()
+        .map(|bytes| {
+          let item = payload::buffer(api, into, bytes::Bytes::copy_from_slice(bytes));
+          // Values kept in a heap Vec are invisible to JSC's stack scan.
+          unsafe { (api.protect)(into, item) };
+          item
+        })
+        .collect(),
+      _ => Vec::new(),
+    };
+    let array = api.array(into, &items);
+    for &item in &items {
+      unsafe { (api.unprotect)(into, item) };
+    }
+    Ok(array)
+  };
+  let sender = api.utf8(destination, binding.role.to_string().as_bytes())?;
+  let arguments = [
+    sender,
+    kind,
+    id,
+    extra,
+    text,
+    copies(ctx, buffers, destination)?,
+  ];
+  let hook = receiver.hook(destination, "__omappBridgeReceive")?;
+  let mut error = ptr::null_mut();
+  let result = unsafe {
+    (api.invoke)(
+      destination,
+      hook,
+      ptr::null_mut(),
+      arguments.len(),
+      arguments.as_ptr(),
+      &mut error,
+    )
+  };
+  if !error.is_null() {
+    bail!("{}", api.text(destination, error));
+  }
+  // An answer is null, a boolean, or [mode, text, buffers], as `payload::receive` reads it.
+  Ok(Some(match api.kind(destination, result) {
+    2 => unsafe { (api.boolean)(ctx, api.to_bool(destination, result)) },
+    5 => {
+      let item = |index| unsafe { (api.get_index)(destination, result, index, ptr::null_mut()) };
+      let string = |value| match api.kind(destination, value) {
+        4 => value,
+        _ => unsafe { (api.null)(ctx) },
+      };
+      let answer = [
+        string(item(0)),
+        string(item(1)),
+        copies(destination, item(2), ctx)?,
+      ];
+      api.array(ctx, &answer)
+    }
+    _ => unsafe { (api.null)(ctx) },
+  }))
 }
 
 #[cfg(test)]

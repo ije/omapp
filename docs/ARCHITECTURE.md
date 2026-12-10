@@ -148,6 +148,7 @@ A frame does its work in this order, as in Chrome:
 IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone, in [worker.js](../crates/runtime/js/web/worker.js).
 
 - A value crosses as JSON text, and each side parses it one time. Rust carries the text and never parses it.
+- A page and its preload share a thread and a VM, so their messages skip Rust: the receiver gets the same text string, which no context can change, and copies of the buffers.
 - Data that JSON keeps exact goes as plain JSON. Other values use a graph form that keeps types, shared objects, and cycles.
 - Binary buffers travel beside the text. A transferred `ArrayBuffer` moves to a worker without a copy, and a `SharedArrayBuffer` shares its memory.
 

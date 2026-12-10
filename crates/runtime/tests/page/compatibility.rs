@@ -1063,6 +1063,30 @@ fn messages_with_many_buffers_cross_the_bridge() {
 }
 
 #[test]
+fn page_and_preload_in_one_vm_clone_values_into_their_own_realm() {
+  let api = JavaScriptCore::load().unwrap();
+  let host = Rc::new(RefCell::new(Host::default()));
+  host.borrow().store.borrow_mut().pages.insert(
+    1,
+    Page {
+      doc: Document::parse("<body></body>"),
+      dirty: false,
+      ..Default::default()
+    },
+  );
+  let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
+  let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
+  preload.eval("const {contextBridge}=__omapp;contextBridge.exposeInMainWorld('api',{echo:v=>v,bytes:()=>new Uint8Array([1,2,3]),sum:b=>b.reduce((a,c)=>a+c,0),fail:()=>{throw new TypeError('no')}});globalThis.errors=[];for(const name of ['api','fetch','free'])try{contextBridge.exposeInMainWorld(name,1)}catch(e){errors.push(name)}", "test").unwrap();
+  assert_eq!(preload.eval("errors.join()", "test").unwrap(), "api,fetch");
+  assert_eq!(
+    page
+      .eval("const big='é'.repeat(100000)+'x',v=api.echo({s:big,n:[1,2]}),b=api.bytes();let thrown;try{api.fail()}catch(e){thrown=e instanceof TypeError&&e.message}[v.s===big,v.n.join(),b.join(),b instanceof Uint8Array,Object.getPrototypeOf(v)===Object.prototype,api.sum(new Uint8Array([4,5])),thrown,free].join()", "test")
+      .unwrap(),
+    "true,1,2,1,2,3,true,true,9,no,1"
+  );
+}
+
+#[test]
 fn context_bridge_releases_collected_functions_and_rejects_taken_names() {
   omapp_runtime::host::context::expose_hooks();
   let (host, _main, preload) = contexts();
