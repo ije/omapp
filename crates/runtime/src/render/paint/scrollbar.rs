@@ -304,6 +304,8 @@ pub(crate) struct Scrollbar {
   pub(crate) origin: [f32; 2],
   /// A new offset does not show the bars. A terminal scrolls with its output, and shows them itself.
   pub(crate) quiet: bool,
+  /// The look of the `resize` grip in the corner of the padding box.
+  pub(crate) grip: Option<(super::control::Look, Rc<crate::render::ViewState>)>,
 }
 
 type Prepainted = Option<(Rc<RefCell<State>>, Rc<[Option<Bar>; 2]>)>;
@@ -315,6 +317,8 @@ struct Bars(
   RefCell<Prepainted>,
   Cell<Option<Read>>,
   Cell<bool>,
+  // The size of the last raster of the grip.
+  Cell<[u32; 3]>,
 );
 
 type Read = (Rect<Pixels>, [Point<Pixels>; 4]);
@@ -442,8 +446,20 @@ impl renderer::Hooks for Bars {
         .is_some_and(|(state, _)| state.borrow().visible()),
     );
     self.0.draw(bars, cx.window);
+    if let Some((look, view)) = &self.0.grip {
+      // The grip stays in the corner of the box while its content scrolls.
+      cx.window.paint_volatile();
+      let (bounds, [_, right, bottom, _]) = (self.0.handle.bounds(), self.0.borders);
+      let side = px(GRIP);
+      let corner = point(bounds.right() - px(right), bounds.bottom() - px(bottom));
+      let rect = Rect::new(corner - point(side, side), size(side, side));
+      super::control::draw(self.0.id, look, view, &self.4, rect, cx.window);
+    }
   }
 }
+
+/// The size of the square of the `resize` grip, like Chrome.
+pub(crate) const GRIP: f32 = 15.;
 
 impl From<Scrollbar> for renderer::Child {
   fn from(bar: Scrollbar) -> Self {
@@ -458,6 +474,7 @@ impl From<Scrollbar> for renderer::Child {
     let mut node = renderer::node().hooks(Bars(
       bar,
       RefCell::default(),
+      Cell::default(),
       Cell::default(),
       Cell::default(),
     ));

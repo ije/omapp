@@ -112,51 +112,61 @@ pub(crate) fn layer(id: usize, look: Look, view: Rc<super::super::ViewState>) ->
   let drawn = std::cell::Cell::new([0u32; 3]);
   renderer::canvas_within(
     |_, _| (),
-    move |bounds, _, window| {
-      let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
-      if width <= 0. || height <= 0. {
-        return;
-      }
-      let scale = window.scale_factor();
-      let mut store = view.store.borrow_mut();
-      let backgrounds = &mut store.state(view.id).rasters.backgrounds;
-      let key = (id, usize::MAX - look.control as usize);
-      let seen = [width, height, scale].map(f32::to_bits);
-      if drawn.replace(seen) != seen || !backgrounds.contains_key(&key) {
-        let Some(source) = svg(&look, width / look.zoom, height / look.zoom) else {
-          return;
-        };
-        let limit = super::super::raster::RASTER_MAX as f32;
-        let [rw, rh] = [width, height].map(|side| (side * scale).ceil().clamp(1., limit) as u32);
-        if backgrounds.get(&key).is_none_or(|(old, image)| {
-          *old.text != *source
-            || [image.size().width, image.size().height].map(|side| side as u32) != [rw, rh]
-        }) && let Ok(image) = super::super::raster::svg::svg(&source, rw, rh)
-          && let Some((_, old)) = backgrounds.insert(
-            key,
-            (super::super::raster::Inputs::new(source.into(), []), image),
-          )
-          && std::sync::Arc::strong_count(&old) == 1
-        {
-          window.release_image(old);
-        }
-      }
-      if let Some((_, image)) = backgrounds.get(&key) {
-        window.draw_image(
-          bounds,
-          bounds,
-          renderer::Radii::default(),
-          image.clone(),
-          false,
-        );
-      }
-    },
+    move |bounds, _, window| draw(id, &look, &view, &drawn, bounds, window),
   )
   .absolute()
   .left_0()
   .top_0()
   .size_full()
   .into()
+}
+
+/// Draws the raster of a control look over `bounds`. `drawn` holds the size of the last raster.
+pub(crate) fn draw(
+  id: usize,
+  look: &Look,
+  view: &super::super::ViewState,
+  drawn: &std::cell::Cell<[u32; 3]>,
+  bounds: renderer::Rect<renderer::Pixels>,
+  window: &mut renderer::Window,
+) {
+  let [width, height] = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
+  if width <= 0. || height <= 0. {
+    return;
+  }
+  let scale = window.scale_factor();
+  let mut store = view.store.borrow_mut();
+  let backgrounds = &mut store.state(view.id).rasters.backgrounds;
+  let key = (id, usize::MAX - look.control as usize);
+  let seen = [width, height, scale].map(f32::to_bits);
+  if drawn.replace(seen) != seen || !backgrounds.contains_key(&key) {
+    let Some(source) = svg(look, width / look.zoom, height / look.zoom) else {
+      return;
+    };
+    let limit = super::super::raster::RASTER_MAX as f32;
+    let [rw, rh] = [width, height].map(|side| (side * scale).ceil().clamp(1., limit) as u32);
+    if backgrounds.get(&key).is_none_or(|(old, image)| {
+      *old.text != *source
+        || [image.size().width, image.size().height].map(|side| side as u32) != [rw, rh]
+    }) && let Ok(image) = super::super::raster::svg::svg(&source, rw, rh)
+      && let Some((_, old)) = backgrounds.insert(
+        key,
+        (super::super::raster::Inputs::new(source.into(), []), image),
+      )
+      && std::sync::Arc::strong_count(&old) == 1
+    {
+      window.release_image(old);
+    }
+  }
+  if let Some((_, image)) = backgrounds.get(&key) {
+    window.draw_image(
+      bounds,
+      bounds,
+      renderer::Radii::default(),
+      image.clone(),
+      false,
+    );
+  }
 }
 
 fn svg(look: &Look, w: f32, h: f32) -> Option<String> {

@@ -270,6 +270,7 @@ pub(super) fn node(
       borders: [0.; 4],
       origin: [0.; 2],
       quiet: false,
+      grip: None,
     }))
     .children({
       let inspect = view.inspect.get();

@@ -109,6 +109,7 @@ pub(super) fn replaced(
         borders: styles.lengths[id].borders(&styles.values[id], containing[0]),
         origin: [0.; 2],
         quiet: true,
+        grip: None,
       });
       content_layers.push(
         renderer::node()

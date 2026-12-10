@@ -2560,3 +2560,39 @@ fn inline_backgrounds_and_borders_break_over_lines_like_chrome() {
     "{text}"
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn resize_grips_size_their_boxes_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const ink = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()][0] < 200;
+      // Chrome draws the grip of a box with `overflow: hidden` too.
+      if (!(await ink(298, 192)) || (await ink(290, 190))) fail('grip');
+      const drag = async (x, y, to_x, to_y) => {
+        const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'drag', x, y, to_x, to_y})});
+        if (!response.ok) fail(await response.text());
+      };
+      await drag(115, 65, 145, 95);
+      await drag(290, 50, 330, 90);
+      await drag(295, 195, 100, 100);
+      await drag(105, 185, 125, 195);
+      await drag(50, 30, 60, 40);
+      // Chrome's sizes: the content box of a content-box box, at least 16px for the border box, only the axes of
+      // `resize`, and nothing for a press outside the grip.
+      const sizes = await run(`['a', 'v', 'm', 't'].map(id => {
+        const style = document.getElementById(id).style;
+        return style.width + ' ' + style.height;
+      }).join()`);
+      if (sizes !== '130px 80px,100px 90px,16px 16px,120px 50px') fail(sizes);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><div id=a style='position:absolute;left:10px;top:10px;width:100px;height:50px;overflow:auto;resize:both;border:5px solid black;padding:3px'>x</div>\
+       <textarea id=t style='position:absolute;left:10px;top:150px;width:100px;height:40px'></textarea>\
+       <div id=v style='position:absolute;left:200px;top:10px;width:100px;height:50px;overflow:hidden;resize:vertical;box-sizing:border-box;border:5px solid'></div>\
+       <div id=m style='position:absolute;left:200px;top:150px;width:100px;height:50px;overflow:hidden;resize:both'></div></body>",
+    )],
+  );
+}

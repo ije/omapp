@@ -198,6 +198,8 @@ const hover = (target, data, between) => {
 let press = null,
   last = null,
   sliding = null,
+  // The box that a drag of its `resize` grip sizes: [box, x, y, border box width, height, the sizes of its edges, axes].
+  resizing = null,
   hoverCheck = null,
   scrollStart = null;
 // As in Chrome, capture changes take effect before the next pointer event, and after `pointerup` ends the capture.
@@ -237,6 +239,33 @@ const checkHover = () => {
   }
   hoverVersion = version;
   hoverLayout = moves[0];
+};
+// Like Chrome, the grip of a box with `resize` is the square in the corner of its padding box.
+const grip = (target, x, y) => {
+  for (let node = target.nodeType === 1 ? target : target.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node),
+      kind = style.resize;
+    if (kind === 'none' || (style.overflowX === 'visible' && style.overflowY === 'visible')) continue;
+    const box = node.getBoundingClientRect(),
+      right = box.right - parseFloat(style.borderRightWidth),
+      bottom = box.bottom - parseFloat(style.borderBottomWidth);
+    if (x < right - 15 || x >= right || y < bottom - 15 || y >= bottom) return null;
+    const edges = (...names) =>
+      style.boxSizing === 'border-box' ? 0 : names.reduce((sum, name) => sum + parseFloat(style[name]), 0);
+    return [
+      node,
+      x,
+      y,
+      box.width,
+      box.height,
+      [
+        edges('borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight'),
+        edges('borderTopWidth', 'borderBottomWidth', 'paddingTop', 'paddingBottom')
+      ],
+      [kind !== 'vertical' && kind !== 'block', kind !== 'horizontal' && kind !== 'inline']
+    ];
+  }
+  return null;
 };
 const slide = (node, x) => {
   const rect = node.getBoundingClientRect(),
@@ -1026,7 +1055,10 @@ const nativeEvent = (name, ids, data) => {
     else if (button === 0) active?.blur();
     scrollStart = target.nodeType === 1 ? target : target.parentElement;
     if (button === 0 && focus?.localName === 'select') openSelect(focus);
-    if (terminalOf(focus)) {
+    resizing = button === 0 ? grip(target, data.clientX, data.clientY) : null;
+    if (resizing) {
+      // The grip takes the drag, so no text gets selected.
+    } else if (terminalOf(focus)) {
       terminalDrag = focus;
       terminalMouse(terminalOf(focus), 0, [1, 3, 2][button] ?? 0, data);
     } else if (button === 0 && focus?.localName === 'input' && focus.type === 'range') {
@@ -1087,6 +1119,13 @@ const nativeEvent = (name, ids, data) => {
         }
       }
     }
+  }
+  if (resizing && name !== 'pointerdown') {
+    // Like Chrome, the border box is at least 16px on each axis.
+    const [node, x, y, width, height, edges, axes] = resizing;
+    if (axes[0]) node.style.width = Math.max(Math.max(width + data.clientX - x, 16) - edges[0], 0) + 'px';
+    if (axes[1]) node.style.height = Math.max(Math.max(height + data.clientY - y, 16) - edges[1], 0) + 'px';
+    if (ended) resizing = null;
   }
   if (sliding && name !== 'pointerdown') {
     slide(sliding[0], data.clientX);

@@ -2180,12 +2180,17 @@ pub(super) fn create(
     el = control_layer(&cx, &fr, el, native);
   }
   let overscroll = overscroll(style);
+  // A textarea draws its grip with its look.
+  let grip = node.tag != "textarea"
+    && overflow != [renderer::Overflow::Visible; 2]
+    && style.get(Prop::RESIZE).is_some_and(|value| value != "none");
   let handle = {
     let mut store = view.store.borrow_mut();
     let geometry = &mut store.state(view.id).geometry;
     geometry.scroll_zooms.entry(id).or_insert(units.font.zoom);
     let scroll = &mut geometry.scroll;
     if scrolls.contains(&true)
+      || grip
       || overflow.contains(&renderer::Overflow::Hidden)
         && (overscroll != renderer::Point::default()
           || (style.get(Prop::SCROLL_SNAP_TYPE)).is_some_and(|kind| kind != "none"))
@@ -2223,6 +2228,14 @@ pub(super) fn create(
         padding[0] - borders[0] - borders[2],
       ],
       quiet: false,
+      grip: grip.then(|| {
+        let look = crate::render::paint::control::Look {
+          zoom: units.font.zoom,
+          control: crate::render::paint::control::Control::Resizer,
+          ..Default::default()
+        };
+        (look, view.clone())
+      }),
     });
   }
   let mut bars = grid_bar.or(bars);
