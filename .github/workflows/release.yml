@@ -41,16 +41,33 @@ jobs:
           bin=packages/omapp-${{ matrix.target }}/bin
           "$bin/omapp" --version
           "$bin/omapp" build examples/serve/main.ts --out-dir target/smoke
-      # The packed runtime must also start that app. CI doesn't run --check on Windows yet, so it is left out there.
-      - if: runner.os != 'Windows'
-        run: packages/omapp-${{ matrix.target }}/bin/omapp-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
-      # The packed AOT libraries must compile that app.
+      # The packed runtime must also start that app.
+      - run: packages/omapp-${{ matrix.target }}/bin/omapp-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
+      # The packed AOT libraries must compile that app, and the compiled app must answer a request.
       - if: matrix.aot
         run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
+      - if: matrix.aot
+        run: |
+          [[ $RUNNER_OS != Linux ]] || run='xvfb-run -a'
+          ${run-} target/smoke-aot/serve > target/smoke-aot.log 2>&1 &
+          trap "kill $! 2>/dev/null; cat target/smoke-aot.log" EXIT
+          for _ in {1..60}; do
+            [[ $(curl -fsS http://127.0.0.1:8089/ 2>/dev/null) == 'hello world' ]] && exit
+            sleep 1
+          done
+          exit 1
       - run: |
           mkdir npm
           npm pack ./packages/omapp-${{ matrix.target }} --pack-destination npm
           [[ ${{ matrix.target }} != linux-x64 ]] || npm pack ./packages/omapp --pack-destination npm
+      # npm must install the packed files, pick the platform package and start the CLI.
+      - run: |
+          npm pack ./packages/omapp --pack-destination "$RUNNER_TEMP"
+          npm=$PWD/npm
+          mkdir "$RUNNER_TEMP/install" && cd "$RUNNER_TEMP/install"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$npm"/omapp-${{ matrix.target }}-*.tgz "$RUNNER_TEMP"/omapp-[0-9]*.tgz
+          npx omapp --version
       - uses: actions/upload-artifact@v7
         with:
           name: npm-${{ matrix.target }}
