@@ -211,6 +211,10 @@ globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder) => {
     take(count, options) { const signal = settings(options), source = this; count = integer(count); return guard(signal, Readable.from((async function* () { for await (const chunk of source) { if (count-- > 0) yield chunk; if (count <= 0) return; } })())); }
     drop(count, options) { const signal = settings(options), source = this; count = integer(count); return guard(signal, Readable.from((async function* () { for await (const chunk of source) if (count-- <= 0) yield chunk; })())); }
     async forEach(fn, options) { check(fn, 'fn'); const signal = settings(options), given = signal ?? new AbortController().signal; guard(signal, this); for await (const chunk of this) await fn(chunk, { signal: given }); }
+    flatMap(fn, options) { check(fn, 'fn'); const signal = settings(options), source = this, given = signal ?? new AbortController().signal; return guard(signal, Readable.from((async function* () { for await (const chunk of source) yield* await fn(chunk, { signal: given }); })())); }
+    async find(fn, options) { check(fn, 'fn'); const signal = settings(options), given = signal ?? new AbortController().signal; guard(signal, this); for await (const chunk of this) if (await fn(chunk, { signal: given })) return chunk; }
+    async some(fn, options) { check(fn, 'fn'); const signal = settings(options), given = signal ?? new AbortController().signal; guard(signal, this); for await (const chunk of this) if (await fn(chunk, { signal: given })) return true; return false; }
+    async every(fn, options) { check(fn, 'fn'); return !await this.some(async (...args) => !await fn(...args), options); }
     async toArray(options) { guard(settings(options), this); const list = []; for await (const chunk of this) list.push(chunk); return list; }
     async reduce(fn, ...initial) {
       check(fn, 'reducer');

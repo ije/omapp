@@ -585,6 +585,20 @@ unsafe extern "C" fn drain(
   })
 }
 
+// The heap statistics of JavaScriptCore, like `heapSize` and `heapCapacity`.
+unsafe extern "C" fn memory(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, _| unsafe {
+    Ok((api.memory)(ctx))
+  })
+}
+
 // `services` are the fast functions of other modules, like digests and URLs.
 pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callback)]) {
   unsafe {
@@ -600,6 +614,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("random", random),
       ("equal", equal),
       ("drain", drain),
+      ("memory", memory),
     ]
     .iter()
     .chain(services)

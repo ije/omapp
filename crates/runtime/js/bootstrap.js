@@ -469,7 +469,7 @@
       return store(target, name, descriptor.value);
     },
   });
-  const memoryUsage = () => ({ rss: memoryUsage.rss(), heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 });
+  const memoryUsage = () => { const heap = codec.memory(); return { rss: memoryUsage.rss(), heapTotal: heap.heapCapacity, heapUsed: heap.heapSize, external: heap.extraMemorySize, arrayBuffers: 0 }; };
   memoryUsage.rss = () => call('node.process.memory');
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
@@ -514,7 +514,8 @@
     setSourceMapsEnabled() {},
     hasUncaughtExceptionCaptureCallback: () => false,
     setUncaughtExceptionCaptureCallback() {},
-    loadEnvFile() {},
+    // As in Node.js, values that are already set stay.
+    loadEnvFile(path = '.env') { for (const [key, value] of Object.entries(node.util.parseEnv(node.fs.readFileSync(path, 'utf8')))) if (!Object.hasOwn(env, key)) env[key] = value; },
   });
   process.hrtime.bigint = () => BigInt(Math.floor(performance.now() * 1e6));
   if (role === 'main' && workers.api.isMainThread) node.signals(process);

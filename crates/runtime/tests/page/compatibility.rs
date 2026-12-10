@@ -337,6 +337,13 @@ fn node_stream_helpers_match_node() {
         const order=[],w=new Writable({write(chunk,encoding,callback){callback();}});
         w.on('finish',()=>order.push('finish'));w.end('x',()=>order.push('callback'));await sleep(5);
         let again;w.end(error=>{again=error.code;});await sleep(5);assert.deepStrictEqual([order,again],[['callback','finish'],'ERR_STREAM_ALREADY_FINISHED']);
+        assert.deepStrictEqual([await Readable.from([1,2]).flatMap(x=>[x,x*10]).toArray(),await Readable.from([1,2,3]).some(x=>x>2),await Readable.from([1,2,3]).find(x=>x>1),await Readable.from([1,2,3]).every(x=>x>0),await Readable.from([1,2]).every(x=>x>1)],[[1,10,2,20],true,2,true,false]);
+        const {path,util,fs,os}=__omapp,env=path.join(os.tmpdir(),`omapp-env-${process.pid}`);
+        assert.deepStrictEqual([['a/b/c.js','a/**/*.js'],['a/.b/c.js','a/**/*.js'],['.x','*'],['a/b','a/{b,c}'],['A/b','a/b'],['a\\b','a/b'],['abc','a?c'],['a/b/','a/*']].map(([file,glob])=>[path.posix.matchesGlob(file,glob),path.win32.matchesGlob(file,glob)].join()),['true,true','false,false','false,false','true,true','false,false','false,true','true,true','true,true']);
+        fs.writeFileSync(env,'A=1\nexport B = two words # c\nC="x\\ny"\nD=\'s q\'\n# skip\nF="multi\nline"\nHOME=nope\nG=\n');
+        assert.deepStrictEqual(util.parseEnv(fs.readFileSync(env,'utf8')),{A:'1',B:'two words',C:'x\ny',D:'s q',F:'multi\nline',G:'',HOME:'nope'});
+        const home=process.env.HOME;process.loadEnvFile(env);assert.deepStrictEqual([process.env.HOME,process.env.B],[home,'two words']);fs.rmSync(env);
+        const memory=process.memoryUsage();assert.ok(memory.heapUsed>0&&memory.heapTotal>=memory.heapUsed,JSON.stringify(memory));
         let destroyed;const d=new Writable({write(chunk,encoding,callback){setTimeout(callback,5);}});d.write('a');d.end(error=>{destroyed=error?.code;});d.destroy();await sleep(10);assert.strictEqual(destroyed,'ERR_STREAM_DESTROYED');
         const batches=[],v=new Writable({writev(chunks,callback){batches.push(chunks.length);callback();}});v.cork();v.write('a');v.write('b');v.uncork();await sleep(5);assert.deepStrictEqual(batches,[2]);
         assert.deepStrictEqual([stream.getDefaultHighWaterMark(false),stream.getDefaultHighWaterMark(true)],[65536,16]);

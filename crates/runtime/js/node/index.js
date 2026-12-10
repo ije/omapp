@@ -412,6 +412,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         if (toOrig.charCodeAt(toStart) === 92) ++toStart;
         return toOrig.slice(toStart, toEnd);
       },
+      // Unlike `fs.glob()`, the match is case-sensitive on all platforms, as in Node.js.
+      matchesGlob(p, pattern) {
+        check(p, 'path'); check(pattern, 'pattern');
+        const parts = text => text.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
+        return expand(pattern).some(text => globbed(parts(text).map(part => { const match = segment(part, false); return typeof match === 'string' && match !== '**' ? new RegExp(`^${match.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : match; }), parts(p)));
+      },
       toNamespacedPath(p) {
         if (!windows || typeof p !== 'string' || !p.length) return p;
         const resolved = path.resolve(p);
@@ -613,7 +619,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.writev = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; asyncCall('write', fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)).then(written => callback(null, written, buffers), error => callback(failure(error, 'write', [fd]))); };
   const fold = windows || info.platform === 'darwin', split = text => text.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
   const expand = text => { const brace = /\{([^{}]*,[^{}]*)\}/.exec(text); return brace ? brace[1].split(',').flatMap(part => expand(text.slice(0, brace.index) + part + text.slice(brace.index + brace[0].length))) : [text]; };
-  const segment = text => {
+  const segment = (text, ci = fold) => {
     if (text === '**' || !/[*?[]/.test(text)) return text;
     let source = '';
     for (let i = 0; i < text.length; i++) {
@@ -623,7 +629,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       else if (end > 0) { source += '[' + (text[i + 1] === '!' ? '^' + text.slice(i + 2, end) : text.slice(i + 1, end)) + ']'; i = end; }
       else source += c.replace(/[.+^$|{}()[\]\\]/, '\\$&');
     }
-    return new RegExp(`^${text[0] === '.' ? '' : '(?!\\.)'}${source}$`, fold ? 'i' : '');
+    return new RegExp(`^${text[0] === '.' ? '' : '(?!\\.)'}${source}$`, ci ? 'i' : '');
   };
   const named = (part, name) => typeof part === 'string' ? (fold ? part.toLowerCase() === name.toLowerCase() : part === name) : part.test(name);
   const globbed = (parts, names, i = 0, j = 0) => i === parts.length ? j === names.length : parts[i] === '**' ? globbed(parts, names, i + 1, j) || (j < names.length && names[j][0] !== '.' && globbed(parts, names, i, j + 1)) : j < names.length && named(parts[i], names[j]) && globbed(parts, names, i + 1, j + 1);
@@ -653,7 +659,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     };
     for (const pattern of new Set([patterns].flat().flatMap(expand))) {
       const root = path.isAbsolute(pattern) ? path.parse(pattern).root : '';
-      yield* walk(root || cwd, root || '.', split(pattern.slice(root.length)).map(segment), 0);
+      yield* walk(root || cwd, root || '.', split(pattern.slice(root.length)).map(text => segment(text)), 0);
     }
     return o.withFileTypes ? [...results.values()] : [...results.keys()];
   };
@@ -894,6 +900,25 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     callbackify: fn => function(...args) { const callback = args.pop(); Promise.resolve().then(() => fn.apply(this, args)).then(value => queueMicrotask(() => callback(null, value)), reason => queueMicrotask(() => callback(reason || Object.assign(new Error('Promise was rejected with a falsy value'), { code: 'ERR_FALSY_VALUE_REJECTION', reason })))); },
     inherits: (constructor, parent) => { Object.defineProperty(constructor, 'super_', { value: parent, writable: true, configurable: true }); Object.setPrototypeOf(constructor.prototype, parent.prototype); },
     isDeepStrictEqual: (a, b) => deepEqual(a, b, true),
+    // The rules of Node.js: `export` prefixes, `#` comments, and quoted values that can span lines. Double quotes expand `\n`.
+    parseEnv(content) {
+      if (typeof content !== 'string') throw Object.assign(new TypeError(`The "content" argument must be of type string. Received ${inspect(content)}`), { code: 'ERR_INVALID_ARG_TYPE' });
+      const text = content.replace(/\r\n?/g, '\n'), out = {};
+      for (let at = 0; at < text.length;) {
+        let end = text.indexOf('\n', at); if (end < 0) end = text.length;
+        const equal = text.indexOf('=', at);
+        let key = equal < 0 || equal > end ? '' : text.slice(at, equal).trim();
+        if (key.startsWith('export ')) key = key.slice(7).trim();
+        if (!key || key[0] === '#') { at = end + 1; continue; }
+        let start = equal + 1;
+        while (text[start] === ' ' || text[start] === '\t') start++;
+        const quote = text[start], close = quote === '"' || quote === "'" || quote === '`' ? text.indexOf(quote, start + 1) : -1;
+        if (close > 0) { const value = text.slice(start + 1, close); out[key] = quote === '"' ? value.replaceAll('\\n', '\n') : value; end = text.indexOf('\n', close); if (end < 0) end = text.length; }
+        else { const value = text.slice(start, end), hash = value.indexOf('#'); out[key] = (hash < 0 ? value : value.slice(0, hash)).trim(); }
+        at = end + 1;
+      }
+      return Object.fromEntries(Object.keys(out).sort().map(key => [key, out[key]]));
+    },
     deprecate: (fn, message, code) => { let warned = false; return function(...args) { if (!warned) { warned = true; globalThis.process?.emitWarning(message, 'DeprecationWarning', code); } return new.target ? Reflect.construct(fn, args, new.target) : fn.apply(this, args); }; },
     debuglog: (section, callback) => {
       const enabled = debugs[section] ??= new RegExp(`^(?:${(globalThis.process?.env.NODE_DEBUG ?? '').replace(/[|\\{}()[\]^$+?.]/g, '\\$&').replace(/\*/g, '.*').replace(/,/g, '|')})$`, 'i').test(section) && !!globalThis.process?.env.NODE_DEBUG;
