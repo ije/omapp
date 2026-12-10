@@ -266,10 +266,18 @@ pub(crate) fn hit_test(
           .any(|&prop| style.contains(prop));
       // A point outside the bounds is outside a clip on both axes.
       let far = clips && out && axes == [true; 2] && !margin;
+      let clip_path = (!node.tag.starts_with('#'))
+        .then(|| {
+          style
+            .get(Prop::CLIP_PATH)
+            .or(style.get(Prop::WEBKIT_CLIP_PATH))
+        })
+        .flatten()
+        .and_then(css::value::shape::Shaped::parse);
       path.push((id, clip, None, ring, None));
       // The size of a transformed box and the point in it.
       let local = (!far
-        && (clips || !out)
+        && (clips || !out || clip_path.is_some())
         && state.geometry.mirror.is_transformed(id)
         && !state.geometry.text_transforms.contains_key(&id)
         && !node.tag.starts_with('#'))
@@ -294,6 +302,47 @@ pub(crate) fn hit_test(
         })
         .resolve(rect.size),
       };
+      // Like Chrome, a point outside the shape of a `clip-path` misses the box and the boxes in it. A `url()` clip
+      // path is not tested.
+      let cut = clip_path.is_some_and(|clip_path| {
+        use css::value::shape;
+        let (size, [x, y]) = local.unwrap_or(([width, height], [x - left, y - top]));
+        let units = &computed.lengths[id];
+        let reference = clip_path.reference;
+        let [top, right, bottom, left] =
+          crate::render::effects::clip::insets(reference, style, units, size);
+        let inner = [
+          (size[0] - left - right).max(0.),
+          (size[1] - top - bottom).max(0.),
+        ];
+        let outline = match &clip_path.shape {
+          Some(shape) => shape.outline(units, inner, None),
+          None => Some(shape::rounded(
+            [0., 0., inner[0], inner[1]],
+            crate::render::effects::clip::edge_radii(reference, style, units, size),
+          )),
+        };
+        let Some(outline) = outline else {
+          return false;
+        };
+        let [x, y] = [x - left, y - top];
+        let points = shape::Track::new(&outline).points();
+        let mut winding = 0;
+        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+          if (a[1] <= y) != (b[1] <= y) {
+            let cross = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+            winding += if b[1] > a[1] {
+              i32::from(cross > 0.)
+            } else {
+              -i32::from(cross < 0.)
+            };
+          }
+        }
+        match clip_path.shape.as_ref().is_some_and(|shape| shape.even()) {
+          true => winding % 2 == 0,
+          false => winding == 0,
+        }
+      });
       let selectable = !style
         .get(Prop::POINTER_EVENTS)
         .is_some_and(|value| value == "none")
@@ -341,6 +390,7 @@ pub(crate) fn hit_test(
         !out && width > 0. && height > 0.
       };
       if shown
+        && !cut
         && (mode == Hit::Caret || !node.tag.starts_with('#'))
         && hit()
         && (node.tag.starts_with('#')
@@ -368,7 +418,7 @@ pub(crate) fn hit_test(
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
       ];
-      if far {
+      if far || cut {
         clip = nowhere;
       }
       let (size, [x, y]) = local.unwrap_or(([width, height], [x - left, y - top]));

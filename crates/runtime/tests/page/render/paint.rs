@@ -2409,3 +2409,25 @@ fn content_and_list_style_images_draw_like_chrome() {
     "an inside image marker is 7px from the text: {text}"
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn clip_paths_clip_hit_tests_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const hits = await run(`[[5, 5], [50, 50], [95, 95], [110, 10], [190, 90], [205, 5], [215, 50], [203, 15], [305, 50], [350, 50]]
+        .map(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit.id || hit.tagName; }).join()`);
+      // Chrome's hits: the clip path hides the box and its children from the pointer outside the shape.
+      if (hits !== 'BODY,k,BODY,p,BODY,BODY,i,BODY,BODY,b') fail(hits);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex;flex-wrap:wrap'><style>div{width:100px;height:100px;background:#ccc}</style>\
+       <div id=c style='clip-path:circle(50%)'><div id=k style='width:100px;height:100px;background:red'></div></div>\
+       <div id=p style='clip-path:polygon(0 0,100% 0,0 100%)'></div>\
+       <div id=i style='clip-path:inset(10px round 20px)'></div>\
+       <div id=b style='clip-path:content-box;padding:20px;width:60px;height:60px;transform:rotate(90deg)'></div></body>",
+    )],
+  );
+}
