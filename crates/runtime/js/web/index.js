@@ -682,7 +682,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         if (value instanceof File) parts.push(`; filename="${escape(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`, value, '\r\n');
         else parts.push('\r\n\r\n', value.replace(/\r?\n|\r/g, '\r\n'), '\r\n');
       }
-      parts.push(`--${boundary}--\r\n`); blob = new Blob(parts); type = 'multipart/form-data; boundary=' + boundary;
+      if (parts.length) parts.push(`--${boundary}--\r\n`); blob = new Blob(parts); type = 'multipart/form-data; boundary=' + boundary;
     } else if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) blob = new Blob([input]);
     else { blob = new Blob([String(input)]); type = input instanceof URLSearchParams ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'text/plain;charset=UTF-8'; }
     if (type && !headers.has('content-type')) headers.set('content-type', type);

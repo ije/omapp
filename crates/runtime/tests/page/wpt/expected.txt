@@ -582,7 +582,6 @@ fetch/api/request/request-cache-no-store.any.js 0/8
 fetch/api/request/request-cache-only-if-cached.any.js 0/14
 fetch/api/request/request-cache-reload.any.js 0/12
 fetch/api/request/request-clone.sub.html 1/2
-fetch/api/request/request-consume-empty.any.js 13/14
 fetch/api/request/request-init-001.sub.html 50/53
 fetch/api/request/request-init-003.sub.html 0/0 error
 fetch/api/request/request-init-priority.any.js 5/8
