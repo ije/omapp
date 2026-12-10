@@ -815,7 +815,7 @@ for (const [name, valid] of [
       this._op(43, state.shadowColor.length, state.shadowBlur, state.shadowOffsetX, state.shadowOffsetY);
     }
   });
-// Of the filter functions, only `blur()` draws: other values keep their text and draw without a filter.
+// `em` is the font size of the context, as in Chrome. A `url()` filter draws nothing extra.
 Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
   configurable: true,
   enumerable: true,
@@ -824,10 +824,16 @@ Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
   },
   set(value) {
     value = String(value);
-    const blur = /^\s*blur\(\s*([\d.]+)(px)?\s*\)\s*$/i.exec(value);
-    if (value.trim() !== 'none' && !blur && !CSS.supports('filter', value)) return;
+    // CSS.supports takes negative amounts, which Chrome rejects.
+    if (
+      value.trim() !== 'none' &&
+      (!CSS.supports('filter', value) ||
+        /(blur|brightness|contrast|grayscale|invert|opacity|saturate|sepia)\(\s*-/i.test(value))
+    )
+      return;
     this._state.filter = value;
-    this._op(44, blur ? Number(blur[1]) : 0);
+    this._texts.push(value);
+    this._op(44, value.length, +/(\d*\.?\d+)px/.exec(this._state.font)[1]);
   }
 });
 for (const name of [
@@ -856,10 +862,14 @@ class CanvasGradient {
   addColorStop(offset, color) {
     offset = Number(offset);
     if (!(offset >= 0 && offset <= 1)) throw new DOMException('The offset is out of range', 'IndexSizeError');
-    this._stops.push([offset, String(color)]);
+    // As in Chrome, `currentcolor` is black here.
+    const parsed = canvasParsed(canvasColors, 'dom.canvasColor', String(color).replace(/currentcolor/gi, '#000'));
+    if (parsed === null) throw new DOMException(`'${color}' is not a valid color`, 'SyntaxError');
+    this._stops.push([offset, parsed]);
+    this._text = undefined;
   }
   _spec() {
-    return 'gradient:' + JSON.stringify([this._shape, [...this._stops].sort((a, b) => a[0] - b[0])]);
+    return (this._text ??= 'gradient:' + JSON.stringify([this._shape, this._stops.toSorted((a, b) => a[0] - b[0])]));
   }
 }
 class CanvasPattern {

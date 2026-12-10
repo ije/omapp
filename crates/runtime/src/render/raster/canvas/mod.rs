@@ -31,8 +31,8 @@ struct State {
   baseline: u8,
   clip: Option<Rc<skia::Mask>>,
   shadow: (skia::Color, f32, [f32; 2]),
-  /// The standard deviation of `filter: blur()`, in canvas pixels.
-  blur: f32,
+  /// The steps of `filter`, in canvas pixels: blurs, color matrices and drop shadows.
+  filter: Rc<[renderer::PaintEffect]>,
 }
 
 impl State {
@@ -189,7 +189,17 @@ fn layer_area(
   covering: bool,
 ) -> Option<skia::IntRect> {
   let [w, h] = [width as f32, height as f32];
-  let pad = (state.blur.min(256.) * 3.).ceil();
+  let pad = state
+    .filter
+    .iter()
+    .map(|step| {
+      let (blur, offset) = match step.shadow {
+        Some((offset, blur, _)) => (blur.0, offset.x.0.abs().max(offset.y.0.abs())),
+        None => (step.blur.0, 0.),
+      };
+      (blur.min(256.) * 3.).ceil() + offset.ceil()
+    })
+    .sum::<f32>();
   let (_, blur, [dx, dy]) = state.shadow;
   let cast = pad + (blur.min(256.) * 1.5).ceil();
   let areas = [
@@ -244,6 +254,8 @@ pub struct Canvas {
   glyphs: rustc_hash::FxHashMap<GlyphKey, Option<Glyph>>,
   glyph_bytes: usize,
   paths: rustc_hash::FxHashMap<u64, Path2D>,
+  // Parsed gradients by their spec, as a draw loop sets the same gradient again and again.
+  gradients: rustc_hash::FxHashMap<Box<str>, skia::Shader<'static>>,
 }
 
 type GlyphKey = (u32, u16, [u32; 3], u8, bool);
@@ -349,13 +361,14 @@ impl Canvas {
         baseline: 0,
         clip: None,
         shadow: (skia::Color::TRANSPARENT, 0., [0.; 2]),
-        blur: 0.,
+        filter: Rc::new([]),
       },
       stack: Vec::new(),
       path: skia::PathBuilder::new(),
       glyphs: Default::default(),
       glyph_bytes: 0,
       paths: Default::default(),
+      gradients: Default::default(),
     })
   }
 
@@ -378,8 +391,37 @@ impl Canvas {
                   changed: &mut Option<[i32; 4]>,
                   (mut layer, [x, y]): (skia::Pixmap, [i32; 2]),
                   state: &State| {
-      if state.blur > 0. {
-        super::resvg::blur(&mut layer, state.blur.min(256.));
+      for step in state.filter.iter() {
+        if let Some(m) = step.color_matrix {
+          for pixel in layer.pixels_mut() {
+            if pixel.alpha() == 0 {
+              continue;
+            }
+            let c = pixel.demultiply();
+            let v = [c.red(), c.green(), c.blue(), c.alpha()].map(|v| f32::from(v) / 255.);
+            let [r, g, b, a] = std::array::from_fn(|i| {
+              let row = &m[i * 5..i * 5 + 5];
+              let value = row[0] * v[0] + row[1] * v[1] + row[2] * v[2] + row[3] * v[3] + row[4];
+              (value.clamp(0., 1.) * 255.).round() as u8
+            });
+            *pixel = skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+          }
+        } else if let Some((offset, blur, color)) = step.shadow {
+          let color = skia::Color::from_rgba(color.r, color.g, color.b, color.a)
+            .unwrap_or(skia::Color::TRANSPARENT);
+          // `shadow` takes a shadowBlur, twice the deviation.
+          if let Some((cast, dx, dy)) =
+            shadow(&layer, (color, blur.0 * 2., [offset.x.0, offset.y.0]))
+            && let Some(mut under) = skia::Pixmap::new(layer.width(), layer.height())
+          {
+            let paint = skia::PixmapPaint::default();
+            under.draw_pixmap(dx, dy, cast.as_ref(), &paint, identity, None);
+            under.draw_pixmap(0, 0, layer.as_ref(), &paint, identity, None);
+            layer = under;
+          }
+        } else if step.blur.0 > 0. {
+          super::resvg::blur(&mut layer, step.blur.0.min(256.));
+        }
       }
       let paint = skia::PixmapPaint {
         blend_mode: state.blend,
@@ -455,7 +497,7 @@ impl Canvas {
           | skia::BlendMode::Source
       );
       let layered = matches!(code as u8, 18 | 19 | 21 | 22 | 24 | 25 | 27)
-        && (state.shadowed() || state.blur > 0. || covering);
+        && (state.shadowed() || !state.filter.is_empty() || covering);
       let blend = match layered {
         true => skia::BlendMode::SourceOver,
         false => state.blend,
@@ -512,9 +554,19 @@ impl Canvas {
         4 | 5 => {
           let value = string(a[0]);
           let source = if let Some(spec) = value.strip_prefix("gradient:") {
-            Some(Brush::Shader(
-              gradient(spec).unwrap_or(skia::Shader::SolidColor(skia::Color::TRANSPARENT)),
-            ))
+            let shader = match self.gradients.get(spec) {
+              Some(shader) => shader.clone(),
+              None => {
+                if self.gradients.len() >= 64 {
+                  self.gradients.clear();
+                }
+                let shader =
+                  gradient(spec).unwrap_or(skia::Shader::SolidColor(skia::Color::TRANSPARENT));
+                self.gradients.insert(spec.into(), shader.clone());
+                shader
+              }
+            };
+            Some(Brush::Shader(shader))
           } else if let Some(spec) = value.strip_prefix("pattern:") {
             let [id, w, h, x, y, m @ ..]: [f64; 11] =
               serde_json::from_str(spec).context("Invalid canvas pattern")?;
@@ -576,8 +628,20 @@ impl Canvas {
         36 if a[0].is_finite() => state.dash_offset = a[0] as f32,
         38 if a[0].is_finite() => state.spacing[0] = a[0] as f32,
         39 if a[0].is_finite() => state.spacing[1] = a[0] as f32,
-        44 if a[0].is_finite() => state.blur = (a[0] as f32).max(0.),
-        9 | 10 | 34 | 36 | 38 | 39 | 44 => {}
+        44 => {
+          let value = string(a[0]);
+          if a[1].is_finite() && a[1] > 0. {
+            let units = crate::css::value::units::Lengths::new(a[1] as f32, 0., 0.);
+            state.filter = crate::render::effects::filter::filters(
+              value,
+              &units,
+              &Default::default(),
+              &Default::default(),
+            )
+            .into();
+          }
+        }
+        9 | 10 | 34 | 36 | 38 | 39 => {}
         11 => self.path.clear(),
         12..=17 | 28..=31 => trace(&mut self.path, t, code as u8, a),
         20 => {
@@ -1679,20 +1743,97 @@ mod tests {
     let mut canvas = Canvas::new(40, 10).unwrap();
     draw(
       &mut canvas,
-      &[21., 0., 0., 5., 10., 44., 2., 21., 20., 0., 20., 10.],
-      "",
+      &[21., 0., 0., 5., 10., 44., 9., 10., 21., 20., 0., 20., 10.],
+      "blur(2px)",
     );
     assert!((1..255).contains(&pixel(&canvas, 19, 5)[3]));
     assert_eq!(pixel(&canvas, 2, 5)[3], 255);
     draw(
       &mut canvas,
-      &[37., 4., 44., 0., 21., 30., 0., 10., 10.],
-      "copy",
+      &[37., 4., 44., 4., 10., 21., 30., 0., 10., 10.],
+      "copynone",
     );
     assert_eq!(
       [pixel(&canvas, 2, 5)[3], pixel(&canvas, 35, 5)[3]],
       [0, 255]
     );
+  }
+
+  #[test]
+  fn filters_draw_color_matrices_and_drop_shadows_like_chrome() {
+    // The pixels come from Chrome 134 for a 20 px rgb(200, 100, 50) square at the left of a 40 px canvas.
+    for (filter, inside, outside) in [
+      ("brightness(0.5)", [100, 50, 25, 255], [0; 4]),
+      ("contrast(2)", [255, 72, 0, 255], [0; 4]),
+      ("grayscale(1)", [118, 118, 118, 255], [0; 4]),
+      ("invert(1)", [55, 155, 205, 255], [0; 4]),
+      ("opacity(0.5)", [200, 100, 50, 128], [0; 4]),
+      ("saturate(2)", [255, 82, 0, 255], [0; 4]),
+      ("sepia(1)", [165, 147, 114, 255], [0; 4]),
+      ("hue-rotate(90deg)", [50, 146, 35, 255], [0; 4]),
+      ("grayscale(50%) invert(25%)", [143, 118, 105, 255], [0; 4]),
+      (
+        "drop-shadow(10px 0 0 blue)",
+        [200, 100, 50, 255],
+        [0, 0, 255, 255],
+      ),
+      (
+        "drop-shadow(1em 0 0 blue)",
+        [200, 100, 50, 255],
+        [0, 0, 255, 255],
+      ),
+      (
+        "drop-shadow(10px 0 blue) grayscale(1)",
+        [118, 118, 118, 255],
+        [18, 18, 18, 255],
+      ),
+    ] {
+      let mut canvas = Canvas::new(40, 20).unwrap();
+      let color = "rgb(200,100,50)";
+      draw(
+        &mut canvas,
+        &[
+          44.,
+          filter.len() as f64,
+          10.,
+          4.,
+          color.len() as f64,
+          21.,
+          0.,
+          0.,
+          20.,
+          20.,
+        ],
+        &format!("{filter}{color}"),
+      );
+      let [a, b] = [pixel(&canvas, 5, 5), pixel(&canvas, 25, 5)];
+      for (got, want) in [(a, inside), (b, outside)] {
+        assert!(
+          got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2),
+          "{filter}: {got:?} {want:?}"
+        );
+      }
+    }
+    // A drop shadow blurs with its length as the deviation: 5 px from the edge of a 2 px blur is not yet whole.
+    let mut canvas = Canvas::new(40, 20).unwrap();
+    let filter = "drop-shadow(10px 0 2px blue)";
+    draw(
+      &mut canvas,
+      &[44., filter.len() as f64, 10., 21., 0., 0., 20., 20.],
+      filter,
+    );
+    assert!((240..255).contains(&pixel(&canvas, 25, 5)[3]));
+  }
+
+  #[test]
+  fn gradients_are_parsed_once_for_each_spec() {
+    let spec = r##"gradient:[[0,0,10,0],[[0,"#ff0000"],[1,"#0000ff"]]]"##;
+    let mut canvas = Canvas::new(10, 10).unwrap();
+    let set = [4., spec.len() as f64, 5., spec.len() as f64];
+    draw(&mut canvas, &set, &spec.repeat(2));
+    assert_eq!(canvas.gradients.len(), 1);
+    draw(&mut canvas, &[21., 0., 0., 10., 10.], "");
+    assert!(pixel(&canvas, 1, 5)[0] > 200);
   }
 
   #[test]

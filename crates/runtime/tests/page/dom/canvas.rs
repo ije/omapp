@@ -60,6 +60,16 @@ fn canvas_opacity_and_dirty_rects_follow_chrome() {
 
         const large = document.createElement('canvas'); large.width = 5000; large.height = 4000;
         const big = large.getContext('2d'); big.fillRect(4999, 3999, 1, 1); check(pixel(big, 4999, 3999), [0, 0, 0, 255], 'a canvas of 20 M pixels');
+        const filtered = document.createElement('canvas').getContext('2d');
+        for (const [filter, kept] of [['grayscale(1) drop-shadow(1em 0 blue)', 'grayscale(1) drop-shadow(1em 0 blue)'], ['bogus(1)', 'grayscale(1) drop-shadow(1em 0 blue)'], ['brightness(-1)', 'grayscale(1) drop-shadow(1em 0 blue)']]) { filtered.filter = filter; check(filtered.filter, kept, 'filter ' + filter); }
+        filtered.fillStyle = 'rgb(200, 100, 50)'; filtered.fillRect(0, 0, 10, 10);
+        check([pixel(filtered, 5, 5), pixel(filtered, 15, 5)], [[118, 118, 118, 255], [0, 0, 255, 255]], 'filter pixels');
+        const gradient = filtered.createLinearGradient(0, 0, 10, 0); let threw = null;
+        try { gradient.addColorStop(0, 'nope'); } catch (error) { threw = error.name; }
+        gradient.addColorStop(0, 'currentcolor'); gradient.addColorStop(1, 'currentcolor');
+        filtered.filter = 'none'; filtered.fillStyle = gradient; filtered.fillRect(0, 0, 10, 10);
+        check([threw, pixel(filtered, 5, 5)], ['SyntaxError', [0, 0, 0, 255]], 'gradient stops');
+
         const huge = document.createElement('canvas'); huge.width = 20000; huge.height = 10; const none = huge.getContext('2d');
         none.fillRect(0, 0, 1, 1); check([none !== null, pixel(none), huge.toDataURL()], [true, [0, 0, 0, 0], 'data:,'], 'a canvas over the limit');
     "#, "test").unwrap();
