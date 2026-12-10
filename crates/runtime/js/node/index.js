@@ -480,7 +480,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   posix.posix = win32.posix = posix;
   posix.win32 = win32.win32 = win32;
 
-  const pathArg = value => { const text = value instanceof URL ? url.fileURLToPath(value) : ArrayBuffer.isView(value) ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString() : String(value); if (text.includes('\0')) throw Object.assign(new TypeError(`The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received ${inspect(text)}`), { code: 'ERR_INVALID_ARG_VALUE' }); return text; };
+  const pathArg = (value, name = 'path') => { if (typeof value !== 'string' && !(value instanceof Uint8Array) && !(value instanceof URL)) throw typeError(name, 'of type string or an instance of Buffer or URL', value); const text = value instanceof URL ? url.fileURLToPath(value) : ArrayBuffer.isView(value) ? Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString() : String(value); if (text.includes('\0')) throw Object.assign(new TypeError(`The argument '${name}' must be a string, Uint8Array, or URL without null bytes. Received ${inspect(text)}`), { code: 'ERR_INVALID_ARG_VALUE' }); return text; };
   const aborted = signal => { if (signal?.aborted) throw Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' }); };
   const options = value => typeof value === 'string' ? { encoding: value } : value ?? {};
   const kind = Symbol('type'), S = constants.fs;
@@ -572,11 +572,15 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   }
   const flags = new Set(['r', 'rs', 'sr', 'r+', 'rs+', 'sr+', 'w', 'wx', 'xw', 'w+', 'wx+', 'xw+', 'a', 'ax', 'xa', 'as', 'sa', 'a+', 'ax+', 'xa+', 'as+', 'sa+']);
   const flag = value => { if (value == null || Number.isInteger(value) || flags.has(value)) return value; throw Object.assign(new TypeError(`The argument 'flags' is invalid. Received ${inspect(value)}`), { code: 'ERR_INVALID_ARG_VALUE' }); };
+  const pathNames = { rename: ['oldPath', 'newPath'], copyFile: ['src', 'dest'], symlink: ['target', 'path'], link: ['existingPath', 'newPath'] };
+  const fdArg = value => integer(value, 'fd', 0, 2147483647);
   const prepare = (name, args) => {
     args = [...args];
     if (name === 'open') { args[1] = flag(args[1]); if (typeof args[2] === 'string') args[2] = parseInt(args[2], 8); }
-    if (typeof args[0] !== 'number') args[0] = pathArg(args[0]);
-    if (['rename', 'copyFile', 'symlink', 'link'].includes(name)) args[1] = pathArg(args[1]);
+    const names = pathNames[name];
+    if (name === 'close' || name[0] === 'f') args[0] = fdArg(args[0]);
+    if (typeof args[0] !== 'number') args[0] = pathArg(args[0], names?.[0]);
+    if (names) args[1] = pathArg(args[1], names[1]);
     if (['readFile', 'readdir', 'mkdir', 'rm', 'rmdir'].includes(name)) args[1] = options(args[1]);
     if (name === 'writeFile' || name === 'appendFile') { args[2] = options(args[2]); flag(args[2].flag); if (typeof args[1] !== 'string' && !ArrayBuffer.isView(args[1])) throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.' + ' Received ' + received(args[1])), { code: 'ERR_INVALID_ARG_TYPE' }); args[1] = typeof args[1] === 'string' ? encode(args[1], encodingOf(args[2].encoding)) : view(args[1]); }
     if (name === 'utimes' || name === 'lutimes' || name === 'futimes') { args[1] = seconds(args[1]); args[2] = seconds(args[2]); }
@@ -604,7 +608,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (name === 'open') files.promises.open = async (...args) => new FileHandle(await task(...args));
     else if (name.endsWith('File') && name !== 'copyFile') files.promises[name] = (file, ...args) => file instanceof FileHandle ? file[name](...args) : task(file, ...args);
     else if (name[0] !== 'f' && name !== 'close') files.promises[name] = task;
-    files[name] = (...args) => { const callback = args.pop(); if (typeof callback !== 'function') throw Object.assign(new TypeError('The "cb" argument must be of type function'), { code: 'ERR_INVALID_ARG_TYPE' }); task(...args).then(result => callback(null, result), callback); };
+    files[name] = (...args) => { const callback = name === 'close' && args.length < 2 ? () => {} : args.pop(); if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); prepare(name, args); task(...args).then(result => callback(null, result), callback); };
   }
   files.realpathSync.native = files.realpathSync; files.realpath.native = files.realpath;
   files.existsSync = value => { try { return sync('exists', pathArg(value)); } catch { return false; } };
@@ -697,33 +701,89 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.opendirSync = (value, o) => new Dir(pathArg(value), files.readdirSync(value, { ...options(o), withFileTypes: true }));
   files.promises.opendir = async (value, o) => new Dir(pathArg(value), await files.promises.readdir(value, { ...options(o), withFileTypes: true }));
   files.opendir = (value, o, callback) => { if (typeof o === 'function') { callback = o; o = {}; } files.promises.opendir(value, o).then(dir => callback(null, dir), callback); };
-  const invalidCopy = (message, to) => Object.assign(new Error(`Invalid src or dest: cp returned EINVAL (${message}) ${to}`), { name: 'SystemError', code: 'ERR_FS_CP_EINVAL', errno: 22, syscall: 'cp', path: to, info: { code: 'EINVAL', message, path: to, syscall: 'cp', errno: 22 } });
-  const copy = function* (from, to, o, nested) {
-    if (o.filter && !(yield ['filter', from, to])) return;
-    const source = yield [o.dereference ? 'stat' : 'lstat', from];
-    if (!nested) {
-      const target = (yield ['exists', to]) ? yield [o.dereference ? 'stat' : 'lstat', to] : null;
-      if (target?.ino && target.dev && target.ino === source.ino && target.dev === source.dev) throw invalidCopy('src and dest cannot be the same', to);
-      const parts = path.resolve(from).split(path.sep), inside = path.resolve(to).split(path.sep);
-      if (source.isDirectory() && parts.every((part, i) => inside[i] === part)) throw invalidCopy(`cannot copy ${from} to a subdirectory of self ${to}`, to);
-    }
-    if (source.isDirectory()) {
-      if (!o.recursive) throw Object.assign(new Error(`Recursive option not enabled, cannot copy a directory: ${from}/`), { code: 'ERR_FS_EISDIR' });
-      yield ['mkdir', to, { recursive: true }];
-      for (const name of yield ['readdir', from]) yield* copy(path.join(from, name), path.join(to, name), o, true);
-      return;
-    }
-    if (yield ['exists', to]) {
-      if (o.force === false) { if (o.errorOnExist) throw failure(Object.assign(new Error(), { code: 'EEXIST' }), 'cp', [to]); return; }
-      if (source.isSymbolicLink()) yield ['unlink', to];
-    }
-    if (source.isSymbolicLink()) yield ['symlink', yield ['readlink', from], to];
-    else yield ['copyFile', from, to, o.mode ?? 0];
-    if (o.preserveTimestamps) yield ['utimes', to, source.atime, source.mtime];
+  // The errors of Node.js for cp(): a SystemError with the code of the case, and the OS code in `info`.
+  const cpPrefixes = { ERR_FS_CP_DIR_TO_NON_DIR: 'Cannot overwrite non-directory with directory', ERR_FS_CP_EEXIST: 'Target already exists', ERR_FS_CP_EINVAL: 'Invalid src or dest', ERR_FS_CP_FIFO_PIPE: 'Cannot copy a FIFO pipe', ERR_FS_CP_NON_DIR_TO_DIR: 'Cannot overwrite directory with non-directory', ERR_FS_CP_SOCKET: 'Cannot copy a socket file', ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY: 'Cannot overwrite symlink in subdirectory of self', ERR_FS_CP_UNKNOWN: 'Cannot copy an unknown file type', ERR_FS_EISDIR: 'Path is a directory' };
+  const cpError = (code, inner, message, at) => { const errno = constants.errno[inner]; return Object.assign(new Error(`${cpPrefixes[code]}: cp returned ${inner} (${message}) ${at}`), { name: 'SystemError', code, errno, syscall: 'cp', path: at, info: { code: inner, message, path: at, syscall: 'cp', errno } }); };
+  const inside = (parent, child) => { const a = path.resolve(parent).split(path.sep).filter(Boolean), b = path.resolve(child).split(path.sep).filter(Boolean); return a.every((part, i) => b[i] === part); };
+  const cpOptions = o => {
+    if (o === undefined) o = {};
+    if (o === null || typeof o !== 'object') throw typeError('options', 'of type object', o);
+    o = { dereference: false, errorOnExist: false, force: true, preserveTimestamps: false, recursive: false, verbatimSymlinks: false, mode: 0, ...o };
+    for (const key of ['dereference', 'errorOnExist', 'force', 'preserveTimestamps', 'recursive', 'verbatimSymlinks']) if (typeof o[key] !== 'boolean') throw typeError(`options.${key}`, 'of type boolean', o[key]);
+    if (o.dereference && o.verbatimSymlinks) throw error(TypeError, 'ERR_INCOMPATIBLE_OPTION_PAIR', 'Option "dereference" cannot be used in combination with option "verbatimSymlinks"');
+    integer(o.mode, 'options.mode', 0, Number.MAX_SAFE_INTEGER);
+    if (o.filter !== undefined && typeof o.filter !== 'function') throw typeError('options.filter', 'of type function', o.filter);
+    return o;
   };
-  files.cpSync = (from, to, o = {}) => { const steps = copy(pathArg(from), pathArg(to), o); for (let step = steps.next(); !step.done;) { const [op, ...args] = step.value; step = steps.next(op === 'filter' ? o.filter(...args) : op === 'exists' ? files.existsSync(args[0]) : files[op + 'Sync'](...args)); } };
-  files.promises.cp = async (from, to, o = {}) => { const steps = copy(pathArg(from), pathArg(to), o); for (let step = steps.next(); !step.done;) { const [op, ...args] = step.value; step = steps.next(op === 'filter' ? await o.filter(...args) : op === 'exists' ? files.existsSync(args[0]) : await files.promises[op](...args)); } };
-  files.cp = (from, to, o, callback) => { if (typeof o === 'function') { callback = o; o = {}; } files.promises.cp(from, to, o).then(() => callback(null), callback); };
+  // Yields the file operations, so cpSync() and cp() share it. `peek` gives null for a missing file, `link` for a file that is not a link.
+  const copy = function* (from, to, o, nested) {
+    const source = yield [o.dereference ? 'stat' : 'lstat', from], target = yield ['peek', to, o.dereference];
+    if (target) {
+      if (target.ino && target.dev && target.ino === source.ino && target.dev === source.dev) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', 'src and dest cannot be the same', to);
+      if (source.isDirectory() && !target.isDirectory()) throw cpError('ERR_FS_CP_DIR_TO_NON_DIR', 'EISDIR', `cannot overwrite non-directory ${to} with directory ${from}`, to);
+      if (!source.isDirectory() && target.isDirectory()) throw cpError('ERR_FS_CP_NON_DIR_TO_DIR', 'ENOTDIR', `cannot overwrite directory ${to} with non-directory ${from}`, to);
+    }
+    if (source.isDirectory() && inside(from, to)) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', `cannot copy ${from} to a subdirectory of self ${to}`, to);
+    if (!nested) {
+      const top = path.resolve(path.dirname(from));
+      for (let parent = path.resolve(path.dirname(to)); parent !== top && parent !== path.parse(parent).root; parent = path.dirname(parent)) {
+        const stats = yield ['peek', parent, true];
+        if (!stats) break;
+        if (stats.ino === source.ino && stats.dev === source.dev) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', `cannot copy ${from} to a subdirectory of self ${to}`, to);
+      }
+    }
+    if (o.filter && !(yield ['filter', from, to])) return;
+    if (!nested && !(yield ['peek', path.dirname(to), true])) yield ['mkdir', path.dirname(to), { recursive: true }];
+    if (source.isDirectory()) {
+      if (!o.recursive) throw cpError('ERR_FS_EISDIR', 'EISDIR', `${from} is a directory (not copied)`, from);
+      if (!target) yield ['mkdir', to];
+      else if (o.errorOnExist && !o.force) throw cpError('ERR_FS_CP_EEXIST', 'EEXIST', `${to} already exists`, to);
+      for (const name of yield ['readdir', from]) yield* copy(path.join(from, name), path.join(to, name), o, true);
+      if (!target) yield ['chmod', to, source.mode & 0o7777];
+      if (o.preserveTimestamps) yield ['utimes', to, source.atime, source.mtime];
+    } else if (source.isFile() || source.isCharacterDevice() || source.isBlockDevice()) {
+      if (target && !o.force) { if (o.errorOnExist) throw cpError('ERR_FS_CP_EEXIST', 'EEXIST', `${to} already exists`, to); return; }
+      if (target) yield ['unlink', to];
+      yield ['copyFile', from, to, o.mode];
+      if (o.preserveTimestamps) yield ['utimes', to, source.atime, source.mtime];
+    } else if (source.isSymbolicLink()) {
+      let link = yield ['readlink', from];
+      if (!o.verbatimSymlinks && !path.isAbsolute(link)) link = path.resolve(path.dirname(from), link);
+      const current = target && (yield ['link', to]);
+      if (!current) { yield ['symlink', link, to]; return; }
+      const resolved = path.isAbsolute(current) ? current : path.resolve(path.dirname(to), current);
+      const directory = (yield ['stat', from]).isDirectory();
+      if (directory && inside(link, resolved)) throw cpError('ERR_FS_CP_EINVAL', 'EINVAL', `cannot copy ${link} to a subdirectory of self ${resolved}`, to);
+      if (directory && inside(resolved, link)) throw cpError('ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY', 'EINVAL', `cannot overwrite ${resolved} with ${link}`, to);
+      yield ['unlink', to];
+      yield ['symlink', link, to];
+    } else if (source.isSocket()) throw cpError('ERR_FS_CP_SOCKET', 'EINVAL', `cannot copy a socket file: ${to}`, to);
+    else if (source.isFIFO()) throw cpError('ERR_FS_CP_FIFO_PIPE', 'EINVAL', `cannot copy a FIFO pipe: ${to}`, to);
+    else throw cpError('ERR_FS_CP_UNKNOWN', 'EINVAL', `cannot copy an unknown file type: ${to}`, to);
+  };
+  const notLink = error => { if (error.code === 'EINVAL' || error.code === 'UNKNOWN') return null; throw error; };
+  files.cpSync = (from, to, o) => {
+    o = cpOptions(o);
+    const steps = copy(pathArg(from, 'src'), pathArg(to, 'dest'), o);
+    for (let step = steps.next(); !step.done;) {
+      const [op, ...args] = step.value;
+      let result;
+      if (op === 'filter') { result = o.filter(...args); if (typeof result?.then === 'function') throw error(TypeError, 'ERR_INVALID_RETURN_VALUE', 'Expected a boolean from the "filter" function, but got an instance of Promise.'); }
+      else if (op === 'peek') result = files[args[1] ? 'statSync' : 'lstatSync'](args[0], { throwIfNoEntry: false }) ?? null;
+      else if (op === 'link') { try { result = files.readlinkSync(args[0]); } catch (failed) { result = notLink(failed); } }
+      else result = files[op + 'Sync'](...args);
+      step = steps.next(result);
+    }
+  };
+  files.promises.cp = async (from, to, o) => {
+    o = cpOptions(o);
+    const steps = copy(pathArg(from, 'src'), pathArg(to, 'dest'), o);
+    for (let step = steps.next(); !step.done;) {
+      const [op, ...args] = step.value;
+      step = steps.next(op === 'filter' ? await o.filter(...args) : op === 'peek' ? await files.promises[args[1] ? 'stat' : 'lstat'](args[0]).catch(failed => { if (failed.code === 'ENOENT') return null; throw failed; }) : op === 'link' ? await files.promises.readlink(args[0]).catch(notLink) : await files.promises[op](...args));
+    }
+  };
+  files.cp = (from, to, o, callback) => { if (typeof o === 'function') { callback = o; o = undefined; } if (typeof callback !== 'function') throw typeError('cb', 'of type function', callback); cpOptions(o); files.promises.cp(from, to, o).then(() => callback(null), callback); };
   // The OS watches change once per task, after all its fs.watch() and close() calls.
   let committing = false;
   const commit = () => { if (!committing) { committing = true; queueMicrotask(() => { committing = false; sync('watch.commit'); }); } };
