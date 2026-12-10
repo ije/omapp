@@ -236,5 +236,17 @@ fn main() {
     ] {
       println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // With a deployment target, `@available` calls `__isPlatformVersionAtLeast` of the Clang runtime, which rustc
+    // does not link.
+    if let Ok(output) = std::process::Command::new("xcrun")
+      .args(["clang", "--print-file-name=libclang_rt.osx.a"])
+      .output()
+      && let Some(directory) =
+        std::path::Path::new(String::from_utf8_lossy(&output.stdout).trim()).parent()
+      && directory.is_dir()
+    {
+      println!("cargo:rustc-link-search=native={}", directory.display());
+      println!("cargo:rustc-link-lib=static=clang_rt.osx");
+    }
   }
 }
