@@ -34,8 +34,16 @@ const emitter = ['on', 'off', 'once', 'addListener', 'removeListener', 'removeAl
 const parse = file => {
   const text = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*/g, '')
   const types = new Map()
-  const head = /^\s*(?:export\s+)?(?:declare\s+)?(?:class|interface)\s+(\w+)(?:<[^{]*?>)?([^{]*)\{/gm
+  const head = /^\s*(?:export\s+)?(?:declare\s+)?(?:class|interface)\s+(\w+)/gm
   for (let match; (match = head.exec(text));) {
+    // The header can hold type arguments with braces, like `extends EventEmitter<{ done: [] }>`.
+    let angle = 0, h = head.lastIndex
+    for (; h < text.length && !(angle === 0 && text[h] === '{'); h++) {
+      if (text[h] === '<') angle++
+      else if (text[h] === '>' && text[h - 1] !== '=') angle--
+    }
+    const header = text.slice(head.lastIndex, h)
+    head.lastIndex = h + 1
     let depth = 1, i = head.lastIndex, start = i
     const parts = []
     for (; depth && i < text.length; i++) {
@@ -53,7 +61,13 @@ const parse = file => {
       if (event?.[1] === 'on') type.events.add(event[2])
       else if (!event) type.members.add(member[1])
     }
-    for (const base of match[2].matchAll(/(?:extends|implements|,)\s*([\w.]+)(?:<\s*(\w+)\s*>)?/g)) {
+    const literal = /EventEmitter<\{([\s\S]*)\}>/.exec(header)
+    if (literal) {
+      let level = 0, flat = ''
+      for (const c of literal[1]) (level += '{[('.includes(c) - '}])'.includes(c)), (flat += level || '{[('.includes(c) ? ' ' : c)
+      for (const event of flat.matchAll(/(?:^|[;\n])\s*['"]?([\w-]+)['"]?\??\s*:/g)) type.events.add(event[1])
+    }
+    for (const base of header.replace(/<\{[\s\S]*\}>/, '').matchAll(/(?:extends|implements|,)\s*([\w.]+)(?:<\s*(\w+)\s*>)?/g)) {
       type.bases.push(base[1].replace(/^Electron\./, ''))
       if (/EventEmitter$/.test(base[1])) for (const name of emitter) type.members.add(name)
       if (base[1] === 'EventEmitter' && base[2]) type.eventsFrom = base[2]
