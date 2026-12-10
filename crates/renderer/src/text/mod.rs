@@ -621,8 +621,20 @@ impl TextSystem {
           || last.overline != run.overline
           || last.background_color != run.background_color
       });
+      let spaced = run.letter_spacing != Pixels::ZERO;
       let font = match last {
-        Some((last, id)) if last.font == run.font => id,
+        Some((last, id))
+          if last.font == run.font && (last.letter_spacing != Pixels::ZERO) == spaced =>
+        {
+          id
+        }
+        // Like Chrome, letter spacing turns off the optional ligatures.
+        _ if spaced => self.face(&Font {
+          features: (run.font.features.iter().cloned())
+            .chain(["liga", "clig", "dlig", "hlig", "calt"].map(|tag| (tag.to_owned(), 0)))
+            .collect(),
+          ..run.font.clone()
+        }),
         _ => self.face(&run.font),
       };
       last = Some((run, font));

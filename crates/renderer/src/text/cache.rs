@@ -659,6 +659,24 @@ mod tests {
     assert_eq!(first.line.width, fresh.line.width);
   }
 
+  #[test]
+  #[cfg(target_os = "macos")]
+  fn letter_spacing_turns_off_ligatures() {
+    let text = crate::TextSystem::new();
+    let line = |spacing: f32| {
+      let run = crate::TextRun {
+        len: 2,
+        font: crate::Font::new("Hoefler Text"),
+        letter_spacing: px(spacing),
+        ..crate::TextRun::default()
+      };
+      text.shape_line("fi", px(40.), &run).line
+    };
+    let (joined, spaced) = (line(0.), line(20.));
+    assert_eq!((joined.glyphs.len(), spaced.glyphs.len()), (1, 2));
+    assert!(spaced.width > joined.width + px(41.));
+  }
+
   #[cfg(target_os = "macos")]
   fn run(color: u32) -> crate::TextRun {
     crate::TextRun {
