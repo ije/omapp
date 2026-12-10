@@ -983,9 +983,12 @@ fn gradient<'a>(
       };
       let [cx, cy, _] = origin(at, &units, [tw, th]);
       center = (cx, cy);
+      // A second radius is the vertical one, so its percent is of the height.
       let lengths: Vec<f32> = shape
         .split_whitespace()
-        .filter_map(|part| units.resolve(part, tw))
+        .filter(|part| units.resolve(part, tw).is_some())
+        .enumerate()
+        .filter_map(|(index, part)| units.resolve(part, [tw, th][index.min(1)]))
         .collect();
       let circle = shape.contains("circle") || !shape.contains("ellipse") && lengths.len() == 1;
       let sides = [cx.abs(), (tw - cx).abs(), cy.abs(), (th - cy).abs()];
@@ -1279,6 +1282,27 @@ mod tests {
       )
       .is_none()
     );
+  }
+
+  #[test]
+  fn radial_percent_radii_take_their_own_axis() {
+    let units = Lengths::new(16., 800., 600.);
+    let radii = |body: &str| {
+      let area = [0., 0., 200., 100.];
+      gradient(
+        "radial-gradient",
+        body,
+        "",
+        "0% 0%",
+        "no-repeat",
+        units,
+        area,
+      )
+      .unwrap()
+      .radii
+    };
+    assert_eq!(radii("50% 25%, red, blue"), (100., 25.));
+    assert_eq!(radii("ellipse 10px 40% at 0 0, red, blue"), (10., 40.));
   }
 
   #[test]
