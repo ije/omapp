@@ -1435,17 +1435,14 @@ fn png(
     .and_then(|size| skia::Pixmap::from_vec(pixels, size))
     .context("Invalid frame")?;
   if rect.is_object() {
-    let value = |key: &str| {
-      (rect[key].as_f64().unwrap_or(0.) as f32 * scale)
-        .round()
-        .max(0.) as u32
-    };
-    let (x, y) = (value("x").min(width), value("y").min(height));
-    image = skia::IntRect::from_xywh(
-      x as i32,
-      y as i32,
-      value("width").min(width - x),
-      value("height").min(height - y),
+    let value = |key: &str| rect[key].as_f64().unwrap_or(0.) as f32 * scale;
+    let edge = |at: f32, size: u32| (at.round().max(0.) as u32).min(size) as i32;
+    let (x, y) = (value("x"), value("y"));
+    image = skia::IntRect::from_ltrb(
+      edge(x, width),
+      edge(y, height),
+      edge(x + value("width"), width),
+      edge(y + value("height"), height),
     )
     .and_then(|rect| image.clone_rect(rect))
     .context("Empty capture area")?;

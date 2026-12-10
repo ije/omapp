@@ -1291,3 +1291,14 @@ fn webviews_need_the_webview_tag_preference() {
     "0,1"
   );
 }
+
+#[test]
+fn screenshots_clip_elements_that_start_above_or_left_of_the_window() {
+  let frame = |size: u32| ([size, size], vec![255; (size * size * 4) as usize]);
+  let rect = serde_json::json!({"x": -2, "y": -1, "width": 5, "height": 4});
+  assert_eq!(png(frame(8), 1., &rect, true).unwrap().0, [3, 3]);
+  let rect = serde_json::json!({"x": 6, "y": 6, "width": 5, "height": 5});
+  assert_eq!(png(frame(8), 1., &rect, true).unwrap().0, [2, 2]);
+  let rect = serde_json::json!({"x": -9, "y": 0, "width": 5, "height": 5});
+  assert!(png(frame(8), 1., &rect, true).is_err());
+}
