@@ -1,6 +1,6 @@
 use super::{
   Builder, Cached, Realm, Transform, attributed,
-  css::css,
+  css::{Composed, css, css_module},
   expand_braces, glob, is_asset,
   module::{Awaits, Export, Import, Imports, Module, TopLevelAwait, Writes},
   property, report,
@@ -198,6 +198,64 @@ impl Builder {
             "export default {};",
             serde_json::to_string(&self.shared.html(&path)?)?
           )
+        }
+        "css" if name.ends_with(".module.css") => {
+          let text = css(&path, None, &mut Vec::new(), &self.shared)?;
+          let hash = super::app_relative(&self.shared.root, &path)
+            .as_os_str()
+            .as_encoded_bytes()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+              (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+          let (text, names) = css_module(&text, &format!("{:06x}", hash & 0xff_ffff))?;
+          let mut code = String::new();
+          let mut files: Vec<&str> = Vec::new();
+          let mut classes = String::new();
+          for (local, list) in &names {
+            let _ = write!(classes, "{}:", json!(local));
+            for (index, composed) in list.iter().enumerate() {
+              let space = if index == 0 { "" } else { "+' '+" };
+              match composed {
+                Composed::Name(name) => {
+                  let _ = write!(classes, "{space}{}", json!(name));
+                }
+                Composed::Imported(file, name) => {
+                  let at = files
+                    .iter()
+                    .position(|known| known == file)
+                    .unwrap_or_else(|| {
+                      let _ = write!(code, "import c{} from {};", files.len(), json!(file));
+                      files.push(file);
+                      files.len() - 1
+                    });
+                  let _ = write!(classes, "{space}c{at}[{}]", json!(name));
+                }
+              }
+            }
+            classes.push(',');
+          }
+          if self.realm == Realm::Renderer {
+            let _ = write!(
+              code,
+              "const sheet=document.createElement('style');sheet.textContent={};document.head.append(sheet);",
+              json!(text)
+            );
+          }
+          let _ = write!(code, "const classes={{{classes}}};export default classes;");
+          for (index, (local, _)) in names
+            .iter()
+            .filter(|(local, _)| super::identifier(local) && local != "default")
+            .enumerate()
+          {
+            let _ = write!(
+              code,
+              "const k{index}=classes[{}];export{{k{index} as {}}};",
+              json!(local),
+              json!(local)
+            );
+          }
+          code
         }
         "css" if self.realm == Realm::Renderer => {
           let text = json!(css(&path, None, &mut Vec::new(), &self.shared)?);

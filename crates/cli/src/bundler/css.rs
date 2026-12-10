@@ -462,3 +462,260 @@ pub(super) fn urls(source: &str, directory: &Path, shared: &Shared) -> String {
   result.push_str(&source[copied..]);
   result
 }
+
+// A class of a CSS Modules file: its scoped name, a global name, or a class of another file.
+pub(super) enum Composed {
+  Name(String),
+  Imported(String, String),
+}
+
+// Scopes the classes, ids and keyframes of a CSS Modules file, like postcss-modules. Gives the new text and the
+// names that each local name exports, in source order.
+#[allow(clippy::type_complexity)]
+pub(super) fn css_module(
+  source: &str,
+  hash: &str,
+) -> Result<(String, Vec<(String, Vec<Composed>)>)> {
+  let ident = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '\\') || !c.is_ascii();
+  let word = |text: &str| -> usize {
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+      if c == '\\' {
+        chars.next();
+      } else if !ident(c) {
+        return at;
+      }
+    }
+    text.len()
+  };
+  let scoped = |name: &str| format!("_{name}_{hash}");
+  let mut names: Vec<(String, Vec<Composed>)> = Vec::new();
+  let add = |names: &mut Vec<(String, Vec<Composed>)>, name: &str| {
+    if !names.iter().any(|(local, _)| local == name) {
+      names.push((name.to_owned(), vec![Composed::Name(scoped(name))]));
+    }
+  };
+  // Keyframes names first, so `animation` before `@keyframes` finds them.
+  let mut keyframes = Vec::new();
+  for (at, _) in source.match_indices("keyframes") {
+    if source[..at].ends_with('@') || source[..at].ends_with("@-webkit-") {
+      let rest = source[at + 9..].trim_start();
+      let name = &rest[..word(rest)];
+      if !name.is_empty() {
+        keyframes.push(name.to_owned());
+      }
+    }
+  }
+  // Kinds of open blocks: true for keyframes, whose inner preludes are no selectors.
+  let mut blocks: Vec<bool> = Vec::new();
+  let mut classes: Vec<String> = Vec::new();
+  let mut result = String::with_capacity(source.len() + source.len() / 4);
+  let (bytes, mut start, mut pos, mut depth) = (source.as_bytes(), 0, 0, 0);
+  while pos < bytes.len() {
+    match bytes[pos] {
+      b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+        pos = source[pos + 2..]
+          .find("*/")
+          .map_or(bytes.len(), |end| pos + end + 4);
+        continue;
+      }
+      quote @ (b'"' | b'\'') => {
+        pos += 1;
+        while pos < bytes.len() && bytes[pos] != quote {
+          pos += if bytes[pos] == b'\\' { 2 } else { 1 };
+        }
+      }
+      b'(' => depth += 1,
+      b')' => depth -= 1,
+      b'{' if depth == 0 => {
+        let prelude = &source[start..pos];
+        let trimmed = prelude.trim_start();
+        if blocks.last() == Some(&true) {
+          result.push_str(prelude);
+          blocks.push(false);
+        } else if let Some(rest) = trimmed
+          .strip_prefix("@keyframes")
+          .or_else(|| trimmed.strip_prefix("@-webkit-keyframes"))
+        {
+          let name = rest.trim();
+          let name = match name
+            .strip_prefix(":global(")
+            .and_then(|name| name.strip_suffix(')'))
+          {
+            Some(global) => global.trim().to_owned(),
+            None => scoped(
+              name
+                .strip_prefix(":local(")
+                .and_then(|name| name.strip_suffix(')'))
+                .unwrap_or(name)
+                .trim(),
+            ),
+          };
+          result.push_str(&prelude[..prelude.len() - rest.len()]);
+          result.push(' ');
+          result.push_str(&name);
+          blocks.push(true);
+        } else if trimmed.starts_with('@') {
+          result.push_str(prelude);
+          blocks.push(false);
+        } else {
+          classes.clear();
+          let mut global = false;
+          let mut rest = prelude;
+          while let Some(c) = rest.chars().next() {
+            let lower = rest.get(..8).map(str::to_ascii_lowercase);
+            if let Some(kind) = [":global(", ":local("].into_iter().find(|kind| {
+              lower
+                .as_deref()
+                .is_some_and(|lower| lower.starts_with(kind))
+            }) {
+              // The part in the parentheses keeps or scopes its names, and the wrapper goes away.
+              let inner = &rest[kind.len()..];
+              let mut level = 1;
+              let end = inner
+                .char_indices()
+                .find(|&(_, c)| {
+                  level += i32::from(c == '(') - i32::from(c == ')');
+                  level == 0
+                })
+                .map_or(inner.len(), |(at, _)| at);
+              let part = &inner[..end];
+              if kind == ":global(" {
+                result.push_str(part);
+              } else {
+                let mut text = String::new();
+                let mut part = part;
+                while let Some(c) = part.chars().next() {
+                  if matches!(c, '.' | '#') && part[1..].starts_with(ident) {
+                    let name = &part[1..1 + word(&part[1..])];
+                    add(&mut names, name);
+                    classes.push(name.to_owned());
+                    text.push(c);
+                    text.push_str(&scoped(name));
+                    part = &part[1 + name.len()..];
+                  } else {
+                    text.push(c);
+                    part = &part[c.len_utf8()..];
+                  }
+                }
+                result.push_str(&text);
+              }
+              rest = inner.get(end + 1..).unwrap_or("");
+              continue;
+            }
+            if let Some(kind) = [":global", ":local"]
+              .into_iter()
+              .find(|kind| rest.starts_with(kind) && !rest[kind.len()..].starts_with(ident))
+            {
+              global = kind == ":global";
+              rest = rest[kind.len()..].trim_start();
+              continue;
+            }
+            match c {
+              ',' => global = false,
+              '[' => {
+                let end = rest.find(']').map_or(rest.len(), |at| at + 1);
+                result.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+              }
+              '"' | '\'' => {
+                let end = rest[1..].find(c).map_or(rest.len(), |at| at + 2);
+                result.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+              }
+              '.' | '#' if !global && rest[1..].starts_with(ident) => {
+                let name = &rest[1..1 + word(&rest[1..])];
+                add(&mut names, name);
+                classes.push(name.to_owned());
+                result.push(c);
+                result.push_str(&scoped(name));
+                rest = &rest[1 + name.len()..];
+                continue;
+              }
+              _ => {}
+            }
+            result.push(c);
+            rest = &rest[c.len_utf8()..];
+          }
+          blocks.push(false);
+        }
+        result.push('{');
+        start = pos + 1;
+      }
+      b';' | b'}' if depth == 0 => {
+        let declaration = &source[start..pos];
+        let (property, value) = declaration.split_once(':').unwrap_or((declaration, ""));
+        let property = property.trim().to_ascii_lowercase();
+        if blocks.last() == Some(&false) && property == "composes" {
+          let value = value.trim();
+          let (list, from) = match value.rsplit_once(" from ") {
+            Some((list, from)) => (list, Some(from.trim().trim_matches(['"', '\'']))),
+            None => (value, None),
+          };
+          for class in &classes {
+            let entry = &mut names
+              .iter_mut()
+              .find(|(local, _)| local == class)
+              .unwrap()
+              .1;
+            for name in list.split_ascii_whitespace() {
+              entry.push(match from {
+                Some("global") => Composed::Name(name.to_owned()),
+                Some(file) => Composed::Imported(file.to_owned(), name.to_owned()),
+                None => Composed::Name(scoped(name)),
+              });
+            }
+          }
+          // Like postcss-modules, the declaration only adds names: it goes away.
+        } else if matches!(property.as_str(), "animation" | "animation-name") {
+          let (head, _) = declaration.split_at(declaration.len() - value.len());
+          result.push_str(head);
+          let mut rest = value;
+          while !rest.is_empty() {
+            let at = rest.find(ident).unwrap_or(rest.len());
+            result.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let end = word(rest).max(rest.chars().next().map_or(0, char::len_utf8));
+            let name = &rest[..end];
+            if keyframes.iter().any(|keyframe| keyframe == name) {
+              result.push_str(&scoped(name));
+            } else {
+              result.push_str(name);
+            }
+            rest = &rest[end..];
+          }
+        } else {
+          result.push_str(declaration);
+        }
+        if bytes[pos] == b'}' {
+          blocks.pop();
+          result.push('}');
+        } else if property != "composes" {
+          result.push(';');
+        }
+        start = pos + 1;
+      }
+      _ => {}
+    }
+    pos += 1;
+  }
+  result.push_str(&source[start..]);
+  // Every name in a composes list must be a class of this file.
+  for (_, list) in &names {
+    for composed in list.iter().skip(1) {
+      if let Composed::Name(name) = composed
+        && let Some(local) = name
+          .strip_prefix('_')
+          .and_then(|name| name.strip_suffix(&format!("_{hash}")))
+      {
+        ensure!(
+          names.iter().any(|(other, _)| other == local),
+          "composes names {local}, which is not a class of this file"
+        );
+      }
+    }
+  }
+  Ok((result, names))
+}

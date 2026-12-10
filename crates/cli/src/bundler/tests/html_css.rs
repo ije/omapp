@@ -1169,3 +1169,72 @@ fn commonjs_app_code_runs_in_main_preload_and_page() {
     );
   }
 }
+
+#[test]
+fn css_modules_scope_classes_and_export_them() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    ("shared.module.css", ".shared { margin: 0 }"),
+    (
+      "x.module.css",
+      ".button { color: red } .button:hover .icon, :global(.page) .title { color: blue } :global .free .also { x: y } #main { x: y } .base { x: y } .primary { composes: base; composes: shared from './shared.module.css'; composes: plain from global; color: green } @keyframes spin { from { opacity: 0 } } .spin { animation: spin 1s linear } [data-x='.no'] { x: y }",
+    ),
+    (
+      "app.js",
+      "import styles, {button, primary} from './x.module.css'; const sheet = [...document.querySelectorAll('style')].map(style => style.textContent).join('\\n'); globalThis.result = JSON.stringify({styles, button, primary, sheet});",
+    ),
+  ] {
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
+    host.borrow().store.borrow_mut().pages.insert(
+      1,
+      omapp_runtime::render::Page {
+        doc: Document::parse("<head></head><body></body>"),
+        dirty: false,
+        ..Default::default()
+      },
+    );
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      host,
+      omapp_runtime::jsc::Role::Renderer(1),
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    let result: Value = serde_json::from_str(&engine.eval("result", "test").unwrap()).unwrap();
+    let styles = &result["styles"];
+    let button = styles["button"].as_str().unwrap();
+    assert!(button.starts_with("_button_"), "{result}");
+    assert_eq!(result["button"], styles["button"]);
+    let primary: Vec<_> = result["primary"].as_str().unwrap().split(' ').collect();
+    assert_eq!(primary.len(), 4, "{result}");
+    assert!(primary[0].starts_with("_primary_") && primary[1].starts_with("_base_"));
+    assert!(primary[2].starts_with("_shared_") && primary[3] == "plain");
+    assert!(styles.get("page").is_none() && styles.get("free").is_none());
+    assert!(styles["main"].as_str().unwrap().starts_with("_main_"));
+    let sheet = result["sheet"].as_str().unwrap();
+    for part in [
+      &format!(".{button}:hover ."),
+      " .page ",
+      ".free .also",
+      "@keyframes _spin_",
+      "animation: _spin_",
+      "[data-x='.no']",
+      "._shared_",
+    ] {
+      assert!(sheet.contains(part), "{part} in {sheet}");
+    }
+    assert!(!sheet.contains("composes"), "{sheet}");
+  }
+}
