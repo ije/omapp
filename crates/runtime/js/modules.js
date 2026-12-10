@@ -97,7 +97,7 @@ const $omappRequire = target => {
 };
 const cache = Object.create(null);
 const missing = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
-const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__omapp ? __omapp.path.join(__omapp.app.getAppPath(), file) : '/' + file;
+const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__omapp?.app ? __omapp.path.join(__omapp.app.getAppPath(), file) : '/' + file;
 const requireFrom = definition => Object.assign(id => {
   if (typeof id !== 'string') throw Object.assign(new TypeError(`The "id" argument must be of type string. Received ${typeof id}`), { code: 'ERR_INVALID_ARG_TYPE' });
   if (!globalThis.__omapp) throw missing(id);

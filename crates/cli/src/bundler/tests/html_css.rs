@@ -1126,3 +1126,46 @@ fn classic_scripts_with_bad_syntax_warn_in_dev_and_fail_the_build() {
   let message = format!("{error:#}");
   assert!(message.contains("old.js:2:9]"), "{message}");
 }
+
+#[test]
+fn commonjs_app_code_runs_in_main_preload_and_page() {
+  for production in [false, true] {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), r#"{"main":"main.js"}"#).unwrap();
+    fs::write(
+      dir.path().join("util.js"),
+      "module.exports = {twice: value => value * 2};",
+    )
+    .unwrap();
+    fs::write(dir.path().join("preload.js"), "const {contextBridge} = require('electron'); const {twice} = require('./util'); contextBridge.exposeInMainWorld('api', {answer: twice(21)});").unwrap();
+    fs::write(dir.path().join("renderer.js"), "import {twice} from './util.js'; import page from './page.cjs'; if (api.answer !== 42 || twice(2) !== 4 || page !== 'page') throw Error('renderer');").unwrap();
+    fs::write(
+      dir.path().join("page.cjs"),
+      "module.exports = require('./util').twice ? 'page' : '';",
+    )
+    .unwrap();
+    fs::write(
+      dir.path().join("index.html"),
+      "<p>x</p><script type='module' src='./renderer.js'></script>",
+    )
+    .unwrap();
+    fs::write(dir.path().join("window.cjs"), "const path = require('node:path'); exports.create = BrowserWindow => new BrowserWindow({webPreferences: {preload: path.join(__dirname, 'preload.js')}});").unwrap();
+    let entry = dir.path().join("main.js");
+    fs::write(&entry, "const {app, BrowserWindow} = require('electron'); const path = require('path'); const {create} = require('./window.cjs'); if (typeof module.exports !== 'object' || !__filename.endsWith('main.js')) throw Error('main'); app.whenReady().then(() => create(BrowserWindow).loadFile(path.join(__dirname, 'index.html'))); module.exports = {};").unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    assert!(files.contains_key("index.html"));
+    let app = omapp_runtime::jsc::script_source(&files, false);
+    assert!(
+      app.contains("omapp:///index.html"),
+      "production={production}"
+    );
+    assert_eq!(
+      omapp_runtime::desktop::Desktop::new(&files)
+        .unwrap()
+        .check()
+        .unwrap(),
+      0,
+      "production={production}"
+    );
+  }
+}

@@ -248,10 +248,6 @@ impl Builder {
         _ if let Some(name) = self.shared.asset_name(&path) => {
           format!("export default {};", json!(format!("omapp:///{name}")))
         }
-        "cjs" | "cts" if !dependency => bail!(
-          "CommonJS is only supported in npm packages: {}",
-          path.display()
-        ),
         _ => {
           fs::read_to_string(&path).with_context(|| format!("Cannot read {}", path.display()))?
         }
@@ -378,17 +374,20 @@ impl Builder {
     }
     let esm = program.body.iter().any(Statement::is_module_declaration);
     let references = transformed.scoping.root_unresolved_references();
+    let mut asynchronous = TopLevelAwait(0);
+    asynchronous.visit_program(&program);
+    let asynchronous = asynchronous.0;
+    // Like esbuild, a file with no `import`, `export` or top-level `await` that names CommonJS globals is
+    // CommonJS, in packages and in app code.
     let commonjs = !esm
-      && dependency
+      && asynchronous == 0
+      && !path.extension().is_some_and(|e| e == "mjs" || e == "mts")
       && (path.extension().is_some_and(|e| e == "cjs" || e == "cts")
         || ["require", "module", "exports", "__dirname", "__filename"]
           .iter()
           .any(|name| references.contains_key(*name)));
     // Direct `eval` needs import names in scope, so only those modules keep the `with` scope.
     let linked = !commonjs && !references.contains_key("eval");
-    let mut asynchronous = TopLevelAwait(0);
-    asynchronous.visit_program(&program);
-    let asynchronous = asynchronous.0;
     let mut linker = Linker {
       builder: self,
       allocator: &allocator,
