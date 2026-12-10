@@ -5,7 +5,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   // Own byte arrays skip `subarray()`: it allocates an ArrayBuffer, and subclasses run species code. Empty ones may be detached.
   const plain = value => { if (!(value instanceof Uint8Array) || !value.length) return false; const proto = Object.getPrototypeOf(value); return proto === Buffer.prototype || proto === Uint8Array.prototype; };
   const view = (value, encoding) => typeof value === 'string' ? Buffer.from(value, encoding) : plain(value) ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : Buffer.from(value);
-  const utf8 = /^utf-?8$/i, encodeKinds = { __proto__: null, utf8: 0, latin1: 1, ascii: 1, utf16le: 2 }, decodeKinds = { __proto__: null, utf8: 0, latin1: 1, ascii: 2, utf16le: 3 };
+  const encodeKinds = { __proto__: null, utf8: 0, latin1: 1, ascii: 1, utf16le: 2 }, decodeKinds = { __proto__: null, utf8: 0, latin1: 1, ascii: 2, utf16le: 3 };
   const error = (Type, code, message) => Object.assign(new Type(message), { code });
   const received = value => { if (value == null) return String(value); if (typeof value === 'function') return `function ${value.name}`; if (typeof value === 'object') return value.constructor?.name ? `an instance of ${value.constructor.name}` : inspect(value, { depth: -1 }); if (typeof value !== 'string') return `type ${typeof value} (${inspect(value)})`; if (value.length > 28) value = value.slice(0, 25) + '...'; return `type string (${value.includes("'") ? JSON.stringify(value) : `'${value}'`})`; };
   const typeError = (name, types, value) => error(TypeError, 'ERR_INVALID_ARG_TYPE', `The ${name.endsWith(' argument') ? name : `"${name}" ${name.includes('.') ? 'property' : 'argument'}`} must be ${types}. Received ${received(value)}`);
@@ -525,7 +525,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const offsetOrNull = position => typeof position === 'number' ? position : null;
   const seconds = value => value instanceof Date ? value.getTime() / 1000 : Number(value);
   const finish = (name, result, args) => {
-    if (name === 'readFile') { const encoding = options(args[1]).encoding; return utf8.test(encoding) ? result : encoding && encoding !== 'buffer' ? bytes(result).toString(encoding) : bytes(result); }
+    if (name === 'readFile') { const encoding = options(args[1]).encoding; return typeof result === 'string' ? result : encoding && encoding !== 'buffer' ? bytes(result).toString(encoding) : bytes(result); }
     if (name === 'stat' || name === 'lstat' || name === 'fstat') return args[1]?.bigint ? new BigIntStats(result) : new Stats(result);
     if (name === 'statfs') return new StatFs(result, args[1]?.bigint);
     if (name === 'readdir') {
@@ -593,7 +593,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       args = prepare(name, args);
       const signal = name.endsWith('File') ? args[name === 'readFile' ? 1 : 2]?.signal : undefined;
       aborted(signal);
-      try { const result = finish(name, await asyncCall(name, ...args), args); aborted(signal); return result; } catch (error) { throw failure(error, name, args); }
+      // A text result would come as JSON, so the bytes come and are decoded here.
+      try { const result = finish(name, await asyncCall(name, ...name === 'readFile' ? [args[0], { ...args[1], encoding: undefined }] : args), args); aborted(signal); return result; } catch (error) { throw failure(error, name, args); }
     };
     if (name === 'open') files.promises.open = async (...args) => new FileHandle(await task(...args));
     else if (name.endsWith('File') && name !== 'copyFile') files.promises[name] = (file, ...args) => file instanceof FileHandle ? file[name](...args) : task(file, ...args);

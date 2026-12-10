@@ -46,6 +46,8 @@ fn buffer_streams_and_files() {
         const b=Buffer.from('Hello 世界');assert(Buffer.from(b.toString('base64'),'base64').equals(b),'base64');
         const n=Buffer.alloc(8);n.writeBigUInt64LE(12345678901234n);assert(n.readBigUInt64LE()===12345678901234n,'bigint');
         const fs=__omapp.fs;await fs.promises.writeFile({path},b);assert((await fs.promises.readFile({path})).equals(b),'file');
+        await fs.promises.writeFile({path},Buffer.from([0x61,0xff,0xc3,0xa9]));const texts=[await fs.promises.readFile({path},'utf8'),await fs.promises.readFile({path},{{encoding:'utf-8'}}),await new Promise(resolve=>fs.readFile({path},'utf8',(_,text)=>resolve(text))),fs.readFileSync({path},'utf8'),await fs.promises.readFile({path},'latin1')];
+        assert(texts.join()==='a\ufffdé,a\ufffdé,a\ufffdé,a\ufffdé,a\xff\xc3\xa9','text files: '+texts.join());await fs.promises.writeFile({path},b);
         const handle=await fs.promises.open({path},'r');const small=Buffer.alloc(5);await handle.read(small,0,5,0);assert(small.toString()==='Hello','handle');const first=Buffer.alloc(1);await handle.read(first,0,1,null);assert(first.toString()==='H','positioned read preserves offset');await handle.close();
         const chunks=[];for await(const chunk of fs.createReadStream({path},{{highWaterMark:4}}))chunks.push(chunk);assert(Buffer.concat(chunks).equals(b),'read stream');
         const upper=new __omapp.stream.Transform({{transform(chunk,encoding,callback){{callback(null,Buffer.from(chunk.toString().toUpperCase()));}}}});
