@@ -264,6 +264,12 @@ pub enum Event {
     phase: WheelPhase,
     modifiers: Modifiers,
   },
+  // A trackpad pinch, with the scale of this step. Pages get it as a wheel with `ctrlKey`, as in Chrome.
+  Pinch {
+    at: Point<Pixels>,
+    scale: f32,
+    modifiers: Modifiers,
+  },
   // A drag from another app: files, or the page types of its data, like `text/plain`. Its data comes at the drop.
   FileEnter {
     at: Point<Pixels>,
@@ -287,6 +293,7 @@ impl Event {
     | Self::PointerMove { at, .. }
     | Self::PointerLeave { at }
     | Self::Wheel { at, .. }
+    | Self::Pinch { at, .. }
     | Self::FileEnter { at, .. }
     | Self::FileOver { at }
     | Self::FileDrop { at, .. }) = self
@@ -304,7 +311,8 @@ impl Event {
       | Self::PointerDown { modifiers, .. }
       | Self::PointerUp { modifiers, .. }
       | Self::PointerMove { modifiers, .. }
-      | Self::Wheel { modifiers, .. } => Some(*modifiers),
+      | Self::Wheel { modifiers, .. }
+      | Self::Pinch { modifiers, .. } => Some(*modifiers),
       _ => None,
     }
   }
@@ -317,6 +325,7 @@ impl Event {
         | Self::PointerMove { .. }
         | Self::PointerLeave { .. }
         | Self::Wheel { .. }
+        | Self::Pinch { .. }
     )
   }
 
@@ -335,6 +344,7 @@ impl Event {
     | Self::PointerMove { at, .. }
     | Self::PointerLeave { at }
     | Self::Wheel { at, .. }
+    | Self::Pinch { at, .. }
     | Self::FileEnter { at, .. }
     | Self::FileOver { at }
     | Self::FileDrop { at, .. } = self

@@ -100,6 +100,11 @@ pub(crate) fn translate(native: &NSEvent, frame: NSRect) -> Option<Event> {
       modifiers: modifiers(),
     },
     Kind::MouseExited => Event::PointerLeave { at: at() },
+    Kind::Magnify => Event::Pinch {
+      at: at(),
+      scale: 1. + native.magnification() as f32,
+      modifiers: modifiers(),
+    },
     Kind::ScrollWheel => {
       let (fingers, momentum) = (native.phase(), native.momentumPhase());
       let over = Phase::Ended | Phase::Cancelled;

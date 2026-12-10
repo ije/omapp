@@ -435,6 +435,11 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
       },
       modifiers,
     }),
+    "pinch" => events.push(Event::Pinch {
+      at,
+      scale: args["scale"].as_f64().context("Expected a scale")? as f32,
+      modifiers,
+    }),
     "key" => {
       let key = args["key"].as_str().context("Expected a key")?;
       for part in key.split_whitespace() {

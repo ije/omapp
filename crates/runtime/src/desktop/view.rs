@@ -1260,8 +1260,13 @@ fn events(data: PageView) -> renderer::Node {
         });
         let view = data.input.clone();
         window.on_capture(move |event, window, cx| {
-            let Event::Wheel { at: position, delta, lines, phase, modifiers } = *event else {
-                return;
+            let (position, delta, lines, phase, modifiers, pinch) = match *event {
+                Event::Wheel { at, delta, lines, phase, modifiers } => (at, delta, lines, phase, modifiers, false),
+                // Like Chrome, a pinch is a wheel with `ctrlKey` whose deltaY is -100 ln(scale), and it scrolls nothing.
+                Event::Pinch { at, scale, modifiers } => {
+                    (at, point(0., 100. * scale.max(0.01).ln()), false, renderer::WheelPhase::None, modifiers.with(renderer::Modifiers::CTRL, true), true)
+                }
+                _ => return,
             };
             if view.select.borrow().is_some() {
                 return;
@@ -1318,7 +1323,9 @@ fn events(data: PageView) -> renderer::Node {
                             chain.extend(state.geometry.scroll.get(&id).cloned());
                             node = seen.as_ref().and_then(|computed| state.tree.flat_parent(&page.doc, &computed.children, id));
                         }
-                        window.scroll_only(chain);
+                        if !pinch {
+                            window.scroll_only(chain);
+                        }
                     }
                     wheel = state.wheel;
                 }
@@ -1331,6 +1338,9 @@ fn events(data: PageView) -> renderer::Node {
                     cx.stop_event();
                     return;
                 }
+            }
+            if pinch {
+                return cx.stop_event();
             }
             // A terminal scrolls its own rows, or sends the wheel to its program.
             if let Some((node, terminals)) = terminal

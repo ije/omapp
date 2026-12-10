@@ -286,6 +286,24 @@ fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn pinches_are_wheels_with_ctrl_that_scroll_nothing() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await tool('input', { window: win.id, action: 'pinch', x: 20, y: 20, scale: 1.1 });
+        const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|") + " " + scrollY), 300))');
+        if (seen !== 'true -9.53 0 0 0') fail('pinch: ' + seen);
+        "#,
+    &[(
+      "page.html",
+      "<body style='height:300vh'><script>globalThis.seen = []; addEventListener('wheel', event => seen.push([event.ctrlKey, event.deltaY.toFixed(2), event.deltaX, event.deltaMode].join(' ')));</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn drops_from_other_apps_carry_text_and_html() {
   run_hidden(
     r#"
