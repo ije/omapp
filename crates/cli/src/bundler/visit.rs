@@ -226,10 +226,21 @@ impl Builder {
         "json" => {
           let value: Value = serde_json::from_str(&fs::read_to_string(&path)?)
             .with_context(|| format!("Invalid JSON in {}", path.display()))?;
-          format!(
-            "export default JSON.parse({});",
+          // Like esbuild, each top-level key that is a name is a named export too.
+          let mut code = format!(
+            "const json=JSON.parse({});export{{json as default,json as 'module.exports'}};",
             serde_json::to_string(&value.to_string())?
-          )
+          );
+          for (index, key) in value
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .filter(|key| super::identifier(key) && *key != "default")
+            .enumerate()
+          {
+            let _ = write!(code, "const k{index}=json.{key};export{{k{index} as {key:?}}};");
+          }
+          code
         }
         _ if let Some(name) = self.shared.asset_name(&path) => {
           format!("export default {};", json!(format!("omapp:///{name}")))
@@ -814,14 +825,23 @@ impl<'a> Linker<'a, '_> {
       .is_none()
   }
 
-  fn parse(&self, code: &str) -> Result<Expression<'a>> {
-    Parser::new(
+  // The new code takes the span of the code it replaces: its own spans can point past the end of the source.
+  fn parse(&self, span: oxc_span::Span, code: &str) -> Result<Expression<'a>> {
+    struct Spans(oxc_span::Span);
+    impl VisitMut<'_> for Spans {
+      fn visit_span(&mut self, span: &mut oxc_span::Span) {
+        *span = self.0;
+      }
+    }
+    let mut expression = Parser::new(
       self.allocator,
       self.allocator.alloc_str(code),
       SourceType::mjs(),
     )
     .parse_expression()
-    .map_err(|_| anyhow::anyhow!("Cannot rewrite {code} in {}", self.path.display()))
+    .map_err(|_| anyhow::anyhow!("Cannot rewrite {code} in {}", self.path.display()))?;
+    Spans(span).visit_expression(&mut expression);
+    Ok(expression)
   }
 
   // Keeps the paths of `const` bindings, so code can name them before or after.
@@ -1253,7 +1273,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         && self.builder.realm == Realm::Main
         && self.global(name)
       {
-        *expression = self.parse(if name.name == "__dirname" {
+        *expression = self.parse(span, if name.name == "__dirname" {
           "import.meta.dirname"
         } else {
           "import.meta.filename"
@@ -1303,7 +1323,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           && matches!(env.object.get_inner_expression(), Expression::ImportMeta(_))
         {
           let code = self.builder.shared.meta_env[member.property.name.as_str()].to_string();
-          *expression = self.parse(if code == "null" { "void 0" } else { &code })?;
+          *expression = self.parse(span, if code == "null" { "void 0" } else { &code })?;
           return Ok(());
         }
         if matches!(
@@ -1352,7 +1372,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               json!(url)
             ),
           };
-          *expression = self.parse(&code)?;
+          *expression = self.parse(span, &code)?;
           return Ok(());
         }
         ensure!(
@@ -1372,11 +1392,19 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         )
         && member.property.name == "resolve"
       {
+        // The build can't know other paths, so they fail when the code runs, like an unresolved require().
+        let throw = |message: String| {
+          format!(
+            "(()=>{{throw Object.assign(new Error({}),{{code:'ERR_MODULE_NOT_FOUND'}})}})()",
+            json!(message)
+          )
+        };
         let [Argument::StringLiteral(specifier)] = call.arguments.as_slice() else {
-          bail!(
-            "Use import.meta.resolve with one string literal in {}",
+          *expression = self.parse(span, &throw(format!(
+            "import.meta.resolve needs one string literal in {}",
             self.path.display()
-          );
+          )))?;
+          return Ok(());
         };
         ensure!(
           self.builder.realm == Realm::Main,
@@ -1384,12 +1412,32 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         );
         let specifier = specifier.value.as_str().context("Invalid HTML path")?;
         ensure!(
-          (specifier.starts_with('.') || Path::new(specifier).is_absolute())
-            && !specifier.contains("://")
-            && !specifier.starts_with("//"),
+          !specifier.contains("://") && !specifier.starts_with("//"),
           "import.meta.resolve needs a local path"
         );
-        let target = self.folder.join(specifier);
+        let target = if specifier.starts_with('.') || Path::new(specifier).is_absolute() {
+          self.folder.join(specifier)
+        } else {
+          match self.builder.locate(self.folder, specifier, false) {
+            Ok((path, None)) => path,
+            Ok((path, Some(_))) => {
+              let value = self.allocator.alloc_str(
+                path
+                  .to_str()
+                  .and_then(|path| path.strip_prefix("omapp:"))
+                  .unwrap_or(specifier),
+              );
+              *expression = Expression::new_string_literal(span, value, None, &self.ast);
+              return Ok(());
+            }
+            Err(error) if !in_packages(self.path) => return Err(error),
+            Err(error) => {
+              self.cacheable = false;
+              *expression = self.parse(span, &throw(format!("{error:#}")))?;
+              return Ok(());
+            }
+          }
+        };
         if !target.extension().is_some_and(|e| e == "html") {
           let target = target
             .canonicalize()
@@ -1454,7 +1502,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           }
         }
         self.cacheable = false;
-        *expression = self.parse(&format!("({})", Value::Object(urls)))?;
+        *expression = self.parse(span, &format!("({})", Value::Object(urls)))?;
         return Ok(());
       }
       if self.commonjs
@@ -1526,7 +1574,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
               // Unresolved imports in node_modules fail at run time, so unused paths do not
               // break the build.
               if !enabled && in_packages(self.path) {
-                *expression = self.parse(&format!(
+                *expression = self.parse(span, &format!(
                   "Promise.reject(new Error({}))",
                   json!(format!(
                     "import() without a string literal needs the {feature} feature"
@@ -1559,14 +1607,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           let Expression::Identifier(identifier) = call.callee.get_inner_expression() else {
             unreachable!()
           };
+          // Like esbuild, an ES module can require() too.
           if !self.global(identifier) {
             None
           } else {
-            ensure!(
-              self.commonjs,
-              "ESM only: require is not supported in {}",
-              self.path.display()
-            );
             match call.arguments.as_slice() {
               [Argument::StringLiteral(specifier)] => specifier
                 .value
@@ -1577,22 +1621,26 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           }
         }
         Expression::ImportMeta(_) => {
-          *expression = self.parse(&format!("({{env:{}}})", self.builder.shared.meta_env))?;
+          *expression = self.parse(span, &format!("({{env:{}}})", self.builder.shared.meta_env))?;
           return Ok(());
         }
         _ => None,
       };
       if let Some((name, specifier)) = import {
         let base = self.folder;
-        // Unresolved require() calls throw MODULE_NOT_FOUND at run time, like esbuild.
+        // Unresolved require() calls in packages throw MODULE_NOT_FOUND at run time.
         let dep = if name == "$omappImport" {
           self.builder.resolve(base, specifier, false)?
-        } else if let Ok((path, inline)) = self.builder.locate(base, specifier, true) {
-          self.builder.visit(path, inline)?
         } else {
-          self.cacheable = false;
-          walk_mut::walk_expression(self, expression);
-          return Ok(());
+          match self.builder.locate(base, specifier, true) {
+            Ok((path, inline)) => self.builder.visit(path, inline)?,
+            Err(error) if !in_packages(self.path) => return Err(error),
+            Err(_) => {
+              self.cacheable = false;
+              walk_mut::walk_expression(self, expression);
+              return Ok(());
+            }
+          }
         };
         self.builder.requests.push((
           base.to_owned(),

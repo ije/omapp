@@ -25,9 +25,9 @@ fn rejects_unsupported_import_meta_resolve() {
   fs::write(dir.path().join("index.html"), "<h1>Hello</h1>").unwrap();
   for (source, realm, message) in [
     (
-      "import.meta.resolve(path)",
+      "import.meta.resolve('missing-package')",
       Realm::Main,
-      "one string literal",
+      "Cannot resolve",
     ),
     (
       "import.meta.resolve('./missing.js')",

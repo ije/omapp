@@ -590,7 +590,14 @@ impl Shared {
       let flag = |key: &str| options.get(key).and_then(Value::as_bool);
       // Like esbuild, without `useDefineForClassFields` a target before ES2022 assigns class fields.
       let target = text("target").unwrap_or_default().to_ascii_lowercase();
-      let (directory, paths) = paths.unwrap_or_else(|| (directory.to_owned(), Default::default()));
+      let (directory, mut paths) =
+        paths.unwrap_or_else(|| (directory.to_owned(), Default::default()));
+      // Like TypeScript and esbuild, a bare name can be a file under `baseUrl`.
+      if base.is_some()
+        && let Value::Array(targets) = paths.entry("*").or_insert_with(|| json!([]))
+      {
+        targets.push("*".into());
+      }
       Some(Rc::new(TsConfig {
         base: base.unwrap_or(directory),
         paths,

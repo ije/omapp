@@ -185,7 +185,11 @@ pub(super) fn css(
     )? {
       Some((target, text)) => css(&target, Some(text), stack, shared)?,
       None => {
-        let target = if name.starts_with(['.', '/']) || Path::new(name).is_absolute() {
+        // Like browsers, a name without `./` is a relative URL. Like esbuild, a package is the fallback.
+        let target = if name.starts_with(['.', '/'])
+          || Path::new(name).is_absolute()
+          || directory.join(name).is_file()
+        {
           shared.local(directory, name)?
         } else {
           css_package(directory, name)?

@@ -1123,3 +1123,226 @@ fn folder_manifests_are_watched() {
     files.borrow()
   );
 }
+
+fn write_files(dir: &Path, files: &[(&str, &str)]) {
+  for (path, source) in files {
+    fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+    fs::write(dir.join(path), source).unwrap();
+  }
+}
+
+fn run_main(files: &BBTreeMap<String, String>, expression: &str) -> String {
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    Rc::default(),
+    omapp_runtime::jsc::Role::Main,
+  )
+  .unwrap();
+  engine.load_bundle(files, "app.js").unwrap();
+  engine.eval(expression, "test").unwrap()
+}
+
+#[test]
+fn es_modules_in_packages_can_require() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "node_modules/mixed/package.json",
+        r#"{"type":"module","main":"index.js"}"#,
+      ),
+      (
+        "node_modules/mixed/index.js",
+        "export const a = require('./dep.cjs').x; export function lazy() { if (globalThis.never) require('missing'); return require('./dep.cjs').x * 5; }",
+      ),
+      ("node_modules/mixed/dep.cjs", "exports.x = 7;"),
+      (
+        "app.js",
+        "import {a, lazy} from 'mixed'; globalThis.result = a + lazy();",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "42");
+  }
+}
+
+#[test]
+fn json_top_level_keys_are_named_exports() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      (
+        "info.json",
+        r#"{"version":"1.2.3","name":"app","class":1,"my-key":2}"#,
+      ),
+      ("node_modules/cj/package.json", r#"{"main":"index.js"}"#),
+      (
+        "node_modules/cj/index.js",
+        "module.exports = require('../../info.json').name;",
+      ),
+      (
+        "app.js",
+        "import info, {version, class as kind} from './info.json'; import name from 'cj'; globalThis.result = [version, info['my-key'], kind, name].join(':');",
+      ),
+    ],
+  );
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    assert_eq!(run_main(&files, "result"), "1.2.3:2:1:app");
+  }
+}
+
+#[test]
+fn css_imports_without_a_dot_are_relative_first() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("theme.css", ".local{color:blue}"),
+      ("node_modules/kit/package.json", r#"{"style":"kit.css"}"#),
+      ("node_modules/kit/kit.css", ".kit{color:red}"),
+      ("style.css", "@import \"theme.css\"; @import 'kit';"),
+      ("index.html", "<link rel='stylesheet' href='style.css'>"),
+      ("app.js", "console.log(import.meta.resolve('./index.html'));"),
+    ],
+  );
+  let files = compile(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap();
+  assert!(files["index.html"].contains(".local{color:blue}"));
+  assert!(files["index.html"].contains(".kit{color:red}"));
+}
+
+#[test]
+fn tsconfig_base_url_and_references() {
+  for (config, extra) in [
+    (r#"{"compilerOptions":{"baseUrl":"src"}}"#, ""),
+    (
+      r#"{"files":[],"references":[{"path":"./tsconfig.node.json"},{"path":"./tsconfig.app.json"}]}"#,
+      r#"{"compilerOptions":{"paths":{"lib/*":["./src/lib/*"]}}}"#,
+    ),
+  ] {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+      dir.path(),
+      &[
+        ("tsconfig.json", config),
+        (
+          "tsconfig.node.json",
+          r#"{"compilerOptions":{"strict":true}}"#,
+        ),
+        ("tsconfig.app.json", extra),
+        ("src/lib/a.ts", "export const a = 'a';"),
+        (
+          "app.ts",
+          "import {a} from 'lib/a'; globalThis.result = a;",
+        ),
+      ],
+    );
+    let files = compile(
+      &dir.path().join("app.ts"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      false,
+      None,
+    )
+    .unwrap_or_else(|error| panic!("{config}: {error:#}"));
+    assert_eq!(run_main(&files, "result"), "a");
+  }
+}
+
+#[test]
+fn node_builtins_in_page_packages_are_empty() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("node_modules/uni/package.json", r#"{"type":"module","main":"index.js"}"#),
+      (
+        "node_modules/uni/index.js",
+        "import fs from 'fs'; export const read = async () => { try { return (await import('node:fs')).readFileSync; } catch { return null; } }; export const kind = typeof fs.readFileSync;",
+      ),
+      ("app.js", "import {kind, read} from 'uni'; console.log(kind, read);"),
+    ],
+  );
+  compile(
+    &dir.path().join("app.js"),
+    Realm::Renderer,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap();
+  fs::write(dir.path().join("app.js"), "import fs from 'fs';").unwrap();
+  let error = compile(
+    &dir.path().join("app.js"),
+    Realm::Renderer,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap_err();
+  assert!(format!("{error:#}").contains("unavailable in page scripts"));
+}
+
+#[test]
+fn import_meta_resolve_takes_packages_and_expressions() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("node_modules/pkg/package.json", r#"{"type":"module"}"#),
+      ("node_modules/pkg/worker.js", "postMessage(1);"),
+      (
+        "node_modules/pkg/index.js",
+        "export const other = () => import.meta.resolve('missing-package');",
+      ),
+      (
+        "app.js",
+        "import {other} from 'pkg'; const name = './x.js'; globalThis.result = [import.meta.resolve('fs'), import.meta.resolve('pkg/worker.js').startsWith('omapp:///script-')]; for (const run of [other, () => import.meta.resolve(name)]) try { run(); } catch (error) { result.push(error.code); }",
+      ),
+    ],
+  );
+  let files = compile(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap();
+  assert_eq!(
+    run_main(&files, "result.join()"),
+    "node:fs,true,ERR_MODULE_NOT_FOUND,ERR_MODULE_NOT_FOUND"
+  );
+}

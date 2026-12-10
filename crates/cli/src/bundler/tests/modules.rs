@@ -387,10 +387,8 @@ fn jsx_tsx_and_commonjs_packages() {
         .unwrap(),
       "fragment:true"
     );
-    for source in [
-      "module.exports = require(name);",
-      "module.exports = require('node:fs');",
-    ] {
+    {
+      let source = "module.exports = require(name);";
       fs::write(package.join("index.js"), source).unwrap();
       let files = compile(
         &entry,

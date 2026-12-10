@@ -120,6 +120,30 @@ pub(super) fn tsconfig(file: &Path, depth: usize, read: &mut Vec<PathBuf>) -> Re
       options.entry(key).or_insert(value);
     }
   }
+  // A solution config (Vite templates) only names other configs. Use the first one that maps paths.
+  if paths.is_none() && base.is_none() {
+    for reference in config["references"].as_array().into_iter().flatten() {
+      let Some(reference) = reference["path"].as_str() else {
+        continue;
+      };
+      let file = directory.join(reference);
+      let file = if file.is_dir() {
+        file.join("tsconfig.json")
+      } else {
+        file
+      };
+      if let Ok((Some(inherited), inherited_base, inherited_options)) =
+        tsconfig(&file, depth + 1, read)
+      {
+        paths = Some(inherited);
+        base = inherited_base;
+        for (key, value) in inherited_options {
+          options.entry(key).or_insert(value);
+        }
+        break;
+      }
+    }
+  }
   Ok((paths, base, options))
 }
 
@@ -207,6 +231,14 @@ impl Builder {
       specifier
     };
     if PACKAGES.contains(&specifier) || specifier.starts_with("node:") {
+      // Like Vite, a package of page code gets an empty module for a Node.js built-in.
+      if self.realm == Realm::Renderer && specifier.starts_with("node:") && in_packages(base) {
+        eprintln!(
+          "omapp: warning: {specifier} is empty in page scripts (imported from {})",
+          base.display()
+        );
+        return Ok((PathBuf::from(EMPTY), None));
+      }
       ensure!(
         self.realm != Realm::Renderer,
         "{specifier} is unavailable in page scripts. Use a preload script."

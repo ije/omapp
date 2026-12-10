@@ -140,6 +140,7 @@ const setup = root => {
     if (definition.linked === false) {
       const scope = Object.create(null);
       scope.$omappImport = $omappImport;
+      scope.$omappRequire = $omappRequire;
       for (const item of definition.imports) {
         const target = modules.get(item.id);
         if (item.local) Object.defineProperty(scope, item.local, { get: () => item.name === '*' ? namespaceOf(target) : namespaceOf(target)[item.name] });
