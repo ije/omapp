@@ -46,11 +46,12 @@ extern "C" fn call(
 ) {
   let answer: &[u8] = match unsafe { std::slice::from_raw_parts(op, len) } {
     b"cpu" => br#"{"user":0,"system":0}"#,
+    b"emulate" => b"null",
     _ => b"No window server",
   };
   done(
     reply,
-    answer.starts_with(b"{"),
+    answer != b"No window server",
     answer.as_ptr(),
     answer.len(),
     std::ptr::null(),
@@ -174,5 +175,133 @@ fn big_answers_are_cut_with_a_note() {
     text.ends_with("more bytes. Ask for less, for example with a selector or a slice."),
     "{}",
     &text[text.len() - 200..]
+  );
+}
+
+#[test]
+fn each_tool_answers_over_http_without_windows() {
+  for (name, body, status, start) in [
+    ("windows", "", 200, "[]"),
+    (
+      "console",
+      r#"{"since":999999999999}"#,
+      200,
+      "No console messages.",
+    ),
+    (
+      "profile",
+      r#"{"action":"stop"}"#,
+      400,
+      "No profile is running",
+    ),
+    ("profile", r#"{"duration":10}"#, 200, "Profiled 1"),
+    (
+      "emulate",
+      r#"{"color_scheme":"dark"}"#,
+      200,
+      "Media features set for all windows.",
+    ),
+    (
+      "emulate",
+      "{}",
+      400,
+      "Pass width, height, color_scheme or reduced_motion",
+    ),
+    (
+      "evaluate",
+      r#"{"expression":"1"}"#,
+      400,
+      "No JavaScript context for Main",
+    ),
+    (
+      "wait",
+      r#"{"expression":"true"}"#,
+      400,
+      "No JavaScript context for Main",
+    ),
+    (
+      "wait",
+      r#"{"until":"never"}"#,
+      400,
+      "Pass until frame or idle",
+    ),
+    (
+      "navigate",
+      r#"{"window":1}"#,
+      400,
+      "No JavaScript context for Main",
+    ),
+    (
+      "debugger",
+      r#"{"action":"state"}"#,
+      200,
+      "Running. Breakpoints: none",
+    ),
+    (
+      "debugger",
+      r#"{"action":"break","url":"a.js","line":1}"#,
+      400,
+      "No JavaScript context for Main",
+    ),
+    ("dom", "", 400, "The app has no windows"),
+    ("screenshot", "", 400, "The app has no windows"),
+    (
+      "input",
+      r#"{"action":"click","x":1,"y":1}"#,
+      400,
+      "The app has no windows",
+    ),
+    ("memory", "", 400, "The app has no windows"),
+    ("missing", "", 404, "Not found"),
+  ] {
+    let answer = tool(name, body);
+    assert!(
+      answer.0 == status && answer.1.starts_with(start),
+      "{name} {body}: {answer:?}"
+    );
+  }
+}
+
+#[test]
+fn mcp_clients_list_and_call_the_tools() {
+  let rpc = |body: &str| {
+    let (status, text) = tool("mcp", body);
+    assert_eq!(status, 200, "{text}");
+    serde_json::from_str::<serde_json::Value>(&text).unwrap()
+  };
+  let init = rpc(
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+  );
+  assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+  let list = rpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+  let names: Vec<_> = list["result"]["tools"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|tool| tool["name"].as_str().unwrap().to_owned())
+    .collect();
+  let help = raw(&format!(
+    "GET /{TOKEN}/ HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"
+  ))
+  .1;
+  for name in &names {
+    assert!(help.contains(&format!("\n{name}: ")), "{name}");
+  }
+  assert_eq!(names.len(), 12, "{names:?}");
+  let call = rpc(
+    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
+  );
+  assert_eq!(call["result"]["isError"], true);
+  let call = rpc(
+    r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"windows","arguments":{}}}"#,
+  );
+  assert_eq!(call["result"]["content"][0]["text"], "[]");
+  assert_eq!(
+    tool(
+      "mcp",
+      r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+    )
+    .0,
+    202
   );
 }
