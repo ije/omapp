@@ -265,39 +265,21 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         (false, false) => row.right(relative(1.)).mr(px(gap)),
       }
     } else if content.is_none() && kind.starts_with("disclosure-") {
-      let [ascent, descent, _] = metrics;
-      let side = (ascent * 2. / 3.).floor();
-      let leading = ((line * pixel_ratio - ascent - descent) / 2.).floor();
-      let space = text
-        .advance(face, px(size), ' ')
-        .map_or(size / 4., f32::from);
-      let look = crate::render::paint::control::Look {
-        zoom: units.font.zoom,
-        control: crate::render::paint::control::Control::Disclosure,
-        checked: kind == "disclosure-open",
-        ink: marker_style
-          .unwrap_or(style)
-          .get(Prop::COLOR)
-          .and_then(css::value::color::color)
-          .map_or(0, |(ink, _)| ink),
-        ..Default::default()
-      };
-      let triangle = renderer::node().absolute();
-      let triangle = match rtl {
-        true => triangle.right(px(0.)),
-        false => triangle.left_0(),
-      }
-      .top(px((leading + ascent - side) / pixel_ratio))
-      .size(px(side / pixel_ratio))
-      .child(crate::render::paint::control::layer(id, look, view.clone()));
-      let above = (leading + ascent) / pixel_ratio;
-      let marker = renderer::node()
-        .flex_shrink_0()
-        .w(px(side / pixel_ratio + space))
-        .h(px(above))
-        .mb(px(line - above))
-        .baseline(renderer::Baseline::Bottom)
-        .child(triangle);
+      let ink = marker_style
+        .unwrap_or(style)
+        .get(Prop::COLOR)
+        .and_then(css::value::color::color)
+        .map_or(0, |(ink, _)| ink);
+      let marker = disclosure(
+        reader,
+        face,
+        [size, line],
+        units.font.zoom,
+        ink,
+        kind == "disclosure-open",
+        rtl,
+        id,
+      );
       if inside {
         marker
       } else {
@@ -421,4 +403,55 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     el = el.child(marker_box);
   }
   el
+}
+
+/// The triangle of a `disclosure-open` or `disclosure-closed` marker and the space after it, in a line of `size`
+/// and `line` height.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn disclosure(
+  reader: &Build<'_>,
+  face: renderer::FontId,
+  [size, line]: [f32; 2],
+  zoom: f32,
+  ink: u32,
+  open: bool,
+  rtl: bool,
+  id: usize,
+) -> renderer::Node {
+  let (text, pixel_ratio) = (reader.text, reader.pixel_ratio);
+  let [ascent, descent, _] = text
+    .line_metrics(face, px(size * pixel_ratio))
+    .map(f32::from);
+  let side = (ascent * 2. / 3.).floor();
+  let leading = ((line * pixel_ratio - ascent - descent) / 2.).floor();
+  let space = text
+    .advance(face, px(size), ' ')
+    .map_or(size / 4., f32::from);
+  let look = crate::render::paint::control::Look {
+    zoom,
+    control: crate::render::paint::control::Control::Disclosure,
+    checked: open,
+    ink,
+    ..Default::default()
+  };
+  let triangle = renderer::node().absolute();
+  let triangle = match rtl {
+    true => triangle.right(px(0.)),
+    false => triangle.left_0(),
+  }
+  .top(px((leading + ascent - side) / pixel_ratio))
+  .size(px(side / pixel_ratio))
+  .child(crate::render::paint::control::layer(
+    id,
+    look,
+    reader.view.clone(),
+  ));
+  let above = (leading + ascent) / pixel_ratio;
+  renderer::node()
+    .flex_shrink_0()
+    .w(px(side / pixel_ratio + space))
+    .h(px(above))
+    .mb(px(line - above))
+    .baseline(renderer::Baseline::Bottom)
+    .child(triangle)
 }

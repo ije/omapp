@@ -268,6 +268,11 @@ const activateClick = (target, event, init = {}, native = false) => {
       if (native) interacted(activator);
       dispatch(activator, new Event('change', { bubbles: true }));
     }
+  } else if (allowed && native && target.localName === 'details' && !target._m.kids.some(kid => kid.tag === 'summary')) {
+    // The default summary is the first line of the box, above its first child.
+    const first = target.open && target.firstElementChild;
+    if (!first || event.clientY < first.getBoundingClientRect().top - parseFloat(getComputedStyle(first).marginTop))
+      target.open = !target.open;
   } else if (allowed && activator) {
     const tag = activator.localName,
       type = tag === 'button' ? activator.type : kind;

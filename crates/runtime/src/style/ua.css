@@ -69,6 +69,8 @@ legend{padding:0 2px}
 details>summary:first-of-type{display:list-item;list-style-type:disclosure-closed}
 details[open]>summary:first-of-type{list-style-type:disclosure-open}
 details:not([open])>:not(summary:first-of-type){display:none}
+details:not(:has(>summary))::before{content:"Details";display:list-item;list-style:disclosure-closed inside}
+details[open]:not(:has(>summary))::before{list-style-type:disclosure-open}
 button,input,select,textarea{margin:0;font-family:Arial;font-size:13.333333px;font-weight:normal;font-style:normal;line-height:normal;letter-spacing:normal;word-spacing:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;color:light-dark(#000,#fff)}
 button,select,meter,progress{user-select:none}
 label,button,select,input[type=button i],input[type=submit i],input[type=reset i],input[type=checkbox i],input[type=radio i],input[type=range i],input[type=color i],input[type=file i]{cursor:default}

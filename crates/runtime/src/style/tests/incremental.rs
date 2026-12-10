@@ -211,8 +211,9 @@ fn passes_drop_unused_scopes_and_report_interaction_states() {
         .keys()
         .all(|key| key.scope == cache.scopes[0].id)
     );
+    // The user agent sheet reads `:has()` for the default summary of `<details>`.
     assert_eq!(
-      cache.states & !crate::css::selector::FOCUS,
+      cache.states & !(crate::css::selector::FOCUS | crate::css::selector::HAS),
       states,
       "{source}"
     );

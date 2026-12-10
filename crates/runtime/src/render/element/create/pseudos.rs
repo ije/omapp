@@ -584,6 +584,31 @@ pub(super) fn pseudo_elements(
       reader.inputs().naturals();
       row
     });
+    // An inside disclosure marker starts the line of a list item, as for a `<summary>`.
+    let images = images.or_else(|| {
+      let kind = pseudo
+        .get(Prop::LIST_STYLE_TYPE)
+        .filter(|kind| kind.starts_with("disclosure-"))
+        .filter(|_| pseudo.display() == Some(Display::ListItem) && !words.is_empty())
+        .filter(|_| pseudo.get(Prop::LIST_STYLE_POSITION) == Some("inside"))?;
+      let ink = pseudo
+        .get(Prop::COLOR)
+        .and_then(css::value::color::color)
+        .map_or(0, |(ink, _)| ink);
+      let marker = super::marker::disclosure(
+        reader,
+        text.face(&face),
+        [pseudo_units.font.em, pseudo_units.font.lh],
+        pseudo_units.font.zoom,
+        ink,
+        kind == "disclosure-open",
+        rtl,
+        id,
+      );
+      let mut row = renderer::node().flex().flex_row().child(marker);
+      row.style().align_items = Some(renderer::AlignItems::Baseline);
+      Some(row.child(SharedString::from(words.clone())))
+    });
     let blank = words.trim_ascii().is_empty() && images.is_none();
     let collapsed = blank
       && pseudo.display().is_some_and(|value| !value.is_inline())

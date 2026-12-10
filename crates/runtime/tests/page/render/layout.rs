@@ -5043,3 +5043,39 @@ fn boxes_too_deep_to_draw_log_one_console_error() {
     &[("page.html", &page)],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn details_without_a_summary_show_the_default_one_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const boxes = () => run(`['a', 'b', 'p', 'after'].map(id => {
+        const box = document.getElementById(id).getBoundingClientRect();
+        return [box.y, box.height].map(Math.round).join(' ');
+      }).join()`);
+      // Chrome's boxes and marker pixels: a closed and an open details with the default summary "Details".
+      const first = await boxes();
+      if (first !== '0 20,20 50,50 20,80 20') fail('boxes ' + first);
+      const ink = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()][0] < 128;
+      if (!(await ink(1, 10)) || (await ink(1, 30)) || !(await ink(4, 30))) fail('markers');
+      const click = async (x, y) => {
+        const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'click', x, y})});
+        if (!response.ok) fail(await response.text());
+      };
+      // A click on the default summary toggles its details, and a click on the content doesn't.
+      await click(30, 60);
+      await click(30, 45);
+      if ((await run(`document.getElementById('b').open`)) !== true) fail('content click');
+      await click(30, 30);
+      await click(30, 10);
+      const open = await run(`['a', 'b'].map(id => document.getElementById(id).open).join()`);
+      if (open !== 'true,false') fail('open ' + open);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Arial'><details id=a><p>x</p></details>\
+       <details id=b open><p id=p style='margin:10px 0'>inner</p></details><div id=after>after</div></body>",
+    )],
+  );
+}
