@@ -209,8 +209,8 @@ unsafe extern "C" fn page_limit(ctx: Ptr, _: Ptr) -> bool {
   let Some(binding) = binding(ctx) else {
     return false;
   };
-  let (api, role) = (&binding.api, binding.role);
-  let (Role::Renderer(id) | Role::Preload(id)) = role else {
+  let api = &binding.api;
+  let (Role::Renderer(id) | Role::Preload(id)) = binding.role else {
     return false;
   };
   // The limit ends with this call, so a script that goes on needs a new one.
@@ -218,13 +218,7 @@ unsafe extern "C" fn page_limit(ctx: Ptr, _: Ptr) -> bool {
     api.limit_pages(page_limit);
     false
   };
-  if stopping(id) {
-    return true;
-  }
-  if !matches!(role, Role::Renderer(_)) {
-    return again();
-  }
-  if api.over_limit() {
+  if stopping(id) || api.over_limit() {
     return true;
   }
   again()
@@ -1121,6 +1115,18 @@ mod tests {
       "true"
     );
     assert!(started.elapsed() >= std::time::Duration::from_millis(500));
+  }
+
+  #[test]
+  fn a_runaway_preload_script_stops_at_the_page_limit() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = page_host(901, "<body></body>");
+    let preload = JsContext::new(api.clone(), host, Role::Preload(901)).unwrap();
+    api.limit_pages(page_limit);
+    let started = std::time::Instant::now();
+    assert!(preload.eval("while(true){}", "test").is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(preload.eval("1+1", "test").unwrap(), "2");
   }
 
   #[test]
