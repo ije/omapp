@@ -267,10 +267,10 @@ impl Desktop {
           native.insert(name.into(), json!({"count": count, "bytes": bytes}));
         }
       }
-      if let Some(view) = view.data.upgrade() {
-        view.sizes(&mut native);
-      }
       window["native"] = native.into();
+      if let (Some(view), Some(maps)) = (view.data.upgrade(), window["maps"].as_object_mut()) {
+        view.sizes(maps);
+      }
     }
     #[cfg(target_os = "macos")]
     let cached = crate::malloc::cached();

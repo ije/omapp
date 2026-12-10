@@ -79,6 +79,7 @@ impl Host {
         while let Some(node) = pending.pop() {
           attached += 1;
           pending.extend(&page.doc.nodes[node].children);
+          pending.extend(page.state.tree.shadows.get(&node));
         }
         let free = page.state.tree.free_count();
         let mut nodes = json!({"attached": attached, "slots": page.doc.nodes.len(), "free": free});

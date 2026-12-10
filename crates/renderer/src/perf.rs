@@ -85,6 +85,8 @@ named!(
     Wrappers,
     Removed,
     Released,
+    // Sweeps after a JavaScript GC that freed nodes.
+    Collections,
   ]
 );
 
@@ -94,8 +96,9 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
   static TOTALS: [Cell<u64>; SIZE] = const { [const { Cell::new(0) }; SIZE] };
-  // The start of the record, and whether a frame runs.
-  static BEGUN: Cell<(Option<Instant>, bool)> = const { Cell::new((None, false)) };
+  // The start of the record, whether a frame runs, and the nanoseconds of the frames without a draw since the last
+  // record.
+  static BEGUN: Cell<(Option<Instant>, bool, u64)> = const { Cell::new((None, false, 0)) };
   #[cfg(debug_assertions)]
   static MUTED: Cell<bool> = const { Cell::new(false) };
 }
@@ -158,15 +161,23 @@ pub fn lap(at: &mut Option<Instant>, stage: Stage) {
 pub fn begin(frame: bool) {
   if on() {
     BEGUN.with(|begun| {
-      let (at, framing) = begun.get();
-      begun.set((at.or_else(|| Some(Instant::now())), frame || framing));
+      let (at, framing, carried) = begun.get();
+      begun.set((
+        at.or_else(|| Some(Instant::now())),
+        frame || framing,
+        carried,
+      ));
     });
   }
 }
 
-/// Ends a frame that drew nothing. Its work goes into the next record.
+/// Ends a frame. The work of a frame that drew nothing goes into the next record.
 pub fn end_frame() {
-  BEGUN.with(|begun| begun.set((begun.get().0, false)));
+  BEGUN.with(|begun| {
+    let (at, _, carried) = begun.get();
+    let time = at.map_or(0, |at| at.elapsed().as_nanos() as u64);
+    begun.set((None, false, carried + time));
+  });
 }
 
 /// True while a frame runs, so a layout in it is part of the frame.
@@ -198,11 +209,12 @@ pub fn take() -> [u64; SIZE + 1] {
       *value = total.replace(0);
     }
   });
-  let (at, _) = BEGUN.replace((None, false));
-  values[0] = at.map_or_else(
-    || values[1..=STAGES.len()].iter().sum(),
-    |at| at.elapsed().as_nanos() as u64,
-  );
+  let (at, _, carried) = BEGUN.replace((None, false, 0));
+  values[0] = match at {
+    Some(at) => carried + at.elapsed().as_nanos() as u64,
+    None if carried > 0 => carried,
+    None => values[1..=STAGES.len()].iter().sum(),
+  };
   values
 }
 

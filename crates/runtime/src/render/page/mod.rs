@@ -247,6 +247,7 @@ impl PageState {
     self.drop_removed(doc);
     let freed = self.tree.collect(doc);
     renderer::count!(Released, freed.len());
+    renderer::count!(Collections, !freed.is_empty());
     let retired = self.media.retired.len();
     let mut canvases = Vec::new();
     for &id in &freed {
