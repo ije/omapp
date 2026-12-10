@@ -1117,6 +1117,23 @@ mod tests {
     assert!(started.elapsed() >= std::time::Duration::from_millis(500));
   }
 
+  // The default features have all on, so each context must take the features of the app before it runs code.
+  #[test]
+  fn a_context_and_its_workers_take_the_features_of_the_app() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = page_host(902, "<body></body>");
+    host.borrow_mut().app = Rc::new(crate::bundle::AppInfo {
+      features: crate::bundle::Features::NONE,
+      ..Default::default()
+    });
+    let page = JsContext::new(api.clone(), host, Role::Renderer(902)).unwrap();
+    let binding = binding(page.engine.ptr()).unwrap();
+    let mut start = serde_json::json!(["data:text/javascript,1", false, false, false, null]);
+    let error = binding.web.borrow_mut().call("worker.start", &mut start).unwrap_err();
+    assert!(error.to_string().contains("jsExecute"), "{error}");
+    assert!(page.eval("new Function('return 1')()", "test").is_err());
+  }
+
   #[test]
   fn a_runaway_preload_script_stops_at_the_page_limit() {
     let api = JavaScriptCore::load().unwrap();
