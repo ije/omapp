@@ -54,7 +54,7 @@ pub(crate) struct StyleScope {
   pub(crate) properties: Registry,
   pub(crate) counter_styles: Rc<CounterStyles>,
   pub(crate) states: u32,
-  pub(crate) nodes: Vec<Option<MatchedRules>>,
+  pub(crate) nodes: Vec<Option<Box<MatchedRules>>>,
   pub(crate) lists: RuleLists,
   pub(crate) keys: Vec<u128>,
   pub(crate) block: Option<u64>,
@@ -1398,23 +1398,23 @@ impl StyleScope {
         matches.depend(root, kind);
       }
       let rules = intern(&mut self.lists, &matched);
-      self.nodes[id] = Some(MatchedRules {
+      self.nodes[id] = Some(Box::new(MatchedRules {
         checked: std::cell::Cell::new(matches.epoch),
         cached: None,
         dependencies: matches.recorded().into(),
         rules: rules.clone(),
         pseudos: no_pseudos.clone(),
-      });
+      }));
       (rules, no_pseudos.clone())
     } else if node.tag.starts_with('#') {
       let none = intern(&mut self.lists, &[]);
-      self.nodes[id] = Some(MatchedRules {
+      self.nodes[id] = Some(Box::new(MatchedRules {
         checked: std::cell::Cell::new(matches.epoch),
         cached: None,
         dependencies: Box::default(),
         rules: none.clone(),
         pseudos: no_pseudos.clone(),
-      });
+      }));
       (none, no_pseudos.clone())
     } else if let Some(share) = group.and_then(|group| shares.get(&group))
       && share
@@ -1423,13 +1423,13 @@ impl StyleScope {
       && matches.share(doc, share.from, id, &share.dependencies)
     {
       matches.register(id);
-      self.nodes[id] = Some(MatchedRules {
+      self.nodes[id] = Some(Box::new(MatchedRules {
         checked: std::cell::Cell::new(matches.epoch),
         cached: None,
         dependencies: matches.recorded().into(),
         rules: share.rules.clone(),
         pseudos: share.pseudos.clone(),
-      });
+      }));
       (share.rules.clone(), share.pseudos.clone())
     } else {
       matches.begin();
@@ -1572,13 +1572,13 @@ impl StyleScope {
           },
         );
       }
-      self.nodes[id] = Some(MatchedRules {
+      self.nodes[id] = Some(Box::new(MatchedRules {
         checked: std::cell::Cell::new(matches.epoch),
         cached: None,
         dependencies: matches.recorded().into(),
         rules: shared.clone(),
         pseudos: matched_pseudos.clone(),
-      });
+      }));
       (shared, matched_pseudos)
     }
   }

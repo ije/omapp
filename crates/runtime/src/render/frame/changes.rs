@@ -467,7 +467,7 @@ pub(super) fn detect(
         .map(|old| old.geometry);
       dom.layout.layout_revision =
         LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-      dom.layout.layout_nodes[id] = Some(crate::render::layout::LayoutNode {
+      dom.layout.layout_nodes[id] = Some(Box::new(crate::render::layout::LayoutNode {
         shape,
         attrs,
         seen: revision,
@@ -486,7 +486,7 @@ pub(super) fn detect(
           .map_or(dom.layout.layout_revision, |old| old.shell),
         flags,
         marks,
-      });
+      }));
       changed.push(id);
     } else if let Some(old) = &mut dom.layout.layout_nodes[id] {
       old.seen = revision;

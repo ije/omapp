@@ -56,7 +56,7 @@ pub struct Layout {
   pub(in crate::render) tracks: rustc_hash::FxHashMap<usize, UsedTracks>,
   // The grid area of each grid item at its last layout, for `getComputedStyle()`.
   pub(in crate::render) areas: rustc_hash::FxHashMap<usize, [f32; 2]>,
-  pub(in crate::render) layout_nodes: Vec<Option<LayoutNode>>,
+  pub(in crate::render) layout_nodes: Vec<Option<Box<LayoutNode>>>,
   pub(in crate::render) measurements: measure::Measurements,
   pub painted: Vec<u64>,
   // A hash of the state that paint reads outside the boxes: images and the selection.

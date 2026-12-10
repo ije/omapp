@@ -449,13 +449,13 @@ impl NodePass<'_> {
             })
             .collect();
           matches.finish(id);
-          inner.nodes[root] = Some(MatchedRules {
+          inner.nodes[root] = Some(Box::new(MatchedRules {
             checked: std::cell::Cell::new(matches.epoch),
             cached: None,
             dependencies: matches.recorded().into(),
             rules: matched.into(),
             pseudos,
-          });
+          }));
         }
         let inner = &*inner;
         for (kind, order, specificity, pseudo) in inner.nodes[root].iter().flat_map(|matched| {
