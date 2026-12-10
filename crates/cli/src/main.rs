@@ -133,24 +133,25 @@ fn run_cli() -> Result<i32> {
     !aot || !sourcemap,
     "--aot and --sourcemap can't be combined"
   );
-  let entry = match entry {
-    Some(entry) => entry,
-    None => {
-      let main = match std::fs::read_to_string("package.json") {
-        Ok(source) => serde_json::from_str::<serde_json::Value>(&source)
-          .context("Invalid package.json")?["main"]
-          .as_str()
-          .map(PathBuf::from),
-        Err(_) => None,
-      };
-      main.or_else(|| {
-                ["index.ts", "index.mts", "index.mjs", "index.js"]
-                    .into_iter()
-                    .map(PathBuf::from)
-                    .find(|path| path.is_file())
-            })
-            .context("No entry found. Provide an entry file, set main in package.json, or create index.ts, index.mts, index.mjs or index.js")?
-    }
+  let entry = entry.unwrap_or_default();
+  let entry = if entry.as_os_str().is_empty() || entry.is_dir() {
+    let main = match std::fs::read_to_string(entry.join("package.json")) {
+      Ok(source) => serde_json::from_str::<serde_json::Value>(&source)
+        .context("Invalid package.json")?["main"]
+        .as_str()
+        .map(|main| entry.join(main)),
+      Err(_) => None,
+    };
+    main
+      .or_else(|| {
+        ["index.ts", "index.mts", "index.mjs", "index.js"]
+          .into_iter()
+          .map(|name| entry.join(name))
+          .find(|path| path.is_file())
+      })
+      .context("No entry found. Provide an entry file, set main in package.json, or create index.ts, index.mts, index.mjs or index.js")?
+  } else {
+    entry
   };
   let entry = entry
     .canonicalize()

@@ -70,7 +70,7 @@ mod process {
       let root = directory.path().canonicalize().unwrap().join("project");
       fs::create_dir(&root).unwrap();
       let runtime = directory.path().join("runtime");
-      fs::write(&runtime, "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexit \"${OMAPP_RUN_EXIT:-0}\"\n").unwrap();
+      fs::write(&runtime, "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\n[ -z \"$OMAPP_RUN_SIGNAL\" ] || kill -$OMAPP_RUN_SIGNAL $$\nexit \"${OMAPP_RUN_EXIT:-0}\"\n").unwrap();
       fs::set_permissions(runtime, fs::Permissions::from_mode(0o755)).unwrap();
       Self {
         directory,
@@ -194,6 +194,42 @@ mod process {
       format!(
         "-- {ts}\n--devtools -- {js}\n--devtools -- {js}\n--devtools -- {js}\n-- {js} a --flag -W\n"
       )
+    );
+  }
+
+  #[test]
+  fn runs_the_main_of_a_folder_and_reports_signals_as_exit_codes() {
+    let app = App::new();
+    fs::create_dir(app.root.join("src")).unwrap();
+    fs::write(app.root.join("src/main.js"), "console.log(1);").unwrap();
+    fs::write(app.root.join("package.json"), r#"{"main":"src/main.js"}"#).unwrap();
+    fs::create_dir(app.root.join("other")).unwrap();
+    fs::write(app.root.join("other/index.js"), "console.log(2);").unwrap();
+    for (args, signal, code) in [
+      (vec!["."], "", 0),
+      (vec!["other"], "", 0),
+    ] {
+      let output = app
+        .command()
+        .args(&args)
+        .env("OMAPP_RUN_SIGNAL", signal)
+        .output()
+        .unwrap();
+      assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{args:?} {signal}: {}",
+        String::from_utf8_lossy(&output.stderr)
+      );
+    }
+    let (main, other) = (
+      app.root.join("src/main.js"),
+      app.root.join("other/index.js"),
+    );
+    let (main, other) = (main.display(), other.display());
+    assert_eq!(
+      app.launches(),
+      format!("-- {main}\n-- {other}\n")
     );
   }
 
@@ -709,7 +745,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\nexit 75\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s\\n' \"$*\" >> \"$OMAPP_RUN_LOG\"\n[ -z \"$OMAPP_RUN_SIGNAL\" ] || kill -$OMAPP_RUN_SIGNAL $$\nexit 75\n",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
