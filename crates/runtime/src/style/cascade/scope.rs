@@ -1,4 +1,5 @@
 use crate::css::properties::Style;
+use crate::css::selector::OWNER;
 use crate::css::{
   properties::Prop, properties::Registry, selector::Selector, selector::SelectorList,
   sheet::Declarations, sheet::Declared, sheet::MediaQuery, sheet::Rule, sheet::Stylesheet,
@@ -57,6 +58,8 @@ pub(crate) struct StyleScope {
   pub(crate) block: Option<u64>,
   pub(crate) sequence: u64,
   pub(crate) named: bool,
+  // The `@scope` root of each rule in one, by order.
+  pub(crate) roots: FxHashMap<usize, SelectorList>,
 }
 
 pub(crate) type Collected<'a> = (
@@ -65,6 +68,7 @@ pub(crate) type Collected<'a> = (
   Layer,
   Option<ContainerQuery>,
   Option<MediaStack>,
+  Option<&'a SelectorList>,
 );
 
 impl StyleScope {
@@ -75,8 +79,11 @@ impl StyleScope {
     matches: &mut crate::dom::SelectorCache,
   ) {
     let mut lists = Vec::new();
-    for (selectors, body, layer, container, media) in rules {
+    for (selectors, body, layer, container, media, root) in rules {
       let order = self.rules.len();
+      if let Some(root) = root {
+        self.roots.insert(order, root.clone());
+      }
       let key = tailwind.and_then(|keys| keys.get(&(Rc::as_ptr(selectors) as usize)));
       self.keys.push(match key {
         Some(key) => u128::from(*self.block.get_or_insert(self.sequence)) << 64 | u128::from(*key),
@@ -232,7 +239,7 @@ impl StyleScope {
     // A new header of Tailwind brings its `:root` variables in the layer and order of the first one.
     let mut theme = None;
     let mut rules = Vec::with_capacity(added.rules.len());
-    for (selectors, body, _, container, media) in &added.rules {
+    for (selectors, body, _, container, media, root) in &added.rules {
       let layer = match update.keys.contains_key(&(Rc::as_ptr(*selectors) as usize)) {
         true => layer,
         false => {
@@ -242,7 +249,7 @@ impl StyleScope {
           self.rules[order].2
         }
       };
-      rules.push((*selectors, *body, layer, container.clone(), media.clone()));
+      rules.push((*selectors, *body, layer, container.clone(), media.clone(), *root));
     }
     let start = self.rules.len();
     self.push(rules, Some(update.keys), matches);
@@ -298,8 +305,8 @@ impl StyleScope {
       });
     }
     self.universal.retain(|entry| !gone(entry));
-    let stale = |rules: &[(usize, [usize; 3])], pseudos: &[usize]| {
-      rules.iter().any(|&(order, _)| deleted[order])
+    let stale = |rules: &[(usize, [usize; 3], u32)], pseudos: &[usize]| {
+      rules.iter().any(|&(order, ..)| deleted[order])
         || pseudos.iter().any(|&index| deleted[self.pseudos[index].2])
     };
     // A fast pass styles these nodes again by their dirty marks.
@@ -420,13 +427,13 @@ impl StyleScope {
 }
 
 // The rules that match a node, by order, with the specificity of the best selector of each.
-pub(crate) type Matched = Rc<[(usize, [usize; 3])]>;
-pub(crate) type RuleLists = rustc_hash::FxHashSet<Rc<[(usize, [usize; 3])]>>;
+pub(crate) type Matched = Rc<[(usize, [usize; 3], u32)]>;
+pub(crate) type RuleLists = rustc_hash::FxHashSet<Rc<[(usize, [usize; 3], u32)]>>;
 
 pub(crate) fn intern(
   lists: &mut RuleLists,
-  list: &[(usize, [usize; 3])],
-) -> Rc<[(usize, [usize; 3])]> {
+  list: &[(usize, [usize; 3], u32)],
+) -> Rc<[(usize, [usize; 3], u32)]> {
   if let Some(old) = lists.get(list) {
     return old.clone();
   }
@@ -442,7 +449,7 @@ pub(crate) struct MatchedRules {
   pub(crate) checked: std::cell::Cell<u64>,
   pub(crate) cached: Option<CachedNode>,
   pub(crate) dependencies: Box<[crate::dom::Dependency]>,
-  pub(crate) rules: Rc<[(usize, [usize; 3])]>,
+  pub(crate) rules: Rc<[(usize, [usize; 3], u32)]>,
   pub(crate) pseudos: Rc<[usize]>,
 }
 
@@ -461,6 +468,7 @@ pub(crate) struct Collect<'a> {
   pub(crate) rules: Vec<Collected<'a>>,
   pub(crate) container: Option<ContainerQuery>,
   pub(crate) media: Option<MediaStack>,
+  pub(crate) root: Option<&'a SelectorList>,
   pub(crate) blocks: Vec<Rc<MediaBlock>>,
   pub(crate) layers: Vec<(String, Vec<u32>)>,
   pub(crate) keyframes: HashMap<String, Vec<(f32, Declarations)>>,
@@ -479,6 +487,7 @@ impl Collect<'_> {
       rules: Vec::new(),
       container: None,
       media: None,
+      root: None,
       blocks: Vec::new(),
       layers: Vec::new(),
       keyframes: HashMap::new(),
@@ -537,6 +546,7 @@ impl<'a> Collect<'a> {
             },
             self.container.clone(),
             self.media.clone(),
+            self.root,
           ));
         }
       }
@@ -588,6 +598,13 @@ impl<'a> Collect<'a> {
         for rule in children {
           self.rule(rule, Some(selectors), layer);
         }
+      }
+      Rule::Scope(root, children) => {
+        let outer = self.root.replace(root);
+        for rule in children {
+          self.rule(rule, Some(root), layer);
+        }
+        self.root = outer;
       }
       Rule::Layer(names, children) => {
         let names = if names.is_empty() {
@@ -764,7 +781,46 @@ impl StyleCache {
             continue;
           }
         }
-        sheets.extend(self.sheet(doc, id, cache));
+        let Some(sheet) = self.sheet(doc, id, cache) else {
+          continue;
+        };
+        // Sheets are shared by text, so one with an `@scope` without a prelude takes a copy for its owner.
+        let parent = node.parent.unwrap_or(usize::MAX);
+        let pass = self.pass;
+        match self.owned.get_mut(&id) {
+          Some((used, base, root, owned)) if Rc::ptr_eq(base, &sheet) && *root == parent => {
+            *used = pass;
+            sheets.push(owned.clone());
+          }
+          _ => {
+            let mut copy: Option<Stylesheet> = None;
+            for (index, rule) in sheet.0.iter().enumerate() {
+              let mut pending = vec![&**rule];
+              while let Some(rule) = pending.pop() {
+                match rule {
+                  Rule::Scope(root, _)
+                    if root.iter().any(|root| root.source().contains(":-internal-owner")) =>
+                  {
+                    let copy = copy.get_or_insert_with(|| (*sheet).clone());
+                    OWNER.set(Some(parent));
+                    let _ = Rc::make_mut(&mut copy.0[index]).bind_parent(None);
+                    OWNER.set(None);
+                    break;
+                  }
+                  Rule::Media(_, children)
+                  | Rule::Layer(_, children)
+                  | Rule::Supports(_, _, children)
+                  | Rule::Starting(children)
+                  | Rule::Container(.., children) => pending.extend(children),
+                  _ => {}
+                }
+              }
+            }
+            let owned = copy.map_or_else(|| sheet.clone(), Rc::new);
+            self.owned.insert(id, (pass, sheet, parent, owned.clone()));
+            sheets.push(owned);
+          }
+        }
       }
       if let Some(adopted) = self.adopted.get(&root) {
         sheets.extend(
@@ -1284,7 +1340,7 @@ impl StyleScope {
           .is_some_and(|first| matches!(first, "*" | "") || Some(first) == name.map(|n| n.as_str()))
           && parts.all(|class| classes.is_some_and(|all| all.split(' ').any(|own| own == class)))
       };
-      let mut matched: Vec<(usize, [usize; 3])> = (self.nodes[root].as_ref())
+      let mut matched: Vec<(usize, [usize; 3], u32)> = (self.nodes[root].as_ref())
         .into_iter()
         .flat_map(|root| root.pseudos.iter())
         .filter_map(|&index| {
@@ -1294,7 +1350,7 @@ impl StyleScope {
               .arguments
               .get(&index)
               .is_none_or(|(argument, ..)| found(argument)))
-          .then_some((*order, selector.specificity))
+          .then_some((*order, selector.specificity, 0))
         })
         .collect();
       matched.sort_unstable();
@@ -1406,7 +1462,7 @@ impl StyleScope {
         let (order, index) = (entry >> SELECTOR, entry & ((1 << SELECTOR) - 1));
         let selector = &self.rules[order].0[index];
         if test(selector, matches) {
-          matched.push((order, selector.specificity));
+          matched.push((order, selector.specificity, 0));
         }
       }
       matched.sort_unstable();
@@ -1416,6 +1472,19 @@ impl StyleScope {
           true
         }
       });
+      // The nearer root of an `@scope` wins at equal specificity, and a rule out of any scope loses.
+      for (order, _, proximity) in matched.iter_mut().filter(|_| !self.roots.is_empty()) {
+        if let Some(root) = self.roots.get(order) {
+          let mut at = Some(id);
+          while let Some(node) = at
+            && !root.iter().any(|selector| matches.matches(selector, doc, node, None))
+          {
+            *proximity += 1;
+            at = doc.nodes[node].parent;
+          }
+          *proximity = u32::MAX - *proximity;
+        }
+      }
       matched_pseudos.sort_unstable();
       matched_pseudos.dedup();
       // Table parts take `cellpadding`, `border` and `rules` from their table.

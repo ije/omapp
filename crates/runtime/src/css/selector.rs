@@ -59,10 +59,14 @@ pub(crate) enum SimpleSelector {
   Element(String, String),
   Parent(#[serde(skip)] SelectorList, usize),
   NoNamespace,
+  // The root of an `@scope` rule without a prelude: the node with this id, or the root element for `usize::MAX`.
+  Owner(usize),
 }
 
 thread_local! {
     static SCOPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // While it is set, `:-internal-owner` parses to `Owner` with this id.
+    pub(crate) static OWNER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 pub(crate) const PSEUDOS: [&str; 4] = [
@@ -660,6 +664,7 @@ impl Selector {
         SimpleSelector::Parent(_, 0) => source.push_str(":scope"),
         SimpleSelector::Parent(_, count) => source.extend(std::iter::repeat_n('&', *count)),
         SimpleSelector::NoNamespace => source.push('|'),
+        SimpleSelector::Owner(_) => source.push_str(":-internal-owner"),
       }
     }
     source
@@ -901,6 +906,7 @@ impl Selector {
                 .any(|known| known == name)
               && !(element && !functional && name.starts_with("-webkit-"))
               && name != "-internal-dialog-in-top-layer"
+              && !(name == "-internal-owner" && OWNER.get().is_some())
             {
               return None;
             }
@@ -938,6 +944,13 @@ impl Selector {
             if name == "root" {
               specificity[1] = specificity[1].saturating_add(1);
               simple.push(SimpleSelector::Root);
+              continue;
+            }
+            if name == "-internal-owner"
+              && !functional
+              && let Some(owner) = OWNER.get()
+            {
+              simple.push(SimpleSelector::Owner(owner));
               continue;
             }
             // In an `@scope` rule, `:scope` is its root, with the specificity of a pseudo-class.

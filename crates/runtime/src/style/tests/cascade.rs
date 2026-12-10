@@ -427,6 +427,26 @@ fn scope_rules_stop_at_limits_and_scope_matches_the_root() {
 }
 
 #[test]
+fn scope_without_prelude_takes_the_parent_of_its_owner_and_the_nearer_root_wins() {
+  let doc = Document::parse(
+    "<div id=a><style>@scope { p { color: red } :scope { order: 1 } }</style><p id=in></p></div><p id=out></p>\
+     <div id=b><style>@scope { p { color: red } :scope { order: 1 } }</style><p id=also></p></div>\
+     <style>@scope (.y) { span { color: green } } @scope (.x) { span { color: red } b { color: red } } b { color: blue }</style>\
+     <div class=x><div class=y><span id=s></span><b id=bold></b></div></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let get = |selector, name| styles[element(&doc, selector)].get(name).cloned();
+  assert_eq!(get("#in", "color").as_deref(), Some("red"));
+  assert_eq!(get("#also", "color").as_deref(), Some("red"));
+  assert_ne!(get("#out", "color").as_deref(), Some("red"));
+  assert_eq!(get("#a", "order").as_deref(), Some("1"));
+  assert_eq!(get("#b", "order").as_deref(), Some("1"));
+  assert_ne!(get("body", "order").as_deref(), Some("1"));
+  assert_eq!(get("#s", "color").as_deref(), Some("green"));
+  assert_eq!(get("#bold", "color").as_deref(), Some("red"));
+}
+
+#[test]
 fn conditional_rules_keep_their_scope_and_starting_style() {
   let doc = Document::parse(
     "<style>@scope (.card) to (.content) { @media all { img { width: 1px } :scope { height: 2px } } @supports (width: 1px) { img { order: 3 } } @layer l { img { z-index: 4 } } } @starting-style { @media all { #a { opacity: 0 } } }</style><div class=card id=c><img id=a><div class=content><img id=b></div></div><img id=o>",

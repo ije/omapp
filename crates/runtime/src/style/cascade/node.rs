@@ -425,14 +425,14 @@ impl NodePass<'_> {
         {
           matches.begin();
           matches.depend(root, 0);
-          let mut matched: Vec<(usize, [usize; 3])> = Vec::new();
+          let mut matched: Vec<(usize, [usize; 3], u32)> = Vec::new();
           for &entry in inner.universal.iter().filter(|&&entry| entry < PSEUDO) {
             let (order, index) = (entry >> SELECTOR, entry & ((1 << SELECTOR) - 1));
             let selector = &inner.rules[order].0[index];
             if matches.matches(selector, doc, root, None) {
               match matched.last_mut() {
                 Some(last) if last.0 == order => last.1 = last.1.max(selector.specificity),
-                _ => matched.push((order, selector.specificity)),
+                _ => matched.push((order, selector.specificity, 0)),
               }
             }
           }
@@ -462,7 +462,7 @@ impl NodePass<'_> {
           matched
             .rules
             .iter()
-            .map(|&(order, specificity)| (ELEMENT, order, specificity, 0))
+            .map(|&(order, specificity, _)| (ELEMENT, order, specificity, 0))
             .chain(matched.pseudos.iter().map(|&index| {
               let (kind, selector, order, _) = &inner.pseudos[index];
               (*kind, *order, selector.specificity, index)
@@ -718,12 +718,12 @@ impl NodePass<'_> {
                     let conditional = |order: usize| {
                         scoped.medias[order].is_some() || scoped.containers[order].is_some()
                     };
-                    let matched = match matched.iter().any(|&(order, _)| conditional(order)) {
+                    let matched = match matched.iter().any(|&(order, ..)| conditional(order)) {
                         true => {
                             let kept: Vec<_> = matched
                                 .iter()
                                 .copied()
-                                .filter(|&(order, _)| applies(order, false))
+                                .filter(|&(order, ..)| applies(order, false))
                                 .collect();
                             intern(&mut scoped.lists, &kept)
                         }

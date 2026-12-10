@@ -2,7 +2,8 @@ pub(crate) mod media;
 pub(crate) mod parser;
 
 use crate::css::{
-  properties::Prop, properties::Style, selector::Selector, selector::SelectorList, value::anchor,
+  properties::Prop, properties::Style, selector::OWNER, selector::Selector, selector::SelectorList,
+  value::anchor,
   value::grammar::computed, value::grammar::fold, value::grammar::supports,
   value::shorthand::BORDER_IMAGE, value::shorthand::BORDER_IMAGE_INITIAL, value::shorthand::expand,
   value::tokens::number,
@@ -26,6 +27,8 @@ pub(crate) struct Stylesheet(pub(crate) Vec<Rc<Rule>>);
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Rule {
   Style(SelectorList, Vec<Rule>),
+  // An `@scope` rule: its root as `:where(start)`, and its rules, whose selectors keep them in the scope.
+  Scope(SelectorList, Vec<Rule>),
   Media(Vec<MediaQuery>, Vec<Rule>),
   Layer(Vec<String>, Vec<Rule>),
   Supports(String, bool, Vec<Rule>),
@@ -121,9 +124,9 @@ pub(crate) fn declare(source: &str) -> Vec<[String; 3]> {
 }
 
 impl Rule {
-  fn bind_parent(&mut self, parent: Option<&SelectorList>) -> anyhow::Result<()> {
+  pub(crate) fn bind_parent(&mut self, parent: Option<&SelectorList>) -> anyhow::Result<()> {
     match self {
-      Self::Style(selectors, children) => {
+      Self::Style(selectors, children) | Self::Scope(selectors, children) => {
         for selector in Rc::make_mut(selectors) {
           selector.bind_parent(parent)?;
         }
@@ -153,6 +156,7 @@ impl Rule {
       | Self::Theme(..)
       | Self::PositionTry(..) => false,
       Self::Style(_, children)
+      | Self::Scope(_, children)
       | Self::Media(_, children)
       | Self::Supports(_, _, children)
       | Self::Starting(children)
@@ -220,7 +224,7 @@ impl Rule {
           .map(|(at, values)| format!("{}%{{{}}}", number(f64::from(*at) * 100.), values.source()))
           .collect::<String>()
       ),
-      Self::Style(selectors, children) => format!(
+      Self::Style(selectors, children) | Self::Scope(selectors, children) => format!(
         "{}{{{}}}",
         selectors
           .iter()
@@ -368,7 +372,7 @@ impl Rule {
         .collect::<Vec<_>>()
     };
     match self {
-      Self::Style(selectors, children) => json!([
+      Self::Style(selectors, children) | Self::Scope(selectors, children) => json!([
         "style",
         selectors
           .iter()
@@ -518,10 +522,13 @@ impl Stylesheet {
   }
 
   pub(crate) fn bind_parents(&mut self) -> anyhow::Result<()> {
-    for rule in &mut self.0 {
-      Rc::make_mut(rule).bind_parent(None)?;
-    }
-    Ok(())
+    let outer = OWNER.replace(Some(usize::MAX));
+    let bound = self
+      .0
+      .iter_mut()
+      .try_for_each(|rule| Rc::make_mut(rule).bind_parent(None));
+    OWNER.set(outer);
+    bound
   }
 
   pub(crate) fn source(&self) -> String {
@@ -543,7 +550,7 @@ fn children<'a>(
   parent: &mut Option<SelectorList>,
 ) -> Result<&'a mut Vec<Rule>, &'static str> {
   match rule {
-    Rule::Style(selectors, children) => {
+    Rule::Style(selectors, children) | Rule::Scope(selectors, children) => {
       *parent = Some(selectors.clone());
       Ok(children)
     }

@@ -75,7 +75,7 @@ pub(crate) struct StyleKey {
   pub(crate) inline: Option<u64>,
   pub(crate) hints: Vec<(Prop, Rc<str>)>,
   pub(crate) inputs: Inputs,
-  pub(crate) rules: StyleRef<[(usize, [usize; 3])]>,
+  pub(crate) rules: StyleRef<[(usize, [usize; 3], u32)]>,
   pub(crate) pseudos: Rc<[usize]>,
   pub(crate) shadow: Option<Rc<[ShadowRule]>>,
   pub(crate) selection: Option<StyleRef>,
@@ -166,7 +166,7 @@ pub(crate) struct CachedStyle {
 
 pub(crate) struct Share {
   pub(crate) from: usize,
-  pub(crate) rules: Rc<[(usize, [usize; 3])]>,
+  pub(crate) rules: Rc<[(usize, [usize; 3], u32)]>,
   pub(crate) pseudos: Rc<[usize]>,
   pub(crate) dependencies: Box<[crate::dom::Dependency]>,
   pub(crate) style: Option<u32>,

@@ -3,7 +3,9 @@ use crate::css::{
   sheet::Stylesheet, value::grammar::computed, value::grammar::registered_matches,
   value::grammar::registrable, value::grammar::supports, value::tokens::components,
 };
-use crate::css::{selector::Selector, selector::SelectorList, value::units::Lengths};
+use crate::css::{
+  selector::OWNER, selector::Selector, selector::SelectorList, value::units::Lengths,
+};
 use cssparser::{
   AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
   QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
@@ -39,7 +41,7 @@ struct Rules {
 
 enum Item {
   Rule(Rule),
-  Scope(String, Option<String>),
+  Scope(Option<String>, Option<String>),
   Starting,
   Declaration(Declaration),
 }
@@ -465,7 +467,7 @@ impl<'i> AtRuleParser<'i> for Rules {
         })
         .ok();
       input.expect_exhausted()?;
-      return Ok(Item::Scope(start.unwrap_or_else(|| ":root".into()), end));
+      return Ok(Item::Scope(start, end));
     }
     if name.eq_ignore_ascii_case("starting-style") && !self.declarations_only && !self.theme {
       input.expect_exhausted()?;
@@ -697,11 +699,21 @@ impl<'i> AtRuleParser<'i> for Rules {
     };
     Ok(Item::Rule(match item {
       Item::Scope(start, end) => {
+        // Without a prelude, the root is the parent rule, or the parent of the owner node of the sheet.
+        let implicit = start.is_none() && self.parent.is_none();
+        let start = start.unwrap_or_else(|| match &self.parent {
+          Some(parent) => (parent.iter().map(Selector::source))
+            .collect::<Vec<_>>()
+            .join(","),
+          None => ":-internal-owner".into(),
+        });
+        let outer = OWNER.replace(OWNER.get().or(implicit.then_some(usize::MAX)));
         let root = Rc::new(Selector::parse(
           &format!(":where({start})"),
           self.parent.as_ref(),
         ));
         if root.is_empty() {
+          OWNER.set(outer);
           return Err(ParseError::unexpected_token());
         }
         let suffix = end.map_or_else(String::new, |end| {
@@ -714,7 +726,8 @@ impl<'i> AtRuleParser<'i> for Rules {
           ..Rules::default()
         }
         .body(input);
-        Rule::Style(root, children)
+        OWNER.set(outer);
+        Rule::Scope(root, children)
       }
       Item::Starting => {
         let mut rules = Rules {

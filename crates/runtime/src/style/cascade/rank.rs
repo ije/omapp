@@ -17,6 +17,8 @@ pub(crate) struct CascadeRank {
   pub(crate) inline: bool,
   pub(crate) layer: u32,
   pub(crate) specificity: [u32; 3],
+  // Higher for a nearer `@scope` root, and 0 out of a scope.
+  pub(crate) proximity: u32,
   pub(crate) order: u128,
   pub(crate) position: u16,
 }
@@ -57,6 +59,7 @@ impl CascadeRank {
       inline: false,
       layer: if important { !layer } else { layer },
       specificity: specificity.map(|value| value.min(u32::MAX as usize) as u32),
+      proximity: 0,
       order,
       position: 0,
     }

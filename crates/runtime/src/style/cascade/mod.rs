@@ -51,6 +51,9 @@ pub(crate) struct StyleCache {
   pub(crate) pass: u64,
   pub(crate) states: u32,
   pub(crate) sheets: HashMap<usize, Sheet>,
+  // The sheet of each `<style>` and `<link>` with an `@scope` without a prelude: the pass that used it, the
+  // shared sheet, the root of the scope and the sheet with that root.
+  pub(crate) owned: FxHashMap<usize, (u64, Rc<Stylesheet>, usize, Rc<Stylesheet>)>,
   // The `media` attribute of each `<style>` and `<link>`: the pass that used it, its text and its query.
   pub(crate) media: HashMap<usize, (u64, String, Stylesheet)>,
   pub(crate) cssom: HashMap<usize, Cssom>,
@@ -286,6 +289,7 @@ impl StyleCache {
     // Animation frames style the same page again, so the sweeps wait for the next pass without animated values.
     if !self.animating {
       self.sheets.retain(|_, (used, ..)| *used == pass);
+      self.owned.retain(|_, (used, ..)| *used == pass);
       self.media.retain(|_, (used, ..)| *used == pass);
       self.tables.retain(|_, table| table.pass == pass);
       // A filtered list is also the source of its own entry, so dropping one entry can free another.
@@ -450,7 +454,7 @@ fn choose<'a>(
             .as_ref()
             .is_some_and(|cached| cached.value.viewport)
           || !flipped.is_empty()
-            && (node.rules.iter().any(|(order, _)| hit(&medias[*order]))
+            && (node.rules.iter().any(|(order, ..)| hit(&medias[*order]))
               || node
                 .pseudos
                 .iter()

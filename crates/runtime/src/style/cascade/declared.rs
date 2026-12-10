@@ -28,10 +28,13 @@ impl NodePass<'_> {
     style: &mut Style,
   ) -> (Cascade, [bool; 2]) {
     let mut cascade: Cascade = BBTreeMap::new();
-    for &(order, specificity) in key.rules.0.iter() {
+    for &(order, specificity, proximity) in key.rules.0.iter() {
       let (_, declarations, layer) = &scoped.rules[order];
       for &(prop, ref value, important, position) in declarations.iter() {
-        let rank = CascadeRank::rule(*layer, important, specificity, scoped.keys[order], position);
+        let rank = CascadeRank {
+          proximity,
+          ..CascadeRank::rule(*layer, important, specificity, scoped.keys[order], position)
+        };
         put(&mut cascade, prop, rank, value.clone());
       }
     }
@@ -149,7 +152,7 @@ impl NodePass<'_> {
     {
       let (revert, (origin, layer)) = (&**value == "revert", rank.source());
       let mut best: Option<(CascadeRank, &Rc<str>)> = None;
-      for &(order, specificity) in key.rules.0.iter() {
+      for &(order, specificity, proximity) in key.rules.0.iter() {
         let (_, declarations, rule_layer) = &scoped.rules[order];
         let from = rule_layer.origin.min(HINT);
         if from > origin || from == origin && (revert || !rank.inline && rule_layer.rank == layer) {
@@ -159,13 +162,16 @@ impl NodePass<'_> {
           .iter()
           .filter(|(name, ..)| *name == prop || *name == Prop::ALL && !prop.is_custom())
         {
-          let candidate_rank = CascadeRank::rule(
-            *rule_layer,
-            *important,
-            specificity,
-            scoped.keys[order],
-            *position,
-          );
+          let candidate_rank = CascadeRank {
+            proximity,
+            ..CascadeRank::rule(
+              *rule_layer,
+              *important,
+              specificity,
+              scoped.keys[order],
+              *position,
+            )
+          };
           if !matches!(&**candidate, "revert" | "revert-layer")
             && best.as_ref().is_none_or(|(old, _)| candidate_rank >= *old)
           {

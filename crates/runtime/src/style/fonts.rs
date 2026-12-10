@@ -24,6 +24,7 @@ pub(crate) fn font_lists(doc: &Document) -> Vec<Vec<String>> {
   while let Some(rule) = pending.pop() {
     match rule {
       Rule::Style(_, rules)
+      | Rule::Scope(_, rules)
       | Rule::Media(_, rules)
       | Rule::Layer(_, rules)
       | Rule::Supports(_, _, rules)

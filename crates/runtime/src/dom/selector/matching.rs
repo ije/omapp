@@ -538,7 +538,10 @@ fn matches_with(
                 | "-webkit-full-screen"
             ) || positional(simple)
           }
-          SimpleSelector::Root | SimpleSelector::Element(..) | SimpleSelector::NoNamespace => false,
+          SimpleSelector::Root
+          | SimpleSelector::Owner(_)
+          | SimpleSelector::Element(..)
+          | SimpleSelector::NoNamespace => false,
           _ => true,
         }));
     memo.depend(id, if named { above } else { 0 });
@@ -568,6 +571,7 @@ fn matches_with(
     SimpleSelector::Tag(_) | SimpleSelector::Id(_) | SimpleSelector::Class(_) => true,
     SimpleSelector::Universal => true,
     SimpleSelector::Root => node.tag == "html",
+    SimpleSelector::Owner(owner) => *owner == id || *owner == usize::MAX && node.tag == "html",
     SimpleSelector::Attribute(name, operator, value, flag) => node
       .attrs
       .iter()
