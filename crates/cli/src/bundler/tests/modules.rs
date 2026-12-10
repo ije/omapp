@@ -1270,3 +1270,53 @@ fn build_errors_cut_long_lines_and_count_characters() {
   );
   assert!(message.contains("app.js:1:30]"), "{message}");
 }
+
+#[test]
+fn typeof_require_does_not_make_commonjs() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    ("node_modules/pkg/package.json", r#"{"main":"index.js"}"#),
+    (
+      "node_modules/pkg/index.js",
+      "globalThis.seen.push('pkg:' + typeof require);",
+    ),
+    (
+      "app-file.js",
+      "globalThis.seen.push('app:' + typeof require);",
+    ),
+    (
+      "umd.js",
+      "(function (root, factory) { typeof exports === 'object' && typeof module !== 'undefined' ? module.exports = factory() : root.umd = factory(); })(this, () => 'umd');",
+    ),
+    (
+      "app.js",
+      "globalThis.seen = []; await import('./app-file.js'); await import('pkg'); const {default: umd} = await import('./umd.js'); globalThis.result = [...seen, umd].join();",
+    ),
+  ] {
+    fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "test").unwrap();
+    engine.tick().unwrap();
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "app:undefined,pkg:undefined,umd"
+    );
+  }
+}

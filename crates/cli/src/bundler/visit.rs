@@ -12,7 +12,7 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use oxc_allocator::{Allocator, ArenaVec};
 use oxc_ast::{ast::*, builder::AstBuilder};
-use oxc_ast_visit::{Visit, VisitMut, walk_mut};
+use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
 use oxc_react_compiler::{CompileResult, PluginOptions};
@@ -377,15 +377,42 @@ impl Builder {
     let mut asynchronous = TopLevelAwait(0);
     asynchronous.visit_program(&program);
     let asynchronous = asynchronous.0;
-    // Like esbuild, a file with no `import`, `export` or top-level `await` that names CommonJS globals is
-    // CommonJS, in packages and in app code.
+    // Like esbuild, a file with no `import`, `export` or top-level `await` that names `module` or `exports` is
+    // CommonJS. `typeof require` and `require('x')` work in an ES module, so they don't count. Other uses of
+    // `require`, `__dirname` and `__filename` count too: only the CommonJS wrapper gives them outside main.
     let commonjs = !esm
       && asynchronous == 0
       && !path.extension().is_some_and(|e| e == "mjs" || e == "mts")
       && (path.extension().is_some_and(|e| e == "cjs" || e == "cts")
-        || ["require", "module", "exports", "__dirname", "__filename"]
+        || ["module", "exports", "__dirname", "__filename"]
           .iter()
-          .any(|name| references.contains_key(*name)));
+          .any(|name| references.contains_key(*name))
+        || references.get("require").is_some_and(|ids| {
+          struct Free<'r>(&'r [oxc_semantic::ReferenceId], usize);
+          impl<'a> Visit<'a> for Free<'_> {
+            fn visit_unary_expression(&mut self, unary: &UnaryExpression<'a>) {
+              if unary.operator != UnaryOperator::Typeof
+                || !matches!(&unary.argument, Expression::Identifier(name) if self.0.contains(&name.reference_id()))
+              {
+                walk::walk_unary_expression(self, unary);
+              }
+            }
+            fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+              if matches!(&call.callee, Expression::Identifier(name) if self.0.contains(&name.reference_id()))
+                && matches!(call.arguments.as_slice(), [Argument::StringLiteral(_)])
+              {
+                return;
+              }
+              walk::walk_call_expression(self, call);
+            }
+            fn visit_identifier_reference(&mut self, name: &IdentifierReference<'a>) {
+              self.1 += usize::from(self.0.contains(&name.reference_id()));
+            }
+          }
+          let mut free = Free(ids, 0);
+          free.visit_program(&program);
+          free.1 > 0
+        }));
     // Direct `eval` needs import names in scope, so only those modules keep the `with` scope.
     let linked = !commonjs && !references.contains_key("eval");
     let mut linker = Linker {
