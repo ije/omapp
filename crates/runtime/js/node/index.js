@@ -1069,31 +1069,36 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   };
   const url = {
     URL, URLSearchParams,
-    fileURLToPath(value) {
-      const url = typeof value === 'string' ? new URL(value) : value;
+    fileURLToPath(value, options) {
+      if (typeof value !== 'string' && !(value instanceof URL)) throw typeError('path', 'of type string or an instance of URL', value);
+      const url = typeof value === 'string' ? new URL(value) : value, win = options?.windows ?? windows;
       if (url.protocol === 'omapp:') return path.join(info.appPath, decodeURIComponent(url.pathname));
-      if (url.protocol !== 'file:') throw Object.assign(new TypeError('The URL must be of scheme file'), { code: 'ERR_INVALID_URL_SCHEME' });
-      if (/%2f/i.test(url.pathname) || (windows && /%5c/i.test(url.pathname))) throw Object.assign(new TypeError(`File URL path must not include encoded ${windows ? '\\ or /' : '/'} characters`), { code: 'ERR_INVALID_FILE_URL_PATH' });
-      const pathname = decodeURIComponent(url.pathname);
-      if (!windows) { if (url.hostname && url.hostname !== 'localhost') throw Object.assign(new TypeError(`File URL host must be "localhost" or empty on ${info.platform}`), { code: 'ERR_INVALID_FILE_URL_HOST' }); return pathname; }
-      if (url.hostname) return `\\\\${url.hostname}${pathname.replaceAll('/', '\\')}`;
-      if (!/^\/[A-Za-z]:/.test(pathname)) throw Object.assign(new TypeError('File URL path must be absolute'), { code: 'ERR_INVALID_FILE_URL_PATH' });
-      return pathname.slice(1).replaceAll('/', '\\');
+      if (url.protocol !== 'file:') throw error(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file');
+      if (/%2f/i.test(url.pathname) || (win && /%5c/i.test(url.pathname))) throw Object.assign(error(TypeError, 'ERR_INVALID_FILE_URL_PATH', `File URL path must not include encoded ${win ? '\\ or /' : '/'} characters`), { input: url });
+      if (!win) { if (url.hostname && url.hostname !== 'localhost') throw error(TypeError, 'ERR_INVALID_FILE_URL_HOST', `File URL host must be "localhost" or empty on ${info.platform}`); return decodeURIComponent(url.pathname); }
+      const pathname = decodeURIComponent(url.pathname.replaceAll('/', '\\'));
+      if (url.hostname) return `\\\\${domain(url.hostname, true)}${pathname}`;
+      if (!/^\\[A-Za-z]:/.test(pathname)) throw Object.assign(error(TypeError, 'ERR_INVALID_FILE_URL_PATH', 'File URL path must be absolute'), { input: url });
+      return pathname.slice(1);
     },
-    pathToFileURL(value) {
-      let resolved = path.resolve(value);
-      if (/[\\/]$/.test(value) && !resolved.endsWith(path.sep)) resolved += '/';
-      const escape = text => text.replace(/[\x00-\x20%#?\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
-      if (!windows || !resolved.startsWith('\\\\')) return new URL('file://' + escape(windows ? '/' + resolved.replaceAll('\\', '/') : resolved));
-      const url = new URL('file://'), [host, ...rest] = resolved.slice(2).split('\\');
-      url.hostname = host;
-      url.pathname = escape('/' + rest.join('/'));
-      return url;
+    pathToFileURL(value, options) {
+      if (typeof value !== 'string') throw typeError('path', 'of type string', value);
+      const win = options?.windows ?? windows, escape = text => text.replace(/[\x00-\x20"#%<>?[\\\]^`{|}~\x7f]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
+      if (win && value.startsWith('\\\\?\\')) value = value.startsWith('\\\\?\\UNC\\') ? '\\\\' + value.slice(8) : value.slice(4);
+      if (win && value.startsWith('\\\\')) {
+        const end = value.indexOf('\\', 2);
+        if (end < 3) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'path' ${end < 0 ? 'Missing UNC resource path' : 'Empty UNC servername'}. Received ${inspect(value)}`);
+        return new URL(`file://${new URL('file://' + value.slice(2, end)).host}${escape(value.slice(end).replaceAll('\\', '/'))}`);
+      }
+      let resolved = (win ? win32 : posix).resolve(value);
+      if ((value.endsWith('/') || (win && value.endsWith('\\'))) && !resolved.endsWith(win ? '\\' : '/')) resolved += '/';
+      return new URL('file://' + escape(win ? '/' + resolved.replaceAll('\\', '/') : resolved));
     },
     format(value, options) {
       if (typeof value === 'string') return value;
       if (value === null || typeof value !== 'object') throw typeError('urlObject', 'one of type object or string', value);
       if (value instanceof URL) {
+        if (options !== undefined && (options === null || typeof options !== 'object')) throw typeError('options', 'of type object', options);
         const flag = (name, fallback) => options?.[name] == null ? fallback : !!options[name], url = new URL(value.href);
         if (!flag('auth', true)) { url.username = ''; url.password = ''; }
         if (!flag('fragment', true)) url.hash = '';
@@ -1115,7 +1120,11 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     },
     domainToASCII: value => domain(value, false),
     domainToUnicode: value => domain(value, true),
-    urlToHttpOptions: u => ({ protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), hash: u.hash, search: u.search, pathname: u.pathname, path: u.pathname + u.search, href: u.href, ...(u.port ? { port: Number(u.port) } : {}), ...(u.username || u.password ? { auth: `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}` } : {}) }),
+    urlToHttpOptions(u) {
+      if (u === null || (typeof u !== 'object' && typeof u !== 'function')) throw typeError('url', 'of type object', u);
+      const { hostname, pathname, search, port, username, password } = u;
+      return { __proto__: null, ...u, protocol: u.protocol, hostname: hostname?.[0] === '[' ? hostname.slice(1, -1) : hostname, hash: u.hash, search, pathname, path: `${pathname || ''}${search || ''}`, href: u.href, ...port !== '' ? { port: Number(port) } : {}, ...username || password ? { auth: `${decodeURIComponent(username)}:${decodeURIComponent(password)}` } : {} };
+    },
   };
 
   // A function, as in Node.js, so `StringDecoder.call(object)` makes a decoder of the object.

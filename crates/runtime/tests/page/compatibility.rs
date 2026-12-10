@@ -1428,6 +1428,12 @@ fn node_core_modules() {
         assert.deepStrictEqual(path.parse('/home/u/f.txt'),{root:'/',dir:'/home/u',base:'f.txt',ext:'.txt',name:'f'});
         assert.strictEqual(path.win32.format({dir:'C:\\a',name:'b',ext:'.c'}),'C:\\a\\b.c');
         assert.strictEqual(url.fileURLToPath(url.pathToFileURL('/tmp/a b#c')),path.resolve('/tmp/a b#c'));
+        assert.strictEqual(url.pathToFileURL('/a\\b~[x]%',{windows:false}).href,'file:///a%5Cb%7E%5Bx%5D%25');
+        assert.strictEqual(url.pathToFileURL('\\\\?\\UNC\\nas\\My Docs\\f',{windows:true}).href,'file://nas/My%20Docs/f');
+        assert.strictEqual(url.fileURLToPath('file://nas/a%20b',{windows:true}),'\\\\nas\\a b');
+        assert.throws(()=>url.fileURLToPath({}),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.throws(()=>url.fileURLToPath('file:///a%2F'),e=>e.code==='ERR_INVALID_FILE_URL_PATH'&&e.input.href==='file:///a%2F');
+        assert.deepStrictEqual([url.urlToHttpOptions(new URL('http://[::1]:21/a?b')).hostname,url.urlToHttpOptions({}).path],['::1','']);
         assert.ok(os.totalmem()>0&&os.cpus().length>0&&!os.tmpdir().endsWith('/')&&typeof os.userInfo().username==='string');
         assert.deepStrictEqual(querystring.parse('a=1&a=2&b=x+y'),Object.assign(Object.create(null),{a:['1','2'],b:'x y'}));
         const decoder=new StringDecoder('utf8'),euro=Buffer.from('€');assert.strictEqual(decoder.write(euro.subarray(0,1))+decoder.end(euro.subarray(1)),'€');
