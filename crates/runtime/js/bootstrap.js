@@ -660,6 +660,7 @@
           const length = Math.min(size, this.end - (this.pos ?? 0) + 1);
           if (length <= 0) return this.push(null);
           fs.read(fd, Buffer.allocUnsafe(length), 0, length, this.pos ?? null, (error, bytesRead, buffer) => {
+            if (this.destroyed) return;
             if (error) return this.destroy(error);
             if (this.pos !== undefined) this.pos += bytesRead;
             this.bytesRead += bytesRead;
