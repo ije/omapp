@@ -396,9 +396,14 @@ class CanvasRenderingContext2D extends CanvasPath {
   drawImage(image, ...args) {
     if (!drawable(image)) throw new TypeError('Expected an image, canvas, video or bitmap');
     if (image instanceof HTMLVideoElement && image.readyState < 2) return;
+    const element = image instanceof HTMLImageElement;
+    if (element && image._bits & 32) throw new DOMException('The image is broken', 'InvalidStateError');
     image._context?._flush?.();
     const [iw, ih] = imageSize(image);
-    if (!iw || !ih) throw new DOMException('Image is not loaded', 'InvalidStateError');
+    if (!iw || !ih) {
+      if (element) return;
+      throw new DOMException('The image has no pixels', 'InvalidStateError');
+    }
     let sx = 0,
       sy = 0,
       sw = iw,

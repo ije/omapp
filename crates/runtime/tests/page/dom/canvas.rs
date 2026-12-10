@@ -331,6 +331,11 @@ fn create_image_bitmap_takes_all_sources() {
         same(rgba(await createImageBitmap(element)), '0,0,0,255', 'canvas element');
         const image = new Image(); image.src = 'data:image/png;base64,' + btoa(String.fromCharCode(...png));
         await rejected(() => createImageBitmap(new Image()), 'InvalidStateError');
+        const probe = new OffscreenCanvas(1, 1).getContext('2d');
+        probe.drawImage(image, 0, 0); probe.drawImage(new Image(), 0, 0);
+        const broken = new Image(); broken.src = 'data:image/png;base64,AAAA';
+        await new Promise(resolve => broken.onerror = resolve);
+        try { probe.drawImage(broken, 0, 0); throw Error('drew a broken image'); } catch (error) { if (error.name !== 'InvalidStateError') throw error; }
         await image.decode();
         same((await createImageBitmap(image)).width, 2, 'image element');
         await rejected(() => createImageBitmap(document.createElement('video')), 'InvalidStateError');
