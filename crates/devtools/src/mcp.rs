@@ -662,6 +662,10 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       );
       Ok(Value::from(text.trim_end()).into())
     }
+    "storage" => route(tool, args).map(|answer| match &answer.value {
+      Value::String(text) => serde_json::from_str::<Value>(text).map_or(answer, Answer::from),
+      _ => answer,
+    }),
     "network" | "ipc" => desktop_now(std::ptr::null_mut(), tool, &args).map(Answer::from),
     "navigate" => {
       let window = args["window"].as_u64().context("Expected a window id")?;
@@ -899,6 +903,13 @@ const TOOLS: &str = r#"[
     "window": {"type": "integer", "description": "Only the messages to or from this window."},
     "since": {"type": "integer", "description": "Only the messages after this id."},
     "clear": {"type": "boolean", "description": "Remove the messages after this answer."}
+  }}},
+  {"name": "storage", "description": "Reads localStorage, sessionStorage, the cookies of document.cookie, and the IndexedDB databases with the record count of each store, of a page. Can first set, remove or clear keys of one area.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
+    "area": {"type": "string", "enum": ["local", "session", "cookie"], "description": "The area that set, remove and clear change."},
+    "set": {"type": "object", "description": "Keys and values to write, like {\"theme\": \"dark\"}."},
+    "remove": {"type": "array", "items": {"type": "string"}, "description": "Keys to remove."},
+    "clear": {"type": "boolean", "description": "Remove all keys of the area first."}
   }}},
   {"name": "console", "description": "Returns console messages and uncaught errors from all contexts. Each message starts with its number. Without `since`, it gives the messages after the last call without `since`.", "inputSchema": {"type": "object", "properties": {
     "since": {"type": "integer", "description": "Give only the messages after this number, and leave the messages of the calls without `since` as they are. Use it when more clients read the console."}
@@ -1142,6 +1153,13 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
         args["window"] = window(&args)?.into();
       }
       args["expression"] = check.into();
+      evaluate(&args, &reply)
+    })(),
+    "storage" => (|| {
+      let mut args = args.clone();
+      args["expression"] = format!("({STORAGE})({args})").into();
+      args["window"] = window(&args)?.into();
+      args["preload"] = false.into();
       evaluate(&args, &reply)
     })(),
     "screenshot" => screenshot(&args, app, &reply),
@@ -1533,6 +1551,9 @@ fn screenshot(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Va
 // Finds the element of a selector. `>>>` goes into the shadow root of the element before it.
 const FIND: &str =
   "s=>s.split('>>>').reduce((n,p,i)=>(i?n?.shadowRoot:n)?.querySelector(p.trim())??null,document)";
+
+// The page script of `storage`. It writes, then reads all areas. IndexedDB only through its public API.
+const STORAGE: &str = r#"async a=>{const out={},wait=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});for(const[name,s]of[['local',localStorage],['session',sessionStorage]]){if(a.area===name){if(a.clear)s.clear();for(const k of a.remove??[])s.removeItem(k);for(const[k,v]of Object.entries(a.set??{}))s.setItem(k,String(v))}out[name+'Storage']=Object.fromEntries(Array.from({length:s.length},(_,i)=>[s.key(i),s.getItem(s.key(i))]))}if(a.area==='cookie'){const names=a.clear?document.cookie.split(';').map(c=>c.split('=')[0].trim()).filter(Boolean):a.remove??[];for(const k of names)document.cookie=k+'=; max-age=0';for(const[k,v]of Object.entries(a.set??{}))document.cookie=k+'='+v}out.cookies=document.cookie;out.indexedDB=[];for(const{name,version}of await indexedDB.databases()){const db=await wait(indexedDB.open(name)),stores={};for(const store of db.objectStoreNames)stores[store]=await wait(db.transaction(store).objectStore(store).count());db.close();out.indexedDB.push({name,version,stores})}return JSON.stringify(out)}"#;
 
 // The page script of `dom`. Nested rules match with their parent selector in place of `&`. Page JavaScript can't
 // test container queries, so their rules have `checked: false`. Rules come from the sheets of the document or of

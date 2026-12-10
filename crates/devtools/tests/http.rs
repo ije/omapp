@@ -186,7 +186,7 @@ fn each_tool_answers_over_http_without_windows() {
     ("windows", "", 200, "[]"),
     (
       "console",
-      r#"{"since":999999999999}"#,
+      r#"{"since":9999999999999999999}"#,
       200,
       "No console messages.",
     ),
@@ -276,6 +276,7 @@ fn each_tool_answers_over_http_without_windows() {
       200,
       r#"[{"id":2,"channel":"save"}]"#,
     ),
+    ("storage", "", 400, "The app has no windows"),
     ("missing", "", 404, "Not found"),
   ] {
     let answer = tool(name, body);
@@ -311,7 +312,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 15, "{names:?}");
+  assert_eq!(names.len(), 16, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );

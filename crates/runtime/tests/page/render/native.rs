@@ -233,6 +233,28 @@ fn devtools_ipc_lists_the_messages_of_a_window() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_storage_reads_and_writes_the_areas_of_a_page() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
+        await run(`localStorage.clear(); localStorage.setItem('a', '1'); sessionStorage.setItem('s', 'x'); document.cookie = 'c=3';
+          new Promise(done => { const open = indexedDB.open('devtools-test', 2); open.onupgradeneeded = () => { const store = open.result.createObjectStore('items'); store.put(1, 'one'); store.put(2, 'two'); }; open.onsuccess = () => { open.result.close(); done(1); }; })`);
+        const [status, text] = await tool('storage', { window: win.id, area: 'local', set: { b: 2 }, remove: ['a'] });
+        const value = status === 200 && JSON.parse(text);
+        const db = value && value.indexedDB.find(db => db.name === 'devtools-test');
+        if (!db || JSON.stringify(value.localStorage) !== '{"b":"2"}' || value.sessionStorage.s !== 'x' || value.cookies !== 'c=3' || db.version !== 2 || JSON.stringify(db.stores) !== '{"items":2}') fail('storage: ' + status + ' ' + text);
+        if (await run("localStorage.getItem('b')") !== '2') fail('write');
+        const [, cleared] = await tool('storage', { area: 'cookie', clear: true });
+        if (JSON.parse(cleared).cookies !== '') fail('cookies: ' + cleared);
+        await run("indexedDB.deleteDatabase('devtools-test'), 1");
+        "#,
+    &[("page.html", "<body></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"

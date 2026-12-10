@@ -29,6 +29,7 @@ curl -s $D/                         # all tools and their arguments
 curl -s $D/windows -d '{}'
 curl -s $D/evaluate -d '{"expression":"document.title","window":1}'
 curl -s $D/screenshot -d '{"window":1}' -o /tmp/shot.png    # then read the PNG
+curl -s $D/storage -d '{"window":1,"area":"local","set":{"theme":"dark"}}'
 ```
 
 Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Like Playwright, pages count as focused while this server runs, so hidden windows get focus events and `:focus` styles, and pages get no `focus` or `blur` on `window`.
@@ -49,6 +50,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `memory` | Without `window`: process memory, the heap of the main process (`main`), and for each window its JavaScript heap, DOM arena `slots` (`attached`, `free`), `native` parts in bytes (box tree, text cache, scene, GPU atlas, layer textures and drawables on macOS, view caches) and `maps`, the collections with node keys as `[length, capacity, bytes]`, and `nativeTotal`. With `window`: that window only. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
 | `profile` | JavaScript samples of the main process and all windows, frames and the layouts that scripts force outside of frames, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open. `"records":"<file>"` writes the values of each frame and layout as JSON |
 | `sample` | macOS only. Runs the system `sample` command on the app for `duration` ms (default 3000) and gives the native functions with the most self time in the render threads, or in the threads with `thread` in their name. A release build without debug info shows addresses. Do not time a run while it samples: it keeps the CPU busy |
+| `storage` | `localStorage`, `sessionStorage`, `document.cookie` and the IndexedDB databases with the record count of each store. To change one `area` (`local`, `session`, `cookie`) first, pass `set` (an object), `remove` (a list of keys) or `clear` |
 | `debugger` | Breakpoints, logpoints, pause, step, call stack, variables and watch expressions |
 
 ## Read a profile
