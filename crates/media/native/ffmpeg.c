@@ -475,8 +475,8 @@ int omapp_ffmpeg_pixels(OmappMedia *m, uint8_t *pixels) {
       AVRational rate = av_guess_frame_rate(m->format, m->video.stream, NULL);
       double limit = rate.num > 0 && rate.den > 0 ? 0.5 / (av_q2d(rate) * m->speed) : 1 / 60.;
       m->slow = (av_gettime_relative() - start) / 1e6 > limit ? m->slow + 1 : 0;
-      if (status < 0 || m->slow == 4) use_software(m);
     }
+    if (!m->software_only && (status < 0 || m->slow == 4)) use_software(m);
     if (status < 0) return status;
     frame = m->software;
   }
