@@ -301,7 +301,12 @@ impl PageState {
         } else {
           wuff::decompress_woff2_with_custom_brotli(&bytes, &mut |data, size| {
             let mut font = Vec::with_capacity(size);
-            crate::node::system::Brotli::new()?.decode(data, &mut font, size + 1)?;
+            crate::node::system::Brotli::new(false, None, None)?.process(
+              data,
+              0,
+              &mut font,
+              size + 1,
+            )?;
             Ok(font)
           })
         }

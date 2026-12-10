@@ -197,10 +197,11 @@ impl Drop for Brotli {
 
 #[cfg(target_os = "macos")]
 impl Brotli {
-  pub(crate) fn new() -> Result<Self> {
+  // libcompression takes no quality or window size, and it can't flush before the end.
+  pub(crate) fn new(encode: bool, _quality: Option<i64>, _window: Option<u64>) -> Result<Self> {
     let mut stream = Box::new([0; 5]);
     ensure!(
-      unsafe { compression_stream_init(&mut *stream, 1, 0xB02) } == 0,
+      unsafe { compression_stream_init(&mut *stream, i32::from(!encode), 0xB02) } == 0,
       "Brotli is not available"
     );
     Ok(Self(stream))
@@ -208,9 +209,10 @@ impl Brotli {
 
   // The fields are dst_ptr, dst_size, src_ptr, src_size and state. Output grows up to `limit` bytes.
   // Returns whether the stream ended and how much input it read.
-  pub(crate) fn decode(
+  pub(crate) fn process(
     &mut self,
     input: &[u8],
+    flush: u64,
     output: &mut Vec<u8>,
     limit: usize,
   ) -> Result<(bool, usize)> {
@@ -223,7 +225,7 @@ impl Brotli {
       }
       let free = (output.capacity() - size).min(limit - size);
       (stream[0], stream[1]) = (output.as_mut_ptr() as usize + size, free);
-      let status = unsafe { compression_stream_process(stream, 0) };
+      let status = unsafe { compression_stream_process(stream, i32::from(matches!(flush, 2 | 4))) };
       unsafe { output.set_len(size + free - stream[1]) };
       let read = input.len() - stream[3];
       match status {
@@ -271,16 +273,19 @@ impl<T: Clone + Default> brotli_decompressor::Allocator<T> for HeapAlloc {
 
 #[cfg(not(target_os = "macos"))]
 impl Brotli {
-  pub(crate) fn new() -> Result<Self> {
+  // A pure Rust encoder costs about 840 KB in the runtime, so only macOS, which has one in the OS, compresses.
+  pub(crate) fn new(encode: bool, _quality: Option<i64>, _window: Option<u64>) -> Result<Self> {
+    ensure!(!encode, "Brotli compression is only available on macOS");
     Ok(Self(Box::new(brotli_decompressor::BrotliState::new(
       HeapAlloc, HeapAlloc, HeapAlloc,
     ))))
   }
 
   // Output grows up to `limit` bytes. Returns whether the stream ended and how much input it read.
-  pub(crate) fn decode(
+  pub(crate) fn process(
     &mut self,
     input: &[u8],
+    _flush: u64,
     output: &mut Vec<u8>,
     limit: usize,
   ) -> Result<(bool, usize)> {
@@ -322,6 +327,7 @@ impl Codec {
     dictionary: Option<&[u8]>,
   ) -> Result<Self> {
     use flate2::{Compress, Compression, Decompress};
+    let (quality, window) = (level, bits);
     let level = match level {
       Some(level @ 0..=9) => Compression::new(level as u32),
       _ => Compression::default(),
@@ -335,7 +341,7 @@ impl Codec {
         bits,
       )),
       ("gzip", true) => Self::Decode(Decompress::new_gzip(bits), true, None),
-      ("brotli", true) => Self::Brotli(Brotli::new()?),
+      ("brotli", _) => Self::Brotli(Brotli::new(!inflate, quality, window)?),
       ("deflate" | "deflate-raw", true) => Self::Decode(
         Decompress::new_with_window_bits(format == "deflate", bits),
         false,
@@ -369,7 +375,7 @@ impl Codec {
         return Ok((output, input.len()));
       }
       let read;
-      (*ended, read) = brotli.decode(input, &mut output, limit)?;
+      (*ended, read) = brotli.process(input, flush, &mut output, limit)?;
       return Ok((output, read));
     }
     let length = input.len();

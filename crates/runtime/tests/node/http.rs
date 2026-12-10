@@ -492,7 +492,6 @@ fn brotli_bodies_decode() {
     r#"
         const {assert,http,zlib}=__omapp,text=JSON.stringify({a:'x'.repeat(1000)}),br=Buffer.from('G+8D+I3UYs0Z7tQiYXh7S6evJKktEDj0hRE=','base64');
         assert.strictEqual(zlib.brotliDecompressSync(br).toString(),text);
-        assert.strictEqual(typeof zlib.createBrotliCompress,'undefined');
         const server=http.createServer((req,res)=>{res.setHeader('Content-Encoding','br');res.end(br);});
         await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
         const body=await new Promise((resolve,reject)=>http.get({host:'127.0.0.1',port:server.address().port},res=>{let body='';res.pipe(zlib.createBrotliDecompress()).on('data',chunk=>body+=chunk).on('end',()=>resolve(body)).on('error',reject);}));
@@ -693,6 +692,24 @@ fn vm_runs_code_in_contexts_like_node() {
         try{vm.runInContext('1',{})}catch(error){r.push(error.code)}
         try{vm.isContext(1)}catch(error){r.push(error.code)}
         assert.strictEqual(r.join('|'),'42|42|1|undefined|true|false|3|undefined|3|5|13|2|false/TypeError/t|ERR_INVALID_ARG_TYPE|ERR_INVALID_ARG_TYPE');
+    "#,
+  );
+}
+
+#[test]
+fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
+  run(
+    r#"
+        const {assert,zlib}=__omapp,text='hello brotli '.repeat(2000);
+        assert.deepStrictEqual([zlib.Z_NO_FLUSH,zlib.Z_BEST_COMPRESSION,zlib.Z_MAX_CHUNK,Object.keys(zlib).includes('Z_OK'),zlib.codes.Z_DATA_ERROR,zlib.codes[-3]],[0,9,Infinity,false,-3,'Z_DATA_ERROR']);
+        if(process.platform!=='darwin'){assert.throws(()=>zlib.brotliCompressSync(text),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});return;}
+        const packed=zlib.brotliCompressSync(text,{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:5}});
+        assert.ok(packed.length<200&&zlib.brotliDecompressSync(packed).toString()===text,String(packed.length));
+        const chunks=[],stream=zlib.createBrotliCompress();
+        stream.on('data',chunk=>chunks.push(chunk));
+        await new Promise((resolve,reject)=>{stream.on('end',resolve).on('error',reject);stream.write(text.slice(0,9000));stream.end(text.slice(9000));});
+        assert.strictEqual(zlib.brotliDecompressSync(Buffer.concat(chunks)).toString(),text);
+        assert.strictEqual(zlib.brotliDecompressSync(await new Promise((resolve,reject)=>zlib.brotliCompress(text,(error,data)=>error?reject(error):resolve(data)))).toString(),text);
     "#,
   );
 }
