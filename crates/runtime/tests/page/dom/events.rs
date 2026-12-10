@@ -1616,3 +1616,37 @@ fn forms_submit_to_their_action_like_chrome() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn message_ports_go_to_workers_and_back() {
+  let (.., result) = offscreen_page(
+    r#"
+        const doubler = worker(`onmessage = e => { const port = e.ports[0]; same = e.data.port === port; port.onmessage = m => port.postMessage(m.data * 2); port.postMessage('ready ' + same); }`);
+        const { port1, port2 } = new MessageChannel();
+        port1.postMessage(5);
+        doubler.postMessage({ port: port2 }, [port2]);
+        const got = [];
+        await new Promise(resolve => port1.onmessage = e => { got.push(e.data); if (got.length === 2) resolve(); });
+        same(got, ['ready true', 10], 'a port in the data and the ports goes to the worker with its waiting messages');
+        await rejected(() => doubler.postMessage(null, [port2]), 'DataCloneError');
+        const maker = worker(`const { port1, port2 } = new MessageChannel(); port1.onmessage = e => port1.postMessage('echo ' + e.data); postMessage('hi', [port2]);`);
+        const back = (await new Promise(resolve => maker.onmessage = resolve)).ports[0];
+        back.postMessage('x');
+        same(await new Promise(resolve => back.onmessage = e => resolve(e.data)), 'echo x', 'a port from a worker');
+        const bouncer = worker(`onmessage = e => postMessage(null, e.ports)`), pair = new MessageChannel();
+        bouncer.postMessage(null, [pair.port2]);
+        const returned = (await new Promise(resolve => bouncer.onmessage = resolve)).ports[0];
+        pair.port1.postMessage(7);
+        same(await new Promise(resolve => returned.onmessage = e => resolve(e.data)), 7, 'a port that came back');
+        returned.postMessage(8);
+        same(await new Promise(resolve => pair.port1.onmessage = e => resolve(e.data)), 8, 'the other way');
+        const local = new MessageChannel(), moved = structuredClone({ p: local.port2 }, { transfer: [local.port2] }).p;
+        local.port1.postMessage(1);
+        same(await new Promise(resolve => moved.onmessage = e => resolve(e.data)), 1, 'structuredClone transfers a port');
+        await rejected(() => structuredClone(local.port1), 'DataCloneError');
+        const importer = worker(`const url = URL.createObjectURL(new Blob(['self.lib = 40'])); importScripts(url, 'data:text/javascript,self.lib++', 'data:text/javascript,lib++'); postMessage(lib);`);
+        same(await reply(importer), 42, 'importScripts');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}

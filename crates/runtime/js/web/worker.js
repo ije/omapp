@@ -42,7 +42,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     return walk(value);
   };
   // `extend` gives the node of a value that only the context bridge can send, like a function, or undefined.
-  const graph = (value, buffers, transfer, extend) => {
+  // `local` is a clone in this thread: a transferred port goes in `buffers` as it is.
+  const graph = (value, buffers, transfer, extend, local) => {
     const seen = new Map(), nodes = [];
     const visit = value => {
       const type = typeof value;
@@ -64,6 +65,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       else if (globalThis.ImageBitmap && value instanceof ImageBitmap) { const [width, height, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['bitmap', width, height, visit(bytes.buffer)]; }
       else if (globalThis.ElementImage && value instanceof ElementImage) { const [size, bytes] = value._wire(); fresh.add(bytes.buffer); node = ['element', size, visit(bytes.buffer)]; }
       else if (globalThis.OffscreenCanvas && value instanceof OffscreenCanvas) { if (!transfer?.includes(value)) throw new DOMException('An OffscreenCanvas must be transferred', 'DataCloneError'); node = ['offscreen', ...value._wire()]; }
+      else if (value instanceof MessagePort) node = transfer?.includes(value) ? ['port', local ? buffers.push(value) - 1 : value._wire()] : uncloneable();
       else if (value instanceof ArrayBuffer) node = value.detached ? detached() : ['buffer', buffers ? buffers.push(value) - 1 : new Uint8Array(value).toBase64()];
       else if (shared(value)) node = ['buffer', buffers ? buffers.push(value) - 1 : uncloneable()];
       else if (wasm(value)) node = ['wasm', buffers ? buffers.push(value) - 1 : uncloneable()];
@@ -83,13 +85,18 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       else uncloneable();
       nodes[id] = node; return { r: id };
     };
-    return { value: visit(value), nodes };
+    const wire = { value: visit(value), nodes };
+    if (transfer?.some(item => item instanceof MessagePort)) wire.ports = transfer.filter(item => item instanceof MessagePort).map(visit);
+    return wire;
   };
   // the plain form holds the value itself, not a copy, so serialize the result at once.
-  const encode = (value, buffers, transfer, extend) => plain(value) ? { p: value } : graph(value, buffers, transfer, extend);
+  const encode = (value, buffers, transfer, extend) => plain(value) && !transfer?.some(item => item instanceof MessagePort) ? { p: value } : graph(value, buffers, transfer, extend);
   const failure = (name, message) => Object.assign(new (errors[name] ?? Error)(message), { name });
   // `revive` makes the value of a node that `extend` gave.
+  // The ports of the last decoded message, for its `ports`.
+  let portsOf = [];
   const decode = (wire, buffers, revive) => {
+    portsOf = [];
     if (!wire) return undefined;
     if (!wire.nodes) return wire.p;
     const created = new Map();
@@ -127,6 +134,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
         case 'wasm': result = (received ??= buffers())[node[1]]; break;
         case 'blob': result = node[3] === null ? new Blob([visit(node[2])], { type: node[1] }) : new File([visit(node[2])], node[3], { type: node[1], lastModified: node[4] }); if (node[5] != null) files.set(result, node[5]); break;
         case 'pixels': result = new ImageData(visit(node[1]), node[2], node[3]); break;
+        case 'port': result = typeof node[1] === 'number' ? (received ??= buffers())[node[1]]._moved() : MessagePort._remote(node[1]); break;
         default: if (!revive) throw new DOMException('Invalid clone data', 'DataCloneError'); result = revive(node);
       }
       created.set(id, result);
@@ -137,12 +145,15 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       if (node[0] === 'error' && node.length > 4) Object.defineProperty(result, 'cause', { value: visit(node[4]), writable: true, configurable: true });
       return result;
     };
-    return visit(wire.value);
+    const value = visit(wire.value);
+    if (wire.ports) portsOf = wire.ports.map(visit);
+    return value;
   };
   const transfers = options => {
     const values = Array.from(Array.isArray(options) ? options : options?.transfer ?? []);
-    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
+    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
     if (values.some(v => v instanceof ArrayBuffer && v.detached)) detached();
+    if (values.some(v => v._gone || v._remote)) throw new DOMException('A MessagePort was already transferred', 'DataCloneError');
     return values;
   };
   // Memory that the sender gives up, and shared memory, go as a number from `take`. The native side copies other
@@ -162,9 +173,9 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   };
   // A clone in the same thread keeps shared memory, moves what the transfer list gives and copies other buffers.
   const clone = (value, transfer) => {
-    if (plain(value)) return value !== null && typeof value === 'object' ? parse(stringify(value)) : value;
-    const buffers = [], wire = graph(value, buffers, transfer);
-    return decode(wire, () => buffers.map(buffer => wasm(buffer) ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
+    if (plain(value) && !transfer?.some(item => item instanceof MessagePort)) { portsOf = []; return value !== null && typeof value === 'object' ? parse(stringify(value)) : value; }
+    const buffers = [], wire = graph(value, buffers, transfer, undefined, true);
+    return decode(wire, () => buffers.map(buffer => wasm(buffer) || buffer instanceof MessagePort ? buffer : new Uint8Array(shared(buffer) || fresh.has(buffer) ? buffer : transfer?.includes(buffer) ? buffer.transfer() : buffer.slice(0))));
   };
   if (!globalThis.structuredClone) globalThis.structuredClone = (value, options) => {
     const transfer = transfers(options), result = clone(value, transfer);
@@ -191,8 +202,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     unref() { this._referenced = false; return this; }
     hasRef() { return this._referenced; }
     // A listener that throws must not stop the events that follow it.
-    _emit(type, value) {
-      this.dispatchEvent(type === 'message' ? new MessageEvent(type, { data: value }) : type === 'error' ? new ErrorEvent(type, { error: value, message: value.message, filename: value.filename, lineno: value.lineno, colno: value.colno }) : new Event(type));
+    _emit(type, value, ports) {
+      this.dispatchEvent(type === 'message' ? new MessageEvent(type, { data: value, ports }) : type === 'error' ? new ErrorEvent(type, { error: value, message: value.message, filename: value.filename, lineno: value.lineno, colno: value.colno }) : new Event(type));
       for (const listener of [...this._listeners.get(type) ?? []]) try { listener(value); } catch (error) { fail(error); }
     }
   }
@@ -207,8 +218,21 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       globalThis.close = parentPort.close;
       internal.__omappHandlers(globalThis, ['message', 'messageerror']);
     }
-    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers); parentPort._emit('message', data); if (!info.node) dispatchEvent(new MessageEvent('message', { data })); };
+    internal.__omappWorkerReceive = (text, _, buffers) => { const data = decode(parse(text), () => buffers), ports = portsOf; parentPort._emit('message', data, ports); if (!info.node) dispatchEvent(new MessageEvent('message', { data, ports })); };
   }
+  // Classic page workers run other scripts at once, in their global scope. A blob: URL must come from this worker.
+  if (parentPort && !nativeAccess || sharedScope) globalThis.importScripts = (...urls) => {
+    const sources = urls.map(source => {
+      const url = new URL(String(source), globalThis.location?.href).href;
+      if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Cannot load ${url}: importScripts() loads only data: and blob: scripts`, 'NetworkError');
+      if (!jsExecute) throw new DOMException(`Scripts from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'NetworkError');
+      if (url.startsWith('data:')) { const comma = url.indexOf(','); return url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)); }
+      const blob = internal.__omappObjectURL(url.replace(/#.*/, ''));
+      if (!blob) throw new DOMException(`Cannot load ${url}`, 'NetworkError');
+      return new TextDecoder().decode(blobBytes(blob));
+    });
+    for (const source of sources) (0, eval)(source);
+  };
   // As in browsers, a page worker stays alive after an error that it does not handle, and its `Worker` gets it.
   const report = parentPort && !nativeAccess ? event => call('web.worker.error', String(event.message), String(event.filename ?? ''), event.lineno >>> 0, event.colno >>> 0) : undefined;
   const workers = new Map();
@@ -262,6 +286,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       this.once('exit', () => { this.resourceLimits = {}; });
     }
   }
+  // A port whose pair has an end in another context has an `_inbox` and an `_outbox` channel name. Its pending
+  // messages are `Queued` raw messages of the channel or values with their ports from this context, and plain data
+  // from the IPC bridge.
+  const remotes = new Map();
+  class Queued { constructor(data, ports, raw) { this.data = data; this.ports = ports; this.raw = raw; } }
   class MessagePort extends Endpoint {
     _closed = false;
     _started = false;
@@ -269,9 +298,13 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     postMessage(value, options) {
       // A port that went to the main process sends over the IPC bridge.
       if (this._remote) return void (this._closed || this._remote.post(value, options));
-      if (this._closed || this._peer._closed) return;
+      if (this._closed) return;
+      if (this._inbox) return void call('web.worker.channel.post', subscriber, this._outbox, ...message(value, options));
       const target = this._peer;
-      target._pending.push(structuredClone(value, Array.isArray(options) ? { transfer: options } : options));
+      if (target._closed) return;
+      const transfer = transfers(options), data = clone(value, transfer), ports = portsOf;
+      for (const item of transfer) if (item._detach) item._detach(); else if (!item.detached) item.transfer(0);
+      target._pending.push(new Queued(data, ports));
       if (target._started) target._deliver();
     }
     get onmessage() { return this._handler ?? null; }
@@ -281,10 +314,49 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       if (this._handler) { this.addEventListener('message', this._handler); this.start(); }
     }
     // Dispatch messages as tasks so React yields to style and paint. Microtasks run before the frame.
-    _deliver() { task(() => { if (!this._closed && this._pending.length) this._emit('message', this._pending.shift()); }); }
+    _deliver() { task(() => { if (!this._closed && this._pending.length) { const [data, ports] = this._next(); this._emit('message', data, ports); } }); }
+    _next() { const entry = this._pending.shift(); return !(entry instanceof Queued) ? [entry, []] : entry.raw ? [decode(parse(entry.raw[0]), () => entry.raw.slice(1)), portsOf] : [entry.data, entry.ports]; }
     start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) this._deliver(); }
-    close() { this._closed = true; this._pending.length = 0; this._remote?.close(); }
+    close() {
+      if (this._closed) return;
+      this._closed = true; this._pending.length = 0;
+      this._remote?.close();
+      if (!this._inbox) return;
+      remotes.delete(this._inbox);
+      call('web.worker.channel.subscribe', subscriber, this._inbox, false);
+      call('web.worker.channel.post', subscriber, this._outbox, '0');
+    }
     on(type, listener) { super.on(type, listener); if (type === 'message') this.start(); return this; }
+    _subscribe(inbox) {
+      this._inbox = inbox; this._outbox = inbox.slice(0, -1) + (inbox.endsWith('a') ? 'b' : 'a');
+      remotes.set(inbox, this);
+      call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), inbox, true);
+    }
+    static _remote(inbox) { const port = new MessagePort(); port._subscribe(inbox); return port; }
+    // This end goes to another context. Its pair becomes a pair of channel names, and the messages that it did not
+    // read wait in the mailbox of its name.
+    _wire() {
+      if (this._inbox) remotes.delete(this._inbox);
+      else { const name = '\0port:' + crypto.randomUUID() + ':'; this._peer._subscribe(name + 'b'); this._inbox = name + 'a'; }
+      call('web.worker.channel.subscribe', subscriber ??= call('web.worker.channel.open'), this._inbox, false, this._pending.map(entry => entry instanceof Queued ? entry.raw ?? message(entry.data, entry.ports) : message(entry)));
+      this._detach();
+      return this._inbox;
+    }
+    // A transfer in this thread: a new object takes the place of this end.
+    _moved() {
+      const port = new MessagePort();
+      port._pending = this._pending;
+      if (this._inbox) { port._inbox = this._inbox; port._outbox = this._outbox; remotes.set(this._inbox, port); }
+      else { port._peer = this._peer; this._peer._peer = port; }
+      return port;
+    }
+    _detach() { this._gone = this._closed = true; this._pending = []; }
+    _take(raw) {
+      if (this._closed) return;
+      if (raw[0] !== '0') { this._pending.push(new Queued(null, null, raw)); if (this._started) this._deliver(); return; }
+      this._closed = true; this._pending.length = 0; remotes.delete(this._inbox);
+      call('web.worker.channel.subscribe', subscriber, this._inbox, false);
+    }
   }
   // A port of a connection to a shared worker, on either side.
   class RemotePort extends MessagePort {
@@ -295,7 +367,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       const wire = message(value, options, this._id === undefined && 'wait');
       if (this._id === undefined) this._queue.push(wire); else call(this._op, this._id, ...wire);
     }
-    _receive(data) { if (this._closed) return; this._pending.push(data); if (this._started) this._deliver(); }
+    _receive(data) { if (this._closed) return; this._pending.push(new Queued(data, portsOf)); if (this._started) this._deliver(); }
   }
   const links = new Map();
   if (sharedScope) {
@@ -365,7 +437,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   Object.assign(globalThis, { Worker, MessageChannel, MessagePort, BroadcastChannel });
   return {
     poll(woken) {
-      if (woken && channels.size) each(call('web.worker.channel.poll', subscriber), event => { const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); });
+      if (woken && (channels.size || remotes.size)) each(call('web.worker.channel.poll', subscriber), event => { if (event.name.startsWith('\0port:')) return remotes.get(event.name)?._take(event.data); const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); });
       if (!woken || !workers.size && !links.size) return;
       each(call('web.worker.poll'), event => {
         const link = links.get(event.id);
@@ -376,7 +448,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
           return;
         }
         const worker = workers.get(event.id); if (!worker) return;
-        if (event.kind === 'message') { const [wire, ...buffers] = event.data; worker._emit('message', decode(wire, () => buffers)); }
+        if (event.kind === 'message') { const [wire, ...buffers] = event.data; worker._emit('message', decode(wire, () => buffers), portsOf); }
         else if (event.kind === 'error') {
           // An error that ended the worker comes as the text `Name: message`.
           const [, name, text] = event.uncaught ? [] : /^(\w+): ([^]*)$/.exec(event.message) ?? [];
@@ -394,10 +466,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       if (parentPort?._referenced && ((parentPort._listeners.get('message')?.length ?? 0) > 0 || parentPort._messageListeners.size > 0 || typeof parentPort.onmessage === 'function')) return true;
       for (const worker of workers.values()) if (worker._referenced) return true;
       for (const set of channels.values()) for (const channel of set) if (channel._referenced) return true;
+      for (const port of remotes.values()) if (port._referenced && port._started) return true;
       return false;
     },
     api: { Worker: NodeWorker, MessageChannel, MessagePort, BroadcastChannel, isMainThread: info.main, parentPort, workerData: started[0] ?? null, threadId: info.id, SHARE_ENV: Symbol.for('nodejs.worker_threads.SHARE_ENV'), resourceLimits: started[2] ?? {},
       setEnvironmentData: (key, value) => { if (value === undefined) environment.delete(key); else environment.set(key, value); }, getEnvironmentData: key => environment.get(key),
-      receiveMessageOnPort: port => port._pending?.length ? { message: port._pending.shift() } : undefined },
+      receiveMessageOnPort: port => port._pending?.length ? { message: port._next()[0] } : undefined },
   };
 };

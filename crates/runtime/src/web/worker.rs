@@ -126,6 +126,24 @@ struct Subscriber {
 }
 static CHANNELS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, Subscriber>>> =
   std::sync::LazyLock::new(Default::default);
+// A `MessagePort` that went to another context is a pair of channel names with this prefix and the ends `a` and `b`.
+// Each name has one reader. The messages of a name without a reader, as one on its way to another context, wait in
+// its mailbox. `None` is an end that closed: messages to it are dropped. Lock `CHANNELS` first.
+const PORT: &str = "\0port:";
+static MAILBOXES: std::sync::LazyLock<Mutex<HashMap<String, Option<Vec<Payload>>>>> =
+  std::sync::LazyLock::new(Default::default);
+
+// A message of a channel: its text, then its buffers.
+fn payload(mut message: Vec<Value>) -> Result<Payload> {
+  let buffers = buffers(message.get(1..))?;
+  for (index, item) in message.iter_mut().skip(1).enumerate() {
+    *item = json!({"$omappBytes": index});
+  }
+  Ok(Payload {
+    value: Value::Array(message),
+    buffers,
+  })
+}
 
 // The VM of a worker while its thread runs, and the function that stops its script from another thread.
 pub(crate) type Running = Arc<std::sync::Mutex<Option<crate::jsc::Terminator>>>;
@@ -422,15 +440,70 @@ impl State {
         Ok(json!(id))
       }
       "channel.subscribe" => {
-        let name = args[1].as_str().context("Expected channel name")?;
-        if let Some(subscriber) = CHANNELS
+        let name = args[1]
+          .as_str()
+          .context("Expected channel name")?
+          .to_owned();
+        let name = name.as_str();
+        let mut channels = CHANNELS
           .lock()
-          .unwrap_or_else(std::sync::PoisonError::into_inner)
-          .get_mut(&args[0].as_u64().context("Expected subscriber")?)
-        {
-          subscriber.names.retain(|other| other != name);
-          if args[2] == true {
-            subscriber.names.push(name.to_owned());
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(subscriber) = channels.get_mut(&args[0].as_u64().context("Expected subscriber")?)
+        else {
+          return Ok(Value::Null);
+        };
+        subscriber.names.retain(|other| other != name);
+        if args[2] == true {
+          subscriber.names.push(name.to_owned());
+        }
+        if !name.starts_with(PORT) {
+          return Ok(Value::Null);
+        }
+        let mut mailboxes = MAILBOXES.lock().unwrap_or_else(PoisonError::into_inner);
+        if args[2] == true {
+          if let Some(Some(waiting)) = mailboxes.remove(name)
+            && !waiting.is_empty()
+          {
+            subscriber.queue.extend(
+              waiting
+                .into_iter()
+                .map(|message| (name.to_owned(), message)),
+            );
+            subscriber.events.store(true, Ordering::Release);
+            subscriber.wake.wake();
+          }
+        } else if let Some(pending) = args.get_mut(3).and_then(Value::as_array_mut) {
+          // The end goes to another context: the messages that it did not read yet wait for it, in order.
+          let mut waiting = pending
+            .drain(..)
+            .map(|message| match message {
+              Value::Array(message) => payload(message),
+              _ => bail!("Expected port message"),
+            })
+            .collect::<Result<Vec<_>>>()?;
+          let (read, other) = std::mem::take(&mut subscriber.queue)
+            .into_iter()
+            .partition(|(other, _)| other == name);
+          subscriber.queue = other;
+          waiting.extend(
+            read
+              .into_iter()
+              .map(|(_, message): (String, Payload)| message),
+          );
+          if let Some(Some(later)) = mailboxes.remove(name) {
+            waiting.extend(later);
+          }
+          mailboxes.insert(name.to_owned(), Some(waiting));
+        } else {
+          subscriber.queue.retain(|(other, _)| other != name);
+          mailboxes.remove(name);
+          let mut peer = name.to_owned();
+          let end = if peer.pop() == Some('a') { 'b' } else { 'a' };
+          peer.push(end);
+          if !matches!(mailboxes.get(&peer), Some(None)) {
+            mailboxes.insert(name.to_owned(), None);
+          } else {
+            mailboxes.remove(&peer);
           }
         }
         Ok(Value::Null)
@@ -441,23 +514,34 @@ impl State {
           .as_str()
           .context("Expected channel name")?
           .to_owned();
-        let mut message = args
-          .as_array_mut()
-          .context("Expected channel message")?
-          .split_off(2);
-        let buffers = buffers(message.get(1..))?;
-        for (index, item) in message.iter_mut().skip(1).enumerate() {
-          *item = json!({"$omappBytes": index});
-        }
-        let message = Payload {
-          value: Value::Array(message),
-          buffers,
-        };
-        for (other, subscriber) in CHANNELS
+        let message = payload(
+          args
+            .as_array_mut()
+            .context("Expected channel message")?
+            .split_off(2),
+        )?;
+        let mut channels = CHANNELS
           .lock()
-          .unwrap_or_else(std::sync::PoisonError::into_inner)
-          .iter_mut()
-        {
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if name.starts_with(PORT) {
+          if let Some(subscriber) = channels
+            .values_mut()
+            .find(|subscriber| subscriber.names.contains(&name))
+          {
+            subscriber.queue.push((name, message));
+            subscriber.events.store(true, Ordering::Release);
+            subscriber.wake.wake();
+          } else if let Some(waiting) = MAILBOXES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name)
+            .or_insert_with(|| Some(Vec::new()))
+          {
+            waiting.push(message);
+          }
+          return Ok(Value::Null);
+        }
+        for (other, subscriber) in channels.iter_mut() {
           if *other == id || subscriber.page != self.page || !subscriber.names.contains(&name) {
             continue;
           }
