@@ -786,11 +786,11 @@ const TOOLS: &str = r#"[
     "selector": {"type": "string", "description": "CSS selector of the element to crop to."},
     "device_pixels": {"type": "boolean", "description": "Keep device pixels instead of CSS pixels."}
   }}},
-  {"name": "dom", "description": "Returns the HTML of the page or of the first element that matches a selector, with its bounding box and computed styles.", "inputSchema": {"type": "object", "properties": {
+  {"name": "dom", "description": "Returns the HTML of the page or of the first element that matches a selector, with its bounding box and computed styles. `shadow` is the HTML of its open shadow root.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
-    "selector": {"type": "string"},
+    "selector": {"type": "string", "description": "CSS selector. `>>>` goes into a shadow root, like `my-app >>> button`."},
     "styles": {"description": "true for all computed styles, or a list of property names.", "anyOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "string"}}]},
-    "max_length": {"type": "integer", "description": "Maximum HTML length. Default 20000."},
+    "max_length": {"type": "integer", "description": "Maximum length of the HTML and of the shadow root HTML. Default 20000."},
     "rules": {"type": "boolean", "description": "Also list the CSS rules that match the element, in sheet order, with the at-rules around them, and its style attribute."}
   }}},
   {"name": "wait", "description": "Waits until an element matches a selector in a page, or a JavaScript condition is true. Promises are awaited.", "inputSchema": {"type": "object", "properties": {
@@ -1042,7 +1042,7 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
     "wait" => (|| {
       let mut args = args.clone();
       let check = match (args["selector"].as_str(), args["expression"].as_str()) {
-        (Some(selector), None) => format!("!!document.querySelector({})", json!(selector)),
+        (Some(selector), None) => format!("!!({FIND})({})", json!(selector)),
         (None, Some(expression)) => format!("Promise.resolve({expression}\n).then(Boolean)"),
         _ => bail!("Pass a selector or an expression"),
       };
@@ -1417,7 +1417,7 @@ fn rect(window: u64, selector: &str) -> Result<[f64; 4]> {
   let value = page_value(
     window,
     &format!(
-      "(()=>{{const r=document.querySelector({})?.getBoundingClientRect();return r&&[r.x,r.y,r.width,r.height]}})()",
+      "(()=>{{const r=({FIND})({})?.getBoundingClientRect();return r&&[r.x,r.y,r.width,r.height]}})()",
       json!(selector)
     ),
   )?;
@@ -1438,10 +1438,14 @@ fn screenshot(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Va
   Ok(None)
 }
 
+// Finds the element of a selector. `>>>` goes into the shadow root of the element before it.
+const FIND: &str =
+  "s=>s.split('>>>').reduce((n,p,i)=>(i?n?.shadowRoot:n)?.querySelector(p.trim())??null,document)";
+
 // The page script of `dom`. Nested rules match with their parent selector in place of `&`. Page JavaScript can't
-// test container queries, so their rules have `checked: false`. `dom` finds no element in a shadow root, so
-// the sheets are the ones of the document.
-const DOM: &str = r#"(s,p,m)=>{const e=s?document.querySelector(s):document.documentElement;if(!e)return null;const r=e.getBoundingClientRect(),c=getComputedStyle(e),rules=[],walk=(list,at,up,open)=>{for(const x of list){let t=x.selectorText;if(t!==undefined){if(up)t=t.includes('&')?t.replaceAll('&',`:is(${up})`):`:is(${up}) ${t}`;try{if(e.matches(t))rules.push({selector:t,style:x.style.cssText,...at&&{at},...open&&{checked:false}})}catch{}if(x.cssRules.length)walk(x.cssRules,at,t,open);continue}if(!x.cssRules||x.media&&!matchMedia(x.conditionText).matches)continue;const kind=x.constructor.name;if(kind==='CSSSupportsRule'&&!CSS.supports(x.conditionText))continue;walk(x.cssRules,(at?at+' ':'')+x.cssText.split('{')[0].trim(),up,open||kind==='CSSContainerRule')}};if(m){for(const sheet of [...document.styleSheets,...document.adoptedStyleSheets])walk(sheet.cssRules,'','',false);if(e.getAttribute('style'))rules.push({selector:'style attribute',style:e.getAttribute('style')})}return{html:e.outerHTML,rect:[r.x,r.y,r.width,r.height],style:p===true?Object.fromEntries(Array.from(c,k=>[k,c.getPropertyValue(k)])):Object.fromEntries(p.map(k=>[k,c.getPropertyValue(k)])),rules:m?rules:undefined}}"#;
+// test container queries, so their rules have `checked: false`. Rules come from the sheets of the document or of
+// the shadow root that holds the element, without `:host` rules of outer roots.
+const DOM: &str = r#"(f,s,p,m)=>{const e=s?f(s):document.documentElement;if(!e)return null;const r=e.getBoundingClientRect(),c=getComputedStyle(e),rules=[],walk=(list,at,up,open)=>{for(const x of list){let t=x.selectorText;if(t!==undefined){if(up)t=t.includes('&')?t.replaceAll('&',`:is(${up})`):`:is(${up}) ${t}`;try{if(e.matches(t))rules.push({selector:t,style:x.style.cssText,...at&&{at},...open&&{checked:false}})}catch{}if(x.cssRules.length)walk(x.cssRules,at,t,open);continue}if(!x.cssRules||x.media&&!matchMedia(x.conditionText).matches)continue;const kind=x.constructor.name;if(kind==='CSSSupportsRule'&&!CSS.supports(x.conditionText))continue;walk(x.cssRules,(at?at+' ':'')+x.cssText.split('{')[0].trim(),up,open||kind==='CSSContainerRule')}};if(m){const root=e.getRootNode();for(const sheet of [...root.styleSheets,...root.adoptedStyleSheets])walk(sheet.cssRules,'','',false);if(e.getAttribute('style'))rules.push({selector:'style attribute',style:e.getAttribute('style')})}return{html:e.outerHTML,shadow:e.shadowRoot?.innerHTML,rect:[r.x,r.y,r.width,r.height],style:p===true?Object.fromEntries(Array.from(c,k=>[k,c.getPropertyValue(k)])):Object.fromEntries(p.map(k=>[k,c.getPropertyValue(k)])),rules:m?rules:undefined}}"#;
 
 fn dom(args: &Value) -> Result<Value> {
   let window = window(args)?;
@@ -1453,7 +1457,7 @@ fn dom(args: &Value) -> Result<Value> {
   let mut value = page_value(
     window,
     &format!(
-      "({DOM})({},{styles},{})",
+      "({DOM})({FIND},{},{styles},{})",
       json!(args["selector"].as_str()),
       args["rules"] == true,
     ),
@@ -1464,11 +1468,13 @@ fn dom(args: &Value) -> Result<Value> {
     args["selector"].as_str().unwrap_or("the document")
   );
   let limit = args["max_length"].as_u64().unwrap_or(20_000) as usize;
-  if let Some(html) = value["html"].as_str()
-    && html.len() > limit
-  {
-    let cut = html.floor_char_boundary(limit);
-    value["html"] = format!("{}… ({} more bytes)", &html[..cut], html.len() - cut).into();
+  for key in ["html", "shadow"] {
+    if let Some(html) = value[key].as_str()
+      && html.len() > limit
+    {
+      let cut = html.floor_char_boundary(limit);
+      value[key] = format!("{}… ({} more bytes)", &html[..cut], html.len() - cut).into();
+    }
   }
   if value["style"]
     .as_object()
