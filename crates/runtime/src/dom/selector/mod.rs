@@ -428,9 +428,10 @@ impl SelectorCache {
 
   pub(crate) fn update(&mut self, doc: &Document, walk: &super::Walk) {
     self.pass = self.pass.wrapping_add(1).max(1);
-    if self.values.len() > 131072 {
-      self.values.clear();
-      self.found.clear();
+    // Results of removed nodes stay until this clear, so it follows the size of the tree.
+    if self.values.len() > 131072.min(8 * walk.order().len() + 16384) {
+      self.values = Default::default();
+      self.found = Vec::new();
     }
     if self.positions.len() > 65536 {
       self.positions.clear();

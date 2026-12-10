@@ -274,6 +274,17 @@ impl PageState {
       self.interaction.forget_all(&gone);
       self.rasters.forget_all(&gone, &mut self.media.retired);
       self.dirty |= self.media.retired.len() > retired;
+      // Cut a free end of more than half the arena now, not at idle: each list for each node keeps its length.
+      let len = doc.nodes.len();
+      if len > 8192
+        && self.tree.free_count() * 2 > len
+        && (doc.nodes.iter().rev())
+          .take_while(|node| node.tag.is_empty())
+          .nth(len / 2)
+          .is_some()
+      {
+        self.trim(doc);
+      }
     }
     (canvases, freed)
   }

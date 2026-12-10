@@ -879,6 +879,60 @@ fn removed_nodes_drop_caches_and_style_again_when_they_return() {
 }
 
 #[test]
+fn removed_nodes_leave_no_node_lists_after_release_and_return_like_a_fresh_pass() {
+  let mut doc = Document::parse("<style>.a p{color:red}</style><div class=a></div>");
+  let div = doc.nodes.iter().position(|node| node.tag == "div").unwrap();
+  let mut state = PageState::default();
+  let viewport = [800., 600.];
+  state.restyle(&mut doc, viewport);
+  let len = doc.nodes.len();
+  let node = |tag: &str| Node {
+    tag: tag.into(),
+    ..Default::default()
+  };
+  let add = |doc: &mut Document, state: &mut PageState| {
+    let [span, p] = ["span", "p"].map(|tag| state.allocate(doc, node(tag)));
+    doc.nodes[span].attrs.set("id", &span.to_string());
+    doc.nodes[div].children.push(span);
+    doc.nodes[span].parent = Some(div);
+    doc.nodes[span].children.push(p);
+    doc.nodes[p].parent = Some(span);
+    state.styles.invalidate();
+    p
+  };
+  let churn = |doc: &mut Document, state: &mut PageState, count: usize| {
+    let ids: Vec<usize> = (0..count).map(|_| add(doc, state)).collect();
+    state.restyle(doc, viewport);
+    state.tree.detach_children(doc, div);
+    state.styles.invalidate();
+    state.restyle(doc, viewport);
+    ids
+  };
+  // Removed nodes that wrappers hold keep their ids, but their results leave the match cache when it grows
+  // past the size of the tree.
+  let ids: Vec<usize> = (0..40)
+    .flat_map(|_| churn(&mut doc, &mut state, 1000))
+    .collect();
+  for scope in &state.styles.cache.scopes {
+    assert!(ids.iter().all(|&id| scope.nodes[id].is_none()));
+  }
+  let values = state.sizes(&doc)["selector values"][0].as_u64().unwrap();
+  assert!(values <= 16384 + 8 * len as u64, "{values}");
+  let (_, freed) = state.release(&mut doc);
+  assert_eq!(freed.len(), 2 * ids.len());
+  assert_eq!(doc.nodes.len(), len);
+  let sizes = state.sizes(&doc);
+  for name in ["selector snapshots", "style scope nodes", "layout nodes"] {
+    assert!(sizes[name][1].as_u64().unwrap() <= len as u64, "{name}");
+  }
+  let id = add(&mut doc, &mut state);
+  let returned = state.restyle(&mut doc, viewport);
+  let fresh = PageState::default().restyle(&mut doc, viewport);
+  assert_eq!(returned.values[id], fresh.values[id]);
+  assert_eq!(returned.values[id].get(Prop::COLOR), Some("red"));
+}
+
+#[test]
 fn new_nodes_grow_cached_styles_like_a_full_pass() {
   let mut doc = Document::parse("<p style='font-size:30px;--x:1'>a</p>");
   let mut state = PageState::default();
