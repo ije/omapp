@@ -54,6 +54,7 @@ struct Shared {
   pages: RefCell<BBTreeMap<PathBuf, (String, String)>>,
   manifests: RefCell<BBTreeMap<PathBuf, Rc<Value>>>,
   workers: RefCell<BBTreeMap<(PathBuf, Realm), usize>>,
+  classics: RefCell<BBTreeMap<PathBuf, usize>>,
   scripts: RefCell<Vec<String>>,
   preload_entries: RefCell<VecDeque<(usize, Vec<Entry>)>>,
   module_chunks: RefCell<HashMap<u64, usize>>,
@@ -261,6 +262,56 @@ impl Shared {
     self.keep_map(format!("script-{index}.js"), map);
     self.scripts.borrow_mut()[index] =
       script_source(&BBTreeMap::from([("app.js".into(), app)]), true);
+    Ok(index)
+  }
+
+  // The script chunk of a file that `importScripts()` runs as a classic script, built once.
+  fn classic(&self, path: &Path) -> Result<usize> {
+    if let Some(&index) = self.classics.borrow().get(path) {
+      return Ok(index);
+    }
+    self.files.borrow_mut().insert(path.to_owned());
+    let source =
+      fs::read_to_string(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    let transform = match self.tsconfig(path.parent().unwrap_or(Path::new(".")))? {
+      Some(config) => config.transform.clone(),
+      None => Transform::default(),
+    };
+    let allocator = oxc_allocator::Allocator::default();
+    let source_type = oxc_span::SourceType::from_path(path)
+      .unwrap_or_default()
+      .with_module(false);
+    let (mut program, _, _) = visit::prepare(
+      &allocator,
+      &source,
+      source_type,
+      path,
+      &transform,
+      false,
+      self.production,
+    )?;
+    let minify = self.production;
+    let scoping = minify.then(|| {
+      oxc_minifier::Minifier::new(oxc_minifier::MinifierOptions::default())
+        .minify(&allocator, &mut program)
+        .scoping
+    });
+    let code = oxc_codegen::Codegen::new()
+      .with_options(oxc_codegen::CodegenOptions {
+        minify,
+        ascii_only: true,
+        comments: if minify {
+          oxc_codegen::CommentOptions::disabled()
+        } else {
+          oxc_codegen::CommentOptions::default()
+        },
+        ..oxc_codegen::CodegenOptions::default()
+      })
+      .with_scoping(scoping.flatten())
+      .build(&program)
+      .code;
+    let index = self.script(code);
+    self.classics.borrow_mut().insert(path.to_owned(), index);
     Ok(index)
   }
 

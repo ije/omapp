@@ -1766,6 +1766,43 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           return Ok(());
         }
       }
+      // As in a browser, `importScripts()` runs an app file as a classic script, so its top-level names are globals.
+      if self.builder.realm == Realm::Renderer
+        && let Expression::CallExpression(call) = &mut *expression
+        && let Expression::Identifier(callee) = &call.callee
+        && callee.name == "importScripts"
+        && self.global(callee)
+      {
+        for index in 0..call.arguments.len() {
+          // A relative URL in a worker is relative to the worker file.
+          let path = match &call.arguments[index] {
+            Argument::StringLiteral(text) => text
+              .value
+              .as_str()
+              .filter(|text| !text.contains(':') && !text.starts_with("//"))
+              .map(|text| match text.strip_prefix('/') {
+                Some(text) => self.builder.shared.root.join(text),
+                None => self.folder.join(text),
+              }),
+            argument => argument
+              .as_expression()
+              .and_then(|argument| self.local_path(argument)),
+          };
+          let Some(path) = path else {
+            continue;
+          };
+          let path = resolve_file(&path, entry_fields(true, false), Some(&self.builder.shared))
+            .with_context(|| format!("Cannot find the script {}", path.display()))?;
+          self.cacheable = false;
+          let index_of = self.builder.shared.classic(&path)?;
+          let value = self
+            .allocator
+            .alloc_str(&format!("omapp:///script-{index_of}.js"));
+          let span = call.arguments[index].span();
+          call.arguments[index] =
+            Expression::new_string_literal(span, value, None, &self.ast).into();
+        }
+      }
       let (scoping, aliases) = (self.scoping, &self.aliases);
       let name = |callee: &Expression<'a>| match callee.get_inner_expression() {
         Expression::Identifier(name) => Some(

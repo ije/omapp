@@ -393,15 +393,15 @@ impl JsContext {
     } else {
       2
     };
-    engine.install(true, &natives[..count]);
+    engine.install(true, false, &natives[..count]);
     if devtools || matches!(role, Role::Renderer(_)) {
       // Pages get the compiler only as `this` of their own scripts, see `eval_page`.
       if matches!(role, Role::Renderer(_)) {
         engine.add_scope(devtools);
       }
-      engine.install(false, &[("__omappCompile", compile)]);
+      engine.install(false, false, &[("__omappCompile", compile)]);
     }
-    engine.install(false, &[("__omappChunk", chunk)]);
+    engine.install(false, true, &[("__omappChunk", chunk)]);
     let engine = Self {
       engine,
       binding,
@@ -875,7 +875,7 @@ mod tests {
     let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
     main
       .engine
-      .install(true, &[("testNative", crate::host::ops::call)]);
+      .install(true, false, &[("testNative", crate::host::ops::call)]);
     // The getter detaches the data that an earlier argument names.
     let script = "const data = new Uint8Array(8).fill(1), list = [];\
       Object.defineProperty(list, 0, { get() { data.buffer.transfer(); return new Uint8Array(1); } });\

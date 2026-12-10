@@ -100,8 +100,9 @@ impl Context {
     self.internal
   }
 
-  // Puts native functions on the scope object, or on the global object without a scope or with `global`.
-  pub(crate) fn install(&self, global: bool, functions: &[(&str, Callback)]) {
+  // Puts native functions on the scope object, or on the global object without a scope or with `global`. With
+  // `internal`, also on the internal object, for runtime scripts.
+  pub(crate) fn install(&self, global: bool, internal: bool, functions: &[(&str, Callback)]) {
     let api = &self.api;
     unsafe {
       let target = if global || self.scope.is_null() {
@@ -113,6 +114,9 @@ impl Context {
         let name = api.string(name);
         let function = (api.function)(self.ctx, name, callback);
         (api.set)(self.ctx, target, name, function, 0, ptr::null_mut());
+        if internal && !self.internal.is_null() && self.internal != target {
+          (api.set)(self.ctx, self.internal, name, function, 0, ptr::null_mut());
+        }
         (api.string_release)(name);
       }
     }

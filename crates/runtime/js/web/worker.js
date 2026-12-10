@@ -222,16 +222,23 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   }
   // Classic page workers run other scripts at once, in their global scope. A blob: URL must come from this worker.
   if (parentPort && !nativeAccess || sharedScope) globalThis.importScripts = (...urls) => {
-    const sources = urls.map(source => {
+    // All scripts load before the first runs, as in browsers.
+    const scripts = urls.map(source => {
       const url = new URL(String(source), globalThis.location?.href).href;
-      if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Cannot load ${url}: importScripts() loads only data: and blob: scripts`, 'NetworkError');
+      // The bundler makes a script chunk of each app file that a worker imports. It runs as a classic script.
+      if (/^omapp:\/\/\/script-\d+\.js$/.test(url)) return () => internal.__omappChunk(url.slice(9));
+      if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Cannot load ${url}: importScripts() loads only bundled app files, data: and blob: scripts`, 'NetworkError');
       if (!jsExecute) throw new DOMException(`Scripts from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'NetworkError');
-      if (url.startsWith('data:')) { const comma = url.indexOf(','); return url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)); }
-      const blob = internal.__omappObjectURL(url.replace(/#.*/, ''));
-      if (!blob) throw new DOMException(`Cannot load ${url}`, 'NetworkError');
-      return new TextDecoder().decode(blobBytes(blob));
+      let text;
+      if (url.startsWith('data:')) { const comma = url.indexOf(','); text = url.slice(0, comma).endsWith(';base64') ? new TextDecoder().decode(Uint8Array.fromBase64(url.slice(comma + 1))) : decodeURIComponent(url.slice(comma + 1)); }
+      else {
+        const blob = internal.__omappObjectURL(url.replace(/#.*/, ''));
+        if (!blob) throw new DOMException(`Cannot load ${url}`, 'NetworkError');
+        text = new TextDecoder().decode(blobBytes(blob));
+      }
+      return () => (0, eval)(text);
     });
-    for (const source of sources) (0, eval)(source);
+    for (const run of scripts) run();
   };
   // As in browsers, a page worker stays alive after an error that it does not handle, and its `Worker` gets it.
   const report = parentPort && !nativeAccess ? event => call('web.worker.error', String(event.message), String(event.filename ?? ''), event.lineno >>> 0, event.colno >>> 0) : undefined;

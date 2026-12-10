@@ -651,3 +651,66 @@ fn shared_workers_bundle_their_scripts() {
     assert_eq!(code.matches("omapp:///script-").count(), 2, "{code}");
   }
 }
+
+#[test]
+fn import_scripts_runs_app_files_as_classic_scripts_in_workers() {
+  use omapp_runtime::{host::Host, jsc::Role, render::Page};
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(
+    dir.path().join("lib.ts"),
+    "function helper(): number { return 40; } var count: number = 2; const label = 'lexical'; function unused() {}",
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("worker.js"),
+    "importScripts('./lib.ts'); postMessage([helper() + count, label, typeof globalThis.helper, typeof unused].join());",
+  )
+  .unwrap();
+  let entry = dir.path().join("page.ts");
+  fs::write(&entry, "const worker = new Worker(new URL('./worker.js', import.meta.url)); worker.onmessage = event => { globalThis.result = event.data; worker.terminate(); }; worker.onerror = event => { globalThis.result = 'error: ' + event.message; };").unwrap();
+  for production in [false, true] {
+    let files = compile(
+      &entry,
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let host = Rc::new(RefCell::new(Host::default()));
+    host.borrow().store.borrow_mut().pages.insert(
+      1,
+      Page {
+        doc: Document::parse("<html><body></body></html>"),
+        dirty: false,
+        ..Default::default()
+      },
+    );
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      host,
+      Role::Renderer(1),
+    )
+    .unwrap();
+    engine.load_bundle(&files, "page").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while engine
+      .eval("globalThis.result ?? 'pending'", "test")
+      .unwrap()
+      == "pending"
+    {
+      engine.tick().unwrap();
+      assert!(
+        std::time::Instant::now() < deadline,
+        "production={production}"
+      );
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "42,lexical,function,function",
+      "production={production}"
+    );
+  }
+}
