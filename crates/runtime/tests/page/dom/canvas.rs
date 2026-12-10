@@ -57,6 +57,11 @@ fn canvas_opacity_and_dirty_rects_follow_chrome() {
         put.putImageData(data, 1, 1, -1, 1, 5, -3);
         check([...put.getImageData(0, 0, 4, 4).data].filter((_, index) => index % 4 === 3).join(''), '00000255255000000000', 'dirty rect');
         for (const args of [[0, 0, 0, 0], [NaN, 0], [0, 0, 1, 1, Infinity, 1], [2 ** 32, 0]]) { let threw = null; try { put.putImageData(data, ...args); } catch (error) { threw = error.name; } check(threw, 'TypeError', 'putImageData ' + args); }
+
+        const large = document.createElement('canvas'); large.width = 5000; large.height = 4000;
+        const big = large.getContext('2d'); big.fillRect(4999, 3999, 1, 1); check(pixel(big, 4999, 3999), [0, 0, 0, 255], 'a canvas of 20 M pixels');
+        const huge = document.createElement('canvas'); huge.width = 20000; huge.height = 10; const none = huge.getContext('2d');
+        none.fillRect(0, 0, 1, 1); check([none !== null, pixel(none), huge.toDataURL()], [true, [0, 0, 0, 0], 'data:,'], 'a canvas over the limit');
     "#, "test").unwrap();
 }
 

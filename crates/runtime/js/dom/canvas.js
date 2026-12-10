@@ -47,13 +47,13 @@ class HTMLCanvasElement extends HTMLElement {
   }
   toDataURL(type, quality) {
     this._context?._flush?.();
-    return call('dom.canvasURL', this._id, false, String(type).toLowerCase(), quality);
+    return call('dom.canvasURL', this._id, false, String(type).toLowerCase(), quality) ?? 'data:,';
   }
   toBlob(callback, type, quality) {
     if (typeof callback !== 'function') throw new TypeError('Expected a callback');
     this._context?._flush?.();
-    const [bytes, mime] = call('dom.canvasURL', this._id, true, String(type).toLowerCase(), quality);
-    setTimeout(() => callback(new Blob([bytes], { type: mime })));
+    const encoded = call('dom.canvasURL', this._id, true, String(type).toLowerCase(), quality);
+    setTimeout(() => callback(encoded && new Blob([encoded[0]], { type: encoded[1] })));
   }
   getContext(type, options) {
     if (this._offscreen) throw transferred();
@@ -374,14 +374,9 @@ class OffscreenCanvas extends EventTarget {
     if (!this._node) throw transferred();
     if (!this.width || !this.height) throw new DOMException('The canvas has no pixels', 'IndexSizeError');
     this._context?._flush?.();
-    const [bytes, mime] = call(
-      'dom.canvasURL',
-      this._id,
-      true,
-      String(options?.type).toLowerCase(),
-      options?.quality
-    );
-    return new Blob([bytes], { type: mime });
+    const encoded = call('dom.canvasURL', this._id, true, String(options?.type).toLowerCase(), options?.quality);
+    if (!encoded) throw new DOMException('The canvas is too large', 'EncodingError');
+    return new Blob([encoded[0]], { type: encoded[1] });
   }
   _commit() {
     if (!this._linked || this._committing) return;

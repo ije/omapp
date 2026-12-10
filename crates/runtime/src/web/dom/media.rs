@@ -12,7 +12,8 @@ use std::{
 
 static PLACEHOLDERS: LazyLock<Mutex<HashMap<u64, Placeholder>>> = LazyLock::new(Default::default);
 
-fn new_canvas(node: &Node) -> Result<crate::render::raster::canvas::Canvas> {
+// `None` for a canvas over the limit. As in Chrome, it draws nothing and reads as transparent.
+fn new_canvas(node: &Node) -> Result<Option<crate::render::raster::canvas::Canvas>> {
   let size = |name, default| {
     node
       .attrs
@@ -20,10 +21,13 @@ fn new_canvas(node: &Node) -> Result<crate::render::raster::canvas::Canvas> {
       .and_then(|value| crate::render::layout::size::dimension(value, true))
       .map_or(default, |value| value as u32)
   };
-  let mut canvas =
-    crate::render::raster::canvas::Canvas::new(size("width", 300), size("height", 150))?;
+  let [width, height] = [size("width", 300), size("height", 150)];
+  if width.max(height) > crate::render::raster::canvas::MAX_SIDE {
+    return Ok(None);
+  }
+  let mut canvas = crate::render::raster::canvas::Canvas::new(width, height)?;
   canvas.present = node.tag == "canvas";
-  Ok(canvas)
+  Ok(Some(canvas))
 }
 
 // Added to the node of a drawable element, this draws its snapshot and not the image of the node.
@@ -136,7 +140,9 @@ pub(super) fn canvas(
     let mut canvas = match state.media.canvases.remove(&id) {
       Some(canvas) => canvas,
       None => {
-        let canvas = new_canvas(&doc.nodes[id])?;
+        let Some(canvas) = new_canvas(&doc.nodes[id])? else {
+          return Ok(Value::Null);
+        };
         state.tree.note_created(canvas.pixels.data().len() >> 16);
         canvas
       }
@@ -190,9 +196,10 @@ pub(super) fn canvas_url(
   let (mime, quality) = (args[2].as_str().unwrap_or(""), quality.unwrap_or(0.92));
   let (bytes, mime) = match state.media.source_pixels(id, None) {
     Some(pixels) => crate::render::raster::image::encode(&pixels, mime, quality)?,
-    None => {
-      crate::render::raster::image::encode(&new_canvas(&doc.nodes[id])?.pixels, mime, quality)?
-    }
+    None => match new_canvas(&doc.nodes[id])? {
+      Some(canvas) => crate::render::raster::image::encode(&canvas.pixels, mime, quality)?,
+      None => return Ok(Value::Null),
+    },
   };
   Ok(if args[1] == true {
     json!([crate::jsc::payload::write(bytes), mime])
@@ -207,21 +214,23 @@ pub(super) fn canvas_pixels(
   doc: &mut Document,
   state: &mut PageState,
 ) -> Result<Value> {
-  let pixels = match state.media.source_pixels(id, None) {
-    Some(pixels) => pixels,
-    None => {
-      crate::render::raster::canvas::Source::Shared(Rc::new(new_canvas(&doc.nodes[id])?.pixels))
-    }
-  };
   let x = args[1].as_i64().unwrap_or(0);
   let y = args[2].as_i64().unwrap_or(0);
   let width = args[3].as_u64().context("Expected width")? as usize;
   let height = args[4].as_u64().context("Expected height")? as usize;
+  let max = crate::render::raster::canvas::MAX_SIDE as usize;
   ensure!(
-    width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 16_777_216,
+    width > 0 && height > 0 && width <= max && height <= max,
     "Invalid pixel region"
   );
   let mut bytes = vec![0u8; width * height * 4];
+  let pixels = match state.media.source_pixels(id, None) {
+    Some(pixels) => pixels,
+    None => match new_canvas(&doc.nodes[id])? {
+      Some(canvas) => crate::render::raster::canvas::Source::Shared(Rc::new(canvas.pixels)),
+      None => return Ok(crate::jsc::payload::write(bytes)),
+    },
+  };
   let (w, h) = (i64::from(pixels.width()), i64::from(pixels.height()));
   let [left, right] = [x, x.saturating_add(width as i64)].map(|edge| edge.clamp(0, w));
   for sy in (y.max(0)..y.saturating_add(height as i64).min(h)).filter(|_| left < right) {
@@ -256,7 +265,7 @@ pub(super) fn canvas_take(
   let mut taken = match state.media.canvases.get_mut(&id) {
     Some(canvas) => canvas.take()?,
     None => {
-      let mut taken = new_canvas(&doc.nodes[id])?;
+      let mut taken = new_canvas(&doc.nodes[id])?.context("The canvas is too large")?;
       if let Some(pixels) = state.media.source_pixels(id, None) {
         taken.pixels = (*pixels).clone();
       }
@@ -282,7 +291,7 @@ pub(super) fn canvas_adopt(
   doc: &mut Document,
   state: &mut PageState,
 ) -> Result<Value> {
-  let mut canvas = new_canvas(&doc.nodes[id])?;
+  let mut canvas = new_canvas(&doc.nodes[id])?.context("The canvas is too large")?;
   canvas.pixels = tiny_skia::Pixmap::from_vec(
     crate::web::bytes(&args[1])?,
     tiny_skia::IntSize::from_wh(canvas.pixels.width(), canvas.pixels.height())

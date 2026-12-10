@@ -170,6 +170,8 @@ fn shadow(
 }
 
 const ALL: [i32; 4] = [0, 0, i32::MAX, i32::MAX];
+// The largest texture of the page renderer. The area limit of Chrome, 2^28 pixels, is this squared.
+pub const MAX_SIDE: u32 = 16384;
 
 fn touch(changed: &mut Option<[i32; 4]>, [left, top, right, bottom]: [i32; 4]) {
   *changed = Some(match *changed {
@@ -313,11 +315,7 @@ impl std::ops::Deref for Source<'_> {
 impl Canvas {
   pub fn new(width: u32, height: u32) -> Result<Self> {
     ensure!(
-      width > 0
-        && height > 0
-        && width <= 16384
-        && height <= 16384
-        && u64::from(width) * u64::from(height) <= 16_777_216,
+      width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE,
       "Canvas dimensions exceed the pixel limit"
     );
     let pixels = skia::Pixmap::new(width, height).context("Cannot allocate canvas")?;
