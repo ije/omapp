@@ -15,7 +15,7 @@ export type Event<Params extends object = {}> = Params & {
 
 // App
 
-export type PathName = 'home' | 'appData' | 'assets' | 'userData' | 'sessionData' | 'temp' | 'exe' | 'module' | 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos' | 'recent' | 'logs' | 'crashDumps'
+export type PathName = 'home' | 'appData' | 'userData' | 'sessionData' | 'temp' | 'exe' | 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos' | 'logs'
 
 export interface AppEvents {
   'will-finish-launching': []
@@ -53,8 +53,7 @@ export interface Dock {
   hide(): void
   show(): Promise<void>
   isVisible(): boolean
-  /** Takes a file path. */
-  setIcon(image: string | null): void
+  setIcon(image: string | NativeImage | null): void
 }
 
 export interface AboutPanelOptions {
@@ -213,8 +212,8 @@ export interface BrowserWindowConstructorOptions {
   parent?: BrowserWindow
   modal?: boolean
   title?: string
-  /** A file path. */
-  icon?: string
+  /** Ignored, as in Electron on macOS. */
+  icon?: string | NativeImage
   backgroundColor?: string
   hasShadow?: boolean
   opacity?: number
@@ -862,18 +861,17 @@ export interface MenuItemConstructorOptions {
   sublabel?: string
   toolTip?: string
   accelerator?: string
-  /** A file path. */
-  icon?: string
+  icon?: string | NativeImage
   enabled?: boolean
   visible?: boolean
   checked?: boolean
   registerAccelerator?: boolean
   submenu?: (MenuItemConstructorOptions | MenuItem)[] | Menu
   id?: string
-  /** Ignored. */
   before?: string[]
-  /** Ignored. */
   after?: string[]
+  beforeGroupContaining?: string[]
+  afterGroupContaining?: string[]
 }
 
 export interface KeyboardEvent {
@@ -949,13 +947,13 @@ export interface TrayEvents {
   'drag-end': [event: TrayClickEvent]
 }
 
-/** Images are file paths. Use an empty string for a title-only tray. */
+/** Use an empty string for a title-only tray. */
 export declare class Tray extends EventEmitter<TrayEvents> {
-  constructor(image: string, guid?: string)
+  constructor(image: string | NativeImage, guid?: string)
   destroy(): void
   isDestroyed(): boolean
-  setImage(image: string): void
-  setPressedImage(image: string): void
+  setImage(image: string | NativeImage): void
+  setPressedImage(image: string | NativeImage): void
   setToolTip(toolTip: string): void
   setTitle(title: string, options?: { fontType?: 'monospaced' | 'monospacedDigit' }): void
   getTitle(): string
@@ -1080,10 +1078,12 @@ export declare const clipboard: {
 }
 
 export declare const shell: {
-  /** Opens only `http`, `https`, `mailto` and `tel` URLs. */
+  /** Rejects `file:`, `javascript:`, `vbscript:`, `data:`, `blob:` and `about:` URLs. */
   openExternal(url: string, options?: { activate?: boolean }): Promise<void>
   openPath(path: string): Promise<string>
   showItemInFolder(fullPath: string): void
+  trashItem(path: string): Promise<void>
+  beep(): void
 }
 
 export declare const nativeTheme: EventEmitter<{ updated: [] }> & {
@@ -1224,6 +1224,18 @@ export declare const autoUpdater: EventEmitter<{
   quitAndInstall(): void
 }
 
+/** Collects no crash reports. */
+export declare const crashReporter: {
+  start(options?: Record<string, any>): void
+  getLastCrashReport(): null
+  getUploadedReports(): never[]
+  getUploadToServer(): boolean
+  setUploadToServer(uploadToServer: boolean): void
+  addExtraParameter(key: string, value: string): void
+  removeExtraParameter(key: string): void
+  getParameters(): Record<string, string>
+}
+
 /** Returns no sources. */
 export declare const desktopCapturer: {
   getSources(options: { types: ('screen' | 'window')[]; thumbnailSize?: Size; fetchWindowIcons?: boolean }): Promise<never[]>
@@ -1267,6 +1279,7 @@ declare const omapp: {
   webFrame: typeof webFrame
   autoUpdater: typeof autoUpdater
   desktopCapturer: typeof desktopCapturer
+  crashReporter: typeof crashReporter
   ClipboardItem: typeof ClipboardItem
   utilityProcess: typeof utilityProcess
   terminal: typeof terminal
