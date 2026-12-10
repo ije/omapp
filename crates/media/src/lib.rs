@@ -430,7 +430,8 @@ struct Sound {
   // can advance `read`.
   skip: AtomicUsize,
   gain: AtomicU32,
-  played: [AtomicU64; 3],
+  // Sequence, read position, callback ticks, and the ticks when the device plays that position.
+  played: [AtomicU64; 4],
   // Set for good when the mixer had no slot. The sound's player then reads the ring in place of the output.
   unmixed: AtomicBool,
   clock: Mutex<Clock>,
@@ -481,7 +482,7 @@ impl Sound {
   }
 
   // Runs on the audio callback: no locks, allocations or frees.
-  fn mix(&self, out: &mut [f32], now: u64) {
+  fn mix(&self, out: &mut [f32], now: u64, playback: u64) {
     let Some((ring, _)) = self.ring.get() else {
       return;
     };
@@ -493,6 +494,7 @@ impl Sound {
       fence(Release);
       self.played[1].store(read as u64, Relaxed);
       self.played[2].store(now, Relaxed);
+      self.played[3].store(playback, Relaxed);
       self.played[0].store(sequence + 2, Release);
     }
     let gain = f32::from_bits(self.gain.load(Relaxed));
@@ -502,13 +504,13 @@ impl Sound {
     self.read.store(read + count, Release);
   }
 
-  fn played(&self) -> Option<(usize, u64)> {
+  fn played(&self) -> Option<(usize, u64, u64)> {
     for _ in 0..64 {
       let sequence = self.played[0].load(Acquire);
-      let (position, at) = (self.played[1].load(Relaxed), self.played[2].load(Relaxed));
+      let [_, position, at, playback] = self.played.each_ref().map(|value| value.load(Relaxed));
       fence(Acquire);
       if sequence & 1 == 0 && self.played[0].load(Relaxed) == sequence {
-        return (sequence > 0).then_some((position as usize, at));
+        return (sequence > 0).then_some((position as usize, at, playback));
       }
       std::hint::spin_loop();
     }
@@ -519,7 +521,7 @@ impl Sound {
     if !clock.running {
       return clock.time;
     }
-    if let Some((position, at)) = self.played()
+    if let Some((position, at, playback)) = self.played()
       && at >= ticks(clock.at)
       && position >= self.skip.load(Acquire)
       && let Some((_, channels)) = self.ring.get()
@@ -529,8 +531,10 @@ impl Sound {
         .rev()
         .find(|(start, ..)| *start <= position)
     {
-      let elapsed = ticks(Instant::now()).saturating_sub(at) as f64 / 1e9;
-      return time + ((position - start) / channels) as f64 * step + elapsed * clock.speed;
+      // Negative until the device plays `position`, so the clock does not run ahead by the output latency.
+      let elapsed = (ticks(Instant::now()) as f64 - playback as f64) / 1e9;
+      return (time + ((position - start) / channels) as f64 * step + elapsed * clock.speed)
+        .max(clock.time);
     }
     clock.time + clock.at.elapsed().as_secs_f64() * clock.speed
   }
@@ -569,7 +573,7 @@ impl Sound {
     }
     let keep = self
       .played()
-      .map_or(self.read.load(Acquire), |(position, _)| position)
+      .map_or(self.read.load(Acquire), |(position, ..)| position)
       .max(self.skip.load(Acquire));
     let mut clock = lock(&self.clock);
     while clock.marks.get(1).is_some_and(|(start, ..)| *start <= keep) {
@@ -660,14 +664,20 @@ fn mixer() -> Option<&'static Mixer> {
               .map_err(|error| error.to_string())?;
             let (rate, channels) = (config.sample_rate(), config.channels() as usize);
             let format = config.sample_format();
-            let mix = move |out: &mut [f32]| {
+            let mix = move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
               out.fill(0.);
               let now = ticks(Instant::now());
+              let stamp = info.timestamp();
+              let playback = now
+                + stamp
+                  .playback
+                  .saturating_duration_since(stamp.callback)
+                  .as_nanos() as u64;
               MIXING.fetch_add(1, SeqCst);
               for slot in &PLAYING {
                 let sound = slot.load(SeqCst);
                 if !sound.is_null() {
-                  unsafe { &*sound }.mix(out, now);
+                  unsafe { &*sound }.mix(out, now, playback);
                 }
               }
               MIXING.fetch_add(1, SeqCst);
@@ -677,7 +687,7 @@ fn mixer() -> Option<&'static Mixer> {
             let stream = match format {
               cpal::SampleFormat::F32 => device.build_output_stream(
                 config,
-                move |out: &mut [f32], _: &_| mix(out),
+                move |out: &mut [f32], info: &_| mix(out, info),
                 error,
                 None,
               ),
@@ -685,9 +695,9 @@ fn mixer() -> Option<&'static Mixer> {
                 let mut buffer = Vec::new();
                 device.build_output_stream(
                   config,
-                  move |out: &mut [i16], _: &_| {
+                  move |out: &mut [i16], info: &_| {
                     buffer.resize(out.len(), 0.);
-                    mix(&mut buffer);
+                    mix(&mut buffer, info);
                     for (out, sample) in out.iter_mut().zip(&buffer) {
                       *out = (sample.clamp(-1., 1.) * 32767.) as i16;
                     }
@@ -1568,7 +1578,7 @@ mod tests {
     assert_eq!(sound.queued(), 8);
     sound.set(None, Some(true), None);
     let mut out = [0.; 4];
-    sound.mix(&mut out, ticks(Instant::now()));
+    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
     assert_eq!(out, [1.; 4]);
     let (now, running) = sound.time();
     assert!(running && (1. ..1.25).contains(&now), "{now}");
@@ -1576,13 +1586,27 @@ mod tests {
     sound.flush();
     assert_eq!(sound.queued(), 0);
     let mut out = [0.; 4];
-    sound.mix(&mut out, ticks(Instant::now()));
+    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
     assert_eq!(out, [0.; 4]);
     assert_eq!(sound.push(&[4.; 2], 7., 0.5), 2);
     sound.set(Some(7.), None, None);
-    sound.mix(&mut out, ticks(Instant::now()));
+    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
     assert_eq!(out, [4., 4., 0., 0.]);
     assert!((7. ..7.25).contains(&sound.time().0));
+  }
+
+  #[test]
+  fn the_clock_waits_for_the_output_latency() {
+    let sound = Sound::new();
+    sound
+      .ring
+      .get_or_init(|| ((0..8).map(|_| AtomicU32::new(0)).collect(), 2));
+    sound.push(&[1.; 8], 1., 0.5);
+    sound.set(None, Some(true), None);
+    let now = ticks(Instant::now());
+    sound.mix(&mut [0.; 4], now, now + 200_000_000);
+    let time = sound.time().0;
+    assert!((0.75..0.85).contains(&time), "{time}");
   }
 
   #[test]
