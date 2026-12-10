@@ -475,15 +475,20 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     showErrorBox: (title, content) => __platformAvailable('dialog.showErrorBox') ? native('dialog.message', { message: String(title), detail: String(content), type: 'error' }) : console.error(`${title}\n${content}`),
   };
   const nativeTheme = new EventEmitter();
-  const theme = () => native('theme.get');
-  for (const method of ['on', 'addListener', 'prependListener', 'prependOnceListener']) nativeTheme[method] = function (...args) { theme(); observeTheme = true; return EventEmitter.prototype[method].apply(this, args); };
+  let themeSource = 'system';
+  const theme = () => {
+    if (__platformAvailable('nativeTheme.shouldUseDarkColors')) try { return native('theme.get'); } catch {}
+    return { themeSource, shouldUseDarkColors: themeSource === 'dark', shouldUseHighContrastColors: false, shouldUseDarkColorsForSystemIntegratedUI: themeSource === 'dark', shouldUseInvertedColorScheme: false, inForcedColorsMode: false, prefersReducedTransparency: false, shouldDifferentiateWithoutColor: false };
+  };
+  for (const method of ['on', 'addListener', 'prependListener', 'prependOnceListener']) nativeTheme[method] = function (...args) { theme(); observeTheme = __platformAvailable('nativeTheme.themeSource'); return EventEmitter.prototype[method].apply(this, args); };
   for (const name of ['shouldUseDarkColors', 'shouldUseHighContrastColors', 'shouldUseDarkColorsForSystemIntegratedUI', 'shouldUseInvertedColorScheme', 'inForcedColorsMode', 'prefersReducedTransparency', 'shouldDifferentiateWithoutColor']) {
     Object.defineProperty(nativeTheme, name, { enumerable: true, get: () => theme()[name] });
   }
   Object.defineProperty(nativeTheme, 'themeSource', {
     enumerable: true, get: () => theme().themeSource, set: value => {
       if (!['system', 'light', 'dark'].includes(value)) throw new TypeError('Invalid theme source');
-      native('theme.set', value);
+      if (__platformAvailable('nativeTheme.themeSource')) try { native('theme.set', value); return; } catch {}
+      themeSource = value;
     },
   });
   const safeStorage = Object.freeze({
