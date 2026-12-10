@@ -160,6 +160,8 @@
     for (let i = 0; i < ticks.length; i++) { const [fn, args] = ticks[i]; try { fn(...args); } catch (error) { ticks.splice(0, i + 1); i = -1; fail(error); } }
     ticks.length = 0;
   };
+  // As Node.js does after each callback: ticks, then microtasks, until both are empty.
+  const settle = internal.__omappSettle = () => { do { runTicks(); codec.drain(); } while (ticks.length); };
   const pollWeb = globalThis.__omappWeb(call, codec, nodeRole);
   delete globalThis.__omappWeb;
   const download = globalThis.fetch;

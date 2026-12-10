@@ -341,3 +341,35 @@ fn checks_run_every_timer_that_is_due_at_startup() {
   assert!(output.status.success(), "{text}");
   assert!(text.contains("LAST AFTER 16"), "{text}");
 }
+
+#[test]
+fn ticks_of_the_module_body_run_before_ready() {
+  let code = r#"
+        const log = [];
+        process.nextTick(() => log.push('tick'));
+        Promise.resolve().then(() => log.push('micro'));
+        globalThis.__omapp.app.on('ready', () => console.log(`ORDER ${log.join()}`));
+    "#;
+  let definition = serde_json::json!({
+      "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
+  });
+  let bundle = omapp_runtime::bundle::Bundle {
+    files: bbtree::unsync::BBTreeMap::from([
+      ("app.js".into(), format!("$omappDefine({definition});")),
+      ("package.json".into(), "{}".into()),
+    ]),
+    ..Default::default()
+  };
+  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
+    .args(["--bundle-fd=0", "--check"])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+  serde_json::to_writer(child.stdin.take().unwrap(), &bundle).unwrap();
+  let output = child.wait_with_output().unwrap();
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(output.status.success(), "{text}");
+  assert!(text.contains("ORDER micro,tick"), "{text}");
+}

@@ -688,6 +688,8 @@ impl JsContext {
       .eval_page(source, entry)
       .context("Cannot execute the app bundle")?;
     while self.eval_page(NEXT, entry)? == "true" {}
+    // The loop starts only after `ready`, so the ticks of the module body run now, as in Node.js.
+    self.call("__omappSettle", &[])?;
     Ok(())
   }
 
