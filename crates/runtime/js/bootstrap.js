@@ -137,36 +137,49 @@
   };
   const earliest = () => { while (heap.length && timers.get(heap[0].id) !== heap[0]) pop(); return heap.length ? heap[0].at : Infinity; };
   const remove = id => { const timer = timers.get(id); if (!timer) return; timers.delete(id); if (timer.ref) refs--; compact(); };
+  // As in Node.js, a Timeout has the public `_onTimeout`, `_timerArgs`, `_idleTimeout`, `_repeat` and `_destroyed`
+  // fields, and the loop reads them when the timer fires.
   class Timeout {
     #id;
-    constructor(id) { this.#id = id; }
-    ref() { const timer = timers.get(this.#id) ?? spent.get(this); if (timer && !timer.ref) { timer.ref = true; if (timers.has(this.#id)) refs++; } return this; }
-    unref() { const timer = timers.get(this.#id) ?? spent.get(this); if (timer?.ref) { timer.ref = false; if (timers.has(this.#id)) refs--; } return this; }
+    constructor(id, fn, delay, args, interval) { this.#id = id; Object.assign(this, { _idleTimeout: delay, _idleStart: clock(), _onTimeout: fn, _timerArgs: args.length ? args : undefined, _repeat: interval ? delay : null, _destroyed: false }); }
+    ref() { if (!(#id in this)) return this; const timer = timers.get(this.#id) ?? spent.get(this); if (timer && !timer.ref) { timer.ref = true; if (timers.has(this.#id)) refs++; } return this; }
+    unref() { if (!(#id in this)) return this; const timer = timers.get(this.#id) ?? spent.get(this); if (timer?.ref) { timer.ref = false; if (timers.has(this.#id)) refs--; } return this; }
     hasRef() { return (timers.get(this.#id) ?? spent.get(this))?.ref ?? false; }
     refresh() {
       let timer = timers.get(this.#id);
-      if (!timer && (timer = spent.get(this))) { spent.delete(this); if (timer.ref) refs++; }
-      if (timer) schedule({ ...timer, at: clock() + timer.delay });
+      if (!timer && (timer = spent.get(this))) { spent.delete(this); if (timer.ref) refs++; this._destroyed = false; }
+      if (timer) { this._idleStart = clock(); schedule({ ...timer, at: this._idleStart + timer.delay }); }
       return this;
     }
     close() { clearTimeout(this); return this; }
     [Symbol.toPrimitive]() { return this.#id; }
     [Symbol.dispose]() { clearTimeout(this); }
   }
+  // Node.js warns once for a NaN or negative delay, and each time for one that is too long.
+  const delayWarned = new Set();
+  const warnDelay = (delay, name, text) => { if (name === 'TimeoutOverflowWarning' || !delayWarned.has(name)) { delayWarned.add(name); process.emitWarning(`${delay} ${text}\nTimeout duration was set to 1.`, name); } };
   const start = (fn, delay, args, interval) => {
-    if (typeof fn !== 'function') throw new TypeError('Expected a timer function');
+    if (nodeRole) callable(fn, 'callback');
+    else if (typeof fn !== 'function') throw new TypeError('Expected a timer function');
     const id = ++timerID;
     delay = Number(delay);
+    if (nodeRole && !(delay >= 1 && delay <= 2147483647)) {
+      if (delay > 2147483647) warnDelay(delay, 'TimeoutOverflowWarning', 'does not fit into a 32-bit signed integer.');
+      else if (delay < 0) warnDelay(delay, 'TimeoutNegativeWarning', 'is a negative number.');
+      else if (Number.isNaN(delay)) warnDelay(delay, 'TimeoutNaNWarning', 'is not a number.');
+      delay = 1;
+    }
     delay = delay >= 0 && delay <= 2147483647 ? delay : delay > 0 ? 1 : 0;
-    if (nodeRole && delay < 1) delay = 1;
-    else if (!nodeRole && nesting > 5 && delay < 4) delay = 4;
+    if (!nodeRole && nesting > 5 && delay < 4) delay = 4;
     refs++;
-    const handle = nodeRole ? new Timeout(id) : undefined;
-    schedule({ id, fn, args, delay, at: clock() + delay, ref: true, level: nesting + 1, interval: interval ? Math.max(1, delay) : 0, handle, context: currentContext() });
+    const handle = nodeRole ? new Timeout(id, fn, delay, args, interval) : undefined;
+    // Node.js truncates the delay, so timers of 1 and 1.8 ms fire in the order they were made.
+    const after = nodeRole ? Math.trunc(delay) : delay;
+    schedule({ id, fn, args, delay: after, at: clock() + after, ref: true, level: nesting + 1, interval: interval ? Math.max(1, after) : 0, handle, context: currentContext() });
     return handle ?? id;
   };
   globalThis.setTimeout = (fn, delay = 0, ...args) => start(fn, delay, args, false);
-  globalThis.clearTimeout = id => { if (id instanceof Timeout) spent.delete(id); remove(+id); };
+  globalThis.clearTimeout = id => { if (id instanceof Timeout) { spent.delete(id); if (!id._destroyed) Object.assign(id, { _onTimeout: null, _idleTimeout: -1, _destroyed: true }); } remove(+id); };
   globalThis.setInterval = (fn, delay = 0, ...args) => start(fn, delay, args, true);
   globalThis.clearInterval = clearTimeout;
   const task = fn => { refs++; schedule({ id: ++timerID, fn, args: [], delay: 0, at: clock(), ref: true, level: 0, interval: 0 }); };
@@ -175,7 +188,18 @@
     if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function');
     resolved.then(() => { try { fn(); } catch (error) { try { fail(error); } catch (error) { moduleErrors.push(error); } } });
   };
+  // `held` counts the immediates that keep the loop alive. Only a headless script or a Node.js worker ends, so only
+  // they stop at the start of a loop turn with nothing alive, as libuv does, and skip unref()ed immediates.
   const ticks = [], immediates = new Map();
+  let held = 0, ending = false;
+  class Immediate {
+    #ref = true;
+    constructor(fn, args) { Object.assign(this, { _onImmediate: fn, _argv: args.length ? args : undefined, _destroyed: false }); }
+    ref() { if (#ref in this && !this.#ref) { this.#ref = true; if (!this._destroyed) held++; } return this; }
+    unref() { if (#ref in this && this.#ref) { this.#ref = false; if (!this._destroyed) held--; } return this; }
+    hasRef() { return #ref in this && this.#ref; }
+    [Symbol.dispose]() { clearImmediate(this); }
+  }
   // True after a wake that brought storage events or channel messages.
   let phase = 0, now = 0, checks = [], checked = 0, woken = false;
   // An error that `fail` throws on must not be reported again by an outer catch.
@@ -199,7 +223,7 @@
     try { call('web.import', url); } catch (error) { return reject(new TypeError(error.message)); }
     download(url).then(response => response.ok ? response.text() : Promise.reject(new TypeError(`Cannot import ${url}: HTTP ${response.status}`))).then(resolve, reject);
   };
-  globalThis.__omappPlatform(call, nodeRole, codec, fn => immediates.set({}, [fn, []]), role !== 'main');
+  globalThis.__omappPlatform(call, nodeRole, codec, fn => { held++; immediates.set({}, [fn, []]); }, role !== 'main');
   delete globalThis.__omappPlatform;
   let modulesPending = 0;
   const moduleErrors = [];
@@ -273,16 +297,28 @@
     if (moduleErrors.length) throw moduleErrors.shift();
     if (ticks.length) { runTicks(); return -2; }
     if (phase === 0) {
+      if (ending && !internal.__omappAlive()) return -1;
       phase = 1; now = clock(); limit = timerID;
     }
     // Defer new timers to the next phase so recursive 0 ms timers cannot starve the loop.
     if (phase === 1 && earliest() <= now && heap[0].id <= limit) {
-      const timer = pop();
+      const timer = pop(), handle = timer.handle;
       nesting = timer.level;
-      if (timer.interval) { const interval = !nodeRole && timer.level > 5 && timer.interval < 4 ? 4 : timer.interval; schedule({ ...timer, interval, level: timer.level + 1, at: clock() + interval }); }
-      else { remove(timer.id); if (timer.handle) spent.set(timer.handle, timer); }
-      // Like Chrome, a page callback gets the window as `this`, and like Node, main gets the `Timeout`.
-      try { inContext(timer.context, timer.fn, timer.handle ?? globalThis, timer.args); } catch (error) { fail(error); } finally { nesting = 0; }
+      if (handle) {
+        // Node.js reads the fields of the Timeout: code may change them, also in the callback.
+        if (typeof handle._onTimeout !== 'function') { remove(timer.id); handle._destroyed = true; return -2; }
+        try { inContext(timer.context, handle._onTimeout, handle, handle._timerArgs ?? []); } catch (error) { fail(error); } finally { nesting = 0; }
+        if (timers.get(timer.id) === timer) {
+          if (handle._repeat && handle._idleTimeout !== -1 && typeof handle._onTimeout === 'function') { const delay = Math.max(1, Math.trunc(handle._idleTimeout = handle._repeat)); handle._idleStart = clock(); schedule({ ...timer, delay, interval: delay, level: timer.level + 1, at: handle._idleStart + delay }); }
+          else { remove(timer.id); spent.set(handle, timer); handle._destroyed = true; }
+        }
+        runTicks();
+        return -2;
+      }
+      if (timer.interval) { const interval = timer.level > 5 && timer.interval < 4 ? 4 : timer.interval; schedule({ ...timer, interval, level: timer.level + 1, at: clock() + interval }); }
+      else remove(timer.id);
+      // Like Chrome, a page callback gets the window as `this`.
+      try { inContext(timer.context, timer.fn, globalThis, timer.args); } catch (error) { fail(error); } finally { nesting = 0; }
       runTicks();
       return -2;
     }
@@ -317,7 +353,9 @@
       if (!entry) continue;
       immediates.delete(immediate);
       const [fn, args, context] = entry;
-      try { inContext(context, fn, undefined, args); } catch (error) { fail(error); }
+      if (!(immediate instanceof Immediate)) held--;
+      else { if (immediate.hasRef()) held--; immediate._destroyed = true; }
+      try { inContext(context, fn, immediate, args); } catch (error) { fail(error); }
       runTicks();
       return -2;
     }
@@ -343,7 +381,7 @@
     return moduleErrors.length ? (delay < 0 ? 4 : Math.min(4, delay)) : delay;
   };
   internal.__omappAlive = () => {
-    return refs > 0 || ticks.length > 0 || immediates.size > 0 || pollWeb.pending() || !!servers?.pending() || internal.__omappPending();
+    return refs > 0 || ticks.length > 0 || held > 0 || pollWeb.pending() || !!servers?.pending() || internal.__omappPending();
   };
   // JavaScriptCore's own ShadowRealm needs a hook that its API globals lack, so a realm is a bare global of this VM.
   if (!disabled.has('jsExecute')) {
@@ -410,6 +448,7 @@
     return;
   }
   const info = call('info');
+  ending = workers.api.isMainThread ? info.node : !!workers.node;
   // As in Node.js, the main process and its Node.js workers have no page globals.
   if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBIndex', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange', 'IDBRecord', 'IDBVersionChangeEvent', 'DOMStringList']) delete globalThis[name];
   if (info.rustMain && typeof role === 'object' && 'preload' in role) {
@@ -430,15 +469,8 @@
     Object.defineProperty(object, 'stack', { value: prepare(object, sites), writable: true, configurable: true });
   };
   const callable = (fn, name) => { if (typeof fn !== 'function') throw Object.assign(new TypeError(`The "${name}" argument must be of type function. Received ${fn === null ? 'null' : typeof fn}`), { code: 'ERR_INVALID_ARG_TYPE' }); };
-  class Immediate {
-    #ref = true;
-    ref() { this.#ref = true; return this; }
-    unref() { this.#ref = false; return this; }
-    hasRef() { return this.#ref; }
-    [Symbol.dispose]() { clearImmediate(this); }
-  }
-  globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(); immediates.set(immediate, [fn, args, currentContext()]); return immediate; };
-  globalThis.clearImmediate = immediate => { immediates.delete(immediate); };
+  globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(fn, args); immediates.set(immediate, [fn, args, currentContext()]); held++; return immediate; };
+  globalThis.clearImmediate = immediate => { if (!immediates.delete(immediate) || !(immediate instanceof Immediate)) return; if (immediate.hasRef()) held--; immediate._destroyed = true; };
   const once = make => { let made; return () => made ??= make(); };
   const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
   for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappIsProxy']) delete globalThis[name];
@@ -1568,6 +1600,14 @@
     const handle = schedule(() => { signal?.removeEventListener('abort', abort); resolve(value); });
     signal?.addEventListener('abort', abort, { once: true });
   });
+  const illegal = Symbol();
+  class Scheduler {
+    #brand;
+    constructor(key) { if (key !== illegal) throw Object.assign(new TypeError('Illegal constructor'), { code: 'ERR_ILLEGAL_CONSTRUCTOR' }); }
+    static #check(value) { if (!(#brand in Object(value))) throw Object.assign(new TypeError('Value of "this" must be of type Scheduler'), { code: 'ERR_INVALID_THIS' }); }
+    yield() { Scheduler.#check(this); return timerModule.promises.setImmediate(); }
+    wait(delay, options) { Scheduler.#check(this); return timerModule.promises.setTimeout(delay, undefined, options); }
+  }
   const timerModule = { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, promises: {
     setTimeout: (delay, value, options) => later(fn => setTimeout(fn, delay), clearTimeout, value, options),
     setImmediate: (value, options) => later(setImmediate, clearImmediate, value, options),
@@ -1579,7 +1619,7 @@
       try { for (;;) { if (!ticks) await new Promise(resolve => { wake = resolve; }); wake = null; if (signal?.aborted) throw abortError(signal); ticks--; yield value; } }
       finally { clearInterval(id); signal?.removeEventListener('abort', abort); }
     },
-    scheduler,
+    scheduler: new Scheduler(illegal),
   } };
   setTimeout[node.util.promisify.custom] = timerModule.promises.setTimeout;
   setImmediate[node.util.promisify.custom] = timerModule.promises.setImmediate;
