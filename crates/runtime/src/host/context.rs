@@ -1129,7 +1129,11 @@ mod tests {
     let page = JsContext::new(api.clone(), host, Role::Renderer(902)).unwrap();
     let binding = binding(page.engine.ptr()).unwrap();
     let mut start = serde_json::json!(["data:text/javascript,1", false, false, false, null]);
-    let error = binding.web.borrow_mut().call("worker.start", &mut start).unwrap_err();
+    let error = binding
+      .web
+      .borrow_mut()
+      .call("worker.start", &mut start)
+      .unwrap_err();
     assert!(error.to_string().contains("jsExecute"), "{error}");
     assert!(page.eval("new Function('return 1')()", "test").is_err());
   }

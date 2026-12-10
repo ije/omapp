@@ -995,4 +995,27 @@ mod tests {
     )));
     assert!(!blocked(std::io::Error::from(denied)));
   }
+
+  // No other test of this binary reaches a private address, so the flag of the process can change here.
+  #[test]
+  fn the_local_network_feature_lets_pages_reach_private_addresses() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connect = || {
+      let network = super::network().unwrap();
+      network
+        .block_on(super::connect("127.0.0.1", port, true))
+        .map(drop)
+    };
+    assert!(!super::LOCAL_NETWORK.load(Relaxed));
+    assert_eq!(
+      connect().unwrap_err().kind(),
+      std::io::ErrorKind::PermissionDenied
+    );
+    super::LOCAL_NETWORK.store(true, Relaxed);
+    let reached = connect();
+    super::LOCAL_NETWORK.store(false, Relaxed);
+    reached.unwrap();
+  }
 }
