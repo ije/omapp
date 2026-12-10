@@ -302,6 +302,39 @@ fn glass_classes_work_with_nested_css_and_no_glass_import() {
 }
 
 #[test]
+fn tailwind_plugins_and_configs_fail_the_build() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("index.html");
+  fs::write(&path, "<link rel='stylesheet' href='./style.css'>").unwrap();
+  for (css, rule) in [
+    (
+      "@import 'tailwindcss';\n@plugin \"@tailwindcss/typography\";",
+      "@plugin \"@tailwindcss/typography\"",
+    ),
+    (
+      "@CONFIG './tailwind.config.js';",
+      "@CONFIG './tailwind.config.js'",
+    ),
+  ] {
+    fs::write(dir.path().join("style.css"), css).unwrap();
+    let error = Rc::new(Shared::default())
+      .html(&path)
+      .unwrap_err()
+      .to_string();
+    assert!(
+      error.starts_with(&format!("Tailwind `{rule}` is not supported")),
+      "{error}"
+    );
+  }
+  fs::write(
+    dir.path().join("style.css"),
+    "p { --a: '@plugin x;' } @plugins{}",
+  )
+  .unwrap();
+  assert!(Rc::new(Shared::default()).html(&path).is_ok());
+}
+
+#[test]
 fn tailwind_import_survives_nested_css_without_a_package() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(

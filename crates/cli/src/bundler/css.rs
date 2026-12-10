@@ -2,7 +2,7 @@ use super::{
   Shared,
   resolve::{exported, remote},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
   fmt::Write,
@@ -125,6 +125,25 @@ pub(super) fn css(
       {
         found = Some(pos);
         break;
+      } else if depth == 0 && byte == b'@' {
+        let word = |name: &[u8]| {
+          bytes[pos..]
+            .get(..name.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(name))
+            && !bytes
+              .get(pos + name.len())
+              .is_some_and(|&next| next.is_ascii_alphanumeric() || next == b'-')
+        };
+        if word(b"@plugin") || word(b"@config") {
+          let end = rest[pos..]
+            .find([';', '{'])
+            .map_or(rest.len(), |end| pos + end);
+          bail!(
+            "Tailwind `{}` is not supported: omapp does not run JavaScript plugins and configs: {}",
+            rest[pos..end].trim(),
+            path.display()
+          );
+        }
       }
       pos += 1;
     }

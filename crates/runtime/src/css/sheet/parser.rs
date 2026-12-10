@@ -19,6 +19,8 @@ type Checked = (Vec<u8>, crate::css::Memo<Box<[u8]>, bool, 4096>);
 thread_local! {
     static VALID: std::cell::RefCell<Checked> = Default::default();
     pub(crate) static DROPPED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+    // Mistakes that Tailwind reports as errors. Every app prints them, also a packaged one.
+    pub(crate) static ERRORS: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
 }
 
 #[derive(Default)]
@@ -645,6 +647,18 @@ impl<'i> AtRuleParser<'i> for Rules {
         })
       };
       return Ok(Item::Rule(Rule::Media(queries, Vec::new())));
+    }
+    if name.eq_ignore_ascii_case("plugin") || name.eq_ignore_ascii_case("config") {
+      let text = text(input).unwrap_or_default();
+      ERRORS.with_borrow_mut(|errors| {
+        if errors.len() < 256 {
+          errors.insert(format!(
+            "Tailwind `@{} {text}` is not supported: omapp does not run JavaScript plugins and configs, so the rule is ignored.",
+            name.to_ascii_lowercase()
+          ));
+        }
+      });
+      return Err(ParseError::unexpected_token());
     }
     if !name.eq_ignore_ascii_case("charset") {
       DROPPED.with_borrow_mut(|dropped| {
@@ -1845,6 +1859,21 @@ mod tests {
     assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), [1.]);
     let dropped = DROPPED.take();
     assert!(dropped.contains("keyframe entry 0%") && dropped.contains("keyframe exit 100%"));
+  }
+
+  #[test]
+  fn tailwind_plugins_and_configs_are_errors() {
+    ERRORS.take();
+    let sheet = Stylesheet::parse(
+      "@plugin \"@tailwindcss/typography\"; @config './tailwind.config.js'; @plugin 'x' { a: b } p{}",
+    );
+    assert_eq!(sheet.0.len(), 1);
+    let errors: Vec<_> = ERRORS.take().into_iter().collect();
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(
+      errors[1].starts_with("Tailwind `@plugin \"@tailwindcss/typography\"` is not supported")
+    );
+    assert!(!DROPPED.take().contains("plugin"));
   }
 
   #[test]
