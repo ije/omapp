@@ -231,6 +231,7 @@ fn main() {
       "CoreText",
       "ImageIO",
       "ServiceManagement",
+      "SystemConfiguration",
       "UniformTypeIdentifiers",
     ] {
       println!("cargo:rustc-link-lib=framework={framework}");

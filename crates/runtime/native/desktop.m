@@ -11,6 +11,7 @@
 #import <AVFoundation/AVCaptureDevice.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdint.h>
 #include <stdatomic.h>
@@ -1031,6 +1032,23 @@ char *omapp_date_patterns(void) {
         [lines addObject:formatter.AMSymbol ?: @"AM"];
         [lines addObject:formatter.PMSymbol ?: @"PM"];
         [lines addObjectsFromArray:formatter.standaloneMonthSymbols ?: @[]];
+        return strdup([lines componentsJoinedByString:@"\n"].UTF8String);
+    }
+}
+
+// The HTTPS and HTTP proxies of the system settings and the hosts that skip them, as lines of a name and a value.
+char *omapp_system_proxies(void) {
+    @autoreleasepool {
+        NSDictionary *settings = CFBridgingRelease(SCDynamicStoreCopyProxies(NULL));
+        NSMutableArray *lines = [NSMutableArray array];
+        for (NSArray *kind in @[ @[ @"https", @"HTTPS" ], @[ @"http", @"HTTP" ] ]) {
+            NSString *host = settings[[kind[1] stringByAppendingString:@"Proxy"]];
+            NSNumber *port = settings[[kind[1] stringByAppendingString:@"Port"]];
+            if ([settings[[kind[1] stringByAppendingString:@"Enable"]] boolValue] && host.length)
+                [lines addObject:[NSString stringWithFormat:@"%@ %@:%d", kind[0], host, port.intValue ?: 80]];
+        }
+        NSArray *exceptions = settings[(__bridge NSString *)kSCPropNetProxiesExceptionsList];
+        if (exceptions.count) [lines addObject:[@"no " stringByAppendingString:[exceptions componentsJoinedByString:@","]]];
         return strdup([lines componentsJoinedByString:@"\n"].UTF8String);
     }
 }

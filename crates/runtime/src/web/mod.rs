@@ -395,6 +395,178 @@ impl PrivateNetwork {
   }
 }
 
+// An HTTP proxy, with the Basic credentials of its URL.
+pub(crate) struct Proxy {
+  host: String,
+  port: u16,
+  auth: Option<String>,
+}
+
+// The proxy of a host: from `HTTPS_PROXY` or `HTTP_PROXY`, then `ALL_PROXY`, with the hosts of `NO_PROXY` that skip
+// it. Without these variables, the proxies of the system settings on macOS. Each new connection reads them, as the
+// settings can change. As in Chrome, loopback hosts never go through a proxy.
+pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
+  let variable = |names: &[&str]| {
+    names
+      .iter()
+      .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+  };
+  let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+  if matches!(host.as_str(), "localhost" | "::1")
+    || host.starts_with("127.")
+    || host.ends_with(".localhost")
+  {
+    return None;
+  }
+  let names = if secure {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+  } else {
+    ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+  };
+  let (mut value, mut bypass) = (variable(&names), variable(&["NO_PROXY", "no_proxy"]));
+  #[cfg(target_os = "macos")]
+  if value.is_none()
+    && variable(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]).is_none()
+  {
+    unsafe extern "C" {
+      fn omapp_system_proxies() -> *mut std::ffi::c_char;
+      fn omapp_native_free(text: *mut std::ffi::c_char);
+    }
+    // Lines of `https`, `http` and `no`, each with its value after a space.
+    let text = unsafe {
+      let text = omapp_system_proxies();
+      let lines = std::ffi::CStr::from_ptr(text)
+        .to_string_lossy()
+        .into_owned();
+      omapp_native_free(text);
+      lines
+    };
+    for (name, text) in text.lines().filter_map(|line| line.split_once(' ')) {
+      match name {
+        "no" => bypass = Some(text.to_owned()),
+        _ if (name == "https") == secure => value = Some(text.to_owned()),
+        _ => {}
+      }
+    }
+  }
+  let skipped = bypass.unwrap_or_default().split([',', ' ']).any(|entry| {
+    let entry = entry
+      .trim()
+      .trim_start_matches("*.")
+      .trim_start_matches('.');
+    let entry = (entry.rsplit_once(':'))
+      .filter(|(_, port)| port.parse::<u16>().is_ok())
+      .map_or(entry, |(name, _)| name);
+    entry == "*" || !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}")))
+  });
+  let value = value.filter(|_| !skipped)?;
+  let url = Url::parse(&if value.contains("://") {
+    value
+  } else {
+    format!("http://{value}")
+  })
+  .ok()
+  .filter(|url| url.scheme() == "http")?;
+  let text = |text: &str| {
+    percent_encoding::percent_decode_str(text)
+      .decode_utf8_lossy()
+      .into_owned()
+  };
+  Some(Proxy {
+    host: url.host_str()?.to_owned(),
+    port: url.port_or_known_default()?,
+    auth: (!url.username().is_empty()).then(|| {
+      STANDARD.encode(format!(
+        "{}:{}",
+        text(url.username()),
+        text(url.password().unwrap_or(""))
+      ))
+    }),
+  })
+}
+
+// A connection to `host` through the tunnel of an HTTP `CONNECT` request.
+pub(crate) async fn tunnel(
+  proxy: &Proxy,
+  host: &str,
+  port: u16,
+) -> std::io::Result<tokio::net::TcpStream> {
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  let mut stream = connect(&proxy.host, proxy.port, false).await?;
+  let auth = (proxy.auth.as_ref())
+    .map(|auth| format!("Proxy-Authorization: Basic {auth}\r\n"))
+    .unwrap_or_default();
+  let request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}\r\n");
+  stream.write_all(request.as_bytes()).await?;
+  // Read the head byte by byte, so no byte of the tunnel is read.
+  let mut head = Vec::new();
+  while !head.ends_with(b"\r\n\r\n") {
+    if head.len() > 8192 {
+      return Err(std::io::Error::other("The proxy answer is too long"));
+    }
+    head.push(stream.read_u8().await?);
+  }
+  let status = head.split(|byte| *byte == b' ').nth(1).unwrap_or_default();
+  if status != b"200" {
+    let status = String::from_utf8_lossy(status);
+    return Err(std::io::Error::other(format!(
+      "The proxy refused the connection with {status}"
+    )));
+  }
+  Ok(stream)
+}
+
+// A connection of the fetch client. A request to a proxy that is not a tunnel sends the absolute URL.
+pub(crate) struct Stream(hyper_util::rt::TokioIo<tokio::net::TcpStream>, bool);
+
+impl hyper::rt::Read for Stream {
+  fn poll_read(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+    buf: hyper::rt::ReadBufCursor<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    std::pin::Pin::new(&mut self.0).poll_read(cx, buf)
+  }
+}
+
+impl hyper::rt::Write for Stream {
+  fn poll_write(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+    buf: &[u8],
+  ) -> std::task::Poll<std::io::Result<usize>> {
+    std::pin::Pin::new(&mut self.0).poll_write(cx, buf)
+  }
+  fn poll_flush(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    std::pin::Pin::new(&mut self.0).poll_flush(cx)
+  }
+  fn poll_shutdown(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+  ) -> std::task::Poll<std::io::Result<()>> {
+    std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
+  }
+  fn is_write_vectored(&self) -> bool {
+    self.0.is_write_vectored()
+  }
+  fn poll_write_vectored(
+    mut self: std::pin::Pin<&mut Self>,
+    cx: &mut std::task::Context<'_>,
+    bufs: &[std::io::IoSlice<'_>],
+  ) -> std::task::Poll<std::io::Result<usize>> {
+    std::pin::Pin::new(&mut self.0).poll_write_vectored(cx, bufs)
+  }
+}
+
+impl hyper_util::client::legacy::connect::Connection for Stream {
+  fn connected(&self) -> hyper_util::client::legacy::connect::Connected {
+    self.0.connected().proxy(self.1)
+  }
+}
+
 // Check every resolved address, including redirects. Permit private networks only on loopback ports bound by
 // this app.
 pub(crate) async fn connect(
@@ -498,7 +670,7 @@ type Agent = Client<
 struct Connector(bool);
 
 impl tower_service::Service<hyper::Uri> for Connector {
-  type Response = hyper_util::rt::TokioIo<tokio::net::TcpStream>;
+  type Response = Stream;
   type Error = std::io::Error;
   type Future = std::pin::Pin<Box<dyn Future<Output = std::io::Result<Self::Response>> + Send>>;
 
@@ -517,15 +689,24 @@ impl tower_service::Service<hyper::Uri> for Connector {
         } else {
           80
         });
-      let connecting =
-        tokio::time::timeout(Duration::from_secs(30), connect(host, port, restricted));
-      let (stream, ()) = if uri.scheme_str() == Some("https") {
+      let https = uri.scheme_str() == Some("https");
+      // Warning: a page reaches private networks through a proxy, which resolves the host.
+      let proxy = proxy(https, host);
+      let proxied = proxy.is_some() && !https;
+      let connecting = tokio::time::timeout(Duration::from_secs(30), async {
+        match &proxy {
+          Some(proxy) if https => tunnel(proxy, host, port).await,
+          Some(proxy) => connect(&proxy.host, proxy.port, false).await,
+          None => connect(host, port, restricted).await,
+        }
+      });
+      let (stream, ()) = if https {
         tokio::join!(connecting, load_roots())
       } else {
         (connecting.await, ())
       };
       let stream = stream.map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
-      Ok(hyper_util::rt::TokioIo::new(stream))
+      Ok(Stream(hyper_util::rt::TokioIo::new(stream), proxied))
     })
   }
 }
@@ -776,6 +957,7 @@ impl State {
                             for (name, value) in &headers { request = request.header(name, value); }
                             let has = |name: &str| headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
                             if !has("accept") { request = request.header("accept", "*/*"); }
+                            if url.scheme() == "http" && let Some(auth) = proxy(false, url.host_str().unwrap_or("")).and_then(|proxy| proxy.auth) { request = request.header("proxy-authorization", format!("Basic {auth}")); }
                             if !has("accept-encoding") && !has("range") { request = request.header("accept-encoding", "gzip"); }
                             let streaming = upload_rx.is_some();
                             let parts = progress && !streaming && body.len() > 1 << 16;

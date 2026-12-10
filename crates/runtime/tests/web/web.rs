@@ -637,3 +637,85 @@ fn page_requests_send_the_user_agent_and_upload_progress() {
   };
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn fetch_and_websockets_go_through_the_proxy_of_the_environment() {
+  use std::io::{BufRead, BufReader, Write};
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let address = listener.local_addr().unwrap();
+  let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let heads = seen.clone();
+  std::thread::spawn(move || {
+    for socket in listener.incoming().flatten() {
+      let mut reader = BufReader::new(socket.try_clone().unwrap());
+      let mut head = String::new();
+      while reader.read_line(&mut head).is_ok_and(|read| read > 2) {}
+      heads.lock().unwrap().push(head.clone());
+      let mut socket = socket;
+      let _ = if head.starts_with("GET http://") {
+        socket
+          .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nvia proxy")
+      } else {
+        socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+      };
+    }
+  });
+  // SAFETY: the other tests of this binary reach only loopback hosts, which never use a proxy.
+  unsafe {
+    std::env::set_var("HTTP_PROXY", format!("http://user:pa%20ss@{address}"));
+    std::env::set_var("HTTPS_PROXY", format!("http://{address}"));
+    std::env::set_var("NO_PROXY", "skipped.invalid");
+  }
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  engine
+    .eval(
+      r#"globalThis.testResult = 'pending';
+      (async () => {
+        const text = await (await fetch('http://proxied.invalid/path?q=1')).text();
+        if (text !== 'via proxy') throw Error('HTTP through the proxy: ' + text);
+        if (await fetch('https://proxied.invalid/').then(() => true, () => false)) throw Error('a refused tunnel');
+        if (await fetch('http://skipped.invalid/').then(() => true, () => false)) throw Error('NO_PROXY');
+        await new Promise(resolve => { const socket = new WebSocket('ws://proxied.invalid:81/'); socket.onclose = resolve; });
+      })().then(() => { testResult = 'ok'; }, error => { testResult = String(error); });"#,
+      "test",
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(30);
+  let result = loop {
+    engine.tick().unwrap();
+    let result = engine.eval("testResult", "test").unwrap();
+    if result != "pending" || Instant::now() > deadline {
+      break result;
+    }
+    std::thread::sleep(Duration::from_millis(1));
+  };
+  unsafe {
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"] {
+      std::env::remove_var(name);
+    }
+  }
+  assert_eq!(result, "ok");
+  let heads = seen.lock().unwrap().join("|");
+  assert!(
+    heads.contains("GET http://proxied.invalid/path?q=1 HTTP/1.1"),
+    "{heads}"
+  );
+  assert!(
+    heads.contains("proxy-authorization: Basic dXNlcjpwYSBzcw=="),
+    "{heads}"
+  );
+  assert!(
+    heads.contains("CONNECT proxied.invalid:443 HTTP/1.1"),
+    "{heads}"
+  );
+  assert!(
+    heads.contains("CONNECT proxied.invalid:81 HTTP/1.1"),
+    "{heads}"
+  );
+  assert!(!heads.contains("skipped"), "{heads}");
+}

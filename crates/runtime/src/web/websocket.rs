@@ -251,7 +251,10 @@ impl State {
             let port = url
               .port_or_known_default()
               .context("Missing WebSocket port")?;
-            let stream = crate::web::connect(host, port, !role.has_node_apis()).await?;
+            let stream = match crate::web::proxy(url.scheme() == "wss", host) {
+              Some(proxy) => crate::web::tunnel(&proxy, host, port).await?,
+              None => crate::web::connect(host, port, !role.has_node_apis()).await?,
+            };
             let stream: Box<dyn Io> = if url.scheme() == "wss" {
               let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())?;
               crate::web::load_roots().await;
