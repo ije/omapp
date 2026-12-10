@@ -102,6 +102,8 @@ const OPERATIONS: &[Group] = operations! {
     "openExternal" => "shell.openExternal", Native, Ignore, Native;
     "openPath" => "shell.openPath", Native, Reject, Native;
     "showItemInFolder" => "shell.showItemInFolder", Native, Throw, Native;
+    "trashItem" => "shell.trash", Native, Reject, Reject;
+    "beep" => "shell.beep", Native, Ignore, Ignore;
   }
   "dialog" {
     "showOpenDialog" => "dialog.open", Native, Reject, Native;

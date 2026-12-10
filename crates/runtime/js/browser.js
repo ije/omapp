@@ -438,6 +438,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
     async openPath(path) { return native('shell.openPath', String(path)) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
+    async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },
+    beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
   });
   if (preload) return { clipboard, shell };
   const options = args => args.length > 1 ? args[1] : args[0] ?? {};

@@ -320,8 +320,20 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
         .is_some_and(|items| items.values().all(Value::is_string)),
       "Expected clipboard data"
     ),
+    // As in Electron, any scheme goes to the system, but not local files or script URLs.
+    "shell.openExternal" => ensure!(
+      arguments
+        .as_str()
+        .and_then(|url| url::Url::parse(url).ok())
+        .is_some_and(|url| !matches!(
+          url.scheme(),
+          "file" | "javascript" | "vbscript" | "data" | "blob" | "about"
+        )),
+      "Unsupported external URL scheme"
+    ),
+    "shell.beep" => {}
     "clipboard.read"
-    | "shell.openExternal"
+    | "shell.trash"
     | "shell.openPath"
     | "shell.showItemInFolder"
     | "safeStorage.encrypt"
@@ -522,4 +534,24 @@ pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32
     .and_then(|size| tiny_skia::Pixmap::from_vec(image.into_raw(), size))
     .context("Cannot read the image")?;
   Ok((encode_png(&image)?, width, height))
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn external_urls_skip_local_and_script_schemes() {
+    for url in [
+      "file:///etc/hosts",
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "not a url",
+    ] {
+      let error = super::native_call("shell.openExternal", &serde_json::json!(url)).unwrap_err();
+      assert_eq!(
+        error.to_string(),
+        "Unsupported external URL scheme",
+        "{url}"
+      );
+    }
+  }
 }

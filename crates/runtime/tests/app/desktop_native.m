@@ -91,6 +91,12 @@ int main(int argc, const char *argv[]) {
             if (view.superview || native("tray.bounds", "{\"id\":1}")) return 39;
             return 0;
         }
+        NSString *trash = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [@"x" writeToFile:trash atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSData *trashJSON = [NSJSONSerialization dataWithJSONObject:trash options:NSJSONWritingFragmentsAllowed error:nil];
+        native("shell.trash", [[NSString alloc] initWithData:trashJSON encoding:NSUTF8StringEncoding].UTF8String);
+        if ([NSFileManager.defaultManager fileExistsAtPath:trash]) return 41;
+        [NSFileManager.defaultManager removeItemAtURL:[[NSFileManager.defaultManager URLForDirectory:NSTrashDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:nil] URLByAppendingPathComponent:trash.lastPathComponent] error:nil];
         native("theme.set", "\"dark\"");
         NSDictionary *theme = native("theme.get", "null");
         for (NSString *key in theme) if (![key isEqual:@"themeSource"] && CFGetTypeID((__bridge CFTypeRef)theme[key]) != CFBooleanGetTypeID()) return 27;

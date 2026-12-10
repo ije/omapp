@@ -710,9 +710,12 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     } else if ([op isEqualToString:@"clipboard.clear"]) [[NSPasteboard generalPasteboard] clearContents];
     else if ([op isEqualToString:@"shell.openExternal"]) {
         NSURL *url = [NSURL URLWithString:args];
-        if (!url || ![@[@"http", @"https", @"mailto", @"tel"] containsObject:url.scheme.lowercaseString]) return strdup("{\"error\":\"Unsupported external URL scheme\"}");
+        if (!url) return strdup("{\"error\":\"Unsupported external URL scheme\"}");
         result = @([[NSWorkspace sharedWorkspace] openURL:url]);
-    } else if ([op isEqualToString:@"shell.openPath"]) result = @([[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:args]]);
+    } else if ([op isEqualToString:@"shell.trash"]) {
+        NSError *error;
+        if (![[NSFileManager defaultManager] trashItemAtURL:[NSURL fileURLWithPath:args] resultingItemURL:nil error:&error]) return strdup(OmappJSON(@{ @"error": error.localizedDescription ?: @"Cannot move the item to the trash" }).UTF8String);
+    } else if ([op isEqualToString:@"shell.beep"]) NSBeep(); else if ([op isEqualToString:@"shell.openPath"]) result = @([[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:args]]);
     else if ([op isEqualToString:@"shell.showItemInFolder"]) {
         NSURL *url = [NSURL fileURLWithPath:args];
         if (!url) return strdup("{\"error\":\"Expected a file path\"}");

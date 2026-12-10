@@ -325,12 +325,7 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       clipboard::write(items.collect::<Result<_>>()?);
       Json::Null
     }
-    "shell.openExternal" => {
-      let url = url::Url::parse(text())
-        .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https" | "mailto" | "tel"));
-      open_uri(url.context("Unsupported external URL scheme")?.as_str()).into()
-    }
+    "shell.openExternal" => open_uri(text()).into(),
     "shell.openPath" => (Path::new(text()).exists() && xdg_open(text())).into(),
     "shell.showItemInFolder" => {
       let uri = file_uri(text())?;
