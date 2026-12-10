@@ -468,3 +468,84 @@ setTimeout(async () => {
     assert!(!dylib.exists());
   }
 }
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
+fn refuses_aot_images_that_do_not_fit() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"AotFit","features":[]}"#,
+  )
+  .unwrap();
+  fs::write(
+    root.join("main.js"),
+    "console.log('fit-ok'); process.exit(0);",
+  )
+  .unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .current_dir(root)
+    .args(["build", "main.js", "--aot"])
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  let app = root.join("dist/AotFit.app/Contents");
+  let executable = root.join("dist/AotFit");
+  let dylib = app.join("Resources/app.dylib");
+  let jsc = app.join("Frameworks/libJavaScriptCore.dylib");
+  let expect = |message: &str| {
+    let output = run(&executable);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if message.is_empty() {
+      assert!(
+        String::from_utf8_lossy(&output.stdout).contains("fit-ok"),
+        "{stderr}"
+      );
+    } else {
+      assert!(
+        !output.status.success() && stderr.contains(message),
+        "{stderr}"
+      );
+    }
+  };
+  expect("");
+
+  let image = fs::read(&dylib).unwrap();
+  // Bytes changed in place need a new signature, or macOS kills the process that loads them.
+  let replace = |bytes: &[u8]| {
+    fs::write(&dylib, bytes).unwrap();
+    let signed = Command::new("codesign")
+      .args(["--force", "--sign", "-"])
+      .arg(&dylib)
+      .output()
+      .unwrap();
+    assert!(signed.status.success());
+  };
+  let runtime = omapp_runtime::jsc::RUNTIME_SCRIPTS.as_bytes();
+  let at = image
+    .windows(runtime.len())
+    .position(|bytes| bytes == runtime)
+    .unwrap();
+  let mut other = image.clone();
+  other[at..at + runtime.len()].fill(b'0');
+  replace(&other);
+  expect("app.dylib was built for another runtime");
+
+  replace(&image);
+  expect("");
+
+  let aot = std::path::PathBuf::from(std::env::var_os("OMAPP_JSC_LIBRARY").unwrap());
+  let saved = fs::read(&jsc).unwrap();
+  fs::copy(aot.with_file_name("libJavaScriptCore.dylib"), &jsc).unwrap();
+  expect("app.dylib needs the JavaScriptCore of its build");
+  fs::write(&jsc, saved).unwrap();
+
+  fs::remove_file(&dylib).unwrap();
+  expect("Missing AOT image");
+}
