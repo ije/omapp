@@ -298,6 +298,42 @@ fn positioned_boxes_that_leave_a_paragraph_give_back_its_height() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn normal_line_heights_round_in_css_pixels_like_chrome() {
+  let (text, rects) = picture_rects(
+    "normal.html",
+    "<body style='margin:0'><style>.w{width:300px}</style>\
+     <div class=w style='font:16px Arial'><p id=a style='margin:0'><span id=as>Xg</span></p></div>\
+     <div class=w style='font:20px Arial'><p id=b style='margin:0'><span id=bs>Xg</span></p></div>\
+     <div class=w style='font:20px Helvetica'><p id=c style='margin:0'><span id=cs>Xg</span></p></div>\
+     <div class=w style='font:13px Verdana'><p id=d style='margin:0'><span id=ds>Xg</span></p></div>\
+     <div class=w style='font:20px Georgia'><p id=e style='margin:0'><span id=es>Xg</span></p></div>\
+     <div class=w style='font:16px/18px Arial'><p id=f style='margin:0'>A<span id=fs style='font-size:20px'>Xg</span></p></div></body>",
+  );
+  // Chrome's heights, and the top of the span in its box.
+  for (id, [y, height]) in [
+    ("a", [0., 18.]),
+    ("as", [0., 17.]),
+    ("b", [0., 23.]),
+    ("bs", [0., 22.]),
+    ("c", [0., 23.]),
+    ("cs", [0., 23.]),
+    ("d", [0., 16.]),
+    ("ds", [0., 16.]),
+    ("e", [0., 22.]),
+    ("es", [0., 22.]),
+    ("f", [0., 20.]),
+    ("fs", [-2., 22.]),
+  ] {
+    let at: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
+    assert!(
+      at[1] == y && at[3] == height,
+      "{id} at y {y} with height {height}, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_fields_and_ranges_size_and_draw_like_chrome() {
   run_hidden(
     r#"
@@ -309,9 +345,9 @@ fn text_fields_and_ranges_size_and_draw_like_chrome() {
         if (short !== normal || tall !== 41) fail(`input line heights: ${short} ${tall}, normal ${normal}`);
         if (wrapped !== 30) fail('a textarea sized by its content grows for wrapped lines: ' + wrapped);
         const fine = await height('l3');
-        if (await run('devicePixelRatio') === 2 && Math.abs(fine - 16.6) > 0.05) fail('line heights compare in device pixels: ' + fine);
+        if (fine !== 18) fail('a line height not above the font size takes the normal one: ' + fine);
         const markers = await run("['m1', 'm2', 'm3'].map(id => document.getElementById(id).getBoundingClientRect().height).join()");
-        if (markers !== '22.5,40,30') fail('disclosure markers keep their line height: ' + markers);
+        if (markers !== '23,40,30') fail('disclosure markers keep their line height: ' + markers);
         const shot = async id => [...(await win.webContents.capturePage(JSON.parse(await run(`(r => JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height }))(document.getElementById('${id}').getBoundingClientRect())`)))).toBitmap()].join();
         if (await shot('u1') !== await shot('u2') || await run("document.getElementById('u1').value") !== 'abc') fail('text-transform draws the field text only');
         const track = await pixel(100, 8), edge = await pixel(50, 20);
@@ -462,9 +498,9 @@ fn paragraphs_with_inline_boxes_shrink_to_fit_like_chrome() {
   );
   for (id, rect) in [
     ("p0", [0., 0., 200., 54.]),
-    ("p1", [0., 0., 200., 57.]),
+    ("p1", [0., 0., 200., 56.]),
     ("p2", [-10., 0., 50., 54.]),
-    ("p3", [0., 0., 30., 55.5]),
+    ("p3", [0., 0., 30., 55.]),
   ] {
     let at = rects[id].split(',').map(|v| v.parse::<f32>().unwrap());
     assert!(
@@ -486,9 +522,9 @@ fn mixed_text_balances_across_grid_item_columns_like_chrome() {
      <p style='white-space:pre;column-gap:12px;widows:1;orphans:1'>word 0\n<span style='text-emphasis:dot'>word 1</span>\n<span style='font-size:23px'>word 2</span>\n<span id=hard style='font-size:25px'>word 3</span>\nword 4\n<span style='text-emphasis:dot'>word 5</span>\nword 6</p></div>",
   );
   for (id, expected) in [
-    ("mixed", [0., 0., 220., 48.]),
-    ("last", [172.04, 20.5, 39.04, 20.5]),
-    ("marked", [0., 48., 220., 55.5]),
+    ("mixed", [0., 0., 220., 49.]),
+    ("last", [172.04, 21., 39.04, 21.]),
+    ("marked", [0., 49., 220., 56.]),
   ] {
     let rect = rects[id].split(',').map(|n| n.parse::<f32>().unwrap());
     assert!(
@@ -505,7 +541,7 @@ fn line_break_rects_use_the_first_fragment_of_a_paragraph_in_columns() {
   run_hidden(
     r#"await load('columns.html');
        const result = await run(`(() => {
-         for (const [id,x,y] of [['first',138.7,20.5],['empty',260.47,.5],['last',148.47,20.5]]) {
+         for (const [id,x,y] of [['first',138.7,21],['empty',260.47,1],['last',148.47,21]]) {
            const e = document.getElementById(id), range = document.createRange();
            range.selectNode(e);
            for (const r of [e.getBoundingClientRect(),range.getBoundingClientRect()]) {
@@ -556,7 +592,7 @@ fn middle_boxes_and_preserved_inline_text_keep_lines_like_chrome() {
   for (id, [y, height]) in [
     ("p0", [0., 24.]),
     ("p1", [0., 28.]),
-    ("k0", [3.31, 20.]),
+    ("k0", [2.82, 20.]),
     ("k1", [2., 20.]),
     ("c0", [0., 24.]),
     ("c1", [0., 24.]),
@@ -807,12 +843,12 @@ fn percent_widths_of_inline_boxes_take_the_line_like_chrome() {
     ("center", "100,60,200,20"),
     ("right", "290,90,100,20"),
     ("limit", "0,120,200,20"),
-    ("input", "0,150.75,300,20"),
-    ("label", "0,180.75,400,20"),
+    ("input", "0,150.5,300,20"),
+    ("label", "0,180.5,400,20"),
     ("text", "26.46,210,200,20"),
     ("image", "0,240,400,20"),
     ("wide", "0,270,480,20"),
-    ("grow", "0,300.75,300,20"),
+    ("grow", "0,300.5,300,20"),
     ("stretch", "3,330,394,20"),
     ("tall", "0,360,7,15"),
     ("nested", "0,360,7,7.5"),
@@ -923,7 +959,7 @@ fn grid_items_measure_subgrids_flex_lines_and_mixed_fonts_like_chrome() {
     ("c0", 60.59),
     ("c1", 52.39),
     ("c2", 62.5),
-    ("c3", 27.5),
+    ("c3", 27.),
   ] {
     assert!(
       (height(id) - value).abs() < 0.05,
@@ -940,7 +976,7 @@ fn font_size_animations_resize_em_boxes_like_chrome() {
         await load('grow.html');
         await win.webContents.capturePage();
         const sizes = JSON.parse(await run(`JSON.stringify(['a', 'b'].map(id => document.getElementById(id).getBoundingClientRect().height))`));
-        if (sizes[0] !== 30 || sizes[1] !== 17.5) fail('sizes: ' + sizes);
+        if (sizes[0] !== 30 || sizes[1] !== 17) fail('sizes: ' + sizes);
         "#,
     &[(
       "grow.html",
@@ -1022,7 +1058,7 @@ fn lines_grow_around_inline_fonts_and_tabs_reach_their_stops_like_chrome() {
          <div class=w><p>text <span id=v1 style='vertical-align:text-top;font-size:10px'>tt</span> text</p></div></body>",
   );
   for (id, rect) in [
-    ("br0", [25.79, 0.5, 0., 18.5]),
+    ("br0", [25.79, 1., 0., 18.]),
     ("g0", [0., 0., 300., 20.59]),
     ("h0", [0., 0., 300., 30.]),
     ("e0", [0., 0., 300., 28.]),
@@ -1090,7 +1126,7 @@ fn form_controls_keep_their_rows_floats_and_lines_like_chrome() {
          <div style='display:grid;grid-template-columns:100px;align-items:start'><div id=gi><img src='PICTURE' style='vertical-align:top;width:60px;height:40px'></div></div></div></body>",
   );
   assert!(
-    rects["fb"].ends_with(",27.5"),
+    rects["fb"].ends_with(",27"),
     "button padding sets the height, as in Chrome: {text}"
   );
   assert!(
@@ -1098,11 +1134,11 @@ fn form_controls_keep_their_rows_floats_and_lines_like_chrome() {
     "a top-aligned image keeps no strut below it, as in Chrome: {text}"
   );
   for (id, rect) in [
-    ("l0", "24,2.5,39.15,18.5"),
+    ("l0", "24,3,39.15,18"),
     ("t0", "0,24,214,62"),
-    ("r0", "0,111.5,200,16"),
+    ("r0", "0,111,200,16"),
     ("g0", "0,186,200,48"),
-    ("i0", "0,212.5,200,21.5"),
+    ("i0", "0,212,200,21"),
     ("f0", "0,234,400,44"),
     ("p0", "0,278,100,10"),
     ("ra", "0,288,120,60"),
@@ -1239,9 +1275,9 @@ fn floats_follow_their_source_line_and_the_height_of_its_atoms_like_chrome() {
   assert_eq!(
     rows,
     [
-      "0,1 0,21 0,40 48,41 48,61 0,81 0,101",
-      "0,0 48,0 68,1 0,46 0,66 0,86",
-      "48,1 0,0 87,1 48,21 0,41 0,61",
+      "0,0 0,20 0,40 48,40 48,60 0,80 0,100",
+      "0,0 48,0 68,0 0,45 0,65 0,85",
+      "48,0 0,0 87,0 48,20 0,40 0,60",
     ]
   );
 }
@@ -1399,10 +1435,10 @@ fn blocks_with_margins_beside_a_float_wrap_their_lines_like_chrome() {
   assert_eq!(
     rows,
     [
-      "50,1 50,16 50,32 60",
-      "50,1 50,16 50,32 60",
-      "50,21 50,36 50,52 87",
-      "50,31 0,46 61",
+      "50,0 50,16 50,31 60",
+      "50,0 50,16 50,31 60",
+      "50,20 50,36 50,51 87",
+      "50,30 0,46 61",
     ],
     "as in Chrome: {text}"
   );
@@ -1518,10 +1554,7 @@ fn empty_inline_pseudo_elements_make_no_line() {
              <p class=q id=p></p><p class=q></p><div>text<i class=q id=i></i></div><div><b class=q id=b>text</b></div><table><tr><td id=t class=q style='width:calc(1 / 2 * 100%)'><td></table></body>",
     )],
   );
-  assert!(
-    text.contains("EMPTY 10/0,10.5/18.5,30.5/18.5,50/0\n"),
-    "{text}"
-  );
+  assert!(text.contains("EMPTY 10/0,11/18,31/18,50/0\n"), "{text}");
 }
 
 #[test]
@@ -1615,13 +1648,13 @@ fn hyphens_indents_last_lines_and_mixed_directions_lay_out_like_chrome() {
       .map(|value| value.parse().unwrap())
       .collect()
   };
-  assert_eq!(at("a")[3], 40.5, "two rows: {text}");
+  assert_eq!(at("a")[3], 41., "two rows: {text}");
   assert!(
     at("a")[2] < 100.,
     "the first row and its hyphen fit: {text}"
   );
   assert!(at("b")[3] < 30. && at("b")[2] > 100., "one row: {text}");
-  assert_eq!(at("c")[3], 60.5, "a row for each syllable: {text}");
+  assert_eq!(at("c")[3], 61., "a row for each syllable: {text}");
   let right = |id| at(id)[0] + at(id)[2];
   assert!((right("d") - 300.).abs() < 1., "{text}");
   assert!((right("e") - 300.).abs() < 1., "{text}");

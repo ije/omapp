@@ -185,6 +185,12 @@ pub(crate) type Raster<B> = (Rect<i32>, Size<i32>, B);
 // Larger glyphs raster at a smaller scale.
 pub(crate) const MAX_GLYPH_SIDE: i32 = 2048;
 
+/// The pixel ratio that line metrics and half leadings round at. Chrome on macOS lays out in CSS pixels, and in
+/// device pixels on other platforms.
+pub fn line_ratio(scale: f32) -> f32 {
+  if cfg!(target_os = "macos") { 1. } else { scale }
+}
+
 /// In em units. `descent` is negative.
 #[derive(Clone, Copy)]
 pub struct FaceMetrics {
@@ -406,6 +412,7 @@ impl Fonts {
   }
 
   pub fn baseline(&self, font: FontId, size: Pixels, line_height: Pixels, scale: f32) -> Pixels {
+    let scale = line_ratio(scale);
     let [ascent, descent, _] = self.line_metrics(font, size * scale);
     (((line_height * scale - ascent - descent) / 2.).floor() + ascent) / scale
   }
@@ -944,9 +951,10 @@ mod tests {
         .iter()
         .any(|(kept, id)| Rc::ptr_eq(&kept.family, &regular.family) && *id == plain)
     );
-    // The baseline snaps to device pixels at the scale.
+    // The baseline snaps to the pixels that lines round at.
     let baseline = text.baseline(plain, px(16.), px(20.), 2.);
-    assert!(baseline > px(10.) && baseline < px(20.) && (baseline.0 * 2.).fract() == 0.);
+    let ratio = line_ratio(2.);
+    assert!(baseline > px(10.) && baseline < px(20.) && (baseline.0 * ratio).fract() == 0.);
   }
 
   #[test]

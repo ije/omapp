@@ -32,6 +32,8 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     view,
     ..
   } = *reader;
+  // Marker metrics round at the pixels of lines.
+  let pixel_ratio = renderer::line_ratio(pixel_ratio);
   let Frame {
     padding, borders, ..
   } = *fr;
@@ -426,7 +428,7 @@ pub(super) fn disclosure(
   rtl: bool,
   id: usize,
 ) -> renderer::Node {
-  let (text, pixel_ratio) = (reader.text, reader.pixel_ratio);
+  let (text, pixel_ratio) = (reader.text, renderer::line_ratio(reader.pixel_ratio));
   let [ascent, descent, _] = text
     .line_metrics(face, px(size * pixel_ratio))
     .map(f32::from);

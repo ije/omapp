@@ -53,12 +53,13 @@ pub(crate) fn pseudo_lengths(
       style::LineHeight::Fixed(height) => height,
       style::LineHeight::Scale(scale) => scale * size,
       style::LineHeight::Normal => {
+        let ratio = renderer::line_ratio(pixel_ratio);
         text
-          .line_metrics(face, px(size * pixel_ratio))
+          .line_metrics(face, px(size * ratio))
           .into_iter()
           .map(f32::from)
           .sum::<f32>()
-          / pixel_ratio
+          / ratio
       }
     },
     absolute: units.font.absolute,
@@ -441,12 +442,13 @@ pub(crate) fn option_row(
   text: &renderer::TextSystem,
   pixel_ratio: f32,
 ) -> f32 {
+  let ratio = renderer::line_ratio(pixel_ratio);
   let normal = text
-    .line_metrics(text.face(face), px(em * pixel_ratio))
+    .line_metrics(text.face(face), px(em * ratio))
     .map(f32::from)
     .iter()
     .sum::<f32>()
-    / pixel_ratio;
+    / ratio;
   (normal.max(1.2 * em) * 64.).round() / 64. + 1.
 }
 
@@ -502,7 +504,7 @@ pub(crate) fn widest_option(
 }
 
 /// The line height of a field. Like Chrome, a single-line field whose `line-height` is not above its font size, in
-/// device pixels, takes the normal line height.
+/// the pixels of lines, takes the normal line height.
 pub(crate) fn field_line(
   node: &crate::dom::Node,
   style: &css::properties::Style,
@@ -510,21 +512,16 @@ pub(crate) fn field_line(
   text: &renderer::TextSystem,
   pixel_ratio: f32,
 ) -> f32 {
-  let pixel_ratio = pixel_ratio.max(1.);
-  if node.tag == "textarea"
-    || (units.font.lh * pixel_ratio).floor() > (units.font.em * pixel_ratio).round()
-  {
+  let ratio = renderer::line_ratio(pixel_ratio.max(1.));
+  if node.tag == "textarea" || (units.font.lh * ratio).floor() > (units.font.em * ratio).round() {
     return units.font.lh;
   }
   text
-    .line_metrics(
-      text.face(&style::font(style)),
-      px(units.font.em * pixel_ratio),
-    )
+    .line_metrics(text.face(&style::font(style)), px(units.font.em * ratio))
     .into_iter()
     .map(f32::from)
     .sum::<f32>()
-    / pixel_ratio
+    / ratio
 }
 
 /// The natural content size of a file input with the box of its button: the button and label, or 34 digits.

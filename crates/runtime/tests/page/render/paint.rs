@@ -803,8 +803,8 @@ fn faded_inline_text_stays_in_its_lines() {
   );
   for (id, expected) in [
     ("p", "0,0,300,90"),
-    ("c", "0,3.5,281.2,53"),
-    ("b", "56.7,2,60,20"),
+    ("c", "0,3,281.2,53"),
+    ("b", "56.7,1,60,20"),
   ] {
     let at: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
     let want: Vec<f32> = expected.split(',').map(|v| v.parse().unwrap()).collect();
@@ -823,9 +823,9 @@ fn faded_inline_boxes_with_backgrounds_draw_as_groups_in_their_lines() {
         await load('group.html');
         await win.webContents.capturePage();
         const rect = await run("(r => [r.x, r.y].map(Math.round).join())(document.getElementById('g').getBoundingClientRect())");
-        if (rect !== '18,4') fail('the box left its line: ' + rect);
+        if (rect !== '18,3') fail('the box left its line: ' + rect);
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
-        const back = await pixel(21, 26);
+        const back = await pixel(21, 25);
         if (!/^12[78],12[78],255$/.test(back)) fail('the background is not half faded: ' + back);
         "#,
     &[(

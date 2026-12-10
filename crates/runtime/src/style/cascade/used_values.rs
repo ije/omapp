@@ -240,11 +240,11 @@ impl NodePass<'_> {
         cap,
         ic,
         lh: text
-          .line_metrics(*id, renderer::px(em * scale))
+          .line_metrics(*id, renderer::px(em * renderer::line_ratio(scale)))
           .into_iter()
           .map(f32::from)
           .sum::<f32>()
-          / scale,
+          / renderer::line_ratio(scale),
       };
     }
     let ratio = ((native_theme >> 16) as f32).max(100.) / 100.;

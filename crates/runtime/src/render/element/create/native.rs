@@ -217,11 +217,12 @@ pub(super) fn native_control(
         && style.get(Prop::HEIGHT).is_none_or(|value| value == "auto")
       {
         let face = text.face(&parsed.face);
+        let ratio = renderer::line_ratio(pixel_ratio);
         let [ascent, descent, _] = text
-          .line_metrics(face, px(units.font.em * pixel_ratio))
+          .line_metrics(face, px(units.font.em * ratio))
           .map(f32::from);
         let height = px(
-          (ascent + descent) / pixel_ratio
+          (ascent + descent) / ratio
             + 2. * units.font.zoom
             + padding[0]
             + padding[2]

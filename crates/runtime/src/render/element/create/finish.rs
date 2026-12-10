@@ -457,16 +457,17 @@ pub(super) fn finish(
       .flatten(),
     leading: (display == Display::Inline && !node.tag.starts_with('#')).then(|| {
       let face = text.face(&parsed.face);
+      let ratio = renderer::line_ratio(pixel_ratio);
       let [ascent, descent, _] = text
-        .line_metrics(face, px(units.font.em * pixel_ratio))
+        .line_metrics(face, px(units.font.em * ratio))
         .map(f32::from);
-      let line = units.font.lh * pixel_ratio;
+      let line = units.font.lh * ratio;
       let above = ((line - ascent - descent) / 2.).floor();
       let edges = padding[0] + padding[2] + borders[0] + borders[2];
       [
         units.font.lh + edges,
-        above / pixel_ratio,
-        (line - above - ascent - descent) / pixel_ratio,
+        above / ratio,
+        (line - above - ascent - descent) / ratio,
       ]
     }),
     parts: if style::table_box(style::role(styles, id)) {

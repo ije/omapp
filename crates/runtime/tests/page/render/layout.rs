@@ -107,7 +107,7 @@ fn text_between_atoms_accumulates_at_layout_precision() {
         const box = i => row.children[i].getBoundingClientRect();
         return [box(79).left, box(79).top - box(78).top].join();
       })()`);
-      if (tops !== '8,15.09375') fail('row break ' + tops);
+      if (tops !== '8,15.59375') fail('row break ' + tops);
     "#,
     &[(
       "page.html",
@@ -1225,11 +1225,11 @@ fn replaced_boxes_and_controls_avoid_floats_like_chrome() {
     ("c", "0,0,74,20"),
     ("c1", "40,0,34,14"),
     ("d", "0,3,90,20"),
-    ("d1", "40,3,50,15.5"),
-    ("e", "40,0,30,15.5"),
+    ("d1", "40,3,50,15"),
+    ("e", "40,0,30,15"),
     ("f", "0,20,50,10"),
     ("g", "40,0,30,14"),
-    ("calc", "0,0,400,40.7"),
+    ("calc", "0,0,400,41.2"),
     ("calcImg", "40,0,20,30"),
   ];
   for (id, want) in chrome {
@@ -1304,7 +1304,7 @@ fn boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_
     ("f", "140,0,60,20"),
     ("g", "216.5,0,83.5,19"),
     ("h", "220,0,50,10"),
-    ("i", "153,0,147,21.5"),
+    ("i", "153,0,147,21"),
     ("j", "121.25,0,57.5,19"),
     ("k", "-100,20,400,10"),
   ];
@@ -1389,7 +1389,7 @@ fn content_keyword_widths_keep_their_flex_controls_and_percentages_like_chrome()
   let chrome = [
     "0,0,200,40",
     "0,0,200,40",
-    "0,0,183,37",
+    "0,0,183,36",
     "0,0,70,20",
     "0,0,77.59,29.55",
     "1,8.55,75.59,20",
@@ -2703,11 +2703,11 @@ fn top_and_bottom_boxes_and_hanging_spaces_align_like_chrome() {
   for (id, [x, y]) in [
     ("m0", [0., 0.]),
     ("m1", [30.23, 0.]),
-    ("m2", [95.58, 31.5]),
-    ("f0", [20., 31.5]),
-    ("f1", [40., 31.5]),
-    ("f2", [40., 9.5]),
-    ("f3", [24.45, 49.5]),
+    ("m2", [95.58, 31.]),
+    ("f0", [20., 31.]),
+    ("f1", [40., 31.]),
+    ("f2", [40., 9.]),
+    ("f3", [24.45, 49.]),
     ("h0", [5., 0.]),
     ("h1", [10., 0.]),
   ] {
@@ -2942,10 +2942,10 @@ fn pseudo_elements_size_and_place_like_chrome() {
       "{id}: {why}, as in Chrome: {text}"
     );
   }
-  assert_eq!(at("h1", 1), 18.5, "a block takes its own line: {text}");
+  assert_eq!(at("h1", 1), 18., "a block takes its own line: {text}");
   assert_eq!(
     [at("i1", 1), at("i1", 3)],
-    [0.5, 18.5],
+    [1., 18.],
     "a lowered box keeps the line of 20px: {text}"
   );
 }
@@ -3153,8 +3153,8 @@ fn blocks_without_a_table_cell_share_an_anonymous_cell() {
   assert_eq!(
     ["empty", "e", "filled", "a", "b"].map(|id| &*rects[id]),
     [
-      "45.37,17.5,0,2",
-      "45.37,17.5,0,0",
+      "45.37,17,0,2",
+      "45.37,17,0,0",
       "45.37,24,30,18",
       "45.37,24,20,11",
       "45.37,35,30,7",
@@ -4136,7 +4136,7 @@ fn floats_give_their_block_no_baseline_after_new_content() {
         await win.webContents.capturePage();
         // Like Chrome, an inline-block with only a float sits on its bottom edge.
         const y = await run("document.getElementById('x').getBoundingClientRect().y");
-        if (y !== 51.5) fail('the text after the inline-block is at ' + y + ' instead of 51.5');
+        if (y !== 52) fail('the text after the inline-block is at ' + y + ' instead of 52');
         "#,
     &[(
       "float.html",
@@ -4338,7 +4338,7 @@ fn tables_lay_out_in_the_renderer_like_chrome() {
     ("m1", "2,2,196,22"),
     ("m2", "200,2,102.21,22"),
     ("m3", "304.21,2,93.79,22"),
-    ("v", "3,35.5,25.78,18.5"),
+    ("v", "3,36,25.78,18"),
   ];
   for (id, rect) in expected {
     assert_eq!(rects[id], rect, "{id}: {text}");
@@ -4414,8 +4414,8 @@ fn table_cells_on_a_baseline_move_their_content_like_chrome() {
   // Chrome's tops and heights.
   let expected = [
     ("a", 4., 84.),
-    ("b", 25.5, 16.),
-    ("c", 25.5, 16.),
+    ("b", 25., 16.),
+    ("c", 25., 16.),
     ("d", 92., 115.59),
     ("e", 112., 16.),
     ("f", 92., 88.),
@@ -4582,7 +4582,7 @@ fn inline_blocks_take_no_last_line_from_a_table() {
   // Chrome's numbers.
   assert_eq!(
     ["a", "b"].map(|id| &*rects[id]),
-    ["63.15,41,7.79,16", "63.15,1.5,7.79,16"],
+    ["63.15,41,7.79,16", "63.15,1,7.79,16"],
     "{text}"
   );
 }
@@ -4664,7 +4664,7 @@ fn ratios_of_content_boxes_add_padding_and_borders_like_chrome() {
     ("c", [0., 250., 200., 115.]),
     ("d", [0., 365., 330., 180.]),
     ("e", [0., 545., 110., 70.]),
-    ("f", [0., 619.4, 100., 63.8]),
+    ("f", [0., 619.89, 100., 63.78]),
   ];
   assert!(near(&rects, &expected), "{text}");
 }

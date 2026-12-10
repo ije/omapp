@@ -97,6 +97,7 @@ pub(super) fn pseudo_elements(
       false => style::pseudo_content(doc, id, pseudo, content),
     };
     let pseudo_units = pseudo_lengths(&units, style, pseudo, text, pixel_ratio);
+    let ratio = renderer::line_ratio(pixel_ratio);
     let face = style::font(pseudo);
     let own = pseudo.display().unwrap_or(Display::Inline);
     let mut decoration = renderer::node()
@@ -518,9 +519,9 @@ pub(super) fn pseudo_elements(
     let images = imaged.then(|| {
       let font = text.face(&face);
       let em = px(pseudo_units.font.em);
-      let [ascent, descent, _] = text.line_metrics(font, em * pixel_ratio).map(f32::from);
+      let [ascent, descent, _] = text.line_metrics(font, em * ratio).map(f32::from);
       let line = match own {
-        Display::Inline => (ascent + descent) / pixel_ratio,
+        Display::Inline => (ascent + descent) / ratio,
         _ => pseudo_units.font.lh,
       };
       let above = f32::from(text.baseline(font, em, px(line), pixel_ratio));
@@ -631,7 +632,7 @@ pub(super) fn pseudo_elements(
       let line = units.font;
       let [ascent, descent, _] = if own == Display::Inline {
         text
-          .line_metrics(text.face(&face), px(pseudo_units.font.em * pixel_ratio))
+          .line_metrics(text.face(&face), px(pseudo_units.font.em * ratio))
           .map(f32::from)
       } else {
         [0.; 3]
@@ -655,14 +656,12 @@ pub(super) fn pseudo_elements(
       let lift = match (align, height) {
         _ if decoration.style().align_self.is_some() => 0.,
         _ if centered => line.ex / 2. + (pseudo_margin[2] - pseudo_margin[0]) / 2.,
-        ("middle", _) if own == Display::Inline => {
-          line.ex / 2. - (ascent - descent) / pixel_ratio / 2.
-        }
+        ("middle", _) if own == Display::Inline => line.ex / 2. - (ascent - descent) / ratio / 2.,
         _ if !edge => 0.,
         ("text-top" | "text-bottom", _) => {
           let [above, below, _] = text
-            .line_metrics(text.face(&parsed.face), px(line.em * pixel_ratio))
-            .map(|value| f32::from(value) / pixel_ratio);
+            .line_metrics(text.face(&parsed.face), px(line.em * ratio))
+            .map(|value| f32::from(value) / ratio);
           match height {
             Some(height) if align == "text-top" => above - pseudo_margin[0] - height,
             _ => pseudo_margin[2] - below,
@@ -685,12 +684,12 @@ pub(super) fn pseudo_elements(
       // Like browsers, an inline box paints its content area, and its leading, padding and borders
       // hang outside its line.
       let [top, bottom] = if own == Display::Inline {
-        let leading = pseudo_units.font.lh * pixel_ratio - ascent - descent;
+        let leading = pseudo_units.font.lh * ratio - ascent - descent;
         let above = (leading / 2.).floor();
-        decoration = decoration.line_height(px((ascent + descent) / pixel_ratio));
+        decoration = decoration.line_height(px((ascent + descent) / ratio));
         [
-          above / pixel_ratio - pseudo_padding[0] - pseudo_borders[0],
-          (leading - above) / pixel_ratio - pseudo_padding[2] - pseudo_borders[2],
+          above / ratio - pseudo_padding[0] - pseudo_borders[0],
+          (leading - above) / ratio - pseudo_padding[2] - pseudo_borders[2],
         ]
       } else {
         [pseudo_margin[0], pseudo_margin[2]]

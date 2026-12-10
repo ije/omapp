@@ -130,8 +130,8 @@ pub(super) fn vertical_align(
     0.
   } else if matches!(align, "text-top" | "text-bottom") {
     let [ascent, descent, _] = text
-      .line_metrics(face, px(line.em * pixel_ratio))
-      .map(|value| f32::from(value) / pixel_ratio);
+      .line_metrics(face, px(line.em * renderer::line_ratio(pixel_ratio)))
+      .map(|value| f32::from(value) / renderer::line_ratio(pixel_ratio));
     // The inline box of a span is as tall as its line height.
     match el.style().size.height {
       renderer::Length::Px(height) if align == "text-top" => ascent - margin[0] - f32::from(height),

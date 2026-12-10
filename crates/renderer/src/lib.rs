@@ -43,7 +43,7 @@ pub use text::{
   Font, FontId, FontStyle, FontWeight, Glyph, GlyphId, Hyphen, Hyphenation, Indent, InlineEdges,
   Line, Paragraph, Part, SOFT_HYPHEN, SUBPIXEL_STEPS, SharedString, SizeAdjust, TextAlign,
   TextLine, TextOverrides, TextRun, TextStyle, TextSystem, TextWrap, WhiteSpace, WordBreak,
-  Wrapping, reorders, right_to_left, warm, widest_piece,
+  Wrapping, line_ratio, reorders, right_to_left, warm, widest_piece,
 };
 #[cfg(target_os = "macos")]
 pub use text::{fallback_file, font_files};

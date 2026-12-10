@@ -95,7 +95,10 @@ pub(crate) fn paint_caret(
     Rect::new(at, size(px(1.), line_height))
   } else {
     // The content area of the font, as in Chrome.
-    let (system, scale) = (window.text_system(), window.scale_factor());
+    let (system, scale) = (
+      window.text_system(),
+      renderer::line_ratio(window.scale_factor()),
+    );
     let [ascent, descent, _] = system
       .line_metrics(face, font_size * scale)
       .map(|value| value / scale);
@@ -989,7 +992,7 @@ fn inline_box(
     return Some((a, b, px(0.), layout.line_height()));
   };
   let system = window.text_system();
-  let scale = window.scale_factor();
+  let scale = renderer::line_ratio(window.scale_factor());
   let [ascent, descent, _] = system
     .line_metrics(system.face(&style::font(style)), px(units.font.em * scale))
     .map(|value| value / scale);

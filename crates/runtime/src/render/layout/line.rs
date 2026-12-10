@@ -19,10 +19,11 @@ fn inline(
   line: Option<f32>,
   scale: f32,
 ) -> [f32; 2] {
-  let [ascent, descent, gap] = system.line_metrics(font, size * scale).map(f32::from);
-  let line = line.unwrap_or(ascent + descent + gap);
+  let ratio = renderer::line_ratio(scale);
+  let [ascent, descent, gap] = system.line_metrics(font, size * ratio).map(f32::from);
+  let line = line.map_or(ascent + descent + gap, |line| line * ratio / scale);
   let above = ascent + ((line - ascent - descent) / 2.).floor();
-  [above, line - above]
+  [above, line - above].map(|value| value * scale / ratio)
 }
 
 impl<'a> RowMetrics<'a> {
@@ -110,17 +111,18 @@ impl<'a> RowMetrics<'a> {
       }
       // Like Chrome, glyphs count only inside their em box, and an emphasis mark is half the font size beyond them.
       if marked && let Some(run) = runs.get(run_ends.partition_point(|&end| end <= at)) {
-        let size = f32::from(run.font_size.unwrap_or(font_size)) * scale;
+        let ratio = renderer::line_ratio(scale);
+        let size = f32::from(run.font_size.unwrap_or(font_size)) * ratio;
         let em = system.metrics(glyph.font).em_ascent;
         let line = system.line_metrics(glyph.font, px(size)).map(f32::from);
         let edges = [line[0].min(size * em), line[1].min(size * (1. - em))];
         let kept = &mut marks;
         for side in 0..2 {
-          kept[side + 2] = kept[side + 2].max(edges[side].ceil());
+          kept[side + 2] = kept[side + 2].max(edges[side].ceil() * scale / ratio);
         }
         if let Some(mark) = &run.emphasis {
           let side = usize::from(mark.under);
-          kept[side] = kept[side].max((edges[side] + size / 2.).ceil());
+          kept[side] = kept[side].max((edges[side] + size / 2.).ceil() * scale / ratio);
         }
       }
       let kind = heights
