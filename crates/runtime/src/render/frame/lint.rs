@@ -20,7 +20,13 @@ pub(super) fn lint(
     dom.styles.checked_values.clear();
   }
   for name in css::sheet::parser::DROPPED.take() {
-    if name.contains(':') {
+    if let Some(selector) = name.strip_prefix("keyframe ") {
+      if dom.styles.warned.insert(name.clone()) {
+        warnings.push(format!(
+          "Unsupported CSS keyframe selector `{selector}`: timeline range names in keyframes are not supported, so its keyframe is ignored."
+        ));
+      }
+    } else if name.contains(':') {
       if dom.styles.warned.insert(name.clone()) {
         warnings.push(format!(
           "Unsupported CSS `{name}`: the value is not supported."

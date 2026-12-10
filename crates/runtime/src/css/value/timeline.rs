@@ -2,7 +2,7 @@
 // and `timeline-scope`, in Chrome's form.
 use crate::css::value::{grammar::syntax_matches, tokens::components};
 
-const RANGES: [&str; 6] = [
+pub(crate) const RANGES: [&str; 6] = [
   "cover",
   "contain",
   "entry",

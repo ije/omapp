@@ -1157,10 +1157,29 @@ impl<'i> QualifiedRuleParser<'i> for Keyframes {
   type QualifiedRule = Vec<(f32, Declarations)>;
   type Error = ();
   fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<f32>, ParseError<()>> {
-    input.parse_comma_separated(|input| match input.next()? {
+    input.parse_comma_separated(|input| match input.next()?.clone() {
       Token::Ident(name) if name.eq_ignore_ascii_case("from") => Ok(0.),
       Token::Ident(name) if name.eq_ignore_ascii_case("to") => Ok(1.),
-      Token::Percentage { unit_value, .. } if (0. ..=1.).contains(unit_value) => Ok(*unit_value),
+      Token::Percentage { unit_value, .. } if (0. ..=1.).contains(&unit_value) => Ok(unit_value),
+      // Keyframes don't take the ranges of view timelines yet.
+      Token::Ident(range)
+        if let Ok(Token::Percentage { unit_value, .. }) = input.next()
+          && crate::css::value::timeline::RANGES
+            .iter()
+            .any(|name| range.eq_ignore_ascii_case(name)) =>
+      {
+        let selector = format!(
+          "keyframe {} {}%",
+          range.to_ascii_lowercase(),
+          unit_value * 100.
+        );
+        DROPPED.with_borrow_mut(|dropped| {
+          if dropped.len() < 256 {
+            dropped.insert(selector);
+          }
+        });
+        Err(ParseError::unexpected_token())
+      }
       _ => Err(ParseError::unexpected_token()),
     })
   }
@@ -1812,6 +1831,20 @@ mod tests {
       source.contains("30%{") && source.contains("70%{"),
       "{source}"
     );
+  }
+
+  #[test]
+  fn keyframes_with_timeline_ranges_leave_a_warning() {
+    DROPPED.take();
+    let sheet = Stylesheet::parse(
+      "@keyframes a { Entry 0% { opacity: 0 } exit 100% { opacity: 0 } to { opacity: 1 } }",
+    );
+    let Rule::Keyframes(_, frames) = &*sheet.0[0] else {
+      panic!("no keyframes");
+    };
+    assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), [1.]);
+    let dropped = DROPPED.take();
+    assert!(dropped.contains("keyframe entry 0%") && dropped.contains("keyframe exit 100%"));
   }
 
   #[test]
