@@ -716,17 +716,14 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
 
 #[test]
 fn tls_and_https_servers_take_pem_keys() {
+  // An RSA key: the LibreSSL of macOS writes an EC key with a short scalar without padding, which ring refuses.
   let dir = tempfile::tempdir().unwrap();
   let output = std::process::Command::new("openssl")
     .args([
       "req",
       "-x509",
       "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:prime256v1",
-      "-pkeyopt",
-      "ec_param_enc:named_curve",
+      "rsa:2048",
       "-nodes",
       "-days",
       "1",
