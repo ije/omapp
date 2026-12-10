@@ -688,6 +688,7 @@
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
     reload() { const page = this.#page(), html = page.url === 'omapp://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
+    postMessage(channel, message, transfer = []) { if (transfer.length) throw new Error('MessagePortMain is not supported'); this.send(channel, message); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
     insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
     removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); return Promise.resolve(); }

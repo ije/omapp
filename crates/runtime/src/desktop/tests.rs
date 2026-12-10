@@ -1246,3 +1246,16 @@ fn protocol_schemes_match_in_any_case() {
   desktop.pump(None, None).unwrap();
   assert_eq!(desktop.js().eval("got", "test").unwrap(), "hi:true");
 }
+
+#[test]
+fn web_contents_post_message_sends_without_ports() {
+  let desktop = app(
+    "__omapp.app.whenReady().then(() => { const win = new __omapp.BrowserWindow(); win.webContents.postMessage('channel', { a: 1 }); try { win.webContents.postMessage('channel', 1, [{}]); } catch (error) { globalThis.failure = error.message; } })",
+    &[],
+    std::path::PathBuf::new(),
+  );
+  assert_eq!(
+    desktop.js().eval("failure", "test").unwrap(),
+    "MessagePortMain is not supported"
+  );
+}
