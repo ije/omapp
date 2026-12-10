@@ -682,33 +682,40 @@ fn mixer() -> Option<&'static Mixer> {
               }
               MIXING.fetch_add(1, SeqCst);
             };
-            let error = |error| eprintln!("omapp: audio output: {error}");
-            let config = config.config();
-            let stream = match format {
-              cpal::SampleFormat::F32 => device.build_output_stream(
-                config,
-                move |out: &mut [f32], info: &_| mix(out, info),
-                error,
-                None,
-              ),
-              cpal::SampleFormat::I16 => {
-                let mut buffer = Vec::new();
-                device.build_output_stream(
-                  config,
-                  move |out: &mut [i16], info: &_| {
-                    buffer.resize(out.len(), 0.);
-                    mix(&mut buffer, info);
-                    for (out, sample) in out.iter_mut().zip(&buffer) {
-                      *out = (sample.clamp(-1., 1.) * 32767.) as i16;
-                    }
-                  },
-                  error,
-                  None,
-                )
-              }
-              format => return Err(format!("Unsupported sample format {format}")),
+            if format.is_dsd() {
+              return Err(format!("Unsupported sample format {format}"));
             }
-            .map_err(|error| error.to_string())?;
+            let mut buffer = Vec::new();
+            let stream = device
+              .build_output_stream_raw(
+                config.config(),
+                format,
+                move |data: &mut cpal::Data, info: &_| {
+                  if let Some(out) = data.as_slice_mut::<f32>() {
+                    return mix(out, info);
+                  }
+                  buffer.resize(data.len(), 0.);
+                  mix(&mut buffer, info);
+                  use cpal::SampleFormat::*;
+                  match format {
+                    I8 => convert::<i8>(data, &buffer),
+                    I16 => convert::<i16>(data, &buffer),
+                    I24 => convert::<cpal::I24>(data, &buffer),
+                    I32 => convert::<i32>(data, &buffer),
+                    I64 => convert::<i64>(data, &buffer),
+                    U8 => convert::<u8>(data, &buffer),
+                    U16 => convert::<u16>(data, &buffer),
+                    U24 => convert::<cpal::U24>(data, &buffer),
+                    U32 => convert::<u32>(data, &buffer),
+                    U64 => convert::<u64>(data, &buffer),
+                    F64 => convert::<f64>(data, &buffer),
+                    _ => {}
+                  }
+                },
+                |error| eprintln!("omapp: audio output: {error}"),
+                None,
+              )
+              .map_err(|error| error.to_string())?;
             let _ = stream.pause();
             Ok((stream, rate, channels))
           })();
@@ -756,6 +763,12 @@ fn mixer() -> Option<&'static Mixer> {
       })
     })
     .as_ref()
+}
+
+fn convert<T: cpal::SizedSample + cpal::FromSample<f32>>(data: &mut cpal::Data, mixed: &[f32]) {
+  for (out, &sample) in data.as_slice_mut::<T>().unwrap().iter_mut().zip(mixed) {
+    *out = T::from_sample(sample.clamp(-1., 1.));
+  }
 }
 
 #[derive(Default)]
@@ -1593,6 +1606,20 @@ mod tests {
     sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
     assert_eq!(out, [4., 4., 0., 0.]);
     assert!((7. ..7.25).contains(&sound.time().0));
+  }
+
+  #[test]
+  fn output_samples_convert_to_the_device_format() {
+    let mut words = [0u16; 3];
+    let mut data =
+      unsafe { cpal::Data::from_parts(words.as_mut_ptr().cast(), 3, cpal::SampleFormat::U16) };
+    convert::<u16>(&mut data, &[0., 1., -2.]);
+    assert_eq!(words, [32768, 65535, 0]);
+    let mut longs = [0i32; 3];
+    let mut data =
+      unsafe { cpal::Data::from_parts(longs.as_mut_ptr().cast(), 3, cpal::SampleFormat::I32) };
+    convert::<i32>(&mut data, &[0., 2., -1.]);
+    assert_eq!(longs, [0, i32::MAX, i32::MIN]);
   }
 
   #[test]
