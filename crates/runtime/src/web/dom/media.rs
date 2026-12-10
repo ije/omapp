@@ -186,18 +186,13 @@ pub(super) fn canvas_url(
 ) -> Result<Value> {
   use base64::Engine as _;
   let base64 = base64::engine::general_purpose::STANDARD;
-  let png = match state.media.source_pixels(id, None) {
-    Some(pixels) => crate::render::raster::image::encode_png(&pixels)?,
-    None => crate::render::raster::image::encode_png(&new_canvas(&doc.nodes[id])?.pixels)?,
-  };
-  let (bytes, mime) = match args[2].as_str() {
-    #[cfg(target_os = "macos")]
-    Some("image/jpeg") => {
-      let quality = args[3].as_f64().filter(|q| (0. ..=1.).contains(q));
-      let options = json!({"op": "jpeg", "quality": quality.unwrap_or(0.92) * 100.});
-      (crate::native::image(&options, &png)?.0, "image/jpeg")
+  let quality = args[3].as_f64().filter(|q| (0. ..=1.).contains(q));
+  let (mime, quality) = (args[2].as_str().unwrap_or(""), quality.unwrap_or(0.92));
+  let (bytes, mime) = match state.media.source_pixels(id, None) {
+    Some(pixels) => crate::render::raster::image::encode(&pixels, mime, quality)?,
+    None => {
+      crate::render::raster::image::encode(&new_canvas(&doc.nodes[id])?.pixels, mime, quality)?
     }
-    _ => (png, "image/png"),
   };
   Ok(if args[1] == true {
     json!([crate::jsc::payload::write(bytes), mime])

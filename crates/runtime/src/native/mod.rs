@@ -458,7 +458,7 @@ pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
-  use crate::render::raster::image::{encode_png, pixels};
+  use crate::render::raster::image::{encode, pixels};
   use image::{RgbImage, RgbaImage, codecs::jpeg::JpegEncoder, imageops};
   if arguments["op"] == "fileIcon"
     && let (_, Some(method)) = native_operation("image.fileIcon")
@@ -529,7 +529,7 @@ pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32
   let image = tiny_skia::IntSize::from_wh(width, height)
     .and_then(|size| tiny_skia::Pixmap::from_vec(image.into_raw(), size))
     .context("Cannot read the image")?;
-  Ok((encode_png(&image)?, width, height))
+  Ok((encode(&image, "image/png", 0.)?.0, width, height))
 }
 
 #[cfg(test)]

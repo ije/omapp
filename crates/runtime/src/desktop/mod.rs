@@ -1469,6 +1469,6 @@ fn png(
   }
   Ok((
     [image.width(), image.height()],
-    crate::render::raster::image::encode_png(&image)?,
+    crate::render::raster::image::encode(&image, "image/png", 0.)?.0,
   ))
 }

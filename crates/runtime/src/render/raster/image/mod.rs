@@ -155,7 +155,24 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
 
 // png's default level and its adaptive filter are several times slower than these, and
 // `capturePage()` and `toDataURL()` encode a whole frame per call.
-pub(crate) fn encode_png(image: &tiny_skia::Pixmap) -> anyhow::Result<Vec<u8>> {
+// Gives PNG for types other than JPEG and WebP, as browsers do. The WebP encoder is lossless only.
+pub(crate) fn encode(
+  image: &tiny_skia::Pixmap,
+  mime: &str,
+  quality: f64,
+) -> anyhow::Result<(Vec<u8>, &'static str)> {
+  use image::{ExtendedColorType, ImageEncoder, codecs};
+  let (width, height) = (image.width(), image.height());
+  let mut bytes = Vec::new();
+  if mime == "image/jpeg" {
+    // Premultiplied colors without alpha put transparent pixels on black, as in Chrome.
+    let rgb: Vec<u8> = (image.data().as_chunks::<4>().0.iter())
+      .flat_map(|&[red, green, blue, _]| [red, green, blue])
+      .collect();
+    codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, (quality * 100.).round().max(1.) as u8)
+      .write_image(&rgb, width, height, ExtendedColorType::Rgb8)?;
+    return Ok((bytes, "image/jpeg"));
+  }
   let mut straight = image.data().to_vec();
   for (pixel, out) in (image.pixels().iter()).zip(straight.as_chunks_mut::<4>().0) {
     if pixel.alpha() != 255 {
@@ -163,14 +180,22 @@ pub(crate) fn encode_png(image: &tiny_skia::Pixmap) -> anyhow::Result<Vec<u8>> {
       *out = [color.red(), color.green(), color.blue(), color.alpha()];
     }
   }
-  let mut bytes = Vec::new();
-  let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
+  if mime == "image/webp" {
+    codecs::webp::WebPEncoder::new_lossless(&mut bytes).write_image(
+      &straight,
+      width,
+      height,
+      ExtendedColorType::Rgba8,
+    )?;
+    return Ok((bytes, "image/webp"));
+  }
+  let mut encoder = png::Encoder::new(&mut bytes, width, height);
   encoder.set_color(png::ColorType::Rgba);
   encoder.set_depth(png::BitDepth::Eight);
   encoder.set_compression(png::Compression::Fast);
   encoder.set_filter(png::Filter::Sub);
   encoder.write_header()?.write_image_data(&straight)?;
-  Ok(bytes)
+  Ok((bytes, "image/png"))
 }
 
 pub(crate) fn decode_later(job: Box<dyn FnOnce() + Send>) {

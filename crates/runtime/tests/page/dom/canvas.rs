@@ -271,10 +271,16 @@ fn offscreen_canvas_draws_reads_and_resizes() {
         const element = document.createElement('canvas'); element.width = element.height = 4; const other = element.getContext('2d'); other.drawImage(canvas, 2, 2);
         same([...other.getImageData(3, 3, 1, 1).data], [255, 0, 0, 255], 'drawn on a canvas');
         const blob = await canvas.convertToBlob({ type: 'image/webp' }), jpeg = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.5 });
-        // Only macOS makes JPEG, and other platforms give PNG for it.
-        const mac = navigator.platform.includes('Mac');
-        same([blob.type, jpeg.type, element.toDataURL('image/JPEG').slice(0, 26), element.toDataURL('text/plain').slice(0, 22)], mac ? ['image/png', 'image/jpeg', 'data:image/jpeg;base64,/9j', 'data:image/png;base64,'] : ['image/png', 'image/png', 'data:image/png;base64,iVBO', 'data:image/png;base64,'], 'blob type');
-        same([...new Uint8Array(await blob.arrayBuffer()).subarray(0, 4), ...new Uint8Array(await jpeg.arrayBuffer()).subarray(0, 2)], [137, 80, 78, 71, ...(mac ? [255, 216] : [137, 80])], 'png');
+        same([blob.type, jpeg.type, element.toDataURL('image/JPEG').slice(0, 26), element.toDataURL('text/plain').slice(0, 22)], ['image/webp', 'image/jpeg', 'data:image/jpeg;base64,/9j', 'data:image/png;base64,'], 'blob type');
+        same([...new Uint8Array(await blob.arrayBuffer()).subarray(0, 4), ...new Uint8Array(await jpeg.arrayBuffer()).subarray(0, 2)], [82, 73, 70, 70, 255, 216], 'magic');
+        const decoded = async (source, x) => { const bitmap = await createImageBitmap(source), reader = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d'); reader.drawImage(bitmap, 0, 0); return [...reader.getImageData(x, 1, 1, 1).data]; };
+        same([await decoded(blob, 1), await decoded(blob, 3)], [[255, 0, 0, 255], [0, 0, 0, 0]], 'lossless WebP');
+        same((await decoded(jpeg, 3)).map(value => value < 40 ? 0 : value), [0, 0, 0, 255], 'JPEG puts transparent pixels on black');
+        const noise = new OffscreenCanvas(32, 32), noisy = noise.getContext('2d'), random = noisy.createImageData(32, 32);
+        for (let index = 0; index < random.data.length; index++) random.data[index] = index % 4 === 3 ? 255 : (index * 7919) % 251;
+        noisy.putImageData(random, 0, 0);
+        const sizes = await Promise.all([0.1, 1].map(async quality => (await noise.convertToBlob({ type: 'image/jpeg', quality })).size));
+        same(sizes[0] < sizes[1] / 2, true, 'JPEG quality ' + sizes);
         context.fillStyle = '#00ff00'; canvas.width = 6;
         same([canvas.width, [...context.getImageData(0, 0, 1, 1).data]], [6, [0, 0, 0, 0]], 'resize clears');
         same(context.fillStyle, '#000000', 'resize resets the state');
