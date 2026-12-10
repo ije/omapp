@@ -1656,3 +1656,38 @@ fn message_ports_go_to_workers_and_back() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
+  let (.., result) = offscreen_page(
+    r#"
+        const log = [], path = url => { const { pathname, hash } = new URL(url); return pathname + hash; };
+        navigation.addEventListener('navigate', e => {
+          log.push([e.navigationType, path(e.destination.url), e.canIntercept, e.destination.sameDocument, e.hashChange].join(' '));
+          if (e.destination.url.includes('route')) e.intercept({ handler: async () => { log.push('handler ' + location.pathname); await new Promise(resolve => setTimeout(resolve, 5)); } });
+          if (e.destination.url.includes('cancel')) e.preventDefault();
+        });
+        navigation.addEventListener('navigatesuccess', () => log.push('success'));
+        navigation.addEventListener('navigateerror', e => log.push('error ' + e.error.name));
+        navigation.addEventListener('currententrychange', e => log.push('change ' + e.navigationType));
+        location.assign('#frag');
+        const link = document.createElement('a'); link.href = '/route?x=1'; document.body.append(link); link.click();
+        same(location.pathname, '/route', 'an intercepted link stays in the page');
+        await navigation.transition.finished;
+        history.pushState({ s: 1 }, '', '/pushed'); history.pushState({}, '', '/cancel');
+        same(location.pathname, '/pushed', 'a canceled push');
+        const result = navigation.navigate('/route/2', { state: { k: 1 }, info: 'i' });
+        await result.committed; same(navigation.currentEntry.getState(), { k: 1 }, 'state'); same(history.state, null, 'history state'); await result.finished;
+        await rejected(() => navigation.navigate('/cancel2').finished, 'AbortError');
+        await navigation.back().finished; same(location.pathname, '/pushed', 'traverse');
+        same(log, ['push /#frag true true true', 'change push', 'error AbortError', 'push /route true false false', 'change push', 'handler /route', 'success',
+          'push /pushed true true false', 'change push', 'error AbortError', 'push /cancel true true false', 'error AbortError',
+          'push /route/2 true false false', 'change push', 'handler /route/2', 'success', 'push /cancel2 true false false', 'error AbortError',
+          'traverse /pushed true true false', 'change traverse', 'success'], 'events');
+        same(await navigator.mediaDevices.enumerateDevices(), [], 'no media devices');
+        await rejected(() => navigator.mediaDevices.getUserMedia({ video: true }), 'NotSupportedError');
+        same([navigator.mediaDevices instanceof MediaDevices, navigator.mediaDevices instanceof EventTarget, 'ondevicechange' in navigator.mediaDevices], [true, true, true], 'media devices');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}

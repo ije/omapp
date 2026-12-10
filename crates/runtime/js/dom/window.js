@@ -1136,6 +1136,32 @@ globalThis.postMessage ??= (message, options, transfer) => {
     )
   );
 };
+// There is no camera, microphone or screen capture, so feature checks find no devices and do not throw.
+{
+  const token = Symbol();
+  const unsupported = () => Promise.reject(new DOMException('Media capture is not supported', 'NotSupportedError'));
+  class MediaDevices extends EventTarget {
+    constructor(key) {
+      if (key !== token) throw new TypeError('Illegal constructor');
+      super();
+    }
+    enumerateDevices() {
+      return Promise.resolve([]);
+    }
+    getSupportedConstraints() {
+      return {};
+    }
+    getUserMedia() {
+      return unsupported();
+    }
+    getDisplayMedia() {
+      return unsupported();
+    }
+  }
+  internal.__omappHandlers(MediaDevices.prototype, ['devicechange']);
+  Object.defineProperty(navigator, 'mediaDevices', { value: new MediaDevices(token), enumerable: true, configurable: true });
+  globalThis.MediaDevices = MediaDevices;
+}
 globalThis.requestIdleCallback = fn =>
   setTimeout(() => {
     const end = performance.now() + 50;
