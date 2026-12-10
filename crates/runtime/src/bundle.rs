@@ -460,16 +460,32 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
     } else if name == "native.json" {
       let paths: std::collections::BTreeMap<String, std::path::PathBuf> =
         serde_json::from_str(source)?;
+      let folder = |name: &str| name.rsplit_once('/').map(|(folder, _)| folder.to_owned());
       let mut output = std::collections::BTreeMap::new();
-      for (name, source) in paths {
+      for (name, source) in &paths {
         let relative = format!("node_modules/{name}");
         validate_native_path(&relative)?;
-        owned.push((
-          relative.clone(),
-          fs::read(&source)
-            .with_context(|| format!("Cannot read native addon {}", source.display()))?,
-        ));
-        output.insert(name, relative);
+        // The OS finds the libraries of an addon next to its file, so such an addon is a file in the app folder.
+        if shared_library(source)
+          || paths
+            .iter()
+            .any(|(other, path)| shared_library(path) && folder(other) == folder(name))
+        {
+          let destination = path
+            .parent()
+            .context("Missing bundle directory")?
+            .join(&relative);
+          fs::create_dir_all(destination.parent().unwrap())?;
+          fs::copy(source, &destination)
+            .with_context(|| format!("Cannot copy native library {}", source.display()))?;
+        } else {
+          owned.push((
+            relative.clone(),
+            fs::read(source)
+              .with_context(|| format!("Cannot read native addon {}", source.display()))?,
+          ));
+        }
+        output.insert(name.clone(), relative);
       }
       owned.push((name.clone(), serde_json::to_vec(&output)?));
     } else if name == "assets.json" {
@@ -653,12 +669,27 @@ fn validate_native_path(name: &str) -> Result<()> {
         .components()
         .all(|component| matches!(component, std::path::Component::Normal(_)))
       && path.components().count() >= 3
-      && path
+      && (path
         .extension()
-        .is_some_and(|extension| extension == "node"),
+        .is_some_and(|extension| extension == "node")
+        || shared_library(path)),
     "Invalid native addon path: {name}"
   );
   Ok(())
+}
+
+// A `.dylib`, `.dll`, `.so` or versioned `.so.1` file.
+pub fn shared_library(path: &Path) -> bool {
+  let name = path
+    .file_name()
+    .and_then(|name| name.to_str())
+    .unwrap_or("");
+  name.ends_with(".dylib")
+    || name.ends_with(".dll")
+    || name.ends_with(".so")
+    || name
+      .split_once(".so.")
+      .is_some_and(|(_, version)| version.split('.').all(|part| part.parse::<u32>().is_ok()))
 }
 
 // Hashed assets are in `assets/`, and the files of the app's `public` folder keep their path under `public/`.

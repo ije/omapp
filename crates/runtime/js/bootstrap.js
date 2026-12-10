@@ -478,9 +478,13 @@
   memoryUsage.rss = () => call('node.process.memory');
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
-    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, napi: '8' }), release: Object.freeze({ name: 'node' }),
+    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, napi: '8', modules: '137' }), release: Object.freeze({ name: 'node' }),
     argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, exitCode: undefined,
     cwd: () => call('cwd'),
+    dlopen(module, filename) {
+      if (typeof filename !== 'string') throw Object.assign(new TypeError(`The "filename" argument must be of type string. Received ${typeof filename}`), { code: 'ERR_INVALID_ARG_TYPE' });
+      module.exports = globalThis.__omappLoadAddon(filename);
+    },
     chdir: path => {
       if (role !== 'main' || !workers.api.isMainThread) throw Object.assign(new TypeError(`process.chdir() is not supported in ${role === 'main' ? 'workers' : 'preload scripts'}`), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
       call('chdir', path);

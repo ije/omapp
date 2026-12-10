@@ -445,11 +445,29 @@ impl Shared {
     }
     let sources = &mut *self.files.borrow_mut();
     let mut native = BTreeMap::new();
-    for path in sources.iter().filter(|path| {
-      path
-        .extension()
-        .is_some_and(|extension| extension == "node")
-    }) {
+    // An addon can load shared libraries from its own folder, so they ship with it.
+    let libraries: Vec<_> = sources
+      .iter()
+      .filter(|path| {
+        path
+          .extension()
+          .is_some_and(|extension| extension == "node")
+      })
+      .filter_map(|path| fs::read_dir(path.parent()?).ok())
+      .flatten()
+      .flatten()
+      .map(|entry| entry.path())
+      .filter(|path| omapp_runtime::bundle::shared_library(path))
+      .collect();
+    for path in sources
+      .iter()
+      .filter(|path| {
+        path
+          .extension()
+          .is_some_and(|extension| extension == "node")
+      })
+      .chain(&libraries)
+    {
       let name = native_specifier(path)?;
       if let Some(previous) = native.insert(name.clone(), path.clone()) {
         ensure!(

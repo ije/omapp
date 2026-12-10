@@ -1,5 +1,5 @@
 use crate::jsc::{JavaScriptCore, Ptr};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use calls::{Callback, Info};
 use hooks::Hooks;
 use libloading::Library;
@@ -649,11 +649,12 @@ impl Root {
       .context("Host is busy")?
       .app
       .clone();
-    let path = app
-      .native_modules
-      .get(name)
-      .cloned()
-      .with_context(|| format!("Native addon is not in the bundle: {name}"))?;
+    // `process.dlopen()` names a file on disk.
+    let path = match app.native_modules.get(name) {
+      Some(path) => path.clone(),
+      None if std::path::Path::new(name).is_absolute() => name.into(),
+      None => bail!("Native addon is not in the bundle: {name}"),
+    };
     let packed = path.to_str().and_then(|key| app.scripts.get(key).cloned());
     // Replace cached addons by rename, never in place. Hash name and content so copies at different paths
     // remain separate modules.

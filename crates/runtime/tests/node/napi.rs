@@ -143,6 +143,14 @@ fn native_addons_values_callbacks_and_contexts() {
       })
       .collect();
     assert_eq!(counts, ["1000", "2000", "2500"]);
+    if role == Role::Main {
+      assert_eq!(
+        engine
+          .eval(&format!("const loaded={{exports:{{}}}};process.dlopen(loaded,{:?});loaded.exports.add(1,1)+':'+process.versions.modules", second.to_str().unwrap()), "test")
+          .unwrap(),
+        "3:137"
+      );
+    }
     assert!(
       engine
         .eval("__omappLoadAddon('missing.node')", "test")

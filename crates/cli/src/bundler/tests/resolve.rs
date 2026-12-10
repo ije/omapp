@@ -196,6 +196,83 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
 
 #[cfg(unix)]
 #[test]
+fn node_gyp_build_and_bindings_find_addons_at_build_time() {
+  let dir = tempfile::tempdir().unwrap();
+  let modules = dir.path().join("node_modules");
+  let platform = match std::env::consts::OS {
+    "macos" => "darwin",
+    os => os,
+  };
+  let arch = match std::env::consts::ARCH {
+    "aarch64" => "arm64",
+    _ => "x64",
+  };
+  let library = dir.path().join("addon.node");
+  let mut command = std::process::Command::new("cc");
+  if cfg!(target_os = "macos") {
+    command.args(["-dynamiclib", "-undefined", "dynamic_lookup"]);
+  } else {
+    command.args(["-shared", "-fPIC"]);
+  }
+  let output = command
+    .arg("-o")
+    .arg(&library)
+    .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/tests/node/napi.c"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  for (name, addon, code) in [
+    (
+      "gyp",
+      Some(format!("prebuilds/{platform}-{arch}/gyp.napi.node")),
+      "module.exports=require('node-gyp-build')(__dirname);",
+    ),
+    (
+      "bound",
+      Some("build/Release/bound.node".into()),
+      "module.exports=require('bindings')('bound');",
+    ),
+    (
+      "missing",
+      None,
+      "try{module.exports=require('node-gyp-build')(__dirname)}catch(error){module.exports=error.message}",
+    ),
+  ] {
+    let package = modules.join(name);
+    fs::create_dir_all(package.join("lib")).unwrap();
+    fs::write(
+      package.join("package.json"),
+      format!(r#"{{"name":"{name}","main":"lib/index.js"}}"#),
+    )
+    .unwrap();
+    fs::write(package.join("lib/index.js"), code).unwrap();
+    if let Some(addon) = addon {
+      fs::create_dir_all(package.join(&addon).parent().unwrap()).unwrap();
+      fs::copy(&library, package.join(addon)).unwrap();
+    }
+  }
+  fs::write(dir.path().join("package.json"), r#"{"name":"gyp_app"}"#).unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(&entry, "import gyp from 'gyp'; import bound from 'bound'; import missing from 'missing'; if(gyp.add(1,2)!==4 || bound.add(2,2)!==5 || !missing.startsWith('No native build was found'))throw Error('addons '+missing);").unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
+  let native: std::collections::BTreeMap<String, PathBuf> =
+    serde_json::from_str(&files["native.json"]).unwrap();
+  assert_eq!(native.len(), 2, "{native:?}");
+  assert_eq!(
+    omapp_runtime::desktop::Desktop::new(&files)
+      .unwrap()
+      .check()
+      .unwrap(),
+    0
+  );
+}
+
+#[cfg(unix)]
+#[test]
 fn native_addons_copy_package_paths_and_survive_relocation() {
   for production in [false, true] {
     let dir = tempfile::tempdir().unwrap();
@@ -1553,4 +1630,111 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
       assert_eq!(engine.eval("result", "test").unwrap(), expected);
     }
   }
+}
+
+#[cfg(unix)]
+#[test]
+fn addons_with_libraries_in_their_folder_load_in_packaged_apps() {
+  let dir = tempfile::tempdir().unwrap();
+  let input = dir.path().join("source");
+  let build = input.join("node_modules/dep-addon/build");
+  fs::create_dir_all(&build).unwrap();
+  fs::write(
+    input.join("package.json"),
+    r#"{"name":"dep_app","productName":"Dep App"}"#,
+  )
+  .unwrap();
+  fs::write(
+    input.join("node_modules/dep-addon/package.json"),
+    r#"{"name":"dep-addon","main":"build/addon.node"}"#,
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("dep.c"),
+    "int omapp_dep_value(void){return 41;}",
+  )
+  .unwrap();
+  fs::write(dir.path().join("addon.c"), "typedef void*napi_env;typedef void*napi_value;extern int napi_create_int32(napi_env,int,napi_value*);extern int napi_set_named_property(napi_env,napi_value,const char*,napi_value);int omapp_dep_value(void);napi_value napi_register_module_v1(napi_env env,napi_value exports){napi_value v;napi_create_int32(env,omapp_dep_value()+1,&v);napi_set_named_property(env,exports,\"value\",v);return exports;}").unwrap();
+  let (name, library, addon): (&str, &[&str], &[&str]) = if cfg!(target_os = "macos") {
+    (
+      "libomappdep.dylib",
+      &["-dynamiclib", "-install_name", "@rpath/libomappdep.dylib"],
+      &[
+        "-dynamiclib",
+        "-undefined",
+        "dynamic_lookup",
+        "-Wl,-rpath,@loader_path",
+      ],
+    )
+  } else {
+    (
+      "libomappdep.so",
+      &["-shared", "-fPIC", "-Wl,-soname,libomappdep.so"],
+      &["-shared", "-fPIC", "-Wl,-rpath,$ORIGIN"],
+    )
+  };
+  let lib = build.join(name);
+  for (args, output, source) in [
+    (library, &lib, "dep.c"),
+    (addon, &build.join("addon.node"), "addon.c"),
+  ] {
+    let mut command = std::process::Command::new("cc");
+    command
+      .args(args)
+      .arg("-o")
+      .arg(output)
+      .arg(dir.path().join(source));
+    if source == "addon.c" {
+      command.arg(&lib);
+    }
+    let result = command.output().unwrap();
+    assert!(
+      result.status.success(),
+      "{}",
+      String::from_utf8_lossy(&result.stderr)
+    );
+  }
+  let entry = input.join("app.js");
+  fs::write(
+    &entry,
+    "import addon from 'dep-addon'; if(addon.value!==42)throw Error('value '+addon.value);",
+  )
+  .unwrap();
+  let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
+  let output = dir.path().join("dist");
+  crate::packaging::package_app(
+    &output,
+    &files,
+    &entry,
+    &input,
+    crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+    None,
+    None,
+  )
+  .unwrap();
+  let moved = dir.path().join("relocated");
+  fs::rename(output, &moved).unwrap();
+  fs::rename(&input, dir.path().join("hidden-source")).unwrap();
+  let assets = if cfg!(target_os = "macos") {
+    moved.join("Dep App.app/Contents/Resources")
+  } else {
+    moved.clone()
+  };
+  for file in [name, "addon.node"] {
+    assert!(
+      assets
+        .join("node_modules/dep-addon/build")
+        .join(file)
+        .is_file(),
+      "{file}"
+    );
+  }
+  let bundle = omapp_runtime::bundle::read(&moved).unwrap();
+  assert_eq!(
+    omapp_runtime::desktop::Desktop::from_bundle(bundle)
+      .unwrap()
+      .check()
+      .unwrap(),
+    0
+  );
 }

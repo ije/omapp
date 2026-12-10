@@ -279,6 +279,94 @@ impl Builder {
       );
       return Ok((path, Some(source)));
     }
+    // node-gyp-build and bindings look for the addon at run time, where a bundle has no package folder. The build
+    // finds the addons of the package that asks, as they would, and the module loads the one that the call names.
+    if matches!(specifier, "node-gyp-build" | "bindings") && self.realm != Realm::Renderer {
+      let root = base
+        .ancestors()
+        .find(|folder| folder.join("package.json").is_file())
+        .unwrap_or(base);
+      let path = PathBuf::from(format!("omapp:{specifier}:{}", root.display()));
+      if self.ids.contains_key(&path) {
+        return Ok((path, None));
+      }
+      let addons = |folder: PathBuf| {
+        let mut files: Vec<_> = fs::read_dir(&folder)
+          .into_iter()
+          .flatten()
+          .flatten()
+          .map(|entry| entry.path())
+          .filter(|path| {
+            path
+              .extension()
+              .is_some_and(|extension| extension == "node")
+          })
+          .collect();
+        files.sort();
+        files
+      };
+      let load = |file: &Path| format!("require({})", json!(file.to_string_lossy()));
+      let source = if specifier == "node-gyp-build" {
+        let platform = match std::env::consts::OS {
+          "macos" => "darwin",
+          "windows" => "win32",
+          os => os,
+        };
+        let arch = match std::env::consts::ARCH {
+          "aarch64" => "arm64",
+          "x86_64" => "x64",
+          arch => arch,
+        };
+        // Like node-gyp-build: a local build first, then the prebuild for this platform, best one for Node-API.
+        let mut prebuilds = addons(root.join(format!("prebuilds/{platform}-{arch}")));
+        prebuilds.sort_by_key(|file| {
+          let name = file.file_name().unwrap().to_string_lossy();
+          (!name.contains("napi"), name.contains("musl"))
+        });
+        let found = ["build/Release", "build/Debug"]
+          .iter()
+          .find_map(|folder| addons(root.join(folder)).into_iter().next())
+          .or_else(|| prebuilds.into_iter().next());
+        match found {
+          Some(file) => format!("export default()=>{};", load(&file)),
+          None => format!(
+            "export default()=>{{throw new Error({})}};",
+            json!(format!(
+              "No native build was found for platform={platform} arch={arch} in {}",
+              root.display()
+            ))
+          ),
+        }
+      } else {
+        let mut cases = String::new();
+        let mut names = std::collections::HashSet::new();
+        for folder in [
+          "build",
+          "build/Debug",
+          "build/Release",
+          "out/Debug",
+          "Debug",
+          "out/Release",
+          "Release",
+          "build/default",
+        ] {
+          for file in addons(root.join(folder)) {
+            if names.insert(file.file_name().unwrap().to_owned()) {
+              cases += &format!(
+                "case {}:return {};",
+                json!(file.file_name().unwrap().to_string_lossy()),
+                load(&file)
+              );
+            }
+          }
+        }
+        format!(
+          "export default options=>{{let name=typeof options==='string'?options:options.bindings;if(!name.endsWith('.node'))name+='.node';switch(name){{{cases}}}throw new Error('Could not locate the bindings file '+name+' in '+{});}};",
+          json!(root.display().to_string())
+        )
+      };
+      return Ok((path, Some(source)));
+    }
     // The helpers of TypeScript's experimental decorators.
     if let Some(source) = match specifier.strip_prefix("@oxc-project/runtime/helpers/") {
       Some("decorate") => Some(
