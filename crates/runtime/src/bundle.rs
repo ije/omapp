@@ -91,38 +91,43 @@ impl Package {
     let package: serde_json::Value =
       serde_json::from_str(source.unwrap_or("{}")).context("Invalid package.json")?;
     ensure!(package.is_object(), "Expected an object in package.json");
-    let name = package
+    let raw_name = package
       .get("executableName")
       .or_else(|| package.get("name"))
       .map(|value| value.as_str().context("package.json name must be a string"))
       .transpose()?
       .unwrap_or("App");
-    let rust = package["type"] == "rust";
-    ensure!(
-      name.len() >= 2
-        && name.as_bytes()[0].is_ascii_alphabetic()
-        && name
-          .bytes()
-          .skip(1)
-          .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || rust && byte == b'-'),
-      "Invalid executable name {name:?}; expected ^[a-zA-Z][a-zA-Z0-9_{}]+$",
-      if rust { "-" } else { "" }
-    );
-    let product_name = package
-      .get("productName")
-      .map(|value| {
-        value
-          .as_str()
-          .context("package.json productName must be a string")
-      })
-      .transpose()?
-      .unwrap_or(name);
-    ensure!(
-      !product_name.is_empty()
-        && !product_name.ends_with([' ', '.'])
-        && !product_name
+    // `@acme/my.app` gives `acme-my-app`: a file name and a Cargo binary name on all platforms.
+    let mut name = String::with_capacity(raw_name.len());
+    for c in raw_name.chars() {
+      if c.is_ascii_alphanumeric() || c == '_' {
+        name.push(c);
+      } else if !name.is_empty() && !name.ends_with('-') {
+        name.push('-');
+      }
+    }
+    while name.ends_with('-') {
+      name.pop();
+    }
+    if name.is_empty() {
+      name = "App".into();
+    }
+    let filename = |name: &str| {
+      !name.is_empty()
+        && !name.ends_with([' ', '.'])
+        && !name
           .chars()
-          .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c)),
+          .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+    };
+    let product_name = match package.get("productName") {
+      Some(value) => value
+        .as_str()
+        .context("package.json productName must be a string")?,
+      None if filename(raw_name) => raw_name,
+      None => &name,
+    };
+    ensure!(
+      filename(product_name),
       "Invalid productName {product_name:?}; expected a valid filename"
     );
     let version = package
@@ -134,9 +139,8 @@ impl Package {
       })
       .transpose()?
       .unwrap_or("0.0.0");
-    let (core, suffix) = version
-      .split_once('-')
-      .map_or((version, None), |(core, suffix)| (core, Some(suffix)));
+    let core = version.split(['-', '+']).next().unwrap();
+    let suffix = &version[core.len()..];
     let mut parts = core.split('.');
     ensure!(
       (0..3).all(|_| {
@@ -144,11 +148,12 @@ impl Package {
           .next()
           .is_some_and(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
       }) && parts.next().is_none()
-        && suffix.is_none_or(|suffix| !suffix.is_empty()
-          && suffix.bytes().all(|byte| byte.is_ascii_lowercase()
-            || byte.is_ascii_digit()
-            || matches!(byte, b'.' | b'_' | b'-'))),
-      r"Invalid package version {version:?}; expected ^\d+\.\d+\.\d+(-[a-z0-9._-]+)?$"
+        && suffix.len() != 1
+        && suffix
+          .bytes()
+          .skip(1)
+          .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'+')),
+      r"Invalid package version {version:?}; expected ^\d+\.\d+\.\d+([-+][a-zA-Z0-9._+-]+)?$"
     );
     let identifier = match package.get("identifier") {
       Some(value) => value
@@ -169,8 +174,8 @@ impl Package {
     );
     let features = Features::read(&package)?;
     Ok(Self {
-      name: name.into(),
       product_name: product_name.into(),
+      name,
       version: version.into(),
       identifier,
       features,
@@ -810,35 +815,23 @@ mod tests {
     for value in [json!(null), json!(42), json!([])] {
       assert!(metadata(Some(&json!({"identifier":value}).to_string())).is_err());
     }
-    for name in ["Aa", "a_", "A1", "my_App12"] {
-      assert_eq!(
-        metadata(Some(&json!({"name":name}).to_string())).unwrap().0,
-        name
-      );
-    }
-    for name in [
-      "",
-      "A",
-      "_app",
-      "1app",
-      "app-name",
-      "My App",
-      " app",
-      "app ",
-      "aé",
-      "../outside",
-      "/absolute",
-      "a/b",
-      "a\\b",
-      ".",
-      "..",
-      "a\0b",
-      "app\n",
+    for (name, executable, product_name) in [
+      ("my_App12", "my_App12", "my_App12"),
+      ("my-app", "my-app", "my-app"),
+      ("@acme/app", "acme-app", "acme-app"),
+      ("@acme/my.app", "acme-my-app", "acme-my-app"),
+      ("My App", "My-App", "My App"),
+      ("Three.js · WebGPU", "Three-js-WebGPU", "Three.js · WebGPU"),
+      ("../outside", "outside", "outside"),
+      ("aé", "a", "aé"),
+      ("", "App", "App"),
+      ("..", "App", "App"),
+      ("a\0b", "a-b", "a-b"),
     ] {
-      let error = metadata(Some(&json!({"name":name}).to_string())).unwrap_err();
-      assert!(
-        error.to_string().contains("^[a-zA-Z][a-zA-Z0-9_]+$"),
-        "{name:?}"
+      let (name, product, ..) = metadata(Some(&json!({"name":name}).to_string())).unwrap();
+      assert_eq!(
+        (name.as_str(), product.as_str()),
+        (executable, product_name)
       );
     }
     for value in [json!(null), json!(42), json!([])] {
@@ -911,6 +904,9 @@ mod tests {
       "1.2.3-beta_test-2",
       "1.2.3-._-",
       "12.34.56-1",
+      "1.0.0-Beta",
+      "1.2.3+build.1",
+      "1.2.3-rc.1+sha.5114f85",
     ] {
       assert_eq!(
         metadata(Some(&json!({"version":version}).to_string()))
@@ -933,8 +929,7 @@ mod tests {
       "-1.2.3",
       "1.2.-3",
       "1.2.3-",
-      "1.2.3-Beta",
-      "1.2.3+build.1",
+      "1.2.3+",
       "1.2.3-a/b",
       "1.2.3-alpha!",
       " 1.2.3",
@@ -947,7 +942,7 @@ mod tests {
       assert!(
         error
           .to_string()
-          .contains(r"^\d+\.\d+\.\d+(-[a-z0-9._-]+)?$"),
+          .contains(r"^\d+\.\d+\.\d+([-+][a-zA-Z0-9._+-]+)?$"),
         "{version:?}"
       );
     }

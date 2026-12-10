@@ -160,7 +160,7 @@ pub fn package_app(
   if target.platform == "macos" {
     let name = omapp_runtime::dom::escape(&name);
     let product_name = omapp_runtime::dom::escape(&product_name);
-    let build = version.split('-').next().unwrap();
+    let build = version.split(['-', '+']).next().unwrap();
     fs::write(
       app_directory.join("Contents/Info.plist"),
       format!(
@@ -376,6 +376,13 @@ mod tests {
         "com.omapp.package-name",
       ),
       (
+        serde_json::json!({"name":"@acme/my-app","version":"1.0.0-Beta"}),
+        "acme-my-app",
+        "acme-my-app",
+        "1.0.0-Beta",
+        "com.omapp.acme-my-app",
+      ),
+      (
         serde_json::json!({"name":"tea_code","productName":"Tea & Code","version":"2.3.4-beta_1","identifier":"dev.tea.Code"}),
         "tea_code",
         "Tea & Code",
@@ -514,7 +521,7 @@ mod tests {
       (
         None,
         Some("<title>Three.js · WebGPU</title>"),
-        "App",
+        "Three-js-WebGPU",
         "Three.js · WebGPU",
       ),
     ] {

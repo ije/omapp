@@ -345,6 +345,15 @@ With `--watch`:
 - When only style sheets changed, the page swaps their text and keeps its DOM and JavaScript state. Other changes load the page again.
 - When the app cannot apply a line, it exits with code 75, and the CLI starts it again with the whole bundle.
 
+### `omapp build`
+
+`omapp build` writes the app to `dist/`: `<productName>.app` on macOS, and a folder with the executable on Windows and Linux. It reads these keys of `package.json`:
+
+- `name`, or `executableName` when it is set, gives the executable name. Characters other than `a-z`, `A-Z`, `0-9` and `_` become `-`, so `@acme/my-app` gives `acme-my-app`.
+- `productName` is the name of the app bundle and of `app.getName()`. It defaults to `name` when that is a valid file name, else to the executable name.
+- `version` is a semantic version, like `1.2.3` or `1.0.0-beta.1+42`. `app.getVersion()` returns all of it.
+- `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
+
 ### Tools
 
 - `omapp build --sourcemap` writes a source map for each script beside the app package. It cannot be combined with `--aot`.
