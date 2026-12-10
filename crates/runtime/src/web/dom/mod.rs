@@ -150,6 +150,7 @@ pub fn call(
       media::canvas_color(args)
     }
     "dom.svgBox" => media::svg_box(id()?, doc, state),
+    "dom.svgPath" => media::svg_path(args),
     "dom.measureText" => {
       id()?;
       media::measure_text(args, state)

@@ -541,6 +541,34 @@ fn custom_element_registry_defines_customized_built_ins_like_chrome() {
 }
 
 #[test]
+fn svg_geometry_methods_measure_shapes_like_chrome() {
+  checked_page(
+    r#"<html><body><svg width=200 height=200>
+      <path id=p d="M10 10 L110 10 Q 150 50 110 90 C 80 120 40 120 10 90 Z" pathLength="10"/>
+      <rect id=r x=10 y=20 width=30 height=40 rx=5 /><circle id=c cx=50 cy=50 r=20 /><ellipse id=e cx=50 cy=50 rx=30 ry=10 />
+      <line id=l x1=0 y1=0 x2=30 y2=40 /><polyline id=pl points="0,0 10,0 10,10" /><polygon id=pg points="0,0 10,0 10,10" />
+      <path id=arc d="M0 0 A 10 10 0 0 1 20 0" /><path id=empty d="" />
+      <path id=s d="M10 10 h50 v50 h-50 z" stroke-width="10" />
+    </svg></body></html>"#,
+    r#"
+        const $ = id => document.getElementById(id), near = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
+        const at = (id, fraction) => { const el = $(id), point = el.getPointAtLength(el.getTotalLength() * fraction); return [point.x, point.y]; };
+        const lengths = { p: 384.408, r: 130.615, c: 124.854, e: 133.376, l: 50, pl: 20, pg: 34.142, arc: 31.42 };
+        for (const [id, length] of Object.entries(lengths)) check('length of ' + id + ': ' + $(id).getTotalLength(), () => near($(id).getTotalLength(), length, length * 0.007));
+        const points = { p: [109.73, 90.268], r: [35, 60], c: [30, 50], e: [20, 50], l: [15, 20], pl: [10, 0], pg: [10, 7.071], arc: [10, -10] };
+        for (const [id, [x, y]] of Object.entries(points)) check('middle of ' + id + ': ' + at(id, 0.5), () => near(at(id, 0.5)[0], x, 1) && near(at(id, 0.5)[1], y, 1));
+        check('starts', () => at('r', 0).join() === '15,20' && at('c', 0).join() === '70,50' && at('p', 1).join() === '10,10');
+        check('lengths outside the path', () => $('l').getPointAtLength(-5).x === 0 && $('l').getPointAtLength(1000).x === 30 && $('l').getPointAtLength(1) instanceof DOMPoint);
+        check('an empty path', () => { try { $('empty').getPointAtLength(1); } catch (error) { return error.name === 'InvalidStateError' && $('empty').getTotalLength() === 0; } });
+        const s = $('s');
+        check('fill', () => [[35, 35], [10, 10], [9, 9], [60, 60], [61, 35]].map(([x, y]) => s.isPointInFill(new DOMPoint(x, y))).join() === 'true,true,false,true,false');
+        check('stroke', () => [[35, 35], [10, 10], [6, 35], [4, 35], [64, 35], [66, 35]].map(([x, y]) => s.isPointInStroke({ x, y })).join() === 'false,true,true,false,true,false');
+        check('only geometry elements', () => !('getTotalLength' in document.createElementNS('http://www.w3.org/2000/svg', 'g')));
+        "#,
+  );
+}
+
+#[test]
 fn svg_fragments_parse_in_their_context() {
   checked_page(
     "<html><body><svg id='s'><g id='g'></g></svg></body></html>",

@@ -412,6 +412,80 @@ pub(super) fn canvas_color(args: &Value) -> Result<Value> {
   )
 }
 
+// The geometry of an SVG shape as path data: its length, the point at a length, and whether a point is in its fill
+// or stroke. A point on an edge is inside, as in Chrome.
+pub(super) fn svg_path(args: &Value) -> Result<Value> {
+  use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveNearest, Shape};
+  const ACCURACY: f64 = 1e-4;
+  let path =
+    kurbo::BezPath::from_svg(args[0].as_str().context("Expected path data")?).unwrap_or_default();
+  let number = |index: usize| args[index].as_f64().unwrap_or(0.);
+  let point = kurbo::Point::new(number(2), number(3));
+  let touches = |path: &kurbo::BezPath| {
+    path
+      .segments()
+      .any(|segment| segment.nearest(point, ACCURACY).distance_sq < 1e-9)
+  };
+  match args[1].as_str() {
+    Some("length") => Ok(json!(path.perimeter(ACCURACY))),
+    Some("point") => {
+      let Some(start) = path
+        .elements()
+        .first()
+        .and_then(|element| element.end_point())
+      else {
+        return Ok(Value::Null);
+      };
+      let mut left = number(2).max(0.);
+      let mut at = start;
+      for segment in path.segments() {
+        let length = segment.arclen(ACCURACY);
+        at = segment.end();
+        if left <= length {
+          at = segment.eval(segment.inv_arclen(left, ACCURACY));
+          break;
+        }
+        left -= length;
+      }
+      Ok(json!([at.x, at.y]))
+    }
+    Some("fill") => {
+      let winding = path.winding(point);
+      Ok(json!(
+        touches(&path)
+          || if args[4] == true {
+            winding % 2 != 0
+          } else {
+            winding != 0
+          }
+      ))
+    }
+    Some("stroke") => {
+      let width = number(4);
+      if width <= 0. {
+        return Ok(json!(false));
+      }
+      let caps = match args[5].as_str() {
+        Some("round") => kurbo::Cap::Round,
+        Some("square") => kurbo::Cap::Square,
+        _ => kurbo::Cap::Butt,
+      };
+      let join = match args[6].as_str() {
+        Some("round") => kurbo::Join::Round,
+        Some("bevel") => kurbo::Join::Bevel,
+        _ => kurbo::Join::Miter,
+      };
+      let style = kurbo::Stroke::new(width)
+        .with_caps(caps)
+        .with_join(join)
+        .with_miter_limit(args[7].as_f64().unwrap_or(4.));
+      let outline = kurbo::stroke(path, &style, &kurbo::StrokeOpts::default(), ACCURACY);
+      Ok(json!(outline.winding(point) != 0 || touches(&outline)))
+    }
+    _ => anyhow::bail!("Unsupported path query"),
+  }
+}
+
 pub(super) fn svg_box(id: usize, doc: &mut Document, state: &mut PageState) -> Result<Value> {
   let boxes = std::iter::successors(Some(id), |&node| doc.nodes[node].parent)
     .find_map(|node| state.rasters.svg_boxes(node).map(|boxes| (node, boxes)));

@@ -25,6 +25,7 @@ hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"
 image.workspace = true
 libc.workspace = true
 libffi = "5.2.0"
+kurbo = { version = "0.13.1", default-features = false, features = ["std"] }
 libloading.workspace = true
 log = "0.4.35"
 memmap2 = "0.9.12"

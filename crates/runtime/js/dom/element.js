@@ -780,7 +780,65 @@ class SVGGraphicsElement extends SVGElement {
     return new DOMRect(x, y, width, height);
   }
 }
-class SVGGeometryElement extends SVGGraphicsElement {}
+// The shape of an element as path data, in its user space, starting where Chrome starts it.
+const pathData = element => {
+  const tag = element.localName,
+    n = name => parseFloat(element.getAttribute(name)) || 0;
+  if (tag === 'path') return element.getAttribute('d') ?? '';
+  if (tag === 'line') return `M${n('x1')} ${n('y1')}L${n('x2')} ${n('y2')}`;
+  if (tag === 'polyline' || tag === 'polygon') {
+    const values = (element.getAttribute('points') ?? '').trim().split(/[\s,]+/).map(Number);
+    let d = '';
+    for (let i = 0; i + 1 < values.length && Number.isFinite(values[i] + values[i + 1]); i += 2)
+      d += (i ? 'L' : 'M') + values[i] + ' ' + values[i + 1];
+    return d && tag === 'polygon' ? d + 'Z' : d;
+  }
+  if (tag === 'circle' || tag === 'ellipse') {
+    const [cx, cy, rx, ry] = [n('cx'), n('cy'), n(tag === 'circle' ? 'r' : 'rx'), n(tag === 'circle' ? 'r' : 'ry')];
+    if (rx <= 0 || ry <= 0) return '';
+    const arc = `A${rx} ${ry} 0 0 1 `;
+    return `M${cx + rx} ${cy}${arc}${cx - rx} ${cy}${arc}${cx + rx} ${cy}Z`;
+  }
+  const [x, y, w, h] = [n('x'), n('y'), n('width'), n('height')];
+  if (w <= 0 || h <= 0) return '';
+  let rx = element.hasAttribute('rx') ? n('rx') : n('ry'),
+    ry = element.hasAttribute('ry') ? n('ry') : rx;
+  rx = Math.min(Math.max(rx, 0), w / 2);
+  ry = Math.min(Math.max(ry, 0), h / 2);
+  if (!rx || !ry) return `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
+  const arc = `A${rx} ${ry} 0 0 1 `;
+  return (
+    `M${x + rx} ${y}H${x + w - rx}${arc}${x + w} ${y + ry}V${y + h - ry}${arc}${x + w - rx} ${y + h}` +
+    `H${x + rx}${arc}${x} ${y + h - ry}V${y + ry}${arc}${x + rx} ${y}Z`
+  );
+};
+class SVGGeometryElement extends SVGGraphicsElement {
+  getTotalLength() {
+    return call('dom.svgPath', pathData(this), 'length');
+  }
+  getPointAtLength(length) {
+    const at = call('dom.svgPath', pathData(this), 'point', Number(length));
+    if (!at) throw new DOMException("The element's path is empty.", 'InvalidStateError');
+    return new DOMPoint(at[0], at[1]);
+  }
+  isPointInFill(point) {
+    return call('dom.svgPath', pathData(this), 'fill', +point?.x || 0, +point?.y || 0, getComputedStyle(this).fillRule === 'evenodd');
+  }
+  isPointInStroke(point) {
+    const style = getComputedStyle(this);
+    return call(
+      'dom.svgPath',
+      pathData(this),
+      'stroke',
+      +point?.x || 0,
+      +point?.y || 0,
+      parseFloat(style.strokeWidth) || 0,
+      style.strokeLinecap,
+      style.strokeLinejoin,
+      parseFloat(style.strokeMiterlimit) || 4
+    );
+  }
+}
 class SVGTextContentElement extends SVGGraphicsElement {}
 class SVGTextPositioningElement extends SVGTextContentElement {}
 class SVGGradientElement extends SVGElement {}
