@@ -24,15 +24,9 @@ fail test-buffer-tostring-4gb.js
 fail test-buffer-tostring-rangeerror.js
 fail test-buffer-write.js
 fail test-event-capture-rejections.js
-fail test-event-emitter-add-listeners.js
-fail test-event-emitter-listener-count.js
-fail test-event-emitter-max-listeners.js
 fail test-event-emitter-method-names.js
 fail test-event-emitter-no-error-provided-to-error-event.js
-fail test-event-emitter-remove-listeners.js
-fail test-event-emitter-special-event-names.js
 fail test-events-add-abort-listener.mjs
-fail test-events-getmaxlisteners.js
 fail test-events-uncaught-exception-stack.js
 fail test-fs-buffer.js
 fail test-fs-buffertype-writesync.js

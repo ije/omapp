@@ -18,7 +18,8 @@
     this._maxListeners ||= undefined;
     if (options?.captureRejections !== undefined) { if (typeof options.captureRejections !== 'boolean') throw invalid('options.captureRejections', 'of type boolean', options.captureRejections); this[capture] = options.captureRejections; }
   }
-  EventEmitter.defaultMaxListeners = 10;
+  let defaultMax = 10;
+  Object.defineProperty(EventEmitter, 'defaultMaxListeners', { enumerable: true, get: () => defaultMax, set: value => { defaultMax = limit(value, 'defaultMaxListeners'); } });
   const add = (target, name, listener, prepend) => {
     checkListener(listener);
     let events = target._events;
@@ -28,7 +29,7 @@
     if (existing === undefined) { events[name] = listener; ++target._eventsCount; return target; }
     if (typeof existing === 'function') existing = events[name] = prepend ? [listener, existing] : [existing, listener];
     else if (prepend) existing.unshift(listener); else existing.push(listener);
-    const max = target._maxListeners ?? EventEmitter.defaultMaxListeners;
+    const max = target._maxListeners ?? defaultMax;
     if (max > 0 && existing.length > max && !existing.warned) {
       existing.warned = true;
       globalThis.process?.emitWarning?.(Object.assign(new Error(`Possible EventEmitter memory leak detected. ${existing.length} ${String(name)} listeners added to [${target.constructor?.name ?? 'EventEmitter'}]. MaxListeners is ${max}. Use emitter.setMaxListeners() to increase limit`), { name: 'MaxListenersExceededWarning', emitter: target, type: name, count: existing.length }));
@@ -46,8 +47,7 @@
   Object.assign(EventEmitter.prototype, {
     _events: undefined, _eventsCount: 0, _maxListeners: undefined, [capture]: false,
     setMaxListeners(value) { this._maxListeners = limit(value, 'setMaxListeners'); return this; },
-    getMaxListeners() { return this._maxListeners ?? EventEmitter.defaultMaxListeners; },
-    on(name, listener) { return add(this, name, listener, false); },
+    getMaxListeners() { return this._maxListeners ?? defaultMax; },
     addListener(name, listener) { return add(this, name, listener, false); },
     prependListener(name, listener) { return add(this, name, listener, true); },
     once(name, listener) { return this.on(name, wrap(this, name, listener)); },
@@ -62,13 +62,12 @@
       } else if (typeof current !== 'function') {
         const index = current.findLastIndex(item => item === listener || item.listener === listener);
         if (index < 0) return this;
-        current.splice(index, 1);
+        const [removed] = current.splice(index, 1);
         if (current.length === 1) events[name] = current[0];
-        if (events.removeListener !== undefined) this.emit('removeListener', name, listener);
+        if (events.removeListener !== undefined) this.emit('removeListener', name, removed.listener ?? listener);
       }
       return this;
     },
-    off(name, listener) { return this.removeListener(name, listener); },
     removeAllListeners(name) {
       const events = this._events;
       if (events === undefined) return this;
@@ -108,6 +107,10 @@
       return true;
     },
   });
+  EventEmitter.prototype.on = EventEmitter.prototype.addListener;
+  EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
+  // Deprecated in the docs only, and still used.
+  EventEmitter.listenerCount = (emitter, name) => emitter.listenerCount(name);
   const once = (emitter, name, options = {}) => new Promise((resolve, reject) => {
     const signal = options.signal;
     const events = typeof emitter.once === 'function';
@@ -155,10 +158,10 @@
   let targetListeners = () => [];
   const getEventListeners = (emitter, name) => typeof EventTarget !== 'undefined' && emitter instanceof EventTarget ? targetListeners(emitter, name) : emitter.listeners?.(name) ?? [];
   globalThis.__omappEventTargets = listeners => { targetListeners = listeners; };
-  const getMaxListeners = target => { if (typeof target?.getMaxListeners === 'function') return target.getMaxListeners(); if (target instanceof EventTarget) return targets.get(target) ?? EventEmitter.defaultMaxListeners; throw invalid('emitter', 'an instance of EventEmitter or EventTarget', target); };
-  const setMaxListeners = (value = EventEmitter.defaultMaxListeners, ...list) => {
+  const getMaxListeners = target => { if (typeof target?.getMaxListeners === 'function') return target.getMaxListeners(); if (target instanceof EventTarget) return targets.get(target) ?? (target instanceof AbortSignal ? 0 : defaultMax); throw invalid('emitter', 'an instance of EventEmitter or EventTarget', target); };
+  const setMaxListeners = (value = defaultMax, ...list) => {
     limit(value, 'setMaxListeners');
-    if (!list.length) EventEmitter.defaultMaxListeners = value;
+    if (!list.length) defaultMax = value;
     for (const target of list) { if (target instanceof EventTarget) targets.set(target, value); else if (typeof target?.setMaxListeners === 'function') target.setMaxListeners(value); else throw invalid('eventTargets', 'an instance of EventEmitter or EventTarget', target); }
   };
   const addAbortListener = (signal, listener) => {
