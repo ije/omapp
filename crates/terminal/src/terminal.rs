@@ -313,7 +313,12 @@ impl State {
         3 => self.events.push_str("[\"title\",\"\"],[\"cwd\",\"\"],"),
         4 => self.forget([WORKING, BLOCKED]),
         5 => self.held = Some(Instant::now()),
-        _ => self.held = None,
+        6 => self.held = None,
+        _ => {
+          self.events.push_str("[\"copy\",");
+          quote(&mut self.events, &text);
+          self.events.push_str("],");
+        }
       }
     }
     for report in effects.reports {

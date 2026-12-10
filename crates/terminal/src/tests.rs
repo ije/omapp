@@ -223,6 +223,14 @@ fn events_report_the_title_the_directory_and_the_bell() {
 }
 
 #[test]
+fn copies_of_the_program_go_to_the_app() {
+  let test = Test::new(20, 4);
+  // OSC 52 with base64 text, and a read that gets no answer.
+  test.feed("\x1b]52;c;aGkgdGhlcmU=\x07\x1b]52;c;?\x07");
+  assert_eq!(test.poll(), r#"[["copy","hi there"]]"#);
+}
+
+#[test]
 fn program_status_records_follow_the_protocol() {
   let test = Test::new(20, 4);
   let status = || {

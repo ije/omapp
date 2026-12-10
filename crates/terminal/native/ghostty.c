@@ -10,7 +10,7 @@ typedef struct {
   void *user;
   void (*reply)(void *user, const uint8_t *data, size_t len);
   // kind: 0 bell, 1 title, 2 working directory, 3 full reset, 4 new shell prompt, 5 and 6: the program
-  // holds the screen for a synchronized update, and lets it go
+  // holds the screen for a synchronized update, and lets it go, 7 the program copies text (OSC 52)
   void (*event)(void *user, uint32_t kind, const uint8_t *text, size_t len);
   // strings: id, app, title, message
   void (*status)(void *user, uint32_t state, uint32_t kind, int32_t progress, const GhosttyString *strings);
@@ -137,6 +137,22 @@ static void on_status(GhosttyTerminal terminal, void *user, const GhosttyTermina
   vt->host.status(vt->host.user, report->state, report->kind, report->progress, strings);
 }
 
+// Gives the text of a copy to the app, which decides if it goes to the clipboard. Reads stay off.
+static void on_copy(GhosttyTerminal terminal, void *user, const GhosttyClipboardWrite *write) {
+  Vt *vt = user;
+  GhosttyClipboardWriteReply reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
+  reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
+  for (size_t i = 0; write->location == GHOSTTY_CLIPBOARD_LOCATION_STANDARD && i < write->contents_len; i++) {
+    GhosttyString mime = write->contents[i].mime, data = write->contents[i].data;
+    if (mime.len >= 10 && memcmp(mime.ptr, "text/plain", 10) == 0) {
+      vt->host.event(vt->host.user, 7, data.ptr, data.len);
+      reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
+      break;
+    }
+  }
+  write->reply(write, &reply);
+}
+
 static bool on_size(GhosttyTerminal terminal, void *user, GhosttySizeReportSize *size) {
   Vt *vt = user;
   size->rows = vt->rows;
@@ -221,6 +237,7 @@ Vt *vt_new(uint16_t cols, uint16_t rows, const VtHost *host) {
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, (const void *)on_hold);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void *)on_scheme);
+  ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, (const void *)on_copy);
   // The default of 10 MB is less than one image of the size of a large window.
   uint64_t limit = 64 << 20;
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &limit);

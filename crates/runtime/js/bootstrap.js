@@ -249,7 +249,7 @@
       const session = sessions.get(id);
       if (!session) return;
       if (kind === 'close') sessions.delete(id);
-      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'error' ? { message: values[0] } : null));
+      session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'copy' ? { text: values[0] } : kind === 'error' ? { message: values[0] } : null));
     });
   };
   const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
