@@ -440,7 +440,7 @@ pub(super) fn props(
         el = el.whitespace_nowrap().flex_nowrap()
       }
       Prop::TEXT_WRAP if value.contains("nowrap") => el = el.whitespace_nowrap().flex_nowrap(),
-      Prop::WORD_BREAK | Prop::OVERFLOW_WRAP => {
+      Prop::WORD_BREAK | Prop::OVERFLOW_WRAP | Prop::LINE_BREAK => {
         el.text_style().set_word_break(style::word_break(style));
       }
       Prop::TEXT_WRAP => {

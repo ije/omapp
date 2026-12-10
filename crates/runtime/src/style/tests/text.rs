@@ -1471,3 +1471,24 @@ fn a_new_sheet_with_counter_rules_counts_again() {
     Some("\"6\"")
   );
 }
+
+#[test]
+fn counter_styles_of_the_page_write_counters() {
+  let doc = Document::parse(
+    "<style>@counter-style ab { system: alphabetic; symbols: a b; prefix: '<' } .c{counter-reset:s} .c p{counter-increment:s} .c p::before{content:counter(s, ab) counters(s, '.', ab)}</style><div class=c><p>a</p><p>b</p><p id=t>c</p></div>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let before = computed.generated(element(&doc, "#t")).unwrap()[0]
+    .get(Prop::CONTENT)
+    .map(str::to_owned);
+  assert_eq!(before.as_deref(), Some("\"aa\" \"aa\""));
+  assert!(computed.counter_styles.contains_key("ab"));
+}

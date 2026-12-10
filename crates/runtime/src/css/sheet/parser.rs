@@ -481,6 +481,37 @@ impl<'i> AtRuleParser<'i> for Rules {
       input.expect_exhausted()?;
       return Ok(Item::Rule(Rule::FontFace(Declarations::default())));
     }
+    if name.eq_ignore_ascii_case("counter-style")
+      && self.parent.is_none()
+      && !self.declarations_only
+      && !self.theme
+    {
+      let name = input.expect_ident()?.to_string();
+      input.expect_exhausted()?;
+      // Like Chrome, these names can't be defined again.
+      if matches!(
+        name.to_ascii_lowercase().as_str(),
+        "none"
+          | "inherit"
+          | "initial"
+          | "unset"
+          | "revert"
+          | "revert-layer"
+          | "default"
+          | "decimal"
+          | "disc"
+          | "circle"
+          | "square"
+          | "disclosure-open"
+          | "disclosure-closed"
+      ) {
+        return Err(ParseError::unexpected_token());
+      }
+      return Ok(Item::Rule(Rule::CounterStyle(
+        name,
+        Declarations::default(),
+      )));
+    }
     if name.eq_ignore_ascii_case("position-try")
       && self.parent.is_none()
       && !self.declarations_only
@@ -763,6 +794,9 @@ impl<'i> AtRuleParser<'i> for Rules {
         Declarations::position_try(Declarations::parse_input(input, false)),
       ),
       Item::Rule(Rule::FontFace(_)) => Rule::FontFace(Declarations::parse_input(input, true)),
+      Item::Rule(Rule::CounterStyle(name, _)) => {
+        Rule::CounterStyle(name, Declarations::parse_input(input, true))
+      }
       Item::Rule(Rule::Property(name, ..)) => {
         let (mut syntax, mut inherits, mut initial) = (None, None, None);
         for declaration in Declarations::parse_input(input, true).0 {
@@ -838,9 +872,10 @@ impl<'i> RuleBodyItemParser<'i, Item, ()> for Rules {
 }
 
 // The at-rules that the parser keeps.
-const AT_RULES: [&str; 12] = [
+const AT_RULES: [&str; 13] = [
   "-webkit-keyframes",
   "container",
+  "counter-style",
   "font-face",
   "import",
   "keyframes",
@@ -1738,7 +1773,7 @@ mod tests {
       ("font-tech(color-colrv1)", Some(false)),
       ("font-tech(variations)", Some(true)),
       ("at-rule(@Scope)", Some(true)),
-      ("at-rule(@counter-style)", Some(false)),
+      ("at-rule(@counter-style)", Some(true)),
       ("at-rule(@position-try)", Some(true)),
       ("at-rule(@namespace)", Some(false)),
       ("at-rule(scope)", Some(false)),

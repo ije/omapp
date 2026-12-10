@@ -54,6 +54,7 @@ pub(crate) enum Rule {
   VariantBlock(String, String),
   Utility(String, String),
   FontFace(Declarations),
+  CounterStyle(String, Declarations),
   Tailwind(String),
   Keyframes(String, Vec<(Offset, Declarations)>),
   Container(Option<String>, bool, MediaQuery, Vec<Rule>),
@@ -218,6 +219,7 @@ impl Rule {
         format!("@position-try {name}{{{}}}", values.source())
       }
       Self::FontFace(values) => format!("@font-face{{{}}}", values.source()),
+      Self::CounterStyle(name, values) => format!("@counter-style {name}{{{}}}", values.source()),
       Self::VariantBlock(name, body) => format!("@variant {name}{{{body}}}"),
       Self::CustomVariant(name, body) if body.contains("@slot") => {
         format!("@custom-variant {name}{{{body}}}")
@@ -439,7 +441,7 @@ impl Rule {
       Self::Tailwind(text) if text.starts_with("import") => {
         json!(["import", text.split('"').nth(1)])
       }
-      Self::Tailwind(_) => json!(["other", self.source()]),
+      Self::Tailwind(_) | Self::CounterStyle(..) => json!(["other", self.source()]),
       Self::Declarations(_)
       | Self::Theme(..)
       | Self::CustomVariant(..)

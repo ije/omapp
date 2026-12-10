@@ -423,7 +423,9 @@ pub(crate) fn plaintext(doc: &Document, styles: &super::ComputedStyles, id: usiz
 /// Whether the rows of a text stretch, and its last rows, and the alignment of the last rows.
 pub(crate) fn row_aligns(style: &Style, rtl: bool) -> ([bool; 2], Option<renderer::TextAlign>) {
   use renderer::TextAlign::{Center, Left, Right};
-  let justify = style.get(Prop::TEXT_ALIGN) == Some("justify");
+  // `text-justify: none` leaves no place to stretch a row.
+  let none = style.get(Prop::TEXT_JUSTIFY) == Some("none");
+  let justify = style.get(Prop::TEXT_ALIGN) == Some("justify") && !none;
   let last = match (style.get(Prop::TEXT_ALIGN_LAST), rtl) {
     (Some("left"), _) | (Some("start"), false) | (Some("end"), true) => Some(Left),
     (Some("right"), _) | (Some("start"), true) | (Some("end"), false) => Some(Right),
@@ -431,7 +433,10 @@ pub(crate) fn row_aligns(style: &Style, rtl: bool) -> ([bool; 2], Option<rendere
     _ => None,
   };
   (
-    [justify, style.get(Prop::TEXT_ALIGN_LAST) == Some("justify")],
+    [
+      justify,
+      style.get(Prop::TEXT_ALIGN_LAST) == Some("justify") && !none,
+    ],
     last,
   )
 }
@@ -541,6 +546,7 @@ pub(crate) fn pseudo_content(doc: &Document, id: usize, pseudo: &Style, content:
 
 pub(crate) fn word_break(style: &Style) -> renderer::WordBreak {
   match (style.get(Prop::WORD_BREAK), style.get(Prop::OVERFLOW_WRAP)) {
+    _ if style.get(Prop::LINE_BREAK) == Some("anywhere") => renderer::WordBreak::BreakAll,
     (Some("break-all"), _) => renderer::WordBreak::BreakAll,
     (Some("keep-all"), _) => renderer::WordBreak::KeepAll,
     (Some("break-word"), _) | (_, Some("anywhere")) => renderer::WordBreak::Anywhere,

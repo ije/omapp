@@ -1,6 +1,6 @@
 use crate::css::properties::Display;
 use crate::css::{
-  properties::Prop, properties::Style, value::counter::counter_text, value::tokens::components,
+  properties::Prop, properties::Style, value::counter::counter, value::tokens::components,
 };
 use crate::dom::Document;
 use crate::style::cascade::TreeWalk;
@@ -82,8 +82,10 @@ pub(crate) fn number_lists(
     counting,
     numbered,
     pass,
+    counter_styles,
     ..
   } = out;
+  let counter_styles = &**counter_styles;
   if let Some(previous) = previous {
     numbered.clone_from(&previous.numbered);
   }
@@ -316,7 +318,7 @@ pub(crate) fn number_lists(
           serde_json::to_string(
             &values
               .into_iter()
-              .map(|value| counter_text(kind, value))
+              .map(|value| counter(counter_styles, kind, value).0)
               .collect::<Vec<_>>()
               .join(separator),
           )

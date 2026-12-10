@@ -95,6 +95,11 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
       );
     let number = styles.list_items.get(&id).copied().unwrap_or(number);
     let marker = match kind {
+      _ if styles.counter_styles.contains_key(kind) => {
+        let (text, affixes) = css::value::counter::counter(&styles.counter_styles, kind, number);
+        let [prefix, suffix] = affixes.unwrap_or_default();
+        prefix + &text + &suffix
+      }
       "disc" | "circle" | "square" | "disclosure-closed" | "disclosure-open" => {
         css::value::counter::counter_text(kind, number)
       }
@@ -345,14 +350,17 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
       }
     } else {
       // Like Chrome, a counter marker ends with a space, and strings and `、` end as they are.
-      let space =
-        if content.is_some() || marker.ends_with(['、', ' ']) || kind.starts_with(['"', '\'']) {
-          0.
-        } else {
-          text
-            .advance(face, px(size), ' ')
-            .map_or(size / 4., f32::from)
-        };
+      let space = if content.is_some()
+        || marker.ends_with(['、', ' '])
+        || kind.starts_with(['"', '\''])
+        || styles.counter_styles.contains_key(kind)
+      {
+        0.
+      } else {
+        text
+          .advance(face, px(size), ' ')
+          .map_or(size / 4., f32::from)
+      };
       let marker = renderer::node()
         .absolute()
         .top(px(top))

@@ -1664,6 +1664,28 @@ fn list_items_outside_a_list_draw_a_disc_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn text_justify_none_and_line_break_anywhere_lay_out_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const got = await run(`(() => {
+        const right = id => Math.round([...document.getElementById(id).getClientRects()][0].right);
+        return [right('a'), right('b'), document.getElementById('w').offsetHeight, document.getElementById('v').offsetHeight].join();
+      })()`);
+      // The values of Chrome 156.
+      if (got !== '150,140,80,20') fail(got);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Arial'><p style='width:150px;text-align:justify;margin:0'><span id=a>aa bb cc dd ee ff gg hh ii jj</span></p>\
+       <p style='width:150px;text-align:justify;text-justify:none;margin:0'><span id=b>aa bb cc dd ee ff gg hh ii jj</span></p>\
+       <p id=w style='width:50px;line-break:anywhere;margin:0'>aaaaaaaaaaaaaaaaaaaa</p><p id=v style='width:50px;margin:0'>aaaaaaaaaaaaaaaaaaaa</p></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn marker_content_reads_counters_like_chrome() {
   run_hidden(
     r#"
@@ -1675,18 +1697,20 @@ fn marker_content_reads_counters_like_chrome() {
         const refs = [...document.querySelectorAll('#refs span')].map(span => span.getBoundingClientRect().width);
         return [...document.querySelectorAll('li')].map((li, index) => Math.round(text(li) - refs[index])).join();
       })()`);
-      if (gaps !== '0,0,0,0,0,0,0') fail(gaps);
+      if (gaps !== '0,0,0,0,0,0,0,0,0') fail(gaps);
     "#,
     &[(
       "page.html",
       "<body style='margin:0;font:16px/20px Arial'><style>ol{margin:0;padding:0;list-style-position:inside}span{white-space:pre}\
        .r li::marker{content:counter(list-item, upper-roman) \". \"}\
        .n li::marker{content:counters(list-item, \".\") \" \"}\
-       .c{counter-reset:sec 4}.c li{counter-increment:sec 2}.c li::marker{content:counter(sec, lower-alpha) \") \"}</style>\
+       .c{counter-reset:sec 4}.c li{counter-increment:sec 2}.c li::marker{content:counter(sec, lower-alpha) \") \"}\
+       @counter-style k{system:alphabetic;symbols:a b;prefix:'(';suffix:') '}.k{list-style-type:k}</style>\
        <ol class=r start=3><li>x</li><li>x</li></ol>\
        <ol class=n><li>x<ol><li>x</li><li>x</li></ol></li></ol>\
        <ol class=c><li>x</li><li>x</li></ol>\
-       <div id=refs><span>III. </span><span>IV. </span><span>1 </span><span>1.1 </span><span>1.2 </span><span>f) </span><span>h) </span></div></body>",
+       <ol class=k start=2><li>x</li><li>x</li></ol>\
+       <div id=refs><span>III. </span><span>IV. </span><span>1 </span><span>1.1 </span><span>1.2 </span><span>f) </span><span>h) </span><span>(b) </span><span>(aa) </span></div></body>",
     )],
   );
 }

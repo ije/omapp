@@ -1,5 +1,6 @@
 use crate::css::properties::Style;
 use crate::css::selector::OWNER;
+use crate::css::value::counter::CounterStyles;
 use crate::css::{
   properties::Prop, properties::Registry, selector::Selector, selector::SelectorList,
   sheet::Declarations, sheet::Declared, sheet::MediaQuery, sheet::Rule, sheet::Stylesheet,
@@ -51,6 +52,7 @@ pub(crate) struct StyleScope {
   pub(crate) keyframes: HashMap<String, Vec<(crate::css::sheet::Offset, Declarations)>>,
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
+  pub(crate) counter_styles: Rc<CounterStyles>,
   pub(crate) states: u32,
   pub(crate) nodes: Vec<Option<MatchedRules>>,
   pub(crate) lists: RuleLists,
@@ -493,6 +495,7 @@ pub(crate) struct Collect<'a> {
   pub(crate) keyframes: HashMap<String, Vec<(crate::css::sheet::Offset, Declarations)>>,
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
+  pub(crate) counter_styles: CounterStyles,
   // The layer of each `@keyframes` (0), `@property` (1) and `@position-try` (2) rule that wins its name.
   pub(crate) layered: HashMap<(u8, String), Option<usize>>,
 }
@@ -512,6 +515,7 @@ impl Collect<'_> {
       keyframes: HashMap::new(),
       tries: HashMap::new(),
       properties: Registry::default(),
+      counter_styles: CounterStyles::default(),
       layered: HashMap::new(),
     }
   }
@@ -576,6 +580,9 @@ impl<'a> Collect<'a> {
       | Rule::Utility(..)
       | Rule::FontFace(_)
       | Rule::Tailwind(_) => {}
+      Rule::CounterStyle(name, values) => {
+        self.counter_styles.insert(name.clone(), values.resolve());
+      }
       Rule::Property(name, ..) | Rule::Keyframes(name, _) | Rule::PositionTry(name, _) => {
         let path = |index: Option<usize>| {
           index
@@ -1076,6 +1083,7 @@ impl StyleCache {
               tries,
               properties,
               blocks,
+              counter_styles,
               ..
             } = std::mem::replace(&mut collected, blank());
             // The keyframes of the built-in sheet stay under those of the author.
@@ -1136,6 +1144,9 @@ impl StyleCache {
             cached.keyframes = keyframes;
             cached.tries = tries;
             cached.properties = properties;
+            if *cached.counter_styles != counter_styles {
+              cached.counter_styles = Rc::new(counter_styles);
+            }
             index
           } else {
             collected.rules.clear();
@@ -1143,6 +1154,7 @@ impl StyleCache {
             collected.keyframes.clear();
             collected.tries.clear();
             collected.properties.clear();
+            collected.counter_styles.clear();
             collected.layered.clear();
             collected.blocks.clear();
             usize::MAX
@@ -1191,6 +1203,7 @@ impl StyleCache {
           properties,
           layers,
           blocks,
+          counter_styles,
           ..
         } = collected;
         self.next += 1;
@@ -1204,6 +1217,7 @@ impl StyleCache {
           keyframes,
           tries,
           properties,
+          counter_styles: Rc::new(counter_styles),
           ..Default::default()
         };
         scope.push(

@@ -112,6 +112,7 @@ pub(crate) struct Environment {
   pub(crate) scheme: Option<Rc<str>>,
   // The Tailwind theme, whose variables the document node has.
   pub(crate) theme: Option<Rc<Style>>,
+  pub(crate) counter_styles: Rc<crate::css::value::counter::CounterStyles>,
 }
 
 // `scopes` must stay sorted by root, and a tree that the stored pass styled must use the same scope again.
@@ -622,6 +623,10 @@ pub(crate) fn compute_styles(
       }
     }
   }
+  let counter_styles = &style_cache.scopes[scopes[0]].counter_styles;
+  if *counter_styles != style_cache.environment.counter_styles {
+    style_cache.environment.counter_styles = counter_styles.clone();
+  }
   if scheme != style_cache.environment.scheme {
     style_cache.environment.scheme = scheme.clone();
     style_cache.uncache();
@@ -657,6 +662,7 @@ pub(crate) fn compute_styles(
       )
   });
   out.registry = registry.clone();
+  out.counter_styles = environment.counter_styles.clone();
   out.theme = native_theme;
   let count = doc.nodes.len();
   renderer::count!(Restyles);
