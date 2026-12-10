@@ -30,6 +30,8 @@ pub struct PageState {
   pub(crate) transition: Option<std::rc::Rc<super::transition::Capture>>,
   // The sheets that the links of the page HTML had, by URL, so a script can set a link back to one of them.
   pub(crate) linked: rustc_hash::FxHashMap<String, std::rc::Rc<crate::css::sheet::Stylesheet>>,
+  // The `LOST_*` kinds of boxes that a build hid and the console reported.
+  pub(crate) lost: u8,
 }
 
 impl PageState {

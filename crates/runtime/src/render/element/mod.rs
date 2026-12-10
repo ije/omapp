@@ -124,7 +124,13 @@ impl<'a> Build<'a> {
 // The place of each list item among the list items of its parent.
 pub(super) type Siblings = rustc_hash::FxHashMap<usize, usize>;
 
+// Boxes that a build hides because they are too deep: past 256 levels, or past the stack budget.
+pub(crate) const LOST_DEEP: u8 = 1;
+pub(crate) const LOST_STACK: u8 = 2;
+
 thread_local! {
+    // The `LOST_*` kinds of boxes that the builds since the last frame hid.
+    pub(crate) static LOST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     // The reads that the box being built keeps, so each query is kept once.
     static SEEN: RefCell<rustc_hash::FxHashSet<(Query, bool)>> = RefCell::default();
     // Reserve a quarter of the stack for layout and paint, which recurse as deeply as build.

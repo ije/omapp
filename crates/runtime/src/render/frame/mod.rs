@@ -718,6 +718,7 @@ impl ViewState {
     let zone = build.zone.clone();
     let port = build.port;
     let root = element(&build, 0, port, port);
+    let lost = super::element::LOST.take();
     if (self.recull.borrow().iter()).any(|(woke, _)| *woke == self.drawn.get()) {
       window.request_animation_frame();
     }
@@ -743,9 +744,11 @@ impl ViewState {
       lists.insert(node, doc.nodes.compose_children(node, light));
     }
     *self.composed.borrow_mut() = lists;
-    let repass = {
+    let (repass, lost) = {
       let mut store = self.store.borrow_mut();
       let dom = store.state(self.id);
+      let lost = lost & !dom.lost;
+      dom.lost |= lost;
       // Decodes that the build started, or that ended during it.
       if !self.waits.borrow().is_empty()
         && super::paint::background::wake_waits(self, &doc, dom, window)
@@ -799,8 +802,24 @@ impl ViewState {
       if let Some(page) = store.pages.get_mut(&self.id) {
         page.doc = doc;
       }
-      repass
+      (repass, lost)
     };
+    if lost != 0 {
+      let kinds = [
+        (
+          super::element::LOST_DEEP,
+          "Elements more than 256 levels deep are not drawn.",
+        ),
+        (
+          super::element::LOST_STACK,
+          "Elements too deep for the stack are not drawn, with all their children.",
+        ),
+      ];
+      let kinds = kinds.iter().filter(|(kind, _)| lost & kind != 0);
+      self
+        .runtime
+        .lint(kinds.map(|(_, text)| text.to_string()).collect());
+    }
     if repass {
       window.rebuild();
     }

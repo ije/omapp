@@ -5023,3 +5023,23 @@ fn closed_details_show_only_their_first_summary_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn boxes_too_deep_to_draw_log_one_console_error() {
+  let page = format!(
+    "<body>{}x{}</body>",
+    "<div>".repeat(300),
+    "</div>".repeat(300)
+  );
+  run_hidden(
+    r#"
+      await load('page.html');
+      await run("document.body.style.color = 'red'");
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const seen = await fetch(MCP + '/console', { method: 'POST', body: '{}' }).then(response => response.text());
+      if (seen.split('256 levels').length !== 2) fail(seen);
+    "#,
+    &[("page.html", &page)],
+  );
+}

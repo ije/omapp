@@ -256,6 +256,9 @@ pub(super) fn create(
   let containing = block_size.unwrap_or(containing);
   // Element building and layout recurse per level, so deep pages must not overflow the stack.
   if chain.len() > 256 || style.display() == Some(Display::None) {
+    if chain.len() > 256 {
+      super::LOST.set(super::LOST.get() | super::LOST_DEEP);
+    }
     return renderer::node().hidden().into();
   }
   let opacity = parsed.opacity;

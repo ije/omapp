@@ -83,8 +83,9 @@ pub(super) fn children(
   let mut children = flat.to_vec();
   // Each level of boxes takes the frames of create and its stages, so levels past the stack budget are not drawn.
   let marker = 0u8;
-  if (&raw const marker as usize) < STACK_LIMIT.with(|limit| *limit) {
+  if (&raw const marker as usize) < STACK_LIMIT.with(|limit| *limit) && !children.is_empty() {
     children.clear();
+    super::super::LOST.set(super::super::LOST.get() | super::super::LOST_STACK);
   }
   if build.grid_parent && table {
     el = super::grid::table_children(cx, fr, el, &mut children);
