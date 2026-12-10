@@ -79,6 +79,7 @@ Options:
   --aot                             Compile the modules to native code in app.dylib (macOS arm64) or app.so (Linux).
                                     Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
+  --analyze                         Print the size of each module, script, page and asset in the bundle.
   -h, --help                        Show this help.
 
 Environment:
@@ -131,6 +132,7 @@ The npm package also installs this command as oma.",
   let mut explicit_target = false;
   let mut aot = false;
   let mut sourcemap = false;
+  let mut analyze = false;
   let mut watch = false;
   let mut devtools = false;
   let mut mcp = false;
@@ -158,6 +160,7 @@ The npm package also installs this command as oma.",
       }
       "--aot" if command == "build" => aot = true,
       "--sourcemap" if command == "build" => sourcemap = true,
+      "--analyze" if command == "build" => analyze = true,
       "--out-dir" if command == "build" => {
         out = Some(std::path::absolute(
           args.next().context("Expected output directory")?,
@@ -274,6 +277,7 @@ The npm package also installs this command as oma.",
         target,
         aot,
         sourcemap,
+        analyze,
       )
       .map(|_| 0)
     }

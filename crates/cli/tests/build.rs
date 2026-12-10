@@ -407,3 +407,48 @@ fn accepts_universal_macos_runtimes_and_target_aliases() {
   assert!(!result.status.success());
   assert!(String::from_utf8_lossy(&result.stderr).contains("has no arm64 binary"));
 }
+
+#[test]
+fn analyze_prints_the_size_of_each_module_and_asset() {
+  let dir = tempfile::tempdir().unwrap();
+  let runtime = dir.path().join("runtime");
+  fs::write(&runtime, binary("windows", "x64")).unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(
+    &entry,
+    "import { big } from './big.js'; import logo from './logo.png'; console.log(big(1), big(2), logo);",
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("big.js"),
+    format!(
+      "export function big(n) {{ return n + '{}' + n; }}",
+      "x".repeat(5000)
+    ),
+  )
+  .unwrap();
+  fs::write(dir.path().join("logo.png"), vec![7; 3000]).unwrap();
+  let output = omapp(&entry, &runtime)
+    .args(["--platform", "windows", "--arch", "x64", "--analyze"])
+    .output()
+    .unwrap();
+  let text = String::from_utf8_lossy(&output.stdout);
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  let size = |name: &str| -> u64 {
+    text
+      .lines()
+      .find_map(|line| {
+        let (size, file) = line.trim().split_once("  ")?;
+        (file == name).then(|| size.parse().unwrap())
+      })
+      .unwrap_or_else(|| panic!("{name} is missing: {text}"))
+  };
+  assert!((5000..5100).contains(&size("big.js")), "{text}");
+  assert_eq!(size("logo.png"), 3000);
+  assert!(size("app.js") < 1000, "{text}");
+  assert!(!dir.path().join("dist/windows-x64/app.js.map").exists());
+}
