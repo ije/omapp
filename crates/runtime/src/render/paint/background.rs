@@ -1367,6 +1367,21 @@ pub(crate) fn border_image(
       let image = image.clone();
       drop((held, store));
       let atlas = gradient.is_none();
+      let view = window.content_mask().bounds;
+      // The tiles of an axis that reach into the window. Only parts with very many tiles draw only these.
+      let shown = |start: f32,
+                   step: f32,
+                   count: usize,
+                   size: f32,
+                   low: renderer::Pixels,
+                   high: renderer::Pixels| {
+        if count <= 1 || step <= 0. {
+          return 0..count;
+        }
+        let first = ((f32::from(low) - start - size) / step).ceil().max(0.) as usize;
+        let last = ((f32::from(high) - start) / step).floor().max(-1.) as usize + 1;
+        first.min(count)..last.min(count)
+      };
       for (index, part) in parts.iter().enumerate() {
         let Some(part) = part else {
           continue;
@@ -1375,8 +1390,11 @@ pub(crate) fn border_image(
           (from, (left, step_x, columns, tile_w)),
           (to, (top, step_y, rows, tile_h)),
         ] = *part;
-        if columns.saturating_mul(rows) > 1 << 14 {
-          continue;
+        let (mut columns, mut rows) = (0..columns, 0..rows);
+        if columns.len().saturating_mul(rows.len()) > 1 << 14 {
+          columns = shown(left, step_x, columns.end, tile_w, view.left(), view.right());
+          rows = shown(top, step_y, rows.end, tile_h, view.top(), view.bottom());
+          window.paint_volatile();
         }
         // The part in the pixels of the image, and the size of the whole image in the same units.
         let ([u0, u1, v0, v1], whole) = if atlas {
@@ -1389,9 +1407,27 @@ pub(crate) fn border_image(
         } else {
           ([from[0], from[1], to[0], to[1]], [nw, nh])
         };
+        // Too many tiles in the window, as tiles under a transform can be, draw as one stretched part.
+        if columns.len().saturating_mul(rows.len()) > 1 << 14 {
+          let [kx, ky] = [(from[3] - from[2]) / (u1 - u0), (to[3] - to[2]) / (v1 - v0)];
+          window.draw_image(
+            renderer::Rect::between(
+              renderer::point(px(from[2]), px(to[2])),
+              renderer::point(px(from[3]), px(to[3])),
+            ),
+            renderer::Rect::new(
+              renderer::point(px(from[2] - u0 * kx), px(to[2] - v0 * ky)),
+              renderer::size(px(whole[0] * kx), px(whole[1] * ky)),
+            ),
+            renderer::Radii::default(),
+            image.clone(),
+            pixelated,
+          );
+          continue;
+        }
         let [kx, ky] = [tile_w / (u1 - u0), tile_h / (v1 - v0)];
-        for j in 0..rows {
-          for i in 0..columns {
+        for j in rows {
+          for i in columns.clone() {
             let [tx, ty] = [left + i as f32 * step_x, top + j as f32 * step_y];
             let clip = renderer::Rect::between(
               renderer::point(px(tx.max(from[2])), px(ty.max(to[2]))),

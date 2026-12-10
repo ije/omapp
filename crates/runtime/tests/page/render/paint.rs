@@ -2460,3 +2460,26 @@ fn svg_color_matrices_work_in_linear_rgb_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn border_images_with_very_many_tiles_draw_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const colors = [];
+      for (const [x, y] of [[200, 1], [1, 100], [200, 100]]) {
+        const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+        colors.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
+      }
+      // Chrome's colors: the top and left parts each repeat their thin slice over 17000 times.
+      if (colors.join() !== 'f00,f00,fff') fail(colors.join());
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;background:#fff'><div style='width:392px;height:292px;border:4px solid transparent;\
+       border-image:linear-gradient(#f00,#f00) 49.9% / 4px repeat'></div></body>",
+    )],
+  );
+}
