@@ -86,6 +86,13 @@ internal.__omappInput = (
     return range;
   };
   const targetRanges = control ? [] : [new StaticRange(replaced())];
+  const pasted =
+    inputType === 'insertFromPaste' &&
+    !control &&
+    !dataTransfer?._plain &&
+    target.getAttribute('contenteditable')?.toLowerCase() !== 'plaintext-only' &&
+    dataTransfer?.types.includes('text/html') &&
+    pasteFragment(dataTransfer.getData('text/html'));
   const data =
     inputType.startsWith('delete') ||
     ['insertParagraph', 'insertLineBreak', 'historyUndo', 'historyRedo'].includes(inputType) ||
@@ -243,6 +250,12 @@ internal.__omappInput = (
         )
           br.after(document.createElement('br'));
         selection.collapse(br.parentNode, index(br._m) + 1);
+        style = [];
+      } else if (pasted?.firstChild) {
+        const last = pasted.lastChild;
+        range.insertNode(pasted);
+        if (last.nodeType === 3) selection.collapse(last, last.length);
+        else selection.collapse(last.parentNode, index(last._m) + 1);
         style = [];
       } else {
         let [node, at] = text ? insertText(range, text) : [range.startContainer, range.startOffset];
@@ -471,11 +484,12 @@ const remove = (state, forward, unit) => {
   return !!internal.__omappInput('', from, to, false, null, type);
 };
 
+// A paste gets the clipboard items, and a copy or cut returns the items to write as JSON.
 internal.__omappEdit = (command, text = '') =>
   command === 'copy' || command === 'cut'
-    ? internal.__omappClipboard(command)
+    ? JSON.stringify(internal.__omappClipboard(command))
     : void (command === 'paste' || command === 'pasteAndMatchStyle'
-        ? internal.__omappClipboard('paste', text)
+        ? internal.__omappClipboard('paste', text, command === 'pasteAndMatchStyle')
         : edit(command, text));
 const editCommands = new Map(
   [
@@ -539,10 +553,10 @@ Object.assign(Document.prototype, {
   execCommand(name, _ui, value) {
     const command = editCommands.get(String(name).toLowerCase());
     if (!command || !enabled(command)) return false;
-    if (command === 'paste') internal.__omappClipboard('paste', call('dom.clipboard') ?? '');
+    if (command === 'paste') internal.__omappClipboard('paste', call('dom.clipboard') || {});
     else if (command === 'copy' || command === 'cut') {
-      const text = internal.__omappClipboard(command);
-      if (text) call('dom.clipboard', text);
+      const items = internal.__omappClipboard(command);
+      if (items) call('dom.clipboard', items);
     } else edit(command, value === undefined ? '' : String(value));
     return true;
   },

@@ -197,12 +197,14 @@ impl App {
     platform::Platform::quit();
   }
 
-  pub fn read_clipboard(&self) -> Option<String> {
+  /// The page types on the clipboard and their bytes: `text/plain`, `text/html`, `text/uri-list`, `image/png`, and
+  /// custom types named like MIME types.
+  pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
     self.platform.read_clipboard()
   }
 
-  pub fn write_clipboard(&self, text: String) {
-    self.platform.write_clipboard(&text);
+  pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
+    self.platform.write_clipboard(items);
   }
 
   pub fn centered(&self, size: Size<Pixels>) -> Rect {

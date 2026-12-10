@@ -570,17 +570,47 @@ pub(crate) fn scripted<R>(cx: &mut App, window: Option<&mut Window>, f: impl FnO
   result
 }
 
-pub(super) fn clipboard(text: Option<String>) -> Option<String> {
+// The page form of clipboard items: an object of types and text, with the bytes of `image/png` in base64.
+fn page_items(items: Vec<(String, Vec<u8>)>) -> serde_json::Value {
+  use base64::{Engine as _, engine::general_purpose::STANDARD};
+  let items = items.into_iter().map(|(kind, data)| {
+    let value = match kind.as_str() {
+      "image/png" => STANDARD.encode(data),
+      _ => String::from_utf8(data)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
+    };
+    (kind, value.into())
+  });
+  serde_json::Value::Object(items.collect())
+}
+
+fn system_items(items: &serde_json::Value) -> Vec<(String, Vec<u8>)> {
+  use base64::{Engine as _, engine::general_purpose::STANDARD};
+  let items = items.as_object().into_iter().flatten();
+  items
+    .filter_map(|(kind, value)| {
+      let value = value.as_str()?;
+      let data = match kind.as_str() {
+        "image/png" => STANDARD.decode(value).ok()?,
+        _ => value.as_bytes().to_vec(),
+      };
+      Some((kind.clone(), data))
+    })
+    .collect()
+}
+
+// Reads the clipboard for `None`, else writes the items. `None` when no page script runs from the app's event loop.
+pub(super) fn clipboard(items: Option<serde_json::Value>) -> Option<serde_json::Value> {
   let (cx, _) = SCRIPTS.get()?;
   // SAFETY: the pointer comes from `scripted`, whose caller does not touch it until the script returns.
   let cx = unsafe { &*cx };
-  match text {
-    Some(text) => {
-      cx.write_clipboard(text);
-      Some(String::new())
+  Some(match items {
+    Some(items) => {
+      cx.write_clipboard(system_items(&items));
+      serde_json::Value::Null
     }
-    None => Some(cx.read_clipboard().unwrap_or_default()),
-  }
+    None => page_items(cx.read_clipboard()),
+  })
 }
 
 pub(crate) fn edit(
@@ -589,24 +619,29 @@ pub(crate) fn edit(
   command: &str,
   text: &str,
 ) {
-  let run = |text: &str| {
-    let [command, text] = [command, text].map(|value| serde_json::json!(value).to_string());
-    renderer.call("__omappEdit", &[&command, &text])
+  let paste = matches!(command, "paste" | "pasteAndMatchStyle");
+  let run = |data: &serde_json::Value| {
+    let command = serde_json::json!(command).to_string();
+    renderer.call("__omappEdit", &[&command, &data.to_string()])
   };
   let result = match app {
     Some((cx, window)) => {
-      let pasted = matches!(command, "paste" | "pasteAndMatchStyle")
-        .then(|| cx.read_clipboard().unwrap_or_default());
-      let result = scripted(cx, window, || run(pasted.as_deref().unwrap_or(text)));
+      let data = match paste {
+        true => page_items(cx.read_clipboard()),
+        false => serde_json::json!(text),
+      };
+      let result = scripted(cx, window, || run(&data));
       if let Ok(copied) = &result
         && matches!(command, "copy" | "cut")
-        && !copied.is_empty()
+        && let Ok(items) = serde_json::from_str::<serde_json::Value>(copied)
+        && items.is_object()
       {
-        cx.write_clipboard(copied.clone());
+        cx.write_clipboard(system_items(&items));
       }
       result
     }
-    None => run(text),
+    None if paste => run(&serde_json::json!({"text/plain": text})),
+    None => run(&serde_json::json!(text)),
   };
   if let Err(error) = result {
     eprintln!("omapp: {error}");

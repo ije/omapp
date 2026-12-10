@@ -1,8 +1,36 @@
-internal.__omappClipboard = (type, text = '') => {
+// Pasted HTML loses what can run or load other documents, as in Chrome: scripts, frames, event handler attributes and
+// javascript: URLs.
+const pasteFragment = html => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const fragment = template.content;
+  const dropped = 'script,style,link,meta,base,title,iframe,frame,frameset,object,embed,noscript,template';
+  for (const node of [...fragment.querySelectorAll(dropped)]) node.remove();
+  for (const element of fragment.querySelectorAll('*'))
+    for (const { name, value } of [...element.attributes])
+      if (
+        /^on/i.test(name) ||
+        (/^(href|src|action|formaction|xlink:href)$/i.test(name) && /^\s*javascript:/i.test(value))
+      )
+        element.removeAttribute(name);
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_COMMENT),
+    comments = [];
+  while (walker.nextNode()) comments.push(walker.currentNode);
+  for (const comment of comments) comment.remove();
+  return fragment;
+};
+// Items are an object of types and text, with the bytes of `image/png` in base64. A copy or cut returns the items to
+// write, or null.
+internal.__omappClipboard = (type, items = {}, plain = false) => {
   const target = active ?? document.body,
     data = new DataTransfer();
-  if (type !== 'paste' && target.localName === 'input' && target.type === 'password') return '';
-  if (type === 'paste') data.setData('text/plain', text);
+  if (type !== 'paste' && target.localName === 'input' && target.type === 'password') return null;
+  if (type === 'paste')
+    for (const kind in items)
+      if (kind === 'image/png')
+        data.items.add(new File([Uint8Array.fromBase64(items[kind])], 'image.png', { type: kind }));
+      else data.setData(kind, items[kind]);
+  data._plain = plain;
   if (
     dispatch(
       target,
@@ -11,24 +39,29 @@ internal.__omappClipboard = (type, text = '') => {
       )
     )
   ) {
-    const state = internal.__omappEditing();
+    const state = internal.__omappEditing(),
+      text = data.getData('text/plain');
     if (terminalOf(target)) {
       if (type === 'paste') call('terminal.write', terminalOf(target), 1, text);
       else data.setData('text/plain', call('terminal.text', terminalOf(target), true) ?? '');
     } else if (type === 'paste') {
       if (state) internal.__omappInput(text, undefined, undefined, false, null, 'insertFromPaste', data);
-    } else {
-      data.setData(
-        'text/plain',
-        state && !active.isContentEditable
-          ? state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end))
-          : selection.toString()
-      );
-      if (type === 'cut' && state && state.start !== state.end)
-        internal.__omappInput('', undefined, undefined, false, null, 'deleteByCut');
+    } else if (state && !active.isContentEditable)
+      data.setData('text/plain', state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end)));
+    else if (selection.rangeCount && !selection.isCollapsed) {
+      // Like Chrome, a copy of the page holds the text and the HTML of the selection.
+      const box = document.createElement('div');
+      box.append(selection.getRangeAt(0).cloneContents());
+      data.setData('text/plain', selection.toString());
+      data.setData('text/html', box.innerHTML);
     }
+    if (type === 'cut' && state && state.start !== state.end)
+      internal.__omappInput('', undefined, undefined, false, null, 'deleteByCut');
   }
-  return data.getData('text/plain');
+  if (type === 'paste') return null;
+  const result = {};
+  for (const kind of data.types) if (kind !== 'Files') result[kind] = data.getData(kind);
+  return data.types.length ? result : null;
 };
 const fileType = name =>
   ({
@@ -158,45 +191,44 @@ class ClipboardItem {
     const value = await this._items[type];
     return value instanceof Blob ? value : new Blob([value], { type });
   }
+  // Types with the `web ` prefix are custom types of pages, as in Chrome.
   static supports(type) {
-    return type === 'text/plain' || type === 'image/png';
+    return (
+      ['text/plain', 'text/html', 'text/uri-list', 'image/png'].includes(type) || /^web [^/\s]+\/[^/\s]+$/.test(type)
+    );
   }
 }
-const clipboardText = text => {
-  const result = call('dom.clipboard', ...(text === undefined ? [] : [text]));
-  if (result === null) throw new DOMException('The clipboard needs user input', 'NotAllowedError');
+// The clipboard of the system, while a page script runs from the app's event loop.
+const systemClipboard = (...items) => {
+  const result = call('dom.clipboard', ...items);
+  if (result === false) throw new DOMException('The clipboard needs user input', 'NotAllowedError');
   return result;
-};
-// A PNG goes through the platform clipboard of the app, with the text of the item when it has one.
-const clipboardImage = (png, text) => {
-  try {
-    return call('dom.clipboardImage', png ?? null, text ?? null);
-  } catch (error) {
-    throw new DOMException(error.message, 'NotAllowedError');
-  }
 };
 class Clipboard extends EventTarget {
   async writeText(text) {
-    clipboardText(String(text));
+    systemClipboard({ 'text/plain': String(text) });
   }
   async readText() {
-    return clipboardText();
+    return systemClipboard()['text/plain'] ?? '';
   }
   async write(items) {
     const item = items[0],
-      read = async type => (item.types.includes(type) ? new Uint8Array(await (await item.getType(type)).arrayBuffer()) : null);
-    if (!item?.types.some(type => ClipboardItem.supports(type)))
-      throw new DOMException('Only text and PNG images can be written to the clipboard', 'NotAllowedError');
-    const [png, text] = await Promise.all([read('image/png'), read('text/plain')]);
-    if (png) clipboardImage(png.toBase64(), text?.toBase64());
-    else clipboardText(new TextDecoder().decode(text));
+      result = {};
+    if (!item?.types.length || !item.types.every(type => ClipboardItem.supports(type)))
+      throw new DOMException('The type is not supported', 'NotAllowedError');
+    for (const type of item.types) {
+      const blob = await item.getType(type);
+      result[type.replace(/^web /, '')] =
+        type === 'image/png' ? new Uint8Array(await blob.arrayBuffer()).toBase64() : await blob.text();
+    }
+    systemClipboard(result);
   }
   async read() {
-    const png = clipboardImage(),
-      text = clipboardText();
     const items = {};
-    if (text || !png) items['text/plain'] = new Blob([text], { type: 'text/plain' });
-    if (png) items['image/png'] = new Blob([Uint8Array.fromBase64(png)], { type: 'image/png' });
+    for (const [type, value] of Object.entries(systemClipboard())) {
+      const name = ClipboardItem.supports(type) ? type : 'web ' + type;
+      items[name] = new Blob([type === 'image/png' ? Uint8Array.fromBase64(value) : value], { type: name });
+    }
     return [new ClipboardItem(items)];
   }
 }

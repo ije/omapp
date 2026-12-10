@@ -517,10 +517,10 @@ const nativeEvent = (name, ids, data) => {
         down = name === 'keydown';
       // Copy and paste are Cmd+C and Cmd+V on macOS, and Ctrl+Shift+C and Ctrl+Shift+V elsewhere, because Ctrl+C is for the program.
       if (!mac && down && event.ctrlKey && event.shiftKey && (lower === 'c' || lower === 'v')) {
-        if (lower === 'v') internal.__omappClipboard('paste', call('dom.clipboard') ?? '');
+        if (lower === 'v') internal.__omappClipboard('paste', call('dom.clipboard') || {});
         else {
-          const text = internal.__omappClipboard('copy');
-          if (text) call('dom.clipboard', text);
+          const items = internal.__omappClipboard('copy');
+          if (items) call('dom.clipboard', items);
         }
         return false;
       }

@@ -448,11 +448,35 @@ impl Platform {
 
   pub fn activate(_: bool) {}
 
-  pub fn read_clipboard(&self) -> Option<String> {
-    clipboard::text()
+  pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
+    // Programs offer many converted image and text types, so only these and custom types reach the page.
+    let page = |kind: &str| {
+      matches!(
+        kind,
+        "text/plain" | "text/html" | "text/uri-list" | "image/png"
+      ) || (kind.contains('/')
+        && !kind.starts_with("text/")
+        && !kind.starts_with("image/")
+        && kind
+          .bytes()
+          .all(|byte| byte.is_ascii_lowercase() || b"/.+-0123456789".contains(&byte)))
+    };
+    let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+    for kind in clipboard::types() {
+      if page(&kind)
+        && !items.iter().any(|(seen, _)| *seen == kind)
+        && let Some(data) = match kind.as_str() {
+          "text/plain" => clipboard::text().map(String::into_bytes),
+          kind => clipboard::read(kind),
+        }
+      {
+        items.push((kind, data));
+      }
+    }
+    items
   }
-  pub fn write_clipboard(&self, text: &str) {
-    clipboard::write(vec![("text/plain".into(), text.as_bytes().to_vec())]);
+  pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
+    clipboard::write(items);
   }
   pub fn set_cursor(&self, cursor: Cursor) {
     display_post(Box::new(move || {

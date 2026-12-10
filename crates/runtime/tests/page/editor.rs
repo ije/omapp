@@ -79,7 +79,7 @@ fn page_text_selection_respects_user_select() {
         const pointer=(type,node,x,extra={})=>{hit=node;__omappDispatch(type,[node._id],{pointerId:1,clientX:x,clientY:0,buttons:type==='pointerup'?0:1,...extra})};
         pointer('pointerdown',first,1);pointer('pointerup',first,5);
         assert(selected.toString()==='lpha','Plain text drag');
-        assert(__omappClipboard('copy')==='lpha','Plain text copy');
+        assert(__omappClipboard('copy')['text/plain']==='lpha','Plain text copy');
         assert(__omappEditing()===null,'Plain text does not become editable');
         pointer('pointerdown',first,7,{detail:2});pointer('pointerup',first,7);
         assert(selected.toString()==='beta','Plain text double click');
@@ -436,9 +436,9 @@ fn contenteditable_spaces_block_joins_and_typing_style_like_chrome() {
         $('t').focus();s.collapse($('t').firstChild.firstChild,3);__omappInput('X');undo(false);
         assert($('t').innerHTML==='<p>bee</p>'&&$('r').lastChild.localName==='hr','A canceled composition leaves no open step: '+$('t').innerHTML+$('r').innerHTML);
         $('cp').focus();s.setBaseAndExtent($('cp').firstChild.firstChild,1,$('cp').lastChild.firstChild,2);
-        const text=s.toString(), copied=__omappClipboard('copy');
+        const text=s.toString(), copied=__omappClipboard('copy')['text/plain'];
         assert(copied===text&&text==='ne\n\ntwo\n\nth','Copy keeps the breaks between blocks: '+JSON.stringify([copied,text]));
-        assert(__omappClipboard('cut')===text&&$('cp').innerHTML==='<p>oree</p>','Cut keeps the breaks between blocks: '+$('cp').innerHTML);
+        assert(__omappClipboard('cut')['text/plain']===text&&$('cp').innerHTML==='<p>oree</p>','Cut keeps the breaks between blocks: '+$('cp').innerHTML);
     "#, "contenteditable-editing").unwrap();
 }
 

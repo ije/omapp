@@ -491,6 +491,54 @@ fn send_input_event_reaches_the_page_as_real_input() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
+  let main = r#"
+        const { app, BrowserWindow, clipboard } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const old = clipboard.readText();
+            try {
+                const win = new BrowserWindow({ width: 300, height: 200, show: false });
+                await win.loadFile('omapp:///index.html');
+                clipboard.write({ text: 'plain', html: '<b onclick="x()">bold</b><script>globalThis.ran = 1</script>' });
+                win.webContents.paste();
+                await sleep(100);
+                const pasted = await win.webContents.executeJavaScript('JSON.stringify([log, document.querySelector("div").innerHTML, !!globalThis.ran])');
+                if (pasted !== '[["text/plain,text/html",""],"<b>bold</b>",false]') throw Error('Paste ' + pasted);
+                await win.webContents.executeJavaScript('getSelection().selectAllChildren(document.querySelector("div")), 1');
+                win.webContents.copy();
+                await sleep(100);
+                if (clipboard.readText() !== 'bold' || !clipboard.readHTML().includes('<b>bold</b>')) throw Error('Copy ' + clipboard.readHTML());
+                await win.webContents.executeJavaScript('addEventListener("copy", event => { event.clipboardData.setData("application/x-app", "custom"); event.preventDefault(); }), 1');
+                win.webContents.copy();
+                await sleep(100);
+                if (clipboard.readBuffer('application/x-app').toString() !== 'custom') throw Error('Custom copy');
+                win.webContents.paste();
+                await sleep(100);
+                const custom = await win.webContents.executeJavaScript('JSON.stringify(log.slice(2))');
+                if (custom !== '["application/x-app","custom"]') throw Error('Custom paste ' + custom);
+                console.log('CLIPBOARD_OK');
+            } finally {
+                clipboard.writeText(old);
+            }
+            app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body><div contenteditable></div><script>globalThis.log = []; const div = document.querySelector('div'); div.focus(); addEventListener('paste', event => log.push(event.clipboardData.types.join(), event.clipboardData.getData('application/x-app')));</script></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("CLIPBOARD_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
   let capture = r#"
         const { app, BrowserWindow } = __omapp;

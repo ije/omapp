@@ -21,9 +21,9 @@ use objc2::{
 };
 use objc2_app_kit::{
   NSApp, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
-  NSPasteboard, NSPasteboardTypeString, NSScreen,
+  NSPasteboard, NSScreen,
 };
-use objc2_foundation::{NSArray, NSString, NSURL, NSUserDefaults};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL, NSUserDefaults};
 use std::cell::RefCell;
 
 use super::{native_sync, park_render};
@@ -77,8 +77,8 @@ define_class!(
 
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn launched(&self, _: &AnyObject) {
-            crate::trace("launched");
             // Only after the run loop started: an unbundled app set up earlier can get a menu bar that takes no clicks.
+            crate::trace("launched");
             NSApp(self.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Regular);
             screen::measure_screens();
             let launch = self.ivars().take();
@@ -121,6 +121,36 @@ define_class!(
     }
 );
 
+// The page types and their pasteboard types. Custom page types keep their MIME name, which no UTI has.
+const PAGE_TYPES: [(&str, &str); 4] = [
+  ("text/plain", "public.utf8-plain-text"),
+  ("text/html", "public.html"),
+  ("text/uri-list", "public.url"),
+  ("image/png", "public.png"),
+];
+
+/// The page types of a pasteboard, for a paste or a drop.
+pub(crate) fn read_pasteboard(board: &NSPasteboard) -> Vec<(String, Vec<u8>)> {
+  let Some(types) = board.types() else {
+    return Vec::new();
+  };
+  let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+  for kind in types.iter() {
+    let name = kind.to_string();
+    let mime = match PAGE_TYPES.iter().find(|(_, uti)| *uti == name) {
+      Some((mime, _)) => mime.to_string(),
+      None if name.contains('/') => name,
+      None => continue,
+    };
+    if !items.iter().any(|(seen, _)| *seen == mime)
+      && let Some(data) = board.dataForType(&kind)
+    {
+      items.push((mime, data.to_vec()));
+    }
+  }
+  items
+}
+
 pub(crate) struct Platform;
 
 impl Platform {
@@ -160,21 +190,21 @@ impl Platform {
     }));
   }
 
-  pub fn read_clipboard(&self) -> Option<String> {
-    // SAFETY: the type is an AppKit constant.
-    native_sync(|| unsafe {
-      NSPasteboard::generalPasteboard()
-        .stringForType(NSPasteboardTypeString)
-        .map(|text| text.to_string())
-    })
+  pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
+    native_sync(|| read_pasteboard(&NSPasteboard::generalPasteboard()))
   }
 
-  pub fn write_clipboard(&self, text: &str) {
-    native_sync(|| {
+  pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
+    native_sync(move || {
       let board = NSPasteboard::generalPasteboard();
       board.clearContents();
-      // SAFETY: the type is an AppKit constant.
-      unsafe { board.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) };
+      for (kind, data) in items {
+        let kind = PAGE_TYPES
+          .iter()
+          .find(|(mime, _)| *mime == kind)
+          .map_or(kind.as_str(), |(_, uti)| uti);
+        board.setData_forType(Some(&NSData::with_bytes(&data)), &NSString::from_str(kind));
+      }
     });
   }
 

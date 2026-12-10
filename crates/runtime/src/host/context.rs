@@ -75,7 +75,7 @@ thread_local! {
     pub(crate) static BEFORE_EXIT: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
 }
 
-type Clipboard = fn(Option<String>) -> Option<String>;
+type Clipboard = fn(Option<serde_json::Value>) -> Option<serde_json::Value>;
 type NativeCall = fn(&str, &serde_json::Value) -> Result<serde_json::Value>;
 
 pub(crate) fn contexts() -> Vec<(usize, Role)> {

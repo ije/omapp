@@ -234,51 +234,126 @@ impl Platform {
 
   pub fn activate(_: bool) {}
 
-  pub fn read_clipboard(&self) -> Option<String> {
-    // SAFETY: the clipboard handle stays locked while its text is copied, and the copy stops at the
-    // terminator or the end of the allocation.
+  pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
+    let mut items = Vec::new();
+    // SAFETY: each handle stays locked while its bytes are copied, and the copy stays in the allocation.
     unsafe {
       if !open_clipboard() {
-        return None;
+        return items;
       }
-      let text = GetClipboardData(u32::from(CF_UNICODETEXT.0))
-        .ok()
-        .and_then(|handle| {
-          let memory = HGLOBAL(handle.0);
-          let locked = GlobalLock(memory).cast::<u16>();
-          if locked.is_null() {
-            return None;
+      let mut format = 0;
+      loop {
+        format = EnumClipboardFormats(format);
+        if format == 0 {
+          break;
+        }
+        let mut name = [0u16; 128];
+        let name = match GetClipboardFormatNameW(format, &mut name) {
+          0 if format == u32::from(CF_UNICODETEXT.0) => "text/plain".to_owned(),
+          0 => continue,
+          length => String::from_utf16_lossy(&name[..length as usize]),
+        };
+        let mime = match name.as_str() {
+          "HTML Format" => "text/html",
+          "PNG" => "image/png",
+          "UniformResourceLocatorW" => "text/uri-list",
+          name if name.contains('/') => name,
+          _ => continue,
+        }
+        .to_owned();
+        let Ok(handle) = GetClipboardData(format) else {
+          continue;
+        };
+        let memory = HGLOBAL(handle.0);
+        let locked = GlobalLock(memory).cast::<u8>();
+        if locked.is_null() {
+          continue;
+        }
+        let all = std::slice::from_raw_parts(locked, GlobalSize(memory));
+        let data = match name.as_str() {
+          "text/plain" | "UniformResourceLocatorW" => {
+            let wide = std::slice::from_raw_parts(locked.cast::<u16>(), all.len() / 2);
+            let wide = wide.split(|&unit| unit == 0).next().unwrap_or(wide);
+            String::from_utf16_lossy(wide).into_bytes()
           }
-          let all = std::slice::from_raw_parts(locked, GlobalSize(memory) / 2);
-          let text = all.split(|&unit| unit == 0).next().unwrap_or(all);
-          let text = String::from_utf16_lossy(text);
-          let _ = GlobalUnlock(memory);
-          Some(text)
-        });
+          // CF_HTML: a header with the byte offsets of the fragment in the HTML that follows.
+          "HTML Format" => {
+            let text = String::from_utf8_lossy(all);
+            let offset = |key: &str| {
+              let at = text.find(key)? + key.len();
+              text[at..].lines().next()?.trim().parse::<usize>().ok()
+            };
+            match (offset("StartFragment:"), offset("EndFragment:")) {
+              (Some(start), Some(end)) if start <= end && end <= all.len() => {
+                all[start..end].to_vec()
+              }
+              _ => Vec::new(),
+            }
+          }
+          _ => all.to_vec(),
+        };
+        let _ = GlobalUnlock(memory);
+        if !items.iter().any(|(seen, _)| *seen == mime) {
+          items.push((mime, data));
+        }
+      }
       let _ = CloseClipboard();
-      text
     }
+    items
   }
 
-  pub fn write_clipboard(&self, text: &str) {
-    // A NUL would end the text early, so it becomes a space.
-    let wide = text
-      .encode_utf16()
-      .map(|unit| if unit == 0 { 0x20 } else { unit })
-      .chain([0])
-      .collect::<Vec<u16>>();
-    // SAFETY: the allocation holds the units, and the clipboard owns it once it takes it.
+  pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
+    // SAFETY: each allocation holds its bytes, and the clipboard owns it once it takes it.
     unsafe {
       if !open_clipboard() {
         return;
       }
       let _ = EmptyClipboard();
-      if let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
-        let locked = GlobalLock(memory).cast::<u16>();
+      for (mime, data) in items {
+        let wide = |data: &[u8]| {
+          // A NUL would end the text early, so it becomes a space.
+          String::from_utf8_lossy(data)
+            .encode_utf16()
+            .map(|unit| if unit == 0 { 0x20 } else { unit })
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<u8>>()
+        };
+        let register = |name: &str| {
+          let name = name.encode_utf16().chain([0]).collect::<Vec<u16>>();
+          RegisterClipboardFormatW(windows::core::PCWSTR(name.as_ptr()))
+        };
+        let (format, data) = match mime.as_str() {
+          "text/plain" => (u32::from(CF_UNICODETEXT.0), wide(&data)),
+          "text/uri-list" => (register("UniformResourceLocatorW"), wide(&data)),
+          "image/png" => (register("PNG"), data),
+          "text/html" => {
+            let head = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
+            let start = head.len() + "<html><body>\r\n<!--StartFragment-->".len();
+            let end = start + data.len();
+            let total = end + "<!--EndFragment-->\r\n</body></html>".len();
+            let mut html = format!(
+              "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{total:010}\r\nStartFragment:{start:010}\r\nEndFragment:{end:010}\r\n<html><body>\r\n<!--StartFragment-->",
+              head.len()
+            )
+            .into_bytes();
+            html.extend_from_slice(&data);
+            html.extend_from_slice(b"<!--EndFragment-->\r\n</body></html>\0");
+            (register("HTML Format"), html)
+          }
+          _ => (register(&mime), data),
+        };
+        if format == 0 {
+          continue;
+        }
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, data.len().max(1)) else {
+          continue;
+        };
+        let locked = GlobalLock(memory).cast::<u8>();
         let taken = !locked.is_null() && {
-          locked.copy_from_nonoverlapping(wide.as_ptr(), wide.len());
+          locked.copy_from_nonoverlapping(data.as_ptr(), data.len());
           let _ = GlobalUnlock(memory);
-          SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))).is_ok()
+          SetClipboardData(format, Some(HANDLE(memory.0))).is_ok()
         };
         if !taken {
           let _ = GlobalFree(Some(memory));
