@@ -16,11 +16,18 @@ use std::{
   cell::{Cell, RefCell},
   collections::{HashMap, VecDeque},
   rc::{Rc, Weak},
-  sync::{Arc, Mutex, mpsc},
+  sync::{Arc, Condvar, Mutex, PoisonError},
   time::{Duration, Instant},
 };
 
 type Job = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct Pool {
+  jobs: VecDeque<Job>,
+  idle: usize,
+  threads: usize,
+}
 type Spawner = Box<dyn Fn(u64, Arc<PageQueue>)>;
 pub(crate) type Handler = Arc<dyn Fn(u64, Vec<Value>) -> Result<Value> + Send + Sync>;
 
@@ -76,7 +83,7 @@ pub(crate) struct Main {
   handlers: RefCell<HashMap<String, Handler>>,
   api: Rc<JavaScriptCore>,
   link: Link,
-  pool: RefCell<Option<mpsc::Sender<Job>>>,
+  pool: Arc<(Mutex<Pool>, Condvar)>,
   windows: RefCell<HashMap<u64, Window>>,
   spawner: RefCell<Option<Spawner>>,
   waiting: RefCell<Vec<Value>>,
@@ -101,7 +108,7 @@ impl Main {
       handlers: RefCell::default(),
       api,
       link,
-      pool: RefCell::default(),
+      pool: Arc::default(),
       windows: RefCell::default(),
       spawner: RefCell::default(),
       waiting: RefCell::default(),
@@ -722,27 +729,50 @@ impl Main {
     }));
   }
 
+  // A handler can block, so the pool grows to 64 threads, and a thread exits after 10 s without a job.
   fn spawn(&self, job: Job) {
-    let mut pool = self.pool.borrow_mut();
-    let jobs = pool.get_or_insert_with(|| {
-      let (jobs, receiver) = mpsc::channel::<Job>();
-      let receiver = Arc::new(Mutex::new(receiver));
-      for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) {
-        let receiver = receiver.clone();
-        let _ = std::thread::Builder::new()
-          .name("omapp-handler".into())
-          .spawn(move || {
-            while let Ok(Ok(job)) = receiver.lock().map(|receiver| receiver.recv()) {
-              job();
-              // Threads wait in turn for the receiver, so return cached blocks now.
-              #[cfg(target_os = "macos")]
-              crate::malloc::flush();
-            }
-          });
-      }
-      jobs
-    });
-    let _ = jobs.send(job);
+    let (lock, ready) = &*self.pool;
+    let mut pool = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    pool.jobs.push_back(job);
+    if pool.jobs.len() <= pool.idle {
+      ready.notify_one();
+      return;
+    }
+    if pool.threads >= 64 {
+      return;
+    }
+    pool.threads += 1;
+    drop(pool);
+    let shared = self.pool.clone();
+    let started = std::thread::Builder::new()
+      .name("omapp-handler".into())
+      .spawn(move || {
+        let (lock, ready) = &*shared;
+        let mut pool = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+          if let Some(job) = pool.jobs.pop_front() {
+            drop(pool);
+            job();
+            #[cfg(target_os = "macos")]
+            crate::malloc::flush();
+            pool = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            continue;
+          }
+          pool.idle += 1;
+          let (next, wait) = ready
+            .wait_timeout(pool, Duration::from_secs(10))
+            .unwrap_or_else(PoisonError::into_inner);
+          pool = next;
+          pool.idle -= 1;
+          if wait.timed_out() && pool.jobs.is_empty() {
+            pool.threads -= 1;
+            return;
+          }
+        }
+      });
+    if started.is_err() {
+      lock.lock().unwrap_or_else(PoisonError::into_inner).threads -= 1;
+    }
   }
 
   // Mark scripts outside a main turn as a turn to prevent reentry through nested loops.
@@ -953,7 +983,7 @@ mod tests {
     main.native(json!({"op":"window","args":["close",901]}));
     crate::host::context::page_stopped(901);
     for id in [901, 902] {
-      let (answer, reply) = mpsc::sync_channel(1);
+      let (answer, reply) = std::sync::mpsc::sync_channel(1);
       link.main(ToMain::Open(id, json!(["open", "", "", "", ""]), answer));
       main.receive();
       assert_eq!(reply.try_recv().is_ok(), id == 902);

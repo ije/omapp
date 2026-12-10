@@ -21,8 +21,14 @@ struct State {
 }
 
 impl App {
-  // Handlers share at most 4 threads. A handler that never returns needs its own thread and [`AppHandle`]
-  // for replies.
+  /// Answers `ipcRenderer.invoke(channel, ...args)` of preload scripts. The handler gets the window ID and the
+  /// arguments, and its value or error settles the promise of the page.
+  ///
+  /// Handlers run on a pool of threads. The pool adds a thread when all threads are busy, up to 64, so a handler
+  /// that blocks does not stop the others. A thread that has no job for 10 seconds exits. A handler that never
+  /// returns uses one of the 64 threads: start your own thread for it, and send results with [`AppHandle::send`].
+  ///
+  /// Returns an error when `channel` already has a handler.
   pub fn handle(
     &self,
     channel: &str,
@@ -240,6 +246,42 @@ mod tests {
       preload.eval("send === sendSync && send", "test")?,
       "A Rust main answers only ipcRenderer.invoke()"
     );
+    Ok(())
+  }
+
+  #[test]
+  fn handlers_that_block_do_not_stop_other_handlers() -> Result<()> {
+    let page = r#"<script type="preload">
+            const {ipcRenderer} = __omapp;
+            for (let i = 0; i < 5; i++) ipcRenderer.invoke('block').then(() => globalThis.released = (globalThis.released ?? 0) + 1);
+            ipcRenderer.invoke('free').then(value => globalThis.free = value);
+        </script>"#;
+    let mut bundle = Bundle::default();
+    bundle.files.insert("index.html".into(), page.into());
+    let gate = Arc::new(std::sync::Barrier::new(6));
+    let blocked = gate.clone();
+    let mut desktop = Desktop::rust(bundle, |app| {
+      app.handle("block", move |_, _| {
+        blocked.wait();
+        Ok(Value::Null)
+      })?;
+      app.handle("free", |_, _| Ok("done".into()))?;
+      BrowserWindow::new(app, WindowOptions::default())?.load_file("index.html")
+    })?;
+    desktop.pump(None, None)?;
+    let preload = desktop.views[&1].preload.clone().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut waited = false;
+    while preload.eval("String(globalThis.released)", "test")? != "5" {
+      ensure!(std::time::Instant::now() < deadline, "No reply from Rust");
+      if !waited && preload.eval("String(globalThis.free)", "test")? == "done" {
+        gate.wait();
+        waited = true;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(1));
+      desktop.pump(None, None)?;
+      preload.tick_all()?;
+    }
     Ok(())
   }
 }
