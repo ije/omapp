@@ -40,9 +40,7 @@ pub(crate) fn call(
   let terminals = &mut *terminals;
   let world = usize::from(preload);
   if op == "poll" {
-    let (changed, events) = terminals.poll(page.doc.nodes.latest(), world, |node| {
-      state.tree.reaches(&page.doc, node, 0)
-    });
+    let (changed, events) = terminals.poll(world);
     page.dirty |= changed;
     return Ok(json!(events));
   }

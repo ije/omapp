@@ -201,13 +201,21 @@ fn pages_show_the_sessions_of_their_preload_script() {
     .unwrap_err()
     .to_string();
   assert!(error.contains("could not be cloned"), "{error}");
-  // An element that moves in the document keeps its session. One that leaves the document ends it.
+  // An element that moves in the document, or leaves it, keeps its session until `close()`.
   contexts.tick();
   value("listen(second); document.body.prepend(el)");
   contexts.tick();
   assert_eq!(value("[second.closed, events.length].join()"), "false,0");
   preload("seen.length = 0");
   value("el.remove()");
+  contexts.tick();
+  value("document.body.append(el)");
+  contexts.tick();
+  assert_eq!(
+    value("JSON.stringify([second.closed, el.session === second, events.length])"),
+    "[false,true,0]"
+  );
+  value("el.remove(); second.close()");
   contexts.tick();
   assert_eq!(
     value("JSON.stringify([second.closed, el.session, events.splice(0)])"),

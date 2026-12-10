@@ -428,25 +428,23 @@ impl Terminal {
 #[derive(Default)]
 pub(crate) struct Terminals {
   sessions: rustc_hash::FxHashMap<u32, Terminal>,
-  /// The session of an element, and whether the element was in the document.
-  views: rustc_hash::FxHashMap<usize, (u32, bool)>,
+  /// The session of an element. A session stays until `close()`, also when its element leaves the document.
+  views: rustc_hash::FxHashMap<usize, u32>,
   /// The bar of an element: its scroll position, and the offset that the last frame gave it.
   pub bars: rustc_hash::FxHashMap<usize, (renderer::ScrollRef, renderer::Pixels)>,
   /// The events for the page, and for its preload script.
   events: [Vec<Value>; 2],
-  /// The revision of the document when the views were last checked.
-  revision: u64,
 }
 
 impl Terminals {
   /// The session that an element shows.
   pub fn session(&self, node: usize) -> Option<u32> {
-    self.views.get(&node).map(|view| view.0)
+    self.views.get(&node).copied()
   }
 
   /// The terminal that an element shows.
   pub fn shown(&mut self, node: usize) -> Option<&mut Terminal> {
-    self.sessions.get_mut(&self.views.get(&node)?.0)
+    self.sessions.get_mut(self.views.get(&node)?)
   }
 
   /// The session that an element shows, with its terminal and the bar of the element. Without a session, the
@@ -460,7 +458,7 @@ impl Terminals {
     &mut (renderer::ScrollRef, renderer::Pixels),
   )> {
     let bar = self.bars.get_mut(&node)?;
-    let session = self.views.get(&node).map(|view| view.0);
+    let session = self.views.get(&node).copied();
     let terminal = session.and_then(|session| self.sessions.get_mut(&session));
     if terminal.is_none() {
       bar.0.set_range(Default::default(), Default::default());
@@ -496,34 +494,14 @@ impl Terminals {
         self.sessions.contains_key(&session),
         "The terminal session is closed"
       );
-      self.views.retain(|_, view| view.0 != session);
-      self.views.insert(node, (session, false));
-      self.revision = 0;
+      self.views.retain(|_, view| *view != session);
+      self.views.insert(node, session);
     }
     Ok(())
   }
 
-  /// The events of all sessions for one world. At a new document `revision`, the sessions of elements that
-  /// left the document end. One that moved in a task is still there.
-  pub(crate) fn poll(
-    &mut self,
-    revision: u64,
-    world: usize,
-    attached: impl Fn(usize) -> bool,
-  ) -> (bool, Vec<Value>) {
-    if std::mem::replace(&mut self.revision, revision) != revision {
-      let mut gone = Vec::new();
-      for (&node, view) in &mut self.views {
-        if attached(node) {
-          view.1 = true;
-        } else if view.1 {
-          gone.push(node);
-        }
-      }
-      for node in gone {
-        self.release(node);
-      }
-    }
+  /// The events of all sessions for one world.
+  pub(crate) fn poll(&mut self, world: usize) -> (bool, Vec<Value>) {
     let mut dirty = false;
     for (session, terminal) in &mut self.sessions {
       let (changed, events) = terminal.poll();
@@ -542,19 +520,17 @@ impl Terminals {
     (dirty, std::mem::take(&mut self.events[world]))
   }
 
-  /// Ends the session of an element that is gone.
+  /// Forgets an element that is gone. Its session stays.
   pub fn release(&mut self, node: usize) {
     self.bars.remove(&node);
-    if let Some((session, _)) = self.views.remove(&node) {
-      self.close(session);
-    }
+    self.views.remove(&node);
   }
 
   pub(crate) fn close(&mut self, session: u32) {
     let Some(terminal) = self.sessions.remove(&session) else {
       return;
     };
-    self.views.retain(|_, view| view.0 != session);
+    self.views.retain(|_, view| *view != session);
     for (world, events) in self.events.iter_mut().enumerate() {
       if terminal.opened_in(world) {
         events.push(json!([session, "close"]));
