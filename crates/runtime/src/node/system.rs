@@ -374,7 +374,7 @@ impl Codec {
     if let Self::Brotli(brotli) = self {
       let mut output = Vec::new();
       if *ended {
-        return Ok((output, input.len()));
+        return Ok((output, 0));
       }
       let read;
       (*ended, read) = brotli.process(input, flush, &mut output, limit)?;
@@ -412,7 +412,8 @@ impl Codec {
           )
         }
         Self::Decode(decoder, gzip, dictionary) => {
-          if *ended && *gzip && input.starts_with(&[0x1f, 0x8b]) {
+          // As in Node.js, a byte other than zero after a gzip member starts the next member.
+          if *ended && *gzip && input.first().is_some_and(|byte| *byte != 0) {
             *decoder = Decompress::new_gzip(15);
             *ended = false;
           }
@@ -429,9 +430,12 @@ impl Codec {
           if result
             .as_ref()
             .is_err_and(|error| error.needs_dictionary().is_some())
-            && let Some(dictionary) = dictionary.take()
           {
-            decoder.set_dictionary(&dictionary)?;
+            let dictionary = dictionary.take().context("Missing dictionary")?;
+            decoder
+              .set_dictionary(&dictionary)
+              .ok()
+              .context("Bad dictionary")?;
             let rest = &input[(decoder.total_in() - read) as usize..];
             let at = size + (decoder.total_out() - written) as usize;
             result = decoder.decompress(rest, &mut output[at..], mode);
@@ -640,23 +644,35 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         "unzip" => "deflate",
         format => format,
       };
-      let inflate = args[1] == true;
+      let (inflate, reject) = (args[1] == true, args[8] == true);
       let dictionary = (!args[6].is_null()).then(|| bytes(&args[6])).transpose()?;
       let mut ended = false;
       let limit = args[4].as_u64().unwrap_or(1 << 30).min(1 << 32) as usize;
-      let (output, _) = Codec::new(
+      let flush = args[7].as_u64().unwrap_or(4);
+      let mut codec = Codec::new(
         format,
         inflate,
         args[3].as_i64(),
         args[5].as_u64(),
         dictionary,
-      )?
-      .write(input, 4, &mut ended, limit + 1)?;
+      )?;
+      if let Codec::Decode(_, members, _) = &mut codec {
+        *members &= !reject;
+      }
+      let (output, read) = codec.write(input, flush, &mut ended, limit + 1)?;
       ensure!(
         output.len() <= limit,
         "Cannot create a Buffer larger than {limit} bytes"
       );
-      ensure!(!inflate || ended, "unexpected end of file");
+      ensure!(
+        !reject || !ended || read == input.len(),
+        "Trailing junk found after the end of the compressed stream"
+      );
+      // Brotli finishes with 2, the other formats with 4.
+      ensure!(
+        !inflate || ended || flush != if format == "brotli" { 2 } else { 4 },
+        "unexpected end of file"
+      );
       Ok(crate::jsc::payload::write(output))
     }
     "lookup" => {

@@ -1368,5 +1368,5 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const signals = process => { signaled = true; signalTarget = process.on('newListener', name => { if (Object.hasOwn(constants.signals, name) && !process.listenerCount(name)) sync('signal.watch', name, true); }).on('removeListener', name => { if (Object.hasOwn(constants.signals, name) && name !== 'SIGWINCH' && !process.listenerCount(name)) sync('signal.watch', name, false); }); };
   let streams;
   const terminal = (stream, modules) => { streams = modules; return resizable(Object.setPrototypeOf(stream, tty.WriteStream.prototype)); };
-  return { Buffer, buffer, fs: files, path, os, util, url, string_decoder: { StringDecoder }, assert, querystring, get dns() { return dnsModule(); }, tty, details, sync, asyncCall, bytes, codes, poll, terminal, signals };
+  return { Buffer, buffer, fs: files, path, os, util, url, string_decoder: { StringDecoder }, assert, querystring, get dns() { return dnsModule(); }, tty, details, sync, asyncCall, bytes, codes, poll, terminal, signals, typeError, rangeError };
 };

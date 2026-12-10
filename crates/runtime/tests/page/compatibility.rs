@@ -408,7 +408,7 @@ fn node_stream_helpers_match_node() {
         const euro=pulled([Buffer.from([0xe2]),Buffer.alloc(0),Buffer.from([0x82,0xac]),null]),flowed=[];euro.setEncoding('utf8');euro.on('data',chunk=>flowed.push(chunk));await new Promise(resolve=>euro.on('end',resolve));assert.deepStrictEqual(flowed,['\u20ac']);
         const waiting=pulled([Buffer.alloc(0),Buffer.from('x'),null]);let read='';waiting.on('readable',()=>{let chunk;while((chunk=waiting.read())!==null)read+=chunk;});await new Promise(resolve=>waiting.on('end',resolve));assert.strictEqual(read,'x');
         const codes=[],corked=new Writable({write(){}});corked.cork();corked.write('a',error=>codes.push(error?.code));corked.write('b',error=>codes.push(error?.code));corked.destroy();await sleep(5);assert.deepStrictEqual([codes,corked.writableLength],[['ERR_STREAM_DESTROYED','ERR_STREAM_DESTROYED'],0]);
-        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'resolved');
+        const sink=new Writable({write(){}});sink.cork();const pending=Writable.toWeb(sink).getWriter().write(Buffer.from('a'));await sleep(1);sink.destroy();assert.strictEqual(await pending.then(()=>'resolved',error=>error.code),'ERR_STREAM_DESTROYED');
         const numbers=()=>Readable.from([1,2,3,4,5]);
         assert.deepStrictEqual([await numbers().map(async x=>x*2).toArray(),await numbers().filter(x=>x%2).toArray(),await numbers().take(2).toArray(),await numbers().drop(3).toArray(),await numbers().reduce((a,b)=>a+b),await numbers().reduce((a,b)=>a+b,10)],[[2,4,6,8,10],[1,3,5],[1,2],[4,5],15,25]);
         const each=[];await numbers().forEach(x=>{each.push(x);});assert.deepStrictEqual(each,[1,2,3,4,5]);
@@ -1446,6 +1446,32 @@ fn node_core_modules() {
 }
 
 #[test]
+fn node_zlib_options_and_errors() {
+  run(
+    r#"
+        const {assert,zlib}=__omapp,text='hello world '.repeat(50);
+        assert.ok(zlib.Gzip() instanceof zlib.Gzip&&Object.isFrozen(zlib.constants));
+        assert.strictEqual(zlib.crc32c('123456789'),0xe3069283);
+        assert.throws(()=>zlib.createGzip({windowBits:8}),{code:'ERR_OUT_OF_RANGE',message:'The value of "options.windowBits" is out of range. It must be >= 9 and <= 15. Received 8'});
+        assert.throws(()=>zlib.gzipSync(text,{maxOutputLength:5}),{name:'RangeError',code:'ERR_BUFFER_TOO_LARGE'});
+        const truncated=zlib.deflateSync(text).subarray(0,20);
+        assert.throws(()=>zlib.inflateSync(truncated),{code:'Z_BUF_ERROR',message:'unexpected end of file'});
+        assert.ok(text.startsWith(zlib.inflateSync(truncated,{finishFlush:zlib.constants.Z_SYNC_FLUSH}).toString()));
+        assert.throws(()=>zlib.inflateSync(zlib.deflateSync('a',{dictionary:Buffer.from('ab')})),{code:'Z_NEED_DICT',message:'Missing dictionary'});
+        assert.throws(()=>zlib.inflateSync(Buffer.concat([zlib.deflateSync('a'),Buffer.from('x')]),{rejectGarbageAfterEnd:true}),{name:'TypeError',code:'ERR_TRAILING_JUNK_AFTER_STREAM_END'});
+        const {buffer,engine}=await new Promise((resolve,reject)=>zlib.gzip(text,{info:true},(error,result)=>error?reject(error):resolve(result)));
+        assert.ok(engine instanceof zlib.Gzip&&zlib.gunzipSync(buffer).toString()===text);
+        const members=Buffer.concat([zlib.gzipSync('abc'),zlib.gzipSync('def')]),unzip=zlib.createUnzip(),parts=[];
+        unzip.on('data',chunk=>parts.push(chunk));
+        const ended=new Promise(resolve=>unzip.on('end',resolve));
+        for(const byte of members)unzip.write(Buffer.from([byte]));
+        unzip.end();await ended;
+        assert.strictEqual(Buffer.concat(parts).toString(),'abcdef');
+    "#,
+  );
+}
+
+#[test]
 fn node_test_module() {
   run(
     r#"
@@ -1695,7 +1721,7 @@ fn node_zlib_streams_crypto_digests_and_os_priority() {
         assert.strictEqual(zlib.inflateRawSync(zlib.deflateRawSync(text,{windowBits:9}),{windowBits:9}).toString(),text);
         const wrapped=zlib.deflateSync(text,{dictionary});assert.strictEqual(zlib.inflateSync(wrapped,{dictionary}).toString(),text);
         const inflating=zlib.createInflate({dictionary});inflating.end(wrapped);assert.strictEqual(await stream.consumers.text(inflating),text);
-        assert.throws(()=>zlib.inflateSync(wrapped),{code:'Z_DATA_ERROR'});assert.throws(()=>zlib.inflateSync(wrapped,{dictionary:Buffer.from('other')}),{code:'Z_DATA_ERROR'});
+        assert.throws(()=>zlib.inflateSync(wrapped),{code:'Z_NEED_DICT',message:'Missing dictionary'});assert.throws(()=>zlib.inflateSync(wrapped,{dictionary:Buffer.from('other')}),{code:'Z_NEED_DICT',message:'Bad dictionary'});
         assert.deepStrictEqual([zlib.crc32('hello'),zlib.crc32(Buffer.from('world'),zlib.crc32('hello ')),zlib.crc32('')],[907060870,222957957,0]);
         const key=Buffer.alloc(32,1),iv=Buffer.alloc(12,2),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(Buffer.from('aad'));
         const first=cipher.update('hello '),second=cipher.update('world','utf8','hex');
@@ -2208,7 +2234,7 @@ fn node_process_env_constants_and_worker_exit() {
         assert.deepStrictEqual(messages,['exit 7']);
         const closing=new worker_threads.Worker(`require('node:worker_threads').parentPort.close();`,{eval:true});
         assert.strictEqual(await new Promise(resolve=>closing.on('exit',resolve)),0);
-        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
+        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','reportError','Worker','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
         const scoped=new worker_threads.Worker(`require('node:worker_threads').parentPort.postMessage(${pageGlobals})`,{eval:true});
         const nodeGlobals=' atob,btoa,clearImmediate,clearInterval,clearTimeout,crypto,fetch,global,navigator,performance,queueMicrotask,sessionStorage,setImmediate,setInterval,setTimeout,structuredClone';
         assert.deepStrictEqual([eval(pageGlobals),await new Promise(resolve=>scoped.once('message',resolve))],[nodeGlobals,nodeGlobals]);
@@ -2692,7 +2718,9 @@ fn node_unzip_waits_for_the_whole_header() {
             const unzip=zlib.createUnzip();unzip.write(packed.subarray(0,1));unzip.end(packed.subarray(1));
             assert.strictEqual(await stream.consumers.text(unzip),'split header');
         }
-        const reset=zlib.createUnzip(),packed=zlib.gzipSync('after reset');await new Promise(done=>reset.write(packed.subarray(0,1),done));reset.reset();reset.end(packed);
+        const reset=zlib.createUnzip(),packed=zlib.gzipSync('after reset');reset.write(packed.subarray(0,1));
+        assert.throws(()=>reset.reset(),{message:'Cannot reset zlib stream while a write is in progress'});
+        await new Promise(resolve=>reset.write(Buffer.alloc(0),resolve));reset.reset();reset.end(packed);
         assert.strictEqual(await stream.consumers.text(reset),'after reset');
     "#,
   );

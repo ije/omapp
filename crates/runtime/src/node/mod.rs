@@ -756,13 +756,16 @@ impl State {
       }
       "zlib.new" => {
         let dictionary = (!args[4].is_null()).then(|| bytes(&args[4])).transpose()?;
-        let codec = Codec::new(
+        let mut codec = Codec::new(
           args[0].as_str().unwrap_or(""),
           args[1] == true,
           args[2].as_i64(),
           args[3].as_u64(),
           dictionary,
         )?;
+        if let Codec::Decode(_, members, _) = &mut codec {
+          *members &= args[5] != true;
+        }
         self.next += 1;
         self.codecs.insert(self.next, (codec, false));
         Ok(json!(self.next))

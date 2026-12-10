@@ -1,82 +1,196 @@
-globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stream, EventEmitter, StringDecoder, webcrypto, inspect, codec }) => {
+globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buffer, typeError, rangeError, stream, EventEmitter, StringDecoder, webcrypto, inspect, codec }) => {
   // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so own byte arrays pass as they are.
   // Kept values stay fixed views: a length-tracking view would follow later resizes. Empty ones may be detached.
   const input = (value, encoding, kept) => typeof value === 'string' ? Buffer.from(value, encoding) : ArrayBuffer.isView(value) ? (!kept && value instanceof Uint8Array && value.length && (Object.getPrototypeOf(value) === Buffer.prototype || Object.getPrototypeOf(value) === Uint8Array.prototype) ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) : value instanceof ArrayBuffer ? new Uint8Array(value) : (() => { throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView'), { code: 'ERR_INVALID_ARG_TYPE' }); })();
   const encoded = (data, encoding) => encoding && encoding !== 'buffer' ? data.toString(encoding) : data;
 
-  const zlibError = error => Object.assign(error, /^Cannot create a Buffer/.test(error.message) ? { code: 'ERR_BUFFER_TOO_LARGE' } : /^unexpected end of file/.test(error.message) ? { code: 'Z_BUF_ERROR', errno: -5 } : /^Brotli compression is only/.test(error.message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
-  const zlib = { constants: { Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5, Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6, Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4, Z_DEFAULT_STRATEGY: 0, Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity, Z_DEFAULT_CHUNK: 16384, Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9, Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1, BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2, BROTLI_OPERATION_EMIT_METADATA: 3, BROTLI_PARAM_MODE: 0, BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2, BROTLI_DEFAULT_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_MIN_QUALITY: 0, BROTLI_MAX_QUALITY: 11, BROTLI_DEFAULT_QUALITY: 11, BROTLI_PARAM_LGWIN: 2, BROTLI_MIN_WINDOW_BITS: 10, BROTLI_MAX_WINDOW_BITS: 24, BROTLI_DEFAULT_WINDOW: 22, BROTLI_PARAM_SIZE_HINT: 5 } };
-  // As in Node.js, the zlib constants are also hidden properties of the module, and `codes` maps the results both ways.
-  for (const name in zlib.constants) if (name.startsWith('Z_')) Object.defineProperty(zlib, name, { value: zlib.constants[name] });
-  zlib.codes = {};
-  for (const name of ['Z_OK', 'Z_STREAM_END', 'Z_NEED_DICT', 'Z_ERRNO', 'Z_STREAM_ERROR', 'Z_DATA_ERROR', 'Z_MEM_ERROR', 'Z_BUF_ERROR', 'Z_VERSION_ERROR']) zlib.codes[zlib.codes[name] = zlib.constants[name]] = name;
-  // Brotli streams take their quality and window size from `params`.
-  const levelOf = (format, inflate, o) => format === 'brotli' && !inflate ? o?.params?.[1] : o?.level;
-  const bitsOf = (format, inflate, o) => format === 'brotli' && !inflate ? o?.params?.[2] : o?.windowBits;
-  const codecs = new FinalizationRegistry(id => { try { sync('zlib.free', id); } catch {} }), flushes = new WeakMap();
-  class Zlib extends stream.Transform {
-    #format; #inflate; #options; #id = null; #ended = false; #head = null;
-    constructor(format, inflate, o = {}) {
-      const size = o.chunkSize ?? 16384;
-      if (typeof size !== 'number') throw Object.assign(new TypeError(`The "options.chunkSize" property must be of type number. Received type ${typeof size} (${typeof size === 'string' ? `'${size}'` : String(size)})`), { code: 'ERR_INVALID_ARG_TYPE' });
-      if (!(size >= 64)) throw Object.assign(new RangeError(`The value of "options.chunkSize" is out of range. It must be >= 64. Received ${size}`), { code: 'ERR_OUT_OF_RANGE' });
-      super({ ...o, objectMode: false, readableObjectMode: false, writableObjectMode: false });
-      this.#format = format; this.#inflate = inflate; this.#options = o; this.bytesWritten = 0;
-      this._defaultFlushFlag = o.flush ?? zlib.constants.Z_NO_FLUSH; this._finishFlushFlag = o.finishFlush ?? zlib.constants.Z_FINISH;
-    }
-    #write(chunk, flush, callback) {
-      if (this.#id === null) {
-        if (this.#format === 'unzip') {
-          if (this.#head) { chunk = Buffer.concat([this.#head, chunk]); this.#head = null; }
-          if (chunk.length < 2 && flush !== zlib.constants.Z_FINISH) { this.#head = Buffer.from(chunk); return callback(); }
+  const makeZlib = () => {
+    const kMaxLength = buffer.kMaxLength;
+    const constants = Object.freeze({ Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5, Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6, Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4, Z_DEFAULT_STRATEGY: 0, DEFLATE: 1, INFLATE: 2, GZIP: 3, GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8, BROTLI_ENCODE: 9, Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity, Z_DEFAULT_CHUNK: 16384, Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9, Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1, BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2, BROTLI_OPERATION_EMIT_METADATA: 3, BROTLI_PARAM_MODE: 0, BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2, BROTLI_DEFAULT_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_MIN_QUALITY: 0, BROTLI_MAX_QUALITY: 11, BROTLI_DEFAULT_QUALITY: 11, BROTLI_PARAM_LGWIN: 2, BROTLI_MIN_WINDOW_BITS: 10, BROTLI_MAX_WINDOW_BITS: 24, BROTLI_LARGE_MAX_WINDOW_BITS: 30, BROTLI_DEFAULT_WINDOW: 22, BROTLI_PARAM_LGBLOCK: 3, BROTLI_MIN_INPUT_BLOCK_BITS: 16, BROTLI_MAX_INPUT_BLOCK_BITS: 24, BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING: 4, BROTLI_PARAM_SIZE_HINT: 5, BROTLI_PARAM_LARGE_WINDOW: 6, BROTLI_PARAM_NPOSTFIX: 7, BROTLI_PARAM_NDIRECT: 8, BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION: 0, BROTLI_DECODER_PARAM_LARGE_WINDOW: 1 });
+    const zlib = { constants }, codes = {};
+    // As in Node.js, the zlib constants are also hidden properties of the module, and `codes` maps the results both ways.
+    for (const name in constants) if (name.startsWith('Z_')) Object.defineProperty(zlib, name, { value: constants[name] });
+    for (const name of ['Z_OK', 'Z_STREAM_END', 'Z_NEED_DICT', 'Z_ERRNO', 'Z_STREAM_ERROR', 'Z_DATA_ERROR', 'Z_MEM_ERROR', 'Z_BUF_ERROR', 'Z_VERSION_ERROR']) codes[codes[name] = constants[name]] = name;
+    Object.defineProperty(zlib, 'codes', { value: Object.freeze(codes), enumerable: true });
+    const zlibError = error => {
+      const { message } = error;
+      if (/^Cannot create a Buffer/.test(message)) return Object.assign(new RangeError(message), { code: 'ERR_BUFFER_TOO_LARGE' });
+      if (/^Trailing junk/.test(message)) return Object.assign(new TypeError(message), { code: 'ERR_TRAILING_JUNK_AFTER_STREAM_END' });
+      return Object.assign(error, message === 'unexpected end of file' ? { code: 'Z_BUF_ERROR', errno: -5 } : /dictionary$/.test(message) ? { code: 'Z_NEED_DICT', errno: 2 } : /^Brotli compression is only/.test(message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
+    };
+    const number = (value, name, min, max, fallback) => {
+      if (value === undefined || Number.isNaN(value)) return fallback;
+      if (typeof value !== 'number') throw typeError(name, 'of type number', value);
+      if (!Number.isFinite(value)) throw rangeError(name, 'a finite number', value);
+      if (value < min || value > max) throw rangeError(name, max === Infinity ? `>= ${min}` : `>= ${min} and <= ${max}`, value);
+      return value;
+    };
+    const bytesOf = (value, name, encoding) => typeof value === 'string' && name === 'buffer' ? Buffer.from(value, encoding) : ArrayBuffer.isView(value) ? input(value) : value instanceof ArrayBuffer || value instanceof SharedArrayBuffer ? new Uint8Array(value) : (() => { throw typeError(name, `${name === 'buffer' ? 'of type string or ' : ''}an instance of Buffer, TypedArray, DataView, or ArrayBuffer`, value); })();
+    // The checked options of a stream, which also hold the state of its native codec.
+    const settings = (format, inflate, o) => {
+      o = Object(o ?? {});
+      const brotli = format === 'brotli', top = brotli ? 3 : 5;
+      const s = { format, inflate, id: null, ended: false, head: null, emitted: false, incomplete: false, writing: false, chunkSize: number(o.chunkSize, 'options.chunkSize', 64, Infinity, 16384), flush: number(o.flush, 'options.flush', 0, top, 0), finishFlush: number(o.finishFlush, 'options.finishFlush', 0, top, brotli ? 2 : 4), maxOutputLength: number(o.maxOutputLength, 'options.maxOutputLength', 1, kMaxLength, kMaxLength), level: -1, bits: 15, strategy: 0, dictionary: null, info: Boolean(o.info), reject: o.rejectGarbageAfterEnd === undefined ? false : o.rejectGarbageAfterEnd };
+      if (typeof s.reject !== 'boolean') throw typeError('options.rejectGarbageAfterEnd', 'of type boolean', s.reject);
+      if (brotli) {
+        const params = [];
+        if (o.params != null) for (const key of Object.keys(o.params)) {
+          const id = +key, value = o.params[key];
+          if (!Number.isInteger(id) || id < 0 || id > 8 || params[id] !== undefined) throw Object.assign(new RangeError(`${key} is not a valid Brotli parameter`), { code: 'ERR_BROTLI_INVALID_PARAM' });
+          if (typeof value !== 'number' && typeof value !== 'boolean') throw typeError('options.params[key]', 'of type number', value);
+          params[id] = +value;
         }
-        const kind = this.#format === 'unzip' ? (chunk[0] === 0x1f && chunk[1] === 0x8b ? 'gzip' : 'deflate') : this.#format, opts = this.#options;
-        try { this.#id = sync('zlib.new', kind, this.#inflate, levelOf(kind, this.#inflate, opts) ?? -1, bitsOf(kind, this.#inflate, opts) ?? 15, opts.dictionary ? input(opts.dictionary) : null); } catch (error) { return callback(zlibError(error)); }
-        codecs.register(this, this.#id, this);
+        if (!inflate) { s.level = params[1] ?? -1; s.bits = params[2] ?? 15; }
+      } else {
+        s.bits = inflate && format !== 'deflate-raw' && (o.windowBits == null || o.windowBits === 0) ? 0 : number(o.windowBits, 'options.windowBits', format === 'gzip' && !inflate ? 9 : 8, 15, 15);
+        s.level = number(o.level, 'options.level', -1, 9, -1);
+        number(o.memLevel, 'options.memLevel', 1, 9, 8);
+        s.strategy = number(o.strategy, 'options.strategy', 0, 4, 0);
       }
-      // Output comes in pieces of `chunkSize` bytes. A full piece can have more after it, which waits while the readable side is full.
-      for (const size = this.#options.chunkSize ?? 16384; ;) {
+      if (o.dictionary !== undefined) s.dictionary = bytesOf(o.dictionary, 'options.dictionary');
+      return s;
+    };
+    const codecs = new FinalizationRegistry(id => { try { sync('zlib.free', id); } catch {} }), flushes = new WeakMap();
+    const close = self => { const h = self._handle; if (h?.id != null) { codecs.unregister(h); sync('zlib.free', h.id); } self._handle = null; };
+    // Opens the native codec at the first input: Unzip needs two bytes to choose gzip or deflate. Returns false when it must wait.
+    const open = (h, chunk, flush) => {
+      if (h.incomplete) throw Object.assign(new Error('Cannot reset a gzip stream with an incomplete member; end the stream or start a new gzip compressor'), { code: 'ERR_ZLIB_INCOMPLETE_FRAME' });
+      if (h.id !== null) return chunk;
+      if (h.format === 'unzip') {
+        if (h.head) { chunk = Buffer.concat([h.head, chunk]); h.head = null; }
+        if (chunk.length < 2 && flush !== 4) { h.head = Buffer.from(chunk); return null; }
+      }
+      h.kind = h.format === 'unzip' ? (chunk[0] === 0x1f && chunk[1] === 0x8b ? 'gzip' : 'deflate') : h.format;
+      h.id = sync('zlib.new', h.kind, h.inflate, h.level, h.bits === 0 ? 15 : Math.max(h.bits, 9), h.dictionary, h.reject);
+      codecs.register(h, h.id, h);
+      return chunk;
+    };
+    const junk = () => Object.assign(new TypeError('Trailing junk found after the end of the compressed stream'), { code: 'ERR_TRAILING_JUNK_AFTER_STREAM_END' });
+    // Output comes in pieces of `chunkSize` bytes. A full piece can have more after it, which waits while the readable side is full.
+    const run = (self, chunk, flush, callback) => {
+      const h = self._handle;
+      if (!h) return callback();
+      for (const size = self._chunkSize; ;) {
         let result;
-        try { result = sync('zlib.write', this.#id, chunk, flush, size); } catch (error) { return callback(zlibError(error)); }
-        this.#ended = result.ended;
+        try { if ((chunk = open(h, chunk, flush)) === null) return callback(); result = sync('zlib.write', h.id, chunk, flush, size); } catch (error) { self._hadError = true; return callback(error.code ? error : zlibError(error)); }
+        h.ended = result.ended; h.emitted ||= result.bytes.length > 0; self.bytesWritten += result.read;
+        if (h.reject && h.ended && result.read < chunk.length) { self._hadError = true; return callback(junk()); }
         const data = result.bytes.length ? output(result.bytes) : null;
+        // Input after the end of the stream ends the readable side, as in Node.js.
+        if (h.ended && result.read < chunk.length && result.bytes.length < size) { if (data) self.push(data); self.push(null); return callback(); }
         if (result.bytes.length < size) return callback(null, data);
         chunk = chunk.subarray(result.read);
-        if (!this.push(data)) { this._pending = () => this.#write(chunk, flush, callback); return; }
+        if (!self.push(data)) { self._pending = () => run(self, chunk, flush, callback); return; }
       }
+    };
+    const finish = self => self._handle?.format === 'brotli' ? 2 : 4;
+    function ZlibBase(format, inflate, o) {
+      const h = settings(format, inflate, o);
+      stream.Transform.call(this, { ...Object(o ?? {}), objectMode: false, readableObjectMode: false, writableObjectMode: false });
+      Object.assign(this, { bytesWritten: 0, _handle: h, _chunkSize: h.chunkSize, _defaultFlushFlag: h.flush, _finishFlushFlag: h.finishFlush, _defaultFullFlushFlag: format === 'brotli' ? 1 : 3, _info: h.info, _maxOutputLength: h.maxOutputLength, _rejectGarbageAfterEnd: h.reject, _level: h.level, _strategy: h.strategy, _hadError: false });
     }
-    _read() { const pending = this._pending; this._pending = null; if (pending) pending(); else super._read(); }
-    // As in Node.js, a chunk is processed after the write call returns, so the stream works the same as with an async codec.
-    _transform(chunk, _encoding, callback) { this.bytesWritten += chunk.length; const flush = flushes.get(chunk) ?? this._defaultFlushFlag; process.nextTick(() => this.destroyed ? callback() : this.#write(chunk, flush, callback)); }
-    _flush(callback) { this.#write(Buffer.alloc(0), this._finishFlushFlag, (error, data) => callback(error ?? (this.#inflate && !this.#ended ? Object.assign(new Error('unexpected end of file'), { code: 'Z_BUF_ERROR', errno: -5 }) : null), data)); }
-    _destroy(error, callback) { if (this.#id !== null) { codecs.unregister(this); sync('zlib.free', this.#id); this.#id = null; } callback(error); }
-    flush(kind = zlib.constants.Z_FULL_FLUSH, callback) {
-      if (typeof kind === 'function') [kind, callback] = [zlib.constants.Z_FULL_FLUSH, kind];
-      if (this.writableEnded) { if (callback) queueMicrotask(callback); return; }
-      const marker = Buffer.alloc(0);
-      flushes.set(marker, kind);
-      this.write(marker, () => callback?.());
+    Object.setPrototypeOf(ZlibBase.prototype, stream.Transform.prototype);
+    Object.setPrototypeOf(ZlibBase, stream.Transform);
+    Object.defineProperty(ZlibBase.prototype, '_closed', { get() { return !this._handle; }, configurable: true });
+    Object.assign(ZlibBase.prototype, {
+      // Native codecs work at once, so the work waits for a microtask to keep the order of callbacks and events of Node.js.
+      _transform(chunk, encoding, callback) {
+        if (typeof chunk === 'string') chunk = Buffer.from(chunk, encoding);
+        if (this._handle) this._handle.writing = true;
+        queueMicrotask(() => run(this, chunk, flushes.get(chunk) ?? this._defaultFlushFlag, (error, data) => { if (this._handle) this._handle.writing = false; callback(error, data); }));
+      },
+      _flush(callback) {
+        if (this._handle) this._handle.writing = true;
+        queueMicrotask(() => run(this, Buffer.alloc(0), this._finishFlushFlag, (error, data) => {
+          const h = this._handle;
+          if (h) h.writing = false;
+          if (!error && h?.inflate && !h.ended && this._finishFlushFlag === finish(this)) { this._hadError = true; error = Object.assign(new Error('unexpected end of file'), { code: 'Z_BUF_ERROR', errno: -5 }); }
+          callback(error, data);
+        }));
+      },
+      _destroy(error, callback) { close(this); callback(error); },
+      _processChunk(chunk, flush, callback) {
+        if (typeof callback === 'function') return run(this, input(chunk), flush, callback);
+        const h = this._handle;
+        if (!h) throw Object.assign(new Error('zlib binding closed'), { code: 'ERR_ZLIB_BINDING_CLOSED' });
+        try {
+          if ((chunk = open(h, input(chunk), 4)) === null) return Buffer.alloc(0);
+          const result = sync('zlib.write', h.id, chunk, flush, this._maxOutputLength + 1);
+          this.bytesWritten += result.read;
+          if (result.bytes.length > this._maxOutputLength) throw new Error(`Cannot create a Buffer larger than ${this._maxOutputLength} bytes`);
+          if (h.reject && result.ended && result.read < chunk.length) throw junk();
+          if (h.inflate && !result.ended && flush === finish(this)) throw new Error('unexpected end of file');
+          return output(result.bytes);
+        } catch (error) { throw error.code ? error : zlibError(error); } finally { close(this); }
+      },
+      flush(kind, callback) {
+        if (typeof kind === 'function') [kind, callback] = [undefined, kind];
+        kind = number(kind, 'kind', 0, this._handle?.format === 'brotli' ? 3 : 5, this._defaultFullFlushFlag);
+        if (this.writableFinished) { if (callback) queueMicrotask(callback); } else if (this.writableEnded) { if (callback) this.once('end', callback); } else { const marker = Buffer.alloc(0); flushes.set(marker, kind); this.write(marker, callback); }
+      },
+      params(level, strategy, callback) {
+        level = number(level, 'level', -1, 9);
+        strategy = number(strategy, 'strategy', 0, 4);
+        if (this._level === level && this._strategy === strategy) { if (callback) queueMicrotask(callback); return; }
+        this.flush(2, error => {
+          if (error) return callback?.(error);
+          const h = this._handle;
+          if (h?.id != null) sync('zlib.params', h.id, level); else if (h) h.level = level;
+          if (!this._hadError) { this._level = level; this._strategy = strategy; callback?.(); }
+        });
+      },
+      reset() {
+        const h = this._handle;
+        if (!h) throw Object.assign(new Error('zlib binding closed'), { code: 'ERR_ZLIB_BINDING_CLOSED' });
+        if (h.writing) throw new Error('Cannot reset zlib stream while a write is in progress');
+        if (h.id !== null) { codecs.unregister(h); sync('zlib.free', h.id); }
+        h.incomplete = h.kind === 'gzip' && !h.inflate && h.emitted && !h.ended;
+        Object.assign(h, { id: null, ended: false, head: null, emitted: false });
+      },
+      close(callback) { if (callback) stream.finished(this, callback); this.destroy(); }
+    });
+    let table, castagnoli;
+    const crc = (data, value, make) => {
+      if (typeof data !== 'string' && !ArrayBuffer.isView(data)) throw typeError('data', 'of type string or an instance of Buffer, TypedArray, or DataView', data);
+      if (typeof value !== 'number') throw typeError('value', 'of type number', value);
+      if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw rangeError('value', '>= 0 and <= 4294967295', value);
+      const bytes = input(data, 'utf8'), lookup = make();
+      let sum = ~value;
+      for (let i = 0; i < bytes.length; i++) sum = lookup[(sum ^ bytes[i]) & 255] ^ (sum >>> 8);
+      return ~sum >>> 0;
+    };
+    const crcTable = poly => Int32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? poly ^ (n >>> 1) : n >>> 1; return n; });
+    zlib.crc32 = (data, value = 0) => typeof data !== 'string' && data?.length > 512 && typeof value === 'number' && value >>> 0 === value ? sync('zlib.crc32', input(data), value) : crc(data, value, () => table ??= crcTable(0xEDB88320));
+    zlib.crc32c = (data, value = 0) => crc(data, value, () => castagnoli ??= crcTable(0x82F63B78));
+    for (const [name, format, inflate] of [['Deflate', 'deflate', false], ['Inflate', 'deflate', true], ['Gzip', 'gzip', false], ['Gunzip', 'gzip', true], ['DeflateRaw', 'deflate-raw', false], ['InflateRaw', 'deflate-raw', true], ['Unzip', 'unzip', true], ['BrotliCompress', 'brotli', false], ['BrotliDecompress', 'brotli', true]]) {
+      const Class = { [name]: function (o) { if (!(this instanceof Class)) return new Class(o); ZlibBase.call(this, format, inflate, o); } }[name];
+      Object.setPrototypeOf(Class.prototype, ZlibBase.prototype);
+      Object.setPrototypeOf(Class, ZlibBase);
+      const method = name[0].toLowerCase() + name.slice(1);
+      const args = (data, h) => [format, inflate, data, h.level, h.maxOutputLength, h.bits === 0 ? 15 : Math.max(h.bits, 9), h.dictionary, h.finishFlush, h.reject];
+      zlib[method + 'Sync'] = (data, o) => {
+        data = bytesOf(data, 'buffer');
+        if (o?.info) { const engine = new Class(o); return { buffer: engine._processChunk(data, engine._finishFlushFlag), engine }; }
+        const h = settings(format, inflate, o);
+        try { return output(sync('zlib', ...args(data, h))); } catch (error) { throw zlibError(error); }
+      };
+      zlib[method] = (data, o, callback) => {
+        if (typeof o === 'function') [o, callback] = [{}, o];
+        if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+        data = bytesOf(data, 'buffer', o?.defaultEncoding);
+        if (!o?.info) return void asyncCall('zlib', ...args(data, settings(format, inflate, o))).then(result => callback(null, output(result)), error => callback(zlibError(error)));
+        const engine = new Class(o), chunks = [];
+        let size = 0;
+        engine.on('data', chunk => { chunks.push(chunk); if ((size += chunk.length) > engine._maxOutputLength) { engine.close(); engine.removeAllListeners('end'); callback(zlibError(new Error(`Cannot create a Buffer larger than ${engine._maxOutputLength} bytes`))); } });
+        engine.on('error', callback).on('end', () => { engine.close(); callback(null, { buffer: Buffer.concat(chunks, size), engine }); });
+        engine.end(data);
+      };
+      zlib[name] = Class;
+      zlib['create' + name] = o => new Class(o);
     }
-    params(level, _strategy, callback) { this.flush(zlib.constants.Z_SYNC_FLUSH, () => { if (this.#id !== null) sync('zlib.params', this.#id, level); else this.#options = { ...this.#options, level }; callback?.(); }); }
-    reset() { if (this.#id !== null) { codecs.unregister(this); sync('zlib.free', this.#id); this.#id = null; } this.#ended = false; this.#head = null; }
-    close(callback) { if (callback) { if (this.closed) queueMicrotask(callback); else this.once('close', callback); } this.destroy(); }
-  }
-  let table;
-  zlib.crc32 = (data, value = 0) => {
-    table ??= Int32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n; });
-    const bytes = input(data, 'utf8');
-    if (bytes.length > 512) return sync('zlib.crc32', bytes, value >>> 0);
-    let crc = ~value;
-    for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
-    return ~crc >>> 0;
+    return zlib;
   };
-  for (const [name, format, inflate] of [['Gzip', 'gzip', false], ['Gunzip', 'gzip', true], ['Deflate', 'deflate', false], ['Inflate', 'deflate', true], ['DeflateRaw', 'deflate-raw', false], ['InflateRaw', 'deflate-raw', true], ['Unzip', 'unzip', true], ['BrotliCompress', 'brotli', false], ['BrotliDecompress', 'brotli', true]]) {
-    const method = name[0].toLowerCase() + name.slice(1), args = (data, o) => [format, inflate, input(data), levelOf(format, inflate, o) ?? -1, o?.maxOutputLength, bitsOf(format, inflate, o), o?.dictionary ? input(o.dictionary) : null];
-    zlib[method + 'Sync'] = (data, o) => { try { return output(sync('zlib', ...args(data, o))); } catch (error) { throw zlibError(error); } };
-    zlib[method] = (data, o, callback) => { if (typeof o === 'function') { callback = o; o = {}; } asyncCall('zlib', ...args(data, o)).then(result => callback(null, output(result)), error => callback(zlibError(error))); };
-    zlib[name] = { [name]: class extends Zlib { constructor(o) { super(format, inflate, o); } } }[name];
-    zlib['create' + name] = o => new zlib[name](o);
-  }
+  let zlibMade;
 
   class Interface extends EventEmitter {
     #rest = []; #cr = false; #decoder = new StringDecoder('utf8'); #questions = []; #prompt;
@@ -508,5 +622,5 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, stre
     },
   };
   crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = async (type, o) => generateKeyPairSync(type, o);
-  return { zlib, readline, crypto };
+  return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto };
 };
