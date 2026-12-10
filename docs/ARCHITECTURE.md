@@ -43,7 +43,7 @@ flowchart LR
     DOM --> Renderer[Layout and GPU renderer]
 ```
 
-JavaScript apps use `omapp-runtime` as their executable and `app.js` as their main entry. Apps with `"type": "rust"` use a Cargo binary linked to `omapp`. Their entry calls `app::run()`, creates windows, and registers native handlers through the [Rust app API](../crates/runtime/src/desktop/app.rs).
+JavaScript apps use `omapp-runtime` as their executable and `app.js` as their main entry. Apps with `"type": "rust"` use a Cargo binary linked to `omapp`. Their entry calls `app::run()`, creates windows, and registers native handlers through the [Rust app API](../crates/runtime/src/desktop/app.rs). [RUST_APPS.md](RUST_APPS.md) is the guide.
 
 ### Bundler
 

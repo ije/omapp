@@ -1,7 +1,10 @@
 <!doctype html>
 <title>Rust app</title>
 <h1></h1>
+<p>Choose File > Open to pick files.</p>
+<ul></ul>
 <script type="module">
-  import { greet } from './preload.ts'
+  import { greet, onOpened } from './preload.ts'
+  onOpened(paths => document.querySelector('ul').replaceChildren(...paths.map(path => Object.assign(document.createElement('li'), { textContent: path }))))
   document.querySelector('h1').textContent = await greet('from Rust')
 </script>

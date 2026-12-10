@@ -90,5 +90,8 @@ pub use web::download;
 pub use web::dom::call as dom_call;
 
 pub use anyhow::Result;
-pub use desktop::app::{self, App, AppHandle, BrowserWindow, WindowOptions};
+pub use desktop::app::{
+  self, App, AppHandle, BrowserWindow, CloseRequest, Menu, TitleBarStyle, WindowEvent,
+  WindowOptions,
+};
 pub use serde_json::Value;

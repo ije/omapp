@@ -93,6 +93,7 @@ pub(crate) struct Main {
   driving: Cell<bool>,
   ended: Cell<bool>,
   shrink: Cell<Option<Instant>>,
+  pub(crate) rust: RefCell<super::app::Hooks>,
 }
 
 impl Main {
@@ -118,6 +119,7 @@ impl Main {
       driving: Cell::new(false),
       ended: Cell::new(false),
       shrink: Cell::new(None),
+      rust: RefCell::default(),
     });
     MAIN.set(Rc::downgrade(&main));
     crate::host::link::set_receive_main(receive_main);
@@ -132,6 +134,12 @@ impl Main {
     );
     handlers.insert(channel.to_owned(), handler);
     Ok(())
+  }
+
+  pub(crate) fn state(&self, id: u64) -> Option<(renderer::WindowState, bool)> {
+    let windows = self.windows.borrow();
+    let (_, control) = windows.get(&id)?.native.as_ref()?;
+    Some((control.state()?, control.is_active()))
   }
 
   // Starts each window on a page thread of its own.
@@ -325,6 +333,7 @@ impl Main {
             eprintln!("omapp: {error}");
           }
         }
+        (ToMain::Event("__omappInitMenu", ..), None) => super::app::init_menu(self),
         (ToMain::OpenTools | ToMain::Navigate(..), None) => {}
         (ToMain::Event(..) | ToMain::Sync(..) | ToMain::Open(..), None) => {}
       }
@@ -360,26 +369,25 @@ impl Main {
       return busy;
     }
     let changed = std::mem::take(&mut *self.changed.borrow_mut());
-    if let Some(engine) = &self.engine {
-      for id in changed {
-        let state = self.windows.borrow().get(&id).and_then(|window| {
-          let (_, control) = window.native.as_ref()?;
-          Some((control.state(), control.is_active(), window.sized))
-        });
-        match state {
-          Some((Some(state), focused, sized)) => {
-            let mut state = state_json(&state, focused);
-            state["sized"] = sized.into();
-            let (id, state) = (id.to_string(), state.to_string());
-            if let Err(error) =
-              engine.call_logged("__omappEvent", &["\"state\"", &id, &state], "omapp:state")
-            {
-              eprintln!("omapp: {error}");
-            }
+    for id in changed {
+      let state = self.windows.borrow().get(&id).and_then(|window| {
+        let (_, control) = window.native.as_ref()?;
+        Some((control.state(), control.is_active(), window.sized))
+      });
+      match (state, &self.engine) {
+        (Some((Some(state), focused, sized)), Some(engine)) => {
+          let mut state = state_json(&state, focused);
+          state["sized"] = sized.into();
+          let (id, state) = (id.to_string(), state.to_string());
+          if let Err(error) =
+            engine.call_logged("__omappEvent", &["\"state\"", &id, &state], "omapp:state")
+          {
+            eprintln!("omapp: {error}");
           }
-          Some((None, ..)) => self.changed.borrow_mut().push(id),
-          None => {}
         }
+        (Some((Some(state), focused, _)), None) => super::app::changed(self, id, &state, focused),
+        (Some((None, ..)), _) => self.changed.borrow_mut().push(id),
+        (None, _) => {}
       }
     }
     busy
@@ -510,7 +518,11 @@ impl Main {
       WindowEvent::CloseRequested if self.engine.is_some() => {
         self.link.event("close", id, None, "omapp:close")
       }
-      WindowEvent::CloseRequested => self.native(json!({"op":"window","args":["close",id]})),
+      WindowEvent::CloseRequested => {
+        if super::app::close_requested(self, id) {
+          self.native(json!({"op":"window","args":["close",id]}))
+        }
+      }
     }
   }
 
@@ -567,6 +579,9 @@ impl Main {
       self.link.page(ToPage::Window(id, command));
       self.link.forget_window(id);
       self.link.event("closed", id, None, "omapp:closed");
+      if self.engine.is_none() {
+        super::app::closed(self, id);
+      }
       let mut windows = self.windows.borrow_mut();
       windows.remove(&id);
       if self.engine.is_none() && windows.is_empty() {
@@ -615,12 +630,20 @@ impl Main {
     let change = match action {
       "title" => return window.set_title(args[2].as_str().unwrap_or("")),
       // On Windows a size change keeps the position, which can be newer than the cached one of the script.
+      // A Rust app sends null for the part of the bounds that stays.
       "bounds" if cfg!(target_os = "macos") || cfg!(windows) && args[7] == true => {
         WindowChange::Frame(Rect::new(
-          point(number(2), number(3)),
-          size(number(4), number(5)),
+          match args[2].is_null() {
+            true => state().frame.origin,
+            false => point(number(2), number(3)),
+          },
+          match args[4].is_null() {
+            true => state().frame.size,
+            false => size(number(4), number(5)),
+          },
         ))
       }
+      "bounds" if args[4].is_null() => return,
       "bounds" => {
         let state = state();
         window.resize(size(
@@ -864,6 +887,9 @@ impl Main {
             .page(ToPage::All(json!({"op":"logs","args":logs})));
         }
       }
+    }
+    if self.engine.is_none() {
+      super::app::poll(self);
     }
     if crate::native::devtools::poll_main() {
       delay = delay.min(0);
