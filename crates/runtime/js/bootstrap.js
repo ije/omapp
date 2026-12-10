@@ -752,6 +752,11 @@
   const webview = (win, op, guestId, data) => {
     const entry = webviews.get(guestId), contents = win.webContents;
     if (op === 'attach') {
+      // As in Electron, a page gets guests only when its window has `webviewTag: true`.
+      if (!states.get(win).webviewTag) {
+        if (!info.isPackaged && !warned.has('webviewTag')) { warned.add('webviewTag'); console.warn('omapp: <webview> needs webPreferences.webviewTag: true'); }
+        return null;
+      }
       const preferences = { partition: data.partition || undefined }, attach = event();
       contents.emit('will-attach-webview', attach, preferences, { ...data });
       if (attach.defaultPrevented) return null;
@@ -889,7 +894,7 @@
         title: options.title, min: [options.minWidth ?? 0, options.minHeight ?? 0], max: [options.maxWidth ?? 0, options.maxHeight ?? 0], alwaysOnTop: options.alwaysOnTop === true,
         resizable: options.resizable !== false, movable: options.movable !== false, minimizable: options.minimizable !== false, maximizable: options.maximizable !== false, closable: options.closable !== false, native: null, closing: false,
         opacity: options.opacity ?? 1, sized: 0, shadow: options.hasShadow !== false, focusable: options.focusable !== false, contentProtection: false, workspaces: false, attention: -1,
-        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect });
+        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect, webviewTag: preferences.webviewTag === true });
       windows.set(this.id, this);
       Object.defineProperty(this, 'contentView', { value: browsers.contentView(this, options), enumerable: true });
       app.emit('web-contents-created', event(), this.webContents);

@@ -1259,3 +1259,31 @@ fn web_contents_post_message_sends_without_ports() {
     "MessagePortMain is not supported"
   );
 }
+
+#[test]
+fn webviews_need_the_webview_tag_preference() {
+  let desktop = app(
+    "globalThis.warns = []; globalThis.console = { ...console, warn: text => warns.push(text) }; __omapp.app.whenReady().then(() => { globalThis.win = new __omapp.BrowserWindow(); globalThis.attached = []; win.webContents.on('will-attach-webview', () => attached.push('asked')); })",
+    &[],
+    std::path::PathBuf::new(),
+  );
+  let id = desktop.js().eval("String(win.id)", "test").unwrap();
+  let result = desktop
+    .js()
+    .call(
+      "__omappWindowOpen",
+      &[
+        &id,
+        r#"["webview","attach",null,{"src":"https://example.com/"}]"#,
+      ],
+    )
+    .unwrap();
+  assert_eq!(result, "null");
+  assert_eq!(
+    desktop
+      .js()
+      .eval("[attached.length, warns.length].join()", "test")
+      .unwrap(),
+    "0,1"
+  );
+}
