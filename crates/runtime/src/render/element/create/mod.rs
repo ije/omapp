@@ -422,9 +422,10 @@ pub(super) fn create(
   } else {
     (false, false, None, None)
   };
+  let content_image = crate::render::inline::content_image(&node.tag, style);
   let mut flat = Vec::new();
   let drawable = style::drawable_canvas(node, style);
-  let mut pending: Vec<usize> = if skipped {
+  let mut pending: Vec<usize> = if skipped || content_image.is_some() {
     Vec::new()
   } else if drawable {
     let boxes = |child: &&usize| !doc.nodes[**child].tag.starts_with('#');
@@ -573,6 +574,17 @@ pub(super) fn create(
   // Use the in-flow image's ratio for auto height: Taffy drops a flex-row item's ratio with percentage
   // width.
   let (mut natural, mut natural_ratio) = match node.tag.as_str() {
+    _ if let Some(image) = content_image => {
+      reader.inputs().naturals();
+      // An image without a natural size, like a gradient or one that still loads, is empty.
+      match crate::render::paint::background::natural_size(view, id, image) {
+        Some(crate::render::paint::background::Natural::Ready(size)) => (
+          Some(size),
+          (size[0] > 0. && size[1] > 0.).then(|| size[0] / size[1]),
+        ),
+        _ => (Some([0.; 2]), None),
+      }
+    }
     "img" | "video" => (None, None),
     _ => {
       natural_size(doc, id, None, style).map_or((None, None), |(size, ratio)| (Some(size), ratio))
@@ -2065,6 +2077,16 @@ pub(super) fn create(
   el = el.children(border_image);
   el = el.children(field_layer);
   el = el.children(content_layers);
+  if let Some(image) = content_image {
+    let slot = crate::render::paint::background::CONTENT_SLOT + 48;
+    let mut image =
+      crate::render::paint::background::image_box(view, style, units, id, slot, image).size_full();
+    image.style().aspect_ratio = natural_ratio;
+    if let Some(natural) = natural {
+      image = natural_measure(&cx, image, natural);
+    }
+    el = el.child(image);
+  }
   if let Some(fit) = picture {
     let inset = |side: usize| px(borders[side] + padding[side]);
     let corners = radius
@@ -2261,7 +2283,10 @@ pub(super) fn create(
       dom.layout.containers.insert(id, size);
       size
     });
-  if let Some(pseudos) = styles.generated(id).filter(|_| !skipped) {
+  if let Some(pseudos) = styles
+    .generated(id)
+    .filter(|_| !skipped && content_image.is_none())
+  {
     el = match pseudo_elements(&cx, &fr, el, &mut carry, pseudos, own) {
       ControlFlow::Continue(el) => el,
       ControlFlow::Break(done) => return done,

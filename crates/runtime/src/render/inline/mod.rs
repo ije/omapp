@@ -558,6 +558,7 @@ pub(crate) fn own_box(doc: &Document, styles: &ComputedStyles, id: usize) -> boo
       .display()
       .is_some_and(|value| value != Display::Inline)
     || atomic_tag(&node.tag)
+    || content_image(&node.tag, style).is_some()
     || {
       let extras = styles.extras(id);
       extras.generated.is_some() || extras.animations.is_some()
@@ -915,6 +916,18 @@ pub(crate) const CLOSE: usize = usize::MAX - 1;
 const BEFORE: usize = usize::MAX - 2;
 const AFTER: usize = usize::MAX - 3;
 
+/// Like Chrome, an image in `content` replaces the content of an element. The text after `/` is for assistive tools.
+pub(crate) fn content_image<'a>(tag: &str, style: &'a Style) -> Option<&'a str> {
+  style
+    .get(Prop::CONTENT)
+    .filter(|value| value.contains('(') && !matches!(tag, "img" | "video" | "canvas" | "svg"))
+    .map(|value| crate::css::value::tokens::components(value, '/')[0].trim())
+    .filter(|image| {
+      crate::css::value::tokens::components(image, ' ').len() == 1
+        && crate::css::value::image::is_image(image)
+    })
+}
+
 fn atomic_tag(tag: &str) -> bool {
   matches!(
     tag,
@@ -1043,6 +1056,7 @@ pub(crate) fn inline_text(
       doc.nodes[id].tag.as_str(),
       "select" | "optgroup" | "progress" | "meter"
     )
+    || content_image(&doc.nodes[id].tag, parent).is_some()
     || parent
       .display()
       .is_some_and(|value| value.is_grid() || value.is_flex())
@@ -1415,7 +1429,7 @@ pub(crate) fn inline_text(
       if atomic_allowed
         && (display.is_some_and(Display::is_inline_box)
                     || display.is_none_or(|value| value == Display::Inline)
-                        && atomic_tag(&node.tag)
+                        && (atomic_tag(&node.tag) || content_image(&node.tag, style).is_some())
                     // In the lines of a spliced box, an inline box that they can't draw is a box of its own, so
                     // the lines stay one text.
                     || !cuts.is_empty()
@@ -1435,7 +1449,8 @@ pub(crate) fn inline_text(
                 && (style
                     .display()
                     .is_some_and(|value| value != Display::Inline)
-                    || atomic_tag(&node.tag))
+                    || atomic_tag(&node.tag)
+                    || content_image(&node.tag, style).is_some())
                 // The pseudo-elements of a spliced box are blocks beside the text, and the text draws the rest of
                 // its style.
                 || part.is_none()

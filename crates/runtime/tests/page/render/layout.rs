@@ -5079,3 +5079,38 @@ fn details_without_a_summary_show_the_default_one_like_chrome() {
     )],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn content_images_replace_the_content_of_elements_like_chrome() {
+  let blue = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAGklEQVR4nGNkYPjPQC5gIlsnw6hmksEQ1QwAdvUBEw72NYwAAAAASUVORK5CYII=)";
+  let page = format!(
+    "<!DOCTYPE html><body style='margin:0;font:16px/20px Arial'><div id=a style='content:{blue}'>text a</div>\
+     <div id=b style='content:\"hello\"'>text b</div><span id=c style='vertical-align:top;content:{blue}'>text c</span>\
+     <div id=d style='content:{blue};width:50px;height:30px;border:2px solid red'>text d</div>\
+     <p id=e style='content:{blue} / \"alt\"'>t</p><div id=f style='content:linear-gradient(red,blue)'>x</div></body>"
+  );
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            await wait(100);
+            console.log('RECTS ' + await run(`['a', 'b', 'c', 'd', 'e', 'f'].map(id => {{
+              const box = document.getElementById(id).getBoundingClientRect();
+              return [box.x, box.y, box.width, box.height].join(',');
+            }}).join(' | ')`));
+            console.log('PIXEL ' + await pixel(25, 65));
+            "#
+    ),
+    &[("page.html", &page)],
+  );
+  // Chrome's boxes: an image takes its natural size and replaces the text, a string does nothing, and a gradient
+  // has no natural size.
+  assert!(
+    text.contains(
+      "RECTS 0,0,20,10 | 0,10,400,20 | 0,30,20,10 | 0,50,54,34 | 0,100,20,10 | 0,126,0,0"
+    ),
+    "{text}"
+  );
+  assert!(text.contains("PIXEL 255,0,0"), "{text}");
+}
