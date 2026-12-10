@@ -311,7 +311,11 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
     }
     STATE.with_borrow_mut(|state| {
       state.samples.clear();
-      state.profile = Some(Profile { tracked, attached });
+      state.profile = Some(Profile {
+        tracked,
+        attached,
+        taken: Instant::now(),
+      });
     });
     FRAMES.set(Some(Vec::new()));
     return Ok(Value::Null);

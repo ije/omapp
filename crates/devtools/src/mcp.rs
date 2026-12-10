@@ -94,6 +94,8 @@ struct Session {
 struct Profile {
   tracked: Vec<(usize, String)>,
   attached: Vec<usize>,
+  // When the samples were last taken from JSC.
+  taken: Instant,
 }
 
 #[derive(Default)]
@@ -1043,6 +1045,28 @@ pub extern "C" fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool {
   }
   pump();
   settle_step();
+  // Warning: JSC's sampler keeps each sampled function, and all objects that it reaches, alive until it gives its
+  // samples. Removed DOM trees then outlived each GC of a long profile.
+  let due = STATE.with_borrow_mut(|state| {
+    let profile = (state.profile.as_mut())
+      .filter(|profile| profile.taken.elapsed() >= Duration::from_secs(1))?;
+    profile.taken = Instant::now();
+    Some(
+      profile
+        .tracked
+        .iter()
+        .map(|(ctx, _)| *ctx)
+        .collect::<Vec<_>>(),
+    )
+  });
+  for ctx in due.into_iter().flatten() {
+    let _ = request(ctx, "ScriptProfiler.stopTracking", json!({}));
+    let _ = request(
+      ctx,
+      "ScriptProfiler.startTracking",
+      json!({"includeSamples": true}),
+    );
+  }
   let mut ran = false;
   while let Some(call) = if app.is_null() {
     MAIN_CHANNEL.with(|channel| channel.get()?.try_recv().ok())
@@ -1363,7 +1387,20 @@ fn pump() {
       }
       "Debugger.paused" => state.paused = Some((ctx, params.take())),
       "Debugger.resumed" => state.paused = None,
-      "ScriptProfiler.trackingComplete" => state.samples.push((ctx, params["samples"].take())),
+      "ScriptProfiler.trackingComplete" => {
+        let mut samples = params["samples"].take();
+        match state.samples.iter_mut().find(|(found, _)| *found == ctx) {
+          Some((_, data)) => {
+            if let (Some(all), Value::Array(more)) = (
+              data["stackTraces"].as_array_mut(),
+              samples["stackTraces"].take(),
+            ) {
+              all.extend(more);
+            }
+          }
+          None => state.samples.push((ctx, samples)),
+        }
+      }
       _ => {}
     });
   }

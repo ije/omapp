@@ -123,6 +123,26 @@ fn devtools_profile_reports_stages_and_counts_and_memory_reports_native_parts() 
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_profile_lets_the_gc_free_removed_nodes_that_sampled_functions_held() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        await tool('profile', { action: 'start' });
+        await run('(() => { const list = document.createElement("div"); list.innerHTML = "<p>x</p>".repeat(3000); document.body.append(list); globalThis.spin = () => { let n = 0; for (let i = 0; i < 1000; i++) n += list.childElementCount; return n }; for (const end = Date.now() + 200; Date.now() < end;) spin(); list.remove(); globalThis.spin = null; return 1 })()');
+        for (const end = Date.now() + 1500; Date.now() < end;) await run('1');
+        await tool('memory', { gc: true });
+        await run('1');
+        const used = JSON.parse(await tool('memory', {})).windows[win.id];
+        await tool('profile', { action: 'stop' });
+        if (used.slots - used.free > 3000) fail('nodes kept: ' + JSON.stringify(used));
+        "#,
+    &[("page.html", "<body></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_writes_call_trees() {
   let folder = std::env::temp_dir().join(format!("omapp-cpuprofile-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&folder);
