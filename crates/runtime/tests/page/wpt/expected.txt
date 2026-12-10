@@ -700,9 +700,8 @@ streams/transferable/writable-stream.html 1/8
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
 url/data-uri-fragment.html 0/1 error
 url/failure.html 1162/1387
-url/historical.any.js 6/8
 url/idlharness.any.js 0/1
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
 url/urlencoded-parser.any.js 103/105
-url/urlsearchparams-constructor.any.js 29/32
+url/urlsearchparams-constructor.any.js 31/32
