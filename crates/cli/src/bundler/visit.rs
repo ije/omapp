@@ -728,6 +728,7 @@ impl Builder {
       required,
       defers,
       commonjs,
+      interop: commonjs && self.realm == Realm::Renderer,
       linked,
       asynchronous,
       builtin: path

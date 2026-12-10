@@ -661,7 +661,7 @@ pub(super) fn resolve_file(
   shared: Option<&Shared>,
 ) -> Result<PathBuf> {
   if path.is_file() {
-    return Ok(path.canonicalize()?);
+    return exact_case(path, path.canonicalize()?);
   }
   let typescript = path
     .extension()
@@ -683,7 +683,7 @@ pub(super) fn resolve_file(
       .map(|extension| path.with_extension(extension)),
   ) {
     if candidate.is_file() {
-      return Ok(candidate.canonicalize()?);
+      return exact_case(&candidate, candidate.canonicalize()?);
     }
   }
   if path.is_dir() {
@@ -715,7 +715,7 @@ pub(super) fn resolve_file(
     ] {
       let candidate = path.join(name);
       if candidate.is_file() {
-        return Ok(candidate.canonicalize()?);
+        return exact_case(&candidate, candidate.canonicalize()?);
       }
     }
   }
@@ -733,6 +733,26 @@ pub(super) fn resolve_file(
       ""
     }
   )
+}
+
+// macOS and Windows find a file with another letter case, and Linux doesn't. So a wrong case fails here too.
+fn exact_case(path: &Path, real: PathBuf) -> Result<PathBuf> {
+  for (asked, found) in path.components().rev().zip(real.components().rev()) {
+    let (std::path::Component::Normal(asked), std::path::Component::Normal(found)) = (asked, found)
+    else {
+      break;
+    };
+    if asked != found {
+      ensure!(
+        !asked.eq_ignore_ascii_case(found),
+        "Cannot resolve {}: the file is {}, with another letter case",
+        path.display(),
+        real.display()
+      );
+      break;
+    }
+  }
+  Ok(real)
 }
 
 pub(super) fn exported(

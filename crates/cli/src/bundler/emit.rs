@@ -598,6 +598,9 @@ pub(super) fn bundle(
       }
       if module.commonjs {
         line.push_str(",commonjs:1");
+        if module.interop {
+          line.push_str(",interop:1");
+        }
         if let Some(file) = &module.file {
           let _ = write!(line, ",file:{}", ascii_json(&json!(file)));
         }

@@ -1352,6 +1352,10 @@ pub(crate) fn is_asset(extension: &std::ffi::OsStr) -> bool {
         | "glb"
         | "bcmap"
         | "pfb"
+        | "pdf"
+        | "txt"
+        | "csv"
+        | "eot"
     )
   })
 }

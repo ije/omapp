@@ -124,8 +124,9 @@ const setup = root => {
     const commonjs = definition.commonjs ? { exports: {} } : null;
     const module = { namespace: null, commonjs, definition, state: 0, dynamicStars: !!commonjs || !!definition.preload };
     const exported = () => module.commonjs.exports;
+    const defaultExport = () => definition.interop && exported()?.__esModule ? exported().default : exported();
     module.namespace = commonjs ? new Proxy(Object.create(null), {
-      get: (_, name) => name === 'default' || name === 'module.exports' ? exported() : exported()?.[name],
+      get: (_, name) => name === 'default' ? defaultExport() : name === 'module.exports' ? exported() : exported()?.[name],
       has: (_, name) => name === 'default' || name === 'module.exports' || Object.hasOwn(Object(exported()), name),
       ownKeys: () => [...new Set(['default', 'module.exports', ...Object.keys(Object(exported()))])],
       getOwnPropertyDescriptor: (_, name) => name === 'default' || name === 'module.exports' || Object.hasOwn(Object(exported()), name) ? { enumerable: true, configurable: true } : undefined,

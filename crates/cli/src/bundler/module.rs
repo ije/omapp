@@ -22,6 +22,8 @@ pub(super) struct Module {
   pub(super) map: Option<Value>,
   pub(super) url: Option<String>,
   pub(super) commonjs: bool,
+  // A default import of CommonJS with `__esModule` gets `exports.default`, like Vite. Node.js gives `exports`.
+  pub(super) interop: bool,
   pub(super) linked: bool,
   pub(super) preload: bool,
   pub(super) pure: bool,
@@ -70,6 +72,9 @@ impl Module {
     });
     if self.preload {
       module["preload"] = true.into();
+    }
+    if self.interop {
+      module["interop"] = true.into();
     }
     if !self.defers.is_empty() {
       module["defers"] = json!(self.defers);

@@ -1438,3 +1438,119 @@ fn standard_decorators_fail_and_legacy_ones_emit_metadata() {
     assert!(run_main(&files, "result").contains("design:paramtypes=String,Number"));
   }
 }
+
+#[test]
+fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
+  let dir = tempfile::tempdir().unwrap();
+  write_files(
+    dir.path(),
+    &[
+      ("doc.pdf", "pdf"),
+      ("notes.txt", "txt"),
+      ("table.csv", "csv"),
+      ("font.eot", "eot"),
+      ("icon.svg", "<svg></svg>"),
+      ("frame.html", "<p>frame</p>"),
+      (
+        "index.html",
+        "<link rel='icon' href='icon.svg'><object data='doc.pdf'></object><svg><use href='icon.svg#a'></use></svg><iframe src='frame.html#top'></iframe>",
+      ),
+      (
+        "app.js",
+        "import pdf from './doc.pdf'; import txt from './notes.txt'; import csv from './table.csv'; import eot from './font.eot'; globalThis.result = [pdf, txt, csv, eot].every(url => url.startsWith('omapp:///assets/')); console.log(import.meta.resolve('./index.html'));",
+      ),
+    ],
+  );
+  let files = compile(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    false,
+    None,
+  )
+  .unwrap();
+  assert_eq!(run_main(&files, "result"), "true");
+  let page = &files["index.html"];
+  for expected in [
+    "rel=\"icon\" href=\"omapp:///assets/",
+    "data=\"omapp:///assets/",
+    ".svg#a\"",
+    "src=\"omapp:///frame.html#top\"",
+  ] {
+    assert!(page.contains(expected), "{expected} in {page}");
+  }
+  assert!(files.contains_key("frame.html"));
+
+  write_files(
+    dir.path(),
+    &[
+      ("Lib.js", "export default 1;"),
+      ("app.js", "import lib from './lib.js';"),
+    ],
+  );
+  let result = compile(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    false,
+    None,
+  );
+  if dir.path().join("lib.js").is_file() {
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("with another letter case"), "{error}");
+  }
+
+  write_files(
+    dir.path(),
+    &[
+      ("node_modules/es/package.json", "{}"),
+      (
+        "node_modules/es/index.js",
+        "Object.defineProperty(exports, '__esModule', {value: true}); exports.default = 'default'; exports.named = 'named';",
+      ),
+      (
+        "app.js",
+        "import value, {named} from 'es'; globalThis.result = (typeof value === 'string' ? value : 'exports') + ':' + named;",
+      ),
+    ],
+  );
+  for (realm, role, expected) in [
+    (Realm::Main, omapp_runtime::jsc::Role::Main, "exports:named"),
+    (
+      Realm::Renderer,
+      omapp_runtime::jsc::Role::Renderer(1),
+      "default:named",
+    ),
+  ] {
+    for production in [false, true] {
+      let files = compile(
+        &dir.path().join("app.js"),
+        realm,
+        None,
+        Rc::default(),
+        production,
+        None,
+      )
+      .unwrap();
+      let host = Rc::new(RefCell::new(omapp_runtime::host::Host::default()));
+      host.borrow().store.borrow_mut().pages.insert(
+        1,
+        omapp_runtime::render::Page {
+          doc: Document::parse("<body></body>"),
+          dirty: false,
+          ..Default::default()
+        },
+      );
+      let engine = omapp_runtime::host::context::JsContext::new(
+        omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+        host,
+        role,
+      )
+      .unwrap();
+      engine.load_bundle(&files, "app.js").unwrap();
+      assert_eq!(engine.eval("result", "test").unwrap(), expected);
+    }
+  }
+}

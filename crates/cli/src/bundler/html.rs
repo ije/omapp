@@ -10,6 +10,7 @@ use std::{
   collections::HashMap,
   fs,
   path::{Path, PathBuf},
+  rc::Rc,
 };
 
 // A page, with the groups of scripts that the caller bundles: the realm, the script node that loads the
@@ -19,7 +20,7 @@ pub(super) struct Page {
   groups: Vec<(Realm, usize, Vec<Entry>)>,
 }
 
-pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
+pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
   let mut doc = Document::parse(&fs::read_to_string(path)?);
   let parent = path.parent().context("Missing HTML directory")?;
   let http = shared.enabled(omapp_runtime::bundle::Feature::HttpImport);
@@ -42,16 +43,39 @@ pub(super) fn html(path: &Path, shared: &Shared) -> Result<Page> {
     if let Some(style) = node.attrs.get_mut("style") {
       *style = urls(style, parent, shared);
     }
+    // A local page in a frame is a page of the build too.
+    if node.tag == "iframe"
+      && let Some(source) = node.attrs.get_mut("src")
+      && let at = source.find(['?', '#']).unwrap_or(source.len())
+      && source[..at].ends_with(".html")
+      && !source.contains(':')
+      && let Ok(target) = shared.local(parent, &source[..at])
+    {
+      *source = format!("omapp:///{}{}", shared.page(target)?, &source[at..]);
+    }
     let references: &[&str] = match node.tag.as_str() {
-      "img" | "audio" | "source" => &["src"],
+      "img" | "audio" | "source" | "iframe" => &["src"],
       "video" => &["src", "poster"],
+      "object" => &["data"],
+      "use" => &["href", "xlink:href"],
+      "link"
+        if node.attrs.get("rel").is_some_and(|rel| {
+          rel
+            .split_ascii_whitespace()
+            .any(|token| token.eq_ignore_ascii_case("icon"))
+        }) =>
+      {
+        &["href"]
+      }
       _ => &[],
     };
     for name in references {
       if let Some(source) = node.attrs.get_mut(name)
         && let Some(url) = shared.asset(parent, source)
       {
-        *source = url;
+        // The fragment names an element of an SVG file.
+        let fragment = source.find('#').map_or("", |at| &source[at..]);
+        *source = url + fragment;
       }
     }
     if matches!(node.tag.as_str(), "img" | "source")
