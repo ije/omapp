@@ -806,3 +806,12 @@ fn only_the_document_element_sets_rem() {
       .insert("style".into(), "font-size:12px".into());
   }
 }
+
+#[test]
+fn webkit_any_matches_with_the_specificity_of_a_pseudo_class() {
+  let doc = Document::parse(
+    "<style>div:-webkit-any(#a, #b){color:red} div.x{color:blue} p:-webkit-any(.y){color:lime}</style><div id=a class=x></div><p class=y></p>",
+  );
+  assert_eq!(styles_of(&doc, "div", "color").as_deref(), Some("blue"));
+  assert_eq!(styles_of(&doc, "p", "color").as_deref(), Some("lime"));
+}

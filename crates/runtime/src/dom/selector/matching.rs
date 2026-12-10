@@ -20,7 +20,7 @@ fn positional(simple: &SimpleSelector) -> bool {
     | "first-of-type" | "last-of-type" | "only-of-type" | "nth-of-type" | "nth-last-of-type" => {
       true
     }
-    "not" | "is" | "where" => parsed.iter().any(|s| s.simple.iter().any(positional)),
+    "not" | "is" | "where" | "-webkit-any" => parsed.iter().any(|s| s.simple.iter().any(positional)),
     _ => false,
   }
 }
@@ -280,7 +280,7 @@ fn note_attributes(selector: &Selector, names: &mut Named, subject: bool, above:
       SimpleSelector::Pseudo(name, _, parsed, ..) => {
         // The arguments of these test the node of their compound, the others test other nodes.
         let above = match name.as_str() {
-          "is" | "where" | "not" => above,
+          "is" | "where" | "not" | "-webkit-any" => above,
           _ => NAMED,
         };
         for selector in parsed.iter() {
@@ -315,7 +315,7 @@ pub(super) fn reads(selector: &Selector) -> u16 {
         SimpleSelector::Class(_) => 1 << 8,
         SimpleSelector::Universal => 0,
         SimpleSelector::Pseudo(name, _, parsed, ..)
-          if matches!(name.as_str(), "scope" | "is" | "where" | "not") =>
+          if matches!(name.as_str(), "scope" | "is" | "where" | "not" | "-webkit-any") =>
         {
           parsed.iter().fold(0, |all, selector| all | reads(selector))
         }
@@ -515,6 +515,7 @@ fn matches_with(
               name.as_str(),
               "is"
                 | "where"
+                | "-webkit-any"
                 | "not"
                 | "has"
                 | "empty"
@@ -981,7 +982,7 @@ fn matches_with(
       "not" => !parsed
         .iter()
         .any(|s| matches_nested(s, doc, id, scope, memo, above)),
-      "is" | "where" => parsed
+      "is" | "where" | "-webkit-any" => parsed
         .iter()
         .any(|s| matches_nested(s, doc, id, scope, memo, above)),
       "first-child" | "last-child" | "only-child" | "nth-child" | "nth-last-child"
@@ -1089,7 +1090,7 @@ fn matches_with(
                 .any(|s| matches_nested(s, doc, host, scope, memo, NAMED))
           }
           SimpleSelector::Pseudo(name, _, parsed, ..)
-            if matches!(name.as_str(), "is" | "where") =>
+            if matches!(name.as_str(), "is" | "where" | "-webkit-any") =>
           {
             parsed
               .iter()

@@ -66,7 +66,7 @@ thread_local! {
 }
 
 pub(crate) const PSEUDOS: [&str; 4] = [
-  "active active-view-transition any-link autofill blank buffering checked closed corner-present decrement default defined disabled double-button empty enabled end first-child first-of-type focus focus-visible focus-within fullscreen future has-slotted horizontal host hover in-range increment indeterminate invalid last-child last-of-type link local-link modal muted no-button only-child only-of-type open optional out-of-range past paused picture-in-picture placeholder-shown playing popover-open read-only read-write required root scope seeking single-button stalled start target target-within user-invalid user-valid valid vertical visited volume-locked window-inactive -webkit-any-link -webkit-autofill -webkit-full-screen",
+  "active active-view-transition any-link autofill checked corner-present decrement default defined disabled double-button empty enabled end first-child first-of-type focus focus-visible focus-within fullscreen future horizontal host hover in-range increment indeterminate invalid last-child last-of-type link modal no-button only-child only-of-type open optional out-of-range past picture-in-picture placeholder-shown popover-open read-only read-write required root scope single-button start target user-invalid user-valid valid vertical visited window-inactive -webkit-any-link -webkit-autofill -webkit-full-screen",
   "active-view-transition-type current dir has host host-context is lang not nth-child nth-last-child nth-last-of-type nth-of-type state where -webkit-any",
   "after backdrop before checkmark column cue details-content file-selector-button first-letter first-line grammar-error marker picker-icon placeholder scroll-marker scroll-marker-group search-text selection spelling-error starting-style target-text view-transition",
   "cue highlight part picker scroll-button slotted view-transition-group view-transition-image-pair view-transition-new view-transition-old",
@@ -237,6 +237,9 @@ impl Selector {
         [0, 0],
       )),
       "not" => Some((list(argument)?, [0, 0])),
+      // Like Chrome, it takes compound selectors only.
+      "-webkit-any" => Some((list(argument)?, [0, 0]))
+        .filter(|(list, _)| list.iter().all(|selector| selector.previous.is_none())),
       "host" if !argument.is_empty() => Some((list(argument)?, [0, 0])),
       "has" => {
         let relative = split(argument)
@@ -535,7 +538,7 @@ impl Selector {
       let alternatives = match part {
         SimpleSelector::Parent(selectors, _) => selectors.as_slice(),
         SimpleSelector::Pseudo(name, _, selectors, ..)
-          if matches!(name.as_str(), "is" | "where") =>
+          if matches!(name.as_str(), "is" | "where" | "-webkit-any") =>
         {
           &selectors[..]
         }
@@ -958,6 +961,7 @@ impl Selector {
             let own = match name.as_str() {
               "where" => [0; 3],
               "is" | "not" => [ids, classes, tags],
+              "-webkit-any" => [0, 1, 0],
               "has" => [ids, classes.saturating_sub(1), tags],
               _ => [ids, classes.saturating_add(1), tags],
             };

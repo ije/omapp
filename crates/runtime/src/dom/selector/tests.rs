@@ -389,6 +389,14 @@ fn invalid_selectors_reject_the_whole_list() {
     "a::before > b",
     "p:not(::before)",
     ":has(::after)",
+    ":-webkit-any(a b)",
+    ":paused",
+    ":playing",
+    ":muted",
+    ":has-slotted",
+    ":target-within",
+    ":blank",
+    ":local-link",
   ] {
     assert!(
       Selector::parse(&format!("p, {selector}"), None).is_empty(),
@@ -512,6 +520,8 @@ fn html_and_svg_names_match_case_insensitively_like_chrome() {
       .join(",")
   };
   for (selector, expected) in [
+    ("ul :-webkit-any(li, b)", "a"),
+    ("svg > :-webkit-any(rect)", "r"),
     ("LI", "a"),
     ("Ul > lI", "a"),
     ("[DATA-V]", "a"),
