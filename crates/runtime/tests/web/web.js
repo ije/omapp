@@ -237,6 +237,8 @@ globalThis.testStep = 'start';
   const head = new Headers([['z', '1'], ['X', ' a '], ['x', 'b'], ['set-cookie', 'one'], ['set-cookie', 'two']]);
   assert(head.get('x') === 'a, b' && head.getSetCookie().length === 2 && [...head.keys()].join() === 'set-cookie,set-cookie,x,z', 'Headers');
   await rejects(() => head.set('bad\nname', 'x'), 'TypeError'); await rejects(() => head.set('name', 'x\r\ny'), 'TypeError');
+  const live = head.keys(); live.next(); head.append('a', '\n 1 '); assert(live.next().value === 'set-cookie' && head.get('a') === '1' && Object.prototype.toString.call(live) === '[object Headers Iterator]', 'live Headers iterator');
+  assert(new Request('https://example.com', { mode: 'no-cors', headers: { 'content-type': 'potato' } }).headers.has('content-type') === !!globalThis.process?.versions?.node, 'no-cors guard');
   const request = new Request('https://example.com', { method: 'post', body: new URLSearchParams({ a: 'b c' }) });
   assert(request.method === 'POST' && request.headers.get('content-type') === 'application/x-www-form-urlencoded;charset=UTF-8' && await request.text() === 'a=b+c', 'request body');
   await rejects(() => new Request('https://x.test', { body: 'bad' }), 'TypeError');
