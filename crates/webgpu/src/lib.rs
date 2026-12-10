@@ -180,7 +180,7 @@ const FEATURES: &[(&str, Features)] = &[
 struct Gpu {
   instance: Option<Instance>,
   adapters: HashMap<u64, Adapter>,
-  devices: HashMap<u64, (Device, Queue, Sender<()>)>,
+  devices: HashMap<u64, (Device, Queue, Poller)>,
   resources: HashMap<u64, (u64, Resource)>,
   canvases: HashMap<usize, Canvas>,
   textures: HashMap<u64, HashSet<u64>>,
@@ -196,22 +196,29 @@ const PENDING: u8 = 1;
 const READY: u8 = 2;
 const FAILED: u8 = 3;
 
+// The poll thread of a device and its count of pending callbacks. Each device has its own, so the 1 ms wait loop of
+// one device does not run while only another device has work.
+#[derive(Clone)]
+struct Poller {
+  signal: Sender<()>,
+  pending: Arc<AtomicUsize>,
+}
+
 #[derive(Default)]
 struct Done {
   list: Mutex<Vec<(u64, bool)>>,
-  pending: AtomicUsize,
   // Held while the poll thread polls. A map that completes there leaves its buffer unmapped for a moment, so
   // an unmap of a pending map in that moment fails: it takes this lock first.
   polls: Mutex<()>,
 }
 
 impl Done {
-  fn start(self: &Arc<Self>, token: u64) -> impl FnOnce(bool) + Send + 'static {
-    self.pending.fetch_add(1, Ordering::AcqRel);
-    let (done, wake) = (self.clone(), Waker::current());
+  fn start(self: &Arc<Self>, token: u64, poller: &Poller) -> impl FnOnce(bool) + Send + 'static {
+    poller.pending.fetch_add(1, Ordering::AcqRel);
+    let (done, pending, wake) = (self.clone(), poller.pending.clone(), Waker::current());
     move |ok| {
       done.list.lock().unwrap().push((token, ok));
-      done.pending.fetch_sub(1, Ordering::AcqRel);
+      pending.fetch_sub(1, Ordering::AcqRel);
       wake.wake();
     }
   }
@@ -408,13 +415,14 @@ impl Gpu {
       let result =
         json!({"id":self.next,"features":feature_names(features),"limits":device.limits()});
       let (signal, wait) = std::sync::mpsc::channel::<()>();
-      let (poller, done) = (device.clone(), self.done.clone());
+      let pending = Arc::new(AtomicUsize::new(0));
+      let (poller, done, count) = (device.clone(), self.done.clone(), pending.clone());
       std::thread::Builder::new()
         .name("omapp-gpu".into())
         .spawn(move || {
           while wait.recv().is_ok() {
             // Keep poll waits short: they hold the lock that destroy() needs.
-            while done.pending.load(Ordering::Acquire) > 0 {
+            while count.load(Ordering::Acquire) > 0 {
               let wait = PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_millis(1)),
@@ -429,7 +437,9 @@ impl Gpu {
             }
           }
         })?;
-      self.devices.insert(self.next, (device, queue, signal));
+      self
+        .devices
+        .insert(self.next, (device, queue, Poller { signal, pending }));
       return Ok(result);
     }
     if op == "releaseAdapter" {
@@ -931,7 +941,8 @@ impl Gpu {
         queue.submit([]);
         self.next += 1;
         self.maps.insert(self.next, (key, offset..end));
-        let done = self.done.start(self.next);
+        let poller = &self.devices.get(&id).context("GPU device is destroyed")?.2;
+        let done = self.done.start(self.next, poller);
         buffer.slice(offset..end).map_async(
           if p[1] == 1 {
             MapMode::Read
@@ -940,9 +951,7 @@ impl Gpu {
           },
           move |result| done(result.is_ok()),
         );
-        if let Some((.., signal)) = self.devices.get(&id) {
-          let _ = signal.send(());
-        }
+        let _ = poller.signal.send(());
         return Ok(json!(self.next));
       }
       "unmapBuffer" => {
@@ -1024,11 +1033,10 @@ impl Gpu {
       }
       "workDone" => {
         self.next += 1;
-        let done = self.done.start(self.next);
+        let poller = &self.devices.get(&id).context("GPU device is destroyed")?.2;
+        let done = self.done.start(self.next, poller);
         queue.on_submitted_work_done(move || done(true));
-        if let Some((.., signal)) = self.devices.get(&id) {
-          let _ = signal.send(());
-        }
+        let _ = poller.signal.send(());
         return Ok(json!(self.next));
       }
       "canvasTexture" => {
@@ -1446,7 +1454,7 @@ impl Gpu {
     let Some(canvas) = self.canvases.get_mut(&node) else {
       return Ok(None);
     };
-    let (device, queue, signal) = self
+    let (device, queue, poller) = self
       .devices
       .get(&canvas.device)
       .context("Canvas device is destroyed")?;
@@ -1531,17 +1539,17 @@ impl Gpu {
       canvas.frames += 1;
       *frame = canvas.frames;
       state.store(PENDING, Ordering::Release);
-      self.done.pending.fetch_add(1, Ordering::AcqRel);
-      let (state, done, wake) = (state.clone(), self.done.clone(), Waker::current());
+      poller.pending.fetch_add(1, Ordering::AcqRel);
+      let (state, pending, wake) = (state.clone(), poller.pending.clone(), Waker::current());
       buffer.slice(..).map_async(MapMode::Read, move |result| {
         state.store(
           if result.is_ok() { READY } else { FAILED },
           Ordering::Release,
         );
-        done.pending.fetch_sub(1, Ordering::AcqRel);
+        pending.fetch_sub(1, Ordering::AcqRel);
         wake.wake();
       });
-      let _ = signal.send(());
+      let _ = poller.signal.send(());
     }
     canvas.image |= fresh;
     Ok(canvas.image.then_some(fresh))
@@ -1602,5 +1610,32 @@ mod tests {
     assert!(gpu.canvases[&1].dirty);
     assert!(!gpu.canvases[&2].dirty);
     gpu.call("destroyDevice", &json!([device, null])).unwrap();
+  }
+
+  #[test]
+  #[ignore = "Requires a native GPU adapter"]
+  fn each_device_counts_its_own_pending_work() {
+    HOST.get_or_init(|| Host {
+      read,
+      write,
+      waker,
+      wake,
+      drop_waker: wake,
+    });
+    let mut gpu = Gpu::default();
+    let adapter = gpu.call("adapter", &json!([{}])).unwrap()["id"].clone();
+    let [first, second] = [(); 2].map(|_| {
+      gpu.call("device", &json!([adapter, {}])).unwrap()["id"]
+        .as_u64()
+        .unwrap()
+    });
+    let done = gpu.done.start(1, &gpu.devices[&first].2);
+    let pending = |device| gpu.devices[&device].2.pending.load(Ordering::Acquire);
+    assert_eq!([pending(first), pending(second)], [1, 0]);
+    done(true);
+    assert_eq!(pending(first), 0);
+    for device in [first, second] {
+      gpu.call("destroyDevice", &json!([device, null])).unwrap();
+    }
   }
 }
