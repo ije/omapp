@@ -627,21 +627,33 @@ impl Scene {
     // the viewport keeps its hash. They hash the viewports around them instead, each in the content around it.
     // A side that a viewport cut takes the side of the entry, so it clips nothing: it is outside the viewport, and
     // the edge of an interest area there moves in steps while the content scrolls.
-    self.uncut.clear();
+    let (bases, at, clips) = &mut self.uncut;
+    bases.clear();
+    let mut end = 0;
+    for layer in &self.layers {
+      bases.push([end, end + layer.instances.len() as u32]);
+      end += (layer.instances.len() + layer.nested.len()) as u32;
+    }
+    at.clear();
+    at.resize(end as usize, u32::MAX);
+    clips.clear();
     for raw in &self.raw {
-      let (key, clip, cut, area) = match *raw {
-        Raw::Instance(layer, at, clip) => {
-          let instance = &self.layers[layer as usize].instances[at as usize];
+      let (place, clip, cut, area) = match *raw {
+        Raw::Instance(layer, index, clip) => {
+          let instance = &self.layers[layer as usize].instances[index as usize];
           let [clip, cut] = [clip, instance.clip].map(crate::gpu::rect);
-          ((layer, at, false), clip, cut, instance.area())
+          (bases[layer as usize][0] + index, clip, cut, instance.area())
         }
-        Raw::Nested(layer, at, bounds) => {
-          let nested = &self.layers[layer as usize].nested[at as usize];
-          ((layer, at, true), bounds, nested.clip.bounds, nested.bounds)
+        Raw::Nested(layer, index, bounds) => {
+          let nested = &self.layers[layer as usize].nested[index as usize];
+          let place = bases[layer as usize][1] + index;
+          (place, bounds, nested.clip.bounds, nested.bounds)
         }
         Raw::Effect(..) => continue,
       };
-      self.uncut.entry(key).or_insert_with(|| {
+      let place = &mut at[place as usize];
+      if *place == u32::MAX {
+        *place = clips.len() as u32;
         let side = |clip: f32, cut: f32, area: f32| if cut != clip { area } else { clip };
         let min = point(
           side(clip.left(), cut.left(), area.left()),
@@ -651,8 +663,8 @@ impl Scene {
           side(clip.right(), cut.right(), area.right()),
           side(clip.bottom(), cut.bottom(), area.bottom()),
         );
-        Rect::between(min, max).to_array()
-      });
+        clips.push(Rect::between(min, max).to_array());
+      }
     }
     let mut frames: Vec<u64> = Vec::with_capacity(self.scrolls.len());
     for scroll in &self.scrolls {
@@ -1230,7 +1242,7 @@ pub(super) fn effect_bounds(layer: &SceneLayer) -> Option<Rect<f32>> {
 struct Walk<'a> {
   layers: &'a [SceneLayer],
   scrolls: &'a [Scroll],
-  uncut: &'a FxHashMap<(u32, u32, bool), [f32; 4]>,
+  uncut: &'a (Vec<[u32; 2]>, Vec<u32>, Vec<[f32; 4]>),
   // For each scroll, its viewport and the ones around it.
   frames: &'a [u64],
   // The innermost scroll of each instance and nested layer of the window layer, or u32::MAX.
@@ -1305,8 +1317,8 @@ impl Walk<'_> {
             origin
           };
           let mut uncut = *instance;
-          if let Some(clip) = self.uncut.get(&(layer as u32, at as u32, false)) {
-            uncut.clip = *clip;
+          if let Some(clip) = self.uncut(layer, at, false) {
+            uncut.clip = clip;
           }
           mix(
             placed_hash(drawing, &uncut, base, Some(&scroll.viewport)),
@@ -1354,6 +1366,13 @@ impl Walk<'_> {
     (owner != u32::MAX).then_some(owner as usize)
   }
 
+  // The clip of an instance or a nested layer before the first cut.
+  fn uncut(&self, layer: usize, index: usize, nested: bool) -> Option<[f32; 4]> {
+    let (bases, at, clips) = self.uncut;
+    let at = at[bases[layer][usize::from(nested)] as usize + index];
+    (at != u32::MAX).then(|| clips[at as usize])
+  }
+
   // Places are relative to `base`, the origin of the parent.
   fn nested(
     &mut self,
@@ -1374,8 +1393,7 @@ impl Walk<'_> {
       let frame = self.frames[at];
       let scroll = &self.scrolls[at];
       let shift = scroll.shift;
-      let clip = (self.uncut.get(&(parent as u32, index as u32, true)))
-        .map_or(nested.clip.bounds, |clip| rect(*clip));
+      let clip = (self.uncut(parent, index, true)).map_or(nested.clip.bounds, rect);
       let base = if parent == 0 { base - shift } else { base };
       // Places in the content come from window places and the offset, whose float error differs at each offset, so
       // they count in steps of a 64th of a pixel.

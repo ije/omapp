@@ -74,8 +74,9 @@ pub struct Scene {
   cutting: Vec<usize>,
   // The clips that `bake` cut, while the scene is baked.
   raw: Vec<Raw>,
-  // The same clips by place: (layer, instance or nested layer, nested), the first cut only.
-  uncut: FxHashMap<(u32, u32, bool), [f32; 4]>,
+  // The same clips by place, the first cut only: where the instances and the nested layers of each layer start
+  // in the places, then for each place the index of its clip or u32::MAX, then the clips.
+  uncut: (Vec<[u32; 2]>, Vec<u32>, Vec<[f32; 4]>),
   // The buffers of the diff that find entries by hash, kept for the next diff.
   found: [(FxHashMap<u64, u32>, Vec<u32>); 2],
   baked: bool,
@@ -349,7 +350,7 @@ impl Default for Scene {
       last_cuts: Vec::new(),
       cutting: Vec::new(),
       raw: Vec::new(),
-      uncut: FxHashMap::default(),
+      uncut: Default::default(),
       found: Default::default(),
       baked: false,
       owners: Default::default(),
