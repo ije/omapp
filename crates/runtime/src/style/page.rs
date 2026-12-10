@@ -309,15 +309,18 @@ impl Styles {
         let node = &doc.nodes[id];
         matches!(node.tag.as_str(), "input" | "textarea") || node.content_editable() == Some(true)
       };
-      // The marks of the last pass tell which nodes the lists hold.
+      // The marks of the last pass tell which nodes the lists hold. A listed node that only changed keeps its
+      // place in the lists.
+      let moved = self.walk.moved_since(serial).map_or(0, <[u32]>::len);
       let kept = self.walk.since(serial).is_some_and(|touched| {
-        touched.iter().all(|&id| {
+        touched.iter().enumerate().all(|(at, &id)| {
           let id = id as usize;
-          self
-            .select_marks
-            .get(id)
-            .is_none_or(|marks| marks & (EDITABLE | OWN_INERT) == 0)
-            && !(self.walk.contains(id) && (inert(id) || editable(id)))
+          let old = (self.select_marks.get(id)).map_or(0, |marks| marks & (EDITABLE | OWN_INERT));
+          let new = match self.walk.contains(id) {
+            true => (u8::from(editable(id)) * EDITABLE) | (u8::from(inert(id)) * OWN_INERT),
+            false => 0,
+          };
+          old == new && (old == 0 || at >= moved)
         })
       });
       if !kept || cfg!(debug_assertions) {

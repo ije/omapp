@@ -140,10 +140,11 @@ impl StyleCache {
           "meta" | "style" | "link" | "html" | "table"
         )
       };
-      // A patched walk keeps the lists when no node in them, no node for them and no shadow root moved or
-      // changed. Nodes that moved keep the tree of their parent, which comes before them in the walk.
-      let patched = walk.walk.since(serial).filter(|touched| {
-        touched.iter().all(|&id| {
+      // A patched walk keeps the lists when no node in them, no node for them and no shadow root moved. A node
+      // that only changed keeps its place and tree. Nodes that moved keep the tree of their parent, which comes
+      // before them in the walk.
+      let patched = walk.walk.moved_since(serial).filter(|moved| {
+        moved.iter().all(|&id| {
           let id = id as usize;
           walk.listed.binary_search(&id).is_err()
             && !(walk.walk.contains(id) && special(id))
@@ -151,14 +152,14 @@ impl StyleCache {
         })
       });
       // Without shadow trees, every node is in the first tree, so `tree` stays as it is.
-      if let Some(touched) = patched.filter(|_| walk.trees.len() > 1) {
+      if let Some(moved) = patched.filter(|_| walk.trees.len() > 1) {
         if Rc::strong_count(&walk.tree) > 1 {
           renderer::count!(ArenaCopies);
           renderer::count!(ArenaBytes, walk.tree.len() * 4);
         }
         let tree = Rc::make_mut(&mut walk.tree);
         tree.resize(doc.nodes.len(), u32::MAX);
-        let mut joined: Vec<(u32, u32)> = touched
+        let mut joined: Vec<(u32, u32)> = moved
           .iter()
           .filter_map(|&id| {
             let at = walk.walk.place(id as usize);
