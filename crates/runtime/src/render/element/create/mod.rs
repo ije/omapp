@@ -85,6 +85,13 @@ pub(super) fn create(
   let mark = reads.borrow().len();
   let node = &doc.nodes[id];
   let style = &styles.values[id];
+  // Element building and layout recurse per level, so deep pages must not overflow the stack.
+  if depth >= 256 || style.display() == Some(Display::None) {
+    if depth >= 256 {
+      super::LOST.set(super::LOST.get() | super::LOST_DEEP);
+    }
+    return renderer::node().hidden().into();
+  }
   let extras = styles.extras(id);
   let display = style
     .display()
@@ -254,13 +261,6 @@ pub(super) fn create(
       })
   };
   let containing = block_size.unwrap_or(containing);
-  // Element building and layout recurse per level, so deep pages must not overflow the stack.
-  if chain.len() > 256 || style.display() == Some(Display::None) {
-    if chain.len() > 256 {
-      super::LOST.set(super::LOST.get() | super::LOST_DEEP);
-    }
-    return renderer::node().hidden().into();
-  }
   let opacity = parsed.opacity;
   // Use element opacity at zero. A hidden layer still costs two render passes.
   // A leaf fades each of its paints alone, which is right only when they don't overlap. Paints outside the border
