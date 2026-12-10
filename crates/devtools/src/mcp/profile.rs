@@ -11,7 +11,7 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
   {
     profile(&json!({"action": "start"}))?;
     std::thread::sleep(Duration::from_millis(duration.min(60_000)));
-    return profile(&json!({"action": "stop"}));
+    return profile(&json!({"action": "stop", "cpuprofile": args["cpuprofile"]}));
   }
   let action = args["action"].as_str();
   ensure!(
@@ -37,10 +37,12 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
   let (started, cpu, threads) = running.take().context("No profile is running")?;
   drop(running);
   let elapsed = started.elapsed().as_secs_f64() * 1000.;
+  let folder = args["cpuprofile"].as_str().map(std::path::Path::new);
   let (mut frames, mut functions, mut samples) = (Vec::new(), HashMap::new(), 0);
   let mut text = String::new();
   for key in threads {
-    let report = match dispatch("profile", json!({"action": "stop"}), key) {
+    let stop = json!({"action": "stop", "cpuprofile": folder.is_some()});
+    let report = match dispatch("profile", stop, key) {
       Ok(report) => report.value,
       Err(error) => {
         if let Some(key) = key.filter(|key| *key != 0) {
@@ -50,6 +52,14 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
       }
     };
     samples += report["samples"].as_u64().unwrap_or(0);
+    for (label, tree) in report["cpuprofiles"].as_object().into_iter().flatten() {
+      let Some(folder) = folder else { break };
+      let path = folder.join(format!("{}.cpuprofile", label.replace(' ', "-")));
+      match std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, tree.to_string())) {
+        Ok(()) => text += &format!("Wrote the call tree of {label} to {}\n", path.display()),
+        Err(error) => text += &format!("Cannot write {}: {error}\n", path.display()),
+      }
+    }
     if report["full"] == true {
       text += &format!("Frame times stop after {FRAME_LIMIT} frames of one thread.\n");
     }
@@ -161,6 +171,8 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
   let traces = STATE.with_borrow_mut(|state| std::mem::take(&mut state.samples));
   let mut functions: HashMap<String, (u64, u64)> = HashMap::new();
   let mut samples = 0;
+  let tree = args["cpuprofile"] == true;
+  let mut trees = serde_json::Map::new();
   STATE.with_borrow(|state| {
     for (ctx, data) in &traces {
       let label = profile
@@ -168,30 +180,31 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
         .iter()
         .find_map(|(found, label)| (found == ctx).then_some(label.as_str()))
         .unwrap_or("");
+      // A Chrome .cpuprofile: nodes from the root, and for each sample its leaf node and the time since the
+      // last sample.
+      let mut nodes = vec![json!({"id": 1, "callFrame": {"functionName": "(root)", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "hitCount": 0, "children": []})];
+      let (mut ids, mut leaves, mut deltas, mut times) = (HashMap::new(), Vec::new(), Vec::new(), (0., 0.));
       for trace in data["stackTraces"].as_array().into_iter().flatten() {
         samples += 1;
-        let mut seen = Vec::new();
-        for (index, frame) in trace["stackFrames"]
+        // The frames from the leaf to the root.
+        let frames: Vec<(&str, String, &Value)> = trace["stackFrames"]
           .as_array()
           .into_iter()
           .flatten()
-          .enumerate()
-        {
-          let key = format!(
-            "{label}  {}  {}",
-            frame["name"]
-              .as_str()
-              .filter(|name| !name.is_empty())
-              .unwrap_or("(anonymous)"),
-            location(
-              state,
-              &json!({
-                  "scriptId": frame["sourceID"],
-                  "lineNumber": frame["line"].as_i64().unwrap_or(0) - 1,
-                  "columnNumber": frame["column"].as_i64().unwrap_or(0) - 1,
-              })
-            )
-          );
+          .map(|frame| {
+            let at = json!({
+                "scriptId": frame["sourceID"],
+                "lineNumber": frame["line"].as_i64().unwrap_or(0) - 1,
+                "columnNumber": frame["column"].as_i64().unwrap_or(0) - 1,
+            });
+            let name = frame["name"].as_str().unwrap_or("");
+            (name, location(state, &at), &frame["sourceID"])
+          })
+          .collect();
+        let mut seen = Vec::new();
+        for (index, (name, at, _)) in frames.iter().enumerate() {
+          let name = if name.is_empty() { "(anonymous)" } else { name };
+          let key = format!("{label}  {name}  {at}");
           if seen.contains(&key) {
             continue;
           }
@@ -200,6 +213,41 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
           entry.1 += 1;
           seen.push(key);
         }
+        if !tree {
+          continue;
+        }
+        let mut parent = 1;
+        for (name, at, script) in frames.into_iter().rev() {
+          parent = *ids.entry((parent, name, at.clone())).or_insert_with(|| {
+            let mut parts = at.rsplitn(3, ':');
+            let (column, line, url) = (parts.next(), parts.next(), parts.next());
+            let number = |part: Option<&str>| part.and_then(|part| part.parse::<i64>().ok());
+            let (url, line, column) = match (url, number(line), number(column)) {
+              (Some(url), Some(line), Some(column)) => (url, line - 1, column - 1),
+              _ => ("", -1, -1),
+            };
+            let id = nodes.len() + 1;
+            nodes[parent - 1]["children"]
+              .as_array_mut()
+              .unwrap()
+              .push(id.into());
+            let frame = json!({"functionName": name, "scriptId": script, "url": url, "lineNumber": line, "columnNumber": column});
+            nodes.push(json!({"id": id, "callFrame": frame, "hitCount": 0, "children": []}));
+            id
+          });
+        }
+        let hits = &mut nodes[parent - 1]["hitCount"];
+        *hits = (hits.as_u64().unwrap_or(0) + 1).into();
+        let time = trace["timestamp"].as_f64().unwrap_or(0.) * 1e6;
+        if leaves.is_empty() {
+          times = (time, time);
+        }
+        deltas.push((time - times.1).round() as i64);
+        times.1 = time;
+        leaves.push(parent);
+      }
+      if tree && !leaves.is_empty() {
+        trees.insert(label.into(), json!({"nodes": nodes, "startTime": times.0.round() as i64, "endTime": times.1.round() as i64, "samples": leaves, "timeDeltas": deltas}));
       }
     }
   });
@@ -218,6 +266,7 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
   Ok(json!({
       "frames": frames,
       "full": full,
+      "cpuprofiles": trees,
       "samples": samples,
       "functions": functions.into_iter().map(|(name, (own, total))| json!([name, own, total])).collect::<Vec<_>>(),
   }))

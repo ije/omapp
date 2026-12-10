@@ -44,7 +44,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `wait` | Wait until a `selector` matches in a page or an `expression` is true. `timeout` in ms, default 5000 |
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |
 | `memory` | Process memory, JavaScript heap, DOM nodes. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
-| `profile` | JavaScript samples of the main process and all windows, frame times, CPU. `{"duration":3000}`, or `action` `start` and `stop` |
+| `profile` | JavaScript samples of the main process and all windows, frame times, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open |
 | `debugger` | Breakpoints, pause, step, call stack and variables |
 
 ## Debug with breakpoints

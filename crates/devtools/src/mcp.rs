@@ -835,7 +835,8 @@ const TOOLS: &str = r#"[
   }}},
   {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), frame times of each window and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["start", "stop"]},
-    "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."}
+    "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
+    "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
   }}},
   {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line), clear (remove breakpoint id, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},

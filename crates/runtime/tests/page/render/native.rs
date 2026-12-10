@@ -54,6 +54,72 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_profile_writes_call_trees() {
+  let folder = std::env::temp_dir().join(format!("omapp-cpuprofile-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&folder);
+  run_hidden(
+    &format!(
+      r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, {{ method: 'POST', body: JSON.stringify(body) }}).then(response => response.text());
+        await tool('profile', {{ action: 'start' }});
+        await run('(function spin() {{ const end = Date.now() + 200; while (Date.now() < end); }})()');
+        const report = await tool('profile', {{ action: 'stop', cpuprofile: {folder:?} }});
+        if (!report.includes('Wrote the call tree of ')) fail('profile: ' + report);
+        "#
+    ),
+    &[("page.html", "<body></body>")],
+  );
+  let trees: Vec<serde_json::Value> = std::fs::read_dir(&folder)
+    .unwrap()
+    .map(|entry| serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap())
+    .collect();
+  let _ = std::fs::remove_dir_all(&folder);
+  let page = trees
+    .iter()
+    .find(|tree| {
+      tree["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|node| node["callFrame"]["functionName"] == "spin")
+    })
+    .expect("a call tree with the function spin");
+  let (nodes, samples) = (
+    page["nodes"].as_array().unwrap(),
+    page["samples"].as_array().unwrap(),
+  );
+  assert_eq!(samples.len(), page["timeDeltas"].as_array().unwrap().len());
+  assert!(samples.len() > 50, "{}", samples.len());
+  // Microseconds: the page spun for 200 ms.
+  let time: i64 = page["timeDeltas"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|delta| delta.as_i64().unwrap())
+    .sum();
+  assert!((150_000..1_000_000).contains(&time), "{time}");
+  assert!(
+    samples
+      .iter()
+      .all(|id| nodes.iter().any(|node| node["id"] == *id))
+  );
+  assert!(
+    nodes
+      .iter()
+      .all(|node| node["callFrame"]["scriptId"].is_string())
+  );
+  assert_eq!(
+    nodes
+      .iter()
+      .map(|node| node["hitCount"].as_u64().unwrap())
+      .sum::<u64>(),
+    samples.len() as u64
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
   run_hidden(
     r#"
