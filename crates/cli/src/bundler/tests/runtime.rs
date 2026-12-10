@@ -1268,3 +1268,58 @@ fn env_files_parse_like_dotenv() {
   assert_eq!(get("COLON"), Some("yes"));
   assert_eq!(get("OPEN"), Some("\"no end"));
 }
+
+#[test]
+fn pages_fetch_the_files_of_the_public_folder() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(dir.path().join("package.json"), "{}").unwrap();
+  fs::create_dir_all(dir.path().join("public/locales")).unwrap();
+  fs::write(
+    dir.path().join("public/locales/en.json"),
+    r#"{"hi":"hello"}"#,
+  )
+  .unwrap();
+  fs::write(dir.path().join("public/.hidden"), "x").unwrap();
+  fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
+  let entry = dir.path().join("main.js");
+  fs::write(&entry, r#"
+    import {app, BrowserWindow} from 'electron';
+    app.whenReady().then(async () => {
+      const win = new BrowserWindow();
+      await win.loadFile('index.html');
+      const text = await win.webContents.executeJavaScript("fetch('/locales/en.json').then(response => response.json()).then(data => data.hi)");
+      app.exit(text === 'hello' ? 7 : 8);
+    });
+  "#).unwrap();
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let assets: std::collections::BTreeMap<String, PathBuf> =
+      serde_json::from_str(&files["assets.json"]).unwrap();
+    assert_eq!(assets.keys().collect::<Vec<_>>(), ["locales/en.json"]);
+    assert_eq!(
+      omapp_runtime::desktop::Desktop::new(&files)
+        .unwrap()
+        .check()
+        .unwrap(),
+      7,
+      "production={production}"
+    );
+    let output = tempfile::tempdir().unwrap();
+    omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
+    assert!(output.path().join("public/locales/en.json").is_file());
+    let bundle = omapp_runtime::bundle::read(output.path()).unwrap();
+    let assets: std::collections::BTreeMap<String, PathBuf> =
+      serde_json::from_str(&bundle.files["assets.json"]).unwrap();
+    assert_eq!(
+      assets["locales/en.json"],
+      output
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("public/locales/en.json")
+    );
+  }
+  fs::write(dir.path().join("public/index.html"), "x").unwrap();
+  let error = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap_err();
+  assert!(format!("{error:#}").contains("public/index.html has the name of a file of the build"));
+}

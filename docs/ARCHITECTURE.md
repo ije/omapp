@@ -55,6 +55,7 @@ The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the fi
 - `new Worker()`, `fork()`, and `webPreferences.preload` with a path that the bundler can read make a script chunk.
 - `loadFile()` in main code includes the target HTML and its dependencies.
 - A CSS file that a page script or an alternate `<link>` names becomes a style sheet of the bundle.
+- As in Vite, the files of the `public` folder next to the app's `package.json` are at the root of `omapp:///` as they are, so a page can `fetch('/locales/en.json')` in `omapp run` and in built apps. A built app keeps them in `Resources/public`. A file with the name of a file of the build, like `index.html`, fails the build. Hidden files stay out.
 
 The bundler follows the usual resolution rules:
 

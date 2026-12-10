@@ -633,9 +633,8 @@ pub fn read(directory: &Path) -> Result<Bundle> {
     let mut paths: std::collections::BTreeMap<String, std::path::PathBuf> =
       serde_json::from_str(source)?;
     for (name, path) in &mut paths {
-      validate_asset_path(name)?;
       ensure!(*path == Path::new(name), "Invalid asset path");
-      *path = directory.join(name.as_str());
+      *path = asset_file(&directory, name)?;
     }
     *source = serde_json::to_string(&paths)?;
   }
@@ -662,26 +661,31 @@ fn validate_native_path(name: &str) -> Result<()> {
   Ok(())
 }
 
-fn validate_asset_path(name: &str) -> Result<()> {
+// Hashed assets are in `assets/`, and the files of the app's `public` folder keep their path under `public/`.
+fn asset_file(directory: &Path, name: &str) -> Result<std::path::PathBuf> {
   let path = Path::new(name);
   ensure!(
-    name.starts_with("assets/")
+    !name.is_empty()
       && !name.contains('\\')
-      && path.components().count() == 2
       && path
         .components()
         .all(|component| matches!(component, std::path::Component::Normal(_))),
     "Invalid asset path: {name}"
   );
-  Ok(())
+  Ok(
+    if name.starts_with("assets/") && path.components().count() == 2 {
+      directory.join(name)
+    } else {
+      directory.join("public").join(name)
+    },
+  )
 }
 
 fn copy_assets(directory: &Path, source: &str) -> Result<String> {
   let paths: std::collections::BTreeMap<String, std::path::PathBuf> = serde_json::from_str(source)?;
   let mut output = std::collections::BTreeMap::new();
   for (name, source) in paths {
-    validate_asset_path(&name)?;
-    let destination = directory.join(&name);
+    let destination = asset_file(directory, &name)?;
     fs::create_dir_all(destination.parent().unwrap())?;
     fs::copy(&source, &destination)
       .with_context(|| format!("Cannot copy asset {}", source.display()))?;

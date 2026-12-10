@@ -463,8 +463,15 @@ impl Shared {
     if !native.is_empty() {
       files.insert("native.json".into(), serde_json::to_string(&native)?);
     }
+    // Like Vite, the files of the `public` folder of the app are at the root of `omapp:///`, as they are.
+    let public = self
+      .root
+      .ancestors()
+      .find(|folder| folder.join("package.json").is_file())
+      .unwrap_or(&self.root)
+      .join("public");
     let mut assets = std::collections::BTreeMap::new();
-    for path in sources.iter() {
+    for path in sources.iter().filter(|path| !path.starts_with(&public)) {
       if let Some(name) = self.asset_name(path)
         && let Some(previous) = assets.insert(name.clone(), path.clone())
       {
@@ -473,6 +480,33 @@ impl Shared {
           previous.display(),
           path.display()
         );
+      }
+    }
+    let mut pending = vec![public.clone()];
+    while let Some(folder) = pending.pop() {
+      let Ok(entries) = fs::read_dir(&folder) else {
+        continue;
+      };
+      sources.insert(folder.join("*"));
+      for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+          continue;
+        }
+        if path.is_dir() {
+          pending.push(path);
+          continue;
+        }
+        let name = path
+          .strip_prefix(&public)?
+          .to_string_lossy()
+          .replace('\\', "/");
+        ensure!(
+          !files.contains_key(&name) && !assets.contains_key(&name),
+          "public/{name} has the name of a file of the build"
+        );
+        sources.insert(path.clone());
+        assets.insert(name, path);
       }
     }
     if !assets.is_empty() {
