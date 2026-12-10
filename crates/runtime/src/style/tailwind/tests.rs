@@ -648,6 +648,50 @@ fn classes_that_no_node_holds_go_without_a_full_pass() {
 }
 
 #[test]
+fn utilities_of_many_properties_sort_like_tailwind() {
+  // The order of `getClassOrder` in Tailwind 4.3.4.
+  let expected = "pointer-events-none sr-only absolute inset-0 top-0 z-10 order-1 col-span-2 container m-1 mx-auto \
+    mt-2 line-clamp-2 flex grid aspect-square size-4 h-4 w-4 max-w-sm min-w-0 flex-1 shrink-0 translate-x-1 scale-95 \
+    rotate-45 cursor-pointer resize snap-x scroll-mt-2 list-disc appearance-none columns-2 break-inside-avoid \
+    items-center justify-between gap-2 space-y-2 divide-x truncate overflow-hidden rounded rounded-t-lg border \
+    border-t-2 bg-red-500 bg-linear-to-r from-red-500 fill-current object-cover p-2 px-4 py-2 text-center \
+    align-middle font-mono text-sm leading-6 font-bold tracking-wide whitespace-nowrap uppercase italic \
+    tabular-nums underline decoration-2 antialiased opacity-50 mix-blend-multiply shadow shadow-lg ring-2 \
+    inset-shadow-sm ring-offset-2 outline-2 blur-sm drop-shadow filter backdrop-blur-sm transition delay-100 \
+    duration-200 ease-in will-change-transform content-none outline-none select-none group-hover:underline \
+    peer-checked:flex placeholder:text-gray-400 first:mt-0 hover:bg-red-600 focus:ring-2 motion-safe:transition \
+    max-md:hidden sm:p-4 md:flex lg:grid-cols-3 dark:bg-black print:hidden";
+  let expected: Vec<_> = expected.split_ascii_whitespace().collect();
+  let mut compiler = super::Compiler::default();
+  let mut sheets = vec![Rc::new(super::Stylesheet::parse("@import 'tailwindcss';"))];
+  compiler.update(&mut sheets, &Document::parse(""), &Default::default());
+  let config = compiler.0.last().unwrap();
+  let mut seed = 3u64;
+  let mut sorts: Vec<_> = (expected.iter().rev())
+    .map(|class| {
+      config
+        .compile(class, &super::value::escape(class), false)
+        .unwrap()
+        .sort
+    })
+    .collect();
+  for index in (1..sorts.len()).rev() {
+    seed = seed
+      .wrapping_mul(6364136223846793005)
+      .wrapping_add(1442695040888963407);
+    sorts.swap(index, (seed >> 33) as usize % (index + 1));
+  }
+  sorts.sort();
+  assert_eq!(
+    sorts
+      .iter()
+      .map(|sort| sort.name.as_str())
+      .collect::<Vec<_>>(),
+    expected
+  );
+}
+
+#[test]
 fn new_classes_restyle_their_holders_and_the_nodes_their_rules_reach() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><p class='px-2'>a</p><b>b<i>c</i></b></body></html>",
@@ -2156,6 +2200,57 @@ fn every_theme_namespace_names_utilities() {
             ("p-foo", ""),
         ],
     );
+}
+
+// The real files of tw-animate-css 1.4.0 and shadcn 4.23.0 (MIT, see `fixtures`). `scripts/tailwind-diff.mjs`
+// shows the same rules, variables and keyframes as Tailwind 4.3.4 for these classes.
+#[test]
+fn tw_animate_and_shadcn_files_work() {
+  let css = format!(
+    "@import 'tailwindcss';{}{}",
+    include_str!("fixtures/tw-animate.css"),
+    include_str!("fixtures/shadcn.css")
+  );
+  assert_eq!(super::errors(&css), Vec::<String>::new());
+  let (doc, styles) = computed(
+    &format!(
+      "<style>{css}</style><p data-state='open' class='data-open:animate-in fade-in-0 zoom-in-95 duration-300 data-open:p-3'></p>
+      <b data-closed class='data-closed:animate-out fade-out-0 animate-accordion-down'></b><i class='no-scrollbar shimmer'></i>"
+    ),
+    None,
+  );
+  let [p, b, i] = ["p", "b", "i"].map(|tag| &styles.values[id(&doc, tag)]);
+  let [p_vars, b_vars] = ["p", "b"].map(|tag| &styles.vars[id(&doc, tag)]);
+  let var = |vars: &[(Prop, std::rc::Rc<str>)], name: &str| {
+    vars
+      .iter()
+      .find(|(prop, _)| *prop == Prop::new(name))
+      .map(|(_, value)| value.to_string())
+  };
+  assert!(p["animation"].starts_with("enter "), "{}", &p["animation"]);
+  assert_eq!(length(&p["padding-left"], 0., 16., 800., 600.), 12.);
+  assert_eq!(var(p_vars, "--tw-enter-opacity").as_deref(), Some("0"));
+  assert_eq!(var(p_vars, "--tw-enter-scale").as_deref(), Some(".95"));
+  assert!(b["animation"].starts_with("exit "), "{}", &b["animation"]);
+  assert_eq!(var(b_vars, "--tw-exit-opacity").as_deref(), Some("0"));
+  assert_eq!(&i["scrollbar-width"], "none");
+  assert!(i["animation"].contains("tw-shimmer"), "{}", &i["animation"]);
+  let page = super::page_css(
+    &css,
+    "animate-in animate-out animate-accordion-down shimmer",
+  );
+  for (part, used) in [
+    ("@keyframes enter{", true),
+    ("@keyframes exit{", true),
+    ("@keyframes accordion-down{", true),
+    ("@keyframes tw-shimmer{", true),
+    ("@keyframes accordion-up{", false),
+    // `@theme inline` values go into the utilities, so the variables stay out.
+    ("--animate-accordion-down:", false),
+    ("--animation-delay-0:", false),
+  ] {
+    assert_eq!(page.contains(part), used, "{part}");
+  }
 }
 
 #[test]
