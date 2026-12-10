@@ -141,6 +141,7 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view addObserver:owner forKeyPath:path options:0 context:NULL];
     owner.view.UIDelegate = owner;
     if (@available(macOS 13.3, *)) owner.view.inspectable = [options[@"inspectable"] boolValue];
+    if ([options[@"userAgent"] isKindOfClass:[NSString class]]) owner.view.customUserAgent = options[@"userAgent"];
     if (parent) {
         [(__bridge NSView *)parent addSubview:owner.view];
     } else {

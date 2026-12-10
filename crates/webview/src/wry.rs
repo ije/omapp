@@ -170,7 +170,11 @@ impl Browser {
     let ipc_token = token.clone();
     let popup_events = events.clone();
     let mut context = session.context.borrow_mut();
-    let mut builder = WebViewBuilder::new_with_web_context(&mut context)
+    let mut builder = WebViewBuilder::new_with_web_context(&mut context);
+    if let Some(agent) = options["userAgent"].as_str() {
+      builder = builder.with_user_agent(agent);
+    }
+    builder = builder
             .with_devtools(options["inspectable"] == true)
             .with_initialization_script_for_main_only(
                 concat!(

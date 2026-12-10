@@ -37,8 +37,11 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #popups = 0;
     constructor(options = {}) {
       super();
-      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, inspectable: options.devTools ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}) }) });
+      // As in Electron, the user agent of the session applies to its new web contents.
+      const agent = agents.get(options.partition || 'persist:default');
+      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, inspectable: options.devTools ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
       this.#devTools = options.devTools !== false;
+      this.#agent = agent;
       this.#partition = options.partition;
       contents.set(this.id, this);
     }
@@ -89,7 +92,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     isFocused() { return false; }
     getOSProcessId() { return process.pid; }
     getProcessId() { return process.pid; }
-    getUserAgent() { return this.session.getUserAgent(); }
+    getUserAgent() { return this.#agent ?? this.session.getUserAgent(); }
+    #agent;
     getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); }
     setZoomLevel(level) { this.setZoomFactor(1.2 ** level); }
     insertCSS(css) { return this.executeJavaScript(`document.head.append(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(String(css))}}))`).then(() => ''); }
@@ -295,11 +299,11 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       } else contents.get(view)?._event(event);
     }
   };
-  const sessions = new Map(), warned = new Set();
+  const sessions = new Map(), agents = new Map(), warned = new Set();
   // A handler that does nothing must not look like a safety check that works.
   const unapplied = (name, value) => { if (value != null && !warned.has(name)) { warned.add(name); console.warn(`omapp: session.${name}() has no effect`); } };
   class Session extends EventEmitter {
-    #partition; #agent = null;
+    #partition;
     constructor(partition) {
       super();
       this.#partition = partition;
@@ -331,8 +335,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     setDisplayMediaRequestHandler(handler) { unapplied('setDisplayMediaRequestHandler', handler); }
     setDevicePermissionHandler(handler) { unapplied('setDevicePermissionHandler', handler); }
     setCertificateVerifyProc(handler) { unapplied('setCertificateVerifyProc', handler); }
-    setUserAgent(agent) { this.#agent = String(agent); if (this.#partition === 'persist:default') call('web.userAgent', null, this.#agent); }
-    getUserAgent() { return this.#agent ?? call('web.userAgent'); }
+    setUserAgent(agent) { agents.set(this.#partition, String(agent)); if (this.#partition === 'persist:default') call('web.userAgent', null, String(agent)); }
+    getUserAgent() { return agents.get(this.#partition) ?? call('web.userAgent'); }
     setDownloadPath(path) { unapplied('setDownloadPath', path); }
     setSpellCheckerEnabled() {}
     isSpellCheckerEnabled() { return false; }

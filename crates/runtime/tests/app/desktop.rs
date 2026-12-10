@@ -433,6 +433,13 @@ fn user_agents_reach_the_page() {
             await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
             const agents = [await first.webContents.executeJavaScript('navigator.userAgent'), await second.webContents.executeJavaScript('navigator.userAgent'), first.webContents.getUserAgent()].join();
             if (agents !== 'Window/1,App/1,Window/1') throw Error('Agents ' + agents);
+            await second.loadURL('omapp:///index.html', { userAgent: 'Load/1' });
+            session.fromPartition('persist:agent').setUserAgent('Guest/1');
+            const view = new __omapp.WebContentsView({ webPreferences: { partition: 'persist:agent' } });
+            second.contentView.addChildView(view);
+            await view.webContents.loadURL('data:text/html,<p>guest</p>');
+            const loaded = [await second.webContents.executeJavaScript('navigator.userAgent'), await view.webContents.executeJavaScript('navigator.userAgent'), view.webContents.getUserAgent()].join();
+            if (loaded !== 'Load/1,Guest/1,Guest/1') throw Error('Load agents ' + loaded);
             console.log('USER_AGENT_OK'); app.quit();
         });
     "#;

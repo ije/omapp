@@ -44,10 +44,12 @@ impl State {
           options.get("partition").is_none_or(Value::is_string),
           "Expected browser partition name"
         );
-        ensure!(
-          options.get("title").is_none_or(Value::is_string),
-          "Expected browser title"
-        );
+        for name in ["title", "userAgent"] {
+          ensure!(
+            options.get(name).is_none_or(Value::is_string),
+            "Expected browser text option: {name}"
+          );
+        }
         options.entry("show").or_insert(Value::Bool(false));
         options.insert("application".into(), application.into());
         let browser = Browser::detached(&Value::Object(options))?;

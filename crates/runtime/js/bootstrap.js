@@ -714,8 +714,10 @@
       }
       return this._load('loadFile', target, url.href);
     }
-    loadURL(url) {
+    loadURL(url, options) {
       url = String(url);
+      // As in Electron, the user agent stays for the later loads too.
+      if (options?.userAgent != null) this.setUserAgent(options.userAgent);
       if (/^(omapp|file):/i.test(url)) return this.loadFile(url);
       const data = /^data:text\/html(;[^,]*)?,(.*)$/is.exec(url);
       if (data) return this._load('load', /;base64/i.test(data[1] ?? '') ? node.Buffer.from(data[2], 'base64').toString() : decodeURIComponent(data[2]), url);
@@ -1059,7 +1061,7 @@
     static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
     load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
     loadFile(file, options) { return this.webContents.loadFile(file, options); }
-    loadURL(url) { return this.webContents.loadURL(url); }
+    loadURL(url, options) { return this.webContents.loadURL(url, options); }
     setWindowButtonPosition(position) { const windowState = state(this); windowState.buttonPosition = position ?? null; call('window', 'buttonPosition', this.id, position ? int(position.x, 'x') : null, position ? int(position.y, 'y') : null); }
     getWindowButtonPosition() { return state(this).buttonPosition ?? null; }
     setAutoHideCursor() { state(this); }
