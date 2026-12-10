@@ -1913,17 +1913,10 @@ mod tests {
   }
 
   #[test]
-  #[ignore = "Requires a native GPU adapter"]
   fn submits_only_dirty_used_canvases() {
-    HOST.get_or_init(|| Host {
-      read,
-      write,
-      waker,
-      wake,
-      drop_waker: wake,
-    });
-    let mut gpu = Gpu::default();
-    let adapter = gpu.call("adapter", &json!([{}])).unwrap()["id"].clone();
+    let Some((mut gpu, adapter)) = adapter() else {
+      return;
+    };
     let device = gpu.call("device", &json!([adapter, {}])).unwrap()["id"].clone();
     let texture = gpu
       .call(
@@ -1954,17 +1947,10 @@ mod tests {
   }
 
   #[test]
-  #[ignore = "Requires a native GPU adapter"]
   fn each_device_counts_its_own_pending_work() {
-    HOST.get_or_init(|| Host {
-      read,
-      write,
-      waker,
-      wake,
-      drop_waker: wake,
-    });
-    let mut gpu = Gpu::default();
-    let adapter = gpu.call("adapter", &json!([{}])).unwrap()["id"].clone();
+    let Some((mut gpu, adapter)) = adapter() else {
+      return;
+    };
     let [first, second] = [(); 2].map(|_| {
       gpu.call("device", &json!([adapter, {}])).unwrap()["id"]
         .as_u64()

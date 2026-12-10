@@ -51,7 +51,7 @@ fn canvas_identity_and_webgl_errors() {
     "#, "canvas-test").unwrap();
 }
 
-fn page(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
+fn page(html: &str) -> Option<(Rc<RefCell<Host>>, JsContext)> {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -67,7 +67,20 @@ fn page(html: &str) -> (Rc<RefCell<Host>>, JsContext) {
     Role::Renderer(1),
   )
   .unwrap();
-  (host, engine)
+  // Without a GPU adapter, the test is skipped.
+  let gpu = host
+    .borrow()
+    .store
+    .borrow_mut()
+    .graphics
+    .entry(1)
+    .or_default()
+    .call("adapter", b"[{}]");
+  if gpu.unwrap().is_null() {
+    eprintln!("Skipped: no GPU adapter");
+    return None;
+  }
+  Some((host, engine))
 }
 
 fn wait(engine: &JsContext, ready: &str) -> String {
@@ -102,14 +115,16 @@ fn present(host: &RefCell<Host>, node: usize) -> Arc<renderer::RenderImage> {
 }
 
 #[test]
-#[ignore = "Requires a native GPU adapter"]
 fn bitmaps_upload_and_offscreen_canvases_draw() {
   let (wake, woken) = std::sync::mpsc::channel();
   omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
-  let (host, engine) =
-    page("<html><body><canvas id='shown' width='4' height='4'></canvas></body></html>");
+  let Some((host, engine)) =
+    page("<html><body><canvas id='shown' width='4' height='4'></canvas></body></html>")
+  else {
+    return;
+  };
   engine.eval(r#"
         globalThis.result = 'pending';
         const same = (actual, expected, name) => { actual = JSON.stringify(actual); expected = JSON.stringify(expected); if (actual !== expected) throw Error(name + ': ' + actual + ' is not ' + expected); };
@@ -198,10 +213,12 @@ fn bitmaps_upload_and_offscreen_canvases_draw() {
 }
 
 #[test]
-#[ignore = "Requires a native GPU adapter"]
 fn renders_pixels_and_runs_compute() {
-  let (host, engine) =
-    page("<html><body><canvas id='canvas' width='64' height='64'></canvas></body></html>");
+  let Some((host, engine)) =
+    page("<html><body><canvas id='canvas' width='64' height='64'></canvas></body></html>")
+  else {
+    return;
+  };
   engine.eval(include_str!("webgpu.js"), "gpu-test").unwrap();
   assert_eq!(wait(&engine, "globalThis.gpuTestResult ?? 'pending'"), "ok");
   let broken: usize = engine
@@ -244,9 +261,10 @@ fn renders_pixels_and_runs_compute() {
 }
 
 #[test]
-#[ignore = "Requires a native GPU adapter"]
 fn map_async_and_work_done_resolve_without_blocking_the_tick() {
-  let (_host, engine) = page("<body></body>");
+  let Some((_host, engine)) = page("<body></body>") else {
+    return;
+  };
   engine.eval(r#"(async () => {
         const device = await (await navigator.gpu.requestAdapter()).requestDevice();
         const output = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
@@ -311,9 +329,12 @@ fn map_async_and_work_done_resolve_without_blocking_the_tick() {
 }
 
 #[test]
-#[ignore = "Requires a native GPU adapter"]
 fn static_canvas_stops_presenting_when_idle() {
-  let (host, engine) = page("<body><canvas id='canvas' width='32' height='32'></canvas></body>");
+  let Some((host, engine)) =
+    page("<body><canvas id='canvas' width='32' height='32'></canvas></body>")
+  else {
+    return;
+  };
   engine.eval(r#"(async () => {
         const device = await (await navigator.gpu.requestAdapter()).requestDevice();
         const context = document.getElementById('canvas').getContext('webgpu');

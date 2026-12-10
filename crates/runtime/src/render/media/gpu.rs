@@ -262,7 +262,7 @@ mod tests {
   };
   use std::{cell::RefCell, rc::Rc};
 
-  fn page() -> (Rc<RefCell<Host>>, JsContext) {
+  fn page() -> Option<(Rc<RefCell<Host>>, JsContext)> {
     let host = Rc::new(RefCell::new(Host::default()));
     host.borrow().store.borrow_mut().pages.insert(
       1,
@@ -278,7 +278,20 @@ mod tests {
       Role::Renderer(1),
     )
     .unwrap();
-    (host, engine)
+    // Without a GPU adapter, the test is skipped.
+    let gpu = host
+      .borrow()
+      .store
+      .borrow_mut()
+      .graphics
+      .entry(1)
+      .or_default()
+      .call("adapter", b"[{}]");
+    if gpu.unwrap().is_null() {
+      eprintln!("Skipped: no GPU adapter");
+      return None;
+    }
+    Some((host, engine))
   }
 
   fn stats(host: &Rc<RefCell<Host>>, key: &str) -> u64 {
@@ -296,9 +309,10 @@ mod tests {
   }
 
   #[test]
-  #[ignore = "Requires a native GPU adapter"]
   fn sweep_destroys_unreachable_devices() {
-    let (host, engine) = page();
+    let Some((host, engine)) = page() else {
+      return;
+    };
     engine.eval("globalThis.created=0;(async()=>{const adapter=await navigator.gpu.requestAdapter();for(let i=0;i<100;i++){await adapter.requestDevice();created++}})()","test").unwrap();
     for _ in 0..30 {
       engine.collect_garbage();
@@ -318,9 +332,10 @@ mod tests {
   }
 
   #[test]
-  #[ignore = "Requires a native GPU adapter"]
   fn reports_gpu_memory_so_unreachable_buffers_are_released() {
-    let (host, engine) = page();
+    let Some((host, engine)) = page() else {
+      return;
+    };
     engine.eval("(async()=>{globalThis.device=await (await navigator.gpu.requestAdapter()).requestDevice()})()", "test").unwrap();
     let mut peak = 0;
     for _ in 0..100 {
