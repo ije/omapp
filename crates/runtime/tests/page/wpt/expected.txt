@@ -566,6 +566,7 @@ fetch/api/request/request-init-priority.any.js 5/8
 fetch/api/request/request-keepalive-quota.html 1/6
 fetch/api/request/request-reset-attributes.https.html 0/0 error
 html/dom/access-key-label.html 1/2
+html/dom/documents/dom-tree-accessors/Document.body.html 13/26
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
 html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html 2/5
 html/dom/documents/dom-tree-accessors/document.forms.html 3/6
@@ -655,6 +656,17 @@ html/dom/partial-updates/tentative/fragment/streaming-target-marker-removed.html
 html/dom/partial-updates/tentative/template-for-case-sensitive-dom-inserted.html 0/1
 html/dom/partial-updates/tentative/template-for-case-sensitive.html 0/1
 html/dom/partial-updates/tentative/template-for-mutation-observer.html 0/13 error
+html/dom/reflection-embedded.html 7347/9429
+html/dom/reflection-forms-weekmonth.html 1400/1618
+html/dom/reflection-forms.html 8314/8856
+html/dom/reflection-grouping.html 5381/5904
+html/dom/reflection-metadata.html 3065/3344
+html/dom/reflection-misc.html 5104/5345
+html/dom/reflection-obsolete.html 1823/2816
+html/dom/reflection-overridden-methods.html 0/1
+html/dom/reflection-sections.html 5528/6189
+html/dom/reflection-tabular.html 6180/6506
+html/dom/reflection-text.html 11038/11333
 html/dom/render-blocking/blocking-idl-attr.html 0/6
 html/dom/render-blocking/element-render-blocking-001.html 1/1 error
 html/dom/render-blocking/element-render-blocking-002.html 0/1 error
@@ -732,41 +744,13 @@ html/dom/self-origin.any.js 0/1
 html/dom/self-origin.sub.html 1/11 error
 streams/callback-incumbent.html 0/5 error
 streams/idlharness.any.js 0/1
-streams/piping/abort.any.js 26/33
-streams/piping/close-propagation-backward.any.js 15/16
-streams/piping/close-propagation-forward.any.js 1/30 error
-streams/piping/error-propagation-backward.any.js 29/36
-streams/piping/error-propagation-forward.any.js 24/32
-streams/piping/flow-control.any.js 4/5
-streams/piping/general.any.js 12/14 error
-streams/piping/multiple-propagation.any.js 6/9
-streams/piping/pipe-through.any.js 33/43
-streams/piping/then-interception.any.js 0/2
-streams/piping/throwing-options.any.js 0/8 error
 streams/queuing-strategies-size-function-navigation.window.js 0/24 error
 streams/queuing-strategies-size-function-per-global.window.js 0/2
-streams/queuing-strategies.any.js 18/20
-streams/readable-byte-streams/bad-buffers-and-views.any.js 16/24
-streams/readable-byte-streams/general.any.js 74/101
-streams/readable-byte-streams/non-transferable-buffers.any.js 1/4
-streams/readable-byte-streams/patched-global.any.js 0/1
-streams/readable-byte-streams/read-min.any.js 15/24
-streams/readable-byte-streams/tee.any.js 12/40 error
-streams/readable-byte-streams/templated.any.js 31/34
-streams/readable-streams/async-iterator.any.js 37/41
-streams/readable-streams/bad-underlying-sources.any.js 19/22
 streams/readable-streams/cross-realm-crash.window.js 0/1
-streams/readable-streams/default-reader.any.js 28/29
-streams/readable-streams/floating-point-total-queue-size.any.js 2/4
-streams/readable-streams/from.any.js 44/50
-streams/readable-streams/general.any.js 36/39
 streams/readable-streams/global.html 0/0 error
 streams/readable-streams/owning-type-message-port.tentative.any.js 0/2
 streams/readable-streams/owning-type-video-frame.tentative.any.js 0/5
 streams/readable-streams/owning-type.tentative.any.js 0/5
-streams/readable-streams/patched-global.any.js 1/5
-streams/readable-streams/tee.any.js 11/26 error
-streams/readable-streams/templated.any.js 88/91
 streams/transferable/audioworklet.https.html 0/3
 streams/transferable/deserialize-error.window.js 0/0 error
 streams/transferable/readable-stream.html 0/16
@@ -779,27 +763,21 @@ streams/transferable/transform-stream.html 3/5
 streams/transferable/window.html 0/4
 streams/transferable/worker.html 0/3
 streams/transferable/writable-stream.html 1/8
-streams/transform-streams/backpressure.any.js 13/14
-streams/transform-streams/cancel.any.js 2/11
-streams/transform-streams/errors.any.js 16/21
-streams/transform-streams/general.any.js 22/26
 streams/transform-streams/invalid-realm.tentative.window.js 0/1
-streams/transform-streams/reentrant-strategies.any.js 8/11
-streams/transform-streams/strategies.any.js 9/10
-streams/transform-streams/terminate.any.js 3/6
-streams/writable-streams/aborting.any.js 38/65 error
-streams/writable-streams/bad-underlying-sinks.any.js 8/14
-streams/writable-streams/close.any.js 20/26
-streams/writable-streams/constructor.any.js 12/13
-streams/writable-streams/floating-point-total-queue-size.any.js 2/4
-streams/writable-streams/general.any.js 15/16
-streams/writable-streams/reentrant-strategy.any.js 2/7 error
-streams/writable-streams/write.any.js 11/13
+url/IdnaTestV2.any.js 1919/2676
+url/a-element-origin.html 464/471
+url/a-element.html 911/990
 url/data-uri-fragment.html 0/1 error
-url/failure.html 1162/1387
+url/failure.html 937/1387
 url/historical.any.js 6/8
 url/idlharness.any.js 0/1
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
+url/toascii.window.js 721/784
+url/url-constructor.any.js 912/991
+url/url-origin.any.js 465/472
+url/url-setters-a-area.window.js 531/569
+url/url-setters.any.js 263/285
 url/urlencoded-parser.any.js 103/105
 url/urlsearchparams-constructor.any.js 29/32
+url/urlsearchparams-delete.any.js 6/8
