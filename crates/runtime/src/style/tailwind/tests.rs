@@ -558,6 +558,54 @@ fn classes_added_one_by_one_at_one_place_keep_the_scope() {
 }
 
 #[test]
+fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
+  let mut doc = Document::parse(
+    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><p></p></body></html>",
+  );
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  restyle(&doc, &mut cache, &mut last);
+  let p = id(&doc, "p");
+  let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
+  let mut classes = String::new();
+  let mut full = Vec::new();
+  for class in [
+    "shadow",
+    "translate-x-2",
+    "ring",
+    "animate-spin",
+    "inset-ring",
+  ] {
+    classes = format!("{classes} {class}");
+    doc.nodes[p].attrs.set("class", &classes);
+    let before = cache.incremental;
+    restyle(&doc, &mut cache, &mut last);
+    if cache.incremental == before {
+      full.push(class);
+    }
+    assert_eq!(
+      cache
+        .scopes
+        .iter()
+        .map(|scope| scope.id)
+        .collect::<Vec<_>>(),
+      scopes,
+      "{class}"
+    );
+  }
+  // A new variable of the root changes the variables that every node inherits.
+  assert_eq!(full, ["animate-spin"]);
+  let styles = last.as_ref().unwrap();
+  let p = &styles.values[p];
+  let shadow = &p["box-shadow"];
+  assert!(
+    shadow.contains("inset 0 0 0 1px") && shadow.contains("0 0 0 calc(1px + 0px)"),
+    "{shadow}"
+  );
+  assert_eq!(&p["translate"], "calc(0.25rem * 2) 0");
+  assert!(p["animation"].contains("spin"), "{}", &p["animation"]);
+}
+
+#[test]
 fn classes_that_no_node_holds_go_without_a_full_pass() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><i class='m-1 w-[7px]'></i><p></p></body></html>",
@@ -676,7 +724,7 @@ fn configs_are_kept_per_theme() {
       let update = compiler
         .update(&mut vec![sheet.clone()], &doc, &order)
         .unwrap();
-      assert!(update.replaced.is_empty() && update.added.is_empty());
+      assert!(update.added.is_empty());
     }
   }
   assert_eq!(compiler.0.len(), 2);
@@ -1825,7 +1873,6 @@ fn inserts_at_one_spot_keep_the_generated_sheets() {
     let update = compiler
       .update(&mut vec![base.clone()], &doc, &order)
       .unwrap();
-    assert!(update.replaced.is_empty(), "step {step}");
     assert_eq!(update.rules.len(), 1, "step {step}");
   }
 }
@@ -2267,7 +2314,7 @@ fn theme_writes_only_used_variables_and_keyframes() {
     .collect();
   assert_eq!(vars, ["--animate-x", "--color-a", "--color-c", "--color-s"]);
   assert_eq!(config.keyframes.iter().collect::<Vec<_>>(), ["x", "y"]);
-  let header = config.header.as_ref().unwrap();
+  let header = &config.headers[0];
   let frames = header
     .0
     .iter()

@@ -185,7 +185,8 @@ struct Compiled {
 
 pub(crate) struct Update<'a> {
   pub(crate) root: Rc<Style>,
-  pub(crate) replaced: Vec<Rc<Stylesheet>>,
+  // The selector list of the first `:root` rule of Tailwind, whose layer and order later ones take.
+  pub(crate) theme: usize,
   pub(crate) added: Vec<(Rc<Stylesheet>, Vec<Rc<Stylesheet>>)>,
   pub(crate) rules: Vec<&'a Rule>,
   pub(crate) keys: &'a FxHashMap<usize, u64>,
@@ -257,7 +258,12 @@ struct Config {
   removed: Vec<usize>,
   // The count of compiled classes after the last removal of unused ones.
   live: usize,
-  header: Option<Rc<Stylesheet>>,
+  // The first header has the layer order. Each later one adds the variables, `@property` and keyframes that
+  // came into use, so the cascade keeps its rules.
+  headers: Vec<Rc<Stylesheet>>,
+  // The variables, properties and keyframes in the headers, and the selector list of the first `:root` rule.
+  written: FxHashSet<String>,
+  theme_rule: usize,
   vars: BTreeMap<String, String>,
   properties: BTreeSet<&'static str>,
   base: Option<Rc<Stylesheet>>,
@@ -504,7 +510,7 @@ impl Config {
     walk: &Walk,
   ) -> Update<'_> {
     let mut used = String::new();
-    let first = self.header.is_none();
+    let first = self.headers.is_empty();
     if first {
       // Like Tailwind, only `static` variables and the ones that some CSS uses go to `:root`.
       let statics = (self.options & STATIC_VALUE != 0).then(|| DEFAULTS.keys());
@@ -693,20 +699,22 @@ impl Config {
         .any(|list| list.iter().any(|sheet| Rc::ptr_eq(sheet, source)))
     });
     let header = self.vars(&used) || first;
-    let mut replaced = Vec::new();
     let mut added = Vec::new();
     let mut rules = Vec::new();
     if header {
-      replaced.extend(self.header.take());
-      let mut css = format!(
-        "@layer properties;{}@layer theme,base,components,utilities;",
-        self.order
-      );
+      let mut css = match first {
+        true => format!(
+          "@layer properties;{}@layer theme,base,components,utilities;",
+          self.order
+        ),
+        false => String::new(),
+      };
+      let written = &mut self.written;
       for line in TEXT.properties.lines().skip(1) {
         let mut fields = line.split('|');
         let mut field = || fields.next().unwrap_or_default();
         let (name, value, syntax) = (field(), field(), field());
-        if self.properties.contains(&name[5..]) {
+        if self.properties.contains(&name[5..]) && written.insert(name.to_owned()) {
           let _ = write!(css, "@property {name}{{syntax:\"{syntax}\";inherits:false;");
           if value != "initial" {
             let _ = write!(css, "initial-value:{value}");
@@ -714,33 +722,51 @@ impl Config {
           css.push('}');
         }
       }
-      let layer = self.imports[THEME].as_deref().unwrap_or("theme");
-      if !layer.is_empty() {
-        let _ = write!(css, "@layer {layer}{{");
-      }
-      css.push_str(":root,:host{");
+      let mut theme = String::new();
       for (name, value) in &self.vars {
-        let _ = write!(css, "{}:{value};", escape_name(name));
+        if written.insert(name.clone()) {
+          let _ = write!(theme, "{}:{value};", escape_name(name));
+        }
       }
-      css.push_str(if layer.is_empty() { "}" } else { "}}" });
+      if first || !theme.is_empty() {
+        let layer = self.imports[THEME].as_deref().unwrap_or("theme");
+        let _ = match layer {
+          "" => write!(css, ":root,:host{{{theme}}}"),
+          _ => write!(css, "@layer {layer}{{:root,:host{{{theme}}}}}"),
+        };
+        self.root = Rc::new(
+          self
+            .vars
+            .iter()
+            .map(|(name, value)| (Prop::new(name), value.as_str().into()))
+            .collect(),
+        );
+      }
       for (name, frames) in KEYFRAMES {
-        if self.keyframes.contains(*name) && self.frames.iter().all(|(other, _)| other != name) {
+        if self.keyframes.contains(*name)
+          && self.frames.iter().all(|(other, _)| other != name)
+          && written.insert(format!("@{name}"))
+        {
           let _ = write!(css, "@keyframes {name}{{{frames}}}");
         }
       }
       for (name, source) in &self.frames {
-        if self.keyframes.contains(name) {
+        if self.keyframes.contains(name) && written.insert(format!("@{name}")) {
           css.push_str(source);
         }
       }
-      self.header = Some(Rc::new(Stylesheet::parse(&css)));
-      self.root = Rc::new(
-        self
-          .vars
-          .iter()
-          .map(|(name, value)| (Prop::new(name), value.as_str().into()))
-          .collect(),
-      );
+      let sheet = Rc::new(Stylesheet::parse(&css));
+      match self.headers.last() {
+        Some(last) => added.push((last.clone(), vec![last.clone(), sheet.clone()])),
+        None => {
+          for rule in &sheet.0 {
+            selectors(rule, &mut |list| {
+              self.theme_rule = Rc::as_ptr(list) as usize
+            });
+          }
+        }
+      }
+      self.headers.push(sheet);
     }
     let mut new = BTreeSet::new();
     self.moved.clear();
@@ -872,8 +898,18 @@ impl Config {
         }
       }
     }
-    if replaced.is_empty() {
-      rules = new
+    if header && !first {
+      rules.extend(
+        self
+          .headers
+          .last()
+          .iter()
+          .flat_map(|sheet| &sheet.0)
+          .map(|rule| &**rule),
+      );
+    }
+    rules.extend(
+      new
         .iter()
         .filter_map(|key| {
           self
@@ -881,14 +917,11 @@ impl Config {
             .binary_search_by_key(key, |(_, key, _)| *key)
             .ok()
         })
-        .flat_map(|index| &self.sorted[index].2)
-        .collect();
-    } else {
-      replaced.extend(added.drain(..).map(|(old, _)| old));
-    }
+        .flat_map(|index| &self.sorted[index].2),
+    );
     if self.imports.iter().any(Option::is_some) {
       let generated = self
-        .header
+        .headers
         .iter()
         .chain(self.chunks.iter().map(|(_, sheet)| sheet));
       let base = self.base.clone();
@@ -896,7 +929,7 @@ impl Config {
     }
     Update {
       root: self.root.clone(),
-      replaced,
+      theme: self.theme_rule,
       added,
       rules,
       keys: &self.keys,

@@ -190,15 +190,9 @@ impl StyleScope {
     matches: &mut SelectorCache,
     values: &mut rustc_hash::FxHashMap<StyleKey, Vec<Rc<CachedStyle>>>,
   ) -> Option<bool> {
-    let generated = |key: &u128| Some((key >> 64) as u64) == self.block && *key as u64 != 0;
+    let block = self.block;
+    let generated = move |key: &u128| Some((key >> 64) as u64) == block && *key as u64 != 0;
     let layer = self.rules[self.keys.iter().position(generated)?].2;
-    if update
-      .replaced
-      .iter()
-      .any(|old| self.sheets.iter().any(|sheet| Rc::ptr_eq(sheet, old)))
-    {
-      return None;
-    }
     for (old, new) in &update.added {
       let index = self
         .sheets
@@ -235,14 +229,44 @@ impl StyleScope {
       }
       self.delete(deleted, matches, values);
     }
+    // A new header of Tailwind brings its `:root` variables in the layer and order of the first one.
+    let mut theme = None;
+    let mut rules = Vec::with_capacity(added.rules.len());
+    for (selectors, body, _, container, media) in &added.rules {
+      let layer = match update.keys.contains_key(&(Rc::as_ptr(*selectors) as usize)) {
+        true => layer,
+        false => {
+          let order =
+            (self.rules.iter()).position(|rule| Rc::as_ptr(&rule.0) as usize == update.theme)?;
+          theme = Some(self.keys[order]);
+          self.rules[order].2
+        }
+      };
+      rules.push((*selectors, *body, layer, container.clone(), media.clone()));
+    }
     let start = self.rules.len();
-    let rules = (added.rules.iter())
-      .map(|(selectors, body, _, container, media)| {
-        (*selectors, *body, layer, container.clone(), media.clone())
-      })
-      .collect();
     self.push(rules, Some(update.keys), matches);
+    if let Some(key) = theme {
+      for order in start..self.rules.len() {
+        if !generated(&self.keys[order]) {
+          self.keys[order] = key;
+        }
+      }
+    }
     self.blocks.extend(added.blocks.iter().cloned());
+    // Author keyframes and properties come after Tailwind's, so they win.
+    for (name, frames) in &added.keyframes {
+      self
+        .keyframes
+        .entry(name.clone())
+        .or_insert_with(|| frames.clone());
+    }
+    for (prop, property) in &added.properties {
+      self
+        .properties
+        .entry(*prop)
+        .or_insert_with(|| property.clone());
+    }
     Some(self.rematch(start, doc, matches, Some((update.compiled, update.holders))))
   }
 
@@ -761,20 +785,18 @@ impl StyleCache {
       let mut collected = blank();
       let tailwind = self.tailwind.update(&mut sheets, doc, &walk.walk);
       if let Some(update) = &tailwind
-        && !(update.replaced.is_empty() && update.added.is_empty())
+        && !update.added.is_empty()
       {
         let mut added = blank();
         for rule in &update.rules {
           added.rule(rule, None, None);
         }
-        let old: Vec<_> = update
-          .replaced
-          .iter()
-          .chain(update.added.iter().map(|(old, _)| old))
-          .collect();
+        let old: Vec<_> = update.added.iter().map(|(old, _)| old).collect();
         let count = self.scopes.len();
         let (matches, styled, values) = (&mut self.matches, &mut self.styled, &mut self.values);
-        let plain = added.keyframes.is_empty() && added.properties.is_empty();
+        // A registered property changes only the styles that read it, but a keyframes rule can start
+        // animations anywhere.
+        let plain = added.keyframes.is_empty();
         self.scopes.retain_mut(|scope| {
           if lists.values().any(|&id| id == scope.id)
             || !scope
@@ -798,9 +820,6 @@ impl StyleCache {
         });
         if self.scopes.len() < count {
           self.matches.forget_selectors();
-        }
-        if !update.replaced.is_empty() {
-          self.queries.clear();
         }
       }
       if tree == 0 {
