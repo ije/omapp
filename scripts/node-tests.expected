@@ -235,12 +235,10 @@ fail test-url-revokeobjecturl.js
 fail test-url-urltooptions.js
 fail test-util-callbackify.js
 fail test-util-convert-signal-to-exit-code.mjs
-fail test-util-deprecate-invalid-code.js
 fail test-util-exception-with-host-port.js
 fail test-util-format.js
 fail test-util-getcallsites-preparestacktrace.js
 fail test-util-getcallsites-sourcemap.js
-fail test-util-inherits.js
 fail test-util-inspect-getters-accessing-this.js
 fail test-util-inspect-long-running.js
 fail test-util-inspect-regexp.js

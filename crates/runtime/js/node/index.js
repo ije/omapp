@@ -903,8 +903,22 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const debugs = {};
   const util = {
     promisify, inspect, format, formatWithOptions, types, TextEncoder, TextDecoder, parseArgs,
-    callbackify: fn => function(...args) { const callback = args.pop(); Promise.resolve().then(() => fn.apply(this, args)).then(value => queueMicrotask(() => callback(null, value)), reason => queueMicrotask(() => callback(reason || Object.assign(new Error('Promise was rejected with a falsy value'), { code: 'ERR_FALSY_VALUE_REJECTION', reason })))); },
-    inherits: (constructor, parent) => { Object.defineProperty(constructor, 'super_', { value: parent, writable: true, configurable: true }); Object.setPrototypeOf(constructor.prototype, parent.prototype); },
+    callbackify(fn) {
+      if (typeof fn !== 'function') throw typeError('original', 'of type function', fn);
+      const callbackified = function(...args) {
+        const callback = args.pop();
+        if (typeof callback !== 'function') throw typeError('last argument', 'of type function', callback);
+        const done = (...result) => globalThis.process.nextTick(callback, ...result);
+        Reflect.apply(fn, this, args).then(value => done(null, value), reason => done(reason || Object.assign(new Error('Promise was rejected with a falsy value'), { code: 'ERR_FALSY_VALUE_REJECTION', reason })));
+      };
+      Object.defineProperties(callbackified, { length: { value: fn.length + 1 }, name: { value: fn.name + 'Callbackified' } });
+      return callbackified;
+    },
+    inherits: (constructor, parent) => {
+      if (constructor == null) throw typeError('ctor', 'of type function', constructor);
+      if (parent == null) throw typeError('superCtor', 'of type function', parent);
+      if (parent.prototype === undefined) throw typeError('superCtor.prototype', 'of type object', parent.prototype);
+      Object.defineProperty(constructor, 'super_', { value: parent, writable: true, configurable: true }); Object.setPrototypeOf(constructor.prototype, parent.prototype); },
     isDeepStrictEqual: (a, b) => deepEqual(a, b, true),
     // The rules of Node.js: `export` prefixes, `#` comments, and quoted values that can span lines. Double quotes expand `\n`.
     parseEnv(content) {
@@ -925,7 +939,10 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       }
       return Object.fromEntries(Object.keys(out).sort().map(key => [key, out[key]]));
     },
-    deprecate: (fn, message, code) => { let warned = false; return function(...args) { if (!warned) { warned = true; globalThis.process?.emitWarning(message, 'DeprecationWarning', code); } return new.target ? Reflect.construct(fn, args, new.target) : fn.apply(this, args); }; },
+    deprecate: (fn, message, code) => {
+      if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn);
+      if (code !== undefined && typeof code !== 'string') throw typeError('code', 'of type string', code);
+      let warned = false; return function(...args) { if (!warned) { warned = true; globalThis.process?.emitWarning(message, 'DeprecationWarning', code); } return new.target ? Reflect.construct(fn, args, new.target) : fn.apply(this, args); }; },
     debuglog: (section, callback) => {
       const enabled = debugs[section] ??= new RegExp(`^(?:${(globalThis.process?.env.NODE_DEBUG ?? '').replace(/[|\\{}()[\]^$+?.]/g, '\\$&').replace(/\*/g, '.*').replace(/,/g, '|')})$`, 'i').test(section) && !!globalThis.process?.env.NODE_DEBUG;
       const log = (...args) => { if (enabled) console.error(`${section.toUpperCase()} ${info.pid}: ${format(...args)}`); };
@@ -934,6 +951,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     },
     stripVTControlCharacters: text => String(text).replace(/[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))/g, ''),
     styleText(format, text, { validateStream = true, stream = globalThis.process?.stdout } = {}) {
+      if (typeof text !== 'string') throw typeError('text', 'of type string', text);
       const formats = Array.isArray(format) ? format : [format];
       for (const name of formats) if (name !== 'none' && !colors[name]) throw invalid('format', name);
       const env = globalThis.process?.env ?? {};
