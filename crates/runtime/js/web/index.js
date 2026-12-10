@@ -305,9 +305,25 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     get fatal() { return this._decoder.fatal; }
     get ignoreBOM() { return this._decoder.ignoreBOM; }
   }
-  const params = new WeakMap(), urls = new WeakMap();
-  const usv = value => String(value).toWellFormed();
-  const updateParams = value => { const state = params.get(value); state.update?.(); };
+  const params = new WeakMap(), urls = new WeakMap(), iterators = new WeakMap(), custom = Symbol.for('nodejs.util.inspect.custom');
+  const usv = value => { if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return `${value}`.toWellFormed(); };
+  const fail = (code, message) => { throw Object.assign(new TypeError(message), node ? { code } : {}); };
+  const own = self => params.get(self) ?? fail('ERR_INVALID_THIS', 'Value of "this" must be of type URLSearchParams');
+  const need = (self, count, length) => { const state = own(self); if (length < count) fail('ERR_MISSING_ARGS', count > 1 ? 'The "name" and "value" arguments must be specified' : 'The "name" argument must be specified'); return state; };
+  const iterate = (self, kind) => { own(self); const iterator = Object.create(ParamsIterator); iterators.set(iterator, { target: self, kind, index: 0 }); return iterator; };
+  const pick = (kind, pair) => kind === 'keys' ? pair[0] : kind === 'values' ? pair[1] : [pair[0], pair[1]];
+  const listing = (output, options, end) => output.reduce((sum, text) => sum + text.replace(/\x1b\[[\d;]*m/g, '').length + 2, -2) > options.breakLength ? `\n  ${output.join(',\n  ')}${end}` : ` ${output.join(', ')}${end}`;
+  const ParamsIterator = Object.setPrototypeOf({
+    next() {
+      const state = iterators.get(this) ?? fail('ERR_INVALID_THIS', 'Value of "this" must be of type URLSearchParamsIterator'), list = params.get(state.target).list;
+      return state.index < list.length ? { value: pick(state.kind, list[state.index++]), done: false } : { value: undefined, done: true };
+    },
+    [custom](depth, options, inspect) {
+      const state = iterators.get(this) ?? fail('ERR_INVALID_THIS', 'Value of "this" must be of type URLSearchParamsIterator'), inner = { ...options, depth: depth === null ? null : depth - 1 };
+      return `URLSearchParams Iterator {${listing(params.get(state.target).list.slice(state.index).map(pair => inspect(pick(state.kind, pair), inner)), options, ' ')}}`;
+    },
+  }, Object.getPrototypeOf(Object.getPrototypeOf([].keys())));
+  Object.defineProperty(ParamsIterator, Symbol.toStringTag, { value: 'URLSearchParams Iterator', configurable: true });
   const unplus = text => { if (text.includes('+')) text = text.replaceAll('+', ' '); return text.includes('%') ? decodeURIComponent(text) : text; };
   const query = text => {
     const list = [];
@@ -327,33 +343,56 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   const marks = /[!'()~]/g, markCodes = { '!': '%21', "'": '%27', '(': '%28', ')': '%29', '~': '%7E' };
   const form = text => { let out = encodeURIComponent(text); if (out.includes('%20')) out = out.replaceAll('%20', '+'); marks.lastIndex = 0; return marks.test(out) ? out.replace(marks, c => markCodes[c]) : out; };
   class URLSearchParams {
-    constructor(input = '') {
-      let list;
-      if (typeof input === 'object' && input !== null) {
-        if (input[Symbol.iterator]) list = Array.from(input, pair => { const values = Array.from(pair); if (values.length !== 2) throw new TypeError('Expected a pair'); return values.map(usv); });
-        else list = Object.entries(input).map(pair => pair.map(usv));
-      } else list = query(usv(input).replace(/^\?/, ''));
-      params.set(this, { list });
+    constructor(input) {
+      const list = [];
+      if ((typeof input === 'object' && input !== null) || typeof input === 'function') {
+        const method = input[Symbol.iterator];
+        if (method != null) {
+          if (typeof method !== 'function') fail('ERR_ARG_NOT_ITERABLE', 'Query pairs must be iterable');
+          for (const pair of input) {
+            if (((typeof pair !== 'object' || pair === null) && typeof pair !== 'function') || typeof pair[Symbol.iterator] !== 'function') fail('ERR_INVALID_TUPLE', 'Each query pair must be an iterable [name, value] tuple');
+            const values = Array.from(pair);
+            if (values.length !== 2) fail('ERR_INVALID_TUPLE', 'Each query pair must be an iterable [name, value] tuple');
+            list.push([usv(values[0]), usv(values[1])]);
+          }
+        } else {
+          const seen = new Map();
+          for (const key of Reflect.ownKeys(input)) {
+            if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
+            const name = usv(key), value = usv(input[key]), at = seen.get(name);
+            if (at === undefined) { seen.set(name, list.length); list.push([name, value]); } else list[at][1] = value;
+          }
+        }
+        params.set(this, { list });
+      } else params.set(this, { list: input === undefined ? list : query(usv(input).replace(/^\?/, '')) });
     }
-    get size() { return params.get(this).list.length; }
-    append(name, value) { params.get(this).list.push([usv(name), usv(value)]); updateParams(this); }
-    delete(name, value) { name = usv(name); if (value !== undefined) value = usv(value); const state = params.get(this); state.list = state.list.filter(pair => pair[0] !== name || (value !== undefined && pair[1] !== value)); updateParams(this); }
-    get(name) { name = usv(name); return params.get(this).list.find(pair => pair[0] === name)?.[1] ?? null; }
-    getAll(name) { name = usv(name); return params.get(this).list.filter(pair => pair[0] === name).map(pair => pair[1]); }
-    has(name, value) { name = usv(name); if (value !== undefined) value = usv(value); return params.get(this).list.some(pair => pair[0] === name && (value === undefined || pair[1] === value)); }
+    get size() { return own(this).list.length; }
+    append(name, value) { const state = need(this, 2, arguments.length); state.list.push([usv(name), usv(value)]); state.update?.(); }
+    delete(name, value) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); state.list = state.list.filter(pair => pair[0] !== name || (value !== undefined && pair[1] !== value)); state.update?.(); }
+    get(name) { const state = need(this, 1, arguments.length); name = usv(name); return state.list.find(pair => pair[0] === name)?.[1] ?? null; }
+    getAll(name) { const state = need(this, 1, arguments.length); name = usv(name); return state.list.filter(pair => pair[0] === name).map(pair => pair[1]); }
+    has(name, value) { const state = need(this, 1, arguments.length); name = usv(name); if (value !== undefined) value = usv(value); return state.list.some(pair => pair[0] === name && (value === undefined || pair[1] === value)); }
     set(name, value) {
-      name = usv(name); value = usv(value); const state = params.get(this), index = state.list.findIndex(pair => pair[0] === name);
+      const state = need(this, 2, arguments.length); name = usv(name); value = usv(value); const index = state.list.findIndex(pair => pair[0] === name);
       if (index < 0) state.list.push([name, value]);
       else { state.list[index][1] = value; state.list = state.list.filter((pair, i) => pair[0] !== name || i === index); }
-      updateParams(this);
+      state.update?.();
     }
-    sort() { params.get(this).list.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); updateParams(this); }
-    *entries() { for (let i = 0; i < params.get(this).list.length; i++) yield params.get(this).list[i].slice(); }
-    *keys() { for (let i = 0; i < params.get(this).list.length; i++) yield params.get(this).list[i][0]; }
-    *values() { for (let i = 0; i < params.get(this).list.length; i++) yield params.get(this).list[i][1]; }
-    forEach(fn, thisArg) { for (let i = 0; i < params.get(this).list.length; i++) { const [key, value] = params.get(this).list[i]; fn.call(thisArg, value, key, this); } }
-    [Symbol.iterator]() { return this.entries(); }
-    toString() { return params.get(this).list.map(([name, value]) => `${form(name)}=${form(value)}`).join('&'); }
+    sort() { const state = own(this); state.list.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); state.update?.(); }
+    entries() { return iterate(this, 'entries'); }
+    keys() { return iterate(this, 'keys'); }
+    values() { return iterate(this, 'values'); }
+    forEach(fn, thisArg) {
+      own(this);
+      if (typeof fn !== 'function') fail('ERR_INVALID_ARG_TYPE', 'The "callback" argument must be of type function');
+      for (let i = 0; i < params.get(this).list.length; i++) { const [key, value] = params.get(this).list[i]; fn.call(thisArg, value, key, this); }
+    }
+    toString() { return own(this).list.map(([name, value]) => `${form(name)}=${form(value)}`).join('&'); }
+    [custom](depth, options, inspect) {
+      const list = own(this).list, inner = { ...options, depth: depth === null ? null : depth - 1 };
+      if (typeof depth === 'number' && depth < 0) return options.stylize('[Object]', 'special');
+      return `${this.constructor.name} {${list.length ? listing(list.map(([key, value]) => `${inspect(key, inner)} => ${inspect(value, inner)}`), options, ' }') : '}'}`;
+    }
   }
   const parseURL = (...args) => { try { return codec.url(...args.map(value => typeof value === 'string' ? usv(value) : value)); } catch (error) { throw Object.assign(new TypeError(error.message), node ? { code: 'ERR_INVALID_URL', input: args[2] === 'href' ? args[3] : args[0], ...args[1] == null ? {} : { base: args[1] } } : {}); } };
   const parts = {
@@ -369,32 +408,47 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     hash: at => at[0].length - at[10] > 1 ? at[0].slice(at[10]) : '',
   };
   const special = new Set(['http:', 'https:', 'ws:', 'wss:', 'ftp:']);
+  const urlState = (self, receiver) => { const state = urls.get(self); if (!state) throw new TypeError(receiver ? 'Receiver must be an instance of class URL' : 'Cannot read private member #context from an object whose class did not declare it'); return state; };
+  const urlArg = length => { if (!length) fail('ERR_MISSING_ARGS', 'The "url" argument must be specified'); };
   class URL {
-    constructor(input, base) { urls.set(this, { data: parseURL(String(input), base === undefined ? null : String(base)), searchParams: null }); }
+    constructor(input, base) { urlArg(arguments.length); urls.set(this, { data: parseURL(usv(input), base === undefined ? null : usv(base)), searchParams: null }); }
     get origin() {
-      const at = urls.get(this).data, protocol = parts.protocol(at);
+      const at = urlState(this).data, protocol = parts.protocol(at);
       if (special.has(protocol)) return `${protocol}//${parts.host(at)}`;
       if (protocol !== 'blob:') return 'null';
       try { const inner = new URL(parts.pathname(at)); return inner.protocol === 'http:' || inner.protocol === 'https:' ? inner.origin : 'null'; } catch { return 'null'; }
     }
     get searchParams() {
-      const state = urls.get(this);
+      const state = urlState(this);
       if (!state.searchParams) {
         state.searchParams = new URLSearchParams(parts.search(state.data));
         params.get(state.searchParams).update = () => { state.data = parseURL(state.data[0], null, 'search', state.searchParams.toString()); };
       }
       return state.searchParams;
     }
-    toString() { return this.href; }
-    toJSON() { return this.href; }
-    static canParse(input, base) { try { new URL(input, base); return true; } catch { return false; } }
-    static parse(input, base) { try { return new URL(input, base); } catch { return null; } }
+    toString() { return urlState(this, true).data[0]; }
+    toJSON() { return urlState(this, true).data[0]; }
+    [custom](depth, options, inspect) {
+      if (typeof depth === 'number' && depth < 0) return this;
+      const fields = {};
+      for (const key of ['href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'searchParams', 'hash']) fields[key] = this[key];
+      return `${this.constructor.name} ${inspect(fields, options)}`;
+    }
+    static canParse(input, base) { urlArg(arguments.length); try { parseURL(usv(input), base === undefined ? null : usv(base)); return true; } catch { return false; } }
+    static parse(input, base) { urlArg(arguments.length); try { return new URL(input, base); } catch { return null; } }
   }
   for (const key of ['href', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) Object.defineProperty(URL.prototype, key, {
     enumerable: true, configurable: true,
-    get() { return parts[key](urls.get(this).data); },
-    set(value) { const state = urls.get(this); state.data = parseURL(state.data[0], null, key, String(value)); if ((key === 'search' || key === 'href') && state.searchParams) params.get(state.searchParams).list = query(parts.search(state.data).slice(1)); },
+    ...Object.getOwnPropertyDescriptor({
+      get [key]() { return parts[key](urlState(this, key === 'href' || key === 'search').data); },
+      set [key](value) { const state = urlState(this); state.data = parseURL(state.data[0], null, key, usv(value)); if ((key === 'search' || key === 'href') && state.searchParams) params.get(state.searchParams).list = query(parts.search(state.data).slice(1)); },
+    }, key),
   });
+  for (const [type, tag] of [[URL, 'URL'], [URLSearchParams, 'URLSearchParams']]) {
+    for (const key of Object.getOwnPropertyNames(type.prototype)) if (key !== 'constructor') Object.defineProperty(type.prototype, key, { enumerable: true });
+    Object.defineProperty(type.prototype, Symbol.toStringTag, { value: tag, configurable: true });
+  }
+  Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, { value: URLSearchParams.prototype.entries, writable: true, configurable: true });
   const uuid = new Uint8Array(16);
   const crypto = globalThis.__omappCrypto(call, decodeBytes, {
     getRandomValues(array) {
@@ -447,8 +501,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     [Symbol.iterator]() { return this.entries(); }
   }
   const blobs = new WeakMap(), objectURLs = new Map();
-  URL.createObjectURL = value => { if (!(value instanceof Blob)) throw new TypeError('Expected a Blob'); const url = 'blob:' + (globalThis.location?.origin ?? 'null') + '/' + crypto.randomUUID(); objectURLs.set(url, value); return url; };
-  URL.revokeObjectURL = url => { objectURLs.delete(String(url)); };
+  URL.createObjectURL = value => { if (!(value instanceof Blob)) fail('ERR_INVALID_ARG_TYPE', 'The "obj" argument must be an instance of Blob'); const url = 'blob:' + (globalThis.location?.origin ?? 'null') + '/' + crypto.randomUUID(); objectURLs.set(url, value); return url; };
+  URL.revokeObjectURL = function revokeObjectURL(url) { urlArg(arguments.length); objectURLs.delete(usv(url)); };
   // `adopt` gives a new Blob bytes that nothing else holds, without a copy.
   let adopted = null;
   const adopt = (data, type) => { adopted = data; return new Blob([], { type }); };

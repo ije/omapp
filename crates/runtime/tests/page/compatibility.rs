@@ -149,6 +149,11 @@ fn node_fast_paths_match_node() {
         assert.deepStrictEqual(out, ['out a 1\n', 'err b\n', 'out   default: 1\n']);
         assert.strictEqual(new URLSearchParams('a=%zz&b=%FF&c=+x').toString(), 'a=%25zz&b=%EF%BF%BD&c=+x');
         assert.strictEqual(new URLSearchParams({ q: "a b!'()~*" }).toString(), 'q=a+b%21%27%28%29%7E*');
+        assert.throws(() => new URLSearchParams([['a']]), { code: 'ERR_INVALID_TUPLE' });
+        assert.throws(() => URLSearchParams.prototype.get.call({}, 'a'), { code: 'ERR_INVALID_THIS' });
+        assert.throws(() => new URLSearchParams().append('a'), { code: 'ERR_MISSING_ARGS' });
+        const keys = new URLSearchParams('a=1&b=2').keys(); keys.next();
+        assert.deepStrictEqual([util.inspect(keys), Object.prototype.toString.call(new URL('http://a')), Object.keys(URL.prototype).includes('toString')], ["URLSearchParams Iterator { 'b' }", '[object URL]', true]);
         assert.strictEqual(util.inspect({ set: new Set([1]), map: new Map([[1, 2]]), date: new Date(0), re: /x/g, nested: { a: [1] } }), "{\n  set: Set(1) { 1 },\n  map: Map(1) { 1 => 2 },\n  date: 1970-01-01T00:00:00.000Z,\n  re: /x/g,\n  nested: { a: [ 1 ] }\n}");
         const order = [];
         await new Promise(resolve => {

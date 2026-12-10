@@ -277,13 +277,6 @@ globalThis.__omappInspect = (() => {
         if (kind === 'String') keys.splice(0, value.length);
         base = `[${kind}${kind !== constructor ? (constructor === null ? ' (null prototype)' : ` (${constructor})`) : ''}: ${primitive({ ...ctx, stylize: plain }, inner)}]${name !== '' && name !== constructor ? ` [${name}]` : ''}`;
         if (!keys.length) return ctx.stylize === plain ? base : ctx.stylize(base, kind.toLowerCase());
-      } else if (typeof URL === 'function' && value instanceof URL && (ctx.depth === null || depth <= ctx.depth)) {
-        const fields = {};
-        for (const key of ['href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'searchParams', 'hash']) fields[key] = value[key];
-        return `${constructor ?? 'URL'} ${format(ctx, fields, depth)}`;
-      } else if (typeof URLSearchParams === 'function' && value instanceof URLSearchParams) {
-        const output = [...value].map(([key, item]) => `${format(ctx, key, depth + 1)} => ${format(ctx, item, depth + 1)}`), length = output.reduce((sum, entry) => sum + width(ctx, entry) + 2, -2);
-        return `${constructor} {${!output.length ? '}' : length > ctx.breakLength ? `\n  ${output.join(',\n  ')} }` : ` ${output.join(', ')} }`}`;
       } else {
         const start = prefix(constructor, name, constructor === null ? (kind === name ? 'Object' : kind) : '');
         if (!keys.length) return `${start}{}`;
