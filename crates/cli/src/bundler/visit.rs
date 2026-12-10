@@ -10,7 +10,7 @@ use super::{
   web_view_tag,
 };
 use anyhow::{Context, Result, bail, ensure};
-use oxc_allocator::{Allocator, ArenaVec};
+use oxc_allocator::{Allocator, ArenaVec, TakeIn};
 use oxc_ast::{ast::*, builder::AstBuilder};
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_codegen::{Codegen, CodegenOptions};
@@ -1886,6 +1886,49 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let value = self.page(target)?;
         call.arguments[0] = Expression::new_string_literal(span, value, None, &self.ast).into();
         walk_mut::walk_expression(self, expression);
+        return Ok(());
+      }
+      // Like Vite, `import(`./locales/${name}.json`)` imports one of the files that the template can name.
+      if let Expression::ImportExpression(import) = expression
+        && import.phase.is_none()
+        && let Expression::TemplateLiteral(template) = import.source.get_inner_expression()
+        && !template.expressions.is_empty()
+        && let Some(parts) = template
+          .quasis
+          .iter()
+          .map(|quasi| {
+            quasi
+              .value
+              .cooked
+              .as_ref()
+              .and_then(|cooked| cooked.as_str())
+          })
+          .collect::<Option<Vec<_>>>()
+        && let pattern = parts.join("*")
+        && (pattern.starts_with("./") || pattern.starts_with("../"))
+        && pattern.rsplit('/').next().is_some_and(|name| {
+          name
+            .rsplit_once('*')
+            .is_some_and(|(_, tail)| tail.contains('.'))
+            || !name.contains('*')
+        })
+        && !pattern.contains(['?', '[', '{'])
+      {
+        let glob = self.glob(&[pattern], &Glob::default(), span)?;
+        let mut source = import.source.take_in(&self.ast);
+        self.visit_expression(&mut source);
+        let pick = self.parse(
+          span,
+          "((map,key)=>map[key]?map[key]():Promise.reject(new TypeError('Unknown variable dynamic import: '+key)))",
+        )?;
+        *expression = Expression::new_call_expression(
+          span,
+          pick,
+          None,
+          ArenaVec::from_array_in([glob.into(), source.into()], &self.ast),
+          false,
+          &self.ast,
+        );
         return Ok(());
       }
       let defer = matches!(expression, Expression::ImportExpression(import) if import.phase == Some(ImportPhase::Defer));

@@ -1419,3 +1419,52 @@ fn import_meta_glob_works_like_vite() {
     );
   }
 }
+
+#[test]
+fn template_dynamic_imports_load_the_files_they_can_name() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    ("locales/en.json", r#"{"hi":"hello"}"#),
+    ("locales/fr.json", r#"{"hi":"salut"}"#),
+    ("locales/notes.txt", "no"),
+    ("node_modules/pkg/package.json", r#"{"type":"module"}"#),
+    ("node_modules/pkg/lang/de.js", "export default 'hallo';"),
+    (
+      "node_modules/pkg/index.js",
+      "export const say = lang => import(`./lang/${lang}.js`).then(module => module.default);",
+    ),
+    (
+      "app.js",
+      "import {say} from 'pkg'; const load = name => import(`./locales/${name}.json`); globalThis.result = [(await load('en')).default.hi, (await load('fr')).default.hi, await say('de'), await load('xx').catch(error => error.message)].join();",
+    ),
+  ] {
+    fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "test").unwrap();
+    for _ in 0..3 {
+      engine.tick().unwrap();
+    }
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "hello,salut,hallo,Unknown variable dynamic import: ./locales/xx.json",
+      "production={production}"
+    );
+  }
+}
