@@ -144,16 +144,10 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
     "#123456"
   );
   assert!(doc.serialize(0).contains("omapp:///script-"));
-  fs::write(
-    &entry,
-    "import {app, crashReporter} from 'electron'; app.quit();",
-  )
-  .unwrap();
+  fs::write(&entry, "import {app, netLog} from 'electron'; app.quit();").unwrap();
   let result = build();
   assert!(!result.status.success());
-  assert!(
-    String::from_utf8_lossy(&result.stderr).contains("electron.crashReporter is not supported")
-  );
+  assert!(String::from_utf8_lossy(&result.stderr).contains("electron.netLog is not supported"));
 }
 
 #[test]
