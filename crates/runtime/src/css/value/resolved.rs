@@ -702,6 +702,14 @@ pub(crate) fn resolved(
       .map(str::trim)
       .collect::<Vec<_>>()
       .join(", "),
+    "animation-timing-function" | "transition-timing-function" => components(&value, ',')
+      .into_iter()
+      .map(|easing| {
+        crate::css::value::easing::Easing::parse(easing.trim())
+          .map_or_else(|| easing.trim().to_owned(), |easing| easing.to_string())
+      })
+      .collect::<Vec<_>>()
+      .join(", "),
     _ if name.ends_with("duration") || name.ends_with("delay") => components(&value, ',')
       .into_iter()
       .map(|time| {

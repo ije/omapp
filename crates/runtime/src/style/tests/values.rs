@@ -2890,3 +2890,72 @@ fn background_clip_border_area_is_rejected_as_not_drawn() {
     assert_eq!(supports(name, value), Some(false), "{name}: {value}");
   }
 }
+
+#[test]
+fn computed_times_and_easings_print_like_chrome() {
+  // The values of Chrome 156.
+  let cases = [
+    ("animation", "a .15s", "0.15s a"),
+    ("animation", "a 300ms ease 1s", "0.3s 1s a"),
+    ("animation-duration", ".15s, 2000ms", "0.15s, 2s"),
+    (
+      "transition",
+      "opacity 300ms ease-in 50ms, color 1s",
+      "opacity 0.3s ease-in 0.05s, color 1s",
+    ),
+    ("transition-duration", "var(--tw-duration, 150ms)", "0.15s"),
+    (
+      "transition-timing-function",
+      "cubic-bezier(.4,0,.2,1)",
+      "cubic-bezier(0.4, 0, 0.2, 1)",
+    ),
+    (
+      "transition",
+      "opacity .15s cubic-bezier(.4,0,.2,1)",
+      "opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1)",
+    ),
+    ("animation-timing-function", "steps(2,end)", "steps(2)"),
+    (
+      "animation",
+      "pulse 2s cubic-bezier(.4,0,.6,1) infinite",
+      "2s cubic-bezier(0.4, 0, 0.6, 1) infinite pulse",
+    ),
+    (
+      "transition-timing-function",
+      "var(--e)",
+      "cubic-bezier(0.4, 0, 0.2, 1)",
+    ),
+    (
+      "animation",
+      "a 1s linear(0, .5 25%, 1)",
+      "1s linear(0 0%, 0.5 25%, 1 100%) a",
+    ),
+  ];
+  let html: String = (cases.iter().enumerate())
+    .map(|(index, (name, value, _))| {
+      format!("<i id=a{index} style='--e: cubic-bezier(.4,0,.2,1); {name}: {value}'></i>")
+    })
+    .collect();
+  let doc = Document::parse(&html);
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  for (index, (name, value, chrome)) in cases.into_iter().enumerate() {
+    let id = element(&doc, &format!("#a{index}"));
+    let got = resolved(
+      &computed.values[id],
+      &computed.lengths[id],
+      name,
+      None,
+      &|| [800., 600.],
+      &Registry::default(),
+    );
+    assert_eq!(got, chrome, "{name}: {value}");
+  }
+}
