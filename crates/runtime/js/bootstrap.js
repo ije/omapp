@@ -610,9 +610,9 @@
     return true;
   };
   hooks.report = error => { if (!uncaught(error)) console.error(error); };
-  // As in Node.js, the main process has no reportError(), and an error of an EventTarget listener is uncaught.
-  if (role === 'main') internal.__omappReportError = hooks.report;
-  else globalThis.reportError = error => {
+  // JavaScriptCore reports the errors of FinalizationRegistry callbacks to the global reportError(), so the main
+  // process keeps it as a hidden name. There it goes to `uncaughtException`, as an error of an EventTarget listener.
+  globalThis.reportError = role === 'main' ? hooks.report : error => {
     let message; try { message = 'Uncaught ' + error; } catch { message = 'Uncaught exception'; }
     const event = new ErrorEvent('error', { cancelable: true, error, message, filename: error?.sourceURL, lineno: error?.line, colno: error?.column });
     dispatchEvent(event);
@@ -818,7 +818,7 @@
       if (navigate !== this.#navigate) { this.#navigate = navigate; call('window', 'willNavigate', win, navigate); }
       return this;
     }
-    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this._listen(); }; }
+    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'off', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this._listen(); }; }
     setIgnoreMenuShortcuts(ignore) { pages.get(this).ignoreMenu = !!ignore; this._listen(); }
     getType() { return 'window'; }
     get session() { return browsers.session.defaultSession; }
@@ -1199,7 +1199,7 @@
       app.emit('browser-window-created', event(), this);
     }
     #listen() { const on = this.listenerCount('will-resize') + this.listenerCount('will-move') > 0; if (on !== this.#frames && !this.isDestroyed()) { this.#frames = on; call('window', 'willChange', this.id, on); } return this; }
-    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
+    static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'off', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
     load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
     loadFile(file, options) { return this.webContents.loadFile(file, options); }
     loadURL(url, options) { return this.webContents.loadURL(url, options); }

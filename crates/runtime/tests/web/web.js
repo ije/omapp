@@ -130,8 +130,7 @@ globalThis.testStep = 'start';
   await rejects(async () => subtle.wrapKey('pkcs8', edSecret, await subtle.generateKey({ name: 'AES-GCM', length: 128 }, false, ['encrypt']), wrapping), 'InvalidAccessError');
   testStep = 'interfaces';
   assert(subtle instanceof SubtleCrypto && crypto instanceof Crypto && performance instanceof Performance && typeof console.dirxml === 'function', 'interface objects');
-  if (globalThis.process?.type === 'browser') assert(!('reportError' in globalThis), 'no reportError in main');
-  else {
+  if (globalThis.process?.type !== 'browser') {
     let reported;
     const onError = event => { reported = event.error; event.preventDefault(); };
     addEventListener('error', onError); reportError(seed); removeEventListener('error', onError);

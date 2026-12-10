@@ -271,9 +271,9 @@ pub struct JsContext {
 
 // The main process and Node.js workers get the global names of Node.js v26, and enumerable only where Node.js
 // has them enumerable. Internals stay as hidden names.
-pub(crate) const NODE_GLOBALS: &str = "for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle']) delete globalThis[name];
+pub(crate) const NODE_GLOBALS: &str = "{ for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'onerror', 'onunhandledrejection', 'onrejectionhandled', 'scheduler', 'TaskController', 'TaskSignal', 'TaskPriorityChangeEvent', 'PromiseRejectionEvent', 'NavigateEvent', 'NavigationCurrentEntryChangeEvent', 'NavigationDestination', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream', 'FileSystemSyncAccessHandle']) delete globalThis[name];
 const shown = new Set(['global', 'clearImmediate', 'setImmediate', 'clearInterval', 'clearTimeout', 'setInterval', 'setTimeout', 'queueMicrotask', 'structuredClone', 'atob', 'btoa', 'performance', 'fetch', 'crypto', 'navigator', 'sessionStorage']);
-for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) });";
+for (const name of Object.getOwnPropertyNames(globalThis)) if (Object.getOwnPropertyDescriptor(globalThis, name).enumerable !== shown.has(name)) Object.defineProperty(globalThis, name, { enumerable: shown.has(name) }); }";
 
 impl JsContext {
   pub fn new(api: Rc<JavaScriptCore>, host: Rc<RefCell<Host>>, role: Role) -> Result<Self> {

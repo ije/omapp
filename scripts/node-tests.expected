@@ -126,7 +126,6 @@ fail test-stream-readable-needReadable.js
 fail test-stream-readable-object-multi-push-async.js
 fail test-stream-readable-pause-and-resume.js
 fail test-stream-readable-readable-one.js
-fail test-stream-readable-readable-then-resume.js
 fail test-stream-readable-reading-readingMore.js
 fail test-stream-readable-resumeScheduled.js
 fail test-stream-readable-setEncoding-existing-buffers.js

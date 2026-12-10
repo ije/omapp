@@ -2191,7 +2191,7 @@ fn node_process_env_constants_and_worker_exit() {
         assert.deepStrictEqual(messages,['exit 7']);
         const closing=new worker_threads.Worker(`require('node:worker_threads').parentPort.close();`,{eval:true});
         assert.strictEqual(await new Promise(resolve=>closing.on('exit',resolve)),0);
-        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','reportError','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
+        const pageGlobals=`['self','location','history','navigation','indexedDB','IDBFactory','addEventListener','dispatchEvent','onerror','scheduler'].filter(name=>name in globalThis).join()+' '+Object.keys(globalThis).filter(name=>name!=='result').sort().join()`;
         const scoped=new worker_threads.Worker(`require('node:worker_threads').parentPort.postMessage(${pageGlobals})`,{eval:true});
         const nodeGlobals=' atob,btoa,clearImmediate,clearInterval,clearTimeout,crypto,fetch,global,navigator,performance,queueMicrotask,sessionStorage,setImmediate,setInterval,setTimeout,structuredClone';
         assert.deepStrictEqual([eval(pageGlobals),await new Promise(resolve=>scoped.once('message',resolve))],[nodeGlobals,nodeGlobals]);
