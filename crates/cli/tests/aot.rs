@@ -473,6 +473,8 @@ setTimeout(async () => {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn refuses_aot_images_that_do_not_fit() {
+  use object::{Object, ObjectSection};
+
   let directory = tempfile::tempdir().unwrap();
   let root = directory.path();
   fs::write(
@@ -537,6 +539,19 @@ fn refuses_aot_images_that_do_not_fit() {
   replace(&other);
   expect("app.dylib was built for another runtime");
 
+  let file =
+    object::read::macho::MachOFile64::<object::Endianness>::parse(image.as_slice()).unwrap();
+  let header = file
+    .section_by_name("__header")
+    .unwrap()
+    .file_range()
+    .unwrap()
+    .0 as usize;
+  let mut other = image.clone();
+  // The identity of the engine follows the magic and the stamp of the image header.
+  other[header + 16] ^= 1;
+  replace(&other);
+  expect("it was built for another JavaScriptCore");
   replace(&image);
   expect("");
 

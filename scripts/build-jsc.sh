@@ -249,8 +249,9 @@ fi
 mv -f "$output/.$name" "$output/$name"
 
 if ((aot)); then
-  if ! grep -q "\"$bun_revision\"" "$root/scripts/jsc-aot.cpp"; then
-    printf '%s\n' 'JSGetAOTCompilerRevision in scripts/jsc-aot.cpp must return bun_revision' >&2
+  if ! grep -q "webKitRevision\[\] = \"$revision\"" "$root/scripts/jsc-aot.cpp" ||
+    ! grep -q "bunRevision\[\] = \"$bun_revision\"" "$root/scripts/jsc-aot.cpp"; then
+    printf '%s\n' 'webKitRevision and bunRevision in scripts/jsc-aot.cpp must be revision and bun_revision' >&2
     exit 1
   fi
   bun_source=$root/target/bun-aot/source

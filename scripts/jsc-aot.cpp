@@ -146,11 +146,25 @@ extern constinit const AOT::ModuleHost omappAOTModuleHost {
 };
 }
 
+// build-jsc.sh checks that these are its revision and bun_revision. Bun's IR and built-in table must match this
+// compiler, and an image loads only into an engine of the same revisions.
+static constexpr char webKitRevision[] = "21a350edab3cbc4a789d6515e14213a408af6868";
+static constexpr char bunRevision[] = "6ad8f6a10cc58c42c6908b91e72b9e5a0aef5ea2";
+
+static constexpr std::array<uint8_t, 16> engineIdentity = [] {
+    std::array<uint8_t, 16> identity { };
+    auto digit = [](char c) { return static_cast<uint8_t>(c <= '9' ? c - '0' : c - 'a' + 10); };
+    for (size_t i = 0; i < 8; ++i) {
+        identity[i] = digit(webKitRevision[2 * i]) << 4 | digit(webKitRevision[2 * i + 1]);
+        identity[8 + i] = digit(bunRevision[2 * i]) << 4 | digit(bunRevision[2 * i + 1]);
+    }
+    return identity;
+}();
+
 #if !OMAPP_JSC_AOT_RUNTIME
-// Match build-jsc.sh's bun_revision: Bun's IR and built-in table must match this compiler.
 extern "C" JS_EXPORT const char* JSGetAOTCompilerRevision()
 {
-    return "6ad8f6a10cc58c42c6908b91e72b9e5a0aef5ea2";
+    return bunRevision;
 }
 
 extern "C" JS_EXPORT bool JSCompileAOT(const uint8_t* bytes, size_t size, const char* path, uint32_t* entries, size_t count, size_t* layout, char* error, size_t capacity)
@@ -162,6 +176,7 @@ extern "C" JS_EXPORT bool JSCompileAOT(const uint8_t* bytes, size_t size, const 
     // Use wide references to disable the cell cage, which keeps heap blocks resident (110 MB on DiffsHub's
     // stress test).
     options.target.referenceWidth = AOT::Wire::ReferenceWidth::Wide;
+    options.executableIdentity = engineIdentity;
     auto output = AOT::compileProgram({ bytes, size }, options);
     auto image = output->section(AOT::Wire::ResultSection::Image);
     if (image.empty()) {
@@ -196,9 +211,11 @@ extern "C" JS_EXPORT bool JSCompileAOT(const uint8_t* bytes, size_t size, const 
 extern "C" JS_EXPORT bool JSLoadAOT(const uint8_t* bytes, size_t size, char* error, size_t capacity)
 {
     initializeAOT();
-    auto verdict = AOT::useImage({ bytes, size }, std::nullopt, std::array<uint8_t, 16> { });
-    if (verdict != AOT::Wire::ImageVerdict::Accepted) {
-        snprintf(error, capacity, "Cannot load AOT image: %u", static_cast<unsigned>(verdict));
+    using AOT::Wire::ImageVerdict;
+    auto verdict = AOT::useImage({ bytes, size }, std::nullopt, engineIdentity);
+    if (verdict != ImageVerdict::Accepted) {
+        bool otherEngine = verdict == ImageVerdict::IdentityMismatch || verdict == ImageVerdict::StampMismatch;
+        snprintf(error, capacity, "Cannot load AOT image (%s)%s", AOT::Wire::nameOf(verdict).characters(), otherEngine ? ": it was built for another JavaScriptCore" : "");
         return false;
     }
     return true;
