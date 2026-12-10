@@ -1,7 +1,7 @@
 # CSS Compatibility
 
 Pages use standard CSS, drawn by `omapp` on the GPU. Transforms, filters, blend modes, masks and clip paths paint through offscreen GPU layers.
-These parts differ from browsers. The ones that don't work show an error in the Developer Tools console (`omapp run -D`): properties and at-rules that `omapp` reads but does not apply, like `text-combine-upright` and `@counter-style`, and values it rejects. `@supports` and `CSS.supports()` return false for them. As in browsers, a rejected value is dropped, so an earlier value of the property applies. Values are checked as in Chrome, but the shorthands `animation`, `background`, `column-rule`, `font`, `grid`, `grid-template` and `mask`, and `content`, take some values that Chrome rejects, so these values are not dropped and `@supports` is true for them.
+These parts differ from browsers. The ones that don't work show an error in the Developer Tools console (`omapp run -D`): properties and at-rules that `omapp` reads but does not apply, like `text-combine-upright` and `@counter-style`, and values it rejects. `@supports` and `CSS.supports()` return false for them. As in browsers, a rejected value is dropped, so an earlier value of the property applies. Values are checked as in Chrome.
 
 | Feature | Support |
 |---|---|

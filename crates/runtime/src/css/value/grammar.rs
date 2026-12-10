@@ -69,7 +69,7 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
   // What these take is checked by their parsers, unless it is a keyword or comes later.
   let shaped = matches!(name, "clip-path" | "offset-path");
   let own = shaped
-    || matches!(name, "mask" | "mask-repeat" | "background-repeat")
+    || matches!(name, "mask-repeat" | "background-repeat")
     || name.starts_with("offset") && name != "offset-distance";
   let ordered = ordered(name, value);
   if (own || ordered.is_some())
@@ -578,11 +578,22 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
       }
       "font-family" => Some(
         !lower.ends_with(',')
+          && !lower.starts_with(',')
           && items(&lower).iter().all(|family| {
             let parts = words(family);
             match parts[..] {
               [one] if string(one) => true,
-              _ => parts.iter().all(|part| ident(part)),
+              // Like Chrome, a name of more words doesn't start with a generic family.
+              [
+                "serif" | "sans-serif" | "cursive" | "fantasy" | "monospace" | "system-ui" | "math"
+                | "-webkit-body",
+                _,
+                ..,
+              ] => false,
+              [one] => ident(one),
+              _ => parts.iter().all(|part| {
+                ident(part) || matches!(*part, "inherit" | "initial" | "unset" | "revert")
+              }),
             }
           }),
       ),
@@ -900,6 +911,356 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
       }
       "list-style-type" => {
         Some(string(value.trim()) || ident(&lower) || lower.starts_with("symbols("))
+      }
+      "animation" => {
+        use crate::css::value::easing::{time, timing_function};
+        // Like Chrome, each part takes the first free longhand that accepts it.
+        Some(
+          !lower.ends_with(',')
+            && items(&lower).iter().all(|item| {
+              let mut used = [false; 8];
+              !item.trim().is_empty()
+                && words(item).iter().all(|&part| {
+                  let fits = [
+                    part == "auto" || time(part).is_some_and(|time| time >= 0.),
+                    timing_function(part),
+                    time(part).is_some(),
+                    part == "infinite" || is("<non-negative-number>", part),
+                    ["normal", "reverse", "alternate", "alternate-reverse"].contains(&part),
+                    ["none", "forwards", "backwards", "both"].contains(&part),
+                    matches!(part, "running" | "paused"),
+                    ident(part) || string(part),
+                  ];
+                  let slot = (0..8).find(|&slot| !used[slot] && fits[slot]);
+                  slot.inspect(|&slot| used[slot] = true).is_some()
+                })
+            }),
+        )
+      }
+      "background" | "mask" => {
+        let mask = name == "mask";
+        let layers = items(&lower);
+        let last = layers.len() - 1;
+        if lower.ends_with(',') {
+          return Some(false);
+        }
+        let edge = |part: &str| edges.contains(&part) || lp(part);
+        Some(layers.iter().enumerate().all(|(index, layer)| {
+          let halves = components(layer, '/');
+          if layer.trim().starts_with('/') || layer.trim().ends_with('/') {
+            return false;
+          }
+          let (before, after) = match halves[..] {
+            [one] => (words(one), Vec::new()),
+            [one, two] => (words(one), words(two)),
+            _ => return false,
+          };
+          // The position is the one run of position parts, and comes right before a size.
+          let runs: Vec<(usize, usize)> = (0..before.len())
+            .filter(|&at| edge(before[at]) && (at == 0 || !edge(before[at - 1])))
+            .map(|at| {
+              (
+                at,
+                (at..before.len())
+                  .take_while(|&end| edge(before[end]))
+                  .count(),
+              )
+            })
+            .collect();
+          let sized = match after.first() {
+            Some(&("cover" | "contain")) => 1,
+            _ => after
+              .iter()
+              .take(2)
+              .take_while(|part| **part == "auto" || size(part))
+              .count(),
+          };
+          if runs.len() > 1
+            || runs
+              .first()
+              .is_some_and(|&(at, len)| !position(&before[at..at + len], true))
+            || !after.is_empty()
+              && (sized == 0
+                || runs
+                  .first()
+                  .is_none_or(|&(at, len)| at + len != before.len()))
+          {
+            return false;
+          }
+          let rest = (before.iter().enumerate())
+            .filter(|(at, _)| {
+              runs
+                .first()
+                .is_none_or(|&(start, len)| !(start..start + len).contains(at))
+            })
+            .map(|(_, part)| *part)
+            .chain(after.into_iter().skip(sized));
+          let both = |part: &str| matches!(part, "repeat" | "no-repeat" | "space" | "round");
+          let boxes = ["border-box", "padding-box", "content-box"];
+          // Image, repeat, attachment or composite, mode or color, and the two boxes.
+          // Two boxes at most, and of the boxes only for the clip one at most.
+          let (mut used, mut boxed, mut clips, mut previous) = ([false; 4], 0, 0, "");
+          for part in rest {
+            let slot = match part {
+              "none" => 0,
+              _ if both(previous) && both(part) => {
+                previous = "";
+                continue;
+              }
+              _ if both(part) || matches!(part, "repeat-x" | "repeat-y") => 1,
+              "scroll" | "fixed" | "local" if !mask => 2,
+              "add" | "subtract" | "intersect" | "exclude" if mask => 2,
+              "alpha" | "luminance" | "match-source" if mask => 3,
+              _ if boxes.contains(&part)
+                || mask && matches!(part, "fill-box" | "stroke-box" | "view-box" | "no-clip")
+                || !mask && matches!(part, "text" | "border-area") =>
+              {
+                boxed += 1;
+                clips += usize::from(matches!(part, "no-clip" | "text" | "border-area"));
+                if boxed > 2 || clips > 1 {
+                  return false;
+                }
+                previous = part;
+                continue;
+              }
+              _ if is("<image>", part) => 0,
+              _ if !mask && index == last && is("<color>", part) => 3,
+              _ => return false,
+            };
+            if std::mem::replace(&mut used[slot], true) {
+              return false;
+            }
+            previous = part;
+          }
+          true
+        }))
+      }
+      "column-rule" => {
+        let styles = [
+          "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset",
+          "outset",
+        ];
+        let mut used = [false; 3];
+        Some(words(&lower).iter().all(|&part| {
+          let slot =
+            if matches!(part, "thin" | "medium" | "thick") || is("<non-negative-length>", part) {
+              0
+            } else if styles.contains(&part) {
+              1
+            } else if is("<color>", part) {
+              2
+            } else {
+              return false;
+            };
+          !std::mem::replace(&mut used[slot], true)
+        }))
+      }
+      "font" => {
+        if matches!(
+          lower.as_str(),
+          "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar"
+        ) {
+          return Some(true);
+        }
+        let halves = components(&lower, '/');
+        if lower.ends_with('/') {
+          return Some(false);
+        }
+        let (head, tail) = match halves[..] {
+          [one] => (one, None),
+          [one, two] => (one, Some(two)),
+          _ => return Some(false),
+        };
+        let sizes = [
+          "xx-small",
+          "x-small",
+          "small",
+          "medium",
+          "large",
+          "x-large",
+          "xx-large",
+          "xxx-large",
+          "larger",
+          "smaller",
+          "math",
+        ];
+        let font_size = |part: &str| sizes.contains(&part) || size(part);
+        let parts = words(head);
+        let Some(at) = parts.iter().position(|part| font_size(part)) else {
+          return Some(false);
+        };
+        // Style, variant, weight and stretch, in any order, before the size.
+        let mut used = [false; 4];
+        let mut skip = false;
+        for (index, &part) in parts[..at].iter().enumerate() {
+          if std::mem::take(&mut skip) {
+            continue;
+          }
+          let slot = match part {
+            "normal" => continue,
+            "italic" => 0,
+            "oblique" => {
+              skip = parts[..at]
+                .get(index + 1)
+                .is_some_and(|next| is("<angle>", next));
+              0
+            }
+            "small-caps" => 1,
+            "bold" | "bolder" | "lighter" => 2,
+            _ if part
+              .parse::<f64>()
+              .is_ok_and(|weight| (1. ..=1000.).contains(&weight)) =>
+            {
+              2
+            }
+            "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
+            | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => 3,
+            _ => return Some(false),
+          };
+          if std::mem::replace(&mut used[slot], true) {
+            return Some(false);
+          }
+        }
+        let (family, height) = match tail {
+          None => (parts[at + 1..].join(" "), None),
+          Some(tail) => {
+            let rest = words(tail);
+            if at + 1 != parts.len() || rest.is_empty() {
+              return Some(false);
+            }
+            (rest[1..].join(" "), Some(rest[0]))
+          }
+        };
+        Some(
+          at < 5
+            && height.is_none_or(|height| {
+              height == "normal" || is("<non-negative-number>", height) || size(height)
+            })
+            && !matches!(
+              family.as_str(),
+              "" | "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+            )
+            && supports("font-family", &family) == Some(true),
+        )
+      }
+      "grid" | "grid-template" => {
+        let halves = components(value, '/');
+        // `auto-flow` and `dense` and the implicit tracks of one axis of `grid`.
+        let flow = |side: &str| {
+          let side = side.to_ascii_lowercase();
+          let parts = words(&side);
+          let keys = parts
+            .iter()
+            .take_while(|part| matches!(**part, "auto-flow" | "dense"))
+            .count();
+          (parts.contains(&"auto-flow")).then(|| {
+            (keys == 1 || keys == 2 && parts[0] != parts[1])
+              && parts[keys..].iter().all(|part| track(part))
+          })
+        };
+        if name == "grid"
+          && let [rows, columns] = halves[..]
+          && let Some((valid, other, axis)) = (flow(rows).map(|valid| (valid, columns, "columns")))
+            .or_else(|| flow(columns).map(|valid| (valid, rows, "rows")))
+        {
+          let axis = format!("grid-template-{axis}");
+          return Some(valid && flow(other).is_none() && supports(&axis, other) == Some(true));
+        }
+        let parts = words(halves[0]);
+        if !parts.iter().any(|part| string(part)) {
+          return Some(match halves[..] {
+            [rows, columns] => {
+              supports("grid-template-rows", rows) == Some(true)
+                && supports("grid-template-columns", columns) == Some(true)
+            }
+            _ => lower == "none",
+          });
+        }
+        // Rows of areas, each with names before and after it and one size after it.
+        let (mut strings, mut lists, mut sized) = (Vec::new(), 0, false);
+        for part in &parts {
+          if string(part) {
+            strings.push(*part);
+            (lists, sized) = (0, false);
+          } else if names(part) && lists < 1 + usize::from(!strings.is_empty()) {
+            lists += 1;
+          } else if !sized && lists == 0 && !strings.is_empty() && track(&part.to_ascii_lowercase())
+          {
+            sized = true;
+          } else {
+            return Some(false);
+          }
+        }
+        Some(
+          lists <= 1
+            && halves.len() <= 2
+            && supports("grid-template-areas", &strings.join(" ")) == Some(true)
+            && halves.get(1).is_none_or(|columns| {
+              !columns.to_ascii_lowercase().contains("repeat(")
+                && supports("grid-template-columns", columns) == Some(true)
+            }),
+        )
+      }
+      "content" => {
+        let halves = components(&lower, '/');
+        if lower.starts_with('/') || lower.ends_with('/') {
+          return Some(false);
+        }
+        let generated = |part: &str| {
+          let function = |prefix: &str| {
+            part
+              .strip_prefix(prefix)
+              .and_then(|part| part.strip_suffix(')'))
+              .map(items)
+          };
+          let style = |part: Option<&&str>| {
+            part.is_none_or(|style| {
+              let style = style.trim();
+              ident(style) || style.starts_with("symbols(")
+            })
+          };
+          string(part)
+            || match (
+              function("counter("),
+              function("counters("),
+              function("attr("),
+            ) {
+              (Some(args), ..) => {
+                (1..=2).contains(&args.len()) && ident(args[0].trim()) && style(args.get(1))
+              }
+              (_, Some(args), _) => {
+                (2..=3).contains(&args.len())
+                  && ident(args[0].trim())
+                  && string(args[1].trim())
+                  && style(args.get(2))
+              }
+              (.., Some(args)) => args
+                .first()
+                .and_then(|first| words(first).first().copied())
+                .is_some_and(ident),
+              _ => false,
+            }
+        };
+        Some(match halves[..] {
+          [one] if matches!(one.trim(), "none" | "normal") => true,
+          [list, ref alt @ ..] if alt.len() <= 1 => {
+            let parts = words(list);
+            !parts.is_empty()
+              && parts.iter().all(|part| {
+                generated(part)
+                  || matches!(
+                    *part,
+                    "open-quote" | "close-quote" | "no-open-quote" | "no-close-quote"
+                  )
+                  || is("<image>", part)
+              })
+              && alt.first().is_none_or(|alt| {
+                let parts = words(alt);
+                !parts.is_empty() && parts.iter().all(|part| generated(part))
+              })
+          }
+          _ => false,
+        })
       }
       _ => None,
     };
