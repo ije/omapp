@@ -435,7 +435,13 @@ impl Builder {
         return Ok((PathBuf::from(name), Some(source)));
       }
     }
-    let resolution = (self.realm, base.to_owned(), specifier.to_owned(), require);
+    let resolution = (
+      self.realm,
+      base.to_owned(),
+      specifier.to_owned(),
+      require,
+      self.browsing,
+    );
     let cached = self.shared.resolution(&resolution);
     if let Some((target, root, manifest)) = cached {
       self.package_roots.extend(root);

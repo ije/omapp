@@ -68,6 +68,8 @@ struct Shared {
   source_maps: bool,
   // The source maps of the scripts of a production build, by file name.
   maps: RefCell<BBTreeMap<String, String>>,
+  // The resolutions of a build without a cache.
+  resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
 }
 
 struct TsConfig {
@@ -120,17 +122,19 @@ impl Shared {
     ))
   }
 
-  fn resolution(&self, key: &ResolutionKey) -> Option<Resolved> {
+  fn resolutions(&self) -> &RefCell<HashMap<ResolutionKey, Resolved>> {
     self
       .cache
       .as_ref()
-      .and_then(|cache| cache.resolutions.borrow().get(key).cloned())
+      .map_or(&self.resolutions, |cache| &cache.resolutions)
+  }
+
+  fn resolution(&self, key: &ResolutionKey) -> Option<Resolved> {
+    self.resolutions().borrow().get(key).cloned()
   }
 
   fn remember(&self, key: ResolutionKey, resolved: Resolved) {
-    if let Some(cache) = &self.cache {
-      cache.resolutions.borrow_mut().insert(key, resolved);
-    }
+    self.resolutions().borrow_mut().insert(key, resolved);
   }
 
   fn take_graph(&self, key: &(Realm, PathBuf)) -> Graph {
@@ -707,7 +711,8 @@ pub struct Cache {
 }
 
 type Resolved = (PathBuf, Option<PathBuf>, Option<PathBuf>);
-type ResolutionKey = (Realm, PathBuf, String, bool);
+// The realm, the folder, the specifier, `require()`, and a resolution without the `browser` maps.
+type ResolutionKey = (Realm, PathBuf, String, bool, bool);
 pub(crate) const PRELOAD_ENTRY: &str =
   "(globalThis.__omappPreloadModules??=globalThis.__omappChunk";
 type Entry = (PathBuf, Option<String>);
