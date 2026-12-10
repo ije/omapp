@@ -636,7 +636,22 @@
   let ready = false, nextWindow = 0, resolveReady;
   const readyPromise = new Promise(resolve => { resolveReady = resolve; });
   const windows = new Map(), captures = new Map(), states = new WeakMap(), pages = new WeakMap();
-  let nextCapture = 0, nextLoad = 0, nextCSS = 0;
+  let nextCapture = 0, nextLoad = 0, nextCSS = 0, nextFind = 0;
+  const finder = (text, active, matchCase) => {
+    const ranges = [], needle = matchCase ? text : text.toLowerCase(), walker = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      if (!node.parentElement?.getClientRects().length) continue;
+      const data = matchCase ? node.data : node.data.toLowerCase();
+      for (let at = data.indexOf(needle); at >= 0; at = data.indexOf(needle, at + needle.length)) { const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length); ranges.push(range); }
+    }
+    getSelection().removeAllRanges();
+    if (!ranges.length) return { matches: 0, activeMatchOrdinal: 0, selectionArea: { x: 0, y: 0, width: 0, height: 0 } };
+    const index = ((active - 1) % ranges.length + ranges.length) % ranges.length, range = ranges[index];
+    getSelection().addRange(range);
+    range.startContainer.parentElement.scrollIntoView({ block: 'nearest' });
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { matches: ranges.length, activeMatchOrdinal: index + 1, selectionArea: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) } };
+  };
   const destroyed = () => Error('Object has been destroyed');
   const state = win => { if (win.isDestroyed()) throw destroyed(); return states.get(win); };
   const loadError = (code, description, url) => Object.assign(new Error(`${description} (${code}) loading '${url}'`), { code: description, errno: code, url });
@@ -747,6 +762,24 @@
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
     postMessage(channel, message, transfer = []) { if (transfer.length) throw new Error('MessagePortMain is not supported'); this.send(channel, message); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
+    sendInputEvent({ type, x, y, button, clickCount, keyCode, modifiers = [], deltaX, deltaY, isAutoRepeat }) { call('window', 'sendInput', this.#page().win, { type: String(type), x, y, button, clickCount, keyCode: keyCode === undefined ? undefined : String(keyCode), modifiers: [...modifiers].map(name => String(name).toLowerCase()), deltaX, deltaY, isAutoRepeat }); }
+    // Finds text in the text nodes that show, and selects the active match. Other matches get no highlight.
+    findInPage(text, { forward = true, findNext = false, matchCase = false } = {}) {
+      const page = this.#page(), id = ++nextFind, last = page.find;
+      if (!String(text)) throw new Error('Expected a non-empty text');
+      const active = findNext && last?.text === String(text) ? last.active + (forward ? 1 : -1) : 1;
+      page.find = { text: String(text), active };
+      this.executeJavaScript(`(${finder})(${JSON.stringify(String(text))},${active},${!!matchCase})`).then(result => {
+        if (page.find?.text === String(text)) page.find.active = result.activeMatchOrdinal;
+        this.emit('found-in-page', event(), { requestId: id, ...result, finalUpdate: true });
+      }, () => {});
+      return id;
+    }
+    stopFindInPage(action) {
+      if (!['clearSelection', 'keepSelection', 'activateSelection'].includes(action)) throw new TypeError(`Invalid action: ${action}`);
+      this.#page().find = null;
+      if (action === 'clearSelection') this.executeJavaScript('getSelection().removeAllRanges()').catch(() => {});
+    }
     insertCSS(css, { cssOrigin = 'author' } = {}) { const key = `omapp-css-${++nextCSS}`; call('window', 'insertCSS', this.#page().win, key, String(css), cssOrigin === 'user'); return Promise.resolve(key); }
     removeInsertedCSS(key) { call('window', 'removeInsertedCSS', this.#page().win, String(key)); return Promise.resolve(); }
     setWindowOpenHandler(handler) { if (handler !== null && typeof handler !== 'function') throw new TypeError('Expected a window open handler'); this.#page().open = handler; }

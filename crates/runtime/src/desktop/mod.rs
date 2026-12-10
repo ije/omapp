@@ -696,6 +696,95 @@ impl Desktop {
               });
             }
           }
+          // Like the devtools input tool, `sendInputEvent()` sends events to the window, so they take the path of real input.
+          "sendInput" => {
+            use renderer::{Button, Event, Key, Modifiers, WheelPhase, point, px};
+            let (Some(handle), Some(cx)) = (self.views[&id].handle, cx.as_deref_mut()) else {
+              continue;
+            };
+            let input = &args[2];
+            let at = point(
+              px(input["x"].as_f64().unwrap_or(0.) as f32),
+              px(input["y"].as_f64().unwrap_or(0.) as f32),
+            );
+            let mut modifiers = Modifiers::NONE;
+            for name in input["modifiers"].as_array().into_iter().flatten() {
+              modifiers = modifiers.plus(match name.as_str().unwrap_or("") {
+                "shift" => Modifiers::SHIFT,
+                "control" | "ctrl" => Modifiers::CTRL,
+                "alt" => Modifiers::ALT,
+                "meta" | "cmd" | "command" => Modifiers::COMMAND,
+                _ => Modifiers::NONE,
+              });
+            }
+            let button = match input["button"].as_str() {
+              Some("right") => Button::Right,
+              Some("middle") => Button::Middle,
+              _ => Button::Left,
+            };
+            let clicks = input["clickCount"].as_u64().unwrap_or(1).max(1) as usize;
+            let key = input["keyCode"].as_str().unwrap_or("");
+            let key = Key::parse(key).map(|(key, held)| (key, modifiers.plus(held)));
+            let text = key.as_ref().and_then(|(key, _)| key.text.clone());
+            let event = match input["type"].as_str().unwrap_or("") {
+              "mouseMove" | "mouseEnter" => Event::PointerMove {
+                at,
+                held: None,
+                modifiers,
+              },
+              "mouseDown" => Event::PointerDown {
+                at,
+                button,
+                modifiers,
+                clicks,
+              },
+              "mouseUp" => Event::PointerUp {
+                at,
+                button,
+                modifiers,
+                clicks,
+              },
+              "mouseWheel" => Event::Wheel {
+                at,
+                delta: point(
+                  input["deltaX"].as_f64().unwrap_or(0.) as f32,
+                  input["deltaY"].as_f64().unwrap_or(0.) as f32,
+                ),
+                lines: false,
+                phase: WheelPhase::None,
+                modifiers,
+              },
+              "keyDown" | "rawKeyDown" => match key {
+                Some((key, modifiers)) => Event::KeyDown {
+                  key,
+                  modifiers,
+                  repeat: input["isAutoRepeat"] == true,
+                  ime: false,
+                },
+                None => continue,
+              },
+              "keyUp" => match key {
+                Some((key, modifiers)) => Event::KeyUp {
+                  key,
+                  modifiers,
+                  ime: false,
+                },
+                None => continue,
+              },
+              "char" => {
+                let text = text.unwrap_or_else(|| input["keyCode"].as_str().unwrap_or("").into());
+                cx.defer(move |cx| {
+                  cx.update_window(handle, |window, cx| window.insert_text(&text, cx));
+                });
+                continue;
+              }
+              _ => continue,
+            };
+            // Input handlers borrow the desktop, which the caller holds now.
+            cx.defer(move |cx| {
+              cx.update_window(handle, |window, cx| window.dispatch_event(event, cx));
+            });
+          }
           "zoom" => {
             if let (Some(handle), Some(cx)) = (self.views[&id].handle, cx.as_deref_mut()) {
               cx.update_window(handle, |window, _| {

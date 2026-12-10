@@ -1225,6 +1225,46 @@ fn picked_files_are_read_when_the_page_reads_them() {
 }
 
 #[test]
+fn window_pages_emit_ipc_messages_and_find_text() {
+  let page = "<script type='preload'>__omapp.ipcRenderer.send('ping',1,2);globalThis.reply=__omapp.ipcRenderer.sendSync('sync',3)</script><p>One apple</p><p>Two APPLE apple</p>";
+  let code = "globalThis.log=[];__omapp.ipcMain.on('sync',event=>{event.returnValue='ok'});__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();for(const name of ['ipc-message','ipc-message-sync'])win.webContents.on(name,(event,...args)=>log.push(name+':'+args.join()+':'+(event.sender===win.webContents)));win.webContents.on('found-in-page',(event,result)=>log.push(['found',result.requestId,result.activeMatchOrdinal,result.matches,result.finalUpdate].join()));win.loadFile('omapp:///page.html')})";
+  let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
+  let eval = |desktop: &Desktop, script: &str| desktop.js().eval(script, "test").unwrap();
+  let renderer = desktop.views[&1].renderer.clone().unwrap();
+  for script in [
+    "log.push(win.webContents.findInPage('apple'))",
+    "win.webContents.findInPage('apple',{findNext:true})",
+    "win.webContents.findInPage('apple',{findNext:true})",
+    "win.webContents.findInPage('apple',{findNext:true,forward:false})",
+    "win.webContents.findInPage('APPLE',{matchCase:true})",
+    "win.webContents.findInPage('pear')",
+  ] {
+    eval(&desktop, script);
+    desktop.pump(None, None).unwrap();
+    renderer.tick().unwrap();
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+  }
+  assert_eq!(
+    renderer.eval("getSelection().toString()", "test").unwrap(),
+    ""
+  );
+  eval(
+    &desktop,
+    "win.webContents.findInPage('two');win.webContents.stopFindInPage('keepSelection')",
+  );
+  desktop.pump(None, None).unwrap();
+  assert_eq!(
+    renderer.eval("getSelection().toString()", "test").unwrap(),
+    "Two"
+  );
+  assert_eq!(
+    eval(&desktop, "log.join('|')"),
+    "ipc-message:ping,1,2:true|ipc-message-sync:sync,3:true|1|found,1,1,3,true|found,2,2,3,true|found,3,3,3,true|found,4,2,3,true|found,5,1,1,true|found,6,0,0,true|found,7,1,1,true"
+  );
+}
+
+#[test]
 fn web_contents_load_until_their_last_load_ends() {
   let code = "globalThis.log=[];__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.webContents.on('did-stop-loading',()=>log.push(win.webContents.isLoading()))})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());

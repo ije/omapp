@@ -1785,9 +1785,7 @@ impl Window {
     };
     let handled = blocked(down.clone()) || self.dispatch_event(down, app);
     if !handled && let Some(text) = &text {
-      self.with_view(app, |view, window, app| {
-        view.insert(None, text, window, app)
-      });
+      self.insert_text(text, app);
     }
     let up = Event::KeyUp {
       key,
@@ -1798,6 +1796,13 @@ impl Window {
       self.dispatch_event(up, app);
     }
     handled
+  }
+
+  /// Types text into the focused view, as the text of a key press does.
+  pub fn insert_text(&mut self, text: &str, app: &mut App) {
+    self.with_view(app, |view, window, app| {
+      view.insert(None, text, window, app)
+    });
   }
 
   pub(crate) fn with_view<R>(

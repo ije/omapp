@@ -447,12 +447,47 @@ fn user_agents_reach_the_page() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn send_input_event_reaches_the_page_as_real_input() {
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            await win.loadFile('omapp:///index.html');
+            await sleep(200);
+            const send = event => win.webContents.sendInputEvent(event);
+            send({ type: 'mouseDown', x: 20, y: 15, button: 'left', clickCount: 1 });
+            send({ type: 'mouseUp', x: 20, y: 15, button: 'left', clickCount: 1 });
+            for (const type of ['keyDown', 'char', 'keyUp']) send({ type, keyCode: 'a' });
+            send({ type: 'keyDown', keyCode: 'Backspace' });
+            for (const type of ['keyDown', 'char', 'keyUp']) send({ type, keyCode: 'B', modifiers: ['shift'] });
+            await sleep(300);
+            const result = await win.webContents.executeJavaScript('log.join() + "|" + document.querySelector("input").value');
+            if (result !== 'mousedown,mouseup,click,keydown:a,keyup:a,keydown:Backspace,keydown:B,keyup:B|B') throw Error('Input ' + result);
+            console.log('SEND_INPUT_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body style='margin:0'><input style='width:200px;height:30px'><script>globalThis.log = []; for (const name of ['mousedown', 'mouseup', 'click', 'keydown', 'keyup']) addEventListener(name, event => log.push(name + (event.key ? ':' + event.key : '')));</script></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("SEND_INPUT_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
   let capture = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
-            const win = new BrowserWindow({ width: 300, height: 200 });
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
             await win.loadFile('omapp:///index.html');
             for (let i = 0; i < 4; i++) if ((await win.webContents.capturePage()).isEmpty()) throw Error('empty capture');
             console.log('CAPTURE_OK'); app.quit();
@@ -530,7 +565,7 @@ fn animation_end_handlers_run_before_the_final_frame() {
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
-            const win = new BrowserWindow({ width: 300, height: 200 });
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
             await win.loadFile('omapp:///index.html');
             await win.webContents.capturePage();
             await win.webContents.executeJavaScript("document.querySelector('div').style.animation = 'exit .3s linear'");

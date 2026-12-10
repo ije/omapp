@@ -485,10 +485,7 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
       .unwrap(),
     "undefined:false"
   );
-  assert_eq!(
-    page.eval("desktop.path(dropped)", "test").unwrap(),
-    notes
-  );
+  assert_eq!(page.eval("desktop.path(dropped)", "test").unwrap(), notes);
   assert_eq!(
     page
       .eval("[document.body,new Event('x')].map(v=>{try{structuredClone(v)}catch(e){return e.name}}).join()", "test")

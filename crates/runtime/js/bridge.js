@@ -52,7 +52,8 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     return{sender,senderFrame:{url:sender?.getURL?.()??'',processId,routingId:1,send:(channel,...args)=>sender?.send(channel,...args)},processId,frameId:1,ports:[],reply:(channel,...args)=>send(source,'event',0,channel,encode(args,source)),returnValue:undefined};
   };
   // As in Electron, a message goes to the `ipc` of its web contents first, then to `ipcMain`.
-  const emit=(channel,event,...args)=>{for(const target of[event.sender?._ipc,emitter])if(target?.listenerCount(channel)>0)target.emit(channel,event,...args);};
+  // As in Electron, the web contents gets `ipc-message` or `ipc-message-sync` before them.
+  const emit=(channel,event,sync,...args)=>{if(role==='main')event.sender?.emit(sync?'ipc-message-sync':'ipc-message',event,channel,...args);for(const target of[event.sender?._ipc,emitter])if(target?.listenerCount(channel)>0)target.emit(channel,event,...args);};
   const report=error=>(hooks.report??console.error)(error);
   // Events, invoke handlers and replies of one peer keep their send order, as they do over one Electron IPC channel.
   const drain=()=>{for(const task of queue.splice(0)){try{task();}catch(error){report(error);}}};
@@ -80,8 +81,8 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   internal.__omappBridgeReceive=(sender,kind,id,extra,text,buffers)=>{
     const value=()=>decode(text,buffers,sender);
     if(kind==='reply'){const done=()=>settle(sender,id,extra==='error',value);if(queue.length)enqueue(done);else done();return null;}
-    if(kind==='event'){if(emitter)enqueue(()=>emit(extra,event(sender),...value()));return null;}
-    if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
+    if(kind==='event'){if(emitter)enqueue(()=>emit(extra,event(sender),false,...value()));return null;}
+    if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,true,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
     if(kind==='expose'){if(extra!=null)return extra in globalThis;internal.__omappSyncBridge();return null;}
     if(kind==='release'){for(const id of value()){const entry=functions.get(id);if(entry?.recipient===sender&&!entry.persistent&&--entry.count<=0)functions.delete(id);}return null;}
     if(kind==='dom'){

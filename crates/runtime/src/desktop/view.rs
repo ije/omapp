@@ -7,7 +7,7 @@ use crate::render::{
   paint,
 };
 use crate::style;
-use anyhow::{Context as _, Result, ensure};
+use anyhow::Context as _;
 use renderer::{
   App, Event, Pixels, Point, Rect, Utf16Selection, Window, WindowId, point, px, size,
 };
