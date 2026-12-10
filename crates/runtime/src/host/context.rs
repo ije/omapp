@@ -1353,7 +1353,7 @@ mod tests {
     let page = JsContext::new(api.clone(), host, Role::Renderer(1)).unwrap();
     preload
             .eval(
-                "__omapp.contextBridge.exposeInMainWorld('api',{text:'a\\ud83d',echo:value=>value+'\\udc00'})",
+                "__omapp.contextBridge.exposeInMainWorld('api',{text:'a\\ud83d',echo:value=>value+'\\udc00',nested:{list:[1]},bytes:new Uint8Array(1)})",
                 "test",
             )
             .unwrap();
@@ -1364,6 +1364,13 @@ mod tests {
         .unwrap(),
       r#"["a\ud83d","b\udc00"]"#,
       "Lone surrogates cross the bridge"
+    );
+    assert_eq!(
+      page
+        .eval("[Object.isFrozen(api), Object.isFrozen(api.echo), Object.isFrozen(api.nested.list), Object.isFrozen(api.bytes), (api.extra = 1, api.extra)].join()", "test")
+        .unwrap(),
+      "true,true,true,false,",
+      "Exposed values are frozen as in Electron"
     );
     page.eval(
             "globalThis.items=[];Object.defineProperty(items,0,{get:()=>new Uint8Array(1<<16).fill(7)});Object.defineProperty(items,1,{get:()=>new Uint8Array(4)})",

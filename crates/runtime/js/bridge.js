@@ -102,12 +102,14 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   internal.__omappBridgeClosed=source=>{for(const[id,request]of pending)if(request.recipient===source){pending.delete(id);request.reject(new Error('Bridge target closed'));}for(const[id,capability]of functions)if(capability.recipient===source&&!capability.persistent)functions.delete(id);};
   let preloadExports,preloadReady;
   internal.__omappImportPreload=()=>preloadExports??(preloadExports=new Promise(resolve=>{preloadReady=resolve;}));
+  // As in Electron, an exposed API is frozen deeply, but typed arrays stay writable.
+  const freeze=(value,seen=new Set())=>{if(value===null||(typeof value!=='object'&&typeof value!=='function')||ArrayBuffer.isView(value)||seen.has(value))return value;seen.add(value);for(const key of Object.keys(value))freeze(value[key],seen);return Object.freeze(value);};
   internal.__omappSyncBridge=()=>{
     if(typeof role!=='object'||!('renderer'in role))return;
     const source='preload:'+role.renderer;
     for(const[name,[text,buffers]]of Object.entries(call('bridge.exposures'))){
       if(name==='__omappPreload'){if(!preloadExports||preloadReady){preloadExports=decode(text,buffers,source);preloadReady?.(preloadExports);preloadReady=undefined;}continue;}
-      if(!Object.hasOwn(globalThis,name))Object.defineProperty(globalThis,name,{value:decode(text,buffers,source),configurable:true});
+      if(!Object.hasOwn(globalThis,name))Object.defineProperty(globalThis,name,{value:freeze(decode(text,buffers,source)),configurable:true});
     }
   };
   const preload=typeof role==='object'&&'preload'in role,page='renderer:'+role?.preload;
