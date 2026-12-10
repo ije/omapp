@@ -466,7 +466,7 @@ fn commonjs_require_runtime_semantics() {
     fs::write(package.join("lib/main.js"), r#"
             const result = [];
             try { require('does-not-exist'); } catch (error) { result.push(error.code); }
-            try { require('vm'); } catch (error) { result.push(error.code); }
+            try { require('repl'); } catch (error) { result.push(error.code); }
             const name = 'pa' + 'th';
             result.push(typeof require(name).join, typeof require('events'), require('events') === require('events').EventEmitter, typeof require('assert'), require('fs') === require('node:fs'));
             Object.defineProperty(require('fs'), Symbol.for('patched'), { value: 1 });

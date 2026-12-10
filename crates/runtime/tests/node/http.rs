@@ -679,3 +679,20 @@ fn streamed_responses_with_content_length_end_with_no_error() {
     "#,
   );
 }
+
+#[test]
+fn vm_runs_code_in_contexts_like_node() {
+  run(
+    r#"
+        const {assert}=__omapp,vm=__omapp.module.createRequire()('vm');
+        const sandbox={x:2,list:[]};vm.createContext(sandbox);
+        const r=[vm.runInContext('var y=x*21; list.push(typeof require); z=1; y',sandbox),sandbox.y,sandbox.z,sandbox.list.join(),vm.isContext(sandbox),vm.isContext({})];
+        r.push(vm.runInNewContext('a+b',{a:1,b:2}),vm.runInThisContext('typeof require'),new vm.Script('x+1').runInContext(sandbox),new vm.Script('this.q=5;q',{filename:'s.js'}).runInNewContext({}));
+        r.push(vm.compileFunction('return a+b+c',['a','b'],{contextExtensions:[{c:10}]})(1,2),vm.compileFunction('return x',[],{parsingContext:sandbox})());
+        let e;try{vm.runInContext('throw new TypeError("t")',sandbox)}catch(error){e=[error instanceof TypeError,error.name,error.message]}r.push(e.join('/'));
+        try{vm.runInContext('1',{})}catch(error){r.push(error.code)}
+        try{vm.isContext(1)}catch(error){r.push(error.code)}
+        assert.strictEqual(r.join('|'),'42|42|1|undefined|true|false|3|undefined|3|5|13|2|false/TypeError/t|ERR_INVALID_ARG_TYPE|ERR_INVALID_ARG_TYPE');
+    "#,
+  );
+}

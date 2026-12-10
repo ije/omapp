@@ -1437,6 +1437,44 @@
     });
   };
   const perf_hooks = { performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList, createHistogram: () => new RecordableHistogram(), monitorEventLoopDelay };
+  // A context is a bare global of this VM, as for ShadowRealm. Its globals and the properties of the sandbox are copied both ways around each run.
+  const vm = once(() => {
+    const contexts = new WeakMap(), named = options => typeof options === 'string' ? options : options?.filename;
+    const source = (code, options) => { const filename = named(options); return filename ? `${code}\n//# sourceURL=${filename}` : String(code); };
+    const objectArg = (name, value) => { if (typeof value !== 'object' || value === null) throw invalid(name, 'object', value); };
+    const createContext = (sandbox = {}) => {
+      objectArg('contextObject', sandbox);
+      if (contexts.has(sandbox)) return sandbox;
+      if (disabled.has('jsExecute')) throw Object.assign(new Error('vm contexts need the jsExecute feature. Add "jsExecute" to "features" in package.json'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
+      const run = call('web.realm', moduleLoader), global = run('globalThis');
+      contexts.set(sandbox, { run, global, own: new Set(Object.getOwnPropertyNames(global)) });
+      return sandbox;
+    };
+    const enter = (context, work) => {
+      const realm = contexts.get(context);
+      if (!realm) throw invalid('contextifiedObject', 'vm.Context', context);
+      for (const key of Object.keys(context)) realm.global[key] = context[key];
+      try { return work(realm); } finally { for (const key of Object.getOwnPropertyNames(realm.global)) if (!realm.own.has(key) || Object.hasOwn(context, key)) context[key] = realm.global[key]; }
+    };
+    const runInContext = (code, context, options) => enter(context, realm => realm.run(source(code, options)));
+    const runInThisContext = (code, options) => (0, eval)(source(code, options));
+    const runInNewContext = (code, sandbox, options) => runInContext(code, createContext(sandbox), options);
+    class Script {
+      #code;
+      constructor(code, options) { this.#code = source(code, options); this.cachedDataRejected = false; }
+      runInThisContext() { return (0, eval)(this.#code); }
+      runInContext(context) { return enter(context, realm => realm.run(this.#code)); }
+      runInNewContext(sandbox) { return this.runInContext(createContext(sandbox)); }
+      createCachedData() { return node.Buffer.alloc(0); }
+    }
+    const compileFunction = (code, params = [], { parsingContext, contextExtensions = [], filename } = {}) => {
+      const text = `(function(){${contextExtensions.map((_, i) => `with(arguments[${i}])`).join('')}return function(${params.join(',')}) {\n${code}\n}})`;
+      const make = compiled => compiled.apply(undefined, contextExtensions);
+      return parsingContext ? enter(parsingContext, realm => make(realm.run(source(text, filename)))) : make((0, eval)(source(text, filename)));
+    };
+    const isContext = value => { objectArg('object', value); return contexts.has(value); };
+    return { Script, createContext, isContext, runInContext, runInNewContext, runInThisContext, compileFunction, constants: { USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('USE_MAIN_CONTEXT_DEFAULT_LOADER'), DONT_CONTEXTIFY: Symbol('DONT_CONTEXTIFY') } };
+  });
   const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource));
   const crypto = once(() => ({ ...internal.__omappNodeCrypto, ...io().crypto }));
   const lazy = (target, key, get) => Object.defineProperty(target, key, { get, enumerable: true, configurable: true });
@@ -1451,6 +1489,7 @@
   modules.tty = node.tty;
   for (const [key, get] of [['zlib', () => io().zlib], ['readline', () => io().readline], ['crypto', crypto], ['child_process', () => childProcess().api], ['net', () => netModule().api], ['http', () => http().http], ['https', () => http().https]]) lazy(modules, key, get);
   Object.assign(modules, { worker_threads: workers.api, perf_hooks, timers: timerModule });
+  lazy(modules, 'vm', vm);
   lazy(modules, 'sqlite', sqlite);
   lazy(modules, 'ffi', ffi);
   lazy(modules, 'constants', once(() => Object.assign({}, os.constants.errno, os.constants.priority, os.constants.signals, fs.constants, crypto().constants)));

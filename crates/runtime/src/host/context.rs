@@ -1093,6 +1093,21 @@ mod tests {
   }
 
   #[test]
+  fn vm_contexts_need_js_execute() {
+    let host = page_host(1, "<body></body>");
+    host
+      .borrow_mut()
+      .update_app(|app| app.features = crate::bundle::Features::NONE);
+    let main = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Main).unwrap();
+    assert_eq!(
+      main
+        .eval("let code; try { __omapp.vm.createContext({}); } catch (error) { code = error.code; } [code, typeof ShadowRealm].join()", "test")
+        .unwrap(),
+      "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM,undefined"
+    );
+  }
+
+  #[test]
   fn runaway_page_scripts_stop_but_main_keeps_running() {
     let api = JavaScriptCore::load().unwrap();
     // The stop list is global, so this page has an id no other test uses.
