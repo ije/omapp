@@ -216,6 +216,10 @@ fn parser_raw_text_tables_and_document_structure() {
         const drawing = new DOMParser().parseFromString('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><clipPath id="c"/><circle r="1"/></svg>', 'image/svg+xml');
         check('DOMParser SVG', () => drawing.documentElement.localName === 'svg' && drawing.documentElement.namespaceURI === 'http://www.w3.org/2000/svg' && drawing.querySelector('clipPath').nextSibling.getAttribute('r') === '1' && drawing.documentElement.getAttribute('viewBox') === '0 0 2 2');
         check('navigator', () => navigator.vendor === '' && navigator.appName === 'Netscape' && navigator.webdriver === false && navigator.appVersion === navigator.userAgent.slice(8));
+        const plain = document.createElement('div'), circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        check('properties of their classes', () => ['name', 'type', 'placeholder', 'disabled', 'readOnly', 'multiple', 'required', 'noValidate', 'formNoValidate'].every(name => !(name in plain)) && 'inert' in plain && 'hidden' in plain && !('title' in circle) && !('hidden' in circle) && 'autofocus' in circle && 'slot' in circle);
+        const input = document.createElement('input'); input.placeholder = 'p'; input.disabled = input.required = input.readOnly = true;
+        check('reflected control properties', () => input.getAttribute('placeholder') === 'p' && input.hasAttribute('disabled') && input.hasAttribute('readonly') && input.required && document.createElement('select').multiple === false && document.createElement('ol').type === '' && 'noValidate' in document.createElement('form') && 'name' in document.createElement('img'));
         const svg = document.createElement('div'); svg.innerHTML = '<svg viewbox="0 0 1 1"><lineargradient id="g"/><foreignObject><p>x</p></foreignObject></svg>';
         check('svg case', () => svg.querySelector('linearGradient')?.id === 'g' && svg.firstChild.getAttribute('viewBox') === '0 0 1 1' && svg.querySelector('foreignObject p') !== null);
         "#,

@@ -354,6 +354,15 @@ for (const tag of ['a', 'area', 'link'])
   define('input', 'size=20', long(1));
   define('textarea', 'rows=2 cols=20', long(1));
   define('textarea', 'placeholder wrap autocomplete', string);
+  define('input', 'placeholder', string);
+  define('a embed iframe img object slot details', 'name', string);
+  define('embed object ol ul li style', 'type', string);
+  define('button fieldset input link optgroup option select textarea', 'disabled', boolean);
+  define('input textarea', 'readOnly', boolean);
+  define('input select', 'multiple', boolean);
+  define('input select textarea', 'required', boolean);
+  define('form', 'noValidate', boolean);
+  define('button input', 'formNoValidate', boolean);
   define('td th', 'colSpan=1', span(1, 1000));
   define('td th', 'rowSpan=1', span(0, 65534));
   define('td th', 'headers scope abbr', string);

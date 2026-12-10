@@ -875,8 +875,13 @@ for (const name of ['x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x
       };
     }
   });
-for (const attr of ['title', 'name', 'type', 'placeholder', 'dir', 'lang', 'slot'])
-  Object.defineProperty(Element.prototype, attr, {
+for (const [attr, Type] of [
+  ['slot', Element],
+  ['title', HTMLElement],
+  ['lang', HTMLElement]
+])
+  Object.defineProperty(Type.prototype, attr, {
+    configurable: true,
     get() {
       return this.getAttribute(attr) ?? '';
     },
@@ -941,23 +946,19 @@ for (const name of [
     }
   });
 }
-for (const attr of [
-  'hidden',
-  'disabled',
-  'readOnly',
-  'multiple',
-  'autofocus',
-  'required',
-  'noValidate',
-  'formNoValidate',
-  'inert'
+for (const [attr, Type] of [
+  ['hidden', HTMLElement],
+  ['inert', HTMLElement],
+  ['autofocus', HTMLElement],
+  ['autofocus', SVGElement]
 ])
-  Object.defineProperty(Element.prototype, attr, {
+  Object.defineProperty(Type.prototype, attr, {
+    configurable: true,
     get() {
-      return this.hasAttribute(attr.toLowerCase());
+      return this.hasAttribute(attr);
     },
     set(value) {
-      this.toggleAttribute(attr.toLowerCase(), !!value);
+      this.toggleAttribute(attr, !!value);
     }
   });
 class HTMLSlotElement extends HTMLElement {
