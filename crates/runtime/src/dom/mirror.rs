@@ -9,6 +9,8 @@ pub struct LayoutMirror {
   capacity: usize,
   // The layout sizes of transformed boxes, whose slots hold their bounds.
   sizes: rustc_hash::FxHashMap<usize, [f32; 2]>,
+  // Counts the changes of the rectangles and of the transformed marks, for the caches of hit tests.
+  generation: u64,
 }
 
 // The float buffer that pages share, addressed by word.
@@ -172,6 +174,7 @@ impl LayoutMirror {
     }
     self.memory = Some(Arc::new(memory));
     self.capacity = capacity;
+    self.generation += 1;
   }
 
   #[cfg(test)]
@@ -184,7 +187,12 @@ impl LayoutMirror {
       .then(|| unsafe { &*self.slot(*id).cast::<[f32; 4]>() })
   }
 
+  pub(crate) fn generation(&self) -> u64 {
+    self.generation
+  }
+
   pub(crate) fn get_mut(&mut self, id: &usize) -> Option<&mut [f32; 4]> {
+    self.generation += 1;
     (*id < self.capacity && unsafe { *self.flags(*id) } & MIRROR_BOUNDS != 0)
       .then(|| unsafe { &mut *self.slot(*id).cast::<[f32; 4]>() })
   }
@@ -197,6 +205,7 @@ impl LayoutMirror {
       if *flags & MIRROR_BOUNDS == 0 || *slot != rect {
         let changes = self.changes();
         *changes = (*changes + 1.) % 16_777_216.;
+        self.generation += 1;
       }
       *slot = rect;
       *flags |= MIRROR_BOUNDS;
@@ -208,7 +217,9 @@ impl LayoutMirror {
     if id < self.capacity {
       unsafe {
         let flags = self.flags(id);
-        *flags = *flags & !MIRROR_TRANSFORMED | if on { MIRROR_TRANSFORMED } else { 0 };
+        let next = *flags & !MIRROR_TRANSFORMED | if on { MIRROR_TRANSFORMED } else { 0 };
+        self.generation += u64::from(*flags != next);
+        *flags = next;
       }
     }
     if !on && !self.sizes.is_empty() {
@@ -245,6 +256,7 @@ impl LayoutMirror {
   }
 
   pub(crate) fn remove(&mut self, id: &usize) {
+    self.generation += 1;
     if !self.sizes.is_empty() {
       self.sizes.remove(id);
     }

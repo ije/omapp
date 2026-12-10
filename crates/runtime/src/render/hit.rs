@@ -132,6 +132,56 @@ pub(crate) fn hit_test(
   // make. The last field is the matrix from the box to the window, once read.
   let mut path: Vec<Around> = Vec::new();
   let inside = |clip: [f32; 4]| x >= clip[0] && x < clip[2] && y >= clip[1] && y < clip[3];
+  // A box hits only in its rectangle of the mirror unless it is transformed, so a subtree whose rectangles don't hold
+  // the point has no hit. A caret takes text far from the point, so it visits all.
+  let mirror = &state.geometry.mirror;
+  let key = (
+    mirror.generation(),
+    doc.nodes.tree(),
+    std::rc::Rc::as_ptr(&computed.children) as usize,
+  );
+  let mut ink = state.geometry.ink.borrow_mut();
+  if mode != Hit::Caret && ink.0 != key {
+    ink.0 = key;
+    let none = [
+      f32::INFINITY,
+      f32::INFINITY,
+      f32::NEG_INFINITY,
+      f32::NEG_INFINITY,
+    ];
+    ink.1.clear();
+    ink.1.resize(doc.nodes.len(), none);
+    let mut order = vec![(0, usize::MAX)];
+    let mut at = 0;
+    while let Some(&(id, _)) = order.get(at) {
+      order.extend((computed.flat_children(doc, id).iter()).map(|&child| (child, id)));
+      at += 1;
+    }
+    let rects = &mut ink.1;
+    for &(id, parent) in order.iter().rev() {
+      let [left, top, right, bottom] = &mut rects[id];
+      if mirror.is_transformed(id) {
+        [*left, *top, *right, *bottom] = [
+          f32::NEG_INFINITY,
+          f32::NEG_INFINITY,
+          f32::INFINITY,
+          f32::INFINITY,
+        ];
+      } else if let Some(&[x, y, width, height]) = mirror.get(&id)
+        && width > 0.
+        && height > 0.
+      {
+        (*left, *top) = (left.min(x), top.min(y));
+        (*right, *bottom) = (right.max(x + width), bottom.max(y + height));
+      }
+      let own = rects[id];
+      if let Some([left, top, right, bottom]) = rects.get_mut(parent) {
+        (*left, *top) = (left.min(own[0]), top.min(own[1]));
+        (*right, *bottom) = (right.max(own[2]), bottom.max(own[3]));
+      }
+    }
+  }
+  let ink = (mode != Hit::Caret).then_some(&ink.1);
   while let Some(Pending {
     id,
     mut clip,
@@ -143,6 +193,11 @@ pub(crate) fn hit_test(
   {
     if hit {
       hits.push(id);
+      continue;
+    }
+    if let Some(&[left, top, right, bottom]) = ink.and_then(|ink| ink.get(id))
+      && !(x >= left && x <= right && y >= top && y <= bottom)
+    {
       continue;
     }
     // The last frame marked each subtree with an out-of-flow box uncullable.
@@ -688,4 +743,160 @@ fn local_point(
       ],
     )
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Hit, hit_test};
+  use crate::dom::Document;
+  use crate::render::PageState;
+
+  const VIEWPORT: [f32; 2] = [800., 600.];
+
+  // A page with boxes from `rects` by id attribute. Other boxes get no rectangle.
+  fn page(html: &str, rects: &[(&str, [f32; 4])]) -> (Document, PageState) {
+    let mut doc = Document::parse(html);
+    let mut state = PageState::default();
+    state.restyle(&mut doc, VIEWPORT);
+    for (id, node) in doc.nodes.iter().enumerate() {
+      if let Some(&(_, rect)) =
+        (node.attrs.get("id")).and_then(|name| rects.iter().find(|(other, _)| other == name))
+      {
+        state.geometry.mirror.insert(id, rect);
+      } else if matches!(node.tag.as_str(), "html" | "body") {
+        state
+          .geometry
+          .mirror
+          .insert(id, [0., 0., VIEWPORT[0], VIEWPORT[1]]);
+      }
+    }
+    (doc, state)
+  }
+
+  fn first(doc: &mut Document, state: &mut PageState, at: [f32; 2]) -> Option<String> {
+    let computed = state.restyle(doc, VIEWPORT);
+    let hits = hit_test(doc, state, &computed, VIEWPORT, at, Hit::First);
+    hits.first().map(|&id| {
+      let node = &doc.nodes[id];
+      node
+        .attrs
+        .get("id")
+        .cloned()
+        .unwrap_or_else(|| node.tag.clone())
+    })
+  }
+
+  #[test]
+  fn hits_boxes_outside_their_parents() {
+    let (mut doc, mut state) = page(
+      "<body><div id=a style='height:20px'><p id=b></p></div>\
+       <div id=c style='position:relative'><i id=d style='position:absolute'></i></div>\
+       <div id=e><b id=f style='transform:translateX(300px)'></b></div></body>",
+      &[
+        ("a", [0., 0., 100., 20.]),
+        ("b", [0., 0., 100., 200.]),
+        ("c", [0., 300., 100., 50.]),
+        ("d", [500., 500., 50., 50.]),
+        ("e", [0., 400., 100., 50.]),
+        ("f", [300., 400., 50., 50.]),
+      ],
+    );
+    let f = doc.nodes.iter().position(|node| node.tag == "b").unwrap();
+    state.geometry.mirror.transformed(f, true);
+    let mut hit = |at| first(&mut doc, &mut state, at);
+    assert_eq!(hit([50., 150.]).as_deref(), Some("b"));
+    assert_eq!(hit([520., 520.]).as_deref(), Some("d"));
+    assert_eq!(hit([320., 420.]).as_deref(), Some("f"));
+    assert_eq!(hit([50., 320.]).as_deref(), Some("c"));
+    assert_eq!(hit([700., 100.]).as_deref(), Some("body"));
+  }
+
+  #[test]
+  fn hits_a_box_where_it_moved_since_the_last_hit() {
+    let (mut doc, mut state) = page(
+      "<body><div id=a><p id=b></p></div><div id=c></div></body>",
+      &[
+        ("a", [0., 0., 100., 20.]),
+        ("b", [0., 0., 100., 20.]),
+        ("c", [0., 20., 100., 20.]),
+      ],
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [50., 300.]).as_deref(),
+      Some("body")
+    );
+    let b = doc.nodes.iter().position(|node| node.tag == "p").unwrap();
+    state.geometry.mirror.insert(b, [0., 290., 100., 20.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [50., 300.]).as_deref(),
+      Some("b")
+    );
+    state.geometry.mirror.get_mut(&b).unwrap()[0] = 200.;
+    assert_eq!(
+      first(&mut doc, &mut state, [250., 300.]).as_deref(),
+      Some("b")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [50., 300.]).as_deref(),
+      Some("body")
+    );
+  }
+
+  // cargo test -p omapp-runtime --release --lib render::hit -- --ignored --nocapture hover_on_a_long_page
+  #[test]
+  #[ignore = "benchmark"]
+  fn hover_on_a_long_page() {
+    let rows = 2500;
+    let html = format!(
+      "<body>{}</body>",
+      "<div><p><span>a</span><span>b</span></p></div>".repeat(rows)
+    );
+    let mut doc = Document::parse(&html);
+    let mut state = PageState::default();
+    let computed = state.restyle(&mut doc, VIEWPORT);
+    let (mut row, mut x) = (0., 0.);
+    for (id, node) in doc.nodes.iter().enumerate() {
+      let rect = match node.tag.as_str() {
+        "html" | "body" => [0., 0., VIEWPORT[0], rows as f32 * 40.],
+        "div" => {
+          row += 1.;
+          x = 0.;
+          [0., row * 40. - 40., VIEWPORT[0], 40.]
+        }
+        "p" => [0., row * 40. - 40., VIEWPORT[0], 20.],
+        "span" => {
+          x += 100.;
+          [x - 100., row * 40. - 40., 100., 20.]
+        }
+        _ => [x - 100., row * 40. - 40., 100., 20.],
+      };
+      state.geometry.mirror.insert(id, rect);
+    }
+    println!("{} nodes", doc.nodes.len());
+    let points: Vec<[f32; 2]> = (0..1000)
+      .map(|n| [(n * 37 % 800) as f32, (n * 53 % 600) as f32])
+      .collect();
+    let mut found = 0;
+    let start = std::time::Instant::now();
+    found += hit_test(&doc, &state, &computed, VIEWPORT, points[0], Hit::First).len();
+    let cold = start.elapsed();
+    let start = std::time::Instant::now();
+    for &at in &points {
+      found += hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::First).len();
+    }
+    let warm = start.elapsed() / points.len() as u32;
+    let start = std::time::Instant::now();
+    for &at in &points[..100] {
+      state
+        .geometry
+        .mirror
+        .insert(1, [0., 0., VIEWPORT[0], rows as f32 * 40.]);
+      state.geometry.mirror.get_mut(&1);
+      found += hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::First).len();
+    }
+    let changed = start.elapsed() / 100;
+    println!(
+      "first {cold:?}, each hover {warm:?}, each hover after a mirror change {changed:?}, {found} hits"
+    );
+  }
 }
