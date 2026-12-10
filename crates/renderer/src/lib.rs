@@ -28,6 +28,8 @@ pub(crate) use gpu::scene::Scene;
 pub use gpu::scene::{Backdrop, BlendMode, ColorMatrix, Glass, PaintEffect, Space};
 pub use gpu::scene::{Planes, RenderImage, Surface};
 pub use input::*;
+#[cfg(windows)]
+pub use platform::system_theme;
 pub use platform::{
   CARET_BLINK, Timer, WindowChange, WindowControl, WindowId, WindowOptions, WindowState, activate,
   before_exit, control_size, native, post_main, post_main_after, prewarm, quit, sync_main,

@@ -8,9 +8,9 @@ pub use macos::{WindowControl, control_size};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::WindowControl;
-#[cfg(target_os = "windows")]
 pub(crate) use windows::*;
+#[cfg(target_os = "windows")]
+pub use windows::{WindowControl, system_theme};
 
 #[cfg(target_os = "linux")]
 mod linux;

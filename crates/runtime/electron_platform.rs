@@ -16,7 +16,6 @@ enum Behavior {
   One,
   ResizeOnly,
   EmptyImage,
-  Defaults,
   EmptySession,
   NoInstance,
   NoEvent,
@@ -119,8 +118,8 @@ const OPERATIONS: &[Group] = operations! {
     "close" => "notification.close", Native, Guarded, Guarded;
   }
   "nativeTheme" {
-    "themeSource" => "theme.set", Native, Defaults, Native;
-    "shouldUseDarkColors shouldUseHighContrastColors shouldUseDarkColorsForSystemIntegratedUI shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency shouldDifferentiateWithoutColor" => "theme.get", Native, Defaults, Native;
+    "themeSource" => "theme.set", Native, Native, Native;
+    "shouldUseDarkColors shouldUseHighContrastColors shouldUseDarkColorsForSystemIntegratedUI shouldUseInvertedColorScheme inForcedColorsMode prefersReducedTransparency shouldDifferentiateWithoutColor" => "theme.get", Native, Native, Native;
   }
   "Menu" {
     "setApplicationMenu" => "menu.set", Native, Local, Local;
@@ -356,7 +355,6 @@ mod tests {
         One => "Returns 1",
         ResizeOnly => "Same position only",
         EmptyImage => "Empty image",
-        Defaults => "Local theme defaults",
         EmptySession => "Empty until first view¹",
         NoInstance => "No tray instance",
         NoEvent => "Event does not fire",

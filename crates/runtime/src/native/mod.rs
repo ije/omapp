@@ -42,10 +42,21 @@ pub(crate) fn theme_state() -> u32 {
   #[cfg(target_os = "linux")]
   let state = linux::theme_state();
   #[cfg(windows)]
-  let state = 0;
+  let state = {
+    let system = renderer::system_theme();
+    match THEME_SOURCE.load(std::sync::atomic::Ordering::Relaxed) {
+      1 => system & !1,
+      2 => system | 1,
+      _ => system,
+    }
+  };
   let emulated = devtools::EMULATED.load(std::sync::atomic::Ordering::Relaxed);
   state & !(emulated >> 32) as u32 | emulated as u32
 }
+
+// `system`, `light` or `dark`.
+#[cfg(windows)]
+static THEME_SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// The patterns of dates, times and months, the names of the halves of the day and of the months, one on each line.
 pub(crate) fn date_patterns() -> String {
@@ -424,6 +435,41 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     #[cfg(target_os = "linux")]
     if let Some(value) = linux::call(operation, arguments)? {
       return Ok(value);
+    }
+    #[cfg(windows)]
+    {
+      use std::sync::atomic::{AtomicU32, Ordering};
+      const SOURCES: [&str; 3] = ["system", "light", "dark"];
+      // The theme that `poll` reported last. An event comes for each change after the first poll.
+      static SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
+      match operation {
+        "poll" => {
+          let state = theme_state();
+          let seen = SEEN.swap(state, Ordering::Relaxed);
+          return Ok(match seen != u32::MAX && seen != state {
+            true => serde_json::json!([{"type": "theme"}]),
+            false => serde_json::json!([]),
+          });
+        }
+        "theme.get" => {
+          let state = theme_state();
+          let dark = state & 1 != 0;
+          return Ok(serde_json::json!({
+            "themeSource": SOURCES[usize::from(THEME_SOURCE.load(Ordering::Relaxed))],
+            "shouldUseDarkColors": dark, "shouldUseHighContrastColors": false,
+            "shouldUseDarkColorsForSystemIntegratedUI": dark, "shouldUseInvertedColorScheme": false,
+            "inForcedColorsMode": false, "prefersReducedTransparency": false, "shouldDifferentiateWithoutColor": false,
+          }));
+        }
+        "theme.set" => {
+          let source = SOURCES
+            .iter()
+            .position(|source| Some(*source) == arguments.as_str());
+          THEME_SOURCE.store(source.unwrap_or(0) as u8, Ordering::Relaxed);
+          return Ok(Value::Null);
+        }
+        _ => {}
+      }
     }
     bail!("Unknown native operation: {operation}");
   }

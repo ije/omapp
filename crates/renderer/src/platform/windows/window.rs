@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
   Arc, Mutex,
-  atomic::{AtomicBool, AtomicU16, Ordering},
+  atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
 };
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -252,7 +252,7 @@ impl Window {
       }
       polite(hwnd, true);
       DragAcceptFiles(hwnd, true);
-      follow_theme(hwnd);
+      follow_theme(hwnd, system_theme());
       let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
       let bounds = options.bounds.scale(monitor_scale(primary));
       let [left, top, right, bottom] = match options.outer_size {
@@ -568,20 +568,39 @@ fn polite(hwnd: HWND, on: bool) {
   }
 }
 
-fn follow_theme(hwnd: HWND) {
+// The system theme, as `theme_state` of the runtime: 1 is dark. `u32::MAX` until it is read.
+static THEME: AtomicU32 = AtomicU32::new(u32::MAX);
+
+pub fn system_theme() -> u32 {
+  match THEME.load(Ordering::Relaxed) {
+    u32::MAX => read_theme(),
+    theme => theme,
+  }
+}
+
+fn read_theme() -> u32 {
   let (mut light, mut size) = (1u32, 4u32);
-  // SAFETY: the value is a DWORD read into a local, and the attribute is a BOOL.
-  unsafe {
-    let read = RegGetValueW(
+  // SAFETY: the value is a DWORD read into a local.
+  let read = unsafe {
+    RegGetValueW(
       HKEY_CURRENT_USER,
       w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-      w!("OmappUseLightTheme"),
+      w!("AppsUseLightTheme"),
       RRF_RT_REG_DWORD,
       None,
       Some((&raw mut light).cast()),
       Some(&mut size),
-    );
-    let dark = BOOL::from(read == ERROR_SUCCESS && light == 0);
+    )
+  };
+  let theme = u32::from(read == ERROR_SUCCESS && light == 0);
+  THEME.store(theme, Ordering::Relaxed);
+  theme
+}
+
+fn follow_theme(hwnd: HWND, theme: u32) {
+  let dark = BOOL::from(theme & 1 != 0);
+  // SAFETY: the attribute is a BOOL.
+  unsafe {
     let _ = DwmSetWindowAttribute(
       hwnd,
       DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -1426,8 +1445,13 @@ impl Shared {
         WM_SETTINGCHANGE => {
           let area = PCWSTR(lparam.0 as *const u16);
           if !area.is_null() && area.as_wide() == w!("ImmersiveColorSet").as_wide() {
-            follow_theme(hwnd);
+            follow_theme(hwnd, read_theme());
             events().appearance_changed(callbacks);
+            // Wakes main, which sends the new theme to pages and to `nativeTheme`.
+            crate::platform::native::window_event(
+              callbacks.id,
+              crate::platform::native::WindowEvent::Changed,
+            );
           }
           None
         }

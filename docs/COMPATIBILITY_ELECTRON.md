@@ -86,7 +86,7 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `globalShortcut` | `unregister`, `unregisterAll` | Supported | No active registration | No active registration |
 | `globalShortcut` | `registerAll` | Supported | No effect | No effect |
 | `globalShortcut` | `register` | Supported | Returns false | Returns false |
-| `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Local theme defaults | Supported |
+| `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Supported | Supported |
 | `net` | `isOnline`, `online` | Supported | Returns true | Supported |
 | `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Event does not fire |
 | `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState`, `isOnBatteryPower` | Supported | Throws | Throws |

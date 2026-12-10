@@ -19,7 +19,7 @@ use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
 
 pub(crate) use d3d::Atlas;
 pub(crate) use window::Window;
-pub use window::WindowControl;
+pub use window::{WindowControl, system_theme};
 
 const WM_WAKE: u32 = WM_APP + 1;
 
