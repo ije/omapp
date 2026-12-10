@@ -282,7 +282,7 @@ impl ViewState {
     let mut images = HashMap::new();
     if let Some(gpu) = state.graphics.get_mut(&self.id) {
       for &id in &dom.layout.cull.canvases {
-        match gpu.image(id) {
+        match gpu.image(id, 0) {
           Ok(Some(image)) => {
             images.insert(id, image);
           }

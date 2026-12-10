@@ -79,7 +79,7 @@ struct Library {
     *mut c_void,
     Alloc,
   ) -> bool,
-  image: unsafe extern "C" fn(*mut c_void, usize, *mut [u32; 2], *mut c_void, Alloc) -> i32,
+  image: unsafe extern "C" fn(*mut c_void, usize, *mut [u32; 2], *mut c_void, Alloc, u32) -> i32,
   presented: unsafe extern "C" fn(*const c_void) -> bool,
   allocated: unsafe extern "C" fn(*mut c_void) -> u64,
 }
@@ -177,7 +177,8 @@ impl Gpu {
       .is_some_and(|(raw, library)| unsafe { (library.presented)(raw.as_ptr()) })
   }
 
-  pub fn image(&mut self, node: usize) -> Result<Option<Arc<renderer::RenderImage>>> {
+  /// `wait` is the time in ms to wait for a frame that is on its way to the CPU.
+  pub fn image(&mut self, node: usize, wait: u32) -> Result<Option<Arc<renderer::RenderImage>>> {
     let Some((raw, library)) = self.raw else {
       return Ok(None);
     };
@@ -198,6 +199,7 @@ impl Gpu {
         &mut size,
         (&raw mut output).cast(),
         alloc,
+        wait,
       )
     };
     match status {

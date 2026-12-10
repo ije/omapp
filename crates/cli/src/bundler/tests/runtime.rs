@@ -867,7 +867,7 @@ fn three_webgpu_renders_a_cube() {
           .graphics
           .get_mut(&1)
           .unwrap()
-          .image(node)
+          .image(node, 0)
           .unwrap();
         if let Some(image) = image.filter(|image| Some(std::sync::Arc::as_ptr(image).cast()) != old)
         {

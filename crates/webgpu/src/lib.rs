@@ -10,7 +10,7 @@ use std::{
   collections::{HashMap, HashSet},
   ffi::c_void,
   sync::{
-    Arc, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock,
     atomic::{AtomicU8, AtomicUsize, Ordering},
     mpsc::Sender,
   },
@@ -115,7 +115,8 @@ pub unsafe extern "C" fn omapp_webgpu_call(
 }
 
 /// Returns 0 when the canvas has no image, 1 when its last image is current, 2 after writing a new
-/// BGRA frame of `size`, and -1 after writing an error message.
+/// BGRA frame of `size`, and -1 after writing an error message. While a frame is on its way to the CPU,
+/// it waits up to `wait` ms for it, and an error ends a wait that times out.
 ///
 /// # Safety
 /// `gpu` comes from `omapp_webgpu_new`, and `size` is writable.
@@ -126,9 +127,34 @@ pub unsafe extern "C" fn omapp_webgpu_image(
   size: *mut [u32; 2],
   out: *mut c_void,
   alloc: Alloc,
+  wait: u32,
 ) -> i32 {
   let gpu = unsafe { &mut *gpu.cast::<Gpu>() };
-  match gpu.image(node, unsafe { &mut *size }, out, alloc) {
+  let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait.into());
+  let result = loop {
+    let done = gpu.done.clone();
+    let seen = *done.readbacks.0.lock().unwrap();
+    let result = gpu.image(node, unsafe { &mut *size }, out, alloc);
+    let reading = gpu.canvases.get(&node).is_some_and(|canvas| {
+      (canvas.readbacks.iter()).any(|(_, state, _)| state.load(Ordering::Acquire) == PENDING)
+    });
+    if wait == 0 || !matches!(result, Ok(None | Some(false))) || !reading {
+      break result;
+    }
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let timeout = (done.readbacks.1)
+      .wait_timeout_while(done.readbacks.0.lock().unwrap(), left, |count| {
+        *count == seen
+      })
+      .unwrap()
+      .1;
+    if timeout.timed_out() {
+      break Err(anyhow::anyhow!(
+        "The WebGPU canvas frame did not reach the CPU in {wait} ms"
+      ));
+    }
+  };
+  match result {
     Ok(None) => 0,
     Ok(Some(false)) => 1,
     Ok(Some(true)) => 2,
@@ -210,6 +236,8 @@ struct Done {
   // Held while the poll thread polls. A map that completes there leaves its buffer unmapped for a moment, so
   // an unmap of a pending map in that moment fails: it takes this lock first.
   polls: Mutex<()>,
+  // The count of finished canvas readbacks, for a wait for the next frame.
+  readbacks: (Mutex<u64>, Condvar),
 }
 
 impl Done {
@@ -1541,12 +1569,15 @@ impl Gpu {
       state.store(PENDING, Ordering::Release);
       poller.pending.fetch_add(1, Ordering::AcqRel);
       let (state, pending, wake) = (state.clone(), poller.pending.clone(), Waker::current());
+      let done = self.done.clone();
       buffer.slice(..).map_async(MapMode::Read, move |result| {
         state.store(
           if result.is_ok() { READY } else { FAILED },
           Ordering::Release,
         );
         pending.fetch_sub(1, Ordering::AcqRel);
+        *done.readbacks.0.lock().unwrap() += 1;
+        done.readbacks.1.notify_all();
         wake.wake();
       });
       let _ = poller.signal.send(());

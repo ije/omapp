@@ -1,6 +1,6 @@
 use core::ffi::c_void;
 
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 
 // Only `wake` and `drop_waker` may be called from other threads.
 #[repr(C)]

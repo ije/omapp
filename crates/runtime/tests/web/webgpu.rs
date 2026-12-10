@@ -91,7 +91,7 @@ fn present(host: &RefCell<Host>, node: usize) -> Arc<renderer::RenderImage> {
       .graphics
       .get_mut(&1)
       .unwrap()
-      .image(node)
+      .image(node, 100)
       .unwrap()
     {
       return image;
@@ -217,7 +217,7 @@ fn renders_pixels_and_runs_compute() {
       .graphics
       .get_mut(&1)
       .unwrap()
-      .image(broken)
+      .image(broken, 0)
       .unwrap()
       .is_none()
   );
@@ -347,7 +347,7 @@ fn static_canvas_stops_presenting_when_idle() {
     let mut state = host.store.borrow_mut();
     let gpu = state.graphics.get_mut(&1).unwrap();
     assert!(!gpu.presented());
-    assert_eq!(gpu.image(node).unwrap().unwrap().id, image.id);
+    assert_eq!(gpu.image(node, 0).unwrap().unwrap().id, image.id);
     assert!(!state.pages[&1].dirty);
     assert!(!state.pages[&1].state.frame_requested);
   }

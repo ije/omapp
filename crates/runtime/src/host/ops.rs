@@ -953,25 +953,11 @@ impl Host {
             .contains_key(&node)
             .then(|| crate::render::raster::render_image(&canvas.pixels, Vec::new()))
         } else if let Some(gpu) = store.graphics.get_mut(&id) {
-          let start = std::time::Instant::now();
-          loop {
-            match gpu.image(node)? {
-              Some(image)
-                if state
-                  .media
-                  .images
-                  .get(&node)
-                  .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &image)) =>
-              {
-                state.media.images.insert(node, image.clone());
-                break Some(image);
-              }
-              _ if args[1] != true || start.elapsed() >= std::time::Duration::from_millis(100) => {
-                break None;
-              }
-              _ => std::thread::sleep(std::time::Duration::from_millis(1)),
-            }
-          }
+          let wait = if args[1] == true { 100 } else { 0 };
+          gpu.image(node, wait)?.filter(|image| {
+            let old = state.media.images.insert(node, image.clone());
+            old.is_none_or(|old| !std::sync::Arc::ptr_eq(&old, image))
+          })
         } else {
           None
         };

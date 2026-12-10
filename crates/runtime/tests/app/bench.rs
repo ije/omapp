@@ -457,7 +457,7 @@ fn webgpu_present() {
           .graphics
           .get_mut(&1)
           .unwrap()
-          .image(node)
+          .image(node, 0)
           .unwrap();
         spent += call.elapsed();
         stall = stall.max(call.elapsed());
