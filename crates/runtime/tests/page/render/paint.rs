@@ -733,6 +733,30 @@ fn clip_paths_clip_out_of_flow_descendants_like_chrome() {
   );
 }
 
+#[test]
+#[ignore = "requires the macOS window server"]
+fn legacy_clip_rect_clips_absolute_boxes_like_chrome() {
+  let page = "<body style='margin:0;background:white'>\
+        <div style='position:absolute;left:0;top:0;width:100px;height:100px;background:red;clip:rect(0 20px 20px 0)'></div>\
+        <div style='position:absolute;left:0;top:100px;width:100px;height:100px;background:red;clip:rect(0,0,0,0)'></div>\
+        <div style='position:relative;left:200px;width:100px;height:100px;background:red;clip:rect(0 20px 20px 0)'></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            const row = async points => {{ const out = []; for (const [x, y] of points) out.push(await pixel(x, y) === '255,255,255' ? 'w' : 'r'); return out.join(''); }};
+            console.log('PIXELS ' + await row([[10, 10], [50, 10], [10, 50], [10, 110], [250, 50]]));
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let pixels: Vec<_> = text
+    .lines()
+    .filter(|line| line.starts_with("PIXELS"))
+    .collect();
+  assert_eq!(pixels, ["PIXELS rwwwr"], "{text}");
+}
+
 // The colors are those of Chrome.
 #[test]
 #[ignore = "requires the macOS window server"]

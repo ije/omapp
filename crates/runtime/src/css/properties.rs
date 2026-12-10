@@ -206,7 +206,7 @@ props! {
     CARET_COLOR "caret-color" inherited "auto|<color>",
     CARET_SHAPE "caret-shape" inherited "auto|bar|block|underscore",
     CLEAR "clear" "none|left|right|both|inline-start|inline-end",
-    CLIP "clip",
+    CLIP "clip" "auto|rect(",
     CLIP_PATH "clip-path" "*",
     CLIP_RULE "clip-rule" inherited "nonzero|evenodd",
     COLOR "color" inherited "<color>",

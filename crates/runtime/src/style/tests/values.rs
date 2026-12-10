@@ -1636,3 +1636,31 @@ fn background_position_axes_merge_in_cascade_order() {
   assert_eq!(read("#a", "background-position-x"), "calc(100% - 5px)");
   assert_eq!(read("#d", "background-position-y"), "7px");
 }
+
+#[test]
+fn clip_rect_clips_absolute_boxes() {
+  assert_eq!(supports("clip", "rect(0, 0, 0, 0)"), Some(true));
+  assert_eq!(supports("clip", "rect(1px 2px 3px auto)"), Some(true));
+  assert_eq!(supports("clip", "rect(10%, 1px, 1px, 1px)"), Some(false));
+  assert_eq!(supports("clip", "rect(1px, 2px, 3px)"), Some(false));
+  assert_eq!(supports("clip", "inset(1px)"), Some(false));
+  let doc = Document::parse(
+    "<style>div{clip:rect(1px, 20px, auto, 2em)}#a{position:absolute}#c{position:fixed;-webkit-clip-path:inset(3px)}</style><div id=a></div><div id=b></div><div id=c></div>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let style = |selector| &computed.values[element(&doc, selector)];
+  assert_eq!(
+    style("#a").get(Prop::WEBKIT_CLIP_PATH),
+    Some("inset(1px calc(100% - 20px) 0px 2em)")
+  );
+  assert_eq!(style("#b").get(Prop::WEBKIT_CLIP_PATH), None);
+  assert_eq!(style("#c").get(Prop::CLIP_PATH), Some("inset(3px)"));
+}

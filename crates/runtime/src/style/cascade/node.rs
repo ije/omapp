@@ -1198,6 +1198,34 @@ impl NodePass<'_> {
           .join(", ");
         style.insert(Prop::BACKGROUND_POSITION, value);
       }
+      // Readers take the `-webkit-clip-path` slot after `clip-path`, and pages can't set it: `clip` of an absolute
+      // box draws through it.
+      if let Some(args) = (style.get(Prop::CLIP))
+        .and_then(|value| value.strip_prefix("rect(")?.strip_suffix(')'))
+        .filter(|_| style.position().is_some_and(|position| position.is_absolute()))
+      {
+        let parts = match args.contains(',') {
+          true => crate::css::value::tokens::components(args, ','),
+          false => crate::css::value::tokens::components(args, ' '),
+        };
+        if let [top, right, bottom, left] = parts[..] {
+          let [top, right, bottom, left] = [top, right, bottom, left].map(str::trim);
+          let near = |side: &str| if side == "auto" { "0px" } else { side }.to_owned();
+          let far = |side: &str| match side {
+            "auto" => "0px".to_owned(),
+            "0" => "100%".to_owned(),
+            side => format!("calc(100% - {side})"),
+          };
+          let inset = format!(
+            "inset({} {} {} {})",
+            near(top),
+            far(right),
+            far(bottom),
+            near(left)
+          );
+          style.insert(Prop::WEBKIT_CLIP_PATH, inset);
+        }
+      }
       let parent_units = up.map(|up| lengths[up]);
       let mut keyword = resolve_keywords(
         &mut style,

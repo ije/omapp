@@ -199,6 +199,22 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
       }
     }));
   }
+  // Four lengths or `auto`, with commas or without.
+  if name == "clip"
+    && let Some(args) = lower.strip_prefix("rect(").and_then(|args| args.strip_suffix(')'))
+    && !args.contains("var(")
+  {
+    let parts = match args.contains(',') {
+      true => components(args, ','),
+      false => components(args, ' '),
+    };
+    return Some(
+      parts.len() == 4
+        && parts
+          .iter()
+          .all(|part| part.trim() == "auto" || syntax_matches("<length>", part.trim())),
+    );
+  }
   if name == "display" && (lower.contains(' ') || lower == "flow") && !lower.contains("var(") {
     return Some(display(&lower).is_some());
   }
