@@ -1320,3 +1320,32 @@ fn typeof_require_does_not_make_commonjs() {
     );
   }
 }
+
+#[test]
+fn reading_a_missing_export_of_a_namespace_gives_undefined() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(dir.path().join("skip.js"), "export default 'skip';").unwrap();
+  fs::write(
+    dir.path().join("app.js"),
+    "import * as ns from './skip.js'; await 0; globalThis.result = String(ns.kind);",
+  )
+  .unwrap();
+  let files = compile(
+    &dir.path().join("app.js"),
+    Realm::Main,
+    None,
+    Rc::default(),
+    true,
+    None,
+  )
+  .unwrap();
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    Rc::default(),
+    omapp_runtime::jsc::Role::Main,
+  )
+  .unwrap();
+  engine.load_bundle(&files, "app.js").unwrap();
+  engine.tick().unwrap();
+  assert_eq!(engine.eval("result", "test").unwrap(), "undefined");
+}

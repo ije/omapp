@@ -574,14 +574,16 @@ pub(super) fn bundle(
         if namespaced[id] {
           let table: serde_json::Map<String, Value> = needed[id]
             .iter()
-            .map(|name| {
+            .filter_map(|name| {
               let (target, field) = origin(id, name);
               let value = match slots.get(&(target, field.clone())) {
                 Some(&(slot, false)) => json!(slot),
                 Some(&(slot, true)) => json!(-(slot as i64) - 1),
+                // A name that the module doesn't export must not read itself.
+                None if target == id => return None,
                 None => json!([target, field]),
               };
-              (name.clone(), value)
+              Some((name.clone(), value))
             })
             .collect();
           let _ = write!(line, ",slots:{}", ascii_json(&Value::Object(table)));
