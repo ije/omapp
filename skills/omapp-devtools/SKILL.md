@@ -39,7 +39,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `evaluate` | Run JavaScript in the main process or a page. Promises are awaited |
 | `screenshot` | PNG of a window, or of one element with `selector` |
 | `dom` | HTML of the page or of an element, its box, computed `styles`, and with `"rules":true` the CSS rules that match it |
-| `input` | Real input: `click`, `move`, `press`, `pressed_move` and `release` for a paced drag, `drag` (from `x`, `y` to `to_x`, `to_y`), `drop` (`paths` dragged in from another app, with `hold` or `leave`), `scroll` (trackpad pixels, or mouse wheel lines with `"lines":true`, and a gesture `"phase"`: `began`, `changed`, `ended`, `momentum`, `momentum_ended`, which spreads the scroll over the next frames), `key` (`enter`, `cmd-a`), `type` |
+| `input` | Real input: `click`, `move`, `press`, `pressed_move` and `release` for a paced drag, `drag` (from `x`, `y` to `to_x`, `to_y`), `drop` (`paths` dragged in from another app, with `hold` or `leave`), `scroll` (trackpad pixels, or mouse wheel lines with `"lines":true`, and a gesture `"phase"`: `began`, `changed`, `ended`, `momentum`, `momentum_ended`, which spreads the scroll over the next frames), `key` (`enter`, `cmd-a`), `type`. `modifiers` holds keys during a mouse action, like `shift` or `cmd-shift` |
 | `console` | Console messages and uncaught errors since the last call. Each message starts with its number. When more clients read, pass `since` with the last number you read |
 | `wait` | Wait until a `selector` matches in a page or an `expression` is true. `timeout` in ms, default 5000 |
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |

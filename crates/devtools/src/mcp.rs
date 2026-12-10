@@ -811,6 +811,7 @@ const TOOLS: &str = r#"[
     "x": {"type": "number"},
     "y": {"type": "number"},
     "button": {"type": "string", "enum": ["left", "right", "middle"]},
+    "modifiers": {"type": "string", "description": "Keys held during a mouse, scroll or drop action, for example `shift` or `cmd-shift`."},
     "count": {"type": "integer", "description": "Click count. 2 is a double click."},
     "key": {"type": "string"},
     "text": {"type": "string"},

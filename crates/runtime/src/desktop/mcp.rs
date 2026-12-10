@@ -259,7 +259,14 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
     _ => Button::Left,
   };
   let count = args["count"].as_u64().unwrap_or(1).max(1) as usize;
-  let modifiers = Modifiers::NONE;
+  let modifiers = match args["modifiers"].as_str() {
+    Some(held) => {
+      Key::parse(&format!("{held}-x"))
+        .with_context(|| format!("Invalid modifiers: {held}"))?
+        .1
+    }
+    None => Modifiers::NONE,
+  };
   let moved = |at, held| Event::PointerMove {
     at,
     held,

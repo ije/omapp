@@ -375,13 +375,15 @@ fn keys_focus_and_fragments_scroll_like_chrome() {
         await input({{ action: 'click', x: 10, y: 160 }});
         await frames(100);
         await expect('fragment link', "[location.hash, scrollY].join()", '#far,2000');
+        await input({{ action: 'click', x: 300, y: 50, modifiers: 'shift-cmd' }});
+        await expect('modifiers', "mods", 'true,true,false');
         "#
     ),
     &[(
       "scroll.html",
       "<body style='margin:0;height:4000px'><input id=auto autofocus style='position:absolute;top:20px'><a id=link href='#far' style='position:absolute;top:150px;font:20px Helvetica'>far</a>\
              <button id=near style='position:absolute;top:100px'>near</button><button id=far style='position:absolute;top:2000px;height:20px'>far</button>\
-             <script>globalThis.$ = id => document.getElementById(id); globalThis.log = []; addEventListener('scrollend', () => log.push('scrollend'));</script></body>",
+             <script>globalThis.$ = id => document.getElementById(id); globalThis.log = []; addEventListener('scrollend', () => log.push('scrollend')); addEventListener('click', e => globalThis.mods = [e.shiftKey, e.metaKey, e.altKey].join());</script></body>",
     )],
   );
 }
