@@ -1713,7 +1713,8 @@ impl Hooks for DomBox {
   }
 
   fn shifts(&self) -> bool {
-    true
+    // A scroll moves a sticky box by less than its offset, so a prepaint must place it.
+    self.sticky.is_none()
   }
 
   fn can_reuse(
