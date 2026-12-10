@@ -4,3 +4,7 @@ tone.mp3 is the same tone alone.
 switch.mp3 is 0.5 seconds of the tone in stereo at 44.1 kHz followed by 0.5 seconds in mono at 22.05 kHz.
 wide.mp4 is 0.3 seconds of the same frames with a 765:4 pixel aspect ratio in the container.
 tone.wav is 0.5 seconds of the tone as 16-bit PCM in mono at 8 kHz.
+long.mp4 is 4 seconds of the same frames and the tone in mono at 22.05 kHz, made with:
+
+    ffmpeg -f lavfi -i color=c=0xE08020:s=64x48:r=10 -f lavfi -i sine=frequency=440:sample_rate=22050 -t 4 \
+      -c:v libx264 -pix_fmt yuv420p -c:a aac -ac 1 -b:a 16k -movflags +faststart -map_metadata -1 -fflags +bitexact long.mp4

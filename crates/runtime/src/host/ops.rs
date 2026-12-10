@@ -949,16 +949,22 @@ impl Host {
           ffmpeg || !video,
           "The media feature is disabled. Add \"media\" to \"features\" in package.json"
         );
-        if args[1].is_string() {
-          let path = crate::bundle::local_file(
-            &self.app.assets,
-            state.base.as_ref(),
-            args[1].as_str().context("Expected a URL")?,
-          )?
-          .context("Media is not a bundled asset or local file")?;
-          media.open(node, Ok(&path), video, ffmpeg)?;
+        use crate::render::media::player::Source;
+        if let Some(url) = args[1].as_str() {
+          if url.starts_with("http:") || url.starts_with("https:") {
+            media.open(node, Source::Url(url), video, ffmpeg)?;
+          } else {
+            let path = crate::bundle::local_file(&self.app.assets, state.base.as_ref(), url)?
+              .context("Media is not a bundled asset or local file")?;
+            media.open(node, Source::File(&path), video, ffmpeg)?;
+          }
         } else {
-          media.open(node, Err(crate::node::bytes(&args[1])?), video, ffmpeg)?;
+          media.open(
+            node,
+            Source::Bytes(crate::node::bytes(&args[1])?),
+            video,
+            ffmpeg,
+          )?;
         }
       }
       "control" => media.control(

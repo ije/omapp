@@ -49,6 +49,140 @@ fn wait(engine: &JsContext, ready: &str) -> String {
   );
 }
 
+// An HTTP server of the app in a main context for the files of `folder`. It answers range requests unless the URL has
+// `?plain`, sends at most `?cap=N` bytes in a response, and stops a response that starts before byte `?hold=N` there until the test calls
+// `release()`. `requests` lists the range header of each request.
+fn serve(folder: &Path) -> (JsContext, u16) {
+  let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+  let port = main
+    .eval(
+      &format!(
+        "const fs = process.getBuiltinModule('node:fs'); globalThis.requests = []; let gate = Promise.withResolvers(); globalThis.release = () => {{ gate.resolve(); gate = Promise.withResolvers(); }};
+        __omapp.serve({{ hostname: '127.0.0.1', port: 0, fetch: request => {{
+          const url = new URL(request.url), data = fs.readFileSync({:?} + url.pathname.slice(1)), size = data.length,
+            range = url.searchParams.has('plain') ? null : request.headers.get('range'), from = range ? +/^bytes=(\\d+)-/.exec(range)[1] : 0,
+            end = Math.min(size, from + +(url.searchParams.get('cap') ?? Infinity));
+          requests.push(request.headers.get('range') ?? 'none');
+          if (from >= size) return new Response(null, {{ status: 416, headers: {{ 'content-range': `bytes */${{size}}` }} }});
+          let at = from, hold = +(url.searchParams.get('hold') ?? Infinity);
+          if (from >= hold) hold = Infinity;
+          const body = new ReadableStream({{ async pull(controller) {{
+            if (at >= hold) await gate.promise;
+            if (at >= hold) hold = Infinity;
+            const next = Math.min(end, at + 4096, at < hold ? hold : Infinity);
+            controller.enqueue(data.slice(at, next));
+            at = next;
+            if (at >= end) controller.close();
+          }} }});
+          return new Response(body, {{ status: range ? 206 : 200, headers: {{ 'content-length': String(end - from), ...(range && {{ 'accept-ranges': 'bytes', 'content-range': `bytes ${{from}}-${{end - 1}}/${{size}}` }}) }} }});
+        }} }}).port",
+        folder.to_str().unwrap().to_owned() + "/"
+      ),
+      "server",
+    )
+    .unwrap();
+  (main, port.parse().unwrap())
+}
+
+fn wait_served(main: &JsContext, engine: &JsContext, ready: &str) -> String {
+  let started = std::time::Instant::now();
+  let mut value = String::new();
+  for _ in 0..30000 {
+    main.tick().unwrap();
+    engine.tick().unwrap();
+    value = engine.eval(ready, "media-test").unwrap();
+    if !value.starts_with("pending") {
+      return value;
+    }
+    std::thread::sleep(Duration::from_millis(1));
+  }
+  panic!(
+    "Media did not finish after {:?}: {ready} is {value}",
+    started.elapsed()
+  );
+}
+
+#[test]
+fn remote_media_plays_while_it_downloads() {
+  let (_host, engine, _) = page(omapp_runtime::bundle::Features::default());
+  let folder = tempfile::tempdir().unwrap();
+  let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+  std::fs::copy(media.join("long.mp4"), folder.path().join("long.mp4")).unwrap();
+  // Two megabytes of 16-bit silence at 8 kHz: 131 seconds.
+  let mut wave =
+    b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\x20\0"
+      .to_vec();
+  wave.resize(wave.len() + (2 << 20), 0);
+  std::fs::write(folder.path().join("silence.wav"), wave).unwrap();
+  let (main, port) = serve(folder.path());
+  let url = format!("http://127.0.0.1:{port}");
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; {EVENTS} media.src = '{url}/long.mp4?hold=6000'"),
+      "media-test",
+    )
+    .unwrap();
+  // The server holds the rest of the file.
+  assert_eq!(
+    wait_served(
+      &main,
+      &engine,
+      "events.includes('canplay') ? [media.duration.toFixed(1), media.videoWidth, events.join()].join() : media.error?.message ?? 'pending'"
+    ),
+    "4.0,64,loadstart,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough"
+  );
+  assert_eq!(main.eval("requests.join()", "server").unwrap(), "bytes=0-");
+  main.eval("release()", "server").unwrap();
+  let end = "media.ended && done ? [media.currentTime.toFixed(1), media.error].join() : media.error?.message ?? 'pending'";
+  engine
+    .eval(
+      "globalThis.done = false; media.currentTime = 3.5; media.play().then(() => done = true)",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(wait_served(&main, &engine, end), "4.0,");
+  // A server that sends parts of the file gets a request for each next part, and one that ignores ranges sends all
+  // of it, so a seek waits for the bytes.
+  for (query, requests) in [
+    ("cap=4000", "bytes=0-,bytes=4000-,bytes=8000-,bytes=12000-"),
+    ("plain", "bytes=0-"),
+  ] {
+    main.eval("requests.length = 0", "server").unwrap();
+    engine
+      .eval(
+        &format!("media.src = '{url}/long.mp4?{query}'; done = false; media.oncanplay = () => {{ media.oncanplay = null; media.currentTime = 2; media.play().then(() => done = true); }}"),
+        "media-test",
+      )
+      .unwrap();
+    assert_eq!(wait_served(&main, &engine, end), "4.0,", "{query}");
+    assert_eq!(
+      main.eval("requests.join()", "server").unwrap(),
+      requests,
+      "{query}"
+    );
+  }
+  // A seek far from the downloaded bytes requests them while the first response still waits.
+  main.eval("requests.length = 0", "server").unwrap();
+  engine
+    .eval(
+      &format!("media.src = '{url}/silence.wav?hold=65536'; events.length = 0; media.oncanplay = () => {{ media.oncanplay = null; media.currentTime = 120; }}"),
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait_served(
+      &main,
+      &engine,
+      "events.includes('seeked') ? [media.currentTime, media.duration.toFixed(0)].join() : media.error?.message ?? 'pending'"
+    ),
+    "120,131"
+  );
+  assert_eq!(
+    main.eval("requests.join()", "server").unwrap(),
+    "bytes=0-,bytes=1920044-"
+  );
+}
+
 const EVENTS: &str = "globalThis.events = []; for (const type of ['loadstart', 'durationchange', 'resize', 'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough', 'play', 'playing', 'pause', 'seeking', 'seeked', 'ended', 'error', 'emptied']) media.addEventListener(type, () => events.push(type));";
 
 #[test]

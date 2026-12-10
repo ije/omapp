@@ -13,7 +13,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 
 pub type Alloc = extern "C" fn(output: *mut c_void, length: usize) -> *mut u8;
 
@@ -43,6 +43,33 @@ pub struct Surface {
   pub offsets: [u32; 2],
   pub pitches: [u32; 2],
   pub modifiers: [u64; 2],
+}
+
+/// A source that the runtime downloads while the decoder reads it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Stream {
+  pub data: *mut c_void,
+  /// Copies up to `length` bytes at `position` and blocks until they arrive. Returns the count, 0 at the end, or -1
+  /// after an error or `cancel`.
+  pub read: extern "C" fn(data: *mut c_void, position: u64, bytes: *mut u8, length: usize) -> isize,
+  /// The size in bytes, or -1 when it is not known. Blocks until the response starts.
+  pub size: extern "C" fn(data: *mut c_void) -> i64,
+  /// Makes the current and later reads fail. Any thread can call it.
+  pub cancel: extern "C" fn(data: *mut c_void),
+  pub free: extern "C" fn(data: *mut c_void),
+}
+
+struct Remote(Stream);
+
+// SAFETY: the runtime permits all functions of a stream on any thread.
+unsafe impl Send for Remote {}
+unsafe impl Sync for Remote {}
+
+impl Drop for Remote {
+  fn drop(&mut self) {
+    (self.0.free)(self.0.data)
+  }
 }
 
 /// Without `pixels`, the frame is a `surface`.
@@ -125,8 +152,9 @@ struct Info {
 unsafe extern "C" {
   fn omapp_ffmpeg_open(
     path: *const c_char,
-    data: *const u8,
-    size: i64,
+    source: *mut c_void,
+    read: Read,
+    size: Size,
     video: c_int,
     rate: c_int,
     channels: c_int,
@@ -152,12 +180,44 @@ unsafe extern "C" {
   fn omapp_ffmpeg_close(media: *mut c_void);
 }
 
+type Read =
+  extern "C" fn(source: *mut c_void, position: i64, buffer: *mut u8, size: c_int) -> c_int;
+type Size = extern "C" fn(source: *mut c_void) -> i64;
+
+extern "C" fn source_read(
+  source: *mut c_void,
+  position: i64,
+  buffer: *mut u8,
+  size: c_int,
+) -> c_int {
+  match unsafe { &*source.cast::<Source>() } {
+    Source::Bytes(bytes) => {
+      let start = (position as usize).min(bytes.len());
+      let count = (size as usize).min(bytes.len() - start);
+      unsafe { std::ptr::copy_nonoverlapping(bytes[start..].as_ptr(), buffer, count) };
+      count as c_int
+    }
+    Source::Stream(remote) => {
+      (remote.0.read)(remote.0.data, position as u64, buffer, size as usize).max(-1) as c_int
+    }
+    Source::Path(_) => -1,
+  }
+}
+
+extern "C" fn source_size(source: *mut c_void) -> i64 {
+  match unsafe { &*source.cast::<Source>() } {
+    Source::Bytes(bytes) => bytes.len() as i64,
+    Source::Stream(remote) => (remote.0.size)(remote.0.data),
+    Source::Path(_) => -1,
+  }
+}
+
 // Decodes PCM WAV files in place of `native/ffmpeg.c`, with the same functions, in builds without FFmpeg.
 // The runtime compiles this file that way as its built-in audio player.
 #[cfg(any(not(ffmpeg), test))]
 mod wave {
   use super::*;
-  use std::io::{Cursor, Read, Seek, SeekFrom};
+  use std::io::{Read, Seek, SeekFrom};
 
   trait Input: Read + Seek {}
   impl<T: Read + Seek> Input for T {}
@@ -304,11 +364,52 @@ mod wave {
     }
   }
 
+  // The source of `omapp_ffmpeg_open`, which lives until `omapp_ffmpeg_close`.
+  struct Reader {
+    source: *mut c_void,
+    read: super::Read,
+    size: super::Size,
+    position: u64,
+  }
+
+  impl Read for Reader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+      let length = buffer.len().min(c_int::MAX as usize) as c_int;
+      let count = (self.read)(
+        self.source,
+        self.position as i64,
+        buffer.as_mut_ptr(),
+        length,
+      );
+      if count < 0 {
+        return Err(std::io::ErrorKind::Other.into());
+      }
+      self.position += count as u64;
+      Ok(count as usize)
+    }
+  }
+
+  impl Seek for Reader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+      let (base, offset) = match to {
+        SeekFrom::Start(offset) => (0, offset as i64),
+        SeekFrom::Current(offset) => (self.position as i64, offset),
+        SeekFrom::End(offset) => ((self.size)(self.source), offset),
+      };
+      if base < 0 || base + offset < 0 {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+      }
+      self.position = (base + offset) as u64;
+      Ok(self.position)
+    }
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub unsafe fn omapp_ffmpeg_open(
     path: *const c_char,
-    data: *const u8,
-    size: i64,
+    source: *mut c_void,
+    read: super::Read,
+    size: super::Size,
     _: c_int,
     rate: c_int,
     channels: c_int,
@@ -317,16 +418,23 @@ mod wave {
     error_size: c_int,
   ) -> *mut c_void {
     let (rate, channels) = (rate as f64, channels as usize);
-    let wave = if data.is_null() {
+    let wave = if path.is_null() {
+      Ok(open(
+        Reader {
+          source,
+          read,
+          size,
+          position: 0,
+        },
+        rate,
+        channels,
+      ))
+    } else {
       unsafe { std::ffi::CStr::from_ptr(path) }
         .to_str()
         .map_err(|error| error.to_string())
         .and_then(|path| std::fs::File::open(path).map_err(|error| error.to_string()))
         .map(|file| open(file, rate, channels))
-    } else {
-      // The caller keeps the bytes until `omapp_ffmpeg_close`.
-      let bytes = unsafe { std::slice::from_raw_parts(data, size as usize) };
-      Ok(open(Cursor::new(bytes), rate, channels))
     };
     let message = match wave {
             Ok(Some(wave)) => {
@@ -845,6 +953,7 @@ fn json(text: &str) -> String {
 
 struct Player {
   shared: Arc<Shared>,
+  stream: Option<Arc<Remote>>,
   video: bool,
   volume: f32,
   muted: bool,
@@ -858,13 +967,14 @@ struct Media {
 enum Source {
   Path(std::ffi::CString),
   Bytes(Vec<u8>),
+  Stream(Arc<Remote>),
 }
 
 // The decoder and its progress, kept while the player has no thread.
 struct Decoder {
   media: *mut c_void,
-  // FFmpeg and the WAV reader read the bytes in place, so they live until `omapp_ffmpeg_close`.
-  source: Source,
+  // FFmpeg and the WAV reader read the source in place, so it lives until `omapp_ffmpeg_close`.
+  source: Box<Source>,
   waker: Waker,
   duration: f64,
   has_video: bool,
@@ -902,7 +1012,7 @@ fn spawn(shared: &Arc<Shared>, state: &mut State, work: impl FnOnce(Arc<Shared>)
   }
 }
 
-fn open(shared: Arc<Shared>, source: Source, video: bool, waker: Waker) {
+fn open(shared: Arc<Shared>, source: Box<Source>, video: bool, waker: Waker) {
   let (rate, channels) = mixer().map_or((8000, 1), |mixer| (mixer.rate, mixer.channels));
   let event = |text: String| {
     lock(&shared.state).events.push(text);
@@ -910,15 +1020,16 @@ fn open(shared: Arc<Shared>, source: Source, video: bool, waker: Waker) {
   };
   let mut info = Info::default();
   let mut error = [0 as c_char; 256];
-  let (path, data, size) = match &source {
-    Source::Path(path) => (path.as_ptr(), std::ptr::null(), 0),
-    Source::Bytes(bytes) => (std::ptr::null(), bytes.as_ptr(), bytes.len() as i64),
+  let path = match &*source {
+    Source::Path(path) => path.as_ptr(),
+    _ => std::ptr::null(),
   };
   let media = unsafe {
     omapp_ffmpeg_open(
       path,
-      data,
-      size,
+      (&raw const *source).cast_mut().cast(),
+      source_read,
+      source_size,
       c_int::from(video),
       rate as c_int,
       channels as c_int,
@@ -1273,6 +1384,9 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
 impl Media {
   fn close(&mut self, id: u64) {
     if let Some(player) = self.players.remove(&id) {
+      if let Some(remote) = &player.stream {
+        (remote.0.cancel)(remote.0.data);
+      }
       let mut state = lock(&player.shared.state);
       state.closed = true;
       state.frames.clear();
@@ -1306,8 +1420,8 @@ pub unsafe extern "C" fn omapp_media_free(media: *mut c_void) {
   }
 }
 
-/// Starts to load element `id` from the UTF-8 file path, or from a copy of the bytes when `path` is null.
-/// Its events arrive through `omapp_media_poll`.
+/// Starts to load element `id` from `stream` when it is not null, else from the UTF-8 file path, or from a copy
+/// of the bytes when `path` is null. The player owns the stream. Its events arrive through `omapp_media_poll`.
 ///
 /// # Safety
 /// `media` comes from `omapp_media_new`, and `path` and `bytes` point to `length` bytes.
@@ -1318,16 +1432,20 @@ pub unsafe extern "C" fn omapp_media_open(
   path: *const u8,
   bytes: *const u8,
   length: usize,
+  stream: *const Stream,
   video: bool,
 ) {
   let media = unsafe { &mut *media.cast::<Media>() };
   media.close(id);
-  let source = if path.is_null() {
+  let remote = (!stream.is_null()).then(|| Arc::new(Remote(unsafe { *stream })));
+  let source = Box::new(if let Some(remote) = &remote {
+    Source::Stream(remote.clone())
+  } else if path.is_null() {
     Source::Bytes(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())
   } else {
     let path = unsafe { std::slice::from_raw_parts(path, length) };
     Source::Path(std::ffi::CString::new(path).unwrap_or_default())
-  };
+  });
   let shared = Arc::new(Shared {
     state: Mutex::default(),
     signal: Condvar::new(),
@@ -1341,6 +1459,7 @@ pub unsafe extern "C" fn omapp_media_open(
     id,
     Player {
       shared,
+      stream: remote,
       video,
       volume: 1.,
       muted: false,
@@ -1726,6 +1845,7 @@ mod tests {
       1,
       Player {
         shared: shared.clone(),
+        stream: None,
         video: false,
         volume: 1.,
         muted: false,
@@ -1783,6 +1903,7 @@ mod tests {
         std::ptr::null(),
         bytes.as_ptr(),
         bytes.len(),
+        std::ptr::null(),
         false,
       )
     };

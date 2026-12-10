@@ -6,7 +6,6 @@
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <math.h>
-#include <string.h>
 
 #ifdef __linux__
 #include <dlfcn.h>
@@ -31,11 +30,19 @@ typedef struct {
   int head, length, capacity, sent_end, ended;
 } Track;
 
+// Reads up to `size` bytes at `position` of a source in memory or on the network. Returns the count, 0 at the end, or
+// a negative number on an error.
+typedef int (*OmappRead)(void *source, int64_t position, uint8_t *buffer, int size);
+// The size of the source, or a negative number when it is not known.
+typedef int64_t (*OmappSize)(void *source);
+
 typedef struct {
   AVFormatContext *format;
   AVIOContext *io;
-  const uint8_t *data;
-  int64_t size, position;
+  void *source;
+  OmappRead read;
+  OmappSize size;
+  int64_t position;
   Track video, audio;
   AVBufferRef *device;
   enum AVPixelFormat hardware;
@@ -54,23 +61,23 @@ typedef struct {
   int capacity;
 } OmappMedia;
 
-static int memory_read(void *opaque, uint8_t *buffer, int size) {
+static int source_read(void *opaque, uint8_t *buffer, int size) {
   OmappMedia *m = opaque;
-  int64_t left = m->size - m->position;
-  if (left <= 0) return AVERROR_EOF;
-  if (size > left) size = (int)left;
-  memcpy(buffer, m->data + m->position, size);
-  m->position += size;
-  return size;
+  int count = m->read(m->source, m->position, buffer, size);
+  if (count < 0) return AVERROR(EIO);
+  if (count == 0) return AVERROR_EOF;
+  m->position += count;
+  return count;
 }
 
-static int64_t memory_seek(void *opaque, int64_t offset, int whence) {
+static int64_t source_seek(void *opaque, int64_t offset, int whence) {
   OmappMedia *m = opaque;
-  if (whence & AVSEEK_SIZE) return m->size;
+  if (whence & AVSEEK_SIZE) return m->size(m->source);
   whence &= ~AVSEEK_FORCE;
-  int64_t base = whence == SEEK_CUR ? m->position : whence == SEEK_END ? m->size : 0;
-  if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) return AVERROR(EINVAL);
-  if (base + offset < 0 || base + offset > m->size) return AVERROR(EINVAL);
+  int64_t size = whence == SEEK_END ? m->size(m->source) : 0;
+  int64_t base = whence == SEEK_CUR ? m->position : size;
+  if ((whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) || size < 0) return AVERROR(EINVAL);
+  if (base + offset < 0) return AVERROR(EINVAL);
   return m->position = base + offset;
 }
 
@@ -114,6 +121,8 @@ static int open_track(OmappMedia *m, Track *track, enum AVMediaType type) {
         codec->hw_device_ctx = av_buffer_ref(m->device);
         codec->get_format = pick_format;
         if (device == AV_HWDEVICE_TYPE_VAAPI) codec->extra_hw_frames = SURFACES;
+        // Frame threads only hold back the first frames of a hardware decoder, by one frame for each thread.
+        codec->thread_type = FF_THREAD_SLICE;
         break;
       }
     }
@@ -129,8 +138,9 @@ static int open_track(OmappMedia *m, Track *track, enum AVMediaType type) {
 
 void omapp_ffmpeg_close(OmappMedia *m);
 
-OmappMedia *omapp_ffmpeg_open(const char *path, const uint8_t *data, int64_t size, int video, int rate,
-                           int channels, OmappMediaInfo *info, char *error, int error_size) {
+// Opens the file at `path`, or else `source` with its functions.
+OmappMedia *omapp_ffmpeg_open(const char *path, void *source, OmappRead read, OmappSize size, int video, int rate,
+                              int channels, OmappMediaInfo *info, char *error, int error_size) {
   av_log_set_level(AV_LOG_QUIET);
   OmappMedia *m = av_mallocz(sizeof(OmappMedia));
   int status = AVERROR(ENOMEM);
@@ -146,18 +156,19 @@ OmappMedia *omapp_ffmpeg_open(const char *path, const uint8_t *data, int64_t siz
   m->picture = av_frame_alloc();
   m->packet = av_packet_alloc();
   if (!m->surfaces || !m->format || !m->frame || !m->software || !m->picture || !m->packet) goto fail;
-  if (data) {
-    m->data = data;
+  if (!path) {
+    m->source = source;
+    m->read = read;
     m->size = size;
     uint8_t *buffer = av_malloc(1 << 16);
-    m->io = buffer ? avio_alloc_context(buffer, 1 << 16, 0, m, memory_read, NULL, memory_seek) : NULL;
+    m->io = buffer ? avio_alloc_context(buffer, 1 << 16, 0, m, source_read, NULL, source_seek) : NULL;
     if (!m->io) {
       av_free(buffer);
       goto fail;
     }
     m->format->pb = m->io;
   }
-  if ((status = avformat_open_input(&m->format, data ? NULL : path, NULL, NULL)) < 0) goto fail;
+  if ((status = avformat_open_input(&m->format, path, NULL, NULL)) < 0) goto fail;
   if ((status = avformat_find_stream_info(m->format, NULL)) < 0) goto fail;
   if (video && open_track(m, &m->video, AVMEDIA_TYPE_VIDEO)) {
     AVRational aspect = av_guess_sample_aspect_ratio(m->format, m->video.stream, NULL);

@@ -246,32 +246,57 @@ fn getter(restricted: bool) -> Getter {
     ))
 }
 
-async fn get(client: &Getter, url: &str, limit: usize) -> Result<Vec<u8>> {
+// Sends a GET from byte `from` on, and follows redirects.
+async fn respond(
+  client: &Getter,
+  url: &str,
+  from: Option<u64>,
+) -> Result<(Url, hyper::Response<hyper::body::Incoming>)> {
   let mut url = Url::parse(url)?;
   for _ in 0..20 {
     ensure!(
       matches!(url.scheme(), "http" | "https"),
       "Cannot download {url}"
     );
-    let request = hyper::Request::get(url.as_str())
-      .header("user-agent", &*user_agent(None))
-      .body(Default::default())?;
-    let response = client.request(request).await?;
-    let status = response.status();
-    if status.is_redirection()
+    let mut request = hyper::Request::get(url.as_str()).header("user-agent", &*user_agent(None));
+    if let Some(from) = from {
+      request = request.header("range", format!("bytes={from}-"));
+    }
+    let response = client.request(request.body(Default::default())?).await?;
+    if response.status().is_redirection()
       && let Some(location) = response.headers().get("location")
     {
       url = url.join(location.to_str()?)?;
       continue;
     }
-    ensure!(status.is_success(), "Cannot download {url}: HTTP {status}");
-    let body = http_body_util::Limited::new(response.into_body(), limit);
-    return match body.collect().await {
-      Ok(body) => Ok(body.to_bytes().to_vec()),
-      Err(error) => bail!("Cannot download {url}: {error}"),
-    };
+    return Ok((url, response));
   }
   bail!("Too many redirects: {url}")
+}
+
+async fn get(client: &Getter, url: &str, limit: usize) -> Result<Vec<u8>> {
+  let (url, response) = respond(client, url, None).await?;
+  let status = response.status();
+  ensure!(status.is_success(), "Cannot download {url}: HTTP {status}");
+  let body = http_body_util::Limited::new(response.into_body(), limit);
+  match body.collect().await {
+    Ok(body) => Ok(body.to_bytes().to_vec()),
+    Err(error) => bail!("Cannot download {url}: {error}"),
+  }
+}
+
+// The client of downloads that pages start. Like the `fetch()` of a page, it reaches no private address.
+fn page_getter() -> &'static Getter {
+  static CLIENT: OnceLock<Getter> = OnceLock::new();
+  CLIENT.get_or_init(|| getter(true))
+}
+
+// Requests a media file of a page from byte `from` on.
+pub(crate) async fn media_request(
+  url: &str,
+  from: u64,
+) -> Result<hyper::Response<hyper::body::Incoming>> {
+  Ok(respond(page_getter(), url, Some(from)).await?.1)
 }
 
 pub fn download(url: &str) -> Result<Vec<u8>> {
@@ -286,17 +311,19 @@ pub(crate) fn download_later(
   limit: usize,
   done: impl FnOnce(Result<Vec<u8>>) + Send + 'static,
 ) {
-  static CLIENT: OnceLock<Getter> = OnceLock::new();
   match network() {
     Ok(network) => {
       let record = crate::native::devtools::request(None, kind, "GET", &url, 0);
       network.spawn(async move {
-        let client = CLIENT.get_or_init(|| getter(true));
-        let result =
-          match tokio::time::timeout(Duration::from_secs(30), get(client, &url, limit)).await {
-            Ok(result) => result,
-            Err(_) => Err(anyhow::anyhow!("Cannot download {url}: timed out")),
-          };
+        let result = match tokio::time::timeout(
+          Duration::from_secs(30),
+          get(page_getter(), &url, limit),
+        )
+        .await
+        {
+          Ok(result) => result,
+          Err(_) => Err(anyhow::anyhow!("Cannot download {url}: timed out")),
+        };
         crate::native::devtools::update(record, |request| match &result {
           Ok(data) => {
             request.received(data);

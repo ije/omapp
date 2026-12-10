@@ -519,7 +519,8 @@ class HTMLMediaElement extends HTMLElement {
       this._fire('suspend');
       return;
     }
-    resource(this._source, 'Media')
+    // Remote files download while they play, with range requests.
+    (/^https?:/.test(this._source) ? Promise.resolve(this._source) : resource(this._source, 'Media'))
       .then(data => {
         if (this._token !== token) return;
         call('media.open', this._id, data, this.localName === 'video');
