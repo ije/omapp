@@ -42,12 +42,19 @@ impl PageState {
       );
       (self.fonts.fetched).extend(downloads.into_iter().map(|(url, file)| (url, Some(file))));
     }
+    let environment = &self.styles.cache.environment;
+    let media = (environment.viewport, environment.native_theme);
     // The same rules with the same text load the same faces.
-    if same && kept == cache.sheets.len() && cache.revision == revision && !downloaded {
+    if same
+      && kept == cache.sheets.len()
+      && cache.revision == revision
+      && !downloaded
+      && cache.media == media
+    {
       self.fonts.faces = cache;
       return false;
     }
-    if !same || kept != cache.sheets.len() {
+    if !same || kept != cache.sheets.len() || cache.media != media {
       cache.sheets.clear();
       for sheet in sheets {
         if !cache.sheets.iter().any(|old| Rc::ptr_eq(old, sheet)) {
@@ -57,6 +64,21 @@ impl PageState {
       cache.list = (self.styles.cache.font_faces().into_iter())
         .map(|face| (sources(&face.src), face, "unloaded"))
         .collect();
+      cache.media = media;
+      // A face whose rule stopped to apply, or moved, leaves the fonts. A face that moved is added again.
+      let mut removed = Vec::new();
+      for (index, placed) in self.fonts.placed.iter_mut().enumerate() {
+        if let Some(face) =
+          placed.take_if(|face| cache.list.get(index).is_none_or(|(_, new, _)| new != face))
+          && (self.fonts.system.as_ref())
+            .is_some_and(|system| system.remove_face(&face.family, index))
+        {
+          removed.push(face.family);
+        }
+      }
+      for family in removed {
+        self.fonts_changed(&family);
+      }
     }
     cache.revision = revision;
     let loads = self.fonts.loads;
@@ -194,6 +216,12 @@ impl PageState {
               }
               let name = result.ok();
               self.fonts.files.insert(value.clone(), name.clone());
+              if name.is_some() {
+                if self.fonts.placed.len() <= index {
+                  self.fonts.placed.resize(index + 1, None);
+                }
+                self.fonts.placed[index] = Some(face.clone());
+              }
               name
             }
           };

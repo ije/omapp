@@ -1029,10 +1029,10 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
               "alpha" | "luminance" | "match-source" if mask => 3,
               _ if boxes.contains(&part)
                 || mask && matches!(part, "fill-box" | "stroke-box" | "view-box" | "no-clip")
-                || !mask && matches!(part, "text" | "border-area") =>
+                || !mask && part == "text" =>
               {
                 boxed += 1;
-                clips += usize::from(matches!(part, "no-clip" | "text" | "border-area"));
+                clips += usize::from(matches!(part, "no-clip" | "text"));
                 if boxed > 2 || clips > 1 {
                   return false;
                 }

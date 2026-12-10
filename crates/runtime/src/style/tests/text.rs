@@ -758,15 +758,19 @@ fn longhands_fold_into_white_space_text_wrap_and_font_synthesis() {
 #[test]
 fn parser_keeps_nested_font_faces_prefixed_keyframes_and_media_types() {
   let sheet = Stylesheet::parse(
-    "@layer base{@font-face{font-family:B;src:local(Arial);unicode-range:U+0400-04FF}}@supports (display:flex){@font-face{font-family:D;src:local(Arial)}}@supports (display:nope){@font-face{font-family:E;src:local(Arial)}}@-webkit-keyframes spin{to{opacity:0}}@media screen and (min-width:100px){}@media print{}@media only screen{}",
+    "@layer base{@font-face{font-family:B;src:local(Arial);unicode-range:U+0400-04FF}}@supports (display:flex){@font-face{font-family:D;src:local(Arial)}}@supports (display:nope){@font-face{font-family:E;src:local(Arial)}}@-webkit-keyframes spin{to{opacity:0}}@media screen and (min-width:100px){}@media print{}@media only screen{}@media (min-width:500px){@font-face{font-family:W;src:local(Arial)}}",
   );
-  let faces = sheet.font_faces();
+  let families = |width: f32| {
+    (sheet.font_faces([width, 600.], 0).into_iter())
+      .map(|face| (face.family, face.range))
+      .collect::<Vec<_>>()
+  };
+  let ranged = ("B".to_owned(), Some("U+0400-04FF".to_owned()));
+  assert_eq!(families(400.), [ranged.clone(), ("D".into(), None)]);
+  // A face in a `@media` block applies only while the block matches.
   assert_eq!(
-    faces
-      .iter()
-      .map(|face| (face.family.as_str(), face.range.as_deref()))
-      .collect::<Vec<_>>(),
-    [("B", Some("U+0400-04FF")), ("D", None)]
+    families(800.),
+    [ranged, ("D".into(), None), ("W".into(), None)]
   );
   assert!(
     matches!(&*sheet.0[3], Rule::Keyframes(name, frames) if name == "spin" && frames.len() == 1)

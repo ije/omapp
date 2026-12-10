@@ -494,12 +494,16 @@ impl Stylesheet {
     edit_rules(rules, last, edit, parent, |rule| rule)
   }
 
-  pub(crate) fn font_faces(&self) -> Vec<FontFace> {
+  // The faces of the `@font-face` rules that apply in a viewport and a native theme.
+  pub(crate) fn font_faces(&self, viewport: [f32; 2], theme: u32) -> Vec<FontFace> {
     let mut faces = Vec::new();
     let mut pending: Vec<&Rule> = self.0.iter().rev().map(|rule| &**rule).collect();
     while let Some(rule) = pending.pop() {
       let values = match rule {
         Rule::FontFace(values) => values.resolve(),
+        Rule::Media(queries, _) if !MediaQuery::list(queries, viewport, theme & 32 != 0, theme) => {
+          continue;
+        }
         Rule::Layer(_, children) | Rule::Media(_, children) | Rule::Supports(_, true, children) => {
           pending.extend(children.iter().rev());
           continue;

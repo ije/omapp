@@ -1717,6 +1717,42 @@ fn marker_content_reads_counters_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn font_faces_in_media_blocks_apply_only_while_the_block_matches() {
+  let font = base64::Engine::encode(
+    &base64::engine::general_purpose::STANDARD,
+    include_bytes!("../../fonts/test.woff2"),
+  );
+  run_hidden(
+    r#"
+      await load('page.html');
+      const width = async () => {
+        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await win.webContents.capturePage();
+        return run(`Math.round(document.getElementById('s').getBoundingClientRect().width)`);
+      };
+      const reference = await run(`Math.round(document.getElementById('r').getBoundingClientRect().width)`);
+      const narrow = await width();
+      if (narrow === reference) fail('the face of a matching block applies: ' + narrow);
+      win.setSize(700, 300);
+      const wide = await width();
+      if (wide !== reference) fail('the face of a block that stops matching leaves: ' + wide + ' ' + reference);
+      win.setSize(400, 300);
+      const again = await width();
+      if (again !== narrow) fail('the face comes back: ' + again + ' ' + narrow);
+    "#,
+    &[(
+      "page.html",
+      &format!(
+        "<body><style>@media (max-width:500px){{@font-face{{font-family:Webby;src:url(data:font/woff2;base64,{font})}}}}\
+         span{{font:20px Webby, monospace}} #r{{font-family:monospace}}</style><span id=s>AAAA</span><br><span id=r>AAAA</span></body>"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn web_fonts_of_a_page_stay_out_of_the_svg_text_of_others() {
   let font = base64::Engine::encode(
     &base64::engine::general_purpose::STANDARD,

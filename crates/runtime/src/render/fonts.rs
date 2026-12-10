@@ -112,6 +112,8 @@ pub(crate) struct Faces {
   pub(crate) sheets: Vec<std::rc::Rc<crate::css::sheet::Stylesheet>>,
   pub(crate) list: Vec<(Sources, crate::css::sheet::FontFace, &'static str)>,
   pub(crate) revision: u64,
+  // The viewport and the native theme that the `@media` blocks of the faces matched.
+  pub(crate) media: ([f32; 2], u32),
 }
 
 // The downloads that ended since the last load of the faces.

@@ -2580,12 +2580,9 @@ fn grammars_take_what_chrome_takes() {
     ("background", "transparent", true),
     ("background", "none red", true),
     ("background", "1px solid red", false),
-    ("background", "border-area", true),
     ("background", "url(a.png) text", true),
     ("background", "url(a.png) border-box text", true),
     ("background", "url(a.png) text border-box", true),
-    ("background", "url(a.png) border-area padding-box", true),
-    ("background", "url(a.png) border-box border-area", true),
     ("background", "url(a.png) text text", false),
     ("background", "red / 10px", false),
     ("background", "left/10px", true),
@@ -2879,4 +2876,17 @@ fn grammars_take_what_chrome_takes() {
   let style = declarations("aspect-ratio:2;aspect-ratio:foo;box-shadow:1px 2px;box-shadow:1px");
   assert_eq!(style.get(Prop::ASPECT_RATIO), Some("2"));
   assert_eq!(style.get(Prop::BOX_SHADOW), Some("1px 2px"));
+}
+
+#[test]
+fn background_clip_border_area_is_rejected_as_not_drawn() {
+  // Chrome 156 takes these, but no clip of the border area is drawn, so they are dropped like other values that
+  // don't work.
+  for (name, value) in [
+    ("background", "border-area"),
+    ("background", "url(a.png) border-box border-area"),
+    ("background-clip", "border-area"),
+  ] {
+    assert_eq!(supports(name, value), Some(false), "{name}: {value}");
+  }
 }

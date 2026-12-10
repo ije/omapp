@@ -78,11 +78,29 @@ impl Fonts {
         });
       }
     }
+    drop(faces);
+    self.forget_faces();
+    true
+  }
+
+  /// Removes the faces of `family` at place `order`, as when their rule stops to apply. False when there is none.
+  pub fn remove_face(&self, family: &str, order: usize) -> bool {
+    let mut faces = self.web.borrow_mut();
+    let count = faces.len();
+    faces.retain(|face| *face.family != *family || face.order != order);
+    if faces.len() == count {
+      return false;
+    }
+    drop(faces);
+    self.forget_faces();
+    true
+  }
+
+  fn forget_faces(&self) {
     self.resolved.borrow_mut().clear();
     self.recent.borrow_mut().clear();
     self.sources.borrow_mut().clear();
     self.generation.set(self.generation.get() + 1);
-    true
   }
 
   /// The added faces of `family` that match best, the one with the last rule first.

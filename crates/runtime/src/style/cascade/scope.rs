@@ -1248,7 +1248,10 @@ impl StyleCache {
       .iter()
       .flat_map(|scope| &scope.sheets)
       .filter(|sheet| seen.insert(Rc::as_ptr(sheet)))
-      .flat_map(|sheet| sheet.font_faces())
+      .flat_map(|sheet| {
+        let environment = &self.environment;
+        sheet.font_faces(environment.viewport, environment.native_theme)
+      })
       .collect()
   }
 }
