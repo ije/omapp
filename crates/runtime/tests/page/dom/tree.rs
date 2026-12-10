@@ -409,6 +409,11 @@ fn mutation_records_and_live_ranges_follow_the_dom_standard() {
         observer.observe(p, { childList: true });
         p.insertBefore(b, a);
         const moved = observer.takeRecords();
+        check('mutation records have their class', () => moved[0] instanceof MutationRecord && Object.getPrototypeOf(moved[0]) === MutationRecord.prototype && (() => { try { new MutationRecord(); } catch (e) { return e instanceof TypeError; } })());
+        const svgOf = tag => document.createElementNS('http://www.w3.org/2000/svg', tag), drawn = document.createElement('div');
+        drawn.innerHTML = '<svg><g><path/><circle/><text>t</text><linearGradient/><foo/></g></svg>';
+        check('SVG element classes', () => svgOf('rect') instanceof SVGRectElement && svgOf('rect') instanceof SVGGeometryElement && svgOf('g') instanceof SVGGElement && svgOf('g') instanceof SVGGraphicsElement && !(svgOf('linearGradient') instanceof SVGGraphicsElement) && svgOf('linearGradient') instanceof SVGGradientElement && drawn.querySelector('path') instanceof SVGPathElement && drawn.querySelector('circle') instanceof SVGCircleElement && drawn.querySelector('text') instanceof SVGTextElement && drawn.querySelector('g') instanceof SVGGElement && drawn.firstChild instanceof SVGGraphicsElement && Object.getPrototypeOf(drawn.querySelector('foo')) === SVGElement.prototype && !('getBBox' in svgOf('stop')));
+        check('unknown HTML tags', () => document.createElement('foo') instanceof HTMLUnknownElement && !(document.createElement('section') instanceof HTMLUnknownElement) && !(document.createElement('x-foo') instanceof HTMLUnknownElement) && document.createElement('map') instanceof HTMLMapElement && document.createElementNS('http://www.w3.org/1999/xhtml', 'bar') instanceof HTMLUnknownElement);
         check('move gives removal then insertion', () => moved.length === 2 && moved[0].removedNodes[0] === b && moved[0].previousSibling === a && moved[1].addedNodes[0] === b && moved[1].previousSibling === null && moved[1].nextSibling === a);
         const fragment = document.createDocumentFragment(); fragment.append(document.createElement('u'), document.createElement('s'));
         p.append(fragment);

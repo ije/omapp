@@ -139,16 +139,9 @@ const change = record => {
   }
   if (found)
     for (let i = 0; i < found.length; i += 2)
-      found[i].records.push({
-        addedNodes: [],
-        removedNodes: [],
-        previousSibling: null,
-        nextSibling: null,
-        attributeName: null,
-        attributeNamespace: null,
-        ...record,
-        oldValue: found[i + 1] ? (record.oldValue ?? null) : null
-      });
+      found[i].records.push(
+        new MutationRecord(entryToken, record, found[i + 1] ? (record.oldValue ?? null) : null)
+      );
   if ((!found && !transients.length) || mutationQueued) return;
   mutationQueued = true;
   queueMicrotask(() => {

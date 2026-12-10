@@ -49,13 +49,12 @@ class Document extends Node {
     return new Attr(null, this instanceof XMLDocument ? name : name.toLowerCase(), '');
   }
   _element(id, namespace, tag) {
-    const Type =
+    const local = tag.replace(/^.*:/, ''),
+      Type =
         namespace === XHTML
-          ? (htmlTypes.get(tag.replace(/^.*:/, '')) ?? HTMLElement)
+          ? (htmlTypes.get(local) ?? (local.includes('-') ? HTMLElement : HTMLUnknownElement))
           : namespace === SVG
-            ? tag === 'svg'
-              ? SVGSVGElement
-              : SVGElement
+            ? (svgTypes.get(local) ?? SVGElement)
             : Element,
       node = new Type(id, tag),
       colon = tag.indexOf(':');

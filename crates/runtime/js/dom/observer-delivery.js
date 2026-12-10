@@ -200,7 +200,7 @@ internal.__omappObserve = first => {
               height = Math.max(0, clientHeight - top - bottom);
             // As in Chrome, an SVG element other than `<svg>` reports its bounding box, and a non-replaced inline box nothing.
             if (target instanceof SVGElement && !(target instanceof SVGSVGElement)) {
-              const box = target.getBBox();
+              const box = target.getBBox?.() ?? { width: 0, height: 0 };
               top = left = 0;
               borderWidth = width = box.width;
               borderHeight = height = box.height;
@@ -240,18 +240,22 @@ internal.__omappObserve = first => {
                 continue;
               }
               shallowest = Math.min(shallowest, depth);
-              entries.push({
-                target,
-                contentRect: new DOMRect(left, top, width, height),
-                borderBoxSize: [{ inlineSize: borderWidth, blockSize: borderHeight }],
-                contentBoxSize: [{ inlineSize: width, blockSize: height }],
-                devicePixelContentBoxSize: [
-                  {
-                    inlineSize: Math.round(width * z * devicePixelRatio),
-                    blockSize: Math.round(height * z * devicePixelRatio)
-                  }
-                ]
-              });
+              entries.push(
+                new ResizeObserverEntry(
+                  entryToken,
+                  target,
+                  new DOMRect(left, top, width, height),
+                  [new ResizeObserverSize(entryToken, borderWidth, borderHeight)],
+                  [new ResizeObserverSize(entryToken, width, height)],
+                  [
+                    new ResizeObserverSize(
+                      entryToken,
+                      Math.round(width * z * devicePixelRatio),
+                      Math.round(height * z * devicePixelRatio)
+                    )
+                  ]
+                )
+              );
             }
             observer.targets.set(key, [at, across, down, parent, rangeX, rangeY, value]);
           }
@@ -353,15 +357,18 @@ internal.__omappObserve = first => {
           changed = previous.ratio < observer.thresholds[k] !== ratio < observer.thresholds[k];
         if (changed) {
           queued = true;
-          observer.records.push({
-            time: performance.now(),
-            target,
-            rootBounds,
-            boundingClientRect: new DOMRect(bx, by, bw, bh),
-            intersectionRect: new DOMRect(x, y, Math.max(0, r - x), Math.max(0, b - y)),
-            isIntersecting,
-            intersectionRatio: ratio
-          });
+          observer.records.push(
+            new IntersectionObserverEntry(
+              entryToken,
+              performance.now(),
+              target,
+              rootBounds,
+              new DOMRect(bx, by, bw, bh),
+              new DOMRect(x, y, Math.max(0, r - x), Math.max(0, b - y)),
+              isIntersecting,
+              ratio
+            )
+          );
         }
         if (previous === null) observer.targets.set(key, { ratio, isIntersecting });
         else {

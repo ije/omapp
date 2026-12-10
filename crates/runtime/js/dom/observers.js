@@ -1,4 +1,48 @@
 let observerOrder = 0;
+const entryToken = Symbol();
+class MutationRecord {
+  constructor(token, record, oldValue) {
+    if (token !== entryToken) throw new TypeError('Illegal constructor');
+    this.type = record.type;
+    this.target = record.target;
+    this.addedNodes = record.addedNodes ?? [];
+    this.removedNodes = record.removedNodes ?? [];
+    this.previousSibling = record.previousSibling ?? null;
+    this.nextSibling = record.nextSibling ?? null;
+    this.attributeName = record.attributeName ?? null;
+    this.attributeNamespace = record.attributeNamespace ?? null;
+    this.oldValue = oldValue;
+  }
+}
+class ResizeObserverSize {
+  constructor(token, inlineSize, blockSize) {
+    if (token !== entryToken) throw new TypeError('Illegal constructor');
+    this.inlineSize = inlineSize;
+    this.blockSize = blockSize;
+  }
+}
+class ResizeObserverEntry {
+  constructor(token, target, contentRect, borderBoxSize, contentBoxSize, devicePixelContentBoxSize) {
+    if (token !== entryToken) throw new TypeError('Illegal constructor');
+    this.target = target;
+    this.contentRect = contentRect;
+    this.borderBoxSize = borderBoxSize;
+    this.contentBoxSize = contentBoxSize;
+    this.devicePixelContentBoxSize = devicePixelContentBoxSize;
+  }
+}
+class IntersectionObserverEntry {
+  constructor(token, time, target, rootBounds, boundingClientRect, intersectionRect, isIntersecting, ratio) {
+    if (token !== entryToken) throw new TypeError('Illegal constructor');
+    this.time = time;
+    this.target = target;
+    this.rootBounds = rootBounds;
+    this.boundingClientRect = boundingClientRect;
+    this.intersectionRect = intersectionRect;
+    this.isIntersecting = isIntersecting;
+    this.intersectionRatio = ratio;
+  }
+}
 class MutationObserver {
   constructor(callback) {
     if (typeof callback !== 'function') throw new TypeError('Expected a callback');
@@ -149,10 +193,8 @@ const wrap = id => {
               : tag === '#doctype'
                 ? DocumentType
                 : svg
-                  ? tag === 'svg'
-                    ? SVGSVGElement
-                    : SVGElement
-                  : (htmlTypes.get(tag) ?? HTMLElement);
+                  ? (svgTypes.get(tag) ?? SVGElement)
+                  : (htmlTypes.get(tag) ?? (tag.includes('-') ? HTMLElement : HTMLUnknownElement));
     node = new Type(id, tag);
     if (above) hold(above, node);
   }

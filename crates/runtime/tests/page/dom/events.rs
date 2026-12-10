@@ -180,7 +180,7 @@ fn editing_fragments_observers_and_layout() {
         range.deleteContents();
         if (message.firstChild.data !== 'ho ') throw Error('Range deletion');
         globalThis.observed = [];
-        const resize = new ResizeObserver(entries => observed.push(entries[0].contentRect.width, entries[0].borderBoxSize[0].inlineSize)); resize.observe(input);
+        const resize = new ResizeObserver(entries => observed.push(entries[0] instanceof ResizeObserverEntry && entries[0].borderBoxSize[0] instanceof ResizeObserverSize ? entries[0].contentRect.width : 'plain', entries[0].borderBoxSize[0].inlineSize)); resize.observe(input);
         globalThis.editorId = input._id;
     "#, "test").unwrap();
   let id: usize = engine.eval("editorId", "test").unwrap().parse().unwrap();

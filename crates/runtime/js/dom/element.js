@@ -757,11 +757,6 @@ class SVGElement extends Element {
   get className() {
     return (this._className ??= new SVGAnimatedString(this));
   }
-  getBBox() {
-    layout();
-    const [x, y, width, height] = call('dom.svgBox', this._id);
-    return new DOMRect(x, y, width, height);
-  }
   get ownerSVGElement() {
     for (let node = this.parentElement; node; node = node.parentElement)
       if (node instanceof SVGSVGElement) return node;
@@ -771,7 +766,19 @@ class SVGElement extends Element {
     return this.ownerSVGElement;
   }
 }
-class SVGSVGElement extends SVGElement {
+class SVGGraphicsElement extends SVGElement {
+  getBBox() {
+    layout();
+    const [x, y, width, height] = call('dom.svgBox', this._id);
+    return new DOMRect(x, y, width, height);
+  }
+}
+class SVGGeometryElement extends SVGGraphicsElement {}
+class SVGTextContentElement extends SVGGraphicsElement {}
+class SVGTextPositioningElement extends SVGTextContentElement {}
+class SVGGradientElement extends SVGElement {}
+class SVGAnimationElement extends SVGElement {}
+class SVGSVGElement extends SVGGraphicsElement {
   get viewBox() {
     const box = viewBoxOf(this) ?? [0, 0, 0, 0];
     return { baseVal: new DOMRect(...box), animVal: new DOMRect(...box) };
@@ -839,7 +846,47 @@ const viewMatrix = svg => {
     )
     .scaleSelf(sx, sy);
 };
-Object.assign(SVGElement.prototype, {
+// Elements of SVG get their class by tag, like in Chrome. Other tags of SVG are plain `SVGElement`.
+const svgTypes = new Map([['svg', SVGSVGElement]]);
+for (const [Base, names] of [
+  [SVGGraphicsElement, 'G:g Defs:defs Use:use Image:image ForeignObject:foreignObject Switch:switch A:a'],
+  [
+    SVGGeometryElement,
+    'Path:path Rect:rect Circle:circle Ellipse:ellipse Line:line Polyline:polyline Polygon:polygon'
+  ],
+  [SVGTextPositioningElement, 'Text:text TSpan:tspan'],
+  [SVGTextContentElement, 'TextPath:textPath'],
+  [SVGGradientElement, 'LinearGradient:linearGradient RadialGradient:radialGradient'],
+  [
+    SVGAnimationElement,
+    'Animate:animate AnimateMotion:animateMotion AnimateTransform:animateTransform Set:set'
+  ],
+  [
+    SVGElement,
+    'Symbol:symbol Marker:marker ClipPath:clipPath Mask:mask Pattern:pattern Stop:stop Title:title Desc:desc ' +
+      'Metadata:metadata Style:style Script:script Filter:filter View:view MPath:mpath FEBlend:feBlend ' +
+      'FEColorMatrix:feColorMatrix FEComponentTransfer:feComponentTransfer FEComposite:feComposite ' +
+      'FEConvolveMatrix:feConvolveMatrix FEDiffuseLighting:feDiffuseLighting FEDisplacementMap:feDisplacementMap ' +
+      'FEDistantLight:feDistantLight FEDropShadow:feDropShadow FEFlood:feFlood FEFuncA:feFuncA FEFuncB:feFuncB ' +
+      'FEFuncG:feFuncG FEFuncR:feFuncR FEGaussianBlur:feGaussianBlur FEImage:feImage FEMerge:feMerge ' +
+      'FEMergeNode:feMergeNode FEMorphology:feMorphology FEOffset:feOffset FEPointLight:fePointLight ' +
+      'FESpecularLighting:feSpecularLighting FESpotLight:feSpotLight FETile:feTile FETurbulence:feTurbulence'
+  ]
+])
+  for (const entry of names.split(' ')) {
+    const [name, tag] = entry.split(':'),
+      key = 'SVG' + name + 'Element';
+    svgTypes.set(tag, (globalThis[key] = { [key]: class extends Base {} }[key]));
+  }
+Object.assign(globalThis, {
+  SVGGraphicsElement,
+  SVGGeometryElement,
+  SVGTextContentElement,
+  SVGTextPositioningElement,
+  SVGGradientElement,
+  SVGAnimationElement
+});
+Object.assign(SVGGraphicsElement.prototype, {
   getCTM() {
     const svg = this instanceof SVGSVGElement ? this : this.ownerSVGElement;
     if (!svg) return null;

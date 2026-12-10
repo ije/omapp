@@ -326,6 +326,7 @@ fn layout_mirror_feeds_observers_offsets_and_scrolling() {
         pageObserver.observe(document.getElementById('a'))"#,
   );
   engine.eval(r#"
+        if (!(entry instanceof IntersectionObserverEntry)) throw Error('IntersectionObserverEntry');
         if (entry?.intersectionRatio !== 0.5 || entry.rootBounds.width !== innerWidth || entry.rootBounds.height !== innerHeight) throw Error('Document root bounds');
         pageObserver.disconnect();
         const c = document.getElementById('c'), clip = document.getElementById('clip');

@@ -93,7 +93,14 @@ for (const [name, tags] of Object.entries({
   OList: 'ol',
   Paragraph: 'p',
   Picture: 'picture',
-  Pre: 'pre',
+  Pre: 'pre listing xmp',
+  Map: 'map',
+  Param: 'param',
+  Frame: 'frame',
+  FrameSet: 'frameset',
+  Marquee: 'marquee',
+  Font: 'font',
+  Directory: 'dir',
   Progress: 'progress',
   Quote: 'blockquote q',
   Script: 'script',
@@ -116,6 +123,16 @@ for (const [name, tags] of Object.entries({
     Type = (globalThis[key] = { [key]: class extends HTMLElement {} }[key]);
   for (const tag of tags.split(' ')) if (tag) htmlTypes.set(tag, Type);
 }
+// Known tags without their own class. Other tags without a hyphen are `HTMLUnknownElement`. MathML is plain
+// `HTMLElement` here.
+for (const tag of (
+  'abbr address article aside b bdi bdo cite code dd dfn dt em figcaption figure footer header hgroup i kbd main ' +
+  'mark nav noscript rp rt ruby s samp search section small strong sub summary sup u var wbr acronym basefont big ' +
+  'center nobr noembed noframes plaintext rb rtc strike tt math mi mo mn ms mtext mrow mfrac msqrt mroot msub msup ' +
+  'msubsup munder mover munderover mtable mtr mtd mspace mpadded mphantom menclose merror mmultiscripts ' +
+  'mprescripts semantics annotation mstyle maction'
+).split(' '))
+  htmlTypes.set(tag, HTMLElement);
 for (const [tags, name] of [
   ['a area link base', 'href'],
   ['img script iframe embed source track audio video input', 'src'],
@@ -827,8 +844,12 @@ Object.assign(globalThis, {
   DOMRect,
   DOMRectReadOnly: DOMRect,
   MutationObserver,
+  MutationRecord,
   ResizeObserver,
+  ResizeObserverEntry,
+  ResizeObserverSize,
   IntersectionObserver,
+  IntersectionObserverEntry,
   UIEvent,
   MouseEvent,
   PointerEvent,
