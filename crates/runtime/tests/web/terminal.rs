@@ -158,8 +158,8 @@ fn pages_show_the_sessions_of_their_preload_script() {
   );
   // The clipboard commands of the page copy the selection and paste to the program.
   value("term.output('copy me'); term.selectAll()");
-  assert_eq!(value("__omappClipboard('copy')"), "copy me");
-  value("__omappClipboard('paste', 'pasted')");
+  assert_eq!(value("__omappClipboard('copy')['text/plain']"), "copy me");
+  value("__omappClipboard('paste', { 'text/plain': 'pasted' })");
   contexts.tick();
   assert_eq!(
     value("JSON.stringify(events.splice(0))"),
