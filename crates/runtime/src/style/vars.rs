@@ -406,8 +406,67 @@ pub(crate) fn resolve_style(
         && let Some(system) = system_color(slot, dark)
       {
         *slot = system.into();
+        return true;
       }
       mixes |= prop != Prop::COLOR && mixed(slot);
+    }
+    // Readers take the light value of a system color, so in a dark scheme each one in a value becomes its dark value.
+    if dark
+      && (colored(prop)
+        || matches!(
+          prop,
+          Prop::BOX_SHADOW
+            | Prop::TEXT_SHADOW
+            | Prop::BACKGROUND_IMAGE
+            | Prop::MASK_IMAGE
+            | Prop::WEBKIT_MASK_IMAGE
+            | Prop::BORDER_IMAGE_SOURCE
+            | Prop::LIST_STYLE_IMAGE
+            | Prop::FILTER
+            | Prop::WEBKIT_FILTER
+            | Prop::BACKDROP_FILTER
+            | Prop::WEBKIT_BACKDROP_FILTER
+        ))
+    {
+      let bytes = slot.as_bytes();
+      let (mut value, mut from, mut index) = (None::<String>, 0, 0);
+      while index < bytes.len() {
+        let byte = bytes[index];
+        if matches!(byte, b'"' | b'\'') {
+          index += 1 + bytes[index + 1..]
+            .iter()
+            .position(|&end| end == byte)
+            .map_or(bytes.len(), |end| end + 1);
+          continue;
+        }
+        if !byte.is_ascii_alphabetic() && byte != b'-' {
+          index += 1;
+          continue;
+        }
+        let start = index;
+        while bytes
+          .get(index)
+          .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+          index += 1;
+        }
+        let word = &slot[start..index];
+        if bytes.get(index) == Some(&b'(') && word.eq_ignore_ascii_case("url") {
+          index += bytes[index..]
+            .iter()
+            .position(|&end| end == b')')
+            .unwrap_or(bytes.len() - index);
+        } else if let Some(system) = system_color(word, true) {
+          let value = value.get_or_insert_with(|| String::with_capacity(slot.len()));
+          value.push_str(&slot[from..start]);
+          value.push_str(&system);
+          from = index;
+        }
+      }
+      if let Some(mut value) = value {
+        value.push_str(&slot[from..]);
+        *slot = value.into();
+      }
     }
     true
   });

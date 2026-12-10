@@ -38,7 +38,7 @@ const SPACES: [(&str, Space); 15] = [
   ("hwb", Space::Hwb),
 ];
 
-const SYSTEM_COLORS: [(&str, u32, &str); 21] = [
+const SYSTEM_COLORS: [(&str, u32, &str); 44] = [
   ("canvas", 0xffffff, "#121212"),
   ("canvastext", 0x000000, "#ffffff"),
   ("linktext", 0x0000ee, "#9e9eff"),
@@ -62,6 +62,30 @@ const SYSTEM_COLORS: [(&str, u32, &str); 21] = [
   ("-webkit-focus-ring-color", 0x005fcc, "#99c8ff"),
   // A link that is not visited.
   ("-webkit-link", 0x0000ee, "#9e9eff"),
+  // The old system colors, as Chrome maps them to the new ones.
+  ("activeborder", 0x000000, "#ffffff"),
+  ("activecaption", 0xffffff, "#121212"),
+  ("appworkspace", 0xffffff, "#121212"),
+  ("background", 0xffffff, "#121212"),
+  ("buttonhighlight", 0xefefef, "#6b6b6b"),
+  ("buttonshadow", 0xefefef, "#6b6b6b"),
+  ("captiontext", 0x000000, "#ffffff"),
+  ("inactiveborder", 0x000000, "#ffffff"),
+  ("inactivecaption", 0xffffff, "#121212"),
+  ("inactivecaptiontext", 0x808080, "#808080"),
+  ("infobackground", 0xffffff, "#121212"),
+  ("infotext", 0x000000, "#ffffff"),
+  ("menu", 0xffffff, "#121212"),
+  ("menutext", 0x000000, "#ffffff"),
+  ("scrollbar", 0xffffff, "#121212"),
+  ("threeddarkshadow", 0x000000, "#ffffff"),
+  ("threedface", 0xefefef, "#6b6b6b"),
+  ("threedhighlight", 0x000000, "#ffffff"),
+  ("threedlightshadow", 0x000000, "#ffffff"),
+  ("threedshadow", 0x000000, "#ffffff"),
+  ("window", 0xffffff, "#121212"),
+  ("windowframe", 0x000000, "#ffffff"),
+  ("windowtext", 0x000000, "#ffffff"),
 ];
 
 pub(crate) fn serialize(value: &str) -> Option<String> {

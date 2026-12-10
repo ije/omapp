@@ -446,6 +446,25 @@ fn color_scheme_changes_system_colors_default_text_and_form_controls() {
 }
 
 #[test]
+fn system_colors_take_the_dark_scheme_in_every_value() {
+  let doc = Document::parse(
+    "<html><style>:root{color-scheme:dark}div{box-shadow:0 0 2px CanvasText;background-image:linear-gradient(canvas, url(menu.png));scrollbar-color:ButtonFace canvas;color:WindowText;outline-color:color-mix(in srgb, canvas, red);border-color:ThreeDFace}.light{color-scheme:light}</style><body><div id=d></div><div class=light id=l></div></body></html>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let get = |selector, name| styles[element(&doc, selector)][name].clone();
+  assert_eq!(get("#d", "box-shadow"), "0 0 2px #ffffff");
+  assert_eq!(
+    get("#d", "background-image"),
+    "linear-gradient(#121212, url(menu.png))"
+  );
+  assert_eq!(get("#d", "scrollbar-color"), "#6b6b6b #121212");
+  assert_eq!(get("#d", "color"), "#ffffff");
+  assert_eq!(get("#d", "border-top-color"), "#6b6b6b");
+  assert_eq!(get("#l", "color"), "#000000");
+  assert_eq!(get("#l", "box-shadow"), "0 0 2px CanvasText");
+}
+
+#[test]
 fn text_decorations_propagate_with_the_decorating_color() {
   let doc = Document::parse(
     "<style>a{color:blue;text-decoration:underline}.none{text-decoration:none}.badge{display:inline-block}.red{color:red}s{color:green}</style><a href=#><span class=none id=n>x</span><span class=badge id=b>b</span><span class=red id=r>r</span><s id=s>s</s></a>",
