@@ -1144,9 +1144,8 @@ mod tests {
     let host = page_host(901, "<body></body>");
     let preload = JsContext::new(api.clone(), host, Role::Preload(901)).unwrap();
     api.limit_pages(page_limit);
-    let started = std::time::Instant::now();
+    // No time check: the limit counts CPU time, so the wall time grows with the load of the machine.
     assert!(preload.eval("while(true){}", "test").is_err());
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
     assert_eq!(preload.eval("1+1", "test").unwrap(), "2");
   }
 
