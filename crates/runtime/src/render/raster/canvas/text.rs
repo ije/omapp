@@ -75,31 +75,42 @@ pub fn line(
 ) -> (Rc<renderer::Line>, [f32; 4]) {
   let text = text.replace(['\n', '\r', '\t'], " ");
   let (size, family) = font.split_once("px").unwrap_or(("10", "sans-serif"));
-  let mut face = crate::style::font(&crate::css::properties::Style::from_iter([
-    (
-      crate::css::properties::Prop::FONT_FAMILY,
-      family.trim().into(),
-    ),
-    (
-      crate::css::properties::Prop::FONT_WEIGHT,
-      size
-        .split_whitespace()
-        .rev()
-        .skip(1)
-        .find(|part| *part == "bold" || part.parse::<u16>().is_ok())
-        .unwrap_or("400")
+  use crate::css::properties::Prop;
+  // The context puts `fontStretch`, `fontVariantCaps` and `nokern` before the size.
+  let extra = size.split_whitespace().filter_map(|word| match word {
+    "nokern" => Some((Prop::FONT_KERNING, "none".into())),
+    _ if word.ends_with("caps") || word == "unicase" => {
+      Some((Prop::FONT_VARIANT_CAPS, word.into()))
+    }
+    _ if word.ends_with("condensed") || word.ends_with("expanded") => {
+      Some((Prop::FONT_STRETCH, word.into()))
+    }
+    _ => None,
+  });
+  let mut face = crate::style::font(&crate::css::properties::Style::from_iter(
+    extra.chain([
+      (Prop::FONT_FAMILY, family.trim().into()),
+      (
+        Prop::FONT_WEIGHT,
+        size
+          .split_whitespace()
+          .rev()
+          .skip(1)
+          .find(|part| *part == "bold" || part.parse::<u16>().is_ok())
+          .unwrap_or("400")
+          .into(),
+      ),
+      (
+        Prop::FONT_STYLE,
+        if size.contains("italic") {
+          "italic"
+        } else {
+          "normal"
+        }
         .into(),
-    ),
-    (
-      crate::css::properties::Prop::FONT_STYLE,
-      if size.contains("italic") {
-        "italic"
-      } else {
-        "normal"
-      }
-      .into(),
-    ),
-  ]));
+      ),
+    ]),
+  ));
   let (first, rest) = face.family.split_once('\n').unwrap_or((&face.family, ""));
   if let Some(family) = aliases.get(first) {
     face.family = if rest.is_empty() {

@@ -552,6 +552,36 @@ fn changing_the_density_of_a_decoded_image_updates_its_sibling_immediately() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn canvas_font_kerning_stretch_and_caps_shape_text_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const result = await run('result');
+        if (result !== 'ok') fail(result);
+        "#,
+    &[(
+      "page.html",
+      r#"<body><script>
+        const check = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(what + ': ' + JSON.stringify(got)); };
+        try {
+        const x = document.createElement('canvas').getContext('2d'); x.font = '20px serif';
+        const width = () => x.measureText('AVAWAY To').width, base = width();
+        x.fontKerning = 'none'; x.fontKerning = 'bogus'; check([x.fontKerning, x._state.usedFont], ['none', 'nokern 20px serif'], 'kerning');
+        x.fontKerning = 'normal'; check(width(), base, 'normal kerning');
+        x.fontVariantCaps = 'all-small-caps'; check([x.font, width() < base], ['20px serif', true], 'all small caps');
+        x.fontVariantCaps = 'small-caps'; check(x.font, 'small-caps 20px serif', 'small caps in the font');
+        x.fontStretch = 'condensed'; x.fontStretch = 'CONDENSED'; check([x.fontStretch, x.font], ['condensed', 'small-caps 20px serif'], 'stretch');
+        x.font = 'condensed 20px serif'; check([x.fontStretch, x.fontVariantCaps, width()], ['condensed', 'normal', base], 'the font sets both');
+        x.textRendering = 'optimizeSpeed'; x.textRendering = 'optimizespeed'; check(x.textRendering, 'optimizeSpeed', 'text rendering');
+        window.result = 'ok';
+        } catch (error) { window.result = String(error); }
+        </script></body>"#,
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn canvas_text_follows_direction_and_spacing_units_like_chrome() {
   run_hidden(
     r#"

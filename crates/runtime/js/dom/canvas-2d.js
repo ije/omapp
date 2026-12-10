@@ -108,6 +108,7 @@ class CanvasRenderingContext2D extends CanvasPath {
       fillStyle: '#000000',
       strokeStyle: '#000000',
       font: '10px sans-serif',
+      usedFont: '10px sans-serif',
       textAlign: 'start',
       textBaseline: 'alphabetic',
       globalAlpha: 1,
@@ -276,13 +277,32 @@ class CanvasRenderingContext2D extends CanvasPath {
     this._op(7, side.length);
     return (state.side = side);
   }
+  // The font that Rust gets also has `fontStretch`, the `fontVariantCaps` that the font text cannot hold and `nokern`
+  // for `fontKerning: none` as words before the size. `textRendering` is kept only, as in page text.
+  _font() {
+    const state = this._state,
+      { fontKerning, fontStretch, fontVariantCaps } = state,
+      font = `${fontKerning === 'none' ? 'nokern ' : ''}${fontStretch === 'normal' ? '' : fontStretch + ' '}${
+        fontVariantCaps === 'normal' || fontVariantCaps === 'small-caps' ? '' : fontVariantCaps + ' '
+      }${state.font}`;
+    if (font !== state.usedFont) {
+      state.usedFont = font;
+      this._texts.push(font);
+      this._op(6, font.length);
+    }
+    for (const [name, spaced] of [
+      ['letterSpacing', 38],
+      ['wordSpacing', 39]
+    ])
+      if (state[name].endsWith('em')) this._op(spaced, spacing(this, name));
+  }
   measureText(text) {
     const state = this._state,
       [width, left, right, top, bottom, ascent, descent, emAscent, emDescent] = call(
         'dom.measureText',
         this.canvas._id,
         String(text),
-        this.font,
+        state.usedFont,
         spacing(this, 'letterSpacing'),
         spacing(this, 'wordSpacing')
       );
@@ -678,8 +698,17 @@ for (const [name, code] of [
         return;
       }
       if (code === 6) {
-        value = canvasParsed(canvasFonts, 'dom.canvasFont', String(value));
+        const text = String(value);
+        value = canvasParsed(canvasFonts, 'dom.canvasFont', text);
         if (value === null) return;
+        // As in Chrome, the font sets the stretch and small caps.
+        Object.assign(this._state, {
+          font: value,
+          fontStretch:
+            /(?:^|\s)((?:ultra-|extra-|semi-)?(?:condensed|expanded))\s/i.exec(text)?.[1].toLowerCase() ?? 'normal',
+          fontVariantCaps: /(^| )small-caps /.test(value) ? 'small-caps' : 'normal'
+        });
+        return this._font();
       } else if (code < 9) value = String(value);
       else if (
         ((value = Number(value)), !(code === 9 ? value >= 0 && value <= 1 : value > 0 && value < Infinity))
@@ -692,14 +721,37 @@ for (const [name, code] of [
         this._texts.push(alone(value));
         this._op(code, value.length);
       } else this._op(code, value);
-      if (code === 6)
-        for (const [name, spaced] of [
-          ['letterSpacing', 38],
-          ['wordSpacing', 39]
-        ])
-          if (this._state[name].endsWith('em')) this._op(spaced, spacing(this, name));
     }
   });
+for (const [name, list] of [
+  ['fontKerning', 'auto normal none'],
+  [
+    'fontStretch',
+    'ultra-condensed extra-condensed condensed semi-condensed normal semi-expanded expanded extra-expanded ultra-expanded'
+  ],
+  ['fontVariantCaps', 'normal small-caps all-small-caps petite-caps all-petite-caps unicase titling-caps'],
+  ['textRendering', 'auto optimizeSpeed optimizeLegibility geometricPrecision']
+]) {
+  const values = new Set(list.split(' '));
+  Object.defineProperty(CanvasRenderingContext2D.prototype, name, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return this._state[name];
+    },
+    set(value) {
+      value = String(value);
+      const state = this._state;
+      if (!values.has(value) || state[name] === value) return;
+      state[name] = value;
+      if (name === 'fontVariantCaps') {
+        state.font = state.font.replace(/(^| )small-caps /, '$1');
+        if (value === 'small-caps') state.font = state.font.replace(/(^| )(?=[\d.]+px)/, '$1small-caps ');
+      }
+      if (name !== 'textRendering') this._font();
+    }
+  });
+}
 for (const [name, code, list] of [
   ['lineCap', 32, 'butt round square'],
   ['lineJoin', 33, 'miter round bevel'],
@@ -836,14 +888,7 @@ Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
     this._op(44, value.length, +/(\d*\.?\d+)px/.exec(this._state.font)[1]);
   }
 });
-for (const name of [
-  'imageSmoothingQuality',
-  'fontKerning',
-  'fontStretch',
-  'fontVariantCaps',
-  'textRendering',
-  'lang'
-])
+for (const name of ['imageSmoothingQuality', 'lang'])
   Object.defineProperty(CanvasRenderingContext2D.prototype, name, {
     configurable: true,
     enumerable: true,
