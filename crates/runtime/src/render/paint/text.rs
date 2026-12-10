@@ -2409,8 +2409,11 @@ impl renderer::Hooks for InlineText {
     {
       let view = &*self.view;
       let store = view.store.borrow();
-      let dom = &store.pages[&view.id].state;
-      if let Some(styles) = dom.styles.last() {
+      // A closed page paints no boxes.
+      if let Some(page) = store.pages.get(&view.id)
+        && let Some(styles) = page.state.styles.last()
+      {
+        let (dom, doc) = (&page.state, &page.doc);
         let base = window.text_system().baseline(
           strut,
           text_style.font_size,
@@ -2723,7 +2726,6 @@ impl renderer::Hooks for InlineText {
             }
           }
         }
-        let doc = &store.pages[&view.id].doc;
         // Like Chrome, a highlight leaves out the ellipsis of truncated text.
         let mut shown = 0;
         if !dom.interaction.highlights.is_empty() {
