@@ -231,7 +231,8 @@ impl Player {
     output.finish()
   }
 
-  pub fn frame(&mut self, id: u64) -> Option<renderer::RenderImage> {
+  /// The new frame of element `id` and its media time.
+  pub fn frame(&mut self, id: u64) -> Option<(renderer::RenderImage, f64)> {
     let (raw, library) = self.raw?;
     let mut frame = MaybeUninit::<Frame>::uninit();
     if !unsafe { (library.frame)(raw.as_ptr(), id, frame.as_mut_ptr()) } {
@@ -240,18 +241,20 @@ impl Player {
     let frame = unsafe { frame.assume_init() };
     if frame.pixels.is_null() {
       let surface = frame.surface;
-      return Some(renderer::RenderImage::from_surface(
-        frame.width,
-        frame.height,
-        std::sync::Arc::new(Held { surface, library }),
+      return Some((
+        renderer::RenderImage::from_surface(
+          frame.width,
+          frame.height,
+          std::sync::Arc::new(Held { surface, library }),
+        ),
+        frame.time,
       ));
     }
     let length = frame.width as usize * frame.height as usize * 4;
     let pixels = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(frame.pixels, length)) };
-    Some(renderer::RenderImage::new(
-      frame.width,
-      frame.height,
-      pixels.into_vec(),
+    Some((
+      renderer::RenderImage::new(frame.width, frame.height, pixels.into_vec()),
+      frame.time,
     ))
   }
 

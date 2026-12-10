@@ -152,6 +152,24 @@ fn seeking_past_the_last_frame_shows_it() {
 }
 
 #[test]
+fn video_frame_callbacks_get_the_frame_metadata() {
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
+  engine
+        .eval(
+            &format!("globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); media.src = '{base}clip.mp4'; globalThis.frames = []; const record = (now, data) => {{ frames.push(data); if (frames.length < 3) media.requestVideoFrameCallback(record); }}; media.requestVideoFrameCallback(record); media.cancelVideoFrameCallback(media.requestVideoFrameCallback(() => frames.push('cancelled'))); media.play()"),
+            "media-test",
+        )
+        .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "frames.length < 3 ? media.error?.message ?? 'pending' : frames.map(f => [f.width, f.height, f.mediaTime >= 0 && f.mediaTime <= 1, f.presentedFrames > 0, typeof f.presentationTime].join()).join(' ') + ' ' + (frames[2].mediaTime > frames[0].mediaTime && frames[2].presentedFrames > frames[0].presentedFrames)"
+    ),
+    "64,48,true,true,number 64,48,true,true,number 64,48,true,true,number true"
+  );
+}
+
+#[test]
 fn audio_plays_to_the_end_and_loops() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine

@@ -13,7 +13,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 4;
 
 pub type Alloc = extern "C" fn(output: *mut c_void, length: usize) -> *mut u8;
 
@@ -52,6 +52,8 @@ pub struct Frame {
   pub width: u32,
   pub height: u32,
   pub surface: Surface,
+  /// The media time of the frame in seconds.
+  pub time: f64,
 }
 
 const PLAY: u32 = 0;
@@ -1488,6 +1490,7 @@ pub unsafe extern "C" fn omapp_media_frame(media: *mut c_void, id: u64, frame: *
       width: pixels.width,
       height: pixels.height,
       surface: pixels.surface.unwrap_or(std::mem::zeroed()),
+      time: pixels.time,
     }
   };
   std::mem::forget(pixels);

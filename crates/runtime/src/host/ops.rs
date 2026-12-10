@@ -789,15 +789,21 @@ impl Host {
     let state = &mut page.state;
     let media = store.players.entry(id).or_default();
     if op == "poll" {
-      let events: Value = serde_json::from_slice(&media.poll())?;
-      for event in events.as_array().into_iter().flatten() {
+      let mut events: Value = serde_json::from_slice(&media.poll())?;
+      for event in events.as_array_mut().into_iter().flatten() {
         if event[1] == "frame"
           && let Some(node) = event[0].as_u64()
-          && let Some(image) = media.frame(node)
-          && let Some(old) = state.show_frame(node as usize, Some(std::sync::Arc::new(image)))
-          && let Ok(old) = std::sync::Arc::try_unwrap(old)
+          && let Some((image, time)) = media.frame(node)
         {
-          media.recycle(node, old);
+          // `requestVideoFrameCallback()` gives the media time of the frame.
+          if let Some(event) = event.as_array_mut() {
+            event.push(json!(time));
+          }
+          if let Some(old) = state.show_frame(node as usize, Some(std::sync::Arc::new(image)))
+            && let Ok(old) = std::sync::Arc::try_unwrap(old)
+          {
+            media.recycle(node, old);
+          }
         }
       }
       page.dirty |= std::mem::take(&mut state.dirty);

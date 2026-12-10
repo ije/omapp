@@ -588,8 +588,36 @@ class HTMLMediaElement extends HTMLElement {
       this._fire('pause');
       this._fire('ended');
     } else if (kind === 'error') this._fail(values[0], values[1]);
+    else if (kind === 'frame' && values.length) {
+      this._presented = (this._presented ?? 0) + 1;
+      this._mediaTime = values[0];
+      if (this._frameCallbacks?.size && !this._frameQueued) {
+        this._frameQueued = true;
+        requestAnimationFrame(now => {
+          const callbacks = this._frameCallbacks,
+            metadata = {
+              presentationTime: now,
+              expectedDisplayTime: now,
+              width: this.videoWidth,
+              height: this.videoHeight,
+              mediaTime: this._mediaTime,
+              presentedFrames: this._presented,
+              processingDuration: 0
+            };
+          this._frameCallbacks = new Map();
+          this._frameQueued = false;
+          for (const callback of callbacks.values())
+            try {
+              callback(now, metadata);
+            } catch (error) {
+              report(error);
+            }
+        });
+      }
+    }
   }
 }
+let videoFrameId = 0;
 for (const [key, value] of Object.entries({
   NETWORK_EMPTY: 0,
   NETWORK_IDLE: 1,
@@ -618,6 +646,15 @@ for (const [name, attribute] of [
     }
   });
 class HTMLVideoElement extends HTMLMediaElement {
+  // Callbacks run in the animation frame after the next new frame of the video.
+  requestVideoFrameCallback(callback) {
+    if (typeof callback !== 'function') throw new TypeError('Expected a video frame callback');
+    (this._frameCallbacks ??= new Map()).set(++videoFrameId, callback);
+    return videoFrameId;
+  }
+  cancelVideoFrameCallback(id) {
+    this._frameCallbacks?.delete(id);
+  }
   get videoWidth() {
     return this._size?.[0] ?? 0;
   }
