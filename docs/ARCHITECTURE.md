@@ -93,11 +93,11 @@ The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-
 | Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp run` uses this mode. |
 | `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS or `app.so` on Linux, paired with `libJavaScriptCoreAOT`. |
 
-AOT needs a native build (macOS arm64, Linux x64, or Linux arm64) and a JavaScript or TypeScript main entry. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.
+AOT needs a native build (macOS arm64, Linux x64, or Linux arm64) and a JavaScript or TypeScript main entry. It also needs a C compiler on the build machine to link the image: `xcrun clang` from the Xcode command line tools on macOS, and `cc` on Linux. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.
 
 The [AOT path](../crates/cli/src/aot.rs) uses Bun's Rust frontend and the JavaScriptCore compiler library, both from the same Bun revision. Build identifiers and a hash of the runtime scripts connect the compiled image to the correct runtime.
 
-The AOT JavaScriptCore has no JIT. Code outside the image runs in the interpreter: classic page scripts, `eval()` in main code, and `executeJavaScript()`. The build prints the scripts that it does not compile.
+The AOT JavaScriptCore has no JIT. Code outside the image runs in the interpreter: classic page scripts, `eval()` in main code, and `executeJavaScript()`. The build prints each script that it does not compile, with the reason: a classic page script, a script that does not end with an expression, or one with top-level declarations. A script that does not parse stops the build with the parser error.
 
 ## Threads and ownership
 

@@ -77,6 +77,7 @@ Options:
   --platform <macos|linux|windows>  Target platform. Default this machine.
   --arch <x64|arm64>                Target architecture. Default this machine.
   --aot                             Compile the modules to native code in app.dylib (macOS arm64) or app.so (Linux).
+                                    Needs a C compiler: xcrun clang (Xcode command line tools) on macOS, cc on Linux.
                                     Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
   --analyze                         Print the size of each module, script, page and asset in the bundle.

@@ -132,7 +132,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       && !source.starts_with(crate::bundler::PRELOAD_ENTRY)
       && !source.starts_with("(($omappDefine)=>{\n")
     {
-      skipped.push(name);
+      skipped.push((name, "it is a classic page script"));
       continue;
     }
     // the front end is built without Bun's built-in sources, which hold the helper of its own
@@ -165,18 +165,20 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     let source = if using { lowered.as_str() } else { source };
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::cjs()).parse();
-    ensure!(parsed.diagnostics.is_empty(), "Invalid AOT script {name}");
+    if let Some(error) = parsed.diagnostics.first() {
+      bail!("Cannot parse {name} for --aot: {error}");
+    }
     let Some((Statement::ExpressionStatement(expression), before)) =
       parsed.program.body.split_last()
     else {
-      skipped.push(name);
+      skipped.push((name, "it does not end with an expression"));
       continue;
     };
     if before
       .iter()
       .any(|statement| !matches!(statement, Statement::ExpressionStatement(_)))
     {
-      skipped.push(name);
+      skipped.push((name, "it has top-level declarations"));
       continue;
     }
     let semantic = oxc_semantic::SemanticBuilder::new()
@@ -274,10 +276,9 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     !names.is_empty(),
     "No bundled modules to compile with --aot"
   );
-  if !skipped.is_empty() {
+  for (name, reason) in skipped {
     eprintln!(
-      "omapp: warning: --aot cannot compile these scripts, so they run in the interpreter: {}",
-      skipped.join(", ")
+      "omapp: warning: --aot cannot compile {name}, because {reason}. It runs in the interpreter."
     );
   }
   // This entry only declares host globals for Bun. It never runs.

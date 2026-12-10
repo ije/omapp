@@ -210,6 +210,11 @@ setTimeout(async () => {
     "{}",
     String::from_utf8_lossy(&output.stderr)
   );
+  assert!(
+    String::from_utf8_lossy(&output.stderr).contains(", because it is a classic page script."),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
   let out = root.join("dist");
   let resources = out.join("AotTest.app/Contents/Resources");
   let dylib = resources.join("app.dylib");
