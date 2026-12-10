@@ -347,6 +347,10 @@ pub fn run(
                 .next()
                 .is_some_and(|file| file.starts_with(path))
               || failed
+              // A new file in a folder that a glob or the public folder reads.
+              || path
+                .parent()
+                .is_some_and(|folder| files.contains(&folder.join("*")))
           }) {
             changed = Some(Instant::now());
             fresh = true;
