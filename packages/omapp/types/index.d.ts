@@ -632,6 +632,8 @@ export interface BrowserWindowWebContents extends WebContents {
   getFrameRate(): number
   setFrameRate(fps: number): void
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
+  /** Sends ports to the preload, where they arrive in `event.ports`. */
+  postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
   findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
@@ -751,7 +753,7 @@ export interface IpcMainEvent extends Event {
   senderFrame: { url: string; processId: number; routingId: number; send(channel: string, ...args: any[]): void }
   processId: number
   frameId: number
-  ports: unknown[]
+  ports: MessagePortMain[]
   returnValue: any
   reply(channel: string, ...args: any[]): void
 }
@@ -761,7 +763,7 @@ export type IpcMainInvokeEvent = Omit<IpcMainEvent, 'returnValue' | 'reply'>
 export interface IpcRendererEvent extends Event {
   sender: IpcRenderer
   senderId: number
-  ports: unknown[]
+  ports: MessagePort[]
 }
 
 export interface IpcMain extends EventEmitter<Record<string, [event: IpcMainEvent, ...args: any[]]>> {
@@ -774,6 +776,22 @@ export interface IpcRenderer extends EventEmitter<Record<string, [event: IpcRend
   invoke(channel: string, ...args: any[]): Promise<any>
   send(channel: string, ...args: any[]): void
   sendSync(channel: string, ...args: any[]): any
+  /** Sends ports of the preload to main, where they arrive as `MessagePortMain` objects in `event.ports`. */
+  postMessage(channel: string, message: any, transfer?: MessagePort[]): void
+}
+
+/** Main only. */
+export declare class MessagePortMain extends EventEmitter<{ message: [event: { data: any; ports: MessagePortMain[] }]; close: [] }> {
+  /** A port that went to the preload can't send ports. */
+  postMessage(message: any, transfer?: MessagePortMain[]): void
+  start(): void
+  close(): void
+}
+
+/** Main only. */
+export declare class MessageChannelMain {
+  readonly port1: MessagePortMain
+  readonly port2: MessagePortMain
 }
 
 /** Main only. */
@@ -1263,6 +1281,8 @@ declare const omapp: {
   contextBridge: typeof contextBridge
   ipcMain: typeof ipcMain
   ipcRenderer: typeof ipcRenderer
+  MessageChannelMain: typeof MessageChannelMain
+  MessagePortMain: typeof MessagePortMain
   clipboard: typeof clipboard
   shell: typeof shell
   dialog: typeof dialog

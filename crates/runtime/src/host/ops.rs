@@ -507,7 +507,7 @@ pub(super) fn dispatch(
             "sync" => link
               .ask(|answer| ToMain::Sync(message, answer))?
               .into_value(),
-            "event" => {
+            "event" | "post" | "port" => {
               link.main(ToMain::Bridge(message));
               serde_json::Value::Null
             }
@@ -523,7 +523,10 @@ pub(super) fn dispatch(
     let destination = jsc::find::<Binding>(|binding| {
       Rc::ptr_eq(host, &binding.host) && target == Some(binding.role)
     });
-    if destination.is_none() && matches!(role, Role::Main) && kind == "event" {
+    if destination.is_none()
+      && matches!(role, Role::Main)
+      && matches!(kind.as_str(), "event" | "post" | "port")
+    {
       return Ok(serde_json::Value::Null);
     }
     let (destination, target) = destination.context("Bridge target is unavailable")?;

@@ -921,8 +921,8 @@ fn unsupported_electron_exports_fail_at_build_time() {
       "electron.contentTracing is not supported",
     ),
     (
-      "import {MessageChannelMain} from 'omapp';",
-      "omapp.MessageChannelMain is not supported",
+      "import {webFrameMain} from 'omapp';",
+      "omapp.webFrameMain is not supported",
     ),
     (
       "export {app, contentTracing} from 'electron';",

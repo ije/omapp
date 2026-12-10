@@ -254,6 +254,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     _started = false;
     _pending = [];
     postMessage(value, options) {
+      // A port that went to the main process sends over the IPC bridge.
+      if (this._remote) return void (this._closed || this._remote.post(value, options));
       if (this._closed || this._peer._closed) return;
       const target = this._peer;
       target._pending.push(structuredClone(value, Array.isArray(options) ? { transfer: options } : options));
@@ -268,7 +270,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     // Dispatch messages as tasks so React yields to style and paint. Microtasks run before the frame.
     _deliver() { task(() => { if (!this._closed && this._pending.length) this._emit('message', this._pending.shift()); }); }
     start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) this._deliver(); }
-    close() { this._closed = true; this._pending.length = 0; }
+    close() { this._closed = true; this._pending.length = 0; this._remote?.close(); }
     on(type, listener) { super.on(type, listener); if (type === 'message') this.start(); return this; }
   }
   // A port of a connection to a shared worker, on either side.

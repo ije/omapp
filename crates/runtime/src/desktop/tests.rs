@@ -1388,16 +1388,21 @@ fn protocol_schemes_match_in_any_case() {
 }
 
 #[test]
-fn web_contents_post_message_sends_without_ports() {
-  let desktop = app(
-    "__omapp.app.whenReady().then(() => { const win = new __omapp.BrowserWindow(); win.webContents.postMessage('channel', { a: 1 }); try { win.webContents.postMessage('channel', 1, [{}]); } catch (error) { globalThis.failure = error.message; } })",
-    &[],
-    std::path::PathBuf::new(),
-  );
+fn message_ports_cross_between_main_and_preload() {
+  let page = "<script type='preload'>const {ipcRenderer}=__omapp;globalThis.got=[];ipcRenderer.on('port',(event,message)=>{const [port]=event.ports;port.onmessage=e=>{got.push(e.data);port.close()};port.postMessage('preload:'+message)});const {port1,port2}=new MessageChannel();port1.onmessage=e=>got.push(e.data);ipcRenderer.postMessage('give','x',[port2])</script>";
+  let code = "const {app,ipcMain,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];ipcMain.on('give',(event,message)=>{log.push('give:'+message+':'+event.ports.length);event.ports[0].postMessage('main:'+message)});app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('omapp:///page.html');const {port1,port2}=new MessageChannelMain();port1.on('message',event=>{log.push(event.data);port1.postMessage('reply')});port1.on('close',()=>log.push('closed'));port1.start();win.webContents.postMessage('port','hello',[port2]);try{win.webContents.postMessage('port',1,[port2])}catch(error){log.push(error.message)}})";
+  let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
+  let preload = desktop.views[&1].preload.clone().unwrap();
+  for _ in 0..4 {
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+    preload.tick().unwrap();
+  }
   assert_eq!(
-    desktop.js().eval("failure", "test").unwrap(),
-    "MessagePortMain is not supported"
+    desktop.js().eval("log.join()", "test").unwrap(),
+    "The port cannot be transferred,give:x:1,preload:hello,closed"
   );
+  assert_eq!(preload.eval("got.join()", "test").unwrap(), "main:x,reply");
 }
 
 #[test]

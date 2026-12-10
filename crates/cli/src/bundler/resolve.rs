@@ -183,6 +183,8 @@ pub(super) const ELECTRON: &[&str] = &[
   "ClipboardItem",
   "utilityProcess",
   "terminal",
+  "MessageChannelMain",
+  "MessagePortMain",
 ];
 
 pub(super) const BUILTINS: &str = include_str!("builtins.txt");

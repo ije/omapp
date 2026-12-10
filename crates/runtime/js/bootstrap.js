@@ -760,7 +760,7 @@
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
     reload() { const page = this.#page(), html = page.url === 'omapp://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
-    postMessage(channel, message, transfer = []) { if (transfer.length) throw new Error('MessagePortMain is not supported'); this.send(channel, message); }
+    postMessage(channel, message, transfer = []) { bridge.post(this.#page().win, channel, message, transfer); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
     sendInputEvent({ type, x, y, button, clickCount, keyCode, modifiers = [], deltaX, deltaY, isAutoRepeat }) { call('window', 'sendInput', this.#page().win, { type: String(type), x, y, button, clickCount, keyCode: keyCode === undefined ? undefined : String(keyCode), modifiers: [...modifiers].map(name => String(name).toLowerCase()), deltaX, deltaY, isAutoRepeat }); }
     // Finds text in the text nodes that show, and selects the active match. Other matches get no highlight.
@@ -1401,13 +1401,13 @@
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
   const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter } : {};
   const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
-  for (const name of ['bindApp', 'poll', 'rpc', 'send']) delete omapp[name];
+  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
   omapp.module = builtins.module;
   lazy(omapp, 'pty', () => ptyModule().api);
   lazy(omapp, 'ws', () => http().ws);
   if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
   // An import of these fails at build time, but `require('electron')` reaches them only here.
-  if (role === 'main') for (const name of ['BaseWindow', 'BrowserView', 'ImageView', 'TouchBar', 'ShareMenu', 'MessageChannelMain', 'MessagePortMain', 'webFrameMain', 'contentTracing', 'netLog', 'inAppPurchase', 'pushNotifications']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
+  if (role === 'main') for (const name of ['BaseWindow', 'BrowserView', 'ImageView', 'TouchBar', 'ShareMenu', 'webFrameMain', 'contentTracing', 'netLog', 'inAppPurchase', 'pushNotifications']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
   globalThis.__omapp = Object.freeze(omapp);
 })();

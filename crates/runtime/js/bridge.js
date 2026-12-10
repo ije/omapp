@@ -55,6 +55,40 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   // As in Electron, the web contents gets `ipc-message` or `ipc-message-sync` before them.
   const emit=(channel,event,sync,...args)=>{if(role==='main')event.sender?.emit(sync?'ipc-message-sync':'ipc-message',event,channel,...args);for(const target of[event.sender?._ipc,emitter])if(target?.listenerCount(channel)>0)target.emit(channel,event,...args);};
   const report=error=>(hooks.report??console.error)(error);
+  // A port that went to another context keeps the ID of its link. A message on the link is ['port', ID, [data]],
+  // and the link closes with no data.
+  const links=new Map();
+  class MessagePortMain extends(EventEmitter??Object){
+    _peer=null;_link=null;_queue=[];_started=false;_closed=false;
+    postMessage(message,transfer=[]){
+      if(transfer.length)throw new Error('A MessagePortMain message cannot transfer ports');
+      if(this._closed)return;
+      if(this._link)return send(this._link[0],'port',0,this._link[1],encode([message],this._link[0]));
+      if(this._peer&&!this._peer._closed)this._peer._receive(structuredClone(message));
+    }
+    _receive(data){if(this._closed)return;this._queue.push(data);if(this._started)this._flush();}
+    _flush(){setImmediate(()=>{while(this._started&&!this._closed&&this._queue.length)this.emit('message',{data:this._queue.shift(),ports:[]});});}
+    start(){if(this._started)return;this._started=true;if(this._queue.length)this._flush();}
+    close(){if(this._closed)return;if(this._link){links.delete(this._link[1]);try{send(this._link[0],'port',0,this._link[1]);}catch{}}else this._peer?._end();this._end();}
+    _end(){if(this._closed&&this._ended)return;this._closed=this._ended=true;this._queue.length=0;this.emit('close');}
+  }
+  class MessageChannelMain{constructor(){this.port1=new MessagePortMain();this.port2=new MessagePortMain();this.port1._peer=this.port2;this.port2._peer=this.port1;}}
+  // The peer of a sent port stays here and sends over the link from now on.
+  const linkPorts=(target,transfer)=>[...transfer].map(port=>{
+    const id=random(),peer=port?._peer;
+    if(role==='main'?!(port instanceof MessagePortMain):!(port instanceof MessagePort))throw new TypeError(role==='main'?'Expected a MessagePortMain':'Expected a MessagePort');
+    if(port._closed||!peer||peer._closed||peer._link||peer._remote)throw new Error('The port cannot be transferred');
+    port._closed=true;port._peer=null;peer._peer=null;links.set(id,peer);
+    if(role==='main')peer._link=[target,id];
+    else peer._remote={post:data=>send(target,'port',0,id,encode([data],target)),close:()=>{links.delete(id);try{send(target,'port',0,id);}catch{}}};
+    return id;
+  });
+  const receivePorts=(source,ids)=>ids.map(id=>{
+    let port;
+    if(role==='main'){port=new MessagePortMain();port._link=[source,id];}
+    else{port=new MessagePort();port._remote={post:data=>send(source,'port',0,id,encode([data],source)),close:()=>{links.delete(id);try{send(source,'port',0,id);}catch{}}};}
+    links.set(id,port);return port;
+  });
   // Events, invoke handlers and replies of one peer keep their send order, as they do over one Electron IPC channel.
   const drain=()=>{for(const task of queue.splice(0)){try{task();}catch(error){report(error);}}};
   const enqueue=task=>{queue.push(task);};
@@ -82,6 +116,8 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     const value=()=>decode(text,buffers,sender);
     if(kind==='reply'){const done=()=>settle(sender,id,extra==='error',value);if(queue.length)enqueue(done);else done();return null;}
     if(kind==='event'){if(emitter)enqueue(()=>emit(extra,event(sender),false,...value()));return null;}
+    if(kind==='post'){if(emitter)enqueue(()=>{const[message,ids]=value(),eventObject=event(sender);eventObject.ports=receivePorts(sender,ids);emit(extra,eventObject,false,message);});return null;}
+    if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data]=value();if(role==='main')port._receive(data);else{port._pending.push(data);if(port._started)port._deliver();}return;}links.delete(extra);if(role==='main')port._end();else{port._remote=null;port.close();}});return null;}
     if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,true,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
     if(kind==='expose'){if(extra!=null)return extra in globalThis;internal.__omappSyncBridge();return null;}
     if(kind==='release'){for(const id of value()){const entry=functions.get(id);if(entry?.recipient===sender&&!entry.persistent&&--entry.count<=0)functions.delete(id);}return null;}
@@ -100,7 +136,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     enqueue(()=>{const result=invoke(sender,id,extra,value);if(result[0]!=='pending')reply(sender,id,result);});
     return['pending'];
   };
-  internal.__omappBridgeClosed=source=>{for(const[id,request]of pending)if(request.recipient===source){pending.delete(id);request.reject(new Error('Bridge target closed'));}for(const[id,capability]of functions)if(capability.recipient===source&&!capability.persistent)functions.delete(id);};
+  internal.__omappBridgeClosed=source=>{for(const[id,port]of links)if(port._link?.[0]===source){links.delete(id);port._end();}for(const[id,request]of pending)if(request.recipient===source){pending.delete(id);request.reject(new Error('Bridge target closed'));}for(const[id,capability]of functions)if(capability.recipient===source&&!capability.persistent)functions.delete(id);};
   let preloadExports,preloadReady;
   internal.__omappImportPreload=()=>preloadExports??(preloadExports=new Promise(resolve=>{preloadReady=resolve;}));
   // As in Electron, an exposed API is frozen deeply, but typed arrays stay writable.
@@ -127,7 +163,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   if(role==='main'){ipc(ipcMain,handlers);hooks.ipc=()=>ipc(new EventEmitter(),new Map());}
   const ipcRenderer=emitter;
   if(preload){
-    Object.assign(ipcRenderer,{invoke:(channel,...args)=>{const result=new Promise(resolve=>resolve(rpc('main','invoke',channel,encode(args,'main'))));return queue.length?new Promise(resolve=>enqueue(()=>resolve(result))):result;},send:(channel,...args)=>send('main','event',0,channel,encode(args,'main')),sendSync:(channel,...args)=>answer(send('main','sync',0,channel,encode(args,'main')),'main')});
+    Object.assign(ipcRenderer,{postMessage:(channel,message,transfer=[])=>{encode(message,'main');send('main','post',0,channel,encode([message,linkPorts('main',transfer)],'main'));},invoke:(channel,...args)=>{const result=new Promise(resolve=>resolve(rpc('main','invoke',channel,encode(args,'main'))));return queue.length?new Promise(resolve=>enqueue(()=>resolve(result))):result;},send:(channel,...args)=>send('main','event',0,channel,encode(args,'main')),sendSync:(channel,...args)=>answer(send('main','sync',0,channel,encode(args,'main')),'main')});
     // Page objects never enter the preload realm: the preload `document` is a proxy, and the page answers with clones and object handles.
     const remote=(...args)=>answer(send(page,'dom',0,null,encode(args,page)),page);
     const read=value=>Array.isArray(value)?value.map(read):value&&typeof value==='object'&&'$ref'in value?facade(value.$ref):value;
@@ -139,5 +175,5 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   }
   const webUtils=Object.freeze({getPathForFile(file){if(!(file instanceof File))throw new TypeError('Expected a File');const index=files.get(file);return index===undefined?'':call('bridge.file',index);}});
   const poll=internal.__omappBridgeDrain=()=>{if(queue.length)drain();};poll.pending=()=>pending.size>0||queue.length>0;poll.queued=()=>queue.length>0;
-  return{contextBridge,ipcMain,ipcRenderer,webUtils,rpc,send:(id,channel,...args)=>send('preload:'+id,'event',0,channel,encode(args,'preload:'+id)),poll};
+  return{contextBridge,ipcMain,ipcRenderer,webUtils,rpc,send:(id,channel,...args)=>send('preload:'+id,'event',0,channel,encode(args,'preload:'+id)),post:(id,channel,message,transfer)=>{const target='preload:'+id;encode(message,target);send(target,'post',0,channel,encode([message,linkPorts(target,transfer)],target));},MessageChannelMain,MessagePortMain,poll};
 };
