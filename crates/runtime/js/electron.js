@@ -31,7 +31,9 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
   const nativeImage = Object.freeze({
     createEmpty: empty,
     createFromBuffer: buffer => buffer?.length ? decode(buffer) : empty(),
-    createFromPath(path) { try { return decode(__omapp.fs.readFileSync(String(path))); } catch { return empty(); } },
+    createFromPath(path) {
+      try { const image = decode(__omapp.fs.readFileSync(String(path))); image.setTemplateImage(/Template(@\dx)?\.\w+$/.test(path)); return image; } catch { return empty(); }
+    },
     createFromDataURL(url) { const match = /^data:[^,]*?(;base64)?,(.*)$/s.exec(String(url)); return match ? decode(match[1] ? Buffer.from(match[2], 'base64') : Buffer.from(decodeURIComponent(match[2]))) : empty(); },
     createFromBitmap: (buffer, { width, height }) => result(image({ op: 'fromBitmap', width, height }, buffer)),
     createFromNamedImage: () => empty(),

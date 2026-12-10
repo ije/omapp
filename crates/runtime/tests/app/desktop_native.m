@@ -60,6 +60,10 @@ int main(int argc, const char *argv[]) {
             NSView *view = status.button.subviews.lastObject;
             if (![native("tray.getTitle", "{\"id\":1}") isEqual:@"Server"] || ![view.toolTip isEqual:@"Running"]) return 35;
             if ([native("tray.bounds", "{\"id\":1}")[@"width"] doubleValue] <= 0) return 36;
+            NSData *png = [[[NSBitmapImageRep alloc] initWithData:[NSImage imageNamed:NSImageNameStatusAvailable].TIFFRepresentation] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            NSData *image = [NSJSONSerialization dataWithJSONObject:@{ @"id": @1, @"image": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] } options:0 error:nil];
+            native("tray.image", [[NSString alloc] initWithData:image encoding:NSUTF8StringEncoding].UTF8String);
+            if (!status.button.image || status.button.image.isTemplate) return 40;
             NSEvent *click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSZeroPoint modifierFlags:NSEventModifierFlagOption timestamp:0 windowNumber:view.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
             [view mouseUp:click];
             [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];

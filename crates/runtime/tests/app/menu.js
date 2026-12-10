@@ -77,6 +77,13 @@
   app.isReady = () => true;
   const first = new shell.Tray('serverTemplate.png'), firstId = calls.at(-1)[1].id;
   const second = new shell.Tray('other.png'), secondId = calls.at(-1)[1].id;
+  const image = { toDataURL: () => 'data:image/png;base64,AA', isEmpty: () => false, isTemplateImage: () => true };
+  second.setImage(image);
+  assert(calls.at(-1)[1].image === 'data:image/png;template;base64,AA', 'Tray takes a nativeImage');
+  Menu.buildFromTemplate([{ label: 'Image', icon: image }]).popup();
+  assert(calls.at(-1)[1].template[0].icon === 'data:image/png;template;base64,AA', 'Menu items take a nativeImage');
+  app.dock.setIcon({ ...image, isTemplateImage: () => false });
+  assert(calls.at(-1)[1] === 'data:image/png;base64,AA', 'dock.setIcon takes a nativeImage');
   const actions = [];
   first.setContextMenu(Menu.buildFromTemplate([{ label: 'Server', icon: 'server.png', sublabel: 'Running', submenu: [{ label: 'Settings', click: () => actions.push('first') }] }]));
   const header = calls.at(-1)[1].template[0], settings = header.submenu[0].click;

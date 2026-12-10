@@ -374,8 +374,18 @@ static NSArray *OmappAccelerator(NSString *accelerator) {
     return key ? @[key[0], @(modifiers), key[1], key[2]] : nil;
 }
 
+// A path, or a data URL of a nativeImage. `;template` in the data URL marks a template image.
 static NSImage *OmappIcon(NSString *path, CGFloat maxHeight) {
     if (!path.length) return nil;
+    if ([path hasPrefix:@"data:"]) {
+        NSRange comma = [path rangeOfString:@","];
+        NSData *data = comma.location == NSNotFound ? nil : [[NSData alloc] initWithBase64EncodedString:[path substringFromIndex:NSMaxRange(comma)] options:0];
+        NSImage *image = data ? [[NSImage alloc] initWithData:data] : nil;
+        if (!image || !image.valid || image.size.height <= 0) return nil;
+        image.template = [[path substringToIndex:comma.location] containsString:@";template"];
+        if (image.size.height > maxHeight) image.size = NSMakeSize(image.size.width * maxHeight / image.size.height, maxHeight);
+        return image;
+    }
     NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
     if (!image || !image.valid || image.size.height <= 0) return nil;
     NSString *stem = path.stringByDeletingPathExtension;
@@ -896,7 +906,7 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         if (args != [NSNull null]) [NSApp setActivationPolicy:[policies indexOfObject:args]];
         result = policies[MIN(2, NSApp.activationPolicy)];
     } else if ([op isEqualToString:@"app.icon"]) {
-        NSImage *image = [args length] ? [[NSImage alloc] initWithContentsOfFile:args] : nil;
+        NSImage *image = OmappIcon(args, CGFLOAT_MAX);
         if ([args length] && !image) return strdup("{\"error\":\"Cannot load the icon image\"}");
         NSApp.applicationIconImage = image;
         if (NSApp.dockTile.contentView) { ((NSImageView *)NSApp.dockTile.contentView).image = NSApp.applicationIconImage; [NSApp.dockTile display]; }

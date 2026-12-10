@@ -358,6 +358,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const native = (op, args = null) => call('native.' + op, args);
   const shortcuts = new Map(), notifications = new Map(), trays = new Map();
   const eventOf = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  // Native code takes a path or the data URL of a nativeImage.
+  const icon = image => image == null ? '' : typeof image.toDataURL !== 'function' ? String(image) : image.isEmpty() ? '' : image.toDataURL().replace(';base64', image.isTemplateImage() ? ';template;base64' : ';base64');
   let nextNativeID = 0, menuActive = false, menuReady = false, applicationMenu, observeTheme = false, observePower = false, observeApp = false, nativeApp, focused = () => null;
   const bindApp = (app, identifier, focusedWindow = focused) => {
     nativeApp = app;
@@ -405,7 +407,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         hide: () => { native('app.activationPolicy', 'accessory'); },
         show: async () => { native('app.activationPolicy', 'regular'); },
         isVisible: () => native('app.activationPolicy') === 'regular',
-        setIcon: image => native('app.icon', image == null ? '' : String(image)),
+        setIcon: image => native('app.icon', icon(image)),
       }),
     });
     Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
@@ -533,7 +535,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const serialize = (menu, items) => menu.items.map(item => {
     item.menu = menu;
     items.set(++nextNativeID, item);
-    return { label: String(item.label), type: String(item.type), ...(item.role ? { role: item.role.toLowerCase() } : {}), ...(item.accelerator && item.registerAccelerator !== false ? { accelerator: String(item.accelerator) } : {}), ...(item.toolTip ? { toolTip: String(item.toolTip) } : {}), ...(item.sublabel ? { sublabel: String(item.sublabel) } : {}), ...(typeof item.icon === 'string' ? { icon: item.icon } : {}), enabled: !!item.enabled, visible: !!item.visible, checked: !!item.checked, click: nextNativeID, ...(item.submenu ? { submenu: serialize(item.submenu, items) } : {}) };
+    return { label: String(item.label), type: String(item.type), ...(item.role ? { role: item.role.toLowerCase() } : {}), ...(item.accelerator && item.registerAccelerator !== false ? { accelerator: String(item.accelerator) } : {}), ...(item.toolTip ? { toolTip: String(item.toolTip) } : {}), ...(item.sublabel ? { sublabel: String(item.sublabel) } : {}), ...(item.icon ? { icon: icon(item.icon) } : {}), enabled: !!item.enabled, visible: !!item.visible, checked: !!item.checked, click: nextNativeID, ...(item.submenu ? { submenu: serialize(item.submenu, items) } : {}) };
   });
   class Menu extends EventEmitter {
     constructor() { super(); this.items = []; }
@@ -599,7 +601,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       super();
       if (!nativeApp?.isReady()) throw Error('Call app.whenReady() before creating a tray');
       this.#id = ++nextNativeID;
-      native('tray.create', { id: this.#id, image, guid });
+      native('tray.create', { id: this.#id, image: icon(image), guid });
       trays.set(this.#id, { tray: this, menus: new Map() });
     }
     destroy() {
@@ -608,8 +610,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       trays.delete(this.#id);
     }
     isDestroyed() { return !trays.has(this.#id); }
-    setImage(image) { this.#call('image', { image }); }
-    setPressedImage(image) { this.#call('pressedImage', { image }); }
+    setImage(image) { this.#call('image', { image: icon(image) }); }
+    setPressedImage(image) { this.#call('pressedImage', { image: icon(image) }); }
     setToolTip(text) { this.#call('toolTip', { text }); }
     setTitle(text, options) { this.#call('title', { text, fontType: options?.fontType }); }
     getTitle() { return this.#call('getTitle'); }
