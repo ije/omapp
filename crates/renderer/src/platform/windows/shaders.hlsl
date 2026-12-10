@@ -1,7 +1,7 @@
 // A hand port of gpu/shaders.wgsl. Keep the math, the layouts and the entry points in step with it. naga writes
 // HLSL only for shader model 5.1 and later, with register spaces and a sampler heap, and Direct3D 11 at feature
 // level 10 runs shader model 4. A test of gpu/mod.rs fails when the WGSL changes and this line keeps the old hash.
-// WGSL bd2519ac556dc4fd
+// WGSL 7172068ac8502526
 //
 // Registers, by the WGSL binding they stand for:
 //   b0  globals      group 0 binding 0
@@ -379,7 +379,7 @@ float dash_coverage(float2 p, float4 rect, float4 rx, float4 ry, float4 widths, 
     }
     if (total >= 1.0 || (centered && total > 0.0)) {
         float fewer = max(floor(total), 1.0);
-        float count = (fewer + 1.0 - total) * fewer < (total - fewer) * (fewer + 1.0) ? fewer + 1.0 : fewer;
+        float count = (fewer + 1.0 - total) * fewer < (total - fewer) * (fewer + 1.0) && total - dash * (fewer + 1.0) > 0.001 ? fewer + 1.0 : fewer;
         float period = total / count;
         float from_dash = fmod(t + (centered ? period * 0.5 : (period - dash) * 0.5), period) - period * 0.5;
         if (dotted) {

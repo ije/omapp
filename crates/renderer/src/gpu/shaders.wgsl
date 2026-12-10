@@ -271,7 +271,7 @@ fn either_speed(a: f32, b: f32) -> f32 {
 
 // Like Chromium: dashes are 2 widths long with 1 width gaps, or 3 and 2 when thin (below 3 CSS pixels on square
 // borders, 3 device pixels on rounded ones), and dots have 1 width gaps, and are square dashes on rounded borders
-// up to 3 device pixels (`thin`). The gaps stretch or shrink to fit whole dashes.
+// up to 3 device pixels (`thin`). The gaps stretch or shrink to fit whole dashes, but never to nothing.
 fn dash_coverage(p: vec2<f32>, rect: vec4<f32>, rx: vec4<f32>, ry: vec4<f32>, widths: vec4<f32>, dotted: bool, thin: bool, depth: f32, inner: f32) -> f32 {
     let period_widths = select(select(3.0, 2.0, dotted), 5.0, thin && !dotted);
     let dash = select(select(2.0, 1.0, dotted), 3.0, thin && !dotted) / period_widths;
@@ -411,7 +411,7 @@ fn dash_coverage(p: vec2<f32>, rect: vec4<f32>, rx: vec4<f32>, ry: vec4<f32>, wi
     }
     if total >= 1.0 || centered && total > 0.0 {
         let fewer = max(floor(total), 1.0);
-        let count = select(fewer, fewer + 1.0, (fewer + 1.0 - total) * fewer < (total - fewer) * (fewer + 1.0));
+        let count = select(fewer, fewer + 1.0, (fewer + 1.0 - total) * fewer < (total - fewer) * (fewer + 1.0) && total - dash * (fewer + 1.0) > 0.001);
         let period = total / count;
         let from_dash = (t + select((period - dash) * 0.5, period * 0.5, centered)) % period - period * 0.5;
         if dotted {
