@@ -330,6 +330,31 @@ fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn iframes_keep_their_document_under_display_none_like_chrome() {
+  run_hidden(
+    r#"
+        let loads = 0;
+        const server = __omapp.http.createServer((request, response) => { loads++; response.setHeader('content-type', 'text/html'); response.setHeader('cache-control', 'no-store'); response.end('<body>frame</body>'); });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        await load('page.html');
+        const wait = async test => { for (let n = 0; n < 100 && !test(); n++) await new Promise(resolve => setTimeout(resolve, 30)); };
+        await run(`document.getElementById('tab').innerHTML = '<iframe src="http://127.0.0.1:${server.address().port}/frame"></iframe>'; 1`);
+        await win.webContents.capturePage();
+        await wait(() => loads === 1);
+        for (const display of ['none', 'block', 'none', 'block']) {
+          await run(`document.getElementById('tab').style.display = '${display}'; 1`);
+          await win.webContents.capturePage();
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (loads !== 1) fail('loads after a tab switch: ' + loads);
+        server.close();
+        "#,
+    &[("page.html", "<body><div id='tab'></div></body>")],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn frames_with_iframes_do_not_wait_for_a_busy_main_script() {
   let text = run_hidden(
     r#"

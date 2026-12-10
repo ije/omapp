@@ -8,6 +8,7 @@ use std::rc::Rc;
 // Each shown `<iframe>` has a system web view, which loads its source and hides with its opacity.
 pub(super) fn sync(
   cx: &Cx,
+  tree: &crate::dom::Tree,
   iframes: &[usize],
   styles: &ComputedStyles,
   paint: &[(usize, Rc<Style>)],
@@ -16,7 +17,19 @@ pub(super) fn sync(
 ) {
   let frame_nodes = || iframes.iter().copied().filter(|&id| cx.visible[id]);
   let mut frames = cx.view.frames.borrow_mut();
-  frames.retain(|id, _| frame_nodes().any(|node| node == *id));
+  // As in Chrome, a hidden iframe, like one under `display: none`, keeps its document while it is in the document.
+  frames.retain(|&id, frame| {
+    if frame_nodes().any(|node| node == id) {
+      return true;
+    }
+    let kept = (cx.doc.nodes.get(id)).is_some_and(|node| node.tag == "iframe")
+      && tree.reaches(cx.doc, id, 0);
+    if kept && frame.shown {
+      frame.shown = false;
+      let _ = frame.browser.command("visible", &serde_json::json!(false));
+    }
+    kept
+  });
   for node in frame_nodes() {
     let (attrs, revision) = (&cx.doc.nodes[node].attrs, cx.doc.nodes.revision(node));
     let frame = match frames.entry(node) {

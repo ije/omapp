@@ -378,6 +378,7 @@ impl ViewState {
     native::sync(&self.controls, &doc, &styles.values);
     iframes::sync(
       &fcx,
+      &dom.tree,
       &dom.layout.cull.iframes,
       &styles,
       &paint,
