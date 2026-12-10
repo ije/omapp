@@ -465,7 +465,7 @@ impl Desktop {
           "load" | "loadFile" => {
             // A close stops the scripts of the page, so its load fails and must not end the app.
             if let Err(error) = self.load(id, action, args, cx.as_deref_mut())
-              && !crate::host::context::stopping(id)
+              && !self.link.stopping(id)
             {
               return Err(error);
             }
@@ -578,7 +578,7 @@ impl Desktop {
               }
               self.host.borrow_mut().close_page(id);
               crate::web::storage::forget(id);
-              crate::host::context::page_stopped(id);
+              self.link.page_stopped(id);
               self.ended = self.owner == Some(id);
               if self.ended {
                 crate::native::devtools::uninstall();
@@ -1314,11 +1314,11 @@ impl Desktop {
         reopen.event("activate", visible.into(), "omapp:activate");
         reopen.drive();
       });
-      let terminate = main.clone();
+      let (terminate, stop) = (main.clone(), link.clone());
       renderer::native::on_should_quit(move || {
         let quit = terminate.should_quit();
         if quit {
-          crate::host::context::stop_pages();
+          stop.stop_pages();
         }
         quit
       });
@@ -1331,10 +1331,7 @@ impl Desktop {
           std::process::exit(exit.exit_code());
         }
       });
-      crate::host::context::BEFORE_EXIT.set(Some(|| {
-        crate::host::context::stop_pages();
-        renderer::before_exit();
-      }));
+      crate::host::context::BEFORE_EXIT.set(Some(renderer::before_exit));
       #[cfg(not(windows))]
       crate::native::observe();
       let opened = main.clone();

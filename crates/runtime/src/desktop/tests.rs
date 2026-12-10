@@ -389,8 +389,10 @@ fn check_reports_page_script_errors() {
     let result = Desktop::new(&files).unwrap().check();
     if fails {
       assert!(
-        result.unwrap_err().to_string().contains("page failure"),
-        "{script}"
+        result
+          .as_ref()
+          .is_err_and(|error| error.to_string().contains("page failure")),
+        "{script}: {result:?}"
       );
     } else {
       assert_eq!(result.unwrap(), 0, "{script}");

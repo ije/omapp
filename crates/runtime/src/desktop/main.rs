@@ -570,7 +570,7 @@ impl Main {
         .waiting
         .borrow_mut()
         .retain(|waiting| waiting["args"][1].as_u64() != Some(id));
-      crate::host::context::stop_page(id);
+      self.link.stop_page(id);
       if let Ok(mut host) = self.host.try_borrow_mut()
         && let Err(error) = host.browsers.close_window(id)
       {
@@ -840,7 +840,7 @@ impl Main {
       }
     }
     if self.link.quitting() && !self.ended.replace(true) {
-      crate::host::context::stop_pages();
+      self.link.stop_pages();
       renderer::quit();
     }
     if let Some(at) = self.api.shrink_at()
@@ -1005,9 +1005,7 @@ mod tests {
     main.driving.set(false);
     main.receive();
     assert_eq!(runs(), "event");
-    // Use a unique page ID: close stops it process-wide.
     main.native(json!({"op":"window","args":["close",901]}));
-    crate::host::context::page_stopped(901);
     for id in [901, 902] {
       let (answer, reply) = std::sync::mpsc::sync_channel(1);
       link.main(ToMain::Open(id, json!(["open", "", "", "", ""]), answer));

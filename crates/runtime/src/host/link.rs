@@ -87,6 +87,9 @@ struct Queues {
   wake_main: OnceLock<Wake>,
   quit: AtomicBool,
   exit_code: AtomicI32,
+  // The pages whose scripts must stop, as their windows close. Page threads read it while a script runs.
+  stopping: Mutex<Vec<u64>>,
+  stop_all: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -102,6 +105,8 @@ impl Link {
       wake_main: OnceLock::new(),
       quit: AtomicBool::new(false),
       exit_code: AtomicI32::new(0),
+      stopping: Mutex::default(),
+      stop_all: AtomicBool::new(false),
     }))
   }
 
@@ -293,6 +298,38 @@ impl Link {
 
   pub(crate) fn exit_code(&self) -> i32 {
     self.0.exit_code.load(Ordering::Acquire)
+  }
+
+  pub(crate) fn stopping(&self, id: u64) -> bool {
+    self.0.stop_all.load(Ordering::Acquire)
+      || self
+        .0
+        .stopping
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&id)
+  }
+
+  pub(crate) fn stop_page(&self, id: u64) {
+    let mut stopping = self
+      .0
+      .stopping
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+    stopping.push(id);
+  }
+
+  pub(crate) fn page_stopped(&self, id: u64) {
+    let mut stopping = self
+      .0
+      .stopping
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+    stopping.retain(|&other| other != id);
+  }
+
+  pub(crate) fn stop_pages(&self) {
+    self.0.stop_all.store(true, Ordering::Release);
   }
 
   // Blocks on main. Main must not wait on a page this way, or both can deadlock.

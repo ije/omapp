@@ -1423,6 +1423,9 @@ impl Host {
           matches!(role, Role::Main),
           "process.exit() is only available in the main process and workers"
         );
+        if let Some(link) = &self.link {
+          link.stop_pages();
+        }
         if let Some(before) = crate::host::context::BEFORE_EXIT.get() {
           before();
         }

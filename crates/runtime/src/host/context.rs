@@ -218,39 +218,12 @@ unsafe extern "C" fn page_limit(ctx: Ptr, _: Ptr) -> bool {
     api.limit_pages(page_limit);
     false
   };
-  if stopping(id) || api.over_limit() {
+  let stopping = (binding.host.try_borrow())
+    .is_ok_and(|host| host.link.as_ref().is_some_and(|link| link.stopping(id)));
+  if stopping || api.over_limit() {
     return true;
   }
   again()
-}
-
-static STOPPING: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
-static STOP_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) fn stopping(id: u64) -> bool {
-  STOP_ALL.load(std::sync::atomic::Ordering::Acquire)
-    || STOPPING
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .contains(&id)
-}
-
-pub(crate) fn stop_page(id: u64) {
-  STOPPING
-    .lock()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
-    .push(id);
-}
-
-pub(crate) fn page_stopped(id: u64) {
-  STOPPING
-    .lock()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
-    .retain(|&other| other != id);
-}
-
-pub(crate) fn stop_pages() {
-  STOP_ALL.store(true, std::sync::atomic::Ordering::Release);
 }
 
 struct Interrupt {
@@ -1121,14 +1094,18 @@ mod tests {
   #[test]
   fn runaway_page_scripts_stop_but_main_keeps_running() {
     let api = JavaScriptCore::load().unwrap();
-    // The stop list is global, so this page has an id no other test uses.
     let host = page_host(900, "<body></body>");
+    let link = crate::host::link::Link::new();
+    host.borrow_mut().link = Some(link.clone());
     let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
     let page = JsContext::new(api.clone(), host, Role::Renderer(900)).unwrap();
     api.limit(0.2, page_limit, ptr::null_mut());
-    stop_page(900);
+    link.stop_page(900);
     assert!(page.eval("while(true){}", "test").is_err());
-    page_stopped(900);
+    link.page_stopped(900);
+    // Each app has its own stop list, so tests that quit their apps stop no other page.
+    crate::host::link::Link::new().stop_pages();
+    assert!(!link.stopping(900));
     assert_eq!(page.eval("1+1", "test").unwrap(), "2");
     let started = std::time::Instant::now();
     assert_eq!(
