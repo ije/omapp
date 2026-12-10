@@ -475,6 +475,31 @@ impl Desktop {
               Some("selectPicked") => "__omappSelectPicked",
               _ => continue,
             };
+            let mut args = args.clone();
+            // The page gets the name, size and an index of each picked file, and reads its bytes when it needs them.
+            if name == "__omappFilesPicked"
+              && let Some(files) = args[3][1].as_array_mut()
+            {
+              let mut host = self.host.borrow_mut();
+              let paths = host.dropped.entry(id).or_default();
+              files.retain_mut(|file| {
+                let path = std::path::PathBuf::from(file.as_str().unwrap_or_default());
+                let Some(metadata) = std::fs::metadata(&path)
+                  .ok()
+                  .filter(|metadata| metadata.is_file())
+                else {
+                  return false;
+                };
+                let modified = metadata
+                  .modified()
+                  .ok()
+                  .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                  .map_or(0, |time| time.as_millis() as u64);
+                *file = serde_json::json!({"name":path.file_name().unwrap_or_default().to_string_lossy(),"file":paths.len(),"size":metadata.len(),"lastModified":modified});
+                paths.push(path.to_string_lossy().into_owned());
+                true
+              });
+            }
             if let Some(renderer) = self.views[&id].renderer.clone() {
               let values = args[3]
                 .as_array()

@@ -593,6 +593,26 @@ pub(super) fn dispatch(
       serde_json::json!({"op":"window","args":["composition",id]}),
     );
     Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.readFile") = (role, op) {
+    use std::io::{Read, Seek};
+    let (index, start, end) = (values[0].as_u64(), values[1].as_u64(), values[2].as_u64());
+    let (Some(index), Some(start), Some(end)) = (index, start, end) else {
+      bail!("Expected a file range");
+    };
+    let path = host
+      .try_borrow()
+      .context("Host is busy")?
+      .dropped
+      .get(&id)
+      .and_then(|paths| paths.get(index as usize).cloned())
+      .context("Unknown file")?;
+    let mut file = std::fs::File::open(path)?;
+    file.seek(std::io::SeekFrom::Start(start))?;
+    let mut bytes = Vec::with_capacity(end.saturating_sub(start) as usize);
+    file
+      .take(end.saturating_sub(start))
+      .read_to_end(&mut bytes)?;
+    Ok(crate::jsc::payload::write(bytes))
   } else if let (Role::Renderer(id), "dom.inPage") = (role, op) {
     let url = values[0].as_str().context("Expected a URL")?;
     if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {

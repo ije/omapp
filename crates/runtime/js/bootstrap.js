@@ -371,6 +371,7 @@
     globalThis.__omappDOM = call;
     globalThis.__omappEventState = pollWeb.eventState;
     globalThis.__omappFiles = workers.codec.files;
+    globalThis.__omappLazyFile = pollWeb.lazyFile;
     globalThis.__omappDrain = codec.drain;
     globalThis.__omappReport = report => { uncaught = error => (report(error), true); return workers.report; };
     const executed = (id, data) => call('dom.executed', id, stringify(data));
@@ -886,10 +887,7 @@
         properties: [directory ? 'openDirectory' : 'openFile', ...(multiple ? ['multiSelections'] : [])],
         ...(accept && !extensions.includes(null) ? { filters: [{ name: 'Files', extensions }] } : {}),
       });
-      if (!canceled) files = filePaths.flatMap(path => {
-        const stat = __omapp.fs.statSync(path);
-        return stat.isFile() && stat.size <= 64 * 1024 * 1024 ? [{ name: path.split('/').at(-1), lastModified: stat.mtimeMs, data: __omapp.fs.readFileSync(path).toString('base64') }] : [];
-      });
+      if (!canceled) files = filePaths;
     } catch (error) { hooks.report(error); }
     deliver(win, 'filesPicked', id, files);
   };

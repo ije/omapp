@@ -209,48 +209,25 @@ impl Input {
   }
 
   fn drop_files(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    // The bytes go to the page as array buffers, as one JSON array of numbers would be many times their size.
-    let (mut files, mut buffers) = (Vec::new(), Vec::new());
+    // The page gets the name, size and an index of each file, and reads its bytes when it needs them.
+    let mut files = Vec::new();
     for path in self.dropped.take() {
-      let result = (|| -> Result<(serde_json::Value, Vec<u8>)> {
-        let metadata = std::fs::metadata(&path)?;
-        let directory = metadata.is_dir();
-        ensure!(
-          directory || metadata.is_file() && metadata.len() <= 64 * 1024 * 1024,
-          "Dropped file exceeds 64 MB or is not a file"
-        );
-        let bytes = if directory {
-          Vec::new()
-        } else {
-          std::fs::read(&path)?
-        };
-        let modified = metadata
-          .modified()
-          .ok()
-          .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-          .map_or(0, |time| time.as_millis() as u64);
-        let mut host = self.host.borrow_mut();
-        let paths = host.dropped.entry(self.id).or_default();
-        paths.push(path.to_string_lossy().into_owned());
-        Ok((
-          serde_json::json!({"directory":directory,"name":path.file_name().unwrap_or_default().to_string_lossy(),"file":paths.len() - 1,"lastModified":modified}),
-          bytes,
-        ))
-      })();
-      match result {
-        Ok((file, bytes)) => {
-          files.push(file);
-          buffers.push(bytes::Bytes::from(bytes));
-        }
-        Err(error) => eprintln!("omapp: drop: {error}"),
-      }
+      let Ok(metadata) = std::fs::metadata(&path) else {
+        continue;
+      };
+      let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_millis() as u64);
+      let mut host = self.host.borrow_mut();
+      let paths = host.dropped.entry(self.id).or_default();
+      paths.push(path.to_string_lossy().into_owned());
+      files.push(serde_json::json!({"directory":metadata.is_dir(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"file":paths.len() - 1,"size":if metadata.is_dir() { 0 } else { metadata.len() },"lastModified":modified}));
     }
-    let markers: Vec<_> = (0..buffers.len())
-      .map(|index| serde_json::json!({"$omappBytes": index}))
-      .collect();
     let payload = crate::jsc::payload::Payload {
-      value: serde_json::json!([files, markers, f32::from(position.x), f32::from(position.y)]),
-      buffers,
+      value: serde_json::json!([files, f32::from(position.x), f32::from(position.y)]),
+      buffers: Vec::new(),
     };
     if let Err(error) = scripted(cx, Some(window), || {
       let renderer = self.renderer().context("Page is not loaded")?;

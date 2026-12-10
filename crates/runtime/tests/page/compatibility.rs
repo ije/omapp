@@ -466,15 +466,19 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
       ..Default::default()
     },
   );
+  let dir = tempfile::tempdir().unwrap();
+  let notes = dir.path().join("notes.txt");
+  std::fs::write(&notes, "hi").unwrap();
+  let notes = notes.to_string_lossy().into_owned();
   host
     .borrow_mut()
     .dropped
-    .insert(1, vec!["/tmp/first.txt".into(), "/tmp/notes.txt".into()]);
+    .insert(1, vec!["/tmp/first.txt".into(), notes.clone()]);
   let main = JsContext::new(api.clone(), host.clone(), Role::Main).unwrap();
   let preload = JsContext::new(api.clone(), host.clone(), Role::Preload(1)).unwrap();
   preload.eval("const {contextBridge,webUtils}=__omapp;contextBridge.exposeInMainWorld('desktop',{path:file=>webUtils.getPathForFile(file),describe:file=>[file.constructor.name,file.name,file.type,file.size,file.lastModified],echo:value=>value});", "test").unwrap();
   let page = JsContext::new(api, host, Role::Renderer(1)).unwrap();
-  page.eval("document.addEventListener('dragover',event=>event.preventDefault());document.addEventListener('drop',event=>globalThis.dropped=event.dataTransfer.files[0]);__omappDrag('enter',0,0,['notes.txt']);__omappDrop([{name:'notes.txt',file:1,lastModified:7}],[new Uint8Array([104,105]).buffer],0,0);", "test").unwrap();
+  page.eval("document.addEventListener('dragover',event=>event.preventDefault());document.addEventListener('drop',event=>globalThis.dropped=event.dataTransfer.files[0]);__omappDrag('enter',0,0,['notes.txt']);__omappDrop([{name:'notes.txt',file:1,size:2,lastModified:7}],0,0);", "test").unwrap();
   assert_eq!(
     page
       .eval("typeof __omappFiles+':'+('path' in dropped)", "test")
@@ -483,7 +487,7 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
   );
   assert_eq!(
     page.eval("desktop.path(dropped)", "test").unwrap(),
-    "/tmp/notes.txt"
+    notes
   );
   assert_eq!(
     page
@@ -516,7 +520,7 @@ fn bridge_clones_files_and_preload_reads_dropped_paths() {
     page
       .eval("desktop.path(desktop.echo(dropped))", "test")
       .unwrap(),
-    "/tmp/notes.txt"
+    notes
   );
   assert!(
     page

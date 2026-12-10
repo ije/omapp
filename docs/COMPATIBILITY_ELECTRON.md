@@ -25,7 +25,7 @@ These parts differ from Electron:
 | `powerMonitor` | Emits `suspend`, `resume`, `shutdown` and `thermal-state-change` only, not `on-ac`, `on-battery`, `lock-screen`, `unlock-screen` or `speed-limit-change` |
 | `systemPreferences` | `subscribeNotification()`, `postNotification()` and their local and workspace forms are not supported. `askForMediaAccess()` needs `NSCameraUsageDescription` or `NSMicrophoneUsageDescription` in the app's Info.plist (`mac.extendInfo` in `package.json`), and rejects without it |
 | `net` | `request()` follows redirects, or fails on them with `redirect: 'error'`. Its network errors are Node.js errors with a `code` like `ECONNREFUSED` or `ENOTFOUND`, not Chromium's `net::ERR_` messages. `redirect: 'manual'`, the `redirect` and `login` events and the `session`, `partition`, `credentials` and `useSessionCookies` options are not supported. `resolveHost()` uses the system resolver and takes only `queryType`. `isOnline()` checks for a network interface with a routable address and is always `true` on Windows |
-| `webUtils` | `getPathForFile()` knows only files dropped on a page |
+| `webUtils` | `getPathForFile()` knows only files dropped on a page or picked with `<input type=file>` |
 | `open-url` | The URL scheme must be in the app's `Info.plist`: set `protocols` in `package.json`. `setAsDefaultProtocolClient()` works only in a built app |
 | `relaunch()` | Works in built apps. `omapp run` ignores it |
 | `setPath()`, `setName()` | Change only the values that `app` returns. Web storage keeps its own location. `getPath()` throws for `module`, `recent` and `crashDumps`, and creates the `userData` and `sessionData` folders when they don't exist |

@@ -488,7 +488,10 @@ fn app_lifecycle_follows_electron() {
   // Electron 45 runs the microtasks of `will-finish-launching` before `ready`.
   desktop
     .js()
-    .eval("__omapp.app.on('will-finish-launching',()=>{queueMicrotask(()=>log.push('micro'))})", "test")
+    .eval(
+      "__omapp.app.on('will-finish-launching',()=>{queueMicrotask(()=>log.push('micro'))})",
+      "test",
+    )
     .unwrap();
   desktop
     .main
@@ -1169,7 +1172,7 @@ fn main_answers_pages_with_data_for_fixed_functions() {
   desktop.pump(None, None).unwrap();
   assert_eq!(
     renderer.eval("JSON.stringify(picked)", "test").unwrap(),
-    files.to_string()
+    "[7,[]]"
   );
   for args in [
     serde_json::json!(["deliver", 1, "eval", []]),
@@ -1178,6 +1181,47 @@ fn main_answers_pages_with_data_for_fixed_functions() {
   ] {
     assert!(crate::host::window::route(&args).is_err(), "{args}");
   }
+}
+
+#[test]
+fn picked_files_are_read_when_the_page_reads_them() {
+  let dir = tempfile::tempdir().unwrap();
+  let (note, big) = (dir.path().join("note.txt"), dir.path().join("big.bin"));
+  std::fs::write(&note, "hello").unwrap();
+  let mut file = std::fs::File::create(&big).unwrap();
+  file.set_len(65 << 20).unwrap();
+  std::io::Seek::seek(&mut file, std::io::SeekFrom::End(-3)).unwrap();
+  std::io::Write::write_all(&mut file, b"end").unwrap();
+  let page = "<script type='preload'>__omapp.contextBridge.exposeInMainWorld('api',{path:file=>__omapp.webUtils.getPathForFile(file)})</script><input type=file multiple>";
+  let code = format!(
+    "__omapp.dialog.showOpenDialog=async()=>({{canceled:false,filePaths:{}}});__omapp.app.whenReady().then(()=>{{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')}})",
+    serde_json::json!([note, big])
+  );
+  let mut desktop = app(&code, &[("page.html", page)], dir.path().into());
+  let renderer = desktop.views[&1].renderer.clone().unwrap();
+  let ids = renderer
+    .eval(
+      "JSON.stringify([document.querySelector('input')._id])",
+      "test",
+    )
+    .unwrap();
+  renderer
+    .call("__omappDispatch", &["\"click\"", &ids])
+    .unwrap();
+  for _ in 0..3 {
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+  }
+  renderer
+    .eval("globalThis.files=[...document.querySelector('input').files];Promise.all([files[0].text(),files[1].slice(-3).text(),files[1].stream().getReader().read().then(({value})=>value.length)]).then(values=>{globalThis.read=values.join()})", "test")
+    .unwrap();
+  renderer.tick().unwrap();
+  assert_eq!(
+    renderer
+      .eval("files.map(file=>file.name+':'+file.size+':'+file.type).join()+'|'+read+'|'+files.map(api.path).join()", "test")
+      .unwrap(),
+    format!("note.txt:5:text/plain,big.bin:68157440:application/octet-stream|hello,end,65536|{},{}", note.display(), big.display())
+  );
 }
 
 #[test]

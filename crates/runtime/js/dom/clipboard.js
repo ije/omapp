@@ -76,10 +76,15 @@ internal.__omappFilesPicked = (id, files) => {
     return;
   }
   input._files = fileList(
-    files.map(
-      ({ name, lastModified, data }) =>
-        new File([Uint8Array.fromBase64(data)], name, { lastModified, type: fileType(name) })
-    )
+    files.map(({ name, file, size, lastModified }) => {
+      const picked = lazyFile(
+        { length: size, read: (start, end) => call('dom.readFile', file, start, end) },
+        name,
+        { lastModified, type: fileType(name) }
+      );
+      droppedFiles.set(picked, file);
+      return picked;
+    })
   );
   showFiles(input);
   dispatch(input, new Event('input', { bubbles: true, composed: true }));
@@ -238,7 +243,7 @@ internal.__omappDrag = (kind, x, y, names) => {
   }
   dragAccepted = dragEvent('dragover', dragTarget, x, y).defaultPrevented;
 };
-internal.__omappDrop = (files, buffers, x, y) => {
+internal.__omappDrop = (files, x, y) => {
   const target = hitAt(x, y) ?? document.body,
     previous = dragTarget,
     accepted = dragAccepted;
@@ -249,11 +254,12 @@ internal.__omappDrop = (files, buffers, x, y) => {
     return;
   }
   const data = new DataTransfer();
-  for (const [index, value] of files.entries()) {
-    const file = new File([buffers[index]], value.name, {
-      lastModified: value.lastModified,
-      type: value.directory ? '' : fileType(value.name)
-    });
+  for (const value of files) {
+    const file = lazyFile(
+      { length: value.size, read: (start, end) => call('dom.readFile', value.file, start, end) },
+      value.name,
+      { lastModified: value.lastModified, type: value.directory ? '' : fileType(value.name) }
+    );
     droppedFiles.set(file, value.file);
     if (value.directory) droppedDirectories.add(file);
     data.items.add(file);

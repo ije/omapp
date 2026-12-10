@@ -437,6 +437,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   // `adopt` gives a new Blob bytes that nothing else holds, without a copy.
   let adopted = null;
   const adopt = (data, type) => { adopted = data; return new Blob([], { type }); };
+  // A picked file is `{ length, read(start, end) }` until the page reads it, so its bytes stay on disk.
+  const bytesOf = blob => { const data = blobs.get(blob); return data instanceof Uint8Array ? data : data.read(0, data.length); };
   class Blob {
     constructor(parts = [], options = {}) {
       let output = adopted;
@@ -447,7 +449,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         Array.from(parts, part => {
           if (part instanceof Blob || ArrayBuffer.isView(part) || part instanceof ArrayBuffer) {
             if (text) { chunks.push(encoder.encode(text)); text = ''; owned++; }
-            chunks.push(part instanceof Blob ? blobs.get(part) : bytes(part)); if (part instanceof Blob) owned++;
+            chunks.push(part instanceof Blob ? bytesOf(part) : bytes(part)); if (part instanceof Blob) owned++;
           } else text += usv(part);
         });
         if (text) { chunks.push(encoder.encode(text)); owned++; }
@@ -464,13 +466,18 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     get size() { return blobs.get(this).length; }
     get type() { return this._type; }
-    async arrayBuffer() { return blobs.get(this).slice().buffer; }
-    async bytes() { return blobs.get(this).slice(); }
-    async text() { return new TextDecoder().decode(blobs.get(this)); }
-    slice(start = 0, end = this.size, type = '') { return adopt(blobs.get(this).slice(start, end), type); }
+    async arrayBuffer() { return bytesOf(this).slice().buffer; }
+    async bytes() { return bytesOf(this).slice(); }
+    async text() { return new TextDecoder().decode(bytesOf(this)); }
+    slice(start = 0, end = this.size, type = '') {
+      const data = blobs.get(this), size = data.length;
+      if (data instanceof Uint8Array) return adopt(data.slice(start, end), type);
+      const from = start < 0 ? Math.max(size + start, 0) : Math.min(start, size), to = end < 0 ? Math.max(size + end, 0) : Math.min(end, size);
+      return adopt({ length: Math.max(to - from, 0), read: (a, b) => data.read(from + a, from + b) }, type);
+    }
     stream() {
       const data = blobs.get(this); let offset = 0;
-      return new ReadableStream({ type: 'bytes', pull(controller) { if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data.slice(offset, next)); offset = next; } if (offset === data.length) controller.close(); } });
+      return new ReadableStream({ type: 'bytes', pull(controller) { if (offset < data.length) { const next = Math.min(offset + 65536, data.length); controller.enqueue(data instanceof Uint8Array ? data.slice(offset, next) : data.read(offset, next)); offset = next; } if (offset === data.length) controller.close(); } });
     }
   }
   class File extends Blob {
@@ -515,7 +522,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     } else if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) blob = new Blob([input]);
     else { blob = new Blob([String(input)]); type = input instanceof URLSearchParams ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'text/plain;charset=UTF-8'; }
     if (type && !headers.has('content-type')) headers.set('content-type', type);
-    const stream = blob.stream(); memoryBodies.set(stream, blobs.get(blob)); return stream;
+    const stream = blob.stream(); if (blobs.get(blob) instanceof Uint8Array) memoryBodies.set(stream, blobs.get(blob)); return stream;
   };
   // Without `copy` the result can be the bytes of a Blob, which must not change.
   const consume = async (object, signal, copy = true) => {
@@ -690,7 +697,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (this.readyState === 0) throw new DOMException('WebSocket is connecting', 'InvalidStateError');
       if (this.readyState !== 1) return;
       const binary = data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data);
-      this.bufferedAmount += call('web.socket.send', this._socket, data instanceof Blob ? blobs.get(data) : binary ? bytes(data) : String(data), binary);
+      this.bufferedAmount += call('web.socket.send', this._socket, data instanceof Blob ? bytesOf(data) : binary ? bytes(data) : String(data), binary);
     }
     close(code = 1000, reason = '') {
       if (code !== 1000 && !(code >= 3000 && code <= 4999)) throw new DOMException('Invalid close code', 'InvalidAccessError');
@@ -928,7 +935,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   poll.pending = () => sockets.size > 0 || retries.size > 0 || reads.size > 0 || waiting();
   poll.eventState = event => eventStates.get(event);
-  poll.blob = blob => blobs.get(blob);
+  poll.blob = bytesOf;
+  poll.lazyFile = (data, name, options) => { adopted = data; return new File([], name, options); };
   poll.listeners = (target, type) => (eventTargets.get(target)?.get(String(type)) ?? []).map(item => item.callback);
   class ProgressEvent extends Event {
     constructor(type, init = {}) { super(type, init); this.lengthComputable = !!init.lengthComputable; this.loaded = Number(init.loaded) || 0; this.total = Number(init.total) || 0; }

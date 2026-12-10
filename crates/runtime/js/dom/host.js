@@ -2,12 +2,14 @@ const internal = globalThis.__omappInternal;
 const host = globalThis.__omappDOM,
   eventState = globalThis.__omappEventState,
   droppedFiles = globalThis.__omappFiles,
+  lazyFile = globalThis.__omappLazyFile,
   drainMicrotasks = globalThis.__omappDrain,
   microtask = queueMicrotask,
   json = JSON.parse;
 delete globalThis.__omappDOM;
 delete globalThis.__omappEventState;
 delete globalThis.__omappFiles;
+delete globalThis.__omappLazyFile;
 delete globalThis.__omappDrain;
 // Flush dom.batch before any other host call that reads or changes the page. Replace shared noAttrs and noKids.
 // Never mutate them.
