@@ -50,6 +50,9 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
       }
     };
     samples += report["samples"].as_u64().unwrap_or(0);
+    if report["full"] == true {
+      text += &format!("Frame times stop after {FRAME_LIMIT} frames of one thread.\n");
+    }
     for frame in report["frames"].as_array().into_iter().flatten() {
       frames.push((
         frame[0].as_u64().unwrap_or(0),
@@ -146,9 +149,9 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
   let profile = STATE
     .with_borrow_mut(|state| state.profile.take())
     .context("No profile is running")?;
-  let frames: Vec<_> = FRAMES
-    .take()
-    .unwrap_or_default()
+  let frames = FRAMES.take().unwrap_or_default();
+  let full = frames.len() == FRAME_LIMIT;
+  let frames: Vec<_> = frames
     .into_iter()
     .map(|(window, time)| json!([window, time.as_secs_f64() * 1000.]))
     .collect();
@@ -214,7 +217,26 @@ pub(super) fn profile_thread(args: &Value) -> Result<Value> {
   }
   Ok(json!({
       "frames": frames,
+      "full": full,
       "samples": samples,
       "functions": functions.into_iter().map(|(name, (own, total))| json!([name, own, total])).collect::<Vec<_>>(),
   }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_profile_without_stop_keeps_a_limited_number_of_frames() {
+    FRAMES.set(Some(Vec::new()));
+    for _ in 0..FRAME_LIMIT + 10 {
+      omapp_devtools_mcp_frame(1, 1000);
+    }
+    assert_eq!(
+      FRAMES.with_borrow(|frames| frames.as_ref().map(Vec::len)),
+      Some(FRAME_LIMIT)
+    );
+    FRAMES.set(None);
+  }
 }

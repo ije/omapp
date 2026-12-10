@@ -43,7 +43,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `console` | Console messages and uncaught errors since the last call. Each message starts with its number. When more clients read, pass `since` with the last number you read |
 | `wait` | Wait until a `selector` matches in a page or an `expression` is true. `timeout` in ms, default 5000 |
 | `navigate` | Load a `url` in a `window`, or reload its page, and wait for the load |
-| `memory` | Process memory, JavaScript heap, DOM nodes. `gc`, `snapshot` |
+| `memory` | Process memory, JavaScript heap, DOM nodes. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
 | `profile` | JavaScript samples of the main process and all windows, frame times, CPU. `{"duration":3000}`, or `action` `start` and `stop` |
 | `debugger` | Breakpoints, pause, step, call stack and variables |
 

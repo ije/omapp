@@ -812,7 +812,7 @@ const TOOLS: &str = r#"[
   {"name": "memory", "description": "Reports process memory, the JavaScript heap and DOM sizes. Can collect garbage first or write a heap snapshot.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
     "gc": {"type": "boolean", "description": "Run a full garbage collection first."},
-    "snapshot": {"type": "boolean", "description": "Write a Web Inspector heap snapshot file and summarize it by class."}
+    "snapshot": {"type": "boolean", "description": "Write a Web Inspector heap snapshot file and summarize it by class. The next snapshot replaces the file, and it is removed when the app quits."}
   }}},
   {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), frame times of each window and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["start", "stop"]},
@@ -954,10 +954,13 @@ pub extern "C" fn omapp_devtools_mcp_profiling() -> bool {
   FRAMES.with_borrow(Option::is_some)
 }
 
+// About 9 minutes at 120 frames per second, for a profile that nobody stops.
+const FRAME_LIMIT: usize = 1 << 16;
+
 #[unsafe(no_mangle)]
 pub extern "C" fn omapp_devtools_mcp_frame(window: u64, nanos: u64) {
   FRAMES.with_borrow_mut(|frames| {
-    if let Some(frames) = frames {
+    if let Some(frames) = frames.as_mut().filter(|frames| frames.len() < FRAME_LIMIT) {
       frames.push((window, Duration::from_nanos(nanos)));
     }
   });
@@ -1520,11 +1523,37 @@ fn memory(args: &Value, app: *mut c_void, reply: &Reply) -> Result<Option<Value>
   let Value::String(data) = snapshot["snapshotData"].take() else {
     bail!("Empty heap snapshot");
   };
-  let path = std::env::temp_dir().join(format!(
-    "omapp-heap-{}-{}.json",
-    std::process::id(),
-    snapshot["timestamp"].as_f64().unwrap_or(0.) as u64
-  ));
+  // One file for each process, which the next snapshot replaces. The files of processes that ended go too.
+  let folder = std::env::temp_dir();
+  let path = folder.join(format!("omapp-heap-{}.json", std::process::id()));
+  static CLEAN: std::sync::Once = std::sync::Once::new();
+  CLEAN.call_once(|| {
+    unsafe extern "C" {
+      fn atexit(callback: extern "C" fn()) -> i32;
+    }
+    extern "C" fn remove() {
+      let name = format!("omapp-heap-{}.json", std::process::id());
+      let _ = std::fs::remove_file(std::env::temp_dir().join(name));
+    }
+    unsafe { atexit(remove) };
+    #[cfg(unix)]
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+      let name = entry.file_name();
+      let pid = name.to_str().and_then(|name| {
+        name
+          .strip_prefix("omapp-heap-")?
+          .strip_suffix(".json")?
+          .parse::<i32>()
+          .ok()
+      });
+      if pid.is_some_and(|pid| {
+        (unsafe { libc::kill(pid, 0) }) != 0
+          && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+      }) {
+        let _ = std::fs::remove_file(entry.path());
+      }
+    }
+  });
   // Writing and reading a big snapshot would stop the page, so another thread does it.
   let reply = reply.clone();
   std::thread::Builder::new()
