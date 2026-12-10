@@ -23,6 +23,53 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     sendInputEvent() {}
     copyImageAt() {}
     executeJavaScriptInIsolatedWorld(_world, scripts) { return Promise.all(scripts.map(({ code }) => this.executeJavaScript(code))).then(results => results.at(-1)); }
+    #kept = { zoomMode: 'default', caret: false, devToolsTitle: 'Developer Tools', policy: 'default', ports: { min: 0, max: 0 } };
+    getZoomMode() { return this.#kept.zoomMode; }
+    setZoomMode(mode) { this.#kept.zoomMode = String(mode); }
+    isCaretBrowsingEnabled() { return this.#kept.caret; }
+    setCaretBrowsingEnabled(enabled) { this.#kept.caret = !!enabled; }
+    getDevToolsTitle() { return this.#kept.devToolsTitle; }
+    setDevToolsTitle(title) { this.#kept.devToolsTitle = String(title); }
+    getWebRTCIPHandlingPolicy() { return this.#kept.policy; }
+    setWebRTCIPHandlingPolicy(policy) { this.#kept.policy = String(policy); }
+    getWebRTCUDPPortRange() { return { ...this.#kept.ports }; }
+    setWebRTCUDPPortRange({ min = 0, max = 0 } = {}) { this.#kept.ports = { min: Number(min), max: Number(max) }; }
+    getFrameRate() { return 120; }
+    setFrameRate() {}
+    toggleDevTools() { this.openDevTools(); }
+    isDevToolsFocused() { return false; }
+    isOffscreen() { return false; }
+    isWaitingForResponse() { return false; }
+    isBeingCaptured() { return false; }
+    isPainting() { return false; }
+    getAllSharedWorkers() { return []; }
+    get opener() { return null; }
+    getOwnerBrowserWindow() { return null; }
+    getLastWebPreferences() { return { ...safe, javascript: true }; }
+    getMediaSourceId() { return `web-contents-media-stream://${process.pid}:${this.id}`; }
+    getOrCreateDevToolsTargetId() { return String(this.id); }
+    canGoToOffset(offset) { return this.navigationHistory.canGoToOffset(offset); }
+    goToIndex(index) { this.navigationHistory.goToIndex(index); }
+    goToOffset(offset) { this.navigationHistory.goToOffset(offset); }
+    clearHistory() { this.navigationHistory.clear(); }
+    sendToFrame(frameId, channel, ...args) { if ((Array.isArray(frameId) ? frameId[1] : frameId) === this.mainFrame.routingId) this.send(channel, ...args); }
+    scrollToTop() { this.executeJavaScript('scrollTo(scrollX, 0)').catch(() => {}); }
+    scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, document.documentElement.scrollHeight)').catch(() => {}); }
+    centerSelection() { this.executeJavaScript("getSelection().rangeCount && getSelection().getRangeAt(0).startContainer.parentElement?.scrollIntoView({ block: 'center' })").catch(() => {}); }
+    print() { throw new Error('webContents.print() is not supported'); }
+    printToPDF() { return Promise.reject(new Error('webContents.printToPDF() is not supported')); }
+    savePage() { return Promise.reject(new Error('webContents.savePage() is not supported')); }
+    takeHeapSnapshot() { return Promise.reject(new Error('webContents.takeHeapSnapshot() is not supported')); }
+    beginFrameSubscription() { throw new Error('webContents.beginFrameSubscription() is not supported. Use capturePage()'); }
+    getPrintersAsync() { return Promise.resolve([]); }
+    // These do nothing: they are for offscreen pages, devtools, media and device emulation of Chromium.
+    startPainting() {} stopPainting() {} invalidate() {} endFrameSubscription() {} enableDeviceEmulation() {} disableDeviceEmulation() {}
+    setImageAnimationPolicy() {} adjustSelection() {} showDefinitionForSelection() {} copyVideoFrameAt() {} saveVideoFrameAs() {} forcefullyCrashRenderer() {}
+    setDevToolsWebContents() {} addWorkSpace() {} removeWorkSpace() {} inspectElement() {} inspectServiceWorker() {} inspectSharedWorker() {} inspectSharedWorkerById() {}
+    static {
+      const properties = { audioMuted: ['isAudioMuted', 'setAudioMuted'], backgroundThrottling: ['getBackgroundThrottling', 'setBackgroundThrottling'], frameRate: ['getFrameRate', 'setFrameRate'], userAgent: ['getUserAgent', 'setUserAgent'], zoomMode: ['getZoomMode', 'setZoomMode'], caretBrowsingEnabled: ['isCaretBrowsingEnabled', 'setCaretBrowsingEnabled'], zoomFactor: ['getZoomFactor', 'setZoomFactor'], zoomLevel: ['getZoomLevel', 'setZoomLevel'] };
+      for (const [name, [get, set]] of Object.entries(properties)) Object.defineProperty(this.prototype, name, { get() { return this[get](); }, set(value) { this[set](value); }, configurable: true });
+    }
   }
   class WebContents extends Contents {
     #destroyed = false;
@@ -81,9 +128,15 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       return this._request('capture', rect ? { rect } : {}).then(image => nativeImage.createFromBuffer(Uint8Array.fromBase64(image.png)));
     }
     get session() { return session.fromPartition(this.#partition ?? 'persist:default'); }
-    get mainFrame() { const contents = this; return { get url() { return contents.getURL(); }, get top() { return this; }, get ipc() { return contents.ipc; }, parent: null, frames: [], framesInSubtree: [], processId: 0, routingId: 1, frameTreeNodeId: this.id, visibilityState: 'visible', detached: false, executeJavaScript: code => contents.executeJavaScript(code), send() {}, isDestroyed: () => contents.isDestroyed() }; }
+    get mainFrame() {
+      if (this.#frame) return this.#frame;
+      const contents = this, frame = this.#frame = new EventEmitter();
+      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, get top() { return frame; }, get ipc() { return contents.ipc; }, name: '', parent: null, frames: [], framesInSubtree: [], processId: 0, osProcessId: process.pid, routingId: 1, frameTreeNodeId: this.id, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false,
+        executeJavaScript: code => contents.executeJavaScript(code), send() {}, postMessage() {}, isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '', printToPDF: () => Promise.reject(new Error('webFrameMain.printToPDF() is not supported')), copyVideoFrameAt() {}, saveVideoFrameAs() {} }));
+    }
+    #frame;
     get focusedFrame() { return this.mainFrame; }
-    get navigationHistory() { const contents = this; return { canGoBack: () => contents.canGoBack(), canGoForward: () => contents.canGoForward(), goBack: () => contents.goBack(), goForward: () => contents.goForward(), canGoToOffset: () => false, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }] }; }
+    get navigationHistory() { const contents = this; return { canGoBack: () => contents.canGoBack(), canGoForward: () => contents.canGoForward(), goBack: () => contents.goBack(), goForward: () => contents.goForward(), canGoToOffset: () => false, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }], removeEntryAtIndex: () => false, restore: () => Promise.reject(new Error('navigationHistory.restore() is not supported in a WebContentsView')) }; }
     get debugger() { return this.#debugger ??= new Debugger(this); }
     #debugger;
     hostWebContents = null;
@@ -96,7 +149,9 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #agent;
     getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); }
     setZoomLevel(level) { this.setZoomFactor(1.2 ** level); }
-    insertCSS(css) { return this.executeJavaScript(`document.head.append(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(String(css))}}))`).then(() => ''); }
+    insertCSS(css) { const key = `omapp-css-${++nextRequest}`; return this.executeJavaScript(`document.head.append(Object.assign(document.createElement('style'),{id:${JSON.stringify(key)},textContent:${JSON.stringify(String(css))}}))`).then(() => key); }
+    removeInsertedCSS(key) { return this.executeJavaScript(`document.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
+    postMessage() {}
     insertText(text) { return this.executeJavaScript(`document.execCommand('insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
     send() {}
     replaceMisspelling() {}
@@ -161,6 +216,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       }
       else if (event.type === 'dom-ready') {
         this.emit(event.type, eventOf());
+        this.#frame?.emit('dom-ready');
         this.executeJavaScript(`[...document.querySelectorAll('link[rel~="icon"]')].map(link => link.href)`).then(icons => { if (!this.#destroyed && icons?.length) this.emit('page-favicon-updated', eventOf(), icons); }, () => {});
       }
       else if (event.type === 'did-finish-load') this.emit(event.type, eventOf());

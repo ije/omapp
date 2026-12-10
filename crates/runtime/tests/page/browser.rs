@@ -18,7 +18,7 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
   engine.eval(r#"
         let view; try { view = __omapp.BrowserView; } catch {}
         if (__omapp.WebContentsView.name !== 'WebContentsView' || view !== undefined || Object.keys(__omapp).includes('BrowserView')) throw Error('View exports');
-        if (!(win.contentView instanceof __omapp.View) || win.contentView.children.length || 'addBrowserView' in win) throw Error('Window content view');
+        if (!(win.contentView instanceof __omapp.View) || win.contentView.children.length || (() => { try { win.addBrowserView({}); return true; } catch { return false; } })()) throw Error('Window content view');
         __omappEvent('resize', win.id, { width: 1000, height: 700 });
         if (win.contentView.getBounds().width !== 1000 || win.contentView.getBounds().height !== 700) throw Error('Content view follows window size');
         globalThis.navigation = 'pending';

@@ -605,10 +605,51 @@ export interface WebContentsEvents {
   'will-attach-webview': [event: Event, webPreferences: WebPreferences, params: Record<string, string>]
   'did-attach-webview': [event: Event, webContents: WebContentsViewWebContents]
   destroyed: []
+  // These never fire.
+  focus: []
+  blur: []
+  'enter-html-full-screen': []
+  'leave-html-full-screen': []
+  'did-fail-provisional-load': [event: Event, errorCode: number, errorDescription: string, validatedURL: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
+  'did-frame-navigate': [event: Event, url: string, httpResponseCode: number, httpStatusText: string, isMainFrame: boolean, frameProcessId: number, frameRoutingId: number]
+  'did-redirect-navigation': [event: Event, url: string]
+  'will-redirect': [event: Event, url: string]
+  'will-frame-navigate': [event: Event]
+  'frame-created': [event: Event, details: { frame: WebFrameMain }]
+  'will-prevent-unload': [event: Event]
+  'did-change-theme-color': [event: Event, color: string | null]
+  'update-target-url': [event: Event, url: string]
+  'cursor-changed': [event: Event, type: string]
+  'zoom-changed': [event: Event, zoomDirection: 'in' | 'out']
+  'content-bounds-updated': [event: Event, bounds: Rectangle]
+  'preferred-size-changed': [event: Event, preferredSize: Size]
+  'preload-error': [event: Event, preloadPath: string, error: Error]
+  'unresponsive': []
+  'responsive': []
+  'media-started-playing': []
+  'media-paused': []
+  'audio-state-changed': [event: Event<{ audible: boolean }>]
+  'before-mouse-event': [event: Event, mouse: object]
+  'paint': [event: Event, dirtyRect: Rectangle, image: NativeImage]
+  'login': [event: Event, authenticationResponseDetails: object, authInfo: object, callback: (username?: string, password?: string) => void]
+  'certificate-error': [event: Event, url: string, error: string, certificate: object, callback: (isTrusted: boolean) => void, isMainFrame: boolean]
+  'select-client-certificate': [event: Event, url: string, certificateList: object[], callback: (certificate?: object) => void]
+  'select-bluetooth-device': [event: Event, devices: object[], callback: (deviceId: string) => void]
+  'devtools-opened': []
+  'devtools-closed': []
+  'devtools-focused': []
+  'devtools-reload-page': []
+  'devtools-open-url': [event: Event, url: string]
+  'devtools-search-query': [event: Event, query: string]
 }
 
-export interface WebFrameMain {
+export interface WebFrameMain extends EventEmitter<{ 'dom-ready': [] }> {
   readonly url: string
+  readonly name: string
+  readonly origin: string
+  readonly osProcessId: number
+  readonly frameToken: string
+  readonly ipc: IpcMain
   readonly top: WebFrameMain | null
   readonly parent: WebFrameMain | null
   readonly frames: WebFrameMain[]
@@ -620,10 +661,18 @@ export interface WebFrameMain {
   readonly detached: boolean
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
   send(channel: string, ...args: any[]): void
+  postMessage(channel: string, message: any): void
   isDestroyed(): boolean
+  reload(): boolean
+  /** Resolves an empty string. */
+  collectJavaScriptCallStack(): Promise<string>
+  /** Rejects: printing is not supported. */
+  printToPDF(options?: object): Promise<Buffer>
+  copyVideoFrameAt(x: number, y: number): void
+  saveVideoFrameAs(x: number, y: number): void
 }
 
-export interface NavigationEntry { url: string; title: string }
+export interface NavigationEntry { url: string; title: string; pageState?: string }
 
 export interface NavigationHistory {
   canGoBack(): boolean
@@ -636,7 +685,12 @@ export interface NavigationHistory {
   clear(): void
   getActiveIndex(): number
   length(): number
-  getEntryAtIndex(index: number): NavigationEntry
+  getEntryAtIndex(index: number): NavigationEntry | null
+  getAllEntries(): NavigationEntry[]
+  /** Fails for the active entry. */
+  removeEntryAtIndex(index: number): boolean
+  /** Loads the active entry. */
+  restore(options: { entries: NavigationEntry[]; index?: number }): Promise<void>
 }
 
 export interface Debugger extends EventEmitter<{ detach: [event: Event, reason: string]; message: [event: Event, method: string, params: any, sessionId: string] }> {
@@ -704,17 +758,96 @@ export interface WebContents extends EventEmitter<WebContentsEvents> {
   setVisualZoomLevelLimits(minimumLevel: number, maximumLevel: number): Promise<void>
   getOSProcessId(): number
   getProcessId(): number
+  zoomFactor: number
+  zoomLevel: number
+  /** Kept, but zoom is always per window. */
+  zoomMode: 'default' | 'isolated' | 'manual' | 'disabled'
+  getZoomMode(): 'default' | 'isolated' | 'manual' | 'disabled'
+  setZoomMode(mode: 'default' | 'isolated' | 'manual' | 'disabled'): void
+  userAgent: string
+  audioMuted: boolean
+  backgroundThrottling: boolean
+  frameRate: number
+  getFrameRate(): number
+  setFrameRate(fps: number): void
+  toggleDevTools(): void
+  isDevToolsFocused(): boolean
+  removeInsertedCSS(key: string): Promise<void>
+  /** Does nothing for a `WebContentsView`, as the page has no preload. */
+  postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
+  /** The main frame of the page that opened this one with `window.open()`. */
+  readonly opener: WebFrameMain | null
+  getOwnerBrowserWindow(): BrowserWindow | null
+  getLastWebPreferences(): WebPreferences
+  canGoBack(): boolean
+  canGoForward(): boolean
+  canGoToOffset(offset: number): boolean
+  goBack(): void
+  goForward(): void
+  goToIndex(index: number): void
+  goToOffset(offset: number): void
+  clearHistory(): void
+  /** Sends to the main frame only. */
+  sendToFrame(frameId: number | [number, number], channel: string, ...args: any[]): void
+  scrollToTop(): void
+  scrollToBottom(): void
+  centerSelection(): void
+  isOffscreen(): false
+  isWaitingForResponse(): boolean
+  isBeingCaptured(): boolean
+  isPainting(): boolean
+  getAllSharedWorkers(): []
+  /** Resolves no printers, as printing is not supported. */
+  getPrintersAsync(): Promise<[]>
+  getMediaSourceId(requestWebContents?: WebContents): string
+  getOrCreateDevToolsTargetId(): string
+  getDevToolsTitle(): string
+  setDevToolsTitle(title: string): void
+  caretBrowsingEnabled: boolean
+  isCaretBrowsingEnabled(): boolean
+  getWebRTCIPHandlingPolicy(): string
+  getWebRTCUDPPortRange(): { min: number; max: number }
+  /** Throws: printing is not supported. */
+  print(options?: object, callback?: (success: boolean, failureReason: string) => void): void
+  /** Rejects: printing is not supported. */
+  printToPDF(options?: object): Promise<Buffer>
+  /** Rejects. */
+  savePage(fullPath: string, saveType: 'HTMLOnly' | 'HTMLComplete' | 'MHTML'): Promise<void>
+  /** Rejects. */
+  takeHeapSnapshot(filePath: string): Promise<void>
+  /** Throws: use `capturePage()`. */
+  beginFrameSubscription(onlyDirty: boolean | ((image: NativeImage, dirtyRect: Rectangle) => void), callback?: (image: NativeImage, dirtyRect: Rectangle) => void): void
+  // These do nothing.
+  setCaretBrowsingEnabled(enabled: boolean): void
+  setWebRTCIPHandlingPolicy(policy: string): void
+  setWebRTCUDPPortRange(range: { min: number; max: number }): void
+  endFrameSubscription(): void
+  startPainting(): void
+  stopPainting(): void
+  invalidate(): void
+  enableDeviceEmulation(parameters: object): void
+  disableDeviceEmulation(): void
+  setImageAnimationPolicy(policy: 'animate' | 'animateOnce' | 'noAnimation'): void
+  adjustSelection(options: { start?: number; end?: number }): void
+  showDefinitionForSelection(): void
+  copyVideoFrameAt(x: number, y: number): void
+  saveVideoFrameAs(x: number, y: number): void
+  forcefullyCrashRenderer(): void
+  setDevToolsWebContents(devToolsWebContents: WebContents): void
+  addWorkSpace(path: string): void
+  removeWorkSpace(path: string): void
+  inspectElement(x: number, y: number): void
+  inspectServiceWorker(): void
+  inspectSharedWorker(): void
+  inspectSharedWorkerById(workerId: string): void
+  close(options?: { waitForBeforeUnload?: boolean }): void
 }
 
 /** The web contents of a `BrowserWindow`. */
 export interface BrowserWindowWebContents extends WebContents {
   getType(): 'window'
-  zoomFactor: number
-  zoomLevel: number
-  toggleDevTools(): void
   /** Runs in the page, though page code can't run strings itself. */
   executeJavaScript(code: string, userGesture?: boolean): Promise<any>
-  removeInsertedCSS(key: string): Promise<void>
   undo(): void
   redo(): void
   cut(): void
@@ -725,8 +858,6 @@ export interface BrowserWindowWebContents extends WebContents {
   selectAll(): void
   unselect(): void
   replace(text: string): void
-  getFrameRate(): number
-  setFrameRate(fps: number): void
   getProcessMemoryInfo(): Promise<{ residentSet: number; private: number; shared: number }>
   /** Sends ports to the preload, where they arrive in `event.ports`. */
   postMessage(channel: string, message: any, transfer?: MessagePortMain[]): void
@@ -738,17 +869,14 @@ export interface BrowserWindowWebContents extends WebContents {
 /** The web contents of a `WebContentsView` or a `<webview>`. `send()` does nothing, as the page has no preload. */
 export interface WebContentsViewWebContents extends WebContents {
   getType(): 'browserView' | 'webview'
-  canGoBack(): boolean
-  canGoForward(): boolean
-  goBack(): void
-  goForward(): void
-  close(): void
 }
 
 export declare const webContents: {
   getAllWebContents(): (BrowserWindowWebContents | WebContentsViewWebContents)[]
   getFocusedWebContents(): BrowserWindowWebContents | null
   fromId(id: number): BrowserWindowWebContents | WebContentsViewWebContents | undefined
+  fromFrame(frame: WebFrameMain): BrowserWindowWebContents | WebContentsViewWebContents | undefined
+  fromDevToolsTargetId(targetId: string): BrowserWindowWebContents | WebContentsViewWebContents | undefined
 }
 
 // Sessions

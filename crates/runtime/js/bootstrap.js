@@ -675,7 +675,8 @@
   const loadError = (code, description, url) => Object.assign(new Error(`${description} (${code}) loading '${url}'`), { code: description, errno: code, url });
   const pending = (win, op, ...args) => new Promise((resolve, reject) => { const id = ++nextCapture; captures.set(id, { resolve, reject, win, op }); call('window', op, win, id, ...args); });
   class WebContents extends browsers.Contents {
-    constructor(win) { super(); Object.defineProperty(this, 'id', { value: browsers.reserve(), enumerable: true }); pages.set(this, { win, url: '', title: '', load: null, html: null, zoom: [1, 0] }); }
+    // `history` has the entries of all documents, and `start` to `end` are the entries of the current one.
+    constructor(win) { super(); Object.defineProperty(this, 'id', { value: browsers.reserve(), enumerable: true }); pages.set(this, { win, url: '', title: '', load: null, html: null, zoom: [1, 0], history: [], index: -1, start: 0, end: 0, traverse: null }); }
     #page() { const page = pages.get(this); if (!windows.has(page.win)) throw destroyed(); return page; }
     _load(op, target, url) {
       const page = this.#page(), request = ++nextLoad;
@@ -690,12 +691,19 @@
     // dom-ready, did-frame-finish-load, did-finish-load and did-stop-loading after its scripts ran.
     _event(name, data) {
       const page = pages.get(this), load = page.load?.request === data?.request ? page.load : null;
-      if (name === 'title') { page.title = data; return; }
+      if (name === 'title') { page.title = data; if (page.history[page.index]) page.history[page.index].title = data; return; }
       if (name === 'in-page') {
-        page.url = data;
+        const { url } = data, at = page.start + data.index;
+        page.url = url;
+        if (at >= 0 && at <= page.history.length) {
+          page.history.splice(page.start + data.length);
+          page.history[at] = { url, title: page.history[at]?.title ?? page.history[page.index]?.title ?? '' };
+          page.index = at;
+          page.end = page.history.length - 1;
+        }
         this.emit('did-start-loading');
-        this.emit('did-start-navigation', Object.assign(event(), { url: data, isSameDocument: true, isMainFrame: true, frame: this.mainFrame }), data, true, true, info.pid, 1);
-        this.emit('did-navigate-in-page', event(), data, true, info.pid, 1);
+        this.emit('did-start-navigation', Object.assign(event(), { url, isSameDocument: true, isMainFrame: true, frame: this.mainFrame }), url, true, true, info.pid, 1);
+        this.emit('did-navigate-in-page', event(), url, true, info.pid, 1);
         return this.emit('did-stop-loading');
       }
       // A load that a later load replaced has failed with ERR_ABORTED already.
@@ -706,15 +714,25 @@
         this.emit('did-start-navigation', Object.assign(event(), { url: data.url, isSameDocument: false, isMainFrame: true, frame: this.mainFrame }), data.url, false, true, info.pid, 1);
       }
       if (name === 'start') return;
-      if (name === 'committed') { page.url = data.url; return this.emit('did-navigate', event(), data.url, 200, 'OK'); }
+      if (name === 'committed') {
+        page.url = data.url;
+        // A load of the same URL, like a reload, replaces its entry.
+        if (page.traverse !== null) page.index = page.traverse;
+        else if (page.history[page.index]?.url !== data.url) page.history.splice(++page.index, Infinity, null);
+        page.history[page.index] = { url: data.url, title: '' };
+        Object.assign(page, { start: page.index, end: page.index, traverse: null });
+        return this.emit('did-navigate', event(), data.url, 200, 'OK');
+      }
       page.started = null;
       if (load) page.load = null;
       if (name === 'failed') {
+        page.traverse = null;
         this.emit('did-fail-load', event(), data.code, data.description, data.url, true, info.pid, 1);
         this.emit('did-stop-loading');
         return load?.reject(loadError(data.code, data.description, data.url));
       }
       this.emit('dom-ready', event());
+      this.#frame?.emit('dom-ready');
       this.emit('did-frame-finish-load', event(), true, info.pid, 1);
       this.emit('did-finish-load', event());
       load?.resolve();
@@ -759,15 +777,61 @@
     get session() { return browsers.session.defaultSession; }
     #frame; #history; #debugger;
     get mainFrame() {
-      const contents = this;
-      return this.#frame ??= { get url() { return contents.getURL(); }, get name() { return ''; }, get top() { return this; }, get parent() { return null; }, frames: [], framesInSubtree: [], get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, processId: info.pid, routingId: 1, frameTreeNodeId: 1, visibilityState: 'visible', detached: false, ipc: contents.ipc,
-        executeJavaScript: code => contents.executeJavaScript(code), send: (channel, ...args) => contents.send(channel, ...args), postMessage: (channel, message) => contents.send(channel, message), isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '' };
+      if (this.#frame) return this.#frame;
+      const contents = this, frame = this.#frame = new events.EventEmitter();
+      return Object.defineProperties(frame, Object.getOwnPropertyDescriptors({ get url() { return contents.getURL(); }, get name() { return ''; }, get top() { return frame; }, get parent() { return null; }, frames: [], framesInSubtree: [], get origin() { try { return new URL(contents.getURL()).origin; } catch { return ''; } }, processId: info.pid, osProcessId: info.pid, routingId: 1, frameTreeNodeId: 1, frameToken: globalThis.crypto.randomUUID().replaceAll('-', '').toUpperCase(), visibilityState: 'visible', detached: false, ipc: contents.ipc,
+        executeJavaScript: code => contents.executeJavaScript(code), send: (channel, ...args) => contents.send(channel, ...args), postMessage: (channel, message) => contents.send(channel, message), isDestroyed: () => contents.isDestroyed(), reload: () => { contents.reload(); return true; }, collectJavaScriptCallStack: async () => '',
+        printToPDF: () => Promise.reject(new Error('webFrameMain.printToPDF() is not supported')), copyVideoFrameAt() {}, saveVideoFrameAs() {} }));
     }
     get focusedFrame() { return this.mainFrame; }
-    get navigationHistory() {
-      const contents = this;
-      return this.#history ??= { canGoBack: () => false, canGoForward: () => false, canGoToOffset: () => false, goBack() { contents.executeJavaScript('history.back()'); }, goForward() { contents.executeJavaScript('history.forward()'); }, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }] };
+    // An entry of the current document goes through the page history. Others load their URL again.
+    #go(target) {
+      const page = this.#page(), entry = page.history[target];
+      if (!entry || target === page.index) return;
+      if (target >= page.start && target <= page.end) { this.executeJavaScript(`history.go(${target - page.index})`).catch(() => {}); return; }
+      page.traverse = target;
+      (entry.url === 'omapp://app/' ? this._load('load', page.html, entry.url) : this.loadURL(entry.url)).catch(() => {});
     }
+    get navigationHistory() {
+      const contents = this, page = () => pages.get(contents), go = target => contents.#go(target);
+      return this.#history ??= {
+        canGoBack: () => page().index > 0,
+        canGoForward: () => page().index < page().history.length - 1,
+        canGoToOffset: offset => !!page().history[page().index + offset],
+        goBack: () => go(page().index - 1),
+        goForward: () => go(page().index + 1),
+        goToOffset: offset => go(page().index + offset),
+        goToIndex: index => go(index),
+        clear() { const data = page(); data.history = data.history.slice(data.index, data.index + 1); data.start -= data.index; data.end = 0; data.index = data.history.length - 1; },
+        getActiveIndex: () => page().index,
+        length: () => page().history.length,
+        getEntryAtIndex: index => page().history[index] ? { ...page().history[index] } : null,
+        getAllEntries: () => page().history.map(entry => ({ ...entry })),
+        removeEntryAtIndex(index) {
+          const data = page();
+          if (index === data.index || !data.history[index]) return false;
+          data.history.splice(index, 1);
+          if (index < data.index) { data.index--; data.start--; }
+          if (index <= data.end) data.end--;
+          return true;
+        },
+        restore({ entries, index = entries.length - 1 }) {
+          if (!entries?.[index]) return Promise.reject(new Error('Invalid navigation entries'));
+          const data = page();
+          data.history = entries.map(({ url, title = '' }) => ({ url: String(url), title: String(title) }));
+          data.index = data.traverse = index;
+          return contents.loadURL(data.history[index].url);
+        },
+      };
+    }
+    canGoBack() { return this.navigationHistory.canGoBack(); }
+    canGoForward() { return this.navigationHistory.canGoForward(); }
+    goBack() { this.navigationHistory.goBack(); }
+    goForward() { this.navigationHistory.goForward(); }
+    get opener() { const id = states.get(windows.get(pages.get(this).win))?.opener; return windows.get(id)?.webContents.mainFrame ?? null; }
+    getOwnerBrowserWindow() { return BrowserWindow.fromWebContents(this); }
+    getLastWebPreferences() { return { ...states.get(windows.get(this.#page().win)).preferences }; }
+    close() { BrowserWindow.fromWebContents(this)?.close(); }
     get hostWebContents() { return null; }
     get devToolsWebContents() { return null; }
     get debugger() { return this.#debugger ??= Object.assign(new events.EventEmitter(), { attach() { throw new Error('Chrome DevTools Protocol is not supported'); }, detach() {}, isAttached: () => false, sendCommand: () => Promise.reject(new Error('Chrome DevTools Protocol is not supported')) }); }
@@ -776,8 +840,6 @@
     setUserAgent(agent) { call('web.userAgent', this.#page().win, String(agent)); }
     stop() {}
     replaceMisspelling(text) { this.replace(text); }
-    getFrameRate() { return 120; }
-    setFrameRate() {}
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
     reload() { const page = this.#page(), html = page.url === 'omapp://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
@@ -815,16 +877,8 @@
     getZoomFactor() { return pages.get(this).zoom[0]; }
     setZoomLevel(level) { if (typeof level !== 'number' || !Number.isFinite(level)) throw new TypeError('Expected a number for zoomLevel'); this.#zoom(1.2 ** level, level); }
     getZoomLevel() { return pages.get(this).zoom[1]; }
-    get zoomFactor() { return this.getZoomFactor(); }
-    set zoomFactor(factor) { this.setZoomFactor(factor); }
-    get zoomLevel() { return this.getZoomLevel(); }
-    set zoomLevel(level) { this.setZoomLevel(level); }
     openDevTools() { call('window', 'devtools', this.#page().win); }
-    toggleDevTools() { this.openDevTools(); }
-    isDevToolsFocused() { return false; }
     inspectElement() { this.openDevTools(); }
-    inspectServiceWorker() {}
-    inspectSharedWorker() {}
     focus() { BrowserWindow.fromId(this.#page().win).focus(); }
     getURL() { return pages.get(this).url; }
     getTitle() { return pages.get(this).title; }
@@ -900,6 +954,8 @@
   const webContents = Object.freeze({
     getAllWebContents: () => [...[...windows.values()].map(win => win.webContents), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
+    fromFrame: frame => webContents.getAllWebContents().find(contents => contents.mainFrame === frame),
+    fromDevToolsTargetId: id => webContents.fromId(Number(id)),
     getFocusedWebContents: () => BrowserWindow.getFocusedWindow()?.webContents ?? null,
   });
   const closed = win => {

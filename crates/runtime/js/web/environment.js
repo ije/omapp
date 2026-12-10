@@ -180,7 +180,7 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
   internal.__omappHandlers(Navigation.prototype, ['navigate', 'navigatesuccess', 'navigateerror', 'currententrychange']);
   internal.__omappHandlers(NavigationHistoryEntry.prototype, ['dispose']);
   const navigation = new Navigation();
-  function entryChanged(navigationType = null, from = navigation.currentEntry) { try { call('dom.inPage', current.href); } catch {} navigation.dispatchEvent(new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType, from })); }
+  function entryChanged(navigationType = null, from = navigation.currentEntry) { try { call('dom.inPage', current.href, position, entries.length); } catch {} navigation.dispatchEvent(new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType, from })); }
   Object.assign(globalThis, { Location, History, Navigation, NavigationHistoryEntry, NavigationDestination, NavigateEvent, NavigationCurrentEntryChangeEvent, location: new Location(), history: new History(), navigation });
   internal.__omappSetLocation = url => { current = new URL(String(url)); entries = [{ url: current.href, state: null }]; position = 0; };
   // A wake from a writer brings the events. A page registers when it has a `storage` listener on `window`.

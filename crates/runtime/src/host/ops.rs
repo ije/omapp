@@ -663,7 +663,8 @@ pub(super) fn dispatch(
   } else if let (Role::Renderer(id), "dom.inPage") = (role, op) {
     let url = values[0].as_str().context("Expected a URL")?;
     if let Some(link) = host.try_borrow().context("Host is busy")?.link.clone() {
-      link.event("in-page", id, Some(url.into()), "omapp:in-page");
+      let entry = json!({"url":url,"index":values[1].as_u64(),"length":values[2].as_u64()});
+      link.event("in-page", id, Some(entry), "omapp:in-page");
     }
     Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.filePicker") = (role, op) {

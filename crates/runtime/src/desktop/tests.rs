@@ -1511,3 +1511,39 @@ fn browser_window_properties_and_flags_follow_electron() {
     r#"[true,true,true,"BrowserView is not supported. Use WebContentsView"]"#
   );
 }
+
+#[test]
+fn navigation_history_follows_documents_and_page_entries() {
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();globalThis.wc=win.webContents;globalThis.h=wc.navigationHistory})";
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.commands();
+  let eval = |script: &str| desktop.js().eval(script, "test").unwrap();
+  let state = "JSON.stringify([h.getActiveIndex(), h.length(), wc.canGoBack(), wc.canGoForward(), h.getAllEntries().map(entry => entry.url + ' ' + entry.title)])";
+  eval(
+    "wc._event('committed', {url: 'file:///a.html'}); wc._event('title', 'A'); wc._event('committed', {url: 'file:///b.html'}); wc._event('in-page', {url: 'file:///b.html#x', index: 1, length: 2}); wc._event('in-page', {url: 'file:///b.html#y', index: 2, length: 3})",
+  );
+  assert_eq!(
+    eval(state),
+    r#"[3,4,true,false,["file:///a.html A","file:///b.html ","file:///b.html#x ","file:///b.html#y "]]"#
+  );
+  eval(
+    "wc.goBack(); wc._event('in-page', {url: 'file:///b.html#x', index: 1, length: 3}); wc.goToIndex(0)",
+  );
+  assert_eq!(
+    eval(state),
+    r#"[2,4,true,true,["file:///a.html A","file:///b.html ","file:///b.html#x ","file:///b.html#y "]]"#
+  );
+  let commands = serde_json::Value::from(desktop.commands());
+  assert_eq!(commands[0][3], "history.go(-1)");
+  assert_eq!(commands[1][0], "loadFile");
+  assert_eq!(commands[1][2], "file:///a.html");
+  eval(
+    "wc._event('committed', {url: 'file:///a.html'}); wc._event('committed', {url: 'file:///c.html'})",
+  );
+  assert_eq!(
+    eval(&format!(
+      "h.removeEntryAtIndex(1); h.removeEntryAtIndex(0) + ',' + {state}"
+    )),
+    r#"true,[0,1,false,false,["file:///c.html "]]"#
+  );
+}
