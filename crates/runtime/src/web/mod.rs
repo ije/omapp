@@ -716,6 +716,8 @@ impl State {
         let (demand, mut demand_rx) = mpsc::channel(1);
         let (upload, upload_rx) = mpsc::channel::<Option<bytes::Bytes>>(16);
         let mut upload_rx = (args[0]["stream"] == true).then_some(upload_rx);
+        // XHR reports upload progress: a body in memory goes in parts, and each part that hyper takes is an event.
+        let progress = args[0]["progress"] == true;
         let wake = crate::jsc::Waker::current();
         let task = network.spawn(boxed(async move {
                     let result: Result<()> = async {
@@ -728,7 +730,20 @@ impl State {
                             if !has("accept") { request = request.header("accept", "*/*"); }
                             if !has("accept-encoding") && !has("range") { request = request.header("accept-encoding", "gzip"); }
                             let streaming = upload_rx.is_some();
-                            let request_body = if let Some(receiver) = upload_rx.take() {
+                            let parts = progress && !streaming && body.len() > 1 << 16;
+                            if parts { request = request.header("content-length", body.len()); }
+                            let request_body = if parts {
+                                let sender = (events_tx.clone(), wake.clone());
+                                http_body_util::StreamBody::new(futures_util::stream::unfold((body.clone(), 0, sender), |(body, sent, sender)| async move {
+                                    if sent >= body.len() { return None; }
+                                    if sent > 0 {
+                                        sender.0.send(json!({"kind": "sent", "bytes": sent}).into()).await.ok()?;
+                                        sender.1.wake();
+                                    }
+                                    let end = body.len().min(sent + (1 << 16));
+                                    Some((Ok::<_, std::io::Error>(hyper::body::Frame::data(body.slice(sent..end))), (body, end, sender)))
+                                })).boxed_unsync()
+                            } else if let Some(receiver) = upload_rx.take() {
                                 let sender = (events_tx.clone(), wake.clone());
                                 http_body_util::StreamBody::new(futures_util::stream::unfold((receiver, sender), |(mut receiver, sender)| async move {
                                     let chunk = receiver.recv().await.flatten()?;

@@ -578,7 +578,7 @@ fn page_event_sources_follow_the_private_network_rule() {
 }
 
 #[test]
-fn page_requests_send_the_user_agent() {
+fn page_requests_send_the_user_agent_and_upload_progress() {
   let main = JsContext::new(
     JavaScriptCore::load().unwrap(),
     Rc::new(RefCell::new(Host::default())),
@@ -587,7 +587,7 @@ fn page_requests_send_the_user_agent() {
   .unwrap();
   let port = main
     .eval(
-      "__omapp.serve({ hostname: '127.0.0.1', port: 0, fetch: request => new Response(request.headers.get('user-agent')) }).port",
+      "__omapp.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => new Response(request.method === 'POST' ? String((await request.bytes()).length) : request.headers.get('user-agent')) }).port",
       "server",
     )
     .unwrap();
@@ -605,7 +605,16 @@ fn page_requests_send_the_user_agent() {
       &format!(
         "globalThis.testResult = 'pending'; const url = 'http://127.0.0.1:{port}/';
         Promise.all([fetch(url).then(response => response.text()), fetch(url, {{ headers: {{ 'user-agent': 'Own/1' }} }}).then(response => response.text())])
-          .then(([agent, own]) => {{ testResult = agent === navigator.userAgent && own === 'Own/1' ? 'ok' : agent + ' ' + own; }}, error => {{ testResult = String(error); }});"
+          .then(([agent, own]) => {{
+            if (agent !== navigator.userAgent || own !== 'Own/1') throw Error(agent + ' ' + own);
+            const xhr = new XMLHttpRequest(), progress = [];
+            xhr.upload.onprogress = event => progress.push(event.loaded);
+            xhr.open('POST', url);
+            xhr.send(new Uint8Array(1 << 22));
+            return new Promise((resolve, reject) => {{ xhr.onload = resolve; xhr.onerror = reject; }}).then(() => {{
+              if (xhr.responseText !== String(1 << 22) || progress.length < 2 || !(progress[0] > 0 && progress[0] < 1 << 22) || progress.at(-1) !== 1 << 22) throw Error('XHR upload progress ' + progress);
+            }});
+          }}).then(() => {{ testResult = 'ok'; }}, error => {{ testResult = String(error); }});"
       ),
       "test",
     )

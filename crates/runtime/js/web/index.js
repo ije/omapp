@@ -780,6 +780,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     if (state.uploadReader) { const reader = state.uploadReader; state.uploadReader = null; reader.cancel(state.signal.reason).catch(() => {}).finally(() => reader.releaseLock()); }
     if (pending.delete(id)) queued.shift()?.();
   };
+  const uploadProgress = Symbol();
   const fetch = (input, init) => new Promise((resolve, reject) => {
     let request;
     try {
@@ -834,7 +835,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     catch (error) { reject(error); return; }
     const signal = request.signal;
     let id;
-    const state = { signal, resolve, reject, waiting: true, request, controller: null, pullDone: null };
+    const state = { signal, resolve, reject, waiting: true, request, controller: null, pullDone: null, sent: init?.[uploadProgress] };
     state.onAbort = () => {
       reject(signal.reason); state.controller?.deref()?.error(signal.reason); state.pullDone?.();
       if (id !== undefined) cleanup(id, state);
@@ -845,7 +846,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (connecting >= 64 || pending.size >= 256) { queued.push(() => start(data)); return; }
       try {
         signal.throwIfAborted();
-        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader });
+        id = call('web.fetch.start', { url: request.url, method: request.method, headers: [...request.headers], redirect: request.redirect, body: data, stream: !!state.uploadReader, progress: !!state.sent });
         pending.set(id, state);
       } catch (error) { if (state.uploadReader) { const reader = state.uploadReader; reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock()); } signal.removeEventListener('abort', state.onAbort); reject(signal.aborted ? signal.reason : new TypeError(error.message)); queued.shift()?.(); }
     };
@@ -898,6 +899,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
           call('web.fetch.upload', event.id, done ? null : value);
           if (done) { reader.releaseLock(); state.uploadReader = null; }
         }).catch(error => { state.reject(error); cleanup(event.id, state); });
+      } else if (event.kind === 'sent') {
+        state.waiting = true;
+        state.sent?.(event.bytes);
       } else if (event.kind === 'headers') {
         const manual = state.request.redirect === 'manual' && [301, 302, 303, 307, 308].includes(event.status);
         const empty = manual || state.request.method === 'HEAD' || [204, 205, 304].includes(event.status);
@@ -962,10 +966,16 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       const controller = new AbortController(), request = this.#request = { controller, timer: undefined, response: null, chunks: [], size: 0, uploading: bodied };
       fireXhr(this, 'loadstart');
       if (bodied) fireXhr(this.upload, 'loadstart', { lengthComputable: true, loaded: 0, total });
-      let timedOut = false;
+      let timedOut = false, reported = -Infinity;
       if (this.timeout > 0) request.timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeout);
+      // As in Chrome, upload progress fires at most every 50 ms.
+      const sent = loaded => {
+        const now = performance.now();
+        if (request !== this.#request || !request.uploading || now - reported < 50) return;
+        reported = now; fireXhr(this.upload, 'progress', { lengthComputable: true, loaded, total });
+      };
       (async () => {
-        const response = await fetch(this.#url, { method: this.#method, headers: this.#headers, body: bodied ? body : undefined, signal: controller.signal, credentials: this.withCredentials ? 'include' : 'same-origin' });
+        const response = await fetch(this.#url, { method: this.#method, headers: this.#headers, body: bodied ? body : undefined, signal: controller.signal, credentials: this.withCredentials ? 'include' : 'same-origin', [uploadProgress]: bodied ? sent : undefined });
         if (request !== this.#request) return;
         if (bodied) { request.uploading = false; for (const type of ['progress', 'load', 'loadend']) fireXhr(this.upload, type, { lengthComputable: true, loaded: total, total }); }
         request.response = response; this.status = response.status; this.statusText = response.statusText; this.responseURL = response.url;
