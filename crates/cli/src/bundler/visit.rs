@@ -464,12 +464,22 @@ impl Builder {
     let mut aliases = Vec::new();
     let mut defers = Vec::new();
     // Eager `import.meta.glob()` modules run before this one, like static imports.
-    for dep in eager {
-      imports.push(Import {
-        dep,
-        local: Some(format!("$omappN{dep}")),
-        name: "*".into(),
-      });
+    for (dep, name) in eager {
+      if !imports.iter().any(|import: &Import| import.dep == dep) {
+        imports.push(Import {
+          dep,
+          local: Some(format!("$omappN{dep}")),
+          name: "*".into(),
+        });
+      }
+      // A named import checks that the module has the export, as a static import does.
+      if let Some(name) = name {
+        imports.push(Import {
+          dep,
+          local: Some(format!("$omappG{}", imports.len())),
+          name,
+        });
+      }
     }
     let mut body = ArenaVec::new_in(&ast);
     let code = source.as_str();
@@ -1282,7 +1292,7 @@ struct Linker<'a, 'b> {
   commonjs: bool,
   cacheable: bool,
   imported: Vec<usize>,
-  eager: Vec<usize>,
+  eager: Vec<(usize, Option<String>)>,
   required: Vec<usize>,
   resolved: serde_json::Map<String, Value>,
   requires: Vec<oxc_semantic::SymbolId>,
@@ -1428,8 +1438,9 @@ impl<'a> Linker<'a, '_> {
         .map(|name| format!("[{}]", json!(name)))
         .unwrap_or_default();
       if options.eager {
-        if !self.eager.contains(&dep) {
-          self.eager.push(dep);
+        let import = (dep, options.import.clone().filter(|name| name != "*"));
+        if !self.eager.contains(&import) {
+          self.eager.push(import);
         }
         let _ = write!(code, "{}:$omappN{dep}{member},", json!(key));
       } else {

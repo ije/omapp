@@ -1412,7 +1412,10 @@ fn import_meta_glob_works_like_vite() {
     ),
     ("pages/b.tsx", "export default 'b';"),
     ("pages/deep/c.js", "export default 'c';"),
-    ("pages/skip.ts", "export default 'skip';"),
+    (
+      "pages/skip.ts",
+      "export default 'skip'; export const kind = 'skip';",
+    ),
     ("pages/node_modules/x.js", "export default 'x';"),
     ("pages/notes.txt", "raw text"),
     ("other/d.js", "export default 'd';"),
@@ -1460,7 +1463,7 @@ fn import_meta_glob_works_like_vite() {
       json!([
         ["./pages/a.ts", "./pages/b.tsx", "./pages/deep/c.js"],
         ["a", "b", "c"],
-        {"./pages/a.ts": "page"},
+        {"./pages/a.ts": "page", "./pages/skip.ts": "skip"},
         {"./pages/notes.txt": "raw text"},
         ["./d.js"],
         "d",
@@ -1470,6 +1473,36 @@ fn import_meta_glob_works_like_vite() {
       "production={production}"
     );
   }
+}
+
+#[test]
+fn eager_import_meta_glob_of_a_missing_export_fails_like_a_static_import() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::create_dir(dir.path().join("pages")).unwrap();
+  fs::write(dir.path().join("pages/a.js"), "export const named = 1;").unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(
+    &entry,
+    "globalThis.result = import.meta.glob('./pages/*.js', {eager: true, import: 'missing'});",
+  )
+  .unwrap();
+  let error = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap_err();
+  assert!(
+    error.to_string().contains("Missing export missing from"),
+    "{error}"
+  );
+  let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
+  let engine = omapp_runtime::host::context::JsContext::new(
+    omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+    Rc::default(),
+    omapp_runtime::jsc::Role::Main,
+  )
+  .unwrap();
+  let error = engine.load_bundle(&files, "app.js").unwrap_err();
+  assert!(
+    format!("{error:#}").contains("Missing export missing from"),
+    "{error:#}"
+  );
 }
 
 #[test]
