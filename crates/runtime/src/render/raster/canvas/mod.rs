@@ -236,6 +236,8 @@ pub struct Canvas {
   opaque: bool,
   // The area that changed since `image`: left, top, right and bottom.
   changed: Option<[i32; 4]>,
+  // The stream id of the images and the number of the last one.
+  stream: [u64; 2],
   state: State,
   stack: Vec<State>,
   path: skia::PathBuilder,
@@ -327,6 +329,7 @@ impl Canvas {
       present: true,
       opaque: false,
       changed: Some(ALL),
+      stream: [renderer::Stream::new_id(), 0],
       state: State {
         transform: [1., 0., 0., 1., 0., 0.],
         fill: Brush::Shader(skia::Shader::SolidColor(skia::Color::BLACK)),
@@ -1105,7 +1108,13 @@ impl Canvas {
       let changed = self.changed.take().map_or([0; 4], |[l, t, r, b]| {
         [l.clamp(0, w), t.clamp(0, h), r.clamp(0, w), b.clamp(0, h)].map(|v| v as u32)
       });
-      let image = render_changed(&self.pixels, spare.unwrap_or_default(), changed);
+      self.stream[1] += 1;
+      let image = render_changed(
+        &self.pixels,
+        spare.unwrap_or_default(),
+        changed,
+        Some(self.stream),
+      );
       std::mem::replace(&mut self.image, image)
     }))
   }

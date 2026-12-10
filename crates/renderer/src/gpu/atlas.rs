@@ -62,6 +62,12 @@ pub(crate) trait PageStore {
   fn submissions(&self) -> (u64, u64) {
     (0, 0)
   }
+  // Writes `bytes`, rows of `row` bytes, to `rect` of the page of `tile`.
+  fn write(&mut self, tile: Tile, rect: Rect<i32>, bytes: &[u8], row: usize);
+  // Writes run in queue order with draws, so a tile that the last frame read can take new pixels at once.
+  fn ordered(&self) -> bool {
+    true
+  }
   fn remove(&mut self, tile: Tile);
   fn max_side(&self) -> i32;
   // Drops the spare empty pages.
@@ -80,6 +86,17 @@ pub(crate) type Texels = (bool, u32, Rect<i32>);
 // The area that freed tiles held on each page, with the frame of the last free there.
 type Freed = FxHashMap<(bool, u32), (Rect<i32>, u32)>;
 
+// The tiles of old frames of a stream: the submission after which each can take new pixels, and the area that
+// changed since its frame, `None` for all of it.
+#[derive(Default)]
+struct Spares {
+  frame: u64,
+  used: u32,
+  tiles: Vec<(u64, Tile, Option<Rect<i32>>)>,
+}
+
+const MAX_SPARES: usize = 3;
+
 pub(crate) struct Atlas<B> {
   tiles: RefCell<FxHashMap<TileKey, Entry>>,
   retired: RefCell<VecDeque<(u64, Tile)>>,
@@ -94,6 +111,7 @@ pub(crate) struct Atlas<B> {
   evicted: Cell<bool>,
   // Tiles removed since the last paint: (color page, page, texels).
   removed: RefCell<Vec<Texels>>,
+  streams: RefCell<FxHashMap<u64, Spares>>,
 }
 
 pub(crate) type Build<'a> = dyn FnMut() -> Result<Option<Raster<Cow<'a, [u8]>>>> + 'a;
@@ -115,6 +133,7 @@ impl<B: PageStore> Atlas<B> {
       fresh: RefCell::new(Some(Vec::new())),
       evicted: Cell::new(false),
       removed: RefCell::default(),
+      streams: RefCell::default(),
     }
   }
 
@@ -191,6 +210,135 @@ impl<B: PageStore> Atlas<B> {
     self.tiles.borrow_mut().insert(key, entry);
   }
 
+  // A frame of a stream takes the tile of an old frame when one is free, and uploads only the area that changed
+  // since that frame.
+  pub fn insert_image(&self, image: &crate::RenderImage) -> Option<Tile> {
+    let key = TileKey::Image(image.id);
+    if let Some(entry) = self.tiles.borrow().get(&key) {
+      entry.used.set(self.frame.get());
+      return entry.tile;
+    }
+    let size = image.size();
+    if let Some(stream) = image.stream() {
+      let mut streams = self.streams.borrow_mut();
+      let spares = streams.entry(stream.id).or_default();
+      let [left, top, right, bottom] = stream.changed.map(|side| side as i32);
+      let changed = Rect::new(
+        crate::point(left, top),
+        Size::new(right - left, bottom - top),
+      );
+      let gap = spares.frame.wrapping_add(1) != stream.frame;
+      for (_, _, dirty) in &mut spares.tiles {
+        *dirty = match dirty {
+          Some(dirty) if !gap => Some(match (dirty.is_empty(), changed.is_empty()) {
+            (true, _) => changed,
+            (_, true) => *dirty,
+            _ => dirty.union(changed),
+          }),
+          _ => None,
+        };
+      }
+      (spares.frame, spares.used) = (stream.frame, self.frame.get());
+      let mut pages = self.pages.borrow_mut();
+      let (_, complete) = pages.submissions();
+      let ordered = pages.ordered();
+      let free = spares
+        .tiles
+        .iter()
+        .position(|(serial, tile, _)| tile.rect.size == size && (*serial <= complete || ordered));
+      if let Some(index) = free {
+        let (_, tile, dirty) = spares.tiles.swap_remove(index);
+        let whole = Rect::new(Default::default(), size);
+        let dirty = dirty.map_or(whole, |dirty| dirty.intersect(whole));
+        let bytes = image.bytes();
+        if !dirty.is_empty() && bytes.len() == size.width as usize * size.height as usize * 4 {
+          let row = size.width as usize * 4;
+          let at = dirty.origin.y as usize * row + dirty.origin.x as usize * 4;
+          let end = (dirty.bottom() - 1) as usize * row + dirty.right() as usize * 4;
+          let rect = Rect::new(tile.rect.origin + dirty.origin, dirty.size);
+          pages.write(tile, rect, &bytes[at..end], row);
+          crate::perf::add(
+            crate::perf::Count::Uploaded,
+            dirty.size.width as u64 * dirty.size.height as u64 * 4,
+          );
+          if let Some(fresh) = self.fresh.borrow_mut().as_mut() {
+            fresh.push((true, tile.page, tile.rect));
+          }
+        }
+        let entry = Entry {
+          tile: Some(tile),
+          bounds: whole,
+          used: Cell::new(self.frame.get()),
+        };
+        self.tiles.borrow_mut().insert(key, entry);
+        return Some(tile);
+      }
+    }
+    self
+      .get_or_insert_with(&key, &mut || {
+        Ok(Some((
+          Rect::new(Default::default(), size),
+          size,
+          Cow::Borrowed(image.bytes()),
+        )))
+      })
+      .map(|(tile, _)| tile)
+  }
+
+  // The tile of a stream frame stays for a later frame of the stream.
+  pub fn remove_image(&self, image: &crate::RenderImage) {
+    let key = TileKey::Image(image.id);
+    let stream = image
+      .stream()
+      .filter(|_| self.tiles.borrow().contains_key(&key));
+    let Some(stream) = stream else {
+      return self.remove(&key);
+    };
+    let Some(Entry {
+      tile: Some(tile), ..
+    }) = self.tiles.borrow_mut().remove(&key)
+    else {
+      return;
+    };
+    (self.removed.borrow_mut()).push((true, tile.page, tile.rect));
+    let mut streams = self.streams.borrow_mut();
+    let spares = streams.entry(stream.id).or_default();
+    let empty = Some(Rect::default());
+    // The tile holds this frame, so later frames change it from there.
+    let dirty = if spares.frame == stream.frame {
+      empty
+    } else {
+      None
+    };
+    spares.used = self.frame.get();
+    spares.tiles.push((PENDING_SUBMISSION, tile, dirty));
+    if spares.tiles.len() > MAX_SPARES {
+      let (_, tile, _) = spares.tiles.remove(0);
+      self
+        .retired
+        .borrow_mut()
+        .push_back((PENDING_SUBMISSION, tile));
+    }
+  }
+
+  // Frees the spare tiles of streams with no frame since `age` frames.
+  fn drop_spares(&self, age: u32) {
+    let frame = self.frame.get();
+    let mut retired = self.retired.borrow_mut();
+    self.streams.borrow_mut().retain(|_, spares| {
+      let keep = frame.wrapping_sub(spares.used) < age;
+      if !keep {
+        retired.extend(
+          spares
+            .tiles
+            .drain(..)
+            .map(|(_, tile, _)| (PENDING_SUBMISSION, tile)),
+        );
+      }
+      keep
+    });
+  }
+
   pub fn get_or_insert_with(
     &self,
     key: &TileKey,
@@ -211,7 +359,10 @@ impl<B: PageStore> Atlas<B> {
         let tile = (size.width > 0 && size.height > 0 && size.width <= max && size.height <= max)
           .then(|| bytes.get(..size.width as usize * pixel * size.height as usize))
           .flatten()
-          .and_then(|bytes| self.pages.borrow_mut().insert(kind, size, bytes).ok())
+          .and_then(|bytes| {
+            crate::perf::add(crate::perf::Count::Uploaded, bytes.len() as u64);
+            self.pages.borrow_mut().insert(kind, size, bytes).ok()
+          })
           .map(|(page, rect, id)| Tile {
             page: page as u32,
             kind,
@@ -261,6 +412,9 @@ impl<B: PageStore> Atlas<B> {
   // `read` holds the tiles that the scene of this frame reads, which the next paint copies spans from.
   pub fn finish_frame(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>) {
     let frame = self.frame.replace(self.frame.get().wrapping_add(1));
+    if !self.streams.borrow().is_empty() {
+      self.drop_spares(MAX_AGE);
+    }
     self.free_retired();
     // Freed places matter while the window or cached layers can still show their old pixels.
     let mut freed = self.freed.borrow_mut();
@@ -317,6 +471,14 @@ impl<B: PageStore> Atlas<B> {
   }
 
   pub fn free_retired(&self) {
+    let (submitted, _) = self.pages.borrow().submissions();
+    for spares in self.streams.borrow_mut().values_mut() {
+      for (serial, ..) in &mut spares.tiles {
+        if *serial == PENDING_SUBMISSION {
+          *serial = submitted;
+        }
+      }
+    }
     let mut retired = self.retired.borrow_mut();
     if retired.is_empty() {
       return;
@@ -336,6 +498,7 @@ impl<B: PageStore> Atlas<B> {
   }
 
   pub fn release(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>) {
+    self.drop_spares(0);
     self.release_images(read);
     self.free_retired();
     self.pages.borrow_mut().trim();
@@ -393,6 +556,7 @@ impl<B: PageStore> Atlas<B> {
   pub fn clear(&self, pages: B) {
     self.tiles.borrow_mut().clear();
     self.retired.borrow_mut().clear();
+    self.streams.borrow_mut().clear();
     self.glyph_pixels.set(0);
     self.freed.borrow_mut().clear();
     *self.fresh.borrow_mut() = None;
@@ -555,6 +719,7 @@ mod tests {
     made: usize,
     freed: Vec<Tile>,
     submissions: (u64, u64),
+    written: Vec<Rect<i32>>,
   }
 
   fn raster(width: i32, height: i32) -> Option<Raster<Cow<'static, [u8]>>> {
@@ -593,6 +758,14 @@ mod tests {
       _: &std::sync::Arc<dyn crate::Surface>,
     ) -> Result<(usize, Rect<i32>, u32)> {
       anyhow::bail!("no surfaces")
+    }
+
+    fn write(&mut self, _: Tile, rect: Rect<i32>, _: &[u8], _: usize) {
+      self.written.push(rect);
+    }
+
+    fn ordered(&self) -> bool {
+      self.submissions == (0, 0)
     }
 
     fn remove(&mut self, tile: Tile) {
@@ -808,6 +981,57 @@ mod tests {
       scene.replay(&photo_span).is_none(),
       "the photo copy reads it"
     );
+  }
+
+  #[test]
+  fn stream_frames_write_only_their_change_into_old_tiles() {
+    let frame = |id: u64, frame: u64, changed: [u32; 4]| {
+      crate::RenderImage::new_premultiplied(64, 32, vec![0; 64 * 32 * 4])
+        .streamed(crate::Stream {
+          id: 7,
+          frame,
+          changed,
+        })
+        .with_id(id)
+    };
+    for ordered in [true, false] {
+      let atlas = Atlas::new(Fake::default());
+      if !ordered {
+        atlas.pages.borrow_mut().submissions = (1, 0);
+      }
+      let mut last = frame(100, 1, [0, 0, 64, 32]);
+      atlas.insert_image(&last).unwrap();
+      atlas.finish_frame([]);
+      for index in 2..10u64 {
+        atlas.remove_image(&last);
+        last = frame(100 + index, index, [4, 2, 8, 6]);
+        atlas.insert_image(&last).unwrap();
+        let mut pages = atlas.pages.borrow_mut();
+        pages.submissions = if ordered { (0, 0) } else { (index, index - 1) };
+        drop(pages);
+        atlas.finish_frame([]);
+      }
+      let pages = atlas.pages.borrow();
+      assert_eq!(pages.made, 1, "frames share one page");
+      assert!(pages.freed.is_empty(), "old frames keep their tiles");
+      assert!(!pages.written.is_empty());
+      assert!(
+        pages
+          .written
+          .iter()
+          .all(|rect| rect.size.width <= 4 && rect.size.height <= 4),
+        "{:?}",
+        pages.written
+      );
+      drop(pages);
+      // A skipped frame uploads all of it.
+      atlas.remove_image(&last);
+      atlas.insert_image(&frame(200, 20, [4, 2, 8, 6])).unwrap();
+      let written = atlas.pages.borrow().written.last().copied().unwrap();
+      assert_eq!(written.size, Size::new(64, 32));
+      atlas.release([]);
+      assert!(atlas.streams.borrow().is_empty());
+    }
   }
 
   #[test]

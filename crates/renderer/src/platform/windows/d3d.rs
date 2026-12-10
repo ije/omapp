@@ -989,6 +989,31 @@ impl PageStore for Pages {
     Ok((index, rect, id))
   }
 
+  fn write(&mut self, tile: Tile, rect: Rect<i32>, bytes: &[u8], row: usize) {
+    let Some(page) = self.pages[tile.kind as usize].get(tile.page as usize) else {
+      return;
+    };
+    let [left, top] = [rect.origin.x as u32, rect.origin.y as u32];
+    // SAFETY: the bytes cover the rect, which lies within the page.
+    unsafe {
+      self.context.UpdateSubresource(
+        &page.pixels,
+        0,
+        Some(&D3D11_BOX {
+          left,
+          top,
+          front: 0,
+          right: left + rect.size.width as u32,
+          bottom: top + rect.size.height as u32,
+          back: 1,
+        }),
+        bytes.as_ptr().cast(),
+        row as u32,
+        0,
+      );
+    }
+  }
+
   fn remove(&mut self, tile: Tile) {
     self.pages[tile.kind as usize].free(tile.page as usize, tile.id);
   }

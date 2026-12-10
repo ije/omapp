@@ -55,6 +55,8 @@ named!(
     TextLookups,
     TextMisses,
     TextSwept,
+    // Bytes written to atlas textures.
+    Uploaded,
     // Runtime: build
     Elements,
     Kept,

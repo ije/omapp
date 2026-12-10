@@ -816,17 +816,7 @@ impl Window {
   fn image_tile(&self, image: &RenderImage) -> Option<crate::gpu::atlas::Tile> {
     #[cfg(target_os = "linux")]
     self.atlas.insert_surface(image);
-    self
-      .atlas
-      .get_or_insert_with(&TileKey::Image(image.id), &mut || {
-        let size = image.size();
-        Ok(Some((
-          Rect::new(Point::default(), size),
-          size,
-          Cow::Borrowed(image.bytes()),
-        )))
-      })
-      .map(|(tile, _)| tile)
+    self.atlas.insert_image(image)
   }
 
   pub fn draw_image(
@@ -961,6 +951,6 @@ impl Window {
   }
 
   pub fn release_image(&mut self, image: Arc<RenderImage>) {
-    self.atlas.remove(&TileKey::Image(image.id));
+    self.atlas.remove_image(&image);
   }
 }

@@ -148,6 +148,8 @@ fn load() -> Result<Library> {
 #[derive(Default)]
 pub struct Player {
   raw: Option<(NonNull<c_void>, &'static Library)>,
+  // The stream id of the frames of each element and the number of the last one.
+  streams: rustc_hash::FxHashMap<u64, [u64; 2]>,
 }
 
 impl Player {
@@ -211,6 +213,7 @@ impl Player {
   }
 
   pub fn close(&mut self, id: u64) {
+    self.streams.remove(&id);
     if let Some((raw, library)) = self.raw {
       unsafe { (library.close)(raw.as_ptr(), id) };
     }
@@ -252,8 +255,18 @@ impl Player {
     }
     let length = frame.width as usize * frame.height as usize * 4;
     let pixels = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(frame.pixels, length)) };
+    let stream = self
+      .streams
+      .entry(id)
+      .or_insert([renderer::Stream::new_id(), 0]);
+    stream[1] += 1;
+    let image = renderer::RenderImage::new(frame.width, frame.height, pixels.into_vec());
     Some((
-      renderer::RenderImage::new(frame.width, frame.height, pixels.into_vec()),
+      image.streamed(renderer::Stream {
+        id: stream[0],
+        frame: stream[1],
+        changed: [0, 0, frame.width, frame.height],
+      }),
       frame.time,
     ))
   }

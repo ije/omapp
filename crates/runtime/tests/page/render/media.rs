@@ -152,6 +152,38 @@ fn video_frames_keep_the_boxes_around_them() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn canvas_frames_that_change_a_small_area_show_all_changes() {
+  // Each frame moves a square, and the atlas writes only the changed area into the tile of an old frame.
+  let text = run_hidden(
+    r#"await load('canvas.html');
+        await run(`const c = document.getElementById('c').getContext('2d'); let x = 0;
+          globalThis.step = () => { c.fillStyle = 'blue'; c.fillRect(x, 10, 10, 10); x += 10; c.fillStyle = 'red'; c.fillRect(x, 10, 10, 10); }; 0`);
+        for (let frame = 0; frame < 15; frame++) {
+          await run('step()');
+          await win.webContents.capturePage();
+        }
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).join();
+        console.log('PIXELS ' + [await pixel(5, 15), await pixel(135, 15), await pixel(145, 15), await pixel(155, 15), await pixel(155, 25)].join(' '));"#,
+    &[(
+      "canvas.html",
+      "<body style='margin:0'><canvas id=c width=200 height=40 style='display:block;background:blue'></canvas></body>",
+    )],
+  );
+  let pixels: Vec<_> = text
+    .lines()
+    .find_map(|line| line.strip_prefix("PIXELS "))
+    .unwrap_or_else(|| panic!("{text}"))
+    .split(' ')
+    .collect();
+  assert_eq!(
+    pixels,
+    ["255,0,0", "255,0,0", "255,0,0", "0,0,255", "255,0,0"],
+    "BGR pixels: blue where the square was, red where it is: {text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn canvases_keep_the_ratio_of_their_attributes() {
   let text = run_hidden(
     &format!(

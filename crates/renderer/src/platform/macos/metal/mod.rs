@@ -1436,6 +1436,16 @@ impl PageStore for Pages {
     Ok((index, rect, id))
   }
 
+  fn write(&mut self, tile: Tile, rect: Rect<i32>, bytes: &[u8], row: usize) {
+    if let Some(page) = self.get(tile.kind, tile.page) {
+      upload(page, rect, bytes, row);
+    }
+  }
+
+  fn ordered(&self) -> bool {
+    false
+  }
+
   fn max_side(&self) -> i32 {
     MAX_TEXTURE_SIZE as i32
   }

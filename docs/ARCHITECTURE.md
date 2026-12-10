@@ -308,6 +308,7 @@ On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass
 
 - [Canvas 2D](../crates/runtime/src/render/raster/canvas/mod.rs) uses tiny-skia pixel buffers and the platform text system. The page renderer uploads these images. SVG uses usvg and the rasterizer of the runtime.
 - `OffscreenCanvas` and `ImageBitmap` store pixels in detached canvas nodes. A transferred canvas sends its latest frame to the page through a single slot.
+- Canvas, video, WebGPU and animated image frames are streams: the atlas writes each frame into the tile of an old frame of the same source, and uploads only the area that changed since that frame.
 - A canvas with `content="drawable"` paints each child with the `drawable` attribute into a layer of its own. The renderer reads back the layers that changed, and the page gets a `paint` event.
 - [WebGPU](../crates/runtime/src/render/media/gpu.rs) uses `omapp-webgpu`, an optional shared library on macOS and Windows. Linux links it into the runtime. Canvas frames reach the page renderer through CPU readback.
 - [Media](../crates/runtime/src/render/media/player.rs) uses the optional `omapp-media` shared library, with FFmpeg for decode and cpal for audio output. FFmpeg decodes video in hardware where it can.

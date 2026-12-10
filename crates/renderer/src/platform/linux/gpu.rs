@@ -1228,20 +1228,28 @@ impl PageStore for Pages {
     size: Size<i32>,
     data: &[u8],
   ) -> Result<(usize, Rect<i32>, u32)> {
-    let color = matches!(kind, PageKind::Color);
-    let row = data.len() / size.height as usize;
-    let gpu = self.gpu.clone();
-    let format = if color {
-      gpu.color
-    } else {
-      TextureFormat::R8Unorm
+    let format = match kind {
+      PageKind::Color => self.gpu.color,
+      PageKind::Mask => TextureFormat::R8Unorm,
     };
     let (index, rect, id) = self.allocate(kind, size, format)?;
-    let Some((page, _)) = self.pages[kind as usize].get(index) else {
-      bail!("the page is missing");
+    let tile = Tile {
+      page: index as u32,
+      kind,
+      id,
+      rect,
+    };
+    self.write(tile, rect, data, data.len() / size.height as usize);
+    Ok((index, rect, id))
+  }
+
+  fn write(&mut self, tile: Tile, rect: Rect<i32>, data: &[u8], row: usize) {
+    let color = matches!(tile.kind, PageKind::Color);
+    let Some((page, _)) = self.pages[tile.kind as usize].get(tile.page as usize) else {
+      return;
     };
     let swizzled: Vec<u8>;
-    let data = match color && format == TextureFormat::Rgba8Unorm {
+    let data = match color && self.gpu.color == TextureFormat::Rgba8Unorm {
       true => {
         swizzled = data
           .as_chunks::<4>()
@@ -1266,10 +1274,12 @@ impl PageStore for Pages {
       bytes_per_row: Some(row as u32),
       ..Default::default()
     };
-    gpu
-      .queue
-      .write_texture(target, data, layout, extent(size.width, size.height));
-    Ok((index, rect, id))
+    (self.gpu.queue).write_texture(
+      target,
+      data,
+      layout,
+      extent(rect.size.width, rect.size.height),
+    );
   }
 
   fn insert_surface(

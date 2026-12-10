@@ -25,7 +25,7 @@ pub use geometry::*;
 pub use gpu::Snapshot;
 pub(crate) use gpu::scene::Scene;
 pub use gpu::scene::{Backdrop, BlendMode, ColorMatrix, Glass, PaintEffect, Space};
-pub use gpu::scene::{Planes, RenderImage, Surface};
+pub use gpu::scene::{Planes, RenderImage, Stream, Surface};
 pub use input::*;
 #[cfg(windows)]
 pub use platform::system_theme;

@@ -9,15 +9,16 @@ use tiny_skia as skia;
 pub const RASTER_MAX: u32 = 4096;
 // A new buffer costs page faults, about 0.5 ms at 1080p, so `spare` is used when it has the right size.
 pub(crate) fn render_image(pixels: &skia::Pixmap, spare: Vec<u8>) -> Arc<renderer::RenderImage> {
-  render_changed(pixels, spare, [0, 0, pixels.width(), pixels.height()])
+  render_changed(pixels, spare, [0, 0, pixels.width(), pixels.height()], None)
 }
 
 // Like `render_image`, where `spare` holds the pixels of the last image, so only `changed` (left, top, right and
-// bottom) is copied into it.
+// bottom) is copied into it. `stream` is the id of the source and the number of this frame.
 pub(crate) fn render_changed(
   pixels: &skia::Pixmap,
   spare: Vec<u8>,
   changed: [u32; 4],
+  stream: Option<[u64; 2]>,
 ) -> Arc<renderer::RenderImage> {
   let width = pixels.width() as usize;
   let (mut bytes, [left, top, right, bottom]) = match spare.len() == pixels.data().len() {
@@ -38,11 +39,15 @@ pub(crate) fn render_changed(
       *out = [b, g, r, a];
     }
   }
-  Arc::new(renderer::RenderImage::new_premultiplied(
-    pixels.width(),
-    pixels.height(),
-    bytes,
-  ))
+  let image = renderer::RenderImage::new_premultiplied(pixels.width(), pixels.height(), bytes);
+  Arc::new(match stream {
+    Some([id, frame]) => image.streamed(renderer::Stream {
+      id,
+      frame,
+      changed: [left, top, right, bottom].map(|side| side as u32),
+    }),
+    None => image,
+  })
 }
 
 pub(crate) fn pixmap(image: &renderer::RenderImage) -> Option<skia::Pixmap> {

@@ -1186,6 +1186,24 @@ pub struct RenderImage {
   surface: Option<Arc<dyn Surface>>,
   premultiplied: bool,
   display_p3: bool,
+  stream: Option<Stream>,
+}
+
+/// The place of an image in a source that changes each frame: a canvas, a video or an animated image. The atlas
+/// writes the frames of a stream into the tiles of old frames, so a frame uploads only the area that changed.
+#[derive(Clone, Copy, Debug)]
+pub struct Stream {
+  pub id: u64,
+  /// One more than the number of the frame before. A gap makes the atlas upload the whole frame.
+  pub frame: u64,
+  /// The area that changed since the frame before: left, top, right and bottom.
+  pub changed: [u32; 4],
+}
+
+impl Stream {
+  pub fn new_id() -> u64 {
+    IMAGES.fetch_add(1, Relaxed)
+  }
 }
 
 impl RenderImage {
@@ -1199,6 +1217,7 @@ impl RenderImage {
       surface: None,
       premultiplied: false,
       display_p3: false,
+      stream: None,
     }
   }
   pub fn from_surface(width: u32, height: u32, surface: Arc<dyn Surface>) -> Self {
@@ -1232,6 +1251,19 @@ impl RenderImage {
   }
   pub fn is_display_p3(&self) -> bool {
     self.display_p3
+  }
+  pub fn streamed(self, stream: Stream) -> Self {
+    Self {
+      stream: Some(stream),
+      ..self
+    }
+  }
+  pub fn stream(&self) -> Option<Stream> {
+    self.stream
+  }
+  #[cfg(test)]
+  pub(crate) fn with_id(self, id: u64) -> Self {
+    Self { id, ..self }
   }
   pub fn size(&self) -> Size<i32> {
     Size::new(self.width as i32, self.height as i32)

@@ -128,6 +128,8 @@ pub struct Gpu {
   images: HashMap<usize, Arc<renderer::RenderImage>>,
   // The image before the last of each canvas. Once the window drops it, the next frame reads into its buffer.
   old: HashMap<usize, Arc<renderer::RenderImage>>,
+  // The stream id of the frames of each canvas and the number of the last one.
+  streams: HashMap<usize, [u64; 2]>,
 }
 
 impl Gpu {
@@ -206,6 +208,7 @@ impl Gpu {
       0 => {
         self.images.remove(&node);
         self.old.remove(&node);
+        self.streams.remove(&node);
         Ok(None)
       }
       1 => Ok(self.images.get(&node).cloned()),
@@ -215,7 +218,18 @@ impl Gpu {
           pixels.len() == size[0] as usize * size[1] as usize * 4,
           "Invalid canvas pixels"
         );
-        let image = Arc::new(renderer::RenderImage::new(size[0], size[1], pixels));
+        let stream = self
+          .streams
+          .entry(node)
+          .or_insert([renderer::Stream::new_id(), 0]);
+        stream[1] += 1;
+        let image = Arc::new(
+          renderer::RenderImage::new(size[0], size[1], pixels).streamed(renderer::Stream {
+            id: stream[0],
+            frame: stream[1],
+            changed: [0, 0, size[0], size[1]],
+          }),
+        );
         if let Some(old) = self.images.insert(node, image.clone()) {
           self.old.insert(node, old);
         }
