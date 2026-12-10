@@ -1,6 +1,11 @@
 class Document extends Node {
   constructor(id, tag) {
     super(tag ? id : create('#document'), '#document');
+    // As in the DOM standard, `new Document()` makes an XML document. `_xml` is the content type of an XML document.
+    if (!tag) {
+      this._xml = 'application/xml';
+      xmlDocuments++;
+    }
   }
   get textContent() {
     return null;
@@ -25,14 +30,12 @@ class Document extends Node {
     }
   }
   createElement(tag, options) {
-    if (this instanceof XMLDocument)
-      return this._element(
-        create(String(tag)),
-        this.contentType === 'application/xhtml+xml' ? XHTML : null,
-        String(tag)
-      );
-    tag = String(tag).toLowerCase();
-    if (tag[0] === '#') throw new DOMException('Invalid tag', 'InvalidCharacterError');
+    tag = String(tag);
+    if (!elementName.test(tag))
+      throw new DOMException(`'${tag}' is not a valid element name`, 'InvalidCharacterError');
+    if (this._xml)
+      return this._element(create(tag), this._xml === 'application/xhtml+xml' ? XHTML : null, tag);
+    tag = asciiLower(tag);
     const is = typeof options === 'string' || options?.is == null ? null : String(options.is),
       Type = is === null ? definitions.get(tag) : definitionOf({ tag, is });
     if (Type) {
@@ -49,41 +52,35 @@ class Document extends Node {
   }
   createAttribute(name) {
     name = badAttr(String(name));
-    return new Attr(null, this instanceof XMLDocument ? name : name.toLowerCase(), '');
+    return owned(this, new Attr(null, this._xml ? name : asciiLower(name), ''));
+  }
+  createAttributeNS(namespace, name) {
+    return owned(this, new Attr(null, String(name), '', qualify(namespace, name, false)[0]));
   }
   _element(id, namespace, tag) {
-    const local = tag.replace(/^.*:/, ''),
+    const colon = tag.indexOf(':'),
+      local = tag.slice(colon + 1),
       Type =
         namespace === XHTML
           ? (htmlTypes.get(local) ?? (local.includes('-') ? HTMLElement : HTMLUnknownElement))
           : namespace === SVG
             ? (svgTypes.get(local) ?? SVGElement)
             : Element,
-      node = new Type(id, tag),
-      colon = tag.indexOf(':');
+      node = new Type(id, tag);
     node.namespaceURI = namespace || null;
-    node.nodeName = node.tagName = tag;
+    node.nodeName = node.tagName = namespace === XHTML && !this._xml ? asciiUpper(tag) : tag;
     if (colon > 0) {
       node.prefix = tag.slice(0, colon);
       node.localName = tag.slice(colon + 1);
     }
     return owned(this, node);
   }
-  createElementNS(namespace, tag) {
-    namespace = namespace == null ? null : String(namespace);
+  createElementNS(namespace, tag, options) {
     tag = String(tag);
-    const colon = tag.indexOf(':'),
-      prefix = colon < 0 ? null : tag.slice(0, colon);
-    if (!colon || colon === tag.length - 1) throw new DOMException('Invalid tag', 'InvalidCharacterError');
-    if (
-      (prefix !== null && !namespace) ||
-      (prefix === 'xml' && namespace !== XML) ||
-      (tag === 'xmlns' || prefix === 'xmlns') !== (namespace === XMLNS)
-    )
-      throw new DOMException('Invalid namespace', 'NamespaceError');
-    if (tag[0] === '#') throw new DOMException('Invalid tag', 'InvalidCharacterError');
-    if (namespace === XHTML && !(this instanceof XMLDocument)) return this.createElement(tag);
-    return this._element(create(tag), namespace, tag);
+    const [space, prefix] = qualify(namespace, tag, true);
+    if (space === XHTML && !this._xml && prefix === null && asciiLower(tag) === tag)
+      return this.createElement(tag, options);
+    return this._element(create(tag), space, tag);
   }
   createTextNode(text) {
     return owned(this, wrap(create('#text', String(text))));
@@ -92,28 +89,39 @@ class Document extends Node {
     return owned(this, wrap(create('#comment', String(text))));
   }
   createCDATASection(data) {
-    if (!(this instanceof XMLDocument))
-      throw new DOMException('HTML documents have no CDATA sections', 'NotSupportedError');
+    if (!this._xml) throw new DOMException('HTML documents have no CDATA sections', 'NotSupportedError');
     return owned(this, new CDATASection(create('#text', String(data))));
   }
   createProcessingInstruction(target, data) {
+    target = String(target);
+    data = String(data);
+    if (!xmlNameProduction.test(target) || data.includes('?>'))
+      throw new DOMException(`'${target}' is not a valid processing instruction`, 'InvalidCharacterError');
     return owned(this, new ProcessingInstruction(create('#comment', String(data)), String(target)));
   }
   createDocumentFragment() {
     return owned(this, wrap(create('#fragment')));
   }
   createRange() {
-    return new Range();
+    const range = new Range();
+    if (this !== document) {
+      place(range, true, this, 0);
+      place(range, false, this, 0);
+    }
+    return range;
   }
   get implementation() {
     return (this._implementation ??= {
       createDocumentType: (name, publicId, systemId) => {
         name = String(name);
-        if (!/^[A-Za-z_][\w.-]*(:[A-Za-z_][\w.-]*)?$/.test(name))
+        if (/[\0\t\n\f\r >]/.test(name))
           throw new DOMException('Invalid doctype name', 'InvalidCharacterError');
         publicId = String(publicId);
         systemId = String(systemId);
-        return wrap(create('#doctype', publicId || systemId ? [name, publicId, systemId].join('\0') : name));
+        return owned(
+          this,
+          wrap(create('#doctype', publicId || systemId ? [name, publicId, systemId].join('\0') : name))
+        );
       },
       createHTMLDocument: title => {
         const doc = new DOMParser().parseFromString(
@@ -124,7 +132,13 @@ class Document extends Node {
         return doc;
       },
       createDocument: (namespace, name, doctype) => {
-        const doc = new XMLDocument();
+        const doc = new XMLDocument(
+          namespace === XHTML
+            ? 'application/xhtml+xml'
+            : namespace === SVG
+              ? 'image/svg+xml'
+              : 'application/xml'
+        );
         if (doctype) doc.append(doctype);
         if (name) doc.append(doc.createElementNS(namespace, name));
         return doc;
@@ -137,6 +151,7 @@ class Document extends Node {
       event: Event,
       events: Event,
       htmlevents: Event,
+      svgevents: Event,
       customevent: CustomEvent,
       uievent: UIEvent,
       uievents: UIEvent,
@@ -152,10 +167,14 @@ class Document extends Node {
       beforeunloadevent: BeforeUnloadEvent
     }[String(type).toLowerCase()];
     if (!Type) throw new DOMException('Unsupported event interface', 'NotSupportedError');
-    return new Type('');
+    const event = new Type('');
+    eventState(event).uninitialized = true;
+    return event;
   }
   importNode(node, deep = false) {
-    return owned(this, node.cloneNode(deep));
+    const copy = node.cloneNode(deep);
+    copy._owner = this === document ? undefined : this;
+    return copy;
   }
   adoptNode(node) {
     if (node instanceof Attr) {
@@ -282,7 +301,7 @@ class Document extends Node {
     if (!(expires <= Date.now())) cookies.set(name, text);
   }
   get contentType() {
-    return 'text/html';
+    return this._xml ?? 'text/html';
   }
   get scrollingElement() {
     return this.documentElement;
@@ -294,9 +313,7 @@ class Document extends Node {
     return this === document ? currentScript : null;
   }
   get compatMode() {
-    return !(this instanceof XMLDocument) && (this._quirks ??= quirks(this.doctype))
-      ? 'BackCompat'
-      : 'CSS1Compat';
+    return !this._xml && (this._quirks ??= quirks(this.doctype)) ? 'BackCompat' : 'CSS1Compat';
   }
   get doctype() {
     return of(this._m.kids.find(rec => rec.tag === '#doctype'));
@@ -400,21 +417,24 @@ class Document extends Node {
     return this.exitFullscreen();
   }
 }
+// The Name production of XML 1.0.
+const nameStart =
+    ':A-Z_a-z\\xC0-\\xD6\\xD8-\\xF6\\xF8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}',
+  xmlNameProduction = new RegExp(
+    `^[${nameStart}][${nameStart}\\-.0-9\\xB7\\u0300-\\u036F\\u203F\\u2040]*$`,
+    'u'
+  );
 class XMLDocument extends Document {
   constructor(type = 'application/xml') {
     super();
-    xmlDocuments++;
-    this._type = type;
-  }
-  get contentType() {
-    return this._type;
+    this._xml = type;
   }
   get body() {
     return this.documentElement?.namespaceURI === XHTML ? super.body : null;
   }
 }
 let xmlDocuments = 0;
-const inXML = node => xmlDocuments > 0 && node.getRootNode() instanceof XMLDocument;
+const inXML = node => xmlDocuments > 0 && !!(node.nodeType === 9 ? node : node.ownerDocument)._xml;
 DocumentFragment.prototype.getElementById = Document.prototype.getElementById;
 const cookies = new Map();
 for (const [name, selector, tags, attrs] of [
@@ -462,6 +482,11 @@ class ParentNode {
   }
   replaceChildren(...children) {
     const nodes = convert(children);
+    // As in the standard, the nodes first leave their old parents, which observers see.
+    if (observers.size && !quiet)
+      for (const node of nodes)
+        if (node.nodeType !== 11 && node.parentNode && (nodes.length > 1 || node.parentNode !== this))
+          node.remove();
     replaceAll(this, removed => {
       release(this);
       detach(this._m);
@@ -507,12 +532,22 @@ class ParentNode {
   }
   getElementsByTagName(name) {
     name = String(name);
-    const lower = name.toLowerCase();
+    const lower = inXML(this) ? name : asciiLower(name);
+    // A name with upper case letters matches HTML elements in lower case and other elements as it is.
     return live(
       this,
       'tag ' + name,
       HTMLCollection,
-      () => all(this._m, rec => name === '*' || rec.tag === lower || rec.tag === name),
+      () =>
+        all(
+          this._m,
+          lower === name
+            ? rec => name === '*' || rec.tag === name
+            : rec =>
+                rec.tag === lower
+                  ? of(rec).namespaceURI === XHTML
+                  : rec.tag === name && of(rec).namespaceURI !== XHTML
+        ),
       { root: this._m, tags: new Set([lower, name]), drops: true }
     );
   }

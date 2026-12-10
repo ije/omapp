@@ -1,12 +1,43 @@
-const filterNode = (walker, node) =>
-  !(walker.whatToShow & (1 << (node.nodeType - 1)))
-    ? 3
-    : walker.filter == null
-      ? 1
-      : +(typeof walker.filter === 'function' ? walker.filter(node) : walker.filter.acceptNode(node));
+const filterNode = (walker, node) => {
+  if (!(walker._show & (1 << (node.nodeType - 1)))) return 3;
+  const filter = walker._filter;
+  if (filter == null) return 1;
+  if (walker._active) throw new DOMException('The filter is running', 'InvalidStateError');
+  walker._active = true;
+  try {
+    return +(typeof filter === 'function' ? filter.call(undefined, node) : filter.acceptNode(node));
+  } finally {
+    walker._active = false;
+  }
+};
+// The fields of TreeWalker and NodeIterator, which the standard makes read only.
+const traversal = (walker, root, whatToShow, filter) => {
+  if (!(root instanceof Node)) throw new TypeError('Expected a Node');
+  walker._root = root;
+  walker._show = whatToShow >>> 0;
+  walker._filter = filter;
+  walker._active = false;
+};
 class TreeWalker {
   constructor(root, whatToShow = 0xffffffff, filter = null) {
-    Object.assign(this, { root, whatToShow: whatToShow >>> 0, filter, currentNode: root });
+    traversal(this, root, whatToShow, filter);
+    this._current = root;
+  }
+  get root() {
+    return this._root;
+  }
+  get whatToShow() {
+    return this._show;
+  }
+  get filter() {
+    return this._filter;
+  }
+  get currentNode() {
+    return this._current;
+  }
+  set currentNode(node) {
+    if (!(node instanceof Node)) throw new TypeError('Expected a Node');
+    this._current = node;
   }
   parentNode() {
     for (let node = this.currentNode; node && node !== this.root;) {
@@ -106,7 +137,7 @@ const iteratorsRemove = (node, clear = false) => {
       iterators.delete(ref);
       continue;
     }
-    const reference = it.referenceNode;
+    const reference = it._ref;
     if (
       !it.root.contains(node) ||
       (!clear && node === it.root) ||
@@ -114,32 +145,43 @@ const iteratorsRemove = (node, clear = false) => {
       (clear && reference === node)
     )
       continue;
-    if (it.pointerBeforeReferenceNode) {
+    if (it._before) {
       let next = null;
       for (let up = node; up && up !== it.root && !(next = up.nextSibling); up = up.parentNode);
       if (next) {
-        it.referenceNode = next;
+        it._ref = next;
         continue;
       }
-      it.pointerBeforeReferenceNode = false;
+      it._before = false;
     }
     let previous = clear ? null : node.previousSibling;
     if (previous) {
       while (previous.lastChild) previous = previous.lastChild;
-      it.referenceNode = previous;
-    } else it.referenceNode = clear ? node : node.parentNode;
+      it._ref = previous;
+    } else it._ref = clear ? node : node.parentNode;
   }
 };
 class NodeIterator {
   constructor(root, whatToShow = 0xffffffff, filter = null) {
-    Object.assign(this, {
-      root,
-      whatToShow: whatToShow >>> 0,
-      filter,
-      referenceNode: root,
-      pointerBeforeReferenceNode: true
-    });
+    traversal(this, root, whatToShow, filter);
+    this._ref = root;
+    this._before = true;
     iterators.add(new WeakRef(this));
+  }
+  get root() {
+    return this._root;
+  }
+  get whatToShow() {
+    return this._show;
+  }
+  get filter() {
+    return this._filter;
+  }
+  get referenceNode() {
+    return this._ref;
+  }
+  get pointerBeforeReferenceNode() {
+    return this._before;
   }
   nextNode() {
     return this._traverse(true);
@@ -149,8 +191,8 @@ class NodeIterator {
   }
   detach() {}
   _traverse(next) {
-    let node = this.referenceNode,
-      before = this.pointerBeforeReferenceNode;
+    let node = this._ref,
+      before = this._before;
     for (;;) {
       if (next === before) before = !before;
       else if (next) {
@@ -169,8 +211,8 @@ class NodeIterator {
       }
       if (filterNode(this, node) === 1) break;
     }
-    this.referenceNode = node;
-    this.pointerBeforeReferenceNode = before;
+    this._ref = node;
+    this._before = before;
     return node;
   }
 }

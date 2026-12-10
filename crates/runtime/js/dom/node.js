@@ -16,7 +16,7 @@ class Node {
     this.nodeType = types[tag] ?? 1;
     this.nodeName =
       names.get(tag) ??
-      (tag[0] === '#' ? (tag === '#fragment' ? '#document-fragment' : tag) : tag.toUpperCase());
+      (tag[0] === '#' ? (tag === '#fragment' ? '#document-fragment' : tag) : asciiUpper(tag));
   }
   get ownerDocument() {
     if (this.nodeType === 9) return null;
@@ -105,26 +105,14 @@ class Node {
     return this.insertBefore(child, null);
   }
   insertBefore(child, before) {
-    if (!(child instanceof Node)) throw new TypeError('Expected a Node');
+    if (!(child instanceof Node) || (before != null && !(before instanceof Node)) || arguments.length < 2)
+      throw new TypeError('Expected a Node');
     before ??= null;
+    checkInsert(this, child, before?._m ?? null, false);
     if (child.nodeType === 11) {
       const rec = this._m,
         frag = child._m,
         ref = before?._m ?? null;
-      if (this.nodeType !== 1 && this.nodeType !== 11 && this.nodeType !== 9)
-        throw new DOMException('Invalid parent', 'HierarchyRequestError');
-      if (ref && ref.up !== rec) throw new DOMException('Reference is not a child', 'NotFoundError');
-      for (let up = rec; up; up = up.up ?? up.host)
-        if (up === frag) throw new DOMException('Cannot create a DOM cycle', 'HierarchyRequestError');
-      if (this.nodeType === 9) {
-        const elements = frag.kids.filter(kid => kid.tag[0] !== '#').length;
-        if (
-          elements > 1 ||
-          frag.kids.some(kid => kid.tag === '#text') ||
-          (elements && rec.kids.some(kid => kid !== ref && kid.tag[0] !== '#'))
-        )
-          throw new DOMException('A document has one element and no text', 'HierarchyRequestError');
-      }
       const kids = frag.kids,
         observed = observers.size > 0 && !quiet;
       if (!kids.length) return child;
@@ -216,26 +204,6 @@ class Node {
     const rec = this._m,
       kid = child._m,
       ref = before?._m ?? null;
-    if (
-      child.nodeType === 9 ||
-      child.nodeType === 2 ||
-      (child.nodeType === 10 && this.nodeType !== 9) ||
-      (this.nodeType !== 1 && this.nodeType !== 11 && this.nodeType !== 9)
-    )
-      throw new DOMException(
-        child.nodeType === 9 || child.nodeType === 10 ? 'Invalid child' : 'Invalid parent',
-        'HierarchyRequestError'
-      );
-    if (ref && ref.up !== rec) throw new DOMException('Reference is not a child', 'NotFoundError');
-    for (let up = rec; up; up = up.up ?? up.host)
-      if (up === kid) throw new DOMException('Cannot create a DOM cycle', 'HierarchyRequestError');
-    if (
-      this.nodeType === 9 &&
-      (child.nodeType === 3 ||
-        (child.nodeType === 1 &&
-          rec.kids.some(other => other !== kid && other !== ref && other.tag[0] !== '#')))
-    )
-      throw new DOMException('A document has one element and no text', 'HierarchyRequestError');
     const observed = observers.size > 0 && !quiet,
       connected = definitions.size > 0 && child.isConnected,
       parented = !!kid.up;
@@ -321,8 +289,8 @@ class Node {
     return child;
   }
   removeChild(child) {
-    if (!(child instanceof Node) || child._m.up !== this._m)
-      throw new DOMException('Node is not a child', 'NotFoundError');
+    if (!(child instanceof Node)) throw new TypeError('Expected a Node');
+    if (child._m.up !== this._m) throw new DOMException('Node is not a child', 'NotFoundError');
     const observed = observers.size > 0 && !quiet,
       connected = definitions.size > 0 && child.isConnected,
       kid = child._m,
@@ -356,19 +324,23 @@ class Node {
     return child;
   }
   replaceChild(child, old) {
-    if (!(old instanceof Node) || old._m.up !== this._m)
-      throw new DOMException('Node is not a child', 'NotFoundError');
+    if (!(child instanceof Node) || !(old instanceof Node)) throw new TypeError('Expected a Node');
+    checkInsert(this, child, old._m, true);
     if (child === old) return old;
-    const observed = observers.size > 0 && !quiet,
-      previousSibling = observed ? old.previousSibling : null,
-      nextSibling = observed ? (old.nextSibling === child ? child.nextSibling : old.nextSibling) : null,
-      addedNodes = observed
-        ? listOf(NodeList, child.nodeType === 11 ? child._m.kids.map(of) : [child])
-        : null;
+    let next = old.nextSibling,
+      previousSibling = old.previousSibling;
+    if (next === child) next = child.nextSibling;
+    if (previousSibling === child) previousSibling = child.previousSibling;
+    const observed = observers.size > 0 && !quiet;
+    // As in the standard, observers see the node leave its old parent.
+    if (observed && child.nodeType !== 11 && child.parentNode) child.remove();
+    const addedNodes = observed
+      ? listOf(NodeList, child.nodeType === 11 ? child._m.kids.map(of) : [child])
+      : null;
     quiet++;
     try {
-      this.insertBefore(child, old);
       this.removeChild(old);
+      this.insertBefore(child, next);
     } finally {
       quiet--;
     }
@@ -379,7 +351,7 @@ class Node {
         addedNodes,
         removedNodes: listOf(NodeList, [old]),
         previousSibling,
-        nextSibling
+        nextSibling: next
       });
     return old;
   }
@@ -424,7 +396,11 @@ class Node {
   }
   cloneNode(deep = false) {
     if (this.nodeType === 9) {
-      const copy = this instanceof XMLDocument ? new XMLDocument(this._type) : wrap(create('#document'));
+      const copy = !this._xml
+        ? wrap(create('#document'))
+        : this instanceof XMLDocument
+          ? new XMLDocument(this._xml)
+          : new Document();
       copy._declaration = this._declaration;
       if (deep)
         for (const kid of this._m.kids.map(of))
@@ -437,7 +413,7 @@ class Node {
     }
     const cloned =
       this.nodeType === 4
-        ? document.createTextNode(this.data)
+        ? new CDATASection(create('#text', this.data))
         : this.nodeType === 7
           ? new ProcessingInstruction(create('#comment', this.data), this.target)
           : this.nodeType === 3
@@ -446,13 +422,16 @@ class Node {
               ? document.createComment(this.data)
               : this.nodeType === 11
                 ? document.createDocumentFragment()
-                : this.namespaceURI === XHTML
-                  ? wrap(create(this.localName))
-                  : document.createElementNS(this.namespaceURI, this._m.tag);
+                : this.nodeType === 10
+                  ? wrap(create('#doctype', own(this._m)))
+                  : this.namespaceURI === XHTML
+                    ? wrap(create(this.localName))
+                    : document.createElementNS(this.namespaceURI, this._m.tag);
     if (this.nodeType === 1) {
       if (this._m.is) cloned._m.is = this._m.is;
+      if (this._spaces) cloned._spaces = new Map(this._spaces);
       for (let i = 0, list = this._m.attrs.list; i < list.length; i += 2)
-        cloned.setAttribute(list[i], list[i + 1]);
+        cloned._setAttr(list[i], list[i + 1]);
       if (this._value !== undefined) setValue(cloned, this._value);
       if (this._files) {
         cloned._files = fileList([...this._files]);
@@ -483,13 +462,13 @@ class Node {
             inferred = tag === 'svg' || (svg && !integration.test(rec.tag));
           if (
             fast &&
-            (tag === '#text' ||
-              tag === '#comment' ||
+            (((tag === '#text' || tag === '#comment') &&
+              (!source || source.nodeType === 3 || source.nodeType === 8)) ||
               (tag[0] !== '#' &&
                 !copied.test(tag) &&
                 !definitions.has(tag) &&
                 !(builtins && (kid.is || kid.attrs?.has('is'))) &&
-                (!source || source.namespaceURI === (inferred ? SVG : XHTML))))
+                (!source || (source.namespaceURI === (inferred ? SVG : XHTML) && !source._spaces))))
           ) {
             const copy = records[create(tag, tag[0] === '#' ? own(kid) : '', kid.id)];
             if (kid.attrs?.size) {
@@ -530,15 +509,28 @@ class Node {
     }
     const Type = this.nodeType === 1 && definitionOf(cloned._m);
     if (Type) enqueue(cloned, Type);
+    const owner = this.ownerDocument;
+    if (owner !== document) cloned._owner = owner;
     return cloned;
   }
   isSameNode(other) {
     return this === other;
   }
   lookupNamespaceURI(prefix) {
-    if (prefix === 'xml') return 'http://www.w3.org/XML/1998/namespace';
-    if (prefix === 'xmlns') return 'http://www.w3.org/2000/xmlns/';
-    const node = this.nodeType === 9 ? this.documentElement : this.nodeType === 1 ? this : this.parentElement;
+    const type = this.nodeType,
+      node =
+        type === 9
+          ? this.documentElement
+          : type === 1
+            ? this
+            : type === 2
+              ? this.ownerElement
+              : type === 10 || type === 11
+                ? null
+                : this.parentElement;
+    if (!node) return null;
+    if (prefix === 'xml') return XML;
+    if (prefix === 'xmlns') return XMLNS;
     for (let up = node; up; up = up.parentElement) {
       if ((up.prefix ?? null) === (prefix || null) && up.namespaceURI) return up.namespaceURI;
       const value = up._m.attrs.get(prefix ? 'xmlns:' + prefix : 'xmlns');
@@ -692,6 +684,7 @@ class Node {
   dispatchEvent(event) {
     if (!(event instanceof Event)) throw new TypeError('Expected an Event');
     const state = eventState(event);
+    if (state.uninitialized) throw new DOMException('The event is not initialized', 'InvalidStateError');
     if (!state.dispatching) state.trusted = false;
     return event.type === 'click' && event instanceof MouseEvent
       ? activateClick(this, event)
@@ -720,15 +713,47 @@ for (const [name, value] of Object.entries({
   Node[name] = value;
   Node.prototype[name] = value;
 }
+// The pre-insert validity and replace checks of the DOM standard, in their order. `ref` is the record of the
+// reference child, or of the replaced child with `replace`.
+const checkInsert = (parent, node, ref, replace) => {
+  const type = parent.nodeType,
+    kind = node.nodeType,
+    rec = parent._m;
+  if (type !== 1 && type !== 9 && type !== 11) throw new DOMException('Invalid parent', 'HierarchyRequestError');
+  for (let up = rec; up; up = up.up ?? up.host)
+    if (up === node._m) throw new DOMException('Cannot create a DOM cycle', 'HierarchyRequestError');
+  if (ref && ref.up !== rec) throw new DOMException('Reference is not a child', 'NotFoundError');
+  if (kind === 9 || kind === 2 || (kind === 3 && type === 9) || (kind === 10 && type !== 9))
+    throw new DOMException('Invalid child', 'HierarchyRequestError');
+  if (type !== 9 || kind === 3 || kind === 4 || kind === 7 || kind === 8) return;
+  const kids = rec.kids,
+    at = ref ? index(ref) : kids.length,
+    element = kid => kid.tag[0] !== '#',
+    elements = kids.some(kid => element(kid) && !(replace && kid === ref)),
+    doctypeAfter = kids.some((kid, i) => kid.tag === '#doctype' && (replace ? i > at : i >= at));
+  let bad;
+  if (kind === 11) {
+    const count = node._m.kids.filter(element).length;
+    bad =
+      count > 1 ||
+      node._m.kids.some(kid => kid.tag === '#text') ||
+      (count === 1 && (elements || doctypeAfter));
+  } else if (kind === 1) bad = elements || doctypeAfter;
+  else
+    bad =
+      kids.some(kid => kid.tag === '#doctype' && !(replace && kid === ref)) ||
+      kids.some((kid, i) => element(kid) && i < at);
+  if (bad) throw new DOMException('A document has one doctype and one element', 'HierarchyRequestError');
+};
 class Attr extends Node {
-  constructor(ownerElement, name, value) {
+  constructor(ownerElement, name, value, namespace = ownerElement?._spaces?.get(name) ?? null) {
     super(null, '#attr');
+    const colon = namespace === null ? -1 : name.indexOf(':');
     this.ownerElement = ownerElement;
     this.name = this.nodeName = name;
-    this.localName = ownerElement && ownerElement.namespaceURI !== XHTML ? name.replace(/^.*:/, '') : name;
-    this.prefix = this.localName === name ? null : name.slice(0, -this.localName.length - 1);
-    this.namespaceURI =
-      ownerElement?._spaces?.get(name) ?? (this.prefix ? ownerElement.lookupNamespaceURI(this.prefix) : null);
+    this.namespaceURI = namespace;
+    this.prefix = colon < 0 ? null : name.slice(0, colon);
+    this.localName = name.slice(colon + 1);
     this.specified = true;
     this._value = value;
   }
@@ -752,16 +777,21 @@ class Attr extends Node {
     this.value = value ?? '';
   }
   get ownerDocument() {
-    return this.ownerElement?.ownerDocument ?? document;
+    return this.ownerElement?.ownerDocument ?? this._owner ?? document;
   }
   getRootNode() {
     return this;
   }
   cloneNode() {
-    return new Attr(null, this.name, this.value);
+    return owned(this.ownerDocument, new Attr(null, this.name, this.value, this.namespaceURI));
   }
   isEqualNode(other) {
-    return other instanceof Attr && other.name === this.name && other.value === this.value;
+    return (
+      other instanceof Attr &&
+      other.namespaceURI === this.namespaceURI &&
+      other.localName === this.localName &&
+      other.value === this.value
+    );
   }
 }
 class CharacterData extends Node {

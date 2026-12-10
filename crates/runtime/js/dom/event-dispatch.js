@@ -130,7 +130,9 @@ const change = record => {
     if (
       !options?.[type] ||
       (rec !== own && !options.subtree) ||
-      (attributes && options.attributeFilter && !options.attributeFilter.includes(record.attributeName))
+      (attributes &&
+        options.attributeFilter &&
+        (record.attributeNamespace != null || !options.attributeFilter.includes(record.attributeName)))
     )
       return;
     const old = !!(attributes

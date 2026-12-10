@@ -196,9 +196,22 @@ const wrap = id => {
                   ? (svgTypes.get(tag) ?? SVGElement)
                   : (htmlTypes.get(tag) ?? (tag.includes('-') ? HTMLElement : HTMLUnknownElement));
     node = new Type(id, tag);
+    // The HTML parser puts the xlink, xml and xmlns attributes of foreign elements in their namespaces.
+    if (svg && attrs?.size)
+      for (const key of attrs.keys()) {
+        const space = foreignSpaces[key.slice(0, key.indexOf(':') + 1) || key];
+        if (space) (node._spaces ??= new Map()).set(key, space);
+      }
     if (above) hold(above, node);
   }
   return node;
+};
+const foreignSpaces = {
+  __proto__: null,
+  'xlink:': 'http://www.w3.org/1999/xlink',
+  'xml:': 'http://www.w3.org/XML/1998/namespace',
+  'xmlns:': 'http://www.w3.org/2000/xmlns/',
+  xmlns: 'http://www.w3.org/2000/xmlns/'
 };
 let sweepAt = 0,
   cursor = 0,

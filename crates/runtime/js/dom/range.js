@@ -21,6 +21,20 @@ const textPoint = (root, offset) => {
 };
 const textOffset = (root, node, offset) => call('dom.textOffset', root._id, node?._id, offset);
 const characterData = node => node instanceof CharacterData;
+// The checks of a boundary point in the DOM standard. Returns the offset.
+const checkPoint = (node, offset) => {
+  if (!(node instanceof Node)) throw new TypeError('Expected a Node');
+  if (node.nodeType === 10) throw new DOMException('Invalid node type', 'InvalidNodeTypeError');
+  offset = Number(offset) >>> 0;
+  if (offset > (characterData(node) ? node.length : node._m.kids.length))
+    throw new DOMException('Invalid range offset', 'IndexSizeError');
+  return offset;
+};
+const parentOf = node => {
+  const parent = node.parentNode;
+  if (!parent) throw new DOMException('The node has no parent', 'InvalidNodeTypeError');
+  return parent;
+};
 class Range {
   constructor() {
     this._ref = new WeakRef(this);
@@ -49,44 +63,43 @@ class Range {
     return document;
   }
   setStart(node, offset) {
-    offset = Number(offset) >>> 0;
-    if (node.nodeType === 10) throw new DOMException('Invalid node type', 'InvalidNodeTypeError');
-    if (offset > (characterData(node) ? node.length : node._m.kids.length))
-      throw new DOMException('Invalid range offset', 'IndexSizeError');
+    offset = checkPoint(node, offset);
     if (node.getRootNode() !== this._ec.getRootNode() || comparePoints(node, offset, this._ec, this._eo) > 0)
       place(this, false, node, offset);
     place(this, true, node, offset);
     if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
   }
   setEnd(node, offset) {
-    offset = Number(offset) >>> 0;
-    if (node.nodeType === 10) throw new DOMException('Invalid node type', 'InvalidNodeTypeError');
-    if (offset > (characterData(node) ? node.length : node._m.kids.length))
-      throw new DOMException('Invalid range offset', 'IndexSizeError');
+    offset = checkPoint(node, offset);
     if (node.getRootNode() !== this._sc.getRootNode() || comparePoints(node, offset, this._sc, this._so) < 0)
       place(this, true, node, offset);
     place(this, false, node, offset);
     if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
   }
   setStartBefore(node) {
-    this.setStart(node.parentNode, index(node._m));
+    this.setStart(parentOf(node), index(node._m));
   }
   setStartAfter(node) {
-    this.setStart(node.parentNode, index(node._m) + 1);
+    this.setStart(parentOf(node), index(node._m) + 1);
   }
   setEndBefore(node) {
-    this.setEnd(node.parentNode, index(node._m));
+    this.setEnd(parentOf(node), index(node._m));
   }
   setEndAfter(node) {
-    this.setEnd(node.parentNode, index(node._m) + 1);
+    this.setEnd(parentOf(node), index(node._m) + 1);
   }
   selectNode(node) {
-    this.setStartBefore(node);
-    this.setEndAfter(node);
+    const parent = parentOf(node),
+      at = index(node._m);
+    place(this, true, parent, at);
+    place(this, false, parent, at + 1);
+    if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
   }
   selectNodeContents(node) {
-    this.setStart(node, 0);
-    this.setEnd(node, characterData(node) ? node.length : node._m.kids.length);
+    if (node.nodeType === 10) throw new DOMException('Invalid node type', 'InvalidNodeTypeError');
+    place(this, true, node, 0);
+    place(this, false, node, characterData(node) ? node.length : node._m.kids.length);
+    if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
   }
   collapse(start = false) {
     if (start) this.setEnd(this._sc, this._so);
@@ -305,6 +318,10 @@ class Range {
     return listOf(DOMRectList, rects);
   }
   compareBoundaryPoints(how, range) {
+    how = Number(how) & 0xffff;
+    if (how > 3) throw new DOMException('Invalid comparison', 'NotSupportedError');
+    if (this._sc.getRootNode() !== range.startContainer.getRootNode())
+      throw new DOMException('The ranges are in other trees', 'WrongDocumentError');
     return how === 0
       ? comparePoints(this.startContainer, this.startOffset, range.startContainer, range.startOffset)
       : how === 1
@@ -315,6 +332,7 @@ class Range {
   }
   isPointInRange(node, offset) {
     if (node.getRootNode() !== this._sc.getRootNode()) return false;
+    offset = checkPoint(node, offset);
     return (
       comparePoints(node, offset, this.startContainer, this.startOffset) >= 0 &&
       comparePoints(node, offset, this.endContainer, this.endOffset) <= 0
@@ -323,6 +341,7 @@ class Range {
   comparePoint(node, offset) {
     if (node.getRootNode() !== this._sc.getRootNode())
       throw new DOMException('The node is in another tree', 'WrongDocumentError');
+    offset = checkPoint(node, offset);
     return comparePoints(node, offset, this.startContainer, this.startOffset) < 0
       ? -1
       : comparePoints(node, offset, this.endContainer, this.endOffset) > 0
@@ -330,6 +349,7 @@ class Range {
         : 0;
   }
   intersectsNode(node) {
+    if (node.getRootNode() !== this._sc.getRootNode()) return false;
     if (!node.parentNode) return true;
     const parent = node.parentNode,
       at = index(node._m);

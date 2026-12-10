@@ -357,13 +357,20 @@ class DOMTokenList {
   toggle(value, force) {
     const list = rawList(this);
     value = token(value);
-    const add = force === undefined ? !list.contains(value) : !!force;
-    if (add) list.add(value);
-    else list.remove(value);
+    const has = list.contains(value),
+      add = force === undefined ? !has : !!force;
+    // As in the DOM standard, a toggle that changes no token does not write the attribute.
+    if (add !== has) {
+      if (add) list.add(value);
+      else list.remove(value);
+    }
     return add;
   }
   replace(old, value) {
     const list = rawList(this);
+    old = String(old);
+    value = String(value);
+    if (!old || !value) throw new DOMException('Token is empty', 'SyntaxError');
     old = token(old);
     value = token(value);
     const next = tokens(list).slice(),

@@ -463,7 +463,7 @@ fn document_types_follow_the_parser_and_the_document() {
         check('serialized', () => new XMLSerializer().serializeToString(document).startsWith('<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml">'));
         check('string tag', () => Object.prototype.toString.call(doctype) === '[object DocumentType]');
         check('created', () => { const made = document.implementation.createDocumentType('svg:svg', '-//W3C//DTD SVG 1.1//EN', 'x.dtd'); return made.name === 'svg:svg' && made.publicId === '-//W3C//DTD SVG 1.1//EN' && made.systemId === 'x.dtd' && made.parentNode === null; });
-        check('invalid name', () => { try { document.implementation.createDocumentType('1x', '', ''); return false; } catch (e) { return e.name === 'InvalidCharacterError'; } });
+        check('invalid name', () => { try { document.implementation.createDocumentType('a b', '', ''); return false; } catch (e) { return e.name === 'InvalidCharacterError'; } });
         check('only documents hold doctypes', () => { try { document.body.append(document.implementation.createDocumentType('html', '', '')); return false; } catch (e) { return e.name === 'HierarchyRequestError'; } });
         check('moves', () => { doctype.remove(); const gone = document.doctype === null; document.insertBefore(doctype, document.documentElement); return gone && document.doctype === doctype && document.firstChild === doctype; });
         const parse = source => new DOMParser().parseFromString(source, 'text/html');
@@ -1024,4 +1024,39 @@ fn details_with_a_name_make_an_exclusive_group() {
       check('an empty name is no group', () => opened() === 'a,c');
     "#,
   );
+}
+
+#[test]
+fn names_namespaces_and_xml_documents_follow_the_standard() {
+  let (_, engine) = hidden_page("<html><body><svg><use xlink:href='#a'/></svg></body></html>");
+  engine.eval(r#"
+      const fails = [];
+      const check = (name, fn) => { try { if (!fn()) fails.push(name); } catch (e) { fails.push(name + ': ' + e.message); } };
+      const throws = (name, error, fn) => { try { fn(); fails.push(name); } catch (e) { if (e.name !== error) fails.push(name + ': ' + e.name); } };
+      const xml = new Document();
+      check('new Document is XML', () => xml.contentType === 'application/xml' && xml.createCDATASection('x').nodeType === 4);
+      throws('no CDATA in HTML', 'NotSupportedError', () => document.createCDATASection('x'));
+      check('valid names', () => document.createElement('aéb').localName === 'aéb' && document.createElementNS('urn:x', '=:x').prefix === '=');
+      throws('invalid name', 'InvalidCharacterError', () => document.createElement('5x'));
+      throws('xmlns namespace', 'NamespaceError', () => document.createElementNS('urn:x', 'xmlns:x'));
+      check('doctype names', () => document.implementation.createDocumentType('a:b:c', '', '').name === 'a:b:c');
+      throws('PI target', 'InvalidCharacterError', () => document.createProcessingInstruction('0x', ''));
+      const el = document.createElement('div');
+      el.setAttributeNS('urn:x', 'p:Name', '1');
+      check('namespaced attribute', () => el.getAttributeNS('urn:x', 'Name') === '1' && el.getAttribute('p:name') === null && el.getAttributeNodeNS('urn:x', 'Name').prefix === 'p' && el.attributes[0].namespaceURI === 'urn:x');
+      check('null namespace keeps the colon', () => { el.setAttribute('a:b', '2'); const a = el.getAttributeNode('a:b'); return a.prefix === null && a.localName === 'a:b' && el.getAttributeNS(null, 'a:b') === '2'; });
+      el.removeAttributeNS('urn:x', 'Name');
+      check('removeAttributeNS', () => !el.hasAttribute('p:Name'));
+      const xhtml = document.createElementNS('http://www.w3.org/1999/xhtml', 'A');
+      check('createElementNS keeps the case', () => xhtml.localName === 'A' && xhtml.tagName === 'A');
+      document.body.append(xhtml, document.createElementNS('http://www.w3.org/2000/svg', 'Abc'));
+      check('getElementsByTagName in HTML', () => document.getElementsByTagName('Abc').length === 1 && document.getElementsByTagName('abc').length === 0 && document.getElementsByTagName('A').length === 0);
+      check('parsed xlink', () => document.querySelector('use').getAttributeNodeNS('http://www.w3.org/1999/xlink', 'href').prefix === 'xlink');
+      check('clone keeps the document', () => xml.createElement('x').cloneNode().ownerDocument === xml);
+      check('toggle with force writes nothing', () => { const d = document.createElement('div'); d.className = 'a  b'; d.classList.toggle('a', true); return d.className === 'a  b'; });
+      throws('two document elements', 'HierarchyRequestError', () => document.insertBefore(document.createElement('x'), null));
+      throws('doctype after the element', 'HierarchyRequestError', () => document.appendChild(document.implementation.createDocumentType('html', '', '')));
+      throws('uninitialized event', 'InvalidStateError', () => document.dispatchEvent(document.createEvent('Event')));
+      if (fails.length) throw Error(fails.join('\n'));
+    "#, "test").unwrap();
 }

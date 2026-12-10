@@ -1,18 +1,20 @@
 const attrName = (element, name) =>
-  element.namespaceURI === XHTML ? String(name).toLowerCase() : String(name);
-// The qualified name of an attribute in a namespace.
-const nsAttr = (element, namespace, name) =>
-  namespace && element.namespaceURI !== XHTML
-    ? (element._m.attrs
-        .keys()
-        .find(
-          key =>
-            (key === name || key.endsWith(':' + name)) &&
-            (element._spaces?.get(key) ??
-              (key === name ? null : element.lookupNamespaceURI(key.slice(0, -name.length - 1)))) ===
-              namespace
-        ) ?? name)
-    : name;
+  element.namespaceURI === XHTML && !inXML(element) ? asciiLower(String(name)) : String(name);
+// The qualified name of the attribute with this namespace and local name, or null.
+const nsKey = (element, namespace, local) => {
+  namespace ||= null;
+  local = String(local);
+  const attrs = element._m.attrs,
+    spaces = element._spaces;
+  if (!spaces) return namespace === null && attrs.has(local) ? local : null;
+  for (const key of attrs.keys())
+    if (
+      (spaces.get(key) ?? null) === namespace &&
+      (namespace === null ? key : key.slice(key.indexOf(':') + 1)) === local
+    )
+      return key;
+  return null;
+};
 const datasetOwner = Symbol(),
   datasetHandler = {
     get: (target, name) => target[datasetOwner].getAttribute('data-' + cssName(name)) ?? undefined,
@@ -119,37 +121,46 @@ class Element extends Node {
     return this._m.attrs.get(attrName(this, name)) ?? null;
   }
   getAttributeNS(namespace, name) {
-    return this.getAttribute(nsAttr(this, namespace, name));
+    const key = nsKey(this, namespace, name);
+    return key === null ? null : this._m.attrs.get(key);
   }
   hasAttribute(name) {
     return this._m.attrs.has(attrName(this, name));
   }
   hasAttributeNS(namespace, name) {
-    return this.hasAttribute(nsAttr(this, namespace, name));
+    return nsKey(this, namespace, name) !== null;
   }
   setAttribute(name, value) {
     name = attrName(this, name);
+    if (!this._m.attrs.has(name)) badAttr(name);
+    this._setAttr(name, value);
+  }
+  setAttributeNS(namespace, name, value) {
+    const [space, , local] = qualify(namespace, name, false),
+      key = nsKey(this, space, local) ?? String(name);
+    if (space === null) this._spaces?.delete(key);
+    else (this._spaces ??= new Map()).set(key, space);
+    this._setAttr(key, value);
+  }
+  // Sets the attribute with this qualified name, which the caller checked.
+  _setAttr(name, value) {
     value = String(value);
     const attrs = this._m.attrs,
       oldValue = attrs.get(name) ?? null;
-    if (oldValue === null) badAttr(name);
     if (value !== oldValue) op(4, this._id, name, value);
     (attrs === noAttrs ? (this._m.attrs = new Attrs()) : attrs).set(name, value);
     if (name === 'id' && value !== oldValue) {
       if (oldValue !== null) idDrop(oldValue, this._m);
       idAdd(value, this._m);
     }
-    if (observers.size) change({ type: 'attributes', target: this, attributeName: name, oldValue });
+    if (observers.size) attrChange(this, name, oldValue);
     if (definitions.size) attributeReaction(this, name, oldValue, value);
     if (value !== oldValue) attributeChanged(this, name, oldValue, value);
   }
-  setAttributeNS(namespace, name, value) {
-    if (namespace && this.namespaceURI !== XHTML)
-      (this._spaces ??= new Map()).set(String(name), String(namespace));
-    this.setAttribute(name, value);
-  }
   removeAttribute(name) {
-    name = attrName(this, name);
+    this._removeAttr(attrName(this, name));
+  }
+  _removeAttr(name) {
     const attrs = this._m.attrs,
       oldValue = attrs.get(name) ?? null;
     if (oldValue === null) return;
@@ -162,12 +173,14 @@ class Element extends Node {
       this._attrs.delete(name);
     }
     if (name === 'id') idDrop(oldValue, this._m);
-    if (observers.size) change({ type: 'attributes', target: this, attributeName: name, oldValue });
+    if (observers.size) attrChange(this, name, oldValue);
+    this._spaces?.delete(name);
     if (definitions.size) attributeReaction(this, name, oldValue, null);
     attributeChanged(this, name, oldValue, null);
   }
   removeAttributeNS(namespace, name) {
-    this.removeAttribute(nsAttr(this, namespace, name));
+    const key = nsKey(this, namespace, name);
+    if (key !== null) this._removeAttr(key);
   }
   toggleAttribute(name, force) {
     const present = this.hasAttribute(name);
@@ -183,14 +196,27 @@ class Element extends Node {
     name = attrName(this, name);
     return this._m.attrs.has(name) ? attrNode(this, name) : null;
   }
+  getAttributeNodeNS(namespace, name) {
+    const key = nsKey(this, namespace, name);
+    return key === null ? null : attrNode(this, key);
+  }
   setAttributeNode(attr) {
     if (!(attr instanceof Attr)) throw new TypeError('Expected an Attr');
     if (attr.ownerElement === this) return attr;
     if (attr.ownerElement)
       throw new DOMException('The attribute is on another element', 'InUseAttributeError');
-    const old = this.getAttributeNode(attr.name);
-    if (old) this.removeAttributeNode(old);
-    this.setAttribute(attr.name, attr.value);
+    const namespace = attr.namespaceURI,
+      key = nsKey(this, namespace, attr.localName),
+      old = key === null ? null : attrNode(this, key);
+    if (old) {
+      old._value = this._m.attrs.get(key);
+      old.ownerElement = null;
+      this._attrs.delete(key);
+      if (key !== attr.name) this._removeAttr(key);
+    }
+    if (namespace === null) this._spaces?.delete(attr.name);
+    else (this._spaces ??= new Map()).set(attr.name, namespace);
+    this._setAttr(attr.name, attr.value);
     attr.ownerElement = this;
     (this._attrs ??= new Map()).set(attr.name, attr);
     return old;
@@ -201,7 +227,7 @@ class Element extends Node {
   removeAttributeNode(attr) {
     if (!(attr instanceof Attr) || attr.ownerElement !== this || !this._m.attrs.has(attr.name))
       throw new DOMException('The attribute is not on this element', 'NotFoundError');
-    this.removeAttribute(attr.name);
+    this._removeAttr(attr.name);
     return attr;
   }
   get style() {
@@ -704,6 +730,32 @@ const adjacent = (element, position, node) => {
   else if (position === 'beforeend') element.append(node);
   else throw new DOMException('Invalid insertion position', 'SyntaxError');
   return node;
+};
+// The ChildNode methods are unscopable, as the DOM standard says.
+for (const Type of [Element, CharacterData, DocumentType])
+  Type.prototype[Symbol.unscopables] = {
+    __proto__: null,
+    after: true,
+    before: true,
+    remove: true,
+    replaceWith: true,
+    ...(Type === Element && { append: true, prepend: true, replaceChildren: true })
+  };
+for (const name of ['nextElementSibling', 'previousElementSibling'])
+  Object.defineProperty(
+    CharacterData.prototype,
+    name,
+    Object.getOwnPropertyDescriptor(Element.prototype, name)
+  );
+const attrChange = (element, name, oldValue) => {
+  const namespace = element._spaces?.get(name) ?? null;
+  change({
+    type: 'attributes',
+    target: element,
+    attributeName: namespace === null ? name : name.slice(name.indexOf(':') + 1),
+    attributeNamespace: namespace,
+    oldValue
+  });
 };
 const attributeReaction = (node, name, oldValue, value) => {
   const Type = definitionOf(node._m);

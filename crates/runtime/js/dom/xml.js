@@ -313,8 +313,12 @@ const parseXML = (source, type) => {
         if (attrs.length) {
           element._m.attrs = new Attrs(attrs);
           for (let i = 0; i < attrs.length; i += 2) {
-            op(4, id, attrs[i], attrs[i + 1]);
-            if (attrs[i] === 'id') idAdd(attrs[i + 1], element._m);
+            const key = attrs[i],
+              colon = key.indexOf(':');
+            op(4, id, key, attrs[i + 1]);
+            if (key === 'id') idAdd(attrs[i + 1], element._m);
+            if (colon > 0 || key === 'xmlns')
+              (element._spaces ??= new Map()).set(key, colon < 0 ? XMLNS : scope[key.slice(0, colon)]);
           }
         }
         link(element);

@@ -1,8 +1,39 @@
-const xmlName = /^[A-Za-z_:\u0080-\uffff][\w:.\u0080-\uffff-]*$/;
+// The name checks of the DOM standard. Callers check the exact rules, so `create` only checks a qualified name.
+const elementName = /^(?:[A-Za-z][^\0\t\n\f\r />]*|[:_\u0080-\u{10FFFF}][\w.:\u0080-\u{10FFFF}-]*)$/u,
+  badName = /[\0\t\n\f\r />]/;
+const asciiLower = text => {
+  const lower = text.toLowerCase();
+  return lower === text || /^[\0-\x7f]*$/.test(text) ? lower : text.replace(/[A-Z]+/g, c => c.toLowerCase());
+};
+const asciiUpper = text => {
+  const upper = text.toUpperCase();
+  return upper === text || /^[\0-\x7f]*$/.test(text) ? upper : text.replace(/[a-z]+/g, c => c.toUpperCase());
+};
+// Validate and extract of the DOM standard: [namespace, prefix, local name].
+const qualify = (namespace, name, element) => {
+  namespace = namespace == null || namespace === '' ? null : String(namespace);
+  name = String(name);
+  const colon = name.indexOf(':'),
+    prefix = colon < 0 ? null : name.slice(0, colon),
+    local = name.slice(colon + 1);
+  if (
+    (prefix !== null && (!prefix || badName.test(prefix))) ||
+    (element ? !elementName.test(local) : !local || badName.test(local) || local.includes('='))
+  )
+    throw new DOMException(`'${name}' is not a valid name`, 'InvalidCharacterError');
+  if (
+    (prefix !== null && namespace === null) ||
+    (prefix === 'xml' && namespace !== XML) ||
+    (name === 'xmlns' || prefix === 'xmlns') !== (namespace === XMLNS)
+  )
+    throw new DOMException(`'${name}' can't have the namespace ${namespace}`, 'NamespaceError');
+  return [namespace, prefix, local];
+};
 const create = (tag, text = '', from = -1) => {
   if (!names.has(tag)) {
-    if (!xmlName.test(tag) && !types[tag]) throw new DOMException('Invalid tag', 'InvalidCharacterError');
-    names.set(tag, tag[0] === '#' ? (tag === '#fragment' ? '#document-fragment' : tag) : tag.toUpperCase());
+    if (!tag || (badName.test(tag) && !types[tag]))
+      throw new DOMException('Invalid tag', 'InvalidCharacterError');
+    names.set(tag, tag[0] === '#' ? (tag === '#fragment' ? '#document-fragment' : tag) : asciiUpper(tag));
   }
   if (!pool.length) pool = host('dom.reserve', (reserve = Math.min(reserve * 2, 1024))).reverse();
   const id = pool.pop();
