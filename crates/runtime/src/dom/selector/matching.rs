@@ -20,7 +20,9 @@ fn positional(simple: &SimpleSelector) -> bool {
     | "first-of-type" | "last-of-type" | "only-of-type" | "nth-of-type" | "nth-last-of-type" => {
       true
     }
-    "not" | "is" | "where" | "-webkit-any" => parsed.iter().any(|s| s.simple.iter().any(positional)),
+    "not" | "is" | "where" | "-webkit-any" => {
+      parsed.iter().any(|s| s.simple.iter().any(positional))
+    }
     _ => false,
   }
 }
@@ -315,7 +317,10 @@ pub(super) fn reads(selector: &Selector) -> u16 {
         SimpleSelector::Class(_) => 1 << 8,
         SimpleSelector::Universal => 0,
         SimpleSelector::Pseudo(name, _, parsed, ..)
-          if matches!(name.as_str(), "scope" | "is" | "where" | "not" | "-webkit-any") =>
+          if matches!(
+            name.as_str(),
+            "scope" | "is" | "where" | "not" | "-webkit-any"
+          ) =>
         {
           parsed.iter().fold(0, |all, selector| all | reads(selector))
         }

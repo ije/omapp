@@ -818,7 +818,10 @@ mod tests {
       ("move", Some(Cursor::Move)),
       ("all-scroll", Some(Cursor::AllScroll)),
       ("url(a.png), pointer", Some(Cursor::Pointer)),
-      ("url(\"a,b.png\") 2 3, image-set(\"c.png\" 1x), grab", Some(Cursor::Grab)),
+      (
+        "url(\"a,b.png\") 2 3, image-set(\"c.png\" 1x), grab",
+        Some(Cursor::Grab),
+      ),
       ("auto", None),
     ] {
       assert_eq!(super::cursor(value), cursor, "{value}");

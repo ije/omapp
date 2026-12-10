@@ -662,7 +662,12 @@ fn auto_placement_goes_past_4096_rows() {
   assert_eq!(place(&tree, 5001)[1], 4999.);
   let mut style = columns(vec![fixed(10.)], Vec::new());
   style.axes[1].auto = vec![fixed(1.)];
-  let far = cell(node().id(2usize), AUTO, [GridLine::Line(6000), GridLine::Auto]).h(px(1.));
+  let far = cell(
+    node().id(2usize),
+    AUTO,
+    [GridLine::Line(6000), GridLine::Auto],
+  )
+  .h(px(1.));
   let tree = laid_out(grid(style).children([far]), 400.);
   assert_eq!(place(&tree, 2)[1], 5999.);
 }

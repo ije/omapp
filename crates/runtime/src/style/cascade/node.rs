@@ -1125,14 +1125,13 @@ impl NodePass<'_> {
       }
       if axes.iter().any(Option::is_some) {
         let edges = ["left", "right", "top", "bottom", "center"];
-        let [x, y] = [Prop::BACKGROUND_POSITION_X, Prop::BACKGROUND_POSITION_Y]
-          .map(|prop| {
-            let value = style.remove(prop).filter(|value| &**value != "inherit")?;
-            Some(match &*value {
-              "initial" | "unset" | "revert" | "revert-layer" => Rc::from("0%"),
-              _ => value,
-            })
-          });
+        let [x, y] = [Prop::BACKGROUND_POSITION_X, Prop::BACKGROUND_POSITION_Y].map(|prop| {
+          let value = style.remove(prop).filter(|value| &**value != "inherit")?;
+          Some(match &*value {
+            "initial" | "unset" | "revert" | "revert-layer" => Rc::from("0%"),
+            _ => value,
+          })
+        });
         let position = style.value(Prop::BACKGROUND_POSITION).cloned();
         let layers = |value: Option<&Rc<str>>| {
           value.map_or_else(Vec::new, |value| {
@@ -1202,7 +1201,11 @@ impl NodePass<'_> {
       // box draws through it.
       if let Some(args) = (style.get(Prop::CLIP))
         .and_then(|value| value.strip_prefix("rect(")?.strip_suffix(')'))
-        .filter(|_| style.position().is_some_and(|position| position.is_absolute()))
+        .filter(|_| {
+          style
+            .position()
+            .is_some_and(|position| position.is_absolute())
+        })
       {
         let parts = match args.contains(',') {
           true => crate::css::value::tokens::components(args, ','),

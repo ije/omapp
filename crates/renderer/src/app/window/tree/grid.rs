@@ -395,7 +395,8 @@ pub(super) fn placement(
     }
   };
   let (start, end) = (side(lines[0]), side(lines[1]));
-  let [first, last] = [start.0, end.0].map(|line| line.map(|line| line.clamp(0, LINES as isize - 1) as usize));
+  let [first, last] =
+    [start.0, end.0].map(|line| line.map(|line| line.clamp(0, LINES as isize - 1) as usize));
   let (line, span) = match (first, last) {
     (Some(first), Some(last)) => (Some(first.min(last)), first.abs_diff(last).max(1)),
     (Some(first), None) => (

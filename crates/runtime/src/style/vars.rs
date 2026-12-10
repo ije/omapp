@@ -433,10 +433,11 @@ pub(crate) fn resolve_style(
       while index < bytes.len() {
         let byte = bytes[index];
         if matches!(byte, b'"' | b'\'') {
-          index += 1 + bytes[index + 1..]
-            .iter()
-            .position(|&end| end == byte)
-            .map_or(bytes.len(), |end| end + 1);
+          index += 1
+            + bytes[index + 1..]
+              .iter()
+              .position(|&end| end == byte)
+              .map_or(bytes.len(), |end| end + 1);
           continue;
         }
         if !byte.is_ascii_alphabetic() && byte != b'-' {

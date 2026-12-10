@@ -69,7 +69,7 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
   // What these take is checked by their parsers, unless it is a keyword or comes later.
   let shaped = matches!(name, "clip-path" | "offset-path");
   let own = shaped
-    || matches!(name, "mask" | "mask-repeat")
+    || matches!(name, "mask" | "mask-repeat" | "background-repeat")
     || name.starts_with("offset") && name != "offset-distance";
   let ordered = ordered(name, value);
   if (own || ordered.is_some())
@@ -107,7 +107,7 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
           || Position::parse(&parts).is_some()
       }
       "offset-rotate" => shape::turn(&lower, &Lengths::new(16., 1., 1.)).is_some(),
-      "mask-repeat" => components(&lower, ',').into_iter().all(|layer| {
+      "mask-repeat" | "background-repeat" => components(&lower, ',').into_iter().all(|layer| {
         let parts = components(layer, ' ');
         let both = |part: &&str| matches!(*part, "repeat" | "no-repeat" | "space" | "round");
         match parts[..] {
@@ -191,17 +191,21 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
       "x" => ["left", "right"],
       _ => ["top", "bottom"],
     };
-    return Some(components(&lower, ',').into_iter().all(|layer| {
-      match components(layer, ' ')[..] {
-        [one] => one == "center" || edges.contains(&one) || syntax_matches("<length-percentage>", one),
+    return Some(components(&lower, ',').into_iter().all(
+      |layer| match components(layer, ' ')[..] {
+        [one] => {
+          one == "center" || edges.contains(&one) || syntax_matches("<length-percentage>", one)
+        }
         [edge, offset] => edges.contains(&edge) && syntax_matches("<length-percentage>", offset),
         _ => false,
-      }
-    }));
+      },
+    ));
   }
   // Four lengths or `auto`, with commas or without.
   if name == "clip"
-    && let Some(args) = lower.strip_prefix("rect(").and_then(|args| args.strip_suffix(')'))
+    && let Some(args) = lower
+      .strip_prefix("rect(")
+      .and_then(|args| args.strip_suffix(')'))
     && !args.contains("var(")
   {
     let parts = match args.contains(',') {
@@ -314,6 +318,594 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
       anchor::replace(&text, &mut |_| Some("1px".into()))
         .is_some_and(|text| supports(name, &text) == Some(true))
     }));
+  }
+  // Grammars that the syntax strings can't write. Each takes every valid form, as Chrome does.
+  if !lower.contains("var(")
+    && !matches!(
+      lower.as_str(),
+      "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+    )
+  {
+    let is = |syntax: &str, part: &str| syntax_matches(syntax, part);
+    fn words(value: &str) -> Vec<&str> {
+      components(value, ' ')
+    }
+    fn items(value: &str) -> Vec<&str> {
+      components(value, ',')
+    }
+    // A name that isn't a CSS-wide keyword or `default`.
+    let ident = |part: &str| {
+      let rest = part.strip_prefix('-').unwrap_or(part);
+      (rest
+        .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '-' | '\\') || !c.is_ascii())
+        && part
+          .chars()
+          .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '\\') || !c.is_ascii()))
+        && !matches!(
+          part,
+          "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "default"
+        )
+    };
+    let string = |part: &str| {
+      part.len() >= 2
+        && (part.starts_with('"') && part.ends_with('"')
+          || part.starts_with('\'') && part.ends_with('\''))
+    };
+    let lp = |part: &str| is("<length-percentage>", part);
+    let size = |part: &str| is("<non-negative-length-percentage>", part);
+    let edges = ["left", "right", "top", "bottom", "center"];
+    // `<position>`, and for `<bg-position>` also the forms with three parts.
+    let position = |parts: &[&str], three: bool| match parts.len() {
+      3 if three => {
+        let mut groups: Vec<Vec<&str>> = Vec::new();
+        for &part in parts {
+          match groups.last_mut() {
+            _ if edges.contains(&part) => groups.push(vec![part]),
+            Some(group) if group.len() == 1 => group.push(part),
+            _ => return false,
+          }
+        }
+        let horizontal = |group: &[&str]| matches!(group[0], "left" | "right");
+        groups.len() == 2 && {
+          let mut four = Vec::new();
+          for (at, group) in groups.iter().enumerate() {
+            match group[..] {
+              ["center"] => four.extend([
+                if horizontal(&groups[1 - at]) {
+                  "top"
+                } else {
+                  "left"
+                },
+                "50%",
+              ]),
+              [edge] => four.extend([edge, "0%"]),
+              _ => four.extend_from_slice(group),
+            }
+          }
+          Position::parse(&four).is_some()
+        }
+      }
+      _ => Position::parse(parts).is_some(),
+    };
+    // A track size of a grid, which takes `fr` when `flexible`.
+    let breadth = |part: &str, flexible: bool| {
+      matches!(part, "auto" | "min-content" | "max-content")
+        || size(part)
+        || flexible
+          && part
+            .strip_suffix("fr")
+            .is_some_and(|number| number.parse::<f64>().is_ok_and(|n| n >= 0.))
+    };
+    let track = |part: &str| {
+      breadth(part, true)
+        || match part.strip_suffix(')').and_then(|part| part.split_once('(')) {
+          Some(("minmax", args)) => matches!(
+            items(args)[..],
+            [min, max] if breadth(min, false) && breadth(max, true)
+          ),
+          Some(("fit-content", arg)) => size(arg.trim()),
+          _ => false,
+        }
+    };
+    let names = |part: &str| {
+      part
+        .strip_prefix('[')
+        .and_then(|part| part.strip_suffix(']'))
+        .is_some_and(|names| {
+          names
+            .split_ascii_whitespace()
+            .all(|name| ident(name) && name != "span" && name != "auto")
+        })
+    };
+    // Tracks with names between them, and no two name lists in a row.
+    let tracks = |parts: &[&str], repeat: bool| {
+      let (mut named, mut count, mut automatic) = (false, 0, false);
+      for &part in parts {
+        if names(part) {
+          if named {
+            return false;
+          }
+          named = true;
+          continue;
+        }
+        named = false;
+        count += 1;
+        let Some(args) = part
+          .strip_prefix("repeat(")
+          .and_then(|part| part.strip_suffix(')'))
+        else {
+          if !track(part) {
+            return false;
+          }
+          continue;
+        };
+        let Some((times, body)) = args.split_once(',') else {
+          return false;
+        };
+        let times = times.trim();
+        let auto = matches!(times, "auto-fill" | "auto-fit");
+        if repeat
+          || auto && std::mem::replace(&mut automatic, true)
+          || !auto && !times.parse::<u32>().is_ok_and(|times| times > 0)
+        {
+          return false;
+        }
+        let body = words(body);
+        let (mut named, mut inner) = (false, 0);
+        // Repeats to fill the room take only tracks with a fixed size.
+        let fixed = |part: &str| {
+          !auto
+            || size(part)
+            || part
+              .strip_prefix("minmax(")
+              .and_then(|args| args.strip_suffix(')'))
+              .is_some_and(|args| items(args).iter().any(|part| size(part)))
+        };
+        for part in &body {
+          if names(part) {
+            if named {
+              return false;
+            }
+            named = true;
+          } else if track(part) && fixed(part) {
+            (named, inner) = (false, inner + 1);
+          } else {
+            return false;
+          }
+        }
+        if inner == 0 {
+          return false;
+        }
+      }
+      count > 0
+    };
+    // A grid line: `auto`, a name, or an integer and a name, with `span` before them in any order.
+    let line = |value: &str| {
+      let parts = words(value);
+      let integer = |part: &str| {
+        part
+          .parse::<i32>()
+          .map_or_else(|_| is("<integer>", part), |n| n != 0)
+      };
+      let span = parts.contains(&"span");
+      let (mut numbers, mut idents) = (0, 0);
+      if parts[..] == ["auto"] {
+        return true;
+      }
+      for part in &parts {
+        match *part {
+          "span" => {}
+          part if integer(part) && !(span && part.starts_with('-')) => numbers += 1,
+          part if ident(part) && part != "auto" => idents += 1,
+          _ => return false,
+        }
+      }
+      let spans = parts.iter().filter(|part| **part == "span").count();
+      match parts[..] {
+        _ if spans > 1 || numbers > 1 || idents > 1 => false,
+        // `span` comes first or last.
+        _ if span && parts[0] != "span" && parts[parts.len() - 1] != "span" => false,
+        _ => numbers + idents > 0,
+      }
+    };
+    let checked = match name {
+      "all" => Some(false),
+      "aspect-ratio" => {
+        let spaced = lower.replace('/', " / ");
+        let mut parts = words(&spaced);
+        if parts.first() == Some(&"auto") {
+          parts.remove(0);
+        } else if parts.last() == Some(&"auto") {
+          parts.pop();
+        }
+        let number = |part: &str| is("<non-negative-number>", part);
+        Some(match parts[..] {
+          [] => lower == "auto",
+          [one] => number(one),
+          [a, "/", b] => number(a) && number(b),
+          _ => false,
+        })
+      }
+      "rotate" => {
+        let parts = words(&lower);
+        let angle = |part: &str| is("<angle>", part);
+        let axis = |part: &str| matches!(part, "x" | "y" | "z");
+        Some(match parts[..] {
+          ["none"] => true,
+          [one] => angle(one),
+          [a, b] => axis(a) && angle(b) || angle(a) && axis(b),
+          [a, b, c, d] => {
+            angle(a) && [b, c, d].iter().all(|part| is("<number>", part))
+              || angle(d) && [a, b, c].iter().all(|part| is("<number>", part))
+          }
+          _ => false,
+        })
+      }
+      "scale" => Some(is("none|[<number>|<percentage>]{1,3}", &lower)),
+      "translate" => Some(match words(&lower)[..] {
+        ["none"] => true,
+        [x] => lp(x),
+        [x, y] => lp(x) && lp(y),
+        [x, y, z] => lp(x) && lp(y) && is("<length>", z),
+        _ => false,
+      }),
+      "box-shadow" | "text-shadow" if lower != "none" => {
+        let boxed = name == "box-shadow";
+        Some(items(&lower).iter().all(|shadow| {
+          let (mut lengths, mut ended, mut colors, mut inset) = (Vec::new(), false, 0, 0);
+          for part in words(shadow) {
+            if is("<length>", part) {
+              if ended {
+                return false;
+              }
+              lengths.push(part);
+            } else {
+              ended |= !lengths.is_empty();
+              if part == "inset" && boxed {
+                inset += 1;
+              } else if is("<color>", part) {
+                colors += 1;
+              } else {
+                return false;
+              }
+            }
+          }
+          (2..=if boxed { 4 } else { 3 }).contains(&lengths.len())
+            && lengths.get(2).is_none_or(|blur| !blur.starts_with('-'))
+            && colors <= 1
+            && inset <= 1
+        }))
+      }
+      "font-family" => Some(
+        !lower.ends_with(',')
+          && items(&lower).iter().all(|family| {
+            let parts = words(family);
+            match parts[..] {
+              [one] if string(one) => true,
+              _ => parts.iter().all(|part| ident(part)),
+            }
+          }),
+      ),
+      "transition" => {
+        let list = items(&lower);
+        Some(list.iter().all(|item| {
+          let (mut times, mut easings, mut properties, mut behaviors) = (0, 0, 0, 0);
+          for part in words(item) {
+            if crate::css::value::easing::time(part).is_some() {
+              times += 1;
+            } else if crate::css::value::easing::timing_function(part) {
+              easings += 1;
+            } else if matches!(part, "normal" | "allow-discrete") {
+              behaviors += 1;
+            } else if ident(part) && (part != "none" || list.len() == 1) {
+              properties += 1;
+            } else {
+              return false;
+            }
+          }
+          times <= 2 && easings <= 1 && properties <= 1 && behaviors <= 1
+        }))
+      }
+      "transition-property" => {
+        let list = items(&lower);
+        Some(
+          lower == "none"
+            || list
+              .iter()
+              .all(|part| ident(part) && *part != "none" && !part.contains(' ')),
+        )
+      }
+      "will-change" => Some(
+        lower == "auto"
+          || items(&lower)
+            .iter()
+            .all(|part| ident(part) && !matches!(*part, "will-change" | "none" | "all" | "auto")),
+      ),
+      "grid-template-columns" | "grid-template-rows" => {
+        let parts = words(&lower);
+        Some(match parts[..] {
+          ["none"] => true,
+          ["subgrid", ref rest @ ..] => rest.iter().all(|part| {
+            names(part)
+              || part
+                .strip_prefix("repeat(")
+                .and_then(|part| part.strip_suffix(')'))
+                .and_then(|args| args.split_once(','))
+                .is_some_and(|(times, body)| {
+                  (matches!(times.trim(), "auto-fill")
+                    || times.trim().parse::<u32>().is_ok_and(|n| n > 0))
+                    && words(body).iter().all(|part| names(part))
+                })
+          }),
+          _ => tracks(&parts, false),
+        })
+      }
+      "grid-auto-columns" | "grid-auto-rows" => Some(words(&lower).iter().all(|part| track(part))),
+      "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" => {
+        Some(line(&lower))
+      }
+      "grid-row" | "grid-column" | "grid-area" => {
+        let lines = components(&lower, '/');
+        Some(
+          lines.len() <= if name == "grid-area" { 4 } else { 2 }
+            && lines.iter().all(|value| line(value)),
+        )
+      }
+      "grid-template-areas" if lower != "none" => {
+        let rows: Option<Vec<Vec<String>>> = words(value.trim())
+          .iter()
+          .map(|row| {
+            string(row).then(|| {
+              let mut cells = Vec::new();
+              let mut last_dot = false;
+              for word in row[1..row.len() - 1].split_ascii_whitespace() {
+                // A run of dots, also next to each other, is one empty cell.
+                let mut rest = word;
+                while !rest.is_empty() {
+                  let dots = rest.len() - rest.trim_start_matches('.').len();
+                  if dots > 0 {
+                    if !last_dot || rest.len() != word.len() {
+                      cells.push(".".to_owned());
+                    }
+                    last_dot = true;
+                    rest = &rest[dots..];
+                  } else {
+                    let end = rest.find('.').unwrap_or(rest.len());
+                    cells.push(rest[..end].to_owned());
+                    last_dot = false;
+                    rest = &rest[end..];
+                  }
+                }
+                last_dot = false;
+              }
+              cells
+            })
+          })
+          .collect();
+        Some(rows.is_some_and(|rows| {
+          let width = rows.first().map_or(0, Vec::len);
+          width > 0
+            && rows.iter().all(|row| row.len() == width)
+            && rows
+              .iter()
+              .flatten()
+              .filter(|cell| *cell != ".")
+              .all(|area| {
+                // The cells of each area make a rectangle.
+                let at: Vec<(usize, usize)> = (rows.iter().enumerate())
+                  .flat_map(|(y, row)| {
+                    (row.iter().enumerate())
+                      .filter(|(_, cell)| *cell == area)
+                      .map(move |(x, _)| (x, y))
+                  })
+                  .collect();
+                let [x0, x1, y0, y1] = [
+                  at.iter().map(|at| at.0).min().unwrap_or(0),
+                  at.iter().map(|at| at.0).max().unwrap_or(0),
+                  at.iter().map(|at| at.1).min().unwrap_or(0),
+                  at.iter().map(|at| at.1).max().unwrap_or(0),
+                ];
+                (x1 - x0 + 1) * (y1 - y0 + 1) == at.len()
+              })
+        }))
+      }
+      "border-radius" => {
+        let sides = components(&lower, '/');
+        Some(
+          (1..=2).contains(&sides.len())
+            && sides.iter().all(|side| {
+              let parts = words(side);
+              (1..=4).contains(&parts.len()) && parts.iter().all(|part| size(part))
+            }),
+        )
+      }
+      "background-size" | "mask-size" => {
+        Some(items(&lower).iter().all(|layer| match words(layer)[..] {
+          ["cover" | "contain"] => true,
+          [one] => one == "auto" || size(one),
+          [a, b] => [a, b].iter().all(|part| *part == "auto" || size(part)),
+          _ => false,
+        }))
+      }
+      "background-position" | "mask-position" => Some(
+        items(&lower)
+          .iter()
+          .all(|layer| position(&words(layer), true)),
+      ),
+      "object-position" | "perspective-origin" => Some(position(&words(&lower), false)),
+      "transform-origin" => {
+        let parts = words(&lower);
+        let (xy, z) = match parts.len() {
+          3 => (&parts[..2], Some(parts[2])),
+          _ => (&parts[..], None),
+        };
+        Some(
+          z.is_none_or(|z| is("<length>", z))
+            && match xy[..] {
+              [one] => edges.contains(&one) || lp(one),
+              [a, b] => Position::parse(&[a, b]).is_some(),
+              _ => false,
+            },
+        )
+      }
+      "font-feature-settings" | "font-variation-settings" if lower != "normal" => {
+        let numbered = name == "font-variation-settings";
+        Some(items(value.trim()).iter().all(|setting| {
+          let parts = words(setting);
+          let tag = |part: &str| string(part) && part.len() == 6 && part.is_ascii();
+          match parts[..] {
+            [one] => !numbered && tag(one),
+            [one, value] if numbered => tag(one) && is("<number>", value),
+            [one, value] => {
+              tag(one)
+                && (matches!(value.to_ascii_lowercase().as_str(), "on" | "off")
+                  || is("<integer>", value))
+            }
+            _ => false,
+          }
+        }))
+      }
+      "quotes" => {
+        let parts = words(value.trim());
+        Some(
+          matches!(lower.as_str(), "none" | "auto")
+            || parts.len().is_multiple_of(2) && parts.iter().all(|part| string(part)),
+        )
+      }
+      "counter-increment" | "counter-reset" | "counter-set" if lower != "none" => {
+        let parts = words(&lower);
+        let mut named = false;
+        Some(parts.iter().all(|part| {
+          if ident(part) && *part != "none" {
+            named = true;
+            true
+          } else {
+            std::mem::take(&mut named) && is("<integer>", part)
+          }
+        }))
+      }
+      "cursor" => {
+        let list = items(&lower);
+        let (keyword, images) = list.split_last().unwrap_or((&"", &[]));
+        Some(
+          CURSORS.split(' ').any(|cursor| cursor == *keyword)
+            && images.iter().all(|image| match words(image)[..] {
+              [image] | [image, _, _] if !is("<image>", image) => false,
+              [_] => true,
+              [_, x, y] => is("<number>", x) && is("<number>", y),
+              _ => false,
+            }),
+        )
+      }
+      "stroke-dasharray" if lower != "none" => Some(items(&lower).iter().all(|item| {
+        words(item)
+          .iter()
+          .all(|part| size(part) || is("<non-negative-number>", part))
+      })),
+      "fill" | "stroke" => Some(match words(&lower)[..] {
+        ["none" | "context-fill" | "context-stroke"] => true,
+        [one] => is("<color>", one) || one.starts_with("url("),
+        [url, fallback] => {
+          url.starts_with("url(") && (fallback == "none" || is("<color>", fallback))
+        }
+        _ => false,
+      }),
+      "columns" => {
+        let parts = words(&lower);
+        let lengths = parts
+          .iter()
+          .filter(|part| is("<non-negative-length>", part))
+          .count();
+        let counts = parts
+          .iter()
+          .filter(|part| is("<integer>", part) && !part.starts_with('-') && **part != "0")
+          .count();
+        let autos = parts.iter().filter(|part| **part == "auto").count();
+        Some(
+          (1..=2).contains(&parts.len())
+            && lengths <= 1
+            && counts <= 1
+            && lengths + counts + autos == parts.len(),
+        )
+      }
+      "container" => {
+        let parts = components(&lower, '/');
+        let types = |kind: &str| matches!(kind.trim(), "normal" | "size" | "inline-size");
+        Some(match parts[..] {
+          _ if lower.starts_with('/') => false,
+          [names, ref kind @ ..] => {
+            (names.trim() == "none"
+              || words(names)
+                .iter()
+                .all(|name| ident(name) && !matches!(*name, "none" | "and" | "or" | "not")))
+              && kind.iter().all(|kind| types(kind))
+          }
+          _ => false,
+        })
+      }
+      "text-decoration" => {
+        let (mut lines, mut none, mut styles, mut colors, mut widths) = (Vec::new(), 0, 0, 0, 0);
+        for part in words(&lower) {
+          match part {
+            "none" => none += 1,
+            "underline" | "overline" | "line-through" | "blink" | "spelling-error"
+            | "grammar-error" => {
+              if lines.contains(&part) {
+                return Some(false);
+              }
+              lines.push(part);
+            }
+            "solid" | "double" | "dotted" | "dashed" | "wavy" => styles += 1,
+            "auto" | "from-font" => widths += 1,
+            _ if lp(part) => widths += 1,
+            _ if is("<color>", part) => colors += 1,
+            _ => return Some(false),
+          }
+        }
+        Some(
+          none + usize::from(!lines.is_empty()) <= 1 && styles <= 1 && colors <= 1 && widths <= 1,
+        )
+      }
+      "text-box-edge" | "text-box" => {
+        let mut parts = words(&lower);
+        let trim = match name {
+          "text-box" => parts
+            .iter()
+            .position(|part| matches!(*part, "none" | "trim-start" | "trim-end" | "trim-both"))
+            .map(|at| parts.remove(at)),
+          _ => None,
+        };
+        Some(match parts[..] {
+          [] => trim.is_some(),
+          ["normal"] => name == "text-box" && trim.is_none(),
+          ["auto" | "text"] => true,
+          [over, under] => {
+            matches!(over, "text" | "cap" | "ex") && matches!(under, "text" | "alphabetic")
+          }
+          _ => false,
+        })
+      }
+      "list-style" => {
+        let (mut positions, mut images, mut types, mut nones) = (0, 0, 0, 0);
+        for part in words(&lower) {
+          match part {
+            "none" => nones += 1,
+            "inside" | "outside" if positions == 0 => positions += 1,
+            _ if is("<image>", part) => images += 1,
+            _ if string(part) || ident(part) || part.starts_with("symbols(") => types += 1,
+            _ => return Some(false),
+          }
+        }
+        Some(positions <= 1 && images <= 1 && types <= 1 && images + types + nones <= 2)
+      }
+      "list-style-type" => {
+        Some(string(value.trim()) || ident(&lower) || lower.starts_with("symbols("))
+      }
+      _ => None,
+    };
+    if let Some(valid) = checked {
+      return Some(valid);
+    }
   }
   let grammar = grammar(name)?;
   // Like Chrome, a border, outline or column rule takes no negative width, and its width, style and color
@@ -486,6 +1078,8 @@ fn display(value: &str) -> Option<&'static str> {
     _ => return None,
   })
 }
+
+const CURSORS: &str = "auto default none context-menu help pointer progress wait cell crosshair text vertical-text alias copy move no-drop not-allowed grab grabbing e-resize n-resize ne-resize nw-resize s-resize se-resize sw-resize w-resize ew-resize ns-resize nesw-resize nwse-resize col-resize row-resize all-scroll zoom-in zoom-out -webkit-grab -webkit-grabbing -webkit-zoom-in -webkit-zoom-out";
 
 // Keep sorted.
 const INITIAL: &[(&str, &str)] = &[
