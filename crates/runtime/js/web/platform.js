@@ -260,6 +260,93 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     Object.defineProperty(navigator, 'userAgentData', { value: data, enumerable: true });
     globalThis.NavigatorUAData = NavigatorUAData;
     Object.defineProperty(globalThis, 'crossOriginIsolated', { value: false, enumerable: true, configurable: true });
+    // The page has the clipboard without a prompt, and no API for the other names.
+    const granted = new Set(['clipboard-read', 'clipboard-write', 'storage-access']);
+    const known = new Set([...granted, 'accelerometer', 'ambient-light-sensor', 'background-fetch', 'background-sync', 'bluetooth', 'camera', 'captured-surface-control', 'display-capture', 'geolocation', 'gyroscope', 'idle-detection', 'keyboard-lock', 'local-fonts', 'magnetometer', 'microphone', 'midi', 'nfc', 'notifications', 'payment-handler', 'periodic-background-sync', 'persistent-storage', 'pointer-lock', 'push', 'screen-wake-lock', 'speaker-selection', 'system-wake-lock', 'window-management']);
+    class PermissionStatus extends EventTarget {
+      #name; #state; onchange = null;
+      constructor(key, name) { if (key !== illegal) throw new TypeError('Illegal constructor'); super(); this.#name = name; this.#state = granted.has(name) ? 'granted' : 'denied'; }
+      get name() { return this.#name; }
+      get state() { return this.#state; }
+    }
+    class Permissions {
+      constructor(key) { if (key !== illegal) throw new TypeError('Illegal constructor'); }
+      query(descriptor) {
+        const name = descriptor?.name;
+        if (!known.has(name)) return Promise.reject(new TypeError(`The provided value '${name}' is not a valid enum value of type PermissionName.`));
+        return Promise.resolve(new PermissionStatus(illegal, name));
+      }
+    }
+    // Locks of this page. Other pages and workers have their own.
+    const locks = new Map();
+    let clientId;
+    const blocked = (state, mode) => state.held.length > 0 && (mode === 'exclusive' || state.held.some(request => request.mode === 'exclusive'));
+    const grant = (state, request) => {
+      request.signal?.removeEventListener('abort', request.abort);
+      state.held.push(request);
+      const done = Promise.resolve(new Lock(illegal, request.name, request.mode)).then(request.callback);
+      const release = () => {
+        const at = state.held.indexOf(request);
+        if (at >= 0) { state.held.splice(at, 1); next(state); }
+      };
+      done.then(release, release);
+      done.then(request.resolve, request.reject);
+    };
+    const next = state => {
+      while (state.pending.length && !blocked(state, state.pending[0].mode)) grant(state, state.pending.shift());
+      if (!state.held.length && !state.pending.length) locks.delete(state.name);
+    };
+    class Lock {
+      #name; #mode;
+      constructor(key, name, mode) { if (key !== illegal) throw new TypeError('Illegal constructor'); this.#name = name; this.#mode = mode; }
+      get name() { return this.#name; }
+      get mode() { return this.#mode; }
+    }
+    class LockManager {
+      constructor(key) { if (key !== illegal) throw new TypeError('Illegal constructor'); }
+      request(name, options, callback) {
+        if (typeof options === 'function') [options, callback] = [{}, options];
+        return new Promise((resolve, reject) => {
+          name = String(name);
+          const { mode = 'exclusive', ifAvailable = false, steal = false, signal } = options ?? {};
+          if (typeof callback !== 'function') throw new TypeError('The callback is not a function');
+          if (mode !== 'exclusive' && mode !== 'shared') throw new TypeError(`The provided value '${mode}' is not a valid enum value of type LockMode.`);
+          if (name.startsWith('-')) throw new DOMException('Names starting with "-" are reserved', 'NotSupportedError');
+          if (steal && (ifAvailable || mode !== 'exclusive')) throw new DOMException('steal needs an exclusive lock without ifAvailable', 'NotSupportedError');
+          if (signal && (steal || ifAvailable)) throw new DOMException('signal cannot be used with steal or ifAvailable', 'NotSupportedError');
+          signal?.throwIfAborted();
+          let state = locks.get(name);
+          if (!state) locks.set(name, (state = { name, held: [], pending: [] }));
+          const request = { name, mode, callback, signal, resolve, reject, abort: null };
+          if (steal) {
+            for (const held of state.held.splice(0)) held.reject(new DOMException('The lock was stolen', 'AbortError'));
+            grant(state, request);
+          } else if (ifAvailable && (state.pending.length || blocked(state, mode))) {
+            resolve(Promise.resolve(null).then(callback));
+            next(state);
+          } else {
+            if (signal) signal.addEventListener('abort', (request.abort = () => {
+              const at = state.pending.indexOf(request);
+              if (at < 0) return;
+              state.pending.splice(at, 1); reject(signal.reason); next(state);
+            }), { once: true });
+            state.pending.push(request);
+            next(state);
+          }
+        });
+      }
+      query() {
+        const held = [], pending = [];
+        clientId ??= crypto.randomUUID();
+        for (const state of locks.values()) {
+          for (const { name, mode } of state.held) held.push({ name, mode, clientId });
+          for (const { name, mode } of state.pending) pending.push({ name, mode, clientId });
+        }
+        return Promise.resolve({ held, pending });
+      }
+    }
+    for (const [name, value] of [['permissions', new Permissions(illegal)], ['locks', new LockManager(illegal)]]) Object.defineProperty(navigator, name, { value, enumerable: true, configurable: true });
+    Object.assign(globalThis, { PermissionStatus, Permissions, Lock, LockManager });
   }
   Object.defineProperty(navigator, 'platform', { value: clock.platform, enumerable: true });
 };
