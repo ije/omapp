@@ -243,10 +243,11 @@ impl Nodes {
       last.1 = self.latest;
       return;
     }
+    // Drop only the older half, so a reader that is some changes behind reads the log and not all nodes.
     if self.log.len() == 4096 {
       renderer::count!(LogOverflows);
-      self.log.clear();
-      self.logged = self.latest;
+      self.log.drain(..2048);
+      self.logged = self.log[0].1;
     }
     self.log.push((id as u32, self.latest));
   }
@@ -707,6 +708,31 @@ mod tests {
         .iter()
         .all(|revision| !all.contains(revision))
     );
+  }
+
+  #[test]
+  fn a_full_change_log_keeps_the_newer_half_for_readers_close_behind() {
+    let mut doc = Document::parse("<p>a</p><p>b</p><p>c</p>");
+    let far = doc.nodes.latest();
+    for step in 0..4000u32 {
+      doc.nodes.edit(1 + step as usize % 2).unwrap().state = step;
+    }
+    let near = doc.nodes.latest();
+    for step in 0..200 {
+      doc.nodes.edit([3, 5][step % 2]).unwrap().state = 0;
+    }
+    assert!(
+      near >= doc.nodes.logged,
+      "the reader must not scan all nodes"
+    );
+    let mut changed: Vec<usize> = doc.nodes.changed_since(near).collect();
+    changed.sort_unstable();
+    changed.dedup();
+    assert_eq!(changed, [3, 5]);
+    let mut changed: Vec<usize> = doc.nodes.changed_since(far).collect();
+    changed.sort_unstable();
+    changed.dedup();
+    assert_eq!(changed, [1, 2, 3, 5]);
   }
 
   #[test]
