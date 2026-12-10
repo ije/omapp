@@ -63,7 +63,8 @@ fn validate(args: &Value) -> Result<()> {
       "Window size limits must be between 0 and 16384"
     ),
     "fullscreen" | "resizable" | "minimizable" | "maximizable" | "closable" | "movable"
-    | "shadow" | "contentProtection" | "focusable" | "edited" => {
+    | "shadow" | "contentProtection" | "focusable" | "edited" | "enabled" | "fullScreenable"
+    | "missionControl" | "windowsMenu" => {
       ensure!(args[2].is_boolean(), "Expected a boolean")
     }
     "alwaysOnTop" => ensure!(
@@ -180,6 +181,10 @@ fn native_action(action: &str) -> bool {
       | "contentProtection"
       | "focusable"
       | "edited"
+      | "enabled"
+      | "fullScreenable"
+      | "missionControl"
+      | "windowsMenu"
       | "aspectRatio"
       | "parent"
       | "input"

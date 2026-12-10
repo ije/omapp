@@ -648,6 +648,10 @@ impl Main {
       "contentProtection" => WindowChange::ContentProtection(on),
       "focusable" => WindowChange::Focusable(on),
       "edited" => WindowChange::Edited(on),
+      "enabled" => WindowChange::Enabled(on),
+      "fullScreenable" => WindowChange::FullScreenable(on),
+      "missionControl" => WindowChange::HiddenInMissionControl(on),
+      "windowsMenu" => WindowChange::ExcludedFromWindowsMenu(on),
       "aspectRatio" => WindowChange::AspectRatio(number(2).0, size(number(3), number(4))),
       "parent" => {
         // Windows start on their own threads, so the parent can arrive after its child.

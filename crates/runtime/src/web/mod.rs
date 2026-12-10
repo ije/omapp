@@ -1140,6 +1140,12 @@ impl State {
         }
         Ok(json!(&*user_agent(window)))
       }
+      // A CSS color as `#RRGGBB`, without its alpha.
+      "color" => Ok(
+        (args[0].as_str())
+          .and_then(crate::css::value::color::color)
+          .map_or(Value::Null, |(rgb, _)| json!(format!("#{rgb:06X}"))),
+      ),
       "cpus" => Ok(
         std::thread::available_parallelism()
           .map_or(1, |count| count.get())

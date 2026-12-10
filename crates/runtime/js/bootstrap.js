@@ -821,6 +821,10 @@
     set zoomLevel(level) { this.setZoomLevel(level); }
     openDevTools() { call('window', 'devtools', this.#page().win); }
     toggleDevTools() { this.openDevTools(); }
+    isDevToolsFocused() { return false; }
+    inspectElement() { this.openDevTools(); }
+    inspectServiceWorker() {}
+    inspectSharedWorker() {}
     focus() { BrowserWindow.fromId(this.#page().win).focus(); }
     getURL() { return pages.get(this).url; }
     getTitle() { return pages.get(this).title; }
@@ -1020,7 +1024,8 @@
   const warned = new Set();
   let titleBar;
   const windowOptions = new Set(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'x', 'y', 'useContentSize', 'center', 'resizable', 'movable', 'minimizable', 'maximizable', 'closable', 'alwaysOnTop', 'fullscreen', 'show', 'frame', 'transparent', 'hasShadow', 'focusable', 'modal', 'skipTaskbar', 'title', 'opacity', 'parent', 'vibrancy', 'visualEffectState', 'titleBarStyle', 'backgroundColor', 'trafficLightPosition']);
-  const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners']);
+  const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners', 'fullscreenable', 'kiosk', 'hiddenInMissionControl']);
+  const unsupportedViews = () => Error('BrowserView is not supported. Use WebContentsView');
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
   // A parent destroys or keeps its children natively, so they leave it before it closes.
   const orphan = win => { for (const child of win.getChildWindows()) { states.get(child).parent = 0; call('window', 'parent', child.id, null); } };
@@ -1045,6 +1050,7 @@
     constructor(options = {}) {
       super();
       if (!ready) throw Error('Call app.whenReady() before creating a window');
+      const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier } = options;
       options = { ...options, title: String(options.title ?? name) };
       const { preload, ...preferences } = options.webPreferences ?? {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
@@ -1074,9 +1080,13 @@
         title: options.title, min: [options.minWidth ?? 0, options.minHeight ?? 0], max: [options.maxWidth ?? 0, options.maxHeight ?? 0], alwaysOnTop: options.alwaysOnTop === true,
         resizable: options.resizable !== false, movable: options.movable !== false, minimizable: options.minimizable !== false, maximizable: options.maximizable !== false, closable: options.closable !== false, native: null, closing: false,
         opacity: options.opacity ?? 1, sized: 0, shadow: options.hasShadow !== false, focusable: options.focusable !== false, contentProtection: false, workspaces: false, attention: -1,
-        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect, webviewTag: preferences.webviewTag === true });
+        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect, webviewTag: preferences.webviewTag === true,
+        preferences: { ...browsers.safe, javascript: true, ...preferences }, enabled: true, fullScreenable: true, missionControl: false, windowsMenu: false, kiosk: false, simple: false, tabbing: tabbingIdentifier, view: browsers.contentView(this, options) });
       windows.set(this.id, this);
-      Object.defineProperty(this, 'contentView', { value: browsers.contentView(this, options), enumerable: true });
+      Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });
+      if (fullscreenable === false) this.setFullScreenable(false);
+      if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
+      if (kiosk) this.setKiosk(true);
       this.webContents._listen();
       app.emit('web-contents-created', event(), this.webContents);
       app.emit('browser-window-created', event(), this);
@@ -1095,7 +1105,7 @@
     setAutoHideMenuBar() { state(this); }
     isMenuBarAutoHide() { state(this); return false; }
     setMenuBarVisibility() { state(this); }
-    isMenuBarVisible() { state(this); return false; }
+    isMenuBarVisible() { state(this); return info.platform === 'darwin'; }
     setDocumentEdited(edited) { this.#flag('edited', edited); }
     isDocumentEdited() { return !!state(this).edited; }
     setRepresentedFilename(file) { state(this).represented = String(file); }
@@ -1213,6 +1223,72 @@
     getParentWindow() { return windows.get(state(this).parent) ?? null; }
     getChildWindows() { state(this); return [...windows.values()].filter(win => states.get(win).parent === this.id); }
     isModal() { return state(this).modal; }
+    setKiosk(flag) { state(this).kiosk = !!flag; this.setFullScreen(flag); }
+    isKiosk() { return state(this).kiosk; }
+    // The simple form has no own Space in Electron. Here it is the native full screen.
+    setSimpleFullScreen(flag) { state(this).simple = !!flag; this.setFullScreen(flag); }
+    isSimpleFullScreen() { return state(this).simple; }
+    setEnabled(enable) { this.#flag('enabled', enable); }
+    isEnabled() { return state(this).enabled; }
+    setFullScreenable(fullscreenable) { this.#flag('fullScreenable', fullscreenable); }
+    isFullScreenable() { return state(this).fullScreenable; }
+    setHiddenInMissionControl(hidden) { this.#flag('missionControl', hidden); }
+    isHiddenInMissionControl() { return state(this).missionControl; }
+    getBackgroundColor() { const windowState = state(this); return windowState.background === undefined ? windowState.transparent ? '#000000' : '#FFFFFF' : call('web.color', windowState.background) ?? '#FFFFFF'; }
+    getContentView() { return this.contentView; }
+    setContentView(view) { const windowState = state(this); if (view === windowState.view) return; browsers.replaceContentView(this, windowState.view, view); windowState.view = view; }
+    capturePage(rect) { return this.webContents.capturePage(rect); }
+    getMediaSourceId() { state(this); return `window:${this.id}:0`; }
+    isTabletMode() { state(this); return false; }
+    setThumbarButtons() { state(this); return false; }
+    setBackgroundMaterial() { state(this); }
+    setShape() { state(this); }
+    setTouchBar() { state(this); }
+    previewFile() { state(this); }
+    closeFilePreview() { state(this); }
+    addTabbedWindow() { state(this); }
+    selectNextTab() { state(this); }
+    selectPreviousTab() { state(this); }
+    showAllTabs() { state(this); }
+    mergeAllWindows() { state(this); }
+    moveTabToNewWindow() { state(this); }
+    toggleTabBar() { state(this); }
+    getBrowserView() { state(this); return null; }
+    getBrowserViews() { state(this); return []; }
+    setBrowserView(view) { state(this); if (view != null) throw unsupportedViews(); }
+    addBrowserView() { throw unsupportedViews(); }
+    removeBrowserView() { throw unsupportedViews(); }
+    setTopBrowserView() { throw unsupportedViews(); }
+    getURL() { return this.webContents.getURL(); }
+    send(channel, ...args) { this.webContents.send(channel, ...args); }
+    openDevTools(options) { this.webContents.openDevTools(options); }
+    closeDevTools() { this.webContents.closeDevTools(); }
+    toggleDevTools() { this.webContents.toggleDevTools(); }
+    isDevToolsOpened() { return this.webContents.isDevToolsOpened(); }
+    isDevToolsFocused() { return this.webContents.isDevToolsFocused(); }
+    get devToolsWebContents() { return this.webContents.devToolsWebContents; }
+    inspectElement(x, y) { this.webContents.inspectElement(x, y); }
+    inspectServiceWorker() { this.webContents.inspectServiceWorker(); }
+    inspectSharedWorker() { this.webContents.inspectSharedWorker(); }
+    setBackgroundThrottling(allowed) { this.webContents.setBackgroundThrottling(allowed); }
+    getBackgroundThrottling() { return this.webContents.getBackgroundThrottling(); }
+    focusOnWebView() { this.webContents.focus(); }
+    blurWebView() { state(this); }
+    showDefinitionForSelection() { state(this); }
+    get tabbingIdentifier() { return state(this).tabbing; }
+    get accessibleTitle() { const windowState = state(this); return windowState.accessibleTitle ?? windowState.title; }
+    set accessibleTitle(title) { state(this).accessibleTitle = String(title); }
+    get excludedFromShownWindowsMenu() { return state(this).windowsMenu; }
+    set excludedFromShownWindowsMenu(excluded) { this.#flag('windowsMenu', excluded); }
+    static {
+      const properties = { title: 'Title', resizable: 'Resizable', movable: 'Movable', minimizable: 'Minimizable', maximizable: 'Maximizable', closable: 'Closable', fullScreen: 'FullScreen', fullScreenable: 'FullScreenable', focusable: 'Focusable', visibleOnAllWorkspaces: 'VisibleOnAllWorkspaces', kiosk: 'Kiosk', documentEdited: 'DocumentEdited', simpleFullScreen: 'SimpleFullScreen', representedFilename: 'RepresentedFilename', shadow: ['hasShadow', 'setHasShadow'], menuBarVisible: ['isMenuBarVisible', 'setMenuBarVisibility'], autoHideMenuBar: ['isMenuBarAutoHide', 'setAutoHideMenuBar'] };
+      for (const [name, value] of Object.entries(properties)) {
+        const [get, set] = Array.isArray(value) ? value : [`${typeof this.prototype['is' + value] === 'function' ? 'is' : 'get'}${value}`, 'set' + value];
+        Object.defineProperty(this.prototype, name, { get() { return this[get](); }, set(next) { this[set](next); }, configurable: true });
+      }
+    }
+    static fromBrowserView() { return null; }
+    static clearPersistedState() {}
     static getAllWindows() { return [...windows.values()]; }
     static fromId(id) { return windows.get(id) ?? null; }
     static fromWebContents(webContents) { for (const win of windows.values()) if (win.webContents === webContents) return win; return null; }

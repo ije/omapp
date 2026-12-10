@@ -296,7 +296,7 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({kiosk:true,fullscreenable:false,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -319,8 +319,8 @@ fn ignored_web_preferences_warn_once() {
   assert!(
     warns[3].contains("additionalArguments is not supported")
       && warns[4].contains("zoomFactor is not supported")
-      && warns[5].contains("option kiosk is not supported")
-      && warns[6].contains("option fullscreenable is not supported"),
+      && warns[5].contains("option type is not supported")
+      && warns[6].contains("option simpleFullscreen is not supported"),
     "{warns:?}"
   );
 }
@@ -1476,4 +1476,38 @@ fn screenshots_clip_elements_that_start_above_or_left_of_the_window() {
   assert_eq!(png(frame(8), 1., &rect, true).unwrap().0, [2, 2]);
   let rect = serde_json::json!({"x": -9, "y": 0, "width": 5, "height": 5});
   assert!(png(frame(8), 1., &rect, true).is_err());
+}
+
+#[test]
+fn browser_window_properties_and_flags_follow_electron() {
+  let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow({title:'Start',fullscreenable:false,backgroundColor:'#80112233',tabbingIdentifier:'tabs'})})";
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  desktop.commands();
+  let eval = |desktop: &Desktop, script: &str| desktop.js().eval(script, "test").unwrap();
+  assert_eq!(
+    eval(
+      &desktop,
+      "win.title = 'Next'; win.resizable = false; win.documentEdited = true; win.setEnabled(false); win.excludedFromShownWindowsMenu = true; win.setHiddenInMissionControl(true); win.fullScreenable = true; win.accessibleTitle = 'Reader'; JSON.stringify([win.getTitle(), win.title, win.isResizable(), win.resizable, win.fullScreenable, win.isEnabled(), win.isHiddenInMissionControl(), win.excludedFromShownWindowsMenu, win.accessibleTitle, win.tabbingIdentifier, win.getBackgroundColor(), win.getContentView() === win.contentView, win.getBrowserViews(), win.getBrowserView(), win.kiosk, win.shadow, win.isTabletMode()])"
+    ),
+    r##"["Next","Next",false,false,true,false,true,true,"Reader","tabs","#112233",true,[],null,false,true,false]"##
+  );
+  assert_eq!(
+    serde_json::Value::from(desktop.commands()),
+    serde_json::json!([
+      ["title", 1, "Next"],
+      ["resizable", 1, false],
+      ["edited", 1, true],
+      ["enabled", 1, false],
+      ["windowsMenu", 1, true],
+      ["missionControl", 1, true],
+      ["fullScreenable", 1, true]
+    ])
+  );
+  assert_eq!(
+    eval(
+      &desktop,
+      "win.setKiosk(true); const view = new __omapp.View(); win.setContentView(view); let error; try { win.setBrowserView({}); } catch (e) { error = e.message; } JSON.stringify([win.isKiosk(), win.isFullScreen(), win.contentView === view, error])"
+    ),
+    r#"[true,true,true,"BrowserView is not supported. Use WebContentsView"]"#
+  );
 }

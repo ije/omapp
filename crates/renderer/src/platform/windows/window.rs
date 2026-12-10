@@ -806,7 +806,11 @@ impl Shared {
         | WindowChange::Focusable(_)
         | WindowChange::AspectRatio(..)
         | WindowChange::Vibrancy(..)
-        | WindowChange::Edited(_) => {}
+        | WindowChange::Edited(_)
+        | WindowChange::Enabled(_)
+        | WindowChange::FullScreenable(_)
+        | WindowChange::HiddenInMissionControl(_)
+        | WindowChange::ExcludedFromWindowsMenu(_) => {}
       }
     }
     events().changed(self.callbacks);

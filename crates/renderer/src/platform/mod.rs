@@ -310,6 +310,11 @@ pub enum WindowChange {
   Parent(Option<raw_window_handle::RawWindowHandle>, bool),
   Vibrancy(Option<isize>, isize),
   Edited(bool),
+  /// A disabled window drops the input of the user.
+  Enabled(bool),
+  FullScreenable(bool),
+  HiddenInMissionControl(bool),
+  ExcludedFromWindowsMenu(bool),
   CancelComposition,
 }
 

@@ -367,6 +367,15 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       state.bounds.height = options.height ?? 600;
       return view;
     },
+    replaceContentView(window, old, view) {
+      const state = layouts.get(view), previous = layouts.get(old);
+      if (!state || state.parent || state.root) throw new TypeError('Expected a View with no parent');
+      previous.root = null;
+      sync(old);
+      state.root = window;
+      state.bounds = { ...previous.bounds };
+      sync(view, true);
+    },
   };
 };
 

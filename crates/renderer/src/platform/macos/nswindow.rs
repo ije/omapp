@@ -61,6 +61,7 @@ pub(crate) struct Chrome {
   pacer: Shared<Pacer>,
   pub closed: Cell<bool>,
   focusable: Cell<bool>,
+  enabled: Cell<bool>,
   // Width over height, and the extra size around the content that the ratio leaves out.
   aspect: Cell<Option<(f64, CGSize)>>,
   parent: RefCell<Option<Weak<NSWindow>>>,
@@ -86,6 +87,23 @@ define_class!(
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_become_key(&self) -> bool {
             self.ivars().focusable.get()
+        }
+
+        // As in Electron, a disabled window takes no clicks, keys or scrolls of the user.
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            use objc2_app_kit::NSEventType as Kind;
+            let input = matches!(
+                event.r#type(),
+                Kind::LeftMouseDown | Kind::LeftMouseUp | Kind::RightMouseDown | Kind::RightMouseUp
+                    | Kind::OtherMouseDown | Kind::OtherMouseUp | Kind::LeftMouseDragged
+                    | Kind::RightMouseDragged | Kind::OtherMouseDragged | Kind::KeyDown | Kind::KeyUp
+                    | Kind::ScrollWheel | Kind::Magnify | Kind::Rotate | Kind::Swipe | Kind::SmartMagnify
+            );
+            if self.ivars().enabled.get() || !input {
+                // SAFETY: the NSWindow implementation.
+                unsafe { msg_send![super(self), sendEvent: event] }
+            }
         }
 
         #[unsafe(method(canBecomeMainWindow))]
@@ -345,6 +363,7 @@ pub(crate) fn open(
     pacer,
     closed: Cell::new(false),
     focusable: Cell::new(true),
+    enabled: Cell::new(true),
     aspect: Cell::new(None),
     parent: RefCell::new(None),
     sheet: Cell::new(false),
@@ -772,6 +791,19 @@ impl OmappWindow {
       }),
       WindowChange::Focusable(on) => ivars.focusable.set(on),
       WindowChange::Edited(on) => self.setDocumentEdited(on),
+      WindowChange::Enabled(on) => ivars.enabled.set(on),
+      WindowChange::FullScreenable(on) => {
+        let mut behavior = self.collectionBehavior();
+        behavior.set(NSWindowCollectionBehavior::FullScreenPrimary, on);
+        behavior.set(NSWindowCollectionBehavior::FullScreenNone, !on);
+        self.setCollectionBehavior(behavior);
+      }
+      WindowChange::HiddenInMissionControl(on) => {
+        let mut behavior = self.collectionBehavior();
+        behavior.set(NSWindowCollectionBehavior::Transient, on);
+        self.setCollectionBehavior(behavior);
+      }
+      WindowChange::ExcludedFromWindowsMenu(on) => self.setExcludedFromWindowsMenu(on),
       WindowChange::CancelComposition => {
         if let Some(input) = self.view().inputContext() {
           input.discardMarkedText();

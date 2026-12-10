@@ -224,6 +224,10 @@ export interface BrowserWindowConstructorOptions {
   vibrancy?: VibrancyType
   /** `active` keeps vibrancy and glass active while the window has no focus. */
   visualEffectState?: 'followWindow' | 'active' | 'inactive'
+  fullscreenable?: boolean
+  /** Full screen, as `setKiosk(true)`. */
+  kiosk?: boolean
+  hiddenInMissionControl?: boolean
   webPreferences?: WebPreferences & {
     /** Runs in the bundled pages of the window, after the `package.json` preload. The build must read the path from the code, like `path.join(__dirname, 'preload.ts')`. */
     preload?: string
@@ -238,6 +242,16 @@ export interface BrowserWindowConstructorOptions {
   thickFrame?: boolean
   paintWhenInitiallyHidden?: boolean
   roundedCorners?: boolean
+  // Ignored.
+  type?: string
+  simpleFullscreen?: boolean
+  darkTheme?: boolean
+  zoomToPageWidth?: boolean
+  name?: string
+  accentColor?: boolean | string
+  backgroundMaterial?: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed'
+  windowStatePersistence?: boolean | object
+  appShim?: object
 }
 
 export interface BrowserWindowEvents {
@@ -266,6 +280,19 @@ export interface BrowserWindowEvents {
   'always-on-top-changed': [event: Event, isAlwaysOnTop: boolean]
   'page-title-updated': [event: Event, title: string, explicitSet: boolean]
   'ready-to-show': []
+  // These never fire.
+  unresponsive: []
+  responsive: []
+  'app-command': [event: Event, command: string]
+  swipe: [event: Event, direction: string]
+  'rotate-gesture': [event: Event, rotation: number]
+  'sheet-begin': []
+  'sheet-end': []
+  'new-window-for-tab': []
+  'system-context-menu': [event: Event, point: Point]
+  'session-end': [event: Event]
+  'query-session-end': [event: Event]
+  'persisted-state-restored': []
 }
 
 export interface LoadFileOptions {
@@ -287,9 +314,78 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   static getFocusedWindow(): BrowserWindow | null
   static fromId(id: number): BrowserWindow | null
   static fromWebContents(webContents: WebContents): BrowserWindow | null
+  static fromBrowserView(browserView: unknown): null
+  /** Does nothing. */
+  static clearPersistedState(name: string): void
   readonly id: number
   readonly webContents: BrowserWindowWebContents
   readonly contentView: View
+  getContentView(): View
+  /** Moves the views of the window to `view`, which must have no parent. */
+  setContentView(view: View): void
+  title: string
+  resizable: boolean
+  movable: boolean
+  minimizable: boolean
+  maximizable: boolean
+  closable: boolean
+  fullScreen: boolean
+  fullScreenable: boolean
+  focusable: boolean
+  visibleOnAllWorkspaces: boolean
+  shadow: boolean
+  menuBarVisible: boolean
+  autoHideMenuBar: boolean
+  kiosk: boolean
+  simpleFullScreen: boolean
+  documentEdited: boolean
+  representedFilename: string
+  excludedFromShownWindowsMenu: boolean
+  /** Kept, but not given to the system. */
+  accessibleTitle: string
+  readonly tabbingIdentifier?: string
+  /** Full screen. The Dock, the menu bar and app switching stay. */
+  setKiosk(flag: boolean): void
+  isKiosk(): boolean
+  /** The native full screen. */
+  setSimpleFullScreen(flag: boolean): void
+  isSimpleFullScreen(): boolean
+  /** Drops the clicks, keys and scrolls of the user on macOS. */
+  setEnabled(enable: boolean): void
+  isEnabled(): boolean
+  setFullScreenable(fullscreenable: boolean): void
+  isFullScreenable(): boolean
+  setHiddenInMissionControl(hidden: boolean): void
+  isHiddenInMissionControl(): boolean
+  /** `#RRGGBB`, without alpha. */
+  getBackgroundColor(): string
+  capturePage(rect?: Rectangle): Promise<NativeImage>
+  getMediaSourceId(): string
+  isTabletMode(): boolean
+  setThumbarButtons(buttons: object[]): boolean
+  // These do nothing.
+  setBackgroundMaterial(material: 'auto' | 'none' | 'mica' | 'acrylic' | 'tabbed'): void
+  setShape(rects: Rectangle[]): void
+  setTouchBar(touchBar: object | null): void
+  previewFile(path: string, displayName?: string): void
+  closeFilePreview(): void
+  addTabbedWindow(browserWindow: BrowserWindow): void
+  selectNextTab(): void
+  selectPreviousTab(): void
+  showAllTabs(): void
+  mergeAllWindows(): void
+  moveTabToNewWindow(): void
+  toggleTabBar(): void
+  blurWebView(): void
+  focusOnWebView(): void
+  showDefinitionForSelection(): void
+  getBrowserView(): null
+  getBrowserViews(): []
+  /** Throws for a view: use `WebContentsView`. */
+  setBrowserView(browserView: null): void
+  addBrowserView(browserView: never): void
+  removeBrowserView(browserView: never): void
+  setTopBrowserView(browserView: never): void
   /** Loads an HTML string. It gets no preload. */
   load(html: string): Promise<void>
   /** A string literal `<name>.html` is bundled with its scripts, styles and preload. */
