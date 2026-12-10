@@ -421,8 +421,8 @@ fn rebuilt_scenes_redraw_only_what_changed_like_a_full_frame() {
       "same" => None,
       "box color" => Some((&[[149, 9, 42, 42]], 2)),
       "moved box" => Some((&[[119, 9, 72, 46]], 2)),
-      // The layer draws its boxes again, the window its background and the bar over it.
-      "layer content" => Some((&[[19, 19, 32, 32]], 4)),
+      // The layer draws its box in the region again, the window its background and the bar over it.
+      "layer content" => Some((&[[19, 19, 32, 32]], 3)),
       // The layer keeps its pixels.
       "layer opacity" => Some((&[[19, 19, 32, 52]], 2)),
       "patched" => Some((&[[19, 19, 32, 52]], 0)),

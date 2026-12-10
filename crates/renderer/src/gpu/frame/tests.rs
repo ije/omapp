@@ -961,3 +961,103 @@ fn buffer_repairs_include_only_changes_since_its_last_present() {
     scene.damage_regions(window, &[])
   );
 }
+
+// The instances that each damage region draws into the window, and the count of its composites.
+fn drawn_by_region(scene: &Scene, damage: Vec<[i32; 4]>) -> Vec<(Vec<u8>, usize)> {
+  let mut frame = RenderFrame {
+    damage,
+    ..Default::default()
+  };
+  frame.record(scene, [400, 300], 16384, true);
+  let mut out: Vec<(Vec<u8>, usize)> = Vec::new();
+  let mut target = Target::Frame;
+  for command in &frame.commands {
+    match command {
+      Command::Scissor(Some(_)) => out.push(Default::default()),
+      Command::Pass(pass, _) => target = *pass,
+      Command::Draw { instances, .. } if target == Target::Frame => {
+        let range = instances.start as usize..instances.end as usize;
+        let last = out.last_mut().unwrap();
+        last.0.extend_from_slice(bytes(&frame.instances[range]));
+      }
+      Command::Composite { .. } => out.last_mut().unwrap().1 += 1,
+      _ => {}
+    }
+  }
+  out
+}
+
+#[test]
+fn damage_regions_draw_as_each_region_alone_and_walk_only_what_reaches_them() {
+  let mask = Clip::from(bounds([0., 0., 400., 300.]));
+  let mut scene = Scene::default();
+  scene.push(Instance::new(BOX, bounds([0., 0., 400., 300.]), mask));
+  for at in 0..60 {
+    let (x, y) = ((at % 10) as f32 * 40., (at / 10) as f32 * 50.);
+    scene.push(Instance::new(BOX, bounds([x, y, 30., 20.]), mask));
+    if at % 17 == 3 {
+      scene.push_effect(
+        EffectState {
+          opacity: 0.5,
+          ..effect(mask)
+        },
+        None,
+      );
+      scene.push(Instance::new(BOX, bounds([x + 5., y + 5., 50., 30.]), mask));
+      scene.push(Instance::new(
+        BOX,
+        bounds([x + 15., y + 10., 50., 30.]),
+        mask,
+      ));
+      scene.pop_effect();
+    }
+  }
+  scene.push(Instance::new(BOX, bounds([200., 0., 200., 150.]), mask));
+  scene.diff(Some(&[]));
+  let regions = vec![[100, 0, 100, 80], [0, 90, 80, 80], [150, 240, 120, 60]];
+  let alone: Vec<_> = (regions.iter())
+    .flat_map(|&region| drawn_by_region(&scene, vec![region]))
+    .collect();
+  crate::perf::take_count(crate::perf::Count::Recorded);
+  let all = drawn_by_region(&scene, regions);
+  assert!(crate::perf::take_count(crate::perf::Count::Recorded) < 30);
+  assert!(alone.iter().all(|(instances, _)| !instances.is_empty()));
+  assert!(alone.iter().any(|&(_, composites)| composites > 0));
+  assert!(all == alone);
+}
+
+#[test]
+fn a_changed_layer_draws_only_the_instances_in_its_texture() {
+  let mask = Clip::from(bounds([0., 0., 400., 300.]));
+  let mut scene = Scene::default();
+  scene.push_effect(
+    EffectState {
+      opacity: 0.5,
+      ..effect(mask)
+    },
+    None,
+  );
+  for at in 0..10 {
+    scene.push(Instance::new(
+      BOX,
+      bounds([at as f32 * 40., 0., 30., 30.]),
+      mask,
+    ));
+  }
+  scene.pop_effect();
+  let mut frame = RenderFrame {
+    damage: vec![[0, 0, 50, 50]],
+    ..Default::default()
+  };
+  frame.record(&scene, [400, 300], 16384, true);
+  let mut target = Target::Frame;
+  let mut drawn = 0;
+  for command in &frame.commands {
+    match command {
+      Command::Pass(pass, _) => target = *pass,
+      Command::Draw { instances, .. } if target != Target::Frame => drawn += instances.len(),
+      _ => {}
+    }
+  }
+  assert_eq!(drawn, 2);
+}

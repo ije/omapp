@@ -183,7 +183,15 @@ pub struct RenderFrame {
   before: (u64, Option<KeptUnder>),
   // Draws only the items of the window layer before the split of `Under`, or only those after it.
   half: Option<([u32; 2], bool)>,
+  // For each damage region, the instances of the window layer that reach it, and the region that draws now.
+  near: Vec<Vec<u32>>,
+  region_at: Option<usize>,
+  // The occluders of the window layer, which all damage regions share.
+  occluders: Option<Vec<Occluder>>,
 }
+
+// The instance, its bounds, its area and the last instance before it that reads the target.
+type Occluder = (usize, Rect<f32>, f32, usize);
 
 // A window-size texture. In the viewport of the scroll its rows and columns turn like a ring, so a scroll moves
 // `ring` and not the pixels: the window place `p` in the viewport is at the texel
@@ -492,10 +500,34 @@ impl RenderFrame {
     if !self.damage.is_empty() {
       self.bases.push(Target::Frame);
     }
-    // Damage regions draw straight into the window under a scissor.
+    // Damage regions draw straight into the window under a scissor. Each draws only the instances that reach it,
+    // and the regions share the occluders.
     crate::count!(Regions, self.damage.len());
+    self.occluders = None;
+    self.near.resize_with(self.damage.len(), Vec::new);
+    self.near.iter_mut().for_each(Vec::clear);
+    if self.damage.len() > 1 {
+      let culls: Vec<Rect<f32>> = (self.damage.iter())
+        .map(|region| {
+          let [x, y, width, height] = region.map(|value| value as f32);
+          Rect::new(Point::new(x, y), Size::new(width, height))
+        })
+        .collect();
+      for (at, instance) in scene.layers[0].instances.iter().enumerate() {
+        let reach = instance.reach();
+        if reach.is_empty() {
+          continue;
+        }
+        for (near, cull) in self.near.iter_mut().zip(&culls) {
+          if cull.intersects(reach) {
+            near.push(at as u32);
+          }
+        }
+      }
+    }
     for at in 0..self.damage.len() {
       let region = self.damage[at];
+      self.region_at = (self.damage.len() > 1).then_some(at);
       self.commands.push(Command::Scissor(Some(region)));
       match under {
         Some(split) => {
@@ -506,6 +538,7 @@ impl RenderFrame {
       }
       self.commands.push(Command::Scissor(None));
     }
+    self.region_at = None;
     self.promoted.clear();
     for index in 0..self.content.len() {
       let layer = self.content[index];
@@ -1036,30 +1069,53 @@ impl RenderFrame {
       })
       .map(|nested| nested.at as usize)
       .collect();
-    let min = self.window[0] as f32 * self.window[1] as f32 / 64.;
-    let mut occluders: Vec<(usize, Rect<f32>, f32, usize)> = (content.instances.iter())
-      .enumerate()
-      .filter(|(at, instance)| {
-        !skip(*at as u32)
-          && instance.kind() == BOX
-          && instance.color[3] >= 1.
-          && instance.aux == [0.; 4]
-          && instance.radii == [0.; 8]
-          && instance.round_radii == [0.; 8]
-      })
-      .filter_map(|(at, instance)| {
-        let bounds = instance.reach();
-        let area = bounds.size.width * bounds.size.height;
-        let read = reads.partition_point(|&read| read <= at);
-        let floor = read.checked_sub(1).map_or(0, |read| reads[read]);
-        (area >= min).then_some((at, bounds, area, floor))
-      })
-      .collect();
-    if occluders.len() > 16 {
-      occluders.select_nth_unstable_by(16, |a, b| b.2.total_cmp(&a.2));
-      occluders.truncate(16);
-    }
-    occluders.sort_unstable_by_key(|occluder| std::cmp::Reverse(occluder.0));
+    let near = (self.region_at)
+      .filter(|_| layer == 0)
+      .map(|at| mem::take(&mut self.near[at]));
+    let occluders = match near.as_ref().and_then(|_| self.occluders.take()) {
+      Some(occluders) => occluders,
+      None => {
+        let min = self.window[0] as f32 * self.window[1] as f32 / 64.;
+        let mut occluders: Vec<Occluder> = (content.instances.iter())
+          .enumerate()
+          .filter(|(at, instance)| {
+            !skip(*at as u32)
+              && instance.kind() == BOX
+              && instance.color[3] >= 1.
+              && instance.aux == [0.; 4]
+              && instance.radii == [0.; 8]
+              && instance.round_radii == [0.; 8]
+          })
+          .filter_map(|(at, instance)| {
+            let bounds = instance.reach();
+            let area = bounds.size.width * bounds.size.height;
+            let read = reads.partition_point(|&read| read <= at);
+            let floor = read.checked_sub(1).map_or(0, |read| reads[read]);
+            (area >= min).then_some((at, bounds, area, floor))
+          })
+          .collect();
+        if occluders.len() > 16 {
+          occluders.select_nth_unstable_by(16, |a, b| b.2.total_cmp(&a.2));
+          occluders.truncate(16);
+        }
+        occluders.sort_unstable_by_key(|occluder| std::cmp::Reverse(occluder.0));
+        occluders
+      }
+    };
+    // The window layer draws in the damage region, and a nested layer only in its texture.
+    let cull = match (layer, target) {
+      (0, _) => self.cull,
+      (_, Target::Layer(index)) => {
+        let layer = &self.layers[index];
+        let [x, y, width, height] = layer.bounds;
+        let [.., texels_x, texels_y] = layer.scissor.map(|value| value as f32 * layer.scale);
+        Some(Rect::new(
+          Point::new(x, y),
+          Size::new(width.min(texels_x), height.min(texels_y)),
+        ))
+      }
+      _ => None,
+    };
     // With `trim`, an occluder that spans the box cuts off the side it covers. Cuts repeat until none
     // applies, since one cut can make another occluder span the rest.
     let visible = |at: usize, bounds: &mut Rect<f32>, trim: bool| loop {
@@ -1097,25 +1153,31 @@ impl RenderFrame {
       }
     };
     let mut nested = nested.into_iter().peekable();
-    crate::count!(Recorded, content.instances.len());
-    for (at, instance) in content.instances.iter().enumerate() {
-      if nested
-        .peek()
-        .is_some_and(|nested| nested.0.at as usize <= at)
+    // The nested layers before the instance at `until`, in groups of the same place.
+    let mut place = |frame: &mut Self, until: usize| {
+      while let Some(at) = (nested.peek())
+        .map(|nested| nested.0.at as usize)
+        .filter(|&at| at <= until)
       {
-        self.draw();
+        frame.draw();
         while let Some(nested) = nested.next_if(|nested| nested.0.at as usize <= at) {
-          self.place_nested(scene, nested, target, depth);
+          frame.place_nested(scene, nested, target, depth);
         }
-        self.flush(target, depth);
+        frame.flush(target, depth);
       }
+    };
+    let count = near.as_ref().map_or(content.instances.len(), Vec::len);
+    crate::count!(Recorded, count);
+    for index in 0..count {
+      let at = near.as_ref().map_or(index, |near| near[index] as usize);
+      place(self, at);
       if skip(at as u32) {
         continue;
       }
-      let mut instance = *instance;
+      let mut instance = content.instances[at];
       let mut bounds = instance.reach();
       // A scroll viewport can cut an instance away.
-      if bounds.is_empty() || layer == 0 && self.cull.is_some_and(|cull| !cull.intersects(bounds)) {
+      if bounds.is_empty() || cull.is_some_and(|cull| !cull.intersects(bounds)) {
         continue;
       }
       let trim = instance.kind() == BOX && instance.round_radii == [0.; 8];
@@ -1126,6 +1188,13 @@ impl RenderFrame {
         instance.clip = bounds.to_array();
       }
       self.pending.push((bounds, instance));
+    }
+    if let Some(last) = content.instances.len().checked_sub(1) {
+      place(self, last);
+    }
+    if let Some(near) = near {
+      self.near[self.region_at.unwrap_or_default()] = near;
+      self.occluders = Some(occluders);
     }
     self.draw();
     if nested.peek().is_some() {
