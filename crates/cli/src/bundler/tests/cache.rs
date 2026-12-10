@@ -260,3 +260,64 @@ fn watch_includes_the_tsconfig_chain_without_paths() {
   cache.resolutions.borrow_mut().clear();
   assert!(build()["app.js"].contains("A_MARKER"));
 }
+
+#[test]
+fn disk_cache_reuses_modules_of_unchanged_files_in_a_new_process() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::create_dir(root.join("node_modules")).unwrap();
+  fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+  let value = root.join("value.ts");
+  fs::write(&value, "export const value: string = 'FIRST_VALUE';").unwrap();
+  fs::write(root.join("other.ts"), "export const other = 'OTHER_VALUE';").unwrap();
+  let entry = root.join("app.ts");
+  fs::write(
+    &entry,
+    "import {value} from './value.ts';import {other} from './other.ts';console.log(value, other);",
+  )
+  .unwrap();
+  for production in [false, true] {
+    let build = || {
+      compile(
+        &entry,
+        Realm::Main,
+        None,
+        Rc::default(),
+        production,
+        Some(Rc::new(Cache::persistent())),
+      )
+      .unwrap()["app.js"]
+        .clone()
+    };
+    let first = build();
+    assert!(first.contains("OTHER_VALUE"), "{first}");
+    let folder = root.join("node_modules/.cache/omapp");
+    let graphs: Vec<_> = fs::read_dir(&folder)
+      .unwrap()
+      .map(|entry| entry.unwrap().path())
+      .collect();
+    assert!(!graphs.is_empty());
+    // A changed cache entry shows that the next build takes the module from the disk.
+    for graph in &graphs {
+      let text = fs::read_to_string(graph).unwrap();
+      fs::write(graph, text.replace("OTHER_VALUE", "CACHED_VALUE")).unwrap();
+    }
+    assert!(build().contains("CACHED_VALUE"));
+    // The same size and time, but other content, is no hit.
+    let modified = fs::metadata(&value).unwrap().modified().unwrap();
+    fs::write(&value, "export const value: string = 'OTHER_VALUE';").unwrap();
+    fs::File::options()
+      .write(true)
+      .open(&value)
+      .unwrap()
+      .set_modified(modified)
+      .unwrap();
+    let third = build();
+    assert!(
+      third.contains("OTHER_VALUE") && !third.contains("FIRST_VALUE"),
+      "{third}"
+    );
+    fs::write(&value, "export const value: string = 'FIRST_VALUE';").unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+  }
+}

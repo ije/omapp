@@ -6,7 +6,7 @@ use oxc_span::Span;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Module {
   pub(super) code: String,
   pub(super) deps: Vec<usize>,
@@ -31,12 +31,14 @@ pub(super) struct Module {
   pub(super) asynchronous: u8,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Import {
   pub(super) dep: usize,
   pub(super) local: Option<String>,
   pub(super) name: String,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) enum Export {
   Local(String),
   Reexport(usize, String),

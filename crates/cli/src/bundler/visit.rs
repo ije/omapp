@@ -1,5 +1,5 @@
 use super::{
-  Builder, Cached, Realm, Transform, attributed,
+  Builder, Cached, Compiled, Realm, Transform, attributed,
   css::{Composed, css, css_module},
   expand_braces, glob, is_asset,
   module::{Awaits, Export, Import, Imports, Module, TopLevelAwait, Writes},
@@ -81,10 +81,13 @@ impl Builder {
       );
       return Ok(id);
     }
-    let stamp = (self.shared.cache.is_some() && inline.is_none())
-      .then(|| fs::metadata(&path).ok())
-      .flatten()
-      .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())));
+    // Like the module, the cache keys on the content of the file, so a change in the same second is no hit.
+    let hash = (self.shared.cache.is_some() && inline.is_none())
+      .then(|| {
+        let known = self.shared.hashes.borrow_mut().remove(&path);
+        known.or_else(|| Some(super::hash_of(&fs::read(&path).ok()?)))
+      })
+      .flatten();
     let folder = path.parent().unwrap_or(Path::new("."));
     let config = if dependency || !path.is_absolute() {
       None
@@ -96,21 +99,39 @@ impl Builder {
       .graph
       .modules
       .get(&id)
-      .filter(|cached| Some(cached.stamp) == stamp && cached.transform == transform)
-      .map(|cached| (cached.line.clone(), cached.requests.clone(), cached.webview));
-    if let Some((line, requests, webview)) = cached {
-      self.shared.webview.set(self.shared.webview.get() | webview);
+      .filter(|cached| Some(cached.hash) == hash && cached.transform == transform)
+      .cloned();
+    if let Some(cached) = cached {
+      self
+        .shared
+        .webview
+        .set(self.shared.webview.get() | cached.webview);
       self.shared.files.borrow_mut().insert(path.clone());
       let mut valid = true;
-      for (base, specifier, require, dep) in &requests {
+      for (base, specifier, require, dep) in &cached.requests {
         if self.resolve(base, specifier, *require).ok() != Some(*dep) {
           valid = false;
           break;
         }
       }
-      if valid {
-        self.lines[id] = Some(line);
-        return Ok(id);
+      match cached.compiled {
+        Compiled::Line(line) if valid && !self.shared.production => {
+          self.lines[id] = Some(line);
+          return Ok(id);
+        }
+        Compiled::Module(module) if valid && self.shared.production => {
+          let mut module = Module::clone(&module);
+          module.pure = self.pure(&path)?;
+          if module.commonjs {
+            module.file = Some(self.runtime_path(&path)?);
+          }
+          self
+            .dynamic
+            .extend(module.imported.iter().chain(&module.required));
+          self.modules[id] = module;
+          return Ok(id);
+        }
+        _ => {}
       }
     }
     let _phase = super::trace::phase(super::trace::PARSE);
@@ -403,7 +424,7 @@ impl Builder {
       source: &source,
       commonjs,
       // CSS keeps no record of its `@import` and `url()` files, so it can't be cached.
-      cacheable: stamp.is_some() && !path.extension().is_some_and(|e| e == "html" || e == "css"),
+      cacheable: hash.is_some() && !path.extension().is_some_and(|e| e == "html" || e == "css"),
       imported: Vec::new(),
       eager: Vec::new(),
       required: Vec::new(),
@@ -781,9 +802,39 @@ impl Builder {
       });
     }
     let requests = std::mem::replace(&mut self.requests, outer);
-    if self.shared.production {
-      let package = self.shared.package_of(&path);
-      module.pure = match package
+    let compiled = if self.shared.production {
+      module.pure = self.pure(&path)?;
+      let compiled = cacheable.then(|| Compiled::Module(Rc::new(module.clone())));
+      self.modules[id] = module;
+      compiled
+    } else {
+      let line: Rc<str> = module.line(id).into();
+      self.lines[id] = Some(line.clone());
+      cacheable.then_some(Compiled::Line(line))
+    };
+    if let (Some(compiled), Some(hash)) = (compiled, hash) {
+      self.graph.changed = true;
+      self.graph.modules.insert(
+        id,
+        Cached {
+          hash,
+          transform,
+          webview,
+          compiled,
+          requests,
+        },
+      );
+    }
+    Ok(id)
+  }
+}
+
+impl Builder {
+  // Whether the package of a module says that it has no side effects.
+  fn pure(&self, path: &Path) -> Result<bool> {
+    let package = self.shared.package_of(path);
+    Ok(
+      match package
         .as_ref()
         .map(|(root, manifest)| (*root, &manifest["sideEffects"]))
       {
@@ -807,25 +858,8 @@ impl Builder {
             })
         }
         _ => false,
-      };
-      self.modules[id] = module;
-    } else {
-      let line: Rc<str> = module.line(id).into();
-      if cacheable && let Some(stamp) = stamp {
-        self.graph.modules.insert(
-          id,
-          Cached {
-            stamp,
-            transform,
-            webview,
-            line: line.clone(),
-            requests,
-          },
-        );
-      }
-      self.lines[id] = Some(line);
-    }
-    Ok(id)
+      },
+    )
   }
 }
 
@@ -989,7 +1023,13 @@ struct Job {
   transform: Transform,
   react: bool,
   production: bool,
+  // With a cache, the hash of the file, and the hash of its cached module.
+  hash: bool,
+  cached: Option<u64>,
 }
+
+// A prepared module, or none when the file is the same as in the cache, with the hash of the file.
+type Done = (PathBuf, Option<u64>, Option<Prepared>, Vec<(String, bool)>);
 
 // The static imports, and the `require()` and `import()` calls with a string, of a module.
 struct Specifiers(Vec<(String, bool)>);
@@ -1017,10 +1057,17 @@ impl<'a> Visit<'a> for Specifiers {
 }
 
 impl Job {
-  fn run(self) -> (PathBuf, Option<Prepared>, Vec<(String, bool)>) {
+  fn run(self) -> Done {
     let _phase = super::trace::phase(super::trace::PARSE);
-    let Ok(source) = fs::read_to_string(&self.path) else {
-      return (self.path, None, Vec::new());
+    let Ok(source) = fs::read(&self.path) else {
+      return (self.path, None, None, Vec::new());
+    };
+    let hash = self.hash.then(|| super::hash_of(&source));
+    if hash.is_some() && hash == self.cached {
+      return (self.path, hash, None, Vec::new());
+    }
+    let Ok(source) = String::from_utf8(source) else {
+      return (self.path, hash, None, Vec::new());
     };
     let allocator = Box::<Allocator>::default();
     let source_type = SourceType::from_path(&self.path).unwrap_or(SourceType::mjs());
@@ -1033,7 +1080,7 @@ impl Job {
       self.react,
       self.production,
     ) else {
-      return (self.path, None, Vec::new());
+      return (self.path, hash, None, Vec::new());
     };
     let mut specifiers = Specifiers(Vec::new());
     for statement in &program.body {
@@ -1065,7 +1112,7 @@ impl Job {
       transform: self.transform,
       react: self.react,
     };
-    (self.path, Some(prepared), specifiers.0)
+    (self.path, hash, Some(prepared), specifiers.0)
   }
 }
 
@@ -1125,19 +1172,12 @@ impl Builder {
         if !seen.insert(path.clone()) || !path.is_absolute() || !plain(shared, &path) {
           return false;
         }
-        // A module of the cache that is still valid needs no work.
-        if let Some(cached) = self
+        let cached = self
           .graph
           .ids
           .get(&path)
           .and_then(|id| self.graph.modules.get(id))
-          && fs::metadata(&path)
-            .ok()
-            .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())))
-            == Some(cached.stamp)
-        {
-          return false;
-        }
+          .map(|cached| cached.hash);
         let dependency = in_packages(&path)
           || scratch
             .package_roots
@@ -1156,6 +1196,8 @@ impl Builder {
           transform,
           react: self.realm == Realm::Renderer && !dependency && react_compiler,
           production: shared.production,
+          hash: shared.cache.is_some(),
+          cached,
         };
         jobs.send(job).is_ok()
       };
@@ -1165,12 +1207,34 @@ impl Builder {
         }
       }
       while pending > 0 {
-        let Ok((path, prepared, specifiers)) = results.recv() else {
+        let Ok((path, hash, prepared, mut specifiers)) = results.recv() else {
           break;
         };
         pending -= 1;
-        if let Some(prepared) = prepared {
-          shared.prepared.borrow_mut().insert(path.clone(), prepared);
+        if let Some(hash) = hash {
+          shared.hashes.borrow_mut().insert(path.clone(), hash);
+        }
+        match prepared {
+          Some(prepared) => {
+            shared.prepared.borrow_mut().insert(path.clone(), prepared);
+          }
+          // The cache has the module, so its imports are the requests of the cached module.
+          None => {
+            if let Some(cached) = self
+              .graph
+              .ids
+              .get(&path)
+              .and_then(|id| self.graph.modules.get(id))
+              .filter(|cached| Some(cached.hash) == hash)
+            {
+              specifiers.extend(
+                cached
+                  .requests
+                  .iter()
+                  .map(|(_, specifier, require, _)| (specifier.clone(), *require)),
+              );
+            }
+          }
         }
         let folder = path.parent().unwrap_or(Path::new("."));
         for (specifier, require) in specifiers {

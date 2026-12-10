@@ -3155,6 +3155,7 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span",
  "oxc_transformer",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",

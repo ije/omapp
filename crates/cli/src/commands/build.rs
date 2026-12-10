@@ -29,7 +29,7 @@ pub fn run(
     None,
     Rc::default(),
     true,
-    None,
+    Some(Rc::new(bundler::Cache::persistent())),
     sourcemap || analyze,
   )?;
   let maps: Vec<_> = files

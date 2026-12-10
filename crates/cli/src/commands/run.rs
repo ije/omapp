@@ -37,7 +37,7 @@ pub fn run(
   )?;
   let library = omapp_runtime::jsc::library_path(&runtime, std::env::consts::OS)?;
   let mut files = Rc::new(RefCell::new(BTreeSet::new()));
-  let cache = watch.then(Rc::<bundler::Cache>::default);
+  let cache = Some(Rc::new(bundler::Cache::persistent()));
   let started = Instant::now();
   let target = crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
   let compile = |files: Rc<RefCell<BTreeSet<PathBuf>>>| {

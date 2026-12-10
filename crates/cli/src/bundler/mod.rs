@@ -19,7 +19,9 @@ use std::{
   rc::Rc,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Realm {
   Main,
   Preload,
@@ -72,6 +74,8 @@ struct Shared {
   resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
   threads: usize,
   prepared: RefCell<HashMap<PathBuf, visit::Prepared>>,
+  // The content hashes of files that build threads read.
+  hashes: RefCell<HashMap<PathBuf, u64>>,
 }
 
 struct TsConfig {
@@ -81,7 +85,7 @@ struct TsConfig {
 }
 
 // The tsconfig.json options that change the code of a module.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 struct Transform {
   classic: bool,
   factory: Option<String>,
@@ -140,17 +144,65 @@ impl Shared {
   }
 
   fn take_graph(&self, key: &(Realm, PathBuf)) -> Graph {
-    self
-      .cache
+    let Some(cache) = &self.cache else {
+      return Graph::default();
+    };
+    if let Some(graph) = cache.graphs.borrow_mut().remove(key) {
+      return graph;
+    }
+    let file = cache.file(key);
+    let graph = file
       .as_ref()
-      .and_then(|cache| cache.graphs.borrow_mut().remove(key))
-      .unwrap_or_default()
+      .and_then(|file| fs::read(file).ok())
+      .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    // The sweep removes the graphs that builds used least recently.
+    if graph.is_some()
+      && let Some(file) = file
+      && let Ok(file) = fs::File::options().write(true).open(file)
+    {
+      let _ = file.set_modified(std::time::SystemTime::now());
+    }
+    graph.unwrap_or_default()
   }
 
-  fn store_graph(&self, key: (Realm, PathBuf), graph: Graph) {
-    if let Some(cache) = &self.cache {
-      cache.graphs.borrow_mut().insert(key, graph);
+  fn store_graph(&self, key: (Realm, PathBuf), mut graph: Graph) {
+    let Some(cache) = &self.cache else {
+      return;
+    };
+    if std::mem::take(&mut graph.changed)
+      && let Some(file) = cache.file(&key)
+      && let Ok(bytes) = serde_json::to_vec(&graph)
+    {
+      let folder = file.parent().unwrap();
+      // Write a new file and rename it, so a build at the same time reads a whole graph or none.
+      let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
+      if fs::create_dir_all(folder).is_ok()
+        && fs::write(&temporary, &bytes).is_ok()
+        && fs::rename(&temporary, &file).is_err()
+      {
+        let _ = fs::remove_file(&temporary);
+      }
+      let mut files: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+          let metadata = entry.metadata().ok()?;
+          Some((metadata.modified().ok()?, metadata.len(), entry.path()))
+        })
+        .collect();
+      let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+      files.sort();
+      for (_, size, path) in files {
+        if total <= DISK_CACHE_LIMIT {
+          break;
+        }
+        if path != file && fs::remove_file(&path).is_ok() {
+          total -= size;
+        }
+      }
     }
+    cache.graphs.borrow_mut().insert(key, graph);
   }
 
   // The metadata of a package.json, read once per build.
@@ -756,6 +808,33 @@ pub struct Cache {
   pub resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
   // Cached resolutions skip the tsconfig lookup, so each build watches the configs found before.
   tsconfigs: RefCell<BTreeSet<PathBuf>>,
+  // With `persist`, graphs also live in files of this folder, with a hash of the build options in their names.
+  persist: bool,
+  disk: RefCell<Option<(PathBuf, u64)>>,
+}
+
+impl Cache {
+  // A cache that keeps the modules of the app on disk, for the next build.
+  pub fn persistent() -> Self {
+    Self {
+      persist: true,
+      ..Self::default()
+    }
+  }
+
+  fn file(&self, key: &(Realm, PathBuf)) -> Option<PathBuf> {
+    let (folder, salt) = self.disk.borrow().clone()?;
+    let hash = hash_of(&(salt, key));
+    Some(folder.join(format!("{hash:016x}.json")))
+  }
+}
+
+// The disk cache keeps at most this many bytes. A build that adds to it removes the least recently used graphs.
+const DISK_CACHE_LIMIT: u64 = 512 << 20;
+
+fn hash_of(value: &impl std::hash::Hash) -> u64 {
+  use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+  BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
 }
 
 type Resolved = (PathBuf, Option<PathBuf>, Option<PathBuf>);
@@ -765,18 +844,28 @@ pub(crate) const PRELOAD_ENTRY: &str =
   "(globalThis.__omappPreloadModules??=globalThis.__omappChunk";
 type Entry = (PathBuf, Option<String>);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Graph {
   ids: HashMap<PathBuf, usize>,
   modules: HashMap<usize, Cached>,
+  #[serde(skip)]
+  changed: bool,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Cached {
-  stamp: (std::time::SystemTime, u64),
+  // The hash of the file content.
+  hash: u64,
   transform: Transform,
   webview: bool,
-  line: Rc<str>,
+  compiled: Compiled,
   requests: Vec<(PathBuf, String, bool, usize)>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+enum Compiled {
+  Line(Rc<str>),
+  Module(Rc<Module>),
 }
 
 fn identifier(name: &str) -> bool {
@@ -842,7 +931,10 @@ impl Builder {
 
   fn id(&mut self, key: PathBuf) -> usize {
     let next = self.graph.ids.len();
-    let id = *self.graph.ids.entry(key.clone()).or_insert(next);
+    let id = *self.graph.ids.entry(key.clone()).or_insert_with(|| {
+      self.graph.changed = true;
+      next
+    });
     self.ids.insert(key, id);
     if let Some(members) = &mut self.preload_modules {
       members.push(id);
@@ -1236,6 +1328,38 @@ pub fn compile_with_maps(
     if cache.features.replace(features) != features || *cache.env.borrow() != meta_env {
       cache.env.replace(meta_env.clone());
       cache.graphs.borrow_mut().clear();
+    }
+    if cache.persist {
+      let folder = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.parent())
+        .unwrap_or(&root)
+        .join("node_modules");
+      let folder = if folder.is_dir() {
+        folder.join(".cache/omapp")
+      } else {
+        omapp_runtime::bundle::cache_folder().join("omapp/modules")
+      };
+      // A CLI built from changed source can keep its version, so its executable is part of the key too.
+      let executable = std::env::current_exe()
+        .and_then(fs::metadata)
+        .ok()
+        .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())));
+      let salt = hash_of(&(
+        env!("CARGO_PKG_VERSION"),
+        executable,
+        production,
+        maps && production,
+        format!("{features:?}"),
+        meta_env.to_string(),
+        cache.loaders.borrow().as_ref().map(|loaders| {
+          (
+            loaders.modules.clone(),
+            loaders.files.values().cloned().collect::<Vec<_>>(),
+          )
+        }),
+      ));
+      cache.disk.replace(Some((folder, salt)));
     }
   }
   let shared = Rc::new(Shared {

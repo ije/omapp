@@ -51,6 +51,8 @@ The [bundler](../crates/cli/src/bundler/mod.rs) uses Oxc to parse, transform, an
 
 A bundle uses one thread for each core. While the main thread follows the imports from the entries and resolves them, build threads parse and transform the files that it finds. Then the main thread links the modules in import order, with the prepared modules. In a production build, the flat modules also compile on the build threads. The result is the same for any count of threads.
 
+`omapp run` and `omapp build` keep the compiled modules for the next build, in `node_modules/.cache/omapp` beside the app's `package.json`, or in `omapp/modules` of the system cache folder when the app has no `node_modules`. A file has one graph of modules for each realm and entry, with a hash of the CLI executable, the build mode and options, the features, `import.meta.env` and the loaders in the file name. A module is used again only when the hash of its file content and its compiler options are the same, and its imports resolve to the same modules. When the folder is larger than 512 MB, a build removes the graphs that builds used least recently.
+
 The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the files of the app from literal values in the code:
 
 - `import.meta.resolve()` identifies a page or a script chunk.
