@@ -166,7 +166,13 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
         const message = event.data.kind === 'error' ? String(event.data.message ?? '') : (event.data.args ?? []).join(' '), line = event.data.line ?? 0, source = event.data.source ?? event.url ?? '';
         this.emit('console-message', eventOf({ level, message, lineNumber: line, sourceId: source }), ['debug', 'info', 'warning', 'error'].indexOf(level), message, line, source);
       }
-      else if (event.type === 'message') this.emit('ipc-message', eventOf(), 'message', event.data?.data);
+      else if (event.type === 'message') {
+        // macOS gives the trusted frame of the sender. Elsewhere the page controls it, so the frame is unknown.
+        let origin = '';
+        try { origin = new URL(event.url).origin; } catch {}
+        const senderFrame = event.mainFrame === undefined ? null : event.mainFrame ? this.mainFrame : { url: event.url ?? '', origin, top: this.mainFrame, parent: null, frames: [], framesInSubtree: [], processId: 0, routingId: -1, detached: false, isDestroyed: () => this.isDestroyed() };
+        this.emit('ipc-message', eventOf({ senderFrame, frameId: event.mainFrame ? 1 : -1, processId: 0 }), 'message', event.data?.data);
+      }
       if (event.type === 'did-finish-load' || event.type === 'did-fail-load') this.emit('did-stop-loading');
     }
   }

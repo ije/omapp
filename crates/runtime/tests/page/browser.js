@@ -90,6 +90,12 @@ globalThis.browserTestsDone = false;
   assert(contents.getURL() === 'https://example.test/page.html?q=a+b#section' || !contents.getURL().includes('blocked'), 'will-navigate does not change the URL');
   assert(JSON.stringify(calls.filter(args => args[2] === 'decide').map(args => args[3])) === JSON.stringify([{ id: 16, allow: true }, { id: 15, allow: false }]), 'will-navigate decides with preventDefault');
   assert(seen.join('|') === 'navigate:https://ok.test/|navigate:https://blocked|dom-ready|console:warning:2:a 1:0:https://ok.test/|message:hi', 'Electron page events: ' + seen.join('|'));
+  const frames = [];
+  contents.on('ipc-message', event => frames.push(event.senderFrame));
+  events.push({ view: contents.id, event: { type: 'message', url: 'https://ads.test/frame', mainFrame: false, data: { kind: 'message', data: { text: 'x' } } } }, { view: contents.id, event: { type: 'message', url: 'https://ok.test/', mainFrame: true, data: { kind: 'message', data: { text: 'y' } } } });
+  api.poll();
+  assert(frames[0].url === 'https://ads.test/frame' && frames[0].origin === 'https://ads.test' && frames[0].top.frameTreeNodeId === contents.id && frames[1].frameTreeNodeId === contents.id, 'ipc-message keeps the frame of the sender');
+  seen.length = 0;
   const realConsole = console, warnings = [];
   globalThis.console = { ...console, warn: text => warnings.push(text) };
   for (let i = 0; i < 2; i++) { api.session.defaultSession.setPermissionRequestHandler(() => true); api.session.defaultSession.setDownloadPath('/tmp'); }
