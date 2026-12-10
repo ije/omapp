@@ -149,6 +149,52 @@ fn animated_images_decode_one_frame_at_a_time() {
 }
 
 #[test]
+fn images_with_a_color_profile_convert_to_display_p3() {
+  use omapp_runtime::render::raster::image::decode;
+  // Display P3 green keeps its pixels and draws as Display P3, where sRGB images keep theirs.
+  for (name, bytes, p3) in [
+    (
+      "p3.jpg",
+      include_bytes!("../images/p3.jpg").as_slice(),
+      true,
+    ),
+    ("p3.png", include_bytes!("../images/p3.png"), true),
+    ("srgb.jpg", include_bytes!("../images/srgb.jpg"), false),
+    ("sample.jpg", include_bytes!("../images/sample.jpg"), false),
+  ] {
+    let image = decode(bytes).unwrap();
+    assert_eq!(image.is_display_p3(), p3, "{name}");
+    if p3 || name == "srgb.jpg" {
+      for pixel in image.bytes().as_chunks::<4>().0 {
+        for (value, expected) in pixel.iter().zip([0, 255, 0, 255]) {
+          assert!(value.abs_diff(expected) <= 3, "{name} {pixel:?}");
+        }
+      }
+    }
+  }
+}
+
+#[test]
+fn png_and_avif_images_follow_their_orientation_like_chrome() {
+  use omapp_runtime::render::raster::image::decode;
+  let image = decode(include_bytes!("../images/rotated.png")).unwrap();
+  assert_eq!([image.size().width, image.size().height], [4, 8]);
+  // The file is 8×4 with an irot of 270°: a quarter clockwise, the green left part goes to the top. Pixels are BGRA.
+  let image = decode(include_bytes!("../images/rotated.avif")).unwrap();
+  assert_eq!([image.size().width, image.size().height], [4, 8]);
+  let pixels = image.bytes().as_chunks::<4>().0;
+  for (index, color) in [(0, [0, 255, 0]), (31, [255, 0, 0])] {
+    for (value, expected) in pixels[index].iter().zip(color) {
+      assert!(
+        value.abs_diff(expected) <= 40,
+        "{index} {:?}",
+        pixels[index]
+      );
+    }
+  }
+}
+
+#[test]
 fn svg_raster_images_decode_through_the_runtime() {
   use base64::Engine;
   use omapp_runtime::render::raster::svg::{svg_pixels, svg_tree};

@@ -2,7 +2,11 @@ use image::{ImageError, ImageFormat, ImageResult, Limits, RgbaImage};
 use rav1d::{PlanarImageComponent as Plane, pixel::MatrixCoefficients as Matrix};
 use std::io::Cursor;
 
-pub fn decode_avif(bytes: &[u8], limits: Limits) -> ImageResult<RgbaImage> {
+// The pixels, the color profile of the primaries and transfer when they are not sRGB, and the EXIF orientations
+// of the `irot` and `imir` properties, in their order.
+pub type Avif = (RgbaImage, Option<moxcms::ColorProfile>, Vec<usize>);
+
+pub fn decode_avif(bytes: &[u8], limits: Limits) -> ImageResult<Avif> {
   // rav1d builds large frame contexts on the stack, which overflows small worker stacks.
   std::thread::scope(|scope| {
     std::thread::Builder::new()
@@ -20,7 +24,7 @@ pub fn decode_avif(bytes: &[u8], limits: Limits) -> ImageResult<RgbaImage> {
   })
 }
 
-fn decode(bytes: &[u8], mut limits: Limits) -> ImageResult<RgbaImage> {
+fn decode(bytes: &[u8], mut limits: Limits) -> ImageResult<Avif> {
   let error = |message: String| {
     ImageError::Decoding(image::error::DecodingError::new(
       ImageFormat::Avif.into(),
@@ -113,31 +117,92 @@ fn decode(bytes: &[u8], mut limits: Limits) -> ImageResult<RgbaImage> {
     }
     pixel.0[3] = (a * 255.).round() as u8;
   }
-  Ok(output)
+  // PQ and HLG need a tone map, which is not done.
+  let (primaries, transfer) = (
+    color.color_primaries() as u8,
+    color.transfer_characteristic() as u8,
+  );
+  let profile = (!matches!(primaries, 1 | 2) && !matches!(transfer, 16 | 18))
+    .then(|| {
+      Some(moxcms::ColorProfile::new_from_cicp(moxcms::CicpProfile {
+        color_primaries: primaries.try_into().ok()?,
+        transfer_characteristics: match transfer {
+          2 => moxcms::TransferCharacteristics::Srgb,
+          transfer => transfer.try_into().ok()?,
+        },
+        matrix_coefficients: moxcms::MatrixCoefficients::Bt709,
+        full_range: true,
+      }))
+    })
+    .flatten();
+  Ok((output, profile, transforms(bytes).unwrap_or_default()))
 }
 
-fn sample(picture: &rav1d::Picture, plane: Plane, x: u32, y: u32, chroma: bool) -> f32 {
-  let depth = picture.bits_per_component().map_or(8, |depth| depth.0);
-  let bytes = if depth > 8 { 2 } else { 1 };
-  let index = (y * picture.stride(plane) + x * bytes) as usize;
-  let data = picture.plane(plane);
-  let value = if bytes == 2 {
-    u16::from_ne_bytes([data[index], data[index + 1]])
-  } else {
-    u16::from(data[index])
-  } as f32;
-  let scale = (1u32 << (depth - 8)) as f32;
-  let limited = picture.color_range() == rav1d::pixel::YUVRange::Limited;
-  if chroma {
-    (value - 128. * scale)
-      / if limited {
-        224. * scale
-      } else {
-        ((1u32 << depth) - 1) as f32
+// The boxes in `bytes`: their type and content.
+fn boxes(mut bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+  std::iter::from_fn(move || {
+    let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let kind: [u8; 4] = bytes.get(4..8)?.try_into().ok()?;
+    let (content, rest) = match size {
+      0 => (bytes.get(8..)?, &[][..]),
+      size => (bytes.get(8..size)?, bytes.get(size..)?),
+    };
+    bytes = rest;
+    Some((kind, content))
+  })
+}
+
+fn find<'a>(bytes: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+  boxes(bytes)
+    .find(|(kind, _)| kind == name)
+    .map(|(_, content)| content)
+}
+
+// The `irot` and `imir` properties of the primary item as EXIF orientations, in the order of `ipma`.
+fn transforms(bytes: &[u8]) -> Option<Vec<usize>> {
+  let number = |bytes: &[u8], at: usize, size: usize| {
+    Some(
+      bytes
+        .get(at..at + size)?
+        .iter()
+        .fold(0, |value, &byte| value << 8 | byte as usize),
+    )
+  };
+  // `meta`, `pitm` and `ipma` are full boxes, with a version and flags first.
+  let meta = find(bytes, b"meta")?.get(4..)?;
+  let pitm = find(meta, b"pitm")?;
+  let primary = number(pitm, 4, if *pitm.first()? == 0 { 2 } else { 4 })?;
+  let iprp = find(meta, b"iprp")?;
+  let properties: Vec<_> = boxes(find(iprp, b"ipco")?).collect();
+  let ipma = find(iprp, b"ipma")?;
+  let (wide, large) = (*ipma.first()? != 0, ipma.get(3)? & 1 != 0);
+  let mut at = 8;
+  let mut turns = Vec::new();
+  for _ in 0..number(ipma, 4, 4)? {
+    let item = number(ipma, at, if wide { 4 } else { 2 })?;
+    at += if wide { 4 } else { 2 };
+    let count = number(ipma, at, 1)?;
+    at += 1;
+    for _ in 0..count {
+      let index = number(ipma, at, if large { 2 } else { 1 })? & if large { 0x7fff } else { 0x7f };
+      at += if large { 2 } else { 1 };
+      if item != primary || index == 0 {
+        continue;
       }
-  } else if limited {
-    (value - 16. * scale) / (219. * scale)
-  } else {
-    value / ((1u32 << depth) - 1) as f32
+      let (kind, content) = properties.get(index - 1)?;
+      match kind {
+        // A turn of 90° times the angle, counterclockwise.
+        b"irot" => match content.first()? & 3 {
+          1 => turns.push(8),
+          2 => turns.push(3),
+          3 => turns.push(6),
+          _ => {}
+        },
+        // A mirror on the vertical axis, 0, which swaps left and right, or on the horizontal axis.
+        b"imir" => turns.push(if content.first()? & 1 == 0 { 2 } else { 4 }),
+        _ => {}
+      }
+    }
   }
+  Some(turns)
 }

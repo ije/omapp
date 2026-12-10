@@ -14,3 +14,8 @@ and its right half is blue. Pillow made it:
 
 animated.gif, animated.png and animated.webp are 8×8 animations that `animated.py` makes with Pillow: red for 0 ms,
 green for 200 ms, and green with a blue left half for 300 ms, in two plays.
+
+p3.jpg and p3.png are 4×3 pure green in Display P3 with that ICC profile, and srgb.jpg is the same pixels with an
+sRGB profile. rotated.png is 8×4 blue with the EXIF orientation 6 in an `eXIf` chunk. `profiles.py` makes them on
+macOS, which has the profiles. rotated.avif is 8×4 blue with a green left quarter and an `irot` of 270°, which
+Pillow wrote for the EXIF orientation 6.

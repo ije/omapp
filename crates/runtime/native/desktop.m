@@ -58,7 +58,16 @@ bool omapp_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate
         if (!source) return false;
         // Only these web formats decode, so a file that works on macOS also works with the other platforms' decoders.
         NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
-        CGImageRef image = type && [@[@"org.webmproject.webp", @"com.microsoft.bmp", @"com.microsoft.ico", @"public.avif"] containsObject:type] ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
+        CGImageRef image = NULL;
+        if ([type isEqual:@"public.avif"]) {
+            // As in Chrome, the irot and imir properties of AVIF apply, and EXIF orientation of WebP doesn't.
+            NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+            NSNumber *side = @(MAX([properties[(id)kCGImagePropertyPixelWidth] intValue], [properties[(id)kCGImagePropertyPixelHeight] intValue]));
+            NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: side};
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        } else if (type && [@[@"org.webmproject.webp", @"com.microsoft.bmp", @"com.microsoft.ico"] containsObject:type]) {
+            image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        }
         CFRelease(source);
         if (!image) return false;
         size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);

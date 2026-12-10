@@ -39,12 +39,96 @@ fn bgra(mut pixels: Vec<u8>, channels: usize) -> Vec<u8> {
 }
 
 pub fn decode(bytes: &[u8]) -> anyhow::Result<renderer::RenderImage> {
-  let (pixels, width, height) = pixels(bytes)?;
-  Ok(renderer::RenderImage::new(
-    width as u32,
-    height as u32,
-    pixels,
-  ))
+  let (mut pixels, width, height, profile) = pixels(bytes)?;
+  let p3 = profile.is_some_and(|profile| display_p3(&mut pixels, &profile));
+  let image = renderer::RenderImage::new(width as u32, height as u32, pixels);
+  Ok(if p3 { image.display_p3() } else { image })
+}
+
+// Converts straight BGRA pixels of an RGB color profile to Display P3, which the window draws in on a wide-gamut
+// screen and converts from on others. False for sRGB, which needs no work, and for other profiles.
+fn display_p3(pixels: &mut [u8], profile: &moxcms::ColorProfile) -> bool {
+  let srgb = moxcms::ColorProfile::new_srgb();
+  let near = |a: moxcms::Xyzd, b: moxcms::Xyzd| {
+    (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() < 0.003
+  };
+  if profile.color_space != moxcms::DataColorSpace::Rgb
+    || near(profile.red_colorant, srgb.red_colorant)
+      && near(profile.green_colorant, srgb.green_colorant)
+      && near(profile.blue_colorant, srgb.blue_colorant)
+  {
+    return false;
+  }
+  let Ok(transform) = profile.create_transform_8bit(
+    moxcms::Layout::Rgba,
+    &moxcms::ColorProfile::new_display_p3(),
+    moxcms::Layout::Rgba,
+    moxcms::TransformOptions::default(),
+  ) else {
+    return false;
+  };
+  let swap = |pixels: &mut [u8]| {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+      pixel.swap(0, 2);
+    }
+  };
+  swap(pixels);
+  let mut out = vec![0; pixels.len()];
+  let done = transform.transform(pixels, &mut out).is_ok();
+  if done {
+    pixels.copy_from_slice(&out);
+  }
+  swap(pixels);
+  done
+}
+
+// The orientation of the first IFD of EXIF data, 1 to 8.
+fn orientation(exif: &[u8]) -> Option<usize> {
+  let big = exif.starts_with(b"MM");
+  let number = |at: usize, size: usize| {
+    let bytes = exif.get(at..at.checked_add(size)?)?;
+    Some(bytes.iter().enumerate().fold(0, |value, (index, &byte)| {
+      value | usize::from(byte) << (8 * if big { size - 1 - index } else { index })
+    }))
+  };
+  let ifd = number(4, 4)?;
+  (0..number(ifd, 2)?)
+    .map(|index| ifd + 2 + index * 12)
+    .find(|&at| number(at, 2) == Some(0x112))
+    .and_then(|at| number(at + 8, 2))
+}
+
+// Turns and mirrors pixels as an EXIF orientation says.
+fn orient(
+  pixels: Vec<u8>,
+  width: usize,
+  height: usize,
+  orientation: Option<usize>,
+) -> (Vec<u8>, usize, usize) {
+  let Some(orientation @ 2..=8) = orientation else {
+    return (pixels, width, height);
+  };
+  let mut turned = vec![0; pixels.len()];
+  let (source, target) = (pixels.as_chunks::<4>().0, turned.as_chunks_mut::<4>().0);
+  let stride = if orientation >= 5 { height } else { width };
+  for y in 0..height {
+    for x in 0..width {
+      let (left, top) = match orientation {
+        2 => (width - 1 - x, y),
+        3 => (width - 1 - x, height - 1 - y),
+        4 => (x, height - 1 - y),
+        5 => (y, x),
+        6 => (height - 1 - y, x),
+        7 => (height - 1 - y, width - 1 - x),
+        _ => (y, width - 1 - x),
+      };
+      target[top * stride + left] = source[y * width + x];
+    }
+  }
+  match orientation >= 5 {
+    true => (turned, height, width),
+    false => (turned, width, height),
+  }
 }
 
 // The later frames of an animated image, and how long the first frame shows.
@@ -517,7 +601,10 @@ pub fn decode_at(
   Ok((image, natural, None))
 }
 
-pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
+// Straight BGRA pixels, their size and their color profile.
+pub(crate) fn pixels(
+  bytes: &[u8],
+) -> anyhow::Result<(Vec<u8>, usize, usize, Option<moxcms::ColorProfile>)> {
   Ok(match bytes {
     [0xFF, 0xD8, 0xFF, ..] => {
       use zune_jpeg::JpegDecoder;
@@ -538,48 +625,11 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
       if !ycbcr {
         pixels = bgra(pixels, 3);
       }
-      // The orientation tag of the first IFD of the EXIF data.
-      let orientation = decoder.exif().and_then(|exif| {
-        let big = exif.starts_with(b"MM");
-        let number = |at: usize, size: usize| {
-          let bytes = exif.get(at..at.checked_add(size)?)?;
-          Some(bytes.iter().enumerate().fold(0, |value, (index, &byte)| {
-            value | usize::from(byte) << (8 * if big { size - 1 - index } else { index })
-          }))
-        };
-        let ifd = number(4, 4)?;
-        (0..number(ifd, 2)?)
-          .map(|index| ifd + 2 + index * 12)
-          .find(|&at| number(at, 2) == Some(0x112))
-          .and_then(|at| number(at + 8, 2))
-      });
-      match orientation {
-        Some(orientation @ 2..=8) => {
-          let mut turned = vec![0; pixels.len()];
-          let (source, target) = (pixels.as_chunks::<4>().0, turned.as_chunks_mut::<4>().0);
-          let stride = if orientation >= 5 { height } else { width };
-          for y in 0..height {
-            for x in 0..width {
-              let (left, top) = match orientation {
-                2 => (width - 1 - x, y),
-                3 => (width - 1 - x, height - 1 - y),
-                4 => (x, height - 1 - y),
-                5 => (y, x),
-                6 => (height - 1 - y, x),
-                7 => (height - 1 - y, width - 1 - x),
-                _ => (y, width - 1 - x),
-              };
-              target[top * stride + left] = source[y * width + x];
-            }
-          }
-          if orientation >= 5 {
-            (turned, height, width)
-          } else {
-            (turned, width, height)
-          }
-        }
-        _ => (pixels, width, height),
-      }
+      let turn = decoder.exif().and_then(|exif| orientation(exif));
+      let (pixels, width, height) = orient(pixels, width, height, turn);
+      let profile =
+        (decoder.icc_profile()).and_then(|icc| moxcms::ColorProfile::new_from_slice(&icc).ok());
+      (pixels, width, height, profile)
     }
     [0x89, b'P', b'N', b'G', ..] => {
       let mut decoder = png::Decoder::new(Cursor::new(bytes));
@@ -591,7 +641,14 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
       let mut pixels = vec![0; reader.output_buffer_size().context("Image is too large")?];
       let frame = reader.next_frame(&mut pixels)?;
       pixels.truncate(frame.buffer_size());
-      (bgra(pixels, frame.color_type.samples()), width, height)
+      let info = reader.info();
+      // As in Chrome, the orientation of an `eXIf` chunk applies.
+      let turn = info.exif_metadata.as_deref().and_then(orientation);
+      let profile = (info.icc_profile.as_deref())
+        .and_then(|icc| moxcms::ColorProfile::new_from_slice(icc).ok());
+      let pixels = bgra(pixels, frame.color_type.samples());
+      let (pixels, width, height) = orient(pixels, width, height, turn);
+      (pixels, width, height, profile)
     }
     [b'G', b'I', b'F', b'8', ..] => {
       let mut options = gif::DecodeOptions::new();
@@ -611,7 +668,7 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
         let at = ((top + y) * width + left) * 4;
         pixels[at..at + row].copy_from_slice(&frame.buffer[y * columns * 4..][..row]);
       }
-      (bgra(pixels, 4), width, height)
+      (bgra(pixels, 4), width, height, None)
     }
     #[cfg(target_os = "macos")]
     _ => {
@@ -646,7 +703,8 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
           }
         }
       }
-      (pixels, width, height)
+      // ImageIO applies the color profile.
+      (pixels, width, height, None)
     }
     #[cfg(not(target_os = "macos"))]
     _ => {
@@ -655,14 +713,23 @@ pub(crate) fn pixels(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, usize, usize)> {
       limits.max_image_height = Some(16384);
       limits.max_alloc = Some(256 * 1024 * 1024);
       let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-      let image = if reader.format() == Some(image::ImageFormat::Avif) {
+      let (image, profile, turns) = if reader.format() == Some(image::ImageFormat::Avif) {
         avif::decode_avif(bytes, limits)?
       } else {
+        use image::ImageDecoder;
         reader.limits(limits);
-        reader.decode()?.into_rgba8()
+        let mut decoder = reader.into_decoder()?;
+        let profile = (decoder.icc_profile().ok().flatten())
+          .and_then(|icc| moxcms::ColorProfile::new_from_slice(&icc).ok());
+        let image = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+        (image, profile, Vec::new())
       };
       let (width, height) = image.dimensions();
-      (bgra(image.into_raw(), 4), width as usize, height as usize)
+      let mut pixels = (bgra(image.into_raw(), 4), width as usize, height as usize);
+      for turn in turns {
+        pixels = orient(pixels.0, pixels.1, pixels.2, Some(turn));
+      }
+      (pixels.0, pixels.1, pixels.2, profile)
     }
   })
 }

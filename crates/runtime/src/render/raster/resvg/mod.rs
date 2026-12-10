@@ -185,6 +185,7 @@ fn render_image(
           Some((bitmap.bytes().to_vec(), width, height))
         }
         None => crate::render::raster::image::pixels(data)
+          .map(|(pixels, width, height, _)| (pixels, width, height))
           .map_err(|error| log::warn!("Failed to decode an image: {error}."))
           .ok(),
       };

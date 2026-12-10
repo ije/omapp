@@ -3261,6 +3261,7 @@ dependencies = [
  "memmap2",
  "mimalloc",
  "miniz_oxide 0.9.1",
+ "moxcms",
  "notify",
  "omapp-abi",
  "omapp-devtools",
