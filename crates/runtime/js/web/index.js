@@ -1036,8 +1036,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     open(method, url, async = true) {
       if (async === false) throw new DOMException('Synchronous requests are not supported', 'InvalidAccessError');
+      let address; try { address = new URL(url, apiBase()).href; } catch { throw new DOMException('Invalid URL', 'SyntaxError'); }
       this.#request?.controller?.abort(); this.#drop();
-      this.#method = String(method).toUpperCase(); this.#url = String(url); this.#headers = new Headers();
+      this.#method = String(method).toUpperCase(); this.#url = address; this.#headers = new Headers();
       this.#state(1);
     }
     setRequestHeader(name, value) { if (this.readyState !== 1 || this.#request) throw new DOMException('The request is not open', 'InvalidStateError'); this.#headers.append(name, value); }

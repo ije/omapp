@@ -842,20 +842,11 @@ streams/writable-streams/floating-point-total-queue-size.any.js 2/4
 streams/writable-streams/general.any.js 15/16
 streams/writable-streams/reentrant-strategy.any.js 2/7 error
 streams/writable-streams/write.any.js 11/13
-url/IdnaTestV2.any.js 1919/2676
-url/a-element-origin.html 464/471
-url/a-element.html 911/990
 url/data-uri-fragment.html 0/1 error
-url/failure.html 937/1387
+url/failure.html 1162/1387
 url/historical.any.js 6/8
 url/idlharness.any.js 0/1
 url/javascript-urls.window.js 0/6 error
 url/percent-encoding.window.js 1/19 error
-url/toascii.window.js 721/784
-url/url-constructor.any.js 912/991
-url/url-origin.any.js 465/472
-url/url-setters-a-area.window.js 531/569
-url/url-setters.any.js 263/285
 url/urlencoded-parser.any.js 103/105
 url/urlsearchparams-constructor.any.js 29/32
-url/urlsearchparams-delete.any.js 6/8
