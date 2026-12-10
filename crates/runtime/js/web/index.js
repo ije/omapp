@@ -10,13 +10,13 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   };
   const decodeBytes = value => typeof value === 'string' ? Uint8Array.fromBase64(value) : value instanceof Uint8Array ? value : new Uint8Array(value);
   globalThis.__omappBytes = { decode: decodeBytes, memory: body => memoryBodies.get(body) };
-  const retries = globalThis.__omappRetries = new Set();
   const codes = { IndexSizeError: 1, InUseAttributeError: 10, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8, TypeMismatchError: 17, NoModificationAllowedError: 7, InvalidModificationError: 13, AbortError: 20, QuotaExceededError: 22, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, TimeoutError: 23, DataCloneError: 25, InvalidNodeTypeError: 24, URLMismatchError: 21, SecurityError: 18, NetworkError: 19, InvalidAccessError: 15, NamespaceError: 14 };
   class DOMException extends Error {
     constructor(message = '', name = 'Error') { super(String(message)); this.name = String(name); }
     get code() { return codes[this.name] ?? 0; }
   }
-  const eventStates = new WeakMap(), eventTargets = new WeakMap();
+  // `parents` gives the next target of a path for targets that are not nodes, like an IndexedDB request.
+  const eventStates = new WeakMap(), eventTargets = new WeakMap(), parents = new WeakMap();
   class Event {
     constructor(type, options = {}) {
       if (!arguments.length) throw new TypeError('Event type is required');
@@ -75,19 +75,27 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (!(event instanceof Event)) throw new TypeError('Expected an Event');
       const state = eventStates.get(event);
       if (state.dispatching) throw new DOMException('Event is already in dispatch', 'InvalidStateError');
-      Object.assign(state, { target: this, currentTarget: this, eventPhase: 2, dispatching: true, trusted: false, path: null, hidden: null });
+      Object.assign(state, { target: this, currentTarget: this, eventPhase: 2, dispatching: true, trusted: false, path: null, hidden: null, threw: false });
       // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
-      const target = eventTargets.get(this), list = target.get(event.type) ?? [];
-      try {
+      const invoke = (node, phase) => {
+        const target = eventTargets.get(node), list = target.get(event.type) ?? [];
+        state.currentTarget = node; state.eventPhase = phase;
         for (let i = 0, length = list.length; i < length && !state.immediate; i++) {
           const item = list[i], current = target.get(event.type) ?? [];
-          if (current !== list && !current.includes(item)) continue;
-          if (item.once) this.removeEventListener(event.type, item.callback, item.capture);
+          if (current !== list && !current.includes(item) || phase === 1 && !item.capture || phase === 3 && item.capture) continue;
+          if (item.once) node.removeEventListener(event.type, item.callback, item.capture);
           state.passive = item.passive;
-          try { if (typeof item.callback === 'function') item.callback.call(this, event); else item.callback.handleEvent(event); }
-          catch (error) { (globalThis.reportError ?? console.error)(error); }
+          try { if (typeof item.callback === 'function') item.callback.call(node, event); else item.callback.handleEvent(event); }
+          catch (error) { state.threw = true; (globalThis.reportError ?? console.error)(error); }
           state.passive = false;
         }
+      };
+      let path = null;
+      for (let node = parents.get(this); node; node = parents.get(node)) (path ??= [this]).push(node);
+      try {
+        if (path) { state.path = path; for (let i = path.length - 1; i > 0 && !state.stopped; i--) invoke(path[i], 1); }
+        if (!state.stopped) invoke(this, 2);
+        if (path && state.bubbles) for (let i = 1; i < path.length && !state.stopped; i++) invoke(path[i], 3);
       } finally { Object.assign(state, { currentTarget: null, eventPhase: 0, dispatching: false, stopped: false, immediate: false, passive: false }); }
       return !event.defaultPrevented;
     }
@@ -877,7 +885,6 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     return true;
   };
   const poll = () => {
-    for (const retry of [...retries]) { retries.delete(retry); retry(); }
     if (sockets.size) each(call('web.socket.poll'), event => {
       const socket = sockets.get(event.id); if (!socket) return;
       if (event.kind === 'open') { socket.readyState = 1; socket.protocol = event.protocol; socket.dispatchEvent(new Event('open')); }
@@ -934,8 +941,9 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     return poll.pending();
   };
-  poll.pending = () => sockets.size > 0 || retries.size > 0 || reads.size > 0 || waiting();
+  poll.pending = () => sockets.size > 0 || reads.size > 0 || waiting();
   poll.eventState = event => eventStates.get(event);
+  poll.parents = parents;
   poll.blob = bytesOf;
   poll.blobs = { lazyFile: (data, name, options) => { adopted = data; return new File([], name, options); }, objectURL: url => objectURLs.get(url), bytes: bytesOf };
   poll.listeners = (target, type) => (eventTargets.get(target)?.get(String(type)) ?? []).map(item => item.callback);

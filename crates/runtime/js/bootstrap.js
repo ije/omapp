@@ -197,7 +197,9 @@
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
   const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
   delete globalThis.__omappWorkers;
-  const storagePoll = globalThis.__omappBrowserEnvironment(call, task, each);
+  const indexedDBPoll = globalThis.__omappIndexedDB(call, task, pollWeb.eventState, pollWeb.parents);
+  delete globalThis.__omappIndexedDB;
+  const storagePoll = globalThis.__omappBrowserEnvironment(call, each);
   delete globalThis.__omappBrowserEnvironment;
   // A terminal session is a terminal with its program. A preload script creates it, and a `<terminal>` element of
   // the page shows it. The page and the preload script each have their own object for a session, and the
@@ -288,6 +290,7 @@
         browsers?.poll();
         workers.poll(woken);
         storagePoll(woken);
+        indexedDBPoll(woken);
         woken = false;
         net?.poll();
         nativeShell?.poll?.();
@@ -309,7 +312,18 @@
     return internal.__omappDelay();
   };
   // Yield -2 after about 1 ms, so Rust can see a waiting frame or input. Check time every 8 tasks to limit clock overhead.
-  internal.__omappTick = events => { if (events) woken = true; const start = clock(); for (let tasks = 1; ; tasks++) { const delay = step(); if (delay !== -2 || (tasks % 8 === 0 && clock() - start > 1)) return delay; codec.drain(); } };
+  // `afterTask` runs once after the microtasks of the current task, like the IndexedDB cleanup of the standard.
+  let afterTask = null;
+  internal.__omappAfterTask = fn => { afterTask = fn; };
+  internal.__omappTick = events => {
+    if (events) woken = true;
+    const start = clock();
+    for (let tasks = 1; ; tasks++) {
+      const delay = step();
+      if (delay === -2) { codec.drain(); if (afterTask !== null) { const fn = afterTask; afterTask = null; fn(); } }
+      if (delay !== -2 || (tasks % 8 === 0 && clock() - start > 1)) return delay;
+    }
+  };
   internal.__omappDelay = () => {
     if (ticks.length || immediates.size || bridge.poll.queued()) return 0;
     const at = earliest(), delay = at === Infinity ? -1 : Math.max(0, at - clock());
@@ -384,7 +398,7 @@
   }
   const info = call('info');
   // As in Node.js, the main process and its Node.js workers have no page globals.
-  if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange']) delete globalThis[name];
+  if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBIndex', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange', 'IDBRecord', 'IDBVersionChangeEvent', 'DOMStringList']) delete globalThis[name];
   if (info.rustMain && typeof role === 'object' && 'preload' in role) {
     bridge.ipcRenderer.invoke = (channel, ...args) => new Promise(resolve => resolve(bridge.rpc('main', 'rust', channel, [stringify(args)])));
     bridge.ipcRenderer.send = bridge.ipcRenderer.sendSync = () => { throw new Error('A Rust main answers only ipcRenderer.invoke()'); };

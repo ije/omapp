@@ -155,6 +155,8 @@ A `BroadcastChannel` and the `storage` event use subscriber lists for the whole 
 
 Worker messages use the same flag: a context reads its workers only after a wake that brought their events.
 
+IndexedDB ([indexeddb.rs](../crates/runtime/src/web/indexeddb.rs)) keeps one scheduler for each storage file in the process. It holds the open connections, the transactions in their order, and the open and delete requests. A change moves them on and posts events, like `start`, `versionchange` and `blocked`, to the contexts that own them, with the same flag and wake. A transaction uses its own SQLite connection, and stores its values as the JSON text of the clone with the buffers as bytes.
+
 Main and pages wait for each other in few places:
 
 - Synchronous page calls, like `ipcRenderer.sendSync()` and `window.open()`, wait for main.

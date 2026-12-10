@@ -1,5 +1,6 @@
 pub(crate) mod crypto;
 pub mod dom;
+pub(crate) mod indexeddb;
 pub(crate) mod platform;
 pub(crate) mod serve;
 pub(crate) mod storage;
@@ -552,6 +553,7 @@ pub struct State {
   workers: crate::web::worker::State,
   tcp: crate::web::tcp::State,
   storage: crate::web::storage::State,
+  indexeddb: crate::web::indexeddb::State,
   next_id: u64,
   fetches: HashMap<u64, Fetch>,
   agent: Option<Agent>,
@@ -612,6 +614,7 @@ impl State {
       workers: crate::web::worker::State::new(run_worker, !role.has_node_apis(), events.clone()),
       tcp: Default::default(),
       storage: crate::web::storage::State::new(events.clone()),
+      indexeddb: crate::web::indexeddb::State::new(events.clone()),
       events,
       next_id: 0,
       fetches: HashMap::new(),
@@ -625,6 +628,7 @@ impl State {
   pub fn configure_storage(&mut self, app: &crate::bundle::AppInfo, window: Option<u64>) {
     let namespace = app.name.as_deref().unwrap_or("omapp");
     self.storage.configure(namespace, window);
+    self.indexeddb.configure(self.storage.path.clone());
     self.workers.configure(app);
   }
   pub fn call(&mut self, op: &str, args: &mut Value) -> Result<Value> {
@@ -969,6 +973,7 @@ impl State {
         Some(("worker", op)) => self.workers.call(op, args),
         Some(("tcp", op)) => self.tcp.call(op, args),
         Some(("storage", op)) => self.storage.call(op, args),
+        Some(("indexeddb", op)) => self.indexeddb.call(op, args),
         _ => bail!("Unknown web operation: {op}"),
       },
     }

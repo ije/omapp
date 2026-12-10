@@ -17,32 +17,78 @@ fn run(source: &str) {
 
 // The main process has no `indexedDB`, as in Node.js, so its tests run in a page or a preload context.
 fn run_as(role: Role, source: &str) {
-  let host = Rc::new(RefCell::new(Host::default()));
-  if let Role::Renderer(id) = role {
-    omapp_runtime::host::context::expose_hooks();
-    host.borrow().store.borrow_mut().pages.insert(
-      id,
-      Page {
-        doc: Document::parse(""),
-        ..Default::default()
-      },
-    );
+  run_together(&[(role, source)]);
+}
+
+// Runs the test again in a child process with its own data folder, and tells if this is that child.
+fn in_own_data_folder(name: &str) -> bool {
+  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_some() {
+    return true;
   }
-  let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, role).unwrap();
-  engine.eval(&format!("globalThis.result='pending'; (async()=>{{{source}}})().then(()=>result='ok',error=>result=String(error)+'\\n'+String(error.stack??''));"), "backend-tests").unwrap();
+  let root = std::env::temp_dir().join(format!(
+    "omapp-{name}-{}-{}",
+    std::process::id(),
+    std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_nanos()
+  ));
+  let output = std::process::Command::new(std::env::current_exe().unwrap())
+    .args(["--exact", name, "--nocapture"])
+    .env("OMAPP_STORAGE_TEST_CHILD", "1")
+    .env("OMAPP_DATA_DIR", &root)
+    .output()
+    .unwrap();
+  let _ = std::fs::remove_dir_all(root);
+  assert!(
+    output.status.success(),
+    "{}\n{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+  false
+}
+
+// Runs each source in its own context, all on this thread, until each one ends.
+fn run_together(sources: &[(Role, &str)]) {
+  let engines: Vec<_> = sources
+    .iter()
+    .map(|&(role, source)| {
+      let host = Rc::new(RefCell::new(Host::default()));
+      if let Role::Renderer(id) = role {
+        omapp_runtime::host::context::expose_hooks();
+        host.borrow().store.borrow_mut().pages.insert(
+          id,
+          Page {
+            doc: Document::parse(""),
+            ..Default::default()
+          },
+        );
+      }
+      let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, role).unwrap();
+      engine.eval(&format!("globalThis.result='pending'; (async()=>{{{source}}})().then(()=>result='ok',error=>result=String(error)+'\\n'+String(error.stack??''));"), "backend-tests").unwrap();
+      engine
+    })
+    .collect();
   let deadline = Instant::now() + Duration::from_secs(60);
-  loop {
-    engine.tick().unwrap();
-    let result = engine.eval("result", "backend-result").unwrap();
-    if result != "pending" {
-      assert_eq!(result, "ok");
-      break;
+  let mut done = vec![false; engines.len()];
+  while done.contains(&false) {
+    for (engine, done) in engines.iter().zip(&mut done) {
+      if *done {
+        continue;
+      }
+      engine.tick().unwrap();
+      let result = engine.eval("result", "backend-result").unwrap();
+      if result != "pending" {
+        assert_eq!(result, "ok");
+        *done = true;
+      }
+      assert!(
+        Instant::now() < deadline,
+        "Backend test timed out: {}",
+        engine.eval("globalThis.phase", "phase").unwrap()
+      );
     }
-    assert!(
-      Instant::now() < deadline,
-      "Backend test timed out: {}",
-      engine.eval("globalThis.phase", "phase").unwrap()
-    );
     std::thread::sleep(Duration::from_millis(1));
   }
 }
@@ -202,32 +248,7 @@ fn tcp_half_close_and_peer_addresses() {
 
 #[test]
 fn durable_browser_storage_crypto_keys_and_transactions() {
-  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_none() {
-    let root = std::env::temp_dir().join(format!(
-      "omapp-browser-storage-{}-{}",
-      std::process::id(),
-      std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
-    ));
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-      .args([
-        "--exact",
-        "durable_browser_storage_crypto_keys_and_transactions",
-        "--nocapture",
-      ])
-      .env("OMAPP_STORAGE_TEST_CHILD", "1")
-      .env("OMAPP_DATA_DIR", &root)
-      .output()
-      .unwrap();
-    let _ = std::fs::remove_dir_all(root);
-    assert!(
-      output.status.success(),
-      "{}\n{}",
-      String::from_utf8_lossy(&output.stdout),
-      String::from_utf8_lossy(&output.stderr)
-    );
+  if !in_own_data_folder("durable_browser_storage_crypto_keys_and_transactions") {
     return;
   }
   run_as(
@@ -353,28 +374,12 @@ fn workers_never_block_on_post_and_own_no_process_state() {
   );
 }
 
-// `clone-v1.json` holds IndexedDB values written by the clone codec of `main` at c61b06d.
+// `clone-v1.json` holds IndexedDB values written by the clone codec of `main` at c61b06d. The second format is the
+// JSON text of the clone codec with buffers as base64, as `main` wrote it up to the binary values. Both formats were
+// stored in the first tables, with hex text keys, which the runtime moves to its tables when it opens the file.
 #[test]
-fn indexeddb_reads_values_of_the_first_clone_format() {
-  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_none() {
-    let root = std::env::temp_dir().join(format!("omapp-clone-v1-{}", std::process::id()));
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-      .args([
-        "--exact",
-        "indexeddb_reads_values_of_the_first_clone_format",
-        "--nocapture",
-      ])
-      .env("OMAPP_STORAGE_TEST_CHILD", "1")
-      .env("OMAPP_DATA_DIR", &root)
-      .output()
-      .unwrap();
-    let _ = std::fs::remove_dir_all(root);
-    assert!(
-      output.status.success(),
-      "{}\n{}",
-      String::from_utf8_lossy(&output.stdout),
-      String::from_utf8_lossy(&output.stderr)
-    );
+fn indexeddb_migrates_the_tables_and_values_of_old_formats() {
+  if !in_own_data_folder("indexeddb_migrates_the_tables_and_values_of_old_formats") {
     return;
   }
   run_as(
@@ -382,23 +387,36 @@ fn indexeddb_reads_values_of_the_first_clone_format() {
     &format!(
       r#"
         const records={},fs=__omapp.fs;
+        const assert=(v,m)=>{{if(!v)throw Error(m)}};
+        const second={{bytes2:'{{"value":{{"r":0}},"nodes":[["view","Uint8Array",{{"r":1}},1,2],["buffer","AQID"]]}}',
+          blob2:'{{"value":{{"r":0}},"nodes":[["blob","text/plain",{{"r":1}},null,null,null],["view","Uint8Array",{{"r":2}},0,3],["buffer","aGV5"]]}}',
+          plain2:'{{"p":{{"a":[1,"x"],"b":null}}}}'}};
         const req=request=>new Promise((resolve,reject)=>{{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)}});
-        const opening=indexedDB.open('old',1);opening.onupgradeneeded=()=>opening.result.createObjectStore('values');
-        let db=await req(opening),tx=db.transaction('values','readwrite');
-        for(const name in records)tx.objectStore('values').put(name,name);
-        await new Promise(resolve=>tx.oncomplete=resolve);db.close();
+        localStorage.setItem('folder','made');
         const folder=fs.readdirSync(process.env.OMAPP_DATA_DIR)[0],sql=new __omapp.sqlite.DatabaseSync(process.env.OMAPP_DATA_DIR+'/'+folder+'/browser.sqlite');
-        for(const [name,text] of Object.entries(records))sql.prepare('UPDATE entries SET value=? WHERE value=?').run(text,JSON.stringify({{p:name}}));
+        sql.exec('CREATE TABLE databases (name TEXT PRIMARY KEY, version INTEGER NOT NULL);CREATE TABLE stores (db TEXT, name TEXT, options TEXT NOT NULL, PRIMARY KEY(db,name));CREATE TABLE entries (db TEXT, store TEXT, key TEXT, value TEXT NOT NULL, PRIMARY KEY(db,store,key));');
+        sql.prepare('INSERT INTO databases VALUES(?,?)').run('old',1);
+        sql.prepare('INSERT INTO stores VALUES(?,?,?)').run('old','values','{{"keyPath":null,"autoIncrement":false}}');
+        const hex=name=>'30'+[...name].map(c=>(c.charCodeAt(0)+1).toString(16).padStart(2,'0')).join('')+'00';
+        for(const [name,text] of [...Object.entries(records),...Object.entries(second)])sql.prepare('INSERT INTO entries VALUES(?,?,?,?)').run('old','values',hex(name),text);
         sql.close();
-        db=await req(indexedDB.open('old',1));tx=db.transaction('values');
-        const v={{}};for(const name in records)v[name]=await req(tx.objectStore('values').get(name));
+        const db=await req(indexedDB.open('old')),tx=db.transaction('values');
+        assert(db.version===1&&(await req(tx.objectStore('values').getAllKeys())).length===Object.keys(records).length+3,'Records move to the new tables');
+        const v={{}};for(const name of [...Object.keys(records),...Object.keys(second)])v[name]=await req(tx.objectStore('values').get(name));
         const views=v.views.map(view=>view.constructor.name+':'+view.byteOffset+':'+view.length).join();
         const got=[v.date.getTime(),v.blob.constructor.name,v.blob.type,await v.blob.text(),v.file.name,v.file.lastModified,await v.file.text(),
           v.error instanceof RangeError,v.error.message,v.error.cause.why,v.error.stack,v.map.get(1).a,v.set.has('s')&&v.set.has(3n),views,v.views[0][0],
           v.dataview.getUint8(0),v.buffer.constructor.name+':'+[...v.buffer]+':'+v.buffer.byteOffset,v.bigint,v.cycle.self===v.cycle,v.arraybuffer.byteLength,
           new Uint8Array(v.arraybuffer)[15],v.regexp.source+v.regexp.flags,Object.is(v.numbers[0],-0),Number.isNaN(v.numbers[1]),v.numbers[2],3 in v.numbers].join('|');
         const want='5|Blob|text/plain|hi|a.txt|7|yo|true|r|1|RangeError: r\n    at old|2|true|Int8Array:8:8,Uint8Array:8:8,Uint8ClampedArray:8:8,Int16Array:8:4,Uint16Array:8:4,Int32Array:8:2,Uint32Array:8:2,Float32Array:8:2,Float64Array:8:1,BigInt64Array:8:1,BigUint64Array:8:1|9|5|Uint8Array:3,4,5:2|10|true|16|16|xgi|true|true|Infinity|true';
-        db.close();if(got!==want)throw Error(got);
+        if(got!==want)throw Error(got);
+        assert([...v.bytes2].join()+':'+v.bytes2.byteOffset+':'+v.bytes2.buffer.byteLength==='2,3:1:3'&&v.blob2.type==='text/plain'&&await v.blob2.text()==='hey','Second format buffers');
+        assert(v.plain2.a.join()==='1,x'&&v.plain2.b===null,'Second format plain value');
+        const writing=db.transaction('values','readwrite');writing.objectStore('values').put({{bytes:new Uint8Array([1,2,3]),blob:new Blob(['hey'])}},'binary');
+        await new Promise(resolve=>writing.oncomplete=resolve);db.close();
+        const check=new __omapp.sqlite.DatabaseSync(process.env.OMAPP_DATA_DIR+'/'+folder+'/browser.sqlite'),row=check.prepare('SELECT value,length(bytes) AS size FROM idb_records WHERE bytes IS NOT NULL').all();
+        check.close();
+        assert(row.length===1&&row[0].size===14&&!row[0].value.includes('AQID')&&!row[0].value.includes('aGV5'),'Buffers and blobs are stored as bytes: '+JSON.stringify(row));
     "#,
       std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -406,5 +424,245 @@ fn indexeddb_reads_values_of_the_first_clone_format() {
       ))
       .unwrap()
     ),
+  );
+}
+
+const IDB_HELPERS: &str = r#"
+  const assert=(v,m)=>{if(!v)throw Error(m)};
+  const req=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
+  const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
+  const open=(name,version,upgrade)=>{const request=indexedDB.open(name,version);if(upgrade)request.onupgradeneeded=event=>upgrade(request.result,request.transaction,event);return req(request)};
+  const name=error=>{try{error()}catch(caught){return caught.name}return 'none'};
+  const walk=(request,step=cursor=>cursor.continue())=>new Promise((resolve,reject)=>{const out=[];request.onsuccess=()=>{const cursor=request.result;if(!cursor)return resolve(out);out.push(cursor.key+':'+cursor.primaryKey);if(step(cursor,out)===false)resolve(out)};request.onerror=()=>reject(request.error)});
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+"#;
+
+#[test]
+fn indexeddb_keys_indexes_cursors_and_transactions() {
+  if !in_own_data_folder("indexeddb_keys_indexes_cursors_and_transactions") {
+    return;
+  }
+  run_as(
+    Role::Renderer(1),
+    &(IDB_HELPERS.to_owned()
+      + r#"
+        const log=[];
+        const db=await open('lib',1,(db,tx,event)=>{
+          log.push('upgrade'+event.oldVersion+'>'+event.newVersion+':'+(event instanceof IDBVersionChangeEvent)+tx.mode);
+          const people=db.createObjectStore('people',{keyPath:'id',autoIncrement:true});
+          people.createIndex('name','name');people.createIndex('email','email',{unique:true});
+          people.createIndex('tags','tags',{multiEntry:true});people.createIndex('pair',['last','first']);
+          db.createObjectStore('plain');db.createObjectStore('nested',{keyPath:'a.b'});db.createObjectStore('auto',{autoIncrement:true});
+          db.createObjectStore('size',{keyPath:'text.length'});
+          log.push(name(()=>db.createObjectStore('bad',{keyPath:'a b'})),name(()=>db.createObjectStore('plain')),name(()=>db.createObjectStore('x',{keyPath:'',autoIncrement:true})));
+          log.push(name(()=>people.createIndex('multi',['a','b'],{multiEntry:true})),people.indexNames.length,[...db.objectStoreNames].join());
+        });
+        assert(log.join()==='upgrade0>1:truversionchange,SyntaxError,ConstraintError,InvalidAccessError,InvalidAccessError,4,auto,nested,people,plain,size'.replace('tru','true'),'Upgrade: '+log);
+        assert(db.objectStoreNames.contains('people')&&db.objectStoreNames.item(9)===null&&db.objectStoreNames instanceof DOMStringList,'DOMStringList');
+        log.length=0;
+        let tx=db.transaction(['people','auto','nested','size'],'readwrite'),completed=done(tx);
+        const people=tx.objectStore('people'),ids=[];
+        assert(people===tx.objectStore('people')&&people.index('name')===people.index('name')&&people.keyPath==='id'&&people.autoIncrement,'Same handles');
+        for(const person of [{name:'Ann',email:'a@x',tags:['x','y','x'],last:'Lee',first:'Ann'},{name:'Bob',email:'b@x',tags:['y'],last:'Kim',first:'Bob'},{id:10,name:'Cid',email:'c@x',tags:[],last:'Lee',first:'Cid'},{name:'Dee',email:'d@x',last:'Ash',first:'Dee'}])people.add(person).onsuccess=event=>ids.push(event.target.result);
+        const duplicate=people.add({name:'Eve',email:'a@x'});duplicate.onerror=event=>{event.preventDefault();log.push(duplicate.error.name)};
+        tx.objectStore('auto').add('one');tx.objectStore('auto').add('two',5);tx.objectStore('auto').add('three');
+        tx.objectStore('nested').put({a:{b:[1,2]},v:1});tx.objectStore('size').put({text:'four'});
+        log.push(name(()=>people.put({id:{}})),name(()=>people.put({name:'x'},1)),name(()=>tx.objectStore('nested').put({a:1})),name(()=>people.put({f(){}})));
+        await completed;
+        assert(ids.join()==='1,2,10,11','Generated keys: '+ids);
+        assert(log.join()==='DataError,DataError,DataError,DataCloneError,ConstraintError','Write errors: '+log);
+        tx=db.transaction(['people','auto','nested','size']);
+        const store=tx.objectStore('people');
+        assert((await req(store.index('name').getAllKeys())).join()==='1,2,10,11','Index order');
+        assert((await req(store.index('tags').getAllKeys('y'))).join()==='1,2'&&await req(store.index('tags').count())===3,'multiEntry index');
+        assert((await req(store.index('pair').getAll(IDBKeyRange.bound(['Lee',''],['Lee','￿'])))).map(p=>p.name).join()==='Ann,Cid','Compound index range');
+        assert((await req(store.index('email').get('b@x'))).name==='Bob'&&await req(store.index('email').getKey('c@x'))===10,'Index get and getKey');
+        assert((await req(tx.objectStore('auto').getAllKeys())).join()==='1,5,6','Key generator after an explicit key');
+        assert((await req(tx.objectStore('nested').get([1,2]))).v===1&&(await req(tx.objectStore('size').get(4))).text==='four','Dotted and length key paths');
+        const records=await req(store.index('name').getAllRecords({query:IDBKeyRange.lowerBound('B'),count:2,direction:'prev'}));
+        assert(records.map(record=>record.key+':'+record.primaryKey+':'+record.value.email).join()==='Dee:11:d@x,Cid:10:c@x'&&records[0] instanceof IDBRecord,'getAllRecords');
+        assert((await req(store.getAll({count:1,direction:'prev'})))[0].name==='Dee'&&(await req(store.getAll(null,2))).length===2,'getAll options and count');
+        assert((await walk(store.index('tags').openKeyCursor(null,'nextunique'))).join()==='x:1,y:1','nextunique');
+        assert((await walk(store.index('tags').openKeyCursor(null,'prevunique'))).join()==='y:1,x:1','prevunique');
+        assert((await walk(store.index('tags').openCursor(null,'prev'))).join()==='y:2,y:1,x:1','prev index cursor');
+        assert((await walk(store.openCursor(),cursor=>cursor.advance(2))).join()==='1:1,10:10','advance');
+        assert((await walk(store.openCursor(null,'prev'),(cursor,seen)=>seen.length===1?cursor.continue(2):cursor.continue())).join()==='11:11,2:2,1:1','continue to a key backwards');
+        assert((await walk(store.index('name').openCursor(),(cursor,seen)=>seen.length===1?cursor.continuePrimaryKey('Cid',10):cursor.continue())).join()==='Ann:1,Cid:10,Dee:11','continuePrimaryKey');
+        const valued=store.openCursor(),keyed=store.openKeyCursor();
+        await req(valued);await req(keyed);
+        assert(valued.result instanceof IDBCursorWithValue&&valued.result.value.name==='Ann'&&!(keyed.result instanceof IDBCursorWithValue)&&!('value' in keyed.result),'IDBCursorWithValue');
+        assert(name(()=>valued.result.continue(1))==='DataError'&&name(()=>keyed.result.update({}))==='ReadOnlyError'&&name(()=>valued.result.advance(0))==='TypeError','Cursor errors');
+        await done(tx);
+        tx=db.transaction('people','readwrite');completed=done(tx);
+        const editing=tx.objectStore('people').index('name').openCursor();
+        editing.onsuccess=()=>{const cursor=editing.result;if(!cursor)return;
+          if(cursor.value.name==='Bob'){log.push(name(()=>cursor.update({...cursor.value,id:99})));cursor.update({...cursor.value,email:'bob@x'});}
+          if(cursor.value.name==='Dee')cursor.delete();cursor.continue()};
+        await completed;
+        tx=db.transaction('people');
+        assert(await req(tx.objectStore('people').index('email').getKey('bob@x'))===2&&await req(tx.objectStore('people').index('email').get('b@x'))===undefined&&await req(tx.objectStore('people').count())===3,'Cursor update and delete keep indexes');
+        assert(log.at(-1)==='DataError','Cursor update with another key');
+        log.length=0;
+        tx=db.transaction('people','readwrite');
+        db.onerror=event=>log.push('db:'+event.target.constructor.name+':'+event.eventPhase);tx.onerror=event=>log.push('tx:'+event.target.error.name);
+        db.onabort=event=>log.push('dbabort:'+(event.target===tx));tx.onabort=()=>log.push('abort:'+tx.error.name);
+        tx.objectStore('people').put({id:1,name:'Changed',email:'z'});
+        const bad=tx.objectStore('people').add({id:2,name:'Twice',email:'y'});bad.onerror=()=>log.push('request:'+bad.error.name);
+        const after=tx.objectStore('people').get(1);after.onerror=event=>log.push('pending:'+after.error.name);
+        await new Promise(resolve=>tx.addEventListener('abort',resolve));
+        assert(log.join()==='request:ConstraintError,tx:ConstraintError,db:IDBRequest:3,pending:AbortError,tx:AbortError,db:IDBRequest:3,abort:ConstraintError,dbabort:true','Error events: '+log);
+        db.onerror=db.onabort=null;
+        assert((await req(db.transaction('people').objectStore('people').get(1))).name==='Ann','Abort rolls back');
+        tx=db.transaction('plain','readwrite');completed=done(tx);
+        const plain=tx.objectStore('plain');
+        await req(plain.put(1,'a'));await req(plain.put(2,'b'));
+        tx.commit();assert(name(()=>plain.put(3,'c'))==='TransactionInactiveError'&&name(()=>tx.commit())==='InvalidStateError','commit()');
+        await completed;
+        tx=db.transaction('plain');await wait(0);
+        assert(name(()=>tx.objectStore('plain').get('a'))==='TransactionInactiveError','Inactive after its task');
+        assert(db.transaction('plain','readwrite',{durability:'strict'}).durability==='strict'&&name(()=>db.transaction('plain','readwrite',{durability:'fast'}))==='TypeError','durability');
+        assert(name(()=>db.transaction('plain','versionchange'))==='TypeError'&&name(()=>db.transaction([]))==='InvalidAccessError'&&name(()=>db.transaction('none'))==='NotFoundError','transaction() errors');
+        const order=[],first=db.transaction('plain'),second=db.transaction('plain'),writer=db.transaction('plain','readwrite'),last=db.transaction('plain');
+        let tries=0;const keep=()=>first.objectStore('plain').get('a').onsuccess=()=>{if(!order.includes('r2')&&tries++<200)keep();else order.push('r1')};keep();second.objectStore('plain').get('a').onsuccess=()=>order.push('r2');
+        writer.objectStore('plain').put(3,'a').onsuccess=()=>order.push('w');last.objectStore('plain').get('a').onsuccess=event=>order.push('r3:'+event.target.result);
+        first.oncomplete=()=>order.push('r1done');second.oncomplete=()=>order.push('r2done');writer.oncomplete=()=>order.push('wdone');
+        await done(last);
+        assert(order.indexOf('r2')<order.indexOf('r1done')&&order.indexOf('w')>order.indexOf('r1done')&&order.indexOf('w')>order.indexOf('r2done')&&order.at(-1)==='r3:3','Readers run together and a writer waits: '+order);
+        assert(indexedDB.cmp([1],[1,0])===-1&&indexedDB.cmp('a',1)===1&&indexedDB.cmp(new Date(1),Infinity)===1&&indexedDB.cmp(new Uint8Array([1]),'z')===1&&indexedDB.cmp([],new Uint8Array())===1&&indexedDB.cmp(-0,0)===0,'cmp order');
+        assert(name(()=>indexedDB.cmp({},1))==='DataError'&&name(()=>indexedDB.cmp(NaN,1))==='DataError'&&name(()=>indexedDB.cmp([1,{}],1))==='DataError'&&name(()=>indexedDB.cmp(new Date(NaN),1))==='DataError','Invalid keys');
+        const range=IDBKeyRange.bound(1,5,true);
+        assert(range.lower===1&&range.lowerOpen&&!range.upperOpen&&!range.includes(1)&&range.includes(5)&&IDBKeyRange.only('a').includes('a')&&IDBKeyRange.upperBound(3).lower===undefined,'IDBKeyRange');
+        assert(name(()=>IDBKeyRange.bound(2,1))==='DataError'&&name(()=>new IDBKeyRange())==='TypeError','IDBKeyRange errors');
+        tx=db.transaction('plain','readwrite');completed=done(tx);
+        const value={bytes:new Uint8Array([1,2,3]).subarray(1),blob:new Blob(['hello'],{type:'text/x'}),floats:new Float64Array([1.5]),date:new Date(7),map:new Map([[1,{a:2}]])};
+        tx.objectStore('plain').put(value,'binary');value.bytes[0]=9;
+        await completed;
+        const stored=await req(db.transaction('plain').objectStore('plain').get('binary'));
+        assert([...stored.bytes].join()==='2,3'&&stored.bytes.byteOffset===1&&stored.blob.type==='text/x'&&await stored.blob.text()==='hello'&&stored.floats[0]===1.5&&stored.date.getTime()===7&&stored.map.get(1).a===2,'Binary values');
+        const listed=await indexedDB.databases();
+        assert(listed.some(item=>item.name==='lib'&&item.version===1),'databases(): '+JSON.stringify(listed));
+        log.length=0;
+        const other=await open('lib');
+        db.onversionchange=event=>{log.push('change:'+event.oldVersion+'>'+event.newVersion);db.close()};
+        other.onversionchange=event=>log.push('other:'+event.newVersion);
+        const upgrade=indexedDB.open('lib',2);upgrade.onblocked=event=>{log.push('blocked:'+event.oldVersion+'>'+event.newVersion);other.close()};
+        upgrade.onupgradeneeded=event=>{log.push('upgrade');const store=upgrade.transaction.objectStore('people');store.createIndex('first','first',{unique:true});store.deleteIndex('pair');store.name='persons'};
+        const second2=await req(upgrade);
+        assert(log.join()==='change:1>2,other:2,blocked:1>2,upgrade'&&second2.version===2,'versionchange and blocked: '+log);
+        tx=second2.transaction('persons');
+        assert((await req(tx.objectStore('persons').index('first').getAllKeys())).join()==='1,2,10'&&[...tx.objectStore('persons').indexNames].join()==='email,first,name,tags','Index made on old records');
+        const failing=indexedDB.open('lib',3);failing.onupgradeneeded=()=>failing.transaction.objectStore('persons').createIndex('last','last',{unique:true});
+        second2.onversionchange=()=>second2.close();
+        assert(await req(failing).catch(error=>error.name)==='AbortError','Unique index on equal keys aborts the upgrade');
+        const reopened=await open('lib');
+        assert(reopened.version===2&&!reopened.objectStoreNames.contains('people')&&[...reopened.transaction('persons').objectStore('persons').indexNames].join()==='email,first,name,tags','Aborted upgrade rolls back');
+        reopened.onversionchange=()=>reopened.close();
+        const deleting=indexedDB.deleteDatabase('lib'),deleted=await new Promise(resolve=>deleting.onsuccess=resolve);
+        assert(deleted.oldVersion===2&&deleted.newVersion===null&&!(await indexedDB.databases()).some(item=>item.name==='lib'),'deleteDatabase');
+        const fresh=await open('lib');assert(fresh.version===1&&fresh.objectStoreNames.length===0,'Deleted database is new');fresh.close();
+        assert(name(()=>indexedDB.open('lib',0))==='TypeError'&&name(()=>indexedDB.open('lib',0.9))==='TypeError'&&await req(indexedDB.open('lib',1.5)).then(db=>{db.close();return db.version})===1,'Versions');
+    "#),
+  );
+}
+
+#[test]
+fn indexeddb_connections_and_transactions_of_two_contexts() {
+  if !in_own_data_folder("indexeddb_connections_and_transactions_of_two_contexts") {
+    return;
+  }
+  let first = IDB_HELPERS.to_owned()
+    + r#"
+        const db=await open('shared',1,db=>{db.createObjectStore('a');db.createObjectStore('b')});
+        const changed=new Promise(resolve=>db.onversionchange=event=>resolve(event.oldVersion+'>'+event.newVersion));
+        let tx=db.transaction('a','readwrite'),count=0;const start=Date.now();
+        const put=()=>{const request=tx.objectStore('a').put(count++,'k');request.onsuccess=()=>{if(Date.now()-start<150)put()}};
+        put();localStorage.setItem('ready','1');
+        await done(tx);localStorage.setItem('written',String(Date.now()));
+        assert(await changed==='1>2','versionchange from another context');
+        await wait(50);db.close();
+    "#;
+  let second = IDB_HELPERS.to_owned()
+    + r#"
+        while(!localStorage.getItem('ready'))await wait(2);
+        const db=await open('shared');
+        const reader=db.transaction('b');await req(reader.objectStore('b').count());
+        assert(!localStorage.getItem('written'),'A reader of another store does not wait for the writer');
+        const tx=db.transaction('a','readwrite');tx.objectStore('a').put('second','k');await done(tx);
+        assert(localStorage.getItem('written'),'A writer waits for the writer of the other context');
+        db.close();
+        const upgrade=indexedDB.open('shared',2);let blocked=false;upgrade.onblocked=()=>blocked=true;
+        const upgraded=await req(upgrade);
+        assert(blocked&&upgraded.version===2,'Blocked until the other context closes');
+        assert(await req(upgraded.transaction('a').objectStore('a').get('k'))==='second','Data of both contexts');
+        upgraded.close();
+    "#;
+  run_together(&[(Role::Renderer(1), &first), (Role::Renderer(2), &second)]);
+}
+
+#[test]
+fn indexeddb_works_with_dexie_idb_and_localforage() {
+  if !in_own_data_folder("indexeddb_works_with_dexie_idb_and_localforage") {
+    return;
+  }
+  // Dexie 4.4.7, idb 8.0.4 and localforage 1.10.0, as npm gives them.
+  let source = format!(
+    "{}\n{}\n{}\n{}\n{}",
+    include_str!("indexeddb/dexie.min.js"),
+    include_str!("indexeddb/idb.js"),
+    include_str!("indexeddb/localforage.min.js"),
+    IDB_HELPERS,
+    r#"
+        const db=new Dexie('friends');
+        db.version(1).stores({friends:'++id,name,age,[name+age],*tags',notes:'&key,owner'});
+        await db.friends.bulkPut([{name:'Ann',age:30,tags:['a','b']},{name:'Bob',age:25,tags:['b']},{name:'Cid',age:41,tags:[]}]);
+        assert((await db.friends.where('age').between(26,50).toArray()).map(f=>f.name).join()==='Ann,Cid','Dexie between');
+        assert((await db.friends.where('[name+age]').equals(['Bob',25]).first()).id===2,'Dexie compound index');
+        assert(await db.friends.where('tags').equals('b').count()===2,'Dexie multiEntry');
+        await db.transaction('rw',db.friends,db.notes,async()=>{await db.friends.add({name:'Dee',age:5});await db.notes.put({key:'k',owner:1})});
+        const seen=[],subscription=Dexie.liveQuery(()=>db.friends.count()).subscribe(value=>seen.push(value));
+        await wait(50);await db.friends.add({name:'Eve',age:1});await wait(50);subscription.unsubscribe();
+        assert(seen.join()==='4,5','Dexie liveQuery: '+seen);
+        db.close();
+        const next=new Dexie('friends');
+        next.version(1).stores({friends:'++id,name,age,[name+age],*tags',notes:'&key,owner'});
+        next.version(2).stores({friends:'++id,name,age,[name+age],*tags,adult'}).upgrade(tx=>tx.table('friends').toCollection().modify(friend=>{friend.adult=friend.age>=18?1:0}));
+        assert((await next.friends.where('adult').equals(1).toArray()).length===3,'Dexie upgrade');
+        next.close();
+        const kv=await idb.openDB('kv',1,{upgrade(db){db.createObjectStore('items',{keyPath:'id'}).createIndex('by-name','name')}});
+        await kv.put('items',{id:1,name:'c'});
+        const tx=kv.transaction('items','readwrite');await Promise.all([tx.store.put({id:2,name:'b'}),tx.store.put({id:3,name:'a'}),tx.done]);
+        assert((await kv.getAllFromIndex('items','by-name')).map(item=>item.id).join()==='3,2,1','idb index');
+        const ids=[];let cursor=await kv.transaction('items').store.openCursor();while(cursor){ids.push(cursor.key);cursor=await cursor.continue()}
+        assert(ids.join()==='1,2,3'&&(await kv.get('items',2)).name==='b','idb cursor');
+        kv.close();
+        localforage.config({driver:localforage.INDEXEDDB,name:'forage'});await localforage.ready();
+        assert(localforage.driver()===localforage.INDEXEDDB,'localforage driver: '+localforage.driver());
+        await localforage.setItem('a',{x:1});await localforage.setItem('b',new Blob(['hi'],{type:'text/plain'}));
+        assert((await localforage.getItem('a')).x===1&&await (await localforage.getItem('b')).text()==='hi'&&(await localforage.keys()).join()==='a,b'&&await localforage.length()===2,'localforage values');
+        const visited=[];await localforage.iterate((value,key)=>{visited.push(key)});await localforage.removeItem('a');
+        assert(visited.join()==='a,b'&&await localforage.getItem('a')===null,'localforage iterate and remove');
+        await localforage.clear();assert(await localforage.length()===0,'localforage clear');
+    "#
+  );
+  run_as(Role::Renderer(1), &source);
+}
+
+#[test]
+fn indexeddb_upgrade_from_a_worker_closes_the_page_connection() {
+  if !in_own_data_folder("indexeddb_upgrade_from_a_worker_closes_the_page_connection") {
+    return;
+  }
+  run_as(
+    Role::Renderer(1),
+    &(IDB_HELPERS.to_owned()
+      + r#"
+    const db=await open('w',1,db=>db.createObjectStore('s'));
+    const changed=new Promise(resolve=>db.onversionchange=event=>{db.close();resolve(event.newVersion)});
+    const source=`const r=indexedDB.open('w',2);r.onupgradeneeded=()=>r.result.createObjectStore('t');r.onsuccess=()=>{const tx=r.result.transaction('s','readwrite');tx.objectStore('s').put('from worker','k');tx.oncomplete=()=>postMessage('ok:'+r.result.version)};r.onerror=()=>postMessage('error:'+r.error)`;
+    const worker=new Worker('data:text/javascript,'+encodeURIComponent(source));
+    const message=await new Promise((resolve,reject)=>{worker.onmessage=event=>resolve(event.data);worker.onerror=event=>reject(event.error??event.message)});
+    assert(message==='ok:2'&&await changed===2,'Worker: '+message);
+    const again=await open('w');assert(await req(again.transaction('s').objectStore('s').get('k'))==='from worker','Worker data');
+  "#),
   );
 }

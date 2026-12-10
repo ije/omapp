@@ -130,13 +130,14 @@ const NODE_SCRIPTS: [Source; 15] = [
   ("omapp:browser", || js!("browser.js")),
   ("omapp:electron", || js!("electron.js")),
 ];
-const WEB_SCRIPTS: [Source; 11] = [
+const WEB_SCRIPTS: [Source; 12] = [
   ("omapp:streams", || js!("web/streams.js")),
   ("omapp:crypto", || js!("web/crypto.js")),
   ("omapp:web", || js!("web/index.js")),
   ("omapp:platform", || js!("web/platform.js")),
   ("omapp:bridge", || js!("bridge.js")),
   ("omapp:worker", || js!("web/worker.js")),
+  ("omapp:indexeddb", || js!("web/indexeddb.js")),
   ("omapp:browser-environment", || js!("web/environment.js")),
   ("omapp:inspect", || js!("inspect.js")),
   ("omapp:bootstrap", || js!("bootstrap.js")),
