@@ -81,6 +81,22 @@
     // The children of each node. A null id gives the root element.
     tree: ({ ids }) => Object.fromEntries(ids.map(id => [id ?? 'root', id == null ? [entry(document.documentElement)] : get(id)?.isConnected ? kids(get(id)).map(entry) : []])),
     path({ id: from }) { const path = []; for (let node = get(from); node && node !== document; node = up(node)) path.unshift(id(node)); return path; },
+    // The rules that match an element, the newest first, with their sheet, then its computed styles.
+    styles({ id: from }) {
+      const node = get(from), rules = [], list = style => Array.from(style, name => [name, style.getPropertyValue(name) + (style.getPropertyPriority(name) ? ' !important' : '')]);
+      if (node?.nodeType !== 1) return null;
+      const walk = (items, at, source) => {
+        for (const rule of items) {
+          if (rule.selectorText !== undefined) { try { if (node.matches(rule.selectorText)) rules.push({ selector: rule.selectorText, at, source, style: list(rule.style) }); } catch {} }
+          else if (!rule.cssRules || rule.media && !matchMedia(rule.conditionText).matches) continue;
+          if (rule.cssRules?.length) walk(rule.cssRules, rule.selectorText !== undefined ? at : (at ? at + ' ' : '') + rule.cssText.split('{')[0].trim(), source);
+        }
+      };
+      const root = node.getRootNode();
+      for (const sheet of [...root.styleSheets, ...root.adoptedStyleSheets]) walk(sheet.cssRules, '', sheet.href ?? (sheet.ownerNode ? '<style>' : 'adopted'));
+      if (node.getAttribute('style')) rules.push({ selector: 'style attribute', style: list(node.style) });
+      return { rules: rules.reverse(), computed: list(getComputedStyle(node)) };
+    },
     pick({ x, y }) { let node = document.elementFromPoint(x, y); for (let inner; (inner = node?.shadowRoot?.elementFromPoint(x, y)) && inner !== node;) node = inner; return node && id(node); },
   };
   return (method, params) => api[method](params ?? {});

@@ -29,6 +29,7 @@ body { -webkit-user-select: none; }
   <div id="tabs" class="flex flex-1 rounded-lg bg-box p-0.5">
     <button data-tab="layers">Layers</button>
     <button data-tab="console">Console<i id="alert" hidden class="ml-1.5 inline-block size-1.5 rounded-full bg-bad align-middle"></i></button>
+    <button data-tab="styles">Styles</button>
   </div>
   <button id="pick" title="Select an element on the page (⇧⌘C)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M3 2.5l3.6 10 1.6-4 4-1.6z" stroke-linejoin="round"/></svg></button>
   <button id="hud" title="Show the FPS HUD (⌥⌘F)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M2 11.5l3.2-4 2.6 2.4 2.7-5.4 3.5 4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -36,6 +37,7 @@ body { -webkit-user-select: none; }
 </header>
 <div class="flex min-h-0 flex-1">
   <div id="layers" tabindex="0" class="min-w-0 flex-1 overflow-auto pb-3 outline-none"></div>
+  <div id="styles" hidden class="min-w-0 flex-1 overflow-auto pb-3 font-mono text-[11px] leading-normal select-text"></div>
   <div id="console" hidden class="flex min-w-0 flex-1 flex-col font-mono text-[11px] leading-normal">
     <div id="tools" class="flex flex-none gap-1.5 px-3 pb-2 font-sans text-xs">
       <input id="filter" placeholder="Filter" class="min-w-0 flex-1 rounded-md border border-transparent bg-box px-2 py-1 outline-none placeholder:text-dim focus:border-accent">
@@ -235,14 +237,28 @@ body { -webkit-user-select: none; }
     }
   };
 
+  // The rules of the selected element, the newest first, then its computed styles.
+  const styles = $('#styles');
+  const drawStyles = async () => {
+    if (styles.hidden) return;
+    const value = selected == null ? null : await request('DOM.styles', { id: selected }).catch(() => null);
+    const block = (head, source, list) => h('div', { class: 'border-b border-line px-3 py-2' },
+      h('div', { class: 'flex gap-2' }, h('span', { class: 'min-w-0 flex-1 text-key [overflow-wrap:anywhere]' }, head), source && h('span', { class: 'truncate text-dim', title: source }, source.split('/').pop())),
+      list.map(([name, text]) => h('div', { class: 'pl-3 [overflow-wrap:anywhere]' }, h('span', { class: 'text-str' }, name), ': ', text, ';')));
+    styles.replaceChildren(...value ? [...value.rules.map(rule => block(rule.selector + (rule.at ? ' ' + rule.at : ''), rule.source, rule.style)), block('Computed', null, value.computed)] : [h('p', { class: 'p-3 font-sans text-dim' }, 'Select a layer to see its styles.')]);
+  };
   const tabs = [...document.querySelectorAll('[data-tab]')];
+  let tab = 'layers';
   const show = name => {
-    for (const tab of tabs) {
-      const on = tab.dataset.tab === name;
-      tab.className = 'flex-1 rounded-md py-1.5 font-medium' + (on ? ' bg-raise text-ink' : ' text-dim');
-      $('#' + tab.dataset.tab).hidden = !on;
+    tab = name;
+    for (const button of tabs) {
+      const on = button.dataset.tab === name;
+      button.className = 'flex-1 rounded-md py-1.5 font-medium' + (on ? ' bg-raise text-ink' : ' text-dim');
+      // In a window the layers stay at the left.
+      $('#' + button.dataset.tab).hidden = !on && (docked || button.dataset.tab !== 'layers');
     }
     if (name === 'console') { $('#alert').hidden = true; drawConsole(); expression.focus(); }
+    if (name === 'styles') drawStyles();
   };
   for (const tab of tabs) tab.onclick = () => show(tab.dataset.tab);
   const pick = $('#pick'), meter = $('#hud');
@@ -250,7 +266,7 @@ body { -webkit-user-select: none; }
   pick.onclick = () => request('Inspect.set', { pick: !picking });
   meter.onclick = () => request('Hud.toggle');
   // Without tabs the console is always there.
-  const showConsole = () => docked ? show('console') : expression.focus();
+  const showConsole = () => tab === 'console' ? expression.focus() : show('console');
   $('#close').onclick = () => request('Panel.close');
   // The height of the title bar changes with full screen, so each dock reads it again.
   const dock = width => request('Panel.resize', { width }).then(titlebar => { document.body.style.paddingTop = titlebar + 'px'; }, () => {});
@@ -277,9 +293,9 @@ body { -webkit-user-select: none; }
       document.body.style.paddingTop = titlebar + 'px';
       docked = mode === 'docked';
       drawTools();
-      show('layers');
       if (docked) { $('#grip').hidden = false; document.body.classList.add('border-r', 'border-line'); }
-      else { $('#console').hidden = false; $('#tabs').classList.add('invisible'); layers.className = 'w-80 flex-none overflow-auto border-r border-line pb-3 outline-none'; }
+      else { $('[data-tab=layers]').hidden = true; layers.className = 'w-80 flex-none overflow-auto border-r border-line pb-3 outline-none'; }
+      show(docked ? 'layers' : 'console');
       if (mode === 'main') { $('#bar').hidden = layers.hidden = true; $('#tools').classList.add('pt-2.5'); expression.focus(); } else events.reset();
     },
     console: message => log(message.level ?? 'log', message.text ?? '', { ref: message.ref }),
@@ -290,10 +306,11 @@ body { -webkit-user-select: none; }
       drawTools();
       if (message.selected === selected) return;
       selected = message.selected;
+      drawStyles();
       if (selected == null) { tree.stamp = ''; refreshTree(); } else reveal(selected);
     },
     show: showConsole,
-    dom: refreshTree,
+    dom: () => Promise.all([refreshTree(), drawStyles()]),
     // Reads the page: when the panel opens, and after each reload.
     reset() {
       selected = null;

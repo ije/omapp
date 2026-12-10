@@ -555,7 +555,7 @@ mod tests {
     host.borrow().store.borrow_mut().pages.insert(
             1,
             Page {
-                doc: Document::parse("<head><title>t</title></head><body><p id='value' class='a b'>before</p> <script></script></body>"),
+                doc: Document::parse("<head><title>t</title><style>p { color: red } @media (min-width: 1px) { .a { margin: 0 !important } } .z { color: blue }</style></head><body><p id='value' class='a b' style='order: 2'>before</p> <script></script></body>"),
                 dirty: false, ..Default::default()
             },
         );
@@ -582,6 +582,30 @@ mod tests {
     assert_eq!(
       call("DOM.path", json!({"id":kids[0]["id"]})),
       json!([html, body, kids[0]["id"]])
+    );
+    let body_kids = call("DOM.tree", json!({"ids":[body]}))[body.to_string()].clone();
+    let styles = call("DOM.styles", json!({"id":body_kids[0]["id"]}));
+    let rules: Vec<_> = (styles["rules"].as_array().unwrap().iter())
+      .map(|rule| {
+        format!(
+          "{} {} {} {}",
+          rule["selector"], rule["at"], rule["source"], rule["style"]
+        )
+      })
+      .collect();
+    assert_eq!(
+      rules,
+      [
+        r#""style attribute" null null [["order","2"]]"#,
+        r#"".a" "@media (min-width: 1px)" "<style>" [["margin-top","0px !important"],["margin-right","0px !important"],["margin-bottom","0px !important"],["margin-left","0px !important"]]"#,
+        r#""p" "" "<style>" [["color","red"]]"#,
+      ]
+    );
+    assert!(
+      styles["computed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(["color", "rgb(255, 0, 0)"]))
     );
     engine
       .eval_page("document.querySelector('p').className = 'c'", "page")
