@@ -3,10 +3,12 @@ globalThis.__omappServe = (call, each) => {
   return {
     serve(options) {
       if (!options || typeof options.fetch !== 'function') throw new TypeError('Expected a fetch handler');
-      const { fetch: handler, port = 3000, hostname = '0.0.0.0' } = options;
+      const { fetch: handler, port = 3000, hostname = '0.0.0.0', tls } = options;
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('Invalid port');
       if (typeof hostname !== 'string' || !hostname) throw new TypeError('Invalid hostname');
-      const address = call('web.serve.start', { port, hostname });
+      // PEM text of the certificate chain and the key, as strings or bytes.
+      const pem = value => value == null ? undefined : [].concat(value).map(part => typeof part === 'string' ? part : new TextDecoder().decode(part)).join('\n');
+      const address = call('web.serve.start', { port, hostname, tls: tls ? { cert: pem(tls.cert), key: pem(tls.key), alpn: ['http/1.1'] } : null });
       let close;
       const state = { handler, close: () => close(), connect: options.connect, referenced: true };
       const closed = new Promise(resolve => close = resolve);
@@ -54,7 +56,7 @@ globalThis.__omappServe = (call, each) => {
         }
         if (event.method === 'CONNECT') {
           const tunnel = (head, address) => call('web.serve.tunnel', event.server, event.id, head, address);
-          if (state.connect) state.connect({ authority: event.url.slice(7, -1), headers: event.headers, peer: event.peer }, tunnel); else tunnel({ status: 405, headers: [['connection', 'close']], body: [] });
+          if (state.connect) state.connect({ authority: event.url.slice(event.url.indexOf('//') + 2, -1), headers: event.headers, peer: event.peer }, tunnel); else tunnel({ status: 405, headers: [['connection', 'close']], body: [] });
           return;
         }
         (async () => {

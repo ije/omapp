@@ -195,6 +195,30 @@ pub(crate) fn roots(node: bool) -> Arc<NativeRoots> {
     .clone()
 }
 
+// A TLS server configuration from a PEM certificate chain and key, and the ALPN protocols.
+pub(crate) fn server_tls(options: &serde_json::Value) -> Result<Arc<rustls::ServerConfig>> {
+  use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+  let cert = options["cert"]
+    .as_str()
+    .context("A TLS server needs a certificate")?;
+  let key = options["key"]
+    .as_str()
+    .context("A TLS server needs a key")?;
+  let mut config = rustls::ServerConfig::builder()
+    .with_no_client_auth()
+    .with_single_cert(
+      CertificateDer::pem_slice_iter(cert.as_bytes()).collect::<Result<_, _>>()?,
+      PrivateKeyDer::from_pem_slice(key.as_bytes())?,
+    )?;
+  config.alpn_protocols = options["alpn"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|name| Some(name.as_str()?.as_bytes().to_vec()))
+    .collect();
+  Ok(Arc::new(config))
+}
+
 pub(crate) fn tls(node: bool) -> Arc<rustls::ClientConfig> {
   TLS[usize::from(node)]
     .get_or_init(|| {

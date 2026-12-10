@@ -103,7 +103,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const [options, callback] = normalize(args);
       if (options.path === undefined) options.port = options.port == null ? 0 : port(options.port, 'options.port');
       if (callback) this.once('listening', callback);
-      const result = call('web.tcp.listen', options);
+      const result = call('web.tcp.listen', this._tls ? { ...options, tls: this._tls } : options);
       if (result.error) { queueMicrotask(() => this.emit('error', failure(result.error))); return this; }
       this._server = result.id; this._address = result.address.path ?? result.address;
       servers.set(result.id, this); this.listening = true; queueMicrotask(() => this.emit('listening'));
@@ -188,11 +188,14 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   class TLSSocket extends Socket {
     constructor(socket, options = {}) {
       const settings = options.secureContext?.context ?? options;
-      if (options.isServer) throw unsupported('servers');
       if (settings.pfx) throw unsupported('PFX certificates');
-      super(options); this.encrypted = true; this.authorized = false; this.authorizationError = null; this.alpnProtocol = false; this.servername = options.servername || options.host || 'localhost';
-      this._settings = { servername: this.servername, ca: settings.ca && [].concat(settings.ca).join('\n'), cert: settings.cert && [].concat(settings.cert).join('\n'), key: settings.key && [].concat(settings.key).join('\n'), alpn: [...options.ALPNProtocols ?? []].map(item => Buffer.from(item).toString('latin1')), reject: !!(options.rejectUnauthorized ?? globalThis.process?.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0') };
-      this._check = typeof options.checkServerIdentity === 'function' ? options.checkServerIdentity : null; this._settings.check = !!this._check;
+      if (options.isServer) {
+        super(); Object.assign(this, { encrypted: true, authorized: false, authorizationError: null, alpnProtocol: false, _tlsServer: options.server ?? null, _check: null, _settings: {} });
+      } else {
+        super(options); this.encrypted = true; this.authorized = false; this.authorizationError = null; this.alpnProtocol = false; this.servername = options.servername || options.host || 'localhost';
+        this._settings = { servername: this.servername, ca: settings.ca && [].concat(settings.ca).join('\n'), cert: settings.cert && [].concat(settings.cert).join('\n'), key: settings.key && [].concat(settings.key).join('\n'), alpn: [...options.ALPNProtocols ?? []].map(item => Buffer.from(item).toString('latin1')), reject: !!(options.rejectUnauthorized ?? globalThis.process?.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0') };
+        this._check = typeof options.checkServerIdentity === 'function' ? options.checkServerIdentity : null; this._settings.check = !!this._check;
+      }
       // No application byte goes out before secureConnect is decided.
       const write = this._write, final = this._final;
       this._write = (chunk, encoding, callback) => { if (this._verified) write(chunk, encoding, callback); else this._held = () => write(chunk, encoding, callback); };
@@ -200,7 +203,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (!socket) return;
       if (socket._socket === undefined) throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
       this._socket = socket._socket; socket._upgrade = this; this.once('close', () => socket.destroy());
-      call('web.tcp.tls', this._socket, this._settings);
+      // The socket of a TLS server starts TLS by itself, before it reads.
+      if (!options.isServer) call('web.tcp.tls', this._socket, this._settings);
     }
     connect(...args) { this._opened = () => call('web.tcp.tls', this._socket, this._settings); return super.connect(...args); }
     getProtocol() { return this._secure?.protocol ?? null; }
@@ -212,7 +216,22 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     }
     getPeerCertificate() { const { raw, fingerprint, fingerprint256 } = this._secure ?? {}; return raw ? { raw, fingerprint, fingerprint256 } : {}; }
   }
-  class TLSServer extends Server { constructor() { super(); throw unsupported('servers'); } }
+  // A TLS server is a TCP server that wraps each connection. `SNICallback` and `requestCert` are not supported.
+  class TLSServer extends Server {
+    constructor(options, listener) {
+      if (typeof options === 'function') { listener = options; options = {}; }
+      options ??= {};
+      if ((options.secureContext?.context ?? options).pfx) throw unsupported('PFX certificates');
+      super(options);
+      const settings = options.secureContext?.context ?? options, pem = value => value && [].concat(value).join('\n');
+      this._tls = { cert: pem(settings.cert), key: pem(settings.key), alpn: [...options.ALPNProtocols ?? []].map(item => Buffer.from(item).toString('latin1')) };
+      if (listener) this.on('secureConnection', listener);
+      this.on('connection', socket => {
+        const secure = new TLSSocket(socket, { ...options, isServer: true, server: this });
+        secure.on('error', error => { if (!secure._verified) this.emit('tlsClientError', error, secure); });
+      });
+    }
+  }
   const tls = {
     TLSSocket, Server: TLSServer,
     connect(...args) {
@@ -222,7 +241,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (!options.socket) socket.connect(options); else if (options.timeout) socket.setTimeout(options.timeout);
       return socket;
     },
-    createServer() { throw unsupported('servers'); }, createSecureContext: (options = {}) => ({ context: options }), rootCertificates: Object.freeze([]), getCACertificates: () => [], setDefaultCACertificates() {}, getCiphers: () => [], checkServerIdentity() {},
+    createServer: (options, listener) => new TLSServer(options, listener), createSecureContext: (options = {}) => ({ context: options }), rootCertificates: Object.freeze([]), getCACertificates: () => [], setDefaultCACertificates() {}, getCiphers: () => [], checkServerIdentity() {},
     DEFAULT_MIN_VERSION: 'TLSv1.2', DEFAULT_MAX_VERSION: 'TLSv1.3', DEFAULT_ECDH_CURVE: 'auto', CLIENT_RENEG_LIMIT: 3, CLIENT_RENEG_WINDOW: 600,
   };
   let autoSelect = false, autoSelectTimeout = 250;
@@ -248,7 +267,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
           const mismatch = !event.error && socket._check?.(socket.servername, socket.getPeerCertificate());
           if (mismatch) { socket.authorized = false; socket.authorizationError = mismatch.code ?? mismatch.message; if (socket._settings.reject) { socket.destroy(mismatch); return; } }
           socket._verified = true; const held = socket._held; socket._held = null; held?.();
-          socket.emit('secureConnect'); }
+          if (socket._tlsServer) { socket.emit('secure'); socket._tlsServer.emit('secureConnection', socket); } else socket.emit('secureConnect'); }
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
         else if (event.kind === 'end') { socket.push(null); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
         else if (event.kind === 'error') socket.destroy(failure(event));

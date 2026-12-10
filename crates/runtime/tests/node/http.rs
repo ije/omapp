@@ -713,3 +713,61 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
     "#,
   );
 }
+
+#[test]
+fn tls_and_https_servers_take_pem_keys() {
+  let dir = tempfile::tempdir().unwrap();
+  let output = std::process::Command::new("openssl")
+    .args([
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-pkeyopt",
+      "ec_param_enc:named_curve",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1,DNS:localhost",
+      "-keyout",
+    ])
+    .arg(dir.path().join("key.pem"))
+    .arg("-out")
+    .arg(dir.path().join("cert.pem"))
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  let [cert, key] =
+    ["cert.pem", "key.pem"].map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap());
+  run(
+    &(format!("const cert=`{cert}`,key=Buffer.from(`{key}`);")
+      + r#"
+        const {assert,https,tls}=__omapp,seen=[],client=[];
+        const server=tls.createServer({key,cert,ALPNProtocols:['echo']},socket=>{seen.push(socket.encrypted,socket.alpnProtocol,socket.getProtocol());socket.on('data',data=>socket.end('echo:'+data));});
+        server.on('tlsClientError',error=>seen.push('client error'));
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const port=server.address().port;
+        const reply=await new Promise((resolve,reject)=>{const socket=tls.connect({port,host:'127.0.0.1',ca:cert,ALPNProtocols:['echo']},()=>{client.push(socket.authorized,socket.alpnProtocol);socket.write('hi');});let text='';socket.on('data',data=>text+=data).on('end',()=>resolve(text)).on('error',reject);});
+        assert.strictEqual(reply,'echo:hi');
+        await new Promise(resolve=>{const socket=tls.connect({port,host:'127.0.0.1'});socket.on('error',()=>resolve());});
+        await new Promise(resolve=>setTimeout(resolve,50));
+        assert.deepStrictEqual([seen,client],[[true,'echo','TLSv1.3','client error'],[true,'echo']]);
+        server.close();
+        const web=https.createServer({key,cert},(req,res)=>res.end(`${req.socket.encrypted} ${req.url}`));
+        await new Promise(resolve=>web.listen(0,'127.0.0.1',resolve));
+        const body=await new Promise((resolve,reject)=>https.get({host:'127.0.0.1',port:web.address().port,path:'/a?b',ca:cert},res=>{let text='';res.on('data',chunk=>text+=chunk).on('end',()=>resolve(text));}).on('error',reject));
+        assert.strictEqual(body,'true /a?b');
+        web.close();
+        assert.throws(()=>tls.createServer({pfx:'x'}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+    "#),
+  );
+}

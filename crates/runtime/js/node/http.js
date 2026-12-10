@@ -82,12 +82,12 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
       if(options.path!==undefined)throw fail(Error,'ERR_INVALID_ARG_VALUE','HTTP servers can only listen on a TCP port');
       const port=options.port==null?0:net.port(options.port,'options.port'),hostname=options.host||'0.0.0.0';
       if(callback)this.once('listening',callback);
-      try{this._server=serve({port,hostname,fetch:(request,server)=>this._handle(request,server),connect:(request,tunnel)=>this._connect(request,tunnel)});}
+      try{this._server=serve({port,hostname,tls:this._tls,fetch:(request,server)=>this._handle(request,server),connect:(request,tunnel)=>this._connect(request,tunnel)});}
       catch(error){queueMicrotask(()=>this.emit('error',net.failure({code:error.code??'EIO',syscall:'listen',description:error.message.replace(/ \(os error \d+\)$/,'').replace(/^./,c=>c.toLowerCase()),address:hostname,port})));return this;}
       if(!this._referenced)this._server.unref();this.listening=true;queueMicrotask(()=>this.emit('listening'));return this;
     }
     _handle(request,server){return new Promise(resolve=>{
-      const socket=new RequestSocket(server.requestIP(request),this.address()),req=new IncomingMessage(socket),url=new URL(request.url);
+      const socket=new RequestSocket(server.requestIP(request),this.address()),req=new IncomingMessage(socket),url=new URL(request.url);socket.encrypted=!!this._tls;
       const raw=[...request.headers].flat();Object.assign(req,{headers:headersOf(raw),rawHeaders:raw,method:request.method,url:url.pathname+url.search,_body:request.body});
       const res=new ServerResponse(req);res._resolve=resolve;
       this._active.add(socket);socket.once('close',()=>this._active.delete(socket));res.once('close',()=>socket.destroy());
@@ -352,15 +352,15 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
     handleUpgrade(request,socket,_head,callback){if(!socket._upgrade)throw new Error('WebSocket upgrade requires an omapp HTTP server');const protocols=new Set((request.headers['sec-websocket-protocol']??'').split(',').map(v=>v.trim()).filter(Boolean));const ws=new WebSocket(socket._upgrade({protocol:protocols.values().next().value??''}));this.clients.add(ws);ws.once('close',()=>this.clients.delete(ws));callback(ws,request);}
     close(callback){for(const ws of this.clients)ws.close();queueMicrotask(()=>{this.emit('close');callback?.();});}
   }
-  const tls=()=>{throw fail(Error,'ERR_NOT_SUPPORTED','HTTPS servers are not supported. Serve HTTP and put TLS in front of it');};
-  class SecureServer extends Server { constructor(){tls();super();} }
+  // TLS takes `key` and `cert` in PEM. `SNICallback`, `requestCert` and `pfx` are not supported.
+  class SecureServer extends Server { constructor(options,listener){if(typeof options==='function'){listener=options;options={};}if(options?.pfx)throw fail(Error,'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM','PFX certificates are not supported');super(options,listener);this._tls={cert:options?.cert,key:options?.key};} }
   class SecureAgent extends Agent {
     constructor(options){super(options);Object.assign(this,{defaultPort:443,protocol:'https:'});}
     createConnection(options,callback){return net.tls.connect(options,callback);}
     getName(options={}){let name=super.getName(options);for(const key of ['ca','cert','key','rejectUnauthorized','servername'])name+=':'+(options[key]??'');return name;}
   }
   const api={Agent,globalAgent:new Agent({keepAlive:true,scheduling:'lifo',timeout:5000}),ClientRequest,IncomingMessage,OutgoingMessage,Server,ServerResponse,createServer:(...args)=>new Server(...args),request,get,validateHeaderName,validateHeaderValue,maxHeaderSize,STATUS_CODES,METHODS};
-  const secure={Agent:SecureAgent,globalAgent:new SecureAgent({keepAlive:true,scheduling:'lifo',timeout:5000}),Server:SecureServer,createServer:tls};
+  const secure={Agent:SecureAgent,globalAgent:new SecureAgent({keepAlive:true,scheduling:'lifo',timeout:5000}),Server:SecureServer,createServer:(...args)=>new SecureServer(...args)};
   Object.assign(secure,installHTTPS(request,secure));
   return {https:secure,http:api,FetchRequest,ws:Object.assign(WebSocket,{WebSocket,WebSocketServer,Server:WebSocketServer})};
 };

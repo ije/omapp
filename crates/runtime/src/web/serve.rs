@@ -64,6 +64,9 @@ fn full(bytes: Bytes) -> Body {
     .boxed_unsync()
 }
 
+trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> Io for T {}
+
 struct Server {
   events: mpsc::Receiver<RequestEvent>,
   replies: HashMap<u64, Reply>,
@@ -102,6 +105,11 @@ impl State {
       "start" => {
         let hostname = args[0]["hostname"].as_str().context("Expected hostname")?;
         let port = u16::try_from(args[0]["port"].as_u64().context("Expected port")?)?;
+        let secure = (!args[0]["tls"].is_null())
+          .then(|| crate::web::server_tls(&args[0]["tls"]))
+          .transpose()?
+          .map(tokio_rustls::TlsAcceptor::from);
+        let scheme = if secure.is_some() { "https" } else { "http" };
         let listener = TcpListener::bind((hostname, port))?;
         let address = listener.local_addr()?;
         listener.set_nonblocking(true)?;
@@ -144,7 +152,15 @@ impl State {
                         let next_id = next_id.clone();
                         let wake = wake.clone();
                         let mut stopped = stopping.clone();
+                        let secure = secure.clone();
                         connections.spawn(async move {
+                            let stream: Box<dyn Io> = match secure {
+                                Some(acceptor) => match acceptor.accept(stream).await {
+                                    Ok(stream) => Box::new(stream),
+                                    Err(_) => return,
+                                },
+                                None => Box::new(stream),
+                            };
                             let service = service_fn(move |mut request: Request<Incoming>| {
                                 let sender = sender.clone();
                                 let wake = wake.clone();
@@ -162,7 +178,7 @@ impl State {
                                     }).collect();
                                     let (reply, result) = oneshot::channel();
                                     let (demand, mut requests) = mpsc::channel(1);
-                                    let event = json!({"id": id, "url": format!("http://{authority}{path}"), "method": parts.method.as_str(), "headers": headers, "body": has_body, "peer": {"address":peer.ip().to_string(),"port":peer.port(),"family":if peer.is_ipv4(){"IPv4"}else{"IPv6"}}});
+                                    let event = json!({"id": id, "url": format!("{scheme}://{authority}{path}"), "method": parts.method.as_str(), "headers": headers, "body": has_body, "peer": {"address":peer.ip().to_string(),"port":peer.port(),"family":if peer.is_ipv4(){"IPv4"}else{"IPv6"}}});
                                     if sender.send((event.into(), Some(((reply, upgrade), demand)))).await.is_err() {
                                         return Ok::<_, Infallible>(Response::builder().status(503).body(full(Bytes::new())).unwrap());
                                     }

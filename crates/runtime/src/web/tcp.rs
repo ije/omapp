@@ -27,7 +27,11 @@ enum Command {
   End,
   NoDelay(bool),
   KeepAlive(bool, u64),
-  Tls(Box<(Arc<ClientConfig>, ServerName<'static>, Arc<Checked>)>),
+  Tls(Box<Upgrade>),
+}
+enum Upgrade {
+  Connect(Arc<ClientConfig>, ServerName<'static>, Arc<Checked>),
+  Accept(Arc<rustls::ServerConfig>),
 }
 #[derive(Debug)]
 struct Checked {
@@ -172,6 +176,14 @@ impl Transport for tokio_rustls::client::TlsStream<Accepted> {
     self.get_ref().0.address()
   }
 }
+impl Transport for tokio_rustls::server::TlsStream<Accepted> {
+  fn control(&self) -> std::io::Result<socket2::Socket> {
+    self.get_ref().0.control()
+  }
+  fn address(&self) -> Value {
+    self.get_ref().0.address()
+  }
+}
 #[cfg(unix)]
 impl Transport for tokio::net::UnixStream {
   fn control(&self) -> std::io::Result<socket2::Socket> {
@@ -249,6 +261,7 @@ fn failure((error, syscall, mut details): Failure) -> Value {
 
 async fn run(
   mut stream: Accepted,
+  mut pending: Option<Box<Upgrade>>,
   mut commands: mpsc::UnboundedReceiver<Command>,
   mut paused: watch::Receiver<bool>,
   unread: &Unread,
@@ -270,6 +283,80 @@ async fn run(
     control => Some(control.map_err(io("connect"))?),
   };
   loop {
+    // A TLS server socket starts here, before it reads a byte.
+    if let Some(upgrade) = pending.take() {
+      let plain = stream;
+      let (config, name, checked) = match *upgrade {
+        Upgrade::Connect(config, name, checked) => (config, name, checked),
+        Upgrade::Accept(config) => {
+          if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
+            return Ok(());
+          }
+          let secure = tokio_rustls::TlsAcceptor::from(config)
+            .accept(plain)
+            .await
+            .map_err(|error| {
+              let details =
+                json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"});
+              (error, "tls", details)
+            })?;
+          let event = secure_event(secure.get_ref().1, None, Vec::new());
+          if !events(event).await {
+            return Ok(());
+          }
+          stream = Box::new(secure);
+          continue;
+        }
+      };
+      if checked.native {
+        crate::web::load_roots().await;
+      }
+      if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
+        return Ok(());
+      }
+      let secure = tokio_rustls::TlsConnector::from(config)
+        .connect(name, plain)
+        .await
+        .map_err(|error| {
+          let found = checked.failure.lock().unwrap().take();
+          let inner = error.get_ref().and_then(|inner| inner.downcast_ref());
+          let details = match (found, inner) {
+            (Some((code, message)), _) => json!({"code":code,"message":message}),
+            // JavaScript names alerts and cipher suites: the rustls texts cost 33 KB.
+            (None, Some(rustls::Error::AlertReceived(alert))) => {
+              json!({"alert":u8::from(*alert)})
+            }
+            (None, Some(rustls::Error::InvalidMessage(_))) => {
+              json!({"code":"ERR_SSL_WRONG_VERSION_NUMBER","message":"wrong version number"})
+            }
+            (None, Some(_)) => {
+              json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"})
+            }
+            (None, None) if error.kind() == std::io::ErrorKind::UnexpectedEof => json!({
+                "code": "ECONNRESET",
+                "message": concat!(
+                    "Client network socket disconnected ",
+                    "before secure TLS connection was established"
+                ),
+            }),
+            (None, None) => return (error, "read", json!({})),
+          };
+          (error, "tls", details)
+        })?;
+      let event = {
+        let session = &secure.get_ref().1;
+        let cert = session
+          .peer_certificates()
+          .and_then(|certs| certs.first())
+          .map_or(Vec::new(), |cert| cert.to_vec());
+        let error = checked.failure.lock().unwrap().take().map(|(code, _)| code);
+        secure_event(session, error, cert)
+      };
+      if !events(event).await {
+        return Ok(());
+      }
+      stream = Box::new(secure);
+    }
     let (mut reader, mut writer) = tokio::io::split(stream);
     let upgrading = tokio::sync::Notify::new();
     // Reads go on while a write waits for the peer, or two sockets piped into each other deadlock.
@@ -374,74 +461,35 @@ async fn run(
     let Some(upgrade) = tokio::try_join!(read, write)?.1 else {
       return Ok(());
     };
-    let (config, name, checked) = *upgrade;
-    if checked.native {
-      crate::web::load_roots().await;
-    }
-    let plain = reader.unsplit(writer);
-    if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
-      return Ok(());
-    }
-    let secure = tokio_rustls::TlsConnector::from(config)
-      .connect(name, plain)
-      .await
-      .map_err(|error| {
-        let found = checked.failure.lock().unwrap().take();
-        let inner = error.get_ref().and_then(|inner| inner.downcast_ref());
-        let details = match (found, inner) {
-          (Some((code, message)), _) => json!({"code":code,"message":message}),
-          // JavaScript names alerts and cipher suites: the rustls texts cost 33 KB.
-          (None, Some(rustls::Error::AlertReceived(alert))) => {
-            json!({"alert":u8::from(*alert)})
-          }
-          (None, Some(rustls::Error::InvalidMessage(_))) => {
-            json!({"code":"ERR_SSL_WRONG_VERSION_NUMBER","message":"wrong version number"})
-          }
-          (None, Some(_)) => {
-            json!({"code":"ERR_SSL_HANDSHAKE_FAILURE","message":"handshake failure"})
-          }
-          (None, None) if error.kind() == std::io::ErrorKind::UnexpectedEof => json!({
-              "code": "ECONNRESET",
-              "message": concat!(
-                  "Client network socket disconnected ",
-                  "before secure TLS connection was established"
-              ),
-          }),
-          (None, None) => return (error, "read", json!({})),
-        };
-        (error, "tls", details)
-      })?;
-    let (_, session) = secure.get_ref();
-    let modern = session.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
-    let mut event = json!({
-        "kind": "secure",
-        "protocol": if modern { "TLSv1.3" } else { "TLSv1.2" },
-        "cipher": session.negotiated_cipher_suite().map(|suite| u16::from(suite.suite())),
-        "alpn": session.alpn_protocol().map(String::from_utf8_lossy),
-        "error": checked.failure.lock().unwrap().take().map(|(code, _)| code),
-    });
-    let cert = session
-      .peer_certificates()
-      .and_then(|certs| certs.first())
-      .map_or(Vec::new(), |cert| cert.to_vec());
-    for (name, algorithm) in [
-      ("fingerprint", &ring::digest::SHA1_FOR_LEGACY_USE_ONLY),
-      ("fingerprint256", &ring::digest::SHA256),
-    ] {
-      let digest = ring::digest::digest(algorithm, &cert);
-      event[name] = digest
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(":")
-        .into();
-    }
-    if !events(Payload::with_bytes(event, "bytes", cert)).await {
-      return Ok(());
-    }
-    stream = Box::new(secure);
+    stream = reader.unsplit(writer);
+    pending = Some(upgrade);
   }
+}
+
+// The `secure` event of a TLS socket, with the certificate of the peer.
+fn secure_event(session: &rustls::CommonState, error: Option<&str>, cert: Vec<u8>) -> Payload {
+  let modern = session.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
+  let mut event = json!({
+      "kind": "secure",
+      "protocol": if modern { "TLSv1.3" } else { "TLSv1.2" },
+      "cipher": session.negotiated_cipher_suite().map(|suite| u16::from(suite.suite())),
+      "alpn": session.alpn_protocol().map(String::from_utf8_lossy),
+      "error": error,
+  });
+  for (name, algorithm) in [
+    ("fingerprint", &ring::digest::SHA1_FOR_LEGACY_USE_ONLY),
+    ("fingerprint256", &ring::digest::SHA256),
+  ] {
+    let digest = ring::digest::digest(algorithm, &cert);
+    event[name] = digest
+      .as_ref()
+      .iter()
+      .map(|byte| format!("{byte:02X}"))
+      .collect::<Vec<_>>()
+      .join(":")
+      .into();
+  }
+  Payload::with_bytes(event, "bytes", cert)
 }
 
 type Accepted = Box<dyn Transport>;
@@ -467,6 +515,8 @@ enum Listener {
 }
 struct Server {
   events: mpsc::Receiver<Accepted>,
+  // A TLS server starts TLS on each connection that it accepts.
+  tls: Option<Arc<rustls::ServerConfig>>,
   listener: Arc<Mutex<Option<Listener>>>,
   task: JoinHandle<()>,
   _port: Option<crate::web::Listening>,
@@ -498,11 +548,12 @@ impl State {
   ) -> Result<u64> {
     // Boxed, so the task below is compiled once for all kinds of sockets.
     let future: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>> = Box::pin(future);
-    self.spawn(future)
+    self.spawn(future, None)
   }
   fn spawn(
     &mut self,
     future: std::pin::Pin<Box<dyn std::future::Future<Output = Result<Accepted, Failure>> + Send>>,
+    pending: Option<Box<Upgrade>>,
   ) -> Result<u64> {
     let (commands, incoming) = mpsc::unbounded_channel();
     let (paused, pausing) = watch::channel(false);
@@ -514,6 +565,7 @@ impl State {
       let result = async {
         run(
           future.await?,
+          pending,
           incoming,
           pausing,
           &reading,
@@ -649,6 +701,9 @@ impl State {
       }
       "listen" => {
         let options = &args[0];
+        let tls = (!options["tls"].is_null())
+          .then(|| crate::web::server_tls(&options["tls"]))
+          .transpose()?;
         let runtime = crate::web::network()?;
         let _guard = runtime.enter();
         let (listener, address, bound) = if let Some(path) = options["path"].as_str() {
@@ -722,6 +777,7 @@ impl State {
           self.next_id,
           Server {
             events,
+            tls,
             listener,
             task,
             _port: bound,
@@ -803,7 +859,7 @@ impl State {
                 .context("Expected server name")?
                 .to_owned(),
             )?;
-            Command::Tls(Box::new((Arc::new(config), name, checked)))
+            Command::Tls(Box::new(Upgrade::Connect(Arc::new(config), name, checked)))
           }
           _ => Command::KeepAlive(args[1] == true, args[2].as_u64().unwrap_or(0)),
         };
@@ -831,12 +887,15 @@ impl State {
             let Ok(stream) = server.events.try_recv() else {
               break;
             };
-            accepted.push((id, stream));
+            accepted.push((id, stream, server.tls.clone()));
           }
         }
-        for (server, stream) in accepted {
+        for (server, stream, tls) in accepted {
           let address = stream.address();
-          let socket = self.start(async { Ok(stream) })?;
+          let socket = self.spawn(
+            Box::pin(async { Ok(stream) }),
+            tls.map(|config| Box::new(Upgrade::Accept(config))),
+          )?;
           events.push(json!({"server":server,"id":socket,"kind":"connection","address":address}));
         }
         self.connections.retain(|&id, socket| {
