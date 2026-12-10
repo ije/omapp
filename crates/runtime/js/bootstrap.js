@@ -837,6 +837,8 @@
   const material = type => { if (!type) return null; if (!Object.hasOwn(materials, type)) throw new TypeError(`Invalid vibrancy type: ${type}`); return materials[type]; };
   const effectStates = ['followWindow', 'active', 'inactive'];
   const warned = new Set();
+  const windowOptions = new Set(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'x', 'y', 'useContentSize', 'center', 'resizable', 'movable', 'minimizable', 'maximizable', 'closable', 'alwaysOnTop', 'fullscreen', 'show', 'frame', 'transparent', 'hasShadow', 'focusable', 'modal', 'skipTaskbar', 'title', 'opacity', 'parent', 'vibrancy', 'visualEffectState', 'titleBarStyle', 'backgroundColor', 'trafficLightPosition']);
+  const quietOptions = new Set(['webPreferences', 'icon', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners']);
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
   // A parent destroys or keeps its children natively, so they leave it before it closes.
   const orphan = win => { for (const child of win.getChildWindows()) { states.get(child).parent = 0; call('window', 'parent', child.id, null); } };
@@ -866,9 +868,10 @@
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
       for (const key in preferences) if (key !== 'webviewTag' && key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
+      for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
+      for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
       if (/^omapp:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(9);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
-      for (const key of ['webPreferences', 'autoHideMenuBar', 'disableAutoHideCursor', 'titleBarOverlay', 'enableLargerThanScreen', 'tabbingIdentifier', 'acceptFirstMouse', 'thickFrame', 'paintWhenInitiallyHidden', 'roundedCorners']) delete options[key];
       if (typeof options.backgroundColor === 'string') options.backgroundColor = argb(options.backgroundColor);
       if (options.parent != null && !(options.parent instanceof BrowserWindow)) throw new TypeError('Expected a BrowserWindow for parent');
       if (options.parent) { state(options.parent); options.parent = options.parent.id; } else delete options.parent;

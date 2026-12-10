@@ -280,13 +280,13 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({kiosk:true,fullscreenable:false,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
     &[],
     std::path::PathBuf::new(),
   );
   let warns = desktop.js().eval("JSON.stringify(warns)", "test").unwrap();
   let warns: Vec<String> = serde_json::from_str(&warns).unwrap();
-  assert_eq!(warns.len(), 3, "{warns:?}");
+  assert_eq!(warns.len(), 7, "{warns:?}");
   assert!(
     warns[0].contains("nodeIntegration: true is ignored"),
     "{warns:?}"
@@ -300,6 +300,13 @@ fn ignored_web_preferences_warn_once() {
     "{warns:?}"
   );
   assert_eq!(desktop.views[&4].script.as_deref(), Some("script-0.js"));
+  assert!(
+    warns[3].contains("additionalArguments is not supported")
+      && warns[4].contains("zoomFactor is not supported")
+      && warns[5].contains("option kiosk is not supported")
+      && warns[6].contains("option fullscreenable is not supported"),
+    "{warns:?}"
+  );
 }
 
 #[test]
@@ -377,7 +384,7 @@ fn check_reports_page_script_errors() {
 
 #[test]
 fn window_errors_are_synchronous_and_closed_windows_are_ignored() {
-  let code = "__omapp.app.whenReady().then(()=>{try{new __omapp.BrowserWindow({unknownOption:1})}catch(e){globalThis.rejected=e.message}globalThis.win=new __omapp.BrowserWindow();win.close()})";
+  let code = "__omapp.app.whenReady().then(()=>{try{new __omapp.BrowserWindow({width:'wide'})}catch(e){globalThis.rejected=e.message}globalThis.win=new __omapp.BrowserWindow();win.close()})";
   let mut desktop = app(code, &[], std::path::PathBuf::new());
   assert_eq!(
     desktop
@@ -387,7 +394,7 @@ fn window_errors_are_synchronous_and_closed_windows_are_ignored() {
         "test"
       )
       .unwrap(),
-    "Unsupported BrowserWindow option: unknownOption:0:true"
+    "Invalid BrowserWindow option width: \"wide\":0:true"
   );
   assert!(desktop.js().eval("win.show()", "test").is_err());
   desktop.command(serde_json::json!({"op":"window","args":["title",2,"stale"]}));

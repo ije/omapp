@@ -33,7 +33,7 @@ fn validate(args: &Value) -> Result<()> {
           "useContentSize" | "center" | "resizable" | "movable" | "minimizable" | "maximizable"
           | "closable" | "alwaysOnTop" | "fullscreen" | "show" | "frame" | "transparent"
           | "hasShadow" | "focusable" | "modal" | "skipTaskbar" => value.is_boolean(),
-          "title" | "icon" => value.is_string(),
+          "title" => value.is_string(),
           "preload" => value
             .as_str()
             .is_some_and(|name| name.starts_with("script-")),
