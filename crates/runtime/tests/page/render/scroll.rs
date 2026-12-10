@@ -643,8 +643,7 @@ fn scroll_anchors_hold_when_spacers_in_view_build_again() {
       r#"{STEPS}
             for (const [name, id] of [['list.html', 'r250'], ['grid.html', 'r249']]) {{
                 const top = () => run(`Math.round(document.getElementById('${{id}}').getBoundingClientRect().top)`);
-                win.setContentSize(800, 300);
-                await wait(100);
+                await resize(800, 300);
                 await load(name);
                 await run("document.getElementById('r250').scrollIntoView()");
                 for (let n = 0; n < 3; n++) await win.webContents.capturePage();
@@ -1286,8 +1285,7 @@ fn a_scroll_and_a_new_width_of_the_page_in_one_task_move_no_scroll_anchor() {
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             await load('rows.html');
             await run("scrollTo(0, document.getElementById('r250').offsetTop)");
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
@@ -1340,8 +1338,7 @@ fn a_scroll_and_a_change_above_in_one_task_keep_the_scroll_anchor_where_spacers_
                 }}
                 console.log('READ ' + name + ' ' + ys.join());
             }};
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const near = "scrollTo(0, 2400); document.getElementById('l10').style.height = '500px'";
             await read('near', 'list.html', ['scrollTo(0, 2000)', near, "document.getElementById('l20').remove()"]);
             await read('far', 'list.html', ['scrollTo(0, 2000)', "document.getElementById('l250').scrollIntoView(); {}"]);

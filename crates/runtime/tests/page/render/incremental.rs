@@ -916,12 +916,10 @@ fn spacers_in_items_sized_by_their_content_give_the_items_a_new_window_width() {
       r#"{STEPS}
             const read = () => run("(document.getElementById('g') ? getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' : '') + document.getElementById('m').parentNode.firstChild.getBoundingClientRect().width");
             for (const name of ['grid.html', 'flex.html']) {{
-                win.setContentSize(800, 300);
-                await wait(100);
+                await resize(800, 300);
                 await load(name);
                 await win.webContents.capturePage();
-                win.setContentSize(400, 300);
-                await wait(100);
+                await resize(400, 300);
                 for (let n = 0; n < 3; n++) await win.webContents.capturePage();
                 console.log('RESIZED ' + name + ' ' + await read());
                 await load(name);
@@ -1319,8 +1317,7 @@ fn far_grid_items_wake_for_questions_that_their_last_layout_did_not_answer() {
     run_hidden(
       &format!(
         r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight");
             // The first page can lay out before the window has its size.
             await load('start.html');
@@ -1371,12 +1368,11 @@ fn far_grid_items_that_keep_their_size_stay_spacers_in_a_resize() {
     &format!(
       r#"{STEPS}
             // BUILT
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateRows.length + ' ' + document.documentElement.scrollHeight + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
-            await step('resize', () => win.setContentSize(500, 300));
+            await step('resize', () => resize(500, 300));
             console.log('RESIZED ' + await read());
             await load('page.html');
             console.log('FRESH ' + await read());
@@ -1417,8 +1413,7 @@ fn far_grid_items_answer_with_sizes_of_the_new_pixel_ratio() {
   run_hidden(
     &format!(
       r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight");
             await load('page.html');
             for (const zoom of [1.25, 1]) {{
@@ -1461,8 +1456,7 @@ fn spacers_give_the_content_widths_of_their_blocks_and_wake_only_for_their_own_r
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             await load('sibling.html');
             await step('wide', () => run("document.getElementById('a').style.width = '500px'"));
             console.log('SIBLING ' + await run("document.getElementById('m').getBoundingClientRect().width"));
@@ -2764,12 +2758,10 @@ fn far_grid_items_with_boxes_that_read_their_area_stay_boxes() {
     &format!(
       r#"{STEPS}
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + ['r0', 'r150', 'r299'].map(id => document.getElementById(id).getBoundingClientRect().width).join()");
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             await load('cards.html');
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
-            win.setContentSize(500, 300);
-            await wait(100);
+            await resize(500, 300);
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
             console.log('RESIZED ' + await read());
             await load('cards.html');
@@ -2857,14 +2849,12 @@ fn far_grid_items_take_their_new_height_in_the_frame_of_a_new_window_width() {
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             await load('cards.html');
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
             await run(`{{globalThis.seen = []; const tick = () => {{ const a = document.getElementById('i200').getBoundingClientRect(), b = document.getElementById('i239').getBoundingClientRect(); const s = innerWidth + ':' + Math.round(a.height) + ',' + Math.round(b.height); if (seen.at(-1) !== s) seen.push(s); requestAnimationFrame(tick); }}; requestAnimationFrame(tick); 1}}`);
             await win.webContents.capturePage();
-            win.setContentSize(500, 300);
-            await wait(100);
+            await resize(500, 300);
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
             console.log('SEEN ' + await run('seen.join(" ")'));
             "#
@@ -2893,8 +2883,7 @@ fn a_near_text_change_after_the_fonts_load_gives_the_auto_tracks_of_far_items_li
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-            win.setContentSize(800, 300);
-            await wait(100);
+            await resize(800, 300);
             await load('cards.html');
             await run('document.fonts.ready.then(() => 1)');
             for (let n = 0; n < 3; n++) await win.webContents.capturePage();
