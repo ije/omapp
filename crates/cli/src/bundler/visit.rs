@@ -1166,7 +1166,11 @@ impl Builder {
               .lock()
               .map_or_else(|_| Err(std::sync::mpsc::RecvError), |queue| queue.recv())
             {
-              if done.send(job.run()).is_err() {
+              // A job that panics gives no module, so the bundle compiles it, and fails there.
+              let path = job.path.clone();
+              let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()))
+                .unwrap_or((path, None, None, Vec::new()));
+              if done.send(result).is_err() {
                 break;
               }
             }

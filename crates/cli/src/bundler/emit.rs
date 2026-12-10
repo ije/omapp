@@ -277,8 +277,35 @@ pub(super) fn bundle(
         }
       }
     }
-    while let Some(id) = queue.pop_front() {
-      pending[id] = false;
+    // A module compiles once its importers did, since they add the exports that it must keep. So modules compile in
+    // levels of the import order, each level on the build threads. A module that gets more needed exports later, as in
+    // a cycle, compiles again in a later batch. The result is the same as in any other order.
+    let mut position = vec![0; modules.len()];
+    for (at, &id) in queue.iter().enumerate() {
+      position[id] = at;
+    }
+    let mut level = vec![0; modules.len()];
+    for &id in &queue {
+      let module = &modules[id];
+      for dep in module
+        .imports
+        .iter()
+        .map(|import| import.dep)
+        .chain(module.stars.iter().copied())
+      {
+        if position[dep] > position[id] {
+          level[dep] = level[dep].max(level[id] + 1);
+        }
+      }
+    }
+    let mut batches: VecDeque<Vec<usize>> = VecDeque::new();
+    for id in queue.drain(..) {
+      if batches.len() <= level[id] {
+        batches.resize_with(level[id] + 1, Vec::new);
+      }
+      batches[level[id]].push(id);
+    }
+    let compile = |id: usize, needed: &[BTreeSet<String>]| -> Result<Compiled> {
       let module = &modules[id];
       let mut source = if module.commonjs {
         format!(
@@ -315,7 +342,7 @@ pub(super) fn bundle(
       if module.asynchronous == 2 {
         source = source.replacen("=function*(", "=async function*(", 1);
       }
-      let minify = super::trace::phase(super::trace::MINIFY);
+      let _minify = super::trace::phase(super::trace::MINIFY);
       let allocator = Allocator::default();
       let mut parsed = Parser::new(&allocator, &source, SourceType::cjs()).parse();
       if !parsed.diagnostics.is_empty() {
@@ -326,22 +353,20 @@ pub(super) fn bundle(
         ));
       }
       let result = Minifier::new(minifier(module)).minify(&allocator, &mut parsed.program);
-      drop(minify);
       let scoping = result.scoping.as_ref().unwrap();
       let references = scoping.root_unresolved_references();
       let eval = references.contains_key("eval");
-      used_imports[id].clear();
-      let mut requests = Vec::new();
+      let mut compiled = Compiled::default();
       let mut uses = Uses(Vec::new());
       if module.linked {
         uses.visit_program(&parsed.program);
         for (target, name) in &uses.0 {
           match name {
-            Some(name) if flat[id] => requests.push(origin(*target, name)),
-            Some(name) => requests.push((*target, name.clone())),
+            Some(name) if flat[id] => compiled.requests.push(origin(*target, name)),
+            Some(name) => compiled.requests.push((*target, name.clone())),
             None => {
-              whole[*target] = true;
-              requests.extend(
+              compiled.whole.push(*target);
+              compiled.requests.extend(
                 available[*target]
                   .iter()
                   .map(|name| (*target, name.clone())),
@@ -359,19 +384,19 @@ pub(super) fn bundle(
             *dep == import.dep
               && (import.name == "*" || used.as_deref().is_none_or(|used| used == import.name))
           }) {
-            used_imports[id].insert(local.clone());
+            compiled.used_imports.insert(local.clone());
           }
         } else if eval || references.contains_key(local.as_str()) {
-          used_imports[id].insert(local.clone());
+          compiled.used_imports.insert(local.clone());
           if import.name == "*" {
-            whole[import.dep] = true;
-            requests.extend(
+            compiled.whole.push(import.dep);
+            compiled.requests.extend(
               available[import.dep]
                 .iter()
                 .map(|name| (import.dep, name.clone())),
             );
           } else {
-            requests.push((import.dep, import.name.clone()));
+            compiled.requests.push((import.dep, import.name.clone()));
           }
         }
       }
@@ -381,22 +406,44 @@ pub(super) fn bundle(
             && available[target].contains(name)
             && !export_values[id].contains_key(name.as_str())
           {
-            requests.push((target, name.clone()));
+            compiled.requests.push((target, name.clone()));
           }
         }
       }
-      for (target, name) in requests {
-        if needed[target].insert(name) && !pending[target] {
-          pending[target] = true;
-          queue.push_back(target);
+      compiled.uses = uses.0;
+      if !flat[id] {
+        compiled.factory = Some(factory(&parsed.program, result, module, false)?);
+      }
+      Ok(compiled)
+    };
+    while let Some(batch) = batches.pop_front() {
+      for &id in &batch {
+        pending[id] = false;
+      }
+      let wait = super::trace::phase(super::trace::MINIFY);
+      let results = super::parallel(&batch, shared.threads, |id| compile(id, &needed));
+      drop(wait);
+      let mut again = Vec::new();
+      for (id, result) in batch.into_iter().zip(results) {
+        let compiled = result?;
+        for target in compiled.whole {
+          whole[target] = true;
+        }
+        for (target, name) in compiled.requests {
+          if needed[target].insert(name) && !pending[target] {
+            pending[target] = true;
+            again.push(target);
+          }
+        }
+        used_imports[id] = compiled.used_imports;
+        uses_of[id] = compiled.uses;
+        if let Some(factory) = compiled.factory {
+          (factories[id], pieces[id]) = factory;
         }
       }
-      uses_of[id] = uses.0;
-      if flat[id] {
-        continue;
+      if !again.is_empty() {
+        batches.push_back(again);
       }
-      let _minify = super::trace::phase(super::trace::MINIFY);
-      (factories[id], pieces[id]) = factory(&parsed.program, result, module, false)?;
     }
     // Barrel imports still need to run for their side effects.
     let mut through = BTreeSet::new();
@@ -810,6 +857,16 @@ pub(super) fn bundle(
     let _ = write!(app, "return[{}];", json!(entries));
   }
   Ok((app, map))
+}
+
+// What the first pass learns from the factory of a module.
+#[derive(Default)]
+struct Compiled {
+  factory: Option<(String, Option<(SourceMap<'static>, u32)>)>,
+  requests: Vec<(usize, String)>,
+  whole: Vec<usize>,
+  used_imports: BTreeSet<String>,
+  uses: Vec<(usize, Option<String>)>,
 }
 
 // One source map for module lines at the given rows.
