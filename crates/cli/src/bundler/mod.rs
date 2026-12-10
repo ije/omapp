@@ -70,6 +70,8 @@ struct Shared {
   maps: RefCell<BBTreeMap<String, String>>,
   // The resolutions of a build without a cache.
   resolutions: RefCell<HashMap<ResolutionKey, Resolved>>,
+  threads: usize,
+  prepared: RefCell<HashMap<PathBuf, visit::Prepared>>,
 }
 
 struct TsConfig {
@@ -698,6 +700,52 @@ impl Shared {
   }
 }
 
+thread_local! {
+  // The threads of the builds of this thread. Tests set 1 to compare with a build on many threads.
+  static THREADS: Cell<usize> = Cell::new(
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+  );
+}
+
+// The results of `work` for each item, in order, on up to `threads` threads.
+fn parallel<T: Send>(items: &[usize], threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+  let threads = threads.min(items.len() / 8).max(1);
+  if threads == 1 {
+    return items.iter().map(|&item| work(item)).collect();
+  }
+  let next = std::sync::atomic::AtomicUsize::new(0);
+  let mut results: Vec<(usize, T)> = std::thread::scope(|scope| {
+    let handles: Vec<_> = (0..threads)
+      .map(|_| {
+        // Oxc recurses once for each level of nesting in the code.
+        std::thread::Builder::new()
+          .stack_size(64 << 20)
+          .spawn_scoped(scope, || {
+            let mut done = Vec::new();
+            loop {
+              let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+              let Some(&item) = items.get(at) else {
+                break done;
+              };
+              done.push((at, work(item)));
+            }
+          })
+          .expect("Cannot start a build thread")
+      })
+      .collect();
+    handles
+      .into_iter()
+      .flat_map(|handle| {
+        handle
+          .join()
+          .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+      })
+      .collect()
+  });
+  results.sort_unstable_by_key(|(at, _)| *at);
+  results.into_iter().map(|(_, result)| result).collect()
+}
+
 // Never reuse module IDs: cached code embeds them in `$omappImport(N)` and `$omappN<id>`.
 #[derive(Default)]
 pub struct Cache {
@@ -1201,6 +1249,7 @@ pub fn compile_with_maps(
     production,
     cache,
     source_maps: maps && production,
+    threads: THREADS.get(),
     ..Shared::default()
   });
   shared

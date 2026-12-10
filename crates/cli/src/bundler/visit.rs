@@ -131,7 +131,26 @@ impl Builder {
           .max_by_key(|(_, (suffix, _))| suffix.len())?;
         Some((index, module.clone(), loaders))
       });
-    let source = if let Some(source) = inline {
+    let react = self.realm == Realm::Renderer
+      && !dependency
+      && self
+        .shared
+        .enabled(omapp_runtime::bundle::Feature::ReactCompiler);
+    let prepared = (inline.is_none() && plain(&self.shared, &path))
+      .then(|| self.shared.prepared.borrow_mut().remove(&path))
+      .flatten()
+      .filter(|prepared| prepared.transform == transform && prepared.react == react);
+    let (allocator, source, ready) = match prepared {
+      Some(prepared) => {
+        self.shared.files.borrow_mut().insert(path.clone());
+        let ready = (prepared.program, prepared.scoping, prepared.types);
+        (prepared.allocator, prepared.source, Some(ready))
+      }
+      None => (Box::<Allocator>::default(), String::new(), None),
+    };
+    let source = if ready.is_some() {
+      source
+    } else if let Some(source) = inline {
       source
     } else if path == Path::new(EMPTY) {
       "module.exports={};".into()
@@ -312,7 +331,6 @@ impl Builder {
         }
       }
     };
-    let allocator = Allocator::default();
     let source_type = if inline_html {
       SourceType::tsx()
     } else if let Some((source_type, _)) = loaded {
@@ -320,119 +338,20 @@ impl Builder {
     } else {
       SourceType::from_path(&path).unwrap_or(SourceType::mjs())
     };
-    let parsed = Parser::new(&allocator, &source, source_type).parse();
-    if !parsed.diagnostics.is_empty() {
-      return Err(report(parsed.diagnostics, &path, &source));
-    }
-    let mut program = parsed.program;
-    // JavaScriptCore can't run standard decorators and oxc doesn't lower them.
-    if !transform.legacy_decorators && source.contains('@') {
-      struct First(Option<u32>);
-      impl<'a> Visit<'a> for First {
-        fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
-          self.0.get_or_insert(decorator.span.start);
-        }
-      }
-      let mut first = First(None);
-      first.visit_program(&program);
-      if let Some(offset) = first.0 {
-        bail!(
-          "Standard decorators are not supported, at {}. For TypeScript decorators, set \"experimentalDecorators\": true in tsconfig.json",
-          place(&path, &source, offset)
-        );
-      }
-    }
-    let react = self.realm == Realm::Renderer
-      && !dependency
-      && self
-        .shared
-        .enabled(omapp_runtime::bundle::Feature::ReactCompiler);
-    let semantic = SemanticBuilder::new()
-      .with_check_syntax_error(true)
-      .with_enum_eval(true)
-      .with_build_nodes(react)
-      .build(&program);
-    if !semantic.diagnostics.is_empty() {
-      return Err(report(semantic.diagnostics, &path, &source));
-    }
-    // The React Compiler must run on the program as parsed, before any other transform.
-    let compiled = react.then(|| {
-      oxc_react_compiler::compile(
-        &program,
-        &semantic.semantic,
+    let (mut program, scoping, types) = match ready {
+      Some(ready) => ready,
+      None => prepare(
         &allocator,
-        PluginOptions::default(),
-      )
-    });
-    let mut scoping = semantic.semantic.into_scoping();
-    match compiled {
-      Some(CompileResult::Success {
-        output: Some(output),
-        ..
-      }) => {
-        output.transform(&mut program);
-        scoping = SemanticBuilder::new()
-          .with_enum_eval(true)
-          .build(&program)
-          .semantic
-          .into_scoping();
-      }
-      Some(CompileResult::Fatal { diagnostics }) => {
-        return Err(report(diagnostics, &path, &source));
-      }
-      _ => {}
-    }
-    for name in scoping.symbol_names().chain(
-      scoping
-        .root_unresolved_references()
-        .keys()
-        .map(|name| name.as_str()),
-    ) {
-      ensure!(
-        !name.starts_with("$omapp") && !matches!(name, "$scope" | "$out"),
-        "Reserved omapp identifier: {name}"
-      );
-    }
-    let types: Vec<_> = program
-      .body
-      .iter()
-      .filter_map(|statement| match statement {
-        Statement::ImportDeclaration(import) => import.specifiers.as_ref(),
-        _ => None,
-      })
-      .flatten()
-      .map(|specifier| specifier.local().symbol_id())
-      .filter(|&symbol| {
-        let mut references = scoping.get_resolved_references(symbol).peekable();
-        references.peek().is_some() && references.all(|r| r.is_type())
-      })
-      .collect();
-    let mut options = TransformOptions::default();
-    options.jsx.development = !self.shared.production;
-    options.typescript.only_remove_type_imports = true;
-    if transform.classic {
-      options.jsx.runtime = JsxRuntime::Classic;
-      options.jsx.pragma = transform.factory.clone();
-      options.jsx.pragma_frag = transform.fragment.clone();
-      if let Some(factory) = &transform.factory {
-        options.typescript.jsx_pragma = factory.clone().into();
-      }
-      if let Some(fragment) = &transform.fragment {
-        options.typescript.jsx_pragma_frag = fragment.clone().into();
-      }
-    }
-    options.jsx.import_source = transform.import_source.clone();
-    options.decorator.legacy = transform.legacy_decorators;
-    options.decorator.emit_decorator_metadata = transform.decorator_metadata;
-    options.assumptions.set_public_class_fields = transform.assign_fields;
-    options.typescript.remove_class_fields_without_initializer = transform.assign_fields;
-    let transformed =
-      Transformer::new(&allocator, &path, &options).build_with_scoping(scoping, &mut program);
-    if !transformed.diagnostics.is_empty() {
-      return Err(report(transformed.diagnostics, &path, &source));
-    }
+        &source,
+        source_type,
+        &path,
+        &transform,
+        react,
+        self.shared.production,
+      )?,
+    };
     let esm = program.body.iter().any(Statement::is_module_declaration);
-    let references = transformed.scoping.root_unresolved_references();
+    let references = scoping.root_unresolved_references();
     let mut asynchronous = TopLevelAwait(0);
     asynchronous.visit_program(&program);
     let asynchronous = asynchronous.0;
@@ -478,7 +397,7 @@ impl Builder {
       builder: self,
       allocator: &allocator,
       ast: AstBuilder::new(&allocator),
-      scoping: &transformed.scoping,
+      scoping: &scoping,
       path: &path,
       folder,
       source: &source,
@@ -651,7 +570,7 @@ impl Builder {
               && let Some(symbol) = ident
                 .reference_id
                 .get()
-                .and_then(|reference| transformed.scoping.get_reference(reference).symbol_id())
+                .and_then(|reference| scoping.get_reference(reference).symbol_id())
             {
               aliases.push((exports.len(), symbol));
             }
@@ -771,7 +690,7 @@ impl Builder {
       let mut imports = Imports {
         ast: AstBuilder::new(&allocator),
         allocator: &allocator,
-        scoping: &transformed.scoping,
+        scoping: &scoping,
         bindings: &bindings,
       };
       for statement in body.iter_mut() {
@@ -788,7 +707,7 @@ impl Builder {
     let mut live = BTreeSet::new();
     if self.shared.production && linked {
       let mut writes = Writes {
-        scoping: &transformed.scoping,
+        scoping: &scoping,
         late: false,
         live: BTreeSet::new(),
       };
@@ -907,6 +826,375 @@ impl Builder {
       self.lines[id] = Some(line);
     }
     Ok(id)
+  }
+}
+
+// Parses and transforms a module. Build threads run it ahead for the files that a bundle reads.
+pub(super) fn prepare<'a>(
+  allocator: &'a Allocator,
+  source: &'a str,
+  source_type: SourceType,
+  path: &Path,
+  transform: &Transform,
+  react: bool,
+  production: bool,
+) -> Result<(
+  Program<'a>,
+  oxc_semantic::Scoping,
+  Vec<oxc_semantic::SymbolId>,
+)> {
+  let parsed = Parser::new(allocator, source, source_type).parse();
+  if !parsed.diagnostics.is_empty() {
+    return Err(report(parsed.diagnostics, path, source));
+  }
+  let mut program = parsed.program;
+  // JavaScriptCore can't run standard decorators and oxc doesn't lower them.
+  if !transform.legacy_decorators && source.contains('@') {
+    struct First(Option<u32>);
+    impl<'a> Visit<'a> for First {
+      fn visit_decorator(&mut self, decorator: &Decorator<'a>) {
+        self.0.get_or_insert(decorator.span.start);
+      }
+    }
+    let mut first = First(None);
+    first.visit_program(&program);
+    if let Some(offset) = first.0 {
+      bail!(
+        "Standard decorators are not supported, at {}. For TypeScript decorators, set \"experimentalDecorators\": true in tsconfig.json",
+        place(path, source, offset)
+      );
+    }
+  }
+  let semantic = SemanticBuilder::new()
+    .with_check_syntax_error(true)
+    .with_enum_eval(true)
+    .with_build_nodes(react)
+    .build(&program);
+  if !semantic.diagnostics.is_empty() {
+    return Err(report(semantic.diagnostics, path, source));
+  }
+  // The React Compiler must run on the program as parsed, before any other transform.
+  let compiled = react.then(|| {
+    oxc_react_compiler::compile(
+      &program,
+      &semantic.semantic,
+      allocator,
+      PluginOptions::default(),
+    )
+  });
+  let mut scoping = semantic.semantic.into_scoping();
+  match compiled {
+    Some(CompileResult::Success {
+      output: Some(output),
+      ..
+    }) => {
+      output.transform(&mut program);
+      scoping = SemanticBuilder::new()
+        .with_enum_eval(true)
+        .build(&program)
+        .semantic
+        .into_scoping();
+    }
+    Some(CompileResult::Fatal { diagnostics }) => {
+      return Err(report(diagnostics, path, source));
+    }
+    _ => {}
+  }
+  for name in scoping.symbol_names().chain(
+    scoping
+      .root_unresolved_references()
+      .keys()
+      .map(|name| name.as_str()),
+  ) {
+    ensure!(
+      !name.starts_with("$omapp") && !matches!(name, "$scope" | "$out"),
+      "Reserved omapp identifier: {name}"
+    );
+  }
+  let types: Vec<_> = program
+    .body
+    .iter()
+    .filter_map(|statement| match statement {
+      Statement::ImportDeclaration(import) => import.specifiers.as_ref(),
+      _ => None,
+    })
+    .flatten()
+    .map(|specifier| specifier.local().symbol_id())
+    .filter(|&symbol| {
+      let mut references = scoping.get_resolved_references(symbol).peekable();
+      references.peek().is_some() && references.all(|r| r.is_type())
+    })
+    .collect();
+  let mut options = TransformOptions::default();
+  options.jsx.development = !production;
+  options.typescript.only_remove_type_imports = true;
+  if transform.classic {
+    options.jsx.runtime = JsxRuntime::Classic;
+    options.jsx.pragma = transform.factory.clone();
+    options.jsx.pragma_frag = transform.fragment.clone();
+    if let Some(factory) = &transform.factory {
+      options.typescript.jsx_pragma = factory.clone().into();
+    }
+    if let Some(fragment) = &transform.fragment {
+      options.typescript.jsx_pragma_frag = fragment.clone().into();
+    }
+  }
+  options.jsx.import_source = transform.import_source.clone();
+  options.decorator.legacy = transform.legacy_decorators;
+  options.decorator.emit_decorator_metadata = transform.decorator_metadata;
+  options.assumptions.set_public_class_fields = transform.assign_fields;
+  options.typescript.remove_class_fields_without_initializer = transform.assign_fields;
+  let transformed =
+    Transformer::new(allocator, path, &options).build_with_scoping(scoping, &mut program);
+  if !transformed.diagnostics.is_empty() {
+    return Err(report(transformed.diagnostics, path, source));
+  }
+  Ok((program, transformed.scoping, types))
+}
+
+// A module that a build thread parsed and transformed ahead.
+pub(super) struct Prepared {
+  // The program points into the source and the allocator, so it must drop first.
+  program: Program<'static>,
+  scoping: oxc_semantic::Scoping,
+  types: Vec<oxc_semantic::SymbolId>,
+  source: String,
+  allocator: Box<Allocator>,
+  transform: Transform,
+  react: bool,
+}
+
+// SAFETY: one thread at a time holds a prepared module, and nothing outside of it points into it.
+unsafe impl Send for Prepared {}
+
+// A file that a module reads as it is, with no loader.
+fn plain(shared: &super::Shared, path: &Path) -> bool {
+  let name = path.file_name().unwrap_or_default().to_string_lossy();
+  path != Path::new(EMPTY)
+    && !matches!(
+      path.extension().and_then(|e| e.to_str()),
+      Some("html" | "css" | "json" | "node")
+    )
+    && shared.asset_name(path).is_none()
+    && shared.loaders.as_ref().is_none_or(|loaders| {
+      !loaders
+        .modules
+        .iter()
+        .any(|(suffix, _)| name.ends_with(suffix.as_str()))
+    })
+}
+
+struct Job {
+  path: PathBuf,
+  transform: Transform,
+  react: bool,
+  production: bool,
+}
+
+// The static imports, and the `require()` and `import()` calls with a string, of a module.
+struct Specifiers(Vec<(String, bool)>);
+
+impl<'a> Visit<'a> for Specifiers {
+  fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+    if let Expression::Identifier(callee) = &call.callee
+      && callee.name == "require"
+      && let [Argument::StringLiteral(specifier)] = call.arguments.as_slice()
+      && let Some(specifier) = specifier.value.as_str()
+    {
+      self.0.push((specifier.to_owned(), true));
+    }
+    walk::walk_call_expression(self, call);
+  }
+
+  fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
+    if let Expression::StringLiteral(specifier) = &import.source
+      && let Some(specifier) = specifier.value.as_str()
+    {
+      self.0.push((specifier.to_owned(), false));
+    }
+    walk::walk_import_expression(self, import);
+  }
+}
+
+impl Job {
+  fn run(self) -> (PathBuf, Option<Prepared>, Vec<(String, bool)>) {
+    let _phase = super::trace::phase(super::trace::PARSE);
+    let Ok(source) = fs::read_to_string(&self.path) else {
+      return (self.path, None, Vec::new());
+    };
+    let allocator = Box::<Allocator>::default();
+    let source_type = SourceType::from_path(&self.path).unwrap_or(SourceType::mjs());
+    let Ok((program, scoping, types)) = prepare(
+      &allocator,
+      &source,
+      source_type,
+      &self.path,
+      &self.transform,
+      self.react,
+      self.production,
+    ) else {
+      return (self.path, None, Vec::new());
+    };
+    let mut specifiers = Specifiers(Vec::new());
+    for statement in &program.body {
+      let (source, clause) = match statement {
+        Statement::ImportDeclaration(s) => (&s.source, s.with_clause.as_deref()),
+        Statement::ExportFromDeclaration(s) => (&s.source, s.with_clause.as_deref()),
+        Statement::ExportAllDeclaration(s) => (&s.source, s.with_clause.as_deref()),
+        _ => continue,
+      };
+      let text = clause.is_some_and(|clause| {
+        clause.with_entries.iter().any(|entry| {
+          entry.key.as_js_str().as_str() == Some("type")
+            && entry.value.value.as_str() == Some("text")
+        })
+      });
+      if let Some(specifier) = source.value.as_str() {
+        specifiers.0.push((attributed(specifier, text), false));
+      }
+    }
+    specifiers.visit_program(&program);
+    // SAFETY: the program points only into `source` and `allocator`, which move to the heap places that it keeps.
+    let program = unsafe { std::mem::transmute::<Program<'_>, Program<'static>>(program) };
+    let prepared = Prepared {
+      program,
+      scoping,
+      types,
+      source,
+      allocator,
+      transform: self.transform,
+      react: self.react,
+    };
+    (self.path, Some(prepared), specifiers.0)
+  }
+}
+
+impl Builder {
+  // Parses and transforms the modules that the entries reach on build threads, while this thread resolves their
+  // imports. The bundle takes a prepared module when it visits the file with the same options.
+  pub(super) fn prefetch(&self, entries: &[super::Entry]) {
+    let threads = self.shared.threads;
+    if threads < 2 {
+      return;
+    }
+    let _phase = super::trace::phase(super::trace::RESOLVE);
+    let mut scratch = Builder {
+      realm: self.realm,
+      modules: Vec::new(),
+      lines: Vec::new(),
+      ids: Default::default(),
+      graph: Default::default(),
+      requests: Vec::new(),
+      preload_modules: None,
+      inlined: 0,
+      package_roots: self.package_roots.clone(),
+      dynamic: BTreeSet::new(),
+      browsing: false,
+      shared: self.shared.clone(),
+    };
+    let (jobs, queue) = std::sync::mpsc::channel::<Job>();
+    let queue = std::sync::Mutex::new(queue);
+    let (done, results) = std::sync::mpsc::channel();
+    let shared = &self.shared;
+    let react_compiler = shared.enabled(omapp_runtime::bundle::Feature::ReactCompiler);
+    std::thread::scope(|scope| {
+      for _ in 0..threads {
+        let done = done.clone();
+        let queue = &queue;
+        // Oxc recurses once for each level of nesting in the code.
+        let started = std::thread::Builder::new()
+          .stack_size(64 << 20)
+          .spawn_scoped(scope, move || {
+            while let Ok(job) = queue
+              .lock()
+              .map_or_else(|_| Err(std::sync::mpsc::RecvError), |queue| queue.recv())
+            {
+              if done.send(job.run()).is_err() {
+                break;
+              }
+            }
+          });
+        if started.is_err() {
+          break;
+        }
+      }
+      drop(done);
+      let mut seen = std::collections::HashSet::new();
+      let mut pending = 0;
+      let mut enqueue = |path: PathBuf, scratch: &Builder| {
+        if !seen.insert(path.clone()) || !path.is_absolute() || !plain(shared, &path) {
+          return false;
+        }
+        // A module of the cache that is still valid needs no work.
+        if let Some(cached) = self
+          .graph
+          .ids
+          .get(&path)
+          .and_then(|id| self.graph.modules.get(id))
+          && fs::metadata(&path)
+            .ok()
+            .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())))
+            == Some(cached.stamp)
+        {
+          return false;
+        }
+        let dependency = in_packages(&path)
+          || scratch
+            .package_roots
+            .iter()
+            .any(|root| path.starts_with(root));
+        let transform = if dependency {
+          Transform::default()
+        } else {
+          match shared.tsconfig(path.parent().unwrap_or(Path::new("."))) {
+            Ok(config) => config.map_or_else(Transform::default, |config| config.transform.clone()),
+            Err(_) => return false,
+          }
+        };
+        let job = Job {
+          path,
+          transform,
+          react: self.realm == Realm::Renderer && !dependency && react_compiler,
+          production: shared.production,
+        };
+        jobs.send(job).is_ok()
+      };
+      for (path, inline) in entries {
+        if inline.is_none() && enqueue(path.clone(), &scratch) {
+          pending += 1;
+        }
+      }
+      while pending > 0 {
+        let Ok((path, prepared, specifiers)) = results.recv() else {
+          break;
+        };
+        pending -= 1;
+        if let Some(prepared) = prepared {
+          shared.prepared.borrow_mut().insert(path.clone(), prepared);
+        }
+        let folder = path.parent().unwrap_or(Path::new("."));
+        for (specifier, require) in specifiers {
+          // Built-in modules, queries and remote modules have no file, or a side effect such as a warning.
+          let name = specifier.split('/').next().unwrap_or_default();
+          if specifier.contains(['?', ':'])
+            || specifier.starts_with("//")
+            || PACKAGES.contains(&specifier.as_str())
+            || matches!(name, "node-gyp-build" | "bindings" | "@oxc-project")
+            || super::resolve::BUILTINS
+              .lines()
+              .any(|line| line.split(' ').next() == Some(name))
+          {
+            continue;
+          }
+          if let Ok((target, None)) = scratch.locate(folder, &specifier, require)
+            && enqueue(target, &scratch)
+          {
+            pending += 1;
+          }
+        }
+      }
+      drop(jobs);
+    });
   }
 }
 

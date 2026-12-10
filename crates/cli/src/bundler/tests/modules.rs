@@ -1520,3 +1520,96 @@ fn template_dynamic_imports_load_the_files_they_can_name() {
     );
   }
 }
+
+#[test]
+fn builds_on_many_threads_match_a_build_on_one_thread() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  let package = root.join("node_modules/lib");
+  fs::create_dir_all(&package).unwrap();
+  fs::write(
+    package.join("package.json"),
+    r#"{"name":"lib","main":"index.js","sideEffects":false}"#,
+  )
+  .unwrap();
+  let mut index = String::new();
+  for i in 0..40 {
+    fs::write(
+      package.join(format!("part{i}.js")),
+      format!("import {{shared}} from './shared.cjs';export const part{i}=()=>shared+{i};export const unused{i}={i};"),
+    )
+    .unwrap();
+    index += &format!("export * from './part{i}.js';");
+  }
+  fs::write(package.join("index.js"), index).unwrap();
+  fs::write(package.join("shared.cjs"), "exports.shared=1;").unwrap();
+  fs::write(
+    root.join("tsconfig.json"),
+    r#"{"compilerOptions":{"jsx":"react-jsx","jsxImportSource":"lib"}}"#,
+  )
+  .unwrap();
+  for name in ["jsx-runtime.js", "jsx-dev-runtime.js"] {
+    fs::write(
+      package.join(name),
+      "export const jsx=(type,props)=>({type,props});export const jsxs=jsx,jsxDEV=jsx;",
+    )
+    .unwrap();
+  }
+  let mut app = String::new();
+  for i in 0..30 {
+    let next = if i < 29 {
+      format!("import {{next as after}} from './view{}.tsx';", i + 1)
+    } else {
+      "const after=0;".into()
+    };
+    fs::write(
+      root.join(format!("view{i}.tsx")),
+      format!(
+        "import {{part{i}}} from 'lib';{next}export const next=after+1;export const view{i}=(): object=><div id={{String(part{i}())}}>{{next}}</div>;"
+      ),
+    )
+    .unwrap();
+    app += &format!("import {{view{i}}} from './view{i}.tsx';globalThis.views.push(view{i});");
+  }
+  fs::write(
+    root.join("worker.ts"),
+    "import {part1} from 'lib';postMessage(part1());",
+  )
+  .unwrap();
+  fs::write(
+    root.join("page.tsx"),
+    format!("globalThis.views=[];{app}new Worker(new URL('./worker.ts', import.meta.url));"),
+  )
+  .unwrap();
+  fs::write(
+    root.join("index.html"),
+    r#"<script type="module" src="./page.tsx"></script>"#,
+  )
+  .unwrap();
+  let entry = root.join("main.ts");
+  fs::write(
+    &entry,
+    "import {app,BrowserWindow} from 'electron';import {part2} from 'lib';app.whenReady().then(()=>new BrowserWindow().loadFile('index.html'));console.log(part2());",
+  )
+  .unwrap();
+  let build = |threads: usize, production: bool| {
+    THREADS.set(threads);
+    let files = compile_with_maps(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+      production,
+    )
+    .unwrap();
+    THREADS.set(8);
+    files
+  };
+  for production in [false, true] {
+    let one = build(1, production);
+    assert!(one.len() > 2, "{:?}", one.keys().collect::<Vec<_>>());
+    assert!(one == build(8, production), "production={production}");
+  }
+}

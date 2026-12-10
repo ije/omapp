@@ -54,6 +54,9 @@ pub(super) fn bundle(
     browsing: false,
     shared: shared.clone(),
   };
+  if preloads.is_none() {
+    builder.prefetch(&entries);
+  }
   let mut chunks = Vec::new();
   let mut classic = false;
   let mut visit = |entries: Vec<Entry>| {
@@ -456,7 +459,9 @@ pub(super) fn bundle(
       }
     }
     let mut arguments: Vec<Vec<Option<usize>>> = vec![Vec::new(); modules.len()];
-    for id in (0..modules.len()).filter(|&id| flat[id]) {
+    let flat_ids: Vec<usize> = (0..modules.len()).filter(|&id| flat[id]).collect();
+    let wait = super::trace::phase(super::trace::MINIFY);
+    let compiled = super::parallel(&flat_ids, shared.threads, |id| {
       let module = &modules[id];
       let _minify = super::trace::phase(super::trace::MINIFY);
       let source = format!("{}\n;{}", module.code, tails[id]);
@@ -511,17 +516,23 @@ pub(super) fn bundle(
       let mut kept = Uses(Vec::new());
       kept.visit_program(&program);
       let kept: BTreeSet<usize> = kept.0.into_iter().map(|(dep, _)| dep).collect();
-      for &dep in &kept {
-        namespaced[dep] = true;
-      }
-      arguments[id] = declared
+      let mut used: Vec<_> = declared
         .iter()
         .map(|dep| kept.contains(dep).then_some(*dep))
-        .collect::<Vec<_>>();
-      while arguments[id].last() == Some(&None) {
-        arguments[id].pop();
+        .collect();
+      while used.last() == Some(&None) {
+        used.pop();
       }
-      (factories[id], pieces[id]) = factory(&program, result, module, true)?;
+      let (code, piece) = factory(&program, result, module, true)?;
+      Ok((code, piece, used, kept))
+    });
+    drop(wait);
+    for (id, result) in flat_ids.into_iter().zip(compiled) {
+      let (code, piece, used, kept) = result?;
+      for dep in kept {
+        namespaced[dep] = true;
+      }
+      (factories[id], pieces[id], arguments[id]) = (code, piece, used);
     }
     // An import that skips a pruned barrel still needs its origin to run, in the barrel's place.
     let linked_deps: Vec<Vec<usize>> = (0..modules.len())
@@ -851,7 +862,7 @@ impl VisitMut<'_> for Unplaced {
 struct Slots<'a, 'b> {
   ast: AstBuilder<'a>,
   allocator: &'a Allocator,
-  origin: &'b dyn Fn(usize, &str) -> (usize, String),
+  origin: &'b (dyn Fn(usize, &str) -> (usize, String) + Sync),
   flat: &'b [bool],
   slots: &'b HashMap<(usize, String), (usize, bool)>,
   namespaces: BTreeSet<usize>,

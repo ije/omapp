@@ -49,6 +49,8 @@ JavaScript apps use `omapp-runtime` as their executable and `app.js` as their ma
 
 The [bundler](../crates/cli/src/bundler/mod.rs) uses Oxc to parse, transform, and minify JavaScript, TypeScript, and JSX. It resolves dependencies separately for main, preload, and page code. It also processes HTML, CSS, assets, workers, native addons, and custom loaders.
 
+A bundle uses one thread for each core. While the main thread follows the imports from the entries and resolves them, build threads parse and transform the files that it finds. Then the main thread links the modules in import order, with the prepared modules. In a production build, the flat modules also compile on the build threads. The result is the same for any count of threads.
+
 The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the files of the app from literal values in the code:
 
 - `import.meta.resolve()` identifies a page or a script chunk.
