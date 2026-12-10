@@ -339,11 +339,26 @@ pub(super) fn item(cx: &Cx, fr: &Frame, mut el: renderer::Node, natural: bool) -
   let rtl = reader.parent(id, Prop::DIRECTION) == Some("rtl");
   let found = reader.inputs().lane(id, parent);
   let table = found.map(|found| {
+    // Like Chrome, percent padding counts as 0 in the width that a cell gives its column, and so does the half of a
+    // collapsed border that its neighbor shares.
+    let side = || match fr.extra[0] {
+      0. => 0.,
+      extra => {
+        let fixed = units.edges(style, css::properties::PADDING, 0.);
+        let shared = match reader.inputs().collapsed(id) {
+          true => (fr.borders[1] + fr.borders[3]) / 2.,
+          false => 0.,
+        };
+        extra - fr.padding[1] - fr.padding[3] + fixed[1] + fixed[3] - shared
+      }
+    };
     // `calc(1 / 2 * 100%)` is a share too. Like Chrome, other math with percentages is `auto`.
     let width = match style.get(Prop::WIDTH).filter(|_| found.2 == 0) {
       Some(value) if value.contains('%') => {
         match (cx::percentage(value), units.resolve(value, 0.)) {
-          (Some(percent), _) => renderer::CellWidth::Share((percent / 100.).to_bits()),
+          (Some(percent), _) => {
+            renderer::CellWidth::Share((percent / 100.).to_bits(), side().to_bits())
+          }
           (None, Some(offset))
             if offset == 0.
               && !(["min(", "max(", "clamp("]
@@ -353,7 +368,7 @@ pub(super) fn item(cx: &Cx, fr: &Frame, mut el: renderer::Node, natural: bool) -
                   .any(|pair| pair[0].is_ascii_digit() && pair[1].is_ascii_alphabetic())) =>
           {
             let share = units.resolve(value, 100.).unwrap_or(0.) / 100.;
-            renderer::CellWidth::Share(share.to_bits())
+            renderer::CellWidth::Share(share.to_bits(), side().to_bits())
           }
           _ => renderer::CellWidth::Auto,
         }
@@ -361,20 +376,7 @@ pub(super) fn item(cx: &Cx, fr: &Frame, mut el: renderer::Node, natural: bool) -
       Some(value) => units
         .resolve(value, 0.)
         .map_or(renderer::CellWidth::Auto, |width| {
-          // Like Chrome, percent padding counts as 0 in the width that a cell gives its column, and so does the
-          // half of a collapsed border that its neighbor shares.
-          let side = match fr.extra[0] {
-            0. => 0.,
-            extra => {
-              let fixed = units.edges(style, css::properties::PADDING, 0.);
-              let shared = match reader.inputs().collapsed(id) {
-                true => (fr.borders[1] + fr.borders[3]) / 2.,
-                false => 0.,
-              };
-              extra - fr.padding[1] - fr.padding[3] + fixed[1] + fixed[3] - shared
-            }
-          };
-          renderer::CellWidth::Px((width.max(0.) + side).to_bits())
+          renderer::CellWidth::Px((width.max(0.) + side()).to_bits())
         }),
       None => renderer::CellWidth::Auto,
     };

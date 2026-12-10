@@ -4300,6 +4300,36 @@ fn column_items_clamped_by_max_height_keep_the_column_and_line_heights_like_chro
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn percent_cells_of_fixed_tables_size_their_content_box_like_chrome() {
+  let (text, rects) = picture_rects(
+    "fixed.html",
+    "<body style='margin:0;font:14px Arial'><style>td{border:1px solid #888}</style>\
+     <div class=w><table style='width:380px;table-layout:fixed'><tr><td id=a style='width:30%'>a</td><td id=b>b</td>\
+     <td style='width:100px'>c</td></tr></table></div>\
+     <div class=w><table style='width:380px;table-layout:fixed'><tr><td id=c style='width:30%;padding:10px'>a</td>\
+     <td>b</td></tr></table></div>\
+     <div class=w><table style='width:380px;table-layout:fixed'><tr><td id=d style='width:30%;padding:5px;\
+     box-sizing:border-box'>a</td><td>b</td></tr></table></div>\
+     <div class=w><table style='width:380px'><tr><td id=e style='width:30%;padding:10px'>a</td><td>b</td></tr></table></div></body>",
+  );
+  // Chrome's widths.
+  for (id, width) in [
+    ("a", 115.59),
+    ("b", 152.41),
+    ("c", 134.19),
+    ("d", 112.19),
+    ("e", 112.19),
+  ] {
+    let at: f32 = rects[id].split(',').nth(2).unwrap().parse().unwrap();
+    assert!(
+      (at - width).abs() < 0.05,
+      "{id} is {width} wide, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn tables_lay_out_in_the_renderer_like_chrome() {
   // Percent columns over 100%, a fixed table that its first row widens, the free height of a table with a caption,
   // a cell height and margins, a table beside a float, a row span cut at its group, two header and footer groups,

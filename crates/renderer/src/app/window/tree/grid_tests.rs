@@ -1253,7 +1253,7 @@ fn fixed_tables_size_columns_from_their_first_row_and_cols() {
 fn percent_cells_grow_their_columns_to_their_share() {
   let mut style = columns(Vec::new(), Vec::new());
   style.table = Some(Box::default());
-  let half = crate::CellWidth::Share(0.5f32.to_bits());
+  let half = crate::CellWidth::Share(0.5f32.to_bits(), 0);
   let items = [
     row_cell(words(2, &[20.]), 10, half),
     row_cell(words(3, &[30.]), 10, crate::CellWidth::Auto),

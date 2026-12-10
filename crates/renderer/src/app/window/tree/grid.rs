@@ -1735,10 +1735,12 @@ impl LayoutTree<'_> {
         if cell[2] != 1 || fixed && cell[1] != 0 || item.flags & GridItem::CAPTION != 0 {
           continue;
         }
-        let percent = match self.slots[item.node].style.grid_cell().width {
+        let (percent, edges) = match self.slots[item.node].style.grid_cell().width {
           crate::CellWidth::Auto => continue,
-          crate::CellWidth::Share(share) => Some(f32::from_bits(share).max(0.)),
-          crate::CellWidth::Px(_) => None,
+          crate::CellWidth::Share(share, edges) => {
+            (Some(f32::from_bits(share).max(0.)), f32::from_bits(edges))
+          }
+          crate::CellWidth::Px(_) => (None, 0.),
         };
         let size = match percent {
           Some(percent) => {
@@ -1746,6 +1748,8 @@ impl LayoutTree<'_> {
               *old = old.max(percent);
             }
             match available[0] {
+              // Like Chrome, the percentage of a fixed layout is of the content box of the cell.
+              Some(_) if fixed => percent * base + to_layout_unit(edges, scale),
               Some(_) => percent * base,
               None => continue,
             }

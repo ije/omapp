@@ -467,8 +467,9 @@ pub enum CellWidth {
   Auto,
   /// A border box width in CSS pixels.
   Px(u32),
-  /// A share of the table without its gaps.
-  Share(u32),
+  /// A share of the table without its gaps, and the padding and borders that a fixed layout adds to it, in CSS
+  /// pixels.
+  Share(u32, u32),
 }
 
 pub struct GridItem;
