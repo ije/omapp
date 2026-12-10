@@ -34,6 +34,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #forward = false;
     #devTools;
     #open = null;
+    #popups = 0;
     constructor(options = {}) {
       super();
       Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, inspectable: options.devTools ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}) }) });
@@ -135,9 +136,12 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       }
       else if (event.type === 'window-open') {
         const details = { url: event.url ?? '', frameName: event.frameName ?? '', features: event.features ?? '', disposition: 'new-window', referrer: { url: this.#url, policy: 'strict-origin-when-cross-origin' } };
-        const result = this.#open ? this.#open(details) : { action: 'allow' };
+        // With no handler, a remote page must not open local files or unlimited windows.
+        const result = this.#open ? this.#open(details) : /^https?:/i.test(details.url) && this.#popups < 8 ? { action: 'allow' } : { action: 'deny' };
         if (result?.action === 'allow' && details.url) {
           const child = new WebContents({ partition: this.#partition, show: true });
+          this.#popups++;
+          child.once('destroyed', () => this.#popups--);
           created(child);
           child.loadURL(details.url).catch(() => {});
           this.emit('did-create-window', child, details);
