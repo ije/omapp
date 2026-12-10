@@ -739,6 +739,14 @@ pub(crate) fn compute_styles(
   if style_cache.anchoring {
     style_cache.anchor(&walk, &mut out, previous.filter(|_| fast));
   }
+  // Without a mix-blend-mode in the last pass, only the chunks that changed can have one.
+  if let Some(previous) = previous.filter(|_| fast)
+    && previous.blend_values.get() == Some(false)
+  {
+    let mut changed = out.values.differing(&previous.values).flatten();
+    let values = changed.any(|id| computed::blends(&out.values[id]));
+    out.blend_values.set(Some(values));
+  }
   #[cfg(debug_assertions)]
   if fast {
     check_incremental(

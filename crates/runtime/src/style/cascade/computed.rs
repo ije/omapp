@@ -218,22 +218,33 @@ impl ComputedStyles {
 
   pub(crate) fn blended(&self) -> bool {
     self.blended.get().unwrap_or_else(|| {
-      let blended = self.values.iter().any(|style| {
-        style
-          .get(Prop::MIX_BLEND_MODE)
-          .is_some_and(|value| value != "normal")
-      }) || self.animations().any(|(_, list)| {
-        (list.iter()).any(|effect| {
-          effect
-            .tracks
-            .iter()
-            .any(|(prop, _)| *prop == Prop::MIX_BLEND_MODE)
-        })
+      debug_assert!(
+        (self.blend_values.get()).is_none_or(|values| values == self.values.iter().any(blends))
+      );
+      let values = self.blend_values.get().unwrap_or_else(|| {
+        let values = self.values.iter().any(blends);
+        self.blend_values.set(Some(values));
+        values
       });
+      let blended = values
+        || self.animations().any(|(_, list)| {
+          (list.iter()).any(|effect| {
+            effect
+              .tracks
+              .iter()
+              .any(|(prop, _)| *prop == Prop::MIX_BLEND_MODE)
+          })
+        });
       self.blended.set(Some(blended));
       blended
     })
   }
+}
+
+pub(crate) fn blends(style: &Rc<Style>) -> bool {
+  style
+    .get(Prop::MIX_BLEND_MODE)
+    .is_some_and(|value| value != "normal")
 }
 
 thread_local! {
@@ -307,6 +318,8 @@ impl std::ops::Index<usize> for NodeLengths {
 #[derive(Clone, Default)]
 pub(crate) struct ComputedStyles {
   pub(crate) blended: std::cell::Cell<Option<bool>>,
+  // Whether a style in `values` has a mix-blend-mode, when known.
+  pub(crate) blend_values: std::cell::Cell<Option<bool>>,
   // The background colors that the cells of a table take from its `<col>` and `<colgroup>`, filled when asked.
   pub(crate) columns: std::cell::RefCell<FxHashMap<usize, Rc<FxHashMap<usize, usize>>>>,
   pub values: Chunked<Rc<Style>>,
