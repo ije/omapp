@@ -46,6 +46,24 @@ for (const [index, names] of [
       enumerable: true,
       get: () => host('dom.screen')[index]
     });
+// The HTML rules for parsing integers and floating-point numbers. NaN is an error.
+const int = text => {
+  if (text == null) return NaN;
+  let at = 0,
+    code = text.charCodeAt(0);
+  while (code === 32 || (code >= 9 && code <= 13 && code !== 11)) code = text.charCodeAt(++at);
+  const sign = code === 45 ? -1 : 1;
+  if (code === 43 || code === 45) code = text.charCodeAt(++at);
+  if (!(code >= 48 && code <= 57)) return NaN;
+  let value = 0;
+  for (; code >= 48 && code <= 57; code = text.charCodeAt(++at)) value = value * 10 + code - 48;
+  return sign * value + 0;
+};
+const float = text => {
+  const match = /^[\t\n\f\r ]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)/.exec(text ?? ''),
+    value = match ? +match[1] : NaN;
+  return Number.isFinite(value) ? value + 0 : NaN;
+};
 const htmlTypes = new Map([
   ['canvas', HTMLCanvasElement],
   ['img', HTMLImageElement],
@@ -133,23 +151,6 @@ for (const tag of (
   'mprescripts semantics annotation mstyle maction'
 ).split(' '))
   htmlTypes.set(tag, HTMLElement);
-for (const [tags, name] of [
-  ['a area link base', 'href'],
-  ['img script iframe embed source track audio video input', 'src'],
-  ['object', 'data'],
-  ['blockquote q ins del', 'cite']
-])
-  for (const tag of tags.split(' '))
-    Object.defineProperty(htmlTypes.get(tag).prototype, name, {
-      configurable: true,
-      get() {
-        const value = this.getAttribute(name);
-        return value === null ? '' : resolved(value);
-      },
-      set(value) {
-        this.setAttribute(name, value);
-      }
-    });
 for (const key of [
   'protocol',
   'host',
@@ -188,24 +189,6 @@ for (const tag of ['a', 'area'])
       return this.href;
     }
   });
-for (const [tags, names] of [
-  ['a area link', 'rel'],
-  ['a area', 'target download'],
-  ['a link script', 'type'],
-  ['link', 'media hreflang'],
-  ['meta', 'name content']
-])
-  for (const tag of tags.split(' '))
-    for (const name of names.split(' '))
-      Object.defineProperty(htmlTypes.get(tag).prototype, name, {
-        configurable: true,
-        get() {
-          return this.getAttribute(name) ?? '';
-        },
-        set(value) {
-          this.setAttribute(name, value);
-        }
-      });
 for (const tag of ['a', 'area', 'link'])
   Object.defineProperty(htmlTypes.get(tag).prototype, 'relList', {
     configurable: true,
@@ -214,269 +197,299 @@ for (const tag of ['a', 'area', 'link'])
     }
   });
 {
-  // Reflected IDL attributes: `prop` or `prop=default` per kind; the attribute is the lowercase name.
-  const define = (tags, names, make) => {
-    for (const tag of tags ? tags.split(' ') : [''])
-      for (const entry of names.split(' ')) {
-        const [name, fallback] = entry.split('='),
-          attr = name.toLowerCase();
-        Object.defineProperty(tag ? htmlTypes.get(tag).prototype : HTMLElement.prototype, name, {
-          configurable: true,
-          enumerable: true,
-          ...make(attr, fallback)
-        });
+  // Reflected content attributes of the HTML standard, by one tag of each class. A name is `idl`,
+  // `idl=attribute` or `idl:kind`, and the attribute is the lowercase IDL name by default. Kinds: none
+  // string, `n` string with null as "", `u` URL, `a` form action URL, `b` boolean, `e` enum (key in `enums`),
+  // `l` long, `L` long that is not negative, `U` unsigned long, `P` unsigned long above zero, `F` the same
+  // with fallback, `C` clamped unsigned long (`default,min,max`), `d` double, `D` double above zero. A number
+  // after the kind is the default.
+  const table = [
+    ['', 'title lang accessKey autocapitalize inert:b autofocus:b dir:edir enterKeyHint:ehint'],
+    ['', 'inputMode:emode'],
+    ['a', 'href:u target download ping rel hreflang type referrerPolicy:ereferrer coords charset name rev'],
+    ['a', 'shape'],
+    ['area', 'href:u alt coords shape target download ping rel hreflang type referrerPolicy:ereferrer'],
+    ['area', 'noHref:b'],
+    ['audio video', 'src:u crossOrigin:ecors preload:epreload autoplay:b loop:b controls:b'],
+    ['audio video', 'defaultMuted=muted:b loading:eloading'],
+    ['base', 'href:u target'],
+    ['blockquote ins', 'cite:u'],
+    ['body', 'text:n link:n vLink:n aLink:n bgColor:n background'],
+    ['br', 'clear'],
+    ['button', 'disabled:b formAction:a formEnctype:eformEnctype formMethod:eformMethod formNoValidate:b'],
+    ['button', 'formTarget name value'],
+    ['caption div h1 legend p', 'align'],
+    ['col tbody tr td', 'align ch=char chOff=charoff vAlign'],
+    ['col', 'span:C1,1,1000 width'],
+    ['data', 'value'],
+    ['details', 'open:b name'],
+    ['dialog', 'open:b'],
+    ['dir dl menu ul', 'compact:b'],
+    ['embed', 'src:u type width height align name'],
+    ['fieldset', 'disabled:b name'],
+    ['font', 'color:n face size'],
+    ['form', 'acceptCharset=accept-charset action:a autocomplete:eautocomplete enctype:eenctype'],
+    ['form', 'encoding=enctype:eenctype method:emethod name noValidate:b target rel'],
+    ['frame iframe', 'src:u name scrolling frameBorder longDesc:u marginHeight:n marginWidth:n'],
+    ['frame', 'noResize:b'],
+    ['frameset', 'cols rows'],
+    ['hr', 'align color noShade:b size width'],
+    ['html', 'version'],
+    ['iframe', 'srcdoc allow allowFullscreen:b width height referrerPolicy:ereferrer loading:eimgLoading'],
+    ['iframe', 'align'],
+    ['img', 'alt src:u srcset sizes crossOrigin:ecors useMap isMap:b referrerPolicy:ereferrer'],
+    ['img', 'decoding:edecoding loading:eimgLoading fetchPriority:epriority name lowsrc:u align hspace:U'],
+    ['img', 'vspace:U longDesc:u border:n'],
+    ['input', 'accept alt autocomplete defaultChecked=checked:b dirName disabled:b formAction:a formTarget'],
+    ['input', 'formEnctype:eformEnctype formMethod:eformMethod formNoValidate:b height:U width:U max min'],
+    ['input', 'maxLength:L minLength:L multiple:b name pattern placeholder readOnly:b required:b size:P20'],
+    ['input', 'src:u step switch:b defaultValue=value align useMap'],
+    ['label', 'htmlFor=for'],
+    ['li', 'value:l type'],
+    ['link', 'href:u crossOrigin:ecors rel as:eas media integrity hreflang type referrerPolicy:ereferrer'],
+    ['link', 'fetchPriority:epriority disabled:b sizes imageSrcset imageSizes charset rev target'],
+    ['map output slot', 'name'],
+    ['marquee', 'behavior:ebehavior bgColor direction:edirection height hspace:U scrollAmount:U6'],
+    ['marquee', 'scrollDelay:U85 trueSpeed:b vspace:U width'],
+    ['meta', 'name httpEquiv=http-equiv content media scheme'],
+    ['object', 'data:u type name useMap width height align archive code declare:b hspace:U standby vspace:U'],
+    ['object', 'codeBase:u codeType border:n'],
+    ['ol', 'reversed:b start:l1 type compact:b'],
+    ['optgroup', 'disabled:b label'],
+    ['option', 'disabled:b defaultSelected=selected:b'],
+    ['param', 'name value type valueType'],
+    ['pre', 'width:l'],
+    ['progress', 'max:D1 value:d'],
+    ['script', 'src:u type noModule:b async:b defer:b crossOrigin:ecors integrity referrerPolicy:ereferrer'],
+    ['script', 'fetchPriority:epriority charset event htmlFor=for'],
+    ['select', 'autocomplete disabled:b multiple:b name required:b size:U'],
+    ['source', 'src:u type srcset sizes media width:U height:U'],
+    ['style', 'media type'],
+    ['table', 'align border frame rules summary width bgColor:n cellPadding:n cellSpacing:n'],
+    ['td', 'colSpan:C1,1,1000 rowSpan:C1,0,65534 headers scope:escope abbr axis height width noWrap:b'],
+    ['td tr', 'bgColor:n'],
+    ['textarea', 'autocomplete cols:F20 dirName disabled:b maxLength:L minLength:L name placeholder'],
+    ['textarea', 'readOnly:b required:b rows:F2 wrap'],
+    ['time del', 'dateTime'],
+    ['track', 'kind:ekind src:u srclang label default:b'],
+    ['ul', 'type'],
+    ['video', 'width:U height:U poster:u playsInline:b']
+  ];
+  // Keywords, then the missing value default and the invalid value default. `!` is null for a nullable value.
+  const forms = 'application/x-www-form-urlencoded multipart/form-data text/plain',
+    enums = {
+      dir: 'ltr rtl auto',
+      hint: 'enter done go next previous search send',
+      mode: 'none text tel url email numeric decimal search',
+      referrer:
+        'no-referrer no-referrer-when-downgrade same-origin origin strict-origin origin-when-cross-origin ' +
+        'strict-origin-when-cross-origin unsafe-url',
+      cors: 'anonymous use-credentials|!|anonymous',
+      priority: 'high low auto|auto',
+      loading: 'lazy eager|eager',
+      imgLoading: 'lazy eager|auto',
+      decoding: 'sync async auto|auto',
+      preload: 'none metadata auto|metadata|auto',
+      kind: 'subtitles captions descriptions chapters metadata|subtitles|metadata',
+      formEnctype: forms + '||application/x-www-form-urlencoded',
+      formMethod: 'get post dialog||get',
+      enctype: forms + '|application/x-www-form-urlencoded',
+      method: 'get post dialog|get',
+      autocomplete: 'on off|on',
+      scope: 'row col rowgroup colgroup',
+      behavior: 'scroll slide alternate|scroll',
+      direction: 'up right down left|left',
+      as:
+        'fetch audio audioworklet document embed font image json manifest object paintworklet report ' +
+        'script serviceworker sharedworker style track video worker xslt'
+    };
+  for (const key in enums) {
+    const [keywords, missing = '', invalid = missing] = enums[key].split('|');
+    enums[key] = [keywords.split(' '), missing === '!' ? null : missing, invalid];
+  }
+  const format = /^(\w+)(?:=([\w-]+))?(?::(\w)(.*))?$/;
+  for (const [tags, names] of table)
+    for (const tag of tags.split(' ')) {
+      // As in browsers, a `setAttribute` method set on the element itself is not used.
+      const proto = tag ? htmlTypes.get(tag).prototype : HTMLElement.prototype;
+      for (const token of names.split(' ')) {
+        const [, name, attr = name.toLowerCase(), kind = '', arg] = format.exec(token),
+          [fallback = kind === 'L' ? -1 : kind === 'P' || kind === 'F' ? 1 : 0, min, max] = arg
+            ? arg.split(',').map(Number)
+            : [],
+          least = kind === 'l' ? -2147483648 : kind === 'P' || kind === 'F' ? 1 : 0;
+        let descriptor;
+        if (kind === 'b')
+          descriptor = {
+            get() {
+              return this._m.attrs.has(attr);
+            },
+            set(value) {
+              if (value) proto.setAttribute.call(this, attr, '');
+              else proto.removeAttribute.call(this, attr);
+            }
+          };
+        else if (kind === 'e') {
+          const [keywords, missing, invalid] = enums[arg];
+          descriptor = {
+            get() {
+              const value = this._m.attrs.get(attr);
+              if (value === undefined) return missing;
+              const lower = value.toLowerCase();
+              // `toLowerCase()` maps the Kelvin sign to `k`, but keywords ignore only ASCII case.
+              return keywords.includes(lower) && !value.includes('\u212a') ? lower : invalid;
+            },
+            set(value) {
+              if (missing === null && value == null) proto.removeAttribute.call(this, attr);
+              else proto.setAttribute.call(this, attr, value);
+            }
+          };
+        } else if (kind === 'd' || kind === 'D')
+          descriptor = {
+            get() {
+              const value = float(this._m.attrs.get(attr));
+              return value > 0 || (kind === 'd' && !Number.isNaN(value)) ? value : fallback;
+            },
+            set(value) {
+              value = +value;
+              if (!Number.isFinite(value)) throw new TypeError('The provided double value is non-finite.');
+              if (kind === 'd' || value > 0) proto.setAttribute.call(this, attr, value);
+            }
+          };
+        else if (kind && 'lLUPFC'.includes(kind))
+          descriptor = {
+            get() {
+              const value = int(this._m.attrs.get(attr));
+              return kind === 'C'
+                ? value >= 0
+                  ? Math.min(Math.max(value, min), max)
+                  : fallback
+                : value >= least && value <= 2147483647
+                  ? value
+                  : fallback;
+            },
+            set(value) {
+              if (kind === 'l' || kind === 'L') {
+                value |= 0;
+                if (value < least) throw new DOMException('The value is negative', 'IndexSizeError');
+              } else if ((value >>>= 0) < least || value > 2147483647) {
+                if (kind === 'P' && !value) throw new DOMException('The value is zero', 'IndexSizeError');
+                value = fallback;
+              }
+              proto.setAttribute.call(this, attr, value);
+            }
+          };
+        else
+          descriptor = {
+            get() {
+              const value = this._m.attrs.get(attr);
+              return kind === 'a' && !value
+                ? document.URL
+                : value === undefined || kind === '' || kind === 'n'
+                  ? (value ?? '')
+                  : resolved(value);
+            },
+            set(value) {
+              proto.setAttribute.call(this, attr, kind === 'n' && value === null ? '' : value);
+            }
+          };
+        descriptor.configurable = descriptor.enumerable = true;
+        Object.defineProperty(proto, name, descriptor);
       }
-  };
-  const string = (attr, fallback = '') => ({
-    get() {
-      return this.getAttribute(attr) ?? fallback;
-    },
-    set(value) {
-      this.setAttribute(attr, value);
     }
-  });
-  // `least` is the smallest valid value: a smaller one reads as the default, and setting one throws.
-  const long = least => (attr, fallback) => ({
-    get() {
-      const value = parseInt(this.getAttribute(attr), 10);
-      return value >= least ? value : +fallback;
-    },
-    set(value) {
-      value = Math.trunc(Number(value)) || 0;
-      if (value < least) throw new DOMException(`The value is less than ${least}`, 'IndexSizeError');
-      this.setAttribute(attr, value);
-    }
-  });
-  const double = (attr, fallback) => ({
-    get() {
-      const value = parseFloat(this.getAttribute(attr));
-      return Number.isFinite(value) ? value : +fallback;
-    },
-    set(value) {
-      this.setAttribute(attr, Number(value));
-    }
-  });
-  // A span clamps to `most`, and a value outside 0 to 2^31 - 1 stores the default, as in Chrome.
-  const span = (least, most) => (attr, fallback) => ({
-    get() {
-      const value = parseInt(this.getAttribute(attr), 10);
-      return value >= least ? Math.min(value, most) : +fallback;
-    },
-    set(value) {
-      value = Number(value) >>> 0;
-      this.setAttribute(attr, value > 2147483647 ? fallback : value);
-    }
-  });
-  const color = attr => ({
-    get() {
-      return this.getAttribute(attr) ?? '';
-    },
-    set(value) {
-      this.setAttribute(attr, value === null ? '' : value);
-    }
-  });
-  const boolean = attr => ({
-    get() {
-      return this.hasAttribute(attr);
-    },
-    set(value) {
-      this.toggleAttribute(attr, !!value);
-    }
-  });
-  // `invalid` is the default of a value that is not a keyword, when it is not the default of a missing value.
-  const keyword =
-    (values, invalid) =>
-    (attr, fallback = '') => ({
+  for (const tag of ['a', 'title', 'script'])
+    Object.defineProperty(htmlTypes.get(tag).prototype, 'text', {
+      configurable: true,
+      enumerable: true,
       get() {
-        const value = this.getAttribute(attr)?.toLowerCase();
-        return values.includes(value) ? value : value === undefined ? fallback : (invalid ?? fallback);
+        return this.textContent;
       },
       set(value) {
-        this.setAttribute(attr, value);
+        this.textContent = value;
       }
     });
-  define('', 'accessKey autocapitalize', string);
-  define('', 'enterKeyHint', keyword(['enter', 'done', 'go', 'next', 'previous', 'search', 'send']));
-  define('', 'inputMode', keyword(['none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search']));
-  define('', 'dir', keyword(['ltr', 'rtl', 'auto']));
-  define('a area', 'hreflang ping', string);
-  define('a title script', 'text', () => ({
-    get() {
-      return this.textContent;
-    },
-    set(value) {
-      this.textContent = value;
-    }
-  }));
-  define(
-    'a area img iframe link script',
-    'referrerPolicy',
-    keyword([
-      'no-referrer',
-      'no-referrer-when-downgrade',
-      'same-origin',
-      'origin',
-      'strict-origin',
-      'origin-when-cross-origin',
-      'strict-origin-when-cross-origin',
-      'unsafe-url'
-    ])
-  );
-  define('img link script', 'fetchPriority=auto', keyword(['high', 'low']));
-  define('button input', 'formMethod', keyword(['get', 'post', 'dialog'], 'get'));
-  define(
-    'button input',
-    'formEnctype',
-    keyword(
-      ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'],
-      'application/x-www-form-urlencoded'
-    )
-  );
-  define('button input', 'formTarget', string);
-  define('button input', 'formAction', attr => ({
-    get() {
-      const value = this.getAttribute(attr);
-      return value ? resolved(value) : document.URL;
-    },
-    set(value) {
-      this.setAttribute(attr, value);
-    }
-  }));
-  define('area', 'shape', string);
-  define('img', 'alt sizes srcset useMap', string);
-  define('source', 'srcset sizes media type', string);
-  define('img', 'isMap', boolean);
-  define('img', 'loading=auto', keyword(['lazy', 'eager']));
-  define('img', 'decoding=auto', keyword(['sync', 'async']));
-  define('img script link video audio', 'crossOrigin', attr => ({
-    get() {
-      const value = this.getAttribute(attr);
-      return value === null
-        ? null
-        : value.toLowerCase() === 'use-credentials'
-          ? 'use-credentials'
-          : 'anonymous';
-    },
-    set(value) {
-      if (value === null) this.removeAttribute(attr);
-      else this.setAttribute(attr, value);
-    }
-  }));
-  define('input textarea', 'maxLength=-1 minLength=-1', long(0));
-  define('input', 'size=20', long(1));
-  define('textarea', 'rows=2 cols=20', long(1));
-  define('textarea', 'placeholder wrap autocomplete', string);
-  define('input', 'placeholder', string);
-  define('a embed iframe img object slot details', 'name', string);
-  define('embed object ol ul li style', 'type', string);
-  define('button fieldset input link optgroup option select textarea', 'disabled', boolean);
-  define('input textarea', 'readOnly', boolean);
-  define('input select', 'multiple', boolean);
-  define('input select textarea', 'required', boolean);
-  define('form', 'noValidate', boolean);
-  define('button input', 'formNoValidate', boolean);
-  define('td th', 'colSpan=1', span(1, 1000));
-  define('td th', 'rowSpan=1', span(0, 65534));
-  define('td th', 'headers scope abbr', string);
-  define('td th', 'width height align vAlign axis', string);
-  define('td th', 'noWrap', boolean);
-  define('table', 'width align border frame rules summary', string);
-  define('td th tr table', 'bgColor', color);
-  define('table', 'cellPadding cellSpacing', color);
-  define('td th tr tbody thead tfoot col colgroup', 'ch chOff', attr =>
-    string(attr === 'ch' ? 'char' : 'charoff')
-  );
-  define('tr tbody thead tfoot col colgroup', 'align vAlign', string);
-  define('col colgroup', 'width', string);
-  define('col colgroup', 'span=1', span(1, 1000));
-  define('ol', 'start=1', long(-Infinity));
-  define('ol', 'reversed', boolean);
-  define('li', 'value=0', long(-Infinity));
-  define('progress', 'max=1 value=0', double);
   // As in the HTML standard, `max` is at least `min`, the others stay between them, and `high` is at least `low`.
-  const meter = (element, name) => {
-    const number = (attr, fallback) => {
-        const value = parseFloat(element.getAttribute(attr));
-        return Number.isFinite(value) ? value : fallback;
+  for (const name of ['value', 'min', 'max', 'low', 'high', 'optimum'])
+    Object.defineProperty(HTMLMeterElement.prototype, name, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const number = (attr, fallback) => {
+            const value = float(this._m.attrs.get(attr));
+            return Number.isNaN(value) ? fallback : value;
+          },
+          min = number('min', 0),
+          max = Math.max(min, number('max', 1)),
+          clamp = (value, least = min) => Math.min(max, Math.max(least, value)),
+          low = clamp(number('low', min));
+        return name === 'min'
+          ? min
+          : name === 'max'
+            ? max
+            : name === 'low'
+              ? low
+              : name === 'high'
+                ? clamp(number('high', max), low)
+                : clamp(number(name, name === 'value' ? 0 : (min + max) / 2));
       },
-      min = number('min', 0),
-      max = Math.max(min, number('max', 1)),
-      clamp = (value, least = min) => Math.min(max, Math.max(least, value)),
-      low = clamp(number('low', min));
-    return name === 'min'
-      ? min
-      : name === 'max'
-        ? max
-        : name === 'low'
-          ? low
-          : name === 'high'
-            ? clamp(number('high', max), low)
-            : clamp(number(name, name === 'value' ? 0 : (min + max) / 2));
-  };
-  define('meter', 'value min max low high optimum', attr => ({
-    get() {
-      return meter(this, attr);
-    },
-    set(value) {
-      value = Number(value);
-      if (!Number.isFinite(value)) throw new TypeError('The provided double value is non-finite.');
-      this.setAttribute(attr, value);
-    }
-  }));
+      set(value) {
+        value = +value;
+        if (!Number.isFinite(value)) throw new TypeError('The provided double value is non-finite.');
+        this.setAttribute(name, value);
+      }
+    });
   const { labels } = Object.getOwnPropertyDescriptors(constraints);
-  define('meter progress', 'labels', () => labels);
-  define('output', 'htmlFor', () => ({
-    get() {
-      return (this._htmlFor ??= new DOMTokenList(this, 'for'));
-    },
-    set(value) {
-      this.htmlFor.value = value;
-    }
-  }));
-  define('datalist', 'options', () => ({
-    get() {
-      return live(
-        this,
-        'options',
-        HTMLCollection,
-        () => all(this._m, rec => rec.tag === 'option'),
-        { root: this._m, tags: ['option'] }
-      );
-    }
-  }));
-  define('script', 'async defer noModule', boolean);
-  define('script', 'charset integrity', string);
-  define('style', 'media', string);
-  define('link', 'integrity sizes', string);
-  define(
-    'link',
-    'as',
-    keyword([
-      'fetch',
-      'audio',
-      'audioworklet',
-      'document',
-      'embed',
-      'font',
-      'image',
-      'manifest',
-      'object',
-      'paintworklet',
-      'report',
-      'script',
-      'serviceworker',
-      'sharedworker',
-      'style',
-      'track',
-      'video',
-      'worker',
-      'xslt',
-      'json'
-    ])
+  Object.defineProperty(HTMLMeterElement.prototype, 'labels', labels);
+  Object.defineProperty(HTMLProgressElement.prototype, 'labels', labels);
+  Object.defineProperties(
+    HTMLProgressElement.prototype,
+    Object.getOwnPropertyDescriptors({
+      get position() {
+        return this.hasAttribute('value') ? Math.min(Math.max(this.value, 0), this.max) / this.max : -1;
+      }
+    })
   );
-  define('iframe', 'name allow srcdoc', string);
-  define('details', 'name', string);
-  define('iframe', 'allowFullscreen', boolean);
+  Object.defineProperties(
+    HTMLOutputElement.prototype,
+    Object.getOwnPropertyDescriptors({
+      get htmlFor() {
+        return (this._htmlFor ??= new DOMTokenList(this, 'for'));
+      },
+      set htmlFor(value) {
+        this.htmlFor.value = value;
+      }
+    })
+  );
+  Object.defineProperties(
+    HTMLDataListElement.prototype,
+    Object.getOwnPropertyDescriptors({
+      get options() {
+        return live(this, 'options', HTMLCollection, () => all(this._m, rec => rec.tag === 'option'), {
+          root: this._m,
+          tags: ['option']
+        });
+      }
+    })
+  );
+  for (const [name, attr] of [
+    ['fgColor', 'text'],
+    ['linkColor', 'link'],
+    ['vlinkColor', 'vlink'],
+    ['alinkColor', 'alink'],
+    ['bgColor', 'bgcolor']
+  ])
+    Object.defineProperty(Document.prototype, name, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const body = this.body;
+        return (body?.localName === 'body' && body._m.attrs.get(attr)) || '';
+      },
+      set(value) {
+        const body = this.body;
+        if (body?.localName === 'body') body.setAttribute(attr, value === null ? '' : value);
+      }
+    });
   // `draggable`, `spellcheck` and `translate` are true/false keywords with defaults that depend on the element.
   Object.defineProperties(HTMLElement.prototype, {
     draggable: {
@@ -551,11 +564,6 @@ for (const tag of ['a', 'area', 'link'])
       }
     }
   });
-  define('progress', 'position', () => ({
-    get() {
-      return this.hasAttribute('value') ? Math.min(Math.max(this.value, 0), this.max) / this.max : -1;
-    }
-  }));
   Object.defineProperty(Document.prototype, 'dir', {
     configurable: true,
     get() {

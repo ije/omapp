@@ -678,6 +678,32 @@ fn reflected_attributes_like_chrome() {
 }
 
 #[test]
+fn reflected_attributes_follow_html_rules() {
+  checked_page(
+    "<html><body></body></html>",
+    r#"
+        const el = tag => document.createElement(tag), throws = (fn, name) => { try { fn(); } catch (e) { return e.name === name; } };
+        const reads = (node, name, attr, values) => values.every(([value, expected]) => (node.setAttribute(attr, value), Object.is(node[name], expected)));
+        const writes = (node, name, attr, values) => values.every(([value, expected]) => (node[name] = value, node.getAttribute(attr) === expected));
+        check('long', () => reads(el('pre'), 'width', 'width', [['-0', 0], [' \t7x', 7], ['\v7', 0], ['\u00a07', 0], ['2147483648', 0], ['-2147483648', -2147483648], ['+3', 3]]) && writes(el('li'), 'value', 'value', [[{ valueOf: () => 3 }, '3'], [2 ** 32 + 5, '5'], [-7, '-7'], ['x', '0']]));
+        check('limited long', () => reads(el('input'), 'maxLength', 'maxlength', [['-1', -1], ['-0', 0], ['5', 5]]) && throws(() => el('textarea').minLength = -1, 'IndexSizeError'));
+        check('unsigned long', () => reads(el('img'), 'hspace', 'hspace', [['-1', 0], ['2147483648', 0], ['9', 9]]) && writes(el('select'), 'size', 'size', [[-1, '0'], [2147483647, '2147483647'], ['-0', '0']]) && el('marquee').scrollDelay === 85);
+        check('limited unsigned long', () => throws(() => el('input').size = 0, 'IndexSizeError') && writes(el('input'), 'size', 'size', [[2 ** 31, '20']]) && writes(el('textarea'), 'rows', 'rows', [[0, '2'], [4, '4']]) && reads(el('textarea'), 'cols', 'cols', [['0', 20], ['3', 3]]));
+        check('clamped', () => reads(el('td'), 'colSpan', 'colspan', [['0', 1], ['2000', 1000], ['x', 1]]) && reads(el('th'), 'rowSpan', 'rowspan', [['0', 0], ['99999999999', 65534]]));
+        check('double', () => reads(el('progress'), 'max', 'max', [['1e2', 100], ['1.e1', 10], ['-1', 1], ['1.8e308', 1], ['.5', 0.5]]) && (p => (p.max = 3, p.max = -1, p.max === 3))(el('progress')) && throws(() => el('progress').value = NaN, 'TypeError'));
+        check('enum', () => reads(el('track'), 'kind', 'kind', [['bogus', 'metadata'], ['CAPTIONS', 'captions']]) && el('track').kind === 'subtitles' && reads(el('link'), 'as', 'as', [['tracK', 'track'], ['trac\u212a', '']]) && reads(el('th'), 'scope', 'scope', [['Row', 'row'], ['x', '']]) && el('form').method === 'get' && el('button').formMethod === '' && reads(el('input'), 'formEnctype', 'formenctype', [['x', 'application/x-www-form-urlencoded']]));
+        check('nullable enum', () => (i => (i.crossOrigin = '', i.crossOrigin === 'anonymous' && (i.crossOrigin = undefined, !i.hasAttribute('crossorigin') && i.crossOrigin === null)))(el('img')));
+        check('url', () => (o => (o.codeBase = 'x', o.codeBase === new URL('x', document.baseURI).href))(el('object')) && el('object').codeBase === '' && el('form').action === document.URL && (f => (f.action = '', f.action === document.URL))(el('form')));
+        check('null as empty', () => (b => (b.bgColor = null, b.getAttribute('bgcolor') === '' && (b.aLink = null, b.getAttribute('alink') === '')))(el('body')) && (document.fgColor = 'red', document.body.getAttribute('text') === 'red' && document.fgColor === 'red'));
+        check('names', () => (m => (m.httpEquiv = 'x', m.getAttribute('http-equiv') === 'x'))(el('meta')) && (i => (i.defaultChecked = true, i.hasAttribute('checked') && el('input').dirName === ''))(el('input')) && el('frame').noResize === false);
+        check('tabIndex', () => reads(el('div'), 'tabIndex', 'tabindex', [['-0', 0], ['2147483648', -1], ['\v1', -1]]));
+        const d = el('div'); d.getAttribute = d.setAttribute = () => { throw new Error('called'); };
+        check('own methods', () => (d.title = 'x', d.title === 'x'));
+    "#,
+  );
+}
+
+#[test]
 fn dom_api_edges_like_chrome() {
   let (_, engine) = checked_page(
     "<html><body><div id='h'></div><p id='p'>abc</p></body></html>",

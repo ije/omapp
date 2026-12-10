@@ -581,18 +581,13 @@ const constraints = {
         attrs: ['for', 'id', 'type']
       }
     );
-  },
-  get name() {
-    return this.getAttribute('name') ?? '';
-  },
-  set name(value) {
-    this.setAttribute('name', value);
   }
 };
 class HTMLInputElement extends HTMLElement {
   get type() {
-    const type = (this.getAttribute('type') ?? '').toLowerCase();
-    return inputTypes.has(type) ? type : 'text';
+    const value = this.getAttribute('type') ?? '',
+      type = value.toLowerCase();
+    return inputTypes.has(type) && !value.includes('\u212a') ? type : 'text';
   }
   set type(value) {
     this.setAttribute('type', value);
@@ -620,24 +615,12 @@ class HTMLInputElement extends HTMLElement {
       assign(this, sanitize(this.type, value));
     }
   }
-  get defaultValue() {
-    return this.getAttribute('value') ?? '';
-  }
-  set defaultValue(value) {
-    this.setAttribute('value', value);
-  }
   get checked() {
     return this._checked ?? this.hasAttribute('checked');
   }
   set checked(value) {
     setChecked(this, !!value);
     this._dirty = true;
-  }
-  get defaultChecked() {
-    return this.hasAttribute('checked');
-  }
-  set defaultChecked(value) {
-    this.toggleAttribute('checked', !!value);
   }
   get indeterminate() {
     return !!(this._bits & 64);
@@ -818,15 +801,6 @@ for (const name of [
     name,
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, name)
   );
-for (const attr of ['accept', 'alt', 'autocomplete', 'max', 'min', 'pattern', 'step'])
-  Object.defineProperty(HTMLInputElement.prototype, attr, {
-    get() {
-      return this.getAttribute(attr) ?? '';
-    },
-    set(value) {
-      this.setAttribute(attr, value);
-    }
-  });
 // Cached by `version`, which every tree and attribute change bumps. Never mutate the result.
 const options = select => {
   if (select._optionsAt === version) return select._options;
@@ -915,12 +889,6 @@ class HTMLSelectElement extends HTMLElement {
     value >>>= 0;
     for (let i = list.length; i < value; i++) this.append(document.createElement('option'));
     for (const option of list.slice(value)) option.remove();
-  }
-  get size() {
-    return Math.max(0, parseInt(this.getAttribute('size'), 10) || 0);
-  }
-  set size(value) {
-    this.setAttribute('size', value >>> 0);
   }
   get selectedOptions() {
     return live(this, 'selectedOptions', HTMLCollection, () =>
@@ -1012,12 +980,6 @@ class HTMLOptionElement extends HTMLElement {
       revalidate(select);
     } else this._current = !!value;
   }
-  get defaultSelected() {
-    return this.hasAttribute('selected');
-  }
-  set defaultSelected(value) {
-    this.toggleAttribute('selected', !!value);
-  }
   get index() {
     const select = this.select;
     return select ? options(select).indexOf(this) : 0;
@@ -1026,14 +988,7 @@ class HTMLOptionElement extends HTMLElement {
     return this.select?.form ?? null;
   }
 }
-class HTMLOptGroupElement extends HTMLElement {
-  get label() {
-    return this.getAttribute('label') ?? '';
-  }
-  set label(value) {
-    this.setAttribute('label', value);
-  }
-}
+class HTMLOptGroupElement extends HTMLElement {}
 class HTMLButtonElement extends HTMLElement {
   get type() {
     const type = (this.getAttribute('type') ?? '').toLowerCase();
@@ -1045,12 +1000,6 @@ class HTMLButtonElement extends HTMLElement {
   }
   set type(value) {
     this.setAttribute('type', value);
-  }
-  get value() {
-    return this.getAttribute('value') ?? '';
-  }
-  set value(value) {
-    this.setAttribute('value', value);
   }
 }
 class HTMLFieldSetElement extends HTMLElement {
@@ -1202,59 +1151,6 @@ class HTMLFormElement extends HTMLElement {
   }
   get length() {
     return controlsOf(this).length;
-  }
-  get name() {
-    return this.getAttribute('name') ?? '';
-  }
-  set name(value) {
-    this.setAttribute('name', value);
-  }
-  get method() {
-    const value = (this.getAttribute('method') ?? '').toLowerCase();
-    return value === 'post' || value === 'dialog' ? value : 'get';
-  }
-  set method(value) {
-    this.setAttribute('method', value);
-  }
-  get action() {
-    const value = this.getAttribute('action');
-    return value ? resolved(value) : document.URL;
-  }
-  set action(value) {
-    this.setAttribute('action', value);
-  }
-  get enctype() {
-    const value = this.getAttribute('enctype')?.toLowerCase();
-    return value === 'multipart/form-data' || value === 'text/plain'
-      ? value
-      : 'application/x-www-form-urlencoded';
-  }
-  set enctype(value) {
-    this.setAttribute('enctype', value);
-  }
-  get encoding() {
-    return this.enctype;
-  }
-  set encoding(value) {
-    this.enctype = value;
-  }
-  get autocomplete() {
-    return this.getAttribute('autocomplete')?.toLowerCase() === 'off' ? 'off' : 'on';
-  }
-  set autocomplete(value) {
-    this.setAttribute('autocomplete', value);
-  }
-  get acceptCharset() {
-    return this.getAttribute('accept-charset') ?? '';
-  }
-  set acceptCharset(value) {
-    this.setAttribute('accept-charset', value);
-  }
-  get target() {
-    return this.getAttribute('target') ?? '';
-  }
-  set target(value) {
-    this.setAttribute('target', value);
   }
   submit() {
     submitForm(this, null, true);

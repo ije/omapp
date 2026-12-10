@@ -363,13 +363,6 @@ class HTMLMediaElement extends HTMLElement {
     return false;
   }
   set preservesPitch(value) {}
-  get preload() {
-    const value = this.getAttribute('preload')?.toLowerCase();
-    return value === undefined ? 'metadata' : value === 'none' || value === 'metadata' ? value : 'auto';
-  }
-  set preload(value) {
-    this.setAttribute('preload', value);
-  }
   get buffered() {
     return new TimeRanges(this._ready ? [[0, this.duration]] : []);
   }
@@ -736,21 +729,6 @@ for (const [key, value] of Object.entries({
   HAVE_ENOUGH_DATA: 4
 }))
   HTMLMediaElement[key] = HTMLMediaElement.prototype[key] = value;
-for (const [name, attribute] of [
-  ['autoplay', 'autoplay'],
-  ['controls', 'controls'],
-  ['loop', 'loop'],
-  ['defaultMuted', 'muted']
-])
-  Object.defineProperty(HTMLMediaElement.prototype, name, {
-    configurable: true,
-    get() {
-      return this.hasAttribute(attribute);
-    },
-    set(value) {
-      this.toggleAttribute(attribute, !!value);
-    }
-  });
 class HTMLVideoElement extends HTMLMediaElement {
   // Callbacks run in the animation frame after the next new frame of the video.
   requestVideoFrameCallback(callback) {
@@ -766,31 +744,6 @@ class HTMLVideoElement extends HTMLMediaElement {
   }
   get videoHeight() {
     return this._size?.[1] ?? 0;
-  }
-  get width() {
-    return Number(this.getAttribute('width') ?? 0);
-  }
-  set width(value) {
-    this.setAttribute('width', value);
-  }
-  get height() {
-    return Number(this.getAttribute('height') ?? 0);
-  }
-  set height(value) {
-    this.setAttribute('height', value);
-  }
-  get poster() {
-    const value = this.getAttribute('poster');
-    return value ? resolved(value) : '';
-  }
-  set poster(value) {
-    this.setAttribute('poster', value);
-  }
-  get playsInline() {
-    return this.hasAttribute('playsinline');
-  }
-  set playsInline(value) {
-    this.toggleAttribute('playsinline', !!value);
   }
 }
 class HTMLAudioElement extends HTMLMediaElement {}
@@ -1025,31 +978,6 @@ class VTTCue extends TextTrackCue {
   }
 }
 class HTMLTrackElement extends HTMLElement {
-  get kind() {
-    const value = this.getAttribute('kind')?.toLowerCase();
-    return value === undefined ? 'subtitles' : trackKinds.includes(value) ? value : 'metadata';
-  }
-  set kind(value) {
-    this.setAttribute('kind', value);
-  }
-  get srclang() {
-    return this.getAttribute('srclang') ?? '';
-  }
-  set srclang(value) {
-    this.setAttribute('srclang', value);
-  }
-  get label() {
-    return this.getAttribute('label') ?? '';
-  }
-  set label(value) {
-    this.setAttribute('label', value);
-  }
-  get default() {
-    return this.hasAttribute('default');
-  }
-  set default(value) {
-    this.toggleAttribute('default', !!value);
-  }
   get readyState() {
     return this._state ?? 0;
   }

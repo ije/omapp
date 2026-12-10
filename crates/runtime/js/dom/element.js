@@ -596,9 +596,9 @@ class Element extends Node {
     );
   }
   get tabIndex() {
-    const value = parseInt(this.getAttribute('tabindex'), 10),
+    const value = int(this.getAttribute('tabindex')),
       tag = this.localName;
-    return Number.isNaN(value)
+    return !(value >= -2147483648 && value <= 2147483647)
       ? /^(input|textarea|button|select|iframe|object|video|audio|terminal)$/.test(tag) ||
         ((tag === 'a' || tag === 'area') && (this.namespaceURI === XHTML || this.hasAttribute('href'))) ||
         (tag === 'summary' && activation(this))
@@ -1070,20 +1070,15 @@ Object.assign(SVGGraphicsElement.prototype, {
       for (const name of box.split(' '))
         Object.defineProperty(Type.prototype, name, Object.getOwnPropertyDescriptor(svgTypes.get('rect').prototype, name));
 }
-for (const [attr, Type] of [
-  ['slot', Element],
-  ['title', HTMLElement],
-  ['lang', HTMLElement]
-])
-  Object.defineProperty(Type.prototype, attr, {
-    configurable: true,
-    get() {
-      return this.getAttribute(attr) ?? '';
-    },
-    set(value) {
-      this.setAttribute(attr, value);
-    }
-  });
+Object.defineProperty(Element.prototype, 'slot', {
+  configurable: true,
+  get() {
+    return this.getAttribute('slot') ?? '';
+  },
+  set(value) {
+    this.setAttribute('slot', value);
+  }
+});
 for (const name of [
   'role',
   'ariaAtomic',
@@ -1141,21 +1136,15 @@ for (const name of [
     }
   });
 }
-for (const [attr, Type] of [
-  ['hidden', HTMLElement],
-  ['inert', HTMLElement],
-  ['autofocus', HTMLElement],
-  ['autofocus', SVGElement]
-])
-  Object.defineProperty(Type.prototype, attr, {
-    configurable: true,
-    get() {
-      return this.hasAttribute(attr);
-    },
-    set(value) {
-      this.toggleAttribute(attr, !!value);
-    }
-  });
+Object.defineProperty(SVGElement.prototype, 'autofocus', {
+  configurable: true,
+  get() {
+    return this.hasAttribute('autofocus');
+  },
+  set(value) {
+    this.toggleAttribute('autofocus', !!value);
+  }
+});
 class HTMLSlotElement extends HTMLElement {
   assignedNodes(options = {}) {
     return call('dom.assignedNodes', this._id, !!options.flatten).map(wrap);

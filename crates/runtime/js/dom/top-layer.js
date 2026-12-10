@@ -145,12 +145,6 @@ const openDialog = (dialog, modal) => {
   ).focus();
 };
 class HTMLDialogElement extends HTMLElement {
-  get open() {
-    return this.hasAttribute('open');
-  }
-  set open(value) {
-    this.toggleAttribute('open', !!value);
-  }
   get returnValue() {
     return this._returnValue ?? '';
   }
@@ -420,21 +414,8 @@ Object.assign(Element.prototype, {
   webkitRequestFullscreen: requestFullscreen,
   webkitRequestFullScreen: requestFullscreen
 });
-class HTMLDetailsElement extends HTMLElement {
-  get open() {
-    return this.hasAttribute('open');
-  }
-  set open(value) {
-    this.toggleAttribute('open', !!value);
-  }
-}
+class HTMLDetailsElement extends HTMLElement {}
 class HTMLLabelElement extends HTMLElement {
-  get htmlFor() {
-    return this.getAttribute('for') ?? '';
-  }
-  set htmlFor(value) {
-    this.setAttribute('for', value);
-  }
   get control() {
     return labelControl(this);
   }
