@@ -76,6 +76,8 @@ Options:
   --out-dir <directory>             Output directory. Default dist, or dist/<platform>-<arch> for an explicit target.
   --platform <macos|linux|windows>  Target platform. Default this machine.
   --arch <x64|arm64>                Target architecture. Default this machine.
+  --target <platform>-<arch>        Target platform and architecture, like linux-x64. For another target than this
+                                    machine, the build fetches the runtime package of the target from npm.
   --aot                             Compile the modules to native code in app.dylib (macOS arm64) or app.so (Linux).
                                     Needs a C compiler: xcrun clang (Xcode command line tools) on macOS, cc on Linux.
                                     Ignored with the jsExecute or httpImport feature.
@@ -84,7 +86,8 @@ Options:
   -h, --help                        Show this help.
 
 Environment:
-  OMAPP_RUNTIME      A runtime executable for the target. Needed for another platform.
+  OMAPP_RUNTIME      A runtime executable for the target, in place of the npm package of the target.
+  OMAPP_NPM_REGISTRY The npm registry of the runtime packages. Default npm_config_registry, else npmjs.org.
   OMAPP_JSC_LIBRARY  A JavaScriptCore library for the target.
   OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.",
     "init" => "Usage: omapp init <directory> [options]
@@ -215,6 +218,14 @@ The npm package also installs this command as oma.",
         target = BuildTarget::new(&args.next().context("Expected platform")?, target.arch)?;
         explicit_target = true;
       }
+      "--target" if command == "build" => {
+        let value = args.next().context("Expected target")?;
+        let (platform, arch) = value.rsplit_once('-').with_context(|| {
+          format!("Invalid target {value}. Use <platform>-<arch>, like linux-x64.")
+        })?;
+        target = BuildTarget::new(platform, arch)?;
+        explicit_target = true;
+      }
       "--arch" if command == "build" => {
         target = BuildTarget::new(
           target.platform,
@@ -275,13 +286,9 @@ The npm package also installs this command as oma.",
     PathBuf::from(path)
   } else if rust.is_some() && target == host {
     std::env::current_exe()?
+  } else if target != host {
+    target.fetch_runtime()?
   } else {
-    ensure!(
-      target == host,
-      "Set OMAPP_RUNTIME to an omapp-runtime executable built for {}-{}",
-      target.platform,
-      target.arch
-    );
     // npm links `omapp` to this file, and macOS reports the link path.
     std::env::current_exe()?
       .canonicalize()?

@@ -372,6 +372,8 @@ With `--watch`:
 - `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`.
 - `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
 
+`omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.
+
 `CFBundleShortVersionString` and `CFBundleVersion` are the `version` without its prerelease or build suffix. The build writes no archive of the app. Only a build on Windows for macOS or Linux also writes `<productName>.zip`, because a Windows folder can't keep the executable mode.
 
 ### Tools

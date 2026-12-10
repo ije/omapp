@@ -321,6 +321,8 @@ fn rejects_invalid_options_and_missing_target_runtime() {
     (vec!["--platform", "android"], "Unsupported platform"),
     (vec!["--arch"], "Expected architecture"),
     (vec!["--platform"], "Expected platform"),
+    (vec!["--target", "linux"], "Invalid target linux"),
+    (vec!["--target", "linux-ia32"], "Unsupported architecture"),
   ] {
     let result = omapp(&entry, &runtime).args(args).output().unwrap();
     assert!(!result.status.success());
@@ -331,13 +333,109 @@ fn rejects_invalid_options_and_missing_target_runtime() {
   } else {
     "macos"
   };
+  let registry = url::Url::from_directory_path(dir.path().canonicalize().unwrap()).unwrap();
   let result = omapp(&entry, &runtime)
     .args(["--platform", platform])
     .env_remove("OMAPP_RUNTIME")
+    .env("OMAPP_NPM_REGISTRY", registry.as_str())
+    .env("HOME", dir.path())
+    .env("XDG_CACHE_HOME", dir.path())
+    .env("LOCALAPPDATA", dir.path())
     .output()
     .unwrap();
   assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("Set OMAPP_RUNTIME"));
+  assert!(String::from_utf8_lossy(&result.stderr).contains("Cannot read"));
+}
+
+#[test]
+fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
+  use base64::Engine;
+  use sha2::Digest;
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  let entry = root.join("app.js");
+  fs::write(&entry, "console.log(1);").unwrap();
+  fs::write(root.join("package.json"), r#"{"name":"tea"}"#).unwrap();
+  let registry = root.join("registry");
+  for (arch, valid) in [("x64", true), ("arm64", false)] {
+    let package = root.join(format!("pack-{arch}/package"));
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(package.join("package.json"), r#"{"name":"@omapp/linux"}"#).unwrap();
+    for name in ["omapp-runtime", "libJavaScriptCore.so"] {
+      fs::write(package.join("bin").join(name), binary("linux", arch)).unwrap();
+    }
+    fs::write(package.join("bin/JavaScriptCore.LICENSE"), "engine license").unwrap();
+    let tarball = root.join(format!("linux-{arch}.tgz"));
+    assert!(
+      Command::new("tar")
+        .arg("-czf")
+        .arg(&tarball)
+        .arg("-C")
+        .arg(package.parent().unwrap())
+        .arg("package")
+        .status()
+        .unwrap()
+        .success()
+    );
+    let bytes = fs::read(&tarball).unwrap();
+    let hash = if valid { bytes.as_slice() } else { b"other" };
+    let integrity = format!(
+      "sha512-{}",
+      base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(hash))
+    );
+    fs::create_dir_all(registry.join("@omapp")).unwrap();
+    fs::write(
+      registry.join(format!("@omapp/linux-{arch}")),
+      serde_json::json!({"versions": {env!("CARGO_PKG_VERSION"): {"dist": {
+        "tarball": url::Url::from_file_path(&tarball).unwrap().as_str(),
+        "integrity": integrity,
+      }}}})
+      .to_string(),
+    )
+    .unwrap();
+  }
+  let build = |arch: &str| {
+    Command::new(env!("CARGO_BIN_EXE_omapp"))
+      .args([
+        "build",
+        entry.to_str().unwrap(),
+        "--target",
+        &format!("linux-{arch}"),
+      ])
+      .env_remove("OMAPP_RUNTIME")
+      .env_remove("OMAPP_JSC_LIBRARY")
+      .env(
+        "OMAPP_NPM_REGISTRY",
+        url::Url::from_directory_path(&registry).unwrap().as_str(),
+      )
+      .env("HOME", &root)
+      .env("XDG_CACHE_HOME", &root)
+      .env("LOCALAPPDATA", &root)
+      .output()
+      .unwrap()
+  };
+  let result = build("x64");
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  let out = root.join("dist/linux-x64");
+  assert_eq!(fs::read(out.join("tea")).unwrap(), binary("linux", "x64"));
+  assert_eq!(
+    fs::read(out.join("libJavaScriptCore.so")).unwrap(),
+    binary("linux", "x64")
+  );
+  let result = build("arm64");
+  assert!(!result.status.success());
+  assert!(
+    String::from_utf8_lossy(&result.stderr).contains("does not match the integrity"),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  // The next build takes the package from the cache.
+  fs::remove_dir_all(&registry).unwrap();
+  assert!(build("x64").status.success());
 }
 
 #[test]
