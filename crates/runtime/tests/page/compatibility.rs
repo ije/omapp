@@ -1445,6 +1445,23 @@ fn node_core_modules() {
   );
 }
 
+#[test]
+fn node_test_module() {
+  run(
+    r#"
+        const {assert}=__omapp,{test,describe,it,beforeEach,mock}=__omapp.module.createRequire()('node:test'),order=[];
+        assert.ok(__omapp.module.isBuiltin('node:test')&&!__omapp.module.isBuiltin('test'));
+        beforeEach(t=>order.push('each '+t.name));
+        const first=test('a',async t=>{order.push('a');await t.test('b',()=>order.push('b'));t.test('c',()=>{throw Error('c');});});
+        const second=describe('d',()=>{it('e',(t,done)=>{order.push('e');setTimeout(done,1);});it.skip('f',()=>order.push('f'));});
+        const spy=mock.fn(x=>x+1);spy(1);
+        assert.deepStrictEqual([spy.mock.callCount(),spy.mock.calls[0].result],[1,2]);
+        await first;assert.strictEqual(process.exitCode,1);await second;process.exitCode=undefined;
+        assert.deepStrictEqual(order,['each a','a','each b','b','each c','each e','e']);
+    "#,
+  );
+}
+
 #[cfg(unix)]
 #[test]
 fn node_files_streams_and_processes() {

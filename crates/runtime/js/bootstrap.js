@@ -472,8 +472,8 @@
   globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(fn, args); immediates.set(immediate, [fn, args, currentContext()]); held++; return immediate; };
   globalThis.clearImmediate = immediate => { if (!immediates.delete(immediate) || !(immediate instanceof Immediate)) return; if (immediate.hasRef()) held--; immediate._destroyed = true; };
   const once = make => { let made; return () => made ??= make(); };
-  const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
-  for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappIsProxy']) delete globalThis[name];
+  const { __omappFFI: installFFI, __omappFFINative: ffiNative, __omappSQLite: installSQLite, __omappNodeTest: installTest, __omappNodeStreams: installStreams, __omappChildProcess: installChildren, __omappNodeIO: installIO, __omappNet: installNet, __omappHTTP: installHTTP, __omappHTTPS: installHTTPS, __omappPty: installPty, __omappNodeCompat: installCompat, __omappIsProxy: isProxy } = globalThis;
+  for (const name of ['__omappFFI', '__omappFFINative', '__omappSQLite', '__omappNodeTest', '__omappNodeStreams', '__omappChildProcess', '__omappNodeIO', '__omappNet', '__omappHTTP', '__omappHTTPS', '__omappPty', '__omappNodeCompat', '__omappIsProxy']) delete globalThis[name];
   const ffi = once(() => installFFI(ffiNative, codec)), sqlite = once(() => installSQLite(call));
   const events = globalThis.__omappEvents;
   delete globalThis.__omappEvents;
@@ -1732,6 +1732,7 @@
   Object.assign(modules, { worker_threads: workers.api, perf_hooks, timers: timerModule });
   lazy(modules, 'vm', vm);
   lazy(modules, 'sqlite', sqlite);
+  lazy(modules, 'test', once(() => installTest({ assert: node.assert, process, inspect })));
   lazy(modules, 'ffi', ffi);
   lazy(modules, 'constants', once(() => Object.assign({}, os.constants.errno, os.constants.priority, os.constants.signals, fs.constants, crypto().constants)));
   const builtins = Object.defineProperties({}, Object.getOwnPropertyDescriptors(modules));
@@ -1741,7 +1742,7 @@
   Object.assign(builtins, { 'stream/web': { ReadableStream, WritableStream, TransformStream, ByteLengthQueuingStrategy, CountQueuingStrategy, TextEncoderStream, TextDecoderStream, CompressionStream, DecompressionStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamBYOBRequest, ReadableStreamDefaultController, ReadableByteStreamController, WritableStreamDefaultWriter, WritableStreamDefaultController, TransformStreamDefaultController }, 'timers/promises': timerModule.promises, 'util/types': node.util.types, 'path/posix': path.posix, 'path/win32': path.win32, 'assert/strict': node.assert.strict });
   lazy(builtins, 'readline/promises', () => io().readline.promises);
   lazy(builtins, 'dns/promises', () => node.dns.promises);
-  const prefixed = new Set(['sqlite', 'ffi', 'sea']), isBuiltin = name => { name = String(name); const key = name.replace(/^node:/, ''); return Object.hasOwn(builtins, key) && (key !== name || !prefixed.has(key)); };
+  const prefixed = new Set(['sqlite', 'ffi', 'sea', 'test']), isBuiltin = name => { name = String(name); const key = name.replace(/^node:/, ''); return Object.hasOwn(builtins, key) && (key !== name || !prefixed.has(key)); };
   const missingModule = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
   const builtin = name => { const key = String(name).replace(/^node:/, ''); return key === 'electron' || key === 'omapp' ? globalThis.__omapp : key === 'node-pty' ? ptyModule().api : key === 'ws' ? http().ws : isBuiltin(name) ? builtins[key] : undefined; };
   const packaged = name => isBuiltin(name) || /^(node-pty|ws|undici|electron|omapp)(\/|$)/.test(name);

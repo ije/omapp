@@ -38,15 +38,12 @@ fail test-fs-internal-assertencoding.js
 fail test-fs-mkdir-mode-mask.js
 fail test-fs-mkdtempDisposableSync.js
 fail test-fs-negative-zero.js
-fail test-fs-operations-with-surrogate-pairs.js
 fail test-fs-read-file-sync.js
 fail test-fs-read-optional-params.js
 fail test-fs-readdir-stack-overflow.js
-fail test-fs-readfile-utf8-fast-path.js
 fail test-fs-readSync-optional-params.js
 fail test-fs-readSync-position-validation.mjs
 fail test-fs-realpath-buffer-encoding.js
-fail test-fs-realpath-namespaced-drive-win.js
 fail test-fs-realpath-native.js
 fail test-fs-realpath-pipe.js
 fail test-fs-rmSync-special-char-additional-error.js
@@ -65,16 +62,10 @@ fail test-stream-writable-samecb-singletick.js
 fail test-string-decoder.js
 fail test-timers-clearImmediate-als.js
 fail test-timers-immediate-queue-throw.js
-fail test-timers-promises.js
 fail test-timers-reset-process-domain-on-throw.js
 fail test-timers-socket-timeout-removes-other-socket-unref-timer.js
-fail test-url-domain-ascii-unicode.js
 fail test-url-fileurltopath.js
-fail test-url-format-invalid-input.js
-fail test-url-format-whatwg.js
-fail test-url-format.js
 fail test-url-invalid-file-url-path-input.js
-fail test-url-parse-format.js
 fail test-url-parse-invalid-input.js
 fail test-url-parse-query.js
 fail test-url-pathtofileurl.js
@@ -99,7 +90,6 @@ fail test-util-promisify-custom-names.mjs
 fail test-util-stripvtcontrolcharacters.js
 fail test-util-styletext-hex.js
 fail test-util-styletext.js
-fail test-util-text-decoder.js
 fail test-whatwg-url-custom-searchparams-append.js
 fail test-whatwg-url-custom-searchparams-constructor.js
 fail test-whatwg-url-custom-searchparams-delete.js
@@ -121,7 +111,6 @@ fail test-zlib-brotli-dictionary.js
 fail test-zlib-brotli-flush-invalid-kind.js
 fail test-zlib-brotli-flush.js
 fail test-zlib-brotli-kmaxlength-rangeerror.js
-fail test-zlib-brotli-reset.js
 fail test-zlib-brotli.js
 fail test-zlib-close-after-error.js
 fail test-zlib-const.js
@@ -140,7 +129,6 @@ fail test-zlib-empty-buffer.js
 fail test-zlib-failed-init.js
 fail test-zlib-flush-flags.js
 fail test-zlib-flush-write-sync-interleaved.js
-fail test-zlib-flush.js
 fail test-zlib-from-concatenated-gzip.js
 fail test-zlib-invalid-arg-value-brotli-compress.js
 fail test-zlib-invalid-input.js
@@ -157,7 +145,6 @@ fail test-zlib-sync-without-options.js
 fail test-zlib-truncated.js
 fail test-zlib-type-error.js
 fail test-zlib-unzip-one-byte-chunks.js
-fail test-zlib-write-after-end.js
 fail test-zlib-write-after-flush.js
 fail test-zlib-zero-byte.js
 fail test-zlib-zero-windowBits.js
