@@ -1,4 +1,4 @@
-globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }) => {
+globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) => {
   const sockets = new Map(), servers = new Map();
   const fail = (code, message, Type = TypeError) => Object.assign(new Type(message), { code });
   const port = (value, name = 'Port') => {
@@ -233,27 +233,27 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }) => {
   return { api, tls, normalize, port, failure, adopt(socket, id) { socket._socket = id; sockets.set(id, socket); },
     poll() {
       if (!sockets.size && !servers.size) return;
-      for (const event of call('web.tcp.poll')) {
+      each(call('web.tcp.poll'), event => {
         if (event.server !== undefined) {
-          const server = servers.get(event.server); if (!server) continue;
+          const server = servers.get(event.server); if (!server) return;
           const socket = new Socket(server._options); Object.assign(socket, event.address); socket._socket = event.id; socket._server = server; socket.pending = false;
-          sockets.set(event.id, socket); server._connections.add(socket); server.emit('connection', socket); continue;
+          sockets.set(event.id, socket); server._connections.add(socket); server.emit('connection', socket); return;
         }
-        const socket = sockets.get(event.id); if (!socket) continue;
-        if (event.kind === 'connect') { if (socket._server) continue; Object.assign(socket, event.address); socket.connecting = socket.pending = false; if (socket._lookup) socket.emit('lookup', null, socket.remoteAddress, socket.remoteFamily === 'IPv6' ? 6 : 4, socket._lookup); socket.emit('connect'); socket.emit('ready'); }
+        const socket = sockets.get(event.id); if (!socket) return;
+        if (event.kind === 'connect') { if (socket._server) return; Object.assign(socket, event.address); socket.connecting = socket.pending = false; if (socket._lookup) socket.emit('lookup', null, socket.remoteAddress, socket.remoteFamily === 'IPv6' ? 6 : 4, socket._lookup); socket.emit('connect'); socket.emit('ready'); }
         else if (event.kind === 'data') { const data = Buffer.from(decode(event.bytes).buffer); socket.bytesRead += data.length; socket._touch(); if (socket.push(data)) call('web.tcp.taken', event.id, event.size); else if (!socket._paused) { socket._paused = true; call('web.tcp.pause', event.id, true); } }
         else if (event.kind === 'written') { socket.bytesWritten += event.bytes; socket._touch(); const callback = socket._written; socket._written = null; callback?.(); }
         else if (event.kind === 'tls') { const next = socket._upgrade; if (next) { sockets.set(event.id, next); Object.assign(next, event.address, { connecting: false, pending: false, _paused: socket._paused }); socket._socket = undefined; socket._paused = false; } }
         else if (event.kind === 'secure') { socket.authorized = !event.error; socket.authorizationError = event.error ?? null; socket.alpnProtocol = event.alpn ?? false; socket._secure = { ...event, raw: Buffer.from(decode(event.bytes).buffer) };
           const mismatch = !event.error && socket._check?.(socket.servername, socket.getPeerCertificate());
-          if (mismatch) { socket.authorized = false; socket.authorizationError = mismatch.code ?? mismatch.message; if (socket._settings.reject) { socket.destroy(mismatch); continue; } }
+          if (mismatch) { socket.authorized = false; socket.authorizationError = mismatch.code ?? mismatch.message; if (socket._settings.reject) { socket.destroy(mismatch); return; } }
           socket._verified = true; const held = socket._held; socket._held = null; held?.();
           socket.emit('secureConnect'); }
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
         else if (event.kind === 'end') { socket.push(null); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
         else if (event.kind === 'error') socket.destroy(failure(event));
         else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded && socket.readableFlowing) socket.once('end', () => socket.destroy()); else socket.destroy(); }
-      }
+      });
     },
     pending: () => { for (const value of sockets.values()) if (value._referenced) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
   };

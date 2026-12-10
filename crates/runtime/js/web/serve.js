@@ -1,4 +1,4 @@
-globalThis.__omappServe = call => {
+globalThis.__omappServe = (call, each) => {
   const servers = new Map(), requests = new WeakMap(), uploads = new Map(), signals = new Map(), drains = new Map(), { decode, memory } = globalThis.__omappBytes;
   return {
     serve(options) {
@@ -39,23 +39,23 @@ globalThis.__omappServe = call => {
       for (const resolve of drains.values()) resolve();
       drains.clear();
       if (!servers.size) return;
-      for (const event of call('web.serve.poll')) {
+      each(call('web.serve.poll'), event => {
         const state = servers.get(event.server);
-        if (!state) continue;
-        if (event.kind === 'closed') { servers.delete(event.server); state.close(); continue; }
+        if (!state) return;
+        if (event.kind === 'closed') { servers.delete(event.server); state.close(); return; }
         const key=event.server+':'+event.id;
         if(event.kind==='body'||event.kind==='cancel'){
           if(event.kind==='cancel'||event.error)signals.get(key)?.abort(new TypeError(event.error??'Client disconnected'));
-          const upload=uploads.get(key);if(!upload)continue;
+          const upload=uploads.get(key);if(!upload)return;
           if(event.kind==='cancel'||event.error){const error=new TypeError(event.error??'Client disconnected');upload.signal.abort(error);upload.controller?.error(error);uploads.delete(key);}
           else if(event.done){upload.controller.close();uploads.delete(key);}
           else upload.controller.enqueue(decode(event.bytes));
-          upload.resolve?.();upload.resolve=null;continue;
+          upload.resolve?.();upload.resolve=null;return;
         }
         if (event.method === 'CONNECT') {
           const tunnel = (head, address) => call('web.serve.tunnel', event.server, event.id, head, address);
           if (state.connect) state.connect({ authority: event.url.slice(7, -1), headers: event.headers, peer: event.peer }, tunnel); else tunnel({ status: 405, headers: [['connection', 'close']], body: [] });
-          continue;
+          return;
         }
         (async () => {
           let response, upload;
@@ -102,7 +102,7 @@ globalThis.__omappServe = call => {
             call('web.serve.respond', event.server, event.id, { status: 500, headers: [], body: new TextEncoder().encode('Internal Server Error') });
           } finally { signals.delete(key);if(uploads.has(key)){uploads.delete(key);upload.resolve?.();upload.controller.error(new TypeError('Request ended'));}try{call('web.serve.cancel',event.server,event.id);}catch{} }
         })().catch(error => console.error(error?.stack ?? String(error)));
-      }
+      });
     },
     pending: () => { if (signals.size) return true; for (const state of servers.values()) if (state.referenced) return true; return false; },
   };

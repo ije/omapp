@@ -45,7 +45,7 @@
     }
     return native(op, ...args);
   };
-  Object.defineProperty(internal, '__omappBridgeDeliver', { value: (...message) => { internal.__omappBridgeReceive(...message); internal.__omappBridgeDrain(); } });
+  Object.defineProperty(internal, '__omappBridgeDeliver', { value: (...message) => { internal.__omappBridgeReceive(...message); internal.__omappBridgeDrain(); internal.__omappSettle(); } });
   const inspector = globalThis.__omappInspect, { inspect, formatWithOptions } = inspector;
   delete globalThis.__omappInspect;
   let group = '';
@@ -155,14 +155,18 @@
   const ticks = [], immediates = new Map();
   // True after a wake that brought storage events or channel messages.
   let phase = 0, now = 0, checks = [], checked = 0, woken = false;
-  const fail = error => { if (!uncaught(error)) { if (role === 'main') throw error; console.error(error); } };
+  // An error that `fail` throws on must not be reported again by an outer catch.
+  let rethrown;
+  const fail = error => { if (!uncaught(error)) { if (role === 'main') throw rethrown = error; console.error(error); } };
   const runTicks = () => {
     for (let i = 0; i < ticks.length; i++) { const [fn, args] = ticks[i]; try { fn(...args); } catch (error) { ticks.splice(0, i + 1); i = -1; fail(error); } }
     ticks.length = 0;
   };
   // As Node.js does after each callback: ticks, then microtasks, until both are empty.
   const settle = internal.__omappSettle = () => { do { runTicks(); codec.drain(); } while (ticks.length); };
-  const pollWeb = globalThis.__omappWeb(call, codec, nodeRole);
+  // Each I/O event is a callback of its own: a listener that throws must not lose the other events.
+  const each = (events, handle) => { for (let i = 0; i < events.length; i++) { try { handle(events[i]); } catch (error) { fail(error); } settle(); } };
+  const pollWeb = globalThis.__omappWeb(call, codec, nodeRole, each);
   delete globalThis.__omappWeb;
   const download = globalThis.fetch;
   const moduleLoader = globalThis.__omappModuleLoader = (url, resolve, reject) => {
@@ -180,7 +184,7 @@
     promise.then(() => { modulesPending--; }, error => { modulesPending--; moduleErrors.push(error); });
   };
   let children, servers, node, pty, browsers, net, nativeShell, uncaught = () => false;
-  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
+  const workers = globalThis.__omappWorkers(call, nodeRole, task, fail, each, pollWeb.blob, value => native('web.buffer.take', value), !disabled.has('jsExecute'));
   delete globalThis.__omappWorkers;
   const storagePoll = globalThis.__omappBrowserEnvironment(call, task);
   delete globalThis.__omappBrowserEnvironment;
@@ -228,12 +232,12 @@
   const terminalEvents = { title: 'titlechange', cwd: 'cwdchange', status: 'statuschange' };
   const terminalPoll = () => {
     if (!sessions.size) return;
-    for (const [id, kind, ...values] of call('terminal.poll')) {
+    each(call('terminal.poll'), ([id, kind, ...values]) => {
       const session = sessions.get(id);
-      if (!session) continue;
+      if (!session) return;
       if (kind === 'close') sessions.delete(id);
       session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : null));
-    }
+    });
   };
   const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
   delete globalThis.__omappBridge;
@@ -276,7 +280,7 @@
         woken = false;
         net?.poll();
         nativeShell?.poll?.();
-      } catch (error) { fail(error); }
+      } catch (error) { if (error === rethrown) throw error; fail(error); }
       runTicks();
       checks = [...immediates.keys()]; checked = 0;
       return -2;
@@ -396,12 +400,12 @@
   delete globalThis.__omappEvents;
   globalThis.__omappEventTargets(pollWeb.listeners);
   delete globalThis.__omappEventTargets;
-  servers = globalThis.__omappServe(call);
+  servers = globalThis.__omappServe(call, each);
   delete globalThis.__omappServe;
-  node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec);
+  node = globalThis.__omappNode(call, events.EventEmitter, inspector, info, codec, each);
   delete globalThis.__omappNode;
   const stream = once(() => installStreams(events.EventEmitter, node.Buffer, node.string_decoder.StringDecoder));
-  const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes));
+  const childProcess = once(() => children = installChildren(call, events.EventEmitter, stream(), fail, node.bytes, each));
   let ioMade;
   const io = once(() => ioMade = installIO({ call, sync: node.sync, asyncCall: node.asyncCall, output: node.bytes, codes: node.codes, Buffer: node.Buffer, stream: stream(), EventEmitter: events.EventEmitter, StringDecoder: node.string_decoder.StringDecoder, webcrypto: internal.__omappNodeCrypto.webcrypto, inspect, codec }));
   // Do not initialize crypto through io() just for this check. No KeyObject can exist before crypto loads.
@@ -409,7 +413,7 @@
   node.util.types.isProxy = value => value !== globalThis && isProxy(value);
   const bytes = globalThis.__omappBytes;
   delete globalThis.__omappBytes;
-  const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes));
+  const netModule = once(() => net = installNet(call, events.EventEmitter, stream(), node.Buffer, bytes, each));
   const http = once(() => installHTTP(servers.serve, stream(), events.EventEmitter, netModule(), installHTTPS));
   const clientRequest = once(() => class ClientRequest extends http().FetchRequest {
     constructor(options) {
@@ -426,7 +430,7 @@
   delete globalThis.__omappElectron;
   const electronNet = Object.freeze({ fetch: async (input, init) => { const handler = electron.handled(input); return handler ? handler(new Request(input, init)) : fetch(input, init); }, request: options => new (clientRequest())(options), isOnline,
     resolveHost: (host, { queryType } = {}) => node.dns.promises.lookup(String(host), { all: true, family: queryType === 'A' ? 4 : queryType === 'AAAA' ? 6 : 0 }).then(items => ({ endpoints: items.map(({ address, family }) => ({ address, family: 'ipv' + family })) }), () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); }), get online() { return isOnline(); } });
-  const ptyModule = once(() => pty = installPty(call));
+  const ptyModule = once(() => pty = installPty(call, each));
   // Like Node.js, main has `fetch` but no `XMLHttpRequest`, and libraries look for it to detect a browser.
   for (const name of ['FileReader', 'ProgressEvent', 'XMLHttpRequest', 'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload']) delete globalThis[name];
   browsers = globalThis.__omappBrowser(call, events.EventEmitter, () => ready, contents => app.emit('web-contents-created', event(), contents), electron.nativeImage, () => hooks.ipc());

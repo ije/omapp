@@ -1,4 +1,4 @@
-globalThis.__omappPty = call => {
+globalThis.__omappPty = (call, each) => {
   const sessions=new Map();
   const spawn=(file,args=[],options={})=>{
     // Like node-pty, a terminal starts where the app is now, with the environment it has now.
@@ -12,6 +12,6 @@ globalThis.__omappPty = call => {
       onExit(fn){listeners.exit.add(fn);return{dispose:()=>listeners.exit.delete(fn)};},
     };sessions.set(state.id,listeners);return terminal;
   };
-  const poll=()=>{if(!sessions.size)return;for(const event of call('pty.poll')){const listeners=sessions.get(event.id);if(!listeners)continue;if(event.type==='data')for(const fn of listeners.data)fn(event.data);else if(event.type==='close')sessions.delete(event.id);else for(const fn of listeners.exit)fn({exitCode:event.exitCode,signal:event.signal});}};
+  const poll=()=>{if(!sessions.size)return;each(call('pty.poll'),event=>{const listeners=sessions.get(event.id);if(!listeners)return;if(event.type==='data')for(const fn of listeners.data)fn(event.data);else if(event.type==='close')sessions.delete(event.id);else for(const fn of listeners.exit)fn({exitCode:event.exitCode,signal:event.signal});});};
   poll.pending=()=>sessions.size>0;return {api:{spawn},poll};
 };

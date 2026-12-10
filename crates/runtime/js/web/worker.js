@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWorkers = (call, nativeAccess, task, fail, blobBytes, take, jsExecute) => {
+globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, take, jsExecute) => {
   const internal = globalThis.__omappInternal;
   const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
@@ -350,17 +350,17 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, blobBytes, take, js
   Object.assign(globalThis, { Worker, MessageChannel, MessagePort, BroadcastChannel });
   return {
     poll(woken) {
-      if (woken && channels.size) for (const event of call('web.worker.channel.poll', subscriber)) { const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); }
+      if (woken && channels.size) each(call('web.worker.channel.poll', subscriber), event => { const [text, ...buffers] = event.data; for (const channel of channels.get(event.name) ?? []) channel.dispatchEvent(new MessageEvent('message', { data: decode(parse(text), () => buffers) })); });
       if (!woken || !workers.size && !links.size) return;
-      for (const event of call('web.worker.poll')) {
+      each(call('web.worker.poll'), event => {
         const link = links.get(event.id);
         if (link) {
           if (event.kind === 'message') { const [wire, ...buffers] = event.data; link._receive(decode(wire, () => buffers)); }
           else if (event.kind === 'error') link._worker.dispatchEvent(new ErrorEvent('error', { error: new Error(event.message), message: event.message, filename: event.filename, lineno: event.lineno, colno: event.colno }));
           else if (event.kind === 'exit') links.delete(event.id);
-          continue;
+          return;
         }
-        const worker = workers.get(event.id); if (!worker) continue;
+        const worker = workers.get(event.id); if (!worker) return;
         if (event.kind === 'message') { const [wire, ...buffers] = event.data; worker._emit('message', decode(wire, () => buffers)); }
         else if (event.kind === 'error') {
           // An error that ended the worker comes as the text `Name: message`.
@@ -369,7 +369,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, blobBytes, take, js
         }
         else if (event.kind === 'online') worker._emit('online');
         else if (event.kind === 'exit') { workers.delete(event.id); worker._closed = true; worker._exitCode = event.code; worker._emit('exit', event.code); }
-      }
+      });
     },
     report,
     codec: { encode, decode, files },

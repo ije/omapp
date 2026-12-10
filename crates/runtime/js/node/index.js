@@ -1,4 +1,4 @@
-globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec) => {
+globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptions, deepEqual }, info, codec, each) => {
   const windows = info.platform === 'win32';
   // Results are new arrays. Reading `.buffer` of a new array makes JSC allocate an ArrayBuffer and move the bytes.
   const bytes = data => Object.getPrototypeOf(data) === Uint8Array.prototype ? Object.setPrototypeOf(data, Buffer.prototype) : new Buffer(data.buffer, data.byteOffset, data.byteLength);
@@ -726,7 +726,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     return entry;
   };
   files.unwatchFile = (value, listener) => { const file = pathArg(value), entry = polls.get(file); if (!entry) return; if (listener) entry.off('change', listener); else entry.removeAllListeners('change'); if (!entry.listenerCount('change')) { clearInterval(entry.timer); polls.delete(file); } };
-  const poll = () => { if (!pending.size && !watchers.size && !signaled) return; for (const event of sync('poll')) { if (event.signal) { if (event.signal === 'SIGWINCH') for (const stream of resizing) stream.emit('resize'); signalTarget?.emit(event.signal, event.signal, event.number); } else if (event.watch) { const watcher = watchers.get(event.id); if (!watcher) continue; if (event.error) watcher.emit('error', new Error(event.error)); else for (const p of event.paths) watcher.emit('change', event.event, p); } else { const item = pending.get(event.id); pending.delete(event.id); if (item) { if (event.error) item.reject(Object.assign(new Error(event.error), { code: event.code ?? undefined })); else item.resolve(event.value); } } } };
+  const poll = () => { if (!pending.size && !watchers.size && !signaled) return; each(sync('poll'), event => { if (event.signal) { if (event.signal === 'SIGWINCH') for (const stream of resizing) stream.emit('resize'); signalTarget?.emit(event.signal, event.signal, event.number); } else if (event.watch) { const watcher = watchers.get(event.id); if (!watcher) return; if (event.error) watcher.emit('error', new Error(event.error)); else for (const p of event.paths) watcher.emit('change', event.event, p); } else { const item = pending.get(event.id); pending.delete(event.id); if (item) { if (event.error) item.reject(Object.assign(new Error(event.error), { code: event.code ?? undefined })); else item.resolve(event.value); } } }); };
   poll.pending = () => { if (pending.size) return true; for (const watcher of watchers.values()) if (watcher._ref) return true; return false; };
 
   const os = {

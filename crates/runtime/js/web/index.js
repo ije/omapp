@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappWeb = (call, codec, node) => {
+globalThis.__omappWeb = (call, codec, node, each) => {
   const internal = globalThis.__omappInternal;
   const disturbed = globalThis.__omappStreamDisturbed;
   delete globalThis.__omappStreamDisturbed;
@@ -863,8 +863,8 @@ globalThis.__omappWeb = (call, codec, node) => {
   };
   const poll = () => {
     for (const retry of [...retries]) { retries.delete(retry); retry(); }
-    if (sockets.size) for (const event of call('web.socket.poll')) {
-      const socket = sockets.get(event.id); if (!socket) continue;
+    if (sockets.size) each(call('web.socket.poll'), event => {
+      const socket = sockets.get(event.id); if (!socket) return;
       if (event.kind === 'open') { socket.readyState = 1; socket.protocol = event.protocol; socket.dispatchEvent(new Event('open')); }
       else if (event.kind === 'written') socket.bufferedAmount = Math.max(0, socket.bufferedAmount - event.bytes);
       else if (event.kind === 'message') socket.dispatchEvent(new MessageEvent('message', { data: event.text ?? (socket.binaryType === 'arraybuffer' ? decodeBytes(event.bytes).buffer : adopt(decodeBytes(event.bytes), '')) }));
@@ -873,7 +873,7 @@ globalThis.__omappWeb = (call, codec, node) => {
         if (event.kind === 'error') socket.dispatchEvent(new Event('error'));
         socket.dispatchEvent(new CloseEvent('close', { code: event.code ?? 1006, reason: event.reason ?? '', wasClean: event.clean }));
       }
-    }
+    });
     for (const [id, state] of pending) if (state.controller && !state.controller.deref()) cleanup(id, state);
     if (reads.size) {
       for (const { id, bytes } of call('web.asset.poll')) { const read = reads.get(id); if (read) { read.bytes = bytes; read.ready = true; } }

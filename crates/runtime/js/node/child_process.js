@@ -1,4 +1,4 @@
-globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view) => {
+globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) => {
   const children = new Map();
   const key = {};
   let failureID = 0;
@@ -181,10 +181,9 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view) => {
       for (const output of child.stdio) output?.destroy();
       closed(child, child.exitCode, null, true);
     }
-    // A listener that throws must not lose the other events, like the exit of a child.
-    for (const event of call('child.poll')) try {
+    each(call('child.poll'), event => {
       const child = children.get(event.id)?.child;
-      if (!child) continue;
+      if (!child) return;
       if (event.event === 'data') { const output=child[event.stream]; if(!output.destroyed&&!output.push(view(event.data))&&!output._paused){output._paused=true;call('child.pause',event.id,event.stream,true);} }
       else if (event.event === 'written') for (let count = event.count; count > 0; count--) (child[event.stream] ?? child.stdin)?._childWritten();
       else if (event.event === 'finish') (child[event.stream] ?? child.stdin)?._childEnded();
@@ -197,7 +196,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view) => {
         else if (child.connected) child.once('disconnect', () => child.emit('exit', event.code, event.signal));
         else child.emit('exit', event.code, event.signal);
       } else child.emit(event.event);
-    } catch (error) { fail(error); }
+    });
     return children.size > 0;
   };
   const spawnSync=(...input)=>{

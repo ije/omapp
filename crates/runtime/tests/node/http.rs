@@ -622,3 +622,20 @@ fn https_requests_run_in_node_https_frames() {
     "#),
   );
 }
+
+#[test]
+fn a_listener_that_throws_keeps_the_other_events_of_its_poll() {
+  run(
+    r#"
+        const {assert}=__omapp,net=__omapp.module.createRequire()('net'),order=[];
+        const server=net.createServer(socket=>{const i=order.length/2+1;order.push('connection');process.nextTick(()=>order.push('tick'));socket.destroy();throw new Error('listener '+i);});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const clients=[1,2,3].map(()=>net.connect(server.address().port,'127.0.0.1').on('error',()=>{}));
+        const end=Date.now()+2000;
+        while(order.length<6&&Date.now()<end)await new Promise(resolve=>setTimeout(resolve,5));
+        for(const client of clients)client.destroy();
+        server.close();
+        assert.strictEqual(order.join(),'connection,tick,connection,tick,connection,tick');
+    "#,
+  );
+}
