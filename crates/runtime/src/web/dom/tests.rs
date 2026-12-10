@@ -936,6 +936,9 @@ fn trim_cuts_the_free_end_of_the_arena_and_ids_come_back_lowest_first() {
   assert_eq!(state.tree.free.len(), 0);
   assert!(!state.trim(&mut doc));
   state.restyle(&mut doc, viewport);
+  // A trim that cuts nothing keeps the styles, so it keeps the walk that frames read with them.
+  assert!(!state.trim(&mut doc));
+  assert!(state.styles.walk.contains(0));
   assert_eq!(state.allocate(&mut doc, node()), ids[1]);
   assert_eq!(state.allocate(&mut doc, node()), ids[1] + 1);
   doc.nodes[ids[1]] = Node::default();

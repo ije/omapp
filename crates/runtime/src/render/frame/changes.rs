@@ -2,7 +2,7 @@ use super::super::{LAYOUT_REVISION, PageState, effects};
 use super::Cx;
 use super::visibility::walk;
 use crate::css;
-use crate::css::properties::{Display, Position, Prop};
+use crate::css::properties::{Display, Overflow, Position, Prop};
 use crate::render::layout::cull;
 use crate::style;
 use crate::style::ComputedStyles;
@@ -240,10 +240,23 @@ pub(super) fn detect(
         .map(|(old, new)| !positioned(old) || !positioned(new))
         .reduce(|a, b| a || b)
     };
+    // The viewport takes the overflow of the root, so the root keeps its shape. It also decides whether the body
+    // scrolls itself.
+    let viewport = node.tag == "html"
+      && node.parent == Some(0)
+      && (node.children.iter()).all(|&kid| {
+        cx.doc.nodes[kid].tag != "body"
+          || (styles.values[kid].overflow().into_iter())
+            .all(|axis| axis.is_none_or(|value| value == Overflow::Visible))
+      });
     let shaped = old.map(|old| {
       let own = old.shape != shape
         || !Rc::ptr_eq(&old.style, style)
-          && (old.units != units(&styles.lengths[id]) || !cull::cosmetic(&old.style, style));
+          && (old.units != units(&styles.lengths[id])
+            || !cull::differs_only(&old.style, style, |prop| {
+              cull::paints(prop)
+                || viewport && matches!(prop, Prop::OVERFLOW | Prop::OVERFLOW_X | Prop::OVERFLOW_Y)
+            }));
       (own, repseudo(old))
     });
     let reshaped = shaped.is_none_or(|(own, pseudo)| own || pseudo.is_some());
