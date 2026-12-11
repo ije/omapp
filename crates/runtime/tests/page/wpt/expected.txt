@@ -91,20 +91,15 @@ WebCryptoAPI/import_export/okp_importKey_failures_X25519.https.any.js 644/662
 WebCryptoAPI/import_export/okp_malformed_asn1.https.any.js 8/12
 WebCryptoAPI/import_export/rsa_importKey.https.any.js 144/1056
 WebCryptoAPI/import_export/symmetric_importKey.https.any.js 198/606
-dom/events/AddEventListenerOptions-passive.any.js 4/5
-dom/events/AddEventListenerOptions-signal.any.js 10/11
 dom/events/Body-FrameSet-Event-Handlers.html 24/48
-dom/events/CustomEvent.html 2/3
 dom/events/Event-dispatch-click.html 31/33 error
 dom/events/Event-dispatch-click.tentative.html 5/6
 dom/events/Event-dispatch-on-disabled-elements.html 0/0 error
 dom/events/Event-dispatch-redispatch.html 3/4
 dom/events/Event-dispatch-single-activation-behavior.html 33/132
 dom/events/Event-dispatch-throwing-multiple-globals.html 0/2 error
-dom/events/Event-init-while-dispatching.html 1/5
-dom/events/Event-initEvent.html 11/12
 dom/events/Event-isTrusted.any.js 0/1
-dom/events/Event-subclasses-constructors.html 47/49
+dom/events/Event-subclasses-constructors.html 48/49
 dom/events/Event-timestamp-cross-realm-getter.html 0/1 error
 dom/events/Event-timestamp-high-resolution.https.html 0/1
 dom/events/Event-timestamp-safe-resolution.html 0/1
@@ -113,7 +108,6 @@ dom/events/EventListener-handleEvent-cross-realm.html 0/5
 dom/events/EventListener-incumbent-global-1.sub.html 0/1
 dom/events/EventListener-incumbent-global-2.sub.html 0/1
 dom/events/EventListener-invoke-legacy.html 0/6 error
-dom/events/EventListenerOptions-capture.html 2/4
 dom/events/EventTarget-dispatchEvent.html 22/25
 dom/events/click-on-absolute-pseudo.html 0/1
 dom/events/event-global-event-targets.html 4/5
@@ -121,7 +115,6 @@ dom/events/event-global-extra.window.js 0/6 error
 dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html 0/1
 dom/events/event-global-is-still-set-when-reporting-exception-onerror.html 0/1
 dom/events/event-global-replaceable.html 1/2 error
-dom/events/event-global.html 5/8
 dom/events/event-listener-not-fully-active-adopted-node.html 0/5 error
 dom/events/event-listener-not-fully-active-callback.html 0/4 error
 dom/events/event-listener-not-fully-active-navigated.html 0/3 error
@@ -219,9 +212,6 @@ dom/events/webkit-animation-iteration-event.html 4/13 error
 dom/events/webkit-animation-start-event.html 4/13 error
 dom/events/webkit-transition-end-event.html 4/13 error
 dom/nodes/Attr-prefix.html 5/6
-dom/nodes/CharacterData-appendData.html 12/14
-dom/nodes/CharacterData-data.html 14/16
-dom/nodes/CharacterData-substringData.html 26/28
 dom/nodes/Comment-constructor.html 14/16 error
 dom/nodes/DOMImplementation-createDocument-no-browsing-context.html 2/5
 dom/nodes/DOMImplementation-createDocument.html 429/434
@@ -276,7 +266,6 @@ dom/nodes/Node-appendChild-cereactions-vs-script.window.js 0/1
 dom/nodes/Node-appendChild.html 8/11
 dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.js 0/1
 dom/nodes/Node-cloneNode.html 134/135
-dom/nodes/Node-constants.html 4/8
 dom/nodes/Node-insertBefore.html 39/40
 dom/nodes/Node-isConnected.html 1/2
 dom/nodes/Node-isEqualNode.html 6/9

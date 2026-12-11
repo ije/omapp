@@ -297,6 +297,8 @@ const dispatch = (target, event, ancestors = path(target)) => {
     state.currentTarget = node;
     state.target = targets?.[index] ?? target;
     state.eventPhase = state.target === node ? 2 : capture ? 1 : 3;
+    // As the standard says, listeners in shadow trees don't see the event in `window.event`.
+    if (shadow) globalThis.event = node.getRootNode?.() instanceof ShadowRoot ? undefined : event;
     if (related) event.relatedTarget = relatedTargets[index];
     // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
     for (let i = 0, length = list.length; i < length && !state.immediate; i++) {

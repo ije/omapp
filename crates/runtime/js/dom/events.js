@@ -37,11 +37,17 @@ class UIEvent extends Event {
   constructor(type, options) {
     options ??= {};
     super(type, options);
+    if (options.view != null && options.view !== globalThis) throw new TypeError('The view is not a Window');
     this.view = options.view ?? null;
     this.detail = options.detail ?? 0;
   }
   get which() {
     return 0;
+  }
+  initUIEvent(type, bubbles, cancelable, view = null, detail = 0) {
+    if (eventState(this).dispatching) return;
+    this.initEvent(type, bubbles, cancelable);
+    Object.assign(this, { view, detail });
   }
 }
 const mouseFields = {
@@ -140,6 +146,7 @@ class MouseEvent extends UIEvent {
     button,
     relatedTarget
   ) {
+    if (eventState(this).dispatching) return;
     this.initEvent(type, bubbles, cancelable);
     Object.assign(this, {
       view,
@@ -299,6 +306,11 @@ class KeyboardEvent extends UIEvent {
   }
   get which() {
     return eventState(this).which ?? this.keyCode;
+  }
+  initKeyboardEvent(type, bubbles, cancelable, view = null, key = '', location = 0, ctrlKey, altKey, shiftKey, metaKey) {
+    if (eventState(this).dispatching) return;
+    this.initEvent(type, bubbles, cancelable);
+    Object.assign(this, { view, key, location, ctrlKey: !!ctrlKey, altKey: !!altKey, shiftKey: !!shiftKey, metaKey: !!metaKey });
   }
   getModifierState(key) {
     return !!this[{ Control: 'ctrlKey', Meta: 'metaKey', Alt: 'altKey', Shift: 'shiftKey' }[key]];
@@ -462,10 +474,12 @@ class DataTransfer {
   get types() {
     return [...this._data.keys(), ...(this.items.some(item => item.kind === 'file') ? ['Files'] : [])];
   }
+  // `_mode` of the data store of a drag: 'p' (protected) shows only the types, 'r' (read-only) the data too.
   getData(type) {
     return this._mode === 'p' ? '' : (this._data.get(type === 'text' ? 'text/plain' : type) ?? '');
   }
   setData(type, data) {
+    if (this._mode) return;
     type = type === 'text' ? 'text/plain' : type;
     this._data.set(type, String(data));
     const item = {
@@ -474,13 +488,12 @@ class DataTransfer {
       getAsFile: () => null,
       getAsString: callback => queueMicrotask(() => callback(this.getData(type)))
     };
-  // `_mode` of the data store of a drag: 'p' (protected) shows only the types, 'r' (read-only) the data too.
     const index = this.items.findIndex(item => item.type === type && item.kind === 'string');
     if (index < 0) this.items.push(item);
     else this.items[index] = item;
   }
-    if (this._mode) return;
   clearData(type) {
+    if (this._mode) return;
     if (type === undefined) {
       this._data.clear();
       this.items.splice(0, this.items.length, ...this.items.filter(item => item.kind === 'file'));
@@ -493,7 +506,6 @@ class DataTransfer {
 }
 class ClipboardEvent extends Event {
   constructor(type, options) {
-    if (this._mode) return;
     options ??= {};
     super(type, options);
     this.clipboardData = options.clipboardData ?? null;

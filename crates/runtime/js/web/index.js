@@ -36,6 +36,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     set returnValue(value) { if (!value) this.preventDefault(); }
     get isTrusted() { return !!eventStates.get(this).trusted; }
     initEvent(type, bubbles = false, cancelable = false) {
+      if (!arguments.length) throw new TypeError('initEvent() needs a type');
       const state = eventStates.get(this); if (state.dispatching) return;
       Object.assign(state, { type: String(type), bubbles: !!bubbles, cancelable: !!cancelable, defaultPrevented: false, target: null, stopped: false, immediate: false, uninitialized: false });
     }
@@ -46,7 +47,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   class CustomEvent extends Event {
     constructor(type, options) { options ??= {}; super(type, options); this.detail = options.detail ?? null; }
-    initCustomEvent(type, bubbles, cancelable, detail = null) { this.initEvent(type, bubbles, cancelable); this.detail = detail; }
+    initCustomEvent(type, bubbles, cancelable, detail = null) {
+      if (!arguments.length) throw new TypeError('initCustomEvent() needs a type');
+      if (!eventStates.get(this).dispatching) { this.initEvent(type, bubbles, cancelable); this.detail = detail; }
+    }
   }
   class ErrorEvent extends Event {
     constructor(type, options) { options ??= {}; super(type, options); this.message = String(options.message ?? ''); this.filename = String(options.filename ?? ''); this.lineno = options.lineno >>> 0; this.colno = options.colno >>> 0; this.error = options.error ?? null; }
@@ -54,21 +58,20 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   class EventTarget {
     constructor() { eventTargets.set(this, new Map()); }
     addEventListener(type, callback, options = {}) {
-      if (callback == null) return;
-      if (typeof callback !== 'function' && typeof callback !== 'object') throw new TypeError('Invalid event listener');
+      if (callback != null && typeof callback !== 'function' && typeof callback !== 'object') throw new TypeError('Invalid event listener');
       type = String(type); options ??= {};
-      const capture = typeof options === 'boolean' ? options : !!options.capture;
-      const signal = options.signal;
+      const dictionary = typeof options === 'object', capture = dictionary ? !!options.capture : !!options, once = dictionary && !!options.once, passive = dictionary && !!options.passive;
+      const signal = dictionary ? options.signal : undefined;
       if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid abort signal');
-      if (signal?.aborted) return;
+      if (callback == null || signal?.aborted) return;
       const target = eventTargets.get(this), list = target.get(type) ?? [];
       if (list.some(item => item.callback === callback && item.capture === capture)) return;
-      const item = { callback, capture, once: !!options.once, passive: !!options.passive, signal };
+      const item = { callback, capture, once, passive, signal };
       if (signal) { item.abort = () => this.removeEventListener(type, callback, capture); signal.addEventListener('abort', item.abort, { once: true }); }
       list.push(item); target.set(type, list);
     }
     removeEventListener(type, callback, options = {}) {
-      const capture = typeof options === 'boolean' ? options : !!options?.capture;
+      const capture = typeof options === 'object' && options !== null ? !!options.capture : !!options;
       const target = eventTargets.get(this), list = target.get(String(type)) ?? [];
       for (const item of list) if (item.callback === callback && item.capture === capture) item.signal?.removeEventListener('abort', item.abort);
       target.set(String(type), list.filter(item => item.callback !== callback || item.capture !== capture));
@@ -90,10 +93,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
           try { if (typeof item.callback === 'function') item.callback.call(node, event); else item.callback.handleEvent(event); }
           catch (error) { state.threw = true; (globalThis.reportError ?? console.error)(error); }
           state.passive = false;
+          state.checkpoint?.();
         }
       };
       let path = null;
-          state.checkpoint?.();
       for (let node = parents.get(this); node; node = parents.get(node)) (path ??= [this]).push(node);
       // As in browsers, a window has `event` during a dispatch.
       const page = globalThis.document !== undefined, outer = page ? globalThis.event : undefined;

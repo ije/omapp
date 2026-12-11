@@ -1144,6 +1144,7 @@ internal.__omappLoaded = () => {
   );
 };
 internal.__omappPaintTiming = (name, ago) => internal.__omappTiming('paint', name, performance.now() - ago);
+globalThis.event = undefined;
 globalThis.postMessage ??= (message, options, transfer) => {
   const data = structuredClone(message, {
       transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)

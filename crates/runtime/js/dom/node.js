@@ -617,13 +617,15 @@ class Node {
     }
   }
   addEventListener(name, fn, options = false) {
-    if (fn == null) return;
-    if (typeof fn !== 'function' && typeof fn !== 'object') throw new TypeError('Invalid event listener');
-    const abortSignal = options?.signal;
+    if (fn != null && typeof fn !== 'function' && typeof fn !== 'object') throw new TypeError('Invalid event listener');
+    const dictionary = typeof options === 'object' && options !== null,
+      capture = dictionary ? !!options.capture : !!options,
+      once = dictionary && !!options.once,
+      passive = dictionary ? options.passive : undefined,
+      abortSignal = dictionary ? options.signal : undefined;
     if (abortSignal !== undefined && !(abortSignal instanceof AbortSignal)) throw new TypeError('Invalid abort signal');
-    if (abortSignal?.aborted) return;
+    if (fn == null || abortSignal?.aborted) return;
     name = String(name);
-    const capture = typeof options === 'boolean' ? options : !!options?.capture;
     let listeners = events.get(this);
     if (!listeners) events.set(this, (listeners = new Map()));
     const list = listeners.get(name) ?? [];
@@ -640,9 +642,9 @@ class Node {
     const item = {
       fn,
       capture,
-      once: !!options?.once,
+      once,
       passive: !!(
-        options?.passive ??
+        passive ??
         (scroll &&
           (this === globalThis ||
             this === document ||
@@ -669,7 +671,7 @@ class Node {
   }
   removeEventListener(name, fn, options = false) {
     name = String(name);
-    const capture = typeof options === 'boolean' ? options : !!options?.capture,
+    const capture = typeof options === 'object' && options !== null ? !!options.capture : !!options,
       listeners = events.get(this),
       list = listeners?.get(name),
       item = list?.find(item => item.fn === fn && item.capture === capture);
@@ -697,11 +699,14 @@ for (const [name, value] of Object.entries({
   ATTRIBUTE_NODE: 2,
   TEXT_NODE: 3,
   CDATA_SECTION_NODE: 4,
+  ENTITY_REFERENCE_NODE: 5,
+  ENTITY_NODE: 6,
   PROCESSING_INSTRUCTION_NODE: 7,
   COMMENT_NODE: 8,
   DOCUMENT_NODE: 9,
   DOCUMENT_TYPE_NODE: 10,
   DOCUMENT_FRAGMENT_NODE: 11,
+  NOTATION_NODE: 12,
   DOCUMENT_POSITION_DISCONNECTED: 1,
   DOCUMENT_POSITION_PRECEDING: 2,
   DOCUMENT_POSITION_FOLLOWING: 4,
@@ -798,27 +803,32 @@ class CharacterData extends Node {
     return own(this._m);
   }
   set data(value) {
-    this.replaceData(0, this.length, String(value ?? ''));
+    this.replaceData(0, this.length, value === null ? '' : String(value));
   }
   get length() {
     return this.data.length;
   }
   substringData(offset, count) {
+    if (arguments.length < 2) throw new TypeError('substringData() needs an offset and a count');
     offset >>>= 0;
     const value = this.data;
     if (offset > value.length) throw new DOMException('Invalid offset', 'IndexSizeError');
     return value.slice(offset, offset + (count >>> 0));
   }
   appendData(data) {
+    if (!arguments.length) throw new TypeError('appendData() needs data');
     this.replaceData(this.length, 0, data);
   }
   deleteData(offset, count) {
+    if (arguments.length < 2) throw new TypeError('deleteData() needs an offset and a count');
     this.replaceData(offset, count, '');
   }
   insertData(offset, data) {
+    if (arguments.length < 2) throw new TypeError('insertData() needs an offset and data');
     this.replaceData(offset, 0, data);
   }
   replaceData(offset, count, data) {
+    if (arguments.length < 3) throw new TypeError('replaceData() needs an offset, a count and data');
     const rec = this._m,
       value = own(rec);
     offset >>>= 0;

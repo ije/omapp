@@ -60,6 +60,49 @@ fn event_time_stamps_use_the_clock_of_performance_now() {
 }
 
 #[test]
+fn event_methods_and_character_data_check_their_arguments_like_webidl() {
+  let (.., result) = offscreen_page(
+    r#"
+        const read = [], options = { get capture() { read.push('capture'); return 2.3; }, get passive() { read.push('passive'); return false; } };
+        new EventTarget().addEventListener('x', null, options);
+        document.addEventListener('x', null, options);
+        same(read, ['capture', 'passive', 'capture', 'passive'], 'options are read for a null listener');
+        await rejected(() => new EventTarget().addEventListener('x', null, { signal: null }), 'TypeError');
+        let phase = 0;
+        document.body.addEventListener('x', e => phase = e.eventPhase, 2.3);
+        document.documentElement.dispatchEvent(new Event('x'));
+        document.body.dispatchEvent(new Event('x'));
+        same(phase, 2, 'a number option is the capture flag');
+        await rejected(() => new Event('x').initEvent(), 'TypeError');
+        await rejected(() => new CustomEvent('x').initCustomEvent(), 'TypeError');
+        await rejected(() => new UIEvent('x', { view: {} }), 'TypeError');
+        const custom = new CustomEvent('x', { detail: 1 });
+        document.body.addEventListener('y', () => {}, { once: true });
+        custom.initCustomEvent('y', false, false, 1);
+        document.body.addEventListener('y', e => { e.initCustomEvent('z', false, false, 2); e.initUIEvent?.('z'); }, { once: true });
+        document.body.dispatchEvent(custom);
+        same([custom.type, custom.detail], ['y', 1], 'init methods do nothing in a dispatch');
+        same([Node.ENTITY_REFERENCE_NODE, Node.ENTITY_NODE, document.NOTATION_NODE], [5, 6, 12], 'old node type constants');
+        const text = document.createTextNode('a');
+        text.data = undefined;
+        same(text.data, 'undefined', 'data takes undefined as a string');
+        text.data = null;
+        same(text.data, '', 'data takes null as empty');
+        for (const call of [() => text.appendData(), () => text.substringData(0), () => text.insertData(0), () => text.deleteData(0), () => text.replaceData(0, 0)])
+          await rejected(call, 'TypeError');
+        same(['event' in globalThis, Object.hasOwn(globalThis, 'event'), globalThis.event], [true, true, undefined], 'window.event');
+        const host = document.createElement('div'), root = host.attachShadow({ mode: 'open' }), inner = document.createElement('p'), seen = [];
+        root.append(inner); document.body.append(host);
+        inner.addEventListener('x', () => seen.push(globalThis.event));
+        host.addEventListener('x', e => seen.push(globalThis.event === e));
+        inner.dispatchEvent(new Event('x', { bubbles: true, composed: true }));
+        same(seen, [null, true], 'window.event is undefined in shadow trees');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
 fn trusted_animation_events_reach_webkit_listeners_of_nodes_without_unprefixed_ones() {
   let (_host, engine) = css_page("<html><body><main><div id='d'></div></main></body></html>");
   engine
@@ -445,6 +488,60 @@ fn pointer_hover_tracks_boundary_events_and_interaction_states() {
 }
 
 #[test]
+fn draggable_elements_drag_inside_the_page() {
+  let (host, engine) = css_page(
+    "<html><body><div id='source' draggable='true'>drag</div><div id='zone'></div><a id='link' href='https://example.com/'>link</a></body></html>",
+  );
+  engine.eval(r#"
+        const [source, zone, link] = ['#source', '#zone', '#link'].map(s => document.querySelector(s));
+        const log = [];
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dragstart', 'drag', 'dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
+          document.addEventListener(type, event => {
+            log.push(type + ':' + event.target.id + (event.dataTransfer ? ':' + event.dataTransfer.getData('text/plain') + ':' + event.dataTransfer.dropEffect : ''));
+          }, true);
+        source.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', 'moved'));
+        zone.addEventListener('dragover', event => event.preventDefault());
+        zone.addEventListener('drop', event => event.preventDefault());
+        globalThis.ids = [source._id, zone._id, link._id];
+        globalThis.check = (expected, label) => { const actual = log.splice(0).join(); if (actual !== expected) throw Error(label + ': ' + actual); };
+    "#, "test").unwrap();
+  let ids: Vec<usize> =
+    serde_json::from_str(&engine.eval("JSON.stringify(ids)", "test").unwrap()).unwrap();
+  for (id, bounds) in ids.into_iter().zip([
+    [0., 0., 100., 50.],
+    [0., 50., 100., 50.],
+    [0., 100., 100., 20.],
+  ]) {
+    let store = host.borrow().store.clone();
+    store
+      .borrow_mut()
+      .state(1)
+      .geometry
+      .mirror
+      .insert(id, bounds);
+  }
+  engine.eval(r#"
+        const send = (type, x, y, buttons) => __omappDispatch(type, [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y, button:0, buttons});
+        send('pointerdown', 10, 10, 1);
+        send('pointermove', 12, 12, 1);
+        check('pointerdown:source,mousedown:source,pointermove:source', 'under the threshold');
+        send('pointermove', 10, 30, 1);
+        check('pointermove:source,dragstart:source::none,pointercancel:source,drag:source::none,dragenter:source::copy,dragover:source::copy', 'start');
+        send('pointermove', 10, 60, 1);
+        check('drag:source::none,dragenter:zone::copy,dragleave:source::none,dragover:zone::copy', 'enter the zone');
+        send('pointerup', 10, 60, 0);
+        check('drop:zone:moved:copy,dragend:source::copy', 'drop');
+        send('pointermove', 10, 61, 0);
+        log.length = 0;
+        send('pointerdown', 10, 110, 1);
+        link.addEventListener('dragstart', event => { log.push(event.dataTransfer.getData('text/uri-list')); event.preventDefault(); }, { once: true });
+        send('pointermove', 10, 90, 1);
+        send('pointerup', 10, 90, 0);
+        check('pointerdown:link,mousedown:link,pointermove:zone,dragstart:link:https://example.com/:none,https://example.com/,pointerup:zone,mouseup:zone', 'canceled dragstart');
+    "#, "test").unwrap();
+}
+
+#[test]
 fn pen_pointers_have_their_own_id_capture_and_angles() {
   let (_host, engine) = css_page("<html><body><div id='pad'></div></body></html>");
   engine.eval(r#"
@@ -505,60 +602,6 @@ fn inner_text_selections_and_table_displays_follow_rendering() {
          <div id='s'><p>one   two</p>\n<div>three <b>four</b> five</div>\n<table><tr><td>a</td><td>b</td></tr></table></div>\
          <table id='g' style='display:grid'><tbody style='display:contents'><tr style='display:contents'><td style='display:block'>g</td></tr></tbody></table></body></html>",
     r#"
-#[test]
-fn draggable_elements_drag_inside_the_page() {
-  let (host, engine) = css_page(
-    "<html><body><div id='source' draggable='true'>drag</div><div id='zone'></div><a id='link' href='https://example.com/'>link</a></body></html>",
-  );
-  engine.eval(r#"
-        const [source, zone, link] = ['#source', '#zone', '#link'].map(s => document.querySelector(s));
-        const log = [];
-        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dragstart', 'drag', 'dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
-          document.addEventListener(type, event => {
-            log.push(type + ':' + event.target.id + (event.dataTransfer ? ':' + event.dataTransfer.getData('text/plain') + ':' + event.dataTransfer.dropEffect : ''));
-          }, true);
-        source.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', 'moved'));
-        zone.addEventListener('dragover', event => event.preventDefault());
-        zone.addEventListener('drop', event => event.preventDefault());
-        globalThis.ids = [source._id, zone._id, link._id];
-        globalThis.check = (expected, label) => { const actual = log.splice(0).join(); if (actual !== expected) throw Error(label + ': ' + actual); };
-    "#, "test").unwrap();
-  let ids: Vec<usize> =
-    serde_json::from_str(&engine.eval("JSON.stringify(ids)", "test").unwrap()).unwrap();
-  for (id, bounds) in ids.into_iter().zip([
-    [0., 0., 100., 50.],
-    [0., 50., 100., 50.],
-    [0., 100., 100., 20.],
-  ]) {
-    let store = host.borrow().store.clone();
-    store
-      .borrow_mut()
-      .state(1)
-      .geometry
-      .mirror
-      .insert(id, bounds);
-  }
-  engine.eval(r#"
-        const send = (type, x, y, buttons) => __omappDispatch(type, [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y, button:0, buttons});
-        send('pointerdown', 10, 10, 1);
-        send('pointermove', 12, 12, 1);
-        check('pointerdown:source,mousedown:source,pointermove:source', 'under the threshold');
-        send('pointermove', 10, 30, 1);
-        check('pointermove:source,dragstart:source::none,pointercancel:source,drag:source::none,dragenter:source::copy,dragover:source::copy', 'start');
-        send('pointermove', 10, 60, 1);
-        check('drag:source::none,dragenter:zone::copy,dragleave:source::none,dragover:zone::copy', 'enter the zone');
-        send('pointerup', 10, 60, 0);
-        check('drop:zone:moved:copy,dragend:source::copy', 'drop');
-        send('pointermove', 10, 61, 0);
-        log.length = 0;
-        send('pointerdown', 10, 110, 1);
-        link.addEventListener('dragstart', event => { log.push(event.dataTransfer.getData('text/uri-list')); event.preventDefault(); }, { once: true });
-        send('pointermove', 10, 90, 1);
-        send('pointerup', 10, 90, 0);
-        check('pointerdown:link,mousedown:link,pointermove:zone,dragstart:link:https://example.com/:none,https://example.com/,pointerup:zone,mouseup:zone', 'canceled dragstart');
-    "#, "test").unwrap();
-}
-
         const text = id => document.getElementById(id).innerText;
         check('blocks and white space', () => text('n') === 'one two\n\nthree\n\nfour five');
         check('br at block ends', () => text('br') === 'a\n\nb\n\n\nc\n');
@@ -1745,6 +1788,8 @@ fn message_ports_go_to_workers_and_back() {
         local.port1.postMessage(1);
         same(await new Promise(resolve => moved.onmessage = e => resolve(e.data)), 1, 'structuredClone transfers a port');
         await rejected(() => structuredClone(local.port1), 'DataCloneError');
+        const stream = new ReadableStream({ start(c) { c.enqueue('x'); c.close(); } }), copy = structuredClone(stream, { transfer: [stream] });
+        same([stream.locked, (await copy.getReader().read()).value], [true, 'x'], 'structuredClone transfers a stream');
         const importer = worker(`const url = URL.createObjectURL(new Blob(['self.lib = 40'])); importScripts(url, 'data:text/javascript,self.lib++', 'data:text/javascript,lib++'); postMessage(lib);`);
         same(await reply(importer), 42, 'importScripts');
         "#,
@@ -1758,6 +1803,7 @@ fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
     r#"
         const log = [], sources = [], path = url => { const { pathname, hash } = new URL(url); return pathname + hash; };
         navigation.addEventListener('navigate', e => {
+          sources.push([e.sourceElement?.localName ?? null, e.userInitiated]);
           log.push([e.navigationType, path(e.destination.url), e.canIntercept, e.destination.sameDocument, e.hashChange].join(' '));
           if (e.destination.url.includes('route')) e.intercept({ handler: async () => { log.push('handler ' + location.pathname); await new Promise(resolve => setTimeout(resolve, 5)); } });
           if (e.destination.url.includes('cancel')) e.preventDefault();
@@ -1768,6 +1814,7 @@ fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
         location.assign('#frag');
         const link = document.createElement('a'); link.href = '/route?x=1'; document.body.append(link); link.click();
         same(location.pathname, '/route', 'an intercepted link stays in the page');
+        same(sources, [[null, false], ['a', false]], 'a link is the source of its navigation, and a script click is not from the user');
         await navigation.transition.finished;
         history.pushState({ s: 1 }, '', '/pushed'); history.pushState({}, '', '/cancel');
         same(location.pathname, '/pushed', 'a canceled push');
@@ -1803,7 +1850,6 @@ fn the_fragment_of_a_loaded_page_reveals_its_target() {
   );
 }
 
-          sources.push([e.sourceElement?.localName ?? null, e.userInitiated]);
 #[test]
 fn idle_callbacks_get_the_time_until_the_next_frame() {
   let (.., result) = offscreen_page(
@@ -1814,7 +1860,6 @@ fn idle_callbacks_get_the_time_until_the_next_frame() {
         if (!(quiet > 40 && quiet <= 50)) throw Error('an idle page gets 50 ms: ' + quiet);
         let animating = true; const spin = () => { if (animating) requestAnimationFrame(spin); }; requestAnimationFrame(spin);
         await new Promise(resolve => requestAnimationFrame(resolve));
-        same(sources, [[null, false], ['a', false]], 'a link is the source of its navigation, and a script click is not from the user');
         const [, busy] = await idle();
         animating = false;
         if (!(busy <= 17)) throw Error('an animating page gets the time to the next frame: ' + busy);
@@ -1824,5 +1869,3 @@ fn idle_callbacks_get_the_time_until_the_next_frame() {
   );
   assert_eq!(result, "ok");
 }
-        const stream = new ReadableStream({ start(c) { c.enqueue('x'); c.close(); } }), copy = structuredClone(stream, { transfer: [stream] });
-        same([stream.locked, (await copy.getReader().read()).value], [true, 'x'], 'structuredClone transfers a stream');
