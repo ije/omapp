@@ -266,6 +266,7 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - A calm box that stays skips its prepaint and copies its hit regions from the last prepaint.
 - Paint keeps a chunk for each box: its instances, layers, cursors, listeners, and paint marks. A calm box copies its chunk when the window state around it (clip, offset, opacity, and scale) is the same.
 - A calm box that a scroll moved by whole device pixels shifts: prepaint and paint copy its regions and its chunk to the new place.
+- A box that an offset moved, like a translation, under a mask that stayed shifts too, when it draws all of itself or nothing in the mask before and after the move.
 - Hooks that read state outside the tree keep no chunk: canvases, video, text with a selection, and native controls.
 - The content of a scroll container paints in an interest area around its viewport, so a small scroll needs no new paint of the content.
 - When paint cannot copy a box that prepaint shifted, the frame starts again without shifts.
@@ -289,6 +290,7 @@ Eligible blocks, grid items, and runs of table rows far outside the viewport bec
 
 - The renderer caches text layout, glyphs, images, and intermediate surfaces. Like Chrome, it shapes text by words, so a long list shapes each word one time.
 - It paints boxes in CSS order and uses separate layers for effects. A layer that draws the same in two frames keeps its texture.
+- A layer that only fades its content (opacity, no other effect) keeps the mask around it, so paint culls in it and its boxes copy the chunks that they painted without the layer.
 - Eligible opacity and transform animations use composited layers. On macOS, Core Animation can run these animations without new page frames.
 
 ### Anchor positioning
