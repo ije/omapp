@@ -107,6 +107,26 @@ pub(super) unsafe extern "C" fn call(
     };
     access(binding.role, op)?;
     renderer::count!(HostCalls);
+    // Text layouts and hit tests read what hooks keep from their prepaint, which a layout for a script can leave to
+    // the frame. It runs before any borrow, like `dom.reflow`.
+    if let Role::Renderer(id) = binding.role
+      && UNPAINTED.with_borrow(|pages| pages.contains(&id))
+      && matches!(
+        op,
+        "dom.textRect"
+          | "dom.textIndex"
+          | "dom.caretText"
+          | "dom.innerText"
+          | "dom.userSelect"
+          | "dom.selectionText"
+          | "dom.selection"
+          | "dom.highlights"
+          | "dom.hitTest"
+      )
+      && let Some(reflow) = REFLOW.get()
+    {
+      reflow(id, true);
+    }
     if op == "bridge.dispatch"
       && let Some(result) = bridge_local(&binding, ctx, values)?
     {
@@ -160,26 +180,6 @@ pub(super) unsafe extern "C" fn call(
       let buffers = buffers.unwrap_or_default();
       if let (Role::Renderer(id), Some(op)) = (binding.role, op.strip_prefix("gpu.")) {
         return run(buffers, &mut || gpu(&binding, ctx, id, op, json.as_bytes()));
-      }
-      // Text layouts and hit tests read what hooks keep from their prepaint, which a layout for a script can leave to
-      // the frame.
-      if let Role::Renderer(id) = binding.role
-        && matches!(
-          op,
-          "dom.textRect"
-            | "dom.textIndex"
-            | "dom.caretText"
-            | "dom.innerText"
-            | "dom.userSelect"
-            | "dom.selectionText"
-            | "dom.selection"
-            | "dom.highlights"
-            | "dom.hitTest"
-        )
-        && UNPAINTED.with_borrow(|pages| pages.contains(&id))
-        && let Some(reflow) = REFLOW.get()
-      {
-        reflow(id, true);
       }
       let mut args = Some(serde_json::from_str(&json)?);
       let result = run(buffers, &mut || {
