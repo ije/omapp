@@ -11,7 +11,7 @@ omapp run      # build and start in development
 omapp build    # make the app in dist/
 ```
 
-`package.json` has `"type": "rust"`, `"main": "src/main.rs"` and the preload script. Without a `Cargo.toml`, the CLI makes one in `.apps/cargo` that depends on the `omapp` crate. With your own `Cargo.toml`, `main` must be a binary target of it.
+`package.json` has `"type": "rust"`, `"main": "src/main.rs"` and the preload script. The pages are `index.html`, or the list in `"pages"`, like `["index.html", "settings.html"]`. Without a `Cargo.toml`, the CLI makes one in `.apps/cargo` that depends on the `omapp` crate. With your own `Cargo.toml`, `main` must be a binary target of it.
 
 The `omapp` crate is not on crates.io yet. The `rust` template works only in a CLI built from the omapp source, or with `OMAPP_RUST_SDK` set to the folder of the `omapp` crate. `omapp build` makes a Rust app only for the platform and architecture of the build machine.
 
@@ -136,4 +136,4 @@ global_shortcut::register(app, "CmdOrCtrl+Shift+K", || println!("pressed"))?;
 
 ## Reference
 
-Run `cargo doc -p omapp --open` for the API reference. [examples/rust](../examples/rust) uses a handler, a menu, a dialog and a window event.
+Run `cargo doc -p omapp --open` for the API reference. [examples/rust](../examples/rust) uses handlers and listeners, a menu, a dialog, the clipboard, a modal child window, a tray and a global shortcut.

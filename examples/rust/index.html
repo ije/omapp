@@ -1,10 +1,21 @@
 <!doctype html>
 <title>Rust app</title>
 <h1></h1>
-<p>Choose File > Open to pick files.</p>
+<p>Choose File > Open to pick files, or use the tray icon and Cmd+Shift+Y.</p>
+<p>
+  <input id="text" value="Copied from the page">
+  <button id="copy">Copy</button>
+  <button id="paste">Paste</button>
+  <button id="settings">Settings…</button>
+</p>
 <ul></ul>
 <script type="module">
-  import { greet, onOpened } from './preload.ts'
-  onOpened(paths => document.querySelector('ul').replaceChildren(...paths.map(path => Object.assign(document.createElement('li'), { textContent: path }))))
+  import { greet, onOpened, copy, paste, openSettings } from './preload.ts'
+  const list = document.querySelector('ul'), text = document.querySelector('#text')
+  const add = line => list.append(Object.assign(document.createElement('li'), { textContent: line }))
+  onOpened(add)
+  document.querySelector('#copy').onclick = () => copy(text.value)
+  document.querySelector('#paste').onclick = () => add('Clipboard: ' + paste())
+  document.querySelector('#settings').onclick = () => openSettings()
   document.querySelector('h1').textContent = await greet('from Rust')
 </script>
