@@ -1768,3 +1768,5 @@ fn idle_callbacks_get_the_time_until_the_next_frame() {
   );
   assert_eq!(result, "ok");
 }
+        const stream = new ReadableStream({ start(c) { c.enqueue('x'); c.close(); } }), copy = structuredClone(stream, { transfer: [stream] });
+        same([stream.locked, (await copy.getReader().read()).value], [true, 'x'], 'structuredClone transfers a stream');

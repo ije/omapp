@@ -1199,6 +1199,12 @@
     get highWaterMark() { return this.#hwm; }
     get size() { this.#hwm; return countSize; }
   }
+  // A TransformStream that a transfer made from its two transferred ends.
+  globalThis.__omappTransformOf = (readable, writable) => {
+    const ts = stamp(Object.create(TransformStream.prototype), new TS());
+    ts.readable = slot(readable); ts.writable = slot(writable);
+    return ts.api;
+  };
   globalThis.__omappStreamDisturbed = stream => { const s = slot(stream); return s instanceof RS && s.disturbed; };
   Object.assign(globalThis, { ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
     ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream, WritableStreamDefaultWriter, WritableStreamDefaultController,

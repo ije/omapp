@@ -1,7 +1,8 @@
 'use strict';
 globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, take, jsExecute) => {
   const internal = globalThis.__omappInternal;
-  const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes;
+  const cryptoCodec = globalThis.__omappCryptoCodec, { decode: decodeBytes } = globalThis.__omappBytes, transformOf = globalThis.__omappTransformOf;
+  delete globalThis.__omappTransformOf;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
   delete globalThis.__omappCryptoCodec;
   if (!nativeAccess) delete globalThis.__omappBytes;
@@ -41,10 +42,55 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     };
     return walk(value);
   };
+  // The cross-realm transform streams of the Streams standard: the two ends of a transferred stream talk over a port.
+  const noop = () => {};
+  const post = (port, type, value) => { const message = Object.create(null); message.type = type; message.value = value; port.postMessage(message); };
+  const postOrError = (port, type, value) => { try { post(port, type, value); } catch (error) { post(port, 'error', error); throw error; } };
+  const cloneError = () => new DOMException('A message could not be deserialized', 'DataCloneError');
+  const crossReadable = port => {
+    let controller;
+    const run = fn => { try { fn(); } catch {} };
+    port.onmessage = ({ data }) => {
+      if (data?.type === 'chunk') run(() => controller.enqueue(data.value));
+      else if (data?.type === 'close') { run(() => controller.close()); port.close(); }
+      else if (data?.type === 'error') { controller.error(data.value); port.close(); }
+    };
+    port.onmessageerror = () => { const error = cloneError(); post(port, 'error', error); controller.error(error); port.close(); };
+    return new ReadableStream({
+      start(c) { controller = c; },
+      pull() { post(port, 'pull'); },
+      cancel(reason) { try { postOrError(port, 'error', reason); } finally { port.close(); } },
+    }, { highWaterMark: 0 });
+  };
+  const crossWritable = port => {
+    let controller, backpressure = Promise.withResolvers();
+    const release = () => { backpressure?.resolve(); backpressure = undefined; };
+    port.onmessage = ({ data }) => {
+      if (data?.type === 'pull') release();
+      else if (data?.type === 'error') { controller.error(data.value); release(); }
+    };
+    port.onmessageerror = () => { const error = cloneError(); post(port, 'error', error); controller.error(error); port.close(); };
+    return new WritableStream({
+      start(c) { controller = c; },
+      async write(chunk) {
+        await backpressure?.promise;
+        backpressure = Promise.withResolvers();
+        try { postOrError(port, 'chunk', chunk); } catch (error) { port.close(); throw error; }
+      },
+      close() { post(port, 'close'); port.close(); },
+      abort(reason) { try { postOrError(port, 'error', reason); } finally { port.close(); } },
+    }, { highWaterMark: 1 });
+  };
   // `extend` gives the node of a value that only the context bridge can send, like a function, or undefined.
   // `local` is a clone in this thread: a transferred port goes in `buffers` as it is.
   const graph = (value, buffers, transfer, extend, local) => {
-    const seen = new Map(), nodes = [];
+    const seen = new Map(), nodes = [], piped = [];
+    // A transferred stream goes as a port of a new channel. The ends here pipe into it after the whole value.
+    const pipe = (kind, stream) => {
+      const { port1, port2 } = new MessageChannel();
+      piped.push(kind, stream, port1);
+      return local ? buffers.push(port2) - 1 : port2._wire();
+    };
     const visit = value => {
       const type = typeof value;
       if (type === 'number') return Number.isFinite(value) && !Object.is(value, -0) ? value : { n: Object.is(value, -0) ? '-0' : String(value) };
@@ -81,11 +127,19 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       else if (value instanceof Blob) node = ['blob', value.type, visit(blobBytes(value)), value.name ?? null, value.lastModified ?? null, files.get(value) ?? null];
       else if (globalThis.ImageData && value instanceof ImageData) node = ['pixels', visit(value.data), value.width, value.height];
       else if (globalThis.FileList && value instanceof FileList) node = ['array', Array.from(value, visit)];
+      else if (value instanceof ReadableStream || value instanceof WritableStream || value instanceof TransformStream) {
+        if (!transfer?.includes(value)) uncloneable();
+        node = value instanceof ReadableStream ? ['stream', 'r', pipe('r', value)] : value instanceof WritableStream ? ['stream', 'w', pipe('w', value)] : ['stream', 't', pipe('r', value.readable), pipe('w', value.writable)];
+      }
       else if (Object.prototype.toString.call(value) === '[object Object]') node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
       else uncloneable();
       nodes[id] = node; return { r: id };
     };
     const wire = { value: visit(value), nodes };
+    for (let i = 0; i < piped.length; i += 3) {
+      const stream = piped[i + 1], port = piped[i + 2];
+      if (piped[i] === 'r') stream.pipeTo(crossWritable(port)).catch(noop); else crossReadable(port).pipeTo(stream).catch(noop);
+    }
     if (transfer?.some(item => item instanceof MessagePort)) wire.ports = transfer.filter(item => item instanceof MessagePort).map(visit);
     return wire;
   };
@@ -101,6 +155,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     if (!wire.nodes) return wire.p;
     const created = new Map();
     let received;
+    const portOf = item => typeof item === 'number' ? (received ??= buffers())[item]._moved() : MessagePort._remote(item);
     const visit = value => {
       if (value === null || typeof value !== 'object') return value;
       if (value.u) return undefined;
@@ -134,7 +189,8 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
         case 'wasm': result = (received ??= buffers())[node[1]]; break;
         case 'blob': result = node[3] === null ? new Blob([visit(node[2])], { type: node[1] }) : new File([visit(node[2])], node[3], { type: node[1], lastModified: node[4] }); if (node[5] != null) files.set(result, node[5]); break;
         case 'pixels': result = new ImageData(visit(node[1]), node[2], node[3]); break;
-        case 'port': result = typeof node[1] === 'number' ? (received ??= buffers())[node[1]]._moved() : MessagePort._remote(node[1]); break;
+        case 'port': result = portOf(node[1]); break;
+        case 'stream': result = node[1] === 'r' ? crossReadable(portOf(node[2])) : node[1] === 'w' ? crossWritable(portOf(node[2])) : transformOf(crossReadable(portOf(node[2])), crossWritable(portOf(node[3]))); break;
         default: if (!revive) throw new DOMException('Invalid clone data', 'DataCloneError'); result = revive(node);
       }
       created.set(id, result);
@@ -151,9 +207,11 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   };
   const transfers = options => {
     const values = Array.from(Array.isArray(options) ? options : options?.transfer ?? []);
-    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
+    const stream = v => v instanceof ReadableStream || v instanceof WritableStream || v instanceof TransformStream;
+    if (new Set(values).size !== values.length || values.some(v => !(v instanceof ArrayBuffer) && !(v instanceof MessagePort && !(v instanceof RemotePort)) && !stream(v) && !(globalThis.ImageBitmap && v instanceof ImageBitmap) && !(globalThis.OffscreenCanvas && v instanceof OffscreenCanvas) && !(globalThis.ElementImage && v instanceof ElementImage))) throw new DOMException('Only ArrayBuffer, MessagePort, ImageBitmap, ElementImage and OffscreenCanvas can be transferred', 'DataCloneError');
     if (values.some(v => v instanceof ArrayBuffer && v.detached)) detached();
     if (values.some(v => v._gone || v._remote)) throw new DOMException('A MessagePort was already transferred', 'DataCloneError');
+    if (values.some(v => stream(v) && (v instanceof TransformStream ? v.readable.locked || v.writable.locked || values.includes(v.readable) || values.includes(v.writable) : v.locked))) throw new DOMException('A locked stream cannot be transferred', 'DataCloneError');
     return values;
   };
   // Memory that the sender gives up, and shared memory, go as a number from `take`. The native side copies other
@@ -168,7 +226,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       // A small buffer is cheaper to copy than to move.
       return mode !== 'many' && buffer.byteLength > 16384 && take(buffer) || new Uint8Array(transfer.includes(buffer) ? buffer.transfer() : buffer);
     })];
-    for (const item of transfer) if (item._detach) item._detach(); else if (!item.detached) item.transfer(0);
+    for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return wire;
   };
   // A clone in the same thread keeps shared memory, moves what the transfer list gives and copies other buffers.
@@ -179,10 +237,12 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
   };
   if (!globalThis.structuredClone) globalThis.structuredClone = (value, options) => {
     const transfer = transfers(options), result = clone(value, transfer);
-    for (const item of transfer) if (item._detach) item._detach(); else if (!item.detached) item.transfer(0);
+    for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
     return result;
   };
   globalThis.__omappStorageClone = { encode, decode, clone };
+  // The ports of the last clone, for the `ports` of a message event.
+  internal.__omappClonedPorts = () => portsOf;
   class Endpoint extends EventTarget {
     _listeners = new Map();
     _messageListeners = new Set();
@@ -310,7 +370,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       const target = this._peer;
       if (target._closed) return;
       const transfer = transfers(options), data = clone(value, transfer), ports = portsOf;
-      for (const item of transfer) if (item._detach) item._detach(); else if (!item.detached) item.transfer(0);
+      for (const item of transfer) if (item._detach) item._detach(); else if (item instanceof ArrayBuffer && !item.detached) item.transfer(0);
       target._pending.push(new Queued(data, ports));
       if (target._started) target._deliver();
     }

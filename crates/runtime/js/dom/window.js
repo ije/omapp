@@ -1146,12 +1146,13 @@ internal.__omappLoaded = () => {
 internal.__omappPaintTiming = (name, ago) => internal.__omappTiming('paint', name, performance.now() - ago);
 globalThis.postMessage ??= (message, options, transfer) => {
   const data = structuredClone(message, {
-    transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)
-  });
+      transfer: Array.isArray(options) ? options : (transfer ?? options?.transfer)
+    }),
+    ports = internal.__omappClonedPorts();
   setTimeout(() =>
     dispatch(
       globalThis,
-      trusted(new MessageEvent('message', { data, origin: location.origin, source: globalThis }))
+      trusted(new MessageEvent('message', { data, ports, origin: location.origin, source: globalThis }))
     )
   );
 };
