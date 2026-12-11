@@ -10,8 +10,9 @@ use std::rc::Rc;
 
 // Whether a style changed only in values that a kept box takes in place. Its colors decide no part of its boxes,
 // but the text runs hold the colors of the text, so they come again. A `background` sets the other values of a
-// background, which paint nothing new while they are initial.
-pub(crate) fn recolors(old: &Style, new: &Style) -> bool {
+// background, which paint nothing new while they are initial. With `layout`, also values that lay out only the box
+// and the text in it.
+pub(crate) fn recolors(old: &Style, new: &Style, layout: bool) -> bool {
   cull::differs_only(old, new, |prop| {
     prop.is_custom()
       || matches!(
@@ -24,6 +25,33 @@ pub(crate) fn recolors(old: &Style, new: &Style) -> bool {
           | Prop::BORDER_LEFT_COLOR
           | Prop::TEXT_DECORATION_COLOR
       )
+      || layout
+        && matches!(
+          prop,
+          Prop::FONT_FAMILY
+            | Prop::FONT_SIZE
+            | Prop::FONT_STYLE
+            | Prop::FONT_WEIGHT
+            | Prop::FONT_STRETCH
+            | Prop::FONT_FEATURE_SETTINGS
+            | Prop::FONT_VARIATION_SETTINGS
+            | Prop::FONT_VARIANT_NUMERIC
+            | Prop::LINE_HEIGHT
+            | Prop::LETTER_SPACING
+            | Prop::WORD_SPACING
+            | Prop::TEXT_ALIGN
+            | Prop::TEXT_INDENT
+            | Prop::WIDTH
+            | Prop::HEIGHT
+            | Prop::MIN_WIDTH
+            | Prop::MAX_WIDTH
+            | Prop::MIN_HEIGHT
+            | Prop::MAX_HEIGHT
+            | Prop::PADDING_TOP
+            | Prop::PADDING_RIGHT
+            | Prop::PADDING_BOTTOM
+            | Prop::PADDING_LEFT
+        )
       || [old.get(prop), new.get(prop)].into_iter().all(|value| {
         value.is_none_or(|value| {
           matches!(
@@ -41,6 +69,22 @@ pub(crate) fn recolors(old: &Style, new: &Style) -> bool {
         })
       })
   })
+}
+
+// A box that a new layout of its own leaves the build of the boxes around as it was: a block, or an item of a flex or
+// grid box, so no line of its parent holds it.
+pub(crate) fn fits_relaid(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
+  let style = &styles.values[id];
+  let item = (doc.nodes[id].parent).is_some_and(|parent| {
+    (styles.values[parent].display()).is_some_and(|value| value.is_flex() || value.is_grid())
+  });
+  style::role(styles, id) == 0
+    && fits(doc, styles, id)
+    && match style.display() {
+      Some(Display::Block | Display::Flex | Display::Grid | Display::FlowRoot) => true,
+      Some(Display::None | Display::TableCell) => false,
+      _ => item,
+    }
 }
 
 // A box whose colors are fields of its own box: no layer, scroll bar, outline, shadow, image or pseudo-element

@@ -28,7 +28,7 @@ use self::paragraph::paragraph;
 use self::props::natural_box;
 use self::props::{new_box, props};
 use self::pseudos::pseudo_elements;
-pub(crate) use self::recolor::{fits, recolor, recolors};
+pub(crate) use self::recolor::{fits, fits_relaid, recolor, recolors};
 use self::replaced::{natural_measure, replaced};
 use self::svg::svg_box;
 use self::turn::{turn, turn_corners, turn_style};

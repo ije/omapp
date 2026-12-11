@@ -473,12 +473,32 @@ pub(super) fn detect(
       && old.is_some_and(|old| {
         old.pseudos.is_none()
           && pseudos.is_none()
-          && crate::render::element::create::recolors(&old.style, style)
+          && crate::render::element::create::recolors(&old.style, style, false)
       })
       && (node.tag == "#text" || crate::render::element::create::fits(cx.doc, styles, id));
-    let repainted = (placing || recolors)
+    // A box whose style changed only in values of its own layout builds in place too, and layout places the boxes
+    // around it again. A text takes them with its box.
+    let relaid = restyled
+      && resized
+      && !text_item
+      && old.is_some_and(|old| {
+        old.shape == shape
+          && old.pseudos.is_none()
+          && pseudos.is_none()
+          && crate::render::element::create::recolors(&old.style, style, true)
+      })
+      && (node.tag == "#text"
+        || !culled(id) && crate::render::element::create::fits_relaid(cx.doc, styles, id))
+      // Warning: a scroll box around keeps the range and offset of its last build.
+      && std::iter::successors(node.parent, |&at| cx.doc.nodes[at].parent)
+        .take_while(|&at| !matches!(cx.doc.nodes[at].tag.as_str(), "body" | "html"))
+        .all(|at| {
+          (styles.values[at].overflow().into_iter())
+            .all(|axis| axis.is_none_or(|value| value == Overflow::Visible))
+        });
+    let repainted = (placing || recolors || relaid)
       && (restyled || text_item)
-      && !resized
+      && (!resized || relaid)
       && old.is_some_and(|old| {
         old.attrs == attrs
           && old.out == out
@@ -493,7 +513,7 @@ pub(super) fn detect(
           &mut dom.layout.measurements.texts,
           &dom.geometry.mirror,
           cx.tree,
-          cx.near.filter(|_| !recolors),
+          cx.near.filter(|_| !recolors && !relaid),
           id,
         )
         .is_ok();
@@ -506,7 +526,8 @@ pub(super) fn detect(
     }
     framed |= repainted && (flags | marks) & (cull::READS_LAST_FRAME | cull::READS_AROUND) != 0;
     let mut relisted = false;
-    if own && !repainted || old.is_some_and(|old| old.out != out || old.kids != kids) {
+    let relaid = relaid && repainted && node.tag != "#text";
+    if own && !repainted || relaid || old.is_some_and(|old| old.out != out || old.kids != kids) {
       relisted = old.is_none_or(|old| old.list != list);
       let geometry = old
         .filter(|old| !resized && !relisted && moved <= old.geometry)
@@ -524,7 +545,7 @@ pub(super) fn detect(
         kids,
         out,
         revision: old
-          .filter(|_| text_item && repainted)
+          .filter(|_| text_item && repainted || relaid)
           .map_or(dom.layout.layout_revision, |old| old.revision),
         geometry: geometry.unwrap_or(dom.layout.layout_revision),
         shell: old

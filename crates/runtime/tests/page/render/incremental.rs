@@ -883,6 +883,66 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn boxes_with_a_new_layout_of_their_own_build_in_place_and_lay_out_like_a_fresh_load() {
+  // The first ids change only values of their own layout, so the boxes around stay kept and layout places them again.
+  // The `f-` ids change values that the boxes around read, or that set flags of the box, so the boxes around them
+  // build again.
+  let page = |on: &str| {
+    format!(
+      r#"<body style="margin:0;font:14px/18px Helvetica"><style>
+        .row {{ display: grid; grid-template-columns: 30px auto 1fr; gap: 4px; }}
+        .flow {{ width: 200px; }}
+        .on .num {{ font-weight: 700; padding: 2px 6px; }}
+        .on .tall {{ font-size: 20px; padding-top: 6px; }}
+        .on .sized {{ height: 40px; }}
+        .on .wide {{ width: 120px; }}
+        .on .inline {{ font-weight: 700; }}
+        .on .moved {{ margin-top: 10px; }}
+        .on .shown {{ display: flex; }}
+        </style><div class="w {on}" id="app">
+        <div class="row" id="row"><span class="num" id="num">1</span><span id="name">name</span><span>end</span></div>
+        <div class="flow" id="flow"><div class="tall" id="tall">tall</div><div class="wide" id="wide">wide</div><div id="after">after</div></div>
+        <p id="para">Some <span class="inline" id="f-inline">bold</span> text</p>
+        <div id="box"><div class="sized" id="f-sized">sized</div><div class="moved" id="f-moved">moved</div><div class="shown" id="f-shown">shown</div></div>
+        </div></body>"#
+    )
+  };
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}{RECTS}
+        for (const [from, to] of [['off', 'on'], ['on', 'off']]) {{
+          await load(from + '.html');
+          await step(to, () => run(`document.getElementById('app').classList.toggle('on')`));
+          const changed = await rects();
+          await load(to + '.html');
+          if (changed !== await rects()) fail('the boxes lay out otherwise than a fresh load in ' + to + ': ' + changed);
+        }}
+        console.log('SAME');
+        "#
+    ),
+    &[("off.html", &page("off")), ("on.html", &page("on"))],
+  );
+  assert!(text.contains("SAME"), "{text}");
+  // Only debug builds name the boxes they build.
+  for step in ["on", "off"].into_iter().filter(|_| cfg!(debug_assertions)) {
+    let built = built(&text, step);
+    for id in ["num", "tall", "wide"] {
+      assert!(
+        built.contains(&id),
+        "{step}: {id} builds in place: {built:?}"
+      );
+    }
+    for id in ["row", "flow", "name", "after"] {
+      assert!(!built.contains(&id), "{step}: {id} stays kept: {built:?}");
+    }
+    for id in ["para", "box", "app"] {
+      assert!(built.contains(&id), "{step}: {id} builds again: {built:?}");
+    }
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_boxes_in_positioned_boxes_draw_each_frame() {
   let page = r#"<style>
         body { margin: 0; }
@@ -953,14 +1013,11 @@ fn positioned_boxes_build_in_place_on_each_frame() {
     .filter(|line| line.starts_with("BAR "))
     .collect();
   assert_eq!(bars.len(), 12, "{text}");
-  // After the first build, the bars build again in place and the card around them stays. Only debug builds
-  // name the boxes they build.
+  // After the first build, the bar with a new height builds again in place, and the boxes around it stay. Only
+  // debug builds name the boxes they build.
   for index in (1..12).filter(|_| cfg!(debug_assertions)) {
     let built = built(&text, &format!("bar{index}"));
-    assert!(
-      built.contains(&"bars") && !built.contains(&"card"),
-      "step {index} builds {built:?}"
-    );
+    assert!(built == ["a"], "step {index} builds {built:?}");
   }
   for line in bars {
     // Bitmaps are BGRA.
