@@ -398,7 +398,7 @@ pub(super) fn update(
             let (Some(old), Some(new)) = (computed.values.get(id), styles.values.get(id)) else {
               return computed.values.get(id).is_none();
             };
-            if none(old) != none(new) || skips(id, old) != skips(id, new) {
+            if !Rc::ptr_eq(old, new) && (none(old) != none(new) || skips(id, old) != skips(id, new)) {
               styled.push(id);
             }
             true
@@ -560,14 +560,37 @@ pub(super) fn forget(
     .retain(|key, _| dom.rasters.masks.contains_key(key));
   let hidden: rustc_hash::FxHashSet<usize> =
     flips.into_iter().filter(|&id| !cx.shown(id)).collect();
-  for &id in &hidden {
-    cx.view.svgs.borrow_mut().remove(&id);
-    cx.view.kept.borrow_mut().remove(&id);
-    cx.view.patches.borrow_mut().remove(&id);
-    cx.view.outs.borrow_mut().remove(&id);
-    cx.view.fields.borrow_mut().remove(&id);
-    dom.layout.containers.remove(&id);
-    dom.layout.blocks.remove(&id);
+  {
+    let view = cx.view;
+    let (mut svgs, mut kept, mut patches, mut outs, mut fields) = (
+      view.svgs.borrow_mut(),
+      view.kept.borrow_mut(),
+      view.patches.borrow_mut(),
+      view.outs.borrow_mut(),
+      view.fields.borrow_mut(),
+    );
+    let layout = &mut dom.layout;
+    for &id in &hidden {
+      kept.remove(&id);
+      if !svgs.is_empty() {
+        svgs.remove(&id);
+      }
+      if !patches.is_empty() {
+        patches.remove(&id);
+      }
+      if !outs.is_empty() {
+        outs.remove(&id);
+      }
+      if !fields.is_empty() {
+        fields.remove(&id);
+      }
+      if !layout.containers.is_empty() {
+        layout.containers.remove(&id);
+      }
+      if !layout.blocks.is_empty() {
+        layout.blocks.remove(&id);
+      }
+    }
   }
   if !hidden.is_empty() {
     cx.view
