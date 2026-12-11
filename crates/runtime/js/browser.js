@@ -48,10 +48,6 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     getLastWebPreferences() { return { ...safe, javascript: true }; }
     getMediaSourceId() { return `web-contents-media-stream://${process.pid}:${this.id}`; }
     getOrCreateDevToolsTargetId() { return String(this.id); }
-    canGoToOffset(offset) { return this.navigationHistory.canGoToOffset(offset); }
-    goToIndex(index) { this.navigationHistory.goToIndex(index); }
-    goToOffset(offset) { this.navigationHistory.goToOffset(offset); }
-    clearHistory() { this.navigationHistory.clear(); }
     sendToFrame(frameId, channel, ...args) { if ((Array.isArray(frameId) ? frameId[1] : frameId) === this.mainFrame.routingId) this.send(channel, ...args); }
     scrollToTop() { this.executeJavaScript('scrollTo(scrollX, 0)').catch(() => {}); }
     scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, document.documentElement.scrollHeight)').catch(() => {}); }
@@ -136,7 +132,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     }
     #frame;
     get focusedFrame() { return this.mainFrame; }
-    get navigationHistory() { const contents = this; return { canGoBack: () => contents.canGoBack(), canGoForward: () => contents.canGoForward(), goBack: () => contents.goBack(), goForward: () => contents.goForward(), canGoToOffset: () => false, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }], removeEntryAtIndex: () => false, restore: () => Promise.reject(new Error('navigationHistory.restore() is not supported in a WebContentsView')) }; }
+    get navigationHistory() { const contents = this; return { canGoBack: () => contents.#back, canGoForward: () => contents.#forward, goBack() { call('browser.command', contents.id, 'back', null); }, goForward() { call('browser.command', contents.id, 'forward', null); }, canGoToOffset: () => false, goToOffset() {}, goToIndex() {}, clear() {}, getActiveIndex: () => 0, length: () => 1, getEntryAtIndex: () => ({ url: contents.getURL(), title: contents.getTitle() }), getAllEntries: () => [{ url: contents.getURL(), title: contents.getTitle() }], removeEntryAtIndex: () => false, restore: () => Promise.reject(new Error('navigationHistory.restore() is not supported in a WebContentsView')) }; }
     get debugger() { return this.#debugger ??= new Debugger(this); }
     #debugger;
     hostWebContents = null;
@@ -158,10 +154,6 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     getURL() { return this.#url; }
     getTitle() { return this.#title; }
     isLoading() { return this.#loading; }
-    canGoBack() { return this.#back; }
-    canGoForward() { return this.#forward; }
-    goBack() { call('browser.command', this.id, 'back', null); }
-    goForward() { call('browser.command', this.id, 'forward', null); }
     reload() { call('browser.command', this.id, 'reload', null); }
     stop() { call('browser.command', this.id, 'stop', null); }
     focus() { call('browser.command', this.id, 'focus', null); }
@@ -224,7 +216,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       else if (event.type === 'message' && (event.data?.kind === 'console' || event.data?.kind === 'error')) {
         const level = event.data.kind === 'error' ? 'error' : { log: 'info', info: 'info', warn: 'warning', error: 'error', debug: 'debug' }[event.data.level] ?? 'info';
         const message = event.data.kind === 'error' ? String(event.data.message ?? '') : (event.data.args ?? []).join(' '), line = event.data.line ?? 0, source = event.data.source ?? event.url ?? '';
-        this.emit('console-message', eventOf({ level, message, lineNumber: line, sourceId: source }), ['debug', 'info', 'warning', 'error'].indexOf(level), message, line, source);
+        this.emit('console-message', eventOf({ level, message, lineNumber: line, sourceId: source }));
       }
       else if (event.type === 'message') {
         // macOS gives the trusted frame of the sender. Elsewhere the page controls it, so the frame is unknown.

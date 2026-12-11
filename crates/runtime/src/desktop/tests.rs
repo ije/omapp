@@ -1501,7 +1501,7 @@ fn navigation_history_follows_documents_and_page_entries() {
   let desktop = app(code, &[], std::path::PathBuf::new());
   desktop.commands();
   let eval = |script: &str| desktop.js().eval(script, "test").unwrap();
-  let state = "JSON.stringify([h.getActiveIndex(), h.length(), wc.canGoBack(), wc.canGoForward(), h.getAllEntries().map(entry => entry.url + ' ' + entry.title)])";
+  let state = "JSON.stringify([h.getActiveIndex(), h.length(), h.canGoBack(), h.canGoForward(), h.getAllEntries().map(entry => entry.url + ' ' + entry.title)])";
   eval(
     "wc._event('committed', {url: 'file:///a.html'}); wc._event('title', 'A'); wc._event('committed', {url: 'file:///b.html'}); wc._event('in-page', {url: 'file:///b.html#x', index: 1, length: 2}); wc._event('in-page', {url: 'file:///b.html#y', index: 2, length: 3})",
   );
@@ -1510,7 +1510,7 @@ fn navigation_history_follows_documents_and_page_entries() {
     r#"[3,4,true,false,["file:///a.html A","file:///b.html ","file:///b.html#x ","file:///b.html#y "]]"#
   );
   eval(
-    "wc.goBack(); wc._event('in-page', {url: 'file:///b.html#x', index: 1, length: 3}); wc.goToIndex(0)",
+    "h.goBack(); wc._event('in-page', {url: 'file:///b.html#x', index: 1, length: 3}); h.goToIndex(0)",
   );
   assert_eq!(
     eval(state),
@@ -1543,16 +1543,17 @@ fn app_proxy_gpu_and_sandbox_follow_electron() {
 }
 
 #[test]
-fn protocol_callbacks_sessions_notifications_and_menus_follow_electron() {
+fn protocol_handlers_sessions_notifications_and_menus_follow_electron() {
   let code = r#"__omapp.app.whenReady().then(async () => {
     const { protocol, net, session, Notification, Menu, MenuItem } = __omapp, s = session.defaultSession, result = [];
-    result.push(protocol.registerStringProtocol('text', (request, callback) => callback({ data: request.url, mimeType: 'text/plain' })), protocol.registerStringProtocol('text', () => {}), protocol.isProtocolRegistered('text'));
-    protocol.registerBufferProtocol('bytes', (request, callback) => callback(Buffer.from('bytes')));
-    protocol.registerHttpProtocol('broken', (request, callback) => callback({ error: -6 }));
-    protocol.interceptStringProtocol('https', (request, callback) => callback('intercepted'));
-    for (const url of ['text://a/b', 'bytes://c', 'https://example.com']) { const response = await net.fetch(url); result.push(response.headers.get('content-type'), await response.text()); }
-    result.push(await net.fetch('broken://x').then(() => 'loaded', error => error.message));
-    result.push(protocol.uninterceptProtocol('https'), protocol.isProtocolIntercepted('https'), protocol.unregisterProtocol('text'), protocol.unregisterProtocol('text'));
+    protocol.handle('text', request => new Response(request.url, { headers: { 'content-type': 'text/plain' } }));
+    protocol.handle('https', () => new Response('handled'));
+    let twice; try { protocol.handle('TEXT', () => {}); } catch (error) { twice = error.message; }
+    result.push(twice, protocol.isProtocolHandled('text'));
+    for (const url of ['text://a/b', 'https://example.com']) { const response = await net.fetch(url); result.push(response.headers.get('content-type'), await response.text()); }
+    protocol.unhandle('https'); protocol.unhandle('text');
+    let gone; try { protocol.unhandle('text'); } catch (error) { gone = error.message; }
+    result.push(protocol.isProtocolHandled('https'), gone, typeof protocol.registerFileProtocol);
     const notification = new Notification({ title: 'Title', id: 'one' });
     notification.body = 'Body';
     result.push(notification.id, notification.body, notification.subtitle, notification.hasReply, (await Notification.getHistory()).length);
@@ -1568,7 +1569,7 @@ fn protocol_callbacks_sessions_notifications_and_menus_follow_electron() {
   }
   assert_eq!(
     desktop.js().eval("result", "test").unwrap(),
-    r#"[true,false,true,"text/plain","text://a/b",null,"bytes","text/plain;charset=UTF-8","intercepted","Failed to load broken://x: -6",true,false,true,false,"one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported"]"#
+    r#"["Failed to register protocol: text",true,"text/plain","text://a/b","text/plain;charset=UTF-8","handled",false,"Failed to unregister protocol: text","undefined","one","Body","",false,0,2,1,"CommandOrControl+C",null,"Session preload scripts are not supported. Use webPreferences.preload or a <script type=\"preload\">",0,false,false,"Extensions are not supported"]"#
   );
 }
 

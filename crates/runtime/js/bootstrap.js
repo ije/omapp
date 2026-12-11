@@ -901,10 +901,6 @@
         },
       };
     }
-    canGoBack() { return this.navigationHistory.canGoBack(); }
-    canGoForward() { return this.navigationHistory.canGoForward(); }
-    goBack() { this.navigationHistory.goBack(); }
-    goForward() { this.navigationHistory.goForward(); }
     get opener() { const id = states.get(windows.get(pages.get(this).win))?.opener; return windows.get(id)?.webContents.mainFrame ?? null; }
     getOwnerBrowserWindow() { return BrowserWindow.fromWebContents(this); }
     getLastWebPreferences() { return { ...states.get(windows.get(this.#page().win)).preferences }; }

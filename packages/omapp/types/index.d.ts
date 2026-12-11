@@ -666,7 +666,7 @@ export interface WebContentsEvents {
   'page-favicon-updated': [event: Event, favicons: string[]]
   /** A `BrowserWindow` page gets the new window, a `WebContentsView` page its web contents. */
   'did-create-window': [window: BrowserWindow | WebContentsViewWebContents, details: HandlerDetails]
-  'console-message': [event: Event<{ level: 'info' | 'warning' | 'error' | 'debug'; message: string; lineNumber: number; sourceId: string }>, level: number, message: string, line: number, sourceId: string]
+  'console-message': [event: Event<{ level: 'info' | 'warning' | 'error' | 'debug'; message: string; lineNumber: number; sourceId: string }>]
   'ipc-message': [event: Event, channel: string, ...args: any[]]
   'ipc-message-sync': [event: Event, channel: string, ...args: any[]]
   'found-in-page': [event: Event, result: { requestId: number; activeMatchOrdinal: number; matches: number; selectionArea: Rectangle; finalUpdate: boolean }]
@@ -851,14 +851,6 @@ export interface WebContents extends EventEmitter<WebContentsEvents> {
   readonly opener: WebFrameMain | null
   getOwnerBrowserWindow(): BrowserWindow | null
   getLastWebPreferences(): WebPreferences
-  canGoBack(): boolean
-  canGoForward(): boolean
-  canGoToOffset(offset: number): boolean
-  goBack(): void
-  goForward(): void
-  goToIndex(index: number): void
-  goToOffset(offset: number): void
-  clearHistory(): void
   /** Sends to the main frame only. */
   sendToFrame(frameId: number | [number, number], channel: string, ...args: any[]): void
   scrollToTop(): void
@@ -1114,8 +1106,6 @@ export declare const session: {
   fromPath(path: string, options?: { cache?: boolean }): Session
 }
 
-export interface ProtocolRequest { url: string; method: string; referrer: string; headers: Record<string, string> }
-export interface ProtocolResponse { data?: string | Buffer | Readable | null; path?: string; url?: string; method?: string; statusCode?: number; mimeType?: string; charset?: string; headers?: Record<string, string>; error?: number }
 
 export interface Protocol {
   registerSchemesAsPrivileged(customSchemes: { scheme: string; privileges?: Record<string, boolean> }[]): void
@@ -1124,21 +1114,6 @@ export interface Protocol {
   unhandle(scheme: string): void
   isProtocolHandled(scheme: string): boolean
   getStandardSchemes(): string[]
-  // The deprecated callback forms, with the same limits as `handle()`. `intercept*` handlers come before `handle()` handlers.
-  registerStringProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
-  registerBufferProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Buffer | ProtocolResponse) => void) => void): boolean
-  registerFileProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
-  registerHttpProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: ProtocolResponse) => void) => void): boolean
-  registerStreamProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Readable | ProtocolResponse) => void) => void): boolean
-  unregisterProtocol(scheme: string): boolean
-  isProtocolRegistered(scheme: string): boolean
-  interceptStringProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
-  interceptBufferProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Buffer | ProtocolResponse) => void) => void): boolean
-  interceptFileProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: string | ProtocolResponse) => void) => void): boolean
-  interceptHttpProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: ProtocolResponse) => void) => void): boolean
-  interceptStreamProtocol(scheme: string, handler: (request: ProtocolRequest, callback: (response: Readable | ProtocolResponse) => void) => void): boolean
-  uninterceptProtocol(scheme: string): boolean
-  isProtocolIntercepted(scheme: string): boolean
 }
 
 export declare const protocol: Protocol

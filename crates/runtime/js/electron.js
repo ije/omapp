@@ -49,41 +49,16 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     },
   });
 
-  const handlers = new Map(), intercepts = new Map(), standard = [];
-  // The callback handlers of the deprecated `register*Protocol()` and `intercept*Protocol()`, as `handle()` handlers.
-  const adapt = (kind, handler) => request => new Promise((resolve, reject) => {
-    const callback = async result => {
-      try {
-        if (typeof result === 'number' || result?.error !== undefined) throw new Error(`Failed to load ${request.url}: ${result?.error ?? result}`);
-        const options = result !== null && typeof result === 'object' && !ArrayBuffer.isView(result) && typeof result.pipe !== 'function' ? result : { [kind === 'file' ? 'path' : kind === 'http' ? 'url' : 'data']: result };
-        if (kind === 'http' || kind === 'any' && options.url) return resolve(await fetch(options.url, { method: options.method ?? request.method }));
-        let data = kind === 'file' || kind === 'any' && options.path ? __omapp.fs.readFileSync(String(options.path)) : options.data;
-        if (typeof data?.pipe === 'function') { const chunks = []; for await (const chunk of data) chunks.push(Buffer.from(chunk)); data = Buffer.concat(chunks); }
-        const headers = new Headers(options.headers ?? {});
-        if (options.mimeType && !headers.has('content-type')) headers.set('content-type', options.mimeType + (options.charset ? `; charset=${options.charset}` : ''));
-        resolve(new Response(data ?? null, { status: options.statusCode ?? 200, headers }));
-      } catch (error) { reject(error); }
-    };
-    handler({ url: request.url, method: request.method, referrer: request.referrer, headers: Object.fromEntries(request.headers) }, callback);
-  });
+  const handlers = new Map(), standard = [];
   const key = scheme => String(scheme).toLowerCase();
-  const register = (map, kind) => (scheme, handler) => { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); if (map.has(key(scheme))) return false; map.set(key(scheme), adapt(kind, handler)); return true; };
   const protocol = Object.freeze({
     registerSchemesAsPrivileged(schemes) { if (ready()) throw new Error('protocol.registerSchemesAsPrivileged should be called before app is ready'); for (const { scheme, privileges } of schemes) { if (typeof scheme !== 'string') throw new TypeError('Expected a scheme'); if (privileges?.standard) standard.push(scheme); } },
     getStandardSchemes: () => [...standard],
     handle(scheme, handler) { if (typeof handler !== 'function') throw new TypeError('Expected a handler'); scheme = key(scheme); if (handlers.has(scheme)) throw new Error(`Failed to register protocol: ${scheme}`); handlers.set(scheme, handler); },
     unhandle(scheme) { if (!handlers.delete(key(scheme))) throw new Error(`Failed to unregister protocol: ${scheme}`); },
     isProtocolHandled: scheme => handlers.has(key(scheme)),
-    ...Object.fromEntries(['String', 'Buffer', 'File', 'Http', 'Stream', ''].flatMap(name => [
-      [`register${name}Protocol`, register(handlers, name.toLowerCase() || 'any')],
-      [`intercept${name}Protocol`, register(intercepts, name.toLowerCase() || 'any')],
-    ])),
-    unregisterProtocol: scheme => handlers.delete(key(scheme)),
-    isProtocolRegistered: scheme => handlers.has(key(scheme)),
-    uninterceptProtocol: scheme => intercepts.delete(key(scheme)),
-    isProtocolIntercepted: scheme => intercepts.has(key(scheme)),
   });
-  const handled = input => { const url = typeof input === 'string' ? input : input?.url ?? String(input), scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase(); return scheme ? intercepts.get(scheme) ?? handlers.get(scheme) : undefined; };
+  const handled = input => { const url = typeof input === 'string' ? input : input?.url ?? String(input), scheme = /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase(); return scheme ? handlers.get(scheme) : undefined; };
 
   const autoUpdater = Object.assign(new EventEmitter(), {
     getFeedURL: () => '', setFeedURL() {}, quitAndInstall() {},
