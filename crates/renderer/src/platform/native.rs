@@ -22,6 +22,8 @@ struct Handlers {
   open_urls: Slot<dyn FnMut(Vec<String>)>,
   pending_urls: Vec<String>,
   quit: Slot<dyn FnOnce()>,
+  #[cfg(target_os = "macos")]
+  dock_menu: Slot<dyn FnMut() -> *mut std::ffi::c_void>,
 }
 
 thread_local! { static HANDLERS: RefCell<Handlers> = RefCell::default(); }
@@ -102,6 +104,17 @@ pub fn on_open_urls(mut f: impl FnMut(Vec<String>) + 'static) {
 
 pub fn on_quit(f: impl FnOnce() + 'static) {
   HANDLERS.with_borrow_mut(|handlers| handlers.quit = Some(Box::new(f)));
+}
+
+/// Gives the `NSMenu` of the Dock icon, or null for none. The menu must live until the next call.
+#[cfg(target_os = "macos")]
+pub fn on_dock_menu(f: impl FnMut() -> *mut std::ffi::c_void + 'static) {
+  HANDLERS.with_borrow_mut(|handlers| handlers.dock_menu = Some(Box::new(f)));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn dock_menu() -> *mut std::ffi::c_void {
+  call(|handlers| &mut handlers.dock_menu, |handler| handler()).unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(target_os = "macos")]

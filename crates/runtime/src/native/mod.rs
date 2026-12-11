@@ -28,6 +28,7 @@ unsafe extern "C" {
   fn omapp_theme_state() -> u32;
   fn omapp_date_patterns() -> *mut c_char;
   fn omapp_theme_observe(wake: extern "C" fn());
+  fn omapp_dock_menu() -> *mut std::ffi::c_void;
   fn omapp_native_image(
     arguments: *const c_char,
     bytes: *const u8,
@@ -99,6 +100,13 @@ pub(crate) fn observe() {
   }
   let _ = WAKER.set(crate::jsc::Waker::current());
   unsafe { omapp_theme_observe(wake) };
+}
+
+// The menu that `app.dock.setMenu()` set last, or null.
+#[cfg(target_os = "macos")]
+pub(crate) fn dock_menu() -> *mut std::ffi::c_void {
+  // SAFETY: a read of a pointer that the native code keeps, on main.
+  unsafe { omapp_dock_menu() }
 }
 
 fn validate_menu(template: &Value) -> Result<()> {
@@ -268,7 +276,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
         "Invalid application instance request"
       );
     }
-    "menu.set" => {
+    "menu.set" | "app.dockMenu" => {
       if !arguments.is_null() {
         validate_menu(arguments)?;
       }

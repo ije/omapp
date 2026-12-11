@@ -7,6 +7,7 @@
 char *omapp_native_call(const char *,const char *);
 void omapp_native_free(char *);
 void omapp_theme_observe(void (*)(void));
+void *omapp_dock_menu(void);
 static int themeWakes;
 static void themeWake(void) { themeWakes++; }
 static BOOL preferenceEnabled;
@@ -164,6 +165,14 @@ int main(int argc, const char *argv[]) {
         if (NSApp.mainMenu.numberOfItems != 1 || ![[NSApp.mainMenu itemAtIndex:0].title isEqual:@"Custom"]) return 18;
         native("menu.set", "null");
         if (NSApp.mainMenu) return 19;
+        native("poll", "null");
+        native("app.dockMenu", "[{\"label\":\"New Window\",\"click\":7}]");
+        NSMenu *dock = (__bridge NSMenu *)omapp_dock_menu();
+        if (dock.numberOfItems != 1 || ![[dock itemAtIndex:0].title isEqual:@"New Window"]) return 42;
+        [dock performActionForItemAtIndex:0];
+        if (![native("poll", "null") filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"type == 'menu' AND id == 7"]].count) return 43;
+        native("app.dockMenu", "null");
+        if (omapp_dock_menu()) return 44;
         native("menu.set", "[{\"label\":\"Keys\",\"submenu\":[{\"label\":\"Home\",\"accelerator\":\"Meta+Home\"},{\"label\":\"F13\",\"accelerator\":\"F13\"},{\"label\":\"Plus\",\"accelerator\":\"CmdOrCtrl+Plus\"},{\"label\":\"Slash\",\"accelerator\":\"Cmd+\\\\\"},{\"label\":\"Media\",\"accelerator\":\"MediaPlayPause\"},{\"label\":\"Zoom\",\"role\":\"zoomin\"},{\"label\":\"A\",\"type\":\"radio\",\"checked\":true,\"click\":1},{\"label\":\"B\",\"type\":\"radio\",\"click\":2}]}]");
         NSMenu *keys = [NSApp.mainMenu itemAtIndex:0].submenu;
         unichar home = NSHomeFunctionKey, f13 = NSF13FunctionKey;

@@ -540,8 +540,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         show: async () => { native('app.activationPolicy', 'regular'); },
         isVisible: () => native('app.activationPolicy') === 'regular',
         setIcon: image => native('app.icon', icon(image)),
-        // The Dock menu is kept but not shown.
-        setMenu: menu => { if (!(menu instanceof Menu)) throw new TypeError('Expected a Menu'); dockMenu = menu; },
+        setMenu: menu => { if (!(menu instanceof Menu)) throw new TypeError('Expected a Menu'); dockItems = new Map(); native('app.dockMenu', serialize(menu, dockItems)); dockMenu = menu; },
         getMenu: () => dockMenu,
       }),
     });
@@ -749,7 +748,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     static sendActionToFirstResponder(action) { if (__platformAvailable('Menu.sendActionToFirstResponder')) native('menu.action', String(action)); }
     static setHighlightColors() {}
   }
-  let applicationItems = new Map();
+  let applicationItems = new Map(), dockItems = new Map();
   const popups = new Map();
   // Windows and Linux have no menu bar, so the accelerators of the application menu match the key input of windows.
   const keyNames = { return: 'enter', esc: 'escape', plus: '+', space: 'space', numadd: '+', numsub: '-', nummult: '*', numdiv: '/', numdec: '.' };
@@ -941,12 +940,12 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   });
   for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays'); return EventEmitter.prototype[method].apply(this, args); };
   const poll = () => {
-    if (!menuActive && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !notices.size && !observeTheme && !observePower && !observeApp && !displays) return;
+    if (!menuActive && !dockItems.size && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !notices.size && !observeTheme && !observePower && !observeApp && !displays) return;
     each(native('poll'), event => {
       if (event.type === 'reply') { replies.get(event.id)?.(event.value); replies.delete(event.id); }
       else if (event.type === 'shortcut') { for (const item of shortcuts.values()) if (item.id === event.id) item.callback(); }
       else if (event.type === 'menu') {
-        let item = applicationItems.get(event.id);
+        let item = applicationItems.get(event.id) ?? dockItems.get(event.id);
         if (!item) for (const popup of popups.values()) if ((item = popup.items.get(event.id))) break;
         if (!item) for (const { menus } of trays.values()) {
           for (const items of menus.values()) if ((item = items.get(event.id))) break;

@@ -99,6 +99,11 @@ define_class!(
             true
         }
 
+        #[unsafe(method(applicationDockMenu:))]
+        fn dock_menu(&self, _: &AnyObject) -> *mut AnyObject {
+            crate::native::dock_menu().cast()
+        }
+
         #[unsafe(method(applicationShouldTerminate:))]
         fn may_quit(&self, _: &AnyObject) -> NSApplicationTerminateReply {
             match crate::native::should_quit() {

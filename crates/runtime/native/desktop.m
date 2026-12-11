@@ -410,6 +410,10 @@ static NSImage *OmappIcon(NSString *path, CGFloat maxHeight) {
     return image;
 }
 
+// The app delegate of the renderer asks for it in `applicationDockMenu:`.
+static NSMenu *OmappDockMenu;
+void *omapp_dock_menu(void) { return (__bridge void *)OmappDockMenu; }
+
 static NSMenu *OmappMenu(NSArray *template) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     menu.autoenablesItems = NO;
@@ -685,6 +689,7 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         result = @(assertion);
     } else if ([op isEqualToString:@"power.unblock"]) IOPMAssertionRelease([args unsignedIntValue]);
     else if ([op isEqualToString:@"menu.set"]) NSApp.mainMenu = args == [NSNull null] ? nil : OmappMenu(args);
+    else if ([op isEqualToString:@"app.dockMenu"]) OmappDockMenu = args == [NSNull null] ? nil : OmappMenu(args);
     else if ([op isEqualToString:@"menu.popup"]) {
         NSMenu *menu = OmappMenu(args[@"template"]);
         NSView *view = NSApp.keyWindow.contentView;

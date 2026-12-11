@@ -99,7 +99,7 @@ const OPERATIONS: &[Group] = operations! {
     "cancelBounce" => "app.cancelAttention", Native, Absent, Absent;
     "downloadFinished" => "app.downloadFinished", Native, Absent, Absent;
     "setIcon" => "app.icon", Native, Absent, Absent;
-    "setMenu" => "", Ignore, Absent, Absent;
+    "setMenu" => "app.dockMenu", Native, Absent, Absent;
   }
   "View" {
     "setBackgroundColor setBorderRadius setBackgroundBlur setLayout" => "", Ignore, Ignore, Ignore;

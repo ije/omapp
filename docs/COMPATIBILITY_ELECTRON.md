@@ -87,8 +87,7 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `app` | `setAsDefaultProtocolClient`, `isDefaultProtocolClient` | Supported | Returns false | Returns false |
 | `app` | `requestSingleInstanceLock`, `releaseSingleInstanceLock`, `hasSingleInstanceLock`, `second-instance` | Supported | Supported | Supported |
 | `app` | `moveToApplicationsFolder` | Throws | Absent | Absent |
-| `app.dock` | `setMenu` | No effect | Absent | Absent |
-| `app.dock` | `bounce`, `cancelBounce`, `downloadFinished`, `setIcon` | Supported | Absent | Absent |
+| `app.dock` | `bounce`, `cancelBounce`, `downloadFinished`, `setIcon`, `setMenu` | Supported | Absent | Absent |
 | `clipboard` | `write`, `writeText`, `writeHTML`, `writeRTF`, `writeImage`, `writeBuffer`, `clear` | Supported | No effect | Supported |
 | `clipboard` | `readText`, `readHTML`, `readRTF`, `readImage`, `readBuffer`, `availableFormats` | Supported | Returns empty | Supported |
 | `clipboard` | `has` | Supported | Returns false | Supported |

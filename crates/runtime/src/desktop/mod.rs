@@ -1307,6 +1307,8 @@ impl Desktop {
           .page(window)
           .is_some_and(|id| keys.before_input(id, input, composing))
       });
+      #[cfg(target_os = "macos")]
+      renderer::native::on_dock_menu(crate::native::dock_menu);
       let reopen = main.clone();
       renderer::native::on_reopen(move |visible| {
         reopen.event("activate", visible.into(), "omapp:activate");
