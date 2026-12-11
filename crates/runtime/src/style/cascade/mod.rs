@@ -916,6 +916,9 @@ fn check_incremental(
   };
   for id in 0..doc.nodes.len() {
     let (full_extras, extras) = (full.extras(id), out.extras(id));
+    // Counters don't number a hidden tree, so its pseudo-elements keep the text of when it was shown.
+    let hidden = std::iter::successors(Some(id), |&at| doc.nodes[at].parent)
+      .any(|at| out.flags[at] & computed::DISPLAY_NONE != 0);
     let same = [
       groups(full_extras.slotted.as_ref(), extras.slotted.as_ref()),
       groups(full_extras.parts.as_ref(), extras.parts.as_ref()),
@@ -924,7 +927,7 @@ fn check_incremental(
       full.vars[id] == out.vars[id],
       full.flags[id] == out.flags[id],
       full.lengths[id] == out.lengths[id],
-      full_extras.generated == extras.generated,
+      hidden || full_extras.generated == extras.generated,
       full_extras.text == extras.text,
       full_extras.backdrop == extras.backdrop,
       full_extras.backdrop_start == extras.backdrop_start,

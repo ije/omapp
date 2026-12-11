@@ -252,6 +252,8 @@ impl Surface {
       .get()
       .map(|at| at + period - Duration::from_millis(1));
     match (pace.waiting.get(), due) {
+      // A frame that drew nothing has no callback to pace the next one.
+      (0, Some(due)) if !pace.drew.get() && due > now => return self.later(due - now),
       (0, _) => {}
       (1, Some(due)) if due > now => return self.later(due - now),
       (1, _) => {}

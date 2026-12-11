@@ -568,8 +568,6 @@ pub(super) fn forget(
     cx.view.fields.borrow_mut().remove(&id);
     dom.layout.containers.remove(&id);
     dom.layout.blocks.remove(&id);
-    dom.layout.tracks.remove(&id);
-    dom.layout.areas.remove(&id);
   }
   if !hidden.is_empty() {
     cx.view
@@ -589,8 +587,6 @@ pub(super) fn forget(
       .retain(|_, (id, _)| cx.shown(*id));
     dom.layout.containers.retain(|&id, _| cx.shown(id));
     dom.layout.blocks.retain(|&id, _| cx.shown(id));
-    dom.layout.tracks.retain(|&id, _| cx.shown(id));
-    dom.layout.areas.retain(|&id, _| cx.shown(id));
   }
   {
     let mut reach = cx.view.reach.borrow_mut();

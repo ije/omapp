@@ -270,6 +270,7 @@ Eligible blocks, grid items, and runs of table rows far outside the viewport bec
 
 - A spacer becomes boxes again when it comes near the visible area, or when layout asks a question that its kept sizes cannot answer.
 - A box that the frame built or changed becomes a spacer only from the next frame.
+- A box that was a spacer when it was hidden becomes a spacer again in the frame that shows it, when nothing in it changed.
 - Boxes that paint outside themselves keep the boxes around them: transformed, absolute, floated, fixed, sticky, and anchored boxes. So do replaced elements, size containers, and the focus.
 - The code has more rules for when a box can be a spacer. Read `Style::spaced` and its users before you change them.
 

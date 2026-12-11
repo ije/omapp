@@ -43,6 +43,8 @@ pub(crate) struct LayoutNode {
   pub shell: u64,
   pub flags: u32,
   pub marks: u32,
+  // For a hidden box that a spacer stood for: the box before it was hidden, and the frame inputs then.
+  pub(crate) hid: Option<Box<(LayoutNode, [f32; 4])>>,
 }
 
 /// The used columns and rows of a grid, and the repetitions of `auto-fill` or `auto-fit` of each axis.
@@ -96,9 +98,9 @@ impl Layout {
     self.cull.widths.get(&id).copied()
   }
 
-  // The used columns and rows of a grid.
+  // The used columns and rows of a grid. Hidden boxes keep theirs, as a spacer can stand for them when they show.
   pub(crate) fn tracks(&self, grid: usize) -> Option<&UsedTracks> {
-    self.tracks.get(&grid)
+    self.tracks.get(&grid).filter(|_| self.shown(grid))
   }
 
   pub(in crate::render) fn note_tracks(&mut self, grid: usize, tracks: &renderer::GridTracks) {
@@ -112,10 +114,7 @@ impl Layout {
 
   // The size of the grid area of `item` when `grid` laid it out.
   pub(crate) fn grid_area(&self, grid: usize, item: usize) -> Option<[f32; 2]> {
-    self
-      .tracks
-      .contains_key(&grid)
-      .then(|| self.areas.get(&item).copied())?
+    (self.tracks(grid).is_some() && self.shown(item)).then(|| self.areas.get(&item).copied())?
   }
 
   // The `::before` or `::after` box of `id`.

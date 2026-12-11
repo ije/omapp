@@ -507,6 +507,7 @@ pub(super) fn finish(
         .and_then(|v| units.resolve(v, containing[axis]))
     }),
   };
+  // A text built in place gives the boxes around it a new revision, which only delays their spacers.
   #[cfg(debug_assertions)]
   reader.extra.set(hashed(format!(
     "{} {:?}",
@@ -520,7 +521,6 @@ pub(super) fn finish(
         hooks.inset,
         hooks.effects,
         hooks.composited,
-        hooks.revision,
         hooks.sides,
         hooks.margin,
         hooks.drawn,

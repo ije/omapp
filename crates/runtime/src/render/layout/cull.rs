@@ -568,6 +568,7 @@ pub(crate) fn paints(prop: Prop) -> bool {
           | Prop::TRANSLATE
           | Prop::ROTATE
           | Prop::SCALE
+          | Prop::SCROLL_BEHAVIOR
           | Prop::PERSPECTIVE
           | Prop::PERSPECTIVE_ORIGIN
           | Prop::BACKFACE_VISIBILITY
@@ -589,6 +590,14 @@ pub(crate) fn paints(prop: Prop) -> bool {
 }
 
 pub(crate) fn cosmetic(old: &css::properties::Style, new: &css::properties::Style) -> bool {
+  differs_only(old, new, paints)
+}
+
+pub(crate) fn differs_only(
+  old: &css::properties::Style,
+  new: &css::properties::Style,
+  only: impl Fn(Prop) -> bool,
+) -> bool {
   let (mut a, mut b) = (old.iter().peekable(), new.iter().peekable());
   loop {
     let name = match (a.peek().copied(), b.peek().copied()) {
@@ -614,7 +623,7 @@ pub(crate) fn cosmetic(old: &css::properties::Style, new: &css::properties::Styl
         y
       }
     };
-    if !paints(name) {
+    if !only(name) {
       return false;
     }
   }
@@ -635,15 +644,15 @@ pub(crate) fn content(
   }
   (node.state & (crate::dom::CHECKED | crate::dom::DIRTY | crate::dom::BROKEN)).hash(&mut shape);
   let mut own = shape.finish();
-  // Exclude class and style attributes: computed styles track their effects without invalidating layout for
-  // paint-only changes.
+  // Exclude class, style and inert attributes: computed styles and select marks track their effects without
+  // invalidating layout for paint-only changes.
   let mut attrs = rustc_hash::FxHasher::default();
   for pair in node.attrs.iter() {
     let name = pair.0.as_str();
-    if !matches!(name, "class" | "style") {
+    if !matches!(name, "class" | "style" | "inert") {
       pair.hash(&mut attrs);
     }
-    if !(matches!(name, "class" | "style" | "id" | "title")
+    if !(matches!(name, "class" | "style" | "id" | "title" | "inert")
       || name.starts_with("data-")
       || name.starts_with("aria-"))
     {
@@ -1036,6 +1045,15 @@ mod tests {
       .filter_map(|id| Some((doc.nodes[id].attrs.get("id")?.clone(), id)))
       .collect();
     (doc, styles, move |name: &str| ids[name])
+  }
+
+  #[test]
+  fn inert_changes_no_box() {
+    let (doc, styles, id) = page("<p id=a>x</p>");
+    let mut node = doc.nodes[id("a")].clone();
+    let before = content(&node, &styles.values[id("a")]);
+    node.attrs.insert("inert".into(), String::new());
+    assert!(content(&node, &styles.values[id("a")]) == before);
   }
 
   #[test]

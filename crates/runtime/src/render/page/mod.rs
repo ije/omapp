@@ -297,8 +297,6 @@ impl PageState {
     self.drop_removed(doc);
     let before = doc.nodes.len();
     let len = self.tree.trim(before);
-    self.styles.walk = Default::default();
-    self.styles.select_marks = Vec::new();
     self.styles.cache.trim(len);
     self.styles.motion.trim(len);
     self.layout.trim(len);
@@ -306,6 +304,9 @@ impl PageState {
     self.geometry.flagged = None;
     if len < before {
       doc.nodes.truncate(len);
+      // Warning: only a new style pass fills these again, and frames before it read them.
+      self.styles.walk = Default::default();
+      self.styles.select_marks = Vec::new();
       self.styles.invalidate();
     }
     len < before
