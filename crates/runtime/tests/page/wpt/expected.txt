@@ -329,7 +329,7 @@ dom/nodes/insertion-removing-steps/frame-post-connection-steps.html 0/4
 dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js 0/4
 dom/nodes/insertion-removing-steps/insertion-removing-steps-script.window.js 0/1
 dom/nodes/live-collections-batched-mutations.window.js 0/2
-dom/nodes/moveBefore/Node-moveBefore.html 27/32
+dom/nodes/moveBefore/Node-moveBefore.html 29/32
 dom/nodes/moveBefore/active-style-update.html 0/1 error
 dom/nodes/moveBefore/child-style-preserve.html 0/1
 dom/nodes/moveBefore/continue-css-animation-left.html 0/1 error

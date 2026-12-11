@@ -4529,6 +4529,33 @@ fn animations_follow_first_frames_seeks_shorthands_and_shadow_trees() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn move_before_keeps_running_transitions_and_animations() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        await run(`document.getElementById('t').style.width = '120px'`);
+        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        const read = () => run(`JSON.stringify(['t', 'a'].map(id => { const node = document.getElementById(id), animation = node.getAnimations()[0];
+          const same = animation === (globalThis[id] ??= animation);
+          return [node.parentNode.id, node.getAnimations().length, Math.round(animation?.startTime), Math.round(node.getBoundingClientRect().width), same]; }))`).then(JSON.parse);
+        const [t, a] = await read();
+        if (t[0] !== 'from' || t[1] !== 1 || a[1] !== 1 || t[3] < 60 || t[3] > 80 || a[3] < 50 || a[3] > 70) fail('before: ' + JSON.stringify([t, a]));
+        await run(`for (const id of ['t', 'a']) document.getElementById('to').moveBefore(document.getElementById(id), null); 0`);
+        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        const [t2, a2] = await read();
+        if (t2[0] !== 'to' || t2[1] !== 1 || Math.abs(t2[2] - t[2]) > 1 || !t2[4] || a2[1] !== 1 || Math.abs(a2[2] - a[2]) > 1 || !a2[4] || t2[3] < 60 || a2[3] < 50) fail('moveBefore: ' + JSON.stringify([t, a, t2, a2]));
+        "#,
+    &[(
+      "page.html",
+      "<head><style>body{margin:0} #t{width:20px;height:10px;transition:width 100s linear -50s}\
+             #a{height:10px;animation:k 100s linear -50s} @keyframes k{from{width:10px}to{width:110px}}</style></head>\
+             <body><div id=from><div id=t></div><div id=a></div></div><div id=to></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn column_items_clamped_by_max_height_keep_the_column_and_line_heights_like_chrome() {
   // Debug builds lay out again from scratch and panic when the kept line has another height.
   run_hidden(

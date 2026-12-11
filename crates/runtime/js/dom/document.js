@@ -513,8 +513,9 @@ class ParentNode {
     });
   }
   moveBefore(node, child) {
+    if (!(node instanceof Node) || arguments.length < 2 || (child != null && !(child instanceof Node)))
+      throw new TypeError('moveBefore() takes a node and a child node or null');
     if (
-      !(node instanceof Node) ||
       node.nodeType === 9 ||
       node.nodeType === 11 ||
       node.getRootNode({ composed: true }) !== this.getRootNode({ composed: true })
