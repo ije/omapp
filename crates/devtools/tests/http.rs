@@ -207,7 +207,7 @@ fn each_tool_answers_over_http_without_windows() {
       "emulate",
       "{}",
       400,
-      "Pass width, height, color_scheme or reduced_motion",
+      "Pass width, height, color_scheme, reduced_motion or overlay",
     ),
     (
       "evaluate",
@@ -254,6 +254,7 @@ fn each_tool_answers_over_http_without_windows() {
       "The app has no windows",
     ),
     ("memory", "", 400, "The app has no windows"),
+    ("compare", "", 400, "The app has no windows"),
     (
       "sample",
       r#"{"thread":"no-such-thread","duration":1000}"#,
