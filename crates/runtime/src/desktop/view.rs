@@ -1037,25 +1037,16 @@ impl renderer::View for PageView {
   }
 
   fn end_composition(&mut self, window: &mut Window, cx: &mut App) {
-    if let Some(state) = self.input.editing(None)
-      && let (Some(start), Some(end), Some(text)) = (
-        state["marked"][0].as_u64(),
-        state["marked"][1].as_u64(),
-        state["text"].as_str(),
-      )
+    if let Some(marked) = self.composition(window, cx)
+      && let Some(state) = self.input.editing(Some(marked.clone()))
+      && let Some(text) = state["text"].as_str()
+      && state["length"]
+        .as_u64()
+        .is_some_and(|length| marked.end as u64 <= length)
     {
-      let text: Vec<_> = text.encode_utf16().collect();
-      if start <= end && (end as usize) <= text.len() {
-        let marked = String::from_utf16_lossy(&text[start as usize..end as usize]);
-        self.input.input(
-          &marked,
-          Some(start as usize..end as usize),
-          false,
-          None,
-          window,
-          cx,
-        );
-      }
+      self
+        .input
+        .input(text, Some(marked), false, None, window, cx);
     }
   }
 
@@ -1144,8 +1135,21 @@ impl renderer::View for PageView {
   }
 
   fn index_at(&mut self, point: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {
-    let state = self.input.editing(None)?;
+    let mut state = self.input.editing(Some(0..0))?;
     let id = state["id"].as_u64()? as usize;
+    let whole = {
+      let store = self.page.store.borrow();
+      let password = (store.pages.get(&self.input.id))
+        .and_then(|page| page.doc.nodes.get(id))
+        .is_some_and(|node| node.password());
+      password
+        || store
+          .page_state(self.input.id)
+          .is_none_or(|dom| !dom.layout.text_layouts.contains_key(&id))
+    };
+    if whole {
+      state = self.input.editing(None)?;
+    }
     let store = self.page.store.borrow();
     let dom = store.page_state(self.input.id)?;
     if let Some((layout, text, span, rows, _)) = dom.layout.text_layouts.get(&id) {
