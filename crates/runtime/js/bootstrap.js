@@ -669,6 +669,8 @@
   Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= Object.assign(childProcess().stdin(), { isTTY: node.tty.isatty(0) || undefined, setRawMode() { return this; } }); } });
   const fileStream = (self, file, o, flags) => {
     const handle = typeof o.fd === 'object' && o.fd !== null ? o.fd : null;
+    if (handle === null && o.fd != null) { if (typeof o.fd !== 'number') throw node.typeError('fd', 'of type number', o.fd); }
+    else if (handle === null && typeof file !== 'string' && !(file instanceof URL) && !ArrayBuffer.isView(file)) throw node.typeError('path', 'of type string or an instance of Buffer or URL', file);
     if (o.start !== undefined && o.end !== undefined && o.start > o.end) throw Object.assign(new RangeError(`The value of "start" is out of range. It must be <= "end" (here: ${o.end}). Received ${o.start}`), { code: 'ERR_OUT_OF_RANGE' });
     Object.assign(self, { path: file instanceof URL ? node.url.fileURLToPath(file) : file ?? undefined, fd: handle ? handle.fd : o.fd ?? null, flags: o.flags ?? flags, mode: o.mode ?? 0o666, start: o.start, autoClose: o.autoClose !== false, pos: o.start });
     self.opening = self.fd !== null ? Promise.resolve(self.fd) : new Promise((resolve, reject) => fs.open(self.path, self.flags, self.mode, (error, fd) => error ? reject(error) : resolve(fd)));

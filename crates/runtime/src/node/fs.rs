@@ -250,8 +250,70 @@ impl Files {
         let dlopen = json!({"RTLD_LAZY":libc::RTLD_LAZY,"RTLD_NOW":libc::RTLD_NOW,"RTLD_GLOBAL":libc::RTLD_GLOBAL,"RTLD_LOCAL":libc::RTLD_LOCAL});
         #[cfg(not(unix))]
         let dlopen = json!({});
+        let mut fs = vec![
+          ("UV_FS_SYMLINK_DIR", 1),
+          ("UV_FS_SYMLINK_JUNCTION", 2),
+          ("O_RDONLY", libc::O_RDONLY),
+          ("O_WRONLY", libc::O_WRONLY),
+          ("O_RDWR", libc::O_RDWR),
+          ("UV_DIRENT_UNKNOWN", 0),
+          ("UV_DIRENT_FILE", 1),
+          ("UV_DIRENT_DIR", 2),
+          ("UV_DIRENT_LINK", 3),
+          ("UV_DIRENT_FIFO", 4),
+          ("UV_DIRENT_SOCKET", 5),
+          ("UV_DIRENT_CHAR", 6),
+          ("UV_DIRENT_BLOCK", 7),
+          ("S_IFMT", 0o170000),
+          ("S_IFREG", 0o100000),
+          ("S_IFDIR", 0o040000),
+          ("S_IFCHR", 0o020000),
+          ("S_IFBLK", 0o060000),
+          ("S_IFIFO", 0o010000),
+          ("S_IFLNK", 0o120000),
+          ("S_IFSOCK", 0o140000),
+          ("O_CREAT", libc::O_CREAT),
+          ("O_EXCL", libc::O_EXCL),
+          ("O_TRUNC", libc::O_TRUNC),
+          ("O_APPEND", libc::O_APPEND),
+          ("S_IRWXU", 0o700),
+          ("S_IRUSR", 0o400),
+          ("S_IWUSR", 0o200),
+          ("S_IXUSR", 0o100),
+          ("S_IRWXG", 0o70),
+          ("S_IRGRP", 0o40),
+          ("S_IWGRP", 0o20),
+          ("S_IXGRP", 0o10),
+          ("S_IRWXO", 0o7),
+          ("S_IROTH", 0o4),
+          ("S_IWOTH", 0o2),
+          ("S_IXOTH", 0o1),
+          ("F_OK", 0),
+          ("R_OK", 4),
+          ("W_OK", 2),
+          ("X_OK", 1),
+          ("UV_FS_COPYFILE_EXCL", 1),
+          ("COPYFILE_EXCL", 1),
+          ("UV_FS_COPYFILE_FICLONE", 2),
+          ("COPYFILE_FICLONE", 2),
+          ("UV_FS_COPYFILE_FICLONE_FORCE", 4),
+          ("COPYFILE_FICLONE_FORCE", 4),
+        ];
+        #[cfg(unix)]
+        fs.extend([
+          ("O_NOCTTY", libc::O_NOCTTY),
+          ("O_DIRECTORY", libc::O_DIRECTORY),
+          ("O_NOFOLLOW", libc::O_NOFOLLOW),
+          ("O_SYNC", libc::O_SYNC),
+          ("O_DSYNC", libc::O_DSYNC),
+          ("O_NONBLOCK", libc::O_NONBLOCK),
+        ]);
+        let fs: serde_json::Map<_, _> = fs
+          .into_iter()
+          .map(|(name, value)| (name.to_owned(), json!(value)))
+          .collect();
         Ok(json!({
-            "fs":{"F_OK":0,"R_OK":4,"W_OK":2,"X_OK":1,"COPYFILE_EXCL":1,"COPYFILE_FICLONE":2,"COPYFILE_FICLONE_FORCE":4,"O_RDONLY":libc::O_RDONLY,"O_WRONLY":libc::O_WRONLY,"O_RDWR":libc::O_RDWR,"O_CREAT":libc::O_CREAT,"O_TRUNC":libc::O_TRUNC,"O_APPEND":libc::O_APPEND,"O_EXCL":libc::O_EXCL,"S_IFMT":0o170000,"S_IFREG":0o100000,"S_IFDIR":0o040000,"S_IFCHR":0o020000,"S_IFBLK":0o060000,"S_IFIFO":0o010000,"S_IFLNK":0o120000,"S_IFSOCK":0o140000},
+            "fs":fs,
             "errno":errno,
             "signals":SIGNALS.iter().copied().collect::<HashMap<_, _>>(),
             "dlopen":dlopen,
@@ -262,8 +324,14 @@ impl Files {
           let mut data = Vec::new();
           (&*self.file(&args[0])?).read_to_end(&mut data)?;
           data
-        } else {
+        } else if args[1]["flag"].is_null() || args[1]["flag"] == "r" {
           fs::read(path()?)?
+        } else {
+          let mut data = Vec::new();
+          open_options(&args[1]["flag"], "r", &json!(0o666))?
+            .open(path()?)?
+            .read_to_end(&mut data)?;
+          data
         };
         Ok(
           if args[1]["encoding"].as_str().is_some_and(|encoding| {

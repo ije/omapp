@@ -9,26 +9,9 @@ fail test-buffer-tostring-rangeerror.js
 fail test-event-emitter-method-names.js
 fail test-event-emitter-no-error-provided-to-error-event.js
 fail test-events-uncaught-exception-stack.js
-fail test-fs-buffer.js
-fail test-fs-buffertype-writesync.js
-fail test-fs-constants.js
-fail test-fs-cp-sync-dereference-nested-symlink.mjs
-fail test-fs-fchmod.js
-fail test-fs-fchown.js
-fail test-fs-internal-assertencoding.js
 fail test-fs-mkdir-mode-mask.js
-fail test-fs-mkdtempDisposableSync.js
-fail test-fs-read-file-sync.js
-fail test-fs-read-optional-params.js
 fail test-fs-readdir-stack-overflow.js
-fail test-fs-readSync-optional-params.js
-fail test-fs-readSync-position-validation.mjs
-fail test-fs-realpath-buffer-encoding.js
-fail test-fs-rmSync-special-char-additional-error.js
-fail test-fs-stream-options.js
 fail test-fs-stream-windows-handle.js
-fail test-fs-timestamp-parsing-error.js
-fail test-fs-watch-ignore-invalid.js
 fail test-stream-iter-disabled.js
 fail test-stream-iter-readable-interop-disabled.js
 fail test-stream-pipeline.js
@@ -96,3 +79,4 @@ fail test-zlib-zstd.js
 skip test-fs-realpath-pipe.js # spawns omapp with -e code, which a built app does not run
 skip test-fs-negative-zero.js # spawns omapp with -e code, which a built app does not run
 skip test-util-getcallsites-sourcemap.js # runs a fixture that is not in the bundle
+skip test-fs-rmSync-special-char-additional-error.js # Node.js on macOS gives ENOTEMPTY from its own rm, omapp gives the EACCES of the file

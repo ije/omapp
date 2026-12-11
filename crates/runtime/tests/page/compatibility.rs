@@ -2122,6 +2122,52 @@ fn node_fs_vectors_statfs_and_glob_match_node() {
 }
 
 #[test]
+fn node_fs_arguments_encodings_and_options_match_node() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = serde_json::to_string(&dir.path().canonicalize().unwrap()).unwrap();
+  run(
+    &r#"
+        const {assert,fs,path,util}=__omapp,root=ROOT,file=path.join(root,'x.txt'),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        fs.writeFileSync(file,'xyz\n');
+        assert.deepStrictEqual([fs.readdirSync(root,'hex'),fs.realpathSync(file,'base64'),fs.readFileSync(path.join(root,'new.txt'),{flag:'a+',encoding:'utf8'}),fs.existsSync(path.join(root,'new.txt'))],[[Buffer.from('x.txt').toString('hex')],Buffer.from(fs.realpathSync(file)).toString('base64'),'',true]);
+        const fd=fs.openSync(file,'r'),buffer=Buffer.alloc(4);
+        assert.deepStrictEqual([fs.readSync(fd,buffer,{position:0}),fs.readSync(fd,buffer,null),fs.readSync(fd,Buffer.alloc(0),0,0,'x'.length-1),fs.readSync(fd,buffer,0,4,2n**63n-5n),(await util.promisify(fs.read)(fd,{position:1})).bytesRead],[4,4,0,0,3]);
+        for(const [value,code] of [[2n**63n-4n,'ERR_OUT_OF_RANGE'],[-0.5,'ERR_OUT_OF_RANGE'],['1','ERR_INVALID_ARG_TYPE']])assert.throws(()=>fs.readSync(fd,buffer,0,4,value),{code});
+        assert.throws(()=>fs.readSync(fd,buffer,[]),{code:'ERR_INVALID_ARG_TYPE',message:/"options"/});
+        assert.throws(()=>fs.readSync(fd,Buffer.alloc(0),0,1,0),{code:'ERR_INVALID_ARG_VALUE'});
+        assert.throws(()=>fs.read(fd,4,0,'utf8',()=>{}),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
+        assert.throws(()=>fs.read(fd,{buffer:null},()=>{}),{code:'ERR_INVALID_ARG_TYPE'});
+        const handle=await fs.promises.open(file);await assert.rejects(handle.read(new Uint8Array(0),0,1,0),{code:'ERR_INVALID_ARG_VALUE'});await handle.close();
+        fs.closeSync(fd);
+        assert.throws(()=>fs.writeSync(1,true),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
+        assert.throws(()=>fs.fchmod(1,'123x'),{code:'ERR_INVALID_ARG_VALUE'});
+        assert.throws(()=>fs.fchmodSync(1,1.5),{code:'ERR_OUT_OF_RANGE'});
+        assert.throws(()=>fs.fchown(1,''),{code:'ERR_INVALID_ARG_TYPE',message:/"uid"/});
+        assert.throws(()=>fs.opendirSync(root,{encoding:'no'}),{code:'ERR_INVALID_ARG_VALUE',message:"The argument 'encoding' is invalid encoding. Received 'no'"});
+        assert.deepStrictEqual([fs._toUnixTimestamp('1'),fs._toUnixTimestamp(new Date(2000)),Object.getPrototypeOf(fs.constants),fs.constants.S_IRUSR,fs.constants.UV_DIRENT_DIR],[1,2,null,256,2]);
+        assert.throws(()=>fs._toUnixTimestamp(NaN),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.throws(()=>fs.createReadStream(null,{fd:'k'}),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.throws(()=>fs.createWriteStream(46),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.throws(()=>fs.watch(root,{ignore:''}),{code:'ERR_INVALID_ARG_VALUE'});
+        assert.throws(()=>fs.watch(root,{ignore:[1]}),{code:'ERR_INVALID_ARG_TYPE'});
+        const seen=[],watcher=fs.watch(root,{ignore:['*.log',/^skip/,name=>name==='fn.txt']},(type,name)=>seen.push(name));await sleep(100);
+        for(const name of ['a.log','skip.txt','fn.txt','keep.txt'])fs.writeFileSync(path.join(root,name),'1');
+        for(let i=0;i<100&&!seen.includes('keep.txt');i++)await sleep(50);
+        watcher.close();assert.ok(seen.includes('keep.txt')&&!seen.some(name=>['a.log','skip.txt','fn.txt'].includes(name)),String(seen));
+        if(process.platform!=='win32'){
+          const target=path.join(root,'t'),from=path.join(root,'f'),to=path.join(root,'o');
+          fs.mkdirSync(path.join(target,'dir'),{recursive:true});fs.writeFileSync(path.join(target,'dir','n.txt'),'n');fs.writeFileSync(path.join(target,'file.txt'),'file');
+          fs.mkdirSync(path.join(from,'a'),{recursive:true});fs.mkdirSync(path.join(to,'a','entry'),{recursive:true});fs.symlinkSync(path.join(target,'file.txt'),path.join(from,'a','entry'));
+          fs.cpSync(from,to,{dereference:true,recursive:true});assert.strictEqual(fs.readFileSync(path.join(to,'a','entry'),'utf8'),'file');
+          fs.rmSync(path.join(to,'a','entry'));fs.writeFileSync(path.join(to,'a','entry'),'kept');fs.rmSync(path.join(from,'a','entry'));fs.symlinkSync(path.join(target,'dir'),path.join(from,'a','entry'));
+          assert.throws(()=>fs.cpSync(from,to,{dereference:true,recursive:true}),{code:'ENOTDIR'});assert.strictEqual(fs.readFileSync(path.join(to,'a','entry'),'utf8'),'kept');
+        }
+    "#
+    .replace("ROOT", &root),
+  );
+}
+
+#[test]
 fn node_crypto_keys_signatures_and_kdfs_match_node() {
   run(
     r#"
