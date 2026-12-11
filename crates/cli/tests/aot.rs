@@ -475,6 +475,77 @@ setTimeout(async () => {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
+fn source_maps_give_the_places_in_stacks_of_aot_code() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"AotMap","features":[]}"#,
+  )
+  .unwrap();
+  fs::write(
+    root.join("helper.ts"),
+    "export function deep(n: number): string {\n  if (n === 0) {\n    return new Error('probe').stack!;\n  }\n  return deep(n - 1);\n}\n",
+  )
+  .unwrap();
+  // `using` makes the build print the script again, and `process` puts text into the line.
+  for main in [
+    "import {deep} from './helper.ts';\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[0]);\nprocess.exit(0);\n",
+    "import {deep} from './helper.ts';\n{ using x = {[Symbol.dispose]() {}}; }\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[0]);\nprocess.exit(0);\n",
+  ] {
+    fs::write(root.join("main.js"), main).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+      .current_dir(root)
+      .args(["build", "main.js", "--aot", "--sourcemap"])
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let output = run(&root.join("dist/AotMap"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let place = stdout
+      .lines()
+      .find_map(|line| line.strip_prefix("STACK "))
+      .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)));
+    // The image keeps the path of the entry from its build folder.
+    let (file, place) = place.split_once('@').unwrap().1.split_once(':').unwrap();
+    assert_eq!(file, "./app.js");
+    let (line, column) = place.split_once(':').unwrap();
+    let map = fs::read_to_string(root.join("dist/app.js.map")).unwrap();
+    let map = oxc_sourcemap::SourceMap::from_json_string(&map).unwrap();
+    let token = map
+      .lookup_token(
+        &map.generate_lookup_table(),
+        line.parse::<u32>().unwrap() - 1,
+        column.parse::<u32>().unwrap() - 1,
+      )
+      .unwrap();
+    let source = map.get_source(token.get_source_id().unwrap()).unwrap();
+    assert!(source.ends_with("helper.ts"), "{source}");
+    assert_eq!(
+      (token.get_src_line(), token.get_src_col()),
+      (2, 15),
+      "{place}"
+    );
+  }
+  // No path of the build folder goes into the image.
+  let dylib = root.join("dist/AotMap.app/Contents/Resources/app.dylib");
+  let image = fs::read(&dylib).unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .current_dir(root)
+    .args(["build", "main.js", "--aot", "--sourcemap"])
+    .output()
+    .unwrap();
+  assert!(output.status.success());
+  assert!(fs::read(&dylib).unwrap() == image);
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn refuses_aot_images_that_do_not_fit() {
   use object::{Object, ObjectSection};
 

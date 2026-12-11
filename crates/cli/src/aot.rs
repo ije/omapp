@@ -19,7 +19,13 @@ use std::{
 // The front end stores no source for entries that start with this, so their functions show `[native code]`.
 const NO_SOURCE: &str = "/*omapp:no-source*/";
 
-pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<tempfile::TempDir> {
+// `maps` holds the source maps of the scripts, like `app.js.map`. The maps of compiled scripts are changed to map
+// the places in their compiled code, which stacks of AOT code give.
+pub fn compile(
+  files: &mut BBTreeMap<String, String>,
+  maps: &mut [(String, String)],
+  runtime: &Path,
+) -> Result<tempfile::TempDir> {
   let platform = std::env::consts::OS;
   let library = omapp_runtime::jsc::library_path(runtime, platform)?;
   let engine = omapp_runtime::jsc::aot::engine_library(platform);
@@ -82,13 +88,13 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     "{front_name} and {compiler_name} are from different Bun revisions; run bash scripts/build-jsc.sh --aot"
   );
   let directory = tempfile::Builder::new().prefix("omapp-aot-").tempdir()?;
+  // The image keeps the path of each entry from this folder, and stacks show it. A path through a link, like
+  // /var on macOS, would keep a path from the root of the build machine.
+  let folder = directory.path().canonicalize()?;
+  fs::write(folder.join("package.json"), r#"{"type":"commonjs"}"#)?;
   fs::write(
-    directory.path().join("package.json"),
-    r#"{"type":"module"}"#,
-  )?;
-  fs::write(
-    directory.path().join("tsconfig.json"),
-    r#"{"compilerOptions":{"allowJs":true},"include":["*.js"]}"#,
+    folder.join("tsconfig.json"),
+    r#"{"compilerOptions":{"allowJs":true},"include":["host.mjs"]}"#,
   )?;
   let mut wasm = BTreeSet::new();
   if let Some(assets) = files.get("assets.json") {
@@ -137,7 +143,16 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     }
     // the front end is built without Bun's built-in sources, which hold the helper of its own
     // `using`. So `using` becomes try and finally blocks here, with the helper in using.js.
-    let mut lowered = String::new();
+    let mut map = maps
+      .iter()
+      .position(|(map, _)| map.strip_suffix(".map") == Some(name))
+      .map(|index| {
+        oxc_sourcemap::SourceMap::from_json_string(&maps[index].1)
+          .map(|map| (index, map.into_owned()))
+          .map_err(|error| anyhow::anyhow!("Invalid source map of {name}: {error:?}"))
+      })
+      .transpose()?;
+    let (mut lowered, mut lowered_map) = (String::new(), None);
     if source.contains("using ") {
       let allocator = oxc_allocator::Allocator::default();
       let mut program = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::cjs())
@@ -152,16 +167,21 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       options.helper_loader.mode = oxc_transformer::HelperLoaderMode::External;
       oxc_transformer::Transformer::new(&allocator, Path::new(name), &options)
         .build_with_scoping(scoping, &mut program);
-      lowered = oxc_codegen::Codegen::new()
+      let output = oxc_codegen::Codegen::new()
         .with_options(oxc_codegen::CodegenOptions {
           minify: true,
           ascii_only: true,
+          source_map_path: map.as_ref().map(|_| name.into()),
           ..Default::default()
         })
-        .build(&program)
-        .code;
+        .build(&program);
+      lowered = output.code;
+      lowered_map = output.map.map(oxc_sourcemap::SourceMap::into_owned);
     }
     let using = lowered.contains("babelHelpers.usingCtx(");
+    if using && let (Some(lowered), Some((_, input))) = (lowered_map, &mut map) {
+      *input = lowered.compose(std::mem::take(input));
+    }
     let source = if using { lowered.as_str() } else { source };
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::cjs()).parse();
@@ -241,7 +261,8 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       .first()
       .map_or(result, |statement| statement.span().start as usize);
     let mut text = String::with_capacity(end - at + edits.len() * 16 + 64);
-    if omapp_runtime::jsc::runtime_scripts().any(|script| script.0 == name) {
+    let internal = omapp_runtime::jsc::runtime_scripts().any(|script| script.0 == name);
+    if internal {
       text.push_str(NO_SOURCE);
     }
     text.push_str("module.exports=function(globalThis){");
@@ -249,12 +270,16 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       text.push_str(include_str!("using.js"));
     }
     let mut returned = false;
+    // Parts of the source as they are in the text: (start in the source, end, start in the text).
+    let mut copied = Vec::with_capacity(edits.len() + 2);
     for (from, to, shorthand) in edits.into_iter().chain([(end, end, false)]) {
       if !returned && from >= result {
+        copied.push((at, result, text.len()));
         text.push_str(&source[at..result]);
         text.push_str("return (\n");
         (at, returned) = (result, true);
       }
+      copied.push((at, from, text.len()));
       text.push_str(&source[at..from]);
       at = from;
       if from == end {
@@ -267,7 +292,15 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       text.push_str("globalThis.");
     }
     text.push_str("\n);};\n");
-    let path = directory.path().join(format!("entry-{}.cjs", names.len()));
+    if let Some((index, map)) = map {
+      maps[index].1 = through(map, source, &text, &copied).to_json_string();
+    }
+    // Stacks of AOT code show the path of the entry.
+    let path = folder.join(if internal {
+      format!("entry-{}.js", names.len())
+    } else {
+      name.to_owned()
+    });
     fs::write(&path, text)?;
     paths.push(path);
     names.push(name.to_owned());
@@ -288,7 +321,7 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     let mut wasm_paths = Vec::with_capacity(wasm.len());
     for (index, bytes) in wasm.iter().enumerate() {
       let name = format!("wasm-{index}.wasm");
-      fs::write(directory.path().join(&name), bytes)?;
+      fs::write(folder.join(&name), bytes)?;
       wasm_paths.push(name);
     }
     let engine = omapp_runtime::host::context::JsContext::new(
@@ -325,10 +358,10 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
       host.push_str(&format!("globalThis[{name}]=unknown[{name}];\n"));
     }
   }
-  let host_path = directory.path().join("host.js");
+  let host_path = folder.join("host.mjs");
   fs::write(&host_path, host)?;
   paths.push(host_path);
-  let folder = CString::new(directory.path().as_os_str().as_encoded_bytes())?;
+  let folder = CString::new(folder.as_os_str().as_encoded_bytes())?;
   let entries = paths
     .iter()
     .map(|path| CString::new(path.as_os_str().as_encoded_bytes()))
@@ -405,6 +438,101 @@ pub fn compile(files: &mut BBTreeMap<String, String>, runtime: &Path) -> Result<
     manifest.len(),
   )?;
   Ok(directory)
+}
+
+// Moves a map of `source` to `text`, which has the `copied` parts of the source at other places.
+fn through(
+  map: oxc_sourcemap::SourceMap<'static>,
+  source: &str,
+  text: &str,
+  copied: &[(usize, usize, usize)],
+) -> oxc_sourcemap::SourceMap<'static> {
+  let mut parts = map.into_parts();
+  let mut tokens = parts.tokens.into_vec();
+  tokens.sort_unstable_by_key(|token| (token.get_dst_line(), token.get_dst_col()));
+  let (mut from, mut to) = (Cursor::new(source), Cursor::new(text));
+  let mut part = 0;
+  let mut moved = Vec::with_capacity(tokens.len());
+  for token in tokens {
+    let Some(at) = from.find(token.get_dst_line(), token.get_dst_col()) else {
+      continue;
+    };
+    while copied.get(part).is_some_and(|&(_, end, _)| end < at) {
+      part += 1;
+    }
+    let Some(&(start, end, place)) = copied.get(part).filter(|part| part.0 <= at) else {
+      continue;
+    };
+    let mut add = |at: usize| {
+      let (line, column) = to.at(at);
+      moved.push(oxc_sourcemap::Token::new(
+        line,
+        column,
+        token.get_src_line(),
+        token.get_src_col(),
+        token.get_source_id(),
+        token.get_name_id(),
+      ));
+    };
+    add(place + at - start);
+    // A place at the end of a part is also the start of the next part, after the text put between them.
+    if at == end
+      && let Some(&(next, _, place)) = copied.get(part + 1)
+      && next == at
+    {
+      add(place);
+    }
+  }
+  parts.tokens = moved.into_boxed_slice();
+  parts.token_chunks = None;
+  parts.into()
+}
+
+// Gives the line and the UTF-16 column of a byte offset, or the reverse, for places in order.
+struct Cursor<'a> {
+  text: &'a str,
+  byte: usize,
+  line: u32,
+  column: u32,
+}
+
+impl<'a> Cursor<'a> {
+  fn new(text: &'a str) -> Self {
+    Self {
+      text,
+      byte: 0,
+      line: 0,
+      column: 0,
+    }
+  }
+
+  fn at(&mut self, byte: usize) -> (u32, u32) {
+    for char in self.text[self.byte..byte].chars() {
+      if char == '\n' {
+        (self.line, self.column) = (self.line + 1, 0);
+      } else {
+        self.column += char.len_utf16() as u32;
+      }
+    }
+    self.byte = byte;
+    (self.line, self.column)
+  }
+
+  fn find(&mut self, line: u32, column: u32) -> Option<usize> {
+    while self.line < line {
+      self.byte += self.text[self.byte..].find('\n')? + 1;
+      (self.line, self.column) = (self.line + 1, 0);
+    }
+    while self.column < column {
+      let char = self.text[self.byte..]
+        .chars()
+        .next()
+        .filter(|&char| char != '\n')?;
+      self.byte += char.len_utf8();
+      self.column += char.len_utf16() as u32;
+    }
+    Some(self.byte)
+  }
 }
 
 fn link_macho(
@@ -627,11 +755,44 @@ fn check_elf_range(file: &object::File, address: u64, size: u64, executable: boo
   Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
   use super::*;
 
   #[test]
+  fn maps_move_with_the_text_put_into_the_source() {
+    let source = "x=1;\nf(\u{e9}+y)";
+    let text = "W{x=1;\nf(\u{e9}+G.y)";
+    let map = oxc_sourcemap::SourceMap::new(
+      None,
+      vec![],
+      None,
+      vec!["a.js".into()],
+      vec![None],
+      vec![
+        oxc_sourcemap::Token::new(0, 0, 3, 0, Some(0), None),
+        oxc_sourcemap::Token::new(1, 0, 4, 0, Some(0), None),
+        oxc_sourcemap::Token::new(1, 4, 4, 9, Some(0), None),
+      ]
+      .into_boxed_slice(),
+      None,
+    );
+    let map = through(map, source, text, &[(0, 10, 2), (10, 12, 14)]);
+    let tokens: Vec<_> = map
+      .get_tokens()
+      .map(|token| {
+        (
+          token.get_dst_line(),
+          token.get_dst_col(),
+          token.get_src_line(),
+        )
+      })
+      .collect();
+    assert_eq!(tokens, [(0, 2, 3), (1, 0, 4), (1, 4, 4), (1, 6, 4)]);
+  }
+
+  #[test]
+  #[cfg(target_os = "linux")]
   fn elf_image_uses_bun_segment_protections() {
     let directory = tempfile::tempdir().unwrap();
     let align = if cfg!(target_arch = "aarch64") {

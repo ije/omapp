@@ -400,7 +400,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 
 ### Tools
 
-- `omapp build --sourcemap` writes a source map for each script beside the app package. It cannot be combined with `--aot`.
+- `omapp build --sourcemap` writes a source map for each script beside the app package. With `--aot`, stacks of compiled code give places in the compiled entry of a script, like `./app.js:6:91`, and the map of the script is moved through the changes that the AOT build makes to its text, so it maps these places.
 - `omapp init <directory> --template <name>` creates an app from `examples/react`, `vue`, `svelte`, `shadcn` or `rust`. The CLI build embeds the files of these examples, without `node_modules`, `dist` and lock files, so the templates are always the examples.
 - `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
 - `omapp build --analyze` prints the bytes of each module, script, page and asset of the bundle, largest first. The source maps give the bytes of each module in a script.

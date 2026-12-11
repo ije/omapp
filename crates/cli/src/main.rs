@@ -257,11 +257,6 @@ The npm package also installs this command as oma.",
     !aot || target == host && supports_aot(host),
     "--aot currently requires a native macOS arm64, Linux x64, or Linux arm64 build"
   );
-  // AOT code runs in compiled entry files, so the places in its stacks are not those of app.js.
-  ensure!(
-    !aot || !sourcemap,
-    "--aot and --sourcemap can't be combined"
-  );
   let entry = entry.unwrap_or_default();
   let entry = if entry.as_os_str().is_empty() || entry.is_dir() {
     let main = match std::fs::read_to_string(entry.join("package.json")) {

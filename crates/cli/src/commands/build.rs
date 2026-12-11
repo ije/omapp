@@ -33,7 +33,7 @@ pub fn run(
     sourcemap || analyze,
     (target != BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?).then_some(target),
   )?;
-  let maps: Vec<_> = files
+  let mut maps: Vec<_> = files
     .iter()
     .filter(|(name, _)| name.ends_with(".js.map"))
     .map(|(name, map)| (name.clone(), map.clone()))
@@ -73,7 +73,7 @@ pub fn run(
     );
   }
   let compiled = (aot && dynamic.is_none())
-    .then(|| crate::aot::compile(&mut files, runtime))
+    .then(|| crate::aot::compile(&mut files, &mut maps, runtime))
     .transpose()?;
   let write = bundler::trace::phase(bundler::trace::WRITE);
   let bytes = packaging::package_app(
