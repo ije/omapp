@@ -109,6 +109,7 @@ impl RenderFrame {
     (blurred, left)
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn blur_pass(
     &mut self,
     src: Target,

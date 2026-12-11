@@ -3,10 +3,14 @@
 use crate::css::value::{image, tokens::components};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+// The image cursor of each `cursor` value with images, and the values that no page loaded yet.
+type Cursors = (
+  rustc_hash::FxHashMap<Rc<str>, renderer::Cursor>,
+  Vec<Rc<str>>,
+);
+
 thread_local! {
-  // The image cursor of each `cursor` value with images, and the values that no page loaded yet.
-  static CURSORS: RefCell<(rustc_hash::FxHashMap<Rc<str>, renderer::Cursor>, Vec<Rc<str>>)> =
-    RefCell::default();
+  static CURSORS: RefCell<Cursors> = RefCell::default();
 }
 
 /// The cursor of a `cursor` list with images. It shows `keyword`, the last of the list, until an image loads.
