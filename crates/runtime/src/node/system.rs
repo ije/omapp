@@ -93,8 +93,7 @@ fn meminfo(key: &str) -> u64 {
 
 #[derive(Clone)]
 pub(crate) enum Hasher {
-  Md5(md5::Md5),
-  Sha224(sha2::Sha224),
+  Other(Box<dyn sha2::digest::DynDigest>),
   Digest(ring::digest::Context),
   Hmac(ring::hmac::Context),
   Keyed(Box<Hasher>, Box<Hasher>),
@@ -110,7 +109,14 @@ impl Hasher {
         "sha384" => ring::hmac::HMAC_SHA384,
         "sha512" => ring::hmac::HMAC_SHA512,
         _ => {
-          let size = if name == "sha512-256" { 128 } else { 64 };
+          let size = match name {
+            "sha512-256" => 128,
+            "sha3-224" => 144,
+            "sha3-256" => 136,
+            "sha3-384" => 104,
+            "sha3-512" => 72,
+            _ => 64,
+          };
           let mut block = key.to_vec();
           if block.len() > size {
             let mut hasher = Self::new(name, None)?;
@@ -131,8 +137,13 @@ impl Hasher {
       )));
     }
     let algorithm = match name {
-      "md5" => return Ok(Self::Md5(md5::Md5::new())),
-      "sha224" => return Ok(Self::Sha224(sha2::Sha224::new())),
+      "md5" => return Ok(Self::Other(Box::new(md5::Md5::new()))),
+      "sha224" => return Ok(Self::Other(Box::new(sha2::Sha224::new()))),
+      "sha3-224" => return Ok(Self::Other(Box::new(sha3::Sha3_224::new()))),
+      "sha3-256" => return Ok(Self::Other(Box::new(sha3::Sha3_256::new()))),
+      "sha3-384" => return Ok(Self::Other(Box::new(sha3::Sha3_384::new()))),
+      "sha3-512" => return Ok(Self::Other(Box::new(sha3::Sha3_512::new()))),
+      "ripemd160" => return Ok(Self::Other(Box::new(ripemd::Ripemd160::new()))),
       "sha1" => &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
       "sha256" => &ring::digest::SHA256,
       "sha384" => &ring::digest::SHA384,
@@ -143,20 +154,16 @@ impl Hasher {
     Ok(Self::Digest(ring::digest::Context::new(algorithm)))
   }
   pub(crate) fn update(&mut self, data: &[u8]) {
-    use sha2::Digest;
     match self {
-      Self::Md5(hasher) => hasher.update(data),
-      Self::Sha224(hasher) => hasher.update(data),
+      Self::Other(hasher) => hasher.update(data),
       Self::Digest(context) => context.update(data),
       Self::Hmac(context) => context.update(data),
       Self::Keyed(inner, _) => inner.update(data),
     }
   }
   pub(crate) fn digest(self) -> Vec<u8> {
-    use sha2::Digest;
     match self {
-      Self::Md5(hasher) => hasher.finalize().to_vec(),
-      Self::Sha224(hasher) => hasher.finalize().to_vec(),
+      Self::Other(hasher) => hasher.finalize().into_vec(),
       Self::Digest(context) => context.finish().as_ref().to_vec(),
       Self::Hmac(context) => context.sign().as_ref().to_vec(),
       Self::Keyed(inner, mut outer) => {
@@ -590,8 +597,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         "sha256" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA256),
         "sha384" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA384),
         "sha512" => Some(ring::pbkdf2::PBKDF2_HMAC_SHA512),
-        "md5" | "sha224" | "sha512-256" => None,
-        name => bail!("Invalid digest: {name}"),
+        _ => None,
       };
       let iterations = u32::try_from(args[2].as_u64().context("Expected iterations")?)
         .ok()
@@ -613,14 +619,8 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       } else if length > 0 {
         let mac = Hasher::new(args[4].as_str().unwrap_or(""), Some(bytes(&args[0])?))?;
         let salt = bytes(&args[1])?;
-        for (index, block) in key
-          .chunks_mut(match args[4].as_str() {
-            Some("md5") => 16,
-            Some("sha224") => 28,
-            _ => 32,
-          })
-          .enumerate()
-        {
+        let size = mac.clone().digest().len();
+        for (index, block) in key.chunks_mut(size).enumerate() {
           let mut next = mac.clone();
           next.update(salt);
           next.update(&(index as u32 + 1).to_be_bytes());

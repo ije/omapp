@@ -256,8 +256,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     promises: { Interface: PromiseInterface, Readline, createInterface: (...args) => new PromiseInterface(...args) },
   };
 
-  const hashes = ['md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512', 'sha512-256'];
-  const digest = algorithm => { const lower = String(algorithm).toLowerCase(), name = hashes.includes(lower) ? lower : lower.replace(/^rsa-/, '').replace('-', ''); if (!hashes.includes(name)) throw new Error('Digest method not supported'); return name; };
+  const hashes = ['md5', 'ripemd160', 'sha1', 'sha224', 'sha256', 'sha3-224', 'sha3-256', 'sha3-384', 'sha3-512', 'sha384', 'sha512', 'sha512-256'];
+  const digest = algorithm => {
+    const lower = String(algorithm).toLowerCase().replace(/^rsa-/, ''), name = hashes.includes(lower) ? lower : lower === 'ripemd' || lower === 'rmd160' ? 'ripemd160' : lower.replace('-', '');
+    if (!hashes.includes(name)) throw new Error('Digest method not supported');
+    return name;
+  };
   const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} });
   class Hash extends stream.Transform {
     #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false;
@@ -647,7 +651,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   const hkdf = (name, ikm, salt, info, length) => {
     name = String(name).toLowerCase();
-    const size = { md5: 16, sha1: 20, sha224: 28, sha256: 32, sha384: 48, sha512: 64, 'sha512-256': 32 }[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError);
+    const size = { md5: 16, ripemd160: 20, sha1: 20, sha224: 28, sha256: 32, 'sha3-224': 28, 'sha3-256': 32, 'sha3-384': 48, 'sha3-512': 64, sha384: 48, sha512: 64, 'sha512-256': 32 }[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError);
     info = secret(info);
     if (info.length > 1024) fail('ERR_OUT_OF_RANGE', `The value of "info" is out of range. It must be <= 1024. Received ${info.length}`, RangeError);
     if (!Number.isInteger(length) || length < 0 || length > 255 * size) fail('ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length', RangeError);
