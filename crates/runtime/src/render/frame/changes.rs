@@ -210,6 +210,8 @@ pub(super) fn detect(
         .any(|at| culled.contains(&at))
   };
   let mut revived = rustc_hash::FxHashSet::default();
+  // Boxes that build in place in a change of many boxes.
+  let mut painted = 0;
   for id in nodes {
     let node = &cx.doc.nodes[id];
     let style = &styles.values[id];
@@ -476,6 +478,16 @@ pub(super) fn detect(
           && crate::render::element::create::recolors(&old.style, style, false)
       })
       && (node.tag == "#text" || crate::render::element::create::fits(cx.doc, styles, id));
+    // A box that only paints otherwise and can't take it in place builds in place, also in a change of many boxes.
+    let colored = restyled
+      && !placing
+      && painted < 256
+      && !resized
+      && !text_item
+      && !recolors
+      && node.tag != "#text"
+      && !culled(id)
+      && (cx.tree.contains(id) || !crate::render::inline::own_box(cx.doc, styles, id));
     // A box whose style changed only in values of its own layout builds in place too, and layout places the boxes
     // around it again. A text takes them with its box.
     let relaid = restyled
@@ -494,7 +506,7 @@ pub(super) fn detect(
           && cx.tree.contains(id)
           && crate::render::element::create::fits_relaid(cx.doc, styles, id))
       && old.is_some_and(|old| crate::render::element::create::recolors(&old.style, style, true));
-    let repainted = (placing || recolors || relaid)
+    let repainted = (placing || recolors || relaid || colored)
       && (restyled || text_item)
       && (!resized || relaid)
       && old.is_some_and(|old| {
@@ -511,10 +523,12 @@ pub(super) fn detect(
           &mut dom.layout.measurements.texts,
           &dom.geometry.mirror,
           cx.tree,
-          cx.near.filter(|_| !recolors && !relaid),
+          cx.near.filter(|_| !recolors && !relaid && !colored),
           id,
         )
         .is_ok();
+    // An inline box builds with its block.
+    painted += usize::from(repainted && colored && cx.tree.contains(id));
     if repainted
       && recolors
       && node.tag != "#text"

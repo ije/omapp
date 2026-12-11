@@ -1068,6 +1068,61 @@ fn rows_with_a_new_layout_in_a_kept_scroll_box_give_its_range_like_a_fresh_load(
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn boxes_that_cannot_take_new_colors_build_in_place_in_a_change_of_many_boxes() {
+  // A theme changes the colors of more boxes than a paint change builds in place. The scroll box, the sticky bar, the
+  // field, and the box with a shadow can't take them in place, so they build in place, and the app stays kept.
+  let page = |theme: &str| {
+    format!(
+      r#"<body style="margin:0;font:12px/14px Helvetica"><style>
+        .app {{ --bg: rgb(255, 255, 255); --fg: rgb(20, 20, 20); --line: rgb(200, 200, 200); }}
+        .dark {{ --bg: rgb(10, 16, 32); --fg: rgb(229, 231, 235); --line: rgb(37, 48, 73); }}
+        .app {{ background: var(--bg); color: var(--fg); }}
+        #list {{ height: 120px; overflow: auto; background: var(--bg); border: 1px solid var(--line); }}
+        #bar {{ position: sticky; top: 0; display: flex; gap: 4px; background: var(--bg); }}
+        #field {{ width: 80px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }}
+        #card {{ height: 20px; box-shadow: 0 2px 4px var(--line); }}
+        .cell {{ color: var(--fg); background: var(--bg); }}
+        </style><div class="app {theme}" id="app"><div id="list"><div id="bar"><input id="field" value="text"><b>bar</b></div>
+        <div id="card">card</div>{}</div></div></body>"#,
+      (0..300)
+        .map(|i| format!(r#"<span class="cell">{i} </span>"#))
+        .collect::<String>()
+    )
+  };
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+        const shot = async () => [...(await win.webContents.capturePage({{ x: 0, y: 0, width: 200, height: 140 }})).toBitmap()].join();
+        for (const [from, to] of [['light', 'dark'], ['dark', 'light']]) {{
+          await load(from + '.html');
+          await step(to, () => run(`document.getElementById('app').classList.toggle('dark')`));
+          const changed = await shot();
+          await load(to + '.html');
+          if (changed !== await shot()) fail('new colors differ from a fresh load in ' + to);
+        }}
+        console.log('SAME');
+        "#
+    ),
+    &[("light.html", &page("")), ("dark.html", &page("dark"))],
+  );
+  assert!(text.contains("SAME"), "{text}");
+  for step in ["dark", "light"]
+    .into_iter()
+    .filter(|_| cfg!(debug_assertions))
+  {
+    let built = built(&text, step);
+    for id in ["list", "field", "card"] {
+      assert!(
+        built.contains(&id),
+        "{step}: {id} builds in place: {built:?}"
+      );
+    }
+    assert!(!built.contains(&"app"), "{step}: app stays kept: {built:?}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_boxes_in_positioned_boxes_draw_each_frame() {
   let page = r#"<style>
         body { margin: 0; }

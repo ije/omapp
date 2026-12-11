@@ -168,10 +168,13 @@ pub(super) fn place(
           .borrow()
           .get(&id)
           .map(|record| record.reads.clone());
+        // The boxes in it that build in place stay to build.
+        let repaint = view.repaint.borrow().clone();
         element::oracle::RECOLORING.set(id);
         element::oracle::SHADOW.set(true);
         let node = element::repaint(build, id).map(|node| renderer::Child::Node(Box::new(node)));
         element::oracle::SHADOW.set(false);
+        *view.repaint.borrow_mut() = repaint;
         element::oracle::RECOLORING.set(usize::MAX);
         let node = node.unwrap_or_else(|| renderer::Child::Kept(recolor.key));
         element::oracle::recolored(&node, &recolor, build.tree);
