@@ -1690,107 +1690,117 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
 
 #[cfg(unix)]
 #[test]
-fn addons_with_libraries_in_their_folder_load_in_packaged_apps() {
-  let dir = tempfile::tempdir().unwrap();
-  let input = dir.path().join("source");
-  let build = input.join("node_modules/dep-addon/build");
-  fs::create_dir_all(&build).unwrap();
-  fs::write(
-    input.join("package.json"),
-    r#"{"name":"dep_app","productName":"Dep App"}"#,
-  )
-  .unwrap();
-  fs::write(
-    input.join("node_modules/dep-addon/package.json"),
-    r#"{"name":"dep-addon","main":"build/addon.node"}"#,
-  )
-  .unwrap();
-  fs::write(
-    dir.path().join("dep.c"),
-    "int omapp_dep_value(void){return 41;}",
-  )
-  .unwrap();
-  fs::write(dir.path().join("addon.c"), "typedef void*napi_env;typedef void*napi_value;extern int napi_create_int32(napi_env,int,napi_value*);extern int napi_set_named_property(napi_env,napi_value,const char*,napi_value);int omapp_dep_value(void);napi_value napi_register_module_v1(napi_env env,napi_value exports){napi_value v;napi_create_int32(env,omapp_dep_value()+1,&v);napi_set_named_property(env,exports,\"value\",v);return exports;}").unwrap();
-  let (name, library, addon): (&str, &[&str], &[&str]) = if cfg!(target_os = "macos") {
-    (
-      "libomappdep.dylib",
-      &["-dynamiclib", "-install_name", "@rpath/libomappdep.dylib"],
-      &[
-        "-dynamiclib",
-        "-undefined",
-        "dynamic_lookup",
-        "-Wl,-rpath,@loader_path",
-      ],
-    )
-  } else {
-    (
-      "libomappdep.so",
-      &["-shared", "-fPIC", "-Wl,-soname,libomappdep.so"],
-      &["-shared", "-fPIC", "-Wl,-rpath,$ORIGIN"],
-    )
-  };
-  let lib = build.join(name);
-  for (args, output, source) in [
-    (library, &lib, "dep.c"),
-    (addon, &build.join("addon.node"), "addon.c"),
+fn addons_with_libraries_in_their_folder_or_other_packages_load_in_packaged_apps() {
+  // The library is beside the addon, or in another package, like the libvips of sharp.
+  for (folder, rpath) in [
+    ("dep-addon/build", ""),
+    ("dep-lib/lib", "/../../dep-lib/lib"),
   ] {
-    let mut command = std::process::Command::new("cc");
-    command
-      .args(args)
-      .arg("-o")
-      .arg(output)
-      .arg(dir.path().join(source));
-    if source == "addon.c" {
-      command.arg(&lib);
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source");
+    let build = input.join("node_modules/dep-addon/build");
+    let libraries = input.join("node_modules").join(folder);
+    fs::create_dir_all(&build).unwrap();
+    fs::create_dir_all(&libraries).unwrap();
+    fs::write(
+      input.join("package.json"),
+      r#"{"name":"dep_app","productName":"Dep App"}"#,
+    )
+    .unwrap();
+    fs::write(
+      input.join("node_modules/dep-addon/package.json"),
+      r#"{"name":"dep-addon","main":"build/addon.node"}"#,
+    )
+    .unwrap();
+    fs::write(
+      dir.path().join("dep.c"),
+      "int omapp_dep_value(void){return 41;}",
+    )
+    .unwrap();
+    fs::write(dir.path().join("addon.c"), "typedef void*napi_env;typedef void*napi_value;extern int napi_create_int32(napi_env,int,napi_value*);extern int napi_set_named_property(napi_env,napi_value,const char*,napi_value);int omapp_dep_value(void);napi_value napi_register_module_v1(napi_env env,napi_value exports){napi_value v;napi_create_int32(env,omapp_dep_value()+1,&v);napi_set_named_property(env,exports,\"value\",v);return exports;}").unwrap();
+    let (name, library, addon): (&str, &[&str], &[String]) = if cfg!(target_os = "macos") {
+      (
+        "libomappdep.dylib",
+        &["-dynamiclib", "-install_name", "@rpath/libomappdep.dylib"],
+        &[
+          "-dynamiclib".into(),
+          "-undefined".into(),
+          "dynamic_lookup".into(),
+          format!("-Wl,-rpath,@loader_path{rpath}"),
+        ],
+      )
+    } else {
+      (
+        "libomappdep.so",
+        &["-shared", "-fPIC", "-Wl,-soname,libomappdep.so"],
+        &[
+          "-shared".into(),
+          "-fPIC".into(),
+          format!("-Wl,-rpath,$ORIGIN{rpath}"),
+        ],
+      )
+    };
+    let lib = libraries.join(name);
+    let library: Vec<String> = library.iter().map(|arg| arg.to_string()).collect();
+    for (args, output, source) in [
+      (&library[..], &lib, "dep.c"),
+      (addon, &build.join("addon.node"), "addon.c"),
+    ] {
+      let mut command = std::process::Command::new("cc");
+      command
+        .args(args)
+        .arg("-o")
+        .arg(output)
+        .arg(dir.path().join(source));
+      if source == "addon.c" {
+        command.arg(&lib);
+      }
+      let result = command.output().unwrap();
+      assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+      );
     }
-    let result = command.output().unwrap();
-    assert!(
-      result.status.success(),
-      "{}",
-      String::from_utf8_lossy(&result.stderr)
+    let entry = input.join("app.js");
+    fs::write(
+      &entry,
+      "import addon from 'dep-addon'; if(addon.value!==42)throw Error('value '+addon.value);",
+    )
+    .unwrap();
+    let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
+    let output = dir.path().join("dist");
+    crate::packaging::package_app(
+      &output,
+      &files,
+      &entry,
+      &input,
+      crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+      None,
+      None,
+    )
+    .unwrap();
+    let moved = dir.path().join("relocated");
+    fs::rename(output, &moved).unwrap();
+    fs::rename(&input, dir.path().join("hidden-source")).unwrap();
+    let assets = if cfg!(target_os = "macos") {
+      moved.join("Dep App.app/Contents/Resources")
+    } else {
+      moved.clone()
+    };
+    for file in [
+      format!("{folder}/{name}"),
+      "dep-addon/build/addon.node".into(),
+    ] {
+      assert!(assets.join("node_modules").join(&file).is_file(), "{file}");
+    }
+    let bundle = omapp_runtime::bundle::read(&moved).unwrap();
+    assert_eq!(
+      omapp_runtime::desktop::Desktop::from_bundle(bundle)
+        .unwrap()
+        .check()
+        .unwrap(),
+      0
     );
   }
-  let entry = input.join("app.js");
-  fs::write(
-    &entry,
-    "import addon from 'dep-addon'; if(addon.value!==42)throw Error('value '+addon.value);",
-  )
-  .unwrap();
-  let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-  let output = dir.path().join("dist");
-  crate::packaging::package_app(
-    &output,
-    &files,
-    &entry,
-    &input,
-    crate::build_target::BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
-    None,
-    None,
-  )
-  .unwrap();
-  let moved = dir.path().join("relocated");
-  fs::rename(output, &moved).unwrap();
-  fs::rename(&input, dir.path().join("hidden-source")).unwrap();
-  let assets = if cfg!(target_os = "macos") {
-    moved.join("Dep App.app/Contents/Resources")
-  } else {
-    moved.clone()
-  };
-  for file in [name, "addon.node"] {
-    assert!(
-      assets
-        .join("node_modules/dep-addon/build")
-        .join(file)
-        .is_file(),
-      "{file}"
-    );
-  }
-  let bundle = omapp_runtime::bundle::read(&moved).unwrap();
-  assert_eq!(
-    omapp_runtime::desktop::Desktop::from_bundle(bundle)
-      .unwrap()
-      .check()
-      .unwrap(),
-    0
-  );
 }

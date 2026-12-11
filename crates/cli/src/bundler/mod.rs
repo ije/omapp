@@ -559,7 +559,7 @@ impl Shared {
     let sources = &mut *self.files.borrow_mut();
     let mut native = BTreeMap::new();
     // An addon can load shared libraries from its own folder, so they ship with it.
-    let libraries: Vec<_> = sources
+    let mut libraries: Vec<_> = sources
       .iter()
       .filter(|path| {
         path
@@ -572,6 +572,135 @@ impl Shared {
       .map(|entry| entry.path())
       .filter(|path| omapp_runtime::bundle::shared_library(path))
       .collect();
+    // Libraries in other folders or packages, like the libvips of sharp, are in the `@loader_path`, `@rpath` and
+    // `$ORIGIN` paths of the addons and their libraries. They keep their place beside the addon in the app.
+    let mut pending: Vec<PathBuf> = sources
+      .iter()
+      .filter(|path| {
+        path
+          .extension()
+          .is_some_and(|extension| extension == "node")
+      })
+      .chain(&libraries)
+      .cloned()
+      .collect();
+    while let Some(file) = pending.pop() {
+      use object::{FileKind, read::macho::FatArch};
+      let (Ok(data), Some(folder)) = (fs::read(&file), file.parent()) else {
+        continue;
+      };
+      let slices: Vec<&[u8]> = match FileKind::parse(&*data) {
+        Ok(FileKind::MachOFat32) => object::read::macho::MachOFatFile32::parse(&*data)
+          .map(|fat| {
+            fat
+              .arches()
+              .iter()
+              .filter_map(|arch| arch.data(&*data).ok())
+              .collect()
+          })
+          .unwrap_or_default(),
+        Ok(FileKind::MachOFat64) => object::read::macho::MachOFatFile64::parse(&*data)
+          .map(|fat| {
+            fat
+              .arches()
+              .iter()
+              .filter_map(|arch| arch.data(&*data).ok())
+              .collect()
+          })
+          .unwrap_or_default(),
+        _ => vec![&data],
+      };
+      for slice in slices {
+        // The names of the linked libraries, and the folders to find them in.
+        let (mut names, mut folders) = (Vec::new(), Vec::new());
+        match FileKind::parse(slice) {
+          Ok(FileKind::MachO64) => {
+            let Ok(macho) = object::read::macho::MachOFile64::<object::Endianness>::parse(slice)
+            else {
+              continue;
+            };
+            let endian = macho.endian();
+            let Ok(mut commands) = macho.macho_load_commands() else {
+              continue;
+            };
+            while let Ok(Some(command)) = commands.next() {
+              use object::read::macho::LoadCommandVariant;
+              let (rpath, text) = match command.variant() {
+                Ok(LoadCommandVariant::Dylib(dylib)) => {
+                  (false, command.string(endian, dylib.dylib.name))
+                }
+                Ok(LoadCommandVariant::Rpath(rpath)) => (true, command.string(endian, rpath.path)),
+                _ => continue,
+              };
+              let Ok(text) = std::str::from_utf8(text.unwrap_or_default()) else {
+                continue;
+              };
+              match (rpath, text.strip_prefix("@loader_path")) {
+                (true, Some(path)) => folders.push(folder.join(path.trim_start_matches('/'))),
+                (false, Some(path)) => names.push(folder.join(path.trim_start_matches('/'))),
+                (false, None) => names.extend(text.strip_prefix("@rpath/").map(PathBuf::from)),
+                _ => {}
+              }
+            }
+          }
+          Ok(FileKind::Elf64) => {
+            let Ok(elf) = object::read::elf::ElfFile64::<object::Endianness>::parse(slice) else {
+              continue;
+            };
+            let Ok(table) = elf
+              .elf_section_table()
+              .dynamic_table(elf.endian(), elf.data())
+            else {
+              continue;
+            };
+            for entry in &table {
+              let Some(text) = table
+                .string(entry)
+                .ok()
+                .and_then(|text| std::str::from_utf8(text).ok())
+              else {
+                continue;
+              };
+              match entry.tag {
+                object::elf::DT_NEEDED => names.push(PathBuf::from(text)),
+                object::elf::DT_RUNPATH | object::elf::DT_RPATH => folders.extend(
+                  text
+                    .split(':')
+                    .filter_map(|path| {
+                      path
+                        .strip_prefix("$ORIGIN")
+                        .or_else(|| path.strip_prefix("${ORIGIN}"))
+                    })
+                    .map(|path| folder.join(path.trim_start_matches('/'))),
+                ),
+                _ => {}
+              }
+            }
+          }
+          _ => continue,
+        }
+        for name in names {
+          // An absolute name ignores the folders.
+          let Some(found) = folders
+            .iter()
+            .map(|folder| folder.join(&name))
+            .chain(name.is_absolute().then(|| name.clone()))
+            .find_map(|path| path.canonicalize().ok())
+          else {
+            continue;
+          };
+          if omapp_runtime::bundle::shared_library(&found)
+            && found
+              .components()
+              .any(|part| part.as_os_str() == "node_modules")
+            && !libraries.contains(&found)
+          {
+            libraries.push(found.clone());
+            pending.push(found);
+          }
+        }
+      }
+    }
     for path in sources
       .iter()
       .filter(|path| {

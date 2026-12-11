@@ -460,17 +460,14 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
     } else if name == "native.json" {
       let paths: std::collections::BTreeMap<String, std::path::PathBuf> =
         serde_json::from_str(source)?;
-      let folder = |name: &str| name.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+      // The OS finds the libraries of an addon by paths from its file, so with libraries, addons are files in the app
+      // folder.
+      let files = paths.values().any(|path| shared_library(path));
       let mut output = std::collections::BTreeMap::new();
       for (name, source) in &paths {
         let relative = format!("node_modules/{name}");
         validate_native_path(&relative)?;
-        // The OS finds the libraries of an addon next to its file, so such an addon is a file in the app folder.
-        if shared_library(source)
-          || paths
-            .iter()
-            .any(|(other, path)| shared_library(path) && folder(other) == folder(name))
-        {
+        if files {
           let destination = path
             .parent()
             .context("Missing bundle directory")?
