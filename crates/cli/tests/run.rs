@@ -231,6 +231,35 @@ mod process {
   }
 
   #[test]
+  fn scripts_run_as_node_keep_the_working_directory() {
+    let app = App::new();
+    fs::write(app.root.join("script.js"), "console.log(1);").unwrap();
+    let log = app.directory.path().join("launches");
+    fs::write(
+      app.directory.path().join("runtime"),
+      "#!/bin/sh\npwd -P > \"$OMAPP_RUN_LOG\"\n",
+    )
+    .unwrap();
+    let caller = app.directory.path().canonicalize().unwrap();
+    let output = app
+      .command()
+      .arg("project/script.js")
+      .current_dir(&caller)
+      .env("ELECTRON_RUN_AS_NODE", "1")
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+      fs::read_to_string(log).unwrap().trim(),
+      caller.to_str().unwrap()
+    );
+  }
+
+  #[test]
   fn resolves_default_entries_and_forwards_devtools_and_exit_status() {
     let app = App::new();
     fs::write(

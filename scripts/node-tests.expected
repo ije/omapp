@@ -37,15 +37,12 @@ fail test-fs-fchown.js
 fail test-fs-internal-assertencoding.js
 fail test-fs-mkdir-mode-mask.js
 fail test-fs-mkdtempDisposableSync.js
-fail test-fs-negative-zero.js
 fail test-fs-read-file-sync.js
 fail test-fs-read-optional-params.js
 fail test-fs-readdir-stack-overflow.js
 fail test-fs-readSync-optional-params.js
 fail test-fs-readSync-position-validation.mjs
 fail test-fs-realpath-buffer-encoding.js
-fail test-fs-realpath-native.js
-fail test-fs-realpath-pipe.js
 fail test-fs-rmSync-special-char-additional-error.js
 fail test-fs-stream-options.js
 fail test-fs-stream-windows-handle.js
@@ -71,7 +68,6 @@ fail test-util-convert-signal-to-exit-code.mjs
 fail test-util-exception-with-host-port.js
 fail test-util-format.js
 fail test-util-getcallsites-preparestacktrace.js
-fail test-util-getcallsites-sourcemap.js
 fail test-util-inspect-getters-accessing-this.js
 fail test-util-inspect-long-running.js
 fail test-util-inspect-regexp.js
@@ -133,3 +129,6 @@ fail test-zlib-zstd-pledged-src-size.js
 fail test-zlib-zstd-reset-incomplete-frame.js
 fail test-zlib-zstd-reset.js
 fail test-zlib-zstd.js
+skip test-fs-realpath-pipe.js # spawns omapp with -e code, which a built app does not run
+skip test-fs-negative-zero.js # spawns omapp with -e code, which a built app does not run
+skip test-util-getcallsites-sourcemap.js # runs a fixture that is not in the bundle

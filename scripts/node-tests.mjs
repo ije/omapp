@@ -9,7 +9,7 @@
 // and tests to skip by hand. The script exits with 1 when a test fails that is not in that list, or a listed test
 // passes. --update writes the list of failures again. --log writes the first error line of each failed test.
 // Writes test/node_modules/internal in the checkout: test/common names Node.js internals in branches that do not run,
-// and the bundler must resolve them.
+// and the bundler must resolve them. Writes test/package.json too, to turn on the jsExecute feature for vm contexts.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
@@ -56,6 +56,7 @@ const internal = join(checkout, 'test/node_modules/internal')
 mkdirSync(internal, { recursive: true })
 writeFileSync(join(internal, 'package.json'), '{"name":"internal","exports":{"./*":"./index.js"}}')
 writeFileSync(join(internal, 'index.js'), "throw new Error('Node.js internals are not available')\n")
+writeFileSync(join(checkout, 'test/package.json'), '{"features":["jsExecute"]}')
 
 const expectedFile = join(root, 'scripts/node-tests.expected')
 const lines = existsSync(expectedFile) ? readFileSync(expectedFile, 'utf8').split('\n') : []
@@ -76,8 +77,9 @@ for (const name of readdirSync(parallel).sort()) {
 
 const failed = [], errors = []
 const run = (test, slot) => new Promise(resolve => {
-  const child = spawn(omapp, ['run', test.name], {
-    cwd: parallel,
+  // Tests run from the root of the checkout, as in Node.js.
+  const child = spawn(omapp, ['run', join('test/parallel', test.name)], {
+    cwd: checkout,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TEST_THREAD_ID: String(slot) },
     stdio: ['ignore', 'pipe', 'pipe']
   })

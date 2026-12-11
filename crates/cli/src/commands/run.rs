@@ -232,11 +232,12 @@ pub fn run(
             .iter()
             .filter(|(key, _)| std::env::var_os(key).is_none()),
         );
+        // As with Electron, a script run as Node.js keeps the working directory of the caller.
+        if !as_node {
+          cmd.current_dir(root);
+        }
         child = Some(App::spawn(
-          cmd
-            .args(args)
-            .env("OMAPP_JSC_LIBRARY", &library)
-            .current_dir(root),
+          cmd.args(args).env("OMAPP_JSC_LIBRARY", &library),
         )?);
         drop(reader);
         let dev_bundle = dev_bundle.clone();
