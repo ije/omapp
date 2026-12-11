@@ -950,10 +950,10 @@ impl Scene {
       if !indexed {
         indexed = true;
         first.clear();
-        first.reserve(old.len());
+        first.reserve(old.len() - next);
         chain.clear();
         chain.resize(old.len(), u32::MAX);
-        for (at, entry) in old.iter().enumerate().rev() {
+        for (at, entry) in old.iter().enumerate().skip(next).rev() {
           if let Some(later) = first.insert(entry.hash, at as u32) {
             chain[at] = later;
           }
@@ -1008,7 +1008,7 @@ impl Scene {
     let mut inner_came: Vec<u32> = Vec::new();
     let mut inner_gone: Vec<u32> = Vec::new();
     let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    let mut next = 0;
+    let (mut next, mut before) = (0, 0);
     for &(at, gap) in &came {
       let entry = &new[at as usize];
       if entry.layer != 0 {
@@ -1048,8 +1048,12 @@ impl Scene {
           false => u32::MAX,
         };
       }
+      // The gaps of the entries that came only grow.
+      while before < gone.len() && gone[before].1 < gap {
+        before += 1;
+      }
       let end = match found {
-        u32::MAX => gone.partition_point(|&(_, prior)| prior < gap).max(next),
+        u32::MAX => before.max(next),
         found => found as usize,
       };
       for &(skipped, _) in &gone[next..end] {
