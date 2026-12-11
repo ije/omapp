@@ -16,6 +16,16 @@ fn main() {
       AttachConsole(u32::MAX);
     }
   }
+  // Release builds abort on a panic. Debug builds do the same after the message, or a panic on the render thread
+  // leaves a page that does not answer, and a test sees only its timeout.
+  #[cfg(debug_assertions)]
+  {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      print(info);
+      std::process::abort();
+    }));
+  }
   renderer::trace("start");
   let result = (|| -> anyhow::Result<i32> {
     let mut check = false;
