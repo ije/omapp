@@ -2159,7 +2159,10 @@ fn node_fs_arguments_encodings_and_options_match_node() {
         assert.throws(()=>fs.read(fd,4,0,'utf8',()=>{}),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
         assert.throws(()=>fs.read(fd,{buffer:null},()=>{}),{code:'ERR_INVALID_ARG_TYPE'});
         const handle=await fs.promises.open(file);await assert.rejects(handle.read(new Uint8Array(0),0,1,0),{code:'ERR_INVALID_ARG_VALUE'});await handle.close();
+        assert.throws(()=>fs.createReadStream(null,{windowsHandle:1n,fd:2}),{code:'ERR_INCOMPATIBLE_OPTION_PAIR'});
+        assert.throws(()=>fs.createWriteStream(null,{windowsHandle:1n}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
         fs.closeSync(fd);
+        if(process.platform!=='win32'){fs.mkdirSync(path.join(root,'m1'),0o10644);fs.mkdirSync(path.join(root,'m2'),'10600');assert.deepStrictEqual([fs.statSync(path.join(root,'m1')).mode&0o777,fs.statSync(path.join(root,'m2')).mode&0o777],[0o644,0o600]);}
         assert.throws(()=>fs.writeSync(1,true),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
         assert.throws(()=>fs.fchmod(1,'123x'),{code:'ERR_INVALID_ARG_VALUE'});
         assert.throws(()=>fs.fchmodSync(1,1.5),{code:'ERR_OUT_OF_RANGE'});

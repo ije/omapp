@@ -362,8 +362,16 @@ impl Files {
       }
       "mkdir" => {
         let path = path()?;
-        if args[1]["recursive"] != true {
-          fs::create_dir(path)?;
+        let recursive = args[1]["recursive"] == true;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(recursive);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(
+          &mut builder,
+          args[1]["mode"].as_u64().unwrap_or(0o777) as u32 & 0o7777,
+        );
+        if !recursive {
+          builder.create(path)?;
           return Ok(Value::Null);
         }
         let first = path
@@ -371,7 +379,7 @@ impl Files {
           .take_while(|p| !p.as_os_str().is_empty() && fs::symlink_metadata(p).is_err())
           .last()
           .map(|p| p.to_string_lossy().into_owned());
-        fs::create_dir_all(&path)?;
+        builder.create(&path)?;
         Ok(json!(first))
       }
       "readdir" => {

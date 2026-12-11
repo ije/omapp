@@ -669,6 +669,7 @@
   Object.defineProperty(process, 'stdin', { enumerable: true, configurable: true, get() { return stdin ??= Object.assign(childProcess().stdin(), { isTTY: node.tty.isatty(0) || undefined, setRawMode() { return this; } }); } });
   const fileStream = (self, file, o, flags) => {
     const handle = typeof o.fd === 'object' && o.fd !== null ? o.fd : null;
+    if (o.windowsHandle !== undefined) throw Object.assign(o.fd !== undefined ? new TypeError('Option "windowsHandle" cannot be used in combination with option "fd"') : new TypeError('The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js'), { code: o.fd !== undefined ? 'ERR_INCOMPATIBLE_OPTION_PAIR' : 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' });
     if (handle === null && o.fd != null) { if (typeof o.fd !== 'number') throw node.typeError('fd', 'of type number', o.fd); }
     else if (handle === null && typeof file !== 'string' && !(file instanceof URL) && !ArrayBuffer.isView(file)) throw node.typeError('path', 'of type string or an instance of Buffer or URL', file);
     if (o.start !== undefined && o.end !== undefined && o.start > o.end) throw Object.assign(new RangeError(`The value of "start" is out of range. It must be <= "end" (here: ${o.end}). Received ${o.start}`), { code: 'ERR_OUT_OF_RANGE' });

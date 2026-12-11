@@ -650,13 +650,13 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     if (name === 'close' || name[0] === 'f') args[0] = fdArg(args[0]);
     if (typeof args[0] !== 'number') args[0] = pathArg(args[0], names?.[0]);
     if (names) args[1] = pathArg(args[1], names[1]);
-    if (['readFile', 'readdir', 'mkdir', 'rm', 'rmdir'].includes(name)) args[1] = options(args[1]);
+    if (['readFile', 'readdir', 'rm', 'rmdir'].includes(name)) args[1] = options(args[1]);
     if (name === 'writeFile' || name === 'appendFile') { args[2] = options(args[2]); flag(args[2].flag); if (typeof args[1] !== 'string' && !ArrayBuffer.isView(args[1])) throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView.' + ' Received ' + received(args[1])), { code: 'ERR_INVALID_ARG_TYPE' }); args[1] = typeof args[1] === 'string' ? encode(args[1], encodingOf(args[2].encoding)) : view(args[1]); }
     if (name === 'utimes' || name === 'lutimes' || name === 'futimes') { args[1] = seconds(args[1], 'atime'); args[2] = seconds(args[2], 'mtime'); }
     if (name === 'truncate' || name === 'ftruncate') args[1] ??= 0;
     if (name === 'chown' || name === 'fchown' || name === 'lchown') { integer(args[1], 'uid', -1, 0xFFFFFFFF); integer(args[2], 'gid', -1, 0xFFFFFFFF); }
     if (name === 'chmod' || name === 'fchmod') { if (typeof args[1] !== 'string') integer(args[1], 'mode', 0, 0xFFFFFFFF); else if (/^[0-7]+$/.test(args[1])) args[1] = parseInt(args[1], 8); else throw Object.assign(new TypeError(`The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received ${inspect(args[1])}`), { code: 'ERR_INVALID_ARG_VALUE' }); }
-    if (name === 'mkdir' && typeof args[1].mode === 'string') args[1].mode = parseInt(args[1].mode, 8);
+    if (name === 'mkdir') { args[1] = typeof args[1] === 'object' && args[1] ? { ...args[1] } : { mode: args[1] ?? 0o777 }; if (typeof args[1].mode === 'string') args[1].mode = parseInt(args[1].mode, 8); }
     if ((name === 'writeFile' || name === 'appendFile') && typeof args[2].mode === 'string') args[2] = { ...args[2], mode: parseInt(args[2].mode, 8) };
     return args;
   };
