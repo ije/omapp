@@ -246,8 +246,10 @@ impl Process {
               break;
             }
           }
+          // Queue the finish before the close: the child can exit at the close, and its output must not end first.
+          let sent = sender.send(Event::Finish(name)).is_ok();
           close(pipe);
-          if sender.send(Event::Finish(name)).is_ok() {
+          if sent {
             wake.wake();
           }
         })?;
