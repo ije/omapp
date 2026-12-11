@@ -1152,6 +1152,60 @@ pub(crate) fn inline_text(
     false => parts,
   };
   let mut space = !alone || space_before(doc, styles, id);
+  // A box with one text node or one atom and no pseudo-elements gives the same text for the same styles, so boxes
+  // like it, as the lines of a long list, share it. Warning: add each new input of such a text to the key.
+  let only = match &doc.nodes[id].children[..] {
+    &[child] if !own && run.is_empty() && cuts.is_empty() => Some(child),
+    _ => None,
+  }
+  .filter(|&child| {
+    let style = &styles.values[child];
+    styles.generated(id).is_none()
+      && styles.extras(id).text.is_none()
+      && styles.generated(child).is_none()
+      && styles.extras(child).animations.is_none()
+      && !placed_out_of_flow(style)
+      && !static_place(style)
+      && style.get(Prop::FLOAT).is_none_or(|value| value == "none")
+      && style.get(Prop::HYPHENS) != Some("auto")
+      && embedding(doc, styles, child).is_none()
+  });
+  let shared = only.map(|child| {
+    let node = &doc.nodes[child];
+    let flags = [
+      alone,
+      trailing,
+      space,
+      item,
+      crate::style::plaintext(doc, styles, id),
+    ];
+    let lengths = [styles.lengths[id], styles.lengths[child]];
+    let mut hasher = rustc_hash::FxHasher::default();
+    std::hash::Hash::hash(
+      &(Rc::as_ptr(parent), Rc::as_ptr(&styles.values[child])),
+      &mut hasher,
+    );
+    std::hash::Hash::hash(&(&node.tag, &node.text, flags), &mut hasher);
+    std::hash::Hash::hash(&lengths.map(|units| units.font.em.to_bits()), &mut hasher);
+    let key = std::hash::Hasher::finish(&hasher);
+    let found = SHARED.with_borrow(|shared| {
+      let (styled, tag, text, held, units, inline) = shared.get(&key)?;
+      (Rc::ptr_eq(&styled[0], parent)
+        && Rc::ptr_eq(&styled[1], &styles.values[child])
+        && (tag, text, held, units) == (&node.tag, &node.text, &flags, &lengths))
+        .then(|| inline.clone())
+    });
+    (key, child, flags, lengths, found)
+  });
+  if let Some((.., child, _, _, Some(mut inline))) = shared {
+    renderer::count!(InlineShares);
+    inline.key = id;
+    match inline.atoms.first_mut() {
+      Some(atom) => atom.node = child,
+      None => inline.ranges[0].0 = child,
+    }
+    return Some(inline);
+  }
   // A pseudo-element is the node `usize::MAX - index` here.
   let mut pending: Vec<_> = if own {
     (run.iter().rev().chain(run.is_empty().then_some(&id)))
@@ -1923,7 +1977,7 @@ pub(crate) fn inline_text(
     || line_heights.iter().any(|(_, kind)| *kind != height);
   let greedy = break_spaces || pseudos.is_some_and(|pseudos| pseudos[2].is_some());
   let leads = ends[0] && runs.iter().any(|run| run.emphasis.is_some());
-  Some(InlineText {
+  let inline = InlineText {
     mixed,
     greedy,
     cuts: cuts.iter().map(|&(cut, _)| cut).collect(),
@@ -1953,8 +2007,52 @@ pub(crate) fn inline_text(
           .map(str::to_owned),
       ))
     }),
-  })
+  };
+  if let Some((key, child, flags, lengths, None)) = shared
+    && inline.lifted.is_empty()
+    && inline.marks.is_empty()
+    && inline.floats.is_empty()
+    && match (&inline.atoms[..], &inline.ranges[..]) {
+      ([atom], []) => atom.node == child && atom.pseudo == 0,
+      ([], [(node, _)]) => *node == child,
+      _ => false,
+    }
+  {
+    SHARED.with_borrow_mut(|shared| {
+      if shared.len() >= 1024 {
+        shared.retain(|_, (styled, ..)| styled.iter().all(|style| Rc::strong_count(style) > 1));
+        if shared.len() >= 1024 {
+          shared.clear();
+        }
+      }
+      let node = &doc.nodes[child];
+      let styled = [parent.clone(), styles.values[child].clone()];
+      let entry = (
+        styled,
+        node.tag.clone(),
+        node.text.clone(),
+        flags,
+        lengths,
+        inline.clone(),
+      );
+      shared.insert(key, entry);
+    });
+  }
+  Some(inline)
 }
+
+type Shared = rustc_hash::FxHashMap<
+  u64,
+  (
+    [Rc<Style>; 2],
+    String,
+    String,
+    [bool; 5],
+    [Lengths; 2],
+    InlineText,
+  ),
+>;
+thread_local!(static SHARED: std::cell::RefCell<Shared> = Default::default());
 
 /// The margins that collapse before the first line of `id`, where emphasis marks over that line can reach, as in
 /// Chrome. They go through the blocks that start with the line, and end at a block that starts a formatting context

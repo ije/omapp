@@ -102,6 +102,7 @@ named!(
     ShareHits,
     PlanMisses,
     ReadScans,
+    InlineShares,
   ]
 );
 

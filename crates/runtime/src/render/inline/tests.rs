@@ -482,3 +482,38 @@ fn cached_line_heights_follow_the_style_and_the_zoom() {
     assert_eq!(lines(&style, 1.), line_height(&style, 1.));
   }
 }
+
+#[test]
+fn boxes_with_one_equal_child_share_their_text_with_their_own_nodes() {
+  let doc = Document::parse(
+    "<div><span class=a>12</span><span class=a>12</span><span class=a>13</span><b><i style='display:inline-block'>x</i></b><b><i style='display:inline-block'>y</i></b></div>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let all = |selector: &str| {
+    (0..doc.nodes.len())
+      .filter(|&id| crate::dom::matches(&doc, id, selector))
+      .collect::<Vec<_>>()
+  };
+  for id in all("span").into_iter().chain(all("b")) {
+    let child = doc.nodes[id].children[0];
+    for _ in 0..2 {
+      let inline = inline_text(&doc, &computed, id, &[], &[], [true; 2]).unwrap();
+      assert_eq!(inline.key, id);
+      match inline.atoms.first() {
+        Some(atom) => assert_eq!(atom.node, child),
+        None => {
+          assert_eq!(inline.ranges[0].0, child);
+          assert_eq!(&*inline.text, doc.text(child));
+        }
+      }
+    }
+  }
+}
