@@ -373,16 +373,26 @@ impl Builder {
     };
     let esm = program.body.iter().any(Statement::is_module_declaration);
     let references = scoping.root_unresolved_references();
-    let mut asynchronous = TopLevelAwait(0);
-    asynchronous.visit_program(&program);
-    let asynchronous = asynchronous.0;
+    let mut top = TopLevelAwait(0, None);
+    top.visit_program(&program);
+    let asynchronous = top.0;
+    let module_extension = path.extension().is_some_and(|e| e == "mjs" || e == "mts");
+    if let Some(offset) = top.1
+      && (esm || asynchronous > 0 || module_extension)
+    {
+      bail!(
+        "Top-level return cannot be used inside an ECMAScript module, at {}",
+        place(&path, &source, offset)
+      );
+    }
     // Like esbuild, a file with no `import`, `export` or top-level `await` that names `module` or `exports` is
     // CommonJS. `typeof require` and `require('x')` work in an ES module, so they don't count. Other uses of
     // `require`, `__dirname` and `__filename` count too: only the CommonJS wrapper gives them outside main.
     let commonjs = !esm
       && asynchronous == 0
-      && !path.extension().is_some_and(|e| e == "mjs" || e == "mts")
-      && (path.extension().is_some_and(|e| e == "cjs" || e == "cts")
+      && !module_extension
+      && (top.1.is_some()
+        || path.extension().is_some_and(|e| e == "cjs" || e == "cts")
         || ["module", "exports", "__dirname", "__filename"]
           .iter()
           .any(|name| references.contains_key(*name))
@@ -887,7 +897,13 @@ pub(super) fn prepare<'a>(
   oxc_semantic::Scoping,
   Vec<oxc_semantic::SymbolId>,
 )> {
-  let parsed = Parser::new(allocator, source, source_type).parse();
+  // Node.js allows a top-level `return` in CommonJS. The builder refuses it in ES modules.
+  let parsed = Parser::new(allocator, source, source_type)
+    .with_options(oxc_parser::ParseOptions {
+      allow_return_outside_function: true,
+      ..Default::default()
+    })
+    .parse();
   if !parsed.diagnostics.is_empty() {
     return Err(report(parsed.diagnostics, path, source));
   }

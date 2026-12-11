@@ -62,6 +62,47 @@ fn commonjs_star_exports_follow_linked_packages() {
 }
 
 #[test]
+fn a_top_level_return_makes_a_commonjs_file() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::write(
+    dir.path().join("early.js"),
+    "globalThis.steps = ['early'];\nif (globalThis.steps) return;\nglobalThis.steps.push('late');",
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("value.cjs"),
+    "{ exports.value = 42; return; }\nexports.value = 0;",
+  )
+  .unwrap();
+  let entry = dir.path().join("app.js");
+  fs::write(
+    &entry,
+    "require('./early.js'); globalThis.result = steps.join() + ':' + require('./value.cjs').value;",
+  )
+  .unwrap();
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    assert_eq!(engine.eval("result", "test").unwrap(), "early:42");
+  }
+  fs::write(&entry, "export const value = 1;\nreturn;").unwrap();
+  let error = compile(&entry, Realm::Main, None, Rc::default(), false, None)
+    .unwrap_err()
+    .to_string();
+  assert!(
+    error.contains("Top-level return cannot be used inside an ECMAScript module")
+      && error.contains("app.js:2:1"),
+    "{error}"
+  );
+}
+
+#[test]
 fn oxc_transforms_typescript_and_export_declarations() {
   let dir = tempfile::tempdir().unwrap();
   fs::write(

@@ -208,7 +208,8 @@ impl<'a> VisitMut<'a> for Imports<'a, '_> {
   }
 }
 
-pub(super) struct TopLevelAwait(pub(super) u8);
+// The top-level `await` kind (1 await, 2 `for await` or `await using`), and the place of the first top-level `return`.
+pub(super) struct TopLevelAwait(pub(super) u8, pub(super) Option<u32>);
 
 impl<'a> Visit<'a> for TopLevelAwait {
   fn visit_function(&mut self, _: &Function<'a>, _: oxc_semantic::ScopeFlags) {}
@@ -217,6 +218,10 @@ impl<'a> Visit<'a> for TopLevelAwait {
   fn visit_await_expression(&mut self, expression: &AwaitExpression<'a>) {
     self.0 = self.0.max(1);
     walk::walk_await_expression(self, expression);
+  }
+  fn visit_return_statement(&mut self, statement: &ReturnStatement<'a>) {
+    self.1.get_or_insert(statement.span.start);
+    walk::walk_return_statement(self, statement);
   }
   fn visit_for_of_statement(&mut self, statement: &ForOfStatement<'a>) {
     if statement.r#await {
