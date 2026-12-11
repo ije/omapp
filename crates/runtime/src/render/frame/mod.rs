@@ -87,6 +87,20 @@ impl ViewState {
       let mut store = self.store.borrow_mut();
       let state = store.state(self.id);
       state.attach_window(window);
+      // Prepaint moves the boxes for scrolls, and puts back the mirror that user scrolls moved.
+      let geometry = &state.geometry;
+      if !geometry.scroll_shifts.is_empty()
+        || geometry.mirror.moved()
+        || state.layout.cull.reskipped
+        || state.layout.containers_changed
+        || state.styles.motion.scrolls
+        || !geometry.scroll.values().all(renderer::ScrollRef::rests)
+      {
+        window.need_prepaint();
+      }
+      if !self.reflowing.get() {
+        crate::host::context::UNPAINTED.with_borrow_mut(|pages| pages.retain(|&id| id != self.id));
+      }
       state.geometry.unshift();
       state.geometry.sync_scroll();
       state.geometry.mirror.touch();
@@ -878,6 +892,13 @@ impl ViewState {
     if repass {
       window.rebuild();
     }
+    #[cfg(debug_assertions)]
+    if self.reflowing.get()
+      && let Ok(store) = self.store.try_borrow()
+      && let Some(dom) = store.page_state(self.id)
+    {
+      *self.mirrored.borrow_mut() = Some(mirrored(dom));
+    }
     if !events.is_empty() {
       // Events of scroll-driven animations at the first frames of a page stalled its frames when they ran
       // inside the frame, so pages with scroll timelines run them after it.
@@ -902,4 +923,41 @@ impl ViewState {
       [autos, anchored, transition],
     )
   }
+}
+
+// What scripts read of the page from the last prepaint, as text for a debug check.
+#[cfg(debug_assertions)]
+pub(super) fn mirrored(dom: &crate::render::PageState) -> Vec<String> {
+  let geometry = &dom.geometry;
+  let sorted = |mut list: Vec<String>| {
+    list.sort_unstable();
+    list
+  };
+  let mut out = geometry.mirror.debug_slots();
+  out.extend(sorted(
+    (geometry.fragments.iter())
+      .map(|(id, parts)| format!("fragments {id} {parts:?}"))
+      .collect(),
+  ));
+  out.extend(sorted(
+    (geometry.pieces.iter())
+      .map(|(id, parts)| format!("pieces {id} {parts:?}"))
+      .collect(),
+  ));
+  out.extend(sorted(
+    (geometry.shapes.iter())
+      .map(|(id, shape)| format!("shapes {id} {shape:?}"))
+      .collect(),
+  ));
+  out.extend(sorted(
+    (geometry.text_transforms.iter())
+      .map(|(id, text)| format!("text {id} {:?} {:?}", text.bounds, text.parts))
+      .collect(),
+  ));
+  out.extend(sorted(
+    (dom.layout.blocks.iter())
+      .map(|(id, block)| format!("block {id} {block:?}"))
+      .collect(),
+  ));
+  out
 }

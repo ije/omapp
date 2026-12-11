@@ -8,7 +8,65 @@ impl Tree {
     false
   }
 
+  // Whether a prepaint now would find each box where the last one placed it, with the same layout, and with hooks
+  // that give scripts what the last ones gave them. A layout for a script then leaves the prepaint to the frame.
+  // Like `keep`, it takes a box whose layout and place stayed to give what it gave.
+  pub(crate) fn unmoved(&mut self, root: NodeId, scale: f32) -> bool {
+    let mut pending = vec![(index_of(root), Point::default())];
+    while let Some((index, parent)) = pending.pop() {
+      let slot = &self.slots[index as usize];
+      let location = slot.layout.location;
+      let mut origin = point(parent.x + location.x, parent.y + location.y);
+      if let Some(split) = &slot.split {
+        origin += split.shift;
+      }
+      match slot.reuse.placed {
+        Some((at, _)) if at != origin => return false,
+        Some(_) if !slot.reuse.below => continue,
+        Some(_) => {}
+        None => {
+          let hooks = match self.replaced.get(&index) {
+            None => true,
+            Some(old) => (slot.hooks.as_ref().zip(old.as_ref()))
+              .is_some_and(|(hooks, old)| hooks.reads_like(&**old)),
+          };
+          // A scroll container takes its range in prepaint.
+          let scroll = (slot.events.as_ref()).and_then(|events| events.scroll.clone());
+          let style = slot.style.clone();
+          let clamps = scroll.is_none_or(|handle| {
+            let client = unsnapped(&self.slots[index as usize].layout, scale);
+            let content = match self.slots[index as usize].children.is_empty() {
+              true => client,
+              false => self.content(index, origin, scale),
+            };
+            handle.rests() && handle.clamps_like(&style, client, content, scale)
+          });
+          let slot = &self.slots[index as usize];
+          // Text that the tree measures and column parts take their places in prepaint.
+          if !hooks
+            || !clamps
+            || slot.laid == 0
+            || slot.laid != laid_key(slot)
+            || slot.origin != origin
+            || slot.split.is_some()
+            || slot.measure.is_some() && slot.hooks.is_none()
+          {
+            return false;
+          }
+        }
+      }
+      let slot = &self.slots[index as usize];
+      // Prepaint places the boxes in a line of text.
+      if slot.style.inline_atoms {
+        return false;
+      }
+      pending.extend(slot.children.iter().map(|&child| (index_of(child), origin)));
+    }
+    true
+  }
+
   pub(crate) fn prepaint(&mut self, root: NodeId, window: &mut Window) {
+    self.replaced.clear();
     self.prepaints = self.prepaints.wrapping_add(1);
     // Like the restarts of release builds, some passes go through the boxes that scrolls moved. Counts of
     // `OMAPP_TRACE_LAYOUT` show the work of release builds, so they turn this and the check below off.
@@ -190,6 +248,7 @@ impl Tree {
     slot.reuse.pass = prepaints;
     slot.reuse.placed = Some((origin, placement));
     slot.origin = origin;
+    slot.laid = laid_key(slot);
     let lag = slot.reuse.take_motion(index, &mut self.pending_motion);
     // A listed box comes before the listed boxes inside it, which paint above it at the same z-index.
     slot.listed = slot.style.z_index.is_some() && !self.stacks.is_empty();
@@ -1686,4 +1745,32 @@ impl Tree {
     let Baselines { first, last } = self.slots[index as usize].baselines;
     [first, last].map(|value| value.map(|value| Pixels(value / scale)))
   }
+}
+
+// The layout of a box that its prepaint reads, as a key.
+fn laid_key(slot: &Slot) -> u64 {
+  let Layout {
+    size,
+    padding,
+    border,
+    margin,
+    ..
+  } = slot.layout;
+  let mut hasher = FxHasher::default();
+  let sides = |rect: taffy::Rect<f32>| [rect.left, rect.right, rect.top, rect.bottom];
+  let values = [
+    size.width,
+    size.height,
+    slot.measured.width,
+    slot.measured.height,
+  ];
+  (values.into_iter())
+    .chain(sides(padding))
+    .chain(sides(border))
+    .chain(sides(margin))
+    .for_each(|value| value.to_bits().hash(&mut hasher));
+  [slot.baselines.first, slot.baselines.last]
+    .map(|value| value.map(f32::to_bits))
+    .hash(&mut hasher);
+  hasher.finish() | 1
 }

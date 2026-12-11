@@ -66,6 +66,9 @@ pub(crate) struct ViewState {
   moving: Cell<bool>,
   // A script forced this layout.
   reflowing: Cell<bool>,
+  // What scripts read of the page after the build of a layout for a script, which a debug build checks.
+  #[cfg(debug_assertions)]
+  mirrored: RefCell<Option<Vec<String>>>,
   parked: RefCell<Vec<(usize, Clips)>>,
   flat: RefCell<rustc_hash::FxHashSet<usize>>,
   promote: Cell<Option<(std::time::Instant, bool)>>,
@@ -303,17 +306,40 @@ impl ViewState {
   }
 
   // Lays out the page for a script that reads geometry.
+  // `full`: the read needs the prepaint too. Without it, the layout leaves the prepaint to the frame when the prepaint
+  // would give the page nothing new, and the reads that need it lay out again with `full`.
   pub(crate) fn reflow(
     self: &Rc<Self>,
     window: &mut Window,
     cx: &mut App,
+    full: bool,
     pointer_events: impl Fn() -> renderer::Node,
   ) {
     self.reflowing.set(true);
-    window.layout(cx, |tree, window, cx| {
+    let unpainted = window.layout(cx, full, |tree, window, cx| {
       self.render_page(tree, window, cx, pointer_events())
     });
     self.reflowing.set(false);
+    crate::host::context::UNPAINTED.with_borrow_mut(|pages| {
+      pages.retain(|&id| id != self.id);
+      if unpainted {
+        pages.push(self.id);
+      }
+    });
+    #[cfg(debug_assertions)]
+    if let Some(before) = self.mirrored.take()
+      && window.checks_unpainted()
+      && let Some(dom) = self.store.borrow().page_state(self.id)
+    {
+      let after = frame::mirrored(dom);
+      let at = (before.iter().zip(&after)).position(|(a, b)| a != b);
+      assert!(
+        before == after,
+        "a layout for a script left out a prepaint that changed what scripts read, at {at:?}: {:?} {:?}",
+        at.map(|at| &before[at]),
+        at.map(|at| &after[at])
+      );
+    }
     if renderer::perf::on() && !renderer::perf::framing() {
       crate::native::devtools::frame(self.id, true);
     }
@@ -343,6 +369,8 @@ impl ViewState {
       mask_sources: RefCell::default(),
       moving: Cell::new(false),
       reflowing: Cell::new(false),
+      #[cfg(debug_assertions)]
+      mirrored: RefCell::default(),
       parked: RefCell::default(),
       flat: RefCell::default(),
       composited_transforms: RefCell::default(),

@@ -945,6 +945,7 @@ const _: () = assert!(size_of::<DomBox>() + 16 <= 512);
 
 /// Boxes whose bounds join the bounds of others after a prepaint.
 #[cfg_attr(debug_assertions, derive(Debug))]
+#[derive(PartialEq)]
 pub(crate) enum Parts {
   /// The rows of a table with their row groups, from `style::table_rows`, and its columns, from
   /// `style::table_columns`.
@@ -959,6 +960,7 @@ pub(crate) enum Parts {
 
 /// A part of a spliced inline box.
 #[cfg_attr(debug_assertions, derive(Debug))]
+#[derive(PartialEq)]
 pub(crate) enum Piece {
   /// The part in a line of text, by the key of the text.
   Text(usize),
@@ -1351,6 +1353,63 @@ impl DomBox {
 }
 
 impl Hooks for DomBox {
+  // A plain box gives the page its place and the marks of its own fields. Of its style, the parts that only paint
+  // may change.
+  fn reads_like(&self, old: &dyn Hooks) -> bool {
+    let Some(old) = (old as &dyn std::any::Any).downcast_ref::<DomBox>() else {
+      return false;
+    };
+    let plain = |hooks: &DomBox| {
+      hooks.sticky.is_none()
+        && !hooks.fixed
+        && !hooks.anchored
+        && !hooks.transformed
+        && !hooks.drawn
+        && !hooks.frame
+        && !hooks.composited
+        && hooks.container.is_none()
+        && hooks.perspective.is_none()
+        && hooks.style_flags
+          & (STYLE_TRANSFORM | STYLE_OFFSET_PAGE | STYLE_FIXED | STYLE_URL_EFFECT)
+          == 0
+        && !hooks.space.joins
+        && !hooks.space.preserves
+    };
+    plain(self)
+      && plain(old)
+      && (self.id, self.unplaced, self.reach, self.fixed, self.block)
+        == (old.id, old.unplaced, old.reach, old.fixed, old.block)
+      && (
+        self.rtl,
+        self.sized,
+        self.inset,
+        self.style_flags,
+        self.effects,
+      ) == (old.rtl, old.sized, old.inset, old.style_flags, old.effects)
+      && (self.units, self.sides, self.margin, self.auto, self.shared)
+        == (old.units, old.sides, old.margin, old.auto, old.shared)
+      && (
+        self.leading,
+        self.boxless,
+        self.text,
+        self.reads_area,
+        self.text_clip,
+      ) == (
+        old.leading,
+        old.boxless,
+        old.text,
+        old.reads_area,
+        old.text_clip,
+      )
+      && self.parts == old.parts
+      && (Rc::ptr_eq(&self.style, &old.style)
+        || crate::render::layout::cull::differs_only(
+          &old.style,
+          &self.style,
+          crate::render::layout::cull::unread,
+        ))
+  }
+
   // Of the effect layers, only filters draw outside the boxes inside.
   fn bounded(&self) -> bool {
     self.placed.get().1.is_none()

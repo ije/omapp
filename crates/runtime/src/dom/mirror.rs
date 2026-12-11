@@ -187,6 +187,17 @@ impl LayoutMirror {
       .then(|| unsafe { &*self.slot(*id).cast::<[f32; 4]>() })
   }
 
+  // The rectangles, scroll values and flags of the nodes, as text for debug checks.
+  #[cfg(debug_assertions)]
+  pub(crate) fn debug_slots(&self) -> Vec<String> {
+    (0..self.capacity)
+      .filter_map(|id| unsafe {
+        let (slot, flags) = (*self.slot(id).cast::<[f32; 8]>(), *self.flags(id));
+        (slot != [0.; 8] || flags != 0).then(|| format!("{id} {slot:?} {flags}"))
+      })
+      .collect()
+  }
+
   pub(crate) fn generation(&self) -> u64 {
     self.generation
   }

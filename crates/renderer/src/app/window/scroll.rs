@@ -150,6 +150,23 @@ impl Wheel {
   }
 }
 
+type Clamped = (Size<Pixels>, Size<Pixels>, Edges<Pixels>, [bool; 2]);
+
+// The padding of a scroll box of `width`. Layout truncated it to layout units, so it is truncated the same way here.
+fn padding(style: &Style, width: Pixels, scale: f32) -> Size<Pixels> {
+  let unit = |value: Pixels| px(crate::geometry::to_layout_unit(value.0, scale) / scale);
+  let side = |length: Length| match length {
+    Length::Px(value) => unit(value),
+    Length::Fraction(fraction) => width * fraction,
+    Length::Calc(fraction, offset) => width * fraction + unit(offset),
+    Length::Bound(_) | Length::Auto => Pixels::ZERO,
+  };
+  Size::new(
+    side(style.padding.left) + side(style.padding.right),
+    side(style.padding.top) + side(style.padding.bottom),
+  )
+}
+
 #[derive(Default)]
 struct ScrollState {
   offset: Point<Pixels>,
@@ -175,6 +192,9 @@ struct ScrollState {
   driven: bool,
   // The offset and the stretch that the last prepaint of the box placed its content by.
   rested: Option<[Point<Pixels>; 2]>,
+  // What the last clamp read: the content with the padding, the client size, the bars and the axes that scroll
+  // from their end.
+  clamped_with: Option<Clamped>,
   stretch: Point<Pixels>,
   spring: Option<Spring>,
   loose: bool,
@@ -1012,18 +1032,7 @@ impl ScrollRef {
     scale: f32,
     (frame, read): (u64, bool),
   ) -> Point<Pixels> {
-    // Padding was truncated to layout units, so it is truncated the same way here.
-    let unit = |value: Pixels| px(crate::geometry::to_layout_unit(value.0, scale) / scale);
-    let side = |length: Length| match length {
-      Length::Px(value) => unit(value),
-      Length::Fraction(fraction) => bounds.size.width * fraction,
-      Length::Calc(fraction, offset) => bounds.size.width * fraction + unit(offset),
-      Length::Bound(_) | Length::Auto => Pixels::ZERO,
-    };
-    let padding = Size::new(
-      side(style.padding.left) + side(style.padding.right),
-      side(style.padding.top) + side(style.padding.bottom),
-    );
+    let padding = padding(style, bounds.size.width, scale);
     // Like Chrome, the range is the scroll size less the client size, both from the layout before it snaps to
     // device pixels, and each rounded to them. Taffy and these sums differ after a few decimals, so they first
     // round to two places.
@@ -1042,6 +1051,7 @@ impl ScrollRef {
       over(content.height + padding.height, client.height),
     );
     let [x, y] = style.scrolls_from_end();
+    let inputs = (content + padding, client, style.bars, [x, y]);
     let high = point(
       start(x, content.width + padding.width, client.width, max.x),
       start(y, content.height + padding.height, client.height, max.y),
@@ -1076,11 +1086,31 @@ impl ScrollRef {
     scroll.room = style.bars;
     scroll.painted = snap_offset(scroll.offset + scroll.stretch, scale);
     scroll.rested = Some([scroll.offset, scroll.stretch]);
+    scroll.clamped_with = Some(inputs);
     scroll.painted
   }
 
+  // Whether `clamp` would read what its last call read, with the content of the box in `content`.
+  pub(crate) fn clamps_like(
+    &self,
+    style: &Style,
+    client: Size<Pixels>,
+    content: Size<Pixels>,
+    scale: f32,
+  ) -> bool {
+    let padding = padding(style, self.0.borrow().bounds.size.width, scale);
+    let inputs = (
+      content + padding,
+      client,
+      style.bars,
+      style.scrolls_from_end(),
+    );
+    self.0.borrow().clamped_with == Some(inputs)
+  }
+
   // Nothing moved the offset since the last prepaint of the box, and nothing is about to, so that prepaint holds.
-  pub(crate) fn rests(&self) -> bool {
+  /// Whether the offset stays where the last prepaint left it.
+  pub fn rests(&self) -> bool {
     let scroll = &*self.0.borrow();
     !scroll.driven
       && !scroll.busy()

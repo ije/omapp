@@ -1,6 +1,9 @@
 use super::Desktop;
 use crate::css::{self, properties::Prop};
-use crate::host::{Host, context::JsContext};
+use crate::host::{
+  Host,
+  context::{JsContext, UNPAINTED},
+};
 use crate::render::{
   Pages, Store, ViewState,
   inspect::{Tool, tool},
@@ -679,7 +682,8 @@ pub(crate) fn edit(
   }
 }
 
-pub(super) fn reflow(id: u64) {
+// `full`: a read that needs the prepaint, which the last layout for a script left to the frame.
+pub(super) fn reflow(id: u64, full: bool) {
   let Some((cx, window)) = SCRIPTS.get() else {
     return;
   };
@@ -694,14 +698,17 @@ pub(super) fn reflow(id: u64) {
   };
   // Reflow after composite frames even if the page is clean: boxes moved without layout. User scrolls move the
   // mirror without one. The build logs its lint warnings to the host, so a busy host skips it too.
+  let unpainted = full && UNPAINTED.with_borrow(|pages| pages.contains(&id));
   if view.input.host.try_borrow_mut().is_err()
     || view.page.store.try_borrow_mut().map_or(true, |mut store| {
-      let shifted = !store.pages.get(&id).is_some_and(|page| page.dirty)
+      let shifted = !unpainted
+        && !store.pages.get(&id).is_some_and(|page| page.dirty)
         && store
           .page_state_mut(id)
           .is_some_and(|dom| dom.shift_scrolls());
       shifted
-        || !store.pages.get(&id).is_some_and(|page| page.dirty)
+        || !unpainted
+          && !store.pages.get(&id).is_some_and(|page| page.dirty)
           && !store
             .page_state(id)
             .is_some_and(|dom| dom.geometry.mirror.moved() || dom.layout.cull.reskipped)
@@ -710,7 +717,7 @@ pub(super) fn reflow(id: u64) {
     return;
   }
   let run = |window: &mut Window, cx: &mut App| {
-    view.page.reflow(window, cx, || events(view.clone()));
+    view.page.reflow(window, cx, full, || events(view.clone()));
     window.refresh();
   };
   // SAFETY: the pointers come from `scripted`, whose caller does not touch them until the script returns.
@@ -1074,7 +1081,7 @@ impl renderer::View for PageView {
     // A password needs the text before the range.
     let state = self.input.editing(Some(0..range.end))?;
     // The IME asks right after an edit, before the next frame lays out the new text, so reflow first.
-    scripted(cx, Some(window), || reflow(self.input.id));
+    scripted(cx, Some(window), || reflow(self.input.id, true));
     let id = state["id"].as_u64()? as usize;
     let store = self.page.store.borrow();
     let dom = store.page_state(self.input.id)?;
@@ -1209,7 +1216,7 @@ impl renderer::View for PageView {
 
 // Presses go to the page in the bubble phase, after drag areas and scrollbars could stop them.
 fn events(data: PageView) -> renderer::Node {
-  renderer::canvas(|_, _| (), move |_, _, window| {
+  renderer::canvas_painting(move |_, _, window| {
         window.paint_volatile();
         data.page.wake_parked(window);
         if data.page.inspect.get().pick {

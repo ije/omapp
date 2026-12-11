@@ -715,6 +715,12 @@ pub struct Window {
   drawing: bool,
   // A layout for a script read, not a frame.
   reading: bool,
+  // State outside the tree that prepaint reads changed, so a layout for a script can't leave out its prepaint.
+  unread: bool,
+  // Layouts for scripts that could leave out their prepaint, which debug builds count to run every other one, and
+  // whether the last one ran it.
+  #[cfg(debug_assertions)]
+  unpainted: (u32, bool),
   // `again`: the page asked for another pass while one was built. `settling`: this is that extra pass.
   again: bool,
   settling: bool,
@@ -823,6 +829,9 @@ impl Window {
       dirty: false,
       drawing: false,
       reading: false,
+      unread: false,
+      #[cfg(debug_assertions)]
+      unpainted: (0, false),
       again: false,
       settling: false,
       rebar: false,
@@ -984,6 +993,11 @@ impl Window {
 
   pub fn reading(&self) -> bool {
     self.reading
+  }
+
+  /// Makes the current layout for a script run its prepaint, as the page changed state that prepaint reads.
+  pub fn need_prepaint(&mut self) {
+    self.unread = true;
   }
 
   // The time when the frame that draws began. All its passes show this time.
@@ -1674,19 +1688,25 @@ impl Window {
     }
   }
 
+  /// Lays out the window for a script that reads it. Like Chrome, it leaves the prepaint to the frame when the
+  /// prepaint would find each box as it left it, unless `full`, and then returns true. What scripts read of the
+  /// boxes is then as the last prepaint gave it, but state that hooks keep only for themselves is not.
   pub fn layout(
     &mut self,
     app: &mut App,
+    full: bool,
     mut render: impl FnMut(&Tree, &mut Self, &mut App) -> Child,
-  ) {
+  ) -> bool {
     if self.drawing {
-      return;
+      return false;
     }
     (self.drawing, self.reading) = (true, true);
     crate::perf::begin(false);
     let mut again;
+    let mut unpainted = false;
     loop {
       self.clear_pending();
+      self.unread = full || self.settling;
       let mut tree = self.tree.take().unwrap_or_default();
       if let Some(root) = self.build(&mut tree, app, &mut render) {
         let mut at = crate::perf::start();
@@ -1697,7 +1717,23 @@ impl Window {
           self,
         );
         crate::perf::lap(&mut at, crate::perf::Stage::Layout);
-        tree.prepaint(root, self);
+        unpainted = !self.unread
+          && !self.again
+          && !self.rebar
+          && !self.restart
+          && tree.unmoved(root, self.scale_factor);
+        // Debug builds prepaint every other such layout, and check that it gives scripts nothing new.
+        #[cfg(debug_assertions)]
+        let unpainted = {
+          self.unpainted.0 = self.unpainted.0.wrapping_add(u32::from(unpainted));
+          self.unpainted.1 = unpainted && self.unpainted.0.is_multiple_of(2);
+          unpainted && !self.unpainted.1
+        };
+        if unpainted {
+          crate::count!(Unpainted);
+        } else {
+          tree.prepaint(root, self);
+        }
         crate::perf::lap(&mut at, crate::perf::Stage::Prepaint);
       }
       self.tree = Some(tree);
@@ -1718,6 +1754,13 @@ impl Window {
     if again {
       self.refresh();
     }
+    unpainted && !again
+  }
+
+  /// Whether the last layout for a script would have left out its prepaint, which a debug build ran to check it.
+  #[cfg(debug_assertions)]
+  pub fn checks_unpainted(&self) -> bool {
+    self.unpainted.1
   }
 
   /// The cursor of the regions under the pointer.

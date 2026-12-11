@@ -209,9 +209,14 @@ where
   }
 }
 
-pub trait Hooks: 'static {
+pub trait Hooks: Any {
   fn prepaint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
     inner(cx.window)
+  }
+  // Return true only if, in a box of the same layout, the prepaint of these hooks gives the page all that the last
+  // prepaint of `old` gave it for reads of scripts. A layout for a script then needs no prepaint.
+  fn reads_like(&self, _old: &dyn Hooks) -> bool {
+    false
   }
   fn atom_position(&self, _index: usize) -> Option<Point<Pixels>> {
     None
@@ -718,6 +723,21 @@ pub fn canvas<T: 'static>(
     prepared: Cell::new(None),
     within: false,
     watches: false,
+    silent: false,
+    placed: Cell::new(Rect::default()),
+  })
+}
+
+/// A canvas that only paints.
+pub fn canvas_painting(paint: impl Fn(Rect, &(), &mut Window) + 'static) -> Node {
+  fn none(_: Rect, _: &mut Window) {}
+  node().hooks(Canvas {
+    prepaint: none,
+    paint,
+    prepared: Cell::new(None),
+    within: false,
+    watches: false,
+    silent: true,
     placed: Cell::new(Rect::default()),
   })
 }
@@ -733,6 +753,7 @@ pub fn canvas_within<T: 'static>(
     prepared: Cell::new(None),
     within: true,
     watches: false,
+    silent: false,
     placed: Cell::new(Rect::default()),
   })
 }
@@ -749,6 +770,7 @@ pub fn canvas_watching<T: 'static>(
     prepared: Cell::new(None),
     within: true,
     watches: true,
+    silent: false,
     placed: Cell::new(Rect::default()),
   })
 }
@@ -759,6 +781,8 @@ struct Canvas<P, F, T> {
   prepared: Cell<Option<T>>,
   within: bool,
   watches: bool,
+  // It has no prepaint, so it gives scripts nothing.
+  silent: bool,
   // Where the last prepaint placed it, which a shift moves.
   placed: Cell<Rect>,
 }
@@ -774,6 +798,13 @@ where
     self
       .prepared
       .set(Some((self.prepaint)(cx.exact, cx.window)));
+  }
+
+  fn reads_like(&self, old: &dyn Hooks) -> bool {
+    self.silent
+      && (old as &dyn Any)
+        .downcast_ref::<Self>()
+        .is_some_and(|old| old.silent)
   }
 
   fn volatile(&self) -> bool {

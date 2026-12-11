@@ -196,65 +196,14 @@ pub(super) fn node(
   );
   // Refresh the layout mirror after prepaint: scroll ranges change after the initial sync_scroll. Boxes with anchors
   // read it after the top layer.
-  let (data, space) = (view.clone(), viewport.space);
   let mut mirror = Some(
-    renderer::canvas(
-      move |_, window| {
-        if let Ok(mut store) = data.store.try_borrow_mut()
-          && let Some(page) = store.pages.get_mut(&data.id)
-        {
-          let dom = &mut page.state;
-          if std::mem::take(&mut dom.layout.containers_changed) && dom.update_containers(&page.doc)
-          {
-            dom.layout.container_pass = true;
-            window.redraw();
-          }
-          dom.geometry.prepainted(dom.pixel_ratio);
-          dom.geometry.page_bars = space;
-          if snap::update(&page.doc, dom) {
-            window.redraw();
-          }
-          dom.geometry.sync_scroll();
-          if !dom.layout.scroll_states.is_empty() {
-            for (id, state) in &mut dom.layout.scroll_states {
-              let Some(handle) = dom.geometry.scroll.get(id) else {
-                continue;
-              };
-              let ([low, high], at) = (handle.range(), handle.offset());
-              let scrollable = u16::from(at.y < high.y)
-                | u16::from(at.x > low.x) << 1
-                | u16::from(at.y > low.y) << 2
-                | u16::from(at.x < high.x) << 3;
-              if *state & SCROLLABLE != scrollable << 4 {
-                *state = *state & !SCROLLABLE | scrollable << 4;
-                dom.layout.containers_changed = true;
-                window.redraw();
-              }
-            }
-          }
-          // A layout that moves scroll timelines builds the frame again.
-          if dom.styles.motion.scrolls
-            && let Some(styles) = dom.styles.computed.clone()
-          {
-            let timelines = timeline::Timelines::new(&page.doc, &styles, &dom.tree, &dom.geometry);
-            if dom
-              .styles
-              .motion
-              .measure(&styles, &|id, scroll| timelines.progress(id, scroll))
-            {
-              window.restart();
-            }
-          }
-          let size = window.viewport_size();
-          let passes = [!window.redrawing(), !data.reflowing.get()];
-          if anchored && anchor::update(&page.doc, dom, [size.width.0, size.height.0], passes) {
-            window.reanchor();
-          }
-        }
-      },
-      |_, _, _| (),
-    )
-    .absolute(),
+    renderer::node()
+      .hooks(Mirror {
+        view: view.clone(),
+        space: viewport.space,
+        anchored,
+      })
+      .absolute(),
   );
   let page = page
     .pr(renderer::px(viewport.space[1]))
@@ -474,4 +423,108 @@ pub(super) fn overlay(
     );
   }
   (overlay, transitioning)
+}
+
+// The box after the page, whose prepaint gives the page what the prepaint of the boxes left: scroll ranges,
+// container sizes, snaps, scroll timelines and anchors.
+struct Mirror {
+  view: Rc<ViewState>,
+  space: [f32; 2],
+  anchored: bool,
+}
+
+impl renderer::Hooks for Mirror {
+  fn prepaint(&self, cx: &mut renderer::NodeCx<'_>, inner: &mut dyn FnMut(&mut renderer::Window)) {
+    inner(cx.window);
+    let (window, data, space, anchored) = (&mut *cx.window, &self.view, self.space, self.anchored);
+    if let Ok(mut store) = data.store.try_borrow_mut()
+      && let Some(page) = store.pages.get_mut(&data.id)
+    {
+      let dom = &mut page.state;
+      if std::mem::take(&mut dom.layout.containers_changed) && dom.update_containers(&page.doc) {
+        dom.layout.container_pass = true;
+        window.redraw();
+      }
+      dom.geometry.prepainted(dom.pixel_ratio);
+      dom.geometry.page_bars = space;
+      if snap::update(&page.doc, dom) {
+        window.redraw();
+      }
+      dom.geometry.sync_scroll();
+      if !dom.layout.scroll_states.is_empty() {
+        for (id, state) in &mut dom.layout.scroll_states {
+          let Some(handle) = dom.geometry.scroll.get(id) else {
+            continue;
+          };
+          let ([low, high], at) = (handle.range(), handle.offset());
+          let scrollable = u16::from(at.y < high.y)
+            | u16::from(at.x > low.x) << 1
+            | u16::from(at.y > low.y) << 2
+            | u16::from(at.x < high.x) << 3;
+          if *state & SCROLLABLE != scrollable << 4 {
+            *state = *state & !SCROLLABLE | scrollable << 4;
+            dom.layout.containers_changed = true;
+            window.redraw();
+          }
+        }
+      }
+      // A layout that moves scroll timelines builds the frame again.
+      if dom.styles.motion.scrolls
+        && let Some(styles) = dom.styles.computed.clone()
+      {
+        let timelines = timeline::Timelines::new(&page.doc, &styles, &dom.tree, &dom.geometry);
+        if dom
+          .styles
+          .motion
+          .measure(&styles, &|id, scroll| timelines.progress(id, scroll))
+        {
+          window.restart();
+        }
+      }
+      let size = window.viewport_size();
+      let passes = [!window.redrawing(), !data.reflowing.get()];
+      if anchored && anchor::update(&page.doc, dom, [size.width.0, size.height.0], passes) {
+        window.reanchor();
+      }
+    }
+  }
+
+  fn kept(&self, cx: &mut renderer::NodeCx<'_>, inner: &mut dyn FnMut(&mut renderer::Window)) {
+    self.prepaint(cx, inner)
+  }
+
+  // Anchors resolve after each prepaint.
+  fn reads_like(&self, old: &dyn renderer::Hooks) -> bool {
+    !self.anchored
+      && (old as &dyn std::any::Any)
+        .downcast_ref::<Mirror>()
+        .is_some_and(|old| {
+          Rc::ptr_eq(&self.view, &old.view) && self.space == old.space && !old.anchored
+        })
+  }
+
+  fn volatile(&self) -> bool {
+    false
+  }
+
+  fn cached(&self) -> bool {
+    true
+  }
+
+  fn skippable(&self) -> bool {
+    true
+  }
+
+  fn can_reuse(
+    &self,
+    _: renderer::Rect<renderer::Pixels>,
+    _: renderer::Point<renderer::Pixels>,
+    _: Option<renderer::Point<renderer::Pixels>>,
+  ) -> bool {
+    true
+  }
+
+  fn shifts(&self) -> bool {
+    true
+  }
 }

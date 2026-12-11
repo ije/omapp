@@ -1,4 +1,4 @@
-use super::context::{Binding, CLIPBOARD, NATIVE, REFLOW, binding};
+use super::context::{Binding, CLIPBOARD, NATIVE, REFLOW, UNPAINTED, binding};
 use super::{Host, WORKER_PAGE, link::Target, window};
 use crate::jsc::{self, Ptr, Role, encoding, payload};
 use anyhow::{Context, Result, bail, ensure};
@@ -153,6 +153,26 @@ pub(super) unsafe extern "C" fn call(
       if let (Role::Renderer(id), Some(op)) = (binding.role, op.strip_prefix("gpu.")) {
         return run(buffers, &mut || gpu(&binding, ctx, id, op, json.as_bytes()));
       }
+      // Text layouts and hit tests read what hooks keep from their prepaint, which a layout for a script can leave to
+      // the frame.
+      if let Role::Renderer(id) = binding.role
+        && matches!(
+          op,
+          "dom.textRect"
+            | "dom.textIndex"
+            | "dom.caretText"
+            | "dom.innerText"
+            | "dom.userSelect"
+            | "dom.selectionText"
+            | "dom.selection"
+            | "dom.highlights"
+            | "dom.hitTest"
+        )
+        && UNPAINTED.with_borrow(|pages| pages.contains(&id))
+        && let Some(reflow) = REFLOW.get()
+      {
+        reflow(id, true);
+      }
       let mut args = Some(serde_json::from_str(&json)?);
       let result = run(buffers, &mut || {
         dispatch(&binding, ctx, op, args.take().unwrap_or_default())
@@ -202,7 +222,7 @@ pub(super) unsafe extern "C" fn call(
       && op == "dom.reflow"
     {
       if let Some(reflow) = REFLOW.get() {
-        reflow(id);
+        reflow(id, false);
       }
       return Ok(api.make_undefined(ctx));
     }

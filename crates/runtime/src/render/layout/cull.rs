@@ -588,6 +588,30 @@ pub(crate) fn paints(prop: Prop) -> bool {
     .map_or_else(|| rule(prop), |index| PAINT[index])
 }
 
+// A property that changes only the pixels of a box: not its layout, its place, its hit tests or what scripts read of
+// its geometry.
+pub(crate) fn unread(prop: Prop) -> bool {
+  let name = prop.name();
+  prop.is_custom()
+    || ["background", "outline", "text-decoration", "text-emphasis"]
+      .iter()
+      .any(|prefix| name.starts_with(prefix))
+    || name.starts_with("border-") && name.ends_with("-color")
+    || matches!(
+      prop,
+      Prop::COLOR
+        | Prop::OPACITY
+        | Prop::BOX_SHADOW
+        | Prop::TEXT_SHADOW
+        | Prop::CARET_COLOR
+        | Prop::ACCENT_COLOR
+        | Prop::FILL
+        | Prop::FILL_OPACITY
+        | Prop::STROKE
+        | Prop::STROKE_OPACITY
+    )
+}
+
 pub(crate) fn cosmetic(old: &css::properties::Style, new: &css::properties::Style) -> bool {
   differs_only(old, new, paints)
 }

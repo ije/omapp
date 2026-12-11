@@ -41,6 +41,8 @@ named!(
     Cached,
     Text,
     Prepaints,
+    // Layouts for scripts that left the prepaint to the frame.
+    Unpainted,
     Keeps,
     Skips,
     Shifts,

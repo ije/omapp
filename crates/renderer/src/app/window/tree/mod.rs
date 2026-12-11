@@ -197,6 +197,8 @@ struct Slot {
   // The prepaint pass that listed the box in `Tree.anchoring`.
   anchoring: u32,
   seen: u32,
+  // The layout of the box in its last prepaint, as `laid_key` gives it, or 0.
+  laid: u64,
   // The node has its own id, like the box of an element. Other boxes are anonymous.
   keyed: bool,
   live: bool,
@@ -212,7 +214,7 @@ struct Slot {
 }
 
 // The tree keeps a slot for each box, so the size of a slot is the size of the tree.
-const _: () = assert!(mem::size_of::<Slot>() <= 1080);
+const _: () = assert!(mem::size_of::<Slot>() <= 1088);
 
 const HAS_FLOATS: u8 = 1;
 const ADJOINING: u8 = 2;
@@ -365,6 +367,7 @@ impl Slot {
       bounds: Rect::default(),
       painted: Rect::default(),
       exact: Rect::default(),
+      laid: 0,
       region: None,
       listed: false,
       free: [true; 2],
@@ -444,6 +447,7 @@ impl Slot {
     (self.unscroll, self.shift, self.turned) = Default::default();
     self.origin = Point::default();
     (self.bounds, self.painted, self.exact) = Default::default();
+    self.laid = 0;
     self.flow_state = 0;
     self.banded = false;
     self.uncached = false;
@@ -706,6 +710,8 @@ pub struct Tree {
   // The scroll containers whose last layout found no anchor yet, as it showed boxes that a later layout places.
   unchosen: Vec<(u64, u32)>,
   grids: Vec<grid::Scratch>,
+  // The hooks that boxes had in the last prepaint, for the boxes that took other hooks since.
+  replaced: FxHashMap<u32, Option<Rc<dyn Hooks>>>,
 }
 
 pub(crate) fn identity(id: Option<NodeKey>, scope: u64) -> u64 {
@@ -761,6 +767,7 @@ impl Tree {
         hooks.release();
       }
       self.slots.clear();
+      self.replaced.clear();
       self.layers.clear();
       self.pending_motion.clear();
       (self.chunks, self.spare_chunks) = Default::default();
@@ -1278,10 +1285,18 @@ impl Tree {
     unfar(&mut self.slots, index as usize);
     let slot = &mut self.slots[index as usize];
     slot.events = events;
-    if let Some(old) = &slot.hooks
-      && hooks.as_ref().is_none_or(|hooks| !Rc::ptr_eq(old, hooks))
-    {
-      old.release();
+    let same = match (&slot.hooks, &hooks) {
+      (Some(old), Some(new)) => Rc::ptr_eq(old, new),
+      (old, new) => old.is_none() && new.is_none(),
+    };
+    if !same {
+      if let Some(old) = &slot.hooks {
+        old.release();
+      }
+      self
+        .replaced
+        .entry(index)
+        .or_insert_with(|| slot.hooks.clone());
     }
     slot.hooks = hooks;
     slot.inherited = inherited.clone();
@@ -1462,6 +1477,7 @@ impl Tree {
         self.pending_motion.remove(&index);
       }
       slot.release(&self.blank, &mut self.graveyard);
+      self.replaced.remove(&index);
       self.set_chunk(index, None);
       self.free.push(index);
     }
@@ -1513,6 +1529,10 @@ impl Tree {
     for index in self.keys.values_mut() {
       *index = moved[*index as usize];
     }
+    self.replaced = (mem::take(&mut self.replaced).into_iter())
+      .filter(|&(at, _)| moved[at as usize] != NONE)
+      .map(|(at, old)| (moved[at as usize], old))
+      .collect();
     self.root = self.root.map(|root| moved[root as usize]);
     for set in [
       &mut self.escaping,

@@ -229,7 +229,7 @@ Some build inputs depend on the containing block, like sticky insets. The runtim
 
 Page scripts read geometry from the layout mirror, a buffer that the page shares with Rust. It has the border box of each node, the scroll offsets, a count of layouts, and a count of style changes.
 
-A read after a DOM change or a scroll lays out the page first, unless a layout came after the change. A scroll offset needs no layout. Resize observers measure a box only when the mirror shows that its inputs changed, so a target without changes costs no host call.
+A read after a DOM change or a scroll lays out the page first, unless a layout came after the change. A scroll offset needs no layout. This layout skips the prepaint when the tree shows that each box stays where the last prepaint placed it, with the same size, and with hooks that give scripts the same values: a change that only paints, like a color, then costs only the build and the layout. The frame does the prepaint. Reads of text ranges and hit tests need the prepaint, so they run it first. In debug builds, each second such layout runs the prepaint and checks that the mirror stays the same. Resize observers measure a box only when the mirror shows that its inputs changed, so a target without changes costs no host call.
 
 ### Incremental work
 

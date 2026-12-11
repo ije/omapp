@@ -11,7 +11,7 @@ mod text;
 
 pub use app::window::node::{
   BlockMargins, Child, Hooks, Node, NodeCx, NodeKey, Recolor, Retext, StandIn, TableRun, canvas,
-  canvas_watching, canvas_within, layers, node, shared, text,
+  canvas_painting, canvas_watching, canvas_within, layers, node, shared, text,
 };
 pub use app::window::scroll::ScrollEvent;
 pub use app::window::scroll::{ScrollRef, scroll_moves};

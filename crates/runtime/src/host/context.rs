@@ -64,10 +64,15 @@ pub(super) fn binding(ctx: Ptr) -> Option<Rc<Binding>> {
   jsc::data(ctx)
 }
 
+// Lays out a page for a script, with its prepaint if `full`.
+type Reflow = fn(u64, bool);
+
 thread_local! {
     static ARMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // The render loop sets this, so engines without windows, like the CLI's, don't link the renderer.
-    pub(crate) static REFLOW: std::cell::Cell<Option<fn(u64)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static REFLOW: std::cell::Cell<Option<Reflow>> = const { std::cell::Cell::new(None) };
+    // The pages whose last layout for a script left the prepaint to the frame.
+    pub(crate) static UNPAINTED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static CLIPBOARD: std::cell::Cell<Option<Clipboard>> = const { std::cell::Cell::new(None) };
     // The render thread sets this, because only the main thread can make native calls.
     pub(crate) static NATIVE: std::cell::Cell<Option<NativeCall>> = const { std::cell::Cell::new(None) };

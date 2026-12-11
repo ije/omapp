@@ -335,6 +335,10 @@ impl Bars {
 }
 
 impl renderer::Hooks for Bars {
+  // Scripts read nothing of the bars.
+  fn reads_like(&self, old: &dyn renderer::Hooks) -> bool {
+    (old as &dyn std::any::Any).is::<Bars>()
+  }
   fn volatile(&self) -> bool {
     false
   }

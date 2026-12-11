@@ -90,6 +90,34 @@ fn observers_rects_hits_and_reloads_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn reads_after_a_paint_change_give_the_values_of_a_frame() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const read = "JSON.stringify(read())";
+        const framed = await run(read);
+        // Changes that only paint boxes leave the prepaint to the frame. A new text color prepaints the text.
+        const forced = await run("JSON.stringify(['red', 'blue', 'green'].map(color => { document.getElementById('b').style.background = color; s.style.borderColor = color; return read(); }).concat([(document.getElementById('a').style.color = 'red', read())]))");
+        const want = JSON.stringify([0, 1, 2, 3].map(() => JSON.parse(framed)));
+        if (forced !== want) fail('reads after a paint change: ' + forced + ' want ' + want);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px Arial'><div id=a style='width:120px;padding:4px'>some text <span id=i>inline</span> text</div>\
+             <div id=b style='width:80px;height:20px;margin-left:30px'></div>\
+             <div id=s style='width:100px;height:60px;overflow:auto;border:2px solid'><div style='height:30px'></div><div id=r style='height:300px'>row</div></div>\
+             <script>const s = document.getElementById('s'); s.scrollTop = 25;\
+             globalThis.read = () => { const a = document.getElementById('a'), b = document.getElementById('b'), i = document.getElementById('i');\
+             const range = new Range(); range.selectNodeContents(a.firstChild); const rect = r => [r.x, r.y, r.width, r.height];\
+             return [a.offsetHeight, a.offsetWidth, rect(b.getBoundingClientRect()), [...i.getClientRects()].map(rect), s.scrollTop, s.scrollHeight,\
+             s.clientWidth, rect(document.getElementById('r').getBoundingClientRect()), rect(range.getBoundingClientRect()),\
+             document.elementFromPoint(40, 60)?.id, document.elementFromPoint(10, 110)?.id]; };</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn reloads_never_show_boxes_of_the_old_page() {
   run_hidden(
     r#"
