@@ -70,6 +70,18 @@ pub(crate) struct ViewState {
   flat: RefCell<rustc_hash::FxHashSet<usize>>,
   promote: Cell<Option<(std::time::Instant, bool)>>,
   pub(super) composited_transforms: RefCell<rustc_hash::FxHashMap<usize, CompositedTransform>>,
+  // The largest scale of each composited transform animation, with the animation state, units and place it is for.
+  pub(super) largest_scales: RefCell<
+    rustc_hash::FxHashMap<
+      usize,
+      (
+        u64,
+        crate::css::value::units::Lengths,
+        CompositedTransform,
+        Option<f32>,
+      ),
+    >,
+  >,
   reach: RefCell<Vec<[f32; 2]>>,
   reaching: RefCell<Vec<([f32; 2], paint::Reach)>>,
   caret: RefCell<Option<text::Blink>>,
@@ -334,6 +346,7 @@ impl ViewState {
       parked: RefCell::default(),
       flat: RefCell::default(),
       composited_transforms: RefCell::default(),
+      largest_scales: RefCell::default(),
       reach: RefCell::default(),
       reaching: RefCell::default(),
       promote: Cell::new(None),

@@ -2055,15 +2055,35 @@ impl DomBox {
         && let Some(dom) = store.page_state(self.view.id)
         && let Some(styles) = dom.styles.last()
       {
-        outer.scale = super::effects::transform::largest_scale(
-          outer.transform.as_ref(),
-          &dom.styles.motion,
-          styles,
-          self.id,
-          &self.units,
-          placed,
-          std::time::Instant::now(),
-        );
+        let signature = dom.styles.motion.signature(self.id, styles);
+        let mut scales = self.view.largest_scales.borrow_mut();
+        let largest = match scales.get(&self.id) {
+          Some(&(seen, units, at, scale))
+            if (seen, units, at) == (signature, self.units, placed) =>
+          {
+            scale
+          }
+          _ => {
+            let scale = super::effects::transform::largest_scale(
+              &dom.styles.motion,
+              styles,
+              self.id,
+              &self.units,
+              placed,
+              std::time::Instant::now(),
+            );
+            if scales.len() >= 256 {
+              scales.clear();
+            }
+            scales.insert(self.id, (signature, self.units, placed, scale));
+            scale
+          }
+        };
+        let current = outer.transform.as_ref().map(renderer::scale_of);
+        outer.scale = largest
+          .into_iter()
+          .chain(current.filter(|scale| scale.is_finite()))
+          .reduce(f32::max);
       }
     }
     // Filters nest inside the layer with the transform, which is the last one.

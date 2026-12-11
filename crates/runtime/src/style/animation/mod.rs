@@ -174,6 +174,37 @@ impl Motion {
       })
   }
 
+  /// Changes when the keyframes, the timing or the base style of the animations of a node change, but not as time
+  /// passes.
+  pub(crate) fn signature(&self, id: usize, styles: &ComputedStyles) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = rustc_hash::FxHasher::default();
+    let play = |playback: &Playback, hasher: &mut rustc_hash::FxHasher| {
+      (
+        playback.time.to_bits(),
+        playback.since,
+        playback.rate.to_bits(),
+      )
+        .hash(hasher)
+    };
+    Rc::as_ptr(&styles.values[id]).hash(&mut hasher);
+    (styles.extras(id).animations.as_ref())
+      .map(Rc::as_ptr)
+      .hash(&mut hasher);
+    for clock in self.clocks.get(&id).into_iter().flatten() {
+      (clock.serial, clock.phase as u8).hash(&mut hasher);
+      play(&clock.playback, &mut hasher);
+    }
+    for animation in self.scripted.get(&id).into_iter().flatten() {
+      (animation.id, animation.rules.as_ptr()).hash(&mut hasher);
+      play(&animation.playback, &mut hasher);
+    }
+    for transition in self.transitions.get(&id).into_iter().flatten() {
+      transition.serial.hash(&mut hasher);
+    }
+    hasher.finish()
+  }
+
   /// The styles of a node, or of its `::before` (`slot` 1) or `::after` (`slot` 2), at each time.
   pub fn timeline(
     &self,

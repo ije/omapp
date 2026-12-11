@@ -84,9 +84,9 @@ pub(crate) fn translation(matrix: &Matrix) -> Option<[f32; 2]> {
 }
 
 /// The scale for the rasters in the layer of a composited transform animation: the largest that the animation
-/// gives from `now` on, over one loop or 4 seconds, since frames change the transform without a paint.
+/// gives from `now` on, over one loop or 4 seconds, since frames change the transform without a paint. Paint keeps
+/// it until `Motion::signature` changes.
 pub(crate) fn largest_scale(
-  current: Option<&Matrix>,
   motion: &crate::style::Motion,
   styles: &crate::style::ComputedStyles,
   id: usize,
@@ -99,10 +99,10 @@ pub(crate) fn largest_scale(
     .map(|k| now + std::time::Duration::from_secs_f64(span * f64::from(k) / 64.))
     .collect();
   let timeline = motion.timeline(id, 0, styles, &times, &super::TRANSFORM_PROPS);
-  let scales = timeline.iter().map(|style| {
-    transform(style, units, bounds, perspective).map_or(1., |m| renderer::scale_of(&m))
-  });
-  (scales.chain(current.map(renderer::scale_of)))
+  (timeline.iter())
+    .map(|style| {
+      transform(style, units, bounds, perspective).map_or(1., |m| renderer::scale_of(&m))
+    })
     .filter(|scale| scale.is_finite())
     .reduce(f32::max)
 }
@@ -241,7 +241,6 @@ mod tests {
     );
     // The first paint sees a quarter of the size, but frames grow the layer to its full size.
     let largest = largest_scale(
-      Some(&first),
       &dom.styles.motion,
       &styles,
       div,
@@ -250,5 +249,18 @@ mod tests {
       now,
     );
     assert_eq!(largest, Some(1.));
+    // Time does not change the animation, so paint keeps its largest scale.
+    let signature = dom.styles.motion.signature(div, &styles);
+    dom.styles.motion.update(
+      &doc,
+      &styles,
+      &vec![true; doc.nodes.len()],
+      &|_, _| None,
+      &|_| f32::INFINITY,
+      now + std::time::Duration::from_millis(500),
+      false,
+      &mut Vec::new(),
+    );
+    assert_eq!(dom.styles.motion.signature(div, &styles), signature);
   }
 }
