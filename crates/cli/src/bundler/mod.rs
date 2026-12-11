@@ -35,6 +35,8 @@ struct Builder {
   ids: BBTreeMap<PathBuf, usize>,
   // The IDs in the order that the build reached them. A build with no cache numbers modules in this order.
   order: Vec<usize>,
+  // The modules that `visit()` found and `drain()` builds next.
+  queue: VecDeque<(usize, PathBuf, Option<String>)>,
   graph: Graph,
   requests: Vec<(PathBuf, String, bool, usize)>,
   preload_modules: Option<Vec<usize>>,

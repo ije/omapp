@@ -13,9 +13,9 @@ use build_target::BuildTarget;
 use std::path::PathBuf;
 
 fn main() {
-  // Bundling recurses once per import depth. The main thread stack is too small for deep graphs.
+  // Oxc recurses once for each level of nesting in the code, also on this thread. Build threads get the same stack.
   let result = std::thread::Builder::new()
-    .stack_size(256 << 20)
+    .stack_size(64 << 20)
     .spawn(run_cli)
     .map_err(anyhow::Error::from)
     .and_then(|thread| {

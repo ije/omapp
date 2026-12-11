@@ -21,7 +21,7 @@ use oxc_span::{GetSpan, SourceType};
 use oxc_transformer::{JsxRuntime, TransformOptions, Transformer};
 use serde_json::{Value, json};
 use std::{
-  collections::{BTreeSet, HashMap},
+  collections::{BTreeSet, HashMap, VecDeque},
   fmt::Write,
   fs,
   path::{Path, PathBuf},
@@ -43,6 +43,20 @@ impl Builder {
       return Ok(id);
     }
     let id = self.id(key);
+    self.queue.push_back((id, path, inline));
+    Ok(id)
+  }
+
+  // Builds the modules that `visit()` found. A loop, not recursion, so a long import chain needs no large stack.
+  pub(super) fn drain(&mut self) -> Result<()> {
+    while let Some((id, path, inline)) = self.queue.pop_front() {
+      self.build(id, path, inline)?;
+    }
+    Ok(())
+  }
+
+  fn build(&mut self, id: usize, path: PathBuf, inline: Option<String>) -> Result<()> {
+    let inline_html = inline.is_some() && path.extension().is_some_and(|e| e == "html");
     if self.realm == Realm::Renderer && self.shared.preload.as_ref() == Some(&path) {
       self.define(
         id,
@@ -52,7 +66,7 @@ impl Builder {
           ..Module::default()
         },
       );
-      return Ok(id);
+      return Ok(());
     }
     let dependency = in_packages(&path)
       || path == Path::new(EMPTY)
@@ -79,7 +93,7 @@ impl Builder {
           ..Module::default()
         },
       );
-      return Ok(id);
+      return Ok(());
     }
     // Like the module, the cache keys on the content of the file, so a change in the same second is no hit.
     let hash = (self.shared.cache.is_some() && inline.is_none())
@@ -117,7 +131,7 @@ impl Builder {
       match cached.compiled {
         Compiled::Line(line) if valid && !self.shared.production => {
           self.lines[id] = Some(line);
-          return Ok(id);
+          return Ok(());
         }
         Compiled::Module(module) if valid && self.shared.production => {
           let mut module = Module::clone(&module);
@@ -129,7 +143,7 @@ impl Builder {
             .dynamic
             .extend(module.imported.iter().chain(&module.required));
           self.modules[id] = module;
-          return Ok(id);
+          return Ok(());
         }
         _ => {}
       }
@@ -315,7 +329,7 @@ impl Builder {
                 ..Module::default()
               },
             );
-            return Ok(id);
+            return Ok(());
           }
           format!(
             "const sheet=document.createElement('style');sheet.textContent={text};document.head.append(sheet);export default {text};"
@@ -845,7 +859,7 @@ impl Builder {
         },
       );
     }
-    Ok(id)
+    Ok(())
   }
 }
 
@@ -1157,6 +1171,7 @@ impl Builder {
       lines: Vec::new(),
       ids: Default::default(),
       order: Vec::new(),
+      queue: VecDeque::new(),
       graph: Default::default(),
       requests: Vec::new(),
       preload_modules: None,

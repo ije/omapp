@@ -46,6 +46,7 @@ pub(super) fn bundle(
     lines: Vec::new(),
     ids: BBTreeMap::new(),
     order: Vec::new(),
+    queue: VecDeque::new(),
     graph,
     requests: Vec::new(),
     preload_modules: (preloads.is_some() && !production).then(Vec::new),
@@ -68,7 +69,9 @@ pub(super) fn bundle(
           .to_str()
           .and_then(|path| path.strip_prefix("omapp:///"))
         else {
-          return builder.visit(path, inline);
+          let id = builder.visit(path, inline)?;
+          builder.drain()?;
+          return Ok(id);
         };
         let (name, element) = name.split_once('#').context("Missing script element")?;
         let code = format!("$omappClassic({},{element})", json!(name));

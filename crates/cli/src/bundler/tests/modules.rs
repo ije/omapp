@@ -1642,6 +1642,34 @@ fn computed_requires_load_the_files_they_can_name() {
 }
 
 #[test]
+fn a_long_import_chain_builds_on_a_small_stack() {
+  let dir = tempfile::tempdir().unwrap();
+  let length = 2000;
+  for index in 0..length {
+    let next = if index + 1 < length {
+      format!("import './m{}.js';", index + 1)
+    } else {
+      String::new()
+    };
+    fs::write(
+      dir.path().join(format!("m{index}.js")),
+      format!("{next}globalThis.count = (globalThis.count ?? 0) + 1;"),
+    )
+    .unwrap();
+  }
+  for production in [false, true] {
+    let entry = dir.path().join("m0.js");
+    let files = std::thread::Builder::new()
+      .stack_size(4 << 20)
+      .spawn(move || compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap())
+      .unwrap()
+      .join()
+      .unwrap();
+    assert_eq!(files["app.js"].matches("$omappDefine(").count(), length);
+  }
+}
+
+#[test]
 fn builds_on_many_threads_match_a_build_on_one_thread() {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();
