@@ -25,6 +25,9 @@ pub(crate) struct Line {
 #[derive(Default)]
 pub(crate) struct CollapsedTable {
   pub(crate) pass: u64,
+  // The output that took these styles, and the count of nodes in the walk of the table.
+  pub(crate) made: u64,
+  pub(crate) span: usize,
   pub(crate) size: [f32; 2],
   pub(crate) table: Option<(StyleRef, [u32; 4], Rc<Style>)>,
   pub(crate) lines: Vec<Line>,
@@ -122,6 +125,7 @@ impl StyleCache {
       values: styles,
       lengths,
       authored,
+      pass: made,
       ..
     } = out;
     const SIDES: [[Prop; 4]; 4] = [
@@ -165,7 +169,35 @@ impl StyleCache {
         .unwrap_or(style)
         .clone()
     };
+    let order = walk.walk.order();
     for &table in &walk.tables {
+      // A table with no new node and no visited element keeps the styles of the last output.
+      let at = walk.walk.place(table).map_or(0, |at| at as usize);
+      let nodes = walk.walk.span(table);
+      if let Some(old) = self.tables.get_mut(&table).filter(|old| {
+        previous.is_some_and(|previous| fast && previous.pass == old.made)
+          && old.span == nodes
+          && old.table.is_some()
+          && !order[at..at + nodes].iter().any(|&(id, _)| {
+            let id = id as usize;
+            !doc.nodes[id].tag.starts_with('#')
+              && self
+                .changed
+                .get(id)
+                .is_some_and(|&mark| mark >> 8 == self.stamp)
+          })
+      }) {
+        let cells = old.lines.iter().flat_map(|line| &line.cells);
+        authored.reserve(cells.clone().count() + 1);
+        for (id, own, _) in cells {
+          authored.insert(*id, own.0.clone());
+        }
+        if let Some((own, ..)) = &old.table {
+          authored.insert(table, own.0.clone());
+        }
+        (old.pass, old.made) = (self.pass, *made);
+        continue;
+      }
       let table_style = own_style(styles, table);
       if table_style
         .get(Prop::BORDER_COLLAPSE)
@@ -602,6 +634,8 @@ impl StyleCache {
         table,
         CollapsedTable {
           pass: self.pass,
+          made: *made,
+          span: walk.walk.span(table),
           size: [width, height],
           table: Some((key.0, key.1, style)),
           lines,

@@ -160,6 +160,38 @@ fn collapsed_cells_share_adjusted_styles_and_keep_them_when_other_rows_change() 
 }
 
 #[test]
+fn collapsed_tables_with_no_visited_node_keep_their_styles() {
+  let mut doc = Document::parse(
+    "<style>table{border-collapse:collapse} td{border:1px solid} .wide{border-bottom-width:5px}</style><p id=p></p><table id=t><tr><td>a</td><td>b</td></tr><tr id=r><td id=c>c</td><td>d</td></tr></table>",
+  );
+  let [p, t, r, c] = ["#p", "#t", "#r", "#c"].map(|selector| element(&doc, selector));
+  let mut state = crate::render::PageState::default();
+  let mut restyle = |doc: &mut Document| {
+    state.styles.invalidate();
+    let styles = state.restyle(doc, [800., 600.]);
+    let lines = state.styles.cache.tables[&t].lines.as_ptr();
+    (styles, lines)
+  };
+  let (_, lines) = restyle(&mut doc);
+  doc.nodes[p].attrs.set("class", "wide");
+  let (styles, kept) = restyle(&mut doc);
+  assert_eq!(kept, lines);
+  assert_eq!(styles.values[c].get(Prop::MARGIN_BOTTOM), Some("-0.5px"));
+  assert_eq!(styles.values[t].get(Prop::BORDER_TOP_WIDTH), Some("0"));
+  doc.nodes[c].attrs.set("class", "wide");
+  let (styles, lines) = restyle(&mut doc);
+  assert_ne!(kept, lines);
+  assert_eq!(styles.values[c].get(Prop::BORDER_BOTTOM_WIDTH), Some("5px"));
+  // A removed row changes the count of nodes in the table.
+  doc.nodes[t].children.retain(|&id| id != r);
+  let tbody = doc.nodes[r].parent.unwrap();
+  doc.nodes[tbody].children.retain(|&id| id != r);
+  doc.nodes[r].parent = None;
+  let (_, kept) = restyle(&mut doc);
+  assert_ne!(kept, lines);
+}
+
+#[test]
 fn collapsed_groups_give_their_first_and_last_rows_their_borders() {
   let doc = Document::parse(
         "<style>table{border-collapse:collapse} td{border:1px solid #ccc} tbody{border-top:5px solid red;border-bottom:2px solid blue}</style>
