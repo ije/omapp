@@ -610,6 +610,35 @@ fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
 
 #[test]
 #[cfg(debug_assertions)]
+fn child_and_descendant_variants_go_without_a_full_pass() {
+  let mut doc = Document::parse(
+    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><ul><li><b></b></li><li></li></ul><p><b></b></p></body></html>",
+  );
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  restyle(&doc, &mut cache, &mut last);
+  let [ul, li, p] = ["ul", "li", "p"].map(|tag| id(&doc, tag));
+  let b = doc.nodes[li].children[0];
+  let mut full = Vec::new();
+  for (node, class) in [(ul, "*:p-2"), (ul, "*:p-2 **:m-3"), (p, "*:[b]:m-1")] {
+    doc.nodes[node].attrs.set("class", class);
+    let before = cache.incremental;
+    restyle(&doc, &mut cache, &mut last);
+    if cache.incremental == before {
+      full.push(class);
+    }
+  }
+  assert!(full.is_empty(), "{full:?}");
+  let styles = last.as_ref().unwrap();
+  assert_eq!(&styles.values[li]["padding-top"], "calc(0.25rem * 2)");
+  assert_eq!(&styles.values[b]["margin-top"], "calc(0.25rem * 3)");
+  assert_eq!(
+    &styles.values[doc.nodes[p].children[0]]["margin-top"],
+    "0.25rem"
+  );
+}
+
+#[test]
+#[cfg(debug_assertions)]
 fn classes_that_no_node_holds_go_without_a_full_pass() {
   let mut doc = Document::parse(
     "<html><style>@import 'tailwindcss';</style><body><i class='m-1 w-[7px]'></i><p></p></body></html>",

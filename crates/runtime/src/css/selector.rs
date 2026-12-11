@@ -19,6 +19,7 @@ pub(crate) struct Selector {
   pub(crate) ancestry: std::cell::OnceCell<Option<Ancestry>>,
 }
 
+pub(crate) type Keys<'a> = Vec<(u8, Cow<'a, str>)>;
 pub(crate) const BLOOM: usize = 4;
 pub(crate) type Bloom = [u64; BLOOM];
 pub(crate) type Ancestry = (Bloom, Box<[u16]>, u16);
@@ -566,6 +567,33 @@ impl Selector {
       }
     }
     Vec::new()
+  }
+
+  // For a subject with no key: the keys of the compound before it, and whether that compound is an ancestor and
+  // not the parent. A rule like `:is(.a > *)` matches only below the nodes with these keys.
+  pub(crate) fn upper_keys(&self) -> Option<(bool, Keys<'_>)> {
+    if let Some((combinator, previous)) = &self.previous {
+      let keys = previous.keys();
+      return (matches!(combinator, '>' | ' ') && !keys.is_empty())
+        .then_some((*combinator == ' ', keys));
+    }
+    let alternatives = self.simple.iter().find_map(|part| match part {
+      SimpleSelector::Pseudo(name, _, selectors, ..) if matches!(name.as_str(), "is" | "where") => {
+        Some(selectors)
+      }
+      _ => None,
+    })?;
+    let (mut deep, mut keys) = (false, Vec::new());
+    for selector in alternatives.iter() {
+      let (below, more) = selector.upper_keys()?;
+      deep |= below;
+      for key in more {
+        if !keys.contains(&key) {
+          keys.push(key);
+        }
+      }
+    }
+    (!keys.is_empty() && keys.len() <= 32).then_some((deep, keys))
   }
 
   pub(crate) fn own_key(&self) -> Option<(u8, Cow<'_, str>)> {

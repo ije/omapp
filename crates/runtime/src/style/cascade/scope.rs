@@ -388,32 +388,55 @@ impl StyleScope {
     let passed = added
       .clone()
       .any(|pseudo| matches!(pseudo.0, SLOTTED | PART));
-    let keys = self.elements[start..].iter().flatten().map(|(_, key)| key);
-    let mut names: [rustc_hash::FxHashSet<&str>; 5] = Default::default();
-    for key in keys.chain(added.map(|pseudo| &pseudo.3)) {
-      if key.is_empty() {
-        self.nodes.clear();
-        return false;
+    let keys = (start..self.elements.len()).flat_map(|order| {
+      let rules = &self.rules[order].0;
+      self.elements[order]
+        .iter()
+        .map(move |(index, key)| (key, &rules[*index]))
+    });
+    // The keys of the nodes that the rules can match, and of the parents, or with `deep` the ancestors, of the
+    // nodes that rules with no key can match.
+    let mut sets: [[rustc_hash::FxHashSet<std::borrow::Cow<str>>; 5]; 2] = Default::default();
+    let mut deep = false;
+    for (key, selector) in keys.chain(added.map(|pseudo| (&pseudo.3, &pseudo.1))) {
+      if !key.is_empty() {
+        for (kind, name) in key {
+          sets[0][*kind as usize].insert(name.as_str().into());
+        }
+        continue;
       }
-      for (kind, name) in key {
-        names[*kind as usize].insert(name);
+      let Some((below, keys)) = selector.upper_keys() else {
+        deep = true;
+        sets[1] = Default::default();
+        sets[1][0].insert("".into());
+        break;
+      };
+      deep |= below;
+      for (kind, name) in keys {
+        sets[1][kind as usize].insert(name);
       }
     }
-    let [ids, classes, tags, attributes, values] = &names;
+    if sets[1][0].contains("") {
+      self.nodes.clear();
+      return false;
+    }
     let holders = compiled
       .filter(|(compiled, _)| {
-        names
-          .iter()
-          .enumerate()
-          .all(|(kind, names)| names.is_empty() || kind == 1)
-          && classes.iter().all(|class| compiled.contains(*class))
+        sets.iter().all(|names| {
+          names
+            .iter()
+            .enumerate()
+            .all(|(kind, names)| names.is_empty() || kind == 1)
+            && names[1].iter().all(|class| compiled.contains(&**class))
+        })
       })
       .map(|(_, holders)| holders);
     let mut pair = String::new();
     let lower = crate::css::selector::lowercase;
-    let mut reached = |id: usize| {
+    let mut reached = |names: &[rustc_hash::FxHashSet<std::borrow::Cow<str>>; 5], id: usize| {
+      let [ids, classes, tags, attributes, values] = names;
       let node = &doc.nodes[id];
-      tags.contains(&*lower(&node.tag))
+      !tags.is_empty() && tags.contains(&*lower(&node.tag))
         || !attributes.is_empty()
           && node
             .attrs
@@ -439,10 +462,24 @@ impl StyleScope {
       Some(holders) => Box::new(holders.iter().copied()),
       None => Box::new(0..doc.nodes.len()),
     };
+    let upper = sets[1].iter().any(|names| !names.is_empty());
+    let (mut found, mut stack) = (Vec::new(), Vec::new());
     for id in all {
-      if reached(id)
-        && let Some(matched) = self.nodes.get_mut(id)
-      {
+      if reached(&sets[0], id) {
+        found.push(id);
+      }
+      if upper && reached(&sets[1], id) {
+        stack.extend(&doc.nodes[id].children);
+        while let Some(child) = stack.pop() {
+          found.push(child);
+          if deep {
+            stack.extend(&doc.nodes[child].children);
+          }
+        }
+      }
+    }
+    for id in found {
+      if let Some(matched) = self.nodes.get_mut(id) {
         *matched = None;
         matches.touch(id);
       }
