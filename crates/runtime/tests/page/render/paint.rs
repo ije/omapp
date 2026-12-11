@@ -1682,6 +1682,29 @@ fn svg_masks_and_filters_take_stylesheet_rules_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn display_p3_bitmap_masks_take_their_luminance_like_chrome() {
+  use base64::Engine;
+  let p3 = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../images/p3.png"));
+  // Chrome's value: the luminance of pure Display P3 green, 0.7152, shows 28.5% of the white page.
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async () => (await win.webContents.capturePage({ x: 20, y: 15, width: 1, height: 1 })).toBitmap()[1];
+        const gray = await appears(look, value => value < 200, 'the mask');
+        if (Math.abs(gray - 73) > 3) fail('masked gray: ' + gray);
+        "#,
+    &[(
+      "page.html",
+      &format!(
+        "<body style='margin:0;background:#fff'><div style='width:40px;height:30px;background:#000;\
+         mask:url(data:image/png;base64,{p3}) 0 0 / 100% 100% luminance'></div></body>"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn bitmap_masks_draw_again_at_new_sizes() {
   run_hidden(
     r#"
