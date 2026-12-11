@@ -188,7 +188,6 @@ node constants defaultCoreCipherList
 node crypto Certificate
 node crypto DiffieHellman
 node crypto DiffieHellmanGroup
-node crypto ECDH
 node crypto X509Certificate
 node crypto argon2
 node crypto argon2Sync
@@ -196,10 +195,8 @@ node crypto checkPrime
 node crypto checkPrimeSync
 node crypto createDiffieHellman
 node crypto createDiffieHellmanGroup
-node crypto createECDH
 node crypto createMac
 node crypto decapsulate
-node crypto diffieHellman
 node crypto encapsulate
 node crypto fips
 node crypto generatePrime
@@ -207,12 +204,10 @@ node crypto generatePrimeSync
 node crypto getDiffieHellman
 node crypto getMacs
 node crypto parsePKCS12
-node crypto privateDecrypt
 node crypto privateEncrypt
 node crypto prng
 node crypto pseudoRandomBytes
 node crypto publicDecrypt
-node crypto publicEncrypt
 node crypto randomUUIDv7
 node crypto rng
 node crypto secureHeapUsed
@@ -277,7 +272,6 @@ node exports cluster.Worker#
 node exports crypto.Certificate#
 node exports crypto.DiffieHellman#
 node exports crypto.DiffieHellmanGroup#
-node exports crypto.ECDH#
 node exports crypto.X509Certificate#
 node exports diagnostics_channel.BoundedChannel#
 node exports domain
@@ -291,7 +285,6 @@ node exports http.WebSocket#
 node exports inspector/promises
 node exports inspector/promises.Session#
 node exports net.BoundSocket#
-node exports net.Stream#
 node exports node:sqlite.Session#
 node exports node:test/reporters
 node exports perf_hooks.Performance#
@@ -345,7 +338,6 @@ node http setGlobalProxyFromEnv
 node http setMaxIdleHTTPParsers
 node http websocketMask
 node http websocketUnmask
-node http.ClientRequest# clearTimeout
 node http.ClientRequest# headersSent
 node http.ClientRequest# path
 node http.ClientRequest# socket
@@ -476,7 +468,6 @@ node module runMain
 node module setSourceMapsSupport
 node module stripTypeScriptTypes
 node net BoundSocket
-node net Stream
 node net.BlockList# addAddresses
 node net.BlockList# addCIDR
 node net.BlockList# addCIDRs
@@ -489,7 +480,6 @@ node net.BlockList# size
 node net.Server# listening
 node net.Socket# bufferSize
 node net.Socket# bytesRead
-node net.Socket# bytesWritten
 node net.Socket# destroySoon
 node net.Socket# getTypeOfService
 node net.Socket# localAddress
@@ -501,6 +491,19 @@ node net.Socket# remoteFamily
 node net.Socket# remotePort
 node net.Socket# resetAndDestroy
 node net.Socket# setTypeOfService
+node net.Stream# bufferSize
+node net.Stream# bytesRead
+node net.Stream# destroySoon
+node net.Stream# getTypeOfService
+node net.Stream# localAddress
+node net.Stream# localFamily
+node net.Stream# localPort
+node net.Stream# pending
+node net.Stream# remoteAddress
+node net.Stream# remoteFamily
+node net.Stream# remotePort
+node net.Stream# resetAndDestroy
+node net.Stream# setTypeOfService
 node node:ffi.DynamicLibrary# toFunction
 node node:sqlite Session
 node node:sqlite.Database# aggregate
@@ -583,7 +586,6 @@ node tls.Server# setSecureContext
 node tls.Server# setTicketKeys
 node tls.TLSSocket# bufferSize
 node tls.TLSSocket# bytesRead
-node tls.TLSSocket# bytesWritten
 node tls.TLSSocket# destroySoon
 node tls.TLSSocket# disableRenegotiation
 node tls.TLSSocket# enableTrace
