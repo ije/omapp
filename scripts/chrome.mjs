@@ -64,10 +64,11 @@ const within = (promise, timeout, what) => {
 }
 
 // Starts Chrome with one page. `page(method, params)` sends to the page, and `load(url)` waits for its load event.
-// Each step fails after `timeout` ms.
-export const openChrome = async (chrome, timeout = 60000) => {
+// Each step fails after `timeout` ms. Chrome lays out at the device scale of its flag: an emulated scale only scales
+// the pixels, and keeps the layout of scale 1.
+export const openChrome = async (chrome, timeout = 60000, scale = 1) => {
   const profile = mkdtempSync(join(tmpdir(), 'chrome-diff-profile-'))
-  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', `--force-device-scale-factor=${scale}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const fail = () => { browser.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }) }
   const endpoint = await within(new Promise((resolve, reject) => {
     let log = ''
@@ -192,7 +193,7 @@ export const compare = async ({ server, window, selector, tolerance = 1, chrome,
   const mine = Buffer.from(await (await tool('screenshot', { window, selector, device_pixels: true })).arrayBuffer())
   const folder = mkdtempSync(join(tmpdir(), 'omapp-compare-')), file = join(folder, 'page.html')
   writeFileSync(file, html)
-  const { product, page, load, close } = await openChrome(found, timeout)
+  const { product, page, load, close } = await openChrome(found, timeout, ours.viewport[2])
   try {
     await setup(page, ours.viewport)
     await load(`file://${file}`)

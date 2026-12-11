@@ -5,7 +5,8 @@
 //
 // Corpora: crates/runtime/tests/page/chrome, and the pages of the render tests, which this command writes:
 //   OMAPP_RENDER_PAGES=<dir> cargo test -p omapp-runtime --test render -- --ignored
-// Chrome loads a page with no doctype in standards mode, as omapp does. Both sides get the viewport of a hidden 400x300 omapp window, as in the render tests. Elements are keyed by id, or
+// Chrome loads a page with no doctype in standards mode, as omapp does. Both sides get the viewport of a hidden 400x300 omapp window at device scale 2, as in the render tests (the scale
+// of a hidden window follows the screen, which a locked or sleeping display can change). Elements are keyed by id, or
 // by a path from the nearest ancestor with an id. Pages that load more files, scroll or take input in their test
 // only show their first state here. scripts/chrome-diff.expected lists the pages with rect differences and their
 // count, or `skip` for pages that change with time. The script exits with 1 when a count changes. --out keeps the screenshots and a JSON report of all diffs.
@@ -73,7 +74,7 @@ while (index < pages.length) {
     files: [['app.js', `$omappDefine(${JSON.stringify({ id: 0, imports: [], exports: [], stars: [], code: main })});`], ...files.map(name => [name, readFileSync(join(dir, name), 'utf8')])],
     pages: []
   }
-  const child = spawn(runtime, ['--bundle-fd=0'], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(runtime, ['--bundle-fd=0'], { stdio: ['pipe', 'pipe', 'inherit'], env: { OMAPP_FORCE_DEVICE_SCALE_FACTOR: '2', ...process.env } })
   child.stdin.end(JSON.stringify(bundle))
   let text = '', started
   child.stdout.on('data', data => {
@@ -95,8 +96,8 @@ while (index < pages.length) {
   else if (index < pages.length && !started) throw new Error('omapp did not start')
 }
 
-const { page, load, close } = await openChrome(chrome)
-const viewport = Object.values(omapp).find(dump => dump.viewport)?.viewport ?? [400, 300, 1]
+const viewport = Object.values(omapp).find(dump => dump.viewport)?.viewport ?? [400, 300, 2]
+const { page, load, close } = await openChrome(chrome, undefined, viewport[2])
 await setup(page, viewport)
 const results = {}
 for (const name of pages) {
