@@ -357,13 +357,11 @@ class DOMTokenList {
   toggle(value, force) {
     const list = rawList(this);
     value = token(value);
-    const has = list.contains(value),
+    const now = tokens(list),
+      has = now.includes(value),
       add = force === undefined ? !has : !!force;
     // As in the DOM standard, a toggle that changes no token does not write the attribute.
-    if (add !== has) {
-      if (add) list.add(value);
-      else list.remove(value);
-    }
+    if (add !== has) setTokens(list, add ? [...now, value] : now.filter(item => item !== value));
     return add;
   }
   replace(old, value) {
