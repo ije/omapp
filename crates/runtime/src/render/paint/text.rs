@@ -963,7 +963,7 @@ fn inline_box(
   text: &str,
   rows: &[crate::render::layout::Row],
   range: &std::ops::Range<usize>,
-  style: Option<(&css::properties::Style, css::value::units::Lengths)>,
+  style: Option<(renderer::FontId, css::value::units::Lengths)>,
   base: Pixels,
   window: &Window,
 ) -> Option<(Point<Pixels>, Point<Pixels>, Pixels, Pixels)> {
@@ -988,13 +988,13 @@ fn inline_box(
       text_position(layout, text, rows, range.end)?,
     ),
   };
-  let Some((style, units)) = style else {
+  let Some((face, units)) = style else {
     return Some((a, b, px(0.), layout.line_height()));
   };
   let system = window.text_system();
   let scale = renderer::line_ratio(window.scale_factor());
   let [ascent, descent, _] = system
-    .line_metrics(system.face(&style::font(style)), px(units.font.em * scale))
+    .line_metrics(face, px(units.font.em * scale))
     .map(|value| value / scale);
   Some((a, b, base - ascent, ascent + descent))
 }
@@ -1766,7 +1766,7 @@ impl renderer::Hooks for InlineText {
       .flatten()
       .unwrap_or(bounds.size.width);
     let indent = style.indent(base);
-    let strut = window.text_system().face(&style.font());
+    let strut = window.text_system().face_of(&style, || style.font());
     let placed_extents;
     let extents: &[[Pixels; 2]] = if let Some(rows) = &final_rows {
       rows.extents.as_slice()
@@ -2015,11 +2015,10 @@ impl renderer::Hooks for InlineText {
             &self.data.text,
             &rows,
             range,
-            Some(crate::render::inline::pseudo_style(
-              styles,
-              *id,
-              inline.pseudo,
-            )),
+            Some({
+              let (style, units) = crate::render::inline::pseudo_style(styles, *id, inline.pseudo);
+              (window.text_system().face(&style::font(style)), units)
+            }),
             base,
             window,
           )
@@ -2050,9 +2049,11 @@ impl renderer::Hooks for InlineText {
         &self.data.text,
         &rows,
         range,
-        computed
-          .as_deref()
-          .map(|styles| (&*styles.values[*id], styles.lengths[*id])),
+        computed.as_deref().map(|styles| {
+          let style = &styles.values[*id];
+          let face = window.text_system().face_of(style, || style::font(style));
+          (face, styles.lengths[*id])
+        }),
         base,
         window,
       ) {
@@ -2452,116 +2453,125 @@ impl renderer::Hooks for InlineText {
           window.scale_factor(),
         );
         // The border box of an inline box on each of its rows, with its left and right sides.
-        let fragments =
-          |index: usize, inline: Option<&crate::render::inline::InlineBox>, window: &Window| {
-            let (id, range) = &self.data.ranges[index];
-            let (style, units) = match inline.filter(|inline| inline.pseudo != 0) {
-              Some(inline) => crate::render::inline::pseudo_style(styles, *id, inline.pseudo),
-              None => (&*styles.values[*id], styles.lengths[*id]),
-            };
-            let (a, b, offset, height) = inline_box(
-              layout,
-              &self.data.text,
-              rows,
-              range,
-              Some((style, units)),
-              base,
-              window,
-            )?;
-            let (top, line_height) = (layout.bounds().top(), layout.line_height());
-            let drop = |row: usize| rows.get(row).map_or(px(0.), |row| row.drop);
-            let row_at = |y: Pixels| {
-              (0..rows.len().max(1))
-                .rev()
-                .find(|&row| top + line_height * row as f32 + drop(row) <= y + px(0.5))
-                .unwrap_or(0)
-            };
-            let [first, last] = [a.y, b.y].map(row_at);
-            let clone = style
-              .get(Prop::BOX_DECORATION_BREAK)
-              .is_some_and(|value| value == "clone");
-            let [above, right_edge, below, left_edge] =
-              inline.map_or([0.; 4], |inline| inline.edges).map(px);
-            let (lead, trail) = inline.map_or((0., 0.), |inline| (inline.lead, inline.trail));
-            let placed = match inline {
-              Some(inline) => box_parts(layout, rows, inline.index),
-              None => Vec::new(),
-            };
-            let visual = match placed.is_empty() {
-              true => visual_parts(layout, rows, range, false),
-              false => None,
-            };
-            let count = match placed.len() {
-              0 => visual.as_ref().map_or(last + 1 - first, Vec::len),
-              count => count,
-            };
-            let [begins, ends] = visual.iter().flatten().fold([usize::MAX, 0], |ends, part| {
-              [ends[0].min(part.2.first), ends[1].max(part.2.last)]
-            });
-            let parts = (0..count).map(move |at| {
-              if let Some(&(y, [left, right], sides)) = placed.get(at) {
-                let rect = Rect::new(
-                  point(left, y + offset - above),
-                  size(right - left, height + above + below),
-                );
-                return (rect, sides.map(|side| side || clone));
-              }
-              // The start of right-to-left text is at its right.
-              if let Some((_, y, part)) = visual.as_ref().map(|parts| &parts[at]) {
-                let [start, end] = [part.first == begins || clone, part.last == ends || clone];
-                let (left, right, sides) = match part.odd {
-                  true => (
-                    part.left - if end { left_edge } else { px(0.) },
-                    part.right,
-                    [end, start],
-                  ),
-                  false => (
-                    part.left - if start { px(lead) } else { px(0.) },
-                    part.right
-                      - if end && !trail.is_nan() {
-                        px(trail)
-                      } else {
-                        px(0.)
-                      },
-                    [start, end],
-                  ),
-                };
-                let rect = Rect::new(
-                  point(left, *y + offset - above),
-                  size(right - left, height + above + below),
-                );
-                return (rect, sides);
-              }
-              let row = first + at;
-              let (start, end) = (row == first, row == last);
-              let extent = rows
-                .get(row)
-                .map_or((px(0.), layout.bounds().size.width), |row| {
-                  (row.shift, row.right)
-                });
-              let x = if start {
-                a.x - px(lead)
-              } else {
-                layout.bounds().left() + extent.0 - if clone { left_edge } else { px(0.) }
-              };
-              let right = if !end {
-                layout.bounds().left() + extent.1 + if clone { right_edge } else { px(0.) }
-              } else if trail.is_nan() {
-                x + left_edge + right_edge
-              } else {
-                b.x - px(trail)
+        let fragments = |index: usize,
+                         inline: Option<&crate::render::inline::InlineBox>,
+                         window: &Window| {
+          let (id, range) = &self.data.ranges[index];
+          let system = window.text_system();
+          let (style, units, face) = match inline.filter(|inline| inline.pseudo != 0) {
+            Some(inline) => {
+              let (style, units) = crate::render::inline::pseudo_style(styles, *id, inline.pseudo);
+              (style, units, system.face(&style::font(style)))
+            }
+            None => {
+              let style = &styles.values[*id];
+              let face = system.face_of(style, || style::font(style));
+              (&**style, styles.lengths[*id], face)
+            }
+          };
+          let (a, b, offset, height) = inline_box(
+            layout,
+            &self.data.text,
+            rows,
+            range,
+            Some((face, units)),
+            base,
+            window,
+          )?;
+          let (top, line_height) = (layout.bounds().top(), layout.line_height());
+          let drop = |row: usize| rows.get(row).map_or(px(0.), |row| row.drop);
+          let row_at = |y: Pixels| {
+            (0..rows.len().max(1))
+              .rev()
+              .find(|&row| top + line_height * row as f32 + drop(row) <= y + px(0.5))
+              .unwrap_or(0)
+          };
+          let [first, last] = [a.y, b.y].map(row_at);
+          let clone = style
+            .get(Prop::BOX_DECORATION_BREAK)
+            .is_some_and(|value| value == "clone");
+          let [above, right_edge, below, left_edge] =
+            inline.map_or([0.; 4], |inline| inline.edges).map(px);
+          let (lead, trail) = inline.map_or((0., 0.), |inline| (inline.lead, inline.trail));
+          let placed = match inline {
+            Some(inline) => box_parts(layout, rows, inline.index),
+            None => Vec::new(),
+          };
+          let visual = match placed.is_empty() {
+            true => visual_parts(layout, rows, range, false),
+            false => None,
+          };
+          let count = match placed.len() {
+            0 => visual.as_ref().map_or(last + 1 - first, Vec::len),
+            count => count,
+          };
+          let [begins, ends] = visual.iter().flatten().fold([usize::MAX, 0], |ends, part| {
+            [ends[0].min(part.2.first), ends[1].max(part.2.last)]
+          });
+          let parts = (0..count).map(move |at| {
+            if let Some(&(y, [left, right], sides)) = placed.get(at) {
+              let rect = Rect::new(
+                point(left, y + offset - above),
+                size(right - left, height + above + below),
+              );
+              return (rect, sides.map(|side| side || clone));
+            }
+            // The start of right-to-left text is at its right.
+            if let Some((_, y, part)) = visual.as_ref().map(|parts| &parts[at]) {
+              let [start, end] = [part.first == begins || clone, part.last == ends || clone];
+              let (left, right, sides) = match part.odd {
+                true => (
+                  part.left - if end { left_edge } else { px(0.) },
+                  part.right,
+                  [end, start],
+                ),
+                false => (
+                  part.left - if start { px(lead) } else { px(0.) },
+                  part.right
+                    - if end && !trail.is_nan() {
+                      px(trail)
+                    } else {
+                      px(0.)
+                    },
+                  [start, end],
+                ),
               };
               let rect = Rect::new(
-                point(
-                  x,
-                  top + line_height * row as f32 + drop(row) + offset - above,
-                ),
-                size(right - x, height + above + below),
+                point(left, *y + offset - above),
+                size(right - left, height + above + below),
               );
-              (rect, [start || clone, end || clone])
-            });
-            Some((style, units, parts))
-          };
+              return (rect, sides);
+            }
+            let row = first + at;
+            let (start, end) = (row == first, row == last);
+            let extent = rows
+              .get(row)
+              .map_or((px(0.), layout.bounds().size.width), |row| {
+                (row.shift, row.right)
+              });
+            let x = if start {
+              a.x - px(lead)
+            } else {
+              layout.bounds().left() + extent.0 - if clone { left_edge } else { px(0.) }
+            };
+            let right = if !end {
+              layout.bounds().left() + extent.1 + if clone { right_edge } else { px(0.) }
+            } else if trail.is_nan() {
+              x + left_edge + right_edge
+            } else {
+              b.x - px(trail)
+            };
+            let rect = Rect::new(
+              point(
+                x,
+                top + line_height * row as f32 + drop(row) + offset - above,
+              ),
+              size(right - x, height + above + below),
+            );
+            (rect, [start || clone, end || clone])
+          });
+          Some((style, units, parts))
+        };
         // Like Chrome, the radii take the size of the parts put side by side.
         let radii = |style: &css::properties::Style,
                      units: css::value::units::Lengths,

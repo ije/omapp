@@ -33,6 +33,7 @@ impl Fonts {
         adjusted.clear();
         self.resolved.borrow_mut().clear();
         self.recent.borrow_mut().clear();
+        self.styled.borrow_mut().clear();
         self.sources.borrow_mut().clear();
         self.generation.set(self.generation.get() + 1);
         self.cleared.set(self.cleared.get() + 1);

@@ -451,7 +451,7 @@ pub struct NodeCx<'a> {
   /// The margins of the last layout: top, right, bottom and left.
   pub margin: [Pixels; 4],
   pub baselines: [Option<Pixels>; 2],
-  pub text: &'a TextStyle,
+  pub text: &'a Rc<TextStyle>,
   pub style: &'a Style,
   /// The used tracks of a grid of [`Style::grid`].
   pub tracks: Option<&'a crate::GridTracks>,

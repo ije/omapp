@@ -214,6 +214,7 @@ const STAND_INS: [&str; 6] = [
 ];
 
 type Coverage = (u128, FxHashMap<char, bool>);
+type Owned = (Rc<dyn std::any::Any>, FontId);
 
 #[derive(Default)]
 pub struct Fonts {
@@ -222,6 +223,9 @@ pub struct Fonts {
   resolved: RefCell<FxHashMap<Font, Option<FontId>>>,
   // Hashing a whole `Font` costs more than a shaping cache lookup, so recent fonts match by pointer first.
   recent: RefCell<Vec<(Font, FontId)>>,
+  // The faces of the style objects in `face_of`, by address. Each entry holds its object, so no other object takes
+  // the address.
+  styled: RefCell<FxHashMap<usize, Owned>>,
   /// The oldest of `recent`.
   next: Cell<usize>,
   metrics: RefCell<Vec<Option<FaceMetrics>>>,
@@ -296,6 +300,21 @@ impl Fonts {
       return id;
     }
     self.find(font)
+  }
+
+  /// The face of the font of `owner`, a style object that always gives the same font, which `font` makes.
+  pub fn face_of<T: 'static>(&self, owner: &Rc<T>, font: impl FnOnce() -> Font) -> FontId {
+    let key = Rc::as_ptr(owner) as usize;
+    if let Some(&(_, id)) = self.styled.borrow().get(&key) {
+      return id;
+    }
+    let id = self.face(&font());
+    let mut styled = self.styled.borrow_mut();
+    if styled.len() >= 1024 {
+      styled.clear();
+    }
+    styled.insert(key, (owner.clone(), id));
+    id
   }
 
   #[cold]
@@ -933,6 +952,22 @@ mod tests {
         .advance(helvetica, px(16.), '0')
         .is_some_and(|width| width > px(5.))
     );
+  }
+
+  #[test]
+  fn styles_keep_their_faces_until_the_faces_change() {
+    let text = TextSystem::new();
+    let style = Rc::new(1u8);
+    let plain = text.face(&Font::new("Helvetica"));
+    let bold = Font {
+      weight: 700.,
+      ..Font::new("Helvetica")
+    };
+    assert_eq!(text.face_of(&style, || Font::new("Helvetica")), plain);
+    // The kept face answers without the font.
+    assert_eq!(text.face_of(&style, || unreachable!()), plain);
+    text.styled.borrow_mut().clear();
+    assert_ne!(text.face_of(&style, || bold), plain);
   }
 
   #[test]

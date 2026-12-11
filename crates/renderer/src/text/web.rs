@@ -99,6 +99,7 @@ impl Fonts {
   fn forget_faces(&self) {
     self.resolved.borrow_mut().clear();
     self.recent.borrow_mut().clear();
+    self.styled.borrow_mut().clear();
     self.sources.borrow_mut().clear();
     self.generation.set(self.generation.get() + 1);
   }
