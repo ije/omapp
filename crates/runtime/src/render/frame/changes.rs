@@ -129,6 +129,7 @@ pub(super) fn detect(
     for &id in &list {
       info[id] = cull::Info::default();
     }
+    // Warning: many boxes built in place cost more than one build of the boxes around them, which culls.
     placing = list.len() <= 256;
     fresh.get_or_insert_default().extend(&list);
   } else {
