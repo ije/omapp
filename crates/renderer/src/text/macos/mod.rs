@@ -27,7 +27,7 @@ use objc2_core_text::{
   CTFontManagerCreateFontDescriptorsFromData, CTFontOrientation, CTFontSymbolicTraits,
   CTFontTableOptions, CTLine, CTRun, kCTFontAttributeName, kCTFontCascadeListAttribute,
   kCTFontFamilyNameAttribute, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontURLAttribute,
-  kCTFontWeightTrait, kCTFontWidthTrait,
+  kCTFontWeightTrait, kCTFontWidthTrait, kCTKernAttributeName,
 };
 use rustc_hash::FxHashMap;
 use std::{
@@ -99,6 +99,8 @@ struct Face {
   /// Like Chrome, a face without the asked bold or slant draws its glyphs emboldened or skewed.
   bold: bool,
   oblique: bool,
+  // CoreText ignores the OpenType `kern` feature off, so shaping turns kerning off with an attribute.
+  unkerned: bool,
   units: OnceCell<Units>,
   matching: OnceCell<(f32, FontStyle, f32)>,
   axes: SharedAxes,
@@ -128,6 +130,7 @@ impl Face {
       mono: traits.contains(CTFontSymbolicTraits::TraitMonoSpace),
       bold: false,
       oblique: false,
+      unkerned: false,
       font,
       local,
       units: OnceCell::new(),
@@ -634,10 +637,10 @@ impl Book {
     if let Some(&known) = self.names.get(&name) {
       return Some(known);
     }
-    let (copy, local) = (face.font.clone(), face.local);
+    let (copy, local, unkerned) = (face.font.clone(), face.local, face.unkerned);
     let synthetic = self.register(copy, name, local);
     let face = &mut self.faces[synthetic as usize];
-    (face.bold, face.oblique) = (bold, oblique);
+    (face.bold, face.oblique, face.unkerned) = (bold, oblique, unkerned);
     Some(synthetic)
   }
 
@@ -785,8 +788,12 @@ impl Book {
         .zip(shared.into_iter().chain(std::iter::repeat(None)))
         .map(|((font, name), axes)| {
           let id = self.register(font, name, local);
+          let face = &mut self.faces[id as usize];
+          face.unkerned = features
+            .iter()
+            .any(|(tag, value)| tag == "kern" && *value == 0);
           if let Some(axes) = axes {
-            self.faces[id as usize].axes = axes;
+            face.axes = axes;
           }
           id
         })
@@ -824,12 +831,13 @@ impl Book {
       drop(all);
       INSTANCES.get((pointer, key.clone()), make)
     };
-    let axes = self.face(id).axes.clone();
+    let (axes, unkerned) = (self.face(id).axes.clone(), self.face(id).unkerned);
     let instance = match self.names.get(&name) {
       Some(&known) => known,
       None => {
         let instance = self.register(font.0, name, local);
-        self.faces[instance as usize].axes = axes;
+        let face = &mut self.faces[instance as usize];
+        (face.axes, face.unkerned) = (axes, unkerned);
         instance
       }
     };

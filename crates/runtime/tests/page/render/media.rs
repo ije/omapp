@@ -567,6 +567,7 @@ fn canvas_font_kerning_stretch_and_caps_shape_text_like_chrome() {
         const x = document.createElement('canvas').getContext('2d'); x.font = '20px serif';
         const width = () => x.measureText('AVAWAY To').width, base = width();
         x.fontKerning = 'none'; x.fontKerning = 'bogus'; check([x.fontKerning, x._state.usedFont], ['none', 'nokern 20px serif'], 'kerning');
+        check(Math.abs(width() - 118.31) < 0.1, true, 'width without kerning ' + width());
         x.fontKerning = 'normal'; check(width(), base, 'normal kerning');
         x.fontVariantCaps = 'all-small-caps'; check([x.font, width() < base], ['20px serif', true], 'all small caps');
         x.fontVariantCaps = 'small-caps'; check(x.font, 'small-caps 20px serif', 'small caps in the font');

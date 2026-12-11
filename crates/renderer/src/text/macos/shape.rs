@@ -562,6 +562,17 @@ impl Book {
           Some(&font),
         )
       };
+      if self.faces[span.font as usize].unkerned {
+        // SAFETY: the range is inside the string, and the value is a number.
+        unsafe {
+          CFMutableAttributedString::set_attribute(
+            Some(&string),
+            range,
+            Some(kCTKernAttributeName),
+            Some(&CFNumber::new_f64(0.)),
+          )
+        };
+      }
       if range.length > 0 {
         nudge = !nudge;
       }
@@ -861,6 +872,29 @@ mod tests {
       assert!(same(&line, &whole), "{sample}");
     }
     assert!(text.0.borrow().words.count > 0);
+  }
+
+  #[test]
+  fn kerning_off_shapes_without_kerning() {
+    let text = TextSystem::default();
+    let width = |features: &[(String, u32)]| {
+      let font = Font {
+        features: features.into(),
+        ..Font::new("Helvetica")
+      };
+      let span = Span {
+        len: 2,
+        font: text.font(&font).unwrap(),
+        size: px(16.),
+        letter_spacing: px(0.),
+        word_spacing: px(0.),
+        inset: [px(0.); 2],
+        nowrap: false,
+      };
+      text.shape("AV", px(16.), &[span]).width
+    };
+    let [kerned, unkerned] = [width(&[]), width(&[("kern".into(), 0)])];
+    assert!(unkerned > kerned + px(0.5), "{kerned:?} {unkerned:?}");
   }
 
   #[test]

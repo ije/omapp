@@ -990,6 +990,21 @@ fn font_size_animations_resize_em_boxes_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn font_kerning_none_turns_kerning_off_like_chrome() {
+  let (text, rects) = picture_rects(
+    "kerning.html",
+    "<body style='margin:0;font:16px Helvetica'><div class=w>\
+     <span id=a>AV</span><br><span id=b style='font-kerning:none'>AV</span><br>\
+     <span id=c>AVAVAV To</span><br><span id=d style='font-kerning:none'>AVAVAV To</span></div>",
+  );
+  for (id, width) in [("a", 20.16), ("b", 21.34), ("c", 79.2), ("d", 87.15)] {
+    let got: f32 = rects[id].split(',').nth(2).unwrap().parse().unwrap();
+    assert!((got - width).abs() < 0.1, "{id}, as in Chrome: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_decorations_take_their_place_and_thickness_like_chrome() {
   let text = run_hidden(
     r#"
