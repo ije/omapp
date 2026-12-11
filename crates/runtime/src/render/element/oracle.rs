@@ -112,6 +112,8 @@ pub(crate) fn same_in_place(
 thread_local! {
   // The box that a debug build builds to check its new colors, which traces name apart.
   pub(crate) static RECOLORING: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+  // A debug build whose boxes the tree does not take, so they keep no state of the view.
+  pub(crate) static SHADOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(super) static TRACE: std::sync::LazyLock<bool> =

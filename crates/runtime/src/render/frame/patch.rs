@@ -169,7 +169,9 @@ pub(super) fn place(
           .get(&id)
           .map(|record| record.reads.clone());
         element::oracle::RECOLORING.set(id);
+        element::oracle::SHADOW.set(true);
         let node = element::repaint(build, id).map(|node| renderer::Child::Node(Box::new(node)));
+        element::oracle::SHADOW.set(false);
         element::oracle::RECOLORING.set(usize::MAX);
         let node = node.unwrap_or_else(|| renderer::Child::Kept(recolor.key));
         element::oracle::recolored(&node, &recolor, build.tree);

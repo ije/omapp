@@ -770,7 +770,7 @@ fn a_grid_of_buttons_that_fades_in_and_out_draws_like_a_fresh_page() {
 #[test]
 #[ignore = "requires the macOS window server"]
 fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
-  // The first ids take only new colors. The `f-` ids are kinds of boxes that build again: runs of other fonts, layers,
+  // The first ids take only new colors. The `f-` ids are kinds of boxes that build again: runs of other fonts, layers other than fades,
   // shadows, pseudo-elements, inline boxes, cells that a row background fills, scroll containers, mixed borders and outlines. The box around
   // them builds again too.
   let page = |theme: &str| {
@@ -801,7 +801,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         <p id="text">Some text</p>
         <p id="f-runs">Some <b>bold</b> text</p>
         <div class="grid" id="grid"><div id="cell">a</div><div>b</div><div class="box" style="display: none">c</div></div>
-        <div class="fade" id="f-fade"><div>faded</div></div>
+        <div class="fade" id="fade"><div>faded</div></div>
         <div class="vis" id="f-vis">shown</div>
         <div class="shadow" id="f-shadow">shadow</div>
         <div class="pseudo" id="f-pseudo">pseudo</div>
@@ -856,6 +856,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       "td",
       "collapsed",
       "button",
+      "fade",
     ] {
       assert!(
         recolored.contains(&id) && !built.contains(&id),
@@ -864,7 +865,6 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
     }
     for id in [
       "f-runs",
-      "f-fade",
       "f-vis",
       "f-shadow",
       "f-pseudo",
@@ -878,6 +878,48 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         "{step}: {id} builds again: {recolored:?}, built {built:?}"
       );
     }
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn layers_that_only_fade_take_a_new_opacity_in_place_and_draw_like_a_fresh_load() {
+  // `fade` changes its opacity under 1, so its layer takes it. `f-whole` goes to 1, so it builds again without a layer.
+  let page = |a: &str, b: &str| {
+    format!(
+      r#"<body style="margin:0;font:14px/18px Helvetica"><style>
+        .card {{ width: 150px; padding: 4px; background: rgb(30, 90, 200); color: white; }}
+        .card b, .card i {{ display: block; background: rgb(250, 200, 40); color: black; }}
+        </style>
+        <div class="card" id="fade" style="opacity: {a}"><b>one</b><i>two</i></div>
+        <div class="card" id="f-whole" style="opacity: {b}"><b>three</b></div>
+        </body>"#
+    )
+  };
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+        const shot = async () => [...(await win.webContents.capturePage({{ x: 0, y: 0, width: 200, height: 120 }})).toBitmap()].join();
+        await load('start.html');
+        await step('fade', () => run(`document.getElementById('fade').style.opacity = '0.3'; document.getElementById('f-whole').style.opacity = '1'`));
+        const changed = await shot();
+        await load('end.html');
+        if (changed !== await shot()) fail('the new opacity draws otherwise than a fresh load');
+        console.log('SAME');
+        "#
+    ),
+    &[
+      ("start.html", &page("0.6", "0.6")),
+      ("end.html", &page("0.3", "1")),
+    ],
+  );
+  assert!(text.contains("SAME"), "{text}");
+  if cfg!(debug_assertions) {
+    let built = built(&text, "fade");
+    assert!(
+      text.contains("RECOLORED fade") && !built.contains(&"fade") && built.contains(&"f-whole"),
+      "{built:?}"
+    );
   }
 }
 

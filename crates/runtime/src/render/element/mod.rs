@@ -398,7 +398,11 @@ pub(crate) fn element(
     perspective: build.perspective.clone(),
     value: hashed(&build.doc.nodes[id].value),
   });
+  #[cfg(debug_assertions)]
+  let shadow = oracle::SHADOW.replace(oracle::SHADOW.get() || recolored.is_some());
   let child = create(build, id, containing, container, None);
+  #[cfg(debug_assertions)]
+  oracle::SHADOW.set(shadow);
   #[cfg(debug_assertions)]
   let plan = build.plan.take();
   #[cfg(debug_assertions)]

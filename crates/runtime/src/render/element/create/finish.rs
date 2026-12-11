@@ -411,6 +411,21 @@ pub(super) fn finish(
     style: style.clone(),
     style_flags,
     effects: effect_layer,
+    fade: {
+      #[cfg(debug_assertions)]
+      let kept = !reader.checking && !super::super::oracle::SHADOW.get();
+      #[cfg(not(debug_assertions))]
+      let kept = true;
+      let fade = (effect_layer.filter(|_| !parsed.made.layer && !composited))
+        .map(|opacity| Rc::new(std::cell::Cell::new(opacity)));
+      let mut fades = view.fades.borrow_mut();
+      match &fade {
+        Some(fade) if kept => _ = fades.insert(id, fade.clone()),
+        None if kept && !fades.is_empty() => _ = fades.remove(&id),
+        _ => {}
+      }
+      fade
+    },
     composited,
     space: renderer::Space {
       joins,

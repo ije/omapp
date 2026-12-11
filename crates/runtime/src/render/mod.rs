@@ -93,6 +93,8 @@ pub(crate) struct ViewState {
   recolors: RefCell<rustc_hash::FxHashMap<usize, Rc<crate::css::properties::Style>>>,
   // The new colors of kept boxes, which the window takes after the build.
   recolored: RefCell<Vec<renderer::Recolor>>,
+  // The opacity of each box whose layer only fades.
+  fades: RefCell<rustc_hash::FxHashMap<usize, Rc<std::cell::Cell<f32>>>>,
   // The composed children lists of the last frame, kept for their memory.
   composed: RefCell<rustc_hash::FxHashMap<usize, Vec<usize>>>,
   built: RefCell<rustc_hash::FxHashSet<usize>>,
@@ -389,6 +391,7 @@ impl ViewState {
       repaint: RefCell::default(),
       recolors: RefCell::default(),
       recolored: RefCell::default(),
+      fades: RefCell::default(),
       composed: RefCell::default(),
       built: RefCell::default(),
       culled: RefCell::default(),

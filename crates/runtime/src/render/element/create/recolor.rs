@@ -52,6 +52,12 @@ pub(crate) fn recolors(old: &Style, new: &Style, layout: bool) -> bool {
             | Prop::PADDING_BOTTOM
             | Prop::PADDING_LEFT
         )
+      // A layer that only fades takes a new opacity under 1.
+      || prop == Prop::OPACITY
+        && [old, new].into_iter().all(|style| {
+          let opacity = effects::opacity(style);
+          opacity > 0. && opacity < 1.
+        })
       || [old.get(prop), new.get(prop)].into_iter().all(|value| {
         value.is_none_or(|value| {
           matches!(
@@ -178,7 +184,7 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
     .into_iter()
     .chain(effects::TRANSFORM_PROPS)
     .all(unset)
-    && effects::opacity(style) == 1.
+    && effects::opacity(style) > 0.
     && (style.get(Prop::BACKGROUND_CLIP)).is_none_or(|value| value == "border-box")
     && (style.get(Prop::VISIBILITY)).is_none_or(|value| value == "visible")
     && (style.get(Prop::CONTENT_VISIBILITY)).is_none_or(|value| value == "visible")
@@ -363,6 +369,10 @@ pub(crate) fn recolor(
         return None;
       }
     }
+  }
+  let opacity = effects::opacity(style);
+  if opacity != effects::opacity(old) {
+    view.fades.borrow().get(&id)?.set(opacity);
   }
   Some(renderer::Recolor {
     key: record.key,

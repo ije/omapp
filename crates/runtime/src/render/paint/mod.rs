@@ -917,6 +917,8 @@ pub(crate) struct DomBox {
   pub(crate) style: Rc<css::properties::Style>,
   pub(crate) style_flags: u8,
   pub(crate) effects: Option<f32>,
+  // The opacity of a layer that only fades, which a new opacity under 1 sets in place.
+  pub(crate) fade: Option<Rc<std::cell::Cell<f32>>>,
   pub(crate) composited: bool,
   pub(crate) transformed: bool,
   pub(crate) perspective: Option<Box<Perspective>>,
@@ -2295,7 +2297,10 @@ impl DomBox {
     let visible = style
       .get(Prop::VISIBILITY)
       .is_none_or(|value| value == "visible");
-    let shown = self.effects.unwrap_or(1.) > 0. && visible;
+    let opacity = (self.fade.as_ref())
+      .map_or(self.effects, |fade| Some(fade.get()))
+      .unwrap_or(1.);
+    let shown = opacity > 0. && visible;
     // A composited box keeps its backdrop also at no opacity or blur, so frames can patch them.
     let backdrop = value(&[Prop::BACKDROP_FILTER, Prop::WEBKIT_BACKDROP_FILTER])
       .filter(|_| shown || self.composited && visible)
@@ -2347,7 +2352,7 @@ impl DomBox {
       });
     let outer = renderer::PaintEffect {
       transform,
-      opacity: self.effects.unwrap_or(1.),
+      opacity,
       blend_mode: value(&[Prop::MIX_BLEND_MODE]).map_or(renderer::BlendMode::Normal, |value| {
         effects::filter::blend_mode(value)
       }),
