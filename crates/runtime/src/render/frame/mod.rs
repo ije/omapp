@@ -87,20 +87,7 @@ impl ViewState {
       let mut store = self.store.borrow_mut();
       let state = store.state(self.id);
       state.attach_window(window);
-      // Prepaint moves the boxes for scrolls, and puts back the mirror that user scrolls moved.
-      let geometry = &state.geometry;
-      if !geometry.scroll_shifts.is_empty()
-        || geometry.mirror.moved()
-        || state.layout.cull.reskipped
-        || state.layout.containers_changed
-        || state.styles.motion.scrolls
-        || !geometry.scroll.values().all(renderer::ScrollRef::rests)
-      {
-        window.need_prepaint();
-      }
-      if !self.reflowing.get() {
-        crate::host::context::UNPAINTED.with_borrow_mut(|pages| pages.retain(|&id| id != self.id));
-      }
+      unread(self, state, window);
       state.geometry.unshift();
       state.geometry.sync_scroll();
       state.geometry.mirror.touch();
@@ -938,6 +925,25 @@ impl ViewState {
       overlay,
       [autos, anchored, transition],
     )
+  }
+}
+
+// Warning: out of `render_page`, as code there changes how the build of each element compiles.
+#[inline(never)]
+fn unread(view: &ViewState, state: &crate::render::PageState, window: &mut Window) {
+  // Prepaint moves the boxes for scrolls, and puts back the mirror that user scrolls moved.
+  let geometry = &state.geometry;
+  if !geometry.scroll_shifts.is_empty()
+    || geometry.mirror.moved()
+    || state.layout.cull.reskipped
+    || state.layout.containers_changed
+    || state.styles.motion.scrolls
+    || !geometry.scroll.values().all(renderer::ScrollRef::rests)
+  {
+    window.need_prepaint();
+  }
+  if !view.reflowing.get() {
+    crate::host::context::UNPAINTED.with_borrow_mut(|pages| pages.retain(|&id| id != view.id));
   }
 }
 

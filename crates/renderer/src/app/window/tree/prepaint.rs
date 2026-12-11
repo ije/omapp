@@ -12,6 +12,14 @@ impl Tree {
   // that give scripts what the last ones gave them. A layout for a script then leaves the prepaint to the frame.
   // Like `keep`, it takes a box whose layout and place stayed to give what it gave.
   pub(crate) fn unmoved(&mut self, root: NodeId, scale: f32) -> bool {
+    // New hooks come first: a change that moves boxes mostly gives some new hooks, and they cost no walk.
+    let hooks = self.replaced.iter().all(|(&index, old)| {
+      let hooks = &self.slots[index as usize].hooks;
+      (hooks.as_ref().zip(old.as_ref())).is_some_and(|(hooks, old)| hooks.reads_like(&**old))
+    });
+    if !hooks {
+      return false;
+    }
     let mut pending = vec![(index_of(root), Point::default())];
     let mut scrolls = Vec::new();
     while let Some((index, parent)) = pending.pop() {
@@ -26,14 +34,8 @@ impl Tree {
         Some(_) if !slot.reuse.below => continue,
         Some(_) => {}
         None => {
-          let hooks = match self.replaced.get(&index) {
-            None => true,
-            Some(old) => (slot.hooks.as_ref().zip(old.as_ref()))
-              .is_some_and(|(hooks, old)| hooks.reads_like(&**old)),
-          };
           // Text that the tree measures and column parts take their places in prepaint.
-          if !hooks
-            || slot.laid == 0
+          if slot.laid == 0
             || slot.laid != laid_key(slot)
             || slot.origin != origin
             || slot.split.is_some()
