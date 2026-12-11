@@ -2583,6 +2583,41 @@ fn fixed_backgrounds_of_boxes_take_the_viewport_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn fixed_backgrounds_take_the_viewport_again_when_a_transform_animation_ends() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const look = async () => {
+        const out = [];
+        for (const y of [60, 90, 120, 160]) {
+          const bytes = (await win.webContents.capturePage({ x: 50, y, width: 1, height: 1 })).toBitmap();
+          out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
+        }
+        return out.join();
+      };
+      for (let n = 0; n < 4; n++) await win.webContents.capturePage();
+      await run('scrollTo(0, 30)');
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await run('scrollTo(0, 0)');
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const first = await look();
+      if (first !== 'f00,f00,00f,00f') fail('first: ' + first);
+      await run('scrollTo(0, 60)');
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const scrolled = await look();
+      if (scrolled !== 'f00,f00,00f,fff') fail('scrolled: ' + scrolled);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;height:2000px'><style>@keyframes k{from{transform:translateY(0)}to{transform:none}}</style>\
+       <div style='height:50px'></div><div style='animation:k .2s'>\
+       <div style='height:150px;background:linear-gradient(red 100px, blue 100px) fixed'></div></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn inline_backgrounds_and_borders_break_over_lines_like_chrome() {
   let page = "<body style='margin:0;background:white'><style>div{position:absolute;left:0;width:130px;font:20px/40px Menlo;color:transparent}\
     span{background:linear-gradient(to right,#f00 50%,#00f 50%)}</style>\
