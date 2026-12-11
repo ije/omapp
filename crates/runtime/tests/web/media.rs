@@ -909,6 +909,33 @@ fn broken_media_reports_an_error() {
   );
 }
 
+// A `blob:` source plays from the bytes of its Blob, and a revoked one fails like Chrome.
+#[test]
+fn blob_sources_play_their_bytes() {
+  use base64::Engine;
+  let (_host, engine, _) = page(omapp_runtime::bundle::Features::default());
+  let clip =
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/clip.mp4")).unwrap();
+  let clip = base64::engine::general_purpose::STANDARD.encode(clip);
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; globalThis.url = URL.createObjectURL(new Blob([Uint8Array.fromBase64('{clip}')])); media.src = url"),
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(
+      &engine,
+      "media.readyState === 4 ? [media.duration.toFixed(1), media.videoWidth, media.buffered.end(0).toFixed(1)].join() : media.error?.message ?? 'pending'"
+    ),
+    "1.0,64,1.0"
+  );
+  engine
+    .eval("URL.revokeObjectURL(url); media.src = url", "media-test")
+    .unwrap();
+  assert_eq!(wait(&engine, "media.error?.code ?? 'pending'"), "4");
+}
+
 #[test]
 fn sources_from_inner_html_start_the_load() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
