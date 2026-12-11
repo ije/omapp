@@ -339,4 +339,25 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     return NULL;
 }
 
+// Gives `done` the pixels of the shown view as premultiplied RGBA at the scale of its window, or NULL.
+void omapp_browser_snapshot(void *handle, void (*done)(void *, const uint8_t *, size_t, size_t), void *context) {
+    __weak OmappBrowser *owner = (__bridge OmappBrowser *)handle;
+    WKWebView *view = owner.view;
+    if (!view || view.hidden || !view.window) { done(context, NULL, 0, 0); return; }
+    CGFloat scale = view.window.backingScaleFactor;
+    [view takeSnapshotWithConfiguration:[WKSnapshotConfiguration new] completionHandler:^(NSImage *image, NSError *error) {
+        size_t width = (size_t)round(image.size.width * scale), height = (size_t)round(image.size.height * scale);
+        if (error || !width || !height) { done(context, NULL, 0, 0); return; }
+        uint8_t *pixels = calloc(width * height, 4);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef bitmap = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        CGImageRef cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
+        if (bitmap && cg) CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), cg);
+        done(context, bitmap && cg ? pixels : NULL, width, height);
+        if (bitmap) CGContextRelease(bitmap);
+        free(pixels);
+    }];
+}
+
 void omapp_browser_free(char *text) { free(text); }

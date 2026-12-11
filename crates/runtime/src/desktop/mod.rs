@@ -601,22 +601,29 @@ impl Desktop {
             if let (Some(handle), Some(cx), Some(runtime)) =
               (view.handle, cx.as_deref_mut(), runtime)
             {
-              let runtime = runtime.clone();
-              let link = self.link.clone();
+              let (runtime, link, data) = (runtime.clone(), self.link.clone(), view.data.clone());
               cx.update_window(handle, |window, _| {
-                                let scale = window.scale_factor() / window.zoom();
-                                window.capture(move |frame, cx| {
-                                    let data = match frame.and_then(|frame| png(frame, scale, &rect, false)) {
-                                        Ok(([width, height], bytes)) => serde_json::json!({"id":request,"width":width,"height":height,"png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)}),
-                                        Err(error) => serde_json::json!({"id":request,"error":error.to_string()}),
-                                    };
-                                    // The window is busy drawing here, so a capture requested by the reply must wait for the next drive.
-                                    cx.defer(move |cx| {
-                                        link.event("captured", id, Some(data), "omapp:capture");
-                                        Desktop::drive(runtime, cx);
-                                    });
-                                });
-                            });
+                let scale = window.scale_factor() / window.zoom();
+                window.capture(move |frame, cx| {
+                  let answer = move |frame: Result<Frame>| match frame.and_then(|frame| png(frame, scale, &rect, false)) {
+                    Ok(([width, height], bytes)) => serde_json::json!({"id":request,"width":width,"height":height,"png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)}),
+                    Err(error) => serde_json::json!({"id":request,"error":error.to_string()}),
+                  };
+                  let (later, late) = (link.clone(), answer.clone());
+                  let views = data.upgrade();
+                  let Some(frame) = with_views(views.as_deref(), f64::from(scale), frame, move |frame| {
+                    later.event("captured", id, Some(late(frame)), "omapp:capture");
+                  }) else {
+                    return;
+                  };
+                  let data = answer(frame);
+                  // The window is busy drawing here, so a capture requested by the reply must wait for the next drive.
+                  cx.defer(move |cx| {
+                    link.event("captured", id, Some(data), "omapp:capture");
+                    Desktop::drive(runtime, cx);
+                  });
+                });
+              });
             }
           }
           "execute" | "executed" => {
@@ -1541,6 +1548,81 @@ fn shrink_when_quiet(
     .detach();
   })
   .detach();
+}
+
+pub(super) type Frame = ([u32; 2], Vec<u8>);
+
+// Draws a snapshot of each shown `<iframe>` view into the captured `frame` at its place, as the window shows them
+// above the page. `scale` is device pixels per point. Without views it gives the frame back; with views, `done`
+// gets it later on the main thread.
+pub(super) fn with_views(
+  data: Option<&crate::render::ViewState>,
+  scale: f64,
+  frame: Result<Frame>,
+  done: impl FnOnce(Result<Frame>) + Send + 'static,
+) -> Option<Result<Frame>> {
+  let frames = data.map(|data| data.frames.borrow());
+  let shown: Vec<_> = (frames.iter().flat_map(|frames| frames.values()))
+    .filter(|frame| frame.shown && frame.bounds.iter().all(|value| value.is_finite()))
+    .collect();
+  let frame = match frame {
+    Ok(frame) if !shown.is_empty() => frame,
+    frame => return Some(frame),
+  };
+  type Pending<D> = (usize, Frame, Vec<([f64; 4], Frame)>, Option<D>);
+  let pending = Arc::new(std::sync::Mutex::new((
+    shown.len(),
+    frame,
+    Vec::new(),
+    Some(done),
+  )));
+  for view in shown {
+    let (pending, bounds) = (pending.clone(), view.bounds.map(|value| value * scale));
+    view.browser.snapshot(move |shot| {
+      let mut state = pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let state: &mut Pending<_> = &mut state;
+      state.0 -= 1;
+      state.2.extend(shot.map(|shot| (bounds, shot)));
+      if state.0 > 0 {
+        return;
+      }
+      let (([width, height], pixels), shots) =
+        (std::mem::take(&mut state.1), std::mem::take(&mut state.2));
+      let Some(done) = state.3.take() else {
+        return;
+      };
+      use tiny_skia as skia;
+      let mut image = skia::IntSize::from_wh(width, height)
+        .and_then(|size| skia::Pixmap::from_vec(pixels, size))
+        .context("Invalid frame");
+      if let Ok(image) = &mut image {
+        for ([x, y, w, h], ([shot_width, shot_height], pixels)) in shots {
+          let Some(shot) = skia::IntSize::from_wh(shot_width, shot_height)
+            .and_then(|size| skia::Pixmap::from_vec(pixels, size))
+          else {
+            continue;
+          };
+          let place = skia::Transform::from_row(
+            (w / f64::from(shot_width)) as f32,
+            0.,
+            0.,
+            (h / f64::from(shot_height)) as f32,
+            x as f32,
+            y as f32,
+          );
+          let paint = skia::PixmapPaint {
+            quality: skia::FilterQuality::Bilinear,
+            ..Default::default()
+          };
+          image.draw_pixmap(0, 0, shot.as_ref(), &paint, place, None);
+        }
+      }
+      done(image.map(|image| ([width, height], image.take())));
+    });
+  }
+  None
 }
 
 fn png(

@@ -131,7 +131,7 @@ pub(crate) struct Frame {
   loaded: String,
   pub(crate) bounds: [f64; 4],
   revision: u64,
-  shown: bool,
+  pub(crate) shown: bool,
 }
 
 type Clips = Vec<(usize, [bool; 2])>;

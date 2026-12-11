@@ -433,6 +433,28 @@ fn iframes_keep_their_document_under_display_none_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn captures_draw_iframe_views_at_their_place() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const bgr = bitmap => [...bitmap].slice(0, 3).reverse().join();
+        const pixel = async (x, y) => bgr((await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap());
+        await appears(() => pixel(50, 50), value => value === '255,0,0', 'the iframe in a capture');
+        if (await pixel(250, 50) !== '255,255,255') fail('the page beside the iframe: ' + await pixel(250, 50));
+        const response = await fetch(MCP + '/screenshot', { method: 'POST', body: JSON.stringify({ window: win.id }) });
+        const shot = __omapp.nativeImage.createFromBuffer(Buffer.from(await response.arrayBuffer()));
+        const bitmap = shot.toBitmap(), at = (50 * shot.getSize().width + 50) * 4;
+        if (bgr(bitmap.subarray(at, at + 4)) !== '255,0,0') fail('the iframe in a screenshot: ' + bgr(bitmap.subarray(at, at + 4)));
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><iframe style='border:0;width:200px;height:100px' srcdoc=\"<body style='margin:0;background:red'>\"></iframe></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn frames_with_iframes_do_not_wait_for_a_busy_main_script() {
   let text = run_hidden(
     r#"

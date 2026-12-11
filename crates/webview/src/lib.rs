@@ -36,6 +36,11 @@ unsafe extern "C" {
     arguments: *const c_char,
   ) -> *mut c_char;
   fn omapp_browser_free(text: *mut c_char);
+  fn omapp_browser_snapshot(
+    handle: *mut c_void,
+    done: unsafe extern "C" fn(*mut c_void, *const u8, usize, usize),
+    context: *mut c_void,
+  );
   fn pthread_main_np() -> std::ffi::c_int;
 }
 
@@ -113,6 +118,9 @@ unsafe extern "C" fn receive(context: *mut c_void, message: *const c_char) {
     wake();
   }
 }
+
+/// The size and the premultiplied RGBA pixels of a view.
+pub type Snapshot = ([u32; 2], Vec<u8>);
 
 pub struct Browser {
   #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -248,6 +256,38 @@ impl Browser {
     }
     #[cfg(not(target_os = "macos"))]
     bail!("Docked browsers require macOS");
+  }
+
+  /// Gives `done` the pixels of the shown view as premultiplied RGBA in device pixels, or `None`. It runs on the
+  /// main thread, later.
+  pub fn snapshot(&self, done: impl FnOnce(Option<Snapshot>) + Send + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+      type Done = Box<dyn FnOnce(Option<Snapshot>) + Send>;
+      unsafe extern "C" fn finish(
+        context: *mut c_void,
+        rgba: *const u8,
+        width: usize,
+        height: usize,
+      ) {
+        let done = unsafe { Box::from_raw(context.cast::<Done>()) };
+        let pixels = (!rgba.is_null())
+          .then(|| unsafe { std::slice::from_raw_parts(rgba, width * height * 4) });
+        done(pixels.map(|pixels| ([width as u32, height as u32], pixels.to_vec())));
+      }
+      let done: Done = Box::new(done);
+      let (browser, context) = (
+        Native(self.handle.as_ptr()),
+        Native(Box::into_raw(Box::new(done)).cast()),
+      );
+      let take = move || unsafe { omapp_browser_snapshot(browser.get(), finish, context.get()) };
+      match off_main() {
+        Some(post) => post(Box::new(take)),
+        None => take(),
+      }
+    }
+    #[cfg(not(target_os = "macos"))]
+    done(None);
   }
 
   pub fn detach(&self) -> Result<()> {

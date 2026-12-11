@@ -319,16 +319,25 @@ fn screenshot(
     args["device_pixels"] != true,
     reply.clone(),
   );
+  let data = desktop.views.get(&window).map(|view| view.data.clone());
   cx.update_window(handle, |view, _| {
-    let scale = view.scale_factor();
+    let (scale, points) = (view.scale_factor(), view.scale_factor() / view.zoom());
     view.capture(move |frame, _| {
-      let result = frame.and_then(|frame| png(frame, scale, &crop, css));
-      reply.send_image(result.map(|([width, height], bytes)| {
-        (
-          format!("Window {window}, {width}x{height} pixels").into(),
-          bytes,
-        )
-      }));
+      let send = move |frame: Result<super::Frame>| {
+        let result = frame.and_then(|frame| png(frame, scale, &crop, css));
+        reply.send_image(result.map(|([width, height], bytes)| {
+          (
+            format!("Window {window}, {width}x{height} pixels").into(),
+            bytes,
+          )
+        }));
+      };
+      let views = data.and_then(|data| data.upgrade());
+      if let Some(frame) =
+        super::with_views(views.as_deref(), f64::from(points), frame, send.clone())
+      {
+        send(frame);
+      }
     });
   })
   .context("The window closed")?;
