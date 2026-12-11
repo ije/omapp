@@ -157,6 +157,13 @@ pub(super) fn create(
     .get(Prop::WRITING_MODE)
     .and_then(|_| reader.inputs().turned(id));
   let sized = props::sized_width(&node.tag, style) && orientation.is_none();
+  // A flex container that fits its content gives its items their widths in layout, from their content sizes.
+  let fits = display.is_flex()
+    && orientation.is_none()
+    && style.get(Prop::WIDTH).is_none_or(|value| value == "auto")
+    && (display == Display::InlineFlex
+      || style.position().is_some_and(Position::is_absolute)
+      || style.get(Prop::FLOAT).is_some_and(|value| value != "none"));
   let child_build = Build {
     columned: columned || multicol,
     space: made.preserves,
@@ -211,10 +218,11 @@ pub(super) fn create(
     ancestors: chain.clone(),
     flex_parent: display.is_flex(),
     grid_parent: plain,
-    // Layout gives a content keyword width, so the boxes in it take their percent edges from layout too.
-    area: reader.area || reader.grid_parent || sized,
+    // Layout gives a content keyword width or the width of a flex item, so the boxes in it take their percent edges
+    // from layout too.
+    area: reader.area || reader.grid_parent || reader.flex_parent || sized || fits,
     sized_parent: sized,
-    sized_area: (reader.sized_area || sized) && !plain,
+    sized_area: (reader.sized_area || sized || fits) && !plain,
     perspective: style
       .get(Prop::PERSPECTIVE)
       .filter(|value| *value != "none")

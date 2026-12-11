@@ -1075,6 +1075,54 @@ fn flex_items_in_content_keyword_widths_take_percent_edges_of_their_row_like_chr
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn boxes_in_flex_items_and_items_of_rows_that_fit_their_content_take_percent_edges_from_layout_like_chrome()
+ {
+  // Percent edges in a flex item are of the width that the row gives the item, and the ones of the items of an
+  // inline flex are of its width, which counts them as 0.
+  let page = "<body style='margin:0;font:16px Arial'><style>.w{display:flex;width:360px;margin-bottom:6px}\
+       i{display:block;height:10px}</style>\
+       <div class=w><div id=a1 style='flex:0 0 30%'><i id=a2 style='margin-left:10%'></i></div></div>\
+       <div class=w><div style='flex:0 0 108px'><div id=b1 style='margin-left:10%;padding-right:5%'>t</div></div></div>\
+       <div class=w><div id=c1 style='width:40%;padding:0 10%'><i id=c2 style='width:50%'></i></div>\
+       <div id=c3 style='flex:1;margin-left:5%'><i id=c4 style='width:25%'></i></div></div>\
+       <div class=w style='display:inline-flex;width:auto'><div id=d1><i id=d2 style='width:50%'></i>shrink to fit</div>\
+       <div id=d3 style='padding:5%'>p</div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers. Text widths can differ by 0.01 from the 1/64 pixel units of Chrome.
+  for (id, rect) in [
+    ("a2", [10.8, 0., 97.2, 10.]),
+    ("b1", [10.8, 0., 97.2, 18.]),
+    ("c1", [0., 0., 216., 10.]),
+    ("c2", [36., 0., 72., 10.]),
+    ("c3", [234., 0., 126., 10.]),
+    ("c4", [234., 0., 31.5, 10.]),
+    ("d1", [0., 0., 68.73, 46.]),
+    ("d2", [0., 0., 34.36, 10.]),
+    ("d3", [68.73, 0., 17.53, 46.]),
+  ] {
+    let got: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
+    assert!(
+      got
+        .iter()
+        .zip(rect)
+        .all(|(got, want)| (got - want).abs() <= 0.02),
+      "{id}: {got:?}, Chrome {rect:?}: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn content_keyword_widths_keep_their_min_content_contributions_like_chrome() {
   // A max-content box gives its max-content width as its min-content contribution to a min-content box, a table
   // cell, an absolute box and a flex row around it, but a flex item still shrinks to its min-content size.
