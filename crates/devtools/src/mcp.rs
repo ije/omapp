@@ -1119,6 +1119,28 @@ pub unsafe extern "C" fn omapp_devtools_mcp_logs(logs: *const u8, len: usize) {
 
 // About 9 minutes at 120 frames per second, for a profile that nobody stops.
 const FRAME_LIMIT: usize = 1 << 16;
+// About 65 s of busy JavaScript in one thread, at one sample each ms.
+const SAMPLE_LIMIT: usize = 1 << 16;
+
+fn add_samples(state: &mut State, ctx: usize, mut samples: Value) {
+  let data = match state.samples.iter_mut().find(|(found, _)| *found == ctx) {
+    Some((_, data)) => data,
+    None => {
+      state.samples.push((ctx, json!({"stackTraces": []})));
+      &mut state.samples.last_mut().unwrap().1
+    }
+  };
+  if let (Some(all), Value::Array(more)) = (
+    data["stackTraces"].as_array_mut(),
+    samples["stackTraces"].take(),
+  ) {
+    all.extend(
+      more
+        .into_iter()
+        .take(SAMPLE_LIMIT.saturating_sub(all.len())),
+    );
+  }
+}
 
 /// # Safety
 /// `names` and `values` are valid for their lengths.
@@ -1387,20 +1409,7 @@ fn pump() {
       }
       "Debugger.paused" => state.paused = Some((ctx, params.take())),
       "Debugger.resumed" => state.paused = None,
-      "ScriptProfiler.trackingComplete" => {
-        let mut samples = params["samples"].take();
-        match state.samples.iter_mut().find(|(found, _)| *found == ctx) {
-          Some((_, data)) => {
-            if let (Some(all), Value::Array(more)) = (
-              data["stackTraces"].as_array_mut(),
-              samples["stackTraces"].take(),
-            ) {
-              all.extend(more);
-            }
-          }
-          None => state.samples.push((ctx, samples)),
-        }
-      }
+      "ScriptProfiler.trackingComplete" => add_samples(state, ctx, params["samples"].take()),
       _ => {}
     });
   }

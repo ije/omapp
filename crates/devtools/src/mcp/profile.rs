@@ -66,6 +66,10 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
     if report["full"] == true {
       text += &format!("Frame times stop after {FRAME_LIMIT} frames of one thread.\n");
     }
+    if report["samples_full"] == true {
+      text +=
+        &format!("JavaScript samples stop after {SAMPLE_LIMIT} stack traces of one thread.\n");
+    }
     if let Some(list) = report["names"].as_str().filter(|list| !list.is_empty()) {
       names = list.split(' ').map(str::to_owned).collect();
     }
@@ -340,6 +344,8 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
     let _ = request(*ctx, "ScriptProfiler.stopTracking", json!({}));
   }
   let traces = STATE.with_borrow_mut(|state| std::mem::take(&mut state.samples));
+  let samples_full = (traces.iter())
+    .any(|(_, data)| data["stackTraces"].as_array().map_or(0, Vec::len) == SAMPLE_LIMIT);
   let mut functions: HashMap<String, (u64, u64)> = HashMap::new();
   let mut samples = 0;
   let tree = args["cpuprofile"] == true;
@@ -439,6 +445,7 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       "records": records,
       "maps": maps,
       "full": full,
+      "samples_full": samples_full,
       "cpuprofiles": trees,
       "samples": samples,
       "functions": functions.into_iter().map(|(name, (own, total))| json!([name, own, total])).collect::<Vec<_>>(),
@@ -461,5 +468,19 @@ mod tests {
       Some(FRAME_LIMIT)
     );
     FRAMES.set(None);
+  }
+
+  #[test]
+  fn a_profile_without_stop_keeps_a_limited_number_of_samples() {
+    let mut state = State::default();
+    let batch = || json!({"stackTraces": vec![json!({"timestamp": 0}); SAMPLE_LIMIT / 2 + 1]});
+    add_samples(&mut state, 1, batch());
+    add_samples(&mut state, 1, batch());
+    add_samples(&mut state, 2, batch());
+    let count = |at: usize| state.samples[at].1["stackTraces"].as_array().unwrap().len();
+    assert_eq!(
+      (state.samples.len(), count(0), count(1)),
+      (2, SAMPLE_LIMIT, SAMPLE_LIMIT / 2 + 1)
+    );
   }
 }
