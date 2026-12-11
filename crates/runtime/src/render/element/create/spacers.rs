@@ -75,7 +75,9 @@ impl Spacers {
           false,
         )
         .filter(|_| {
-          info[child].flags & cull::READS_BLOCK == 0 && !dom.layout.cull.woke.contains(&child)
+          info[child].flags & cull::READS_BLOCK == 0
+            && !dom.layout.cull.woke.contains(&child)
+            && !build.tree.overflows(child)
         }) else {
           continue;
         };
@@ -205,6 +207,7 @@ impl Spacers {
           .is_some()
           && info[child].flags & cull::READS_BLOCK == 0
           && !cull.woke.contains(&child)
+          && !build.tree.overflows(child)
           && value.get(Prop::WIDTH).is_none_or(|v| !v.contains('%'))
           && value.get(Prop::MIN_WIDTH).is_none_or(|v| v == "auto")
           && (value.overflow_x()).is_none_or(|v| matches!(v, Overflow::Visible | Overflow::Clip));

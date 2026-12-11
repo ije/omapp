@@ -253,7 +253,7 @@ pub(super) fn children(
               false,
             );
             Some((
-              member.is_some(),
+              member.is_some() && !build.tree.overflows(child),
               [
                 bounds[0] - left,
                 bounds[1] - top,
@@ -279,8 +279,10 @@ pub(super) fn children(
               }
               return None;
             }
-            // Warning: a block spacer loses a nested table's intrinsic widths when its outer row moves.
+            // Warning: a block spacer loses a nested table's intrinsic widths when its outer row moves, and the
+            // overflow of the boxes in it, which a scroll container around it reaches.
             if dom.layout.cull.woke.contains(&child)
+              || build.tree.overflows(child)
               || role == style::CELL && style::table_box(style::role(styles, child))
             {
               return None;

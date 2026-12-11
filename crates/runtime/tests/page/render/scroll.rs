@@ -792,7 +792,7 @@ fn scroll_boxes_reach_content_below_fixed_height_boxes_like_chrome() {
         const sizes = () => run("(box => [document.documentElement.scrollHeight, scrollY, box.scrollHeight, box.scrollTop].join())(document.getElementById('box'))");
         console.log('START ' + await sizes());
         await run("scrollTo(0, 700); document.getElementById('box').scrollTop = 200");
-        await win.webContents.capturePage();
+        for (let n = 0; n < 6; n++) await win.webContents.capturePage();
         console.log('MOVED ' + await sizes());
         await run("document.getElementById('deep').style.height = '80px'");
         await win.webContents.capturePage();
@@ -812,6 +812,25 @@ fn scroll_boxes_reach_content_below_fixed_height_boxes_like_chrome() {
   ] {
     assert!(text.contains(line), "{line}, as in Chrome: {text}");
   }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn far_boxes_keep_the_overflow_of_their_content_in_the_page_range() {
+  let text = run_hidden(
+    r#"await load('page.html');
+        await run("scrollTo(0, 3000)");
+        for (let n = 0; n < 6; n++) await win.webContents.capturePage();
+        await run("scrollTo(0, 3000)");
+        await win.webContents.capturePage();
+        console.log('SIZES ' + await run("[document.documentElement.scrollHeight, scrollY].join()"));"#,
+    &[(
+      "page.html",
+      "<!doctype html><style>html,body{height:100%}body{margin:0}</style><body><div style='height:1500px'></div>\
+       <div style='height:50px'><div style='height:3000px'></div></div><div style='height:1500px'></div></body>",
+    )],
+  );
+  assert!(text.contains("SIZES 4500,3000"), "as in Chrome: {text}");
 }
 
 #[test]

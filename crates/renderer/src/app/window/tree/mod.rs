@@ -784,6 +784,21 @@ impl Tree {
     self.index(id.into()).is_some()
   }
 
+  /// Whether the scrollable overflow of the boxes in a box reaches out of its border box, as the last prepaint of a
+  /// scroll container around it found. False when no prepaint measured it.
+  pub fn overflows(&self, id: impl Into<NodeKey>) -> bool {
+    let Some(slot) = self
+      .index(id.into())
+      .map(|index| &self.slots[index as usize])
+    else {
+      return false;
+    };
+    let size = slot.layout.size;
+    slot.far()[1].is_some_and(|[near, far]| {
+      near.x < -0.5 || near.y < -0.5 || far.x > size.width + 0.5 || far.y > size.height + 0.5
+    })
+  }
+
   /// The used tracks of a grid of [`Style::grid`] after its last layout.
   pub fn tracks(&self, id: impl Into<NodeKey>) -> Option<&crate::GridTracks> {
     let slot = &self.slots[self.index(id.into())? as usize];
