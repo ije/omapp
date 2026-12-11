@@ -1130,7 +1130,8 @@
   const unsupportedViews = () => Error('BrowserView is not supported. Use WebContentsView');
   const levels = { floating: 3, 'torn-off-menu': 3, 'modal-panel': 8, 'main-menu': 24, status: 25, 'pop-up-menu': 101, 'screen-saver': 1000 };
   // A parent destroys or keeps its children natively, so they leave it before it closes.
-  const orphan = win => { for (const child of win.getChildWindows()) { states.get(child).parent = 0; call('window', 'parent', child.id, null); } };
+  // As in Electron, the child windows close with their parent, with `closed` and no `close`.
+  const closeChildren = win => { for (const child of win.getChildWindows()) child.destroy(); };
   // Electron reads 4 and 8 digit hex colors as ARGB, CSS reads them as RGBA.
   const argb = color => /^#([\da-f]{4}|[\da-f]{8})$/i.test(color) ? '#' + color.slice(color.length === 5 ? 2 : 3) + color.slice(1, color.length === 5 ? 2 : 3) : color;
   const resize = (win, next, content, method) => {
@@ -1223,10 +1224,10 @@
       this.emit('close', close);
       if (close.defaultPrevented) { quitting = false; return; }
       states.get(this).closing = true;
-      orphan(this);
+      closeChildren(this);
       call('window', 'close', this.id);
     }
-    destroy() { if (this.isDestroyed()) return; orphan(this); call('window', 'close', this.id); closed(this); }
+    destroy() { if (this.isDestroyed()) return; closeChildren(this); call('window', 'close', this.id); closed(this); }
     setWindowButtonVisibility(visible) { state(this); call('window', 'buttons', this.id, !!visible); }
     isDestroyed() { return !windows.has(this.id); }
     getTitle() { return state(this).title; }

@@ -273,9 +273,10 @@ fn base_windows_have_no_page_and_browser_windows_extend_them() {
   let desktop = app(code, &[], std::path::PathBuf::new());
   assert_eq!(
     desktop.js().eval("log.join('|')", "test").unwrap(),
-    "created:BrowserWindow|false|undefined|true|Base|true|2|1||true|1|View|closed"
+    "created:BrowserWindow|false|undefined|true|Base|true|2|1||true|1|View|closed|all-closed"
   );
-  assert!(!desktop.views.contains_key(&1) && desktop.views.contains_key(&2));
+  // As in Electron, the child window closes with its parent.
+  assert!(!desktop.views.contains_key(&1) && !desktop.views.contains_key(&2));
 }
 
 #[test]
@@ -763,16 +764,16 @@ fn window_extras_follow_electron() {
   desktop.queue.take();
   eval(
     &desktop,
-    "parent.setOpacity(0.5); parent.setAspectRatio(-1, {width: 5}); parent.setVibrancy(''); parent.setSkipTaskbar(true); parent.removeMenu(); parent.close()",
+    "globalThis.order = []; for (const [name, win] of [['sheet', sheet], ['parent', parent]]) for (const event of ['close', 'closed']) win.on(event, () => order.push(name + ' ' + event)); child.setParentWindow(null); parent.setOpacity(0.5); parent.setAspectRatio(-1, {width: 5}); parent.setVibrancy(''); parent.setSkipTaskbar(true); parent.removeMenu(); parent.close()",
   );
   let commands = desktop.commands();
   assert_eq!(
     serde_json::Value::from(commands),
     serde_json::json!([
+      ["parent", 2, null],
       ["opacity", 1, 0.5],
       ["aspectRatio", 1, 0, 5, 0],
-      ["parent", 2, null],
-      ["parent", 3, null],
+      ["close", 3],
       ["close", 1],
       ["vibrancy", 1, null, 0],
       ["background", 1, "#fff"]
@@ -782,9 +783,9 @@ fn window_extras_follow_electron() {
   assert_eq!(
     eval(
       &desktop,
-      "JSON.stringify([parent.isDestroyed(), child.isDestroyed(), child.getParentWindow()])"
+      "JSON.stringify([parent.isDestroyed(), sheet.isDestroyed(), child.isDestroyed(), child.getParentWindow(), order])"
     ),
-    "[true,false,null]"
+    r#"[true,true,false,null,["parent close","sheet closed","parent closed"]]"#
   );
   assert_eq!(
     eval(
