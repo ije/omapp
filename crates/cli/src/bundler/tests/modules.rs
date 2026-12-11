@@ -1596,6 +1596,52 @@ fn template_dynamic_imports_load_the_files_they_can_name() {
 }
 
 #[test]
+fn computed_requires_load_the_files_they_can_name() {
+  let dir = tempfile::tempdir().unwrap();
+  for (path, source) in [
+    ("locales/en.js", "module.exports = 'hello';"),
+    ("locales/fr.cjs", "module.exports = 'salut';"),
+    ("locales/de.json", r#""hallo""#),
+    (
+      "app.js",
+      "const name = n => n; const missing = (load) => { try { load(); } catch (error) { return error.code + ' ' + error.message; } };\
+       globalThis.result = [require('./locales/' + name('en') + '.js'), require(`./locales/${name('fr')}.cjs`), require('./locales/' + name('de.json')),\
+       typeof require(name('path')).join, missing(() => require(`./locales/${name('xx')}.js`)), missing(() => require(name('./locales/en.js')))].join();\
+       import('./locales/' + name('de') + '.json').then(module => { globalThis.result += ',' + module.default; });",
+    ),
+  ] {
+    fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
+    fs::write(dir.path().join(path), source).unwrap();
+  }
+  for production in [false, true] {
+    let files = compile(
+      &dir.path().join("app.js"),
+      Realm::Main,
+      None,
+      Rc::default(),
+      production,
+      None,
+    )
+    .unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.load_bundle(&files, "test").unwrap();
+    for _ in 0..3 {
+      engine.tick().unwrap();
+    }
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      "hello,salut,hallo,function,MODULE_NOT_FOUND Cannot find module './locales/xx.js',MODULE_NOT_FOUND Cannot find module './locales/en.js',hallo",
+      "production={production}"
+    );
+  }
+}
+
+#[test]
 fn builds_on_many_threads_match_a_build_on_one_thread() {
   let dir = tempfile::tempdir().unwrap();
   let root = dir.path().canonicalize().unwrap();

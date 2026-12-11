@@ -1299,6 +1299,8 @@ struct Glob {
   import: Option<String>,
   query: String,
   base: Option<String>,
+  // `require()` calls in place of `import()`, for a computed `require()` name.
+  require: bool,
 }
 
 struct Linker<'a, 'b> {
@@ -1447,17 +1449,30 @@ impl<'a> Linker<'a, '_> {
     let mut code = String::from("({");
     for (path, key) in entries {
       let specifier = format!("{}{}", relative(&here, &path), options.query);
-      let dep = self.builder.resolve(self.folder, &specifier, false)?;
-      self
+      let dep = self
         .builder
-        .requests
-        .push((self.folder.to_owned(), specifier, false, dep));
+        .resolve(self.folder, &specifier, options.require)?;
+      self.builder.requests.push((
+        self.folder.to_owned(),
+        specifier.clone(),
+        options.require,
+        dep,
+      ));
       let member = options
         .import
         .as_ref()
         .map(|name| format!("[{}]", json!(name)))
         .unwrap_or_default();
-      if options.eager {
+      if options.require {
+        self.builder.dynamic.insert(dep);
+        self.required.push(dep);
+        let specifier = if self.builder.realm == Realm::Renderer {
+          String::new()
+        } else {
+          format!(",{}", json!(specifier))
+        };
+        let _ = write!(code, "{}:()=>$omappRequire({dep}{specifier}),", json!(key));
+      } else if options.eager {
         let import = (dep, options.import.clone().filter(|name| name != "*"));
         if !self.eager.contains(&import) {
           self.eager.push(import);
@@ -2316,38 +2331,52 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         walk_mut::walk_expression(self, expression);
         return Ok(());
       }
-      // Like Vite, `import(`./locales/${name}.json`)` imports one of the files that the template can name.
-      if let Expression::ImportExpression(import) = expression
-        && import.phase.is_none()
-        && let Expression::TemplateLiteral(template) = import.source.get_inner_expression()
-        && !template.expressions.is_empty()
-        && let Some(parts) = template
-          .quasis
-          .iter()
-          .map(|quasi| {
-            quasi
-              .value
-              .cooked
-              .as_ref()
-              .and_then(|cooked| cooked.as_str())
-          })
-          .collect::<Option<Vec<_>>>()
-        && let pattern = parts.join("*")
+      // Like Vite and esbuild, `import(`./locales/${name}.json`)` and `require('./locales/' + name + '.json')` load one
+      // of the files that the name can be.
+      let computed = match expression {
+        Expression::ImportExpression(import) if import.phase.is_none() => {
+          Some((false, &mut import.source))
+        }
+        Expression::CallExpression(call)
+          if matches!(call.callee.get_inner_expression(), Expression::Identifier(callee)
+            if (callee.name == "require" && self.global(callee))
+              || self.scoping.get_reference(callee.reference_id()).symbol_id().is_some_and(|symbol| self.requires.contains(&symbol)))
+            && call.arguments.len() == 1
+            && call.arguments[0].is_expression() =>
+        {
+          Some((true, call.arguments[0].to_expression_mut()))
+        }
+        _ => None,
+      };
+      if let Some((require, source)) = computed
+        && let Some(pattern) = pattern(source.get_inner_expression())
         && (pattern.starts_with("./") || pattern.starts_with("../"))
-        && pattern.rsplit('/').next().is_some_and(|name| {
+        // Like esbuild, a `require()` takes all the files of the folder. Like Vite, an `import()` needs an extension.
+        && (require || pattern.rsplit('/').next().is_some_and(|name| {
           name
             .rsplit_once('*')
             .is_some_and(|(_, tail)| tail.contains('.'))
             || !name.contains('*')
-        })
+        }))
         && !pattern.contains(['?', '[', '{'])
       {
-        let glob = self.glob(&[pattern], &Glob::default(), span)?;
-        let mut source = import.source.take_in(&self.ast);
+        let glob = self.glob(
+          &[pattern],
+          &Glob {
+            require,
+            ..Glob::default()
+          },
+          span,
+        )?;
+        let mut source = source.take_in(&self.ast);
         self.visit_expression(&mut source);
         let pick = self.parse(
           span,
-          "((map,key)=>map[key]?map[key]():Promise.reject(new TypeError('Unknown variable dynamic import: '+key)))",
+          if require {
+            "((map,key)=>{if(map[key])return map[key]();throw Object.assign(new Error(`Cannot find module '${key}'`),{code:'MODULE_NOT_FOUND'})})"
+          } else {
+            "((map,key)=>map[key]?map[key]():Promise.reject(new TypeError('Unknown variable dynamic import: '+key)))"
+          },
         )?;
         *expression = Expression::new_call_expression(
           span,
@@ -2515,6 +2544,38 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
       self.error = Some(error);
     }
   }
+}
+
+// The glob of a computed module name: a template literal or a `+` chain of strings, with `*` for each expression.
+// None when the name has no expression.
+fn pattern(expression: &Expression) -> Option<String> {
+  let mut parts = Vec::new();
+  let mut pending = vec![expression];
+  while let Some(expression) = pending.pop() {
+    match expression.get_inner_expression() {
+      Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+        pending.extend([&binary.right, &binary.left]);
+      }
+      Expression::StringLiteral(literal) => parts.push(literal.value.as_str()?),
+      Expression::TemplateLiteral(template) => {
+        for (index, quasi) in template.quasis.iter().enumerate() {
+          if index > 0 {
+            parts.push("*");
+          }
+          parts.push(quasi.value.cooked.as_ref()?.as_str()?);
+        }
+      }
+      _ => parts.push("*"),
+    }
+  }
+  if !parts.contains(&"*") {
+    return None;
+  }
+  let mut pattern = parts.concat();
+  while pattern.contains("**") {
+    pattern = pattern.replace("**", "*");
+  }
+  Some(pattern)
 }
 
 // `path:line:column` of a byte offset in the source.
