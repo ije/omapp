@@ -1,6 +1,8 @@
 pub(crate) mod child_process;
 pub(crate) mod ffi;
 mod fs;
+#[cfg(target_os = "macos")]
+mod fsevents;
 pub(crate) mod napi;
 pub(crate) mod pty;
 pub(crate) mod sqlite;
@@ -8,6 +10,7 @@ pub(crate) mod system;
 
 use anyhow::{Context, Result};
 use fs::Files;
+#[cfg(not(target_os = "macos"))]
 use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::{
@@ -459,6 +462,9 @@ pub(crate) struct State {
   next: u64,
   sender: mpsc::Sender<crate::jsc::payload::Payload>,
   receiver: mpsc::Receiver<crate::jsc::payload::Payload>,
+  #[cfg(target_os = "macos")]
+  watcher: Option<fsevents::Stream>,
+  #[cfg(not(target_os = "macos"))]
   watcher: Option<notify::RecommendedWatcher>,
   // The ID, canonical path and recursive flag of each `fs.watch()`, which the watcher thread reads.
   watches: Arc<Mutex<Vec<(u64, std::path::PathBuf, bool)>>>,
@@ -550,6 +556,7 @@ impl State {
       "watch.commit" => {
         // The OS gets one watch per path, recursive when one watch of the path is, and none under a recursive watch.
         // The lists are sorted by the bytes of their paths, as the list of watches is.
+        #[cfg(not(target_os = "macos"))]
         let order = |a: &std::path::PathBuf, b: &std::path::PathBuf| {
           a.as_os_str()
             .as_encoded_bytes()
@@ -583,124 +590,152 @@ impl State {
           (self.watcher, self.applied) = (None, Vec::new());
           return Ok(Value::Null);
         }
+        #[cfg(not(target_os = "macos"))]
         let find = |list: &[(std::path::PathBuf, bool)], path: &std::path::PathBuf| {
           list
             .binary_search_by(|entry| order(&entry.0, path))
             .ok()
             .map(|index| list[index].1)
         };
+        // FSEvents watches all that is under a path, so only the top paths matter.
+        #[cfg(target_os = "macos")]
+        let wanted: Vec<_> = wanted
+          .iter()
+          .filter(|(path, _)| {
+            !wanted
+              .iter()
+              .any(|(root, _)| under(path, root).is_some_and(|rest| !rest.is_empty()))
+          })
+          .map(|(path, _)| (path.clone(), true))
+          .collect();
         if self.watcher.is_some() && self.applied == wanted {
           return Ok(Value::Null);
         }
+        #[cfg(not(target_os = "macos"))]
         let previous = std::mem::take(&mut self.applied);
-        if self.watcher.is_none() {
-          let (watches, sender, wake) = (
-            self.watches.clone(),
-            self.sender.clone(),
-            crate::jsc::Waker::current(),
-          );
-          #[cfg(target_os = "macos")]
-          let mut last: Option<(std::path::PathBuf, std::time::Instant)> = None;
-          self.watcher = Some(notify::recommended_watcher(
-            move |event: notify::Result<notify::Event>| {
-              let (paths, error) = match &event {
-                Ok(event) => (&event.paths, None),
-                Err(error) => (&error.paths, Some(error.to_string())),
-              };
-              // FSEvents gives one change as several events in a row, and once for each root that holds it.
-              #[cfg(target_os = "macos")]
-              if let Some(path) = paths.first().filter(|_| error.is_none()) {
-                let now = std::time::Instant::now();
-                if last.as_ref().is_some_and(|(seen, at)| {
-                  seen.as_os_str() == path.as_os_str()
-                    && now - *at < std::time::Duration::from_millis(1)
-                }) {
-                  return;
+        let (watches, sender, wake) = (
+          self.watches.clone(),
+          self.sender.clone(),
+          crate::jsc::Waker::current(),
+        );
+        // Sends an event, or an error when `event` is `Err`, to each watch of the paths.
+        let send = move |paths: &[std::path::PathBuf], event: Result<&str, &str>| {
+          let watches = watches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+          let mut sent = false;
+          for (id, base, recursive) in watches.iter() {
+            let names: Vec<_> = paths
+              .iter()
+              .filter_map(|path| {
+                let rest = under(path, base)?;
+                let separator = std::path::MAIN_SEPARATOR as u8;
+                if !*recursive && rest.contains(&separator) {
+                  return None;
                 }
-                last = Some((path.clone(), now));
-              }
-              let watches = watches
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-              let mut sent = false;
-              for (id, base, recursive) in watches.iter() {
-                let names: Vec<_> = paths
-                  .iter()
-                  .filter_map(|path| {
-                    let rest = under(path, base)?;
-                    let separator = std::path::MAIN_SEPARATOR as u8;
-                    if !*recursive && rest.contains(&separator) {
-                      return None;
-                    }
-                    // A watch of a file names the file.
-                    let name = match rest {
-                      [] => path
-                        .as_os_str()
-                        .as_encoded_bytes()
-                        .rsplit(|byte| *byte == separator)
-                        .next()?,
-                      rest => rest,
-                    };
-                    Some(String::from_utf8_lossy(name).into_owned())
-                  })
-                  .collect();
-                if names.is_empty() && !(error.is_some() && paths.is_empty()) {
-                  continue;
-                }
-                let value = match (&event, &error) {
-                  (Ok(event), _) => {
-                    json!({"id":id,"watch":true,"event":if event.kind.is_modify(){"change"}else{"rename"},"paths":names})
-                  }
-                  (_, error) => json!({"id":id,"watch":true,"error":error}),
+                // A watch of a file names the file.
+                let name = match rest {
+                  [] => path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .rsplit(|byte| *byte == separator)
+                    .next()?,
+                  rest => rest,
                 };
-                sent |= sender.send(value.into()).is_ok();
-              }
-              if sent {
-                wake.wake();
-              }
-            },
-          )?);
-        }
-        let Some(watcher) = &mut self.watcher else {
-          return Ok(Value::Null);
+                Some(String::from_utf8_lossy(name).into_owned())
+              })
+              .collect();
+            if names.is_empty() && !(event.is_err() && paths.is_empty()) {
+              continue;
+            }
+            let value = match event {
+              Ok(event) => json!({"id":id,"watch":true,"event":event,"paths":names}),
+              Err(error) => json!({"id":id,"watch":true,"error":error}),
+            };
+            sent |= sender.send(value.into()).is_ok();
+          }
+          if sent {
+            wake.wake();
+          }
         };
         let mut failed = Vec::new();
-        let mut applied = Vec::with_capacity(wanted.len());
-        let mut paths = watcher.paths_mut();
-        for (path, recursive) in &previous {
-          if find(&wanted, path) != Some(*recursive) {
-            let _ = paths.remove(path);
+        // FSEvents watches each path with all that is under it, so one stream has all the paths.
+        #[cfg(target_os = "macos")]
+        {
+          (self.watcher, self.applied) = (None, Vec::new());
+          let paths: Vec<_> = wanted.iter().map(|watch| watch.0.clone()).collect();
+          match fsevents::Stream::new(&paths, move |batch| {
+            let (renames, changes): (Vec<_>, Vec<_>) = batch.into_iter().partition(|entry| entry.1);
+            for (list, event) in [(renames, "rename"), (changes, "change")] {
+              if !list.is_empty() {
+                send(
+                  &list.into_iter().map(|entry| entry.0).collect::<Vec<_>>(),
+                  Ok(event),
+                );
+              }
+            }
+          }) {
+            Ok(stream) => (self.watcher, self.applied) = (Some(stream), wanted),
+            Err(error) => failed.push((std::path::PathBuf::new(), error.to_string())),
           }
         }
-        let mode = |recursive| {
-          if recursive {
-            RecursiveMode::Recursive
-          } else {
-            RecursiveMode::NonRecursive
+        #[cfg(not(target_os = "macos"))]
+        {
+          if self.watcher.is_none() {
+            self.watcher = Some(notify::recommended_watcher(
+              move |event: notify::Result<notify::Event>| match &event {
+                Ok(event) => send(
+                  &event.paths,
+                  Ok(if event.kind.is_modify() {
+                    "change"
+                  } else {
+                    "rename"
+                  }),
+                ),
+                Err(error) => send(&error.paths, Err(&error.to_string())),
+              },
+            )?);
           }
-        };
-        for (path, recursive) in wanted {
-          if find(&previous, &path) == Some(recursive) {
-            applied.push((path, recursive));
-            continue;
-          }
-          match paths.add(&path, mode(recursive)) {
-            Ok(()) => applied.push((path, recursive)),
-            Err(error) => {
-              // A failed change of mode keeps the old watch of the path.
-              if let Some(old) = find(&previous, &path).filter(|old| *old != recursive)
-                && paths.add(&path, mode(old)).is_ok()
-              {
-                applied.push((path.clone(), old));
-              }
-              failed.push((path, error.to_string()));
+          let Some(watcher) = &mut self.watcher else {
+            return Ok(Value::Null);
+          };
+          let mut applied = Vec::with_capacity(wanted.len());
+          let mut paths = watcher.paths_mut();
+          for (path, recursive) in &previous {
+            if find(&wanted, path) != Some(*recursive) {
+              let _ = paths.remove(path);
             }
           }
-        }
-        self.applied = applied;
-        if let Err(error) = paths.commit() {
-          self.applied.clear();
-          failed.push((std::path::PathBuf::new(), error.to_string()));
+          let mode = |recursive| {
+            if recursive {
+              RecursiveMode::Recursive
+            } else {
+              RecursiveMode::NonRecursive
+            }
+          };
+          for (path, recursive) in wanted {
+            if find(&previous, &path) == Some(recursive) {
+              applied.push((path, recursive));
+              continue;
+            }
+            match paths.add(&path, mode(recursive)) {
+              Ok(()) => applied.push((path, recursive)),
+              Err(error) => {
+                // A failed change of mode keeps the old watch of the path.
+                if let Some(old) = find(&previous, &path).filter(|old| *old != recursive)
+                  && paths.add(&path, mode(old)).is_ok()
+                {
+                  applied.push((path.clone(), old));
+                }
+                failed.push((path, error.to_string()));
+              }
+            }
+          }
+          self.applied = applied;
+          if let Err(error) = paths.commit() {
+            self.applied.clear();
+            failed.push((std::path::PathBuf::new(), error.to_string()));
+          }
         }
         for (path, error) in failed {
           for (id, ..) in self

@@ -32,7 +32,6 @@ log = "0.4.35"
 memmap2 = "0.9.12"
 md-5 = "0.11.0"
 memchr = "2.8.3"
-notify.workspace = true
 png = "0.18.1"
 portable-pty = "0.9.0"
 raw-window-handle.workspace = true
@@ -68,6 +67,7 @@ image-webp = "0.2.4"
 moxcms = "0.8.1"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+notify.workspace = true
 avif-parse = "=2.1.0"
 libsqlite3-sys = { version = "0.39.1", features = ["bundled"] }
 # The published rav1d can abort on corrupt AV1 data.
