@@ -304,8 +304,12 @@ pub(crate) struct Scrollbar {
   pub(crate) origin: [f32; 2],
   /// A new offset does not show the bars. A terminal scrolls with its output, and shows them itself.
   pub(crate) quiet: bool,
-  /// The look of the `resize` grip in the corner of the padding box.
-  pub(crate) grip: Option<(super::control::Look, Rc<crate::render::ViewState>)>,
+  /// The look and the cursor of the `resize` grip in the corner of the padding box.
+  pub(crate) grip: Option<(
+    super::control::Look,
+    Rc<crate::render::ViewState>,
+    renderer::Cursor,
+  )>,
 }
 
 type Prepainted = Option<(Rc<RefCell<State>>, Rc<[Option<Bar>; 2]>)>;
@@ -319,6 +323,8 @@ struct Bars(
   Cell<bool>,
   // The size of the last raster of the grip.
   Cell<[u32; 3]>,
+  // The region of the grip, which keeps its key, so a copy of the paint keeps its cursor.
+  Cell<Option<Region>>,
 );
 
 type Read = (Rect<Pixels>, [Point<Pixels>; 4]);
@@ -365,6 +371,13 @@ impl renderer::Hooks for Bars {
     }
     *self.1.borrow_mut() = bars;
     self.2.set(Some(self.read()));
+    if self.0.grip.is_some() {
+      let rect = self.0.grip_rect();
+      self.5.set(Some(match self.5.get() {
+        Some(region) => cx.window.move_region(&region, rect),
+        None => cx.window.add_region(rect, Hit::Pass),
+      }));
+    }
   }
   fn kept(&self, cx: &mut renderer::NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
     self.prepaint(cx, inner);
@@ -450,14 +463,18 @@ impl renderer::Hooks for Bars {
         .is_some_and(|(state, _)| state.borrow().visible()),
     );
     self.0.draw(bars, cx.window);
-    if let Some((look, view)) = &self.0.grip {
-      // The grip stays in the corner of the box while its content scrolls.
-      cx.window.paint_volatile();
-      let (bounds, [_, right, bottom, _]) = (self.0.handle.bounds(), self.0.borders);
-      let side = px(GRIP);
-      let corner = point(bounds.right() - px(right), bounds.bottom() - px(bottom));
-      let rect = Rect::new(corner - point(side, side), size(side, side));
-      super::control::draw(self.0.id, look, view, &self.4, rect, cx.window);
+    if let Some((look, view, cursor)) = &self.0.grip {
+      super::control::draw(
+        self.0.id,
+        look,
+        view,
+        &self.4,
+        self.0.grip_rect(),
+        cx.window,
+      );
+      if let Some(region) = self.5.get() {
+        cx.window.set_cursor(&region, *cursor);
+      }
     }
   }
 }
@@ -481,6 +498,7 @@ impl From<Scrollbar> for renderer::Child {
       Cell::default(),
       Cell::default(),
       Cell::default(),
+      Cell::default(),
     ));
     *node.style() = style;
     node.into()
@@ -488,6 +506,14 @@ impl From<Scrollbar> for renderer::Child {
 }
 
 impl Scrollbar {
+  // The grip stays in the corner of the padding box while the content scrolls.
+  fn grip_rect(&self) -> Rect<Pixels> {
+    let (bounds, [_, right, bottom, _]) = (self.handle.bounds(), self.borders);
+    let side = px(GRIP);
+    let corner = point(bounds.right() - px(right), bounds.bottom() - px(bottom));
+    Rect::new(corner - point(side, side), size(side, side))
+  }
+
   fn bars(&self, window: &mut Window) -> Prepainted {
     let look = self.look.as_ref()?;
     let state = window

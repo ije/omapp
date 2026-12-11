@@ -2387,7 +2387,13 @@ pub(super) fn create(
           control: crate::render::paint::control::Control::Resizer,
           ..Default::default()
         };
-        (look, view.clone())
+        // Like Chrome, an arrow along the axes that the grip sizes.
+        let cursor = match style.get(Prop::RESIZE) {
+          Some("vertical" | "block") => renderer::Cursor::NsResize,
+          Some("horizontal" | "inline") => renderer::Cursor::EwResize,
+          _ => renderer::Cursor::NwseResize,
+        };
+        (look, view.clone(), cursor)
       }),
     });
   }

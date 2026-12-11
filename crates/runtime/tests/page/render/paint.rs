@@ -2812,6 +2812,15 @@ fn resize_grips_size_their_boxes_like_chrome() {
         const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'drag', x, y, to_x, to_y})});
         if (!response.ok) fail(await response.text());
       };
+      const cursor = async (x, y) => {
+        await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'move', x, y})});
+        for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+        const list = await (await fetch(MCP + '/windows', {method:'POST', body:'{}'})).json();
+        return list.find(item => item.id === win.id).state.cursor;
+      };
+      // An arrow along the axes that the grip sizes.
+      const cursors = [await cursor(115, 65), await cursor(290, 50), await cursor(150, 120)].join();
+      if (cursors !== 'NwseResize,NsResize,Default') fail('cursors: ' + cursors);
       await drag(115, 65, 145, 95);
       await drag(290, 50, 330, 90);
       await drag(295, 195, 100, 100);
