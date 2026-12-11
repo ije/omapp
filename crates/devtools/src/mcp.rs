@@ -783,12 +783,17 @@ fn compare(args: &Value) -> Result<String> {
       .as_u64()
       .context("The app has no windows")?,
   };
-  let mut input = json!({"server": URL.get(), "window": window, "selector": args["selector"], "tolerance": args["tolerance"].as_f64().unwrap_or(1.)});
+  let timeout = args["timeout"]
+    .as_u64()
+    .unwrap_or(60_000)
+    .clamp(1000, 300_000);
+  let tolerance = args["tolerance"].as_f64().unwrap_or(1.);
+  let mut input = json!({"server": URL.get(), "window": window, "selector": args["selector"], "tolerance": tolerance, "timeout": timeout});
   if let Some(chrome) = args["chrome"].as_str() {
     input["chrome"] = chrome.into();
   }
   let code = format!(
-    "{}\nprocess.stdout.write(JSON.stringify(await compare({input})), () => process.exit(0))\n",
+    "{}\ncompare({input}).then(report => process.stdout.write(JSON.stringify(report), () => process.exit(0)), error => process.stderr.write('omapp-compare: ' + error.message, () => process.exit(1)))\n",
     include_str!("../../../scripts/chrome.mjs")
   );
   let mut node = std::process::Command::new("node")
@@ -803,14 +808,39 @@ fn compare(args: &Value) -> Result<String> {
     .take()
     .context("No stdin")?
     .write_all(code.as_bytes())?;
-  let output = node.wait_with_output()?;
-  let stderr = String::from_utf8_lossy(&output.stderr);
+  // Each step of the script has the timeout, so it ends by itself. This deadline only stops a script that hangs.
+  let read = |pipe: Option<Box<dyn Read + Send>>| {
+    std::thread::spawn(move || {
+      let mut bytes = Vec::new();
+      pipe.map(|mut pipe| pipe.read_to_end(&mut bytes));
+      bytes
+    })
+  };
+  let stdout = read(node.stdout.take().map(|pipe| Box::new(pipe) as _));
+  let stderr = read(node.stderr.take().map(|pipe| Box::new(pipe) as _));
+  let limit = Duration::from_millis(timeout * 3 + 10_000);
+  let deadline = Instant::now() + limit;
+  let status = loop {
+    if let Some(status) = node.try_wait()? {
+      break status;
+    }
+    if Instant::now() > deadline {
+      let _ = node.kill();
+      let _ = node.wait();
+      bail!("The compare did not end in {} s", limit.as_secs());
+    }
+    std::thread::sleep(Duration::from_millis(20));
+  };
+  let (stdout, stderr) = (
+    stdout.join().unwrap_or_default(),
+    stderr.join().unwrap_or_default(),
+  );
+  let stderr = String::from_utf8_lossy(&stderr);
   let error = stderr
-    .lines()
-    .find(|line| line.contains("Error"))
-    .unwrap_or(&stderr);
-  ensure!(output.status.success(), "{}", error.trim());
-  let report: Value = serde_json::from_slice(&output.stdout)?;
+    .split_once("omapp-compare: ")
+    .map_or(&*stderr, |(_, error)| error);
+  ensure!(status.success(), "{}", error.trim());
+  let report: Value = serde_json::from_slice(&stdout)?;
   let (diffs, boxes) = (
     report["diffs"].as_array().cloned().unwrap_or_default(),
     &report["boxes"],
@@ -819,7 +849,7 @@ fn compare(args: &Value) -> Result<String> {
     "{}: {} of {boxes} boxes differ by more than {} px. ",
     report["chrome"].as_str().unwrap_or("Chrome"),
     diffs.len(),
-    input["tolerance"]
+    tolerance
   );
   text += &match report["pixels"].as_f64() {
     Some(pixels) => format!("{pixels}% of the pixels differ by more than 32 in a channel.\n"),
@@ -1057,7 +1087,8 @@ const TOOLS: &str = r#"[
     "selector": {"type": "string", "description": "Compare only this element and the elements in it."},
     "tolerance": {"type": "number", "description": "CSS pixels a rect can be off. Default 1."},
     "chrome": {"type": "string", "description": "The path of chrome-headless-shell. Default: version 156.0.8078.80 in ~/.cache/puppeteer."},
-    "save": {"type": "string", "description": "A file to write the Chrome screenshot to, as PNG."}
+    "save": {"type": "string", "description": "A file to write the Chrome screenshot to, as PNG."},
+    "timeout": {"type": "integer", "description": "Milliseconds for each step, like the start of Chrome or one of its answers, 1000 to 300000. Default 60000."}
   }}},
   {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line, or a logpoint with log), clear (remove breakpoint id, or all), watch (add an expression that state shows in the selected frame), unwatch (remove expression, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},

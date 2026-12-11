@@ -56,21 +56,34 @@ export const snapshot = `(() => {
   return '<!doctype html>' + page.outerHTML;
 })()`
 
+// Rejects when `promise` takes more than `timeout` ms.
+const within = (promise, timeout, what) => {
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} took more than ${timeout / 1000} s`)), timeout) })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
 // Starts Chrome with one page. `page(method, params)` sends to the page, and `load(url)` waits for its load event.
-export const openChrome = async chrome => {
+// Each step fails after `timeout` ms.
+export const openChrome = async (chrome, timeout = 60000) => {
   const profile = mkdtempSync(join(tmpdir(), 'chrome-diff-profile-'))
   const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-  const endpoint = await new Promise((resolve, reject) => {
+  const fail = () => { browser.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }) }
+  const endpoint = await within(new Promise((resolve, reject) => {
     let log = ''
     browser.stderr.on('data', data => {
       log += data
       const match = /DevTools listening on (ws:\S+)/.exec(log)
       if (match) resolve(match[1])
     })
+    browser.on('error', reject)
     browser.on('close', () => reject(new Error(`Chrome ended: ${log}`)))
-  })
+  }), timeout, 'The start of Chrome').catch(error => { fail(); throw error })
   const socket = new WebSocket(endpoint)
-  await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }))
+  await within(new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', () => reject(new Error(`Cannot connect to Chrome at ${endpoint}`)), { once: true })
+  }), timeout, 'The connection to Chrome').catch(error => { fail(); throw error })
   let id = 0
   const waiting = new Map(), listeners = new Set()
   socket.addEventListener('message', event => {
@@ -78,15 +91,19 @@ export const openChrome = async chrome => {
     if (message.id) waiting.get(message.id)?.(message)
     else for (const listener of listeners) listener(message)
   })
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const send = (method, params = {}, sessionId) => within(new Promise((resolve, reject) => {
     waiting.set(++id, message => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)))
     socket.send(JSON.stringify({ id, method, params, sessionId }))
-  })
-  const { product } = await send('Browser.getVersion')
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+  }), timeout, `Chrome's answer to ${method}`)
+  const start = async () => {
+    const { product } = await send('Browser.getVersion')
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+    await send('Page.enable', {}, sessionId)
+    return { product, sessionId }
+  }
+  const { product, sessionId } = await start().catch(error => { socket.close(); fail(); throw error })
   const page = (method, params) => send(method, params, sessionId)
-  await page('Page.enable')
   const load = async url => {
     const loaded = new Promise(resolve => {
       const listener = message => message.method === 'Page.loadEventFired' && message.sessionId === sessionId && (listeners.delete(listener), resolve())
@@ -99,7 +116,7 @@ export const openChrome = async chrome => {
     socket.close()
     const ended = new Promise(resolve => browser.once('exit', resolve))
     browser.kill()
-    await ended
+    await within(ended, 5000, 'The exit of Chrome').catch(() => browser.kill('SIGKILL'))
     rmSync(profile, { recursive: true, force: true })
   }
   return { product, page, load, close }
@@ -160,10 +177,11 @@ export const rectDiffs = (theirs, ours, tolerance) => {
 
 // The devtools `compare` tool: the page of `window` of the devtools server at `server`, or the element of `selector`,
 // in omapp and in Chrome. Gives the rect differences, the pixels that differ, and Chrome's PNG.
-export const compare = async ({ server, window, selector, tolerance = 1, chrome = findChrome() }) => {
-  if (!chrome || !existsSync(chrome)) throw new Error(`No Chrome. Install it with: npx @puppeteer/browsers install chrome-headless-shell@${chromeVersion} --path ~/.cache/puppeteer`)
+export const compare = async ({ server, window, selector, tolerance = 1, chrome, timeout = 60000 }) => {
+  const found = chrome ?? findChrome()
+  if (!found || !existsSync(found)) throw new Error(`${chrome ? `No Chrome at ${chrome}` : `No chrome-headless-shell ${chromeVersion} in ~/.cache/puppeteer`}. Install it with: npx @puppeteer/browsers install chrome-headless-shell@${chromeVersion} --path ~/.cache/puppeteer`)
   const tool = async (name, body) => {
-    const response = await fetch(`${server}/${name}`, { method: 'POST', body: JSON.stringify(body) })
+    const response = await fetch(`${server}/${name}`, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
     if (!response.ok) throw new Error(`${name}: ${await response.text()}`)
     return response
   }
@@ -174,7 +192,7 @@ export const compare = async ({ server, window, selector, tolerance = 1, chrome 
   const mine = Buffer.from(await (await tool('screenshot', { window, selector, device_pixels: true })).arrayBuffer())
   const folder = mkdtempSync(join(tmpdir(), 'omapp-compare-')), file = join(folder, 'page.html')
   writeFileSync(file, html)
-  const { product, page, load, close } = await openChrome(chrome)
+  const { product, page, load, close } = await openChrome(found, timeout)
   try {
     await setup(page, ours.viewport)
     await load(`file://${file}`)
