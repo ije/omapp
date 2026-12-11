@@ -2332,6 +2332,17 @@ impl LayoutTree<'_> {
     block: Option<&mut BlockContext<'_>>,
   ) -> LayoutOutput {
     let guesses = self.guesses;
+    // The flow of a column set is as wide as a column, of the number that fits the width of the set.
+    let parent = self.slots[usize::from(node)].parent;
+    if parent != NONE
+      && let Some(columns) = self.slots[parent as usize].style.columns.as_deref()
+      && self.slots[parent as usize].children.first() == Some(&node)
+      && let Some(width) = inputs.known_dimensions.width
+    {
+      let column = columns.column(width / self.scale) * self.scale;
+      inputs.known_dimensions.width = Some(column);
+      inputs.available_space.width = taffy::AvailableSpace::Definite(column);
+    }
     match inputs.run_mode {
       RunMode::PerformLayout => crate::count!(Perform),
       RunMode::ComputeSize => crate::count!(Size),
@@ -2943,5 +2954,7 @@ impl LayoutFlexboxContainer for LayoutTree<'_> {
 
 #[cfg(test)]
 mod grid_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;

@@ -17,16 +17,19 @@ impl LayoutTree<'_> {
       return output;
     };
     // Without a width, the set is as wide as its columns of the content's width and the gaps between them.
+    // Like Chrome, a column is at most `column-width` wide in the min-content width, and at least in the others,
+    // and an `auto` count gives one column.
     if inputs.known_dimensions.width.is_none() {
       let mut output = output;
-      let count = f32::from(columns.count);
-      output.size.width = match columns.width {
+      let count = f32::from(columns.count.max(1));
+      let one = match columns.width {
         Some(width) if inputs.available_space.width == taffy::AvailableSpace::MinContent => {
           output.size.width.min(width.0 * self.scale)
         }
-        Some(width) => width.0 * self.scale,
-        None => output.size.width * count + columns.gap.0 * self.scale * (count - 1.),
+        Some(width) => output.size.width.max(width.0 * self.scale),
+        None => output.size.width,
       };
+      output.size.width = one * count + columns.gap.0 * self.scale * (count - 1.);
       // Like Chrome, a box that fits the room is no wider than it.
       if let taffy::AvailableSpace::Definite(room) = inputs.available_space.width {
         output.size.width = output.size.width.min(room.max(0.));
@@ -41,6 +44,8 @@ impl LayoutTree<'_> {
       return LayoutOutput::from_outer_size(self.compute(node, inputs, None).size);
     }
     let flow = usize::from(flow);
+    let width = output.size.width / self.scale;
+    self.slots[flow].layout.size.width = columns.column(width) * self.scale;
     let Layout { size: one, .. } = self.slots[flow].layout;
     let pitch = one.width + columns.gap.0 * self.scale;
     let mut chances = Vec::new();
@@ -111,7 +116,7 @@ impl LayoutTree<'_> {
       }
       (cuts, short, avoided, tallest)
     };
-    let count = usize::from(columns.count);
+    let count = usize::from(columns.used(width));
     let limit = columns.height.map(|height| height.0 * self.scale);
     // Like Chrome, start from the runs between forced breaks with their end margins, and give the other
     // breaks to the tallest runs.

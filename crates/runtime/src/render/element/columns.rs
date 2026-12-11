@@ -4,12 +4,16 @@ use renderer::{Child, Rect, point, px, size};
 
 pub(super) type ColumnRule = (f32, renderer::Color, renderer::BorderStyle);
 
+/// The columns of a box: their number in `width`, the gap, the rule, and the `column-count` (0 for `auto`) and
+/// `column-width`, from which layout takes the number of columns in the used width.
+pub(super) type ColumnSet = (usize, f32, Option<ColumnRule>, (u16, Option<f32>));
+
 pub(super) fn columns(
   style: &css::properties::Style,
   units: &css::value::units::Lengths,
   width: f32,
   [layout, sized]: [bool; 2],
-) -> Option<(usize, f32, Option<ColumnRule>, Option<f32>)> {
+) -> Option<ColumnSet> {
   let count = style
     .get(Prop::COLUMN_COUNT)
     .and_then(|value| value.parse::<usize>().ok());
@@ -33,6 +37,10 @@ pub(super) fn columns(
       true => count.unwrap_or(1),
       false => (((width + gap) / (value + gap)).floor() as usize).max(1),
     });
+  let set = (
+    count.map_or(0, |count| count.clamp(1, 64) as u16),
+    column_width.map(|value| value.max(0.)),
+  );
   let count = match (count, fit) {
     (Some(count), Some(fit)) => count.min(fit),
     (count, fit) => count.or(fit)?,
@@ -63,14 +71,14 @@ pub(super) fn columns(
       (width, color, super::super::effects::border_style(kind))
     })
     .filter(|(width, ..)| *width > 0.);
-  Some((count, gap, rule, column_width.filter(|_| auto)))
+  Some((count, gap, rule, set))
 }
 
 // A set of columns: its first child holds the flow of content, as wide as one column, which the renderer breaks.
 pub(super) fn column_set(
   style: &css::properties::Style,
   content: [f32; 2],
-  (count, gap, rule, width): (usize, f32, Option<ColumnRule>, Option<f32>),
+  (_, gap, rule, (count, width)): ColumnSet,
   alone: bool,
   items: impl IntoIterator<Item = impl Into<Child>>,
 ) -> renderer::Node {
@@ -81,27 +89,24 @@ pub(super) fn column_set(
       .get(Prop::MAX_HEIGHT)
       .is_some_and(|value| value != "none");
   let mut set = renderer::node().flex().flex_col().w_full().flex_shrink_0();
-  set.style().columns = Some(Box::new(renderer::Columns {
-    count: count as u16,
+  let columns = renderer::Columns {
+    count,
     gap: px(gap),
     width: width.map(px),
     height: (limited && alone).then_some(px(content[1])),
     fill: fixed && style.get(Prop::COLUMN_FILL) == Some("auto"),
-  }));
-  let share = renderer::Length::Calc(
-    1. / count as f32,
-    px(-gap * (count - 1) as f32 / count as f32),
-  );
-  set = set.child(renderer::node().flex().flex_col().w(share).children(items));
+  };
+  set.style().columns = Some(Box::new(columns));
+  // Layout gives the flow the width of a column.
+  set = set.child(renderer::node().flex().flex_col().w_full().children(items));
   match rule {
-    Some((width, color, kind)) => set.child(column_rules(count, gap, width, color, kind)),
+    Some((width, color, kind)) => set.child(column_rules(columns, width, color, kind)),
     None => set,
   }
 }
 
 pub(super) fn column_rules(
-  count: usize,
-  gap: f32,
+  columns: renderer::Columns,
   width: f32,
   color: renderer::Color,
   kind: renderer::BorderStyle,
@@ -109,6 +114,7 @@ pub(super) fn column_rules(
   renderer::canvas(
     |_, _| (),
     move |bounds, _, window| {
+      let (count, gap) = (columns.used(f32::from(bounds.size.width)), columns.gap.0);
       let column = (f32::from(bounds.size.width) - gap * (count - 1) as f32) / count as f32;
       for index in 1..count {
         let x = bounds.left() + px(index as f32 * (column + gap) - gap / 2. - width / 2.);

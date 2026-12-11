@@ -1162,9 +1162,10 @@ fn content_keyword_widths_keep_their_min_content_contributions_like_chrome() {
 #[test]
 #[ignore = "requires the macOS window server"]
 fn content_keyword_widths_keep_columns_ratios_flex_bases_and_percent_padding_like_chrome() {
-  // A fit-content box with a column width has one column, a ratio gives it a height, a `min-content` flex basis
-  // doesn't cap the content width of its row, a flex item takes its percent padding from its row, and a keyword
-  // box counts its own percent padding as 0 in the content width around it.
+  // A fit-content box with a column width is as wide as its content and takes its columns from that width, a ratio
+  // gives it a height, a `min-content` flex basis doesn't cap the content width of its row, a flex item takes its
+  // percent padding from its row, and a keyword box counts its own percent padding as 0 in the content width around
+  // it.
   let page = "<body style='margin:8px;font:14px/1.4 Helvetica'><style>.w{width:400px}.fc{width:fit-content}\
        .mx{width:max-content}.ib{display:inline-block}</style>\
        <div class=w><div class=fc id=a style='column-width:60px'>colw fit content some words</div></div>\
@@ -1187,7 +1188,7 @@ fn content_keyword_widths_keep_columns_ratios_flex_bases_and_percent_padding_lik
   let rects = rects(&text);
   // Chrome's numbers, which are in 64ths of a pixel.
   let chrome = [
-    "0,0,60,78.38",
+    "0,0,171.97,39.19",
     "0,0,42.02,21.01",
     "0,0,117.51,58.78",
     "0,0,29.96,19.59",
@@ -1421,9 +1422,10 @@ fn svg_boxes_keep_their_sizes_from_zero_to_past_the_raster_limit_like_chrome() {
 #[test]
 #[ignore = "requires the macOS window server"]
 fn content_keyword_widths_keep_their_flex_controls_and_percentages_like_chrome() {
-  // A max-content flex item shrinks, a fit-content one fits the row, a textarea and an svg keep their natural widths, percentages inside a
-  // fit-content box resolve against its width, a multi-column fit-content box fits the room, a fieldset keeps its
-  // height, a display: contents fieldset has no rendered legend, and a box with a column width is one column wide.
+  // A max-content flex item shrinks, a fit-content one fits the row, a textarea and an svg keep their natural widths,
+  // percentages inside a fit-content box resolve against its width, a multi-column fit-content box fits the room, a
+  // fieldset keeps its height, a display: contents fieldset has no rendered legend, and a box with a column width
+  // takes the content width and the columns that fit in it.
   let text = run_hidden(
     &format!(
       r#"{RECTS}
@@ -1466,7 +1468,7 @@ fn content_keyword_widths_keep_their_flex_controls_and_percentages_like_chrome()
     "0,0,74.84,20",
     "0,0,300,40",
     "0,0,300,20",
-    "0,0,80,120",
+    "0,0,300,40",
   ];
   let numbers = |rect: &str| {
     rect

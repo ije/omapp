@@ -83,7 +83,7 @@ fn words(id: usize, widths: &[f32]) -> Node {
 }
 
 // Lays out a page of `width` with the grid in it, then again without caches, like the debug oracle of layout.
-fn lay_out(tree: &mut Tree, child: Node, width: f32) {
+pub(super) fn lay_out(tree: &mut Tree, child: Node, width: f32) {
   let viewport = crate::size(px(width), px(600.));
   tree.begin(1., 0);
   let root = tree
@@ -140,14 +140,14 @@ fn layout_tree(tree: &mut Tree, width: f32) -> LayoutTree<'_> {
   }
 }
 
-fn laid_out(child: Node, width: f32) -> Tree {
+pub(super) fn laid_out(child: Node, width: f32) -> Tree {
   let mut tree = Tree::default();
   lay_out(&mut tree, child, width);
   tree
 }
 
 // The border box of a box in its parent: x, y, width, height.
-fn place(tree: &Tree, id: usize) -> [f32; 4] {
+pub(super) fn place(tree: &Tree, id: usize) -> [f32; 4] {
   let layout = tree.slots[tree.index(id.into()).unwrap() as usize].layout;
   [
     layout.location.x,

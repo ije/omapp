@@ -592,13 +592,37 @@ impl Aligned {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Columns {
+  /// `column-count`, or 0 for `auto`.
   pub count: u16,
   pub gap: Pixels,
-  /// The `column-width` of a box with an `auto` column count. Like Chrome, it is the content width of the box.
+  /// `column-width`.
   pub width: Option<Pixels>,
   /// The height of the columns, which `fill` makes fixed. Without `fill`, they balance up to it.
   pub height: Option<Pixels>,
   pub fill: bool,
+}
+
+impl Columns {
+  /// The number of columns in a set `width` wide, like Chrome: as many as fit `column-width`, at most
+  /// `column-count`.
+  pub fn used(&self, width: f32) -> u16 {
+    let gap = self.gap.0;
+    let fit = (self.width)
+      .filter(|column| column.0 > 0.)
+      .map(|column| ((width + gap) / (column.0 + gap)).floor().clamp(1., 64.) as u16);
+    match (self.count, fit) {
+      (0, fit) => fit.unwrap_or(1),
+      (count, Some(fit)) => count.min(fit),
+      (count, None) => count,
+    }
+    .clamp(1, 64)
+  }
+
+  /// The width of a column in a set `width` wide.
+  pub fn column(&self, width: f32) -> f32 {
+    let count = f32::from(self.used(width));
+    ((width - self.gap.0 * (count - 1.)) / count).max(0.)
+  }
 }
 
 pub struct Break;
