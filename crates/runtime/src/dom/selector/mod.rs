@@ -136,6 +136,8 @@ pub(crate) struct SelectorCache {
   stamp: u32,
   named: u32,
   watched: Vec<u8>,
+  // Empty between uses: a set of dependency keys by bits.
+  bits: Vec<u64>,
   // The `:has()` results of each anchor that read only below it or its parent. `update` checks them again,
   // so a match reads them without a scan.
   within: rustc_hash::FxHashMap<usize, Vec<Found>>,
@@ -432,6 +434,7 @@ impl SelectorCache {
     self.blooms.shrink_to_fit();
     self.stamps.truncate(len);
     self.stamps.shrink_to_fit();
+    self.bits = Vec::new();
     self.within.retain(|&anchor, _| anchor < len);
   }
 
@@ -491,6 +494,9 @@ impl SelectorCache {
     });
     (self.walked, self.latest) = (walk.serial, doc.nodes.latest());
     self.forgotten.clear();
+    // The kinds of each attribute name: whether its name and value count in the attribute hash, and in the
+    // hashes of the names that compounds read on other nodes.
+    let mut kinds = rustc_hash::FxHashMap::<&str, u8>::default();
     let mut every = walk.order().iter().map(|node| node.0 as usize);
     let mut some = listed.iter().flatten().copied();
     let nodes: &mut dyn Iterator<Item = usize> = match &listed {
@@ -515,45 +521,39 @@ impl SelectorCache {
       let Snapshot { values, revisions } = &mut self.nodes[id];
       let hash = rustc_hash::FxBuildHasher;
       let tag = hash.hash_one(&node.tag);
-      let attributes = node
-        .attrs
-        .iter()
-        // These attributes count only when selectors name them, so no pseudo-class may read them.
-        .filter_map(|(key, value)| {
+      let named = &self.attributes;
+      let mut hashers: [rustc_hash::FxHasher; 3] = Default::default();
+      for (key, value) in node.attrs.iter() {
+        let flags = *kinds.entry(key.as_str()).or_insert_with(|| {
+          // These attributes count only when selectors name them, so no pseudo-class may read them.
           let selected = key.starts_with("data-")
             || key.starts_with("aria-")
             || matches!(
               key.as_str(),
               "key" | "title" | "role" | "tabindex" | "inert"
             );
-          (key.as_str() != "style"
-            && (key.as_str() != "class" || self.attributes.names.contains("class"))
-            && (!selected || self.attributes.names.contains(key.as_str())))
-          .then(|| {
-            (
-              key,
-              (!selected || self.attributes.valued.contains(key.as_str())).then_some(value),
-            )
-          })
-        })
-        .fold(rustc_hash::FxHasher::default(), |mut state, pair| {
-          pair.hash(&mut state);
-          state
+          let lower = lowercase(key);
+          let other = lower != "style";
+          u8::from(
+            key.as_str() != "style"
+              && (key.as_str() != "class" || named.names.contains("class"))
+              && (!selected || named.names.contains(key.as_str())),
+          ) | u8::from(!selected || named.valued.contains(key.as_str())) << 1
+            | u8::from(other && named.above.contains(&*lower)) << 2
+            | u8::from(other && named.beside.contains(&*lower)) << 3
+            | u8::from(named.valued.contains(&*lower)) << 4
         });
-      let [above, beside] = [&self.attributes.above, &self.attributes.beside].map(|names| {
-        node
-          .attrs
-          .iter()
-          .filter_map(|(key, value)| {
-            let key = lowercase(key);
-            (key != "style" && names.contains(&*key))
-              .then(|| (self.attributes.valued.contains(&*key).then_some(value), key))
-          })
-          .fold(rustc_hash::FxHasher::default(), |mut state, pair| {
-            pair.hash(&mut state);
-            state
-          })
-      });
+        if flags & 1 != 0 {
+          (key, (flags & 2 != 0).then_some(value)).hash(&mut hashers[0]);
+        }
+        if flags & 12 != 0 {
+          let pair = ((flags & 16 != 0).then_some(value), lowercase(key));
+          for at in [1, 2].into_iter().filter(|at| flags & 2 << at != 0) {
+            pair.hash(&mut hashers[at]);
+          }
+        }
+      }
+      let [attributes, above, beside] = hashers;
       let new = [
         hash.hash_one((tag, attributes.finish())) as u32,
         node.parent.map_or(0, |parent| parent as u32 + 1),
@@ -680,9 +680,21 @@ impl SelectorCache {
       // Dropping cached `:nth-child(An+B of S)` positions must count as a children change of their
       // parent.
       while checked < changes.len() && !self.nth.is_empty() {
-        let mut fresh = changes[checked..].to_vec();
-        fresh.sort_unstable();
-        checked = changes.len();
+        let fresh = &changes[checked..];
+        // A set of the changes by bits, cleared after the check.
+        let bits = &mut self.bits;
+        for &change in fresh {
+          let word = change as usize / 64;
+          if word >= bits.len() {
+            bits.resize(word + 1, 0);
+          }
+          bits[word] |= 1 << (change % 64);
+        }
+        let set = |key: u32| {
+          bits
+            .get(key as usize / 64)
+            .is_some_and(|word| word >> (key % 64) & 1 != 0)
+        };
         let all = self.nth.len() > 65536;
         let mut stale = Vec::new();
         self.nth.retain(|&(_, parent, _), positions| {
@@ -693,15 +705,17 @@ impl SelectorCache {
                 .iter()
                 .any(|id| dependencies.binary_search_by_key(id, |&(id, _)| id).is_ok())
             } else {
-              dependencies
-                .iter()
-                .any(|(id, _)| fresh.binary_search(id).is_ok())
+              dependencies.iter().any(|&(id, _)| set(id))
             };
           if !keep {
             stale.push(parent);
           }
           keep
         });
+        for &change in fresh {
+          bits[change as usize / 64] = 0;
+        }
+        checked = changes.len();
         for parent in stale {
           if let Some(slot) = self.nodes.get_mut(parent) {
             self.revision = self.revision.wrapping_add(1);

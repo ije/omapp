@@ -37,7 +37,7 @@ impl NodePass<'_> {
     style: &mut Style,
     element: Element,
     explicit_size: bool,
-    sized: &mut std::collections::HashSet<usize>,
+    sized: &mut rustc_hash::FxHashSet<usize>,
     containers: &FxHashMap<usize, [f32; 2]>,
     font_metrics: &mut FontMetrics,
     root: &mut FontUnits,

@@ -570,15 +570,24 @@ impl Styles {
         for at in 0..nodes.len() {
           let mut node = nodes[at];
           while let Some(parent) = walk.parent(node).filter(|&parent| parent != u32::MAX) {
-            nodes.push(parent as usize);
+            if nodes.last() != Some(&(parent as usize)) {
+              nodes.push(parent as usize);
+            }
             if !passes(parent as usize) {
               break;
             }
             node = parent as usize;
           }
         }
-        // Children first, so a node reads the new lists of the nodes in it.
+        // Only a node with a list, or with a child that passes its children on, can have another list. Children
+        // first, so a node reads the new lists of the nodes in it.
+        let listed = |id: usize| {
+          previous.children.contains_key(&id)
+            || composed.contains_key(&id)
+            || doc.nodes[id].children.iter().any(|&child| contents(child))
+        };
         let mut places: Vec<(u32, usize)> = (nodes.into_iter())
+          .filter(|&id| listed(id))
           .map(|id| (walk.place(id).unwrap_or(u32::MAX), id))
           .collect();
         places.sort_unstable_by(|a, b| b.cmp(a));

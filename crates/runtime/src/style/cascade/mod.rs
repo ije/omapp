@@ -66,7 +66,7 @@ pub(crate) struct StyleCache {
   pub(crate) heritage: FxHashMap<*const Style, (Rc<Style>, Rc<Style>)>,
   pub(crate) inherited: rustc_hash::FxHashSet<Rc<Style>>,
   pub(crate) containers: FxHashMap<usize, [f32; 2]>,
-  pub(crate) sized: std::collections::HashSet<usize>,
+  pub(crate) sized: rustc_hash::FxHashSet<usize>,
   pub(crate) queries: QueryCache,
   // Resized containers with nodes that use container units.
   pub(crate) units: Vec<usize>,
