@@ -117,7 +117,7 @@
   EventEmitter.prototype.on = EventEmitter.prototype.addListener;
   EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
   // Deprecated in the docs only, and still used.
-  EventEmitter.listenerCount = (emitter, name) => emitter.listenerCount(name);
+  EventEmitter.listenerCount = (emitter, name) => typeof emitter.listenerCount === 'function' ? emitter.listenerCount(name) : getEventListeners(emitter, name).length;
   const once = (emitter, name, options = {}) => new Promise((resolve, reject) => {
     const signal = options.signal;
     const events = typeof emitter.once === 'function';

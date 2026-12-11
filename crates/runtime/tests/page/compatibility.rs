@@ -1243,6 +1243,7 @@ fn node_http_classes_ports_and_errors() {
         assert.ok(https.createServer() instanceof http.Server&&https.createServer() instanceof https.Server);
         assert.ok(http.Server() instanceof http.Server&&https.Server() instanceof https.Server&&http.Agent() instanceof http.Agent&&https.Agent() instanceof https.Agent&&net.Server() instanceof net.Server&&net.Socket() instanceof net.Socket&&new (class extends net.Server{})() instanceof net.Server);
         assert.throws(()=>http.createServer().listen(70000),{code:'ERR_SOCKET_BAD_PORT',message:'options.port should be >= 0 and < 65536. Received type number (70000).'});
+        assert.ok(typeof http.ClientRequest.prototype._implicitHeader==='function'&&typeof http.ServerResponse.prototype._implicitHeader==='function'&&typeof http.ClientRequest.prototype.clearTimeout==='function');
         http.ServerResponse.prototype.sendPatched=function(text){this.setHeader('X-Patched','1');this.end(text);};
         const server=http.createServer((req,res)=>{
             Object.setPrototypeOf(res,Object.create(http.ServerResponse.prototype,{extra:{value:'yes'}}));
@@ -1345,6 +1346,14 @@ fn node_net_reads_while_writing_and_reuses_socket_paths() {
         await new Promise(resolve=>client.on('close',resolve));assert.strictEqual(received,size);echo.close();
         const closing=net.createServer(socket=>socket.end());await new Promise(resolve=>closing.listen(0,'127.0.0.1',resolve));
         await new Promise(resolve=>net.connect(closing.address().port,'127.0.0.1').on('end',resolve));closing.close();
+        const {listenerCount}=__omapp.module.createRequire()('events'),sink=net.createServer(socket=>socket.resume());await new Promise(resolve=>sink.listen(0,'127.0.0.1',resolve));
+        const counted=net.Stream({highWaterMark:0});counted.connect(sink.address().port,'127.0.0.1');counted.write("L'État");
+        assert.strictEqual(counted.bytesWritten,7);await new Promise(resolve=>counted.end('!',resolve));assert.strictEqual(counted.bytesWritten,8);
+        const controller=new AbortController(),aborted=net.connect({port:sink.address().port,host:'127.0.0.1',signal:controller.signal});
+        assert.strictEqual(listenerCount(controller.signal,'abort'),1);controller.abort();
+        await assert.rejects(__omapp.module.createRequire()('events').once(aborted,'close'),{name:'AbortError'});sink.close();
+        const early=net.createServer();early.on('listening',()=>assert.fail('listening after close'));early.listen(0);early.close('not a function');
+        assert.deepStrictEqual([net.isIP('fe80::1%eth0'),net.isIP('fe80::1%eth0@1')],[6,0]);
         if(process.platform==='win32')return;
         const http=__omapp.http.createServer(),wss=new __omapp.ws.WebSocketServer({server:http});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
         await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
@@ -2150,7 +2159,10 @@ fn node_fs_arguments_encodings_and_options_match_node() {
     &r#"
         const {assert,fs,path,util}=__omapp,root=ROOT,file=path.join(root,'x.txt'),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         fs.writeFileSync(file,'xyz\n');
+        assert.throws(()=>fs.createReadStream(null,{windowsHandle:1n,fd:2}),{code:'ERR_INCOMPATIBLE_OPTION_PAIR'});
+        assert.throws(()=>fs.createWriteStream(null,{windowsHandle:1n}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
         assert.deepStrictEqual([fs.readdirSync(root,'hex'),fs.realpathSync(file,'base64'),fs.readFileSync(path.join(root,'new.txt'),{flag:'a+',encoding:'utf8'}),fs.existsSync(path.join(root,'new.txt'))],[[Buffer.from('x.txt').toString('hex')],Buffer.from(fs.realpathSync(file)).toString('base64'),'',true]);
+        if(process.platform!=='win32'){fs.mkdirSync(path.join(root,'m1'),0o10644);fs.mkdirSync(path.join(root,'m2'),'10600');assert.deepStrictEqual([fs.statSync(path.join(root,'m1')).mode&0o777,fs.statSync(path.join(root,'m2')).mode&0o777],[0o644,0o600]);}
         const fd=fs.openSync(file,'r'),buffer=Buffer.alloc(4);
         assert.deepStrictEqual([fs.readSync(fd,buffer,{position:0}),fs.readSync(fd,buffer,null),fs.readSync(fd,Buffer.alloc(0),0,0,'x'.length-1),fs.readSync(fd,buffer,0,4,2n**63n-5n),(await util.promisify(fs.read)(fd,{position:1})).bytesRead],[4,4,0,0,3]);
         for(const [value,code] of [[2n**63n-4n,'ERR_OUT_OF_RANGE'],[-0.5,'ERR_OUT_OF_RANGE'],['1','ERR_INVALID_ARG_TYPE']])assert.throws(()=>fs.readSync(fd,buffer,0,4,value),{code});
@@ -2159,10 +2171,7 @@ fn node_fs_arguments_encodings_and_options_match_node() {
         assert.throws(()=>fs.read(fd,4,0,'utf8',()=>{}),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
         assert.throws(()=>fs.read(fd,{buffer:null},()=>{}),{code:'ERR_INVALID_ARG_TYPE'});
         const handle=await fs.promises.open(file);await assert.rejects(handle.read(new Uint8Array(0),0,1,0),{code:'ERR_INVALID_ARG_VALUE'});await handle.close();
-        assert.throws(()=>fs.createReadStream(null,{windowsHandle:1n,fd:2}),{code:'ERR_INCOMPATIBLE_OPTION_PAIR'});
-        assert.throws(()=>fs.createWriteStream(null,{windowsHandle:1n}),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
         fs.closeSync(fd);
-        if(process.platform!=='win32'){fs.mkdirSync(path.join(root,'m1'),0o10644);fs.mkdirSync(path.join(root,'m2'),'10600');assert.deepStrictEqual([fs.statSync(path.join(root,'m1')).mode&0o777,fs.statSync(path.join(root,'m2')).mode&0o777],[0o644,0o600]);}
         assert.throws(()=>fs.writeSync(1,true),{code:'ERR_INVALID_ARG_TYPE',message:/"buffer"/});
         assert.throws(()=>fs.fchmod(1,'123x'),{code:'ERR_INVALID_ARG_VALUE'});
         assert.throws(()=>fs.fchmodSync(1,1.5),{code:'ERR_OUT_OF_RANGE'});

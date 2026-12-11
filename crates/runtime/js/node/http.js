@@ -59,6 +59,7 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
       this.headersSent=true;return this;
     }
     flushHeaders(){this._stream();}
+    _implicitHeader(){if(!this.headersSent)this.writeHead(this.statusCode);}
     // The server answers `Expect: 100-continue` at once and sends no 103 responses, so these only call back.
     writeContinue(callback){if(callback)process.nextTick(callback);}
     writeEarlyHints(hints,callback){if(typeof hints!=='object'||hints===null)throw fail(TypeError,'ERR_INVALID_ARG_TYPE','The "hints" argument must be of type object');if(callback)process.nextTick(callback);}
@@ -307,9 +308,11 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
     _destroy(error,done){if(!error&&!this.res&&(!this.aborted||this.socket))error=fail(Error,'ECONNRESET','socket hang up');done(error);if(!this._released)this.socket?.destroy();}
     abort(){if(this.aborted)return;this.aborted=true;if(this.socket){queueMicrotask(()=>this.emit('abort'));this.destroy();}else{this.destroy();this.once('close',()=>this.emit('abort'));}}
     setTimeout(ms,callback){this.timeout=ms;if(callback)this.once('timeout',callback);if(!this._released)this.socket?.setTimeout(ms);return this;}
+    clearTimeout(callback){if(callback)this.removeListener('timeout',callback);return this.setTimeout(0);}
     setNoDelay(value){if(this.socket)this.socket.setNoDelay(value);else this.once('socket',socket=>socket.setNoDelay(value));}
     setSocketKeepAlive(value,delay){if(this.socket)this.socket.setKeepAlive(value,delay);else this.once('socket',socket=>socket.setKeepAlive(value,delay));}
     flushHeaders(){if(!this._header)this._head();if(this.socket)this._send();}
+    _implicitHeader(){if(!this._header)this._head();}
   }
   // Electron's net.request: fetch follows redirects and decodes the body, like Chromium.
   class FetchRequest extends OutgoingMessage {

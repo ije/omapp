@@ -617,7 +617,12 @@ impl State {
       "ip" => Ok(json!(args[0].as_str().map_or(0, |value| {
         match value.split_once('%') {
           Some((ip, zone)) => {
-            if !zone.is_empty() && ip.parse::<std::net::Ipv6Addr>().is_ok() {
+            if !zone.is_empty()
+              && zone
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-.:".contains(&byte))
+              && ip.parse::<std::net::Ipv6Addr>().is_ok()
+            {
               6
             } else {
               0
