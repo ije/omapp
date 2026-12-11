@@ -290,6 +290,33 @@ fn each_tool_answers_over_http_without_windows() {
   }
 }
 
+#[inline(never)]
+fn busy_probe(stop: &std::sync::atomic::AtomicBool) {
+  while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+    std::hint::black_box(0);
+  }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sample_gives_demangled_rust_names() {
+  let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+  let flag = stop.clone();
+  let thread = std::thread::Builder::new()
+    .name("demangle-probe".into())
+    .spawn(move || busy_probe(&flag))
+    .unwrap();
+  let (status, report) = tool("sample", r#"{"thread":"demangle-probe","duration":1000}"#);
+  stop.store(true, std::sync::atomic::Ordering::Relaxed);
+  thread.join().unwrap();
+  assert_eq!(status, 200, "{report}");
+  assert!(report.contains("http::busy_probe  (in "), "{report}");
+  assert!(
+    !report.contains("_ZN") && !report.contains("_R"),
+    "{report}"
+  );
+}
+
 #[test]
 fn mcp_clients_list_and_call_the_tools() {
   let rpc = |body: &str| {

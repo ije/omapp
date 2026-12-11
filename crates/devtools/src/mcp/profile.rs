@@ -257,6 +257,10 @@ pub(super) fn sample(args: &Value) -> Result<String> {
       Some((name, _)) => format!("{name})"),
       None => frame.to_owned(),
     };
+    let frame = match frame.split_once("  (in ") {
+      Some((name, library)) => format!("{:#}  (in {library}", rustc_demangle::demangle(name)),
+      None => frame,
+    };
     nodes.push(((line.len() - body.len()) / 2, count, frame));
   }
   flush(&mut nodes);
