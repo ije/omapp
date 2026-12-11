@@ -342,7 +342,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 19, "{names:?}");
+  assert_eq!(names.len(), 20, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );

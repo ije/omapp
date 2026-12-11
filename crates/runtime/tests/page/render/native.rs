@@ -152,6 +152,32 @@ fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
 }
 
 #[test]
+#[ignore = "requires the macOS window server and chrome-headless-shell"]
+fn devtools_compare_finds_the_boxes_that_differ_from_chrome() {
+  let text = run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
+        const [status, same] = await tool('compare', { window: win.id, selector: '#a' });
+        if (status !== 200 || !same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + status + ' ' + same);
+        await run("document.querySelector('#a b').style.width = '50px'; 1");
+        const [, other] = await tool('compare', { window: win.id });
+        console.log('COMPARE ' + JSON.stringify(other));
+        "#,
+    &[(
+      "page.html",
+      "<style>#a { width: 100px; height: 40px; background: teal } #a b { display: block; width: 20px; height: 20px; background: gold }</style><div id=a><b></b></div><script>document.title = 'x'</script>",
+    )],
+  );
+  let other = text
+    .lines()
+    .find_map(|line| line.strip_prefix("COMPARE "))
+    .unwrap_or_else(|| panic!("{text}"));
+  // The page changed after its load, and Chrome gets it as it shows now.
+  assert!(other.contains(": 0 of 3 boxes differ"), "{other}");
+}
+
+#[test]
 #[ignore = "requires the macOS window server"]
 fn devtools_profile_lets_the_gc_free_removed_nodes_that_sampled_functions_held() {
   run_hidden(

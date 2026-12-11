@@ -148,6 +148,7 @@ const SHOW: &str = r#"function(){const seen=new WeakSet(),plain=(v,d)=>{if(typeo
 // A client must name this token as the first part of each path. `omapp run` keeps the port and the token in the
 // file of OMAPP_DEVTOOLS_MCP_FILE, so they stay the same when the app starts again.
 static TOKEN: OnceLock<String> = OnceLock::new();
+static URL: OnceLock<String> = OnceLock::new();
 // Connections that showed the token, and the ones that did not yet, by id with the time of their accept. A new
 // connection pushes out the old ones without the token, so they cannot take the place of the developer's tools.
 static CLIENTS: AtomicUsize = AtomicUsize::new(0);
@@ -193,6 +194,7 @@ pub extern "C" fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *m
       saved.write_all(format!("{port} {token} {first}").as_bytes())?;
     }
     let url = format!("http://127.0.0.1:{port}/{token}");
+    let _ = URL.set(url.clone());
     let _ = TOKEN.set(token);
     let (main, calls) = mpsc::channel();
     MAIN_CHANNEL.with(|channel| channel.set(calls)).ok();
@@ -600,6 +602,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
   let mut answer = match tool {
     "console" => console(&args).map(Answer::from),
     "sample" => sample(&args).map(|text| Value::from(text).into()),
+    "compare" => compare(&args).map(|text| Value::from(text).into()),
     "windows" => windows(&args),
     "profile" => profile(&args),
     "memory" if args["window"].is_null() && args["snapshot"] != true => memory_all(&args),
@@ -767,6 +770,82 @@ fn route(tool: &str, mut args: Value) -> Result<Answer> {
   };
   drop(pages);
   dispatch(tool, args, Some(key))
+}
+
+// The page of a window, or one element of it, against headless Chrome. The code is the one of the Chrome diff
+// runner, which runs in node and reads the page of omapp from this server.
+fn compare(args: &Value) -> Result<String> {
+  let window = match args["window"].as_u64() {
+    Some(window) => window,
+    None => windows(&Value::Null)?.value[0]["id"]
+      .as_u64()
+      .context("The app has no windows")?,
+  };
+  let mut input = json!({"server": URL.get(), "window": window, "selector": args["selector"], "tolerance": args["tolerance"].as_f64().unwrap_or(1.)});
+  if let Some(chrome) = args["chrome"].as_str() {
+    input["chrome"] = chrome.into();
+  }
+  let code = format!(
+    "{}\nprocess.stdout.write(JSON.stringify(await compare({input})), () => process.exit(0))\n",
+    include_str!("../../../scripts/chrome.mjs")
+  );
+  let mut node = std::process::Command::new("node")
+    .args(["--input-type=module", "-"])
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .context("The compare tool needs Node.js on the PATH")?;
+  node
+    .stdin
+    .take()
+    .context("No stdin")?
+    .write_all(code.as_bytes())?;
+  let output = node.wait_with_output()?;
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  let error = stderr
+    .lines()
+    .find(|line| line.contains("Error"))
+    .unwrap_or(&stderr);
+  ensure!(output.status.success(), "{}", error.trim());
+  let report: Value = serde_json::from_slice(&output.stdout)?;
+  let (diffs, boxes) = (
+    report["diffs"].as_array().cloned().unwrap_or_default(),
+    &report["boxes"],
+  );
+  let mut text = format!(
+    "{}: {} of {boxes} boxes differ by more than {} px. ",
+    report["chrome"].as_str().unwrap_or("Chrome"),
+    diffs.len(),
+    input["tolerance"]
+  );
+  text += &match report["pixels"].as_f64() {
+    Some(pixels) => format!("{pixels}% of the pixels differ by more than 32 in a channel.\n"),
+    None => format!(
+      "The screenshots have other sizes: omapp {}, Chrome {}.\n",
+      report["sizes"][0], report["sizes"][1]
+    ),
+  };
+  for diff in diffs.iter().take(50) {
+    text += &format!(
+      "{}  Chrome {}  omapp {}\n",
+      diff[0].as_str().unwrap_or(""),
+      diff[1],
+      diff[2]
+    );
+  }
+  if diffs.len() > 50 {
+    text += &format!("{} more.\n", diffs.len() - 50);
+  }
+  if let Some(path) = args["save"].as_str() {
+    let png = base64::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      report["png"].as_str().unwrap_or(""),
+    )?;
+    std::fs::write(path, png).with_context(|| format!("Cannot write {path}"))?;
+    text += &format!("Wrote the Chrome screenshot to {path}\n");
+  }
+  Ok(text)
 }
 
 fn windows(args: &Value) -> Result<Answer> {
@@ -970,6 +1049,13 @@ const TOOLS: &str = r#"[
     "duration": {"type": "integer", "description": "Milliseconds, 1000 to 30000. Default 3000."},
     "thread": {"type": "string", "description": "Part of the thread names. Default omapp-render."},
     "top": {"type": "integer", "description": "The number of functions. Default 30."}
+  }}},
+  {"name": "compare", "description": "Compares a window, or one element of it, with headless Chrome: the page as it shows now, without its scripts and with all its style rules, loads in Chrome at the same viewport. Gives the boxes whose rects differ and the percent of pixels that differ. Needs Node.js and chrome-headless-shell 156 (npx @puppeteer/browsers install chrome-headless-shell@156.0.8078.80 --path ~/.cache/puppeteer).", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
+    "selector": {"type": "string", "description": "Compare only this element and the elements in it."},
+    "tolerance": {"type": "number", "description": "CSS pixels a rect can be off. Default 1."},
+    "chrome": {"type": "string", "description": "The path of chrome-headless-shell. Default: version 156.0.8078.80 in ~/.cache/puppeteer."},
+    "save": {"type": "string", "description": "A file to write the Chrome screenshot to, as PNG."}
   }}},
   {"name": "debugger", "description": "JavaScript debugger. Actions: break (set a breakpoint at url and line, or a logpoint with log), clear (remove breakpoint id, or all), watch (add an expression that state shows in the selected frame), unwatch (remove expression, or all), pause, resume, step_over, step_into, step_out, state (call stack and variables when paused), exceptions (pause on `none`, `uncaught` or `all`). Once used, `debugger` statements in that context pause too. Use evaluate to read values in a paused frame.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},
