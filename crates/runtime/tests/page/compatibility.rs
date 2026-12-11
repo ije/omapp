@@ -240,6 +240,8 @@ fn node_string_decoder_url_querystring_and_util_match_node() {
         [t(()=>qs.parse('a=1&b=2&c=3',null,null,{maxKeys:2})),"{\"a\":\"1\",\"b\":\"2\"}"],
         [t(()=>[qs.parse('a:1;b:2',';',':'),qs.parse('a=%E9&b=%zz'),qs.unescapeBuffer('a%20b+c%zz',true).toString(),qs.stringify({a:[1,2],b:'x y'},null,null),qs.escape("a b!'()*~")]),"[{\"a\":\"1\",\"b\":\"2\"},{\"a\":\"�\",\"b\":\"%zz\"},\"a b c%zz\",\"a=1&a=2&b=x%20y\",\"a%20b!'()*~\"]"],
         [t(()=>qs.escape('\ud800')),"\"THROW ERR_INVALID_URI URI malformed\""],
+        [t(()=>[qs.parse('%\u0100=%\u0101'),qs.escape('\ud801test'),qs.escape({toString:5,valueOf:()=>'a b'}),qs.escape(5)]),"[{\"%Ā\":\"%ā\"},\"%F0%90%91%B4est\",\"a%20b\",\"5\"]"],
+        [t(()=>qs.escape('a\ud800')),"\"THROW ERR_INVALID_URI URI malformed\""],
         [t(()=>[url.format({protocol:'https',hostname:'a.com',port:8080,pathname:'x y#?',query:{a:1,b:'c d'},hash:'h'}),url.format({protocol:'mailto',pathname:'a@b.com'}),url.format({protocol:'file',pathname:'/tmp'}),url.format({host:'a.com',auth:'u:p@x',slashes:true}),url.format({hostname:'::1',protocol:'http:'})]),"[\"https://a.com:8080/x y%23%3F?a=1&b=c%20d#h\",\"mailto:a@b.com\",\"file:///tmp\",\"//u:p%40x@a.com\",\"http://[::1]\"]"],
         [t(()=>[url.format(new URL('http://u:p@a.com/x?y#z'),{auth:false,search:false,fragment:false}),url.format(new URL('http://xn--espaol-zwa.com/a'),{unicode:true}),url.format('http://a.com/x')]),"[\"http://a.com/x\",\"http://español.com/a\",\"http://a.com/x\"]"],
         [t(()=>url.format(5)),"\"THROW ERR_INVALID_ARG_TYPE The \\\"urlObject\\\" argument must be one of type object or string. Received type number (5)\""],

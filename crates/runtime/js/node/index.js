@@ -1326,7 +1326,19 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   assert.strict = strict.strict = strict;
 
   const querystring = {
-    escape: value => { try { return encodeURIComponent(value); } catch { throw error(URIError, 'ERR_INVALID_URI', 'URI malformed'); } },
+    escape(value) {
+      if (typeof value !== 'string') value = typeof value === 'object' ? String(value) : value + '';
+      try { return encodeURIComponent(value); } catch {}
+      // As in Node.js, a lone surrogate pairs with the next code unit, and only one at the end throws.
+      let out = '';
+      for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i);
+        if (c < 0xd800 || c >= 0xe000) { out += encodeURIComponent(value[i]); continue; }
+        if (++i >= value.length) throw error(URIError, 'ERR_INVALID_URI', 'URI malformed');
+        out += encodeURIComponent(String.fromCodePoint(0x10000 + (((c & 0x3ff) << 10) | (value.charCodeAt(i) & 0x3ff))));
+      }
+      return out;
+    },
     unescape: (value, spaces) => { try { return decodeURIComponent(value); } catch { return querystring.unescapeBuffer(value, spaces).toString(); } },
     unescapeBuffer(text, spaces) {
       const out = new Uint8Array(text.length), hex = c => c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 102 ? (c | 32) - 87 : -1;
@@ -1351,7 +1363,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       if (typeof text !== 'string' || !text) return result;
       separator = separator ? String(separator) : '&'; equals = equals ? String(equals) : '=';
       const maxKeys = typeof options?.maxKeys === 'number' ? options.maxKeys : 1000, decode = typeof options?.decodeURIComponent === 'function' ? options.decodeURIComponent : querystring.unescape;
-      const unescape = value => { try { return decode(value); } catch { return querystring.unescape(value, true); } };
+      // As in Node.js, the default decoder runs only on text with an escape.
+      const unescape = value => { if (decode === defaultUnescape && !/%[\da-f]{2}/i.test(value)) return value; try { return decode(value); } catch { return querystring.unescape(value, true); } };
       let parts = text.split(separator);
       if (maxKeys > 0) parts = parts.slice(0, maxKeys);
       for (const part of parts) {
@@ -1362,6 +1375,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       return result;
     },
   };
+  const defaultUnescape = querystring.unescape;
   querystring.decode = querystring.parse; querystring.encode = querystring.stringify;
 
   let dnsMade;
