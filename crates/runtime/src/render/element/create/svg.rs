@@ -313,82 +313,125 @@ pub(super) fn svg_box(
   if fill {
     return el;
   }
-  // The HTML of a `<foreignObject>` lays out as boxes over the drawing, which resvg can't draw. Only translations
-  // and scales place them, as `[a, d, e, f]` from user units to the content box in CSS pixels.
+  // The HTML of a `<foreignObject>` lays out as boxes over the drawing, which resvg can't draw. A 2D matrix
+  // `[a, b, c, d, e, f]` places them, from user units to the content box in CSS pixels.
   let zoom = units.font.zoom;
-  let [vx, vy, vw, vh] = view_box
-    .as_deref()
-    .map_or([0., 0., inner_width, inner_height], |parts| {
-      [parts[0], parts[1], parts[2], parts[3]]
-    });
-  let [mut a, mut d] = [inner_width / vw, inner_height / vh];
-  let mut origin = [0.; 2];
-  let aspect = node
-    .attrs
-    .get("preserveAspectRatio")
-    .map_or("", |v| v.trim());
-  if view_box.is_some() && !aspect.starts_with("none") {
-    let scale = match aspect.ends_with("slice") {
-      true => a.max(d),
-      false => a.min(d),
+  // The matrix of the viewport of an `<svg>` of `size` and the size of its user space.
+  let viewport = |aspect: Option<&str>, view_box: Option<[f32; 4]>, [width, height]: [f32; 2]| {
+    let Some([vx, vy, vw, vh]) = view_box else {
+      return ([1., 0., 0., 1., 0., 0.], [width, height]);
     };
-    let align = |min, max| match () {
-      _ if aspect.contains(min) => 0.,
-      _ if aspect.contains(max) => 1.,
-      _ => 0.5,
-    };
-    origin = [
-      (inner_width - vw * scale) * align("xMin", "xMax"),
-      (inner_height - vh * scale) * align("YMin", "YMax"),
-    ];
-    [a, d] = [scale; 2];
-  }
-  let bounds = Rect::new(point(px(0.), px(0.)), size(px(vw), px(vh)));
+    let [mut a, mut d] = [width / vw, height / vh];
+    let mut origin = [0.; 2];
+    let aspect = aspect.map_or("", |v| v.trim());
+    if !aspect.starts_with("none") {
+      let scale = match aspect.ends_with("slice") {
+        true => a.max(d),
+        false => a.min(d),
+      };
+      let align = |min, max| match () {
+        _ if aspect.contains(min) => 0.,
+        _ if aspect.contains(max) => 1.,
+        _ => 0.5,
+      };
+      origin = [
+        (width - vw * scale) * align("xMin", "xMax"),
+        (height - vh * scale) * align("YMin", "YMax"),
+      ];
+      [a, d] = [scale; 2];
+    }
+    (
+      [a, 0., 0., d, origin[0] - vx * a, origin[1] - vy * d],
+      [vw, vh],
+    )
+  };
+  // `m` after `n`.
+  let then = |m: [f32; 6], n: [f32; 6]| {
+    [
+      m[0] * n[0] + m[2] * n[1],
+      m[1] * n[0] + m[3] * n[1],
+      m[0] * n[2] + m[2] * n[3],
+      m[1] * n[2] + m[3] * n[3],
+      m[0] * n[4] + m[2] * n[5] + m[4],
+      m[1] * n[4] + m[3] * n[5] + m[5],
+    ]
+  };
+  let root = viewport(
+    node.attrs.get("preserveAspectRatio").map(String::as_str),
+    view_box
+      .as_deref()
+      .map(|parts| [parts[0], parts[1], parts[2], parts[3]]),
+    [inner_width, inner_height],
+  );
   let mut pending: Vec<_> = (node.children.iter().rev())
-    .map(|&child| (child, [a, d, origin[0] - vx * a, origin[1] - vy * d]))
+    .map(|&child| (child, root.0, root.1))
     .collect();
-  while let Some((child, [a, d, e, f])) = pending.pop() {
+  while let Some((child, m, [vw, vh])) = pending.pop() {
     let own = &styles.values[child];
-    if !matches!(doc.nodes[child].tag.as_str(), "g" | "a" | "foreignObject")
-      || own.display() == Some(Display::None)
-    {
+    let tag = doc.nodes[child].tag.as_str();
+    if !matches!(tag, "g" | "a" | "svg" | "foreignObject") || own.display() == Some(Display::None) {
       continue;
     }
     let lengths = styles.lengths[child].unzoomed();
-    let m = css::value::transform::transform(own, &lengths, bounds, None)
+    // The size of a nested `<svg>` is only in its attributes.
+    let [x, y, width, height] = [
+      (Prop::X, vw, ""),
+      (Prop::Y, vh, ""),
+      (Prop::WIDTH, vw, "width"),
+      (Prop::HEIGHT, vh, "height"),
+    ]
+    .map(|(prop, base, name)| {
+      let value = own
+        .get(prop)
+        .or_else(|| doc.nodes[child].attrs.get(name).map(String::as_str));
+      let value = value?.trim();
+      value.parse().ok().or_else(|| lengths.resolve(value, base))
+    });
+    let [x, y] = [x, y].map(|side| side.unwrap_or(0.));
+    if tag == "svg" {
+      let attrs = &doc.nodes[child].attrs;
+      let view_box = attrs
+        .get("viewBox")
+        .map(|value| {
+          let parts = value.split(|c: char| c == ',' || c.is_ascii_whitespace());
+          parts
+            .filter_map(|part| part.parse::<f32>().ok())
+            .collect::<Vec<_>>()
+        })
+        .and_then(|parts| <[f32; 4]>::try_from(parts).ok())
+        .filter(|parts| parts[2] > 0. && parts[3] > 0.);
+      let (inner, size) = viewport(
+        attrs.get("preserveAspectRatio").map(String::as_str),
+        view_box,
+        [width.unwrap_or(vw), height.unwrap_or(vh)],
+      );
+      let m = then(m, then([1., 0., 0., 1., x, y], inner));
+      pending.extend((doc.nodes[child].children.iter().rev()).map(|&kid| (kid, m, size)));
+      continue;
+    }
+    let bounds = Rect::new(point(px(0.), px(0.)), size(px(vw), px(vh)));
+    let t = css::value::transform::transform(own, &lengths, bounds, None)
       .unwrap_or(css::value::transform::IDENTITY);
-    let moves = [m[0], m[1], m[4], m[5]] == [1., 0., 0., 1.];
-    if doc.nodes[child].tag != "foreignObject" {
+    let moves = [t[0], t[1], t[4], t[5]] == [1., 0., 0., 1.];
+    if tag != "foreignObject" {
       let boxed = own
         .get(Prop::TRANSFORM_BOX)
         .is_some_and(|value| value != "view-box");
-      if m[1] != 0.
-        || m[4] != 0.
-        || m[0] <= 0.
-        || m[5] <= 0.
-        || [m[2], m[3], m[6], m[7], m[8], m[9], m[11]] != [0.; 7]
-        || boxed && !moves
-      {
+      if [t[2], t[3], t[6], t[7], t[8], t[9], t[11]] != [0.; 7] || boxed && !moves {
         continue;
       }
-      let [a, d, e, f] = [a * m[0], d * m[5], e + a * m[12], f + d * m[13]];
-      pending.extend((doc.nodes[child].children.iter().rev()).map(|&kid| (kid, [a, d, e, f])));
+      let m = then(m, [t[0], t[1], t[4], t[5], t[12], t[13]]);
+      pending.extend((doc.nodes[child].children.iter().rev()).map(|&kid| (kid, m, [vw, vh])));
       continue;
     }
-    let [x, y] = [(Prop::X, vw), (Prop::Y, vh)].map(|(prop, base)| {
-      own
-        .get(prop)
-        .and_then(|value| lengths.resolve(value, base))
-        .unwrap_or(0.)
-    });
     // The box takes its own transform from CSS, around its corner, where SVG turns its user space.
     if !moves && [x, y] != [0.; 2] {
       continue;
     }
     let mut holder = renderer::node()
       .absolute()
-      .left(px(padding[3] + e * zoom))
-      .top(px(padding[0] + f * zoom))
+      .left(px(padding[3] + m[4] * zoom))
+      .top(px(padding[0] + m[5] * zoom))
       .pl(px(x * zoom))
       .pt(px(y * zoom))
       .flex()
@@ -399,8 +442,8 @@ pub(super) fn svg_box(
         [vw * zoom, vh * zoom],
         cx.container,
       ));
-    if [a, d] != [1.; 2] {
-      holder = holder.hooks(crate::render::paint::Scaled::new([a, d]));
+    if [m[0], m[1], m[2], m[3]] != [1., 0., 0., 1.] {
+      holder = holder.hooks(crate::render::paint::Scaled::new([m[0], m[1], m[2], m[3]]));
     }
     content_layers.push(holder.into());
   }

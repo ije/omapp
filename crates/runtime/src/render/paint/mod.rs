@@ -84,10 +84,11 @@ impl Hooks for Turned {
 }
 
 // A scale from the top left corner of the box, like the view box of an SVG gives the HTML in it.
-pub(crate) struct Scaled([f32; 2], Cell<crate::css::value::transform::Matrix>);
+// A 2D matrix `[a, b, c, d]` around the corner of the box.
+pub(crate) struct Scaled([f32; 4], Cell<crate::css::value::transform::Matrix>);
 
 impl Scaled {
-  pub(crate) fn new(scale: [f32; 2]) -> Self {
+  pub(crate) fn new(scale: [f32; 4]) -> Self {
     Self(scale, Cell::new(crate::css::value::transform::IDENTITY))
   }
 }
@@ -120,8 +121,9 @@ impl Hooks for Scaled {
   fn prepaint(&self, cx: &mut NodeCx<'_>, inner: &mut dyn FnMut(&mut Window)) {
     let [x, y] = [cx.bounds.origin.x, cx.bounds.origin.y].map(f32::from);
     let mut m = crate::css::value::transform::IDENTITY;
-    [m[0], m[5]] = self.0;
-    [m[12], m[13]] = [x * (1. - self.0[0]), y * (1. - self.0[1])];
+    let [a, b, c, d] = self.0;
+    [m[0], m[1], m[4], m[5]] = [a, b, c, d];
+    [m[12], m[13]] = [x - a * x - c * y, y - b * x - d * y];
     self.1.set(m);
     cx.window.with_keyed_hit_transform(m, None, inner);
   }

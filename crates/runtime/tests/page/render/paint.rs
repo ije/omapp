@@ -1343,6 +1343,33 @@ fn svg_foreign_objects_lay_out_their_html_over_the_drawing_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn svg_foreign_objects_follow_turned_groups_and_nested_svgs_like_chrome() {
+  run_hidden(
+    r#"
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse().join();
+        await load('page.html');
+        // Chrome's pixels: a group turned around (50, 50), a nested `<svg>` that scales by 2, and a skewed group.
+        const got = [[90, 20], [20, 10], [190, 40], [165, 40], [65, 150], [5, 150], [35, 125]];
+        const pixels = [];
+        for (const [x, y] of got) pixels.push(await pixel(x, y));
+        const want = ['0,255,0', '255,255,255', '0,0,255', '255,255,255', '255,0,0', '255,255,255', '255,0,0'];
+        if (pixels.join(' ') !== want.join(' ')) fail(pixels.join(' '));
+        const hit = await run(`document.elementFromPoint(90, 20).id`);
+        if (hit !== 'turned') fail(hit);
+        "#,
+    &[(
+      "page.html",
+      "<!DOCTYPE html><body style='margin:0;background:white'><svg width=300 height=200 style='display:block'>\
+       <g transform='rotate(90 50 50)'><foreignObject width=40 height=20><div id=turned style='background:#0f0;width:40px;height:20px'></div></foreignObject></g>\
+       <svg x=150 width=100 height=100 viewBox='0 0 50 50'><foreignObject x=10 y=10 width=20 height=20><div style='background:#00f;width:20px;height:20px'></div></foreignObject></svg>\
+       <g transform='translate(0 120) skewX(45)'><foreignObject width=40 height=40><div style='background:#f00;width:40px;height:40px'></div></foreignObject></g>\
+       </svg></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn plain_ranges_progress_bars_and_clipped_fields_paint_like_chrome() {
   let text = run_hidden(
     r#"await load('parts.html');
