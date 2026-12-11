@@ -467,7 +467,7 @@ fn document_types_follow_the_parser_and_the_document() {
         check('only documents hold doctypes', () => { try { document.body.append(document.implementation.createDocumentType('html', '', '')); return false; } catch (e) { return e.name === 'HierarchyRequestError'; } });
         check('moves', () => { doctype.remove(); const gone = document.doctype === null; document.insertBefore(doctype, document.documentElement); return gone && document.doctype === doctype && document.firstChild === doctype; });
         const parse = source => new DOMParser().parseFromString(source, 'text/html');
-        check('quirks', () => parse('<p>x').compatMode === 'BackCompat' && parse('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>').compatMode === 'BackCompat' && parse('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd"><p>').compatMode === 'CSS1Compat' && parse('<!doctype html><p>').doctype.name === 'html');
+        check('no quirks mode', () => parse('<p>x').compatMode === 'CSS1Compat' && parse('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>').compatMode === 'CSS1Compat' && parse('<!doctype html><p>').doctype.name === 'html');
         check('text skips doctypes', () => document.body.textContent === 'x');
         "#,
   );

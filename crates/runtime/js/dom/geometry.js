@@ -119,7 +119,7 @@ const unzoom = (node, offset) => {
 const extent = (node, axis) => {
   if (rootElement(node)) {
     layout();
-    return host('dom.viewport', axis, document.compatMode === 'BackCompat');
+    return host('dom.viewport', axis);
   }
   const box = client(node),
     i = slot(node),

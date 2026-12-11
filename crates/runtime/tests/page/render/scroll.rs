@@ -903,7 +903,9 @@ fn scroll_ranges_snap_to_device_pixels_like_chrome() {
         const dpr = await run('devicePixelRatio');
         const want = { 1: '48,101,100', 2: '48.5,100.5,100' }[dpr];
         if (ends !== want) fail('scroll ends at ' + dpr + 'x: ' + ends);
-        for (const [file, size] of [['standards.html', dpr === 2 ? '1600,1200' : '1601,1201'], ['quirks.html', '1601,1201']]) {
+        // There is no quirks mode, so a page without a doctype is the same.
+        for (const file of ['standards.html', 'quirks.html']) {
+          const size = dpr === 2 ? '1600,1200' : '1601,1201';
           await load(file);
           const dimensions = await run("[document.documentElement.scrollWidth, document.documentElement.scrollHeight].join()");
           if (dimensions !== size) fail(file + ' at ' + dpr + 'x: ' + dimensions);

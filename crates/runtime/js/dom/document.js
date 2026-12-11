@@ -323,8 +323,9 @@ class Document extends Node {
   get currentScript() {
     return this === document ? currentScript : null;
   }
+  // Layout has no quirks mode, so all documents are in standards mode.
   get compatMode() {
-    return !this._xml && (this._quirks ??= quirks(this.doctype)) ? 'BackCompat' : 'CSS1Compat';
+    return 'CSS1Compat';
   }
   get doctype() {
     return of(this._m.kids.find(rec => rec.tag === '#doctype'));
