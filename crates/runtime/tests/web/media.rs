@@ -708,19 +708,22 @@ fn paused_players_hold_no_threads() {
 #[test]
 fn audio_survives_layout_and_rate_changes() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
-  engine
-    .eval(
-      &format!("globalThis.media = new Audio('{base}switch.mp3'); {EVENTS} media.play()"),
-      "media-test",
-    )
-    .unwrap();
-  assert_eq!(
-    wait(
-      &engine,
-      "media.ended ? [media.error, media.currentTime > 0.9, events.includes('error')].join() : media.error?.message ?? 'pending'"
-    ),
-    ",true,false"
-  );
+  // Also faster, with and without the pitch kept.
+  for (rate, pitch) in [(1., true), (1.5, true), (1.5, false)] {
+    engine
+      .eval(
+        &format!("globalThis.media = new Audio('{base}switch.mp3'); media.muted = true; media.playbackRate = {rate}; media.preservesPitch = {pitch}; {EVENTS} media.play()"),
+        "media-test",
+      )
+      .unwrap();
+    assert_eq!(
+      wait(
+        &engine,
+        "media.ended ? [media.error, media.currentTime > 0.9, events.includes('error'), media.preservesPitch].join() : media.error?.message ?? 'pending'"
+      ),
+      format!(",true,false,{pitch}")
+    );
+  }
 }
 
 #[test]

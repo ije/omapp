@@ -204,6 +204,105 @@ impl Sound {
   }
 }
 
+// Changes the speed of sound but not its pitch, with WSOLA: each block of the output adds the second half of the last
+// window of the input to the first half of the next, which starts near its place at the speed where it best continues
+// the last.
+pub(super) struct Stretch {
+  channels: usize,
+  half: usize,
+  search: usize,
+  window: Box<[f32]>,
+  input: Vec<f32>,
+  // The media time of the first frame of `input`, the frame where the next window should start, and where the last
+  // window goes on.
+  time: f64,
+  at: f64,
+  next: Option<usize>,
+  tail: Box<[f32]>,
+  output: Vec<f32>,
+}
+
+impl Stretch {
+  pub fn new(rate: u32, channels: usize) -> Self {
+    // Windows of 30 ms that start up to 10 ms from their place.
+    let half = (rate as usize / 66).max(8);
+    let window = (0..2 * half)
+      .map(|at| 0.5 - 0.5 * (std::f32::consts::PI * at as f32 / half as f32).cos())
+      .collect();
+    Self {
+      channels,
+      half,
+      search: half * 2 / 3,
+      window,
+      input: Vec::new(),
+      time: 0.,
+      at: 0.,
+      next: None,
+      tail: vec![0.; half * channels].into(),
+      output: Vec::new(),
+    }
+  }
+
+  pub fn clear(&mut self) {
+    self.input.clear();
+    (self.at, self.next) = (0., None);
+    self.tail.fill(0.);
+  }
+
+  // Stretches `samples`, which start at media `time`, to play `speed` times as fast at `rate` frames per second.
+  // Gives the output and the media time of its start. The output lags the input by about a window.
+  pub fn run(&mut self, samples: &[f32], time: f64, speed: f64, rate: f64) -> (&[f32], f64) {
+    let (channels, half, search) = (self.channels, self.half, self.search);
+    if self.input.is_empty() {
+      (self.time, self.at, self.next) = (time, 0., None);
+    }
+    self.input.extend_from_slice(samples);
+    self.output.clear();
+    let start = self.time + self.at / rate;
+    let input = &self.input;
+    while self.at as usize + search + 2 * half <= input.len() / channels {
+      let place = self.at as usize;
+      // The window that best matches the continuation of the last one, by the first channel.
+      let chosen = self.next.map_or(place, |next| {
+        let score = |from: usize| {
+          let (mut product, mut energy) = (0f32, 1e-9f32);
+          for at in (0..half).step_by(2) {
+            let sample = input[(from + at) * channels];
+            product += sample * input[(next + at) * channels];
+            energy += sample * sample;
+          }
+          product / energy.sqrt()
+        };
+        let best = |candidates: &mut dyn Iterator<Item = usize>| {
+          (candidates.map(|from| (score(from), from)))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(place, |(_, from)| from)
+        };
+        // Each fourth place first, then the places near the best one.
+        let rough = best(&mut (place.saturating_sub(search)..=place + search).step_by(4));
+        best(&mut (rough.saturating_sub(3)..=(rough + 3).min(place + search)))
+      });
+      for at in 0..half * channels {
+        let sample = chosen * channels + at;
+        self
+          .output
+          .push(self.tail[at] + input[sample] * self.window[at / channels]);
+        self.tail[at] = input[sample + half * channels] * self.window[half + at / channels];
+      }
+      self.next = Some(chosen + half);
+      self.at += half as f64 * speed;
+    }
+    // Keeps the input that the next windows can read.
+    let keep = (self.at as usize).saturating_sub(search);
+    let keep = self.next.map_or(keep, |next| keep.min(next));
+    self.input.drain(..keep * channels);
+    self.at -= keep as f64;
+    self.next = self.next.map(|next| next - keep);
+    self.time += keep as f64 / rate;
+    (&self.output, start)
+  }
+}
+
 pub(super) struct Mixer {
   pub rate: u32,
   pub channels: usize,

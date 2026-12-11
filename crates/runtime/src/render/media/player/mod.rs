@@ -10,7 +10,7 @@ use download::Download;
 use omapp_abi::media::Codec as Library;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use sound::{Sound, mixer};
+use sound::{Sound, Stretch, mixer};
 use std::{
   collections::VecDeque,
   path::Path,
@@ -28,6 +28,7 @@ const VOLUME: u32 = 3;
 const MUTED: u32 = 4;
 const SPEED: u32 = 5;
 const LOOP: u32 = 6;
+const PITCH: u32 = 7;
 
 const AHEAD: f64 = 0.3;
 const FRAMES: usize = 3;
@@ -52,6 +53,8 @@ struct State {
   closed: bool,
   seek: Option<f64>,
   speed: Option<f64>,
+  // Whether a speed keeps the pitch, as `preservesPitch` says.
+  pitch: Option<bool>,
   generation: u64,
   frames: VecDeque<Picture>,
   spare: Vec<Picture>,
@@ -104,6 +107,7 @@ impl Shared {
       || state.playing
       || state.seek.is_some()
       || state.speed.is_some()
+      || state.pitch.is_some()
       || state.show && !state.frames.is_empty();
     if let Some(decoder) = state
       .parked
@@ -166,6 +170,8 @@ struct Decoder {
   video_done: bool,
   audio_done: bool,
   speed: f64,
+  pitch: bool,
+  stretch: Stretch,
   generation: u64,
   audio_end: f64,
   last_frame: f64,
@@ -243,6 +249,8 @@ fn open(
     video_done: !has_video,
     audio_done: !has_audio,
     speed: 1.,
+    pitch: true,
+    stretch: Stretch::new(rate, channels),
     generation: 0,
     audio_end: 0.,
     last_frame: -1. / 30.,
@@ -271,6 +279,8 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
     mut video_done,
     mut audio_done,
     mut speed,
+    mut pitch,
+    mut stretch,
     mut generation,
     mut audio_end,
     mut last_frame,
@@ -316,6 +326,7 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       (audio_end, last_frame, target, skipped) = (time, time - 1. / 30., Some(time), None);
       (blocked, converted, offset) = (0, f64::NEG_INFINITY, 0.);
       pending.clear();
+      stretch.clear();
       continue;
     }
     // Reads the start again at the end, so the loop has no gap.
@@ -337,9 +348,11 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
       }
       continue;
     }
-    if let Some(value) = state.speed.take() {
-      speed = value;
-      codec.set_speed(value);
+    if state.speed.is_some() || state.pitch.is_some() {
+      speed = state.speed.take().unwrap_or(speed);
+      pitch = state.pitch.take().unwrap_or(pitch);
+      codec.set_speed(if pitch { 1. } else { speed });
+      stretch.clear();
     }
     if output.is_none() || sound.unmixed.load(Relaxed) {
       sound.drop_played();
@@ -454,6 +467,9 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
             audio_end
           };
           let step = speed / rate as f64;
+          if pitch && speed != 1. {
+            (samples, time) = stretch.run(samples, time, speed, rate as f64);
+          }
           if let Some(target) = target
             && time < target
           {
@@ -473,6 +489,19 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         Ok(Step::Blocked) => blocked = want,
         Ok(Step::End) => {
           video_done |= want & 1 != 0;
+          // The last windows of a stretch, unless a loop goes on with the start.
+          if want & 2 != 0 && pitch && speed != 1. && !lock(&shared.state).looping {
+            let silence = vec![0.; rate as usize / 10 * channels];
+            let (samples, time) = stretch.run(&silence, audio_end, speed, rate as f64);
+            let step = speed / rate as f64;
+            let state = lock(&shared.state);
+            if state.generation == generation && !samples.is_empty() {
+              let taken = sound.push(samples, time, step);
+              pending.extend_from_slice(&samples[taken..]);
+              (pending_time, pending_step) = (time + (taken / channels) as f64 * step, step);
+            }
+            stretch.clear();
+          }
           audio_done |= want & 2 != 0;
         }
         Err(error) => {
@@ -565,6 +594,8 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         video_done,
         audio_done,
         speed,
+        pitch,
+        stretch,
         generation,
         audio_end,
         last_frame,
@@ -720,6 +751,7 @@ impl Player {
       }
       // Keep speed within 1/16 to 16 so the integer resampler rate stays valid.
       LOOP => state.looping = value != 0.,
+      PITCH => state.pitch = Some(value != 0.),
       SPEED if value > 0. && value.is_finite() => {
         let value = value.clamp(1. / 16., 16.);
         state.speed = Some(value);
@@ -919,6 +951,53 @@ mod tests {
     let shared = player.elements[&1].shared.clone();
     shared.sound.unmixed.store(true, Relaxed);
     (player, shared, bytes.len())
+  }
+
+  // As in Chrome, a 440 Hz sine at speed 1.5 keeps its pitch with `preservesPitch`, and goes up to 660 Hz without.
+  #[test]
+  fn stretches_keep_the_pitch() {
+    let rate = 48000u32;
+    let data: Vec<u8> = (0..rate)
+      .flat_map(|at| {
+        let phase = at as f64 * 440. * std::f64::consts::TAU / rate as f64;
+        ((phase.sin() * 16000.) as i16).to_le_bytes()
+      })
+      .collect();
+    let mut bytes = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * 2).to_le_bytes());
+    bytes.extend(b"\x02\0\x10\0data");
+    bytes.extend((data.len() as u32).to_le_bytes());
+    bytes.extend(data);
+    let play = |speed: f64, stretch: Option<&mut Stretch>| {
+      let mut wave = wave::open(std::io::Cursor::new(bytes.clone()), rate as f64, 1).unwrap();
+      wave.speed = speed;
+      let mut out = Vec::new();
+      let mut stretch = stretch;
+      while let Some((time, samples)) = wave.next().unwrap() {
+        match stretch.as_deref_mut() {
+          Some(stretch) => out.extend_from_slice(stretch.run(samples, time, 1.5, rate as f64).0),
+          None => out.extend_from_slice(samples),
+        }
+      }
+      // Rising zero crossings for each second, away from the ends.
+      let middle = &out[out.len() / 8..out.len() * 7 / 8];
+      let rises = middle
+        .windows(2)
+        .filter(|pair| pair[0] < 0. && pair[1] >= 0.)
+        .count();
+      (out.len(), rises as f64 * rate as f64 / middle.len() as f64)
+    };
+    let (length, pitch) = play(1.5, None);
+    assert!(
+      (length as i64 - 32000).abs() < 100 && (pitch - 660.).abs() < 5.,
+      "{length} {pitch}"
+    );
+    let (length, pitch) = play(1., Some(&mut Stretch::new(rate, 1)));
+    assert!(
+      (length as i64 - 32000).abs() < 2000 && (pitch - 440.).abs() < 5.,
+      "{length} {pitch}"
+    );
   }
 
   fn wait(shared: &Shared, done: &dyn Fn(&State) -> bool) {
