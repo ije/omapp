@@ -940,22 +940,22 @@ impl RenderFrame {
   }
 
   fn flush(&mut self, target: Target, depth: usize) {
-    let Some(deferred) = self
+    // Warning: a blended layer holds textures without a deferred composite, and they must go here too.
+    if let Some(deferred) = self
       .deferred
       .get_mut(depth)
       .filter(|deferred| !deferred.is_empty())
-    else {
-      return;
-    };
-    self.commands.push(Command::Pass(target, false));
-    for (src, mask, composite) in deferred.drain(..) {
-      self.commands.push(Command::Composite {
-        src,
-        mask,
-        backdrop: None,
-        index: self.composites.len() as u32,
-      });
-      self.composites.push(composite);
+    {
+      self.commands.push(Command::Pass(target, false));
+      for (src, mask, composite) in deferred.drain(..) {
+        self.commands.push(Command::Composite {
+          src,
+          mask,
+          backdrop: None,
+          index: self.composites.len() as u32,
+        });
+        self.composites.push(composite);
+      }
     }
     if let Some(held) = self.held.get_mut(depth) {
       for texture in mem::take(held) {
