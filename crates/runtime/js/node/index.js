@@ -417,7 +417,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       resolve(...parts) {
         if (!windows) {
           let resolved = '', absolute = false;
-          for (let i = parts.length - 1; i >= -1 && !absolute; i--) { const p = i >= 0 ? parts[i] : call('cwd'); check(p, `paths[${i}]`); if (!p.length) continue; resolved = `${p}/${resolved}`; absolute = p.charCodeAt(0) === 47; }
+          for (let i = parts.length - 1; i >= -1 && !absolute; i--) { const p = i >= 0 ? parts[i] : cwd(); check(p, `paths[${i}]`); if (!p.length) continue; resolved = `${p}/${resolved}`; absolute = p.charCodeAt(0) === 47; }
           resolved = collapse(resolved, !absolute);
           return absolute ? '/' + resolved : resolved || '.';
         }
@@ -425,8 +425,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         for (let i = parts.length - 1; i >= -1; i--) {
           let p;
           if (i >= 0) { p = parts[i]; check(p, `paths[${i}]`); if (!p.length) continue; }
-          else if (!resolvedDevice) p = call('cwd');
-          else { p = globalThis.process?.env[`=${resolvedDevice}`] || call('cwd'); if (p.slice(0, 2).toLowerCase() !== resolvedDevice.toLowerCase() && p.charCodeAt(2) === 92) p = resolvedDevice + '\\'; }
+          else if (!resolvedDevice) p = cwd();
+          else { p = globalThis.process?.env[`=${resolvedDevice}`] || cwd(); if (p.slice(0, 2).toLowerCase() !== resolvedDevice.toLowerCase() && p.charCodeAt(2) === 92) p = resolvedDevice + '\\'; }
           const [device, rootEnd, absolute] = head(p);
           if (device) { if (!resolvedDevice) resolvedDevice = device; else if (device.toLowerCase() !== resolvedDevice.toLowerCase()) continue; }
           if (resolvedAbsolute) { if (resolvedDevice) break; }
@@ -442,6 +442,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         if (fromOrig === toOrig) return '';
         from = windows ? fromOrig.toLowerCase() : fromOrig; to = windows ? toOrig.toLowerCase() : toOrig;
         if (from === to) return '';
+        // An index in the lower-case path, in the original path: 'İ' becomes two code units in lower case.
+        const origin = index => { if (to.length === toOrig.length) return index; let folded = 0, at = 0; for (const c of toOrig) { if (folded >= index) break; folded += c.toLowerCase().length; at += c.length; } return at; };
         let fromStart = 0, fromEnd = from.length, toStart = 0, toEnd = to.length;
         if (windows) { while (fromStart < fromEnd && from.charCodeAt(fromStart) === 92) fromStart++; while (fromEnd - 1 > fromStart && from.charCodeAt(fromEnd - 1) === 92) fromEnd--; while (toStart < toEnd && to.charCodeAt(toStart) === 92) toStart++; while (toEnd - 1 > toStart && to.charCodeAt(toEnd - 1) === 92) toEnd--; }
         else { fromStart = toStart = 1; }
@@ -450,7 +452,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         for (; i < length; i++) { const c = from.charCodeAt(fromStart + i); if (c !== to.charCodeAt(toStart + i)) break; if (c === code) last = i; }
         if (i !== length) { if (windows && last === -1) return toOrig; }
         else {
-          if (toLen > length) { if (to.charCodeAt(toStart + i) === code) return toOrig.slice(toStart + i + 1); if (i === (windows ? 2 : 0)) return toOrig.slice(toStart + i); }
+          if (toLen > length) { if (to.charCodeAt(toStart + i) === code) return toOrig.slice(origin(toStart + i + 1)); if (i === (windows ? 2 : 0)) return toOrig.slice(origin(toStart + i)); }
           if (fromLen > length) { if (from.charCodeAt(fromStart + i) === code) last = i; else if (i === (windows ? 2 : 0)) last = windows ? 3 : 0; }
           if (windows && last === -1) last = 0;
         }
@@ -458,9 +460,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         for (i = fromStart + last + 1; i <= fromEnd; ++i) if (i === fromEnd || from.charCodeAt(i) === code) out += out.length ? sep + '..' : '..';
         toStart += last;
         if (!windows) return out + toOrig.slice(toStart);
-        if (out.length) return out + toOrig.slice(toStart, toEnd);
-        if (toOrig.charCodeAt(toStart) === 92) ++toStart;
-        return toOrig.slice(toStart, toEnd);
+        if (out.length) return out + toOrig.slice(origin(toStart), origin(toEnd));
+        if (to.charCodeAt(toStart) === 92) ++toStart;
+        return toOrig.slice(origin(toStart), origin(toEnd));
       },
       // Unlike `fs.glob()`, the match is case-sensitive on all platforms, as in Node.js.
       matchesGlob(p, pattern) {
@@ -520,6 +522,8 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     };
     return path;
   };
+  // As in Node.js, path.resolve() reads process.cwd(), which an app can replace.
+  const cwd = () => globalThis.process?.cwd() ?? call('cwd');
   const posix = makePath(false), win32 = makePath(true);
   const path = windows ? win32 : posix;
   posix.posix = win32.posix = posix;

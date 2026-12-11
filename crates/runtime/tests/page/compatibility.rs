@@ -205,6 +205,7 @@ fn node_path_matches_node_vectors() {
         [t(()=>[W.parse('C:'),W.parse('\\\\server\\share\\x.y'),W.parse('C:\\path\\dir\\file.txt')]),"[{\"root\":\"C:\",\"dir\":\"C:\",\"base\":\"\",\"ext\":\"\",\"name\":\"\"},{\"root\":\"\\\\\\\\server\\\\share\\\\\",\"dir\":\"\\\\\\\\server\\\\share\\\\\",\"base\":\"x.y\",\"ext\":\".y\",\"name\":\"x\"},{\"root\":\"C:\\\\\",\"dir\":\"C:\\\\path\\\\dir\",\"base\":\"file.txt\",\"ext\":\".txt\",\"name\":\"file\"}]"],
         [t(()=>P.join('a',1)),"\"THROW ERR_INVALID_ARG_TYPE The \\\"path\\\" argument must be of type string. Received type number (1)\""],
         [t(()=>P.basename(null)),"\"THROW ERR_INVALID_ARG_TYPE The \\\"path\\\" argument must be of type string. Received null\""],
+        [t(()=>[W.relative('c:\\a\\İ','c:\\a\\İ\\test.txt'),W.relative('c:\\i̇\\a\\İ','c:\\İ\\b\\İ\\test.txt'),(c=>{process.cwd=()=>'';try{return P.resolve();}finally{process.cwd=c;}})(process.cwd)]),"[\"test.txt\",\"..\\\\..\\\\b\\\\İ\\\\test.txt\",\".\"]"],
         [t(()=>W.resolve('a',{})),"\"THROW ERR_INVALID_ARG_TYPE The \\\"paths[1]\\\" argument must be of type string. Received an instance of Object\""],
         [t(()=>P.format(null)),"\"THROW ERR_INVALID_ARG_TYPE The \\\"pathObject\\\" argument must be of type object. Received null\""]
         

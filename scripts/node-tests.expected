@@ -31,8 +31,6 @@ fail test-fs-stream-options.js
 fail test-fs-stream-windows-handle.js
 fail test-fs-timestamp-parsing-error.js
 fail test-fs-watch-ignore-invalid.js
-fail test-path-relative.js
-fail test-path-resolve.js
 fail test-querystring-escape.js
 fail test-querystring.js
 fail test-stream-iter-disabled.js
