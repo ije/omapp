@@ -3168,10 +3168,13 @@ fn boxes_in_view_build_in_place_in_the_frame_after_a_scroll() {
   );
   assert!(text.contains("PAINT 0,255,0"), "{text}");
   // Only debug builds name the boxes they build. The scroll builds the page with the rows that come into view, and
-  // in the next frame the row builds in place.
+  // in the next frame the row takes its new color in place.
   if cfg!(debug_assertions) {
     let built = built(&text, "paint");
     let pages = built.iter().filter(|&&name| name == "page").count();
-    assert!(built.ends_with(&["r23"]) && pages == 1, "{built:?}");
+    assert!(
+      !built.contains(&"r23") && pages == 1 && text.contains("RECOLORED r23"),
+      "{built:?}"
+    );
   }
 }
