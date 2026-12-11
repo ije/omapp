@@ -364,7 +364,7 @@ static int convert(struct SwsContext **scale, const AVFrame *frame, int width, i
   return rows == height ? 0 : AVERROR(EINVAL);
 }
 
-// A decoded frame in GPU memory. Change `Surface` in lib.rs and player.rs together with this.
+// A decoded frame in GPU memory. Change `Surface` in `crates/abi/src/media.rs` together with this.
 typedef struct {
   void *handle;
   uint32_t width, height, matrix, full_range;

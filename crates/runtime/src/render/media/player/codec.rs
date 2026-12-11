@@ -1,0 +1,318 @@
+// The decoders of the player: the WAV reader of the runtime, and FFmpeg in the optional media library.
+use super::{
+  download::Download,
+  wave::{self, Wave},
+};
+use anyhow::{Context, Result, anyhow, ensure};
+use omapp_abi::media::{ABI, Codec as Library, Info, Surface};
+use std::{
+  ffi::{CStr, CString, c_char, c_int, c_void},
+  io::{Read, Seek, SeekFrom},
+  ptr::NonNull,
+  sync::{Arc, OnceLock},
+};
+
+pub(super) fn library() -> Result<&'static Library> {
+  static LIBRARY: OnceLock<Result<&'static Library, String>> = OnceLock::new();
+  LIBRARY
+    .get_or_init(|| {
+      (|| -> Result<_> {
+        let library = crate::native::library::load(
+          super::library_name(std::env::consts::OS),
+          "media",
+          b"omapp_media_abi\0",
+          ABI,
+          "",
+        )?;
+        let codec: libloading::Symbol<extern "C" fn() -> &'static Library> =
+          unsafe { library.get(b"omapp_media_codec\0")? };
+        Ok(codec())
+      })()
+      .map_err(|error| format!("{error:#}"))
+    })
+    .as_ref()
+    .copied()
+    .map_err(|error| anyhow!("{error}"))
+}
+
+pub(super) enum Input {
+  Path(String),
+  Bytes(Vec<u8>),
+  Stream(Arc<Download>),
+}
+
+impl Input {
+  // Returns the count, 0 at the end, or -1 after an error.
+  fn read(&self, position: u64, buffer: &mut [u8]) -> isize {
+    match self {
+      Input::Path(_) => -1,
+      Input::Bytes(bytes) => {
+        let start = (position as usize).min(bytes.len());
+        let count = buffer.len().min(bytes.len() - start);
+        buffer[..count].copy_from_slice(&bytes[start..][..count]);
+        count as isize
+      }
+      Input::Stream(download) => download.read(position, buffer),
+    }
+  }
+
+  fn size(&self) -> i64 {
+    match self {
+      Input::Path(_) => -1,
+      Input::Bytes(bytes) => bytes.len() as i64,
+      Input::Stream(download) => download.size(),
+    }
+  }
+}
+
+extern "C" fn input_read(input: *mut c_void, position: i64, buffer: *mut u8, size: c_int) -> c_int {
+  let buffer = unsafe { std::slice::from_raw_parts_mut(buffer, size as usize) };
+  unsafe { &*input.cast::<Input>() }.read(position as u64, buffer) as c_int
+}
+
+extern "C" fn input_size(input: *mut c_void) -> i64 {
+  unsafe { &*input.cast::<Input>() }.size()
+}
+
+struct Reader {
+  input: Input,
+  position: u64,
+}
+
+impl Read for Reader {
+  fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let count = self.input.read(self.position, buffer);
+    if count < 0 {
+      return Err(std::io::ErrorKind::Other.into());
+    }
+    self.position += count as u64;
+    Ok(count as usize)
+  }
+}
+
+impl Seek for Reader {
+  fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+    let (base, offset) = match to {
+      SeekFrom::Start(offset) => (0, offset as i64),
+      SeekFrom::Current(offset) => (self.position as i64, offset),
+      SeekFrom::End(offset) => (self.input.size(), offset),
+    };
+    if base < 0 || base + offset < 0 {
+      return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    self.position = (base + offset) as u64;
+    Ok(self.position)
+  }
+}
+
+// A decoded frame in GPU memory.
+pub(super) struct Held {
+  pub surface: Surface,
+  library: &'static Library,
+}
+
+// SAFETY: the media library permits reads and the release of a surface on any thread.
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
+
+impl renderer::Surface for Held {
+  fn planes(&self) -> renderer::Planes {
+    let surface = &self.surface;
+    renderer::Planes {
+      size: [surface.width, surface.height],
+      // FFmpeg numbers: 1 is BT.709 and 9 is BT.2020.
+      matrix: match surface.matrix {
+        1 => renderer::ColorMatrix::Bt709,
+        9 => renderer::ColorMatrix::Bt2020,
+        _ => renderer::ColorMatrix::Bt601,
+      },
+      full_range: surface.full_range != 0,
+      fds: surface.fds,
+      offsets: surface.offsets,
+      pitches: surface.pitches,
+      modifiers: surface.modifiers,
+    }
+  }
+
+  fn read(&self, width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    unsafe {
+      (self.library.read)(
+        self.surface.handle,
+        width as c_int,
+        height as c_int,
+        pixels.as_mut_ptr(),
+      )
+    };
+    pixels
+  }
+}
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    unsafe { (self.library.release)(self.surface.handle) }
+  }
+}
+
+pub(super) struct FFmpeg {
+  library: &'static Library,
+  media: NonNull<c_void>,
+  // FFmpeg reads the input in place until `close`.
+  _input: Box<Input>,
+}
+
+// SAFETY: only one player thread at a time uses the FFmpeg context.
+unsafe impl Send for FFmpeg {}
+
+impl Drop for FFmpeg {
+  fn drop(&mut self) {
+    unsafe { (self.library.close)(self.media.as_ptr()) }
+  }
+}
+
+pub(super) enum Codec {
+  Wave(Wave),
+  FFmpeg(FFmpeg),
+}
+
+pub(super) enum Step<'a> {
+  End,
+  // The time, the width and the height. `surface` or `pixels` gives the picture.
+  Video(f64, u32, u32),
+  Audio(f64, &'a [f32]),
+  // The codec needs to read the other track first.
+  Blocked,
+}
+
+impl Codec {
+  // Without `library`, only WAV files open.
+  pub fn open(
+    library: Option<&'static Library>,
+    input: Input,
+    video: bool,
+    rate: u32,
+    channels: usize,
+  ) -> Result<(Self, Info)> {
+    let mut info = Info::default();
+    let Some(library) = library else {
+      let wave = match input {
+        Input::Path(path) => wave::open(std::fs::File::open(path)?, rate as f64, channels),
+        input => wave::open(Reader { input, position: 0 }, rate as f64, channels),
+      }
+      .context(
+        "Only PCM WAV files play without the media feature. Add \"media\" to \"features\" in package.json",
+      )?;
+      (info.duration, info.audio) = (wave.duration(), 1);
+      return Ok((Self::Wave(wave), info));
+    };
+    let path = match &input {
+      Input::Path(path) => Some(CString::new(path.as_str())?),
+      _ => None,
+    };
+    let input = Box::new(input);
+    let mut error = [0 as c_char; 256];
+    let media = unsafe {
+      (library.open)(
+        path.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
+        (&raw const *input).cast_mut().cast(),
+        input_read,
+        input_size,
+        c_int::from(video),
+        rate as c_int,
+        channels as c_int,
+        &mut info,
+        error.as_mut_ptr(),
+        error.len() as c_int,
+      )
+    };
+    let media = NonNull::new(media).with_context(|| {
+      unsafe { CStr::from_ptr(error.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+    })?;
+    let ffmpeg = FFmpeg {
+      library,
+      media,
+      _input: input,
+    };
+    Ok((Self::FFmpeg(ffmpeg), info))
+  }
+
+  // Reads the next video frame when `want` has bit 0, or audio when it has bit 1.
+  pub fn next(&mut self, want: u8, channels: usize) -> Result<Step<'_>> {
+    let ffmpeg = match self {
+      Self::Wave(wave) => {
+        return Ok(match wave.next()? {
+          Some((time, samples)) => Step::Audio(time, samples),
+          None => Step::End,
+        });
+      }
+      Self::FFmpeg(ffmpeg) => ffmpeg,
+    };
+    let (mut time, mut width, mut height) = (0., 0, 0);
+    let (mut samples, mut count) = (std::ptr::null(), 0);
+    let kind = unsafe {
+      (ffmpeg.library.next)(
+        ffmpeg.media.as_ptr(),
+        c_int::from(want),
+        &mut time,
+        &mut width,
+        &mut height,
+        &mut samples,
+        &mut count,
+      )
+    };
+    Ok(match kind {
+      0 => Step::End,
+      1 => Step::Video(time, width as u32, height as u32),
+      2 if count > 0 => Step::Audio(time, unsafe {
+        std::slice::from_raw_parts(samples, count as usize * channels)
+      }),
+      2 => Step::Audio(time, &[]),
+      4 => Step::Blocked,
+      error => return Err(anyhow!("{error}")),
+    })
+  }
+
+  // The last video frame, when the GPU can read it in place.
+  pub fn surface(&mut self) -> Option<Held> {
+    let Self::FFmpeg(ffmpeg) = self else {
+      return None;
+    };
+    let mut surface = std::mem::MaybeUninit::uninit();
+    let shared =
+      unsafe { (ffmpeg.library.surface)(ffmpeg.media.as_ptr(), surface.as_mut_ptr()) } != 0;
+    shared.then(|| Held {
+      surface: unsafe { surface.assume_init() },
+      library: ffmpeg.library,
+    })
+  }
+
+  // Writes the last video frame as BGRA pixels into memory of its size.
+  pub unsafe fn pixels(&mut self, pixels: *mut u8) -> bool {
+    match self {
+      Self::Wave(_) => false,
+      Self::FFmpeg(ffmpeg) => unsafe {
+        (ffmpeg.library.pixels)(ffmpeg.media.as_ptr(), pixels) >= 0
+      },
+    }
+  }
+
+  pub fn seek(&mut self, time: f64) -> Result<()> {
+    match self {
+      Self::Wave(wave) => wave.seek(time),
+      Self::FFmpeg(ffmpeg) => ensure!(
+        unsafe { (ffmpeg.library.seek)(ffmpeg.media.as_ptr(), time) } >= 0,
+        "Cannot seek"
+      ),
+    }
+    Ok(())
+  }
+
+  pub fn set_speed(&mut self, speed: f64) {
+    match self {
+      Self::Wave(wave) => wave.speed = speed,
+      Self::FFmpeg(ffmpeg) => unsafe { (ffmpeg.library.speed)(ffmpeg.media.as_ptr(), speed) },
+    }
+  }
+}

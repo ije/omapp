@@ -3182,7 +3182,7 @@ name = "omapp-media"
 version = "0.0.0"
 dependencies = [
  "cc",
- "cpal",
+ "omapp-abi",
 ]
 
 [[package]]

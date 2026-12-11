@@ -960,8 +960,8 @@ impl Host {
     let state = &mut page.state;
     let media = store.players.entry(id).or_default();
     if op == "poll" {
-      let mut events: Value = serde_json::from_slice(&media.poll())?;
-      for event in events.as_array_mut().into_iter().flatten() {
+      let mut events = media.poll();
+      for event in &mut events {
         if event[1] == "frame"
           && let Some(node) = event[0].as_u64()
           && let Some((image, time)) = media.frame(node)
@@ -978,7 +978,7 @@ impl Host {
         }
       }
       page.dirty |= std::mem::take(&mut state.dirty);
-      return Ok(events);
+      return Ok(Value::Array(events));
     }
     let node = args[0].as_u64().context("Invalid node")?;
     ensure!((node as usize) < page.doc.nodes.len(), "Invalid node id");

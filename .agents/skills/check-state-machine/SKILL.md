@@ -29,7 +29,7 @@ Start here:
 | Box reuse, `Slot` and `SubtreeReuse` in `app/window/tree/mod.rs` | 12 booleans for kept, calm, shifted, spacer and woken boxes |
 | Wayland pacing, `Pace` in `platform/linux/wayland/window.rs` | `wants`, `queued`, `configured`, `shown`, `presented`, `drew`, `timed`, `outstanding`, `requested` |
 | Display link and drawable waits | `platform/macos`, and the DWM pacing thread in `platform/windows` |
-| Media player, `State` in `crates/media/src/lib.rs` | `playing`, `ready`, `closed`, `show`, `woken`, `seek`, `parked`, `generation` |
+| Media player, `State` in `crates/runtime/src/render/media/player/mod.rs` | `playing`, `ready`, `closed`, `show`, `woken`, `seek`, `parked`, `generation` |
 | Page lifecycle | load, `will-navigate`, `dom-ready`, reload and close in `crates/runtime/src/{desktop,host,render/page}` |
 | JavaScript objects with a `readyState` or flags | `js/web/index.js` (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`), `js/node/http.js`, `js/node/net.js`, `js/web/streams.js`, `js/dom/audio.js`, `js/dom/animation.js`, `js/dom/view-transition.js` |
 | Sessions and children | terminal sessions (`crates/terminal`, `render/media/terminal.rs`), workers, `child_process`, the context bridge calls in `js/bridge.js` |
