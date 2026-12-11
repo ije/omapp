@@ -7,10 +7,8 @@ fail test-buffer-pool-untransferable.js
 fail test-buffer-tostring-4gb.js
 fail test-buffer-tostring-rangeerror.js
 fail test-event-emitter-no-error-provided-to-error-event.js
-fail test-events-uncaught-exception-stack.js
 fail test-fs-readdir-stack-overflow.js
 fail test-http-1.0.js
-fail test-http-abort-client.js
 fail test-http-abort-stream-end.js
 fail test-http-aborted.js
 fail test-http-addrequest-localaddress.js
@@ -44,7 +42,6 @@ fail test-http-client-abort-keep-alive-queued-unix-socket.js
 fail test-http-client-abort-unix-socket.js
 fail test-http-client-abort.js
 fail test-http-client-abort3.js
-fail test-http-client-aborted-event.js
 fail test-http-client-agent-end-close-event.js
 fail test-http-client-check-http-token.js
 fail test-http-client-default-headers-exist.js
@@ -166,7 +163,6 @@ fail test-http-request-lookup-error-catchable.js
 fail test-http-request-method-delete-payload.js
 fail test-http-request-signal.js
 fail test-http-request-smuggling-content-length.js
-fail test-http-res-write-after-end.js
 fail test-http-response-close.js
 fail test-http-response-cork.js
 fail test-http-response-drain-cork.js
