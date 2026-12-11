@@ -193,7 +193,10 @@ pub(super) fn sample(args: &Value) -> Result<String> {
     .div_ceil(1000);
   let thread = args["thread"].as_str().unwrap_or("omapp-render");
   let top = args["top"].as_u64().unwrap_or(30) as usize;
-  let path = std::env::temp_dir().join(format!("omapp-sample-{}.txt", std::process::id()));
+  // Each call has its own file: two clients can sample at the same time.
+  static CALLS: AtomicU64 = AtomicU64::new(0);
+  let call = CALLS.fetch_add(1, Ordering::Relaxed);
+  let path = std::env::temp_dir().join(format!("omapp-sample-{}-{call}.txt", std::process::id()));
   let output = std::process::Command::new("/usr/bin/sample")
     .args([
       std::process::id().to_string(),
