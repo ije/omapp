@@ -8,20 +8,39 @@ use crate::render::{effects, layout::cull};
 use crate::style::{self, ComputedStyles};
 use std::rc::Rc;
 
-// The values that a kept box takes in place. Its colors decide no part of its boxes, but the text runs hold the
-// colors of the text, so they come again.
-pub(crate) fn recolors(prop: Prop) -> bool {
-  prop.is_custom()
-    || matches!(
-      prop,
-      Prop::COLOR
-        | Prop::BACKGROUND_COLOR
-        | Prop::BORDER_TOP_COLOR
-        | Prop::BORDER_RIGHT_COLOR
-        | Prop::BORDER_BOTTOM_COLOR
-        | Prop::BORDER_LEFT_COLOR
-        | Prop::TEXT_DECORATION_COLOR
-    )
+// Whether a style changed only in values that a kept box takes in place. Its colors decide no part of its boxes,
+// but the text runs hold the colors of the text, so they come again. A `background` sets the other values of a
+// background, which paint nothing new while they are initial.
+pub(crate) fn recolors(old: &Style, new: &Style) -> bool {
+  cull::differs_only(old, new, |prop| {
+    prop.is_custom()
+      || matches!(
+        prop,
+        Prop::COLOR
+          | Prop::BACKGROUND_COLOR
+          | Prop::BORDER_TOP_COLOR
+          | Prop::BORDER_RIGHT_COLOR
+          | Prop::BORDER_BOTTOM_COLOR
+          | Prop::BORDER_LEFT_COLOR
+          | Prop::TEXT_DECORATION_COLOR
+      )
+      || [old.get(prop), new.get(prop)].into_iter().all(|value| {
+        value.is_none_or(|value| {
+          matches!(
+            (prop, value),
+            (Prop::BACKGROUND_IMAGE, "none")
+              | (Prop::BACKGROUND_SIZE, "auto")
+              | (Prop::BACKGROUND_REPEAT, "repeat")
+              | (Prop::BACKGROUND_POSITION, "0% 0%")
+              | (Prop::BACKGROUND_POSITION_X, "0%")
+              | (Prop::BACKGROUND_POSITION_Y, "0%")
+              | (Prop::BACKGROUND_ORIGIN, "padding-box")
+              | (Prop::BACKGROUND_CLIP, "border-box")
+              | (Prop::BACKGROUND_ATTACHMENT, "scroll")
+          )
+        })
+      })
+  })
 }
 
 // A box whose colors are fields of its own box: no layer, scroll bar, outline, shadow, image or pseudo-element
@@ -78,6 +97,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
       | Display::InlineFlex
       | Display::InlineGrid,
     ) => true,
+    // A hidden box paints nothing, so its new colors need no work.
+    Some(Display::None) => true,
     None | Some(Display::Inline) => item(),
     _ => false,
   } && style::role(styles, id) == 0
@@ -283,7 +304,9 @@ pub(crate) fn recolor(
   if backdrop(old) != backdrop(style) {
     let kept = view.kept.borrow();
     for &child in &node.children {
-      if doc.nodes[child].tag.starts_with('#') {
+      if doc.nodes[child].tag.starts_with('#')
+        || styles.values[child].display() == Some(Display::None)
+      {
         continue;
       }
       if !kept.get(&child).is_some_and(|record| holds(child, record)) {

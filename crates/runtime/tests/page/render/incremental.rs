@@ -770,7 +770,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         <a class="nav" id="nav"><span class="icon" id="icon"></span><span class="label" id="label">Label</span></a>
         <p id="text">Some text</p>
         <p id="f-runs">Some <b>bold</b> text</p>
-        <div class="grid" id="grid"><div id="cell">a</div><div>b</div></div>
+        <div class="grid" id="grid"><div id="cell">a</div><div>b</div><div class="box" style="display: none">c</div></div>
         <div class="fade" id="f-fade"><div>faded</div></div>
         <div class="vis" id="f-vis">shown</div>
         <div class="shadow" id="f-shadow">shadow</div>

@@ -465,15 +465,17 @@ pub(super) fn detect(
         .children
         .iter()
         .all(|&kid| cx.doc.nodes[kid].tag == "#text");
-    // A box that takes new colors in place costs less than one in a build of the boxes around it.
+    // A box that takes new colors in place costs less than one in a build of the boxes around it. A text takes
+    // them with its box.
     let recolors = restyled
+      && !resized
       && !text_item
       && old.is_some_and(|old| {
         old.pseudos.is_none()
           && pseudos.is_none()
-          && cull::differs_only(&old.style, style, crate::render::element::create::recolors)
+          && crate::render::element::create::recolors(&old.style, style)
       })
-      && crate::render::element::create::fits(cx.doc, styles, id);
+      && (node.tag == "#text" || crate::render::element::create::fits(cx.doc, styles, id));
     let repainted = (placing || recolors)
       && (restyled || text_item)
       && !resized
@@ -483,16 +485,21 @@ pub(super) fn detect(
           && (old.kids == kids || text_item)
           && (old.flags, old.marks) == (flags, marks)
       })
-      && cx
+      // A kept box far from the view takes new colors in place too.
+      && (cx.view)
         .place(
+          cx.doc,
           styles,
           &mut dom.layout.measurements.texts,
           &dom.geometry.mirror,
+          cx.tree,
+          cx.near.filter(|_| !recolors),
           id,
         )
         .is_ok();
     if repainted
       && recolors
+      && node.tag != "#text"
       && let Some(old) = old
     {
       cx.view.recolors.borrow_mut().insert(id, old.style.clone());
