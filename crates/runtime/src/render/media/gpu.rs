@@ -4,7 +4,10 @@ use std::{
   collections::HashMap,
   ffi::c_void,
   ptr::NonNull,
-  sync::{Arc, OnceLock},
+  sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU32, Ordering},
+  },
 };
 
 pub(crate) use omapp_abi::Alloc;
@@ -15,9 +18,9 @@ use omapp_abi::webgpu::Host;
 static HOST: Host = Host {
   read,
   write,
-  waker,
-  wake,
-  drop_waker,
+  waker: gpu_waker,
+  wake: gpu_wake,
+  drop_waker: gpu_drop_waker,
 };
 
 extern "C" fn read(index: usize, length: *mut usize) -> *const u8 {
@@ -44,6 +47,34 @@ pub(crate) extern "C" fn wake(waker: *mut c_void) {
 
 pub(crate) extern "C" fn drop_waker(waker: *mut c_void) {
   drop(unsafe { Box::from_raw(waker.cast::<crate::jsc::Waker>()) });
+}
+
+thread_local! {
+  // Set when the GPU has results for `gpu.poll`: a map, a `onSubmittedWorkDone`, a lost device or a canvas frame.
+  // Pages read it in an `ArrayBuffer`, so a page polls only then.
+  pub(crate) static READY: Arc<AtomicU32> = Arc::default();
+}
+
+// The GPU library wakes the thread that made the waker through it.
+type GpuWaker = (crate::jsc::Waker, Arc<AtomicU32>);
+
+extern "C" fn gpu_waker() -> *mut c_void {
+  let ready = READY.with(Arc::clone);
+  Box::into_raw(Box::new((crate::jsc::Waker::current(), ready))).cast()
+}
+
+extern "C" fn gpu_wake(waker: *mut c_void) {
+  let (waker, ready) = unsafe { &*waker.cast::<GpuWaker>() };
+  ready.store(1, Ordering::Release);
+  waker.wake();
+}
+
+extern "C" fn gpu_drop_waker(waker: *mut c_void) {
+  drop(unsafe { Box::from_raw(waker.cast::<GpuWaker>()) });
+}
+
+pub(crate) unsafe extern "C" fn release_ready(_: *mut c_void, owner: *mut c_void) {
+  drop(unsafe { Arc::from_raw(owner.cast::<AtomicU32>()) });
 }
 
 #[derive(Default)]
@@ -154,6 +185,9 @@ impl Gpu {
         *self.raw.insert((raw, library))
       }
     };
+    if op == "poll" {
+      READY.with(|ready| ready.store(0, Ordering::Release));
+    }
     let mut output = Output::default();
     let ok = unsafe {
       (library.call)(

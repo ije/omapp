@@ -326,6 +326,16 @@ fn map_async_and_work_done_resolve_without_blocking_the_tick() {
     issued + tick < mapped / 2.,
     "mapAsync blocked: issued in {issued:.1} ms, tick {tick:.1} ms, mapped after {mapped:.1} ms"
   );
+  // The device waits for device.lost, but a tick calls `gpu.poll` only when the GPU has results.
+  let calls = renderer::perf::names()
+    .split(' ')
+    .position(|name| name == "HostCalls")
+    .unwrap();
+  renderer::perf::take();
+  for _ in 0..5 {
+    engine.tick().unwrap();
+  }
+  assert_eq!(renderer::perf::take()[calls], 0);
 }
 
 #[test]
@@ -501,6 +511,30 @@ fn float_canvases_occlusion_queries_and_video_textures() {
           rejected = '';
           try { device.createQuerySet({ type: 'timestamp', count: 1 }); } catch (error) { rejected = error.name; }
           same(rejected, 'TypeError', 'timestamp queries');
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter.features.has('timestamp-query')) {
+            const timed = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] });
+            const stamps = timed.createQuerySet({ type: 'timestamp', count: 2 });
+            const encoder = timed.createCommandEncoder();
+            // wgpu on Metal writes 0 for compute pass timestamps, so this times a render pass that draws.
+            const texture = timed.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+            const timedPass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView(), loadOp: 'clear', storeOp: 'store' }], timestampWrites: { querySet: stamps, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } });
+            const module = timed.createShaderModule({ code: `
+                @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(vec2f(f32(i & 1u) * 4 - 1, f32(i >> 1u) * 4 - 1), 0, 1); }
+                @fragment fn fs() -> @location(0) vec4f { return vec4f(1); }` });
+            timedPass.setPipeline(timed.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: 'rgba8unorm' }] } }));
+            timedPass.draw(3); timedPass.end();
+            const resolved = timed.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+            const copy = timed.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+            encoder.resolveQuerySet(stamps, 0, 2, resolved, 0);
+            encoder.copyBufferToBuffer(resolved, 0, copy, 0, 16);
+            timed.queue.submit([encoder.finish()]);
+            await copy.mapAsync(GPUMapMode.READ);
+            const [begin, end] = new BigUint64Array(copy.getMappedRange());
+            // Metal can skip the samples of a pass and give 0.
+            if (begin + end && !(begin > 0n && end >= begin && end - begin < 1000000000n)) throw Error('Wrong timestamps: ' + [begin, end]);
+            timed.destroy();
+          }
           const other = await (await navigator.gpu.requestAdapter()).requestDevice();
           other.destroy();
           same(await other.lost.then(info => [info instanceof GPUDeviceLostInfo, info.reason]), [true, 'destroyed'], 'device.lost');

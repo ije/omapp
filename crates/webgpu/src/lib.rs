@@ -200,7 +200,33 @@ const FEATURES: &[(&str, Features)] = &[
     Features::RG11B10UFLOAT_RENDERABLE,
   ),
   ("bgra8unorm-storage", Features::BGRA8UNORM_STORAGE),
+  ("timestamp-query", Features::TIMESTAMP_QUERY),
 ];
+
+// Turns the GPU ticks of resolved timestamps into nanoseconds: each 64-bit value times `scale`, a 16.16 fixed-point
+// period, in 16-bit limbs.
+const TICKS_TO_NS: &str = "
+struct Params { count: u32, scale: u32 }
+@group(0) @binding(0) var<storage, read_write> times: array<vec2<u32>>;
+@group(0) @binding(1) var<uniform> params: Params;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= params.count) { return; }
+  let t = times[id.x];
+  var a = array<u32, 4>(t.x & 0xffffu, t.x >> 16u, t.y & 0xffffu, t.y >> 16u);
+  var b = array<u32, 2>(params.scale & 0xffffu, params.scale >> 16u);
+  var r = array<u32, 6>();
+  for (var i = 0u; i < 4u; i++) {
+    var carry = 0u;
+    for (var j = 0u; j < 2u; j++) {
+      let v = a[i] * b[j] + r[i + j] + carry;
+      r[i + j] = v & 0xffffu;
+      carry = v >> 16u;
+    }
+    r[i + 2u] = carry;
+  }
+  times[id.x] = vec2<u32>(r[1] | (r[2] << 16u), r[3] | (r[4] << 16u));
+}";
 
 #[derive(Default)]
 struct Gpu {
@@ -215,6 +241,9 @@ struct Gpu {
   done: Arc<Done>,
   allocated: u64,
   next: u64,
+  // The timestamp query sets, and by device the pipeline that turns ticks into ns when a tick is not 1 ns.
+  timestamps: HashSet<u64>,
+  stamps: HashMap<u64, ComputePipeline>,
 }
 
 const IDLE: u8 = 0;
@@ -522,6 +551,21 @@ impl Gpu {
         wake.wake();
       });
       self.next += 1;
+      if features.contains(Features::TIMESTAMP_QUERY) && queue.get_timestamp_period() != 1. {
+        let module = device.create_shader_module(ShaderModuleDescriptor {
+          label: Some("timestamps"),
+          source: ShaderSource::Wgsl(TICKS_TO_NS.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
+          label: Some("timestamps"),
+          layout: None,
+          module: &module,
+          entry_point: None,
+          compilation_options: Default::default(),
+          cache: None,
+        });
+        self.stamps.insert(self.next, pipeline);
+      }
       let result = json!({"id":self.next,"lost":lost,"features":feature_names(features),"limits":device.limits()});
       let (signal, wait) = std::sync::mpsc::channel::<()>();
       let pending = Arc::new(AtomicUsize::new(0));
@@ -657,12 +701,18 @@ impl Gpu {
     let resource = match op {
       "createBuffer" => {
         let size = number(&p["size"])?;
+        let mut usage: BufferUsages =
+          wgt::BufferUsagesWebGPU::from_bits(number(&p["usage"])? as u32)
+            .context("Invalid buffer usage")?
+            .into();
+        // The pass that turns timestamps into ns writes into the buffers they resolve into.
+        if usage.contains(BufferUsages::QUERY_RESOLVE) && self.stamps.contains_key(&id) {
+          usage |= BufferUsages::STORAGE;
+        }
         let buffer = device.create_buffer(&BufferDescriptor {
           label,
           size,
-          usage: wgt::BufferUsagesWebGPU::from_bits(number(&p["usage"])? as u32)
-            .context("Invalid buffer usage")?
-            .into(),
+          usage,
           mapped_at_creation: p["mappedAtCreation"] == true,
         });
         self.allocated = self.allocated.saturating_add(size);
@@ -1054,19 +1104,30 @@ impl Gpu {
         Resource::BindLayout(value)
       }
       "createQuerySet" => {
+        let timestamp = p["type"] == "timestamp";
         ensure!(
-          p["type"] == "occlusion",
-          "Only occlusion query sets are supported"
+          timestamp || p["type"] == "occlusion",
+          "Invalid query set type"
         );
-        Resource::QuerySet(device.create_query_set(&QuerySetDescriptor {
+        let set = Resource::QuerySet(device.create_query_set(&QuerySetDescriptor {
           label,
-          ty: QueryType::Occlusion,
+          ty: if timestamp {
+            QueryType::Timestamp
+          } else {
+            QueryType::Occlusion
+          },
           count: decode(&p["count"], Value::Null)?,
-        }))
+        }));
+        let key = self.insert(id, set);
+        if timestamp {
+          self.timestamps.insert(self.next);
+        }
+        return Ok(key);
       }
       "destroyQuerySet" => {
         resource!(self, id, p, QuerySet).destroy();
         self.resources.remove(&number(p)?);
+        self.timestamps.remove(&number(p)?);
         return Ok(Value::Null);
       }
       // A copy of a video frame in an RGBA texture, which shaders read as texture_external.
@@ -1210,6 +1271,8 @@ impl Gpu {
       "destroyDevice" => {
         device.destroy();
         self.resources.retain(|_, (owner, _)| *owner != id);
+        self.stamps.remove(&id);
+        (self.timestamps).retain(|key| self.resources.contains_key(key));
         self
           .textures
           .retain(|key, _| self.resources.contains_key(key));
@@ -1370,12 +1433,56 @@ impl Gpu {
                   "resolveQuerySet" => {
                     let first = decode(&c[2], Value::Null)?;
                     let count: u32 = decode(&c[3], Value::Null)?;
+                    let (buffer, offset) = (resource!(self, id, &c[4], Buffer), number(&c[5])?);
+                    let timestamp = self.timestamps.contains(&Key::key(&c[1])?);
+                    // Metal reads 0 from timestamps that the same submit wrote.
+                    if timestamp {
+                      let next =
+                        device.create_command_encoder(&CommandEncoderDescriptor::default());
+                      buffers.push(std::mem::replace(&mut encoder, next).finish());
+                      queue.submit(buffers.drain(..));
+                    }
                     encoder.resolve_query_set(
                       resource!(self, id, &c[1], QuerySet),
                       first..first.checked_add(count).context("Query range overflow")?,
-                      resource!(self, id, &c[4], Buffer),
-                      number(&c[5])?,
-                    )
+                      buffer,
+                      offset,
+                    );
+                    // WebGPU gives ns, and wgpu gives GPU ticks.
+                    if let Some(pipeline) = self.stamps.get(&id)
+                      && timestamp
+                      && count > 0
+                    {
+                      let scale = (queue.get_timestamp_period() * 65536.).round() as u32;
+                      use util::DeviceExt as _;
+                      let params = device.create_buffer_init(&util::BufferInitDescriptor {
+                        label: Some("timestamps"),
+                        contents: &[count.to_le_bytes(), scale.to_le_bytes()].concat(),
+                        usage: BufferUsages::UNIFORM,
+                      });
+                      let group = device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("timestamps"),
+                        layout: &pipeline.get_bind_group_layout(0),
+                        entries: &[
+                          BindGroupEntry {
+                            binding: 0,
+                            resource: BindingResource::Buffer(BufferBinding {
+                              buffer,
+                              offset,
+                              size: std::num::NonZeroU64::new(u64::from(count) * 8),
+                            }),
+                          },
+                          BindGroupEntry {
+                            binding: 1,
+                            resource: params.as_entire_binding(),
+                          },
+                        ],
+                      });
+                      let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor::default());
+                      pass.set_pipeline(pipeline);
+                      pass.set_bind_group(0, &group, &[]);
+                      pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+                    }
                   }
                   name => bail!("Unsupported GPU command: {name}"),
                 }
@@ -1399,13 +1506,19 @@ impl Gpu {
               op => bail!("Invalid GPU command {op}"),
             };
             if op == COMPUTE {
-              ensure!(
-                d["timestampWrites"].is_null(),
-                "Timestamp queries are not supported"
-              );
               let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: d["label"].as_str(),
-                timestamp_writes: None,
+                timestamp_writes: match &d["timestampWrites"] {
+                  Value::Null => None,
+                  w => Some(ComputePassTimestampWrites {
+                    query_set: resource!(self, id, &w["querySet"], QuerySet),
+                    beginning_of_pass_write_index: decode(
+                      &w["beginningOfPassWriteIndex"],
+                      Value::Null,
+                    )?,
+                    end_of_pass_write_index: decode(&w["endOfPassWriteIndex"], Value::Null)?,
+                  }),
+                },
               });
               loop {
                 match words.u32()? {
@@ -1434,10 +1547,6 @@ impl Gpu {
               }
               continue;
             }
-            ensure!(
-              d["timestampWrites"].is_null(),
-              "Timestamp queries are not supported"
-            );
             ensure!(
               list(&d["colorAttachments"]).len() <= device.limits().max_color_attachments as usize,
               "Too many color attachments"
@@ -1519,7 +1628,17 @@ impl Gpu {
               label: d["label"].as_str(),
               color_attachments: &colors,
               depth_stencil_attachment,
-              timestamp_writes: None,
+              timestamp_writes: match &d["timestampWrites"] {
+                Value::Null => None,
+                w => Some(RenderPassTimestampWrites {
+                  query_set: resource!(self, id, &w["querySet"], QuerySet),
+                  beginning_of_pass_write_index: decode(
+                    &w["beginningOfPassWriteIndex"],
+                    Value::Null,
+                  )?,
+                  end_of_pass_write_index: decode(&w["endOfPassWriteIndex"], Value::Null)?,
+                }),
+              },
               occlusion_query_set: match &d["occlusionQuerySet"] {
                 Value::Null => None,
                 set => Some(resource!(self, id, set, QuerySet)),
@@ -2138,6 +2257,91 @@ mod tests {
     assert!(gpu.canvases[&1].dirty);
     assert!(!gpu.canvases[&2].dirty);
     gpu.call("destroyDevice", &json!([device, null])).unwrap();
+  }
+
+  #[test]
+  fn timestamp_ticks_turn_into_nanoseconds() {
+    let Some((mut gpu, adapter)) = adapter() else {
+      return;
+    };
+    let device = gpu.call("device", &json!([adapter, {}])).unwrap();
+    let (device, queue, _) = gpu.devices[&device["id"].as_u64().unwrap()].clone();
+    let ticks = [
+      0,
+      5,
+      u64::from(u32::MAX),
+      1_000_000_000_123,
+      0x0000_ABCD_1234_5678,
+    ];
+    let scale = (41.666_668_f32 * 65536.).round() as u32;
+    use util::DeviceExt as _;
+    let init = |contents: &[u8], usage| {
+      let label = None;
+      device.create_buffer_init(&util::BufferInitDescriptor {
+        label,
+        contents,
+        usage,
+      })
+    };
+    let times = init(
+      &ticks.map(u64::to_le_bytes).concat(),
+      BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+    );
+    let params = init(
+      &[5u32, scale].map(u32::to_le_bytes).concat(),
+      BufferUsages::UNIFORM,
+    );
+    let read = device.create_buffer(&BufferDescriptor {
+      label: None,
+      size: 40,
+      usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+      mapped_at_creation: false,
+    });
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+      label: None,
+      source: ShaderSource::Wgsl(TICKS_TO_NS.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
+      label: None,
+      layout: None,
+      module: &module,
+      entry_point: None,
+      compilation_options: Default::default(),
+      cache: None,
+    });
+    let group = device.create_bind_group(&BindGroupDescriptor {
+      label: None,
+      layout: &pipeline.get_bind_group_layout(0),
+      entries: &[
+        BindGroupEntry {
+          binding: 0,
+          resource: times.as_entire_binding(),
+        },
+        BindGroupEntry {
+          binding: 1,
+          resource: params.as_entire_binding(),
+        },
+      ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+      let mut pass = encoder.begin_compute_pass(&Default::default());
+      pass.set_pipeline(&pipeline);
+      pass.set_bind_group(0, &group, &[]);
+      pass.dispatch_workgroups(1, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&times, 0, &read, 0, 40);
+    queue.submit([encoder.finish()]);
+    read.slice(..).map_async(MapMode::Read, |_| {});
+    device.poll(PollType::wait_indefinitely()).unwrap();
+    let view = read.slice(..).get_mapped_range().unwrap();
+    let got: Vec<u64> = (view.as_chunks::<8>().0.iter())
+      .map(|bytes| u64::from_le_bytes(*bytes))
+      .collect();
+    let want: Vec<u64> = (ticks.iter())
+      .map(|&tick| ((u128::from(tick) * u128::from(scale)) >> 16) as u64)
+      .collect();
+    assert_eq!(got, want);
   }
 
   #[test]

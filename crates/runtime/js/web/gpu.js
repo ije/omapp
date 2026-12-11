@@ -8,11 +8,12 @@
   const garbage = new FinalizationRegistry(({ device, id }) => { try { call('gpu.release', device, [id]); } catch {} });
   const adapters = new FinalizationRegistry(id => { try { call('gpu.releaseAdapter', id); } catch {} });
   const devices = new FinalizationRegistry(([id, token]) => { lost.delete(token); try { call('gpu.destroyDevice', id, null); } catch {} });
-  // `lost` has the device.lost tokens, so a page with a device polls in each tick.
+  // `lost` has the device.lost tokens. The GPU sets `ready` when it has results, so a tick polls only then.
   const waiting = new Map(), lost = new Map();
+  let ready;
   const settle = (device, token) => new Promise((resolve, reject) => waiting.set(token, { device, resolve, reject }));
   internal.__omappGPUPoll = () => {
-    if (!waiting.size && !lost.size) return;
+    if ((!waiting.size && !lost.size) || !(ready ??= new Int32Array(call('gpu.ready')))[0]) return;
     for (const [token, value] of call('gpu.poll')) {
       const entry = waiting.get(token);
       if (entry) { waiting.delete(token); entry.resolve(value); continue; }
@@ -322,8 +323,8 @@
       this._resolveLost(new GPUDeviceLostInfo('destroyed', 'Device was destroyed.'));
     }
     createQuerySet(desc) {
-      // The timestamp-query feature is not available, as wgpu gives GPU ticks, not nanoseconds.
-      if (desc.type !== 'occlusion') throw new TypeError(desc.type === 'timestamp' ? 'The timestamp-query feature is not enabled' : 'Invalid query type');
+      if (desc.type === 'timestamp' && !this.features.has('timestamp-query')) throw new TypeError('The timestamp-query feature is not enabled');
+      if (desc.type !== 'occlusion' && desc.type !== 'timestamp') throw new TypeError('Invalid query type');
       return new GPUQuerySet(this, this._call('createQuerySet', desc), desc);
     }
     // The frame is a copy in an RGBA texture, which shaders read as texture_external.

@@ -128,6 +128,14 @@ pub(super) unsafe extern "C" fn call(
         None => api.make_undefined(ctx),
       });
     }
+    // The flag of `gpu.poll` results in an `ArrayBuffer`, which the page reads in each tick with no host call.
+    if op == "gpu.ready" {
+      let ready = crate::render::media::gpu::READY.with(std::sync::Arc::clone);
+      let pointer = std::sync::Arc::as_ptr(&ready).cast_mut().cast();
+      let owner = std::sync::Arc::into_raw(ready).cast_mut().cast();
+      let release = crate::render::media::gpu::release_ready;
+      return Ok(api.external_buffer(ctx, pointer, 4, release, owner));
+    }
     let run = |buffers, action: &mut dyn FnMut() -> Result<Value>| -> Result<Ptr> {
       let mut failure = None;
       let payload = payload::Payload::capture(buffers, || {
