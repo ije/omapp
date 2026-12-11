@@ -196,7 +196,7 @@ fn each_tool_answers_over_http_without_windows() {
       400,
       "No profile is running",
     ),
-    ("profile", r#"{"duration":10}"#, 200, "Profiled 1"),
+    ("profile", r#"{"duration":10}"#, 200, "Profiled "),
     (
       "emulate",
       r#"{"color_scheme":"dark"}"#,

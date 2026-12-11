@@ -495,6 +495,7 @@ pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
     .clone();
   #[cfg(target_os = "macos")]
   let fixed = rules.is_some();
+  #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
   let (mut value, mut bypass) = match rules {
     Some([http, https, bypass]) => (if secure { https } else { http }, bypass),
     None => (variable(&names), variable(&["NO_PROXY", "no_proxy"])),

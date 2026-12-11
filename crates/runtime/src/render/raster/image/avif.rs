@@ -138,6 +138,32 @@ fn decode(bytes: &[u8], mut limits: Limits) -> ImageResult<Avif> {
   Ok((output, profile, transforms(bytes).unwrap_or_default()))
 }
 
+fn sample(picture: &rav1d::Picture, plane: Plane, x: u32, y: u32, chroma: bool) -> f32 {
+  let depth = picture.bits_per_component().map_or(8, |depth| depth.0);
+  let bytes = if depth > 8 { 2 } else { 1 };
+  let index = (y * picture.stride(plane) + x * bytes) as usize;
+  let data = picture.plane(plane);
+  let value = if bytes == 2 {
+    u16::from_ne_bytes([data[index], data[index + 1]])
+  } else {
+    u16::from(data[index])
+  } as f32;
+  let scale = (1u32 << (depth - 8)) as f32;
+  let limited = picture.color_range() == rav1d::pixel::YUVRange::Limited;
+  if chroma {
+    (value - 128. * scale)
+      / if limited {
+        224. * scale
+      } else {
+        ((1u32 << depth) - 1) as f32
+      }
+  } else if limited {
+    (value - 16. * scale) / (219. * scale)
+  } else {
+    value / ((1u32 << depth) - 1) as f32
+  }
+}
+
 // The boxes in `bytes`: their type and content.
 fn boxes(mut bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
   std::iter::from_fn(move || {

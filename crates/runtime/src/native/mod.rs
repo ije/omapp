@@ -553,7 +553,10 @@ pub(crate) fn image(arguments: &Value, data: &[u8]) -> Result<(Vec<u8>, u32, u32
   // The bitmaps of `fromBitmap` and `bitmap` are premultiplied BGRA.
   let (mut bytes, width_in, height_in) = match operation {
     "fromBitmap" => (data.to_vec(), width as usize, height as usize),
-    _ => pixels(data)?,
+    _ => {
+      let (bytes, width, height, _) = pixels(data)?;
+      (bytes, width, height)
+    }
   };
   ensure!(
     width_in > 0 && height_in > 0 && bytes.len() >= width_in * height_in * 4,

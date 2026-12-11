@@ -717,6 +717,7 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
 #[test]
 fn tls_and_https_servers_take_pem_keys() {
   // An RSA key: the LibreSSL of macOS writes an EC key with a short scalar without padding, which ring refuses.
+  // Not a CA: OpenSSL 3 makes one by default, and rustls refuses a CA as the certificate of a server.
   let dir = tempfile::tempdir().unwrap();
   let output = std::process::Command::new("openssl")
     .args([
@@ -731,6 +732,8 @@ fn tls_and_https_servers_take_pem_keys() {
       "/CN=localhost",
       "-addext",
       "subjectAltName=IP:127.0.0.1,DNS:localhost",
+      "-addext",
+      "basicConstraints=critical,CA:FALSE",
       "-keyout",
     ])
     .arg(dir.path().join("key.pem"))
