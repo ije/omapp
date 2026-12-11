@@ -18,7 +18,11 @@ pub(crate) const FONT_TECHS: [&str; 2] = ["features-opentype", "variations"];
 
 type Checked = (Vec<u8>, crate::css::Memo<Box<[u8]>, bool, 4096>);
 
+// The levels of nested rules that the parser keeps.
+pub(crate) const RULE_DEPTH: u8 = 64;
+
 thread_local! {
+    static DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static VALID: std::cell::RefCell<Checked> = Default::default();
     // The CSS that parsing dropped, with the page that the thread parsed for: `PAGE`, or `u64::MAX` when unknown.
     pub(crate) static DROPPED: std::cell::RefCell<std::collections::BTreeSet<(u64, String)>> = Default::default();
@@ -105,6 +109,20 @@ impl Declarations {
 
 impl Rules {
   pub(crate) fn body(&mut self, input: &mut Parser<'_>) -> Vec<Rule> {
+    // Warning: each level of nested rules recurses, so a rule deeper than this has no rules and declarations, and
+    // a deep sheet can't overflow the stack. Chrome 156 keeps 5000 levels.
+    let depth = DEPTH.get();
+    if depth >= RULE_DEPTH {
+      while input.next().is_ok() {}
+      return Vec::new();
+    }
+    DEPTH.set(depth + 1);
+    let rules = self.items(input);
+    DEPTH.set(depth);
+    rules
+  }
+
+  fn items(&mut self, input: &mut Parser<'_>) -> Vec<Rule> {
     let theme = self.theme;
     let mut rules = Vec::new();
     for item in RuleBodyParser::new(input, self) {
@@ -1805,6 +1823,57 @@ mod tests {
     assert_eq!(retina("(color-gamut: rec2020)"), Some(false));
     let deep = format!("{}(hover){}", "(".repeat(200), ")".repeat(200));
     assert!(evaluate(&deep).is_none_or(|(matched, _)| !matched));
+  }
+
+  #[test]
+  fn deep_nested_rules_stop_at_the_depth_limit_on_a_small_stack() {
+    // In a debug build each level takes about 11 KB of stack, so 5000 levels would overflow this thread.
+    std::thread::Builder::new()
+      .stack_size(1 << 20)
+      .spawn(|| {
+        for open in [
+          "@media all{",
+          "@supports (display:grid){",
+          ".a{",
+          "@layer a{",
+          "@scope (.a){",
+        ] {
+          let depth = |levels: usize| {
+            let sheet = Stylesheet::parse(&format!(
+              "{}.x{{color:red}}{} .y{{}}",
+              open.repeat(levels),
+              "}".repeat(levels)
+            ));
+            assert_eq!(sheet.0.len(), 2, "{open}");
+            let mut found = 0;
+            let mut rules: &[Rule] = match &*sheet.0[0] {
+              Rule::Media(_, rules)
+              | Rule::Supports(_, _, rules)
+              | Rule::Style(_, rules)
+              | Rule::Layer(_, rules)
+              | Rule::Scope(_, rules) => rules,
+              _ => panic!("{open}"),
+            };
+            while let Some(
+              Rule::Media(_, inner)
+              | Rule::Supports(_, _, inner)
+              | Rule::Style(_, inner)
+              | Rule::Layer(_, inner)
+              | Rule::Scope(_, inner),
+            ) = rules.first()
+            {
+              found += 1;
+              rules = inner;
+            }
+            found
+          };
+          assert_eq!(depth(10), 10, "{open}");
+          assert_eq!(depth(5000), usize::from(RULE_DEPTH), "{open}");
+        }
+      })
+      .unwrap()
+      .join()
+      .unwrap();
   }
 
   #[test]

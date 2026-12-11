@@ -1079,8 +1079,8 @@ mod tests {
   fn nested_selectors_stay_compact_and_keep_parent_links() {
     let html = format!(
       "<style>.card, #card {{{}&.active {{width:1px}}{}}}</style><div id='card' class='card active'></div>",
-      "&& {".repeat(80),
-      "}".repeat(80)
+      "&& {".repeat(60),
+      "}".repeat(60)
     );
     let dir = tempfile::tempdir().unwrap();
     let files = BBTreeMap::from([

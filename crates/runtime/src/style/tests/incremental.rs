@@ -130,8 +130,8 @@ fn cached_styles_follow_selectors_inheritance_and_stylesheets() {
 fn deep_nesting_shares_parent_selectors() {
   let source = format!(
     "<html><style>html {{ color: blue; }} & {{ color: red; }} .card {{{}&.active {{ width: 1px; }}{}}}</style><div class='card active'></div></html>",
-    "&& {".repeat(80),
-    "}".repeat(80),
+    "&& {".repeat(60),
+    "}".repeat(60),
   );
   let doc = Document::parse(&source);
   let computed = styles(&doc, 800., 600.);
