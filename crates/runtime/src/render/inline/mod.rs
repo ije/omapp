@@ -7,7 +7,7 @@ use crate::css::{
 use crate::dom::Document;
 use crate::style::ComputedStyles;
 use crate::style::{
-  LineHeight, case, case_ignorable, cursor, font, line_height, pseudo_content, push_full, restyle,
+  LineHeight, case, case_ignorable, cursor, line_height, pseudo_content, push_full, restyle,
   starts_word, styled_run, text_run, text_transform,
 };
 use std::rc::Rc;
@@ -576,6 +576,27 @@ pub(crate) fn own_box(doc: &Document, styles: &ComputedStyles, id: usize) -> boo
     .is_none_or(|block| splits(style, &styles.values[block]))
 }
 
+// The line height of a style, once per style and zoom. The entry keeps the style, so its address is not reused.
+fn lines(style: &Rc<Style>, zoom: f32) -> LineHeight {
+  type Lines = rustc_hash::FxHashMap<(*const Style, u32), (Rc<Style>, LineHeight)>;
+  thread_local!(static LINES: std::cell::RefCell<Lines> = Default::default());
+  LINES.with_borrow_mut(|lines| {
+    let key = (Rc::as_ptr(style), zoom.to_bits());
+    if let Some(&(_, line)) = lines.get(&key) {
+      return line;
+    }
+    if lines.len() >= 1024 {
+      lines.retain(|_, (style, _)| Rc::strong_count(style) > 1);
+      if lines.len() >= 1024 {
+        lines.clear();
+      }
+    }
+    let line = line_height(style, zoom);
+    lines.insert(key, (style.clone(), line));
+    line
+  })
+}
+
 // Retain both styles used as pointer keys to prevent address reuse.
 pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
   type Pairs = rustc_hash::FxHashMap<(*const Style, *const Style), (Rc<Style>, Rc<Style>, bool)>;
@@ -1041,6 +1062,7 @@ pub(crate) fn inline_text(
   cuts: &[(usize, u8)],
   ends: [bool; 2],
 ) -> Option<InlineText> {
+  renderer::count!(InlineTexts);
   let parent = &styles.values[id];
   let own = doc.nodes[id].tag == "#text" || doc.nodes[id].tag == "br" && !run.is_empty();
   // An element with no children is a line of its own only through an in-flow inline pseudo-element.
@@ -1566,7 +1588,7 @@ pub(crate) fn inline_text(
     if let Some(node) = atom {
       let at = text.len();
       text.push('\u{fffc}');
-      let mut run = text_run(parent, &styles.lengths[id], '\u{fffc}'.len_utf8());
+      let mut run = styled_run(parent, &styles.lengths[id], '\u{fffc}'.len_utf8());
       run.embedding = embedding(doc, styles, node);
       run.underline = None;
       run.strikethrough = None;
@@ -1698,7 +1720,13 @@ pub(crate) fn inline_text(
         led = boxes.len();
         opening = 0.;
         runs.push(run);
-        line_heights.push((text.len(), line_height(style, units.font.zoom)));
+        line_heights.push((
+          text.len(),
+          match own_style {
+            Some(style) => lines(style, units.font.zoom),
+            None => line_height(style, units.font.zoom),
+          },
+        ));
       }
     }
   }
@@ -1730,7 +1758,7 @@ pub(crate) fn inline_text(
   // Like Chrome, the edges of a spliced box next to a block make a line of their own, which an empty object holds.
   if text.is_empty() && !cuts.is_empty() && (run.is_empty() || opening > 0.) {
     text.push('\u{fffc}');
-    let mut run = text_run(parent, &styles.lengths[id], text.len());
+    let mut run = styled_run(parent, &styles.lengths[id], text.len());
     run.color = renderer::Color::TRANSPARENT;
     run.font_size = Some(renderer::px(0.));
     run.inset[0] = renderer::px(opening);
@@ -1884,9 +1912,10 @@ pub(crate) fn inline_text(
         })
         .collect()
     });
+  let units = &styles.lengths[id];
   let (root, height) = (
-    font(parent),
-    line_height(parent, styles.lengths[id].font.zoom),
+    styled_run(parent, units, 0).font,
+    lines(parent, units.font.zoom),
   );
   let mixed = runs
     .iter()
