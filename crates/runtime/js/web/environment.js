@@ -45,7 +45,9 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
     const nav = { controller, handlers, state, type, from: navigation.currentEntry, intercepted: false, committed: new Promise((ok, no) => { commit = ok; fail = no; }), finished: new Promise((ok, no) => { finish = ok; reject = no; }) };
     nav.committed.catch(() => {}); nav.finished.catch(() => {});
     Object.assign(nav, { commit: () => commit(navigation.currentEntry), finish: () => finish(navigation.currentEntry), reject: error => { fail(error); reject(error); } });
-    const event = new NavigateEvent('navigate', { cancelable: true, navigationType: type, canIntercept, userInitiated: false, hashChange: sameDocument && !!url.hash && url.href.split('#')[0] === current.href.split('#')[0] && url.href !== current.href, signal: controller.signal, info, destination: new NavigationDestination(url.href, entry, sameDocument, state) });
+    const source = internal.__omappNavigateSource;
+    internal.__omappNavigateSource = null;
+    const event = new NavigateEvent('navigate', { cancelable: true, navigationType: type, canIntercept, userInitiated: !!source?.user, sourceElement: source?.element ?? null, hashChange: sameDocument && !!url.hash && url.href.split('#')[0] === current.href.split('#')[0] && url.href !== current.href, signal: controller.signal, info, destination: new NavigationDestination(url.href, entry, sameDocument, state) });
     event.intercept = (options = {}) => {
       if (!canIntercept) throw new DOMException('The navigation cannot be intercepted', 'SecurityError');
       nav.intercepted = true;
@@ -151,7 +153,7 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
     getState() { return this.#entry ? this.#entry.getState() : clone(this.#state); }
   }
   class NavigateEvent extends Event {
-    constructor(type, init) { super(type, init); for (const name of ['navigationType', 'destination', 'canIntercept', 'userInitiated', 'hashChange', 'signal', 'info']) this[name] = init[name]; Object.assign(this, { formData: null, downloadRequest: null, sourceElement: null, hasUAVisualTransition: false }); }
+    constructor(type, init) { super(type, init); for (const name of ['navigationType', 'destination', 'canIntercept', 'userInitiated', 'hashChange', 'signal', 'info']) this[name] = init[name]; Object.assign(this, { formData: null, downloadRequest: null, sourceElement: init.sourceElement ?? null, hasUAVisualTransition: false }); }
     scroll() {}
   }
   class NavigationCurrentEntryChangeEvent extends Event {

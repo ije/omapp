@@ -1756,7 +1756,7 @@ fn message_ports_go_to_workers_and_back() {
 fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
   let (.., result) = offscreen_page(
     r#"
-        const log = [], path = url => { const { pathname, hash } = new URL(url); return pathname + hash; };
+        const log = [], sources = [], path = url => { const { pathname, hash } = new URL(url); return pathname + hash; };
         navigation.addEventListener('navigate', e => {
           log.push([e.navigationType, path(e.destination.url), e.canIntercept, e.destination.sameDocument, e.hashChange].join(' '));
           if (e.destination.url.includes('route')) e.intercept({ handler: async () => { log.push('handler ' + location.pathname); await new Promise(resolve => setTimeout(resolve, 5)); } });
@@ -1803,6 +1803,7 @@ fn the_fragment_of_a_loaded_page_reveals_its_target() {
   );
 }
 
+          sources.push([e.sourceElement?.localName ?? null, e.userInitiated]);
 #[test]
 fn idle_callbacks_get_the_time_until_the_next_frame() {
   let (.., result) = offscreen_page(
@@ -1813,6 +1814,7 @@ fn idle_callbacks_get_the_time_until_the_next_frame() {
         if (!(quiet > 40 && quiet <= 50)) throw Error('an idle page gets 50 ms: ' + quiet);
         let animating = true; const spin = () => { if (animating) requestAnimationFrame(spin); }; requestAnimationFrame(spin);
         await new Promise(resolve => requestAnimationFrame(resolve));
+        same(sources, [[null, false], ['a', false]], 'a link is the source of its navigation, and a script click is not from the user');
         const [, busy] = await idle();
         animating = false;
         if (!(busy <= 17)) throw Error('an animating page gets the time to the next frame: ' + busy);

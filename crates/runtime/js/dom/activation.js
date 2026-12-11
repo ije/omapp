@@ -343,8 +343,11 @@ const activateClick = (target, event, init = {}, native = false) => {
           blob?.type ?? '',
           blob ? blobs.bytes(blob) : null
         );
-    } else if ((tag === 'a' || tag === 'area') && activator.protocol !== 'javascript:')
+    } else if ((tag === 'a' || tag === 'area') && activator.protocol !== 'javascript:') {
+      internal.__omappNavigateSource = { element: activator, user: event.isTrusted };
       location.assign(activator.href);
+      internal.__omappNavigateSource = null;
+    }
   }
   return allowed;
 };
