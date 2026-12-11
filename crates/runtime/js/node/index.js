@@ -960,18 +960,41 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     toString() { const params = this.#params.toString(); return this.essence + (params ? ';' + params : ''); }
     toJSON() { return this.toString(); }
   }
+  // `expected` is a part of `actual`: its keys, its Set and Map entries, and its array items in order.
+  const partialEqual = (actual, expected, memo = new Map()) => {
+    if (Object.is(actual, expected)) return true;
+    if (typeof actual !== 'object' || typeof expected !== 'object' || actual === null || expected === null) return false;
+    const kind = types.isSet(expected) ? 'Set' : types.isMap(expected) ? 'Map' : Array.isArray(expected) || (ArrayBuffer.isView(expected) && !types.isDataView(expected)) ? 'list' : 'object';
+    if (Object.prototype.toString.call(actual) !== Object.prototype.toString.call(expected) || Array.isArray(actual) !== Array.isArray(expected)) return false;
+    if (types.isDate(expected) || types.isRegExp(expected) || types.isBoxedPrimitive(expected) || Error.isError(expected)) { if (!deepEqual(actual, expected, true)) return false; }
+    if (memo.get(expected) === actual) return true;
+    memo.set(expected, actual);
+    if (kind === 'Set') { for (const value of expected) if (!actual.has(value) && (typeof value !== 'object' || value === null || ![...actual].some(other => partialEqual(other, value, memo)))) return false; }
+    else if (kind === 'Map') { for (const [key, value] of expected) if (!actual.has(key) || !partialEqual(actual.get(key), value, memo)) return false; }
+    else if (kind === 'list') {
+      let at = 0;
+      for (let i = 0; i < actual.length && at < expected.length; i++) if (partialEqual(actual[i], expected[at], memo)) at++;
+      return at === expected.length;
+    }
+    for (const key of Reflect.ownKeys(expected)) if (Object.prototype.propertyIsEnumerable.call(expected, key) && (!Object.prototype.propertyIsEnumerable.call(actual, key) || !partialEqual(actual[key], expected[key], memo))) return false;
+    return true;
+  };
   const debugs = {};
   const util = {
-    promisify, inspect, format, formatWithOptions, types, TextEncoder, TextDecoder, parseArgs,
+    promisify, inspect, format, types, TextEncoder, TextDecoder, parseArgs,
+    formatWithOptions: (options, ...args) => { if (options === null || typeof options !== 'object') throw typeError('inspectOptions', 'of type object', options); return formatWithOptions(options, ...args); },
     callbackify(fn) {
       if (typeof fn !== 'function') throw typeError('original', 'of type function', fn);
       const callbackified = function(...args) {
         const callback = args.pop();
         if (typeof callback !== 'function') throw typeError('last argument', 'of type function', callback);
-        const done = (...result) => globalThis.process.nextTick(callback, ...result);
-        Reflect.apply(fn, this, args).then(value => done(null, value), reason => done(reason || Object.assign(new Error('Promise was rejected with a falsy value'), { code: 'ERR_FALSY_VALUE_REJECTION', reason })));
+        const done = (...result) => globalThis.process.nextTick(() => Reflect.apply(callback, this, result));
+        Reflect.apply(fn, this, args).then(value => done(null, value), reason => done(reason || Object.assign(new Error('Promise was rejected with falsy value'), { code: 'ERR_FALSY_VALUE_REJECTION', reason })));
       };
-      Object.defineProperties(callbackified, { length: { value: fn.length + 1 }, name: { value: fn.name + 'Callbackified' } });
+      const descriptors = Object.getOwnPropertyDescriptors(fn);
+      if (typeof descriptors.length?.value === 'number') descriptors.length.value++;
+      if (typeof descriptors.name?.value === 'string') descriptors.name.value += 'Callbackified';
+      Object.defineProperties(callbackified, descriptors);
       return callbackified;
     },
     inherits: (constructor, parent) => {
@@ -979,11 +1002,12 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       if (parent == null) throw typeError('superCtor', 'of type function', parent);
       if (parent.prototype === undefined) throw typeError('superCtor.prototype', 'of type object', parent.prototype);
       Object.defineProperty(constructor, 'super_', { value: parent, writable: true, configurable: true }); Object.setPrototypeOf(constructor.prototype, parent.prototype); },
-    isDeepStrictEqual: (a, b) => deepEqual(a, b, true),
+    isDeepStrictEqual: (a, b, skipPrototype) => deepEqual(a, b, skipPrototype ? 'skip' : true),
+    isPartialDeepStrictEqual: (actual, expected) => partialEqual(actual, expected),
     // The rules of Node.js: `export` prefixes, `#` comments, and quoted values that can span lines. Double quotes expand `\n`.
     parseEnv(content) {
       if (typeof content !== 'string') throw Object.assign(new TypeError(`The "content" argument must be of type string. Received ${inspect(content)}`), { code: 'ERR_INVALID_ARG_TYPE' });
-      const text = content.replace(/\r\n?/g, '\n'), out = {};
+      const text = content.replace(/\r\n?/g, '\n'), out = { __proto__: null };
       for (let at = 0; at < text.length;) {
         let end = text.indexOf('\n', at); if (end < 0) end = text.length;
         const equal = text.indexOf('=', at);
@@ -997,7 +1021,9 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
         else { const value = text.slice(start, end), hash = value.indexOf('#'); out[key] = (hash < 0 ? value : value.slice(0, hash)).trim(); }
         at = end + 1;
       }
-      return Object.fromEntries(Object.keys(out).sort().map(key => [key, out[key]]));
+      const sorted = { __proto__: null };
+      for (const key of Object.keys(out).sort()) sorted[key] = out[key];
+      return sorted;
     },
     deprecate: (fn, message, code) => {
       if (typeof fn !== 'function') throw typeError('fn', 'of type function', fn);
@@ -1009,22 +1035,54 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       callback?.(log);
       return Object.defineProperty(log, 'enabled', { get: () => enabled });
     },
-    stripVTControlCharacters: text => String(text).replace(/[\u001B\u009B][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))/g, ''),
+    stripVTControlCharacters: text => { if (typeof text !== 'string') throw typeError('str', 'of type string', text); return text.replace(/\u001B\][\s\S]*?(?:\u0007|\u001B\\|\u009C)|[\u001B\u009B][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]/g, ''); },
     styleText(format, text, { validateStream = true, stream = globalThis.process?.stdout } = {}) {
       if (typeof text !== 'string') throw typeError('text', 'of type string', text);
-      const formats = Array.isArray(format) ? format : [format];
-      for (const name of formats) if (name !== 'none' && !colors[name]) throw invalid('format', name);
-      const env = globalThis.process?.env ?? {};
-      if (validateStream && !(env.FORCE_COLOR ? env.FORCE_COLOR !== '0' : stream?.isTTY && !('NO_COLOR' in env) && !('NODE_DISABLE_COLORS' in env) && env.TERM !== 'dumb')) return text;
+      let skip = false;
+      if (validateStream) {
+        if (stream !== undefined && !(stream instanceof ReadableStream || stream instanceof WritableStream || typeof stream?.on === 'function' && (typeof stream.write === 'function' || typeof stream.pipe === 'function'))) throw typeError('stream', 'an instance of ReadableStream, WritableStream, or Stream', stream);
+        const env = globalThis.process?.env ?? {};
+        skip = !(env.FORCE_COLOR ? env.FORCE_COLOR !== '0' : stream?.isTTY && !('NO_COLOR' in env) && !('NODE_DISABLE_COLORS' in env) && env.TERM !== 'dumb');
+      }
+      // An inner close code in the text opens the outer style again, as in Node.js. Bold and dim share code 22, so it stays.
+      const reopen = (text, close, open, keep) => {
+        let out = '', last = 0;
+        for (let at = text.indexOf(close); at !== -1; at = text.indexOf(close, at + close.length)) if (at + close.length < text.length) { out += text.slice(last, at) + (keep ? close + open : open); last = at + close.length; }
+        return out + text.slice(last);
+      };
       let left = '', right = '';
-      for (const name of formats) if (name !== 'none') { left += `\u001b[${colors[name][0]}m`; right = `\u001b[${colors[name][1]}m` + right; }
-      return left + text + right;
+      for (const name of Array.isArray(format) ? format : [format]) {
+        if (name === 'none') continue;
+        let codes = typeof name === 'string' && colors[name];
+        if (typeof name === 'string' && name[0] === '#') {
+          if (!/^#(?:[\da-f]{3}){1,2}$/i.test(name)) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'format' must be a valid hex color (#RGB or #RRGGBB). Received ${inspect(name)}`);
+          const hex = name.length === 4 ? name.slice(1).replace(/./g, c => c + c) : name.slice(1);
+          codes = [`38;2;${parseInt(hex.slice(0, 2), 16)};${parseInt(hex.slice(2, 4), 16)};${parseInt(hex.slice(4), 16)}`, 39];
+        } else if (!codes) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'format' must be one of: ${Object.getOwnPropertyNames(colors).map(key => `'${key}'`).join(', ')}. Received ${inspect(name)}`);
+        if (skip) continue;
+        const open = `\u001b[${codes[0]}m`, close = `\u001b[${codes[1]}m`;
+        left += open; right = close + right;
+        text = reopen(text, close, open, codes[1] === 22);
+      }
+      return skip ? text : left + text + right;
     },
     aborted: (signal, _resource) => new Promise(resolve => signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve(), { once: true })),
     getCallSites: (frames = 10) => new Error().stack.split('\n').slice(1, 1 + (typeof frames === 'number' ? frames : 10)).map(line => {
       const [, name = '', file = line, row = 0, column = 0] = /^(.*?)@(.*?)(?::(\d+):(\d+))?$/.exec(line) ?? [];
       return { functionName: name, scriptId: '0', scriptName: file, lineNumber: +row, columnNumber: +column, column: +column };
     }),
+    convertProcessSignalToExitCode(signal) {
+      const signals = constants.signals;
+      if (typeof signal !== 'string' || !Object.hasOwn(signals, signal)) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'signalCode' must be one of: ${Object.keys(signals).map(name => `'${name}'`).join(', ')}. Received ${inspect(signal)}`);
+      return 128 + signals[signal];
+    },
+    _exceptionWithHostPort: function exceptionWithHostPort(errno, syscall, address, port, additional) {
+      const target = port > 0 ? `${address}:${port}` : address ? `${address}` : '';
+      const failure = Object.assign(new Error(`${syscall} ${systemError(errno)[0]}${target ? ' ' + target : ''}${additional ? ` - Local (${additional})` : ''}`), { errno, code: systemError(errno)[0], syscall, address });
+      if (port > 0) failure.port = port;
+      Error.captureStackTrace?.(failure, exceptionWithHostPort);
+      return failure;
+    },
     getSystemErrorName: errno => systemError(errno)[0],
     getSystemErrorMessage: errno => systemError(errno)[1],
     getSystemErrorMap: () => new Map(Object.entries(constants.errno).filter(([name]) => messages[name]).map(([name, errno]) => [-errno, [name, messages[name]]])),
@@ -1205,6 +1263,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     notDeepEqual(actual, expected, message) { if (deepEqual(actual, expected, false)) fail(actual, expected, message, 'notDeepEqual', differ('Expected "actual" not to be loosely deep-equal to:', actual, expected)); },
     deepStrictEqual(actual, expected, message) { if (!deepEqual(actual, expected, true)) fail(actual, expected, message, 'deepStrictEqual', differ('Expected values to be strictly deep-equal:', actual, expected)); },
     notDeepStrictEqual(actual, expected, message) { if (deepEqual(actual, expected, true)) fail(actual, expected, message, 'notDeepStrictEqual', differ('Expected "actual" not to be strictly deep-equal to:', actual, expected)); },
+    partialDeepStrictEqual(actual, expected, message) { if (!partialEqual(actual, expected)) fail(actual, expected, message, 'partialDeepStrictEqual', differ('Expected values to be partially and strictly deep-equal:', actual, expected)); },
     match(value, regexp, message) { if (typeof value !== 'string' || !regexp.test(value)) fail(value, regexp, message, 'match', `The input did not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     doesNotMatch(value, regexp, message) { if (typeof value !== 'string' || regexp.test(value)) fail(value, regexp, message, 'doesNotMatch', `The input was expected to not match the regular expression ${regexp}. Input:\n\n${inspect(value)}\n`); },
     throws(fn, expected, message) { if (typeof expected === 'string') { message = expected; expected = undefined; } try { fn(); } catch (error) { matches(error, expected, message, 'throws'); return; } fail(undefined, expected, message, 'throws', `Missing expected exception${expected?.name ? ` (${expected.name})` : ''}.`, false); },

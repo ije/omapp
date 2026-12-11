@@ -1,6 +1,7 @@
 'use strict';
 globalThis.__omappInspect = (() => {
-  const custom = Symbol.for('nodejs.util.inspect.custom');
+  // Kept here: apps may replace Object.keys, and inspect must still work, as in Node.js.
+  const objectKeys = Object.keys, custom = Symbol.for('nodejs.util.inspect.custom');
   const tag = value => Object.prototype.toString.call(value).slice(8, -1);
   const boxed = new Set(['Number', 'String', 'Boolean', 'BigInt', 'Symbol']);
   const meta = { '\b': '\\b', '\t': '\\t', '\n': '\\n', '\f': '\\f', '\r': '\\r', "'": "\\'", '\\': '\\\\' };
@@ -10,7 +11,7 @@ globalThis.__omappInspect = (() => {
     return mark + text.replace(escapes, c => c === "'" && mark !== "'" ? c : meta[c] ?? (c.charCodeAt(0) < 0xd800 ? '\\x' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0') : '\\u' + c.charCodeAt(0).toString(16))) + mark;
   };
   const colors = { __proto__: null, reset: [0, 0], bold: [1, 22], dim: [2, 22], italic: [3, 23], underline: [4, 24], blink: [5, 25], inverse: [7, 27], hidden: [8, 28], strikethrough: [9, 29], doubleunderline: [21, 24], black: [30, 39], red: [31, 39], green: [32, 39], yellow: [33, 39], blue: [34, 39], magenta: [35, 39], cyan: [36, 39], white: [37, 39], bgBlack: [40, 49], bgRed: [41, 49], bgGreen: [42, 49], bgYellow: [43, 49], bgBlue: [44, 49], bgMagenta: [45, 49], bgCyan: [46, 49], bgWhite: [47, 49], framed: [51, 54], overlined: [53, 55], gray: [90, 39], redBright: [91, 39], greenBright: [92, 39], yellowBright: [93, 39], blueBright: [94, 39], magentaBright: [95, 39], cyanBright: [96, 39], whiteBright: [97, 39], bgGray: [100, 49], bgRedBright: [101, 49], bgGreenBright: [102, 49], bgYellowBright: [103, 49], bgBlueBright: [104, 49], bgMagentaBright: [105, 49], bgCyanBright: [106, 49], bgWhiteBright: [107, 49] };
-  for (const [alias, target] of [['grey', 'gray'], ['blackBright', 'gray'], ['bgGrey', 'bgGray'], ['bgBlackBright', 'bgGray'], ['faint', 'dim'], ['crossedout', 'strikethrough'], ['strikeThrough', 'strikethrough'], ['crossedOut', 'strikethrough']]) Object.defineProperty(colors, alias, { get: () => colors[target], set(value) { colors[target] = value; } });
+  for (const [alias, target] of [['grey', 'gray'], ['blackBright', 'gray'], ['bgGrey', 'bgGray'], ['bgBlackBright', 'bgGray'], ['faint', 'dim'], ['crossedout', 'strikethrough'], ['strikeThrough', 'strikethrough'], ['crossedOut', 'strikethrough'], ['conceal', 'hidden'], ['swapColors', 'inverse'], ['swapcolors', 'inverse'], ['doubleUnderline', 'doubleunderline']]) Object.defineProperty(colors, alias, { get: () => colors[target], set(value) { colors[target] = value; } });
   const styles = { __proto__: null, special: 'cyan', number: 'yellow', bigint: 'yellow', boolean: 'yellow', undefined: 'grey', null: 'bold', string: 'green', symbol: 'green', date: 'magenta', regexp: 'red', module: 'underline' };
   const plain = text => text, paint = (text, style) => { const color = colors[styles[style]]; return color ? `\u001b[${color[0]}m${text}\u001b[${color[1]}m` : text; };
   const width = (ctx, text) => ctx.colors ? text.replace(/\u001b\[\d\d?m/g, '').length : text.length;
@@ -44,16 +45,15 @@ globalThis.__omappInspect = (() => {
   };
   const prefix = (constructor, name, fallback, size = '') => {
     if (constructor === null) return name !== '' && fallback !== name ? `[${fallback}${size}: null prototype] [${name}] ` : `[${fallback}${size}: null prototype] `;
-    const position = constructor.indexOf(name), end = position + name.length;
-    return `${constructor}${size} ` + (name !== '' && (position === -1 || (end !== constructor.length && constructor[end] === constructor[end].toLowerCase())) ? `[${name}] ` : '');
+    return `${constructor}${size} ` + (name !== '' && constructor !== name ? `[${name}] ` : '');
   };
-  const keysOf = (value, hidden) => [...(hidden ? Object.getOwnPropertyNames(value) : Object.keys(value)), ...Object.getOwnPropertySymbols(value).filter(symbol => hidden || Object.prototype.propertyIsEnumerable.call(value, symbol))];
+  const keysOf = (value, hidden) => [...(hidden ? Object.getOwnPropertyNames(value) : objectKeys(value)), ...Object.getOwnPropertySymbols(value).filter(symbol => hidden || Object.prototype.propertyIsEnumerable.call(value, symbol))];
   // Check tags or prototypes first: a failed brand check throws and costs about 1 µs.
   const indexKey = /^(?:0|[1-9]\d*)$/, is = (method, value) => { try { method.call(value); return true; } catch { return false; } };
   const like = (kind, type, name, method, value) => (kind === name || value instanceof type) && is(method, value);
   const setSize = Object.getOwnPropertyDescriptor(Set.prototype, 'size').get, mapSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, source = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source').get;
   const extra = (ctx, value, depth, key, typed) => { ctx.indentationLvl += 2; const text = format(ctx, value[key], depth, typed); ctx.indentationLvl -= 2; return `${ctx.stylize(`[${key}]`, 'string')}: ${text}`; };
-  const property = (ctx, value, depth, key, array) => {
+  const property = (ctx, value, depth, key, array, receiver = value) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key) ?? { value: value[key], enumerable: true };
     let text, gap = ' ';
     if (descriptor.value !== undefined) {
@@ -66,7 +66,7 @@ globalThis.__omappInspect = (() => {
       const label = descriptor.set ? 'Getter/Setter' : 'Getter';
       if (ctx.getters && (ctx.getters === true || (ctx.getters === 'get' && !descriptor.set) || (ctx.getters === 'set' && descriptor.set))) {
         ctx.indentationLvl += 2;
-        try { const result = descriptor.get.call(value); text = result !== null && typeof result === 'object' ? `${ctx.stylize(`[${label}]`, 'special')} ${format(ctx, result, depth)}` : `${ctx.stylize(`[${label}:`, 'special')} ${result === null ? ctx.stylize('null', 'null') : primitive(ctx, result)}${ctx.stylize(']', 'special')}`; }
+        try { const result = descriptor.get.call(receiver); text = result !== null && typeof result === 'object' ? `${ctx.stylize(`[${label}]`, 'special')} ${format(ctx, result, depth)}` : `${ctx.stylize(`[${label}:`, 'special')} ${result === null ? ctx.stylize('null', 'null') : primitive(ctx, result)}${ctx.stylize(']', 'special')}`; }
         catch (error) { text = `${ctx.stylize(`[${label}:`, 'special')} <Inspection threw (${format(ctx, error, depth)})>${ctx.stylize(']', 'special')}`; }
         ctx.indentationLvl -= 2;
       } else text = ctx.stylize(`[${label}]`, 'special');
@@ -75,6 +75,29 @@ globalThis.__omappInspect = (() => {
     let name = typeof key === 'symbol' ? ctx.stylize(String(key).replace(escapes, c => meta[c] ?? '\\x' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')), 'symbol') : /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(key) ? (key === '__proto__' ? "['__proto__']" : key) : ctx.stylize(quote(key), 'string');
     if (descriptor.enumerable === false) name = `[${name}]`;
     return `${name}:${gap}${text}`;
+  };
+  // With showHidden, Node.js also shows the accessors and fields of up to 3 prototypes that are not built in.
+  const builtIn = constructor => typeof constructor === 'function' && globalThis[constructor.name] === constructor;
+  const protoProperties = (ctx, value, depth, output) => {
+    let object = value;
+    for (; object; object = Object.getPrototypeOf(object)) {
+      const constructor = Object.getOwnPropertyDescriptor(object, 'constructor')?.value;
+      if (typeof constructor === 'function' && constructor.name !== '' && value instanceof constructor) break;
+    }
+    if (!object || (object === Object.getPrototypeOf(value) && builtIn(object.constructor))) return;
+    const seen = new Set();
+    object = value;
+    for (let level = 0; level < 3; level++) {
+      object = Object.getPrototypeOf(object);
+      if (object === null || builtIn(Object.getOwnPropertyDescriptor(object, 'constructor')?.value)) return;
+      const keys = Reflect.ownKeys(object);
+      for (const key of keys) {
+        if (key === 'constructor' || Object.hasOwn(value, key) || seen.has(key) || typeof Object.getOwnPropertyDescriptor(object, key).value === 'function') continue;
+        const text = property(ctx, object, depth, key, 0, value);
+        output.push(ctx.colors ? `\u001b[2m${text}\u001b[22m` : text);
+      }
+      for (const key of keys) seen.add(key);
+    }
   };
   const group = (ctx, output, value) => {
     let total = 0, max = 0, length = output.length;
@@ -174,7 +197,7 @@ globalThis.__omappInspect = (() => {
       let method;
       try { method = value[custom]; } catch {}
       if (typeof method === 'function' && method !== inspect && Object.getOwnPropertyDescriptor(value, 'constructor')?.value?.prototype !== value) {
-        const result = method.call(value, ctx.depth === null ? null : ctx.depth - depth, { stylize: ctx.stylize, ...Object.fromEntries(Object.keys(defaults).map(key => [key, ctx[key]])), ...ctx.userOptions }, inspect);
+        const result = method.call(value, ctx.depth === null ? null : ctx.depth - depth, { stylize: ctx.stylize, ...Object.fromEntries(objectKeys(defaults).map(key => [key, ctx[key]])), ...ctx.userOptions }, inspect);
         if (result !== value) return typeof result !== 'string' ? format(ctx, result, depth) : result.replaceAll('\n', `\n${' '.repeat(ctx.indentationLvl)}`);
       }
     }
@@ -187,7 +210,7 @@ globalThis.__omappInspect = (() => {
   };
   const raw = (ctx, value, depth, typed) => {
     const constructor = constructorOf(value), kind = tag(value);
-    let name = '', keys, base = '', braces = ['{', '}'], formatter = () => [], array = false, extras;
+    let name = '', keys, base = '', braces = ['{', '}'], formatter = () => [], array = false, extras, href;
     try { name = value[Symbol.toStringTag]; } catch {}
     if (typeof name !== 'string' || (name !== '' && (ctx.showHidden ? Object.hasOwn : (object, key) => Object.prototype.propertyIsEnumerable.call(object, key))(value, Symbol.toStringTag))) name = '';
     if (Array.isArray(value)) {
@@ -200,7 +223,7 @@ globalThis.__omappInspect = (() => {
         let i = 0;
         for (; i < length && Object.hasOwn(value, i); i++) output.push(property(ctx, value, depth, i, 1));
         if (i === length) { if (value.length > length) output.push(more(value.length - length)); return output; }
-        const names = Object.keys(value);
+        const names = objectKeys(value);
         let next = i;
         for (; i < names.length && output.length < length; i++) {
           const key = names[i];
@@ -277,6 +300,9 @@ globalThis.__omappInspect = (() => {
         if (kind === 'String') keys.splice(0, value.length);
         base = `[${kind}${kind !== constructor ? (constructor === null ? ' (null prototype)' : ` (${constructor})`) : ''}: ${primitive({ ...ctx, stylize: plain }, inner)}]${name !== '' && name !== constructor ? ` [${name}]` : ''}`;
         if (!keys.length) return ctx.stylize === plain ? base : ctx.stylize(base, kind.toLowerCase());
+      } else if (typeof URL === 'function' && value instanceof URL && typeof (href = (() => { try { return value.href; } catch {} })()) === 'string') {
+        base = href;
+        if (!keys.length) return base;
       } else {
         const start = prefix(constructor, name, constructor === null ? (kind === name ? 'Object' : kind) : '');
         if (!keys.length) return `${start}{}`;
@@ -296,6 +322,7 @@ globalThis.__omappInspect = (() => {
       output = formatter();
       for (const key of extras ?? []) { let text; try { text = extra(ctx, value, depth, key, typed); } catch { text = extra(ctx, { [key]: value.buffer[key] }, depth, key); } output.push(text); }
       for (const key of keys) output.push(property(ctx, value, depth, key, array ? 2 : 0));
+      if (ctx.showHidden) protoProperties(ctx, value, depth, output);
     } catch (error) {
       if (!(error instanceof RangeError) || !/call stack/i.test(error.message)) throw error;
       ctx.seen.pop(); ctx.indentationLvl = level;
@@ -309,12 +336,15 @@ globalThis.__omappInspect = (() => {
       if (!array) output.sort(compare);
       else if (keys.length > 1) output.splice(output.length - keys.length, keys.length, ...output.slice(output.length - keys.length).sort(compare));
     }
-    return reduce(ctx, output, base, braces, array, depth, value);
+    const text = reduce(ctx, output, base, braces, array, depth, value);
+    // As in Node.js, a level that grows past 128 MB of text stops the walk deeper, so huge graphs end.
+    if ((ctx.budget[ctx.indentationLvl] = (ctx.budget[ctx.indentationLvl] ?? 0) + text.length) > 2 ** 27) ctx.depth = -1;
+    return text;
   };
   const inspect = (value, options) => {
-    const ctx = { ...inspect.defaultOptions, indentationLvl: 0, seen: [], currentDepth: 0, stylize: plain };
+    const ctx = { ...inspect.defaultOptions, indentationLvl: 0, seen: [], currentDepth: 0, stylize: plain, budget: {} };
     if (typeof options === 'boolean') ctx.showHidden = options;
-    else if (options) for (const key of Object.keys(options)) { if (Object.hasOwn(inspect.defaultOptions, key) || key === 'stylize') ctx[key] = options[key]; else ctx.userOptions ??= options; }
+    else if (options) for (const key of objectKeys(options)) { if (Object.hasOwn(inspect.defaultOptions, key) || key === 'stylize') ctx[key] = options[key]; else ctx.userOptions ??= options; }
     if (ctx.colors && !options?.stylize) ctx.stylize = paint;
     if (ctx.maxArrayLength === null) ctx.maxArrayLength = Infinity;
     if (ctx.maxStringLength === null) ctx.maxStringLength = Infinity;
@@ -330,16 +360,17 @@ globalThis.__omappInspect = (() => {
     const show = value => typeof value === 'string' ? value : inspect(value, options);
     if (typeof args[0] !== 'string') return args.map(show).join(' ');
     let index = 1;
+    const numbers = { stylize: plain, numericSeparator: options?.numericSeparator ?? defaults.numericSeparator };
     let text = args[0].replace(/%([sdifjoOc%])/g, (match, type) => {
       if (type === '%') return '%';
       if (index >= args.length) return match;
       const value = args[index++];
       switch (type) {
-        case 's': return typeof value === 'bigint' ? value + 'n' : value !== null && typeof value === 'object' && (typeof value.toString !== 'function' || builtin.has(value.toString)) ? inspect(value, { ...options, depth: 0 }) : typeof value === 'symbol' ? String(value) : Object.is(value, -0) ? '-0' : String(value);
-        case 'd': return typeof value === 'bigint' ? value + 'n' : typeof value === 'symbol' ? 'NaN' : String(Number(value));
-        case 'i': return typeof value === 'bigint' ? value + 'n' : typeof value === 'symbol' ? 'NaN' : String(parseInt(value));
-        case 'f': return typeof value === 'symbol' ? 'NaN' : String(parseFloat(value));
-        case 'j': try { return JSON.stringify(value); } catch { return '[Circular]'; }
+        case 's': return typeof value === 'bigint' || typeof value === 'number' ? primitive(numbers, value) : value !== null && typeof value === 'object' && (typeof value[Symbol.toPrimitive] !== 'function' || value[Symbol.toPrimitive] === Date.prototype[Symbol.toPrimitive]) && (typeof value.toString !== 'function' || builtin.has(value.toString)) ? inspect(value, { ...options, depth: 0 }) : String(value);
+        case 'd': return typeof value === 'symbol' ? 'NaN' : primitive(numbers, typeof value === 'bigint' ? value : Number(value));
+        case 'i': return typeof value === 'symbol' ? 'NaN' : primitive(numbers, typeof value === 'bigint' ? value : parseInt(value));
+        case 'f': return typeof value === 'symbol' ? 'NaN' : number(numbers, parseFloat(value));
+        case 'j': try { return JSON.stringify(value); } catch (error) { if (error instanceof TypeError && /cycl|circular/i.test(error.message)) return '[Circular]'; throw error; }
         case 'o': return inspect(value, { ...options, showHidden: true, depth: 4 });
         case 'O': return inspect(value, options);
         default: return '';
@@ -348,16 +379,18 @@ globalThis.__omappInspect = (() => {
     for (; index < args.length; index++) text += ' ' + show(args[index]);
     return text;
   };
+  // The brand and value of a boxed primitive. Its tag and prototype can lie.
+  const unbox = value => { for (const name of boxed) try { return [name, globalThis[name].prototype.valueOf.call(value)]; } catch {} };
   const deepEqual = (a, b, strict, memo) => {
     if (strict ? Object.is(a, b) : a == b || (a !== a && b !== b)) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-    if (strict && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+    if (strict === true && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
     const kind = tag(a);
     if (kind !== tag(b) || Array.isArray(a) !== Array.isArray(b)) return false;
     if (kind === 'Date' && a.getTime() !== b.getTime()) return false;
     if (kind === 'RegExp' && (String(a) !== String(b) || a.lastIndex !== b.lastIndex)) return false;
     if (a instanceof Error && (a.message !== b.message || a.name !== b.name)) return false;
-    if (boxed.has(kind) && !Object.is(a.valueOf(), b.valueOf())) return false;
+    if (boxed.has(kind)) { const x = unbox(a), y = unbox(b); if (x?.[0] !== y?.[0] || !Object.is(x?.[1], y?.[1])) return false; }
     if (ArrayBuffer.isView(a) || kind === 'ArrayBuffer') {
       if (a.byteLength !== b.byteLength) return false;
       if (!strict && (kind === 'Float32Array' || kind === 'Float64Array')) { for (let i = 0; i < a.length; i++) if (a[i] != b[i]) return false; }
@@ -365,7 +398,10 @@ globalThis.__omappInspect = (() => {
         const x = new Uint8Array(a.buffer ?? a, a.byteOffset ?? 0, a.byteLength), y = new Uint8Array(b.buffer ?? b, b.byteOffset ?? 0, b.byteLength);
         for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
       }
-      return true;
+      if (!strict) return true;
+      // Index keys were compared as bytes. Only the symbol keys are left, as a walk of all keys would cost O(length).
+      const symbols = value => Object.getOwnPropertySymbols(value).filter(symbol => Object.prototype.propertyIsEnumerable.call(value, symbol)), left = symbols(a);
+      return left.length === symbols(b).length && left.every(symbol => Object.prototype.propertyIsEnumerable.call(b, symbol) && deepEqual(a[symbol], b[symbol], strict, memo));
     }
     memo ??= new Map();
     const outer = memo.get(a);
@@ -385,7 +421,7 @@ globalThis.__omappInspect = (() => {
         if (a.size !== b.size) return false;
         for (const v of a) if (!b.has(v) && (typeof v !== 'object' || v === null || !find(b, other => deepEqual(v, other, strict, memo)))) return false;
       }
-      const keys = value => strict ? [...Object.keys(value), ...Object.getOwnPropertySymbols(value).filter(symbol => Object.prototype.propertyIsEnumerable.call(value, symbol))] : Object.keys(value);
+      const keys = value => strict ? [...objectKeys(value), ...Object.getOwnPropertySymbols(value).filter(symbol => Object.prototype.propertyIsEnumerable.call(value, symbol))] : objectKeys(value);
       const left = keys(a), right = keys(b);
       if (left.length !== right.length) return false;
       for (const name of left) if (!Object.prototype.propertyIsEnumerable.call(b, name) || !deepEqual(a[name], b[name], strict, memo)) return false;
