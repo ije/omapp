@@ -245,7 +245,6 @@ dom/nodes/Element-setAttributeNodeNS.html 1/3
 dom/nodes/Element-tagName-adopt.html 0/1
 dom/nodes/Element-tagName.html 5/6
 dom/nodes/Element-webkitMatchesSelector.html 0/1 error
-dom/nodes/MutationObserver-childList.html 39/40 error
 dom/nodes/MutationObserver-cross-realm-callback-report-exception.html 0/0 error
 dom/nodes/MutationObserver-document.html 1/4
 dom/nodes/MutationObserver-transient-registered-observers.window.js 15/17
@@ -388,7 +387,6 @@ dom/ranges/Range-extractContents-around-shadow.tentative.html 4/7
 dom/ranges/Range-extractContents-dynamic-end.html 0/1
 dom/ranges/Range-extractContents.html 0/0 error
 dom/ranges/Range-insertNode.html 0/0 error
-dom/ranges/Range-mutations-replaceChild.html 50/60
 dom/ranges/Range-surroundContents.html 0/0 error
 dom/ranges/StaticRange-constructor.html 16/17
 dom/ranges/tentative/OpaqueRange-auto-disconnect.html 0/17

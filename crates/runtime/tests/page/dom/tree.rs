@@ -1104,3 +1104,19 @@ fn dataset_is_a_dom_string_map_like_chrome() {
         "#,
   );
 }
+
+#[test]
+fn replace_child_with_itself_removes_and_inserts_it_like_chrome() {
+  checked_page(
+    "<html><body><div id=d><p>a</p><p>b</p></div></body></html>",
+    r#"
+        const d = document.getElementById('d'), p = d.firstChild, range = new Range(), records = [];
+        range.setStart(d, 1);
+        const observer = new MutationObserver(list => records.push(...list));
+        observer.observe(d, { childList: true });
+        check('returns the node', () => d.replaceChild(p, p) === p && d.firstChild === p);
+        check('range', () => range.startContainer === d && range.startOffset === 0);
+        check('records', () => observer.takeRecords().map(r => r.addedNodes.length + ':' + r.removedNodes.length).join() === '0:1,1:0');
+        "#,
+  );
+}

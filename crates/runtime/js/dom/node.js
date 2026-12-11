@@ -325,7 +325,13 @@ class Node {
   replaceChild(child, old) {
     if (!(child instanceof Node) || !(old instanceof Node)) throw new TypeError('Expected a Node');
     checkInsert(this, child, old._m, true);
-    if (child === old) return old;
+    // As in Chrome, a node that replaces itself leaves and comes back, with a record for each step.
+    if (child === old) {
+      const next = old.nextSibling;
+      this.removeChild(old);
+      this.insertBefore(old, next);
+      return old;
+    }
     let next = old.nextSibling,
       previousSibling = old.previousSibling;
     if (next === child) next = child.nextSibling;
