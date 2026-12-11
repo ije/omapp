@@ -318,7 +318,7 @@
       session.dispatchEvent(Object.assign(new Event(terminalEvents[kind] ?? kind), kind === 'exit' ? { exitCode: values[0], signal: values[1] } : kind === 'data' ? { data: values[0] } : kind === 'copy' ? { text: values[0] } : kind === 'link' ? { url: values[0] } : kind === 'error' ? { message: values[0] } : null));
     });
   };
-  const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
+  const hooks = { __proto__: null, session: sessionId, adopt, codec: workers.codec, native, context: currentContext, inContext }, bridge = globalThis.__omappBridge(call, role, globalThis.__omappEvents?.EventEmitter, hooks);
   delete globalThis.__omappBridge;
   internal.__omappSyncBridge();
   internal.__omappPending = () => modulesPending > 0 || moduleErrors.length > 0 || (children?.pending() ?? false) || (node?.poll.pending() ?? false) || (pty?.poll.pending() ?? false) || bridge.poll.pending() || workers.pending() || (net?.pending() ?? false);

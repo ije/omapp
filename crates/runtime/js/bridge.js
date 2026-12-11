@@ -14,7 +14,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       const session=hooks.session?.(value);
       if(session!==undefined){if(target==='main')uncloneable();return['terminal',session];}
       if(strict)return;
-      if(typeof value==='function'){let ids=functionIds.get(value);if(!ids){ids=new Map();functionIds.set(value,ids);}let id=ids.get(target),entry=functions.get(id);if(!entry){id=random();functions.set(id,entry={action:value,recipient:target,persistent,count:0});ids.set(target,id);}else if(persistent)entry.persistent=true;entry.count++;return['function',id];}
+      if(typeof value==='function'){let ids=functionIds.get(value);if(!ids){ids=new Map();functionIds.set(value,ids);}let id=ids.get(target),entry=functions.get(id);if(!entry){id=random();functions.set(id,entry={action:value,recipient:target,persistent,count:0,context:hooks.context?.()});ids.set(target,id);}else if(persistent)entry.persistent=true;entry.count++;return['function',id];}
       if(value instanceof Promise)return['promise',capability(settle=>{value.then(v=>settle(true,v),e=>settle(false,e));},target,!persistent)];
     };
     let text;
@@ -132,7 +132,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
       const capability=functions.get(extra);
       if(!capability||capability.recipient!==sender)throw new Error('Bridge callback is unavailable to this context');
       if(capability.once)functions.delete(extra);
-      try{return['value',...encode(capability.action(...value()),sender,false)];}catch(error){return['thrown',...encode(error,sender,false)];}
+      try{return['value',...encode(hooks.inContext?hooks.inContext(capability.context,capability.action,undefined,value()):capability.action(...value()),sender,false)];}catch(error){return['thrown',...encode(error,sender,false)];}
     }
     if(kind!=='invoke'||role!=='main')throw new Error('Unknown bridge message');
     enqueue(()=>{const result=invoke(sender,id,extra,value);if(result[0]!=='pending')reply(sender,id,result);});

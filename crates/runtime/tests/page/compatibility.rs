@@ -393,6 +393,14 @@ fn async_local_storage_keeps_the_store_like_node() {
           const wait=()=>io.length===4?resolve():setTimeout(wait,5);wait();
         });
         assert.strictEqual(io.sort().join(' '),'connection=4 data=5 exec=3 fs=1');
+        const dns=require('dns'),late=[];
+        await new Promise(resolve=>{
+          als.run(6,()=>dns.lookup('localhost',()=>late.push('lookup='+als.getStore())));
+          als.run(7,()=>dns.lookupService('127.0.0.1',22,()=>late.push('service='+als.getStore())));
+          if(process.platform!=='win32')als.run(8,()=>__omapp.pty.spawn('/bin/sh',['-c','printf x']).onExit(()=>late.push('pty='+als.getStore())));
+          const wait=()=>late.length===(process.platform==='win32'?2:3)?resolve():setTimeout(wait,5);wait();
+        });
+        assert.strictEqual(late.sort().join(' '),process.platform==='win32'?'lookup=6 service=7':'lookup=6 pty=8 service=7');
     "##,
   );
 }
@@ -499,6 +507,11 @@ fn bridge_preload_calls_main_and_publishes_events() {
   }
   assert_eq!(page.eval("result", "test").unwrap(), "7");
   assert_eq!(page.eval("bytes", "test").unwrap(), "Float32Array:3,-4,0.5");
+  // A bridge function runs in the async context in which it was exposed, as event listeners do.
+  preload
+    .eval("const als=new __omapp.async_hooks.AsyncLocalStorage();als.run(5,()=>__omapp.contextBridge.exposeInMainWorld('stored',{get:()=>String(als.getStore())}));", "test")
+    .unwrap();
+  assert_eq!(page.eval("stored.get()", "test").unwrap(), "5");
   page.eval("globalThis.observed=[];globalThis.unsubscribe=desktop.subscribe(value=>observed.push(value));if(typeof unsubscribe!=='function')throw Error('unsubscribe must be synchronous');", "test").unwrap();
   main
     .eval("preload.reply('change',{value:42});", "test")
