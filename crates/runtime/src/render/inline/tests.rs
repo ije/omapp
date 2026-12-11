@@ -464,3 +464,21 @@ fn pseudo_elements_of_inline_boxes_are_runs_boxes_and_atoms_of_the_text() {
   let (a, atom) = (element(&doc, ".i"), inline.atoms[0]);
   assert_eq!((atom.node, atom.pseudo, atom.at), (a, 2, 13));
 }
+
+#[test]
+fn cached_line_heights_follow_the_style_and_the_zoom() {
+  let mut style = crate::css::properties::Style::default();
+  style.insert(crate::css::properties::Prop::LINE_HEIGHT, "10px");
+  let style = Rc::new(style);
+  for zoom in [1., 2., 1.] {
+    assert_eq!(lines(&style, zoom), line_height(&style, zoom));
+  }
+  // A new style at a freed address must not take the old value.
+  drop(style);
+  for value in ["12px", "14px"] {
+    let mut style = crate::css::properties::Style::default();
+    style.insert(crate::css::properties::Prop::LINE_HEIGHT, value);
+    let style = Rc::new(style);
+    assert_eq!(lines(&style, 1.), line_height(&style, 1.));
+  }
+}
