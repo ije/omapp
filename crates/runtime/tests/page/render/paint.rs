@@ -2548,6 +2548,36 @@ fn clip_paths_clip_hit_tests_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn url_clip_paths_clip_hit_tests_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const hits = await run(`[[5, 5], [50, 50], [15, 50], [120, 50], [160, 50], [195, 50]]
+        .map(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit.id || hit.tagName; }).join()`);
+      // Chrome's hits: a `<clipPath>` in user space, and one in the bounding box with a width from a rule.
+      if (hits !== 'BODY,k,k,BODY,o,o') fail(hits);
+      // Chrome's colors, also of a clip path with a mask.
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const out = [];
+      for (const [x, y] of [[5, 5], [15, 50], [120, 50], [160, 50], [205, 5], [250, 50]]) {
+        const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+        out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 230 ? 'f' : value < 60 ? '0' : 'c').join(''));
+      }
+      if (out.join() !== 'fff,ccc,fff,ccc,fff,f00') fail('colors: ' + out.join());
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex'><style>div{width:100px;height:100px;background:#ccc} #o rect{width:.5px}</style>\
+       <svg width=0 height=0 style='position:absolute'><clipPath id=c><circle cx=50 cy=50 r=40 /></clipPath>\
+       <clipPath id=o clipPathUnits=objectBoundingBox><rect x=.5 width=1 height=1 /></clipPath></svg>\
+       <div id=u style='clip-path:url(#c)'><div id=k></div></div><div id=o style='clip-path:url(#o)'></div>\
+       <div style='clip-path:url(#c);mask:linear-gradient(#000,#000);background:red'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn svg_color_matrices_work_in_linear_rgb_like_chrome() {
   run_hidden(
     r#"

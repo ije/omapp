@@ -72,6 +72,8 @@ pub(crate) fn hit_test(
   mode: Hit,
 ) -> Vec<usize> {
   let mut nearest = Vec::new();
+  // Built only when a `url()` clip path needs it.
+  let ids = crate::render::effects::Ids::default();
   // Like Chrome, a box at the height of the point comes first, then the boxes below it, then the boxes above it.
   // Then the vertical and the horizontal distance of the point to the box.
   let gap = |[left, top, width, height]: [f32; 4]| {
@@ -321,18 +323,19 @@ pub(crate) fn hit_test(
           .any(|&prop| style.contains(prop));
       // A point outside the bounds is outside a clip on both axes.
       let far = clips && out && axes == [true; 2] && !margin;
-      let clip_path = (!node.tag.starts_with('#'))
+      let clip_value = (!node.tag.starts_with('#'))
         .then(|| {
           style
             .get(Prop::CLIP_PATH)
             .or(style.get(Prop::WEBKIT_CLIP_PATH))
         })
-        .flatten()
-        .and_then(css::value::shape::Shaped::parse);
+        .flatten();
+      let clip_url = clip_value.filter(|value| value.starts_with("url("));
+      let clip_path = clip_value.and_then(css::value::shape::Shaped::parse);
       path.push((id, clip, None, ring, None));
       // The size of a transformed box and the point in it.
       let local = (!far
-        && (clips || !out || clip_path.is_some())
+        && (clips || !out || clip_path.is_some() || clip_url.is_some())
         && state.geometry.mirror.is_transformed(id)
         && !state.geometry.text_transforms.contains_key(&id)
         && !node.tag.starts_with('#'))
@@ -357,47 +360,65 @@ pub(crate) fn hit_test(
         })
         .resolve(rect.size),
       };
-      // Like Chrome, a point outside the shape of a `clip-path` misses the box and the boxes in it. A `url()` clip
-      // path is not tested.
-      let cut = clip_path.is_some_and(|clip_path| {
-        use css::value::shape;
+      // Like Chrome, a point outside the shape of a `clip-path` misses the box and the boxes in it.
+      let cut_url = || {
         let (size, [x, y]) = local.unwrap_or(([width, height], [x - left, y - top]));
         let units = &computed.lengths[id];
-        let reference = clip_path.reference;
-        let [top, right, bottom, left] =
-          crate::render::effects::clip::insets(reference, style, units, size);
-        let inner = [
-          (size[0] - left - right).max(0.),
-          (size[1] - top - bottom).max(0.),
-        ];
-        let outline = match &clip_path.shape {
-          Some(shape) => shape.outline(units, inner, None),
-          None => Some(shape::rounded(
-            [0., 0., inner[0], inner[1]],
-            crate::render::effects::clip::edge_radii(reference, style, units, size),
-          )),
-        };
-        let Some(outline) = outline else {
+        let clip = clip_url.and_then(|value| {
+          crate::render::effects::clip::clip(value, style, units, size, doc, Some(computed), &ids)
+        });
+        let Some(crate::render::effects::clip::Clip::Shape(shape, _)) = clip else {
           return false;
         };
-        let [x, y] = [x - left, y - top];
-        let points = shape::Track::new(&outline).points();
-        let mut winding = 0;
-        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
-          if (a[1] <= y) != (b[1] <= y) {
-            let cross = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
-            winding += if b[1] > a[1] {
-              i32::from(cross > 0.)
-            } else {
-              -i32::from(cross < 0.)
-            };
+        let [x, y] = [x - 0.5, y - 0.5];
+        let source = format!(
+          "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\" viewBox=\"{x} {y} 1 1\">{shape}</svg>"
+        );
+        let svg = crate::render::raster::svg::svg_tree(&source, &Default::default());
+        svg
+          .and_then(|tree| crate::render::raster::svg::svg_pixels(&tree, 1, 1, None))
+          .is_ok_and(|pixels| pixels.pixel(0, 0).is_none_or(|pixel| pixel.alpha() < 128))
+      };
+      let cut = clip_url.is_some() && cut_url()
+        || clip_path.is_some_and(|clip_path| {
+          use css::value::shape;
+          let (size, [x, y]) = local.unwrap_or(([width, height], [x - left, y - top]));
+          let units = &computed.lengths[id];
+          let reference = clip_path.reference;
+          let [top, right, bottom, left] =
+            crate::render::effects::clip::insets(reference, style, units, size);
+          let inner = [
+            (size[0] - left - right).max(0.),
+            (size[1] - top - bottom).max(0.),
+          ];
+          let outline = match &clip_path.shape {
+            Some(shape) => shape.outline(units, inner, None),
+            None => Some(shape::rounded(
+              [0., 0., inner[0], inner[1]],
+              crate::render::effects::clip::edge_radii(reference, style, units, size),
+            )),
+          };
+          let Some(outline) = outline else {
+            return false;
+          };
+          let [x, y] = [x - left, y - top];
+          let points = shape::Track::new(&outline).points();
+          let mut winding = 0;
+          for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            if (a[1] <= y) != (b[1] <= y) {
+              let cross = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+              winding += if b[1] > a[1] {
+                i32::from(cross > 0.)
+              } else {
+                -i32::from(cross < 0.)
+              };
+            }
           }
-        }
-        match clip_path.shape.as_ref().is_some_and(|shape| shape.even()) {
-          true => winding % 2 == 0,
-          false => winding == 0,
-        }
-      });
+          match clip_path.shape.as_ref().is_some_and(|shape| shape.even()) {
+            true => winding % 2 == 0,
+            false => winding == 0,
+          }
+        });
       let selectable = !style
         .get(Prop::POINTER_EVENTS)
         .is_some_and(|value| value == "none")

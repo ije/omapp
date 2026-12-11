@@ -61,7 +61,7 @@ pub(crate) fn mask(
                     .iter()
                     .copied()
                     .find(|&node| doc.nodes[node].tag == "mask")?;
-                Some(crate::render::element::svg::computed_svg(doc, styles.as_deref(), ids, node, true))
+                Some(crate::render::element::svg::computed_svg(doc, styles.as_deref(), ids, node))
             })
             .collect();
         let mut text = String::new();
@@ -146,7 +146,7 @@ pub(crate) fn mask(
                 }
                 let source = match (&shapes, layers) {
                     (Some(shape), Some(layers)) => format!(
-                        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><defs><clipPath id=\"omapp-clip\">{shape}</clipPath></defs><g clip-path=\"url(#omapp-clip)\">{layers}</g></svg>"
+                        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><defs><mask id=\"omapp-clip\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\">{shape}</mask></defs><g mask=\"url(#omapp-clip)\">{layers}</g></svg>"
                     ),
                     (Some(shape), None) => format!(
                         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">{shape}</svg>"

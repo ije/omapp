@@ -79,19 +79,13 @@ pub(crate) fn clip(
         .iter()
         .copied()
         .find(|&node| doc.nodes[node].tag.eq_ignore_ascii_case("clipPath"))?;
-      let object = doc.nodes[clip]
-        .attrs
-        .get("clipPathUnits")
-        .is_some_and(|value| value == "objectBoundingBox");
-      let shapes = crate::render::element::svg::computed_svg(doc, styles, ids, clip, false);
-      Some(Clip::Shape(
-        if object {
-          format!("<g transform=\"scale({width} {height})\">{shapes}</g>")
-        } else {
-          shapes
-        },
-        None,
-      ))
+      // The clip path draws black where it covers the border box, which is its object bounding box.
+      let shapes = format!(
+        "{}<rect width=\"{width}\" height=\"{height}\" clip-path=\"url(#{})\"/>",
+        crate::render::element::svg::computed_svg(doc, styles, ids, clip),
+        crate::dom::escape(id)
+      );
+      Some(Clip::Shape(shapes, None))
     }
     _ => None,
   }
