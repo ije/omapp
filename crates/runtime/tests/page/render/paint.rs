@@ -632,6 +632,52 @@ fn emphasis_marks_draw_over_letters_and_grow_the_line_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn emphasis_marks_grow_lines_only_on_their_side_like_chrome() {
+  // Marks reach half the font size beyond the em box. A line with a negative leading grows only on the side of its
+  // marks, and its other side stays the line height. Chrome's heights; each block has a border so that no block
+  // borrows room from the one before it.
+  let cases = [
+    ("16px/20px Helvetica", "over", 27.),
+    ("16px/20px Helvetica", "under", 26.),
+    ("16px Helvetica", "over", 26.),
+    ("16px Helvetica", "under", 25.),
+    ("30px/30px Helvetica", "over", 45.),
+    ("40px/20px Helvetica", "over", 49.),
+    ("40px/20px Helvetica", "under", 52.),
+    ("40px/20px Arial", "over", 48.),
+    ("40px/20px Georgia", "over", 48.),
+    ("16px/16px Arial", "over", 24.),
+    ("12px/1.5 Georgia", "under", 22.),
+  ];
+  let page = cases
+    .iter()
+    .map(|(font, side, _)| {
+      format!("<section style='border-top:1px solid'><div style='font:{font};text-emphasis:dot;text-emphasis-position:{side} right'>Ab</div></section>")
+    })
+    .collect::<String>();
+  let text = run_hidden(
+    r#"
+        await load('page.html');
+        await win.webContents.capturePage();
+        console.log('HEIGHTS ' + await win.webContents.executeJavaScript(`[...document.querySelectorAll('section>div')].map(e => e.getBoundingClientRect().height).join(',')`));
+        "#,
+    &[(
+      "page.html",
+      &format!("<body style='margin:0'>{page}</body>"),
+    )],
+  );
+  let heights: Vec<f32> = (text.lines().find_map(|line| line.strip_prefix("HEIGHTS ")))
+    .unwrap_or_else(|| panic!("{text}"))
+    .split(',')
+    .map(|value| value.parse().unwrap())
+    .collect();
+  for ((font, side, want), got) in cases.iter().zip(heights) {
+    assert_eq!(got, *want, "{font} {side}\n{text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn focus_rings_paint_like_chrome() {
   run_hidden(
     r#"

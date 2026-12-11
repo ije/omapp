@@ -79,7 +79,8 @@ impl<'a> RowMetrics<'a> {
     } = self;
     let (scale, root, marked) = (*scale, *root, *marked);
     let mut bounds = root;
-    let mut marks = [0f32; 4];
+    // Like Chrome, a side without marks takes no room beyond the line.
+    let mut marks = [f32::MIN, f32::MIN, 0., 0.];
     let mut edge = [0f32; 2];
     let mut tallest = 0;
     let mut last = None;
