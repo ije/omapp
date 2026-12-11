@@ -386,6 +386,7 @@ pub(crate) fn element(
     let below = |read: &Read| usize::from(read.reader) > depth;
     let mut log = build.reads.borrow_mut();
     let mut end = mark;
+    renderer::count!(ReadScans, log.len() - mark);
     SEEN.with_borrow_mut(|seen| {
       seen.clear();
       for at in mark..log.len() {

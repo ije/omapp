@@ -101,6 +101,7 @@ named!(
     ShareTries,
     ShareHits,
     PlanMisses,
+    ReadScans,
   ]
 );
 

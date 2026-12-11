@@ -421,7 +421,6 @@ impl Cx<'_> {
       .texts
       .entry(id)
       .or_insert_with(|| {
-        renderer::count!(InlineTexts);
         crate::render::inline::inline_text(doc, styles, id, &[], &[], [true; 2]).map(Rc::new)
       })
       .clone()
