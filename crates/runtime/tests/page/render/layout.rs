@@ -4529,7 +4529,7 @@ fn animations_follow_first_frames_seeks_shorthands_and_shadow_trees() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
-fn move_before_keeps_running_transitions_and_animations() {
+fn move_before_keeps_and_insert_before_restarts_transitions_and_animations_like_chrome() {
   run_hidden(
     r#"
         await load('page.html');
@@ -4544,6 +4544,10 @@ fn move_before_keeps_running_transitions_and_animations() {
         for (let i = 0; i < 3; i++) await win.webContents.capturePage();
         const [t2, a2] = await read();
         if (t2[0] !== 'to' || t2[1] !== 1 || Math.abs(t2[2] - t[2]) > 1 || !t2[4] || a2[1] !== 1 || Math.abs(a2[2] - a[2]) > 1 || !a2[4] || t2[3] < 60 || a2[3] < 50) fail('moveBefore: ' + JSON.stringify([t, a, t2, a2]));
+        await run(`for (const id of ['t', 'a']) document.getElementById('from').insertBefore(document.getElementById(id), null); 0`);
+        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        const [t3, a3] = await read();
+        if (t3[0] !== 'from' || t3[1] !== 0 || t3[3] !== 120 || a3[1] !== 1 || a3[4] || a3[2] === a[2] || a3[3] < 50 || a3[3] > 70) fail('insertBefore: ' + JSON.stringify([t3, a3]));
         "#,
     &[(
       "page.html",

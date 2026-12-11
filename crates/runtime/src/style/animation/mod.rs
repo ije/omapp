@@ -394,6 +394,34 @@ impl Motion {
     }
   }
 
+  // As in Chrome, a node that leaves the document loses its CSS animations and transitions, so an insert restarts
+  // them. Script animations stay.
+  pub fn forget_tree(
+    &mut self,
+    doc: &crate::dom::Document,
+    shadows: &rustc_hash::FxHashMap<usize, usize>,
+    root: usize,
+  ) {
+    if self.clocks.is_empty() && self.transitions.is_empty() && self.previous.is_empty() {
+      return;
+    }
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+      if self.previous.get(id).is_some_and(|style| !style.is_empty()) {
+        self.previous[id] = super::empty().0;
+        self.touched.push(id);
+      }
+      if !self.clocks.is_empty() {
+        self.clocks.remove(&id);
+      }
+      if !self.transitions.is_empty() {
+        self.transitions.remove(&id);
+      }
+      stack.extend(&doc.nodes[id].children);
+      stack.extend(shadows.get(&id));
+    }
+  }
+
   pub fn forget(&mut self, id: usize) {
     if let Some(previous) = self.previous.get_mut(id) {
       *previous = super::empty().0;

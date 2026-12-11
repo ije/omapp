@@ -223,7 +223,7 @@ class Node {
     // Keep the option a select shows by default, so a new option inserted before it doesn't take its place.
     if (ref && (rec.tag === 'select' || (rec.tag === 'optgroup' && rec.up?.tag === 'select')))
       selectedness(rec.tag === 'select' ? this : of(rec.up));
-    op(2, this._id, child._id, ref ? ref.id : -1);
+    op(moving && parented ? 12 : 2, this._id, child._id, ref ? ref.id : -1);
     if (ref !== kid) {
       if (kid.up) {
         const from = kid.up.ref?.deref(),

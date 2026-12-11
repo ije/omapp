@@ -487,7 +487,7 @@ impl PageState {
         };
         (*part, text) = text.split_at(end);
       }
-      if !matches!(code, 0 | 2 | 4 | 5 | 7 | 8 | 10) {
+      if !matches!(code, 0 | 2 | 4 | 5 | 7 | 8 | 10 | 12) {
         linked = None;
       }
       let result = (|| -> Result<bool> {
@@ -551,7 +551,8 @@ impl PageState {
             self.tree.detach_children(doc, id);
             true
           }
-          2 => {
+          // 12 is a `moveBefore()`, which keeps the state of the node.
+          2 | 12 => {
             let (parent, child) = (node(doc, a)?, node(doc, b)?);
             ensure!(child > 0, "Invalid child");
             let tag = &doc.nodes[parent].tag;
@@ -589,6 +590,12 @@ impl PageState {
             }
             if before == Some(child) {
               return Ok(false);
+            }
+            if code == 2 && doc.nodes[child].parent.is_some() {
+              self
+                .styles
+                .motion
+                .forget_tree(doc, &self.tree.shadows, child);
             }
             if let Some(pending) = run.take_if(|&mut key| key != (parent, before)) {
               insert(doc, pending, &mut runs);
@@ -645,6 +652,10 @@ impl PageState {
               prune(doc, previous);
             }
             self.mutated(doc, parent);
+            self
+              .styles
+              .motion
+              .forget_tree(doc, &self.tree.shadows, child);
             self.tree.detach(doc, child);
             true
           }
