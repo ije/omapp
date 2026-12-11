@@ -57,8 +57,10 @@ pub(crate) type Dependency = (u32, u32);
 pub(crate) struct Template {
   depth: u8,
   generation: u32,
-  reads: Box<[(u8, u8, u32, [u32; 2])]>,
+  reads: Box<[TemplateRead]>,
 }
+
+type TemplateRead = (u8, u8, u32, [u32; 2]);
 
 #[derive(Clone, Default)]
 struct Snapshot {
