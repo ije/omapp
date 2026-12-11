@@ -30,7 +30,7 @@ impl MediaQuery {
   ) -> Option<bool> {
     let (name, op, value) = match self {
       Self::All => return Some(true),
-      Self::Unknown(_) | Self::Style(..) => return None,
+      Self::Unknown(_) | Self::Style(..) | Self::State(_) => return None,
       Self::Not(query) => {
         return query
           .matches(width, height, reduced_motion, theme, lengths)
@@ -239,6 +239,10 @@ impl MediaQuery {
       Self::Style(name, value) => match value.as_str() {
         "" => format!("style({name})"),
         _ => format!("style({name}: {value})"),
+      },
+      Self::State(query) => match &**query {
+        Self::Feature(..) => format!("scroll-state{}", query.source()),
+        _ => format!("scroll-state({})", query.source()),
       },
       Self::Feature(name, op, value) => match op.as_str() {
         "" => format!("({name})"),

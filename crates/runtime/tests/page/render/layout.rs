@@ -1566,6 +1566,39 @@ fn sticky_boxes_in_scrolled_fieldsets_stick_below_the_legend_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn scroll_state_queries_follow_stuck_and_scrollable_states_like_chrome() {
+  // Widths from Chrome 156 on the same page.
+  let text = run_hidden(
+    r#"
+            win.setContentSize(800, 600);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            await load('state.html');
+            const widths = "['#h i', '#q b', '#q u'].map(s => getComputedStyle(document.querySelector(s)).width).join()";
+            await win.webContents.capturePage();
+            await win.webContents.capturePage();
+            const first = await run(widths);
+            await run("document.getElementById('s').scrollTop = 350; document.getElementById('q').scrollTop = 1000");
+            await win.webContents.capturePage();
+            await win.webContents.capturePage();
+            console.log('STATE ' + first + ' ' + await run(widths));
+            "#,
+    &[(
+      "state.html",
+      "<!doctype html><body style='margin:8px'><style>#s{height:100px;overflow:auto}\
+           #h{position:sticky;top:0;container-type:scroll-state;height:20px}.t{height:300px}#h i{width:1px}\
+           @container scroll-state(stuck: top){#h i{width:5px}}#q{height:50px;overflow:auto;container-type:scroll-state}\
+           @container scroll-state(scrollable: top){#q b{width:7px}}\
+           @container scroll-state(scrollable: bottom){#q u{width:9px}}b,u,i{display:block}</style>\
+           <div id=s><div class=t></div><div id=h><i></i></div><div class=t></div></div>\
+           <div id=q><b></b><u></u><div class=t></div></div></body>",
+    )],
+  );
+  let line = (text.lines()).find_map(|line| line.strip_prefix("STATE "));
+  assert_eq!(line, Some("1px,784px,9px 5px,7px,784px"), "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn sticky_legends_stay_in_their_fieldset_when_the_page_scrolls_like_chrome() {
   // A rendered legend doesn't scroll with its fieldset, but the page scrolls it, and the fieldset is its containing
   // block: a `top: 0` legend stops at the bottom of the fieldset, and a `bottom: 0` legend below the window stays at the

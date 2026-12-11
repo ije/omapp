@@ -1417,6 +1417,34 @@ impl StyleCache {
       }
     }
     self.containers = sizes.clone();
+    self.restyle_containers(flipped, doc)
+  }
+
+  // A container whose scroll state changed restyles its subtree. The state changes only when a scroll crosses a
+  // point, so its queries are not checked.
+  pub(crate) fn set_scroll_states(
+    &mut self,
+    states: &FxHashMap<usize, u16>,
+    doc: &Document,
+  ) -> bool {
+    let moved: rustc_hash::FxHashSet<usize> = (states.iter())
+      .filter(|&(id, state)| self.scroll_states.get(id) != Some(state))
+      .chain(
+        self
+          .scroll_states
+          .iter()
+          .filter(|&(id, _)| !states.contains_key(id)),
+      )
+      .map(|(&id, _)| id)
+      .collect();
+    if moved.is_empty() {
+      return false;
+    }
+    self.scroll_states.clone_from(states);
+    self.restyle_containers(moved, doc)
+  }
+
+  fn restyle_containers(&mut self, flipped: rustc_hash::FxHashSet<usize>, doc: &Document) -> bool {
     if flipped.is_empty() {
       return false;
     }

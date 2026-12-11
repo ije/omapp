@@ -1733,6 +1733,31 @@ fn shorthand_keywords_match_without_case() {
   assert_eq!(get("#o", "outline-style").as_deref(), Some("dotted"));
 }
 
+// Like Chrome 156.
+#[test]
+fn scroll_state_container_types_and_queries_keep_chrome_text() {
+  assert_eq!(
+    specified("container-type", "scroll-state inline-size"),
+    "inline-size scroll-state"
+  );
+  let doc = Document::parse("<style>div{container:a / scroll-state size}</style><div></div>");
+  assert_eq!(
+    styles(&doc, 800., 600.)[element(&doc, "div")]["container-type"],
+    "size scroll-state"
+  );
+  for text in [
+    "scroll-state(stuck: top)",
+    "scroll-state((stuck: top) or (stuck: bottom))",
+    "scroll-state(stuck)",
+  ] {
+    let sheet = crate::css::sheet::Stylesheet::parse(&format!("@container {text}{{.a{{}}}}"));
+    let crate::css::sheet::Rule::Container(_, _, query, _) = &*sheet.0[0] else {
+      panic!("{text}");
+    };
+    assert_eq!(query.source(), text);
+  }
+}
+
 #[test]
 fn animation_math_times_stay_times() {
   assert_eq!(
@@ -2506,6 +2531,14 @@ fn grammars_take_what_chrome_takes() {
     ("container", "a / size inline-size", false),
     ("container", "none / size", true),
     ("container", "a / normal size", false),
+    ("container", "a / scroll-state", true),
+    ("container", "a / size scroll-state", true),
+    ("container-type", "scroll-state", true),
+    ("container-type", "size scroll-state", true),
+    ("container-type", "scroll-state inline-size", true),
+    ("container-type", "normal scroll-state", false),
+    ("container-type", "size inline-size", false),
+    ("container-type", "scroll-state scroll-state", false),
     ("container", "and", false),
     ("container", "a, b", false),
     ("container", "12", false),

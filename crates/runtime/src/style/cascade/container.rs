@@ -10,6 +10,8 @@ pub(crate) struct Container {
   // `container-type: normal` with a name, for named `style()` queries only.
   pub(crate) sized: bool,
   pub(crate) size: bool,
+  // `container-type: scroll-state`.
+  pub(crate) scroll: bool,
   pub(crate) names: Option<Rc<str>>,
   // Custom properties of a named container, only while a sheet has named `style()` queries.
   pub(crate) vars: Option<Vars>,
@@ -26,15 +28,17 @@ impl Container {
     up: Option<Rc<Container>>,
   ) -> Option<Self> {
     let kind = style.get(Prop::CONTAINER_TYPE).unwrap_or("normal");
-    let sized = matches!(kind, "size" | "inline-size");
+    let sized = kind.contains("size");
     let names = style
       .value(Prop::CONTAINER_NAME)
       .filter(|names| &***names != "none")
       .cloned();
-    (sized || names.is_some()).then(|| Self {
+    let scroll = kind.ends_with("scroll-state");
+    (sized || scroll || names.is_some()).then(|| Self {
       id,
       sized,
-      size: kind == "size",
+      scroll,
+      size: kind.starts_with("size"),
       vars: vars.filter(|_| names.is_some()).cloned(),
       names,
       font: sized
@@ -75,11 +79,54 @@ pub(crate) fn style_query(
   }
 }
 
+// The scroll state bits of a `scroll-state` container: stuck to the top, right, bottom and left edges, scrollable
+// to them, then snapped on the x and y axes.
+pub(crate) const STUCK: u16 = 0xf;
+pub(crate) const SCROLLABLE: u16 = 0xf0;
+pub(crate) const SNAPPED: u16 = 0x300;
+
+fn state_query(query: &MediaQuery, state: u16) -> bool {
+  match query {
+    MediaQuery::Not(query) => !state_query(query, state),
+    MediaQuery::And(items) => items.iter().all(|item| state_query(item, state)),
+    MediaQuery::Or(items) => items.iter().any(|item| state_query(item, state)),
+    MediaQuery::Feature(name, op, value) if op.is_empty() || op == ":" => {
+      let (mask, shift) = match name.as_str() {
+        "stuck" => (STUCK, 0),
+        "scrollable" => (SCROLLABLE, 4),
+        "snapped" => (SNAPPED, 8),
+        _ => return false,
+      };
+      let bits = (state & mask) >> shift;
+      // Logical sides are physical in horizontal writing modes.
+      let wanted = match value.as_str() {
+        "" => return bits != 0,
+        "none" => return bits == 0,
+        "top" | "block-start" => 1,
+        "right" | "inline-end" => 2,
+        "bottom" | "block-end" => 4,
+        "left" | "inline-start" => 8,
+        "x" | "inline" if shift == 8 => 1,
+        "y" | "block" if shift == 8 => 2,
+        "both" if shift == 8 => 3,
+        "x" | "inline" => 10,
+        "y" | "block" => 5,
+        _ => return false,
+      };
+      match shift {
+        8 => bits & wanted == wanted,
+        _ => bits & wanted != 0,
+      }
+    }
+    _ => false,
+  }
+}
+
 pub(crate) fn query_containers(
   conditions: &[(Option<String>, bool, MediaQuery)],
   chain: Option<&Container>,
   (scope, order): (usize, usize),
-  sizes: &FxHashMap<usize, [f32; 2]>,
+  (sizes, states): (&FxHashMap<usize, [f32; 2]>, &FxHashMap<usize, u16>),
   lengths: impl Fn(usize) -> Lengths,
   queries: &mut QueryCache,
   (vars, names): (Option<&Vars>, &std::cell::RefCell<Vec<Prop>>),
@@ -97,6 +144,15 @@ pub(crate) fn query_containers(
         })
       };
       let mut link = chain;
+      if let MediaQuery::State(inner) = query {
+        while let Some(container) = link {
+          if container.scroll && named(container) {
+            return state_query(inner, states.get(&container.id).copied().unwrap_or(0));
+          }
+          link = container.up.as_deref();
+        }
+        return false;
+      }
       // A named style query reads the nearest container of that name, of any type. The chain holds its
       // values, so a change gives a new chain and needs no reads.
       let mut names = names.borrow_mut();

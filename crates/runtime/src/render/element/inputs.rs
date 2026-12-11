@@ -296,7 +296,8 @@ impl<'a, M: Observe> Inputs<'_, 'a, M> {
     let value = dom
       .and_then(|dom| dom.layout.cull.widths.get(&id))
       .map(|&[width, height]| {
-        let inline = self.build.styles.values[id].get(Prop::CONTAINER_TYPE) == Some("inline-size");
+        let inline = (self.build.styles.values[id].get(Prop::CONTAINER_TYPE))
+          .is_some_and(|kind| kind.starts_with("inline-size"));
         [width, if inline { 0. } else { height }]
       });
     self.mode.read(

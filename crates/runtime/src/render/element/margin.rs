@@ -104,7 +104,7 @@ pub(super) fn collapse(style: &css::properties::Style, display: Display, open: b
     && matches!(display, Display::Block | Display::ListItem)
     && style
       .get(Prop::CONTAINER_TYPE)
-      .is_none_or(|value| value == "normal")
+      .is_none_or(|value| matches!(value, "normal" | "scroll-state"))
     && style
       .get(Prop::CONTENT_VISIBILITY)
       .is_none_or(|value| value == "visible")

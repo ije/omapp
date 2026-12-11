@@ -65,6 +65,8 @@ pub struct Layout {
   pub(in crate::render) paint_inputs: u64,
   pub(in crate::render) layout_revision: u64,
   pub(in crate::render) containers: rustc_hash::FxHashMap<usize, [f32; 2]>,
+  // The scroll state bits of each `scroll-state` container that has one, as `style::cascade::container::STUCK`.
+  pub(in crate::render) scroll_states: rustc_hash::FxHashMap<usize, u16>,
   // The rendered `::before` and `::after` boxes that scripts can read, by their atom key: the place of the border
   // box from the border box of the element in layout, its size, then the padding plus border of each side.
   pub pseudo_boxes: rustc_hash::FxHashMap<usize, [f32; 8]>,

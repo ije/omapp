@@ -78,6 +78,8 @@ pub(crate) enum MediaQuery {
   Range(String, Box<MediaQuery>),
   // A container `style()` query of a custom property, and its value or an empty text.
   Style(String, String),
+  // A container `scroll-state()` query, with `stuck`, `snapped` and `scrollable` features.
+  State(Box<MediaQuery>),
 }
 
 pub(crate) fn declare(source: &str) -> Vec<[String; 3]> {

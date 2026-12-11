@@ -84,7 +84,11 @@ pub(crate) fn variants(value: &str) -> Option<[String; 6]> {
 pub(crate) fn ordered(name: &str, value: &str) -> Option<Option<String>> {
   if !matches!(
     name,
-    "hyphenate-character" | "font-size-adjust" | "text-underline-position" | "text-indent"
+    "hyphenate-character"
+      | "font-size-adjust"
+      | "text-underline-position"
+      | "text-indent"
+      | "container-type"
   ) && !name.starts_with("font-variant")
     && !name.starts_with("text-emphasis")
   {
@@ -128,6 +132,12 @@ pub(crate) fn ordered(name: &str, value: &str) -> Option<Option<String>> {
           .then(|| parts.into_iter().flatten().collect::<Vec<_>>().join(" "))
       }
     },
+    "container-type" if value.trim() == "normal" => Some("normal".to_owned()),
+    "container-type" => {
+      let parts = [pick(&["size", "inline-size"]), pick(&["scroll-state"])];
+      (!tokens.is_empty() && count(&parts))
+        .then(|| parts.into_iter().flatten().collect::<Vec<_>>().join(" "))
+    }
     "text-emphasis" => emphasis(value).map(|parts| parts.join(" ")),
     "text-emphasis-style" => emphasis_style(&tokens),
     "text-emphasis-position" => {

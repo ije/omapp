@@ -610,7 +610,8 @@ pub(super) fn computed(
   for node in std::iter::successors(doc.nodes[id].parent, |&node| doc.nodes[node].parent)
     .take_while(|_| queried)
   {
-    let kind = styles.values[node].get(Prop::CONTAINER_TYPE);
+    let kind = (styles.values[node].get(Prop::CONTAINER_TYPE))
+      .map(|kind| kind.trim_end_matches(" scroll-state"));
     if let (Some(kind @ ("size" | "inline-size")), Some(size)) =
       (kind, state.layout.container_size(node))
     {
@@ -1049,8 +1050,7 @@ pub(super) fn computed(
               .iter()
               .any(|kind| value.contains(kind))
           })
-          && (style.get(Prop::CONTAINER_TYPE))
-            .is_none_or(|value| !matches!(value, "size" | "inline-size"))
+          && (style.get(Prop::CONTAINER_TYPE)).is_none_or(|value| !value.contains("size"))
           && (style.get(Prop::CONTENT_VISIBILITY)).is_none_or(|value| value == "visible");
         let Some(tracks) = state.layout.tracks(id).filter(|_| subgrid) else {
           return if subgrid { value } else { "none".to_owned() };

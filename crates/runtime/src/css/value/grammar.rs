@@ -892,7 +892,10 @@ fn known(name: &str, value: &str) -> Option<bool> {
       }
       "container" => {
         let parts = components(&lower, '/');
-        let types = |kind: &str| matches!(kind.trim(), "normal" | "size" | "inline-size");
+        let types = |kind: &str| {
+          crate::css::value::font::ordered("container-type", kind)
+            .is_some_and(|kind| kind.is_some())
+        };
         Some(match parts[..] {
           _ if lower.starts_with('/') => false,
           [names, ref kind @ ..] => {

@@ -10,6 +10,7 @@ pub(crate) mod text;
 
 use crate::css;
 use crate::css::properties::Prop;
+use crate::style::STUCK;
 use renderer::{Child, Hooks, NodeCx, Pixels, Point, Rect, Size, Window, point, px};
 use std::{cell::Cell, rc::Rc};
 
@@ -1362,6 +1363,7 @@ impl Hooks for DomBox {
       Some(axes) => self.aligned(axes, bounds.size, window),
       None => self.inset,
     };
+    let mut stuck = 0;
     if let Some(sticky) = &self.sticky {
       let Sticky { scroll, block } = &**sticky;
       let (mut viewport, room) = (scroll.view(), scroll.room());
@@ -1409,6 +1411,11 @@ impl Hooks for DomBox {
           .max((px(y) - bounds.top()).min(px(0.)));
       }
       bounds.origin += offset;
+      let [top, right, bottom, left] = self.inset.map(|inset| inset.is_some());
+      stuck = u16::from(top && offset.y > px(0.))
+        | u16::from(right && offset.x < px(0.)) << 1
+        | u16::from(bottom && offset.y < px(0.)) << 2
+        | u16::from(left && offset.x > px(0.)) << 3;
     }
     if let Some(contained) = self.contained(inset) {
       let shift = contained.shift(&self.view, bounds, window);
@@ -1601,8 +1608,21 @@ impl Hooks for DomBox {
           .reaching
           .borrow_mut()
           .push(([f32::INFINITY, f32::NEG_INFINITY], self.reach));
+        if self.sticky.is_some()
+          && (self.style.get(Prop::CONTAINER_TYPE))
+            .is_some_and(|kind| kind.ends_with("scroll-state"))
+        {
+          let state = dom.layout.scroll_states.entry(self.id).or_default();
+          if *state & STUCK != stuck {
+            *state = *state & !STUCK | stuck;
+            dom.layout.containers_changed = true;
+            window.redraw();
+          }
+        }
         if let Some(size) = dom.layout.containers.get_mut(&self.id) {
-          let inner = if self.style.get(Prop::CONTAINER_TYPE) == Some("inline-size") {
+          let inner = if (self.style.get(Prop::CONTAINER_TYPE))
+            .is_some_and(|kind| kind.starts_with("inline-size"))
+          {
             [inner[0], size[1]]
           } else {
             inner

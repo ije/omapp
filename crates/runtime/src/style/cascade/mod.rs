@@ -21,7 +21,7 @@ use std::rc::Rc;
 use table::anonymous_tables;
 
 pub(crate) mod computed;
-mod container;
+pub(crate) mod container;
 mod counters;
 mod declared;
 mod highlight;
@@ -66,6 +66,7 @@ pub(crate) struct StyleCache {
   pub(crate) heritage: FxHashMap<*const Style, (Rc<Style>, Rc<Style>)>,
   pub(crate) inherited: rustc_hash::FxHashSet<Rc<Style>>,
   pub(crate) containers: FxHashMap<usize, [f32; 2]>,
+  pub(crate) scroll_states: FxHashMap<usize, u16>,
   pub(crate) sized: rustc_hash::FxHashSet<usize>,
   pub(crate) queries: QueryCache,
   // Resized containers with nodes that use container units.
@@ -241,6 +242,7 @@ impl StyleCache {
       self.sized.remove(&id);
       self.queries.remove(&id);
       self.containers.remove(&id);
+      self.scroll_states.remove(&id);
     }
   }
 
@@ -256,6 +258,7 @@ impl StyleCache {
     self.sized.retain(|&id| id < len);
     self.queries.retain(|&id, _| id < len);
     self.containers.retain(|&id, _| id < len);
+    self.scroll_states.retain(|&id, _| id < len);
   }
 
   pub(crate) fn uncache(&mut self) {
@@ -918,6 +921,7 @@ fn check_incremental(
     constructed: style_cache.constructed.clone(),
     adopted: style_cache.adopted.clone(),
     containers: style_cache.containers.clone(),
+    scroll_states: style_cache.scroll_states.clone(),
     anchored: style_cache.anchored.clone(),
     scripted: style_cache.scripted.clone(),
     tailwind: std::mem::take(&mut style_cache.tailwind),

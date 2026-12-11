@@ -440,7 +440,7 @@ impl NodePass<'_> {
             conditions,
             seen.as_deref(),
             key,
-            &style_cache.containers,
+            (&style_cache.containers, &style_cache.scroll_states),
             |container| lengths[container],
             &mut style_cache.queries,
             (parent_vars, &style_reads),
@@ -732,7 +732,7 @@ impl NodePass<'_> {
                             conditions,
                             seen.as_deref(),
                             (scope, order),
-                            &style_cache.containers,
+                            (&style_cache.containers, &style_cache.scroll_states),
                             |container| lengths[container],
                             &mut style_cache.queries,
                             (parent_vars, &style_reads),
@@ -1491,7 +1491,7 @@ impl NodePass<'_> {
           conditions,
           own.as_ref().or(seen.as_deref()),
           key,
-          &style_cache.containers,
+          (&style_cache.containers, &style_cache.scroll_states),
           |container| {
             if container == id {
               units

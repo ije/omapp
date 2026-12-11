@@ -623,6 +623,18 @@ impl<'i> AtRuleParser<'i> for Rules {
             }
             MediaQuery::Style(name.into(), value.trim().into())
           }
+          MediaQuery::Unknown(text) if text.to_ascii_lowercase().starts_with("scroll-state(") => {
+            let inner = text[13..].strip_suffix(')').unwrap_or_default();
+            let parse = |text: &str| {
+              Parser::new(text)
+                .parse_entirely(|input| condition(input, true, false))
+                .ok()
+            };
+            match parse(inner).or_else(|| parse(&format!("({inner})"))) {
+              Some(query) => MediaQuery::State(Box::new(query)),
+              None => continue,
+            }
+          }
           MediaQuery::Feature(name, op, value) => match name.as_str() {
             "width" | "inline-size" => {
               *name = "width".into();

@@ -317,10 +317,9 @@ impl PageState {
   }
 
   pub(crate) fn update_containers(&mut self, doc: &Document) -> bool {
-    let changed = self
-      .styles
-      .cache
-      .set_containers(&self.layout.containers, doc);
+    let cache = &mut self.styles.cache;
+    let changed = cache.set_containers(&self.layout.containers, doc)
+      | cache.set_scroll_states(&self.layout.scroll_states, doc);
     if changed {
       self.styles.invalidate();
     }

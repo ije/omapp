@@ -7,6 +7,7 @@ use crate::render::paint::{background, scrollbar, spacer};
 use crate::render::{PageState, ViewState, inspect};
 use crate::render::{effects, paint};
 use crate::style::ComputedStyles;
+use crate::style::SCROLLABLE;
 use renderer::Event;
 use std::rc::Rc;
 
@@ -214,6 +215,23 @@ pub(super) fn node(
             window.redraw();
           }
           dom.geometry.sync_scroll();
+          if !dom.layout.scroll_states.is_empty() {
+            for (id, state) in &mut dom.layout.scroll_states {
+              let Some(handle) = dom.geometry.scroll.get(id) else {
+                continue;
+              };
+              let ([low, high], at) = (handle.range(), handle.offset());
+              let scrollable = u16::from(at.y < high.y)
+                | u16::from(at.x > low.x) << 1
+                | u16::from(at.y > low.y) << 2
+                | u16::from(at.x < high.x) << 3;
+              if *state & SCROLLABLE != scrollable << 4 {
+                *state = *state & !SCROLLABLE | scrollable << 4;
+                dom.layout.containers_changed = true;
+                window.redraw();
+              }
+            }
+          }
           // A layout that moves scroll timelines builds the frame again.
           if dom.styles.motion.scrolls
             && let Some(styles) = dom.styles.computed.clone()

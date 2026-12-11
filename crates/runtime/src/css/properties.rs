@@ -231,7 +231,7 @@ props! {
     CONTAIN_INTRINSIC_WIDTH "contain-intrinsic-width" "*",
     CONTAINER "container" "*",
     CONTAINER_NAME "container-name" "none|[<custom-ident>]+",
-    CONTAINER_TYPE "container-type" "normal|size|inline-size",
+    CONTAINER_TYPE "container-type" "normal|[size|inline-size|scroll-state]+",
     CONTENT "content" "*",
     CONTENT_VISIBILITY "content-visibility" "visible|auto|hidden",
     CORNER_BOTTOM_LEFT_SHAPE "corner-bottom-left-shape" "<corner-shape>",

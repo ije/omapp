@@ -1661,7 +1661,7 @@ pub(super) fn create(
               })
               && !style
                 .get(Prop::CONTAINER_TYPE)
-                .is_some_and(|value| matches!(value, "size" | "inline-size"))
+                .is_some_and(|value| value.contains("size"))
               && style
                 .get(Prop::CONTENT_VISIBILITY)
                 .is_none_or(|value| value == "visible")
@@ -2320,22 +2320,25 @@ pub(super) fn create(
   }
   let content_box = || fr.content_box(&cx);
   let kind = style.get(Prop::CONTAINER_TYPE);
-  let own = kind
-    .is_some_and(|v| matches!(v, "inline-size" | "size"))
-    .then(|| {
-      let mut store = view.store.borrow_mut();
-      let dom = store.state(view.id);
-      // Block-axis units of an inline-size container use the next size container, or the viewport, so its own
-      // height changes nothing.
-      let inline = kind == Some("inline-size");
-      let last = reader.inputs().container_size(Some(dom), id);
-      let mut size = last.unwrap_or_else(content_box);
-      if inline {
-        size[1] = container[1];
-      }
-      dom.layout.containers.insert(id, size);
-      size
-    });
+  if kind.is_some_and(|kind| kind.ends_with("scroll-state")) {
+    (view.store.borrow_mut().state(view.id).layout.scroll_states)
+      .entry(id)
+      .or_default();
+  }
+  let own = kind.is_some_and(|v| v.contains("size")).then(|| {
+    let mut store = view.store.borrow_mut();
+    let dom = store.state(view.id);
+    // Block-axis units of an inline-size container use the next size container, or the viewport, so its own
+    // height changes nothing.
+    let inline = kind.is_some_and(|kind| kind.starts_with("inline-size"));
+    let last = reader.inputs().container_size(Some(dom), id);
+    let mut size = last.unwrap_or_else(content_box);
+    if inline {
+      size[1] = container[1];
+    }
+    dom.layout.containers.insert(id, size);
+    size
+  });
   if let Some(pseudos) = styles
     .generated(id)
     .filter(|_| !skipped && content_image.is_none())

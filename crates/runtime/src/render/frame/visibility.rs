@@ -593,6 +593,9 @@ pub(super) fn forget(
       if !layout.containers.is_empty() {
         layout.containers.remove(&id);
       }
+      if !layout.scroll_states.is_empty() {
+        layout.scroll_states.remove(&id);
+      }
       if !layout.blocks.is_empty() {
         layout.blocks.remove(&id);
       }
@@ -615,6 +618,7 @@ pub(super) fn forget(
       .borrow_mut()
       .retain(|_, (id, _)| cx.shown(*id));
     dom.layout.containers.retain(|&id, _| cx.shown(id));
+    dom.layout.scroll_states.retain(|&id, _| cx.shown(id));
     dom.layout.blocks.retain(|&id, _| cx.shown(id));
   }
   {
