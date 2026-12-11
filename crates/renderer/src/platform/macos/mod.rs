@@ -30,6 +30,7 @@ use super::{native_sync, park_render};
 pub use controls::control_size;
 pub(crate) use glass::available as supports_glass;
 pub(crate) use metal::{Atlas, Present, prewarm};
+pub(crate) use nswindow::cursor_image_set;
 pub(crate) use threads::{native_after, native_post};
 
 pub(crate) use window::Window;

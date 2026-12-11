@@ -199,12 +199,9 @@ pub(crate) fn case(c: char, mode: &str, word: bool) -> char {
 
 pub(crate) fn cursor(value: &str) -> Option<renderer::Cursor> {
   use renderer::Cursor::*;
-  // Images are not supported, so a list takes its fallback keyword.
-  let value = crate::css::value::tokens::components(value, ',')
-    .pop()
-    .unwrap_or_default()
-    .trim();
-  Some(match value {
+  let mut list = crate::css::value::tokens::components(value, ',');
+  let keyword = list.pop().unwrap_or_default().trim();
+  let cursor = match keyword {
     "default" => Default,
     "pointer" => Pointer,
     "text" => Text,
@@ -236,6 +233,11 @@ pub(crate) fn cursor(value: &str) -> Option<renderer::Cursor> {
     "context-menu" => ContextMenu,
     "none" => None,
     _ => return Option::None,
+  };
+  // A list with images shows the first one that loads.
+  Some(match list.is_empty() {
+    true => cursor,
+    false => crate::render::paint::cursor::image_cursor(value, cursor),
   })
 }
 
@@ -831,8 +833,19 @@ mod tests {
       ),
       ("auto", None),
     ] {
-      assert_eq!(super::cursor(value), cursor, "{value}");
+      let found = super::cursor(value);
+      assert_eq!(found.map(Cursor::keyword), cursor, "{value}");
+      assert_eq!(
+        matches!(found, Some(Cursor::Image(_))),
+        value.contains('('),
+        "{value}"
+      );
     }
+    // A list is one image cursor.
+    assert_eq!(
+      super::cursor("url(a.png), pointer"),
+      super::cursor("url(a.png), pointer")
+    );
   }
 
   #[test]

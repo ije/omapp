@@ -479,7 +479,8 @@ impl WindowControl {
 }
 
 pub(super) fn cursor(cursor: Cursor) -> Option<HCURSOR> {
-  let name = match cursor {
+  // Image cursors show their keyword here.
+  let name = match cursor.keyword() {
     Cursor::None => return None,
     Cursor::Text | Cursor::VerticalText => IDC_IBEAM,
     Cursor::Pointer | Cursor::Grab | Cursor::Grabbing | Cursor::Alias => IDC_HAND,
@@ -493,9 +494,12 @@ pub(super) fn cursor(cursor: Cursor) -> Option<HCURSOR> {
     Cursor::RowResize | Cursor::NsResize | Cursor::NResize | Cursor::SResize => IDC_SIZENS,
     Cursor::NwseResize => IDC_SIZENWSE,
     Cursor::NeswResize => IDC_SIZENESW,
-    Cursor::Default | Cursor::Copy | Cursor::ContextMenu | Cursor::ZoomIn | Cursor::ZoomOut => {
-      IDC_ARROW
-    }
+    Cursor::Default
+    | Cursor::Copy
+    | Cursor::ContextMenu
+    | Cursor::ZoomIn
+    | Cursor::ZoomOut
+    | Cursor::Image(_) => IDC_ARROW,
   };
   // SAFETY: system cursors are shared and never freed.
   unsafe { LoadCursorW(None, name) }.ok()

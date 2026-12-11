@@ -176,11 +176,98 @@ keywords! {
     // `FirstOnly` takes the first baseline and gives none for the last. `Middle` puts it at half the border box height.
     Baseline { Auto, Last, First, FirstOnly, Bottom, Middle, None }
     Inline { None, Lines, Hangs }
-    Cursor {
-        Default, Text, VerticalText, Pointer, Crosshair, Grab, Grabbing, NotAllowed, ColResize, RowResize,
-        EwResize, NsResize, EResize, WResize, NResize, SResize, NwseResize, NeswResize, Alias, Copy,
-        ContextMenu, Help, Wait, Progress, Cell, ZoomIn, ZoomOut, Move, AllScroll, None
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cursor {
+  #[default]
+  Default,
+  Text,
+  VerticalText,
+  Pointer,
+  Crosshair,
+  Grab,
+  Grabbing,
+  NotAllowed,
+  ColResize,
+  RowResize,
+  EwResize,
+  NsResize,
+  EResize,
+  WResize,
+  NResize,
+  SResize,
+  NwseResize,
+  NeswResize,
+  Alias,
+  Copy,
+  ContextMenu,
+  Help,
+  Wait,
+  Progress,
+  Cell,
+  ZoomIn,
+  ZoomOut,
+  Move,
+  AllScroll,
+  None,
+  /// A cursor of `Cursor::image`.
+  Image(u32),
+}
+
+/// The picture of an image cursor: straight RGBA pixels, their size, the hotspot in points, and the pixels in a
+/// point.
+pub struct CursorImage {
+  pub rgba: Vec<u8>,
+  pub size: [u32; 2],
+  pub hotspot: [f32; 2],
+  pub scale: f32,
+}
+
+// The keyword and the picture of each image cursor. Image cursors are few and live for the process.
+type CursorImages = Vec<(Cursor, Option<std::sync::Arc<CursorImage>>)>;
+static CURSOR_IMAGES: std::sync::Mutex<CursorImages> = std::sync::Mutex::new(Vec::new());
+
+fn cursor_images() -> std::sync::MutexGuard<'static, CursorImages> {
+  CURSOR_IMAGES
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Cursor {
+  /// A new image cursor, which shows `keyword` until `set_image` gives its picture, and on systems without image
+  /// cursors.
+  pub fn image(keyword: Cursor) -> Cursor {
+    let mut images = cursor_images();
+    images.push((keyword.keyword(), Option::None));
+    Cursor::Image(images.len() as u32 - 1)
+  }
+
+  /// The keyword that an image cursor shows without its picture.
+  pub fn keyword(self) -> Cursor {
+    match self {
+      Cursor::Image(index) => cursor_images()
+        .get(index as usize)
+        .map_or(Cursor::Default, |image| image.0),
+      cursor => cursor,
     }
+  }
+
+  pub fn set_image(self, image: CursorImage) {
+    let Cursor::Image(index) = self else { return };
+    if let Some(entry) = cursor_images().get_mut(index as usize) {
+      entry.1 = Some(std::sync::Arc::new(image));
+    }
+    #[cfg(target_os = "macos")]
+    crate::platform::cursor_image_set();
+  }
+
+  pub fn picture(self) -> Option<std::sync::Arc<CursorImage>> {
+    let Cursor::Image(index) = self else {
+      return Option::None;
+    };
+    cursor_images().get(index as usize)?.1.clone()
+  }
 }
 
 impl ObjectFit {

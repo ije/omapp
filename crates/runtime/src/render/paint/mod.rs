@@ -1,5 +1,6 @@
 pub(crate) mod background;
 pub(crate) mod control;
+pub(crate) mod cursor;
 pub(crate) mod field;
 pub(crate) mod mask;
 pub(crate) mod native;

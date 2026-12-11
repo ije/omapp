@@ -816,6 +816,12 @@ impl ViewState {
     *self.composed.borrow_mut() = lists;
     let (repass, lost) = {
       let mut store = self.store.borrow_mut();
+      if super::paint::cursor::waiting() {
+        let base = store
+          .page_state(self.id)
+          .and_then(|state| state.base.clone());
+        super::paint::cursor::load(base.as_ref(), &store.app.assets, window.scale_factor());
+      }
       let dom = store.state(self.id);
       let lost = lost & !dom.lost;
       dom.lost |= lost;

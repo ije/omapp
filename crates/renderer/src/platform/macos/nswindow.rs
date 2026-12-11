@@ -463,6 +463,65 @@ pub(crate) fn open(
   Ok((window, view))
 }
 
+/// Shows the pictures of image cursors in the windows that wait for them.
+pub(crate) fn cursor_image_set() {
+  super::threads::post_local(|| {
+    let Some(mtm) = MainThreadMarker::new() else {
+      return;
+    };
+    for window in NSApp(mtm).windows() {
+      if let Ok(window) = window.downcast::<OmappWindow>() {
+        window.show_cursor_image();
+      }
+    }
+  });
+}
+
+// The cursor of the picture of an image cursor. AppKit cursors are made on main, once for each image cursor.
+fn image_cursor(cursor: Cursor) -> Option<Retained<NSCursor>> {
+  thread_local!(static MADE: RefCell<Vec<(Cursor, Retained<NSCursor>)>> = const { RefCell::new(Vec::new()) });
+  if let Some(made) = MADE.with_borrow(|made| {
+    made
+      .iter()
+      .find(|(key, _)| *key == cursor)
+      .map(|(_, made)| made.clone())
+  }) {
+    return Some(made);
+  }
+  let image = cursor.picture()?;
+  let [width, height] = image.size;
+  if image.rgba.len() != width as usize * height as usize * 4 || image.scale <= 0. {
+    return None;
+  }
+  // SAFETY: AppKit calls with their documented arguments. The bitmap holds `width * height * 4` bytes, as checked.
+  let made = unsafe {
+    let rep: *mut AnyObject = msg_send![objc2::class!(NSBitmapImageRep), alloc];
+    let planes: *mut *mut u8 = std::ptr::null_mut();
+    let space = NSString::from_str("NSDeviceRGBColorSpace");
+    let rep: *mut AnyObject = msg_send![rep, initWithBitmapDataPlanes: planes, pixelsWide: width as isize, pixelsHigh: height as isize, bitsPerSample: 8isize, samplesPerPixel: 4isize, hasAlpha: true, isPlanar: false, colorSpaceName: &*space, bitmapFormat: 2usize, bytesPerRow: width as isize * 4, bitsPerPixel: 32isize];
+    let rep = Retained::<AnyObject>::from_raw(rep)?;
+    let data: *mut u8 = msg_send![&*rep, bitmapData];
+    if data.is_null() {
+      return None;
+    }
+    std::ptr::copy_nonoverlapping(image.rgba.as_ptr(), data, image.rgba.len());
+    let points = CGSize::new(
+      f64::from(width) / f64::from(image.scale),
+      f64::from(height) / f64::from(image.scale),
+    );
+    let picture: *mut AnyObject = msg_send![objc2::class!(NSImage), alloc];
+    let picture: *mut AnyObject = msg_send![picture, initWithSize: points];
+    let picture = Retained::<AnyObject>::from_raw(picture)?;
+    let () = msg_send![&*picture, addRepresentation: &*rep];
+    let hotspot = CGPoint::new(f64::from(image.hotspot[0]), f64::from(image.hotspot[1]));
+    let made: *mut NSCursor = msg_send![NSCursor::class(), alloc];
+    let made: *mut NSCursor = msg_send![made, initWithImage: &*picture, hotSpot: hotspot];
+    Retained::from_raw(made)?
+  };
+  MADE.with_borrow_mut(|list| list.push((cursor, made.clone())));
+  Some(made)
+}
+
 pub(crate) fn detach(window: &NSWindow) {
   if let Some(parent) = window.sheetParent() {
     parent.endSheet(window);
@@ -476,6 +535,14 @@ impl OmappWindow {
   pub(crate) fn set_cursor(&self, cursor: Cursor) {
     let view = self.view();
     if !self.ivars().closed.get() && view.ivars().cursor.replace(cursor) != cursor {
+      self.invalidateCursorRectsForView(view);
+    }
+  }
+
+  // Shows the picture of an image cursor that came after the cursor.
+  fn show_cursor_image(&self) {
+    let view = self.view();
+    if !self.ivars().closed.get() && matches!(view.ivars().cursor.get(), Cursor::Image(_)) {
       self.invalidateCursorRectsForView(view);
     }
   }
@@ -981,7 +1048,11 @@ define_class!(
         fn cursor_rects(&self) {
             // SAFETY: the NSView implementation.
             let () = unsafe { msg_send![super(self), resetCursorRects] };
-            let name = match self.ivars().cursor.get() {
+            let cursor = self.ivars().cursor.get();
+            if let Some(cursor) = image_cursor(cursor) {
+                return self.addCursorRect_cursor(self.bounds(), &cursor);
+            }
+            let name = match cursor.keyword() {
                 Cursor::None => return NSCursor::setHiddenUntilMouseMoves(true),
                 Cursor::Default => c"arrowCursor",
                 Cursor::Text => c"IBeamCursor",
@@ -1010,6 +1081,7 @@ define_class!(
                 Cursor::ZoomIn => c"_zoomInCursor",
                 Cursor::ZoomOut => c"_zoomOutCursor",
                 Cursor::Move | Cursor::AllScroll => c"_moveCursor",
+                Cursor::Image(_) => c"arrowCursor",
             };
             // SAFETY: each name is an NSCursor class method that returns a cursor.
             let cursor: *mut NSCursor = unsafe { NSCursor::class().send_message(Sel::register(name), ()) };
@@ -1498,5 +1570,34 @@ impl OmappView {
       controls::update(&mut controls, self, list, sink);
     }
     true
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::{Cursor, CursorImage};
+
+  #[test]
+  fn image_cursors_become_appkit_cursors_at_their_scale() {
+    let cursor = Cursor::image(Cursor::Pointer);
+    assert!(super::image_cursor(cursor).is_none());
+    cursor.set_image(CursorImage {
+      rgba: [255, 0, 0, 255].repeat(4 * 2),
+      size: [4, 2],
+      hotspot: [1., 1.],
+      scale: 2.,
+    });
+    let made = super::image_cursor(cursor).expect("an AppKit cursor");
+    // SAFETY: NSCursor and NSImage getters.
+    let (size, hotspot) = unsafe {
+      let picture: *mut objc2::runtime::AnyObject = objc2::msg_send![&*made, image];
+      let size: objc2_core_foundation::CGSize = objc2::msg_send![picture, size];
+      let hotspot: objc2_core_foundation::CGPoint = objc2::msg_send![&*made, hotSpot];
+      (size, hotspot)
+    };
+    assert_eq!(
+      [size.width, size.height, hotspot.x, hotspot.y],
+      [2., 1., 1., 1.]
+    );
   }
 }

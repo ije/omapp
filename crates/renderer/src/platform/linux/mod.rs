@@ -549,6 +549,8 @@ impl Window {
     if !self.is_active() {
       return false;
     }
+    // Image cursors show their keyword here.
+    let cursor = cursor.keyword();
     display_post(Box::new(move || {
       with_display(|display| display.set_cursor(cursor))
     }));

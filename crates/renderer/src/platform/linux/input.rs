@@ -308,7 +308,7 @@ impl Composer {
 /// Space separated cursor names: the CSS name first, which cursor themes and the cursor shape protocol share.
 pub(super) fn cursor_names(cursor: Cursor) -> &'static str {
   match cursor {
-    Cursor::Default | Cursor::None => "default left_ptr",
+    Cursor::Default | Cursor::None | Cursor::Image(_) => "default left_ptr",
     Cursor::Text => "text xterm",
     Cursor::VerticalText => "vertical-text",
     Cursor::Pointer => "pointer hand2 hand",
