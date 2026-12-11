@@ -379,6 +379,14 @@ impl Hooks for Chain {
     Some([&self.0, &self.1])
   }
 
+  fn reads_like(&self, old: &dyn Hooks) -> bool {
+    let like =
+      |new: &Rc<dyn Hooks>, old: &Rc<dyn Hooks>| Rc::ptr_eq(new, old) || new.reads_like(&**old);
+    old
+      .chained()
+      .is_some_and(|[outer, inner]| like(&self.0, outer) && like(&self.1, inner))
+  }
+
   fn atom_position(&self, index: usize) -> Option<Point<Pixels>> {
     self
       .0

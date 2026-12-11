@@ -118,6 +118,30 @@ fn reads_after_a_paint_change_give_the_values_of_a_frame() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn reads_after_a_text_color_change_give_the_values_of_a_frame() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const framed = await run("JSON.stringify(read())");
+        // A new text color, also of an inline box and of a decoration, keeps where the text is.
+        const forced = await run("JSON.stringify(['red', 'blue'].flatMap(color => [['a', 'color'], ['i', 'color'], ['i', 'textDecorationColor'], ['b', 'color']].map(([id, prop]) => (document.getElementById(id).style[prop] = color, read()))))");
+        const want = JSON.stringify(Array(8).fill(JSON.parse(framed)));
+        if (forced !== want) fail('reads after a text color change: ' + forced + ' want ' + want);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px Arial'><div id=a style='width:150px'>some text <span id=i style='padding:2px;border:1px solid;text-decoration:underline'>inline</span> and more text\
+             <b id=b>bold</b> end</div><div id=c style='font-size:20px'>under</div>\
+             <script>globalThis.read = () => { const a = document.getElementById('a'), i = document.getElementById('i'), b = document.getElementById('b');\
+             const range = new Range(); range.selectNodeContents(a.firstChild); const rect = r => [r.x, r.y, r.width, r.height];\
+             return [a.offsetHeight, [...i.getClientRects()].map(rect), rect(b.getBoundingClientRect()), rect(range.getBoundingClientRect()),\
+             rect(document.getElementById('c').getBoundingClientRect()), document.elementFromPoint(20, 30)?.id]; };</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn reloads_never_show_boxes_of_the_old_page() {
   run_hidden(
     r#"

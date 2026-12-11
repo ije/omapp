@@ -1652,6 +1652,70 @@ impl InlineText {
 }
 
 impl renderer::Hooks for InlineText {
+  // Text whose runs and boxes differ only in paint places its rows and boxes where the old text did.
+  fn reads_like(&self, old: &dyn renderer::Hooks) -> bool {
+    let Some(old) = (old as &dyn std::any::Any).downcast_ref::<InlineText>() else {
+      return false;
+    };
+    let (new, last) = (&*self.data, &*old.data);
+    let unpainted = |run: &renderer::TextRun| renderer::TextRun {
+      color: renderer::Color::default(),
+      background_color: None,
+      underline: None,
+      strikethrough: None,
+      overline: None,
+      stroke: run
+        .stroke
+        .map(|(width, _)| (width, renderer::Color::default())),
+      emphasis: None,
+      ..run.clone()
+    };
+    let marks =
+      |run: &renderer::TextRun| (run.emphasis.as_ref()).map(|mark| (mark.mark.clone(), mark.under));
+    let place = |part: &crate::render::inline::InlineBox| {
+      let edges = (
+        part.margins,
+        part.edges,
+        part.borders,
+        part.lead,
+        part.trail,
+      );
+      (part.index, part.rtl, edges, part.open, part.pseudo)
+    };
+    Rc::ptr_eq(&self.view, &old.view)
+      && self.atoms.len() + self.marks.len() + old.atoms.len() + old.marks.len() == 0
+      && (
+        self.mixed,
+        self.columned,
+        self.plaintext,
+        self.justify,
+        self.last,
+      ) == (
+        old.mixed,
+        old.columned,
+        old.plaintext,
+        old.justify,
+        old.last,
+      )
+      && (self.rtl, self.reversed, self.room) == (old.rtl, old.reversed, old.room)
+      && (Rc::ptr_eq(&self.data, &old.data)
+        || new.first_line.is_none()
+          && last.first_line.is_none()
+          && (new.text == last.text && new.lifted == last.lifted && new.ranges == last.ranges)
+          && (new.floats == last.floats
+            && new.line_heights == last.line_heights
+            && new.cuts == last.cuts)
+          && (new.pseudos, new.mixed, new.greedy, new.key, new.leads)
+            == (last.pseudos, last.mixed, last.greedy, last.key, last.leads)
+          && new.boxes.iter().map(place).eq(last.boxes.iter().map(place))
+          && new.runs.iter().map(marks).eq(last.runs.iter().map(marks))
+          && new
+            .runs
+            .iter()
+            .map(unpainted)
+            .eq(last.runs.iter().map(unpainted)))
+  }
+
   fn atom_position(&self, index: usize) -> Option<Point<Pixels>> {
     Some(self.atoms.get(index)?.at.get())
   }
