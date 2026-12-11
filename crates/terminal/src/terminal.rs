@@ -466,9 +466,12 @@ impl Shared {
       .unwrap_or_else(std::sync::PoisonError::into_inner)
   }
 
-  // One wake is enough until the app polls.
-  fn wake(&self) {
-    if !self.woken.swap(true, Ordering::AcqRel) {
+  // One wake is enough until the app polls. The flag is set under the lock, as a poll clears it under the lock:
+  // else a poll can take the change and leave the wake of it.
+  fn wake(&self, state: MutexGuard<'_, State>) {
+    let first = !self.woken.swap(true, Ordering::AcqRel);
+    drop(state);
+    if first {
       (self.waker.1.wake)(self.waker.0);
     }
   }
@@ -565,8 +568,7 @@ impl Terminal {
             continue;
           }
           state.write(&bytes[..count]);
-          drop(state);
-          shared.wake();
+          shared.wake(state);
         }
       }),
     )?;
@@ -617,8 +619,7 @@ impl Terminal {
           None => state.events.push_str("null"),
         }
         state.events.push_str("],");
-        drop(state);
-        shared.wake();
+        shared.wake(state);
       }),
     )?;
     Ok(pid)
@@ -1074,8 +1075,8 @@ pub unsafe extern "C" fn omapp_terminal_poll(
   alloc: Alloc,
 ) -> bool {
   let shared = &unsafe { &*terminal }.shared;
-  shared.woken.store(false, Ordering::Release);
   let mut state = shared.state();
+  shared.woken.store(false, Ordering::Release);
   output(out, alloc, state.poll().as_bytes());
   std::mem::take(&mut state.changed)
 }
