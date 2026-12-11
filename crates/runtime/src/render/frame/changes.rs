@@ -489,7 +489,7 @@ pub(super) fn detect(
       })
       && (node.tag == "#text"
         || !culled(id) && crate::render::element::create::fits_relaid(cx.doc, styles, id))
-      // Warning: a scroll box around keeps the range and offset of its last build.
+      // Warning: a scroll box that stays kept shows its old range and offset to scripts.
       && std::iter::successors(node.parent, |&at| cx.doc.nodes[at].parent)
         .take_while(|&at| !matches!(cx.doc.nodes[at].tag.as_str(), "body" | "html"))
         .all(|at| {
