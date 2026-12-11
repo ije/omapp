@@ -42,6 +42,23 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     };
     return walk(value);
   };
+  // DOMMatrix, DOMPoint, DOMRect and DOMQuad clone as in Chrome, with their read-only kinds.
+  const geometry = ['DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly', 'DOMRect', 'DOMQuad'];
+  const geometryOf = value => {
+    const name = geometry.find(name => globalThis[name] && value instanceof globalThis[name]);
+    if (!name) return null;
+    if (name[3] === 'M') return [name, [...value.toFloat64Array()], value.is2D];
+    if (name === 'DOMQuad') return [name, [value.p1, value.p2, value.p3, value.p4].flatMap(p => [p.x, p.y, p.z, p.w])];
+    return [name, name === 'DOMRect' ? [value.x, value.y, value.width, value.height] : [value.x, value.y, value.z, value.w]];
+  };
+  const geometryFrom = ([, name, values, flat]) => {
+    const Type = globalThis[name];
+    if (!Type) throw new DOMException('Invalid clone data', 'DataCloneError');
+    if (name[3] === 'M') return new Type(flat ? [0, 1, 4, 5, 12, 13].map(i => values[i]) : values);
+    if (name !== 'DOMQuad') return new Type(...values);
+    const points = [0, 4, 8, 12].map(i => ({ x: values[i], y: values[i + 1], z: values[i + 2], w: values[i + 3] }));
+    return new Type(...points);
+  };
   // The cross-realm transform streams of the Streams standard: the two ends of a transferred stream talk over a port.
   const noop = () => {};
   const post = (port, type, value) => { const message = Object.create(null); message.type = type; message.value = value; port.postMessage(message); };
@@ -131,6 +148,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
         if (!transfer?.includes(value)) uncloneable();
         node = value instanceof ReadableStream ? ['stream', 'r', pipe('r', value)] : value instanceof WritableStream ? ['stream', 'w', pipe('w', value)] : ['stream', 't', pipe('r', value.readable), pipe('w', value.writable)];
       }
+      else if ((box = geometryOf(value))) node = ['geometry', box[0], box[1].map(visit), box[2]];
       else if (Object.prototype.toString.call(value) === '[object Object]') node = ['object', Object.keys(value).map(k => [k, visit(value[k])])];
       else uncloneable();
       nodes[id] = node; return { r: id };
@@ -189,6 +207,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
         case 'wasm': result = (received ??= buffers())[node[1]]; break;
         case 'blob': result = node[3] === null ? new Blob([visit(node[2])], { type: node[1] }) : new File([visit(node[2])], node[3], { type: node[1], lastModified: node[4] }); if (node[5] != null) files.set(result, node[5]); break;
         case 'pixels': result = new ImageData(visit(node[1]), node[2], node[3]); break;
+        case 'geometry': result = geometryFrom([, node[1], node[2].map(visit), node[3]]); break;
         case 'port': result = portOf(node[1]); break;
         case 'stream': result = node[1] === 'r' ? crossReadable(portOf(node[2])) : node[1] === 'w' ? crossWritable(portOf(node[2])) : transformOf(crossReadable(portOf(node[2])), crossWritable(portOf(node[3]))); break;
         default: if (!revive) throw new DOMException('Invalid clone data', 'DataCloneError'); result = revive(node);

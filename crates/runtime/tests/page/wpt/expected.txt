@@ -74,7 +74,7 @@ IndexedDB/ready-state-destroyed-execution-context.html 0/1 error
 IndexedDB/serialize-sharedarraybuffer-throws.https.html 0/1
 IndexedDB/sharedarraybuffer-key.https.html 0/3
 IndexedDB/storage-buckets.https.any.js 0/0 error
-IndexedDB/structured-clone.any.js 117/125 error
+IndexedDB/structured-clone.any.js 123/125 error
 IndexedDB/transaction-inflight-worker-terminate.window.js 0/1
 IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error

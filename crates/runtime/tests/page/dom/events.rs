@@ -103,6 +103,21 @@ fn event_methods_and_character_data_check_their_arguments_like_webidl() {
 }
 
 #[test]
+fn geometry_values_clone_like_chrome() {
+  checked_page(
+    "<html><body></body></html>",
+    r#"
+        const m = structuredClone(new DOMMatrix([1, 2, 3, 4, 5, 6])), m3 = structuredClone(new DOMMatrixReadOnly([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1]));
+        check('matrix', () => m instanceof DOMMatrix && m.is2D && m.f === 6 && m3.constructor === DOMMatrixReadOnly && !m3.is2D && m3.m43 === 7);
+        const p = structuredClone(new DOMPoint(1, 2, NaN, 4)), r = structuredClone(new DOMRect(1, 2, 3, 4));
+        check('point and rect', () => p instanceof DOMPoint && p.x === 1 && Number.isNaN(p.z) && p.w === 4 && r instanceof DOMRect && r.right === 4);
+        const q = structuredClone(new DOMQuad(new DOMPoint(1, 2), new DOMPoint(3, 4)));
+        check('quad', () => q instanceof DOMQuad && q.p1.x === 1 && q.p2.y === 4 && q.p1 instanceof DOMPoint);
+        "#,
+  );
+}
+
+#[test]
 fn trusted_animation_events_reach_webkit_listeners_of_nodes_without_unprefixed_ones() {
   let (_host, engine) = css_page("<html><body><main><div id='d'></div></main></body></html>");
   engine
