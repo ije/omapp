@@ -771,7 +771,7 @@ fn a_grid_of_buttons_that_fades_in_and_out_draws_like_a_fresh_page() {
 #[ignore = "requires the macOS window server"]
 fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
   // The first ids take only new colors. The `f-` ids are kinds of boxes that build again: runs of other fonts, layers,
-  // shadows, pseudo-elements, inline boxes, table parts, scroll containers, mixed borders and outlines. The box around
+  // shadows, pseudo-elements, inline boxes, cells that a row background fills, scroll containers, mixed borders and outlines. The box around
   // them builds again too.
   let page = |theme: &str| {
     format!(
@@ -790,6 +790,8 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         .pseudo::before {{ content: "x"; color: var(--line); }}
         .inline {{ background: var(--panel); border: 1px solid var(--line); }}
         td {{ background: var(--panel); border: 1px solid var(--line); }}
+        .rowbg {{ background: var(--bg); }}
+        .btn {{ font: inherit; background: var(--panel); border: 1px solid var(--line); color: var(--fg); }}
         .scroll {{ overflow: auto; height: 30px; background: var(--panel); }}
         .mixed {{ border-top: 2px solid var(--line); border-bottom: 2px solid rgb(255, 0, 0); }}
         .outline {{ outline: 1px solid var(--line); }}
@@ -804,7 +806,10 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         <div class="shadow" id="f-shadow">shadow</div>
         <div class="pseudo" id="f-pseudo">pseudo</div>
         <p>in <span class="inline" id="f-inline">line</span> box</p>
-        <table><tr><td id="f-cell">cell</td></tr></table>
+        <table><tr><td id="td">cell</td></tr></table>
+        <table style="border-collapse: collapse"><tr><td id="collapsed">a</td><td>b</td></tr></table>
+        <button class="btn" id="button">Open</button>
+        <table><tr class="rowbg"><td id="f-row-cell" style="background: none">cell</td></tr></table>
         <div class="scroll" id="f-scroll"><div style="height: 60px">scroll</div></div>
         <div class="mixed" id="f-mixed">mixed</div>
         <div class="outline" id="f-outline">outline</div>
@@ -814,7 +819,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-        const shot = async () => [...(await win.webContents.capturePage({{ x: 0, y: 0, width: 200, height: 420 }})).toBitmap()].join();
+        const shot = async () => [...(await win.webContents.capturePage({{ x: 0, y: 0, width: 200, height: 600 }})).toBitmap()].join();
         for (const [from, to] of [['light', 'dark'], ['dark', 'light']]) {{
           await load(from + '.html');
           await step(to, () => run(`document.getElementById('app').classList.toggle('dark')`));
@@ -840,7 +845,18 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       .filter_map(|line| line.strip_prefix("RECOLORED "))
       .collect();
     let built = built(&text, step);
-    for id in ["box", "nav", "icon", "label", "text", "grid", "cell"] {
+    for id in [
+      "box",
+      "nav",
+      "icon",
+      "label",
+      "text",
+      "grid",
+      "cell",
+      "td",
+      "collapsed",
+      "button",
+    ] {
       assert!(
         recolored.contains(&id) && !built.contains(&id),
         "{step}: {id} takes new colors in place: {recolored:?}, built {built:?}"
@@ -852,7 +868,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       "f-vis",
       "f-shadow",
       "f-pseudo",
-      "f-cell",
+      "f-row-cell",
       "f-scroll",
       "f-mixed",
       "f-outline",

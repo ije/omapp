@@ -87,6 +87,9 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
       | "ol"
       | "code"
       | "form"
+      | "button"
+      | "td"
+      | "th"
   ) && match style.display() {
     Some(
       Display::Block
@@ -99,9 +102,10 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
     ) => true,
     // A hidden box paints nothing, so its new colors need no work.
     Some(Display::None) => true,
+    Some(Display::TableCell) => style::role(styles, id) == style::CELL,
     None | Some(Display::Inline) => item(),
     _ => false,
-  } && style::role(styles, id) == 0
+  } && matches!(style::role(styles, id), 0 | style::CELL)
     && matches!(
       style.position(),
       None | Some(Position::Static | Position::Relative)
@@ -141,6 +145,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
     && extras.text.is_none()
     && extras.animations.is_none()
     && node.native_control(style).is_none()
+    // A button that looks like a control paints with its own colors.
+    && crate::render::paint::control::kind(&node.tag, None, false, style).is_none()
     && !node.attrs.contains_key("contenteditable")
 }
 
