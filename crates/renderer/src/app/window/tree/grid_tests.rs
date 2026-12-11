@@ -136,6 +136,7 @@ fn layout_tree(tree: &mut Tree, width: f32) -> LayoutTree<'_> {
     rows: Default::default(),
     viewport: [width, 600.],
     roomed: Vec::new(),
+    given: Default::default(),
   }
 }
 
@@ -1815,6 +1816,7 @@ fn sizing_passes_leave_no_layout_behind_a_cached_box() {
     rows: Default::default(),
     viewport: [400., 600.],
     roomed: Vec::new(),
+    given: Default::default(),
   };
   let narrow = taffy::Size {
     width: Some(50.),
@@ -1877,6 +1879,7 @@ fn boxes_laid_out_beside_floats_clear_their_layout_mark() {
     rows: Default::default(),
     viewport: [400., 600.],
     roomed: Vec::new(),
+    given: Default::default(),
   };
   let size = taffy::Size {
     width: Some(400.),
@@ -2229,4 +2232,36 @@ fn rows_that_overflow_shrink_their_items_like_taffy() {
     [2, 3, 4].map(|id| place(&tree, id)),
     [[0., 0., 46., 20.], [46., 0., 20., 20.], [66., 0., 50., 20.]]
   );
+}
+
+#[test]
+fn subgrids_give_the_same_contributions_to_each_sizing_pass_of_the_parent() {
+  let parent = columns(
+    vec![track(TrackSize::Auto); 2],
+    vec![track(TrackSize::Auto); 2],
+  );
+  let mut sub = GridStyle::default();
+  (sub.axes[0].subgrid, sub.axes[1].subgrid) = (true, true);
+  let mut child = node().id(2usize).grid();
+  child.style().grid = Some(Rc::new(sub));
+  grid_cell(&mut child).lines = [[line(1), span(2)], [line(1), span(2)]];
+  let child = child.children([
+    cell(
+      words(3, &[25., 30.]),
+      [line(1), span(1)],
+      [line(1), span(1)],
+    ),
+    cell(
+      words(4, &[45., 10.]),
+      [line(2), span(1)],
+      [line(2), span(1)],
+    ),
+  ]);
+  // The flex row asks the grid for its content widths, then for its height at its width, then lays it out.
+  let tree = laid_out(
+    node().flex().w(px(80.)).child(grid(parent).child(child)),
+    400.,
+  );
+  assert_eq!(tracks(&tree), [vec![32.5, 47.5], vec![20., 20.]]);
+  assert_eq!(place(&tree, 4), [32.5, 20., 47.5, 20.]);
 }

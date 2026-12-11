@@ -47,6 +47,7 @@ impl Tree {
       rows: Default::default(),
       viewport: [viewport.width.0 * scale, viewport.height.0 * scale],
       roomed: Vec::new(),
+      given: Default::default(),
     };
     if !self.limits.is_empty() {
       let mut limits: Vec<_> = self

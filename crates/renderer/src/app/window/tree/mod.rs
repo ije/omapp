@@ -1788,6 +1788,8 @@ struct LayoutTree<'a> {
   viewport: [f32; 2],
   // The boxes that took the room of their containing block in this layout.
   roomed: Vec<u32>,
+  // The last contributions of each subgrid and axis to its parent tracks in this layout.
+  given: FxHashMap<(u32, u8), grid::Given>,
 }
 
 // The border box size of a layout in CSS pixels, before it snaps to device pixels.

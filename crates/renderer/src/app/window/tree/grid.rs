@@ -203,6 +203,15 @@ pub(super) struct Item {
   run: bool,
 }
 
+// The contributions that a subgrid gave its parent on an axis in this layout, and what they came from.
+#[derive(Default)]
+pub(super) struct Given {
+  key: (u32, [usize; 4], [f32; 2], [f32; 2], u32, bool),
+  sizes: Vec<f32>,
+  out: Vec<Contribution>,
+  baselines: Vec<(usize, usize, f32)>,
+}
+
 /// The vectors of one grid layout, kept between layouts.
 #[derive(Default)]
 pub(super) struct Scratch {
@@ -2227,6 +2236,28 @@ impl LayoutTree<'_> {
           (self.slots[item.node].taffy().margin).resolve_or_zero(Some(boxes[i][1]), calc);
         let width = (boxes[i][2] - margin.left - margin.right).max(0.);
         let (from, aligning) = (contributions.len(), lent.len());
+        // The parent asks again in each of its sizing passes, and the answer stays the same in one layout.
+        let given = (item.node as u32, axis as u8);
+        let key = (
+          index as u32,
+          *cell,
+          used_gap,
+          [width, boxes[i][1]].map(|value| if axis == 1 { value } else { 0. }),
+          self.guesses,
+          self.contributing,
+        );
+        let columns = match axis == 1 && item.subgrid[0] {
+          true => &sizes[0][cell[0]..cell[0] + cell[2]],
+          false => &[][..],
+        };
+        if !self.exact
+          && let Some(old) =
+            (self.given.get(&given)).filter(|old| old.key == key && old.sizes[..] == *columns)
+        {
+          contributions.extend_from_slice(&old.out);
+          lent.extend((old.baselines.iter()).map(|&(at, row, offset)| (from + at, row, offset)));
+          continue;
+        }
         let mut inner = self.grids.pop().unwrap_or_default();
         self.lay_out_grid(
           NodeId::from(item.node),
@@ -2263,6 +2294,17 @@ impl LayoutTree<'_> {
         }
         for entry in &mut lent[aligning..] {
           entry.1 += cell[1] * 2;
+        }
+        if !self.exact {
+          let old = self.given.entry(given).or_default();
+          old.key = key;
+          old.sizes.clear();
+          old.sizes.extend_from_slice(columns);
+          old.out.clear();
+          old.out.extend_from_slice(&contributions[from..]);
+          old.baselines.clear();
+          (old.baselines)
+            .extend((lent[aligning..].iter()).map(|&(at, row, offset)| (at - from, row, offset)));
         }
       }
       if axis == 0 {
