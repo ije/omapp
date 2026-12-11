@@ -2631,6 +2631,37 @@ fn fixed_backgrounds_of_boxes_take_the_viewport_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn fixed_backgrounds_follow_background_clip_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const look = async () => {
+        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        const out = [];
+        for (const [x, y] of [[10, 50], [30, 50], [50, 50], [50, 30], [25, 165], [30, 190], [50, 230], [50, 265]]) {
+          const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+          out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
+        }
+        return out.join();
+      };
+      // Chrome's colors: the content box, then the rounded padding box, before and after a scroll.
+      const first = await look();
+      if (first !== 'fff,fff,f00,fff,fff,00f,00f,fff') fail('first: ' + first);
+      await run('scrollTo(0, 40)');
+      const scrolled = await look();
+      if (scrolled !== 'fff,fff,f00,f00,00f,00f,fff,fff') fail('scrolled: ' + scrolled);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;height:2000px'><style>div{width:60px;height:60px;border:20px solid transparent;\
+       padding:20px;background:linear-gradient(red 150px,blue 150px) fixed}</style>\
+       <div style='background-clip:content-box'></div><div style='background-clip:padding-box;border-radius:50px'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn fixed_backgrounds_take_the_viewport_again_when_a_transform_animation_ends() {
   run_hidden(
     r#"
