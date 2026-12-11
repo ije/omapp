@@ -194,7 +194,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   const codecs = new FinalizationRegistry(id => { try { call('web.platform.compression.close', id); } catch {} });
   const transform = (format, decompress) => {
     format = String(format);
-    if (!['gzip', 'deflate', 'deflate-raw', 'brotli'].includes(format)) throw new TypeError('Invalid compression format');
+    if (!['gzip', 'deflate', 'deflate-raw', ...decompress ? ['brotli'] : []].includes(format)) throw new TypeError('Invalid compression format');
     const state = { id: call('web.platform.compression.new', format, decompress) };
     codecs.register(state, state.id, state);
     const close = () => { if (state.id !== null) { call('web.platform.compression.close', state.id); state.id = null; codecs.unregister(state); } };

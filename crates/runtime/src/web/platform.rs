@@ -92,7 +92,8 @@ impl State {
       "compression.new" => {
         let format = args[0].as_str().context("Expected compression format")?;
         ensure!(
-          matches!(format, "gzip" | "deflate" | "deflate-raw" | "brotli"),
+          matches!(format, "gzip" | "deflate" | "deflate-raw")
+            || format == "brotli" && args[1] == true,
           "Invalid compression format"
         );
         let mut codec = Codec::new(format, args[1] == true, None, None, None)?;
