@@ -1661,6 +1661,58 @@ mod tests {
   }
 
   #[test]
+  fn rust_windows_get_the_page_title_and_the_devtools_navigate_tool_loads_pages() -> Result<()> {
+    let mut bundle = Bundle::default();
+    bundle
+      .files
+      .insert("index.html".into(), "<title>One</title>".into());
+    bundle
+      .files
+      .insert("two.html".into(), "<title>Two</title>".into());
+    let mut desktop = Desktop::rust(bundle, |app| {
+      BrowserWindow::new(app, WindowOptions::default())?.load_file("index.html")
+    })?;
+    desktop.pump(None, None)?;
+    assert_eq!(desktop.views[&1].title.as_deref(), Some("One"));
+    let loads =
+      desktop.navigate(&json!({"window": 1, "url": "omapp:///two.html"}))?["loads"].clone();
+    let state = |desktop: &mut Desktop| {
+      desktop.pump(None, None)?;
+      desktop.navigate(&json!({"window": 1, "since": loads}))
+    };
+    let state = state(&mut desktop)?;
+    assert_eq!(state["loads"], loads.as_u64().unwrap() + 1);
+    assert_eq!(state["url"], "omapp:///two.html");
+    assert!(state["error"].is_null());
+    // A frame can draw the page before the title is read.
+    desktop.views.get_mut(&1).unwrap().title = None;
+    desktop.views.get_mut(&1).unwrap().titled = 0;
+    (desktop
+      .host
+      .borrow()
+      .store
+      .borrow_mut()
+      .pages
+      .get_mut(&1)
+      .unwrap())
+    .dirty = false;
+    desktop.pump(None, None)?;
+    assert_eq!(desktop.views[&1].title.as_deref(), Some("Two"));
+    desktop.navigate(&json!({"window": 1, "url": "omapp:///gone.html"}))?;
+    desktop.pump(None, None)?;
+    let state = desktop.navigate(&json!({"window": 1, "since": 0}))?;
+    assert!(
+      state["error"]
+        .as_str()
+        .unwrap()
+        .contains("ERR_FILE_NOT_FOUND")
+    );
+    assert_eq!(desktop.views[&1].title.as_deref(), Some("Two"));
+    assert!(desktop.navigate(&json!({"window": 5})).is_err());
+    Ok(())
+  }
+
+  #[test]
   fn handlers_that_block_do_not_stop_other_handlers() -> Result<()> {
     let page = r#"<script type="preload">
             const {ipcRenderer} = __omapp;

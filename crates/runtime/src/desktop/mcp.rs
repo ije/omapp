@@ -174,6 +174,7 @@ extern "C" fn call(
       Ok(Some(Value::Null))
     })(),
     (b"windows", Some((desktop, cx))) => Ok(Some(desktop.windows(cx))),
+    (b"navigate", Some((desktop, _))) => desktop.navigate(&args).map(Some),
     (b"overlay", Some((desktop, cx))) => {
       desktop.window(args["window"].as_u64()).map(|(_, handle)| {
         cx.update_window(handle, |window, _| {
@@ -225,6 +226,28 @@ impl Desktop {
       .and_then(|view| view.handle)
       .context("No such window")?;
     Ok((window, handle))
+  }
+
+  // The `navigate` tool of a Rust main: starts a load like a page navigation, or with `since` tells the count of
+  // ended loads, the URL and the error of the last one.
+  pub(crate) fn navigate(&self, args: &Value) -> Result<Value> {
+    let id = args["window"].as_u64().context("Expected a window id")?;
+    let view = self
+      .views
+      .get(&id)
+      .with_context(|| format!("No window {id}"))?;
+    let url = self.host.borrow().page_url(id).map(String::from);
+    if args["since"].is_u64() {
+      return Ok(json!({"loads": view.loads.0, "url": url, "error": view.loads.1}));
+    }
+    let target = (args["url"].as_str().map(str::to_owned))
+      .or(url)
+      .context("The window has no page")?;
+    let command = json!({"op":"window","args":["loadFile", id, target, "page"]});
+    self
+      .link
+      .page(crate::host::link::ToPage::Window(id, command));
+    Ok(json!({ "loads": view.loads.0 }))
   }
 
   fn windows(&self, cx: &mut App) -> Value {

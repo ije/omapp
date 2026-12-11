@@ -706,7 +706,28 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
       let expression = format!(
         "(async()=>{{const w=__omapp.BrowserWindow.fromId({window});if(!w)throw 'No window {window}';const c=w.webContents;await {load};return c.getURL()}})()"
       );
-      dispatch("evaluate", json!({"expression": expression}), None)
+      dispatch("evaluate", json!({"expression": expression}), None).or_else(|error| {
+        // A Rust main has no JavaScript, so the page thread loads the page and the tool waits for its end.
+        if !error.to_string().contains("No JavaScript context for Main") {
+          return Err(error);
+        }
+        let loads = route("navigate", args.clone())?.value["loads"].clone();
+        let started = Instant::now();
+        loop {
+          let state = route("navigate", json!({"window": window, "since": loads}))?.value;
+          if state["loads"].as_u64() > loads.as_u64() {
+            if let Some(error) = state["error"].as_str() {
+              bail!("{error}");
+            }
+            return Ok(state["url"].clone().into());
+          }
+          ensure!(
+            started.elapsed() < Duration::from_secs(30),
+            "The page did not load"
+          );
+          std::thread::sleep(Duration::from_millis(20));
+        }
+      })
     }
     _ => route(tool, args),
   }?;
@@ -1343,7 +1364,8 @@ fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
     "windows" | "screenshot" | "input" | "memory" | "overlay" if app.is_null() => {
       Err(anyhow!(PAUSED))
     }
-    "windows" | "overlay" => {
+    "navigate" if app.is_null() => Err(anyhow!(PAUSED)),
+    "windows" | "overlay" | "navigate" => {
       desktop(app, &tool, &args, reply.clone());
       Ok(None)
     }

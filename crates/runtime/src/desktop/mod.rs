@@ -45,6 +45,8 @@ pub(crate) struct View {
   hidden: bool,
   // A message to the page was dropped and the developer was told.
   dropped: bool,
+  // The count of ended loads, and the error of the last one, for the devtools `navigate` tool of a Rust main.
+  loads: (u64, Option<String>),
 }
 
 // The fullscreen that the page asked for. `restore` leaves the window fullscreen mode on exit, and `seen` is set
@@ -469,6 +471,9 @@ impl Desktop {
             {
               return Err(error);
             }
+            if let Some(view) = self.views.get_mut(&id) {
+              view.loads.0 += 1;
+            }
           }
           "deliver" => {
             let name = match args[2].as_str() {
@@ -826,7 +831,7 @@ impl Desktop {
       let Some(title) = (self.host.borrow().store.borrow())
         .pages
         .get(&id)
-        .filter(|page| page.dirty && page.doc.nodes.latest() != view.titled)
+        .filter(|page| page.doc.nodes.latest() != view.titled)
         .map(|page| {
           view.titled = page.doc.nodes.latest();
           page.doc.title()

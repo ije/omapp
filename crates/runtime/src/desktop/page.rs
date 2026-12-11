@@ -158,6 +158,7 @@ impl Desktop {
         focused: true,
         hidden: false,
         dropped: false,
+        loads: (0, None),
       },
     );
     Ok(())
@@ -248,6 +249,9 @@ impl Desktop {
         }
         if page {
           eprintln!("omapp: navigation: {description} ({code}) loading '{url}'");
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+          view.loads.1 = Some(format!("{description} loading {url}"));
         }
         let event =
           serde_json::json!({"request":request,"url":url,"code":code,"description":description});
@@ -445,6 +449,7 @@ impl Desktop {
       }
     }
     view.preload = preload;
+    view.loads.1 = None;
     view.renderer = Some(renderer);
     view.title = None;
     if let (Some(handle), Some(cx)) = (view.handle, cx) {

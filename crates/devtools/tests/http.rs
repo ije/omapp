@@ -229,12 +229,7 @@ fn each_tool_answers_over_http_without_windows() {
       400,
       "Pass until frame or idle",
     ),
-    (
-      "navigate",
-      r#"{"window":1}"#,
-      400,
-      "No JavaScript context for Main",
-    ),
+    ("navigate", r#"{"window":1}"#, 400, "No window 1"),
     (
       "debugger",
       r#"{"action":"state"}"#,
@@ -281,7 +276,7 @@ fn each_tool_answers_over_http_without_windows() {
     ),
     ("storage", "", 400, "The app has no windows"),
     ("text", "", 400, "The app has no windows"),
-    // Without a main script, as in a Rust app, the native side answers them.
+    // Without a main script, as in a Rust app, the native side answers them and `navigate`.
     ("dialog", "", 200, r#"{"queued":0"#),
     ("clipboard", "", 200, "copied"),
     ("missing", "", 404, "Not found"),

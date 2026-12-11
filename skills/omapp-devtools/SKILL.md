@@ -33,7 +33,7 @@ curl -s $D/storage -d '{"window":1,"area":"local","set":{"theme":"dark"}}'
 curl -s $D/dialog -d '{"answers":[{"paths":["/tmp/in.txt"]}]}'    # the next file dialog picks /tmp/in.txt
 ```
 
-With a Rust main (`"type": "rust"`), there is no main-process JavaScript: `evaluate`, `wait` and `debugger` need a `window`, `navigate` does not work, and `dialog` and `clipboard` answer the native dialogs of the `omapp::dialog` module and the system clipboard.
+With a Rust main (`"type": "rust"`), there is no main-process JavaScript: `evaluate`, `wait` and `debugger` need a `window`, `navigate` loads the page from the page thread, and `dialog` and `clipboard` answer the native dialogs of the `omapp::dialog` module and the system clipboard.
 
 Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Like Playwright, pages count as focused while this server runs, so hidden windows get focus events and `:focus` styles, and pages get no `focus` or `blur` on `window`.
 
