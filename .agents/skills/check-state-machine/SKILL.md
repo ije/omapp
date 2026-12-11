@@ -18,22 +18,22 @@ An implicit state machine is state that the code keeps in parts and checks in ma
 - The same `if` chain on the same fields in more than one function.
 - State on two sides that must agree: main and render thread, Rust and JavaScript, the runtime and a plugin library.
 
-The model in this codebase is `SnapPhase` in `crates/renderer/src/app/window/scroll.rs` (`Free`, `Grabbed`, `Settling`). Other explicit ones are the animation `Phase` in `style/animation/timing.rs`, `WheelPhase` in `renderer/src/input.rs` and the parser `Mode` in `dom/html/mod.rs`. Most other state is flags.
+The model in this codebase is `SnapPhase` in `crates/renderer/src/app/window/scroll.rs` (`Free`, `Grabbed`, `Settling`). Other explicit ones are the animation `Phase` in `style/animation/timing.rs`, the IndexedDB open request `Phase` in `web/indexeddb.rs`, `WheelPhase` in `renderer/src/input.rs` and the parser `Mode` in `dom/html/mod.rs`. Most other state is flags.
 
 Start here:
 
 | Place | Fields |
 |---|---|
-| Frame loop, `Window` in `crates/renderer/src/app/window/mod.rs` | `dirty`, `drawing`, `reading`, `again`, `settling`, `rebar`, `restart`, `rebuild`, `repaint`, `wanted`, `closed`, with the counters `rebars` and `restarts` |
+| Frame loop, `Window` in `crates/renderer/src/app/window/mod.rs` | `dirty`, `drawing`, `reading`, `again`, `settling`, `rebar`, `restart`, `rebuild`, `repaint`, `wanted`, `patch`, `closed`, with the counters `rebars` and `restarts` |
 | Scroll, `ScrollState` in `app/window/scroll.rs` | `driven`, `loose`, `scrolled`, `ending`, `waking`, `held`, with `animation`, `spring` and `glide`, beside `phase` |
 | Box reuse, `Slot` and `SubtreeReuse` in `app/window/tree/mod.rs` | 12 booleans for kept, calm, shifted, spacer and woken boxes |
-| Wayland pacing, `Pace` in `platform/linux/wayland/window.rs` | `wants`, `queued`, `configured`, `shown`, `presented`, `drew`, `timed`, `outstanding`, `requested` |
-| Display link and drawable waits | `platform/macos`, and the DWM pacing thread in `platform/windows` |
-| Media player, `State` in `crates/runtime/src/render/media/player/mod.rs` | `playing`, `ready`, `closed`, `show`, `woken`, `seek`, `parked`, `generation` |
-| Page lifecycle | load, `will-navigate`, `dom-ready`, reload and close in `crates/runtime/src/{desktop,host,render/page}` |
-| JavaScript objects with a `readyState` or flags | `js/web/index.js` (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`), `js/node/http.js`, `js/node/net.js`, `js/web/streams.js`, `js/dom/audio.js`, `js/dom/animation.js`, `js/dom/view-transition.js` |
+| Wayland pacing, `Pace` in `platform/linux/wayland/window.rs` | `wants`, `queued`, `configured`, `shown`, `presented`, `drew`, `timed`, `outstanding`, `requested`, with `waiting` and `started` |
+| Display link and drawable waits | `Pacer`, `Link` and `Pulse` in `platform/macos/vsync.rs`, with `spare` in `platform/macos/window.rs` for the first frame after an idle time, and `Pacing` of the DWM thread in `platform/windows/mod.rs` |
+| Media player, `State` in `crates/runtime/src/render/media/player/mod.rs` | `playing`, `ready`, `closed`, `show`, `woken`, `looping`, `seek`, `speed`, `parked`, `generation` |
+| Page lifecycle | load, `will-navigate`, `dom-ready`, the navigation history, reload and close in `crates/runtime/src/{desktop,host,render/page}` |
+| JavaScript objects with a `readyState` or flags | `js/web/index.js` (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`), `js/node/http.js`, `js/node/net.js`, `js/node/stream.js`, `js/web/streams.js`, `js/web/indexeddb.js`, `js/dom/media.js`, `js/dom/audio.js`, `js/dom/animation.js`, `js/dom/view-transition.js` |
 | Sessions and children | terminal sessions (`crates/terminal`, `render/media/terminal.rs`), workers, `child_process`, the context bridge calls in `js/bridge.js` |
-| Tools | the `--watch` loop and the exit code 75 restart in `crates/cli/src/commands`, the debugger pause in `crates/devtools/src/mcp.rs` |
+| Tools | the `--watch` loop and the exit code 75 restart in `crates/cli/src/commands`, the debugger pause (`paused` in `crates/devtools/src/mcp.rs`, the actions in `mcp/debug.rs`) and the running profile in `mcp/profile.rs` |
 
 ## Decide
 
@@ -81,8 +81,8 @@ When the user asks only for an audit, stop after the report. Otherwise change th
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --no-fail-fast
-# macOS: 422 tests need the window server
-cargo test -p omapp-runtime --test render --test dom --test desktop -- --ignored
+# macOS: 465 tests need the window server and an unlocked screen
+cargo test -p omapp-runtime --test render --test desktop -- --ignored
 cargo test --release -p omapp-runtime --test bench -- --ignored <name>    # state on a hot path
 ```
 
