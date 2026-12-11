@@ -10,7 +10,7 @@ use crate::style::cascade::computed::{
 };
 use crate::style::cascade::container::{ContainerQuery, query_containers};
 use crate::style::cascade::counters::list_item;
-use crate::style::cascade::memo::{CachedNode, CachedStyle, Inputs, Share, StyleKey, StyleRef};
+use crate::style::cascade::memo::{CachedNode, CachedStyle, Inputs, StyleKey, StyleRef};
 use crate::style::cascade::moves::mark_moves;
 use crate::style::cascade::rank::{AGENT, CascadeRank, fold, physical, put};
 use crate::style::cascade::scope::{MatchedRules, PSEUDO, SELECTOR, intern};
@@ -106,7 +106,6 @@ impl NodePass<'_> {
     matches.set_hosts(&shadows.hosts);
     matches.update(doc, &walk.walk);
     let mut candidates: Vec<usize> = Vec::new();
-    let mut shares: FxHashMap<(usize, [u32; 7]), Share> = FxHashMap::default();
     let no_pseudos: Rc<[usize]> = Rc::new([]);
     let unshared = style_cache.unshared;
     let mut changed = std::mem::take(&mut style_cache.changed);
@@ -681,7 +680,7 @@ impl NodePass<'_> {
                     let group = (!unshared && !node.tag.starts_with('#')).then(|| {
                         let [own, up] = [Some(id), node.parent]
                             .map(|id| id.map(|id| matches.signature(id)).unwrap_or_default());
-                        (scope, [own[0], own[3], own[5], own[7], up[0], up[5], up[8]])
+                        [own[0], own[3], own[5], own[7], up[0], up[5], up[8]]
                     });
                     renderer::count!(Matches);
                     let (matched, matched_pseudos) = scoped.match_node(
@@ -689,7 +688,6 @@ impl NodePass<'_> {
                         id,
                         matches,
                         group,
-                        &mut shares,
                         &mut candidates,
                         &no_pseudos,
                     );

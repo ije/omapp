@@ -51,6 +51,15 @@ type Found = (Rc<[Selector]>, bool, bool);
 
 pub(crate) type Dependency = (u32, u32);
 
+// The reads of a match by place: 0 for the node, 1 to 4 for the siblings before it, and 5 + d for the ancestor
+// at depth d. Each read has its kind, its value, and the node and the node below it on the way, which some
+// kinds compare.
+pub(crate) struct Template {
+  depth: u8,
+  generation: u32,
+  reads: Box<[(u8, u8, u32, [u32; 2])]>,
+}
+
 #[derive(Clone, Default)]
 struct Snapshot {
   values: [u32; KINDS],
@@ -914,34 +923,60 @@ impl SelectorCache {
     self.dependencies.iter().any(|&(read, _)| read == key)
   }
 
-  pub(crate) fn shareable(&self, doc: &Document, id: usize) -> bool {
-    let parent = doc.nodes[id].parent;
+  // What the matches of node `id` read, by the place of each node from `id`, when another node can take them.
+  pub(crate) fn template(&self, doc: &Document, id: usize) -> Option<Template> {
+    let (chain, length) = self.chain(doc, id)?;
+    let placed = (id * KINDS + PREVIOUS) as u32;
+    let placed = self.dependencies.iter().any(|&(key, _)| key == placed);
+    let (siblings, count) = self.previous(id, placed);
+    let mut reads = Vec::with_capacity(self.dependencies.len());
+    for &(read, revision) in &self.dependencies {
+      let (node, kind) = (read as usize / KINDS, read as usize % KINDS);
+      let (place, below) = if node == id {
+        if matches!(kind, 2 | WITHIN) {
+          return None;
+        }
+        (0, 0)
+      } else if let Some(index) = siblings[..count].iter().position(|&at| at == node) {
+        if matches!(kind, 2 | EDGE | INDEX | WITHIN) {
+          return None;
+        }
+        (index + 1, 0)
+      } else {
+        let depth = chain[..length].iter().position(|&at| at == node)?;
+        if depth == 0 && kind == 2 {
+          return None;
+        }
+        (depth + 5, if depth == 0 { id } else { chain[depth - 1] })
+      };
+      // These kinds hold no value: they compare by node and revision, and the children also by the node on the
+      // way to `id`.
+      let value = match kind {
+        2 | WITHIN => revision,
+        _ => self.nodes[node].values[kind],
+      };
+      reads.push((place as u8, kind as u8, value, [node as u32, below as u32]));
+    }
+    Some(Template {
+      depth: length as u8,
+      generation: self.attributes.generation,
+      reads: reads.into(),
+    })
+  }
+
+  // The ancestors of `id` through shadow hosts, nearest first.
+  fn chain(&self, doc: &Document, id: usize) -> Option<([usize; 64], usize)> {
     let mut chain = [0usize; 64];
     let mut length = 0;
-    let mut up = parent;
+    let mut up = doc.nodes[id].parent;
     while let Some(node) = up {
-      if length == chain.len() {
-        return false;
-      }
-      chain[length] = node;
+      *chain.get_mut(length)? = node;
       length += 1;
       up = doc.nodes[node]
         .parent
         .or_else(|| self.hosts.get(&node).copied());
     }
-    let placed = (id * KINDS + PREVIOUS) as u32;
-    let placed = self.dependencies.iter().any(|&(key, _)| key == placed);
-    let (siblings, count) = self.previous(id, placed);
-    self.dependencies.iter().all(|&(read, _)| {
-      let (node, kind) = (read as usize / KINDS, read as usize % KINDS);
-      if node == id {
-        kind != 2
-      } else if siblings[..count].contains(&node) {
-        !matches!(kind, 2 | EDGE | INDEX | WITHIN)
-      } else {
-        !(Some(node) == parent && kind == 2) && chain[..length].contains(&node)
-      }
-    })
+    Some((chain, length))
   }
 
   // The element siblings before `id`, nearest first. Its parent must keep their places, as after a read of the
@@ -963,36 +998,20 @@ impl SelectorCache {
     (siblings, count)
   }
 
-  pub(crate) fn share(
-    &mut self,
-    doc: &Document,
-    from: usize,
-    to: usize,
-    dependencies: &[Dependency],
-  ) -> bool {
-    let mut pairs = [(0, 0); 16];
-    let (mut length, mut up) = (0, (Some(from), Some(to)));
-    let top = loop {
-      match up {
-        (Some(a), Some(b)) if a == b => break a,
-        (Some(a), Some(b)) if length < pairs.len() => {
-          pairs[length] = (a, b);
-          length += 1;
-          let parent = |node: usize| {
-            doc.nodes[node]
-              .parent
-              .or_else(|| self.hosts.get(&node).copied())
-          };
-          up = (parent(a), parent(b));
-        }
-        _ => return false,
-      }
+  // Gives node `to` the matches of a template when it reads the same values at the same places, and records
+  // its dependencies.
+  pub(crate) fn share(&mut self, doc: &Document, template: &Template, to: usize) -> bool {
+    if template.generation != self.attributes.generation {
+      return false;
+    }
+    let Some((chain, length)) = self.chain(doc, to) else {
+      return false;
     };
-    let pairs = &pairs[..length];
-    // The siblings before `from` pair with those before `to` at the same distance.
-    let placed = (from * KINDS + PREVIOUS) as u32;
-    let mut siblings = [([0; 4], 0); 2];
-    if dependencies.iter().any(|&(key, _)| key == placed) {
+    if length != template.depth as usize {
+      return false;
+    }
+    let mut siblings = ([0; 4], 0);
+    if (template.reads.iter()).any(|&(place, kind, ..)| place == 0 && kind as usize == PREVIOUS) {
       let bit = 1 << (PREVIOUS - EDGE);
       if let Some(parent) = doc.nodes[to].parent
         && self
@@ -1002,67 +1021,48 @@ impl SelectorCache {
       {
         self.place(doc, parent, bit, &mut Vec::new());
       }
-      siblings = [self.previous(from, true), self.previous(to, true)];
+      siblings = self.previous(to, true);
     }
-    // Sibling ids differ, so `PREVIOUS` compares only whether there is a sibling. The reads of the siblings
-    // compare too, and `shareable` keeps the siblings of ancestors out.
-    let differs = |this: &Self, node: usize, other: usize, kind: usize| match kind {
-      PREVIOUS => (this.nodes[node].values[kind] == 0) != (this.nodes[other].values[kind] == 0),
-      _ => this.nodes[node].values[kind] != this.nodes[other].values[kind],
-    };
     self.dependencies.clear();
-    for &(read, revision) in dependencies {
-      let (node, kind) = (read as usize / KINDS, read as usize % KINDS);
-      let dependency = match pairs.iter().find(|pair| pair.0 == node) {
-        Some(&(_, other)) => {
-          // Each node has its own `:has()` results.
-          if kind == WITHIN {
-            return false;
-          }
-          // The places below two parents compare when both keep the kind. The parent of
-          // `node` does.
+    for &(place, kind, value, [node, below]) in &template.reads {
+      let (place, kind) = (place as usize, kind as usize);
+      let other = match place {
+        0 => to,
+        1..=4 if place <= siblings.1 => siblings.0[place - 1],
+        1..=4 => return false,
+        _ => chain[place - 5],
+      };
+      let revision = self.nodes[other].revisions[kind];
+      let same = match kind {
+        2 | WITHIN => {
+          let way = if place == 5 { to } else { chain[place - 6] };
+          other == node as usize && revision == value && (kind == WITHIN || way == below as usize)
+        }
+        // Sibling ids differ, so `PREVIOUS` compares only whether there is a sibling. The structure of the
+        // chain stands for the parent links.
+        1 => true,
+        6 if place == 0 => true,
+        PREVIOUS => (self.nodes[other].values[kind] == 0) == (value == 0),
+        _ => {
+          // The places below a parent compare when it keeps the kind.
           if matches!(kind, EDGE..=INDEX) {
             let (Some(parent), bit) = (doc.nodes[other].parent, 1 << (kind - EDGE)) else {
               return false;
             };
-            if self
-              .watched
-              .get(parent)
-              .is_none_or(|watched| watched & bit == 0)
-            {
+            if (self.watched.get(parent)).is_none_or(|watched| watched & bit == 0) {
               self.place(doc, parent, bit, &mut Vec::new());
             }
           }
-          if !(kind == 1 || kind == 6 && node == from) && differs(self, node, other, kind) {
-            return false;
-          }
-          (
-            (other * KINDS + kind) as u32,
-            self.nodes[other].revisions[kind],
-          )
+          self.nodes[other].values[kind] == value
         }
-        None => match siblings[0].0[..siblings[0].1]
-          .iter()
-          .position(|&sibling| sibling == node)
-        {
-          Some(index) => {
-            if index >= siblings[1].1 || matches!(kind, 2 | EDGE | INDEX | WITHIN) {
-              return false;
-            }
-            let other = siblings[1].0[index];
-            if kind != 1 && differs(self, node, other, kind) {
-              return false;
-            }
-            (
-              (other * KINDS + kind) as u32,
-              self.nodes[other].revisions[kind],
-            )
-          }
-          None if node == top && kind == 2 => return false,
-          None => (read, revision),
-        },
       };
-      self.dependencies.push(dependency);
+      if !same {
+        return false;
+      }
+      self.dependencies.push((
+        (other * KINDS + kind) as u32,
+        self.nodes[other].revisions[kind],
+      ));
     }
     self.dependencies.sort_unstable();
     true

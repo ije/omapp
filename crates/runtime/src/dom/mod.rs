@@ -13,7 +13,7 @@ pub use geometry::Geometry;
 pub use interaction::Interaction;
 pub use mirror::LayoutMirror;
 pub use selector::matches;
-pub(crate) use selector::{Dependency, SelectorCache};
+pub(crate) use selector::{Dependency, SelectorCache, Template};
 pub use tree::Tree;
 pub(crate) use walk::{ABSENT, Walk};
 

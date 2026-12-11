@@ -1362,3 +1362,79 @@ fn attr_and_sibling_functions_take_each_node_and_follow_its_changes() {
     }
   }
 }
+
+#[test]
+fn shared_matches_of_a_past_pass_hold_only_with_the_same_ancestors() {
+  let rows =
+    "<div class=row><span class=x>1</span></div><div class=row><span class=x>2</span></div>";
+  for (css, groups) in [
+    (
+      ".a .x{color:red}",
+      "<div class=g>R</div><div class='g a'></div>",
+    ),
+    (
+      "[data-k=v] .x{color:red}",
+      "<div class=g data-k=w>R</div><div class=g data-k=v></div>",
+    ),
+    (
+      ".g:nth-child(2) .x{color:red}",
+      "<div class=g>R</div><div class=g></div>",
+    ),
+    (
+      ".row:first-child .x{color:red}",
+      "<div class=g>R</div><div class=g><p></p></div>",
+    ),
+    (
+      ".g:has(.y) .x{color:red}",
+      "<div class=g>R</div><div class=g><i class=y></i></div>",
+    ),
+    (
+      ".g+.g .x{color:red}",
+      "<div class=g>R</div><div class=g></div>",
+    ),
+    (
+      "#list>:last-child .x{color:red}",
+      "<div class=g>R</div><div class=g></div>",
+    ),
+  ] {
+    let mut doc = Document::parse(&format!(
+      "<style>{css}</style><div id=list>{}</div>",
+      groups.replace('R', rows)
+    ));
+    let list = element(&doc, "#list");
+    let [from, to] = [0, 1].map(|at| doc.nodes[list].children[at]);
+    let mut sheets = HashMap::new();
+    let mut cache = StyleCache::default();
+    for step in 0..3 {
+      // The rows move to the other group, so their new matches can come from the shares of the last pass.
+      if step > 0 {
+        let (from, to) = if step == 1 { (from, to) } else { (to, from) };
+        let moved: Vec<usize> = (doc.nodes[from].children)
+          .iter()
+          .copied()
+          .filter(|&id| doc.nodes[id].tag == "div")
+          .collect();
+        doc.nodes[from].children.retain(|id| !moved.contains(id));
+        for &id in &moved {
+          doc.nodes[id].parent = Some(to);
+          doc.nodes[to].children.push(id);
+        }
+      }
+      let cached = compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
+      cache.finish();
+      let fresh = compute_styles(
+        &doc,
+        800.,
+        600.,
+        None,
+        &mut sheets,
+        &mut StyleCache {
+          unshared: true,
+          ..Default::default()
+        },
+        None,
+      );
+      assert_eq!(cached.values, fresh.values, "{css} {step}");
+    }
+  }
+}

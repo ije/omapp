@@ -64,6 +64,8 @@ pub(crate) struct StyleScope {
   pub(crate) roots: FxHashMap<usize, SelectorList>,
   // The rules with `attr()` outside `content`, `sibling-index()` or `sibling-count()`.
   pub(crate) dynamic: rustc_hash::FxHashSet<usize>,
+  // Matches that nodes of a group can take, newest first. They hold while the rules stay.
+  pub(crate) shares: FxHashMap<[u32; 7], Vec<Share>>,
 }
 
 pub(crate) type Collected<'a> = (
@@ -82,6 +84,7 @@ impl StyleScope {
     tailwind: Option<&FxHashMap<usize, u64>>,
     matches: &mut crate::dom::SelectorCache,
   ) {
+    self.shares.clear();
     let mut lists = Vec::new();
     for (selectors, body, layer, container, media, root) in rules {
       let order = self.rules.len();
@@ -306,6 +309,7 @@ impl StyleScope {
     matches: &mut SelectorCache,
     values: &mut rustc_hash::FxHashMap<StyleKey, Vec<Rc<CachedStyle>>>,
   ) {
+    self.shares.clear();
     deleted.resize(self.rules.len(), false);
     for order in (0..deleted.len()).filter(|&order| deleted[order]) {
       self.rules[order].1 = Rc::new([]);
@@ -1346,8 +1350,7 @@ impl StyleScope {
     doc: &Document,
     id: usize,
     matches: &mut SelectorCache,
-    group: Option<(usize, [u32; 7])>,
-    shares: &mut FxHashMap<(usize, [u32; 7]), Share>,
+    group: Option<[u32; 7]>,
     candidates: &mut Vec<usize>,
     no_pseudos: &Rc<[usize]>,
   ) -> (Matched, Rc<[usize]>) {
@@ -1416,21 +1419,26 @@ impl StyleScope {
         pseudos: no_pseudos.clone(),
       }));
       (none, no_pseudos.clone())
-    } else if let Some(share) = group.and_then(|group| shares.get(&group))
-      && share
-        .style
-        .is_none_or(|style| style == matches.signature(id)[6])
-      && matches.share(doc, share.from, id, &share.dependencies)
+    } else if let Some((rules, pseudos)) = (group.and_then(|group| self.shares.get_mut(&group)))
+      .and_then(|list| {
+        let at = list.iter().position(|share| {
+          (share.style).is_none_or(|style| style == matches.signature(id)[6])
+            && matches.share(doc, &share.template, id)
+        })?;
+        // The last share that held goes first, as the nodes of a pass mostly take the same one.
+        list[..=at].rotate_right(1);
+        Some((list[0].rules.clone(), list[0].pseudos.clone()))
+      })
     {
       matches.register(id);
       self.nodes[id] = Some(Box::new(MatchedRules {
         checked: std::cell::Cell::new(matches.epoch),
         cached: None,
         dependencies: matches.recorded().into(),
-        rules: share.rules.clone(),
-        pseudos: share.pseudos.clone(),
+        rules: rules.clone(),
+        pseudos: pseudos.clone(),
       }));
-      (share.rules.clone(), share.pseudos.clone())
+      (rules, pseudos)
     } else {
       matches.begin();
       // Candidates come from the node's classes, so its matches always read them.
@@ -1559,15 +1567,19 @@ impl StyleScope {
         Rc::from(matched_pseudos)
       };
       if let Some(group) = group
-        && matches.shareable(doc, id)
+        && let Some(template) = matches.template(doc, id)
       {
-        shares.insert(
-          group,
+        if self.shares.len() > 4096 {
+          self.shares.clear();
+        }
+        let list = self.shares.entry(group).or_default();
+        list.truncate(3);
+        list.insert(
+          0,
           Share {
-            from: id,
+            template,
             rules: shared.clone(),
             pseudos: matched_pseudos.clone(),
-            dependencies: matches.recorded().into(),
             style: style.then(|| matches.signature(id)[6]),
           },
         );
