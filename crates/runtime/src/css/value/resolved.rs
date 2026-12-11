@@ -44,7 +44,7 @@ pub(crate) fn resolved(
         .collect::<Vec<_>>()
         .join(", ");
     }
-    "display" if style.display() != Some(Display::Other) => {
+    "display" if style.display() != Some(Display::Other) && !style.list_item() => {
       return style
         .display()
         .unwrap_or(Display::Inline)

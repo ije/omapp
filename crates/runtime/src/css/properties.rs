@@ -758,7 +758,7 @@ macro_rules! keywords {
 keywords!(Display {
   None => "none", Contents => "contents", Block => "block", Inline => "inline",
   InlineBlock => "inline-block", Flex => "flex", InlineFlex => "inline-flex",
-  Grid => "grid", InlineGrid => "inline-grid", ListItem => "list-item", FlowRoot => "flow-root",
+  Grid => "grid", InlineGrid => "inline-grid", FlowRoot => "flow-root",
   Table => "table", InlineTable => "inline-table", TableRowGroup => "table-row-group",
   TableHeaderGroup => "table-header-group", TableFooterGroup => "table-footer-group",
   TableRow => "table-row", TableCell => "table-cell", TableColumnGroup => "table-column-group",
@@ -819,6 +819,8 @@ keywords!(Overflow {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct Keywords {
   display: Option<Display>,
+  // `list-item` beside the outer and inner display.
+  list_item: bool,
   position: Option<Position>,
   overflow: [Option<Overflow>; 2],
 }
@@ -826,7 +828,16 @@ struct Keywords {
 impl Keywords {
   fn set(&mut self, prop: Prop, value: Option<&str>) {
     match prop {
-      Prop::DISPLAY => self.display = value.map(Display::parse),
+      Prop::DISPLAY => {
+        let list = value.and_then(|value| value.strip_suffix("list-item"));
+        self.list_item = list.is_some();
+        self.display = match list.map(str::trim_end) {
+          Some("") => Some(Display::Block),
+          Some("inline flow-root") => Some(Display::InlineBlock),
+          Some(value) => Some(Display::parse(value)),
+          None => value.map(Display::parse),
+        };
+      }
       Prop::POSITION => self.position = value.map(Position::parse),
       Prop::OVERFLOW_X => self.overflow[0] = value.map(Overflow::parse),
       Prop::OVERFLOW_Y => self.overflow[1] = value.map(Overflow::parse),
@@ -875,6 +886,11 @@ impl Style {
 
   pub(crate) fn display(&self) -> Option<Display> {
     self.keywords.display
+  }
+
+  /// Whether the box is a list item, with a marker and the `list-item` counter.
+  pub(crate) fn list_item(&self) -> bool {
+    self.keywords.list_item
   }
 
   pub(crate) fn position(&self) -> Option<Position> {

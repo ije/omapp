@@ -178,7 +178,8 @@ pub(super) fn create(
       .as_ref()
       .filter(|_| info[id].flags & cull::MOVES_CONTENT == 0)
       .filter(|_| {
-        info[id].flags & cull::CHANGED == 0 || matches!(display, Display::Block | Display::FlowRoot)
+        info[id].flags & cull::CHANGED == 0
+          || matches!(display, Display::Block | Display::FlowRoot) && !style.list_item()
       })
       .filter(|_| !multicol)
       // The contents of a box that skips them at times keep no spacers: their records could outlive a skip.
@@ -1095,12 +1096,7 @@ pub(super) fn create(
     && style.display().is_some_and(|value| {
       matches!(
         value,
-        Display::Block
-          | Display::ListItem
-          | Display::Table
-          | Display::Flex
-          | Display::Grid
-          | Display::FlowRoot
+        Display::Block | Display::Table | Display::Flex | Display::Grid | Display::FlowRoot
       )
     })
     && style.get(Prop::FLOAT).is_none_or(|value| value == "none")
@@ -1882,7 +1878,7 @@ pub(super) fn create(
     && !grid_parent
     && matches!(
       display,
-      Display::Block | Display::Flex | Display::Grid | Display::ListItem | Display::FlowRoot
+      Display::Block | Display::Flex | Display::Grid | Display::FlowRoot
     )
     && style.get(Prop::WIDTH).is_none_or(|value| value == "auto")
     && !position.is_absolute()
@@ -2399,7 +2395,8 @@ pub(super) fn create(
   }
   let mut bars = grid_bar.or(bars);
   let decorations = el.kids().len();
-  if display == Display::ListItem {
+  // The marker of an inline list item is an atom in its text.
+  if style.list_item() && display != Display::Inline {
     el = list_marker(&cx, &fr, el);
   }
   let content_box = || fr.content_box(&cx);

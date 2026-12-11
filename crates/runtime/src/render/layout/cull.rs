@@ -1,5 +1,5 @@
 use crate::css;
-use crate::css::properties::{Display, Overflow, Position, Prop};
+use crate::css::properties::{Display, Overflow, Position, Prop, Style};
 use crate::dom::Document;
 use std::rc::Rc;
 
@@ -98,7 +98,6 @@ pub(crate) fn skippable(tag: &str, style: &css::properties::Style) -> bool {
           | Display::Grid
           | Display::InlineGrid
           | Display::FlowRoot
-          | Display::ListItem
           | Display::WebkitBox
           | Display::WebkitInlineBox
       )
@@ -154,6 +153,7 @@ pub(crate) fn viewed(style: &css::properties::Style) -> bool {
 pub(crate) fn relative_edges(style: &css::properties::Style) -> bool {
   let is = |prop, values: &[&str]| style.get(prop).is_none_or(|value| values.contains(&value));
   matches!(style.display(), None | Some(Display::Block | Display::FlowRoot | Display::Flex | Display::Grid))
+    && !style.list_item()
     && matches!(style.position(), None | Some(Position::Static | Position::Relative))
     && style.overflow().into_iter().flatten().all(|value| value == Overflow::Visible)
     && is(Prop::CONTAINER_TYPE, &["normal"])
@@ -366,8 +366,10 @@ pub(crate) struct Info {
 }
 
 // Whether a box reads its parent or its table at build, as `READS_AROUND` says.
-pub(crate) fn reads_around(tag: &str, display: Display, role: u16) -> bool {
-  matches!(display, Display::ListItem | Display::InlineTable)
+pub(crate) fn reads_around(tag: &str, style: &Style, role: u16) -> bool {
+  let display = style.display().unwrap_or(Display::Inline);
+  style.list_item()
+    || display == Display::InlineTable
     || display.is_table()
     || matches!(
       tag,
@@ -752,7 +754,7 @@ pub(crate) fn flags(
     ]
     .into_iter()
     .any(|name| style.get(name).is_some_and(|value| value.contains('%')));
-  let framed = !reads_around("", display, 0)
+  let framed = !reads_around("", style, 0)
     && !matches!(
       display,
       Display::Block
@@ -839,6 +841,7 @@ pub(crate) fn confines(tag: &str, style: &css::properties::Style) -> bool {
           | Display::FlowRoot
       )
     )
+    && !style.list_item()
     && matches!(
       style.position(),
       Some(Position::Relative | Position::Absolute | Position::Sticky)
@@ -1237,9 +1240,15 @@ mod tests {
       assert_eq!(flags(name) & READS_LAST_FRAME != 0, framed, "{name}");
     }
     // A list item reads only its list, so it builds again only when the list changed.
-    assert!(reads_around("li", Display::ListItem, 0));
-    assert!(reads_around("div", Display::TableCell, 0));
-    assert!(!reads_around("q", Display::Inline, 0));
+    let style = |display| {
+      let mut style = Style::new();
+      style.insert(Prop::DISPLAY, display);
+      style
+    };
+    assert!(reads_around("li", &style("list-item"), 0));
+    assert!(reads_around("span", &style("inline list-item"), 0));
+    assert!(reads_around("div", &style("table-cell"), 0));
+    assert!(!reads_around("q", &style("inline"), 0));
   }
 
   #[test]

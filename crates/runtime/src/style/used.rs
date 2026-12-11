@@ -56,6 +56,8 @@ pub(crate) fn blockify(style: &mut Style, item: bool, table_item: bool) {
     style.insert(Prop::INTERNAL_STATIC_INLINE, "1");
   }
   let display = match style.display().unwrap_or(Display::Inline) {
+    Display::Inline if style.list_item() => "list-item",
+    Display::InlineBlock if style.list_item() => "flow-root list-item",
     Display::Inline | Display::InlineBlock => "block",
     Display::InlineFlex => "flex",
     Display::InlineGrid => "grid",

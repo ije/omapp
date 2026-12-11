@@ -1,4 +1,3 @@
-use crate::css::properties::Display;
 use crate::css::{
   properties::Prop, properties::Style, value::counter::counter, value::tokens::components,
 };
@@ -9,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 pub(crate) fn list_item(style: &Style) -> bool {
-  style.display() == Some(Display::ListItem)
+  style.list_item()
 }
 
 fn container(tag: &str) -> bool {

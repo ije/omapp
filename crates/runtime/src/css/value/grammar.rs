@@ -1481,8 +1481,8 @@ pub(crate) fn fold(name: &str, value: &str) -> Option<String> {
   })
 }
 
-// The one-word form of a `display` value with more keywords, like Chrome's computed value. Forms with no
-// one-word form, like `block ruby`, are not supported.
+// The shortest form of a `display` value with more keywords, like Chrome's computed value. `block ruby` is not
+// supported.
 fn display(value: &str) -> Option<&'static str> {
   let mut words = [""; 3];
   for word in value.split_ascii_whitespace() {
@@ -1499,6 +1499,9 @@ fn display(value: &str) -> Option<&'static str> {
   }
   Some(match words {
     ["block" | "", "flow" | "", "list-item"] => "list-item",
+    ["inline", "flow" | "", "list-item"] => "inline list-item",
+    ["block" | "", "flow-root", "list-item"] => "flow-root list-item",
+    ["inline", "flow-root", "list-item"] => "inline flow-root list-item",
     ["inline", "flow" | "", ""] => "inline",
     ["block" | "", "flow" | "", ""] => "block",
     ["inline" | "", "ruby", ""] => "ruby",

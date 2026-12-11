@@ -2,7 +2,7 @@ use super::super::Build;
 use super::super::query::text_indent;
 use super::cx::{Cx, Frame};
 use crate::css;
-use crate::css::properties::{Display, Prop};
+use crate::css::properties::Prop;
 use crate::render::paint::background::{self, Natural};
 use crate::style::{self};
 use renderer::{Color, SharedString, px, relative};
@@ -18,7 +18,6 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     style,
     units,
     parsed,
-    display,
     containing,
     rtl,
     ..
@@ -28,7 +27,6 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     styles,
     text,
     pixel_ratio,
-    siblings,
     view,
     ..
   } = *reader;
@@ -37,7 +35,6 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
   let Frame {
     padding, borders, ..
   } = *fr;
-  let counter_styles = styles.counter_styles.of(doc, id);
   let marker_style = styles
     .extras(id)
     .text
@@ -49,86 +46,15 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
   // An image of `list-style-image` that doesn't load gives the marker of `list-style-type`.
   let image = style
     .get(Prop::LIST_STYLE_IMAGE)
-    .filter(|value| *value != "none" && content.is_none() && display == Display::ListItem)
+    .filter(|value| *value != "none" && content.is_none() && style.list_item())
     .map(|value| (value, background::natural_size(view, id, value)))
     .filter(|(_, natural)| *natural != Some(Natural::Broken));
-  if display == Display::ListItem
+  if style.list_item()
     && content.is_none_or(|value| value != "none")
     && let Some(kind) = Some(style.get(Prop::LIST_STYLE_TYPE).unwrap_or("disc"))
       .filter(|kind| *kind != "none" || content.is_some() || image.is_some())
   {
-    let list = node.parent.map(|parent| &doc.nodes[parent]);
-    let items = node.parent.map(|parent| {
-      siblings
-        .borrow_mut()
-        .entry(parent)
-        .or_insert_with(|| {
-          let items = doc.nodes[parent]
-            .children
-            .iter()
-            .copied()
-            .filter(|&child| styles.values[child].display() == Some(Display::ListItem));
-          Rc::new(
-            items
-              .enumerate()
-              .map(|(index, item)| (item, index))
-              .collect(),
-          )
-        })
-        .clone()
-    });
-    let position = items
-      .as_ref()
-      .and_then(|items| items.get(&id).copied())
-      .unwrap_or(0) as i64;
-    let count = items.as_ref().map_or(1, |items| items.len()) as i64;
-    let start = list
-      .and_then(|list| list.attrs.get("start"))
-      .and_then(|value| value.parse::<i64>().ok());
-    let number = node
-      .attrs
-      .get("value")
-      .and_then(|value| value.parse::<i64>().ok())
-      .unwrap_or(
-        if list.is_some_and(|list| list.attrs.contains_key("reversed")) {
-          start.unwrap_or(count) - position
-        } else {
-          start.unwrap_or(1) + position
-        },
-      );
-    let number = styles.list_items.get(&id).copied().unwrap_or(number);
-    let custom =
-      content.is_none() && (counter_styles.contains_key(kind) || kind.starts_with("symbols("));
-    let marker = match kind {
-      _ if custom => {
-        let (text, affixes) = css::value::counter::counter(counter_styles, kind, number);
-        let [prefix, suffix] = affixes.unwrap_or_default();
-        prefix + &text + &suffix
-      }
-      "disc" | "circle" | "square" | "disclosure-closed" | "disclosure-open" => {
-        css::value::counter::counter_text(kind, number)
-      }
-      other if other.starts_with(['"', '\'']) => other.trim_matches(['"', '\'']).to_owned(),
-      _ => {
-        let number = css::value::counter::counter_text(kind, number);
-        let suffix = css::value::counter::suffix(kind).trim_end();
-        match rtl && suffix == "." {
-          true => format!(".{number}"),
-          false => number + suffix,
-        }
-      }
-    };
-    let marker = content.map_or(marker, |content| {
-      let mut text = String::new();
-      // The cascade writes the counters of the content as strings.
-      for part in css::value::tokens::components(content, ' ') {
-        let mut input = cssparser::Parser::new(part);
-        if let Ok(string) = input.expect_string() {
-          text.push_str(string);
-        }
-      }
-      text
-    });
+    let (marker, custom) = words(reader, id, kind, content, rtl);
     let inside = style
       .get(Prop::LIST_STYLE_POSITION)
       .is_some_and(|value| value == "inside");
@@ -191,7 +117,7 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         top -= rise;
       }
     }
-    let mut marker_box = if imaged {
+    let marker_box = if imaged {
       reader.inputs().naturals();
       let mut row = renderer::node().flex().flex_row();
       row.style().align_items = Some(renderer::AlignItems::Baseline);
@@ -372,25 +298,7 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         false => marker.right(relative(1.)).pr(px(space)),
       }
     };
-    if let Some(marker) = marker_style {
-      let face = style::font(marker);
-      marker_box = marker_box
-        .font_family(face.family)
-        .font_weight(face.weight)
-        .text_size(px(size))
-        .line_height(px(line));
-      marker_box
-        .text_style()
-        .set_font_style(face.style)
-        .set_font_synthesis(face.synthesis);
-      if let Some(ink) = marker.get(Prop::COLOR).and_then(css::value::color::color) {
-        marker_box = marker_box.text_color(css::value::color::rgba(ink));
-      }
-    }
-    // Like Chrome's `::marker`, numbers take tabular widths.
-    marker_box
-      .text_style()
-      .set_font_features(Rc::from([("tnum".to_owned(), 1)]));
+    let marker_box = dress(marker_box, marker_style, size, line);
     if alone {
       return el.child(
         renderer::node()
@@ -412,6 +320,224 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     el = el.child(marker_box);
   }
   el
+}
+
+// Gives a marker box the font and color of `::marker`.
+fn dress(
+  mut marker_box: renderer::Node,
+  marker_style: Option<&css::properties::Style>,
+  size: f32,
+  line: f32,
+) -> renderer::Node {
+  if let Some(marker) = marker_style {
+    let face = style::font(marker);
+    marker_box = marker_box
+      .font_family(face.family)
+      .font_weight(face.weight)
+      .text_size(px(size))
+      .line_height(px(line));
+    marker_box
+      .text_style()
+      .set_font_style(face.style)
+      .set_font_synthesis(face.synthesis);
+    if let Some(ink) = marker.get(Prop::COLOR).and_then(css::value::color::color) {
+      marker_box = marker_box.text_color(css::value::color::rgba(ink));
+    }
+  }
+  // Like Chrome's `::marker`, numbers take tabular widths.
+  marker_box
+    .text_style()
+    .set_font_features(Rc::from([("tnum".to_owned(), 1)]));
+  marker_box
+}
+
+/// Builds the marker of an inline list item: an atom at the start of its text. Like Chrome, it is inside the box
+/// for each `list-style-position`. An image marker shows its `list-style-type`.
+pub(super) fn inline_marker(reader: &Build<'_>, id: usize) -> renderer::Child {
+  let Build {
+    styles,
+    text,
+    pixel_ratio,
+    ..
+  } = *reader;
+  let pixel_ratio = renderer::line_ratio(pixel_ratio);
+  let (style, units) = (&*styles.values[id], styles.lengths[id]);
+  let marker_style = (styles.extras(id).text.as_ref()).and_then(|pseudos| pseudos[0].as_ref());
+  let content = marker_style
+    .and_then(|marker| marker.get(Prop::CONTENT))
+    .filter(|value| *value != "normal");
+  let kind = style.get(Prop::LIST_STYLE_TYPE).unwrap_or("disc");
+  if content.is_some_and(|value| value == "none") || kind == "none" && content.is_none() {
+    return renderer::node().into();
+  }
+  let rtl = style.get(Prop::DIRECTION) == Some("rtl");
+  let (marker, custom) = words(reader, id, kind, content, rtl);
+  let face = text.face(&style::font(marker_style.unwrap_or(style)));
+  let size = marker_style
+    .and_then(|marker| marker.get(Prop::FONT_SIZE))
+    .and_then(|value| units.resolve(value, units.font.em))
+    .unwrap_or(units.font.em);
+  let [ascent, descent, _] = text
+    .line_metrics(face, px(size * pixel_ratio))
+    .map(f32::from);
+  let line = match marker_style.map(|marker| style::line_height(marker, units.font.zoom)) {
+    Some(style::LineHeight::Fixed(line)) => line,
+    Some(style::LineHeight::Scale(scale)) => scale * size,
+    Some(style::LineHeight::Normal) => (ascent + descent) / pixel_ratio,
+    None => units.font.lh,
+  };
+  let symbol = content.is_none() && matches!(kind, "disc" | "circle" | "square");
+  let marker_box = if content.is_none() && kind.starts_with("disclosure-") {
+    let ink = (marker_style.unwrap_or(style).get(Prop::COLOR))
+      .and_then(css::value::color::color)
+      .map_or(0, |(ink, _)| ink);
+    disclosure(
+      reader,
+      face,
+      [size, line],
+      units.font.zoom,
+      ink,
+      kind == "disclosure-open",
+      rtl,
+      id,
+    )
+  } else if symbol {
+    let color = (marker_style.unwrap_or(style).get(Prop::COLOR))
+      .and_then(css::value::color::paint)
+      .unwrap_or(Color::hex(0x000000ff));
+    let offset = (ascent * 2. / 3.).floor();
+    let leading = ((line * pixel_ratio - ascent - descent) / 2.).floor();
+    let side = ((offset + 1.) / 2.).floor() / pixel_ratio;
+    let dot = renderer::node()
+      .absolute()
+      .top(px(
+        (leading + (3. * (ascent - offset) / 2.).floor()) / pixel_ratio,
+      ))
+      .size(px(side));
+    let dot = match rtl {
+      true => dot.right(px(0.)),
+      false => dot.left_0(),
+    };
+    let dot = match kind {
+      "disc" => dot.rounded_full().bg(color),
+      "circle" => dot
+        .rounded_full()
+        .border(px(1. / pixel_ratio))
+        .border_color(color),
+      _ => dot.bg(color),
+    };
+    // Like Chrome, an inside symbol takes its size, a device pixel and 1em before the text.
+    let above = (leading + ascent) / pixel_ratio;
+    renderer::node()
+      .flex_shrink_0()
+      .w(px(side + 1. / pixel_ratio + size))
+      .h(px(above))
+      .mb(px(line - above))
+      .baseline(renderer::Baseline::Bottom)
+      .child(dot)
+  } else {
+    let marker = match rtl {
+      _ if marker.ends_with(' ') || custom || content.is_some() => marker,
+      true => format!(" {marker}"),
+      false => marker + " ",
+    };
+    renderer::node()
+      .whitespace_nowrap()
+      .baseline(renderer::Baseline::Last)
+      .child(marker)
+  };
+  dress(marker_box, Some(marker_style.unwrap_or(style)), size, line).into()
+}
+
+/// The text of the marker of list item `id`, and whether a counter style gives it.
+fn words(
+  reader: &Build<'_>,
+  id: usize,
+  kind: &str,
+  content: Option<&str>,
+  rtl: bool,
+) -> (String, bool) {
+  let Build {
+    doc,
+    styles,
+    siblings,
+    ..
+  } = *reader;
+  let node = &doc.nodes[id];
+  let counter_styles = styles.counter_styles.of(doc, id);
+  let list = node.parent.map(|parent| &doc.nodes[parent]);
+  let items = node.parent.map(|parent| {
+    siblings
+      .borrow_mut()
+      .entry(parent)
+      .or_insert_with(|| {
+        let items = doc.nodes[parent]
+          .children
+          .iter()
+          .copied()
+          .filter(|&child| styles.values[child].list_item());
+        Rc::new(
+          items
+            .enumerate()
+            .map(|(index, item)| (item, index))
+            .collect(),
+        )
+      })
+      .clone()
+  });
+  let position = items
+    .as_ref()
+    .and_then(|items| items.get(&id).copied())
+    .unwrap_or(0) as i64;
+  let count = items.as_ref().map_or(1, |items| items.len()) as i64;
+  let start = list
+    .and_then(|list| list.attrs.get("start"))
+    .and_then(|value| value.parse::<i64>().ok());
+  let number = node
+    .attrs
+    .get("value")
+    .and_then(|value| value.parse::<i64>().ok())
+    .unwrap_or(
+      if list.is_some_and(|list| list.attrs.contains_key("reversed")) {
+        start.unwrap_or(count) - position
+      } else {
+        start.unwrap_or(1) + position
+      },
+    );
+  let number = styles.list_items.get(&id).copied().unwrap_or(number);
+  let custom =
+    content.is_none() && (counter_styles.contains_key(kind) || kind.starts_with("symbols("));
+  let marker = match kind {
+    _ if custom => {
+      let (text, affixes) = css::value::counter::counter(counter_styles, kind, number);
+      let [prefix, suffix] = affixes.unwrap_or_default();
+      prefix + &text + &suffix
+    }
+    "disc" | "circle" | "square" | "disclosure-closed" | "disclosure-open" => {
+      css::value::counter::counter_text(kind, number)
+    }
+    other if other.starts_with(['"', '\'']) => other.trim_matches(['"', '\'']).to_owned(),
+    _ => {
+      let number = css::value::counter::counter_text(kind, number);
+      let suffix = css::value::counter::suffix(kind).trim_end();
+      match rtl && suffix == "." {
+        true => format!(".{number}"),
+        false => number + suffix,
+      }
+    }
+  };
+  let marker = content.map_or(marker, |content| {
+    let mut text = String::new();
+    // The cascade writes the counters of the content as strings.
+    for part in css::value::tokens::components(content, ' ') {
+      let mut input = cssparser::Parser::new(part);
+      if let Ok(string) = input.expect_string() {
+        text.push_str(string);
+      }
+    }
+    text
+  });
+  (marker, custom)
 }
 
 /// The triangle of a `disclosure-open` or `disclosure-closed` marker and the space after it, in a line of `size`

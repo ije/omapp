@@ -87,6 +87,7 @@ pub(crate) fn fits_relaid(doc: &Document, styles: &ComputedStyles, id: usize) ->
   style::role(styles, id) == 0
     && fits(doc, styles, id)
     && match style.display() {
+      _ if style.list_item() => item,
       Some(Display::Block | Display::Flex | Display::Grid | Display::FlowRoot) => true,
       Some(Display::None | Display::TableCell) => false,
       _ => item,
@@ -140,7 +141,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
       | "button"
       | "td"
       | "th"
-  ) && match style.display() {
+  ) && !style.list_item()
+    && match style.display() {
     Some(
       Display::Block
       | Display::Flex

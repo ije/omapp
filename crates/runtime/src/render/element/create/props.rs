@@ -960,7 +960,7 @@ pub(super) fn new_box(cx: &Cx<'_>) -> renderer::Node {
   };
   el.style().block = matches!(
     display,
-    Display::Block | Display::InlineBlock | Display::ListItem | Display::FlowRoot
+    Display::Block | Display::InlineBlock | Display::FlowRoot
   );
   el.style().contains = (u8::from(made.absolute) * renderer::Escape::ABSOLUTE)
     | (u8::from(made.fixed) * renderer::Escape::FIXED);

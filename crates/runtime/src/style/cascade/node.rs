@@ -175,6 +175,7 @@ impl NodePass<'_> {
           let inherited = |(prop, _): &(Prop, _)| prop.inherited();
           // A `contents` box hands down the display of its ancestors.
           old.display() == new.display()
+            && old.list_item() == new.list_item()
             && (new.display() != Some(Display::Other)
               || old.get(Prop::DISPLAY) == new.get(Prop::DISPLAY))
             && new.display() != Some(Display::Contents)

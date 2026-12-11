@@ -1802,6 +1802,64 @@ fn list_items_outside_a_list_draw_a_disc_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_and_flow_root_list_items_place_markers_like_chrome() {
+  let text = run_hidden(
+    r#"
+      win.setContentSize(800, 600);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await load('page.html');
+      console.log('ITEMS ' + await run(`(() => {
+        const r = e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(); };
+        const t = e => { const g = document.createRange(); g.selectNodeContents(e.firstChild); return Math.round(g.getBoundingClientRect().x * 100) / 100; };
+        return [...document.querySelectorAll('[id]')].map(e => e.id + ' ' + r(e) + ' ' + getComputedStyle(e).display + ' ' + t(e)).join('|');
+      })()`));
+      await run("document.getElementById('c').style.listStyleType = 'none'; document.getElementById('a').style.listStyleType = 'square'");
+      console.log('CHANGED ' + await run("['a', 'c', 'c2'].map(id => document.getElementById(id).getBoundingClientRect().width.toFixed(1)).join()"));
+    "#,
+    &[(
+      "page.html",
+      "<!doctype html><body style='margin:8px;font:16px Helvetica'>\
+       <div id=w1>ab <span id=a style='display:inline list-item'>cd</span> ef</div>\
+       <div id=w2>ab <span id=b style='display:inline list-item;list-style-position:inside'>cd</span> ef</div>\
+       <div id=w3>ab <span id=c style='display:inline list-item;list-style-type:decimal'>cd</span> ef \
+       <span id=c2 style='display:inline list-item;list-style-type:decimal'>gh</span></div>\
+       <div id=w4 style='padding-left:40px'><div id=d style='display:flow-root list-item;width:100px'>cd</div>\
+       <div id=d2 style='display:flow-root list-item;list-style:inside square'>ij</div></div>\
+       <div id=w5 style='padding-left:40px'><span id=e style='display:inline flow-root list-item;list-style-type:decimal'>cd</span>x</div>\
+       <ol id=w6><li>x</li><span id=f style='display:inline list-item'>y</span><li id=g>z</li></ol>\
+       <div id=w7><span id=h style='display:inline list-item;padding-left:10px;border-left:2px solid'>cd</span></div>\
+       <div id=w8 style='float:left'><span id=k style='display:inline list-item;float:left'>cd</span></div></body>",
+    )],
+  );
+  // Chrome 156 at device scale 1 on the same page, which places text at 1/64 px.
+  let expected = "w1 8,8,784,18 block 8|a 30.25,8,38.91,18 inline list-item 52.25|w2 8,26,784,18 block 8|\
+    b 30.25,26,38.91,18 inline list-item 52.25|w3 8,44,784,18 block 8|c 30.25,44,34.7,18 inline list-item 48.05|\
+    c2 87.19,44,35.59,18 inline list-item 104.98|w4 8,62,784,36 block 48|d 48,62,100,18 flow-root list-item 48|\
+    d2 48,80,744,18 flow-root list-item 70|w5 8,98,784,18 block 48|e 48,98,16.91,18 inline flow-root list-item 48|\
+    w6 8,132,784,54 block 48|f 48,150,25.8,18 inline list-item 65.8|g 48,168,744,18 list-item 48|\
+    w7 8,202,784,18 block 42|h 8,202,50.91,18 inline list-item 42|w8 8,220,16.91,18 block 8|\
+    k 8,220,16.91,18 list-item 8";
+  let line = (text.lines()).find_map(|line| line.strip_prefix("ITEMS "));
+  let numbers =
+    |text: &str| -> Vec<String> { text.split([' ', ',', '|']).map(str::to_owned).collect() };
+  let got = numbers(line.unwrap_or_default());
+  let want = numbers(expected);
+  let same = got.len() == want.len()
+    && got
+      .iter()
+      .zip(&want)
+      .all(|(a, b)| match (a.parse::<f32>(), b.parse::<f32>()) {
+        (Ok(a), Ok(b)) => (a - b).abs() < 0.05,
+        _ => a == b,
+      });
+  assert!(same, "{text}");
+  // A new list style draws the markers again.
+  let line = (text.lines()).find_map(|line| line.strip_prefix("CHANGED "));
+  assert_eq!(line, Some("38.9,16.9,35.6"), "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_justify_none_and_line_break_anywhere_lay_out_like_chrome() {
   run_hidden(
     r#"

@@ -62,6 +62,7 @@ pub(super) fn paragraph(
     .iter()
     .map(|atom| match atom.pseudo {
       0 => element(build, atom.node, atom_containing, container),
+      3 => super::marker::inline_marker(build, atom.node),
       pseudo if atom.node == id => pseudo_atoms[usize::from(pseudo - 1)]
         .take()
         .unwrap_or_default()

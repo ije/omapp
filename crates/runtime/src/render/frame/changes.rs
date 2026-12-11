@@ -283,11 +283,7 @@ pub(super) fn detect(
         // List every tag with unrecorded sibling, row, counter or quote dependencies. Those that read only
         // their parent or their table read around them.
         let framed = matches!(node.tag.as_str(), "dialog" | "q" | "slot");
-        let around = cull::reads_around(
-          &node.tag,
-          style.display().unwrap_or(Display::Inline),
-          style::role(styles, id),
-        );
+        let around = cull::reads_around(&node.tag, style, style::role(styles, id));
         // Pseudo-elements with counters or quotes, heights, percent edges or viewport units.
         let generated = pseudos.map_or(0, |pair| {
           *(pseudo_marks.entry(Rc::as_ptr(pair))).or_insert_with(|| {

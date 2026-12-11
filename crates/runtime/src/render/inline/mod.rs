@@ -87,7 +87,7 @@ pub(crate) struct Atom {
   pub node: usize,
   pub at: usize,
   pub run: usize,
-  /// 1 for `::before` and 2 for `::after` of `node`, else 0.
+  /// 1 for `::before`, 2 for `::after` and 3 for the marker of `node`, else 0.
   pub pseudo: u8,
 }
 
@@ -1024,6 +1024,7 @@ pub(crate) const OPEN: usize = usize::MAX;
 pub(crate) const CLOSE: usize = usize::MAX - 1;
 const BEFORE: usize = usize::MAX - 2;
 const AFTER: usize = usize::MAX - 3;
+const MARKER: usize = usize::MAX - 4;
 
 /// Like Chrome, an image in `content` replaces the content of an element. The text after `/` is for assistive tools.
 pub(crate) fn content_image<'a>(tag: &str, style: &'a Style) -> Option<&'a str> {
@@ -1065,9 +1066,14 @@ fn inline_content<'a>(pseudo: &'a Style, parent: &Style) -> Option<&'a str> {
   .then_some(content)
 }
 
-/// The style of `::before` (1) or `::after` (2) of `id`, and its lengths, with its own font size.
+/// The style of `::before` (1), `::after` (2) or `::marker` (3) of `id`, and its lengths, with its own font size.
 pub(crate) fn pseudo_style(styles: &ComputedStyles, id: usize, pseudo: u8) -> (&Style, Lengths) {
-  let style = &styles.generated(id).unwrap()[usize::from(pseudo - 1)];
+  let style = match pseudo {
+    3 => (styles.extras(id).text.as_ref())
+      .and_then(|pseudos| pseudos[0].as_ref())
+      .unwrap_or(&styles.values[id]),
+    _ => &styles.generated(id).unwrap()[usize::from(pseudo - 1)],
+  };
   let mut units = styles.lengths[id];
   if let Some(size) = style
     .get(Prop::FONT_SIZE)
@@ -1231,8 +1237,10 @@ pub(crate) fn inline_text(
     let pseudo = &styles.generated(id).filter(|_| atomic_allowed)?[index];
     inline_pseudo(doc, styles, id, pseudo)
   });
+  // The marker of an inline list item is an atom before its `::before`.
+  let marked = atomic_allowed && parent.list_item() && parent.display() == Some(Display::Inline);
   // A run with spliced boxes holds the pseudo-elements and the first line of the box when it starts or ends it.
-  let had = parts.iter().any(Option::is_some) || first_text(styles, id);
+  let had = parts.iter().any(Option::is_some) || marked || first_text(styles, id);
   let parts = match !own && !cuts.is_empty() {
     true => {
       let [before, after] = parts;
@@ -1250,6 +1258,7 @@ pub(crate) fn inline_text(
   .filter(|&child| {
     let style = &styles.values[child];
     styles.generated(id).is_none()
+      && !marked
       && styles.extras(id).text.is_none()
       && styles.generated(child).is_none()
       && styles.extras(child).animations.is_none()
@@ -1375,6 +1384,7 @@ pub(crate) fn inline_text(
       .chain(doc.nodes[id].children.iter().rev().copied())
       .chain(parts[0].is_some().then_some(usize::MAX))
       .map(|child| (child, None, None))
+      .chain(marked.then_some((id, Some(MARKER), None)))
       .collect()
   };
   // The opacity of the inline boxes around a node, and of the node itself when it is a spliced box.
@@ -1398,6 +1408,7 @@ pub(crate) fn inline_text(
   'nodes: while let Some((child, end, background)) = pending.pop() {
     // A pseudo-element of an inline box in the text.
     let generated = match end {
+      Some(MARKER) => Some((child, 2, String::new(), ATOM)),
       Some(at @ (BEFORE | AFTER)) => {
         let index = usize::from(at == AFTER);
         let style = &styles.generated(child).unwrap()[index];
@@ -1722,6 +1733,12 @@ pub(crate) fn inline_text(
       );
       if held[0] {
         pending.push((child, Some(BEFORE), background));
+      }
+      if part.is_none() && style.list_item() {
+        if !atomic_allowed {
+          return None;
+        }
+        pending.push((child, Some(MARKER), background));
       }
       (node.text.as_str(), &**style, Some(style), units, None)
     };
@@ -2158,7 +2175,7 @@ pub(crate) fn margin_room(doc: &Document, styles: &ComputedStyles, id: usize) ->
   let flows = |at: usize| {
     let style = &styles.values[at];
     let parent = doc.nodes[at].parent.map(|up| &styles.values[up]);
-    matches!(style.display(), Some(Display::Block | Display::ListItem))
+    style.display() == Some(Display::Block)
       && style
         .overflow_x()
         .is_none_or(|value| value == Overflow::Visible)

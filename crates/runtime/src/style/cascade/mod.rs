@@ -777,8 +777,7 @@ pub(crate) fn compute_styles(
   if let Some(previous) = previous
     && !Rc::ptr_eq(&previous.counter_styles, &out.counter_styles)
   {
-    let items = (0..count)
-      .filter(|&id| out.values[id].display() == Some(crate::css::properties::Display::ListItem));
+    let items = (0..count).filter(|&id| out.values[id].list_item());
     Rc::make_mut(&mut out.numbered).1.extend(items);
   }
   style_cache.collapse_tables(doc, &walk, &mut out, [width, height], previous, fast);

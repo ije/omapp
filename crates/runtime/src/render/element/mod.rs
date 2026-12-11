@@ -240,10 +240,8 @@ pub(crate) fn element(
     // box with such boxes in it reads only inside itself.
     if info.flags & cull::READS_AROUND != 0 {
       let role = crate::style::role(build.styles, id);
-      let display = build.styles.values[id]
-        .display()
-        .unwrap_or(crate::css::properties::Display::Inline);
-      let context = match cull::reads_around(&build.doc.nodes[id].tag, display, role) {
+      let style = &build.styles.values[id];
+      let context = match cull::reads_around(&build.doc.nodes[id].tag, style, role) {
         true => (build.ancestors.iter())
           .find(|&at| crate::style::table_box(crate::style::role(build.styles, at)))
           .or(build.ancestors.last())

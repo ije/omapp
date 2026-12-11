@@ -610,7 +610,7 @@ impl Cx<'_> {
     };
     let style = match atom.pseudo {
       0 => &*styles.values[atom.node],
-      pseudo => &styles.generated(atom.node).unwrap()[usize::from(pseudo - 1)],
+      pseudo => crate::render::inline::pseudo_style(styles, atom.node, pseudo).0,
     };
     let percent = |prop| style.get(prop).is_some_and(|value| value.contains('%'));
     let percent = [Prop::WIDTH, Prop::MIN_WIDTH, Prop::MAX_WIDTH]

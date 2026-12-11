@@ -90,7 +90,7 @@ pub(super) fn collapse(style: &css::properties::Style, display: Display, open: b
   use renderer::Collapse;
   if !matches!(
     display,
-    Display::Block | Display::ListItem | Display::InlineBlock | Display::FlowRoot
+    Display::Block | Display::InlineBlock | Display::FlowRoot
   ) {
     return 0;
   }
@@ -101,7 +101,7 @@ pub(super) fn collapse(style: &css::properties::Style, display: Display, open: b
     _ => 0,
   };
   let edges = open
-    && matches!(display, Display::Block | Display::ListItem)
+    && display == Display::Block
     && style
       .get(Prop::CONTAINER_TYPE)
       .is_none_or(|value| matches!(value, "normal" | "scroll-state"))

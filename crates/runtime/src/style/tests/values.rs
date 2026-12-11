@@ -877,6 +877,9 @@ fn display_with_more_keywords_computes_to_one_word() {
     ("inline table", "inline-table"),
     ("block flex", "flex"),
     ("list-item flow block", "list-item"),
+    ("list-item inline flow", "inline list-item"),
+    ("list-item flow-root", "flow-root list-item"),
+    ("inline list-item flow-root", "inline flow-root list-item"),
     ("ruby inline", "ruby"),
   ] {
     assert_eq!(supports("display", value), Some(true), "{value}");
@@ -900,6 +903,30 @@ fn display_with_more_keywords_computes_to_one_word() {
   assert_eq!(
     styles_of(&doc, "div", "display").as_deref(),
     Some("inline-flex")
+  );
+  // The list item is a flag beside the display, and a float blockifies the outer display only.
+  let doc = Document::parse(
+    "<span id=a style='display:inline list-item'></span><span id=b style='display:inline flow-root list-item;float:left'></span>",
+  );
+  use crate::css::properties::Display;
+  for (value, display) in [
+    ("list-item", Display::Block),
+    ("inline list-item", Display::Inline),
+    ("flow-root list-item", Display::FlowRoot),
+    ("inline flow-root list-item", Display::InlineBlock),
+  ] {
+    let mut style = Style::new();
+    style.insert(Prop::DISPLAY, value);
+    assert!(style.list_item(), "{value}");
+    assert_eq!(style.display(), Some(display), "{value}");
+  }
+  assert_eq!(
+    styles_of(&doc, "#a", "display").as_deref(),
+    Some("inline list-item")
+  );
+  assert_eq!(
+    styles_of(&doc, "#b", "display").as_deref(),
+    Some("flow-root list-item")
   );
 }
 

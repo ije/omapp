@@ -90,10 +90,12 @@ impl Plan {
               | Display::InlineFlex
               | Display::FlowRoot
           )
-      ) && matches!(
-        style.position(),
-        None | Some(Position::Static | Position::Relative)
-      ) && style.get(Prop::FLOAT).is_none_or(|value| value == "none")
+      ) && !style.list_item()
+        && matches!(
+          style.position(),
+          None | Some(Position::Static | Position::Relative)
+        )
+        && style.get(Prop::FLOAT).is_none_or(|value| value == "none")
         && style
           .get(Prop::WRITING_MODE)
           .is_none_or(|mode| mode.starts_with("horizontal"))

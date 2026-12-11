@@ -590,7 +590,7 @@ pub(super) fn pseudo_elements(
       let kind = pseudo
         .get(Prop::LIST_STYLE_TYPE)
         .filter(|kind| kind.starts_with("disclosure-"))
-        .filter(|_| pseudo.display() == Some(Display::ListItem) && !words.is_empty())
+        .filter(|_| pseudo.list_item() && !words.is_empty())
         .filter(|_| pseudo.get(Prop::LIST_STYLE_POSITION) == Some("inside"))?;
       let ink = pseudo
         .get(Prop::COLOR)

@@ -444,7 +444,6 @@ fn rendered_text(
       || matches!(
         display,
         Display::Block
-          | Display::ListItem
           | Display::Flex
           | Display::Grid
           | Display::Table

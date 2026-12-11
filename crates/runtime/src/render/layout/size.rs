@@ -648,7 +648,7 @@ pub(crate) fn native_size(kind: ControlKind) -> [f32; 2] {
 pub(crate) fn inside_marker(styles: &style::ComputedStyles, id: usize) -> bool {
   let style = &styles.values[id];
   style.get(Prop::LIST_STYLE_POSITION) == Some("inside")
-    && style.display() == Some(Display::ListItem)
+    && style.list_item()
     && style.get(Prop::LIST_STYLE_TYPE) != Some("none")
     && (styles.generated(id))
       .is_none_or(|pseudos| crate::render::inline::drawn(&pseudos[0], style).is_none())

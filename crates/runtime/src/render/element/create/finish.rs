@@ -581,7 +581,7 @@ pub(super) fn finish(
           && !root
           && (!replaced || matches!(node.tag.as_str(), "progress" | "meter"))
           && !matches!(node.tag.as_str(), "fieldset" | "output")
-          && matches!(display, Display::Block | Display::ListItem)
+          && display == Display::Block
           && [el.style_ref().overflow.x, el.style_ref().overflow.y]
             .into_iter()
             .all(|axis| matches!(axis, renderer::Overflow::Visible | renderer::Overflow::Clip))

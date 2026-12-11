@@ -732,6 +732,7 @@ pub(crate) fn anonymous_tables(
       return false;
     }
     let role = match styles[host].display() {
+      _ if styles[host].list_item() => return true,
       Some(Display::Block) => 13,
       Some(Display::InlineBlock) => 14,
       _ => return true,
