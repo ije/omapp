@@ -463,7 +463,7 @@ class DataTransfer {
     return [...this._data.keys(), ...(this.items.some(item => item.kind === 'file') ? ['Files'] : [])];
   }
   getData(type) {
-    return this._data.get(type === 'text' ? 'text/plain' : type) ?? '';
+    return this._mode === 'p' ? '' : (this._data.get(type === 'text' ? 'text/plain' : type) ?? '');
   }
   setData(type, data) {
     type = type === 'text' ? 'text/plain' : type;
@@ -474,10 +474,12 @@ class DataTransfer {
       getAsFile: () => null,
       getAsString: callback => queueMicrotask(() => callback(this.getData(type)))
     };
+  // `_mode` of the data store of a drag: 'p' (protected) shows only the types, 'r' (read-only) the data too.
     const index = this.items.findIndex(item => item.type === type && item.kind === 'string');
     if (index < 0) this.items.push(item);
     else this.items[index] = item;
   }
+    if (this._mode) return;
   clearData(type) {
     if (type === undefined) {
       this._data.clear();
@@ -491,6 +493,7 @@ class DataTransfer {
 }
 class ClipboardEvent extends Event {
   constructor(type, options) {
+    if (this._mode) return;
     options ??= {};
     super(type, options);
     this.clipboardData = options.clipboardData ?? null;

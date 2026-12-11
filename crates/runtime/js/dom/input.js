@@ -949,6 +949,7 @@ const nativeEvent = (name, ids, data) => {
     return result;
   }
   if (name !== 'pointermove' && name !== 'pointerdown' && name !== 'pointerup') return false;
+  if (pageDrag?.store) return pageDragged(name, data);
   if (name === 'pointerdown') finishComposition();
   // Like Chrome, a new capture target gets the pointer boundary events, then `gotpointercapture`, then the mouse ones.
   if (!pointerCapture) settleCapture(data);
@@ -1043,10 +1044,20 @@ const nativeEvent = (name, ids, data) => {
   if (moved) eventState(down).which = 0;
   // Disabled controls get no mouse events, but a press on them still moves the focus.
   const mouse = (press?.mouse ?? true) && (blocked || dispatch(target, down));
+  if (
+    pageDrag &&
+    moved &&
+    data.buttons & 1 &&
+    (Math.abs(data.clientX - pageDrag.x) >= 4 || Math.abs(data.clientY - pageDrag.y) >= 4)
+  )
+    startPageDrag(data, init);
+  if (ended || name === 'pointerdown') pageDrag = null;
   // Like Chrome, every press sets the place where Tab starts.
   if (name === 'pointerdown') navStart = [target.nodeType === 1 ? target : target.parentElement];
   if (name === 'pointerdown' && mouse) {
     if (button === 0) selectionDrag = null;
+    const source = button === 0 && draggableOf(target);
+    if (source) pageDrag = { source, x: data.clientX, y: data.clientY };
     const focus = path(target).find(
       node =>
         node._shadow?.delegatesFocus ||
@@ -1091,7 +1102,7 @@ const nativeEvent = (name, ids, data) => {
         x: data.clientX,
         y: data.clientY
       };
-    } else if (button === 0 && !blocked && call('dom.userSelect', target._id)[0] !== 'none') {
+    } else if (button === 0 && !blocked && !pageDrag && call('dom.userSelect', target._id)[0] !== 'none') {
       const host = focus?.isContentEditable ? focus : target.getRootNode();
       const point = document.caretRangeFromPoint(data.clientX, data.clientY);
       if (point && host.contains(point.startContainer)) {

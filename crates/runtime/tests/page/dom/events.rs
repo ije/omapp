@@ -505,6 +505,60 @@ fn inner_text_selections_and_table_displays_follow_rendering() {
          <div id='s'><p>one   two</p>\n<div>three <b>four</b> five</div>\n<table><tr><td>a</td><td>b</td></tr></table></div>\
          <table id='g' style='display:grid'><tbody style='display:contents'><tr style='display:contents'><td style='display:block'>g</td></tr></tbody></table></body></html>",
     r#"
+#[test]
+fn draggable_elements_drag_inside_the_page() {
+  let (host, engine) = css_page(
+    "<html><body><div id='source' draggable='true'>drag</div><div id='zone'></div><a id='link' href='https://example.com/'>link</a></body></html>",
+  );
+  engine.eval(r#"
+        const [source, zone, link] = ['#source', '#zone', '#link'].map(s => document.querySelector(s));
+        const log = [];
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dragstart', 'drag', 'dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
+          document.addEventListener(type, event => {
+            log.push(type + ':' + event.target.id + (event.dataTransfer ? ':' + event.dataTransfer.getData('text/plain') + ':' + event.dataTransfer.dropEffect : ''));
+          }, true);
+        source.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', 'moved'));
+        zone.addEventListener('dragover', event => event.preventDefault());
+        zone.addEventListener('drop', event => event.preventDefault());
+        globalThis.ids = [source._id, zone._id, link._id];
+        globalThis.check = (expected, label) => { const actual = log.splice(0).join(); if (actual !== expected) throw Error(label + ': ' + actual); };
+    "#, "test").unwrap();
+  let ids: Vec<usize> =
+    serde_json::from_str(&engine.eval("JSON.stringify(ids)", "test").unwrap()).unwrap();
+  for (id, bounds) in ids.into_iter().zip([
+    [0., 0., 100., 50.],
+    [0., 50., 100., 50.],
+    [0., 100., 100., 20.],
+  ]) {
+    let store = host.borrow().store.clone();
+    store
+      .borrow_mut()
+      .state(1)
+      .geometry
+      .mirror
+      .insert(id, bounds);
+  }
+  engine.eval(r#"
+        const send = (type, x, y, buttons) => __omappDispatch(type, [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y, button:0, buttons});
+        send('pointerdown', 10, 10, 1);
+        send('pointermove', 12, 12, 1);
+        check('pointerdown:source,mousedown:source,pointermove:source', 'under the threshold');
+        send('pointermove', 10, 30, 1);
+        check('pointermove:source,dragstart:source::none,pointercancel:source,drag:source::none,dragenter:source::copy,dragover:source::copy', 'start');
+        send('pointermove', 10, 60, 1);
+        check('drag:source::none,dragenter:zone::copy,dragleave:source::none,dragover:zone::copy', 'enter the zone');
+        send('pointerup', 10, 60, 0);
+        check('drop:zone:moved:copy,dragend:source::copy', 'drop');
+        send('pointermove', 10, 61, 0);
+        log.length = 0;
+        send('pointerdown', 10, 110, 1);
+        link.addEventListener('dragstart', event => { log.push(event.dataTransfer.getData('text/uri-list')); event.preventDefault(); }, { once: true });
+        send('pointermove', 10, 90, 1);
+        send('pointerup', 10, 90, 0);
+        check('pointerdown:link,mousedown:link,pointermove:zone,dragstart:link:https://example.com/:none,https://example.com/,pointerup:zone,mouseup:zone', 'canceled dragstart');
+    "#, "test").unwrap();
+}
+
         const text = id => document.getElementById(id).innerText;
         check('blocks and white space', () => text('n') === 'one two\n\nthree\n\nfour five');
         check('br at block ends', () => text('br') === 'a\n\nb\n\n\nc\n');

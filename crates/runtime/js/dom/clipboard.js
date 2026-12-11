@@ -246,7 +246,7 @@ const dragEvent = (type, target, x, y, relatedTarget = null, dataTransfer = drag
   const event = trusted(
     new DragEvent(type, {
       bubbles: true,
-      cancelable: type !== 'dragleave',
+      cancelable: type !== 'dragleave' && type !== 'dragend',
       composed: true,
       clientX: x,
       clientY: y,
@@ -294,6 +294,79 @@ internal.__omappDrag = (kind, x, y, names, types = []) => {
     dragTarget = target;
   }
   dragAccepted = dragEvent('dragover', dragTarget, x, y).defaultPrevented;
+};
+// A drag of a draggable element, a link or an image inside the page. As in Chrome, it starts when the pointer moves
+// 4px with the button down, and the page then gets drag events in place of pointer and mouse events.
+let pageDrag = null;
+const draggableOf = target => {
+  for (const node of path(target)) if (node.nodeType === 1 && node.draggable === true) return node;
+  return null;
+};
+// The drop effect that a drag target gets before its listeners run, from the effects that the source allows.
+const dropEffectOf = allowed =>
+  allowed === 'none' ? 'none' : /^link/.test(allowed) ? 'link' : allowed === 'move' ? 'move' : 'copy';
+const startPageDrag = (data, init) => {
+  const { source, x, y } = pageDrag,
+    store = new DataTransfer();
+  store.effectAllowed = 'uninitialized';
+  const link = source.localName === 'a' ? source.href : source.localName === 'img' ? source.currentSrc || source.src : '';
+  if (link) {
+    store.setData('text/uri-list', link);
+    store.setData('text/plain', link);
+  }
+  if (dragEvent('dragstart', source, x, y, null, store).defaultPrevented) {
+    pageDrag = null;
+    return;
+  }
+  pageDrag.store = store;
+  // As in Chrome, the pointer stream ends with `pointercancel`, so no `click` follows.
+  dispatch(source, trusted(new PointerEvent('pointercancel', { ...init, bubbles: true, composed: true })));
+  press = null;
+  call('dom.active', []);
+  pageDragged('pointermove', data);
+};
+const pageDragged = (name, data) => {
+  const { source, store } = pageDrag,
+    x = data.clientX,
+    y = data.clientY;
+  if (name === 'pointerdown') return true;
+  store._mode = 'p';
+  if (name === 'pointermove') {
+    store.dropEffect = 'none';
+    if (dragEvent('drag', source, x, y, null, store).defaultPrevented) {
+      dragAccepted = false;
+      return pageDragged('pointerup', data);
+    }
+    const over = hitAt(x, y) ?? document.body;
+    if (over !== dragTarget) {
+      const previous = dragTarget;
+      store.dropEffect = dropEffectOf(store.effectAllowed);
+      dragEvent('dragenter', over, x, y, previous, store);
+      store.dropEffect = 'none';
+      if (previous) dragEvent('dragleave', previous, x, y, over, store);
+      dragTarget = over;
+    }
+    store.dropEffect = dropEffectOf(store.effectAllowed);
+    dragAccepted = dragEvent('dragover', dragTarget, x, y, null, store).defaultPrevented && store.dropEffect !== 'none';
+    return true;
+  }
+  if (data.buttons) return true;
+  const target = dragTarget,
+    accepted = dragAccepted,
+    effect = store.dropEffect;
+  dragTarget = pageDrag = null;
+  dragAccepted = false;
+  if (accepted) {
+    store._mode = 'r';
+    store.dropEffect = effect;
+    if (!dragEvent('drop', target, x, y, null, store).defaultPrevented) store.dropEffect = 'none';
+    store._mode = 'p';
+  } else {
+    store.dropEffect = 'none';
+    if (target) dragEvent('dragleave', target, x, y, null, store);
+  }
+  dragEvent('dragend', source, x, y, null, store);
+  return true;
 };
 internal.__omappDrop = (files, x, y, items = {}) => {
   const target = hitAt(x, y) ?? document.body,
