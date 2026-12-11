@@ -1208,6 +1208,7 @@ fn node_http_classes_ports_and_errors() {
         assert.throws(()=>http.validateHeaderName('a b'),{code:'ERR_INVALID_HTTP_TOKEN',message:'Header name must be a valid HTTP token ["a b"]'});
         assert.throws(()=>http.validateHeaderValue('a','x\ny'),{code:'ERR_INVALID_CHAR'});assert.throws(()=>http.validateHeaderValue('a',undefined),{code:'ERR_HTTP_INVALID_HEADER_VALUE'});
         assert.ok(https.createServer() instanceof http.Server&&https.createServer() instanceof https.Server);
+        assert.ok(http.Server() instanceof http.Server&&https.Server() instanceof https.Server&&http.Agent() instanceof http.Agent&&https.Agent() instanceof https.Agent&&net.Server() instanceof net.Server&&net.Socket() instanceof net.Socket&&new (class extends net.Server{})() instanceof net.Server);
         assert.throws(()=>http.createServer().listen(70000),{code:'ERR_SOCKET_BAD_PORT',message:'options.port should be >= 0 and < 65536. Received type number (70000).'});
         http.ServerResponse.prototype.sendPatched=function(text){this.setHeader('X-Patched','1');this.end(text);};
         const server=http.createServer((req,res)=>{
@@ -1309,6 +1310,8 @@ fn node_net_reads_while_writing_and_reuses_socket_paths() {
         const client=net.connect(echo.address().port,'127.0.0.1');let received=0;
         client.on('data',chunk=>{received+=chunk.length;if(received===size)client.end();});client.write(Buffer.alloc(size,7));
         await new Promise(resolve=>client.on('close',resolve));assert.strictEqual(received,size);echo.close();
+        const closing=net.createServer(socket=>socket.end());await new Promise(resolve=>closing.listen(0,'127.0.0.1',resolve));
+        await new Promise(resolve=>net.connect(closing.address().port,'127.0.0.1').on('end',resolve));closing.close();
         if(process.platform==='win32')return;
         const http=__omapp.http.createServer(),wss=new __omapp.ws.WebSocketServer({server:http});wss.on('connection',ws=>ws.on('message',data=>ws.send(data)));
         await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));

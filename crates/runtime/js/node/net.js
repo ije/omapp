@@ -6,6 +6,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     if ((typeof value !== 'number' && typeof value !== 'string') || !Number.isInteger(number) || number < 0 || number > 65535) throw fail('ERR_SOCKET_BAD_PORT', `${name} should be >= 0 and < 65536. Received ${typeof value === 'string' ? `type string ('${value}')` : `type ${typeof value} (${String(value)})`}.`, RangeError);
     return number;
   };
+  // Node.js lets these classes be called without `new`.
+  const callable = Class => new Proxy(Class, { apply: (target, _, args) => new target(...args) });
   const pipe = value => typeof value === 'string' && !(Number(value) >= 0);
   const normalize = args => {
     const callback = typeof args.at(-1) === 'function' ? args.at(-1) : undefined, [first, second] = typeof args[0] === 'function' ? [] : args;
@@ -245,11 +247,11 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     DEFAULT_MIN_VERSION: 'TLSv1.2', DEFAULT_MAX_VERSION: 'TLSv1.3', DEFAULT_ECDH_CURVE: 'auto', CLIENT_RENEG_LIMIT: 3, CLIENT_RENEG_WINDOW: 600,
   };
   let autoSelect = false, autoSelectTimeout = 250;
-  const api = { Socket, Server, BlockList, SocketAddress, createServer: (...args) => new Server(...args), connect, createConnection: connect,
+  const api = { Socket: callable(Socket), Server: callable(Server), BlockList, SocketAddress, createServer: (...args) => new Server(...args), connect, createConnection: connect,
     getDefaultAutoSelectFamily: () => autoSelect, setDefaultAutoSelectFamily: value => { autoSelect = !!value; },
     getDefaultAutoSelectFamilyAttemptTimeout: () => autoSelectTimeout, setDefaultAutoSelectFamilyAttemptTimeout: value => { autoSelectTimeout = Math.max(10, Number(value)); },
     isIP: value => call('web.tcp.ip', String(value)), isIPv4: value => call('web.tcp.ip', String(value)) === 4, isIPv6: value => call('web.tcp.ip', String(value)) === 6 };
-  return { api, tls, normalize, port, failure, adopt(socket, id) { socket._socket = id; sockets.set(id, socket); },
+  return { api, tls, callable, normalize, port, failure, adopt(socket, id) { socket._socket = id; sockets.set(id, socket); },
     poll() {
       if (!sockets.size && !servers.size) return;
       each(call('web.tcp.poll'), event => {
@@ -269,7 +271,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
           socket._verified = true; const held = socket._held; socket._held = null; held?.();
           if (socket._tlsServer) { socket.emit('secure'); socket._tlsServer.emit('secureConnection', socket); } else socket.emit('secureConnect'); }
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
-        else if (event.kind === 'end') { socket.push(null); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
+        else if (event.kind === 'end') { socket.push(null); socket.read(0); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
         else if (event.kind === 'error') socket.destroy(failure(event));
         else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded && socket.readableFlowing) socket.once('end', () => socket.destroy()); else socket.destroy(); }
       }, event => (event.server !== undefined ? servers.get(event.server) : sockets.get(event.id))?._context);

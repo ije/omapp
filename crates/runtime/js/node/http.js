@@ -359,8 +359,8 @@ globalThis.__omappHTTP = (serve, stream, EventEmitter, net, installHTTPS) => {
     createConnection(options,callback){return net.tls.connect(options,callback);}
     getName(options={}){let name=super.getName(options);for(const key of ['ca','cert','key','rejectUnauthorized','servername'])name+=':'+(options[key]??'');return name;}
   }
-  const api={Agent,globalAgent:new Agent({keepAlive:true,scheduling:'lifo',timeout:5000}),ClientRequest,IncomingMessage,OutgoingMessage,Server,ServerResponse,createServer:(...args)=>new Server(...args),request,get,validateHeaderName,validateHeaderValue,maxHeaderSize,STATUS_CODES,METHODS};
-  const secure={Agent:SecureAgent,globalAgent:new SecureAgent({keepAlive:true,scheduling:'lifo',timeout:5000}),Server:SecureServer,createServer:(...args)=>new SecureServer(...args)};
+  const api={Agent:net.callable(Agent),globalAgent:new Agent({keepAlive:true,scheduling:'lifo',timeout:5000}),ClientRequest,IncomingMessage,OutgoingMessage,Server:net.callable(Server),ServerResponse,createServer:(...args)=>new Server(...args),request,get,validateHeaderName,validateHeaderValue,maxHeaderSize,STATUS_CODES,METHODS};
+  const secure={Agent:net.callable(SecureAgent),globalAgent:new SecureAgent({keepAlive:true,scheduling:'lifo',timeout:5000}),Server:net.callable(SecureServer),createServer:(...args)=>new SecureServer(...args)};
   Object.assign(secure,installHTTPS(request,secure));
   return {https:secure,http:api,FetchRequest,ws:Object.assign(WebSocket,{WebSocket,WebSocketServer,Server:WebSocketServer})};
 };
