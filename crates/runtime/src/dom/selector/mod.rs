@@ -167,6 +167,11 @@ impl SelectorCache {
     );
   }
 
+  // Each shadow root of the last pass with its host.
+  pub(crate) fn hosts(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+    self.hosts.iter().map(|(&root, &host)| (root, host))
+  }
+
   pub(crate) fn set_hosts(&mut self, hosts: &Rc<rustc_hash::FxHashMap<usize, usize>>) {
     if Rc::ptr_eq(&self.hosts, hosts) {
       return;

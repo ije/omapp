@@ -759,10 +759,7 @@ fn incremental_styles_match_full_passes_in_shadow_trees() {
     engine.eval(read, "test").unwrap();
   }
   #[cfg(debug_assertions)]
-  assert_eq!(
-    full,
-    ["sheet.replaceSync(':host{margin-left:5px} p{color:red}')"]
-  );
+  assert!(full.is_empty(), "{full:?}");
   let colors = engine
         .eval(
             "JSON.stringify([getComputedStyle(card).color, getComputedStyle(a).color, getComputedStyle(root.getElementById('t')).color, getComputedStyle(inner.getElementById('core')).paddingLeft, getComputedStyle(late.shadowRoot.querySelector('p')).color])",

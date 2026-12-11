@@ -240,7 +240,10 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - DOM revisions and selector dependencies limit style updates to affected nodes. Computed styles use chunks with copy-on-write storage.
 - A selector match records the node data that it read: tag and attributes, classes, state, children, or the place among siblings. A change marks only the nodes with a match that read this data.
 - The result of each `:has()` is kept for its node. The nodes that depend on it get a new style only when the result changes.
-- A new or deleted rule marks only the nodes that can match it. A rule that any node can match uses a full style pass.
+- A new or deleted rule marks only the nodes that can match it. A rule whose subject has no key, like `:is(.a > *)`, marks the children or the descendants of the nodes with the key of its parent compound. A rule that any node can match uses a full style pass.
+- A new Tailwind theme variable restyles the document node. New keyframes restyle only the nodes whose animations name them.
+- A style pass visits the children of a node only when values that they read changed: inherited and custom properties, font units, containers, the display, or a value that a child takes with `inherit`.
+- A collapsed table with no visited node keeps the border styles of the last pass.
 - Counters and list items number again only from the nearest list or `counter-reset` element around a change.
 - The document keeps a short log of the nodes that changed. The style, visibility, and culling passes visit only these nodes. A change to most of the tree uses the full passes.
 

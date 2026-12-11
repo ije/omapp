@@ -635,9 +635,20 @@ pub(crate) fn compute_styles(
     (Some(new), Some(old)) => Rc::ptr_eq(new, old) || **new == **old,
     (new, old) => new.is_none() && old.is_none(),
   };
+  // Only the document node takes the theme. Its children read it through their variables.
   if !same {
     style_cache.environment.theme = theme.clone();
-    style_cache.uncache();
+    if let Some(styled) = &mut style_cache.styled {
+      styled.environment.theme = theme.clone();
+    }
+    for scope in &mut style_cache.scopes {
+      if let Some(Some(node)) = scope.nodes.get_mut(0) {
+        node.cached = None;
+      }
+    }
+    let tag = style_cache.tags.get(doc.nodes[0].tag.as_str()).copied();
+    style_cache.values.retain(|key, _| Some(key.tag) != tag);
+    style_cache.matches.mark(0);
   }
   let environment = style_cache.environment.clone();
   let registry = environment.registry.clone();

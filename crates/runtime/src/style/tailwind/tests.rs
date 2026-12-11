@@ -563,11 +563,12 @@ fn classes_added_one_by_one_at_one_place_keep_the_scope() {
 #[cfg(debug_assertions)]
 fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
   let mut doc = Document::parse(
-    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><p></p></body></html>",
+    "<html><style>@import 'tailwindcss';</style><body><i class='p-1'></i><b style='animation:spin 1s'></b><p></p></body></html>",
   );
   let (mut cache, mut last) = (StyleCache::default(), None);
   restyle(&doc, &mut cache, &mut last);
-  let p = id(&doc, "p");
+  let [p, b] = ["p", "b"].map(|tag| id(&doc, tag));
+  assert!(last.as_ref().unwrap().extras(b).animations.is_none());
   let scopes: Vec<_> = cache.scopes.iter().map(|scope| scope.id).collect();
   let mut classes = String::new();
   let mut full = Vec::new();
@@ -577,6 +578,8 @@ fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
     "ring",
     "animate-spin",
     "inset-ring",
+    "bg-red-500",
+    "text-sky-700",
   ] {
     classes = format!("{classes} {class}");
     doc.nodes[p].attrs.set("class", &classes);
@@ -595,10 +598,10 @@ fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
       "{class}"
     );
   }
-  // A new variable of the root changes the variables that every node inherits.
-  assert_eq!(full, ["animate-spin"]);
+  assert!(full.is_empty(), "{full:?}");
   let styles = last.as_ref().unwrap();
   let p = &styles.values[p];
+  assert_eq!(&p["background-color"], "oklch(63.7% 0.237 25.331)");
   let shadow = &p["box-shadow"];
   assert!(
     shadow.contains("inset 0 0 0 1px") && shadow.contains("0 0 0 calc(1px + 0px)"),
@@ -606,6 +609,8 @@ fn new_theme_variables_properties_and_keyframes_keep_the_scope() {
   );
   assert_eq!(&p["translate"], "calc(0.25rem * 2) 0");
   assert!(p["animation"].contains("spin"), "{}", &p["animation"]);
+  // A node whose animation named the keyframes before they came takes them.
+  assert!(styles.extras(b).animations.is_some());
 }
 
 #[test]

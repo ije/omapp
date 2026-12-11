@@ -1,5 +1,6 @@
 use crate::css::properties::Style;
 use crate::css::selector::OWNER;
+use crate::css::selector::SimpleSelector;
 use crate::css::value::counter::CounterStyles;
 use crate::css::{
   properties::Prop, properties::Registry, selector::Selector, selector::SelectorList,
@@ -397,7 +398,7 @@ impl StyleScope {
     // The keys of the nodes that the rules can match, and of the parents, or with `deep` the ancestors, of the
     // nodes that rules with no key can match.
     let mut sets: [[rustc_hash::FxHashSet<std::borrow::Cow<str>>; 5]; 2] = Default::default();
-    let mut deep = false;
+    let (mut deep, mut full, mut roots, mut hosts) = (false, false, false, false);
     for (key, selector) in keys.chain(added.map(|pseudo| (&pseudo.3, &pseudo.1))) {
       if !key.is_empty() {
         for (kind, name) in key {
@@ -405,18 +406,27 @@ impl StyleScope {
         }
         continue;
       }
-      let Some((below, keys)) = selector.upper_keys() else {
-        deep = true;
-        sets[1] = Default::default();
-        sets[1][0].insert("".into());
-        break;
-      };
-      deep |= below;
-      for (kind, name) in keys {
-        sets[1][kind as usize].insert(name);
+      // Like the `:root,:host` rule of a Tailwind header.
+      match &selector.simple[..] {
+        [SimpleSelector::Root] if selector.previous.is_none() => roots = true,
+        [SimpleSelector::Pseudo(name, ..)] if selector.previous.is_none() && name == "host" => {
+          hosts = true
+        }
+        _ => match selector.upper_keys() {
+          Some((below, keys)) => {
+            deep |= below;
+            for (kind, name) in keys {
+              sets[1][kind as usize].insert(name);
+            }
+          }
+          None => {
+            full = true;
+            break;
+          }
+        },
       }
     }
-    if sets[1][0].contains("") {
+    if full {
       self.nodes.clear();
       return false;
     }
@@ -477,6 +487,12 @@ impl StyleScope {
           }
         }
       }
+    }
+    if roots {
+      found.extend((doc.nodes[0].children.iter()).filter(|&&id| doc.nodes[id].tag == "html"));
+    }
+    if hosts {
+      found.extend(matches.hosts().flat_map(|(root, host)| [root, host]));
     }
     for id in found {
       if let Some(matched) = self.nodes.get_mut(id) {
@@ -919,9 +935,30 @@ impl StyleCache {
         let old: Vec<_> = update.added.iter().map(|(old, _)| old).collect();
         let count = self.scopes.len();
         let (matches, styled, values) = (&mut self.matches, &mut self.styled, &mut self.values);
-        // A registered property changes only the styles that read it, but a keyframes rule can start
-        // animations anywhere.
-        let plain = added.keyframes.is_empty();
+        // New keyframes restyle the nodes whose animations name them.
+        let names = |style: &Style| {
+          [Prop::ANIMATION, Prop::ANIMATION_NAME]
+            .into_iter()
+            .filter_map(|prop| style.get(prop))
+            .any(|value| {
+              added
+                .keyframes
+                .keys()
+                .any(|name| value.contains(name.as_str()))
+            })
+        };
+        let animates = |value: &CachedStyle| {
+          names(&value.style)
+            || (value.extras.as_ref())
+              .and_then(|extras| extras.generated.as_ref())
+              .is_some_and(|pseudos| pseudos.iter().any(names))
+        };
+        if !added.keyframes.is_empty() {
+          values.retain(|_, list| {
+            list.retain(|value| !animates(value));
+            !list.is_empty()
+          });
+        }
         self.scopes.retain_mut(|scope| {
           if lists.values().any(|&id| id == scope.id)
             || !scope
@@ -932,8 +969,21 @@ impl StyleCache {
             return true;
           }
           let local = scope.insert(update, &added, doc, matches, values);
+          if !added.keyframes.is_empty() {
+            for (id, node) in scope.nodes.iter_mut().enumerate() {
+              if let Some(node) = node
+                && node
+                  .cached
+                  .as_ref()
+                  .is_some_and(|cached| animates(&cached.value))
+              {
+                node.cached = None;
+                matches.mark(id);
+              }
+            }
+          }
           // The dirty marks stand for the new rules in the last stored pass.
-          match styled.as_mut().filter(|_| plain && local == Some(true)) {
+          match styled.as_mut().filter(|_| local == Some(true)) {
             Some(styled) => {
               for old in styled.scopes.iter_mut().filter(|old| old.1 == scope.id) {
                 old.2 = scope.rules.len();
