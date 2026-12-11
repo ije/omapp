@@ -801,6 +801,7 @@ Object.assign(globalThis, {
   NodeList,
   HTMLCollection,
   DOMTokenList,
+  DOMStringMap,
   Element,
   HTMLElement,
   SVGElement,

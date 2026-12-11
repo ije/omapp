@@ -15,26 +15,53 @@ const nsKey = (element, namespace, local) => {
       return key;
   return null;
 };
-const datasetOwner = Symbol(),
+class DOMStringMap {}
+// The data- attribute of a dataset name, as the HTML standard lists them: no namespace and no upper case.
+const dataKey = (element, name) => {
+  if (typeof name !== 'string' || /-[a-z]/.test(name)) return null;
+  const key = 'data-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+  return element._m.attrs.has(key) && !element._spaces?.get(key) ? key : null;
+};
+const datasetOwners = new WeakMap(),
+  datasetSet = (element, name, value) => {
+    if (/-[a-z]/.test(name)) throw new DOMException(`'${name}' is not a valid dataset name`, 'SyntaxError');
+    element.setAttribute('data-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), value);
+    return true;
+  },
   datasetHandler = {
-    get: (target, name) => target[datasetOwner].getAttribute('data-' + cssName(name)) ?? undefined,
-    set: (target, name, value) => {
-      if (/-[a-z]/.test(name)) throw new DOMException(`'${name}' is not a valid dataset name`, 'SyntaxError');
-      target[datasetOwner].setAttribute('data-' + cssName(name), value);
-      return true;
+    get: (target, name, receiver) => {
+      const key = dataKey(datasetOwners.get(target), name);
+      return key === null ? Reflect.get(target, name, receiver) : datasetOwners.get(target)._m.attrs.get(key);
     },
-    has: (target, name) =>
-      typeof name === 'string' && target[datasetOwner].hasAttribute('data-' + cssName(name)),
+    set: (target, name, value, receiver) =>
+      typeof name === 'string' ? datasetSet(datasetOwners.get(target), name, value) : Reflect.set(target, name, value, receiver),
+    has: (target, name) => dataKey(datasetOwners.get(target), name) !== null || Reflect.has(target, name),
     deleteProperty: (target, name) => {
-      target[datasetOwner].removeAttribute('data-' + cssName(name));
+      const key = dataKey(datasetOwners.get(target), name);
+      if (key === null) return Reflect.deleteProperty(target, name);
+      datasetOwners.get(target).removeAttribute(key);
       return true;
     },
-    ownKeys: target =>
-      target[datasetOwner]
-        .getAttributeNames()
-        .filter(name => name.startsWith('data-'))
-        .map(name => name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())),
-    getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true })
+    defineProperty: (target, name, desc) =>
+      typeof name !== 'string'
+        ? Reflect.defineProperty(target, name, desc)
+        : !('get' in desc || 'set' in desc) && datasetSet(datasetOwners.get(target), name, desc.value),
+    ownKeys: target => {
+      const element = datasetOwners.get(target);
+      return [
+        ...element
+          .getAttributeNames()
+          .filter(key => key.startsWith('data-') && !element._spaces?.get(key) && !/[A-Z]/.test(key))
+          .map(key => key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())),
+        ...Reflect.ownKeys(target)
+      ];
+    },
+    getOwnPropertyDescriptor: (target, name) => {
+      const key = dataKey(datasetOwners.get(target), name);
+      return key === null
+        ? Reflect.getOwnPropertyDescriptor(target, name)
+        : { value: datasetOwners.get(target)._m.attrs.get(key), writable: true, enumerable: true, configurable: true };
+    }
   };
 class Element extends Node {
   constructor(id, tag) {
@@ -115,7 +142,11 @@ class Element extends Node {
     this.part.value = value;
   }
   get dataset() {
-    return (this._dataset ??= new Proxy({ [datasetOwner]: this }, datasetHandler));
+    if (this._dataset) return this._dataset;
+    if (!/^http:\/\/www\.w3\.org\/(1999\/xhtml|2000\/svg|1998\/Math\/MathML)$/.test(this.namespaceURI)) return undefined;
+    const target = Object.create(DOMStringMap.prototype);
+    datasetOwners.set(target, this);
+    return (this._dataset = new Proxy(target, datasetHandler));
   }
   getAttribute(name) {
     return this._m.attrs.get(attrName(this, name)) ?? null;

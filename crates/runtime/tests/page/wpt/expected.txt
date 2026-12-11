@@ -501,11 +501,6 @@ html/dom/documents/resource-metadata-management/document-promises-with-document-
 html/dom/documents/resource-metadata-management/document-promises.tentative.html 2/8
 html/dom/elements/global-attributes/cdata-dir_auto.html 1/4 error
 html/dom/elements/global-attributes/custom-attrs.html 0/1
-html/dom/elements/global-attributes/dataset-binding.window.js 0/4
-html/dom/elements/global-attributes/dataset-delete.html 8/9
-html/dom/elements/global-attributes/dataset-get-invalid-names.html 20/28
-html/dom/elements/global-attributes/dataset-prototype.html 0/2
-html/dom/elements/global-attributes/dataset.html 4/8
 html/dom/elements/global-attributes/dir-assorted.window.js 38/41
 html/dom/elements/global-attributes/dir-auto-div-append-child.html 0/1
 html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 8/21

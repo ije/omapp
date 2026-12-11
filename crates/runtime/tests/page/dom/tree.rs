@@ -1087,3 +1087,20 @@ fn names_namespaces_and_xml_documents_follow_the_standard() {
       if (fails.length) throw Error(fails.join('\n'));
     "#, "test").unwrap();
 }
+
+#[test]
+fn dataset_is_a_dom_string_map_like_chrome() {
+  checked_page(
+    "<html><body><div id=d data-foo-bar=1 data--x=2></div></body></html>",
+    r#"
+        const d = document.getElementById('d'), set = d.dataset;
+        check('type', () => set instanceof DOMStringMap && 'toString' in set && set.fooBar === '1' && !('foo-bar' in set) && set['foo-bar'] === undefined);
+        check('keys', () => Object.keys(set).join() === 'fooBar,X' && Object.getOwnPropertyDescriptor(set, 'X').writable);
+        delete set['-x'];
+        check('delete only takes listed names', () => d.hasAttribute('data--x'));
+        set.newName = 3; d.setAttributeNS('urn:x', 'data-ns', 4);
+        check('set and namespaces', () => d.getAttribute('data-new-name') === '3' && !('ns' in set));
+        check('other namespaces', () => document.createElementNS('urn:x', 'x').dataset === undefined && document.createElementNS('http://www.w3.org/2000/svg', 'g').dataset instanceof DOMStringMap);
+        "#,
+  );
+}
