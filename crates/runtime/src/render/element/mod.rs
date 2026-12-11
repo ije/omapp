@@ -432,18 +432,30 @@ pub(crate) fn element(
     });
     log.truncate(end);
     let reads = storable.then(|| {
-      log[mark..]
-        .iter()
-        .map(|read| Read {
-          scope: if read.scope == 0 {
-            0
-          } else {
-            (depth + 1 - usize::from(read.scope)) as u16
-          },
-          reader: u16::from(below(read)),
-          ..*read
-        })
-        .collect()
+      let stored = log[mark..].iter().map(|read| Read {
+        scope: if read.scope == 0 {
+          0
+        } else {
+          (depth + 1 - usize::from(read.scope)) as u16
+        },
+        reader: u16::from(below(read)),
+        ..*read
+      });
+      // The log of a box near the root is large, and a new one each build costs the system calls that free it.
+      let mut kept = build.view.kept.borrow_mut();
+      match kept
+        .get_mut(&id)
+        .filter(|kept| !text && kept.reads.len() == log.len() - mark)
+      {
+        Some(kept) => {
+          let mut reads = std::mem::take(&mut kept.reads);
+          for (at, read) in reads.iter_mut().zip(stored) {
+            *at = read;
+          }
+          reads
+        }
+        None => stored.collect(),
+      }
     });
     for read in &mut log[mark..] {
       read.query = passed(build.styles, id, read.query, below(read));
