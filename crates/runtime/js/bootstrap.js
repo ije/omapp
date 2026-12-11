@@ -566,7 +566,7 @@
   memoryUsage.rss = () => call('node.process.memory');
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
-    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, sqlite: info.sqlite, napi: '8', modules: '137' }), release: Object.freeze({ name: 'node' }),
+    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
     argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, exitCode: undefined,
     cwd: () => call('cwd'),
     dlopen(module, filename) {

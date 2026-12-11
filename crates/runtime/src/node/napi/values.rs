@@ -1,4 +1,4 @@
-use super::{State, Status, chars, check};
+use super::{State, Status, chars, check, objects::Finalize};
 use crate::jsc::Ptr;
 use std::{ffi::c_char, ptr};
 
@@ -86,6 +86,11 @@ impl State {
               }],
           )?,
       )
+  });
+  api!(node_api_symbol_for(env, description: *const c_char, length: usize, result: *mut Ptr) {
+      check(!description.is_null() || length == 0, 1)?;
+      let description = env.text(&String::from_utf8_lossy(chars(description, length)));
+      env.value(result, env.js("symbol_for", &[description])?)
   });
   api!(napi_create_double(env, value: f64, result: *mut Ptr) {
       env.value(result, env.number(value))
@@ -211,6 +216,57 @@ impl State {
       result: *mut usize,
   ) {
       env.copy_units(value, buffer, size, result, |unit| unit)
+  });
+  api!(node_api_create_property_key_utf8(env, value: *const c_char, length: usize, result: *mut Ptr) {
+      let status = Self::napi_create_string_utf8(env, value, length, result);
+      check(status == 0, status)
+  });
+  api!(node_api_create_property_key_latin1(env, value: *const c_char, length: usize, result: *mut Ptr) {
+      let status = Self::napi_create_string_latin1(env, value, length, result);
+      check(status == 0, status)
+  });
+  api!(node_api_create_property_key_utf16(env, value: *const u16, length: usize, result: *mut Ptr) {
+      let status = Self::napi_create_string_utf16(env, value, length, result);
+      check(status == 0, status)
+  });
+  // JavaScriptCore strings own their text, so an external string is a copy, and its finalizer runs at once.
+  api!(node_api_create_external_string_latin1(
+      env,
+      value: *mut c_char,
+      length: usize,
+      callback: Option<Finalize>,
+      hint: Ptr,
+      result: *mut Ptr,
+      copied: *mut bool,
+  ) {
+      let status = Self::napi_create_string_latin1(env, value, length, result);
+      check(status == 0, status)?;
+      if !copied.is_null() {
+          *copied = true;
+      }
+      if let Some(callback) = callback {
+          callback(env.env(), value.cast(), hint);
+      }
+      Ok(())
+  });
+  api!(node_api_create_external_string_utf16(
+      env,
+      value: *mut u16,
+      length: usize,
+      callback: Option<Finalize>,
+      hint: Ptr,
+      result: *mut Ptr,
+      copied: *mut bool,
+  ) {
+      let status = Self::napi_create_string_utf16(env, value, length, result);
+      check(status == 0, status)?;
+      if !copied.is_null() {
+          *copied = true;
+      }
+      if let Some(callback) = callback {
+          callback(env.env(), value.cast(), hint);
+      }
+      Ok(())
   });
   api!(napi_is_array(env, value: Ptr, result: *mut bool) {
       check(!result.is_null(), 1)?;

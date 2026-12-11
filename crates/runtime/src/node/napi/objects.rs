@@ -257,7 +257,6 @@ impl Objects {
 impl State {
   api!(napi_create_reference(env, value: Ptr, count: u32, result: *mut Ptr) {
       check(!result.is_null(), 1)?;
-      env.object(value)?;
       let weak = env.js("weak", &[value])?;
       *result = env.objects.reference(&env.api, env.ctx, value, weak, count);
       Ok(())

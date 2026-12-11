@@ -96,6 +96,14 @@ extern napi_status napi_get_last_error_info(napi_env, const napi_extended_error_
 extern napi_status napi_throw_error(napi_env, const char *, const char *);
 extern napi_status napi_create_arraybuffer(napi_env, size_t, void **, napi_value *);
 extern napi_status napi_get_boolean(napi_env, bool, napi_value *);
+extern napi_status napi_get_version(napi_env, uint32_t *);
+extern napi_status napi_reference_unref(napi_env, napi_ref, uint32_t *);
+extern napi_status node_api_symbol_for(napi_env, const char *, size_t, napi_value *);
+extern napi_status node_api_create_syntax_error(napi_env, napi_value, napi_value, napi_value *);
+extern napi_status node_api_get_module_file_name(napi_env, const char **);
+extern napi_status node_api_create_property_key_utf16(napi_env, const uint16_t *, size_t, napi_value *);
+extern napi_status node_api_create_external_string_latin1(napi_env, char *, size_t, napi_finalize, void *, napi_value *, bool *);
+extern napi_status node_api_create_buffer_from_arraybuffer(napi_env, napi_value, size_t, size_t, napi_value *);
 
 #define OK(call) do { if ((call) != 0) { napi_throw_type_error(env, "ERR_FIXTURE", #call); return NULL; } } while (0)
 
@@ -365,6 +373,45 @@ static napi_value node8(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static void external_text(napi_env env, void *data, void *hint) { (void)env; *(char **)hint = data; }
+static napi_value node10(napi_env env, napi_callback_info info) {
+  napi_value arg, result, value, message;
+  size_t count = 1;
+  OK(napi_get_cb_info(env, info, &count, &arg, NULL, NULL));
+  OK(napi_create_object(env, &result));
+  uint32_t version, references;
+  OK(napi_get_version(env, &version));
+  put(env, result, "version", version);
+  OK(node_api_symbol_for(env, "fixture", SIZE_MAX, &value));
+  OK(napi_set_named_property(env, result, "symbol", value));
+  OK(napi_create_string_utf8(env, "bad syntax", SIZE_MAX, &message));
+  OK(node_api_create_syntax_error(env, NULL, message, &value));
+  OK(napi_set_named_property(env, result, "error", value));
+  const char *file;
+  OK(node_api_get_module_file_name(env, &file));
+  OK(napi_create_string_utf8(env, file, SIZE_MAX, &value));
+  OK(napi_set_named_property(env, result, "file", value));
+  OK(node_api_create_property_key_utf16(env, u"key", SIZE_MAX, &value));
+  OK(napi_set_named_property(env, result, "key", value));
+  char text[] = "latin1", *released = NULL;
+  bool copied = false;
+  OK(node_api_create_external_string_latin1(env, text, 6, external_text, &released, &value, &copied));
+  OK(napi_set_named_property(env, result, "external", value));
+  put(env, result, "copied", copied && released == text);
+  OK(node_api_create_buffer_from_arraybuffer(env, arg, 1, 2, &value));
+  OK(napi_set_named_property(env, result, "buffer", value));
+  put(env, result, "notBuffer", node_api_create_buffer_from_arraybuffer(env, result, 0, 0, &value));
+  napi_ref ref;
+  OK(napi_create_reference(env, message, 1, &ref));
+  OK(napi_get_reference_value(env, ref, &value));
+  OK(napi_set_named_property(env, result, "primitive", value));
+  OK(napi_reference_unref(env, ref, &references));
+  OK(napi_get_reference_value(env, ref, &value));
+  put(env, result, "emptied", references == 0 && value == NULL);
+  OK(napi_delete_reference(env, ref));
+  return result;
+}
+
 static unsigned threadsafe_finalized = 0;
 static void threadsafe_finalize(napi_env env, void *data, void *hint) { (void)env; (void)data; (void)hint; threadsafe_finalized++; }
 static void threadsafe_call(napi_env env, napi_value callback, void *context, void *data) {
@@ -500,6 +547,8 @@ static napi_value stable(napi_env env, napi_callback_info info) {
   return value;
 }
 
+int32_t node_api_module_get_api_version_v1(void) { return 10; }
+
 napi_value napi_register_module_v1(napi_env env, napi_value exports) {
   int *count = calloc(1, sizeof(int));
   OK(napi_set_instance_data(env, count, release, NULL));
@@ -507,6 +556,7 @@ napi_value napi_register_module_v1(napi_env env, napi_value exports) {
   OK(napi_add_async_cleanup_hook(env, cleanup_hook, NULL, &handle));
   napi_property_descriptor methods[] = {
     {"node8", NULL, node8, NULL, NULL, NULL, 7, NULL},
+    {"node10", NULL, node10, NULL, NULL, NULL, 7, NULL},
     {"threadsafe", NULL, threadsafe, NULL, NULL, NULL, 7, NULL},
     {"threadsafeCount", NULL, threadsafe_count, NULL, NULL, NULL, 7, NULL},
     {"flood", NULL, flood, NULL, NULL, NULL, 7, NULL},

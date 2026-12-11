@@ -290,6 +290,16 @@ impl State {
       env.exception(env.error("RangeError", code, env.c_text(message))?);
       Ok(())
   });
+  api!(node_api_create_syntax_error(env, code: Ptr, message: Ptr, result: *mut Ptr) {
+      check(env.kind(message)? == 4, 3)?;
+      env.value(result, env.error("SyntaxError", code, message)?)
+  });
+  api!(node_api_throw_syntax_error(env, code: *const c_char, message: *const c_char) {
+      check(!message.is_null(), 1)?;
+      let code = if code.is_null() { ptr::null_mut() } else { env.c_text(code) };
+      env.exception(env.error("SyntaxError", code, env.c_text(message))?);
+      Ok(())
+  });
   api!(napi_throw(env, value: Ptr) {
       check(!value.is_null(), 1)?;
       env.exception(value);

@@ -200,6 +200,20 @@ impl State {
       check(status == 0, status)?;
       env.value(result, env.js("buffer", &[buffer])?)
   });
+  api!(node_api_create_buffer_from_arraybuffer(
+      env,
+      buffer: Ptr,
+      offset: usize,
+      length: usize,
+      result: *mut Ptr,
+  ) {
+      check(!buffer.is_null(), 1)?;
+      check((env.api.typed_kind)(env.ctx, buffer, ptr::null_mut()) == 9, 19)?;
+      env.value(
+          result,
+          env.js("buffer", &[buffer, env.number(offset as f64), env.number(length as f64)])?,
+      )
+  });
   api!(napi_is_buffer(env, value: Ptr, result: *mut bool) {
       check(!value.is_null() && !result.is_null(), 1)?;
       *result = (env.api.typed_kind)(env.ctx, value, ptr::null_mut()) == 3;

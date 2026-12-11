@@ -71,6 +71,8 @@ pub(crate) struct State {
   owner: Weak<State>,
   thread: std::thread::ThreadId,
   helpers: HashMap<String, Ptr>,
+  // The URL of the addon file.
+  file: std::ffi::CString,
   handles: Handles,
   objects: Objects,
   hooks: Hooks,
@@ -95,7 +97,11 @@ pub(crate) struct Root {
 }
 
 impl State {
-  fn new(api: Rc<JavaScriptCore>, ctx: Ptr) -> Result<Rc<Self>> {
+  fn new(api: Rc<JavaScriptCore>, ctx: Ptr, path: &std::path::Path) -> Result<Rc<Self>> {
+    let file = url::Url::from_file_path(path)
+      .ok()
+      .and_then(|url| std::ffi::CString::new(String::from(url)).ok())
+      .with_context(|| format!("Cannot name native addon {}", path.display()))?;
     let mut helpers = HashMap::new();
     let source = api.string(js!("node/napi.js"));
     let mut exception = ptr::null_mut();
@@ -144,6 +150,7 @@ impl State {
       owner: owner.clone(),
       thread: std::thread::current().id(),
       helpers,
+      file,
       handles: Handles::default(),
       objects: Objects::default(),
       hooks: Hooks::default(),
@@ -717,11 +724,11 @@ impl Root {
     } {
       let version = unsafe { version() };
       ensure!(
-        (1..=8).contains(&version),
-        "Unsupported Node-API version {version}; supported subset is based on version 8"
+        (1..=10).contains(&version),
+        "Unsupported Node-API version {version}; the newest supported version is 10"
       );
     }
-    let environment = State::new(self.api.clone(), self.ctx)?;
+    let environment = State::new(self.api.clone(), self.ctx, &path)?;
     self.environments.borrow_mut().push(environment.clone());
     // Like Node.js, never unload an addon. Its threads and static destructors may still run.
     std::mem::forget(library);
@@ -791,7 +798,12 @@ impl State {
   });
   api!(napi_get_version(env, result: *mut u32) {
       check(!result.is_null(), 1)?;
-      *result = 8;
+      *result = 10;
+      Ok(())
+  });
+  api!(node_api_get_module_file_name(env, result: *mut *const c_char) {
+      check(!result.is_null(), 1)?;
+      *result = env.file.as_ptr();
       Ok(())
   });
   api!(napi_get_node_version(env, result: *mut *const NodeVersion) {
@@ -923,7 +935,7 @@ mod tests {
     let root = CONTEXTS
       .with(|contexts| contexts.borrow().values().find_map(Weak::upgrade))
       .unwrap();
-    let env = State::new(api, root.ctx).unwrap();
+    let env = State::new(api, root.ctx, &std::env::temp_dir().join("addon.node")).unwrap();
     let raw = Rc::as_ptr(&env);
     let object = env.js("object", &[]).unwrap();
     env
