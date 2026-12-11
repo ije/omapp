@@ -676,8 +676,6 @@ export interface WebContentsEvents {
   'context-menu': [event: Event, params: ContextMenuParams]
   destroyed: []
   // These never fire.
-  'will-attach-webview': [event: Event, webPreferences: WebPreferences, params: Record<string, string>]
-  'did-attach-webview': [event: Event, webContents: WebContents]
   focus: []
   blur: []
   'enter-html-full-screen': []
@@ -774,7 +772,13 @@ export interface Debugger extends EventEmitter<{ detach: [event: Event, reason: 
 }
 
 /** The members that the web contents of a `BrowserWindow` and of a `WebContentsView` both have. */
-export interface WebContents extends EventEmitter<WebContentsEvents> {
+export declare class WebContents extends EventEmitter<WebContentsEvents> {
+  private constructor()
+  static getAllWebContents(): (BrowserWindowWebContents | WebContentsViewWebContents)[]
+  static getFocusedWebContents(): BrowserWindowWebContents | null
+  static fromId(id: number): BrowserWindowWebContents | WebContentsViewWebContents | undefined
+  static fromFrame(frame: WebFrameMain): BrowserWindowWebContents | WebContentsViewWebContents | undefined
+  static fromDevToolsTargetId(targetId: string): BrowserWindowWebContents | WebContentsViewWebContents | undefined
   readonly id: number
   readonly session: Session
   readonly ipc: IpcMain
@@ -935,13 +939,7 @@ export interface WebContentsViewWebContents extends WebContents {
   getType(): 'browserView'
 }
 
-export declare const webContents: {
-  getAllWebContents(): (BrowserWindowWebContents | WebContentsViewWebContents)[]
-  getFocusedWebContents(): BrowserWindowWebContents | null
-  fromId(id: number): BrowserWindowWebContents | WebContentsViewWebContents | undefined
-  fromFrame(frame: WebFrameMain): BrowserWindowWebContents | WebContentsViewWebContents | undefined
-  fromDevToolsTargetId(targetId: string): BrowserWindowWebContents | WebContentsViewWebContents | undefined
-}
+export declare const webContents: typeof WebContents
 
 // Sessions
 
@@ -999,8 +997,48 @@ export interface DownloadItem extends EventEmitter<{ updated: [event: Event, sta
   canResume(): boolean
 }
 
+export interface WebRequestFilter {
+  /** `<all_urls>` or patterns like `*://*.example.com/*`. An empty list takes all URLs. */
+  urls: string[]
+  excludeUrls?: string[]
+  types?: WebRequestDetails['resourceType'][]
+}
+
+export interface WebRequestDetails {
+  id: number
+  url: string
+  method: string
+  webContentsId?: number
+  webContents?: BrowserWindowWebContents
+  frame?: WebFrameMain | null
+  resourceType: 'mainFrame' | 'subFrame' | 'stylesheet' | 'script' | 'image' | 'font' | 'object' | 'xhr' | 'ping' | 'cspReport' | 'media' | 'webSocket' | 'other'
+  referrer: string
+  timestamp: number
+}
+
+type WebRequestListener<Details, Response> = ((details: Details, callback: (response: Response) => void) => void) | null
+
+/**
+ * Only the default session sees requests: the `fetch()`, XHR, `EventSource`, images, fonts and media of
+ * `BrowserWindow` pages. It doesn't see the requests of `WebContentsView` pages. The five events that can't change
+ * a request warn one time and never fire.
+ */
+export interface WebRequest {
+  onBeforeRequest(listener: WebRequestListener<WebRequestDetails, { cancel?: boolean; redirectURL?: string }>): void
+  onBeforeRequest(filter: WebRequestFilter, listener: WebRequestListener<WebRequestDetails, { cancel?: boolean; redirectURL?: string }>): void
+  onBeforeSendHeaders(listener: WebRequestListener<WebRequestDetails & { requestHeaders: Record<string, string> }, { cancel?: boolean; requestHeaders?: Record<string, string | string[]> }>): void
+  onBeforeSendHeaders(filter: WebRequestFilter, listener: WebRequestListener<WebRequestDetails & { requestHeaders: Record<string, string> }, { cancel?: boolean; requestHeaders?: Record<string, string | string[]> }>): void
+  onHeadersReceived(listener: WebRequestListener<WebRequestDetails & { statusLine: string; statusCode: number; responseHeaders?: Record<string, string[]> }, { cancel?: boolean; responseHeaders?: Record<string, string | string[]>; statusLine?: string }>): void
+  onHeadersReceived(filter: WebRequestFilter, listener: WebRequestListener<WebRequestDetails & { statusLine: string; statusCode: number; responseHeaders?: Record<string, string[]> }, { cancel?: boolean; responseHeaders?: Record<string, string | string[]>; statusLine?: string }>): void
+  onSendHeaders(...args: any[]): void
+  onResponseStarted(...args: any[]): void
+  onBeforeRedirect(...args: any[]): void
+  onCompleted(...args: any[]): void
+  onErrorOccurred(...args: any[]): void
+}
+
 /** `will-download` fires only for the default session. The other events never fire. */
-export interface Session extends EventEmitter<{
+export declare class Session extends EventEmitter<{
   'will-download': [event: Event, item: DownloadItem, webContents: BrowserWindowWebContents | null]
   'extension-loaded': [event: Event, extension: object]
   'extension-unloaded': [event: Event, extension: object]
@@ -1026,9 +1064,13 @@ export interface Session extends EventEmitter<{
   'select-webauthn-account': [event: Event, details: object, callback: (accountId?: string | null) => void]
   'select-webauthn-authenticator': [event: Event, details: object, callback: (authenticatorId?: string | null) => void]
 }> {
+  private constructor()
+  static readonly defaultSession: Session
+  static fromPartition(partition: string, options?: { cache?: boolean }): Session
+  /** Throws: use `fromPartition()`. */
+  static fromPath(path: string, options?: { cache?: boolean }): Session
   readonly cookies: Cookies
-  /** Listeners are accepted and never called. */
-  readonly webRequest: Record<'onBeforeRequest' | 'onBeforeSendHeaders' | 'onSendHeaders' | 'onHeadersReceived' | 'onResponseStarted' | 'onBeforeRedirect' | 'onCompleted' | 'onErrorOccurred', (...args: any[]) => void>
+  readonly webRequest: WebRequest
   readonly serviceWorkers: EventEmitter
   readonly protocol: Protocol
   readonly storagePath: string | null
@@ -1099,12 +1141,7 @@ export interface Session extends EventEmitter<{
   createInterruptedDownload(options: object): void
 }
 
-export declare const session: {
-  readonly defaultSession: Session
-  fromPartition(partition: string, options?: { cache?: boolean }): Session
-  /** Throws: use `fromPartition()`. */
-  fromPath(path: string, options?: { cache?: boolean }): Session
-}
+export declare const session: typeof Session
 
 
 export interface Protocol {
@@ -1238,6 +1275,17 @@ export declare const webFrame: {
 
 export declare class NativeImage {
   private constructor()
+  static createEmpty(): NativeImage
+  static createFromBuffer(buffer: Buffer | Uint8Array): NativeImage
+  static createFromPath(path: string): NativeImage
+  static createFromDataURL(dataURL: string): NativeImage
+  static createFromBitmap(buffer: Buffer | Uint8Array, options: { width: number; height: number }): NativeImage
+  /** Always empty. */
+  static createFromNamedImage(imageName: string): NativeImage
+  /** Always empty. */
+  static createMenuSymbol(imageName: string): NativeImage
+  /** Image files only. Rejects for other files, which have no Quick Look preview here. */
+  static createThumbnailFromPath(path: string, size: Size): Promise<NativeImage>
   isEmpty(): boolean
   getSize(): Size
   getAspectRatio(): number
@@ -1256,19 +1304,7 @@ export declare class NativeImage {
   getNativeHandle(): Buffer
 }
 
-export declare const nativeImage: {
-  createEmpty(): NativeImage
-  createFromBuffer(buffer: Buffer | Uint8Array): NativeImage
-  createFromPath(path: string): NativeImage
-  createFromDataURL(dataURL: string): NativeImage
-  createFromBitmap(buffer: Buffer | Uint8Array, options: { width: number; height: number }): NativeImage
-  /** Always empty. */
-  createFromNamedImage(imageName: string): NativeImage
-  /** Always empty. */
-  createMenuSymbol(imageName: string): NativeImage
-  /** Image files only. Rejects for other files, which have no Quick Look preview here. */
-  createThumbnailFromPath(path: string, size: Size): Promise<NativeImage>
-}
+export declare const nativeImage: typeof NativeImage
 
 // Menus
 
@@ -1389,6 +1425,9 @@ export interface TrayEvents {
   'drag-enter': [event: TrayClickEvent]
   'drag-leave': [event: TrayClickEvent]
   'drag-end': [event: TrayClickEvent]
+  drop: [event: TrayClickEvent]
+  'drop-files': [event: TrayClickEvent, files: string[]]
+  'drop-text': [event: TrayClickEvent, text: string]
 }
 
 /** Use an empty string for a title-only tray. */
