@@ -624,6 +624,46 @@ fn send_input_event_reaches_the_page_as_real_input() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            await win.loadFile('omapp:///index.html');
+            await sleep(200);
+            const run = code => win.webContents.executeJavaScript(code);
+            const type = async key => { for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: key }); await sleep(200); };
+            const read = 'document.querySelector("input").value + "|" + keys.join()';
+            await type('x');
+            await run('document.querySelector("input").focus()');
+            await sleep(100);
+            await type('y');
+            const typed = await run(read);
+            await run('document.querySelector("input").blur()');
+            await sleep(100);
+            await type('z');
+            const after = await run(read);
+            if (typed !== 'y|x' || after !== 'y|x,z') throw Error('Focus ' + typed + ' ' + after);
+            console.log('NATIVE_FOCUS_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body style='margin:0'><input style='appearance:system;width:200px;height:24px'><script>globalThis.keys = []; addEventListener('keydown', event => keys.push(event.key));</script></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("NATIVE_FOCUS_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
   let main = r#"
         const { app, BrowserWindow, clipboard } = __omapp;

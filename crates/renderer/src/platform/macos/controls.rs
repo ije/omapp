@@ -376,6 +376,36 @@ fn edges(bounds: Rect<Pixels>) -> [f64; 4] {
   .map(|value| f64::from(f32::from(value)))
 }
 
+// The frame of the clip in the parent, the frame of the control in the clip, and the bounds size of the control.
+// The control draws in unzoomed points, and its bounds scale them to its frame.
+fn place(state: &NativeControl, insets: [f64; 4]) -> Option<([f64; 4], [f64; 4], [f64; 2])> {
+  let [left, top, right, bottom] = edges(state.bounds);
+  let clip = edges(state.clip);
+  let zoom = f64::from(state.zoom).max(1e-3);
+  let ring = RING * zoom;
+  let outer = [
+    (left - ring).max(clip[0]),
+    (top - ring).max(clip[1]),
+    (right + ring).min(clip[2]),
+    (bottom + ring).min(clip[3]),
+  ];
+  if outer[2] <= outer[0] || outer[3] <= outer[1] {
+    return None;
+  }
+  let [inset_left, inset_top, inset_right, inset_bottom] = insets.map(|inset| inset * zoom);
+  let frame = [
+    left - outer[0] - inset_left,
+    top - outer[1] - inset_top,
+    right - left + inset_left + inset_right,
+    bottom - top + inset_top + inset_bottom,
+  ];
+  Some((
+    [outer[0], outer[1], outer[2] - outer[0], outer[3] - outer[1]],
+    frame,
+    [frame[2] / zoom, frame[3] / zoom],
+  ))
+}
+
 pub(crate) fn update(
   controls: &mut Controls,
   parent: &NSView,
@@ -436,37 +466,20 @@ pub(crate) fn update(
     let old = &view.state;
     let control = &*view.control;
     unsafe {
-      if fresh || old.bounds != state.bounds || old.clip != state.clip {
-        let [left, top, right, bottom] = edges(state.bounds);
-        let clip = edges(state.clip);
-        let outer = [
-          (left - RING).max(clip[0]),
-          (top - RING).max(clip[1]),
-          (right + RING).min(clip[2]),
-          (bottom + RING).min(clip[3]),
-        ];
-        let shown = outer[2] > outer[0] && outer[3] > outer[1];
-        view.clip.setHidden(!shown);
-        if shown {
+      if fresh || old.bounds != state.bounds || old.clip != state.clip || old.zoom != state.zoom {
+        let insets: NSEdgeInsets = msg_send![control, alignmentRectInsets];
+        let insets = [insets.left, insets.top, insets.right, insets.bottom];
+        let placed = place(&state, insets);
+        view.clip.setHidden(placed.is_none());
+        if let Some((outer, frame, size)) = placed {
           let y = if parent.isFlipped() {
             outer[1]
           } else {
-            height - outer[3]
+            height - outer[1] - outer[3]
           };
-          view.clip.setFrame(rect([
-            outer[0],
-            y,
-            outer[2] - outer[0],
-            outer[3] - outer[1],
-          ]));
-          let insets: NSEdgeInsets = msg_send![control, alignmentRectInsets];
-          let frame = rect([
-            left - outer[0] - insets.left,
-            top - outer[1] - insets.top,
-            right - left + insets.left + insets.right,
-            bottom - top + insets.top + insets.bottom,
-          ]);
-          let () = msg_send![control, setFrame: frame];
+          view.clip.setFrame(rect([outer[0], y, outer[2], outer[3]]));
+          let () = msg_send![control, setFrame: rect(frame)];
+          let () = msg_send![control, setBoundsSize: NSSize::new(size[0], size[1])];
         }
       }
       if fresh || old.dark != state.dark {
@@ -480,6 +493,26 @@ pub(crate) fn update(
       }
       if fresh || old.enabled != state.enabled {
         let () = msg_send![control, setEnabled: Bool::new(state.enabled)];
+      }
+      // The page moves the keyboard when it focuses a control or moves its focus away. A text field has the
+      // keyboard in its field editor, whose delegate is the field.
+      if (fresh || old.focused != state.focused)
+        && let Some(window) = parent.window()
+      {
+        let responder = window.firstResponder();
+        let has = responder.is_some_and(|responder| {
+          let responder: &AnyObject = &responder;
+          let delegate: *mut AnyObject = match msg_send![responder, respondsToSelector: sel!(delegate)] {
+            true => msg_send![responder, delegate],
+            false => ptr::null_mut(),
+          };
+          ptr::eq(responder, control) || ptr::eq(delegate.cast_const(), control)
+        });
+        if state.focused && !has {
+          let _: bool = msg_send![&*window, makeFirstResponder: control];
+        } else if !state.focused && has {
+          window.makeFirstResponder(Some(parent));
+        }
       }
       // Apply page values only after it acknowledges all native edits, or stale values can undo them.
       let current = state.seen >= view.sent;
@@ -551,5 +584,46 @@ pub(crate) fn update(
       }
     }
     view.state = state;
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{point, px, size};
+
+  #[test]
+  fn zoomed_controls_scale_their_points_to_the_zoomed_box() {
+    let bounds = Rect::new(point(px(100.), px(50.)), size(px(200.), px(44.)));
+    let mut state = NativeControl {
+      key: 1,
+      kind: ControlKind::Text,
+      bounds,
+      clip: Rect::new(point(px(0.), px(0.)), size(px(1000.), px(1000.))),
+      zoom: 2.,
+      focused: false,
+      enabled: true,
+      editable: true,
+      checked: false,
+      dark: None,
+      value: String::new(),
+      placeholder: String::new(),
+      min: String::new(),
+      max: String::new(),
+      step: String::new(),
+      seen: 0,
+    };
+    // The focus ring and the alignment insets of AppKit scale with the zoom.
+    assert_eq!(
+      place(&state, [1., 2., 1., 2.]),
+      Some(([84., 34., 232., 76.], [14., 12., 204., 52.], [102., 26.]))
+    );
+    state.zoom = 1.;
+    assert_eq!(
+      place(&state, [0.; 4]),
+      Some(([92., 42., 216., 60.], [8., 8., 200., 44.], [200., 44.]))
+    );
+    state.clip = Rect::new(point(px(500.), px(0.)), size(px(10.), px(10.)));
+    assert_eq!(place(&state, [0.; 4]), None);
   }
 }

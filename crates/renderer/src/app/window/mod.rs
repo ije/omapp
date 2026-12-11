@@ -1446,6 +1446,7 @@ impl Window {
       let mut control = control;
       control.clip = self.visible_mask().bounds * self.zoom;
       control.bounds = control.bounds * self.zoom;
+      control.zoom *= self.zoom;
       self.controls.0.push(control);
       self.controls.1.get_or_insert_with(|| sink.clone());
     }

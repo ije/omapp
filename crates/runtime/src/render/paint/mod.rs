@@ -2054,7 +2054,14 @@ impl DomBox {
 
   fn draw(&self, window: &mut Window, inner: &mut dyn FnMut(&mut Window)) {
     let (bounds, matrix) = self.placed.get();
-    self::native::paint(&self.view, self.id, bounds, &self.style, window);
+    self::native::paint(
+      &self.view,
+      self.id,
+      bounds,
+      &self.style,
+      self.units.font.zoom,
+      window,
+    );
     // The mark of a plane goes into its layer, so it sorts with the plane.
     let mark = self.view.id << 32 | self.id as u64;
     let space = self.space.joins || self.space.preserves;

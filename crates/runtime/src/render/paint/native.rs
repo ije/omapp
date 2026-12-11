@@ -69,6 +69,7 @@ pub(crate) fn paint(
   id: usize,
   bounds: Rect<Pixels>,
   style: &css::properties::Style,
+  zoom: f32,
   window: &mut renderer::Window,
 ) {
   let controls = view.controls.borrow();
@@ -78,10 +79,8 @@ pub(crate) fn paint(
   // Native controls are placed again in each frame.
   window.paint_volatile();
   let store = view.store.borrow();
-  let Some(node) = store
-    .pages
-    .get(&view.id)
-    .and_then(|page| page.doc.nodes.get(id))
+  let Some((node, page)) =
+    (store.pages.get(&view.id)).and_then(|page| Some((page.doc.nodes.get(id)?, page)))
   else {
     return;
   };
@@ -95,6 +94,8 @@ pub(crate) fn paint(
     kind,
     bounds,
     clip: bounds,
+    zoom,
+    focused: page.state.interaction.focus == Some(id),
     enabled: !node.attrs.contains_key("disabled"),
     editable: !node.attrs.contains_key("readonly"),
     checked: node.checked(),

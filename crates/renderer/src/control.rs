@@ -19,6 +19,10 @@ pub struct NativeControl {
   pub kind: ControlKind,
   pub bounds: Rect<Pixels>,
   pub clip: Rect<Pixels>,
+  /// The CSS zoom of the control and the zoom of the page. The control draws at this scale.
+  pub zoom: f32,
+  /// The control is the focused element of the page, so it gets the keyboard.
+  pub focused: bool,
   pub enabled: bool,
   pub editable: bool,
   pub checked: bool,
