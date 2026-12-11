@@ -20,15 +20,18 @@ const args = process.argv.slice(2)
 const value = flag => args.includes(flag) ? args.splice(args.indexOf(flag), 2)[1] : undefined
 const tolerance = Number(value('--tolerance') ?? 1)
 const out = value('--out') ?? mkdtempSync(join(tmpdir(), 'chrome-diff-'))
+// The Chrome for Testing build nearest to the Chrome 156 of Electron 45, which the CSS work checks against:
+//   npx @puppeteer/browsers install chrome-headless-shell@156.0.8078.80 --path ~/.cache/puppeteer
+const version = '156.0.8078.80'
 const chrome = value('--chrome') ?? (() => {
-  const base = join(homedir(), '.cache/puppeteer/chrome-headless-shell')
-  const version = existsSync(base) && readdirSync(base).sort().at(-1)
-  return version && join(base, version, readdirSync(join(base, version)).find(name => name.startsWith('chrome-headless-shell')), 'chrome-headless-shell')
+  const base = join(homedir(), `.cache/puppeteer/chrome-headless-shell/mac_arm-${version}`)
+  return existsSync(base) && join(base, 'chrome-headless-shell-mac-arm64/chrome-headless-shell')
 })()
 const update = args.includes('--update')
 const dir = args.find(arg => !arg.startsWith('--')) && resolve(args.find(arg => !arg.startsWith('--')))
 if (!dir || !existsSync(dir) || !chrome || !existsSync(chrome)) {
   console.error('Usage: node scripts/chrome-diff.mjs <pages dir> [--chrome <chrome-headless-shell>] [--out <dir>] [--tolerance <px>] [--update]')
+  console.error(`The default Chrome is chrome-headless-shell ${version} in ~/.cache/puppeteer.`)
   process.exit(2)
 }
 mkdirSync(out, { recursive: true })
@@ -46,10 +49,11 @@ walk(dir)
 files.sort()
 const pages = files.filter(name => name.endsWith('.html'))
 
-// Rects of the elements in body, after fonts and two frames. `w` is the keys of the `.w [id]` elements that the
+// Rects of the elements in body, after fonts, images and two frames. `w` is the keys of the `.w [id]` elements that the
 // render tests check. A hidden omapp window draws frames only for capturePage(), so omapp waits with that.
 const dump = frames => `(async () => {
   await document.fonts.ready;
+  await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
   ${frames ? 'await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));' : ''}
   const rects = {}, checked = [];
   const key = el => {
