@@ -406,7 +406,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       const [[, inner]] = items(value);
       if (tag === 0xa0) pss.hash = hash(inner);
       else if (tag === 0xa1) { const [[, id], [, params]] = items(inner); if (id.toString('hex') !== mgf1Id) unsupported(); pss.mgf1 = hash(params); }
-      else if (tag === 0xa2) pss.salt = inner.reduce((sum, byte) => sum * 256 + byte, 0);
+      // OpenSSL drops the parameters when the salt length is negative.
+      else if (tag === 0xa2) { if (inner[0] & 0x80) return; pss.salt = inner.reduce((sum, byte) => sum * 256 + byte, 0); }
     }
     return pss;
   };
@@ -600,18 +601,18 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   const ecdhCurve = name => { if (typeof name !== 'string') fail('ERR_INVALID_ARG_TYPE', `The "curve" argument must be of type string. Received ${inspect(name)}`, TypeError); return curveOf(name) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError); };
   const pointOut = (x, format, size) => format === undefined || format === null || format === 'uncompressed' ? x : format === 'compressed' ? Buffer.concat([Buffer.of(2 | x[2 * size] & 1), x.subarray(1, 1 + size)]) : format === 'hybrid' ? Buffer.concat([Buffer.of(6 | x[2 * size] & 1), x.subarray(1)]) : fail('ERR_CRYPTO_ECDH_INVALID_FORMAT', `Invalid ECDH format: ${format}`, TypeError);
-  const pointIn = (curve, key, encoding) => {
+  const pointIn = (curve, key, encoding, converting) => {
     const bytes = Buffer.from(input(key, encoding)), hybrid = bytes[0] === 6 || bytes[0] === 7;
     try {
       const x = output(call('web.crypto.point', curve, hybrid ? Buffer.concat([Buffer.of(4), bytes.subarray(1)]) : bytes));
       if (!hybrid || (bytes[0] & 1) === (x[x.length - 1] & 1)) return x;
     } catch {}
-    fail('ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY', 'Public key is not valid for specified curve');
+    converting ? fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to convert Buffer to EC_POINT') : fail('ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY', 'Public key is not valid for specified curve');
   };
   class ECDH {
     #curve; #d = null; #x = null;
     constructor(curve) { this.#curve = ecdhCurve(curve); }
-    static convertKey(key, curve, inputEncoding, outputEncoding, format) { curve = ecdhCurve(curve); return encoded(pointOut(pointIn(curve, key, inputEncoding), format, curves[curve][2]), outputEncoding); }
+    static convertKey(key, curve, inputEncoding, outputEncoding, format) { curve = ecdhCurve(curve); return encoded(pointOut(pointIn(curve, key, inputEncoding, true), format, curves[curve][2]), outputEncoding); }
     generateKeys(encoding, format) { const pair = call('web.crypto.generate', this.#curve); this.#d = output(pair.private); this.#x = output(pair.public); return this.getPublicKey(encoding, format); }
     computeSecret(key, inputEncoding, outputEncoding) {
       if (!this.#d) fail('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation computeSecret');

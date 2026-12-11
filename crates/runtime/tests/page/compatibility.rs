@@ -2234,6 +2234,7 @@ fn node_crypto_ecdh_x25519_p521_and_rsa_pss_keys_match_node() {
         assert.strictEqual(a.computeSecret(b.getPublicKey(null,'compressed')).toString('hex'),'90223373f75e989ab8965d8cc88f01ceb4c622875861771da7bf1a0faccae374');
         assert.strictEqual(b.computeSecret(a.getPublicKey('hex','hybrid'),'hex','hex'),'90223373f75e989ab8965d8cc88f01ceb4c622875861771da7bf1a0faccae374');
         assert.strictEqual(crypto.ECDH.convertKey('A+Jm3f3BJmjbMNTKPo93SUMsQWBE8tK4wQvz1AEq7/qK','prime256v1','base64','base64','compressed'),'A+Jm3f3BJmjbMNTKPo93SUMsQWBE8tK4wQvz1AEq7/qK');
+        assert.throws(()=>crypto.ECDH.convertKey('f'.repeat(128),'secp521r1','hex','hex','compressed'),{code:'ERR_CRYPTO_OPERATION_FAILED',message:'Failed to convert Buffer to EC_POINT'});
         assert.throws(()=>a.computeSecret(Buffer.alloc(65)),{code:'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY'});assert.throws(()=>crypto.createECDH('prime256v1').getPublicKey(),{code:'ERR_CRYPTO_OPERATION_FAILED'});
         const compressedSpki=Buffer.concat([Buffer.from('3039301306072a8648ce3d020106082a8648ce3d030107032200','hex'),b.getPublicKey(null,'compressed')]);
         assert.ok(crypto.createPublicKey({key:compressedSpki,format:'der',type:'spki'}).export({type:'spki',format:'der'}).subarray(-65).equals(b.getPublicKey()));
@@ -2251,6 +2252,8 @@ fn node_crypto_ecdh_x25519_p521_and_rsa_pss_keys_match_node() {
         assert.ok(crypto.verify('sha256',msg,{key:pssSpki,format:'der',type:'spki',encoding:'base64'},Buffer.from('RfLBnSuez0fBPR75BZBQAlJO2oZ3i0A8K+iuDPuZj2kUGWun++RKNnCmOnKoBWiyPaQ07YADsdFmT+YbRInNBtv8LW/3zZ7EI6S5vgqspiHBIKqPlCt//kG6tDyb99MSp71YFfGt+ojDlalaCfL3kBUKfuYzPTbW0J7HWjau3zk=','base64')));
         assert.ok(crypto.verify('sha256',msg,{key:pss,padding:6,saltLength:16},crypto.sign('sha256',msg,pss)));
         assert.throws(()=>crypto.sign('sha512',msg,pss),{code:'ERR_OSSL_DIGEST_NOT_ALLOWED'});
+        const negativeSalt=Buffer.from(pssSpki,'base64');negativeSalt[negativeSalt.indexOf(Buffer.from('a203020110','hex'))+4]=0xf0;
+        assert.deepStrictEqual(crypto.createPublicKey({key:negativeSalt,format:'der',type:'spki'}).asymmetricKeyDetails,{modulusLength:1024,publicExponent:65537n});
         const generated=crypto.generateKeyPairSync('rsa-pss',{modulusLength:1024,hashAlgorithm:'sha384'});
         assert.deepStrictEqual(generated.publicKey.asymmetricKeyDetails,{modulusLength:1024,publicExponent:65537n,hashAlgorithm:'sha384',mgf1HashAlgorithm:'sha384',saltLength:48});
         assert.ok(crypto.verify('sha384',msg,generated.publicKey,crypto.sign('sha384',msg,generated.privateKey)));
