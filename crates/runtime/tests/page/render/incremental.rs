@@ -238,7 +238,7 @@ fn faded_content_in_a_scroll_draws_its_kept_boxes_like_a_fresh_page() {
         "#,
     &[(
       "page.html",
-      "<body style='margin:0'><style>#pane{width:300px;height:150px;overflow:auto}\
+      "<body style='margin:0'><style>#pane{width:300px;height:150px;overflow:hidden}\
        #grid{display:grid;grid-template-columns:repeat(3,80px);gap:10px;padding:10px;opacity:.6}\
        .c{height:60px;background:#eee;border:1px solid #999;border-radius:6px}</style>\
        <div id=pane><div id=grid></div></div><script>\
