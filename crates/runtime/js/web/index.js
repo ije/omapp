@@ -93,6 +93,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
         }
       };
       let path = null;
+          state.checkpoint?.();
       for (let node = parents.get(this); node; node = parents.get(node)) (path ??= [this]).push(node);
       // As in browsers, a window has `event` during a dispatch.
       const page = globalThis.document !== undefined, outer = page ? globalThis.event : undefined;

@@ -11,6 +11,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   };
   const token = Symbol('IndexedDB');
   const illegal = value => { if (value !== token) throw new TypeError('Illegal constructor'); };
+  const need = (args, count) => { if (args.length < count) throw new TypeError(`${count} argument${count > 1 ? 's are' : ' is'} required`); };
 
   // Keys in a byte form that sorts as the standard orders keys: numbers, dates, strings, binary, arrays. A string
   // or binary key is a list of units ended by 0, so no key is the start of another key.
@@ -55,7 +56,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       for (let i = 7; i >= 0; i--) { const byte = bytes[at++]; f64b[i] = positive ? i === 7 ? byte ^ 0x80 : byte : ~byte & 255; }
       return tag === 0x10 ? f64[0] : new Date(f64[0]);
     }
-    if (tag === 0x50) { const list = []; while (bytes[at] !== 0) list.push(read(bytes)); at++; return list; }
+    // `Array.from` defines the items, so setters on `Array.prototype` or `Object.prototype` don't run.
+    if (tag === 0x50) { const list = Array.from(items(bytes)); at++; return list; }
     const units = [];
     for (let byte = bytes[at++]; byte !== 0; byte = bytes[at++]) units.push(byte < 0x80 ? byte - 1 : byte < 0xc0 ? (byte << 8 | bytes[at++]) - 0x8000 + 0x7f : (byte << 16 | bytes[at++] << 8 | bytes[at++]) >> 6 & 0xffff);
     if (tag === 0x40) return new Uint8Array(units).buffer;
@@ -63,6 +65,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     for (let i = 0; i < units.length; i += 8192) text += String.fromCharCode.apply(null, units.slice(i, i + 8192));
     return text;
   };
+  function* items(bytes) { while (bytes[at] !== 0) yield read(bytes); }
   const decodeKey = (bytes, from = 0) => { at = from; return read(bytes); };
   const compare = (a, b) => {
     for (let i = 0, length = Math.min(a.length, b.length); i < length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
@@ -84,15 +87,17 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     get lowerOpen() { return ranges.get(this).lowerOpen; }
     get upperOpen() { return ranges.get(this).upperOpen; }
     includes(key) {
+      need(arguments, 1);
       const own = ranges.get(this), bytes = encodeKey(key);
       if (own.lower) { const order = compare(bytes, own.lower); if (order < 0 || order === 0 && own.lowerOpen) return false; }
       if (own.upper) { const order = compare(bytes, own.upper); if (order > 0 || order === 0 && own.upperOpen) return false; }
       return true;
     }
-    static only(value) { const bytes = encodeKey(value); return range(bytes, bytes, false, false); }
-    static lowerBound(lower, open = false) { return range(encodeKey(lower), null, !!open, true); }
-    static upperBound(upper, open = false) { return range(null, encodeKey(upper), true, !!open); }
+    static only(value) { need(arguments, 1); const bytes = encodeKey(value); return range(bytes, bytes, false, false); }
+    static lowerBound(lower, open = false) { need(arguments, 1); return range(encodeKey(lower), null, !!open, true); }
+    static upperBound(upper, open = false) { need(arguments, 1); return range(null, encodeKey(upper), true, !!open); }
     static bound(lower, upper, lowerOpen = false, upperOpen = false) {
+      need(arguments, 2);
       const low = encodeKey(lower), high = encodeKey(upper), order = compare(low, high);
       if (order > 0 || order === 0 && (lowerOpen || upperOpen)) throw fail('DataError', 'The lower key is greater than the upper key');
       return range(low, high, !!lowerOpen, !!upperOpen);
@@ -141,9 +146,10 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     }
     return value !== null && typeof value === 'object';
   };
+  const define = (object, name, value) => { Object.defineProperty(object, name, { value, writable: true, enumerable: true, configurable: true }); return value; };
   const inject = (value, path, key) => {
-    for (let i = 0; i < path.length - 1; i++) value = Object.hasOwn(value, path[i]) ? value[path[i]] : (value[path[i]] = {});
-    value[path[path.length - 1]] = key;
+    for (let i = 0; i < path.length - 1; i++) value = Object.hasOwn(value, path[i]) ? value[path[i]] : define(value, path[i], {});
+    define(value, path[path.length - 1], key);
   };
   // The bytes of a clone: each buffer with its 32-bit length.
   const join = buffers => {
@@ -175,13 +181,16 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     get oldVersion() { return this.#oldVersion; }
     get newVersion() { return this.#newVersion; }
   }
-  // Dispatches with the transaction active, and runs the microtasks before it becomes inactive again, as a
-  // browser does after each listener. True when a listener threw.
+  // Dispatches with the transaction active. As in a browser, the microtasks run after each listener, and then the
+  // transactions that the listener made become inactive. True when a listener threw and the transaction is still
+  // active after the dispatch, so not after `commit()`.
   const fire = (target, event, transaction) => {
     if (transaction?._state === 'inactive') transaction._state = 'active';
+    eventState(event).checkpoint = checkpoint;
     target.dispatchEvent(event);
     settle();
-    if (transaction?._state === 'active') transaction._state = 'inactive';
+    if (transaction?._state !== 'active') return false;
+    transaction._state = 'inactive';
     return eventState(event).threw;
   };
   const fireError = (request, error, transaction) => {
@@ -207,6 +216,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   // Transactions made in the current task. They become inactive after its microtasks.
   const fresh = [];
   const deactivate = () => { for (const transaction of fresh.splice(0)) { if (transaction._state === 'active') transaction._state = 'inactive'; transaction._next(); } };
+  const checkpoint = () => { settle(); if (fresh.length) deactivate(); };
   const transactions = new Map(), connections = new Map(), requests = new Map();
   class IDBTransaction extends EventTarget {
     constructor(key, db, names, mode, durability, id) {
@@ -234,7 +244,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     }
     commit() {
       if (this._state !== 'active') throw fail('InvalidStateError', 'The transaction is not active');
-      this._state = 'committing'; this._next();
+      // The commit waits for the current dispatch, so `complete` comes after the events of the requests.
+      this._state = 'committing'; task(() => this._next());
     }
     _request(source, op, request = new IDBRequest(token, source, this)) { this._requests.push([request, op]); this._next(); return request; }
     _start() { this._started = true; this._next(); }
@@ -262,10 +273,12 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       this._state = 'finished';
       try { native('commit', this._id); } catch (error) { this._state = 'committing'; this._abort(error); return; }
       transactions.delete(this._id); this._db._transactions.delete(this);
+      const db = this._db, upgrade = this._mode === 'versionchange';
+      if (upgrade) db._upgrade = null;
       fire(this, new Event('complete'), null);
-      if (this._mode !== 'versionchange') return;
-      const request = this._db._request, db = this._db;
-      db._upgrade = db._request = null; request._transaction = null;
+      if (!upgrade) return;
+      const request = db._request;
+      db._request = null; request._transaction = null;
       if (db._closePending) fireError(request, fail('AbortError', 'The connection was closed during the upgrade'), null);
       else { request._done(db); fire(request, new Event('success'), null); }
     }
@@ -282,17 +295,21 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
           for (const [index, indexName] of names) Object.assign(index, { name: indexName, deleted: false });
           db._schema.set(name, info);
         }
-        for (const item of this._created) if (!this._backup.some(entry => entry[0] === item)) item.deleted = true;
+        for (const item of this._created) if (!this._backup.some(entry => entry[0] === item)) {
+          item.deleted = true;
+          if (item.indexes) { for (const index of item.indexes.values()) index.deleted = true; item.indexes = new Map(); }
+        }
         db._version = this._oldVersion;
       }
       const pending = this._requests.splice(0);
       task(() => {
+        if (upgrade) db._upgrade = null;
         for (const [request] of pending) if (request) { request._fail(fail('AbortError', 'The transaction was aborted')); fire(request, new Event('error', { bubbles: true, cancelable: true }), null); }
         fire(this, new Event('abort', { bubbles: true }), null);
         db._transactions.delete(this);
         if (!upgrade) return;
         const request = db._request;
-        db._upgrade = db._request = null; db.close(); request._transaction = null;
+        db._request = null; db.close(); request._transaction = null;
         fireError(request, fail('AbortError', 'The upgrade transaction was aborted'), null);
       });
     }
@@ -349,8 +366,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
 
   // The read methods of stores and indexes.
   const reads = {
-    get(query) { this._check(); const [lower, upper] = bounds(query, true); return this._tx._request(this, () => { const row = rows(scan(this, lower, upper, 0, 1, 0, 2), this._index, true)[0]; return row && value(row); }); },
-    getKey(query) { this._check(); const [lower, upper] = bounds(query, true); return this._tx._request(this, () => { const row = rows(scan(this, lower, upper, 0, 1, 0, 1), this._index, false)[0]; return row && decodeKey(row.primary); }); },
+    get(query) { need(arguments, 1); this._check(); const [lower, upper] = bounds(query, true); return this._tx._request(this, () => { const row = rows(scan(this, lower, upper, 0, 1, 0, 2), this._index, true)[0]; return row && value(row); }); },
+    getKey(query) { need(arguments, 1); this._check(); const [lower, upper] = bounds(query, true); return this._tx._request(this, () => { const row = rows(scan(this, lower, upper, 0, 1, 0, 1), this._index, false)[0]; return row && decodeKey(row.primary); }); },
     getAll(query, count) { return this._all(query, count, 2, row => value(row)); },
     getAllKeys(query, count) { return this._all(query, count, 1, row => decodeKey(row.primary)); },
     getAllRecords(options) { return this._all(options ?? {}, undefined, 2, row => makeRecord(decodeKey(row.key), this._index ? decodeKey(row.primary) : decodeKey(row.key), value(row))); },
@@ -425,26 +442,27 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       const entries = bytes ? copy ? this._entries(copy) : [] : null, data = buffers.length ? join(buffers) : null;
       const flags = (overwrite ? 1 : 0) | (auto ? 2 : 0);
       return tx._request(source, () => {
-        let own = bytes, generated;
-        if (!own) {
-          own = encodeKey(generated = native('generate', tx._id, info.id));
+        if (bytes) {
+          native('put', tx._id, info.id, bytes, text, data, flags, ...entries);
+          tx._wrote++;
+          return decodeKey(bytes);
+        }
+        const generated = native('generate', tx._id, info.id);
+        try {
           if (path !== null) {
             inject(copy, path, generated);
             const list = [];
-            text = stringify(codec.encode(copy, list));
-            native('put', tx._id, info.id, own, text, list.length ? join(list) : null, flags, ...this._entries(copy));
-            tx._wrote++;
-            return generated;
-          }
-        }
-        native('put', tx._id, info.id, own, text, data, flags, ...(entries ?? (copy ? this._entries(copy) : [])));
+            native('put', tx._id, info.id, encodeKey(generated), stringify(codec.encode(copy, list)), list.length ? join(list) : null, flags, ...this._entries(copy));
+          } else native('put', tx._id, info.id, encodeKey(generated), text, data, flags, ...(copy ? this._entries(copy) : []));
+        } catch (error) { native('generate', tx._id, info.id, generated); throw error; }
         tx._wrote++;
-        return generated ?? decodeKey(own);
+        return generated;
       });
     }
     put(value, key) { this._check(true); return this._write(value, key, true); }
     add(value, key) { this._check(true); return this._write(value, key, false); }
     delete(query) {
+      need(arguments, 1);
       this._check(true);
       const [lower, upper] = bounds(query, true), tx = this._tx;
       return tx._request(this, () => { native('deleteRange', tx._id, this._info.id, lower, upper); tx._wrote++; });
@@ -598,6 +616,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       this._go(1);
     }
     update(value) {
+      need(arguments, 1);
       const tx = this._tx, store = this._store;
       if (tx._state !== 'active') throw fail('TransactionInactiveError', 'The transaction is not active');
       if (tx._mode === 'readonly') throw fail('ReadOnlyError', 'The transaction is read-only');
@@ -639,7 +658,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     get objectStoreNames() { return stringList(this._schema.keys()); }
     _upgrading() {
       const tx = this._upgrade;
-      if (!tx || tx._state === 'finished') throw fail('InvalidStateError', 'Object stores can be changed only during an upgrade');
+      if (!tx) throw fail('InvalidStateError', 'Object stores can be changed only during an upgrade');
       if (tx._state !== 'active') throw fail('TransactionInactiveError', 'The transaction is not active');
       return tx;
     }
@@ -659,10 +678,11 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       native('deleteStore', tx._id, info.id);
       this._schema.delete(name); info.deleted = true;
       for (const index of info.indexes.values()) index.deleted = true;
+      info.indexes = new Map();
     }
     transaction(storeNames, mode = 'readonly', options = {}) {
       mode = String(mode);
-      if (mode !== 'readonly' && mode !== 'readwrite') throw new TypeError(`'${mode}' is not a valid transaction mode`);
+      if (mode !== 'readonly' && mode !== 'readwrite' && mode !== 'versionchange') throw new TypeError(`'${mode}' is not a valid transaction mode`);
       const durability = String(options?.durability ?? 'default');
       if (!['default', 'strict', 'relaxed'].includes(durability)) throw new TypeError(`'${durability}' is not a valid durability`);
       if (this._upgrade && this._upgrade._state !== 'finished') throw fail('InvalidStateError', 'An upgrade transaction is running');
@@ -670,6 +690,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       const names = [...new Set(typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames, String))];
       for (const name of names) if (!this._schema.has(name)) throw fail('NotFoundError', `No object store named ${name}`);
       if (!names.length) throw fail('InvalidAccessError', 'The scope is empty');
+      if (mode === 'versionchange') throw new TypeError(`'${mode}' is not a valid transaction mode`);
       const tx = new IDBTransaction(token, this, names, mode, durability, native('begin', this._connection, names.join('\0'), mode, durability));
       if (fresh.push(tx) === 1) internal.__omappAfterTask(deactivate);
       return tx;
@@ -694,7 +715,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     open(name, requested) { return ask('open', String(name), requested === undefined ? undefined : version(requested)); }
     deleteDatabase(name) { return ask('delete', String(name)); }
     databases() { try { return Promise.resolve(native('databases')); } catch (error) { return Promise.reject(error); } }
-    cmp(first, second) { return compare(encodeKey(first), encodeKey(second)); }
+    cmp(first, second) { need(arguments, 2); return compare(encodeKey(first), encodeKey(second)); }
   }
 
   const handle = event => {
@@ -738,7 +759,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     tx._next();
   };
   for (const [Type, names] of [[IDBRequest, ['success', 'error']], [IDBOpenDBRequest, ['blocked', 'upgradeneeded']], [IDBTransaction, ['abort', 'complete', 'error']], [IDBDatabase, ['abort', 'close', 'error', 'versionchange']]]) internal.__omappHandlers(Type.prototype, names);
-  for (const Type of [IDBKeyRange, IDBRequest, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor, IDBDatabase, IDBFactory, IDBRecord, DOMStringList, IDBVersionChangeEvent]) Object.defineProperty(Type.prototype, Symbol.toStringTag, { value: Type.name, configurable: true });
+  for (const Type of [IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBDatabase, IDBFactory, IDBRecord, DOMStringList, IDBVersionChangeEvent]) Object.defineProperty(Type.prototype, Symbol.toStringTag, { value: Type.name, configurable: true });
   Object.assign(globalThis, { DOMStringList, IDBFactory, IDBDatabase, IDBTransaction, IDBRequest, IDBOpenDBRequest, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBKeyRange, IDBRecord, IDBVersionChangeEvent, indexedDB: new IDBFactory() });
   // Events come with a wake. Ask for them only while a request, a transaction or a connection waits for one.
   return woken => {

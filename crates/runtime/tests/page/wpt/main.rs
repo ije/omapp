@@ -8,7 +8,7 @@
 // place of testharnessreport.js. `.any.js` and `.window.js` files run in a page too. expected.txt lists each file that
 // does not pass all its subtests, with its passed and total counts. The test fails when a count differs. Set
 // WPT_UPDATE=1 to write that file again, WPT_LOG=<file> to write each failed subtest, and WPT_FOLDERS to run other
-// folders. skip.txt lists files that hang or crash the runner, and folders (with a trailing /) to skip.
+// folders or files. skip.txt lists files that hang or crash the runner, and folders (with a trailing /) to skip.
 use omapp_runtime::{
   dom::Document,
   host::Host,
@@ -44,6 +44,11 @@ fn wpt() {
     .filter(|line| !line.is_empty())
     .collect();
   let folders = std::env::var("WPT_FOLDERS").unwrap_or(FOLDERS.into());
+  // Each file gets its own storage: the app name of a file is its path, and the data folder is new for each run.
+  let data = std::env::temp_dir().join(format!("omapp-wpt-{}", std::process::id()));
+  let _ = fs::remove_dir_all(&data);
+  // SAFETY: no other thread reads the environment here.
+  unsafe { std::env::set_var("OMAPP_DATA_DIR", &data) };
   let (wake, woken) = std::sync::mpsc::channel();
   omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
@@ -71,8 +76,14 @@ fn wpt() {
   let mut results = BTreeMap::new();
   let (mut log, mut summary) = (String::new(), String::new());
   for folder in folders.split_whitespace() {
-    let mut files = vec![];
-    let mut pending = vec![root.join(folder)];
+    // A folder can also be one file.
+    let start = root.join(folder);
+    let mut files = if start.is_file() {
+      vec![start.clone()]
+    } else {
+      vec![]
+    };
+    let mut pending = if start.is_file() { vec![] } else { vec![start] };
     while let Some(dir) = pending.pop() {
       for entry in fs::read_dir(&dir).unwrap().flatten() {
         let (path, name) = (
@@ -130,9 +141,10 @@ fn wpt() {
         "<!doctype html><body></body>".into()
       };
       let host = Rc::new(RefCell::new(Host::default()));
-      host
-        .borrow_mut()
-        .update_app(|app| app.assets = assets.clone());
+      host.borrow_mut().update_app(|app| {
+        app.assets = assets.clone();
+        app.name = Some(rel.clone());
+      });
       host.borrow().store.borrow_mut().pages.insert(
         1,
         Page {
@@ -141,7 +153,13 @@ fn wpt() {
         },
       );
       let engine = JsContext::new(api.clone(), host, Role::Renderer(1)).unwrap();
-      let location = serde_json::to_string(&format!("omapp:///{rel}")).unwrap();
+      // A page with variants runs its first one. A `.any.js` file without its variant runs all its subtests.
+      let variant = html
+        .then(|| source.split("<meta name=\"variant\" content=\"").nth(1))
+        .flatten()
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("");
+      let location = serde_json::to_string(&format!("omapp:///{rel}{variant}")).unwrap();
       engine.call("__omappSetLocation", &[&location]).unwrap();
       if html {
         let list = engine
@@ -227,6 +245,7 @@ fn wpt() {
     print!("{line}");
     summary.push_str(&line);
   }
+  let _ = fs::remove_dir_all(&data);
   print!("\n{summary}");
   if let Ok(file) = std::env::var("WPT_LOG") {
     fs::write(file, &log).unwrap();
@@ -239,7 +258,7 @@ fn wpt() {
     .filter(|(file, _)| {
       folders
         .split_whitespace()
-        .any(|folder| file.starts_with(&format!("{folder}/")))
+        .any(|folder| *file == folder || file.starts_with(&format!("{folder}/")))
     })
     .map(|(file, counts)| (file.to_owned(), counts.to_owned()))
     .collect();

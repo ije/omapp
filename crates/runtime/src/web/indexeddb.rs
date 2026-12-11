@@ -993,6 +993,11 @@ impl State {
       }
       "generate" => {
         let next = generator(active, int(1)?)?;
+        // A request that fails gives its key back.
+        if let Some(key) = args[2].as_f64() {
+          *next = key;
+          return Ok(Value::Null);
+        }
         ensure!(
           *next <= SAFE,
           "ConstraintError: The key generator has no keys left"
