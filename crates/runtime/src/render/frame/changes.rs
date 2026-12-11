@@ -212,6 +212,9 @@ pub(super) fn detect(
   let mut revived = rustc_hash::FxHashSet::default();
   // Boxes that build in place in a change of many boxes.
   let mut painted = 0;
+  // Whether the style of each parent changed at most in paint, filled on demand: 1 for yes, 2 for no. Under a parent
+  // with a new layout, a box with a new layout builds with it.
+  let mut steady: Vec<u8> = Vec::new();
   for id in nodes {
     let node = &cx.doc.nodes[id];
     let style = &styles.values[id];
@@ -493,6 +496,23 @@ pub(super) fn detect(
     let relaid = restyled
       && resized
       && !text_item
+      && match node.tag.as_str() {
+        "#text" => node.parent.and_then(|at| cx.doc.nodes[at].parent),
+        _ => node.parent,
+      }
+      .is_some_and(|parent| {
+        if steady.is_empty() {
+          steady.resize(cx.doc.nodes.len(), 0);
+        }
+        if steady[parent] == 0 {
+          let new = &styles.values[parent];
+          let kept = dom.layout.layout_nodes[parent].as_ref().is_some_and(|old| {
+            Rc::ptr_eq(&old.style, new) || cull::differs_only(&old.style, new, cull::paints)
+          });
+          steady[parent] = 2 - u8::from(kept);
+        }
+        steady[parent] == 1
+      })
       && old.is_some_and(|old| {
         old.shape == shape
           && old.pseudos.is_none()
