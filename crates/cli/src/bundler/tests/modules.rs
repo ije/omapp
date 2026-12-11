@@ -266,15 +266,16 @@ fn development_maps_runtime_locations_to_original_sources() {
         "omapp:test",
       )
       .unwrap();
-    let frame = stack.lines().next().unwrap();
-    let mut location = frame.rsplitn(3, ':');
+    // V8's form: "    at name (url:line:column)".
+    let frame = stack.lines().nth(1).unwrap();
+    let mut location = frame.trim_end_matches(')').rsplitn(3, ':');
     let column: u32 = location
       .next()
       .unwrap()
       .parse()
       .unwrap_or_else(|_| panic!("Invalid stack: {stack}"));
     let line: u32 = location.next().unwrap().parse().unwrap();
-    let url = location.next().unwrap().split_once('@').unwrap().1;
+    let url = location.next().unwrap().split_once(" (").unwrap().1;
     let definition = definitions
       .iter()
       .find(|definition| definition["url"] == url)

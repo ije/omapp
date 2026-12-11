@@ -1188,10 +1188,17 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       return skip ? text : left + text + right;
     },
     aborted: (signal, _resource) => new Promise(resolve => signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve(), { once: true })),
-    getCallSites: (frames = 10) => new Error().stack.split('\n').slice(1, 1 + (typeof frames === 'number' ? frames : 10)).map(line => {
-      const [, name = '', file = line, row = 0, column = 0] = /^(.*?)@(.*?)(?::(\d+):(\d+))?$/.exec(line) ?? [];
-      return { functionName: name, scriptId: '0', scriptName: file, lineNumber: +row, columnNumber: +column, column: +column };
-    }),
+    getCallSites: function getCallSites(frames = 10) {
+      // As in Node.js, Error.prepareStackTrace does not run.
+      const prepare = Error.prepareStackTrace, sites = {};
+      Error.prepareStackTrace = undefined;
+      try { Error.captureStackTrace(sites, getCallSites); } finally { Error.prepareStackTrace = prepare; }
+      return sites.stack.split('\n').slice(1, 1 + (typeof frames === 'number' ? frames : 10)).map(line => {
+        const [, name = '', place = line.slice(7)] = /^ {4}at (?:async )?(?:new )?(.*?) \((.*)\)$/.exec(line) ?? [];
+        const [, file, row = 0, column = 0] = /^(.*?)(?::(\d+):(\d+))?$/.exec(place);
+        return { functionName: name, scriptId: '0', scriptName: file, lineNumber: +row, columnNumber: +column, column: +column };
+      });
+    },
     convertProcessSignalToExitCode(signal) {
       const signals = constants.signals;
       if (typeof signal !== 'string' || !Object.hasOwn(signals, signal)) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'signalCode' must be one of: ${Object.keys(signals).map(name => `'${name}'`).join(', ')}. Received ${inspect(signal)}`);

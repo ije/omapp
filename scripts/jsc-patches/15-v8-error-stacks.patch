@@ -1,0 +1,273 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -665,4 +665,12 @@ void JSGlobalContextSetAsyncContext(JSContextRef ctx, JSValueRef value)
+         vm.setAsyncContextTrackingEnabled();
+     globalObject->m_asyncContextData->putInternalField(vm, 0, context);
+ }
++
++void JSGlobalContextSetErrorStackPrepare(JSContextRef ctx, JSObjectRef prepare)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    globalObject->m_errorStackPrepare.setMayBeNull(vm, globalObject, toJS(prepare));
++}
+ #endif
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -232,6 +232,13 @@ JS_EXPORT JSValueRef JSGlobalContextGetAsyncContext(JSContextRef ctx);
+ */
+ JS_EXPORT void JSGlobalContextSetAsyncContext(JSContextRef ctx, JSValueRef value);
+ 
++/*!
++@function
++@abstract Gives the errors of a context V8's stack form: a "name: message" line, then "    at name (url:line:column)" lines.
++@param prepare Called as prepare(error, frames) when Error.prepareStackTrace is a function. frames holds the frame lines, each after a newline. Its result is the stack. NULL keeps JavaScriptCore's form.
++*/
++JS_EXPORT void JSGlobalContextSetErrorStackPrepare(JSContextRef ctx, JSObjectRef prepare);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.
+diff --git a/Source/JavaScriptCore/interpreter/Interpreter.cpp b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -1245,6 +1245,19 @@ String Interpreter::stackTraceAsString(VM& vm, const Vector<StackFrame>& stackTr
+     return WTF::move(builder).toString();
+ }
+ 
++#if USE(BUN_JSC_ADDITIONS)
++// The frames only, each after a newline: the caller adds the "name: message" line.
++String Interpreter::stackTraceAsV8String(VM& vm, const Vector<StackFrame>& stackTrace)
++{
++    StringBuilder builder(OverflowPolicy::RecordOverflow);
++    for (auto& frame : stackTrace) {
++        builder.append('\n');
++        frame.appendV8To(vm, builder);
++    }
++    return builder.hasOverflowed() ? String() : WTF::move(builder).toString();
++}
++#endif
++
+ ALWAYS_INLINE static HandlerInfo* findExceptionHandler(StackVisitor& visitor, CodeBlock* codeBlock, RequiredHandler requiredHandler)
+ {
+     ASSERT(codeBlock);
+diff --git a/Source/JavaScriptCore/interpreter/Interpreter.h b/Source/JavaScriptCore/interpreter/Interpreter.h
+--- a/Source/JavaScriptCore/interpreter/Interpreter.h
++++ b/Source/JavaScriptCore/interpreter/Interpreter.h
+@@ -188,6 +188,9 @@ using JSOrWasmInstruction = Variant<const JSInstruction*, uintptr_t /* IPIntOffs
+         void notifyDebuggerOfExceptionToBeThrown(VM&, JSGlobalObject*, CallFrame*, Exception*);
+         NEVER_INLINE void debug(CallFrame*, DebugHookType, JSValue data);
+         static String stackTraceAsString(VM&, const Vector<StackFrame>&);
++#if USE(BUN_JSC_ADDITIONS)
++        static String stackTraceAsV8String(VM&, const Vector<StackFrame>&);
++#endif
+         JS_EXPORT_PRIVATE static void appendAsyncStackFrame(VM&, JSCell* owner, Vector<StackFrame>& results, JSAsyncFunctionGenerator*);
+         JS_EXPORT_PRIVATE static void appendAsyncStackFrame(VM&, JSCell* owner, Vector<StackFrame>& results, JSCell* awaiter);
+         JS_EXPORT_PRIVATE static JSCell* asyncFunctionIn(JSValue context);
+diff --git a/Source/JavaScriptCore/runtime/Error.cpp b/Source/JavaScriptCore/runtime/Error.cpp
+--- a/Source/JavaScriptCore/runtime/Error.cpp
++++ b/Source/JavaScriptCore/runtime/Error.cpp
+@@ -314,9 +314,14 @@ JSObject* addErrorInfo(VM& vm, JSObject* error, int line, const SourceCode& sour
+             catchScope.clearExceptionExceptTermination();
+             return errorInstance;
+         }
+-#endif
+ 
++        // Error.prepareStackTrace runs here for a global with V8's stack form: what it threw is dropped, as above.
++        auto catchScope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
++        errorInstance->materializeErrorInfoIfNeeded(vm);
++        catchScope.clearExceptionExceptTermination();
++#else
+         errorInstance->materializeErrorInfoIfNeeded(vm);
++#endif
+     }
+ 
+     // Without such a host, materializing takes line and sourceURL from the top frame of the stack (the caller of eval or
+diff --git a/Source/JavaScriptCore/runtime/ErrorConstructor.cpp b/Source/JavaScriptCore/runtime/ErrorConstructor.cpp
+--- a/Source/JavaScriptCore/runtime/ErrorConstructor.cpp
++++ b/Source/JavaScriptCore/runtime/ErrorConstructor.cpp
+@@ -103,13 +103,26 @@ JSC_DEFINE_HOST_FUNCTION(errorConstructorCaptureStackTrace, (JSGlobalObject* glo
+ 
+     vm.interpreter.getStackTrace(object, stackTrace, framesToSkip, globalObject->stackTraceLimit().value_or(0), caller);
+ 
++#if USE(BUN_JSC_ADDITIONS)
++    // V8's form is made now: Error.prepareStackTrace must see the frames of this call.
++    bool v8Form = !!globalObject->m_errorStackPrepare;
++#else
++    constexpr bool v8Form = false;
++#endif
+     if (auto* errorInstance = dynamicDowncast<ErrorInstance>(object)) {
+         errorInstance->setStackPropertyProvidedByCapturedStackTrace();
+-        if (errorInstance->trySaveCapturedStackTraceForLazyMaterialization(vm, stackTrace))
++        if (!v8Form && errorInstance->trySaveCapturedStackTraceForLazyMaterialization(vm, stackTrace))
+             return encodedJSUndefined();
+     }
+ 
+-    JSValue stack = jsString(vm, Interpreter::stackTraceAsString(vm, stackTrace));
++    JSValue stack;
++#if USE(BUN_JSC_ADDITIONS)
++    if (v8Form) {
++        stack = formatV8ErrorStack(globalObject, object, Interpreter::stackTraceAsV8String(vm, stackTrace));
++        RETURN_IF_EXCEPTION(scope, { });
++    } else
++#endif
++        stack = jsString(vm, Interpreter::stackTraceAsString(vm, stackTrace));
+     if (!object->putDirect(vm, vm.propertyNames->stack, stack, static_cast<unsigned>(PropertyAttribute::DontEnum))) [[unlikely]] {
+         scope.release();
+         object->methodTable()->defineOwnProperty(object, globalObject, vm.propertyNames->stack, PropertyDescriptor(stack, static_cast<unsigned>(PropertyAttribute::DontEnum)), true);
+diff --git a/Source/JavaScriptCore/runtime/ErrorInstance.cpp b/Source/JavaScriptCore/runtime/ErrorInstance.cpp
+--- a/Source/JavaScriptCore/runtime/ErrorInstance.cpp
++++ b/Source/JavaScriptCore/runtime/ErrorInstance.cpp
+@@ -570,6 +570,13 @@ void ErrorInstance::computeErrorInfo(VM& vm, bool allocationAllowed)
+             }
+         } else {
+             getLineColumnAndSource(vm, m_stackTrace.get(), m_lineColumn, m_sourceURL);
++#if USE(BUN_JSC_ADDITIONS)
++            // Possibly the end of a collection: materializeErrorInfoIfNeeded() adds the header later.
++            if (!m_stackPropertyProvidedByCapturedStackTrace && globalObject()->m_errorStackPrepare) {
++                stackString = Interpreter::stackTraceAsV8String(vm, *m_stackTrace.get());
++                m_stackStringIsFramesOnly = true;
++            } else
++#endif
+             if (!m_stackPropertyProvidedByCapturedStackTrace)
+                 stackString = Interpreter::stackTraceAsString(vm, *m_stackTrace.get());
+         }
+@@ -610,6 +617,34 @@ JSValue ErrorInstance::stackWithHeader(VM& vm, String&& frames)
+ }
+ #endif
+ 
++JSValue formatV8ErrorStack(JSGlobalObject* globalObject, JSObject* error, String&& frames)
++{
++    VM& vm = globalObject->vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    JSValue prepare = globalObject->errorConstructor()->get(globalObject, Identifier::fromString(vm, "prepareStackTrace"_s));
++    RETURN_IF_EXCEPTION(scope, { });
++    if (prepare.isCallable()) {
++        MarkedArgumentBuffer arguments;
++        arguments.append(error);
++        arguments.append(jsString(vm, WTF::move(frames)));
++        JSObject* function = globalObject->m_errorStackPrepare.get();
++        RELEASE_AND_RETURN(scope, call(globalObject, function, getCallData(function), jsUndefined(), arguments));
++    }
++    JSValue name = error->get(globalObject, vm.propertyNames->name);
++    RETURN_IF_EXCEPTION(scope, { });
++    String nameString = name.isUndefined() ? "Error"_s : name.toWTFString(globalObject);
++    RETURN_IF_EXCEPTION(scope, { });
++    JSValue message = error->get(globalObject, vm.propertyNames->message);
++    RETURN_IF_EXCEPTION(scope, { });
++    String messageString = message.isUndefined() ? emptyString() : message.toWTFString(globalObject);
++    RETURN_IF_EXCEPTION(scope, { });
++    ASCIILiteral separator = nameString.isEmpty() || messageString.isEmpty() ? ""_s : ": "_s;
++    String stack = tryMakeString(nameString, separator, messageString, frames);
++    if (stack.isNull())
++        stack = tryMakeString(nameString, separator, messageString);
++    return jsString(vm, stack.isNull() ? WTF::move(messageString) : WTF::move(stack));
++}
++
+ bool ErrorInstance::materializeErrorInfoIfNeeded(VM& vm)
+ {
+     bool materializedCapturedStackProperty = materializeCapturedStackPropertyIfSaved(vm);
+@@ -677,7 +712,13 @@ bool ErrorInstance::materializeErrorInfoIfNeeded(VM& vm)
+             // The value is made before the scope opens: stackWithHeader() reads this error's name and message.
+             JSValue stackValue;
+ #if USE(BUN_JSC_ADDITIONS)
+-            if (m_stackStringIsFramesOnly)
++            if (m_stackStringIsFramesOnly && globalObject()->m_errorStackPrepare) {
++                // Error.prepareStackTrace can read this error's stack: it sees none, as in V8.
++                m_errorInfoMaterialized = true;
++                auto scope = DECLARE_THROW_SCOPE(vm);
++                stackValue = formatV8ErrorStack(globalObject(), this, WTF::move(stackString));
++                RETURN_IF_EXCEPTION(scope, true);
++            } else if (m_stackStringIsFramesOnly)
+                 stackValue = stackWithHeader(vm, WTF::move(stackString));
+             else
+ #endif
+diff --git a/Source/JavaScriptCore/runtime/ErrorInstance.h b/Source/JavaScriptCore/runtime/ErrorInstance.h
+--- a/Source/JavaScriptCore/runtime/ErrorInstance.h
++++ b/Source/JavaScriptCore/runtime/ErrorInstance.h
+@@ -217,4 +217,10 @@ static_assert(sizeof(ErrorInstance) == 80);
+ 
+ String appendSourceToErrorMessage(CodeBlock*, BytecodeIndex, const String&, RuntimeType, ErrorInstance::SourceAppender);
+ 
++#if USE(BUN_JSC_ADDITIONS)
++// The stack in V8's form for a global with m_errorStackPrepare: the result of Error.prepareStackTrace if it is a function,
++// else the "name: message" line and the frames.
++JSValue formatV8ErrorStack(JSGlobalObject*, JSObject* error, String&& frames);
++#endif
++
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+@@ -3269,6 +3269,7 @@ void JSGlobalObject::visitChildrenImpl(JSCell* cell, Visitor& visitor)
+ 
+ #if USE(BUN_JSC_ADDITIONS)
+     visitor.append(thisObject->m_asyncContextData);
++    visitor.append(thisObject->m_errorStackPrepare);
+     visitor.append(thisObject->m_internalFieldTupleStructure);
+ #endif
+ #if ENABLE(FFI)
+diff --git a/Source/JavaScriptCore/runtime/JSGlobalObject.h b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.h
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+@@ -537,6 +537,8 @@ public:
+ 
+ #if USE(BUN_JSC_ADDITIONS)
+     WriteBarrier<InternalFieldTuple> m_asyncContextData;
++    // Set by JSGlobalContextSetErrorStackPrepare: errors of this global get V8's stack form.
++    WriteBarrier<JSObject> m_errorStackPrepare;
+ #endif
+ #if ENABLE(FFI)
+     std::unique_ptr<FFI::FFIContext> m_ffiContext;
+diff --git a/Source/JavaScriptCore/runtime/StackFrame.cpp b/Source/JavaScriptCore/runtime/StackFrame.cpp
+--- a/Source/JavaScriptCore/runtime/StackFrame.cpp
++++ b/Source/JavaScriptCore/runtime/StackFrame.cpp
+@@ -440,4 +440,32 @@ void StackFrame::appendTo(VM& vm, StringBuilder& builder) const
+     });
+ }
+ 
++#if USE(BUN_JSC_ADDITIONS)
++// V8's form: "    at name (url:line:column)", "    at url:line:column" for top-level code, "<anonymous>" for native code.
++void StackFrame::appendV8To(VM& vm, StringBuilder& builder) const
++{
++    bool isConstruct = (isCompiledFrame() || codeBlock()) && isConstructor();
++    withPartsOfString(vm, [&](const String& name, const auto&... parts) {
++        builder.append("    at "_s);
++        bool named = !name.isEmpty() && name != "global code"_s && name != "module code"_s;
++        if (named)
++            builder.append(isConstruct ? "new "_s : ""_s, name == "eval code"_s ? "eval"_s : StringView(name), " ("_s);
++        if constexpr (sizeof...(parts) == 1)
++            builder.append("<anonymous>"_s);
++        else {
++            auto location = std::forward_as_tuple(parts...);
++            StringView url = std::get<1>(location);
++            if (url.isEmpty() || url == "[native code]"_s)
++                builder.append("<anonymous>"_s);
++            else if constexpr (sizeof...(parts) == 2)
++                builder.append(url);
++            else
++                builder.append(url, ':', std::get<3>(location), ':', std::get<5>(location));
++        }
++        if (named)
++            builder.append(')');
++    });
++}
++#endif
++
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/StackFrame.h b/Source/JavaScriptCore/runtime/StackFrame.h
+--- a/Source/JavaScriptCore/runtime/StackFrame.h
++++ b/Source/JavaScriptCore/runtime/StackFrame.h
+@@ -169,6 +169,9 @@ public:
+     String sourceURLStripped(VM&) const;
+     String toString(VM&) const;
+     void appendTo(VM&, StringBuilder&) const;
++#if USE(BUN_JSC_ADDITIONS)
++    void appendV8To(VM&, StringBuilder&) const;
++#endif
+ 
+     bool hasBytecodeIndex() const;
+     BytecodeIndex bytecodeIndex() const;

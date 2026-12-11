@@ -59,7 +59,11 @@
     const missing = (label, method) => { if (clocks.has(label)) return false; write('warn', `No such label '${label}' for console.${method}()`); return true; };
     return {
       log: print('log'), info: print('info'), warn: print('warn'), error: print('error'), debug: print('debug'),
-      trace: (...args) => write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${(new Error().stack ?? '').split('\n').slice(1).map(line => '    ' + line).join('\n')}`),
+      trace: (...args) => {
+        // Node.js contexts have V8's stack form, with an "Error" line. Pages have JavaScriptCore's form.
+        const stack = String(new Error().stack ?? '').split('\n'), v8 = stack[0] === 'Error';
+        write('error', `Trace${args.length ? ': ' + formatWithOptions({}, ...args) : ''}\n${stack.slice(v8 ? 2 : 1).map(line => v8 ? line : '    ' + line).join('\n')}`);
+      },
       dir: (value, options) => write('log', inspect(value, options)), dirxml: print('log'),
       assert: (condition, ...data) => { if (condition) return; if (typeof data[0] === 'string') data[0] = 'Assertion failed: ' + data[0]; else data.unshift('Assertion failed'); write('error', formatWithOptions({}, ...data)); },
       count: (label = 'default') => { const count = (counts.get(label) ?? 0) + 1; counts.set(label, count); write('info', `${label}: ${count}`); },
@@ -490,18 +494,13 @@
     bridge.ipcRenderer.postMessage = () => { throw new Error('A Rust main takes no ipcRenderer.postMessage()'); };
   }
   globalThis.global = globalThis;
-  const capture = Error.captureStackTrace;
-  if (capture) Error.captureStackTrace = function captureStackTrace(object, constructor) {
-    capture(object, constructor ?? captureStackTrace);
-    const prepare = Error.prepareStackTrace;
-    if (typeof prepare !== 'function') return;
-    const sites = String(object.stack).split('\n').filter(Boolean).map(line => {
-      const [, name = '', file, row, column] = /^(?:(.*?)@)?(.*?)(?::(\d+):(\d+))?$/.exec(line), native = file === '[native code]', top = !name || / code$/.test(name);
-      return { getThis: () => undefined, getTypeName: () => null, getFunction: () => undefined, getFunctionName: () => top ? null : name, getMethodName: () => null, getFileName: () => native ? undefined : file, getScriptNameOrSourceURL: () => native ? undefined : file,
-        getLineNumber: () => row ? +row : null, getColumnNumber: () => column ? +column : null, getEvalOrigin: () => undefined, isToplevel: () => top, isEval: () => name === 'eval code', isNative: () => native, isConstructor: () => false, isAsync: () => false, isPromiseAll: () => false, getPromiseIndex: () => null, toString: () => line };
-    });
-    Object.defineProperty(object, 'stack', { value: prepare(object, sites), writable: true, configurable: true });
-  };
+  // As in Node.js, errors have V8's stack form. Error.prepareStackTrace gets call sites made from its frame lines.
+  codec.errorStackPrepare((error, frames) => Error.prepareStackTrace(error, frames.split('\n').slice(1).map(line => {
+    const [, async, construct, name, place = line.slice(7)] = /^ {4}at (async )?(new )?(.*?) \((.*)\)$/.exec(line) ?? [];
+    const [, file, row, column] = /^(.*?)(?::(\d+):(\d+))?$/.exec(place), known = file !== '<anonymous>';
+    return { getThis: () => undefined, getTypeName: () => null, getFunction: () => undefined, getFunctionName: () => name ?? null, getMethodName: () => null, getFileName: () => known ? file : undefined, getScriptNameOrSourceURL: () => known ? file : undefined,
+      getLineNumber: () => row ? +row : null, getColumnNumber: () => column ? +column : null, getEvalOrigin: () => undefined, isToplevel: () => !name, isEval: () => name === 'eval', isNative: () => false, isConstructor: () => !!construct, isAsync: () => !!async, isPromiseAll: () => false, getPromiseIndex: () => null, toString: () => line.slice(7) };
+  })));
   const callable = (fn, name) => { if (typeof fn !== 'function') throw Object.assign(new TypeError(`The "${name}" argument must be of type function. Received ${fn === null ? 'null' : typeof fn}`), { code: 'ERR_INVALID_ARG_TYPE' }); };
   globalThis.setImmediate = (fn, ...args) => { callable(fn, 'callback'); const immediate = new Immediate(fn, args); immediates.set(immediate, [fn, args, currentContext()]); held++; return immediate; };
   globalThis.clearImmediate = immediate => { if (!immediates.delete(immediate) || !(immediate instanceof Immediate)) return; if (immediate.hasRef()) held--; immediate._destroyed = true; };

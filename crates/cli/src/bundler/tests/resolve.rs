@@ -75,7 +75,13 @@ fn package_loaders_transform_files_with_source_maps() {
           "omapp:test",
         )
         .unwrap();
-      let mut location = stack.lines().next().unwrap().rsplitn(3, ':');
+      // The message has more lines: find the first frame.
+      let mut location = stack
+        .lines()
+        .find(|line| line.starts_with("    at "))
+        .unwrap()
+        .trim_end_matches(')')
+        .rsplitn(3, ':');
       let column: u32 = location.next().unwrap().parse().unwrap();
       let line: u32 = location.next().unwrap().parse().unwrap();
       let definition: Value = files["app.js"]
@@ -1053,7 +1059,7 @@ fn production_source_maps_point_to_source_lines() {
     let stack = engine
       .eval(&format!("globalThis.stacks[{index}]"), "test")
       .unwrap();
-    let place = stack.lines().next().unwrap();
+    let place = stack.lines().nth(1).unwrap().trim_end_matches(')');
     let mut parts = place.rsplitn(3, ':');
     let column: u32 = parts.next().unwrap().parse().unwrap();
     let row: u32 = parts.next().unwrap().parse().unwrap();

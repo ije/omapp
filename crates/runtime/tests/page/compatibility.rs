@@ -1117,6 +1117,25 @@ fn page_and_preload_in_one_vm_clone_values_into_their_own_realm() {
       .unwrap(),
     "true,1,2,1,2,3,true,true,9,no,1"
   );
+  // The preload has V8's stack form, the page of the same VM keeps JavaScriptCore's.
+  assert_eq!(
+    preload
+      .eval(
+        "(function f(){return new Error('p').stack})().split('\\n').slice(0,2).join('|')",
+        "test"
+      )
+      .unwrap()
+      .split(" (")
+      .next()
+      .unwrap(),
+    "Error: p|    at f"
+  );
+  assert_eq!(
+    page
+      .eval("Error.prepareStackTrace=()=>'called';(function f(){return new Error('q').stack})().split('\\n')[0].split('@')[0]", "test")
+      .unwrap(),
+    "f"
+  );
 }
 
 #[test]
@@ -2433,6 +2452,38 @@ fn node_process_env_constants_and_worker_exit() {
         const scoped=new worker_threads.Worker(`require('node:worker_threads').parentPort.postMessage(${pageGlobals})`,{eval:true});
         const nodeGlobals=' atob,btoa,clearImmediate,clearInterval,clearTimeout,crypto,fetch,global,navigator,performance,queueMicrotask,sessionStorage,setImmediate,setInterval,setTimeout,structuredClone';
         assert.deepStrictEqual([eval(pageGlobals),await new Promise(resolve=>scoped.once('message',resolve))],[nodeGlobals,nodeGlobals]);
+    "#,
+  );
+}
+
+#[test]
+fn node_errors_have_v8_stacks() {
+  run(
+    r#"
+        const { assert, util, worker_threads } = __omapp;
+        class Thing { constructor() { this.error = new TypeError('bad'); } }
+        const stack = (function named() { return new Thing().error.stack; })().split('\n');
+        assert.strictEqual(stack[0], 'TypeError: bad');
+        assert.match(stack[1], /^    at new Thing \(.+:\d+:\d+\)$/);
+        assert.match(stack[2], /^    at named \(.+:\d+:\d+\)$/);
+        assert.ok(stack.slice(1).every(line => line.startsWith('    at ')));
+        assert.strictEqual(new Error().stack.split('\n')[0], 'Error');
+        assert.match([1].map(() => new Error('x').stack)[0], /\n    at map \(<anonymous>\)\n/);
+        const holder = { name: 'Custom', message: 'text' };
+        (function capture() { Error.captureStackTrace(holder); })();
+        assert.match(holder.stack, /^Custom: text\n    at capture \(/);
+        const seen = [];
+        Error.prepareStackTrace = (error, sites) => { seen.push(error.stack); return `${error.message}|${sites[0].getFunctionName()}|${sites[0].isConstructor()}|${typeof sites[0].getLineNumber()}`; };
+        const prepared = (function outer() { return new Error('m'); })();
+        assert.deepStrictEqual(seen, []);
+        assert.strictEqual(prepared.stack, 'm|outer|false|number');
+        assert.deepStrictEqual(seen, [undefined]);
+        Error.prepareStackTrace = () => { throw new Error('inside'); };
+        assert.throws(() => new Error('n').stack, /inside/);
+        Error.prepareStackTrace = undefined;
+        assert.strictEqual(util.getCallSites(1)[0].functionName, '');
+        const worker = new worker_threads.Worker(`require('node:worker_threads').parentPort.postMessage(new Error('w').stack)`, { eval: true });
+        assert.match(await new Promise(resolve => worker.once('message', resolve)), /^Error: w\n    at /);
     "#,
   );
 }

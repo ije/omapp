@@ -555,8 +555,8 @@ fn source_maps_give_the_places_in_stacks_of_aot_code() {
   .unwrap();
   // `using` makes the build print the script again, and `process` puts text into the line.
   for main in [
-    "import {deep} from './helper.ts';\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[0]);\nprocess.exit(0);\n",
-    "import {deep} from './helper.ts';\n{ using x = {[Symbol.dispose]() {}}; }\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[0]);\nprocess.exit(0);\n",
+    "import {deep} from './helper.ts';\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[1]);\nprocess.exit(0);\n",
+    "import {deep} from './helper.ts';\n{ using x = {[Symbol.dispose]() {}}; }\nconst stack = process.pid > 0 && deep(2);\nconsole.log('STACK ' + stack.split('\\n')[1]);\nprocess.exit(0);\n",
   ] {
     fs::write(root.join("main.js"), main).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
@@ -575,8 +575,9 @@ fn source_maps_give_the_places_in_stacks_of_aot_code() {
       .lines()
       .find_map(|line| line.strip_prefix("STACK "))
       .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)));
-    // The image keeps the path of the entry from its build folder.
-    let (file, place) = place.split_once('@').unwrap().1.split_once(':').unwrap();
+    // V8's form: "    at deep (./app.js:line:column)". The image keeps the path of the entry from its build folder.
+    let place = place.split_once(" (").unwrap().1.trim_end_matches(')');
+    let (file, place) = place.split_once(':').unwrap();
     assert_eq!(file, "./app.js");
     let (line, column) = place.split_once(':').unwrap();
     let map = fs::read_to_string(root.join("dist/app.js.map")).unwrap();

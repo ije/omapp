@@ -133,3 +133,17 @@ The image is in `app.dylib` or `app.so`, not in the main executable.
 | File | Place | Reason |
 |---|---|---|
 | `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSGlobalContextGetAsyncContext`, `JSGlobalContextSetAsyncContext` | Read and write the async context slot of Bun’s fork, which promise reactions, `await` and microtasks capture and put back. The first value that is not `undefined` turns the capture on for the context group. `AsyncLocalStorage` keeps its stores there. |
+
+## 15-v8-error-stacks
+
+Bun formats V8 stacks in its own code, through the `VM::onComputeErrorInfo` hooks of the fork, which the C API cannot reach. This file gives V8's stack form to the errors of the contexts that ask for it: main, preload scripts and Node.js workers. Pages keep JavaScriptCore's form. Error creation does no new work: the form is made when the stack is first read, or at the end of a collection that frees a frame.
+
+| File | Place | Reason |
+|---|---|---|
+| `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSGlobalContextSetErrorStackPrepare` | Turn on V8's form for a context, with the function that makes the call sites of `Error.prepareStackTrace` from the frame lines. |
+| `runtime/JSGlobalObject.h`, `runtime/JSGlobalObject.cpp` | `m_errorStackPrepare`, `visitChildrenImpl` | Keep that function in the global object. |
+| `runtime/StackFrame.h`, `runtime/StackFrame.cpp` | `StackFrame::appendV8To` | Write one frame as `    at name (url:line:column)`, with `new` for a constructor and `<anonymous>` for native code. |
+| `interpreter/Interpreter.h`, `interpreter/Interpreter.cpp` | `Interpreter::stackTraceAsV8String` | Write the frame lines, each after a newline. |
+| `runtime/ErrorInstance.h`, `runtime/ErrorInstance.cpp` | `formatV8ErrorStack`, `computeErrorInfo`, `materializeErrorInfoIfNeeded` | Make the frame lines for such a global, and add the `name: message` line, or call `Error.prepareStackTrace` through the context's function when it is a function. The error is marked as materialized first, so `Error.prepareStackTrace` reads no stack, as in V8. |
+| `runtime/ErrorConstructor.cpp` | `errorConstructorCaptureStackTrace` | Make the V8 stack at once, with `Error.prepareStackTrace` if set. |
+| `runtime/Error.cpp` | `addErrorInfo` | Drop an exception of `Error.prepareStackTrace` when a parse error gets its stack, as for a host formatter. |

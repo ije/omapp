@@ -632,6 +632,21 @@ unsafe extern "C" fn set_async_context(
   })
 }
 
+// Gives the errors of this context V8's stack form. The function makes the call sites of `Error.prepareStackTrace`.
+unsafe extern "C" fn error_stack_prepare(
+  ctx: Ptr,
+  _: Ptr,
+  _: Ptr,
+  count: usize,
+  args: *const Ptr,
+  exception: *mut Ptr,
+) -> Ptr {
+  native(ctx, count, args, exception, |api, arg| unsafe {
+    (api.error_stack_prepare)(ctx, arg(0));
+    Ok((api.undefined)(ctx))
+  })
+}
+
 // The heap statistics of JavaScriptCore, like `heapSize` and `heapCapacity`.
 unsafe extern "C" fn memory(
   ctx: Ptr,
@@ -663,6 +678,7 @@ pub(crate) fn install(api: &JavaScriptCore, ctx: Ptr, services: &[(&str, Callbac
       ("drain", drain),
       ("asyncContext", async_context),
       ("setAsyncContext", set_async_context),
+      ("errorStackPrepare", error_stack_prepare),
       ("memory", memory),
     ]
     .iter()

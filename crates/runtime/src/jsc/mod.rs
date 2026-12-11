@@ -188,6 +188,7 @@ pub struct JavaScriptCore {
   drain: unsafe extern "C" fn(Ptr),
   async_context: unsafe extern "C" fn(Ptr) -> Ptr,
   set_async_context: unsafe extern "C" fn(Ptr, Ptr),
+  error_stack_prepare: unsafe extern "C" fn(Ptr, Ptr),
   evaluate_latin1:
     unsafe extern "C" fn(Ptr, *const c_char, usize, Ptr, Ptr, *const u8, usize, *mut Ptr) -> Ptr,
   create_bytecode: unsafe extern "C" fn(Ptr, *const c_char, usize, Ptr, *mut usize) -> *mut u8,
@@ -426,7 +427,7 @@ impl JavaScriptCore {
           .with_context(|| format!("Cannot load Bun JavaScriptCore from {}", path.display()))?;
         // The newest function of scripts/jsc-patches.
         ensure!(
-          unsafe { library.get::<Ptr>(b"JSGlobalContextSetAsyncContext\0") }.is_ok(),
+          unsafe { library.get::<Ptr>(b"JSGlobalContextSetErrorStackPrepare\0") }.is_ok(),
           "{} is older than this runtime. Run bash scripts/build-jsc.sh",
           path.display()
         );
@@ -526,6 +527,7 @@ impl JavaScriptCore {
         drain: *library.get(b"JSGlobalContextDrainMicrotasks\0")?,
         async_context: *library.get(b"JSGlobalContextGetAsyncContext\0")?,
         set_async_context: *library.get(b"JSGlobalContextSetAsyncContext\0")?,
+        error_stack_prepare: *library.get(b"JSGlobalContextSetErrorStackPrepare\0")?,
         evaluate_latin1: *library.get(b"JSEvaluateScriptLatin1\0")?,
         create_bytecode: *library.get(b"JSScriptCreateBytecodeLatin1\0")?,
         busy: Default::default(),
