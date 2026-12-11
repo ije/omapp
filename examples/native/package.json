@@ -11,5 +11,8 @@
     "dev": "omapp run --watch",
     "build:app": "omapp build",
     "build:native": "node build.mjs"
+  },
+  "dependencies": {
+    "argon2": "0.45.2"
   }
 }

@@ -9,14 +9,18 @@
   <main>
     <p class="eyebrow">NODE-API + FFI</p>
     <h1>Native code in a window</h1>
-    <p class="muted">The preload script loads a C addon and a C library, and gives their functions to the page.</p>
+    <p class="muted">The preload script loads the argon2 addon from npm and a C library, and gives their functions to the page.</p>
+    <div class="inputs">
+      <input id="text" value="omapp">
+    </div>
     <div class="inputs">
       <input id="a" type="number" value="20">
       <span>+</span>
       <input id="b" type="number" value="22">
     </div>
     <dl>
-      <dt>Node-API <code>add(a, b)</code></dt><dd id="napi"></dd>
+      <dt>Node-API <code>hash(text)</code></dt><dd id="hash"></dd>
+      <dt>Node-API <code>verify(hash, text)</code></dt><dd id="verify"></dd>
       <dt>FFI <code>add(a, b)</code></dt><dd id="ffi"></dd>
       <dt>FFI <code>apply(double, a)</code></dt><dd id="callback"></dd>
     </dl>

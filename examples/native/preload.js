@@ -1,6 +1,6 @@
 import { dlopen, suffix } from 'node:ffi';
 import { join } from 'node:path';
-import addon from './build/Release/addon.node';
+import argon2 from 'argon2';
 
 const { lib, functions } = dlopen(join(import.meta.dirname, `build/Release/math.${suffix}`), {
   add: { arguments: ['int32', 'int32'], return: 'int32' },
@@ -8,6 +8,6 @@ const { lib, functions } = dlopen(join(import.meta.dirname, `build/Release/math.
 });
 const double = lib.registerCallback({ arguments: ['int32'], return: 'int32' }, value => value * 2);
 
-export const napiAdd = addon.add;
+export const { hash, verify } = argon2;
 export const ffiAdd = functions.add;
 export const ffiDouble = value => functions.apply(double, value);
