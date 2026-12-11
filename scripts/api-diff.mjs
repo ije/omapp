@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // Lists the Electron and Node.js API names that omapp does not have.
 //
-//   node scripts/api-diff.mjs <electron package dir> [--update] [types] [electron] [node]
+//   node scripts/api-diff.mjs [electron package dir] [--update] [types] [electron] [events] [node]
 //
 // - types: the members and events of each type of electron.d.ts against packages/omapp/types/index.d.ts.
 // - electron: scripts/api-walk.cjs in the Electron main process and in `omapp run`.
+// - events: the order of app, window and IPC events of the scripts/event-order app in Electron and in `omapp run`.
 // - node: scripts/api-walk.cjs in `node` and in `ELECTRON_RUN_AS_NODE=1 omapp run`.
 //
-// Without a kind it runs all three. Names in scripts/api-diff.expected are known gaps. The script exits with 1
+// The Electron package is the one of benchmarks/package.json by default (`npm install` in benchmarks). Without a
+// kind it runs all four. Names in scripts/api-diff.expected are known gaps. The script exits with 1
 // when a name is missing that is not in that file, or a name in that file is no longer missing. --update writes
 // the file again. The Electron and Node.js versions are in the file: the list is only right for them, on macOS.
 import { execFileSync } from 'node:child_process'
@@ -17,13 +19,13 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
 const args = process.argv.slice(2)
-const electronDir = args.find(arg => !arg.startsWith('-') && existsSync(arg))
-const kinds = ['types', 'electron', 'node'].filter(kind => args.includes(kind))
-if (!electronDir) {
-  console.error('Usage: node scripts/api-diff.mjs <electron package dir> [--update] [types] [electron] [node]')
+const electronDir = args.find(arg => !arg.startsWith('-') && existsSync(arg)) ?? join(root, 'benchmarks/node_modules/electron')
+const kinds = ['types', 'electron', 'events', 'node'].filter(kind => args.includes(kind))
+if (!existsSync(join(electronDir, 'path.txt'))) {
+  console.error('Usage: node scripts/api-diff.mjs [electron package dir] [--update] [types] [electron] [events] [node]')
   process.exit(2)
 }
-if (!kinds.length) kinds.push('types', 'electron', 'node')
+if (!kinds.length) kinds.push('types', 'electron', 'events', 'node')
 const omapp = process.env.OMAPP ?? join(root, 'target/debug/omapp')
 const walker = join(root, 'scripts/api-walk.cjs')
 const temp = mkdtempSync(join(tmpdir(), 'api-diff-'))
@@ -116,9 +118,12 @@ const diff = (kind, real, ours) => {
     else report(kind, key, names.filter(name => !ours[key].includes(name)))
   }
 }
-if (kinds.includes('electron')) {
-  const binary = readFileSync(join(electronDir, 'path.txt'), 'utf8').trim()
-  diff('electron', walk(join(electronDir, 'dist', binary), [walker], {}), walk(omapp, ['run', walker], {}))
+const electron = join(electronDir, 'dist', readFileSync(join(electronDir, 'path.txt'), 'utf8').trim())
+if (kinds.includes('electron')) diff('electron', walk(electron, [walker], {}), walk(omapp, ['run', walker], {}))
+if (kinds.includes('events')) {
+  const app = join(root, 'scripts/event-order'), real = walk(electron, [app], {}), ours = walk(omapp, ['run', app], {})
+  for (const [list, names] of Object.entries(real))
+    if (names.join() !== ours[list]?.join()) missing.push(`events ${list} electron=${names.join()} omapp=${ours[list]?.join()}`)
 }
 if (kinds.includes('node')) {
   diff('node', walk('node', ['--no-warnings', walker], { API_WALK: 'node' }), walk(omapp, ['run', walker], { API_WALK: 'node', ELECTRON_RUN_AS_NODE: '1' }))
