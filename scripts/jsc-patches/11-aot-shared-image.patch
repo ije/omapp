@@ -23,8 +23,8 @@ diff --git a/Source/JavaScriptCore/aot/image/AOTFaultTable.cpp b/Source/JavaScri
 diff --git a/Source/JavaScriptCore/aot/image/AOTImageLoading.cpp b/Source/JavaScriptCore/aot/image/AOTImageLoading.cpp
 --- a/Source/JavaScriptCore/aot/image/AOTImageLoading.cpp
 +++ b/Source/JavaScriptCore/aot/image/AOTImageLoading.cpp
-@@ -29,7 +29,7 @@
- #include <signal.h>
+@@ -31,7 +31,7 @@
+ #include <stdlib.h>
  #include <sys/mman.h>
  #if OS(DARWIN)
 -#include <crt_externs.h>

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision=21a350edab3cbc4a789d6515e14213a408af6868
-bun_revision=6ad8f6a10cc58c42c6908b91e72b9e5a0aef5ea2
+revision=ba6029fd86c92b991d4c0ee8aa86ff1b2d167b7d
+bun_revision=11f320e47c091841c4b66bcfd1aeee67cc03861c
 
 aot=0
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)

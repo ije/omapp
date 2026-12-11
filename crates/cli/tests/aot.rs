@@ -278,7 +278,7 @@ setTimeout(async () => {
   }
   assert_eq!(
     u32::from_le_bytes(native[header + 72..header + 76].try_into().unwrap()),
-    5
+    6
   );
   assert!(
     native.windows(9).any(|bytes| bytes == b"918273645"),
