@@ -1268,10 +1268,21 @@ fn window_pages_emit_ipc_messages_and_find_text() {
     renderer.tick().unwrap();
     desktop.pump(None, None).unwrap();
     desktop.js().tick().unwrap();
+    if script.contains("APPLE") {
+      assert_eq!(
+        renderer.eval("CSS.highlights.get('omapp-find').size+':'+[...CSS.highlights.get('omapp-find-active')][0]+':'+getSelection().toString()", "test").unwrap(),
+        "1:APPLE:"
+      );
+    }
   }
   assert_eq!(
-    renderer.eval("getSelection().toString()", "test").unwrap(),
-    ""
+    renderer
+      .eval(
+        "CSS.highlights.get('omapp-find').size+':'+CSS.highlights.has('omapp-find-active')",
+        "test"
+      )
+      .unwrap(),
+    "0:false"
   );
   eval(
     &desktop,
@@ -1279,12 +1290,14 @@ fn window_pages_emit_ipc_messages_and_find_text() {
   );
   desktop.pump(None, None).unwrap();
   assert_eq!(
-    renderer.eval("getSelection().toString()", "test").unwrap(),
-    "Two"
+    renderer
+      .eval("getSelection().toString()+':'+CSS.highlights.size", "test")
+      .unwrap(),
+    "Two:0"
   );
   assert_eq!(
     eval(&desktop, "log.join('|')"),
-    "ipc-message:ping,1,2:true|ipc-message-sync:sync,3:true|1|found,1,1,3,true|found,2,2,3,true|found,3,3,3,true|found,4,2,3,true|found,5,1,1,true|found,6,0,0,true|found,7,1,1,true"
+    "ipc-message:ping,1,2:true|ipc-message-sync:sync,3:true|0|found,0,1,3,true|found,1,2,3,true|found,2,3,3,true|found,3,2,3,true|found,4,1,1,true|found,5,0,0,true|found,6,1,1,true"
   );
 }
 
