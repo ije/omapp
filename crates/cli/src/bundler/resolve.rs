@@ -9,6 +9,19 @@ use std::{
   rc::Rc,
 };
 
+// A cross build with no prebuild for the target. It fails the build also in packages, where other unresolved
+// modules fail at run time.
+#[derive(Debug)]
+pub(super) struct MissingPrebuild(String);
+
+impl std::fmt::Display for MissingPrebuild {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+    formatter.write_str(&self.0)
+  }
+}
+
+impl std::error::Error for MissingPrebuild {}
+
 // The options of a tsconfig.json after its `extends` chain: `paths` with the folder they are relative to without
 // `baseUrl`, `baseUrl`, and `compilerOptions`. Each value comes from the nearest config that sets it.
 pub(super) type TsConfig = (
@@ -315,17 +328,24 @@ impl Builder {
       };
       let load = |file: &Path| format!("require({})", json!(file.to_string_lossy()));
       let source = if specifier == "node-gyp-build" {
-        let platform = match std::env::consts::OS {
+        let (platform, arch) = self
+          .shared
+          .cross
+          .map_or((std::env::consts::OS, std::env::consts::ARCH), |target| {
+            (target.platform, target.arch)
+          });
+        let platform = match platform {
           "macos" => "darwin",
           "windows" => "win32",
           os => os,
         };
-        let arch = match std::env::consts::ARCH {
+        let arch = match arch {
           "aarch64" => "arm64",
           "x86_64" => "x64",
           arch => arch,
         };
-        // Like node-gyp-build: a local build first, then the prebuild for this platform, best one for Node-API.
+        // Like node-gyp-build: a local build first, then the prebuild for this platform, best one for Node-API. A
+        // local build is for the build machine, so a cross build takes only prebuilds.
         let mut prebuilds = addons(root.join(format!("prebuilds/{platform}-{arch}")));
         prebuilds.sort_by_key(|file| {
           let name = file.file_name().unwrap().to_string_lossy();
@@ -333,17 +353,17 @@ impl Builder {
         });
         let found = ["build/Release", "build/Debug"]
           .iter()
+          .filter(|_| self.shared.cross.is_none())
           .find_map(|folder| addons(root.join(folder)).into_iter().next())
           .or_else(|| prebuilds.into_iter().next());
+        let missing = format!(
+          "No native build was found for platform={platform} arch={arch} in {}",
+          root.display()
+        );
         match found {
           Some(file) => format!("export default()=>{};", load(&file)),
-          None => format!(
-            "export default()=>{{throw new Error({})}};",
-            json!(format!(
-              "No native build was found for platform={platform} arch={arch} in {}",
-              root.display()
-            ))
-          ),
+          None if self.shared.cross.is_some() => return Err(MissingPrebuild(missing).into()),
+          None => format!("export default()=>{{throw new Error({})}};", json!(missing)),
         }
       } else {
         let mut cases = String::new();

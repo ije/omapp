@@ -31,6 +31,7 @@ pub fn run(
     true,
     Some(Rc::new(bundler::Cache::persistent())),
     sourcemap || analyze,
+    (target != BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?).then_some(target),
   )?;
   let maps: Vec<_> = files
     .iter()

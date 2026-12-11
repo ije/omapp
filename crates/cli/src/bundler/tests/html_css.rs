@@ -829,8 +829,17 @@ fn page_and_preload_share_immutable_dynamic_chunks() {
   )
   .unwrap();
   for maps in [false, true] {
-    let files =
-      compile_with_maps(&entry, Realm::Main, None, Rc::default(), true, None, maps).unwrap();
+    let files = compile_with_maps(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      true,
+      None,
+      maps,
+      None,
+    )
+    .unwrap();
     let names: Vec<_> = files
       .iter()
       .filter(|(name, source)| name.ends_with(".js") && source.contains("SHARED_CHUNK_VALUE"))

@@ -2458,7 +2458,9 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         } else {
           match self.builder.locate(base, specifier, true) {
             Ok((path, inline)) => self.builder.visit(path, inline)?,
-            Err(error) if !in_packages(self.path) => {
+            Err(error)
+              if !in_packages(self.path) || error.is::<super::resolve::MissingPrebuild>() =>
+            {
               return Err(error.context(format!(
                 "Cannot resolve {specifier:?} imported in {}",
                 place(self.path, self.source, span.start)

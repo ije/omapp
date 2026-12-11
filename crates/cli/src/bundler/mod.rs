@@ -77,6 +77,8 @@ struct Shared {
   prepared: RefCell<HashMap<PathBuf, visit::Prepared>>,
   // The content hashes of files that build threads read.
   hashes: RefCell<HashMap<PathBuf, u64>>,
+  // The platform of a cross build. Native addons must be prebuilt for it.
+  cross: Option<crate::build_target::BuildTarget>,
 }
 
 struct TsConfig {
@@ -1190,10 +1192,12 @@ pub fn compile(
   production: bool,
   cache: Option<Rc<Cache>>,
 ) -> Result<BBTreeMap<String, String>> {
-  compile_with_maps(entry, realm, inline, files, production, cache, false)
+  compile_with_maps(entry, realm, inline, files, production, cache, false, None)
 }
 
-// Like `compile()`. A production build with `maps` also has a `<script>.map` file for each script.
+// Like `compile()`. A production build with `maps` also has a `<script>.map` file for each script. A `cross` build
+// takes the native addons of that platform.
+#[allow(clippy::too_many_arguments)]
 pub fn compile_with_maps(
   entry: &Path,
   realm: Realm,
@@ -1202,6 +1206,7 @@ pub fn compile_with_maps(
   production: bool,
   cache: Option<Rc<Cache>>,
   maps: bool,
+  cross: Option<crate::build_target::BuildTarget>,
 ) -> Result<BBTreeMap<String, String>> {
   let root = entry.parent().context("Missing entry directory")?;
   let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
@@ -1401,6 +1406,7 @@ pub fn compile_with_maps(
         executable,
         production,
         maps && production,
+        cross.map(|target| (target.platform, target.arch)),
         format!("{features:?}"),
         meta_env.to_string(),
         cache.loaders.borrow().as_ref().map(|loaders| {
@@ -1425,6 +1431,7 @@ pub fn compile_with_maps(
     cache,
     source_maps: maps && production,
     threads: THREADS.get(),
+    cross,
     ..Shared::default()
   });
   shared

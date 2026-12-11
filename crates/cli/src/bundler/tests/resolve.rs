@@ -269,6 +269,52 @@ fn node_gyp_build_and_bindings_find_addons_at_build_time() {
       .unwrap(),
     0
   );
+  // A cross build takes the prebuild of the target, not a local build, and fails when there is none.
+  let gyp = modules.join("gyp");
+  fs::create_dir_all(gyp.join("build/Release")).unwrap();
+  fs::copy(&library, gyp.join("build/Release/gyp.node")).unwrap();
+  let other = if platform == "linux" {
+    "win32"
+  } else {
+    "linux"
+  };
+  fs::create_dir_all(gyp.join(format!("prebuilds/{other}-x64"))).unwrap();
+  fs::write(gyp.join(format!("prebuilds/{other}-x64/gyp.napi.node")), "").unwrap();
+  let cross = Some(crate::build_target::BuildTarget::new(other, "x64").unwrap());
+  let build = |code: &str| {
+    fs::write(&entry, code).unwrap();
+    compile_with_maps(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      true,
+      None,
+      false,
+      cross,
+    )
+  };
+  let files = build("import gyp from 'gyp'; console.log(gyp);").unwrap();
+  let native: Vec<PathBuf> =
+    serde_json::from_str::<std::collections::BTreeMap<String, PathBuf>>(&files["native.json"])
+      .unwrap()
+      .into_values()
+      .collect();
+  assert_eq!(
+    native,
+    [gyp
+      .join(format!("prebuilds/{other}-x64/gyp.napi.node"))
+      .canonicalize()
+      .unwrap()]
+  );
+  let error = build("import missing from 'missing'; console.log(missing);").unwrap_err();
+  let error = format!("{error:#}");
+  assert!(
+    error.contains(&format!(
+      "No native build was found for platform={other} arch=x64"
+    )),
+    "{error}"
+  );
 }
 
 #[cfg(unix)]
@@ -976,8 +1022,17 @@ fn production_source_maps_point_to_source_lines() {
     fs::write(dir.path().join(name), source).unwrap();
   }
   let entry = dir.path().join("app.ts");
-  let files =
-    compile_with_maps(&entry, Realm::Main, None, Rc::default(), true, None, true).unwrap();
+  let files = compile_with_maps(
+    &entry,
+    Realm::Main,
+    None,
+    Rc::default(),
+    true,
+    None,
+    true,
+    None,
+  )
+  .unwrap();
   assert!(
     !compile(&entry, Realm::Main, None, Rc::default(), true, None)
       .unwrap()
@@ -1056,6 +1111,7 @@ fn production_source_maps_cover_pages_preloads_and_workers() {
     true,
     None,
     true,
+    None,
   )
   .unwrap();
   let scripts: Vec<_> = files

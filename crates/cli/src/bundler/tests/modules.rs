@@ -1676,6 +1676,7 @@ fn builds_on_many_threads_match_a_build_on_one_thread() {
       production,
       None,
       production,
+      None,
     )
     .unwrap();
     THREADS.set(8);
