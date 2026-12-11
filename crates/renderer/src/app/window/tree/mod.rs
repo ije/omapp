@@ -2343,6 +2343,34 @@ impl LayoutTree<'_> {
       inputs.known_dimensions.width = Some(column);
       inputs.available_space.width = taffy::AvailableSpace::Definite(column);
     }
+    let contained = self.slots[usize::from(node)].style.contained;
+    if (contained[0].is_some() && inputs.known_dimensions.width.is_none()
+      || contained[1].is_some() && inputs.known_dimensions.height.is_none())
+      && inputs.run_mode != RunMode::PerformHiddenLayout
+    {
+      let calc = |value, basis| crate::style::resolve_calc(value, basis);
+      let scale = self.scale;
+      let probe = LayoutInput {
+        run_mode: RunMode::ComputeSize,
+        ..inputs
+      };
+      let empty = taffy::compute_leaf_layout(
+        probe,
+        self.slots[usize::from(node)].taffy(),
+        calc,
+        |_, _| taffy::Size {
+          width: contained[0].unwrap_or(0.) * scale,
+          height: contained[1].unwrap_or(0.) * scale,
+        },
+      )
+      .size;
+      if contained[0].is_some() {
+        inputs.known_dimensions.width = inputs.known_dimensions.width.or(Some(empty.width));
+      }
+      if contained[1].is_some() {
+        inputs.known_dimensions.height = inputs.known_dimensions.height.or(Some(empty.height));
+      }
+    }
     match inputs.run_mode {
       RunMode::PerformLayout => crate::count!(Perform),
       RunMode::ComputeSize => crate::count!(Size),

@@ -315,6 +315,8 @@ style! {
     inline_atoms: bool = false,
     /// The measure reads percentages of the width of the parent, see [`crate::Window::parent_width`].
     measures_percent: bool = false,
+    /// Size containment: the axes that size as if the box were empty, with this content size.
+    contained: [Option<f32>; 2] = [None; 2],
     atom_opacities: Option<Rc<Vec<f32>>> = None,
     /// A box that a spacer can stand for when it is far from the view. Its last layout keeps its min-content and
     /// max-content widths, see [`crate::Tree::contents`].

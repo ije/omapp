@@ -2460,6 +2460,23 @@ pub(super) fn create(
   if let Some([width, height]) = intrinsic.filter(|size| skipped && size != &[0.; 2]) {
     el = el.child(renderer::node().w(px(width)).h(px(height)).flex_shrink_0());
   }
+  // Size containment, which doesn't apply to table parts and inline boxes. A shared style has it already.
+  let contain = style.get(Prop::CONTAIN).unwrap_or("none");
+  let kind = style.get(Prop::CONTAINER_TYPE).unwrap_or("normal");
+  let axes = match () {
+    _ if skipped || inline_box || crate::style::role(styles, id) != 0 => [false; 2],
+    _ if contain == "strict" || contain.split(' ').any(|v| v == "size") || kind == "size" => {
+      [true; 2]
+    }
+    _ => [
+      contain.split(' ').any(|v| v == "inline-size") || kind == "inline-size",
+      false,
+    ],
+  };
+  if axes != [false; 2] && hit.is_none() {
+    let size = crate::render::layout::size::intrinsic_size(style, &units, None);
+    el.style().contained = [0, 1].map(|axis| axes[axis].then_some(size[axis]));
+  }
   if let Some([_, height]) = intrinsic.filter(|_| forced) {
     let sides = [
       padding[1] + padding[3] + borders[1] + borders[3],

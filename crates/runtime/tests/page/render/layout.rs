@@ -3800,6 +3800,55 @@ fn transform_animations_draw_content_that_moves_far_into_view() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn size_containment_sizes_the_box_as_if_empty_and_lays_out_its_contents_in_it_like_chrome() {
+  // Contained axes take `contain-intrinsic-size` or 0 as their content size, and the contents still lay out in the
+  // box. Table parts and inline boxes have no size containment.
+  let page = "<body style='margin:0;font:16px/20px Helvetica'><style>.w{width:400px;margin-bottom:4px}\
+       .ib{display:inline-block;border:2px solid;padding:3px}</style>\
+       <div class=w><div id=a class=ib style='contain:size'>some text here</div></div>\
+       <div class=w><div id=b class=ib style='contain:size;contain-intrinsic-size:50px 20px'>some text here</div></div>\
+       <div class=w><div id=c class=ib style='contain:inline-size'><span id=c1>some text here</span></div></div>\
+       <div class=w style='overflow:hidden'><div id=d style='float:left;container-type:inline-size;border:1px solid'>\
+       float text</div></div>\
+       <div class=w><div id=e style='contain:size;border:1px solid'><div id=e1>block text</div></div></div>\
+       <div class=w style='display:flex'><div id=f style='contain:inline-size;contain-intrinsic-width:30px'>flex item \
+       text</div><div id=g style='contain:strict'>x</div></div>\
+       <div class=w><div id=h class=ib style='container-type:size;min-width:20px;height:40px'>contained</div></div>\
+       <div class=w style='display:grid;grid-template-columns:auto 1fr'><div id=i style='contain:size;min-height:10px'>\
+       grid text</div><div>b</div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers.
+  assert_eq!(
+    ["a", "b", "c", "c1", "d", "e", "e1", "f", "g", "h", "i"].map(|id| &*rects[id]),
+    [
+      "0,0,10,10",
+      "0,0,60,30",
+      "0,0,10,70",
+      "5,6,39.13,58",
+      "0,0,2,42",
+      "0,0,400,2",
+      "1,1,398,20",
+      "0,0,30,60",
+      "30,0,0,60",
+      "0,0,30,50",
+      "0,0,0,20"
+    ],
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn content_visibility_skips_contents_like_chrome() {
   let page = "<body style='margin:8px;font:14px/18px Helvetica'><style>\
         .box{background:#cde;border:3px solid;padding:5px;width:120px}.cv{content-visibility:hidden}\
