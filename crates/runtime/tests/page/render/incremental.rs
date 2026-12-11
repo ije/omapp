@@ -192,6 +192,35 @@ fn random_tree_changes_draw_like_full_frames() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn translated_content_in_a_scroll_moves_its_kept_boxes_and_hits() {
+  // Debug builds check each third prepaint against a full one, so the frames check the moved boxes.
+  run_hidden(
+    r#"
+          await load('page.html');
+          for (let frame = 0; frame < 12; frame++) {
+              await run(`grid.style.transform = 'translateX(${frame % 2 ? 6 : 0}px)'`);
+              await win.webContents.capturePage();
+          }
+          const hit = await run(`(() => { const r = document.getElementById('c4').getBoundingClientRect();
+              return [Math.round(r.left), document.elementFromPoint(r.left + 3, r.top + 20)?.closest('.c')?.id].join() })()`);
+          if (hit !== '106,c4') fail('the moved card is at ' + hit);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><style>#pane{width:300px;height:150px;overflow:auto}\
+       #grid{display:grid;grid-template-columns:repeat(3,80px);gap:10px;padding:10px}\
+       .c{height:60px;background:#eee;border:1px solid #999}</style>\
+       <div id=pane><div id=grid></div></div><script>\
+       const grid = document.getElementById('grid');\
+       for (let i = 0; i < 30; i++) { const c = document.createElement('div'); c.className = 'c'; c.id = 'c' + i;\
+       c.innerHTML = '<b>card ' + i + '</b> <button>open</button>'; grid.append(c); }\
+       </script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn crossing_a_height_bound_resolves_the_last_margin_in_one_layout() {
   let text = run_hidden(
     r#"

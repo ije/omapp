@@ -1016,12 +1016,22 @@ impl Tree {
     let [first, last] = slot.touched.map(|at| at as usize);
     let shift = delta.filter(|by| *by != Point::default());
     let by = shift.unwrap_or_default();
+    // A move of the offset, like a translation, under a mask that stayed: the box draws all of itself or nothing
+    // before and after it.
+    let stays = !follows
+      && was == placement.mask
+      && was.radii == crate::Radii::default()
+      && slot.reach.is_some_and(|reach| {
+        let inside = |rect: Rect<Pixels>| rect.intersect(was.bounds) == rect;
+        inside(reach) && inside(reach + by)
+          || !reach.intersects(was.bounds) && !(reach + by).intersects(was.bounds)
+      });
     let reuse = slot.reuse.skips
       && (slot.hooks.is_some() || slot.children.is_empty())
       && match shift {
         None => !clipped && !(self.unshift && slot.reuse.lag != Point::default()),
         Some(by) => {
-          follows
+          (follows || stays)
             && !self.full
             && !self.unshift
             && self.copies
@@ -1029,8 +1039,10 @@ impl Tree {
             && placement.transform == 0
             && (slot.hooks.is_none() && slot.children.is_empty()
               || self.chunk(index).is_some_and(|chunk| {
-                chunk.translates
-                  && chunk.pass == self.paints.0
+                (match follows {
+                  true => chunk.translates,
+                  false => (chunk.area).is_some_and(|area| window.movable(area, by, was)),
+                }) && chunk.pass == self.paints.0
                   && SubtreeReuse::covers(
                     slot.reuse.start(self.prepaints, visited),
                     chunk.prepass,
@@ -1058,7 +1070,9 @@ impl Tree {
         None => window.copy_regions(pass, regions),
         Some(by) => self
           .viewports(index, first..last, (pass, regions), by)
-          .and_then(|inner| window.shift_regions(pass, regions, by, &inner)),
+          .and_then(|inner| {
+            window.shift_regions(pass, regions, by, &inner, (!follows).then_some(was))
+          }),
       }
     {
       self.rested(index, first..last, shift);

@@ -270,13 +270,15 @@ impl Window {
   // Copies regions of the prepaint pass `pass` moved by a scroll offset `by`, and returns where they start.
   // `inner` has the scroll containers in the box: their regions, their moved viewport, which the regions of
   // their content take, and their own region outside that content. Regions under a transform keep the viewports
-  // of the transform, so no scroll container moves with such regions in it.
+  // of the transform, so no scroll container moves with such regions in it. The regions clipped by `stays`, a mask
+  // that didn't move with them, keep that clip.
   pub(crate) fn shift_regions(
     &mut self,
     pass: u32,
     range: [u32; 2],
     by: Point<Pixels>,
     inner: &[([u32; 2], Rect, Option<Region>)],
+    stays: Option<Clip<Pixels>>,
   ) -> Option<u32> {
     let at = self.copy_regions(pass, range)?;
     // The viewports of scrolls around the box can move with an outer scroll, so its regions see them anew.
@@ -295,8 +297,9 @@ impl Window {
     }
     for (index, placed) in regions.iter_mut().enumerate() {
       placed.region.bounds.origin += by;
+      let fixed = stays == Some(placed.clip);
       // The open mask inside a transform stays.
-      if placed.clip.bounds.size.width.0 < OPEN {
+      if placed.clip.bounds.size.width.0 < OPEN && !fixed {
         placed.clip.bounds.origin += by;
       }
       if placed.transform.is_none() {
@@ -307,7 +310,7 @@ impl Window {
           placed.view = placed.view.intersect(*viewport);
         }
       }
-      if placed.clip.rounded.size != Size::default() {
+      if placed.clip.rounded.size != Size::default() && !fixed {
         placed.clip.rounded.origin += by;
       }
       if let Some(transform) = &placed.transform {
