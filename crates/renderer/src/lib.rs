@@ -48,6 +48,51 @@ pub use text::{
 #[cfg(target_os = "macos")]
 pub use text::{fallback_file, font_files};
 
+/// Sorts like `sort_by_key`: stable, but it reads each key once, and all callers share one sort.
+pub fn sort_by_key<T>(items: &mut [T], key: impl Fn(&T) -> i64) {
+  if items.is_sorted_by_key(&key) {
+    return;
+  }
+  if items.len() <= 16 {
+    for moving in 1..items.len() {
+      let (want, mut at) = (key(&items[moving]), moving);
+      while at > 0 && key(&items[at - 1]) > want {
+        items.swap(at - 1, at);
+        at -= 1;
+      }
+    }
+    return;
+  }
+  let mut order: Vec<(i64, u32)> = items
+    .iter()
+    .zip(0..)
+    .map(|(item, at)| (key(item), at))
+    .collect();
+  sort_keys(&mut order);
+  for start in 0..order.len() {
+    let mut at = start;
+    while order[at].1 != u32::MAX {
+      let from = std::mem::replace(&mut order[at].1, u32::MAX) as usize;
+      if from == start {
+        break;
+      }
+      items.swap(at, from);
+      at = from;
+    }
+  }
+}
+
+/// A key that orders numbers as `f64::total_cmp`.
+pub fn total_key(value: f64) -> i64 {
+  let bits = value.to_bits() as i64;
+  bits ^ (((bits >> 63) as u64) >> 1) as i64
+}
+
+#[inline(never)]
+fn sort_keys(keys: &mut [(i64, u32)]) {
+  keys.sort_unstable();
+}
+
 /// Counts work for the devtools profile, and for `OMAPP_TRACE_LAYOUT` in debug builds.
 #[macro_export]
 macro_rules! count {
@@ -111,5 +156,34 @@ pub mod test_frames {
         callback();
       }
     });
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn sort_by_key_is_stable_and_orders_floats_as_total_cmp() {
+    // Short lists take the insertion sort, long ones the shared sort.
+    for len in [8, 40] {
+      let mut items: Vec<(i32, usize)> = (0..len).map(|at| ((at * 7 % 5) as i32 - 2, at)).collect();
+      let mut expected = items.clone();
+      expected.sort_by_key(|item| item.0);
+      super::sort_by_key(&mut items, |item| item.0.into());
+      assert_eq!(items, expected);
+    }
+    let mut floats = [
+      2.5,
+      -0.,
+      f64::NAN,
+      0.,
+      -1.,
+      f64::INFINITY,
+      -f64::NAN,
+      1e-300,
+    ];
+    let mut expected = floats;
+    expected.sort_by(f64::total_cmp);
+    super::sort_by_key(&mut floats, |value| super::total_key(*value));
+    assert_eq!(floats.map(f64::to_bits), expected.map(f64::to_bits));
   }
 }

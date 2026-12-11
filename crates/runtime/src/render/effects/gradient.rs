@@ -563,7 +563,7 @@ pub(crate) fn gradient_svg(
       } else {
         cuts.extend((1..1440).map(|step| step as f32 / 4.));
       }
-      cuts.sort_by(f32::total_cmp);
+      renderer::sort_by_key(&mut cuts, |&cut| renderer::total_key(cut.into()));
       cuts.dedup_by(|b, a| *b - *a < 1e-3);
       let mut pieces = Vec::with_capacity(cuts.len() * 2);
       for pair in cuts.windows(2) {
@@ -889,7 +889,7 @@ fn gradient<'a>(
             });
           }
           // As in Chrome, the stops sort by their offsets.
-          stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+          renderer::sort_by_key(&mut stops, |stop| renderer::total_key(stop.0.into()));
           // The offsets are along the line between the points, or between the radii. Circles with two centers
           // take the second.
           let (kind, prelude, [from, to]) = if radial {

@@ -141,7 +141,9 @@ impl PageState {
         (used, index)
       })
       .collect();
-    order.sort_by_key(|&(used, _)| std::cmp::Reverse(used));
+    renderer::sort_by_key(&mut order, |&(used, _)| {
+      -(used.min(i64::MAX as usize) as i64)
+    });
     faces.iter_mut().for_each(|face| face.2 = "unloaded");
     for (_, index) in order.into_iter().filter(|&(used, _)| used > 0) {
       let (sources, face, status) = &mut faces[index];

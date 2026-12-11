@@ -262,7 +262,7 @@ impl Scene {
     // Of the pieces that can draw now, the first in paint order draws. In a ring, the first of all does.
     let mut left: Vec<usize> = (0..pieces.len()).collect();
     if many {
-      left.sort_by(|&a, &b| pieces[a].depth().total_cmp(&pieces[b].depth()));
+      crate::sort_by_key(&mut left, |&at| crate::total_key(pieces[at].depth()));
     }
     let mut drawn = Vec::with_capacity(pieces.len());
     if many {

@@ -588,11 +588,14 @@ impl Book {
       all.cast_unchecked::<CTFontDescriptor>().get(0)
     }
     .context("Unsupported or invalid font data")?;
-    self.added.push(Added {
-      family: family.to_owned(),
-      descriptor,
-    });
-    self.added.sort_by(|a, b| a.family.cmp(&b.family));
+    let at = self.added.partition_point(|added| *added.family <= *family);
+    self.added.insert(
+      at,
+      Added {
+        family: family.to_owned(),
+        descriptor,
+      },
+    );
     self.families.clear();
     Ok(family.to_owned())
   }

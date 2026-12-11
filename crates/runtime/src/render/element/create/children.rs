@@ -97,7 +97,7 @@ pub(super) fn children(
         .unwrap_or(0)
     };
     if children.iter().any(|child| order(child) != 0) {
-      children.sort_by_key(order);
+      renderer::sort_by_key(&mut children, |child| order(child).into());
     }
   }
   let inline_element = |child: Option<&usize>| {

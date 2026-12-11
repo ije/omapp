@@ -2610,7 +2610,7 @@ pub(super) fn create(
       .flatten()
       .map(|(order, decoration, _)| (order, decoration)),
   );
-  carry.after.sort_by_key(|(order, _)| *order);
+  renderer::sort_by_key(&mut carry.after, |(order, _)| *order as i64);
   el = el.children(carry.after.into_iter().map(|(_, decoration)| decoration));
   if hit.is_none() && (cell && flow || content.is_some()) {
     el.style().safe = node.tag == "button"

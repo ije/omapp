@@ -606,7 +606,7 @@ impl Window {
       .map(|(plane, part)| (order.iter().rposition(|drawn| *drawn == plane.0), part))
       .collect();
     if !parts.is_sorted_by_key(|part| part.0) {
-      parts.sort_by_key(|part| part.0);
+      crate::sort_by_key(&mut parts, |part| part.0.map_or(-1, |at| at as i64));
       let order = parts.into_iter().map(|part| part.1).collect();
       self.pending.sorted.push(order);
     }

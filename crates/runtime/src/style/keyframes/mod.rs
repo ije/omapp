@@ -307,7 +307,7 @@ pub(crate) fn tracks(
     }
   }
   for (key, frames) in &mut tracks {
-    frames.sort_by(|a, b| a.at.total_cmp(&b.at));
+    renderer::sort_by_key(frames, |frame| renderer::total_key(frame.at));
     if !key.is_custom() || animatable(*key, registry) {
       for index in 1..frames.len() {
         frames[index - 1].lerp = lerp_of(
@@ -487,7 +487,7 @@ impl Animation {
           })
           .collect();
         if ranged {
-          keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+          renderer::sort_by_key(&mut keys, |key| renderer::total_key(key.0));
         }
         if let Some(under) = under {
           if !replace {

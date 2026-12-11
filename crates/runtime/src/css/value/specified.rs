@@ -508,7 +508,8 @@ pub(super) fn math_sum(text: &str, units: Option<&Lengths>) -> Option<String> {
   if !rest.trim().is_empty() || terms.is_empty() {
     return None;
   }
-  terms.sort_by(|a, b| {
+  // Units are unique, so the order of equal items does not matter.
+  terms.sort_unstable_by(|a, b| {
     let rank = |unit: &str| match unit {
       "" => 0,
       "%" => 1,

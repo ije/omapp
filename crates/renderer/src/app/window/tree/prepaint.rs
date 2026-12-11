@@ -616,7 +616,7 @@ impl Tree {
           if self.depths.pop().is_some_and(|(_, dirty)| dirty) {
             self.still = false;
           }
-          list.sort_by_key(|(order, ..)| *order);
+          crate::sort_by_key(&mut list, |(order, ..)| i64::from(*order));
           self.layers.insert(index, list);
         }
       }
@@ -1646,7 +1646,7 @@ impl Tree {
           if self.depths.pop().is_some_and(|(_, dirty)| dirty) {
             self.still = false;
           }
-          list.sort_by_key(|(order, ..)| *order);
+          crate::sort_by_key(&mut list, |(order, ..)| i64::from(*order));
           self.layers.insert(index, list);
         }
       }

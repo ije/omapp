@@ -597,9 +597,9 @@ impl Collect<'_> {
   // A new layer moves the ranks of others, so this runs once, after every sheet is collected.
   pub(crate) fn rank(&mut self) {
     let mut sorted: Vec<usize> = (0..self.layers.len()).collect();
-    sorted.sort_by(|&a, &b| {
+    sorted.sort_unstable_by(|&a, &b| {
       let path = |index: usize| self.layers[index].1.iter().copied().chain([u32::MAX]);
-      path(a).cmp(path(b))
+      path(a).cmp(path(b)).then(a.cmp(&b))
     });
     let mut ranks = vec![0; self.layers.len()];
     for (rank, index) in (0..).zip(sorted) {

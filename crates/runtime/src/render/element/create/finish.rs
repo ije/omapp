@@ -491,7 +491,7 @@ pub(super) fn finish(
       Some(Rc::new(crate::render::paint::Parts::Rows(rows, columns)))
     } else {
       (!cuts.is_empty()).then(|| {
-        cut_parts.sort_by_key(|&(_, at, _)| at);
+        renderer::sort_by_key(&mut cut_parts, |&(_, at, _)| at as i64);
         let at: rustc_hash::FxHashMap<usize, usize> = cuts
           .iter()
           .enumerate()

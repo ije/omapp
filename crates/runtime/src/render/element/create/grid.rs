@@ -454,7 +454,7 @@ pub(super) fn table_children(
     },
   };
   if children.iter().any(|child| rank(child) != 0) {
-    children.sort_by_key(rank);
+    renderer::sort_by_key(children, |child| rank(child));
   }
   el
 }

@@ -140,7 +140,7 @@ pub(crate) fn table_rows(doc: &Document, styles: &ComputedStyles, table: usize) 
   }
   let firsts = sections(doc, styles, table);
   if firsts != [None; 2] {
-    rows.sort_by_key(|&[part, _]| match section(doc, styles, part) {
+    renderer::sort_by_key(&mut rows, |&[part, _]| match section(doc, styles, part) {
       group if group.is_some() && group == firsts[0] => -1,
       group if group.is_some() && group == firsts[1] => 1,
       _ => 0,

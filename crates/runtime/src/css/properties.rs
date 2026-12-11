@@ -1124,7 +1124,7 @@ fn merge(list: &mut Vec<(Prop, Rc<str>)>, start: usize) {
     return;
   }
   // Preserve stable order and retain the last value for each property.
-  list.sort_by_key(|entry| entry.0);
+  renderer::sort_by_key(list, |entry| entry.0.0.into());
   list.reverse();
   list.dedup_by_key(|entry| entry.0);
   list.reverse();

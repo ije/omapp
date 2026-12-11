@@ -500,17 +500,21 @@ pub(super) fn size<'a>(
   let crosses =
     |&(start, span, _): &Contribution| (start..start + span).any(|i| factor(i).is_some());
   let group = |item: &Contribution| {
-    if crosses(item) { usize::MAX } else { item.1 }
+    if crosses(item) {
+      i64::MAX
+    } else {
+      item.1 as i64
+    }
   };
   order.clear();
   order.extend((0..items.len()).filter(|&k| items[k].1 > 0 && items[k].0 + items[k].1 <= count));
-  order.sort_by_key(|&k| group(&items[k]));
+  crate::sort_by_key(order, |&k| group(&items[k]));
   growable.clear();
   growable.resize(count, false);
   planned.clear();
   planned.resize(count, None);
   for chunk in order.chunk_by(|&a, &b| group(&items[a]) == group(&items[b])) {
-    let flexible = group(&items[chunk[0]]) == usize::MAX;
+    let flexible = group(&items[chunk[0]]) == i64::MAX;
     for step in 0..6 {
       if step == 3 {
         for (limit, base) in limit.iter_mut().zip(base.iter()) {
