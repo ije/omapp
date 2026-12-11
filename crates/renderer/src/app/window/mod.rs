@@ -1567,7 +1567,7 @@ impl Window {
       };
       capture(result, app);
     }
-    self.update_cursor(app);
+    self.update_cursor();
     crate::perf::lap(&mut at, crate::perf::Stage::Finish);
     self.with_view(app, |view, window, app| view.drawn(snapshots, window, app));
     #[cfg(debug_assertions)]
@@ -1661,11 +1661,10 @@ impl Window {
       .unwrap_or_default()
   }
 
-  fn update_cursor(&mut self, app: &mut App) {
+  fn update_cursor(&mut self) {
     let cursor = self.cursor();
-    if self.cursor != Some(cursor) && self.platform.is_active() {
-      self.cursor = Some(cursor);
-      app.platform.set_cursor(cursor);
+    if self.cursor != Some(cursor) {
+      self.cursor = self.platform.set_cursor(cursor).then_some(cursor);
     }
   }
 
@@ -1795,7 +1794,7 @@ impl Window {
       }
     }
     self.hovered = self.live.probe(self.pointer, &mut self.under);
-    self.update_cursor(app);
+    self.update_cursor();
     // Capture listeners run in paint order, then bubble listeners in reverse, until one takes the event.
     // A frame drawn by a listener has its own listeners, and the next paint copies from them.
     let listeners = self.live.listeners.clone();

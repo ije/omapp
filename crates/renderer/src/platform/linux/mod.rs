@@ -478,11 +478,6 @@ impl Platform {
   pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
     clipboard::write(items);
   }
-  pub fn set_cursor(&self, cursor: Cursor) {
-    display_post(Box::new(move || {
-      with_display(|display| display.set_cursor(cursor))
-    }));
-  }
   pub fn primary_display_bounds(&self) -> Option<Rect> {
     display_call(|| with_display(|display| display.display_bounds())).flatten()
   }
@@ -548,6 +543,18 @@ impl std::ops::Deref for Window {
 }
 
 impl Window {
+  // Warning: the cursor is one for the process, so only the active window sets it. A window that becomes active
+  // again keeps the cursor of the last window until the pointer moves to another cursor.
+  pub fn set_cursor(&self, cursor: Cursor) -> bool {
+    if !self.is_active() {
+      return false;
+    }
+    display_post(Box::new(move || {
+      with_display(|display| display.set_cursor(cursor))
+    }));
+    true
+  }
+
   pub fn control(&self) -> &WindowControl {
     &self.control
   }

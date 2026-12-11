@@ -473,6 +473,13 @@ pub(crate) fn detach(window: &NSWindow) {
 }
 
 impl OmappWindow {
+  pub(crate) fn set_cursor(&self, cursor: Cursor) {
+    let view = self.view();
+    if !self.ivars().closed.get() && view.ivars().cursor.replace(cursor) != cursor {
+      self.invalidateCursorRectsForView(view);
+    }
+  }
+
   pub fn view(&self) -> &OmappView {
     self.ivars().view.get().expect("The window has a view")
   }
@@ -1188,21 +1195,6 @@ impl OmappOverlayView {
   pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
     // SAFETY: the designated initializer of NSView.
     unsafe { msg_send![super(Self::alloc(mtm).set_ivars(())), initWithFrame: frame] }
-  }
-}
-
-pub(crate) fn set_cursor(cursor: Cursor) {
-  let app = NSApp(MainThreadMarker::new().unwrap());
-  let ours = [app.keyWindow(), app.mainWindow()]
-    .into_iter()
-    .flatten()
-    .find_map(|window| window.downcast::<OmappWindow>().ok());
-  let Some(window) = ours.filter(|window| !window.ivars().closed.get()) else {
-    return;
-  };
-  let view = window.view();
-  if view.ivars().cursor.replace(cursor) != cursor {
-    window.invalidateCursorRectsForView(view);
   }
 }
 

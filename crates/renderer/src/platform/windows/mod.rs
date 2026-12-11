@@ -152,6 +152,27 @@ pub(crate) fn native_after(delay: Duration, f: impl FnOnce() + 'static) {
 
 pub(crate) struct Platform;
 
+// Warning: the cursor is one for the process, so only the active window sets it. A window that becomes active again
+// keeps the cursor of the last window until the pointer moves to another cursor.
+impl Window {
+  pub fn set_cursor(&self, cursor: Cursor) -> bool {
+    if !self.is_active() {
+      return false;
+    }
+    let apply = move || {
+      let handle = self::set_cursor(cursor);
+      // SAFETY: the window thread owns the cursor for its input queue.
+      unsafe { SetCursor(handle) };
+    };
+    if on_main() {
+      apply();
+    } else {
+      native_post(Box::new(apply));
+    }
+    true
+  }
+}
+
 impl Platform {
   pub fn new() -> Self {
     if HOST.load(Acquire) != 0 {
@@ -360,19 +381,6 @@ impl Platform {
         }
       }
       let _ = CloseClipboard();
-    }
-  }
-
-  pub fn set_cursor(&self, cursor: Cursor) {
-    let apply = move || {
-      let handle = self::set_cursor(cursor);
-      // SAFETY: the window thread owns the cursor for its input queue.
-      unsafe { SetCursor(handle) };
-    };
-    if on_main() {
-      apply();
-    } else {
-      native_post(Box::new(apply));
     }
   }
 

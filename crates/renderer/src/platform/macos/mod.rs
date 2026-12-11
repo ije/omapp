@@ -12,7 +12,7 @@ mod vsync;
 mod window;
 
 use crate::platform::lock;
-use crate::{Cursor, Rect, WindowOptions, platform::Callbacks};
+use crate::{Rect, WindowOptions, platform::Callbacks};
 use anyhow::Result;
 use objc2::{
   DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -207,10 +207,6 @@ impl Platform {
         board.setData_forType(Some(&NSData::with_bytes(&data)), &NSString::from_str(kind));
       }
     });
-  }
-
-  pub fn set_cursor(&self, cursor: Cursor) {
-    native_post(Box::new(move || nswindow::set_cursor(cursor)));
   }
 
   // The cached screen saves a wait for main, which is busy while the app launches.

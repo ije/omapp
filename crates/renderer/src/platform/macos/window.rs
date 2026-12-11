@@ -450,6 +450,12 @@ impl WindowControl {
     self.later(move |window| window.apply(change.take()));
   }
 
+  // Each view keeps its own cursor in its cursor rects, so a window that is not key keeps its cursor too.
+  pub fn set_cursor(&self, cursor: crate::Cursor) -> bool {
+    self.later(move |window| window.set_cursor(cursor));
+    true
+  }
+
   pub fn set_title(&self, title: &str) {
     let title = title.to_owned();
     self.later(move |window| window.set_title(&title));
