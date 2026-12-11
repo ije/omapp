@@ -1278,6 +1278,14 @@ impl RenderImage {
     }
     .sized(self.width, self.height)
   }
+  /// An image of this size with no pixels and no tile, which draws nothing.
+  pub fn empty(width: u32, height: u32) -> Self {
+    Self {
+      dropped: true,
+      ..Self::new(0, 0, Vec::new())
+    }
+    .sized(width, height)
+  }
   fn sized(self, width: u32, height: u32) -> Self {
     Self {
       width,

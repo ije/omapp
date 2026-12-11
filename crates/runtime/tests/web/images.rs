@@ -97,15 +97,54 @@ fn images_decode_at_the_size_of_their_box_and_elements_share_them() {
       assert_eq!(*pixel, [224, 128, 32, 255]);
     }
   }
-  let mut doc = Document::parse("<body><img><img></body>");
+  // A JPEG decodes at about the box size too, on macOS in ImageIO with no full image in memory.
+  let mut jpeg = Vec::new();
+  image::RgbImage::from_pixel(400, 300, image::Rgb([32, 128, 224]))
+    .write_to(
+      &mut std::io::Cursor::new(&mut jpeg),
+      image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+  let (image, natural, _) = decode_at(jpeg.as_slice().into(), [100, 75]).unwrap();
+  assert_eq!(natural, [400, 300]);
+  assert_eq!([image.size().width, image.size().height], [100, 75]);
+  for pixel in image.bytes().as_chunks::<4>().0 {
+    for (value, want) in pixel.iter().zip([224, 128, 32, 255]) {
+      assert!(value.abs_diff(want) <= 3, "{pixel:?}");
+    }
+  }
+  // Before a paint gives the box size, a still PNG reads only its size, and a GIF decodes. Elements share it.
+  let mut gif = Vec::new();
+  image::RgbImage::from_pixel(400, 300, image::Rgb([32, 128, 224]))
+    .write_to(&mut std::io::Cursor::new(&mut gif), image::ImageFormat::Gif)
+    .unwrap();
+  let mut doc = Document::parse("<body><img><img><img></body>");
   let mut state = omapp_runtime::render::PageState::default();
-  for node in [3, 4] {
-    let args = json!([node, bytes, 1, "omapp:///a.png"]);
+  for (node, bytes, key) in [(3, &bytes, "a.png"), (4, &gif, "b.gif"), (5, &gif, "b.gif")] {
+    let args = json!([node, bytes, 1, key]);
     omapp_runtime::dom_call("dom.image", &args, &mut doc, &mut state, [640., 480.]).unwrap();
     assert_eq!(decoded(&mut doc, &mut state), json!([400, 300]));
   }
   let images = &state.media.images;
-  assert!(std::sync::Arc::ptr_eq(&images[&3], &images[&4]));
+  assert!(images[&3].is_dropped() && images[&3].size().width == 400);
+  assert!(!images[&4].is_dropped());
+  assert!(std::sync::Arc::ptr_eq(&images[&4], &images[&5]));
+}
+
+#[test]
+fn still_images_read_their_size_from_the_headers() {
+  use omapp_runtime::render::raster::image::probe;
+  assert_eq!(probe(include_bytes!("../images/sample.jpg")), Some([4, 3]));
+  assert_eq!(probe(include_bytes!("../images/rotated.jpg")), Some([4, 8]));
+  assert_eq!(probe(include_bytes!("../images/rotated.png")), Some([4, 8]));
+  assert_eq!(probe(include_bytes!("../images/sample.webp")), Some([4, 3]));
+  for animated in [
+    include_bytes!("../images/animated.png").as_slice(),
+    include_bytes!("../images/animated.webp"),
+    include_bytes!("../images/sample.gif"),
+  ] {
+    assert_eq!(probe(animated), None);
+  }
 }
 
 #[test]

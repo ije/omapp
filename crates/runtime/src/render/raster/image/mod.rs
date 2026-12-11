@@ -541,6 +541,63 @@ pub fn decode_frames(
   Ok((decode(&bytes)?, None))
 }
 
+// The natural size of a still JPEG, PNG or WebP from its headers, with no decode. `None` for other images and for
+// animations.
+pub fn probe(bytes: &[u8]) -> Option<[u32; 2]> {
+  let ([width, height], turn) = match bytes {
+    [0xFF, 0xD8, 0xFF, ..] => {
+      let mut decoder = zune_jpeg::JpegDecoder::new(Cursor::new(bytes));
+      decoder.decode_headers().ok()?;
+      let (width, height) = decoder.dimensions()?;
+      (
+        [width, height],
+        decoder.exif().and_then(|exif| orientation(exif)),
+      )
+    }
+    [0x89, b'P', b'N', b'G', ..] => {
+      let reader = png::Decoder::new(Cursor::new(bytes)).read_info().ok()?;
+      let info = reader.info();
+      if info
+        .animation_control
+        .is_some_and(|control| control.num_frames > 1)
+      {
+        return None;
+      }
+      let (width, height) = info.size();
+      let turn = info.exif_metadata.as_deref().and_then(orientation);
+      ([width as usize, height as usize], turn)
+    }
+    [
+      b'R',
+      b'I',
+      b'F',
+      b'F',
+      _,
+      _,
+      _,
+      _,
+      b'W',
+      b'E',
+      b'B',
+      b'P',
+      ..,
+    ] => {
+      let decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+      if decoder.is_animated() {
+        return None;
+      }
+      let (width, height) = decoder.dimensions();
+      ([width as usize, height as usize], None)
+    }
+    _ => return None,
+  };
+  let size = match turn {
+    Some(5..=8) => [height, width],
+    _ => [width, height],
+  };
+  fits(width, height).then(|| size.map(|side| side as u32))
+}
+
 // The size to decode an image of `natural` pixels that draws at `want` device pixels: `None` for the natural size,
 // when the box is not much smaller or has no size.
 pub fn smaller(natural: [u32; 2], want: [u32; 2]) -> Option<[u32; 2]> {

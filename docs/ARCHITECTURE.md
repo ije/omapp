@@ -358,7 +358,7 @@ The runtime uses data again across frames and releases temporary resources when 
 - macOS startup sets `MallocSpaceEfficient=1`. A global allocator caches small blocks per thread and returns them during idle cleanup. Linux uses mimalloc.
 - After about one second without frames, a window releases spare GPU resources. Its last frame stays visible.
 - An SVG far outside the window drops its raster. A large raster for a box outside the window is made on the image thread.
-- `<img>` elements with one URL share one decoded image. An image decodes at the size of its box when that is much smaller, and its pixels in memory go once the atlas holds them: a draw after the tile went, a larger box, a canvas or `createImageBitmap()` decodes the file again.
+- `<img>` elements with one URL share one decoded image. A still JPEG, PNG or WebP that no box drew yet reads only its size, and the first paint that draws it decodes it. An image decodes at the size of its box when that is much smaller, and its pixels in memory go once the atlas holds them: a draw after the tile went, a larger box, a canvas or `createImageBitmap()` decodes the file again.
 - A CSS background gradient has no raster. Its stops become a ramp of texels in the atlas, and the shader mixes them.
 - A box takes about 1 KB in the box tree.
 

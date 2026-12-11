@@ -280,38 +280,48 @@ impl Media {
     json!({ "request": request })
   }
 
-  // Decodes the file of an `<img>` at the size of its box after the next layout, as far as that is known then.
+  // Decodes the file of an `<img>` at the size of its box when a paint gave it, or else reads its size.
   pub(crate) fn load_image(&mut self, id: usize, key: Option<Arc<str>>, file: File) -> Value {
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     self.decoding.insert(id, request);
     let want = self.wants.entry(id).or_default().clone();
     let (decoded, wake) = (self.decoded.clone(), crate::jsc::Waker::current());
     crate::render::raster::image::decode_later(Box::new(move || {
-      // The first paint after the load gives the size of the box. An element that doesn't paint soon decodes at
-      // the natural size.
-      let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
-      while want.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-      }
       let want = want.load(Ordering::Relaxed);
       let want = [want as u32, (want >> 32) as u32].map(|side| side.min(1 << 20));
-      let result = match decode_shared(key.clone(), want, &file) {
-        Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key))),
-        Err(error) => file.read().and_then(|bytes| {
-          let options = crate::render::raster::svg::svg_options(false, &Default::default());
-          let size = usvg::Tree::from_data(&bytes, &options)
-            .map_err(|_| error)?
-            .size();
-          let text = match bytes.starts_with(&[0x1f, 0x8b]) {
-            true => usvg::decompress_svgz(&bytes)?,
-            false => bytes.to_vec(),
-          };
-          Ok(Err((
-            String::from_utf8_lossy(&text).into_owned(),
-            [size.width(), size.height()],
-          )))
-        }),
-      };
+      let result: Decoded = (|| {
+        // Before a paint gives the size of the box, a still image reads only its size. The first paint that
+        // draws it decodes it at that size, and a canvas at the natural size.
+        let source = match want {
+          [0, 0] => File::Bytes(file.read()?),
+          _ => file.clone(),
+        };
+        if let File::Bytes(bytes) = &source
+          && want == [0; 2]
+          && let Some(natural) = crate::render::raster::image::probe(bytes)
+        {
+          let image = Arc::new(renderer::RenderImage::empty(natural[0], natural[1]));
+          return Ok(Ok((image, natural, None, file, key)));
+        }
+        match decode_shared(key.clone(), want, &source) {
+          Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key))),
+          Err(error) => {
+            let bytes = source.read()?;
+            let options = crate::render::raster::svg::svg_options(false, &Default::default());
+            let size = usvg::Tree::from_data(&bytes, &options)
+              .map_err(|_| error)?
+              .size();
+            let text = match bytes.starts_with(&[0x1f, 0x8b]) {
+              true => usvg::decompress_svgz(&bytes)?,
+              false => bytes.to_vec(),
+            };
+            Ok(Err((
+              String::from_utf8_lossy(&text).into_owned(),
+              [size.width(), size.height()],
+            )))
+          }
+        }
+      })();
       decoded
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
