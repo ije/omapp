@@ -649,6 +649,11 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       };
       Ok(write(shared))
     }
+    // The uncompressed SEC1 form of an EC public key in any SEC1 form.
+    "point" => curve!(args[0].as_str().unwrap_or(""), c => {
+      let key = c::PublicKey::from_sec1_bytes(&bytes(&args[1])?).map_err(|_| anyhow::anyhow!("Invalid EC public key"))?;
+      Ok(write(key.to_sec1_bytes().to_vec()))
+    }),
     "oaep" => {
       let (data, label) = (bytes(&args[2])?, bytes(&args[4])?);
       let (public, private) = rsa_key(&bytes(&args[1])?, args[0] == true)?;

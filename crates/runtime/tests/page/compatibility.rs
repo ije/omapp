@@ -2186,6 +2186,14 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         const ecSigner=await subtle.importKey('pkcs8',ecPkcs8,p256,true,['sign']),ecVerifier=await subtle.importKey('spki',ecSpki,p256,true,['verify']);
         assert.ok(Buffer.from(await subtle.exportKey('pkcs8',ecSigner)).equals(ecPkcs8)&&Buffer.from(await subtle.exportKey('spki',ecVerifier)).equals(ecSpki));
         assert.strictEqual((await subtle.exportKey('jwk',ecSigner)).d,'gb6zknVzfr-AlLwHdPhZmCyb-ZU_D2HQiZuDKP_UanM');
+        const ecRaw=Buffer.from(await subtle.exportKey('raw',ecVerifier)),compressed=await subtle.importKey('raw',Buffer.concat([Buffer.of(2|ecRaw[64]&1),ecRaw.subarray(1,33)]),p256,true,['verify','verify']);
+        assert.ok(Object.prototype.toString.call(compressed)==='[object CryptoKey]'&&compressed.usages.length===1&&compressed.algorithm===compressed.algorithm&&!Object.keys(compressed).length);
+        assert.ok(Buffer.from(await subtle.exportKey('raw',compressed)).equals(ecRaw));
+        await assert.rejects(subtle.importKey('jwk',{...await subtle.exportKey('jwk',ecSigner),d:'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'},p256,true,['sign']),{name:'DataError'});
+        await assert.rejects(subtle.importKey('jwk',{...await subtle.exportKey('jwk',ecSigner),use:'enc'},p256,true,['sign']),{name:'DataError'});
+        await assert.rejects(subtle.importKey('spki',Buffer.concat([ecSpki,Buffer.of(0)]),p256,true,['verify']),{name:'DataError'});
+        await assert.rejects(subtle.importKey('raw',ecRaw,{},true,['verify']),TypeError);
+        const detached=new Uint8Array(8);assert.strictEqual(Buffer.from(await subtle.digest({get name(){detached.buffer.transfer();return 'SHA-1';}},detached)).toString('hex'),'da39a3ee5e6b4b0d3255bfef95601890afd80709');
         assert.ok(await subtle.verify(es256,ecVerifier,Buffer.from('SHfQsOpqTWQGOP8Gnb4B1IO2JCUtO9LD4ihJBVU1Hw2yr0aVAdlypRqzwcIMAD8P4nUK93HOL8rnVTd88w+fhg==','base64'),msg));
         assert.ok(await subtle.verify(es256,ecVerifier,await subtle.sign(es256,ecSigner,msg),msg));
         const ec384Verifier=await subtle.importKey('spki',Buffer.from('MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEP4QpBhgXPCqQ7KwHF1FjxfyYA6jv1hLblGFaWUNAUJ86yK406km1SEF5u+S6WNl3RFUFqnRIHkRaxAQHbNcjeaEv5Sq8il8AlTBEg/V34Dx29uF4hRGayECMzbe4WAuC','base64'),p384,true,['verify']);

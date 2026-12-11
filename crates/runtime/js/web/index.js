@@ -477,9 +477,12 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     },
     subtle: Object.freeze({
       async digest(algorithm, input) {
-        const name = String(typeof algorithm === 'string' ? algorithm : algorithm?.name).toUpperCase();
-        const data = bytes(input);
+        const value = typeof algorithm === 'string' ? algorithm : algorithm?.name;
+        if (value === undefined) throw new TypeError('The algorithm needs a name');
+        const name = String(value).toUpperCase();
         if (!['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'].includes(name)) throw new DOMException('Unsupported digest algorithm', 'NotSupportedError');
+        // A buffer that the algorithm getters detached has no bytes.
+        const data = (input?.buffer ?? input)?.detached ? new Uint8Array(0) : bytes(input);
         return codec.digest(name.replace('-', '').toLowerCase(), data).buffer;
       },
     }),

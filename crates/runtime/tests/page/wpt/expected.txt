@@ -79,18 +79,6 @@ IndexedDB/transaction-inflight-worker-terminate.window.js 0/1
 IndexedDB/transaction-scheduling-across-databases.any.js 0/1 error
 IndexedDB/value-not-exposed-in-worker.tentative.html 0/4 error
 IndexedDB/worker-termination-aborts-upgrade.window.js 0/1
-WebCryptoAPI/digest/digest.https.any.js 100/116
-WebCryptoAPI/import_export/ec_importKey.https.any.js 24/264
-WebCryptoAPI/import_export/ec_importKey_failures_ECDH.https.any.js 897/908
-WebCryptoAPI/import_export/ec_importKey_failures_ECDSA.https.any.js 897/908
-WebCryptoAPI/import_export/jwk_key_ops_duplicates.https.any.js 0/1
-WebCryptoAPI/import_export/okp_importKey_Ed25519.https.any.js 20/72
-WebCryptoAPI/import_export/okp_importKey_X25519.https.any.js 10/54
-WebCryptoAPI/import_export/okp_importKey_failures_Ed25519.https.any.js 744/770
-WebCryptoAPI/import_export/okp_importKey_failures_X25519.https.any.js 644/662
-WebCryptoAPI/import_export/okp_malformed_asn1.https.any.js 8/12
-WebCryptoAPI/import_export/rsa_importKey.https.any.js 144/1056
-WebCryptoAPI/import_export/symmetric_importKey.https.any.js 198/606
 dom/events/Body-FrameSet-Event-Handlers.html 24/48
 dom/events/Event-dispatch-click.html 31/33 error
 dom/events/Event-dispatch-click.tentative.html 5/6

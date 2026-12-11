@@ -8,7 +8,12 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
   const encode = value => value.toBase64({ alphabet: 'base64url', omitPadding: true });
   const decode = value => Uint8Array.fromBase64(value.replaceAll('-', '+').replaceAll('_', '/'));
   const names = ['HMAC', 'AES-GCM', 'AES-CBC', 'AES-CTR', 'AES-KW', 'ECDSA', 'ECDH', 'Ed25519', 'X25519', 'RSASSA-PKCS1-v1_5', 'RSA-PSS', 'RSA-OAEP', 'PBKDF2', 'HKDF', 'SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'];
-  const name = algorithm => { const value = String(typeof algorithm === 'string' ? algorithm : algorithm?.name); return names.find(known => known.toUpperCase() === value.toUpperCase()) ?? value; };
+  const name = algorithm => {
+    let value = typeof algorithm === 'string' ? algorithm : algorithm?.name;
+    if (value === undefined) throw new TypeError('The algorithm needs a name');
+    value = String(value);
+    return names.find(known => known.toUpperCase() === value.toUpperCase()) ?? value;
+  };
   const fail = (message, type = 'NotSupportedError') => { throw new DOMException(message, type); };
   const sizes = { 'SHA-1': 20, 'SHA-256': 32, 'SHA-384': 48, 'SHA-512': 64 };
   const curves = { 'P-256': ['2a8648ce3d030107', 32], 'P-384': ['2b81040022', 48], 'P-521': ['2b81040023', 66] };
@@ -16,10 +21,10 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
   // The usages of a private and a public key of each algorithm.
   const pairUsages = kind => kind === 'ECDH' || kind === 'X25519' ? [['deriveBits', 'deriveKey'], []] : kind === 'RSA-OAEP' ? [['decrypt', 'unwrapKey'], ['encrypt', 'wrapKey']] : [['sign'], ['verify']];
   const jwkAlg = (kind, hash) => kind === 'RSA-OAEP' ? 'RSA-OAEP' + (hash === 'SHA-1' ? '' : hash.slice(3)) : (kind === 'RSA-PSS' ? 'PS' : 'RS') + hash.slice(4);
-  const der = (input, at = 0) => {
+  const der = (input, at = 0, whole) => {
     let length = input[at + 1], start = at + 2;
     if (length > 127) { const count = length & 127; length = 0; for (let i = 0; i < count; i++) length = length * 256 + input[start++]; }
-    if (!(start + length <= input.length)) fail('Invalid DER key', 'DataError');
+    if (!(start + length <= input.length) || (whole && (input[at] !== 0x30 || start + length !== input.length))) fail('Invalid DER key', 'DataError');
     return [input[at], input.subarray(start, start + length), start + length];
   };
   const items = input => { const list = []; for (let at = 0; at < input.length;) { const [tag, value, next] = der(input, at); list.push([tag, value]); at = next; } return list; };
@@ -33,12 +38,17 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
   const aes = kind => kind === 'AES-GCM' || kind === 'AES-CBC' || kind === 'AES-CTR' || kind === 'AES-KW';
   const secretLength = (kind, algorithm) => algorithm.length ?? (aes(kind) ? 256 : sizes[name(algorithm.hash ?? 'SHA-256')] > 32 ? 1024 : 512);
   class CryptoKey {
+    #algorithm; #usages;
     constructor(token, data) {
       if (token !== keys) throw new TypeError('Illegal constructor');
       keys.set(this, data);
-      for (const field of ['type', 'extractable', 'algorithm', 'usages']) Object.defineProperty(this, field, { enumerable: true, get: () => field === 'algorithm' ? structuredClone(data[field]) : field === 'usages' ? [...data[field]] : data[field] });
     }
+    get type() { return keys.get(this).type; }
+    get extractable() { return keys.get(this).extractable; }
+    get algorithm() { return this.#algorithm ??= structuredClone(keys.get(this).algorithm); }
+    get usages() { return this.#usages ??= [...keys.get(this).usages]; }
   }
+  Object.defineProperty(CryptoKey.prototype, Symbol.toStringTag, { value: 'CryptoKey', configurable: true });
   const create = data => new CryptoKey(keys, data);
   const access = (key, operation, algorithm) => {
     const data = keys.get(key);
@@ -69,7 +79,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
   const subtle = {
     digest: base.subtle.digest,
     async generateKey(algorithm, extractable, usages) {
-      const kind = name(algorithm), curve = algorithm.namedCurve; usages = Array.from(usages);
+      const kind = name(algorithm), curve = algorithm.namedCurve; usages = [...new Set(usages)];
       if (oids[kind]) {
         const rsa = kind.startsWith('RSA'), [privateUsages, publicUsages] = pairUsages(kind);
         if ((kind === 'ECDSA' || kind === 'ECDH') && !curves[curve]) fail('Unsupported named curve');
@@ -96,7 +106,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
       return subtle.importKey('raw', secret, algorithm, extractable, usages);
     },
     async importKey(format, input, algorithm, extractable, usages) {
-      const kind = name(algorithm), kdf = kind === 'PBKDF2' || kind === 'HKDF'; usages = Array.from(usages);
+      const kind = name(algorithm), kdf = kind === 'PBKDF2' || kind === 'HKDF'; usages = [...new Set(usages)];
       let data, allowed;
       if (kind === 'HMAC' || aes(kind) || kdf) {
         const secret = format === 'raw' ? bytes(input, true) : format === 'jwk' && !kdf && input.kty === 'oct' ? decode(input.k) : fail('Unsupported secret key format');
@@ -105,18 +115,20 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
         allowed = kind === 'HMAC' ? ['sign', 'verify'] : kdf ? ['deriveBits', 'deriveKey'] : kind === 'AES-KW' ? ['wrapKey', 'unwrapKey'] : ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'];
         data = { type: 'secret', private: secret.slice(), algorithm: { name: kind, ...(kdf ? {} : { length: secret.length * 8 }), ...(kind === 'HMAC' ? { hash: { name: name(algorithm.hash ?? 'SHA-256') } } : {}) } };
       } else if (oids[kind]) {
-        const rsa = kind.startsWith('RSA'), ec = kind === 'ECDSA' || kind === 'ECDH', curve = ec ? algorithm.namedCurve : undefined, size = curves[curve]?.[1], hash = name(algorithm.hash);
+        const rsa = kind.startsWith('RSA'), ec = kind === 'ECDSA' || kind === 'ECDH', curve = ec ? algorithm.namedCurve : undefined, size = curves[curve]?.[1], hash = rsa ? name(algorithm.hash) : undefined;
         if ((ec && !size) || (rsa && !sizes[hash])) fail('Unsupported key parameters');
         try {
           const source = format === 'jwk' ? input : bytes(input, true);
           if (format === 'raw' && !rsa) data = { type: 'public', public: source.slice() };
           else if (format === 'jwk') {
             const field = key => decode(input[key]), type = input.d === undefined ? 'public' : 'private';
-            if (input.kty !== (rsa ? 'RSA' : curve ? 'EC' : 'OKP') || (!rsa && input.crv !== (curve ?? kind)) || (rsa && input.alg !== undefined && input.alg !== jwkAlg(kind, hash))) fail('Invalid JWK', 'DataError');
+            if (input.kty !== (rsa ? 'RSA' : curve ? 'EC' : 'OKP') || (!rsa && input.crv !== (curve ?? kind)) || (input.alg !== undefined && (rsa ? input.alg !== jwkAlg(kind, hash) : kind === 'Ed25519' && input.alg !== kind && input.alg !== 'EdDSA'))) fail('Invalid JWK', 'DataError');
             data = rsa ? { type, public: tlv(0x30, int(field('n')), int(field('e'))), private: type === 'private' ? tlv(0x30, int(Uint8Array.of(0)), ...['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].map(key => int(field(key)))) : undefined }
               : { type, public: curve ? Uint8Array.of(4, ...field('x'), ...field('y')) : field('x'), private: type === 'private' ? field('d') : undefined };
+            // The public key of a private JWK must be the one of its private key.
+            if (!rsa && data.private && decodeBytes(call('web.crypto.generate', curve ?? kind.toLowerCase(), data.private).public).toHex() !== data.public.toHex()) fail('The JWK public key does not match its private key', 'DataError');
           } else if (format === 'spki' || format === 'pkcs8') {
-            const list = items(der(source)[1]), [[, id], parameter] = items(list[format === 'spki' ? 0 : 1][1]), key = list[format === 'spki' ? 1 : 2][1];
+            const list = items(der(source, 0, true)[1]), [[, id], parameter] = items(list[format === 'spki' ? 0 : 1][1]), key = list[format === 'spki' ? 1 : 2][1];
             if (id.toHex() !== oids[kind] || (curve && parameter?.[1].toHex() !== curves[curve][0])) fail('Key does not match the algorithm', 'DataError');
             if (format === 'spki') data = { type: 'public', public: key.slice(1) };
             else if (rsa) { const [, n, e] = items(der(key)[1]); data = { type: 'private', private: key.slice(), public: tlv(0x30, int(n[1]), int(e[1])) }; }
@@ -125,6 +137,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
               data = { type: 'private', private: secret, public: point ? der(point[1])[1].slice(1) : decodeBytes(call('web.crypto.generate', curve, secret).public) };
             } else { const seed = der(key)[1].slice(); data = { type: 'private', private: seed, public: decodeBytes(call('web.crypto.generate', kind.toLowerCase(), seed).public) }; }
           } else fail('Unsupported key format');
+          if (curve && (data.public[0] === 2 || data.public[0] === 3)) data.public = decodeBytes(call('web.crypto.point', curve, data.public));
           const length = data.private?.length;
           if (curve ? data.public.length !== 1 + 2 * size || data.public[0] !== 4 || (length !== undefined && length !== size) : !rsa && (data.public.length !== 32 || (length !== undefined && length !== 32))) fail('Invalid key length', 'DataError');
           const [n, e] = rsa ? items(der(data.public)[1]).map(([, value]) => trim(value)) : [];
@@ -133,7 +146,8 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
         allowed = pairUsages(kind)[data.type === 'private' ? 0 : 1];
       } else fail('Unsupported key algorithm');
       if (usages.some(u => !allowed.includes(u)) || (!usages.length && data.type !== 'public')) fail('Invalid key usages', 'SyntaxError');
-      if (format === 'jwk' && ((input.ext === false && extractable) || (input.key_ops && usages.some(u => !input.key_ops.includes(u))))) fail('JWK usage mismatch', 'DataError');
+      const use = aes(kind) || kind === 'RSA-OAEP' || kind === 'ECDH' || kind === 'X25519' ? 'enc' : 'sig';
+      if (format === 'jwk' && ((input.ext === false && extractable) || (usages.length && input.use !== undefined && input.use !== use) || (input.key_ops && (new Set(input.key_ops).size !== input.key_ops.length || usages.some(u => !input.key_ops.includes(u)))))) fail('JWK usage mismatch', 'DataError');
       return create({ ...data, extractable: !!extractable, usages });
     },
     async exportKey(format, key) {
