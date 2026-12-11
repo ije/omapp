@@ -553,6 +553,7 @@ fn commonjs_requires_go_through_module_hooks() {
     .unwrap();
     fs::write(package.join("real.js"), "module.exports = 'real';").unwrap();
     fs::write(package.join("dep.js"), "module.exports = 'dep';").unwrap();
+    fs::write(package.join("parent.js"), "module.exports = module.parent;").unwrap();
     fs::write(
       package.join("index.js"),
       r#"
@@ -566,6 +567,7 @@ fn commonjs_requires_go_through_module_hooks() {
         const compiled = new Module('/virtual.js');
         compiled._compile("module.exports = require('path').basename(__filename) + exports.constructor.name", '/virtual.js');
         result.push(compiled.exports, Module.createRequire(__filename)('os') === require('os'));
+        result.push(require('./parent') === module, module.parent, module.isPreloading, new Module('/x.js', module).parent === module, require('vm').createScript('1 + 1').runInThisContext());
         module.exports = result.join();
       "#,
     )
@@ -586,7 +588,7 @@ fn commonjs_requires_go_through_module_hooks() {
     engine.load_bundle(&files, "app.js").unwrap();
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "stub,real,real,function,function,./dep:true ./real:true alias:true path:true fs:true,dep,true,true,true,function,true,virtual.jsObject,true",
+      "stub,real,real,function,function,./dep:true ./real:true alias:true path:true fs:true,dep,true,true,true,function,true,virtual.jsObject,true,true,,false,true,2",
       "production={production}"
     );
   }

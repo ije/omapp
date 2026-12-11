@@ -179,6 +179,8 @@ const setup = root => {
     if (!module.dynamicStars && !module.definition.flat) Object.preventExtensions(module.namespace);
   }
 };
+// The CommonJS module whose require() runs now, the `parent` of the modules that it loads.
+let requirer;
 const load = (id, ancestors = new Set()) => {
   if (!modules.has(id)) setup(id);
   const module = modules.get(id);
@@ -200,7 +202,9 @@ const load = (id, ancestors = new Set()) => {
     const require = requireFrom(definition, commonjs);
     if (!hook) commonjs.require = require;
     if (filename !== undefined) cache[filename] = commonjs;
-    try { definition.factory.call(commonjs.exports, commonjs.exports, require, commonjs, filename, dirname, hook ? (target, request) => hook(loader, target, request, commonjs) : direct, $omappImport); }
+    if (requirer) commonjs.parent = requirer;
+    const required = (target, request) => { const outer = requirer; requirer = commonjs; try { return hook ? hook(loader, target, request, commonjs) : direct(target); } finally { requirer = outer; } };
+    try { definition.factory.call(commonjs.exports, commonjs.exports, require, commonjs, filename, dirname, required, $omappImport); }
     catch (error) { module.state = 0; if (cache[filename] === commonjs) delete cache[filename]; throw error; }
     commonjs.loaded = true;
     module.state = 2;

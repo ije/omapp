@@ -1713,7 +1713,7 @@
       return parsingContext ? enter(parsingContext, realm => make(realm.run(source(text, filename)))) : make((0, eval)(source(text, filename)));
     };
     const isContext = value => { objectArg('object', value); return contexts.has(value); };
-    return { Script, createContext, isContext, runInContext, runInNewContext, runInThisContext, compileFunction, constants: { USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('USE_MAIN_CONTEXT_DEFAULT_LOADER'), DONT_CONTEXTIFY: Symbol('DONT_CONTEXTIFY') } };
+    return { Script, createScript: (code, options) => new Script(code, options), createContext, isContext, runInContext, runInNewContext, runInThisContext, compileFunction, constants: { USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('USE_MAIN_CONTEXT_DEFAULT_LOADER'), DONT_CONTEXTIFY: Symbol('DONT_CONTEXTIFY') } };
   });
   const compat = once(() => installCompat(events.EventEmitter, stream, pollWeb.EventSource, { get: codec.asyncContext, set: codec.setAsyncContext, track: () => { tracked = true; } }));
   const crypto = once(() => ({ ...internal.__omappNodeCrypto, ...io().crypto }));
@@ -1750,7 +1750,7 @@
   let waiting = null;
   const loaders = internal.__omappLoaders = [], moduleCache = internal.__omappModuleCache = Object.create(null);
   class Module {
-    constructor(id = '', parent) { Object.assign(this, { id, path: node.path.dirname(id), exports: {}, filename: null, loaded: false, children: [], paths: [] }); parent?.children?.push(this); }
+    constructor(id = '', parent) { Object.assign(this, { id, path: node.path.dirname(id), exports: {}, filename: null, loaded: false, children: [], paths: [] }); if (parent !== undefined) this.parent = parent; parent?.children?.push(this); }
     require(id) {
       if (typeof id !== 'string') throw invalid('id', 'string', id);
       if (id === '') throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"), { code: 'ERR_INVALID_ARG_VALUE' });
@@ -1819,6 +1819,11 @@
       '.json': (module, filename) => { module.exports = JSON.parse(node.fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '')); },
       '.node': (module, filename) => process.dlopen(module, node.path.toNamespacedPath(filename)),
     }),
+  });
+  const moduleParents = new WeakMap();
+  Object.defineProperties(Module.prototype, {
+    isPreloading: { get: () => false },
+    parent: { get() { return moduleParents.get(this); }, set(value) { moduleParents.set(this, value); } },
   });
   const nativeRequire = Module.prototype.require, nativeLoad = Module._load, nativeResolve = Module._resolveFilename;
   internal.__omappModulePrototype = Module.prototype;
