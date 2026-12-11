@@ -44,6 +44,19 @@ struct Display {
 
 static DISPLAY: Mutex<Option<Display>> = Mutex::new(None);
 
+// Like Chrome's `--force-device-scale-factor`, `OMAPP_FORCE_DEVICE_SCALE_FACTOR` replaces the scale of the screens.
+// AppKit can say 0 for a window without a screen.
+pub(crate) fn device_scale(backing: f64) -> f32 {
+  static FORCED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+  let forced = FORCED.get_or_init(|| {
+    std::env::var("OMAPP_FORCE_DEVICE_SCALE_FACTOR")
+      .ok()
+      .and_then(|value| value.parse().ok())
+      .filter(|scale: &f32| *scale > 0.)
+  });
+  forced.unwrap_or(if backing == 0. { 2. } else { backing as f32 })
+}
+
 // The work area of the primary screen, measured at launch, when a window opens and when the displays change.
 pub(crate) fn work_area() -> Option<Rect> {
   lock(&DISPLAY).map(|display| display.work_area)
@@ -64,10 +77,9 @@ pub(crate) fn measure_screens() {
     NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
     mtm,
   );
-  let scale = screen.backingScaleFactor() as f32;
   *lock(&DISPLAY) = Some(Display {
     titlebar: px((outer.size.height - inner.size.height) as f32),
-    scale: if scale == 0. { 2. } else { scale },
+    scale: device_scale(screen.backingScaleFactor()),
     frame: flip(screen.frame(), top),
     work_area: flip(screen.visibleFrame(), top),
   });

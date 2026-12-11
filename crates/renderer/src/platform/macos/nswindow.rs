@@ -6,7 +6,7 @@ use super::{
     ns_range, plain, span, translate,
   },
   glass, lock,
-  screen::{Shared, Snapshot, cg_size, flip, primary_top},
+  screen::{Shared, Snapshot, cg_size, device_scale, flip, primary_top},
   vsync::Pacer,
 };
 use crate::platform::threads::ask_within;
@@ -488,11 +488,11 @@ impl OmappWindow {
   }
 
   fn scale(&self) -> f32 {
-    // AppKit can say 0 for a window without a screen.
-    let scale = self
-      .screen()
-      .map_or(0., |screen| screen.backingScaleFactor()) as f32;
-    if scale == 0. { 2. } else { scale }
+    device_scale(
+      self
+        .screen()
+        .map_or(0., |screen| screen.backingScaleFactor()),
+    )
   }
 
   fn fullscreen(&self) -> bool {

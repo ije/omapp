@@ -815,11 +815,14 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
         NSMutableArray *displays = [NSMutableArray new];
         CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
         NSDictionary *(^rect)(NSRect) = ^NSDictionary *(NSRect frame) { return @{ @"x": @(frame.origin.x), @"y": @(top - NSMaxY(frame)), @"width": @(frame.size.width), @"height": @(frame.size.height) }; };
+        // The renderer reads the same switch, like Chrome's `--force-device-scale-factor`.
+        const char *forced = getenv("OMAPP_FORCE_DEVICE_SCALE_FACTOR");
+        double forcedScale = forced ? atof(forced) : 0;
         for (NSScreen *screen in NSScreen.screens) {
             CGDirectDisplayID display = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
             NSInteger frequency = 0;
             if (@available(macOS 12.0, *)) frequency = screen.maximumFramesPerSecond;
-            [displays addObject:@{ @"id": @(display), @"label": screen.localizedName ?: @"", @"bounds": rect(screen.frame), @"workArea": rect(screen.visibleFrame), @"size": @{ @"width": @(screen.frame.size.width), @"height": @(screen.frame.size.height) }, @"workAreaSize": @{ @"width": @(screen.visibleFrame.size.width), @"height": @(screen.visibleFrame.size.height) }, @"scaleFactor": @(screen.backingScaleFactor), @"rotation": @((NSInteger)CGDisplayRotation(display)), @"internal": @((BOOL)CGDisplayIsBuiltin(display)), @"monochrome": @NO, @"accelerometerSupport": @"unknown", @"touchSupport": @"unknown", @"colorDepth": @(NSBitsPerPixelFromDepth(screen.depth)), @"depthPerComponent": @(NSBitsPerSampleFromDepth(screen.depth)), @"colorSpace": screen.colorSpace.localizedName ?: @"", @"displayFrequency": @(frequency), @"detected": @YES }];
+            [displays addObject:@{ @"id": @(display), @"label": screen.localizedName ?: @"", @"bounds": rect(screen.frame), @"workArea": rect(screen.visibleFrame), @"size": @{ @"width": @(screen.frame.size.width), @"height": @(screen.frame.size.height) }, @"workAreaSize": @{ @"width": @(screen.visibleFrame.size.width), @"height": @(screen.visibleFrame.size.height) }, @"scaleFactor": @(forcedScale > 0 ? forcedScale : screen.backingScaleFactor), @"rotation": @((NSInteger)CGDisplayRotation(display)), @"internal": @((BOOL)CGDisplayIsBuiltin(display)), @"monochrome": @NO, @"accelerometerSupport": @"unknown", @"touchSupport": @"unknown", @"colorDepth": @(NSBitsPerPixelFromDepth(screen.depth)), @"depthPerComponent": @(NSBitsPerSampleFromDepth(screen.depth)), @"colorSpace": screen.colorSpace.localizedName ?: @"", @"displayFrequency": @(frequency), @"detected": @YES }];
         }
         result = displays;
     } else if ([op isEqualToString:@"screen.cursor"]) {
