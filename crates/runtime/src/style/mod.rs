@@ -24,7 +24,7 @@ pub(crate) use cascade::computed::*;
 pub(crate) use cascade::container::{SCROLLABLE, STUCK};
 pub(crate) use cascade::{
   Shadows, Slots, StyleCache, StyleContext, compute_styles, prepare_scopes, section, sections,
-  span, table_rows,
+  span, table_columns, table_rows,
 };
 pub(crate) use chunked::Chunked;
 pub(crate) use fonts::{FONT_NAMES, font_lists, font_names};

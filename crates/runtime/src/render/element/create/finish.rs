@@ -472,7 +472,8 @@ pub(super) fn finish(
     }),
     parts: if style::table_box(style::role(styles, id)) {
       let rows = style::table_rows(doc, styles, id);
-      Some(Rc::new(crate::render::paint::Parts::Rows(rows)))
+      let columns = style::table_columns(doc, styles, id);
+      Some(Rc::new(crate::render::paint::Parts::Rows(rows, columns)))
     } else {
       (!cuts.is_empty()).then(|| {
         cut_parts.sort_by_key(|&(_, at, _)| at);

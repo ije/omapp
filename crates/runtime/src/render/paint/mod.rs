@@ -946,8 +946,9 @@ const _: () = assert!(size_of::<DomBox>() + 16 <= 512);
 /// Boxes whose bounds join the bounds of others after a prepaint.
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub(crate) enum Parts {
-  /// The rows of a table with their row groups, from `style::table_rows`.
-  Rows(Vec<[usize; 2]>),
+  /// The rows of a table with their row groups, from `style::table_rows`, and its columns, from
+  /// `style::table_columns`.
+  Rows(Vec<[usize; 2]>, Vec<(usize, usize, usize)>),
   /// The spliced inline boxes of a block, with their parts, and the left and right sides of its content box,
   /// which a run of blocks spans. In columns, a run of blocks spans its blocks.
   Cuts {
@@ -1159,7 +1160,7 @@ impl DomBox {
         }
       }
     }
-    if let Some(Parts::Rows(rows)) = self.parts.as_deref() {
+    if let Some(Parts::Rows(rows, columns)) = self.parts.as_deref() {
       let mut store = view.store.borrow_mut();
       let (doc, dom, _) = store.page_parts(view.id);
       let bounds = &mut dom.geometry.mirror;
@@ -1238,6 +1239,36 @@ impl DomBox {
       }
       if let Some((node, all)) = group {
         place(bounds, node, all);
+      }
+      // Like Chrome, a column spans the rows.
+      if let Some((tracks, first, last)) =
+        tracks.and_then(|tracks| Some((tracks, *tracks.rows.first()?, *tracks.rows.last()?)))
+      {
+        let (sizes, gap) = (&tracks.sizes[0], tracks.gaps[0]);
+        let rtl = self.style.get(Prop::DIRECTION) == Some("rtl");
+        let starts: Vec<f32> = std::iter::once(0.)
+          .chain(sizes.iter().scan(0., |at, size| {
+            *at += size + gap;
+            Some(*at)
+          }))
+          .collect();
+        for &(node, at, count) in columns {
+          let end = (at + count).min(sizes.len());
+          if at < end {
+            let width = starts[end] - gap - starts[at];
+            let x = match rtl {
+              true => first[0] + first[2] - starts[at] - width,
+              false => first[0] + starts[at],
+            };
+            let rect = [
+              left + x,
+              top + first[1],
+              width,
+              last[1] + last[3] - first[1],
+            ];
+            place(bounds, node, rect);
+          }
+        }
       }
     }
   }

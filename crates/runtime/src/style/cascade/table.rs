@@ -51,6 +51,45 @@ pub(crate) fn span(node: &crate::dom::Node, name: &str) -> usize {
   }
 }
 
+/// The `<col>` and `<colgroup>` elements of a table with their first column and their count of columns. A group
+/// comes after its columns, and a group without columns has the columns of its `span`.
+pub(crate) fn table_columns(
+  doc: &Document,
+  styles: &ComputedStyles,
+  table: usize,
+) -> Vec<(usize, usize, usize)> {
+  let kind = |node: usize| match doc.nodes[node].tag.as_str() {
+    "colgroup" => Display::TableColumnGroup,
+    "col" => Display::TableColumn,
+    _ => styles.values[node].display().unwrap_or(Display::Other),
+  };
+  let mut columns = Vec::new();
+  let mut at = 0;
+  for &group in &doc.nodes[table].children {
+    let cols = match kind(group) {
+      Display::TableColumnGroup => &doc.nodes[group].children[..],
+      Display::TableColumn => std::slice::from_ref(&group),
+      _ => continue,
+    };
+    let start = at;
+    for &col in cols
+      .iter()
+      .filter(|&&col| kind(col) == Display::TableColumn)
+    {
+      let count = span(&doc.nodes[col], "span");
+      columns.push((col, at, count));
+      at += count;
+    }
+    if kind(group) == Display::TableColumnGroup {
+      if at == start {
+        at += span(&doc.nodes[group], "span");
+      }
+      columns.push((group, start, at - start));
+    }
+  }
+  columns
+}
+
 // The header or footer group of a node of a table: the node itself, its row or its row group.
 pub(crate) fn section(doc: &Document, styles: &ComputedStyles, id: usize) -> Option<usize> {
   std::iter::successors(Some(id), |&node| doc.nodes[node].parent)

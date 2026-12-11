@@ -35,7 +35,7 @@ mod shadow;
 mod sheets;
 mod table;
 pub(crate) use renderer::Slots;
-pub(crate) use table::{section, sections, span, table_rows};
+pub(crate) use table::{section, sections, span, table_columns, table_rows};
 mod used_values;
 
 pub(crate) use computed::Used;

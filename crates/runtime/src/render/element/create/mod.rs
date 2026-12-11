@@ -1561,38 +1561,15 @@ pub(super) fn create(
           let value = styles.values[node].get(Prop::WIDTH)?;
           grid::length(&styles.lengths[node], value, el.style()).filter(|_| value != "auto")
         };
-        let kind = |node: usize| match doc.nodes[node].tag.as_str() {
-          "colgroup" => Display::TableColumnGroup,
-          "col" => Display::TableColumn,
-          _ => styles.values[node].display().unwrap_or(Display::Other),
-        };
         let mut columns = Vec::new();
-        for &group in &node.children {
-          let cols = match kind(group) {
-            Display::TableColumnGroup => &doc.nodes[group].children[..],
-            Display::TableColumn => std::slice::from_ref(&group),
-            _ => continue,
-          };
-          let start = columns.len();
-          for &col in cols
-            .iter()
-            .filter(|&&col| kind(col) == Display::TableColumn)
-          {
-            let size = width(col).unwrap_or(renderer::Length::Auto);
-            columns.extend(std::iter::repeat_n(
-              size,
-              style::span(&doc.nodes[col], "span"),
-            ));
+        // A group with columns takes no width of its own.
+        for (node, first, count) in style::table_columns(doc, styles, id) {
+          if columns.len() == first && first < 4096 {
+            let size = width(node).unwrap_or(renderer::Length::Auto);
+            columns.extend(std::iter::repeat_n(size, count));
           }
-          if columns.len() == start {
-            let size = width(group).unwrap_or(renderer::Length::Auto);
-            columns.extend(std::iter::repeat_n(
-              size,
-              style::span(&doc.nodes[group], "span"),
-            ));
-          }
-          columns.truncate(4096);
         }
+        columns.truncate(4096);
         let rows = style::table_rows(doc, styles, id);
         let rows: Vec<_> = (rows.into_iter())
           .filter(|&[row, group]| row != group)

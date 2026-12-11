@@ -292,6 +292,48 @@ fn tables_with_display_block_fill_their_line_and_keep_their_columns_like_chrome(
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn columns_and_column_groups_of_tables_span_the_rows_like_chrome() {
+  // A group without columns has the columns of its `span`, and the columns of a right-to-left table go from the
+  // right.
+  let page = "<body style='margin:0;font:16px/20px Arial'><style>.w{width:400px;margin-bottom:6px}\
+       td{padding:0;height:20px}</style><div class=w><table style='border:3px solid;border-spacing:4px 2px;\
+       padding:5px'><colgroup id=g1><col id=a1 style='width:30px'><col id=a2 span=2 style='width:20px'></colgroup>\
+       <colgroup id=g2 span=2></colgroup><tr><td>a<td>b<td>c<td>d<td>e</tr><tr><td>f<td>g<td>h<td>i<td>j</tr></table>\
+       </div><div class=w><table style='direction:rtl;border-spacing:0'><col id=b1 style='width:50px'><col id=b2>\
+       <tr><td>x<td>yy</tr></table></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers. Text widths can differ by 0.01 from the 1/64 pixel units of Chrome.
+  for (id, rect) in [
+    ("g1", [12., 10., 78., 42.]),
+    ("a1", [12., 10., 30., 42.]),
+    ("a2", [46., 10., 44., 42.]),
+    ("g2", [94., 10., 21.81, 42.]),
+    ("b1", [16., 0., 50., 20.]),
+    ("b2", [0., 0., 16., 20.]),
+  ] {
+    let got: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
+    assert!(
+      got
+        .iter()
+        .zip(rect)
+        .all(|(got, want)| (got - want).abs() <= 0.02),
+      "{id}: {got:?}, Chrome {rect:?}: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn table_cells_keep_their_boxes_and_follow_their_rows() {
   let text = run_hidden(
     &format!(
@@ -395,6 +437,42 @@ fn computed_grid_templates_give_used_tracks_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn grid_templates_lines_and_spans_go_past_65535_like_chrome() {
+  let page = "<body style='margin:0'><style>.w{width:400px;height:20px;overflow:hidden}.g{display:grid;\
+       grid-auto-columns:1px;grid-auto-rows:10px}i{display:block;height:10px}</style>\
+       <div class=w><div class=g style='grid-template-columns:repeat(5000,1px)'><i id=a style='grid-column:-2'></i></div>\
+       </div><div class=w><div class=g><i id=b style='grid-column:40000'></i></div></div>\
+       <div class=w><div class=g><i id=c style='grid-column:2 / span 40000'></i></div></div>\
+       <div class=w><div class=g style='grid-template-columns:repeat(70000,1px) [x] 1px'><i id=d style='grid-column:x'></i>\
+       </div></div><div class=w><div class=g style='grid-template-columns:[y] repeat(40000,1px [y])'><i id=f \
+       style='grid-column:y 39000'></i></div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers.
+  assert_eq!(
+    ["a", "b", "c", "d", "f"].map(|id| &*rects[id]),
+    [
+      "4999,0,1,10",
+      "39999,0,1,10",
+      "1,0,40000,10",
+      "70000,0,1,10",
+      "38999,0,1,10"
+    ],
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn grid_tracks_take_content_only_where_their_sizing_reads_it() {
   let text = run_hidden(
     &format!(
@@ -428,42 +506,6 @@ fn grid_tracks_take_content_only_where_their_sizing_reads_it() {
     [field("g", 0), field("g", 2), field("h", 0), field("h", 2)],
     [5., 90., 110., 80.],
     "each item takes its own margins: {rects:?}"
-  );
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn grid_templates_lines_and_spans_go_past_65535_like_chrome() {
-  let page = "<body style='margin:0'><style>.w{width:400px;height:20px;overflow:hidden}.g{display:grid;\
-       grid-auto-columns:1px;grid-auto-rows:10px}i{display:block;height:10px}</style>\
-       <div class=w><div class=g style='grid-template-columns:repeat(5000,1px)'><i id=a style='grid-column:-2'></i></div>\
-       </div><div class=w><div class=g><i id=b style='grid-column:40000'></i></div></div>\
-       <div class=w><div class=g><i id=c style='grid-column:2 / span 40000'></i></div></div>\
-       <div class=w><div class=g style='grid-template-columns:repeat(70000,1px) [x] 1px'><i id=d style='grid-column:x'></i>\
-       </div></div><div class=w><div class=g style='grid-template-columns:[y] repeat(40000,1px [y])'><i id=f \
-       style='grid-column:y 39000'></i></div></div></body>";
-  let text = run_hidden(
-    &format!(
-      r#"{RECTS}
-            await load('page.html');
-            await win.webContents.capturePage();
-            console.log('RECTS ' + await rects());
-            "#
-    ),
-    &[("page.html", page)],
-  );
-  let rects = rects(&text);
-  // Chrome's numbers.
-  assert_eq!(
-    ["a", "b", "c", "d", "f"].map(|id| &*rects[id]),
-    [
-      "4999,0,1,10",
-      "39999,0,1,10",
-      "1,0,40000,10",
-      "70000,0,1,10",
-      "38999,0,1,10"
-    ],
-    "{text}"
   );
 }
 
