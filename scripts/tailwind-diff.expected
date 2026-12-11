@@ -1,0 +1,14 @@
+
+## @property (- Tailwind, + omapp) (1)
++ --tw-ease: inherits:false;syntax:"*"
+
+## Base styles (- Tailwind, + omapp) (7)
+- | :-moz-focusring:where(:not(iframe)) {outline:auto}
+- @supports (not(-webkit-appearance:-apple-pay-button))or(contain-intrinsic-size:1px) | ::placeholder {color:color-mix(in oklab,currentcolor 50%,transparent)}
+- | ::-webkit-search-decoration {-webkit-appearance:none}
+- | :-moz-ui-invalid {box-shadow:none}
++ @supports (not(-webkit-appearance:-apple-pay-button))or(contain-intrinsic-size:1px) | ::placeholder {color:currentcolor}
++ @supports (not(-webkit-appearance:-apple-pay-button))or(contain-intrinsic-size:1px) @supports (color:color-mix(in lab,red,red)) | ::placeholder {color:color-mix(in oklab,currentcolor 50%,transparent)}
++ | ::-webkit-search-decoration {appearance:none}
+
+8 differences

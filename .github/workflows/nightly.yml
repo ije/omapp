@@ -1,0 +1,131 @@
+# The check tools that need outside checkouts, each against its expected file, and the goals of AGENTS.md.
+# The pins are the versions that the expected files come from: move a pin and its expected file in one commit.
+name: Nightly
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+concurrency:
+  group: nightly
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  ELECTRON_VERSION: 45.6.1
+  # api-diff.expected and node-tests.expected are for this Node.js, and the Node.js tests check out its tag.
+  NODE_VERSION: 26.14.0
+  WPT_COMMIT: 2821c8cd0feb707e0d4ef5c06ba8a660c6ba89ba
+  CHROME_VERSION: 134.0.6998.35
+  PUPPETEER_BROWSERS_VERSION: 3.3.2
+  TAILWIND_VERSION: 4.3.5
+  POSTCSS_VERSION: 8.5.34
+jobs:
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: 1.100.0 # rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/native
+      # A debug build takes about 7 s for each Node.js test and 22 minutes for WPT.
+      - run: cargo build --release --locked -p omapp-cli -p omapp-runtime
+      - name: Electron API diff
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/electron" --no-audit --no-fund "electron@$ELECTRON_VERSION"
+          OMAPP=$PWD/target/release/omapp node scripts/api-diff.mjs "$RUNNER_TEMP/electron/node_modules/electron"
+      - name: Node.js tests
+        if: ${{ !cancelled() }}
+        run: |
+          node=$RUNNER_TEMP/node
+          git clone -q --depth 1 --filter=blob:none --sparse --branch "v$NODE_VERSION" https://github.com/nodejs/node.git "$node"
+          git -C "$node" sparse-checkout set test/parallel test/common test/fixtures
+          OMAPP=$PWD/target/release/omapp node scripts/node-tests.mjs "$node"
+      - name: WPT
+        if: ${{ !cancelled() }}
+        run: |
+          wpt=$RUNNER_TEMP/wpt
+          git init -q "$wpt"
+          git -C "$wpt" fetch -q --depth 1 https://github.com/web-platform-tests/wpt.git "$WPT_COMMIT"
+          git -C "$wpt" checkout -q FETCH_HEAD
+          WPT_DIR=$wpt cargo test --release --locked -p omapp-runtime --test wpt -- --ignored
+      - name: Chrome diff
+        if: ${{ !cancelled() }}
+        env:
+          # The render pages and the expected file come from a 2x display.
+          OMAPP_FORCE_DEVICE_SCALE_FACTOR: 2
+          OMAPP_RUNTIME: target/release/omapp-runtime
+        run: |
+          npx --yes "@puppeteer/browsers@$PUPPETEER_BROWSERS_VERSION" install "chrome-headless-shell@$CHROME_VERSION" --path "$RUNNER_TEMP/chrome"
+          chrome=$(find "$RUNNER_TEMP/chrome" -type f -name chrome-headless-shell | head -1)
+          # The render tests write their pages. Their result is for the CI workflow.
+          OMAPP_RENDER_PAGES=$RUNNER_TEMP/pages cargo test --release --locked -p omapp-runtime --test render -- --ignored > /dev/null || true
+          status=0
+          node scripts/chrome-diff.mjs crates/runtime/tests/page/chrome --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/own" || status=1
+          node scripts/chrome-diff.mjs "$RUNNER_TEMP/pages" --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/render" || status=1
+          exit $status
+      - name: Tailwind diff
+        if: ${{ !cancelled() }}
+        run: |
+          tw=$RUNNER_TEMP/tailwind
+          npm install --prefix "$tw" --no-audit --no-fund "tailwindcss@$TAILWIND_VERSION" "postcss@$POSTCSS_VERSION"
+          # The classes and files of style::tailwind::tests::tw_animate_and_shadcn_files_work.
+          printf '%s\n' data-open:animate-in fade-in-0 zoom-in-95 duration-300 data-open:p-3 data-closed:animate-out fade-out-0 animate-accordion-down no-scrollbar shimmer > "$tw/classes.txt"
+          { echo "@import 'tailwindcss';"; cat crates/runtime/src/style/tailwind/fixtures/{tw-animate,shadcn}.css; } > "$tw/app.css"
+          node scripts/tailwind-diff.mjs "$tw/classes.txt" "$tw/app.css" "$tw/node_modules/tailwindcss" > "$tw/diff.txt"
+          diff -u scripts/tailwind-diff.expected "$tw/diff.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: chrome-diff
+          path: ${{ runner.temp }}/chrome-diff/*/report.json
+          if-no-files-found: ignore
+
+  # The goals of AGENTS.md on a release build of the react example. The window must show, so it needs the session of
+  # the runner. The numbers are kept as artifacts to see a trend.
+  perf:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: 1.100.0 # rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/native
+      - run: cargo build --release --locked -p omapp-cli -p omapp-runtime
+      - run: |
+          npm ci --prefix examples/react --no-audit --no-fund
+          target/release/omapp build examples/react
+      # A runner is slower than the machine that the goals are for, so a miss does not fail the job.
+      - continue-on-error: true
+        run: |
+          mkdir -p perf
+          node scripts/perf-check.mjs examples/react/dist/React.app/Contents/MacOS/react | tee "perf/$(date -u +%Y-%m-%d)-${GITHUB_SHA::8}.txt"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf
+          path: perf/*.txt
+          if-no-files-found: error
