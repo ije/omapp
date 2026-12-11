@@ -2751,7 +2751,7 @@ impl renderer::Hooks for InlineText {
                 .map(|clip| clip.trim())
               {
                 Some("padding-box") => Some(inline.borders),
-                Some("content-box") => Some(inline.edges),
+                Some("content-box") => Some(inline.edges.map(|edge| edge.at(*share_base))),
                 _ => None,
               }
             }
