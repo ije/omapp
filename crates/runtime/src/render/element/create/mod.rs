@@ -1391,7 +1391,10 @@ pub(super) fn create(
           || prop == Prop::HEIGHT && css::value::content_size(v)
       })
     });
-    let percent = style.get(Prop::WIDTH).is_some_and(|v| v.ends_with('%'));
+    // A share of the containing block, or a `calc-size()` of the content, takes the natural width as content.
+    let natural = style
+      .get(Prop::WIDTH)
+      .is_some_and(|v| v.ends_with('%') || v.starts_with("calc-size("));
     // Layout adds the padding and borders to the width of a content box.
     let inner = match el.style_ref().content_box {
       true => chrome,
@@ -1404,7 +1407,7 @@ pub(super) fn create(
       &units,
       text,
       pixel_ratio,
-      auto[0] || percent,
+      auto[0] || natural,
       None,
     );
     if auto[0] {
@@ -1428,10 +1431,14 @@ pub(super) fn create(
       {
         el = el.min_w(px(min - inner[0]));
       }
-    } else if percent {
+    } else if natural {
+      let least = match style.get(Prop::WIDTH).is_some_and(|v| v.ends_with('%')) {
+        true => 0.,
+        false => width,
+      };
       el = el.child(crate::render::paint::field::natural_width(
         px(width),
-        px(0.),
+        px(least),
       ));
     }
     // Like Chrome, a textarea in a flex line has the baseline of its first line.

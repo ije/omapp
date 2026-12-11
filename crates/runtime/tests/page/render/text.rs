@@ -334,6 +334,32 @@ fn normal_line_heights_round_in_css_pixels_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn calc_size_widths_of_fields_take_their_natural_width_like_chrome() {
+  let (text, rects) = picture_rects(
+    "fields.html",
+    "<body style='margin:0'><style>input,textarea{font:16px Helvetica}</style><div class=w style='width:400px'>\
+     <input id=a><br><input id=b style='width:calc-size(auto, size*2)'><br>\
+     <input id=c style='width:calc-size(auto, size + 10px)'><br>\
+     <input id=d style='width:calc-size(min-content, size + 10px);box-sizing:border-box'><br>\
+     <textarea id=e style='width:calc-size(auto, size + 10px)'></textarea></div>",
+  );
+  for (id, width) in [
+    ("a", "186"),
+    ("b", "364"),
+    ("c", "196"),
+    ("d", "196"),
+    ("e", "210"),
+  ] {
+    assert_eq!(
+      rects[id].split(',').nth(2),
+      Some(width),
+      "{id}, as in Chrome: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_fields_and_ranges_size_and_draw_like_chrome() {
   run_hidden(
     r#"
