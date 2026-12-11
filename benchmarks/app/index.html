@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bench</title>
+  <link rel="stylesheet" href="./app.css">
+</head>
+<body>
+  <div id="app">
+    <nav id="groups" class="side"></nav>
+    <main>
+      <div class="bar">
+        <input id="filter" class="field" placeholder="Filter tests">
+        <button id="run-group" class="btn primary">Run group</button>
+        <button id="run-all" class="btn">Run all</button>
+        <button id="quick" class="btn">Quick</button>
+        <span id="status" class="status"></span>
+      </div>
+      <h2 id="title"></h2>
+      <div id="table" class="table">
+        <div class="tr head">
+          <span>#</span><span>Test</span><span></span><span>Script</span><span>Wait</span><span>Frame</span><span>p50</span><span>p95</span><span>Max</span><span>Long</span>
+        </div>
+        <div id="items"></div>
+      </div>
+      <p class="legend">Times in ms. Script: the change or the event handlers. Wait: until the frame starts. Frame: style, layout and paint. p50, p95 and Max: script + frame of a frame, or the latency of an action. Long: frames over 1.5 refresh intervals, or actions over 50 ms.</p>
+    </main>
+    <aside class="pane">
+      <h2 id="test-name">Stage</h2>
+      <p id="test-note" class="note">Click a test to run it here.</p>
+      <div id="stage" class="stage"></div>
+    </aside>
+  </div>
+  <script type="module" src="./page.ts"></script>
+</body>
+</html>

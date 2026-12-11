@@ -1,0 +1,11 @@
+{
+  "name": "bench",
+  "productName": "Bench",
+  "private": true,
+  "type": "module",
+  "main": "main.ts",
+  "scripts": {
+    "dev": "omapp run --watch",
+    "build": "omapp build"
+  }
+}
