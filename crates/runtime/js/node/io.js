@@ -1,4 +1,4 @@
-globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buffer, typeError, rangeError, stream, EventEmitter, StringDecoder, webcrypto, inspect, codec }) => {
+globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buffer, typeError, rangeError, stream, EventEmitter, StringDecoder, webcrypto, cryptoKey, inspect, codec }) => {
   // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so own byte arrays pass as they are.
   // Kept values stay fixed views: a length-tracking view would follow later resizes. Empty ones may be detached.
   const input = (value, encoding, kept) => typeof value === 'string' ? Buffer.from(value, encoding) : ArrayBuffer.isView(value) ? (!kept && value instanceof Uint8Array && value.length && (Object.getPrototypeOf(value) === Buffer.prototype || Object.getPrototypeOf(value) === Uint8Array.prototype) ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) : value instanceof ArrayBuffer ? new Uint8Array(value) : (() => { throw Object.assign(new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView'), { code: 'ERR_INVALID_ARG_TYPE' }); })();
@@ -388,42 +388,57 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const pad = (value, size) => value.length < size ? Buffer.concat([Buffer.alloc(size - value.length), value]) : value;
   const int = value => { value = trim(value); return tlv(2, ...(value[0] > 127 ? [Buffer.of(0)] : []), value); };
   const oid = hex => tlv(6, Buffer.from(hex, 'hex'));
-  const kinds = { rsa: '2a864886f70d010101', ec: '2a8648ce3d0201', ed25519: '2b6570' }, curves = { 'P-256': ['2a8648ce3d030107', 'prime256v1', 32], 'P-384': ['2b81040022', 'secp384r1', 48] };
+  const kinds = { rsa: '2a864886f70d010101', 'rsa-pss': '2a864886f70d01010a', ec: '2a8648ce3d0201', ed25519: '2b6570', x25519: '2b656e' }, curves = { 'P-256': ['2a8648ce3d030107', 'prime256v1', 32], 'P-384': ['2b81040022', 'secp384r1', 48], 'P-521': ['2b81040023', 'secp521r1', 66] };
+  const hashIds = { sha1: '2b0e03021a', sha224: '608648016503040204', sha256: '608648016503040201', sha384: '608648016503040202', sha512: '608648016503040203' }, mgf1Id = '2a864886f70d010108';
+  const kindOf = id => Object.keys(kinds).find(kind => kinds[kind] === id) ?? unsupported();
   const curveOf = name => Object.keys(curves).find(curve => curve === name || curves[curve][1] === name || curves[curve][0] === name || (curve === 'P-256' && name === 'secp256r1'));
   const point = data => { const size = curves[data.curve]?.[2]; if (!size || data.x.length !== 1 + 2 * size || data.x[0] !== 4 || (data.d && data.d.length !== size)) unsupported(); return data; };
-  const rsaKey = (bytes, type) => { const [n, e, d, p, q, dp, dq, qi] = items(der(bytes)[1]).slice(type === 'private' ? 1 : 0).map(([, value]) => trim(value)); if (!e || (type === 'private' && !qi)) unsupported(); return type === 'private' ? { type, kind: 'rsa', n, e, d, p, q, dp, dq, qi } : { type, kind: 'rsa', n, e }; };
-  // ring cannot derive an EC public key, so private EC keys must carry it, as OpenSSL writes them.
+  const rsaKey = (bytes, type, kind = 'rsa', pss) => { const [n, e, d, p, q, dp, dq, qi] = items(der(bytes)[1]).slice(type === 'private' ? 1 : 0).map(([, value]) => trim(value)); if (!e || (type === 'private' && !qi)) unsupported(); return { type, kind, n, e, ...(type === 'private' ? { d, p, q, dp, dq, qi } : {}), ...(pss ? { pss } : {}) }; };
+  // The RSASSA-PSS-params of RFC 4055, with its defaults: SHA-1, MGF1 with SHA-1 and a 20-byte salt.
+  const pssOf = parameter => {
+    if (!parameter) return;
+    const pss = { hash: 'sha1', mgf1: 'sha1', salt: 20 }, hash = value => { const id = items(value)[0][1].toString('hex'); return Object.keys(hashIds).find(name => hashIds[name] === id) ?? unsupported(); };
+    for (const [tag, value] of items(parameter[1])) {
+      const [[, inner]] = items(value);
+      if (tag === 0xa0) pss.hash = hash(inner);
+      else if (tag === 0xa1) { const [[, id], [, params]] = items(inner); if (id.toString('hex') !== mgf1Id) unsupported(); pss.mgf1 = hash(params); }
+      else if (tag === 0xa2) pss.salt = inner.reduce((sum, byte) => sum * 256 + byte, 0);
+    }
+    return pss;
+  };
+  const pssParams = ({ hash, mgf1, salt }) => tlv(0x30, ...(hash !== 'sha1' ? [tlv(0xa0, tlv(0x30, oid(hashIds[hash]), Buffer.of(5, 0)))] : []), ...(mgf1 !== 'sha1' ? [tlv(0xa1, tlv(0x30, oid(mgf1Id), tlv(0x30, oid(hashIds[mgf1]), Buffer.of(5, 0))))] : []), ...(salt !== 20 ? [tlv(0xa2, int(Buffer.of(salt >> 24, salt >> 16, salt >> 8, salt)))] : []));
   const ecKey = (bytes, curve) => {
     const list = items(der(bytes)[1]), params = list.find(([tag]) => tag === 0xa0), x = list.find(([tag]) => tag === 0xa1);
     if (params) curve = curveOf(der(params[1])[1].toString('hex'));
-    if (!x) fail('ERR_OSSL_UNSUPPORTED', 'EC private keys without a public key are not supported');
-    return point({ type: 'private', kind: 'ec', curve, x: der(x[1])[1].subarray(1), d: pad(list[1][1], curves[curve]?.[2]) });
+    const d = pad(list[1][1], curves[curve]?.[2]);
+    return point({ type: 'private', kind: 'ec', curve, x: x ? der(x[1])[1].subarray(1) : output(call('web.crypto.generate', curve, d).public), d });
   };
   const spki = bytes => {
-    const [[, algorithm], [, bits]] = items(der(bytes)[1]), [[, id], parameter] = items(algorithm), x = bits.subarray(1), kind = id.toString('hex');
-    if (kind === kinds.rsa) return rsaKey(x, 'public');
-    if (kind === kinds.ec) return point({ type: 'public', kind: 'ec', curve: curveOf(parameter?.[1].toString('hex')), x });
-    return kind === kinds.ed25519 && x.length === 32 ? { type: 'public', kind: 'ed25519', x } : unsupported();
+    const [[, algorithm], [, bits]] = items(der(bytes)[1]), [[, id], parameter] = items(algorithm), x = bits.subarray(1), kind = kindOf(id.toString('hex'));
+    if (kind.startsWith('rsa')) return rsaKey(x, 'public', kind, kind === 'rsa-pss' ? pssOf(parameter) : undefined);
+    if (kind === 'ec') { const curve = curveOf(parameter?.[1].toString('hex')); return point({ type: 'public', kind, curve, x: x[0] === 2 || x[0] === 3 ? output(call('web.crypto.point', curve, x)) : x }); }
+    return x.length === 32 ? { type: 'public', kind, x } : unsupported();
   };
   const pkcs8 = bytes => {
-    const [, [, algorithm], [, key], ...rest] = items(der(bytes)[1]), [[, id], parameter] = items(algorithm), kind = id.toString('hex');
-    if (kind === kinds.rsa) return rsaKey(key, 'private');
-    if (kind === kinds.ec) return ecKey(key, curveOf(parameter?.[1].toString('hex')));
-    if (kind !== kinds.ed25519) unsupported();
+    const [, [, algorithm], [, key], ...rest] = items(der(bytes)[1]), [[, id], parameter] = items(algorithm), kind = kindOf(id.toString('hex'));
+    if (kind.startsWith('rsa')) return rsaKey(key, 'private', kind, kind === 'rsa-pss' ? pssOf(parameter) : undefined);
+    if (kind === 'ec') return ecKey(key, curveOf(parameter?.[1].toString('hex')));
     const d = der(key)[1], x = rest.find(([tag]) => tag === 0x81)?.[1].subarray(1);
-    return { type: 'private', kind: 'ed25519', d, x: x ?? output(call('web.crypto.generate', 'ed25519', d).public) };
+    if (d.length !== 32) unsupported();
+    return { type: 'private', kind, d, x: x ?? output(call('web.crypto.generate', kind, d).public) };
   };
-  const algorithmId = data => tlv(0x30, oid(kinds[data.kind]), ...(data.kind === 'rsa' ? [Buffer.of(5, 0)] : data.kind === 'ec' ? [oid(curves[data.curve][0])] : []));
+  const algorithmId = data => tlv(0x30, oid(kinds[data.kind]), ...(data.kind === 'rsa' ? [Buffer.of(5, 0)] : data.kind === 'ec' ? [oid(curves[data.curve][0])] : data.pss ? [pssParams(data.pss)] : []));
   const rsaDer = (data, type) => tlv(0x30, ...(type === 'private' ? [Buffer.of(0), data.n, data.e, data.d, data.p, data.q, data.dp, data.dq, data.qi] : [data.n, data.e]).map(int));
   const sec1 = (data, named) => tlv(0x30, int(Buffer.of(1)), tlv(4, data.d), ...(named ? [tlv(0xa0, oid(curves[data.curve][0]))] : []), tlv(0xa1, tlv(3, Buffer.of(0), data.x)));
   const encode = (data, type) => type === 'pkcs1' ? rsaDer(data, data.type) : type === 'sec1' ? sec1(data, true)
-    : type === 'spki' ? tlv(0x30, algorithmId(data), tlv(3, Buffer.of(0), data.kind === 'rsa' ? rsaDer(data, 'public') : data.x))
-    : tlv(0x30, int(Buffer.of(0)), algorithmId(data), tlv(4, data.kind === 'rsa' ? rsaDer(data, 'private') : data.kind === 'ec' ? sec1(data, false) : tlv(4, data.d)));
+    : type === 'spki' ? tlv(0x30, algorithmId(data), tlv(3, Buffer.of(0), data.kind.startsWith('rsa') ? rsaDer(data, 'public') : data.x))
+    : tlv(0x30, int(Buffer.of(0)), algorithmId(data), tlv(4, data.kind.startsWith('rsa') ? rsaDer(data, 'private') : data.kind === 'ec' ? sec1(data, false) : tlv(4, data.d)));
   const jwk = data => {
     const field = value => Buffer.from(value).toString('base64url'), d = data.d ? { d: field(data.d) } : {};
     if (data.type === 'secret') return { kty: 'oct', k: field(data.key) };
     if (data.kind === 'ec') { const size = curves[data.curve][2]; return { kty: 'EC', x: field(data.x.subarray(1, 1 + size)), y: field(data.x.subarray(1 + size)), crv: data.curve, ...d }; }
-    if (data.kind === 'ed25519') return { crv: 'Ed25519', ...d, x: field(data.x), kty: 'OKP' };
+    if (data.kind === 'ed25519' || data.kind === 'x25519') return { crv: data.kind === 'ed25519' ? 'Ed25519' : 'X25519', ...d, x: field(data.x), kty: 'OKP' };
+    if (data.kind !== 'rsa') fail('ERR_CRYPTO_JWK_UNSUPPORTED_KEY_TYPE', 'Unsupported JWK Key Type.');
     return Object.fromEntries([['kty', 'RSA'], ...['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].filter(name => data[name]).map(name => [name, field(data[name])])]);
   };
   const fromJwk = value => {
@@ -432,12 +447,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (kty === 'oct') return { type: 'secret', key: field('k') };
     if (kty === 'RSA') return type === 'private' ? { type, kind: 'rsa', ...Object.fromEntries(['n', 'e', 'd', 'p', 'q', 'dp', 'dq', 'qi'].map(name => [name, trim(field(name))])) } : { type, kind: 'rsa', n: trim(field('n')), e: trim(field('e')) };
     if (kty === 'EC' && size) return point({ type, kind: 'ec', curve: value.crv, x: Buffer.concat([Buffer.of(4), pad(field('x'), size), pad(field('y'), size)]), ...(type === 'private' ? { d: pad(field('d'), size) } : {}) });
-    if (kty === 'OKP' && value.crv === 'Ed25519') { const x = field('x'); if (x.length !== 32 || (type === 'private' && field('d').length !== 32)) fail('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK OKP key', TypeError); return type === 'private' ? { type, kind: 'ed25519', x, d: field('d') } : { type, kind: 'ed25519', x }; }
+    if (kty === 'OKP' && (value.crv === 'Ed25519' || value.crv === 'X25519')) { const x = field('x'), kind = value.crv.toLowerCase(); if (x.length !== 32 || (type === 'private' && field('d').length !== 32)) fail('ERR_CRYPTO_INVALID_JWK', 'Invalid JWK OKP key', TypeError); return type === 'private' ? { type, kind, x, d: field('d') } : { type, kind, x }; }
     fail('ERR_CRYPTO_INVALID_JWK', kty === 'EC' || kty === 'OKP' ? 'Unsupported JWK curve' : 'Invalid JWK key type', TypeError);
   };
   const publicOf = ({ d, p, q, dp, dq, qi, ...data }) => ({ ...data, type: 'public' });
   const keys = new WeakMap(), token = Symbol();
   class KeyObject {
+    static from(key) {
+      const data = cryptoKey(key) ?? fail('ERR_INVALID_ARG_TYPE', `The "key" argument must be an instance of CryptoKey. Received ${inspect(key)}`, TypeError), { name, namedCurve } = data.algorithm;
+      const d = data.private && Buffer.from(data.private), x = data.public && Buffer.from(data.public);
+      return wrap(data.type === 'secret' ? { type: 'secret', key: d } : name.startsWith('RSA') ? rsaKey(d ?? x, data.type) : namedCurve ? { type: data.type, kind: 'ec', curve: namedCurve, x, ...(d ? { d } : {}) } : { type: data.type, kind: name.toLowerCase(), x, ...(d ? { d } : {}) });
+    }
     constructor(type, data) { if (type !== token) fail('ERR_INVALID_ARG_VALUE', `The argument 'type' is invalid. Received ${typeof type === 'string' ? `'${type}'` : type}`, TypeError); keys.set(this, data); }
     get type() { return keys.get(this).type; }
     get asymmetricKeyType() { return keys.get(this).kind; }
@@ -445,7 +465,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     get asymmetricKeyDetails() {
       const data = keys.get(this);
       if (data.kind === 'ec') return { namedCurve: curves[data.curve][1] };
-      if (data.kind === 'rsa') return { modulusLength: data.n.length * 8 - Math.clz32(data.n[0]) + 24, publicExponent: BigInt('0x' + data.e.toString('hex')) };
+      if (data.kind.startsWith('rsa')) return { modulusLength: data.n.length * 8 - Math.clz32(data.n[0]) + 24, publicExponent: BigInt('0x' + data.e.toString('hex')), ...(data.pss ? { hashAlgorithm: data.pss.hash, mgf1HashAlgorithm: data.pss.mgf1, saltLength: data.pss.salt } : {}) };
       return data.kind && {};
     }
     equals(other) {
@@ -502,15 +522,30 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const verify = signed !== undefined, opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) ? key : {}, value = load(key, verify ? 'public' : 'private');
     const name = algorithm == null ? 'sha256' : String(algorithm).toLowerCase().replace(/^(?:rsa-|ecdsa-with-)/, '').replace('-', ''), [hash, size] = signing[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${algorithm}`, TypeError);
     let kind = value.kind, saltLength = null;
-    if (kind === 'ec') kind = opts.dsaEncoding === 'ieee-p1363' ? 'ECDSA' : 'ec';
+    if (kind === 'ec') {
+      // The EC crates sign and verify the r and s of IEEE P1363. A DER signature is changed here.
+      const size = curves[value.curve][2], der1363 = opts.dsaEncoding !== 'ieee-p1363';
+      let raw = verify ? input(signed) : null;
+      if (verify && der1363) { try { const [[, r], [, s]] = items(der(raw)[1]); raw = r.length <= size + 1 && s.length <= size + 1 ? Buffer.concat([pad(trim(r), size), pad(trim(s), size)]) : null; } catch { raw = null; } }
+      if (verify && raw?.length !== 2 * size) return false;
+      const result = call('web.crypto.' + (verify ? 'verify' : 'sign'), 'ECDSA', verify ? new Uint8Array(0) : value.d, value.x, input(data, 'utf8'), raw ?? new Uint8Array(0), hash, value.curve);
+      if (verify) return result;
+      const bytes = output(result);
+      return der1363 ? tlv(0x30, int(bytes.subarray(0, size)), int(bytes.subarray(size))) : bytes;
+    }
     // `saltLength` -1 is the digest length, and -2 the longest salt for a signature and any salt for a verification.
-    else if (kind === 'rsa' && opts.padding === 6) {
-      kind = 'rsa-pss';
-      const salt = opts.saltLength ?? -2;
+    // An rsa-pss key signs only with PSS, with the digest and the shortest salt of its parameters.
+    else if (kind === 'rsa-pss' || (kind === 'rsa' && opts.padding === 6)) {
+      const pss = value.pss, salt = opts.saltLength ?? (kind === 'rsa-pss' && !verify ? pss?.salt ?? -1 : -2);
+      if (pss && pss.hash !== name) fail('ERR_OSSL_DIGEST_NOT_ALLOWED', 'error:1C8000AE:Provider routines::digest not allowed');
+      if (pss && pss.mgf1 !== name) fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA-PSS with an MGF1 digest that is not the message digest is not supported');
       if (!Number.isInteger(salt) || salt < -2) fail('ERR_INVALID_ARG_VALUE', `The property 'options.saltLength' is invalid. Received ${inspect(opts.saltLength)}`, TypeError);
+      if (pss && salt >= 0 && salt < pss.salt) fail('ERR_OSSL_PSS_SALTLEN_TOO_SMALL', 'error:1C8000AC:Provider routines::pss saltlen too small');
+      kind = 'rsa-pss';
       saltLength = salt === -1 ? size : salt >= 0 ? salt : verify ? 'auto' : Math.ceil((value.n.length * 8 - Math.clz32(value.n[0]) + 23) / 8) - size - 2;
     }
     else if (kind === 'rsa' && opts.padding !== undefined && opts.padding !== 1) fail('ERR_INVALID_ARG_VALUE', `The property 'options.padding' is invalid. Received ${inspect(opts.padding)}`, TypeError);
+    else if (kind === 'x25519') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
     const empty = new Uint8Array(0), bytes = input(data, 'utf8');
     const args = [kind, verify ? empty : kind.startsWith('rsa') ? rsaDer(value, 'private') : value.d, kind.startsWith('rsa') ? (verify ? rsaDer(value, 'public') : empty) : value.x, bytes, verify ? input(signed) : empty, hash, saltLength];
     return verify ? call('web.crypto.verify', ...args) : output(call('web.crypto.sign', ...args));
@@ -542,18 +577,67 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const later = (callback, run) => { let result, failure = null; try { result = run(); } catch (error) { failure = error; } queueMicrotask(() => failure ? callback(failure) : callback(null, ...(Array.isArray(result) ? result : [result]))); };
   const generateKeyPairSync = (type, o = {}) => {
     let data;
-    if (type === 'ec' || type === 'ed25519') {
-      const curve = type === 'ec' ? curveOf(o.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError) : 'ed25519', { private: d, public: x } = call('web.crypto.generate', curve);
+    if (type === 'ec' || type === 'ed25519' || type === 'x25519') {
+      const curve = type === 'ec' ? curveOf(o.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError) : type, { private: d, public: x } = call('web.crypto.generate', curve);
       data = { type: 'private', kind: type, ...(type === 'ec' ? { curve } : {}), d: output(d), x: output(x) };
-    } else if (type === 'rsa') {
+    } else if (type === 'rsa' || type === 'rsa-pss') {
       const { modulusLength, publicExponent = 0x10001 } = o;
       if (!Number.isInteger(modulusLength) || modulusLength < 1024) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
       const [n, e, d, p, q, dp, dq, qi] = call('web.crypto.generate', 'rsa', modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')).map(output);
-      data = { type: 'private', kind: 'rsa', n, e, d, p, q, dp, dq, qi };
-    } else if (type === 'rsa-pss') fail('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM', 'RSA-PSS key generation is not supported. Generate an rsa key and sign with RSA_PKCS1_PSS_PADDING');
-    else fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
+      data = { type: 'private', kind: type, n, e, d, p, q, dp, dq, qi };
+      const { hashAlgorithm, mgf1HashAlgorithm, saltLength } = o, hash = hashAlgorithm ?? 'sha1';
+      if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) {
+        for (const [key, value] of [['hashAlgorithm', hash], ['mgf1HashAlgorithm', mgf1HashAlgorithm ?? hash]]) if (!hashIds[value]) fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid ${key === 'hashAlgorithm' ? '' : 'MGF1 '}digest: ${value}`, TypeError);
+        data.pss = { hash, mgf1: mgf1HashAlgorithm ?? hash, salt: saltLength ?? signing[hash]?.[1] ?? 28 };
+      }
+    } else fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
     const privateKey = wrap(data), publicKey = wrap(publicOf(data));
     return { publicKey: o.publicKeyEncoding ? publicKey.export(o.publicKeyEncoding) : publicKey, privateKey: o.privateKeyEncoding ? privateKey.export(o.privateKeyEncoding) : privateKey };
+  };
+  const ecdhCurve = name => { if (typeof name !== 'string') fail('ERR_INVALID_ARG_TYPE', `The "curve" argument must be of type string. Received ${inspect(name)}`, TypeError); return curveOf(name) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError); };
+  const pointOut = (x, format, size) => format === undefined || format === null || format === 'uncompressed' ? x : format === 'compressed' ? Buffer.concat([Buffer.of(2 | x[2 * size] & 1), x.subarray(1, 1 + size)]) : format === 'hybrid' ? Buffer.concat([Buffer.of(6 | x[2 * size] & 1), x.subarray(1)]) : fail('ERR_CRYPTO_ECDH_INVALID_FORMAT', `Invalid ECDH format: ${format}`, TypeError);
+  const pointIn = (curve, key, encoding) => {
+    const bytes = Buffer.from(input(key, encoding)), hybrid = bytes[0] === 6 || bytes[0] === 7;
+    try {
+      const x = output(call('web.crypto.point', curve, hybrid ? Buffer.concat([Buffer.of(4), bytes.subarray(1)]) : bytes));
+      if (!hybrid || (bytes[0] & 1) === (x[x.length - 1] & 1)) return x;
+    } catch {}
+    fail('ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY', 'Public key is not valid for specified curve');
+  };
+  class ECDH {
+    #curve; #d = null; #x = null;
+    constructor(curve) { this.#curve = ecdhCurve(curve); }
+    static convertKey(key, curve, inputEncoding, outputEncoding, format) { curve = ecdhCurve(curve); return encoded(pointOut(pointIn(curve, key, inputEncoding), format, curves[curve][2]), outputEncoding); }
+    generateKeys(encoding, format) { const pair = call('web.crypto.generate', this.#curve); this.#d = output(pair.private); this.#x = output(pair.public); return this.getPublicKey(encoding, format); }
+    computeSecret(key, inputEncoding, outputEncoding) {
+      if (!this.#d) fail('ERR_CRYPTO_INVALID_STATE', 'Invalid state for operation computeSecret');
+      return encoded(output(call('web.crypto.ecdh', this.#curve, this.#d, pointIn(this.#curve, key, inputEncoding))), outputEncoding);
+    }
+    getPrivateKey(encoding) { return encoded(Buffer.from(trim(this.#d ?? fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH private key'))), encoding); }
+    getPublicKey(encoding, format) { return encoded(pointOut(this.#x ?? fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to get ECDH public key'), format, curves[this.#curve][2]), encoding); }
+    setPrivateKey(key, encoding) {
+      const d = Buffer.from(input(key, encoding)), size = curves[this.#curve][2];
+      try { if (d.length > size) throw 0; this.#x = output(call('web.crypto.generate', this.#curve, pad(d, size)).public); } catch { fail('ERR_CRYPTO_INVALID_KEYTYPE', 'Private key is not valid for specified curve.'); }
+      this.#d = pad(d, size);
+      return this;
+    }
+    setPublicKey(key, encoding) { this.#x = pointIn(this.#curve, key, encoding); return this; }
+  }
+  const diffieHellman = o => {
+    const a = load(o?.privateKey, 'private'), b = load(o?.publicKey, 'public');
+    if (a.kind !== b.kind || a.curve !== b.curve || (a.kind !== 'ec' && a.kind !== 'x25519')) fail('ERR_CRYPTO_INCOMPATIBLE_KEY', `Incompatible key types for Diffie-Hellman: ${a.kind} and ${b.kind}`);
+    try { return output(call('web.crypto.ecdh', a.curve ?? 'X25519', a.d, b.x)); } catch { fail('ERR_CRYPTO_OPERATION_FAILED', 'Failed to derive the shared secret'); }
+  };
+  // RSA encryption with OAEP (the default) or PKCS #1 v1.5.
+  const rsaCipher = decrypt => (key, data) => {
+    const opts = key !== null && typeof key === 'object' && !ArrayBuffer.isView(key) && !(key instanceof KeyObject) ? key : {}, value = load(key, decrypt ? 'private' : 'public');
+    if (value.kind !== 'rsa') fail('ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE', 'error:03000096:digital envelope routines::operation not supported for this keytype');
+    const padding = opts.padding ?? 4, hashName = String(opts.oaepHash ?? 'sha1').toLowerCase().replace('-', ''), bytes = input(data), size = Math.ceil((value.n.length * 8 - Math.clz32(value.n[0]) + 24) / 8);
+    if (padding !== 1 && padding !== 4) fail('ERR_OSSL_RSA_UNKNOWN_PADDING_TYPE', 'error:1C8000A5:Provider routines::illegal or unsupported padding mode');
+    const hash = padding === 4 ? signing[hashName] ?? fail('ERR_OSSL_EVP_INVALID_DIGEST', 'Invalid digest used') : null;
+    if (!decrypt && bytes.length > size - (hash ? 2 * hash[1] + 2 : 11)) fail('ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE', 'error:0200006E:rsa routines::data too large for key size');
+    try { return output(call('web.crypto.oaep', decrypt, rsaDer(value, decrypt ? 'private' : 'public'), bytes, hash?.[0] ?? null, opts.oaepLabel ? input(opts.oaepLabel) : new Uint8Array(0))); }
+    catch { fail(decrypt && hash ? 'ERR_OSSL_RSA_OAEP_DECODING_ERROR' : 'ERR_OSSL_RSA_OPERATION_FAILED', decrypt && hash ? 'error:02000079:rsa routines::oaep decoding error' : 'RSA operation failed'); }
   };
   const generateKeySync = (type, o) => {
     const length = o?.length;
@@ -588,8 +672,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     getHashes: () => [...hashes],
     getCiphers: () => ['aes-128-cbc', 'aes-128-ctr', 'aes-128-gcm', 'aes-192-cbc', 'aes-192-ctr', 'aes-256-cbc', 'aes-256-ctr', 'aes-256-gcm', 'aes128', 'aes192', 'aes256', 'chacha20-poly1305'],
     getFips: () => 0,
-    getCurves: () => ['prime256v1', 'secp384r1'],
-    KeyObject, Sign, Verify,
+    getCurves: () => ['prime256v1', 'secp384r1', 'secp521r1'],
+    KeyObject, Sign, Verify, ECDH,
+    createECDH: curve => new ECDH(curve),
+    diffieHellman: (o, callback) => callback ? later(callback, () => diffieHellman(o)) : diffieHellman(o),
+    publicEncrypt: rsaCipher(false), privateDecrypt: rsaCipher(true),
     createSecretKey: (value, encoding) => wrap({ type: 'secret', key: secret(value, encoding) }),
     createPublicKey: value => wrap(load(value, 'public')),
     createPrivateKey: value => wrap(load(value, 'private')),

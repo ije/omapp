@@ -654,9 +654,19 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       let key = c::PublicKey::from_sec1_bytes(&bytes(&args[1])?).map_err(|_| anyhow::anyhow!("Invalid EC public key"))?;
       Ok(write(key.to_sec1_bytes().to_vec()))
     }),
+    // RSA-OAEP with the hash in `args[3]`, or PKCS #1 v1.5 when it is null.
     "oaep" => {
       let (data, label) = (bytes(&args[2])?, bytes(&args[4])?);
       let (public, private) = rsa_key(&bytes(&args[1])?, args[0] == true)?;
+      if args[3].is_null() {
+        let result = match private {
+          Some(key) => key.decrypt_blinded(&mut Random, rsa::Pkcs1v15Encrypt, &data),
+          None => public.encrypt(&mut Random, rsa::Pkcs1v15Encrypt, &data),
+        };
+        return Ok(write(
+          result.map_err(|_| anyhow::anyhow!("RSA PKCS #1 v1.5 failed"))?,
+        ));
+      }
       let result = hash!(args[3].as_str().unwrap_or(""), H => {
         let padding = rsa::Oaep::<H>::new_with_label(label);
         match private {

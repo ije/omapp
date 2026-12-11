@@ -1782,7 +1782,7 @@ fn node_zlib_streams_crypto_digests_and_os_priority() {
         assert.strictEqual(crypto.createHmac('md5','key').update('data').digest('hex'),'9d5c73ef85594d34ec4438b7c97e51d8');
         assert.deepStrictEqual(hashes.map(name=>crypto.pbkdf2Sync('pw','salt',3,40,name).toString('hex').slice(0,24)),['d684741fdc128b5679ae66b7','b095208e7496b1a485a5dbe9','26ada39be31f195500c2ef78','3c671234e386cb307220d70e','b9a2cf5af8187f5db8f65515','6a7be24f5b46c5c3769d73a6']);
         assert.strictEqual((await __omapp.util.promisify(crypto.pbkdf2)('pw','salt',1,16,'md5')).toString('hex'),'9887054ca80d1507d8b6e84a29476d04');
-        assert.strictEqual(crypto.constants.RSA_PKCS1_PADDING,1);assert.deepStrictEqual(crypto.getCurves(),['prime256v1','secp384r1']);
+        assert.strictEqual(crypto.constants.RSA_PKCS1_PADDING,1);assert.deepStrictEqual(crypto.getCurves(),['prime256v1','secp384r1','secp521r1']);
         assert.throws(()=>crypto.timingSafeEqual(Buffer.from('a'),Buffer.from('ab')),{code:'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH'});
         if(process.platform!=='win32'){
             const priority=os.getPriority();assert.strictEqual(os.getPriority(process.pid),priority);os.setPriority(priority);
@@ -2120,6 +2120,11 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         assert.ok(crypto.verify('sha512',msg,{key:rsa,padding},crypto.sign('sha512',msg,{key:rsa,padding,saltLength:64})));
         assert.ok(!crypto.verify('sha256',msg,rsaPublic,Buffer.alloc(256)));
         const salted=crypto.sign('sha256',msg,{key:rsa,padding,saltLength:10});assert.ok(crypto.verify('sha256',msg,{key:rsa,padding,saltLength:10},salted)&&crypto.verify('sha256',msg,{key:rsa,padding},salted)&&!crypto.verify('sha256',msg,{key:rsa,padding,saltLength:11},salted)&&crypto.verify('sha256',msg,{key:rsa,padding},crypto.sign('sha256',msg,{key:rsa,padding})));
+        assert.strictEqual(crypto.privateDecrypt({key:rsa,oaepHash:'sha256',oaepLabel:Buffer.from('label')},Buffer.from('I6TWWc0Tht/UiEYrtR9jJ5GpFkA3GMqtMICnsTLo827/9Abftb81Qd2OtF6DEcG9dg95aTl55aFjhX0QN8NA3DU7YZ31ff59TRThP1m52DL/qvylB7RdyTkgukAj2/xmwErlJangnFSH6y4d9i12B44d5Pfj+oQGoBfA/SZ+Gd0RL2yAKW+mEqCqe2jxJA8MfLSKN/Z2PhNW6v0SSuhjSMR3gs9wvQp6325vnhE6TRXhxEERSdYz7k77WRUR8FUkt7UNjWsjIaO4Z8XOBgTI9mvMRQBvbJB/sbN/hCuGnqEZIuzrWM04LAMIeQjkPPz+cXnnBgWPC58lTwsDR9qqiQ==','base64')).toString(),'hello h2o');
+        assert.strictEqual(crypto.privateDecrypt({key:rsa,padding:crypto.constants.RSA_PKCS1_PADDING},Buffer.from('GsgFag0hwMHEoBe6KrP8Kyk4VkkaboYOZ8bBhNqB3PUSGAx6ZHGnznT8edmrHoLsTpwtadZ+dbkblDMTXlWG2pX2MDjz2i3yYqBn3gOkoKjrDMjqsBmwj2dH7or25XiiREWZ6KDz0OrlTWyuF9LNMnHqkiq/7z4JnCNA/YSzkwhYYyyuqSK6gIE3EpGavQXs7BhikTncW990DR6Z45Rz4raDW6QAt+NPQHNwR64Ytn37PUaDFBjFFYVkTchrmBQT1KJl8LXR8rzF/C8lLL98HVxtsZym2ya0oaQD9iTqGlrkBSs0S+IxUJmJcDoNmfIZ1WMvGCowWinWWppEKAac0Q==','base64')).toString(),'hello h2o');
+        assert.strictEqual(crypto.privateDecrypt(rsa,crypto.publicEncrypt(rsaPublic,msg)).toString(),'hello h2o');
+        assert.throws(()=>crypto.privateDecrypt(rsa,Buffer.alloc(256,1)),{code:'ERR_OSSL_RSA_OAEP_DECODING_ERROR'});
+        assert.throws(()=>crypto.publicEncrypt(rsaPublic,Buffer.alloc(215)),{code:'ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE'});
         const ec=crypto.createPrivateKey('-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIIG+s5J1c36/gJS8B3T4WZgsm/mVPw9h0Imbgyj/1GpzoAoGCCqGSM49\nAwEHoUQDQgAElI3PLMevVdcqqsX4mEbJnHxcvDwuu6/D/LilFYQZ8ezzk1D9eER9\nkZBPBpBv/kAEJEuuNxYJ1eDm9HcFChC1mw==\n-----END EC PRIVATE KEY-----\n');
         const ecPem='-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElI3PLMevVdcqqsX4mEbJnHxcvDwu\nu6/D/LilFYQZ8ezzk1D9eER9kZBPBpBv/kAEJEuuNxYJ1eDm9HcFChC1mw==\n-----END PUBLIC KEY-----\n';
         assert.deepStrictEqual(ec.export({format:'jwk'}),{kty:'EC',x:'lI3PLMevVdcqqsX4mEbJnHxcvDwuu6_D_LilFYQZ8ew',y:'85NQ_XhEfZGQTwaQb_5ABCRLrjcWCdXg5vR3BQoQtZs',crv:'P-256',d:'gb6zknVzfr-AlLwHdPhZmCyb-ZU_D2HQiZuDKP_UanM'});
@@ -2129,7 +2134,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         assert.ok(crypto.verify('sha256',msg,{key:ecPem,dsaEncoding:'ieee-p1363'},Buffer.from('SHfQsOpqTWQGOP8Gnb4B1IO2JCUtO9LD4ihJBVU1Hw2yr0aVAdlypRqzwcIMAD8P4nUK93HOL8rnVTd88w+fhg==','base64')));
         const p1363=crypto.sign(null,msg,{key:ec,dsaEncoding:'ieee-p1363'});assert.strictEqual(p1363.length,64);assert.ok(crypto.verify(null,msg,{key:ec,dsaEncoding:'ieee-p1363'},p1363));
         const verifier=crypto.createVerify('sha256');verifier.update(msg);assert.ok(verifier.verify(ecPem,crypto.sign('sha256',msg,ec)));
-        assert.throws(()=>crypto.sign('sha512',msg,ec),/P-256 keys with SHA-256/);
+        assert.ok(crypto.verify('sha512',msg,ecPem,crypto.sign('sha512',msg,ec)));
         const certificates=['-----BEGIN CERTIFICATE-----\nMIIBDDCBsgIJAJ0+4NzYE8qJMAoGCCqGSM49BAMCMA4xDDAKBgNVBAMMA2gybzAe\nFw0yNjExMDIwNzMzMjVaFw0zNjEwMzAwNzMzMjVaMA4xDDAKBgNVBAMMA2gybzBZ\nMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJhLmqF04CXNo2cwI3eUzBqspDNeZZcs\nY4hdET7UOD1eIBE0xc6gTDAOhK6vX98fjKeWgXUIKQOdETq9Wgcs44swCgYIKoZI\nzj0EAwIDSQAwRgIhAIjj9M6qgebs/3QmbVW6YaHBG/MbIPJj/V0PKfW+IDp7AiEA\ntzF4aVQYhNX4YqXPbHKtosLXAoa4OMfxbtqHSmp09dE=\n-----END CERTIFICATE-----\n','-----BEGIN CERTIFICATE-----\nMIIBIzCBy6ADAgECAgkArnKlMWQNvl4wCgYIKoZIzj0EAwIwDjEMMAoGA1UEAwwD\naDJvMB4XDTI2MTEwMjA3MzM0MFoXDTM2MTAzMDA3MzM0MFowDjEMMAoGA1UEAwwD\naDJvMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmEuaoXTgJc2jZzAjd5TMGqyk\nM15llyxjiF0RPtQ4PV4gETTFzqBMMA6Erq9f3x+Mp5aBdQgpA50ROr1aByzji6MS\nMBAwDgYDVR0RBAcwBYIDaDJvMAoGCCqGSM49BAMCA0cAMEQCIDhR+XN/BuK/LZGr\nLqCrh0ZlxYTQD5g/aMn2N4umdiN/AiA98y2nwnjq5OX3NV6mUyWhoLUYdQXBfieI\nV2WA6cE2hg==\n-----END CERTIFICATE-----\n'];
         for(const pem of certificates)assert.strictEqual(crypto.createPublicKey(pem).export({type:'spki',format:'der'}).toString('base64'),'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmEuaoXTgJc2jZzAjd5TMGqykM15llyxjiF0RPtQ4PV4gETTFzqBMMA6Erq9f3x+Mp5aBdQgpA50ROr1aByzjiw==');
         const ec384=crypto.createPrivateKey('-----BEGIN PRIVATE KEY-----\nMIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDBBGaOiYcvVt0Ti9NSA\nF/mVr6BFt95DB0/It+CuaspprPSc9zXk4bvJJM82VtnQZtahZANiAAQdZkCvhdUI\nYAQZtAa2L7QoQaSF3nye8v3u6TO6s/epQ17osHv/M2mMghG4miLZjo4oeRbLhhaN\ncDHea2SoXj+W97mOqeBAL3THY5NDx4NeSwQKX7ZdB84Za1FUWNlpEJs=\n-----END PRIVATE KEY-----\n');
@@ -2185,6 +2190,7 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         const ecPkcs8=ec.export({type:'pkcs8',format:'der'}),ecSpki=crypto.createPublicKey(ec).export({type:'spki',format:'der'});
         const ecSigner=await subtle.importKey('pkcs8',ecPkcs8,p256,true,['sign']),ecVerifier=await subtle.importKey('spki',ecSpki,p256,true,['verify']);
         assert.ok(Buffer.from(await subtle.exportKey('pkcs8',ecSigner)).equals(ecPkcs8)&&Buffer.from(await subtle.exportKey('spki',ecVerifier)).equals(ecSpki));
+        assert.ok(crypto.KeyObject.from(ecSigner).export({type:'pkcs8',format:'der'}).equals(ecPkcs8)&&crypto.KeyObject.from(psVerifier).export({type:'spki',format:'der'}).equals(Buffer.from(rsaSpki)));
         assert.strictEqual((await subtle.exportKey('jwk',ecSigner)).d,'gb6zknVzfr-AlLwHdPhZmCyb-ZU_D2HQiZuDKP_UanM');
         const ecRaw=Buffer.from(await subtle.exportKey('raw',ecVerifier)),compressed=await subtle.importKey('raw',Buffer.concat([Buffer.of(2|ecRaw[64]&1),ecRaw.subarray(1,33)]),p256,true,['verify','verify']);
         assert.ok(Object.prototype.toString.call(compressed)==='[object CryptoKey]'&&compressed.usages.length===1&&compressed.algorithm===compressed.algorithm&&!Object.keys(compressed).length);
@@ -2213,6 +2219,40 @@ fn node_crypto_keys_signatures_and_kdfs_match_node() {
         const forged=crypto.createDecipheriv('chacha20-poly1305',chachaKey,nonce).setAuthTag(chacha.getAuthTag());forged.update(chachaSealed);assert.throws(()=>forged.final(),/unable to authenticate/);
         assert.throws(()=>crypto.createCipheriv('chacha20-poly1305',chachaKey.subarray(16),nonce),{code:'ERR_CRYPTO_INVALID_KEYLEN'});
         assert.ok(crypto.getCiphers().includes('chacha20-poly1305')&&crypto.getFips()===0);
+    "#,
+  );
+}
+
+#[test]
+fn node_crypto_ecdh_x25519_p521_and_rsa_pss_keys_match_node() {
+  run(
+    r#"
+        const {assert,crypto}=__omapp,msg=Buffer.from('hello h2o');
+        const a=crypto.createECDH('prime256v1').setPrivateKey('c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721','hex'),b=crypto.createECDH('prime256v1');b.setPrivateKey(Buffer.from('0f56db78ca460b055c500064824bed999a25aaf48ebb519ac201537b85479813','hex'));
+        assert.deepStrictEqual([b.getPublicKey('base64','compressed'),a.getPublicKey('hex','hybrid')],['A+Jm3f3BJmjbMNTKPo93SUMsQWBE8tK4wQvz1AEq7/qK','0760fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299']);
+        assert.strictEqual(a.computeSecret(b.getPublicKey(null,'compressed')).toString('hex'),'90223373f75e989ab8965d8cc88f01ceb4c622875861771da7bf1a0faccae374');
+        assert.strictEqual(b.computeSecret(a.getPublicKey('hex','hybrid'),'hex','hex'),'90223373f75e989ab8965d8cc88f01ceb4c622875861771da7bf1a0faccae374');
+        assert.strictEqual(crypto.ECDH.convertKey('A+Jm3f3BJmjbMNTKPo93SUMsQWBE8tK4wQvz1AEq7/qK','prime256v1','base64','base64','compressed'),'A+Jm3f3BJmjbMNTKPo93SUMsQWBE8tK4wQvz1AEq7/qK');
+        assert.throws(()=>a.computeSecret(Buffer.alloc(65)),{code:'ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY'});assert.throws(()=>crypto.createECDH('prime256v1').getPublicKey(),{code:'ERR_CRYPTO_OPERATION_FAILED'});
+        const compressedSpki=Buffer.concat([Buffer.from('3039301306072a8648ce3d020106082a8648ce3d030107032200','hex'),b.getPublicKey(null,'compressed')]);
+        assert.ok(crypto.createPublicKey({key:compressedSpki,format:'der',type:'spki'}).export({type:'spki',format:'der'}).subarray(-65).equals(b.getPublicKey()));
+        const e=crypto.createECDH('secp521r1');e.setPrivateKey('2df6bbeada0ec42edba0f49dbd86d1a959f423693cd2fe4c79a57936559f7cd27d9acc040bc00b56c1b997d2123922f7764753877387fb8842fcb0fca387b55a3c','hex');
+        assert.deepStrictEqual([e.getPrivateKey('hex'),e.computeSecret('BADUmk7YA4VUj9Yz2yqmgYTnrqGSwa360SWKmCjsvailzlMuWFZTBS7ODvMIvlsZ54ihDAt/YgKiRWCGkn5jj21kWQGhnkn5BYMWxURR3Fek8D77vw1Hgt/DHa0OkpB2LKx4DuboQ8fMdxncYChAN8UDvCAdySzcNRuZSeGkRqlnZBFVwA==','base64','hex')],['2df6bbeada0ec42edba0f49dbd86d1a959f423693cd2fe4c79a57936559f7cd27d9acc040bc00b56c1b997d2123922f7764753877387fb8842fcb0fca387b55a3c','002eccf6de4e15cd9ef67ee33d9a3ccc0dd40da466315d431f881c26a053fc90d12d2866e7f6f9ab9a82bddfaca656e000c8cb58554adc975ea16ae328e68c78cb98']);
+        const x=crypto.createPrivateKey({key:Buffer.from('MC4CAQAwBQYDK2VuBCIEIBAvnA7iq5YivQNftvNRduIJ9aBmJ1WI+iT5TnuPSnFF','base64'),format:'der',type:'pkcs8'}),y=crypto.createPublicKey({key:Buffer.from('MCowBQYDK2VuAyEAgFrS2gbEU6QUTIlSWSXftfxHGdgfd9K9W21SGMUSWAs=','base64'),format:'der',type:'spki'});
+        assert.deepStrictEqual([x.asymmetricKeyType,crypto.diffieHellman({privateKey:x,publicKey:y}).toString('hex'),y.export({format:'jwk'})],['x25519','f915644d915aed8d1ef5efded9cbdcb23c4c1a9ae6b8bfce7505223f0a134e73',{kty:'OKP',crv:'X25519',x:'gFrS2gbEU6QUTIlSWSXftfxHGdgfd9K9W21SGMUSWAs'}]);
+        const pair=crypto.generateKeyPairSync('x25519');assert.ok(crypto.diffieHellman({privateKey:pair.privateKey,publicKey:crypto.createPublicKey(x)}).equals(crypto.diffieHellman({privateKey:x,publicKey:pair.publicKey})));
+        assert.throws(()=>crypto.diffieHellman({privateKey:x,publicKey:crypto.generateKeyPairSync('ec',{namedCurve:'P-256'}).publicKey}),{code:'ERR_CRYPTO_INCOMPATIBLE_KEY'});
+        const ec521=crypto.createPrivateKey('-----BEGIN EC PRIVATE KEY-----\nMIHcAgEBBEIBb3uEQ5Kc4btvBaKwiewlwCVuc+z3esZCoyk5hJ36PX/WvTjAMfsI\n7USYzvaA+XTWENHxWTpP61YFTUop/QnQtOOgBwYFK4EEACOhgYkDgYYABAGppbBS\ndR2+0OaZRgUatp7O5AVDKMynnbnmY4T+LrZcnJu2/k0ruVrwASkRuHyDmatSW/mQ\nJ0JHpM3J2h6pGdRRxwC554g0U9Sj3laBjZSY2lh1Ul/SIIq2Jv7EF69XhOObZRb/\nck4zuTmKsg5c7ZuPuc6prt29urHd1aXKk8mNG8dVbg==\n-----END EC PRIVATE KEY-----\n');
+        assert.ok(ec521.asymmetricKeyDetails.namedCurve==='secp521r1'&&crypto.verify('sha512',msg,crypto.createPublicKey(ec521),Buffer.from('MIGHAkFHes6diIN8gZrYJM8HFk+4q61OhqCog7eVnMRi/s+6HdMvmPHQ2U2HDqP6JPqS1xAQbUY7FZpKP0VZ6MnjcB3yKQJCAXhS5ed/mxpxMrC7X5GP63HUL0hZjPgVzg02pkQd/wJtyIdUB8h/JxUyj+Yw2Piuvxb7htj5JhG08sat/qpB8IKC','base64')));
+        assert.ok(crypto.verify('sha256',msg,ec521,crypto.sign('sha256',msg,ec521)));
+        const pss=crypto.createPrivateKey({key:Buffer.from('MIICqgIBADBBBgkqhkiG9w0BAQowNKAPMA0GCWCGSAFlAwQCAQUAoRwwGgYJKoZIhvcNAQEIMA0GCWCGSAFlAwQCAQUAogMCARAEggJgMIICXAIBAAKBgQChJ0k14eS+6aZHCx7XGRPJefFaB+XE8jMfmUtfp0AbFIm8s392jRemnXshPASVNa5/s6r645En40NOQiTnIiUGDHEXj3U/ufdnDXVYAdENPJUXTA7CuCjlG2OZA6iwyEJNSsL6eYcAHz9alaVHLZb+gX9JEkQ820QgC0xM8yptkQIDAQABAoGBAIM/++Bmmmbi5Qn3hKarRfJR3r/0rq44lGqn7zt4fD2R/JwzlRx4zUpl+GKY/yKHFhfrvNWZgh96eNbECEo3BO8dAlYi1UZkFFx3sl3xvFETAxHn+LjoVpB6k2fvyk+FisMSfYmRVYzNhivMS9rgiBWYVpi5ENAgVecwDaW3gNIBAkEA1HugKGcesWqw6oAjDojnVXnDdtpXL145p6wzmaWYPcitjV2ACRn7CGm90Yd9HgxpYRr+Jdt2M2wC6HLgqgF3nwJBAMIoe4WK3J1LU9pyCJNi1vEjvsDlEXApPwPQGAvX0Y70DrePtBNE+KSOblPPoo7Cft7Ma//a60EjlqlZUY5YzM8CQHD20KzqNd0o1am2Oe0OR76fn5Veex+Jvqkv2bcD3K5sNCiF3v33vAg6/1mX6KLDAntHuHoz9OFduSYPfPWlFg0CQFghcBAp/AIaEzHw2RutnctPYmLEl6nFzyi36HJXwHOXLKb9v8uPXx2y2TmJ4kvS1SvktpEomeizcsvkEzT98dkCQF1nAz6zeSQFTnLC7ceNxkeBDuG9pTlyan0Ipdbpco6jQSw1wvQXpdc4MaKy8flWqpsWgU3+dxyzpWMZEASSP3Q=','base64'),format:'der',type:'pkcs8'}),pssSpki='MIHTMEEGCSqGSIb3DQEBCjA0oA8wDQYJYIZIAWUDBAIBBQChHDAaBgkqhkiG9w0BAQgwDQYJYIZIAWUDBAIBBQCiAwIBEAOBjQAwgYkCgYEAoSdJNeHkvummRwse1xkTyXnxWgflxPIzH5lLX6dAGxSJvLN/do0Xpp17ITwElTWuf7Oq+uORJ+NDTkIk5yIlBgxxF491P7n3Zw11WAHRDTyVF0wOwrgo5RtjmQOosMhCTUrC+nmHAB8/WpWlRy2W/oF/SRJEPNtEIAtMTPMqbZECAwEAAQ==';
+        assert.deepStrictEqual([pss.asymmetricKeyType,pss.asymmetricKeyDetails,crypto.createPublicKey(pss).export({type:'spki',format:'der'}).toString('base64')],['rsa-pss',{modulusLength:1024,publicExponent:65537n,hashAlgorithm:'sha256',mgf1HashAlgorithm:'sha256',saltLength:16},pssSpki]);
+        assert.ok(crypto.verify('sha256',msg,{key:pssSpki,format:'der',type:'spki',encoding:'base64'},Buffer.from('RfLBnSuez0fBPR75BZBQAlJO2oZ3i0A8K+iuDPuZj2kUGWun++RKNnCmOnKoBWiyPaQ07YADsdFmT+YbRInNBtv8LW/3zZ7EI6S5vgqspiHBIKqPlCt//kG6tDyb99MSp71YFfGt+ojDlalaCfL3kBUKfuYzPTbW0J7HWjau3zk=','base64')));
+        assert.ok(crypto.verify('sha256',msg,{key:pss,padding:6,saltLength:16},crypto.sign('sha256',msg,pss)));
+        assert.throws(()=>crypto.sign('sha512',msg,pss),{code:'ERR_OSSL_DIGEST_NOT_ALLOWED'});
+        const generated=crypto.generateKeyPairSync('rsa-pss',{modulusLength:1024,hashAlgorithm:'sha384'});
+        assert.deepStrictEqual(generated.publicKey.asymmetricKeyDetails,{modulusLength:1024,publicExponent:65537n,hashAlgorithm:'sha384',mgf1HashAlgorithm:'sha384',saltLength:48});
+        assert.ok(crypto.verify('sha384',msg,generated.publicKey,crypto.sign('sha384',msg,generated.privateKey)));
     "#,
   );
 }

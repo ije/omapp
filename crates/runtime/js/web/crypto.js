@@ -216,6 +216,8 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
       if (callback) { queueMicrotask(() => callback(null, result)); return; } return result;
     },
   };
+  // Not enumerable: `node:crypto` copies the other fields.
+  Object.defineProperty(internal.__omappNodeCrypto, 'keyData', { value: key => keys.get(key) });
   class SubtleCrypto { constructor() { throw new TypeError('Illegal constructor'); } }
   class Crypto { constructor() { throw new TypeError('Illegal constructor'); } }
   Object.assign(globalThis, { CryptoKey, SubtleCrypto, Crypto });
