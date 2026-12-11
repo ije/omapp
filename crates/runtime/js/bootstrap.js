@@ -1492,6 +1492,7 @@
     if (name === 'will-finish-launching') app.emit(name);
     else if (name === 'ready') { ready = true; resolveReady(); app.emit('ready', event(), {}); }
     else if (name === 'closed') { if (win) closed(win); }
+    else if (name === 'webRequest') browsers.webRequest(id, data, window => windows.get(window)?.webContents);
     else if (name === 'resize') win?.contentView.setBounds({ x: 0, y: 0, ...data });
     else if (name === 'state') {
       const windowState = win && states.get(win);

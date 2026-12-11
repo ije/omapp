@@ -18,7 +18,7 @@ pub(super) fn access(role: Role, op: &str) -> Result<()> {
     None => match op {
       "log" => ALL,
       "info" | "cwd" | "chdir" => NODE,
-      "window" | "quit" | "focus" => MAIN,
+      "window" | "quit" | "focus" | "webRequest" => MAIN,
       _ => 0,
     },
     Some((service, rest)) => match service {
@@ -1516,6 +1516,21 @@ impl Host {
         let mut cwd = CWD.lock().unwrap_or_else(|error| error.into_inner());
         *cwd = None;
         std::env::set_current_dir(args[0].as_str().context("Expected path")?)?;
+        Ok(Value::Null)
+      }
+      "webRequest" => {
+        ensure!(matches!(role, Role::Main), "Only main can watch requests");
+        match args[0].as_str() {
+          Some("answer") => crate::web::hooks::answer(
+            args[1].as_u64().context("Expected a request id")?,
+            args[2].clone(),
+          ),
+          _ => crate::web::hooks::set(
+            self.link.as_ref().context("Requests need windows")?,
+            args[1].as_str().context("Expected an event name")?,
+            Some(&args[2]).filter(|filter| !filter.is_null()),
+          )?,
+        }
         Ok(Value::Null)
       }
       "window" | "quit" | "focus" => {

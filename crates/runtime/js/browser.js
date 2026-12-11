@@ -349,7 +349,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       } else contents.get(view)?._event(event);
     });
   };
-  const sessions = new Map(), agents = new Map(), warned = new Set();
+  const sessions = new Map(), agents = new Map(), warned = new Set(), requestListeners = new Map(), requestEvents = ['onBeforeRequest', 'onBeforeSendHeaders', 'onHeadersReceived'];
   // A handler that does nothing must not look like a safety check that works.
   const unapplied = (name, value) => { if (value != null && !warned.has(name)) { warned.add(name); console.warn(`omapp: session.${name}() has no effect`); } };
   class Session extends EventEmitter {
@@ -363,8 +363,16 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
         remove: (url, name) => this.#data('cookies.remove', { filter: { url: String(url), name: String(name) } }),
         flushStore: async () => {},
       });
-      const noop = () => {};
-      this.webRequest = { onBeforeRequest: noop, onBeforeSendHeaders: noop, onSendHeaders: noop, onHeadersReceived: noop, onResponseStarted: noop, onBeforeRedirect: noop, onCompleted: noop, onErrorOccurred: noop };
+      // Only the default session reaches the requests of BrowserWindow pages, and only these three events change them.
+      const watch = name => (...args) => {
+        const [filter, listener] = args.length > 1 ? args : [null, args[0]];
+        if (listener != null && typeof listener !== 'function') throw new TypeError('Expected a listener function');
+        if (partition !== 'persist:default' || !requestEvents.includes(name)) return unapplied(`webRequest.${name}`, listener);
+        if (listener && !warned.has('webRequest')) { warned.add('webRequest'); console.warn('omapp: session.webRequest sees the requests of BrowserWindow pages, not of WebContentsView pages'); }
+        call('webRequest', 'set', name, listener ? { urls: [...filter?.urls ?? []], excludeUrls: [...filter?.excludeUrls ?? []], types: filter?.types ? [...filter.types] : null } : null);
+        if (listener) requestListeners.set(name, listener); else requestListeners.delete(name);
+      };
+      this.webRequest = Object.fromEntries(['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred'].map(name => [name, watch(name)]));
       this.serviceWorkers = new EventEmitter();
       this.protocol = globalThis.__omapp?.protocol;
     }
@@ -440,7 +448,15 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     fromPath() { throw new Error('session.fromPath() is not supported. Use session.fromPartition()'); },
   });
   // Linux webviews need GTK pumping from poll; other platforms wake the loop on events.
-  return { Contents, View, WebContentsView, session, safe, poll, hooks, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
+  // Each request waits for its answer, so a listener that throws or never calls back stops only its own request.
+  const webRequest = (id, { event, details }, contents) => {
+    const listener = requestListeners.get(event), page = contents(details.window), answer = response => call('webRequest', 'answer', id, response ?? {});
+    if (!listener) return answer({});
+    delete details.window;
+    Object.assign(details, { webContentsId: page?.id, webContents: page ?? undefined, frame: page?.mainFrame ?? null });
+    listener(details, answer);
+  };
+  return { Contents, View, WebContentsView, session, safe, poll, hooks, webRequest, reserve: () => call('browser.reserve'), all: () => { const hidden = new Set(partitions.values()); return [...contents.values()].filter(item => !hidden.has(item)); },
     contentView(window, options) {
       const view = new View(), state = layouts.get(view);
       state.root = state.window = window;

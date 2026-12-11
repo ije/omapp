@@ -290,6 +290,10 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
 }
 
 fn run_window_test(main: &str, page: &str) -> std::process::Output {
+  run_window_bundle(main, page, "{}")
+}
+
+fn run_window_bundle(main: &str, page: &str, package: &str) -> std::process::Output {
   use std::{
     io::Write,
     process::{Command, Stdio},
@@ -298,6 +302,7 @@ fn run_window_test(main: &str, page: &str) -> std::process::Output {
   let bundle = serde_json::json!({"files": [
         ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
         ["index.html", page],
+        ["package.json", package],
     ], "pages": []});
   let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg("--bundle-fd=0")
@@ -488,6 +493,66 @@ fn user_agents_reach_the_page() {
   let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
   assert!(
     output.status.success() && text.contains("USER_AGENT_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires a window server"]
+fn web_request_listeners_cancel_redirect_and_change_page_requests() {
+  use std::io::{Read, Write};
+  let _windows = window_lock();
+  let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let port = server.local_addr().unwrap().port();
+  std::thread::spawn(move || {
+    for mut stream in server.incoming().flatten() {
+      let mut request = [0; 4096];
+      let size = stream.read(&mut request).unwrap_or(0);
+      let request = String::from_utf8_lossy(&request[..size]).to_lowercase();
+      let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+      let header = request
+        .lines()
+        .find_map(|line| line.strip_prefix("x-test: "))
+        .unwrap_or("none");
+      let body = format!("{path}|{header}");
+      let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\naccess-control-expose-headers: *\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+      );
+    }
+  });
+  let main = r#"
+        const { app, BrowserWindow, session } = __omapp;
+        const base = 'http://127.0.0.1:PORT', web = session.defaultSession.webRequest, log = [];
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const win = new BrowserWindow({ show: false });
+            await win.loadFile('omapp:///index.html');
+            web.onBeforeRequest({ urls: ['http://127.0.0.1/*'] }, (details, callback) => {
+                const path = new URL(details.url).pathname;
+                log.push([path, details.resourceType, details.method, details.webContents === win.webContents].join(':'));
+                callback(path === '/block' ? { cancel: true } : path === '/old' ? { redirectURL: base + '/new' } : {});
+            });
+            web.onBeforeSendHeaders((details, callback) => callback({ requestHeaders: { ...details.requestHeaders, 'X-Test': 'added' } }));
+            web.onHeadersReceived({ urls: ['*://*/new'] }, (details, callback) => callback({ responseHeaders: { ...details.responseHeaders, 'x-hook': [details.statusCode + ''] } }));
+            const result = await win.webContents.executeJavaScript(`Promise.all([
+                fetch('${base}/old').then(async response => [await response.text(), response.headers.get('x-hook'), response.redirected].join()),
+                fetch('${base}/block').then(() => 'loaded', () => 'blocked')])`);
+            web.onBeforeRequest(null);
+            web.onBeforeSendHeaders(null);
+            web.onHeadersReceived(null);
+            const plain = await win.webContents.executeJavaScript(`fetch('${base}/plain').then(response => response.text())`);
+            const text = [result.join(), log.sort().join(), plain].join(' ');
+            if (text !== '/new|added,200,true,blocked /block:xhr:GET:true,/new:xhr:GET:true,/old:xhr:GET:true /plain|none') throw Error(text);
+            console.log('WEB_REQUEST_OK'); app.quit();
+        });
+    "#
+  .replace("PORT", &port.to_string());
+  let output = run_window_bundle(&main, "<body></body>", r#"{"features":["localNetwork"]}"#);
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("WEB_REQUEST_OK"),
     "{text}"
   );
 }

@@ -1,5 +1,6 @@
 pub(crate) mod crypto;
 pub mod dom;
+pub(crate) mod hooks;
 pub(crate) mod indexeddb;
 pub(crate) mod platform;
 pub(crate) mod serve;
@@ -247,23 +248,38 @@ fn getter(restricted: bool) -> Getter {
     ))
 }
 
-// Sends a GET from byte `from` on, and follows redirects.
+// Sends a GET from byte `from` on, and follows redirects. A `kind` is a page request that `webRequest` sees.
 async fn respond(
   client: &Getter,
   url: &str,
   from: Option<u64>,
+  kind: Option<&str>,
 ) -> Result<(Url, hyper::Response<hyper::body::Incoming>)> {
   let mut url = Url::parse(url)?;
+  let mut hook = 0;
   for _ in 0..20 {
     ensure!(
       matches!(url.scheme(), "http" | "https"),
       "Cannot download {url}"
     );
-    let mut request = hyper::Request::get(url.as_str()).header("user-agent", &*user_agent(None));
+    let mut headers = vec![("user-agent".to_owned(), user_agent(None).to_string())];
     if let Some(from) = from {
-      request = request.header("range", format!("bytes={from}-"));
+      headers.push(("range".into(), format!("bytes={from}-")));
     }
-    let response = client.request(request.body(Default::default())?).await?;
+    if let Some(kind) = kind
+      && let Some(next) = hooks::before(&mut hook, &url, kind, "GET", None, &mut headers).await?
+    {
+      url = next;
+      continue;
+    }
+    let mut request = hyper::Request::get(url.as_str());
+    for (name, value) in &headers {
+      request = request.header(name, value);
+    }
+    let mut response = client.request(request.body(Default::default())?).await?;
+    if let Some(kind) = kind {
+      hooks::received(&mut hook, &url, kind, "GET", None, &mut response).await?;
+    }
     if response.status().is_redirection()
       && let Some(location) = response.headers().get("location")
     {
@@ -275,8 +291,8 @@ async fn respond(
   bail!("Too many redirects: {url}")
 }
 
-async fn get(client: &Getter, url: &str, limit: usize) -> Result<Vec<u8>> {
-  let (url, response) = respond(client, url, None).await?;
+async fn get(client: &Getter, url: &str, limit: usize, kind: Option<&str>) -> Result<Vec<u8>> {
+  let (url, response) = respond(client, url, None, kind).await?;
   let status = response.status();
   ensure!(status.is_success(), "Cannot download {url}: HTTP {status}");
   let body = http_body_util::Limited::new(response.into_body(), limit);
@@ -297,11 +313,15 @@ pub(crate) async fn media_request(
   url: &str,
   from: u64,
 ) -> Result<hyper::Response<hyper::body::Incoming>> {
-  Ok(respond(page_getter(), url, Some(from)).await?.1)
+  Ok(
+    respond(page_getter(), url, Some(from), Some("media"))
+      .await?
+      .1,
+  )
 }
 
 pub fn download(url: &str) -> Result<Vec<u8>> {
-  network()?.block_on(get(&getter(false), url, usize::MAX))
+  network()?.block_on(get(&getter(false), url, usize::MAX, None))
 }
 
 // Downloads a file that a page names in CSS, of at most `limit` bytes and within 30 seconds, and calls `done` on the
@@ -318,7 +338,7 @@ pub(crate) fn download_later(
       network.spawn(async move {
         let result = match tokio::time::timeout(
           Duration::from_secs(30),
-          get(page_getter(), &url, limit),
+          get(page_getter(), &url, limit, Some(kind)),
         )
         .await
         {
@@ -963,6 +983,7 @@ impl State {
         let redirect = args[0]["redirect"].as_str().unwrap_or("follow").to_owned();
         let network = network()?;
         let renderer = !self.role.has_node_apis();
+        let page = self.role.window();
         let agent = self
           .agent
           .get_or_insert_with(|| {
@@ -997,14 +1018,21 @@ impl State {
         let task = network.spawn(boxed(async move {
                     let result: Result<()> = async {
                         if upload_rx.is_some() { for _ in 0..16 { if events_tx.send(json!({"kind":"upload"}).into()).await.is_err() { return Ok(()); } } wake.wake(); }
-                        let mut redirects = 0;
+                        let (mut redirects, mut hook) = (0, 0);
                         let response = loop {
-                            let mut request = hyper::Request::builder().method(method.as_bytes()).uri(url.as_str());
-                            for (name, value) in &headers { request = request.header(name, value); }
+                            let mut sent = headers.clone();
                             let has = |name: &str| headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
-                            if !has("accept") { request = request.header("accept", "*/*"); }
+                            if !has("accept") { sent.push(("accept".into(), "*/*".into())); }
+                            if !has("accept-encoding") && !has("range") { sent.push(("accept-encoding".into(), "gzip".into())); }
+                            if let Some(window) = page && let Some(next) = hooks::before(&mut hook, &url, "xhr", &method, Some(window), &mut sent).await? {
+                                ensure!(redirects < 20 && matches!(next.scheme(), "http" | "https"), "Invalid redirect {next}");
+                                url = next;
+                                redirects += 1;
+                                continue;
+                            }
+                            let mut request = hyper::Request::builder().method(method.as_bytes()).uri(url.as_str());
+                            for (name, value) in &sent { request = request.header(name, value); }
                             if url.scheme() == "http" && let Some(auth) = proxy(false, url.host_str().unwrap_or("")).and_then(|proxy| proxy.auth) { request = request.header("proxy-authorization", format!("Basic {auth}")); }
-                            if !has("accept-encoding") && !has("range") { request = request.header("accept-encoding", "gzip"); }
                             let streaming = upload_rx.is_some();
                             let parts = progress && !streaming && body.len() > 1 << 16;
                             if parts { request = request.header("content-length", body.len()); }
@@ -1028,7 +1056,8 @@ impl State {
                                     Some((Ok::<_, std::io::Error>(hyper::body::Frame::data(chunk)), (receiver, sender)))
                                 })).boxed_unsync()
                             } else { http_body_util::Full::new(body.clone()).map_err(|never| match never {}).boxed_unsync() };
-                            let response = agent.request(request.body(request_body)?).await?;
+                            let mut response = agent.request(request.body(request_body)?).await?;
+                            if let Some(window) = page { hooks::received(&mut hook, &url, "xhr", &method, Some(window), &mut response).await?; }
                             let status = response.status().as_u16();
                             if !matches!(status, 301 | 302 | 303 | 307 | 308) { break response; }
                             ensure!(redirect != "error", "Redirect is not allowed");
