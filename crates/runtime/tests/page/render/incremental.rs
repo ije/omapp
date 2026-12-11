@@ -1009,6 +1009,65 @@ fn boxes_with_a_new_layout_of_their_own_build_in_place_and_lay_out_like_a_fresh_
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn rows_with_a_new_layout_in_a_kept_scroll_box_give_its_range_like_a_fresh_load() {
+  // The rows build in place under the kept scroll box. A smaller font clamps its offset, and a larger one grows its
+  // range. Its sticky head stays at the top of the view.
+  let page = |size: &str| {
+    format!(
+      r#"<body style="margin:0;font:14px/1.2 Helvetica"><style>
+        #list {{ height: 150px; width: 200px; overflow: auto; }}
+        #head {{ position: sticky; top: 0; background: rgb(240, 240, 240); }}
+        .row {{ font-size: {size}; padding: 2px; }}
+        </style><div id="list"><div id="head">head</div>
+        {}</div></body>"#,
+      (0..12)
+        .map(|i| format!(r#"<div class="row" id="r{i}">row {i}</div>"#))
+        .collect::<String>()
+    )
+  };
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+        const read = () => run(`(list => [list.scrollHeight, list.scrollTop, document.getElementById('head').getBoundingClientRect().y,
+          document.getElementById('r11').getBoundingClientRect().y].join())(document.getElementById('list'))`);
+        for (const [from, to] of [['20px', '12px'], ['12px', '24px']]) {{
+          await load(from + '.html');
+          await run(`document.getElementById('list').scrollTop = 9999`);
+          await step(to, () => run(`for (const row of document.querySelectorAll('.row')) row.style.fontSize = '{{to}}'`.replace('{{to}}', to)));
+          const changed = await read();
+          await load(to + '.html');
+          await run(`document.getElementById('list').scrollTop = ${{changed.split(',')[1]}}`);
+          await win.webContents.capturePage();
+          const fresh = await read();
+          if (changed !== fresh) fail(to + ': ' + changed + ' instead of ' + fresh);
+          await run(`document.getElementById('list').scrollTop = 9999`);
+          const end = await read();
+          if (changed.split(',')[1] > end.split(',')[1]) fail(to + ': the offset ' + changed + ' is past the end ' + end);
+        }}
+        console.log('SAME');
+        "#
+    ),
+    &[
+      ("20px.html", &page("20px")),
+      ("12px.html", &page("12px")),
+      ("24px.html", &page("24px")),
+    ],
+  );
+  assert!(text.contains("SAME"), "{text}");
+  for step in ["12px", "24px"]
+    .into_iter()
+    .filter(|_| cfg!(debug_assertions))
+  {
+    let built = built(&text, step);
+    assert!(
+      built.contains(&"r0") && !built.contains(&"list"),
+      "{step}: {built:?}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_boxes_in_positioned_boxes_draw_each_frame() {
   let page = r#"<style>
         body { margin: 0; }

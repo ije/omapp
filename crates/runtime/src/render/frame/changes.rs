@@ -210,34 +210,6 @@ pub(super) fn detect(
         .any(|at| culled.contains(&at))
   };
   let mut revived = rustc_hash::FxHashSet::default();
-  // Whether a scroll box other than the page is around each node: 1 for no, 2 for yes, filled on demand.
-  let mut scrolled: Vec<u8> = Vec::new();
-  let mut scrolls = |id: usize| {
-    if scrolled.is_empty() {
-      scrolled.resize(cx.doc.nodes.len(), 0);
-    }
-    let scroller = |at: usize| {
-      !matches!(cx.doc.nodes[at].tag.as_str(), "body" | "html")
-        && (styles.values[at].overflow().into_iter())
-          .any(|axis| axis.is_some_and(|value| value != Overflow::Visible))
-    };
-    let mut at = id;
-    while scrolled[at] == 0 {
-      scrolled[at] = match cx.doc.nodes[at].parent {
-        None => 1,
-        Some(parent) if scroller(parent) => 2,
-        Some(parent) => match scrolled[parent] {
-          0 => {
-            at = parent;
-            continue;
-          }
-          known => known,
-        },
-      };
-      at = id;
-    }
-    scrolled[id] == 2
-  };
   for id in nodes {
     let node = &cx.doc.nodes[id];
     let style = &styles.values[id];
@@ -516,10 +488,11 @@ pub(super) fn detect(
           && (old.attrs, old.out, old.kids) == (attrs, out, kids)
           && (old.flags, old.marks) == (flags, marks)
       })
-      && (node.tag == "#text" || !culled(id))
-      // Warning: a scroll box that stays kept shows its old range and offset to scripts.
-      && !scrolls(id)
-      && (node.tag == "#text" || crate::render::element::create::fits_relaid(cx.doc, styles, id))
+      // Warning: a far box that a spacer stands for is in no tree, so only a build around it can place it.
+      && (node.tag == "#text"
+        || !culled(id)
+          && cx.tree.contains(id)
+          && crate::render::element::create::fits_relaid(cx.doc, styles, id))
       && old.is_some_and(|old| crate::render::element::create::recolors(&old.style, style, true));
     let repainted = (placing || recolors || relaid)
       && (restyled || text_item)
