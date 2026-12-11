@@ -103,6 +103,11 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
       file.write_all(source.as_bytes())?;
       file.persist(&manifest)?;
     }
+    // The app builds with the crate versions that the omapp workspace tests. Cargo then adds the app package to
+    // the lock, so `--locked` would fail. An app with its own crates has its own Cargo.toml and lock.
+    if let Ok(lock) = fs::read(sdk.join("Cargo.lock")) {
+      fs::write(directory.join("Cargo.lock"), lock)?;
+    }
   }
   let host = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
   let mut cmd = Command::new(cargo);

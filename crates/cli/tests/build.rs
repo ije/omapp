@@ -594,12 +594,59 @@ fn analyze_prints_the_size_of_each_module_and_asset() {
   assert!(!dir.path().join("dist/windows-x64/app.js.map").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn rust_apps_build_with_the_crate_versions_of_the_workspace_lock() {
+  use std::os::unix::fs::PermissionsExt;
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::create_dir(root.join("src")).unwrap();
+  fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+  fs::write(root.join("index.html"), "<p>").unwrap();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"rusty","type":"rust","main":"src/main.rs"}"#,
+  )
+  .unwrap();
+  // A Cargo that keeps the lock it got and fails.
+  let cargo = root.join("cargo");
+  fs::write(
+    &cargo,
+    "#!/bin/sh\ncp .apps/cargo/Cargo.lock seen.lock\nexit 1\n",
+  )
+  .unwrap();
+  fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+  let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+  let runtime = root.join("runtime");
+  fs::write(&runtime, "").unwrap();
+  let result = omapp(&root.join("src/main.rs"), &runtime)
+    .current_dir(&root)
+    .env("CARGO", &cargo)
+    .env("OMAPP_RUST_SDK", &sdk)
+    .output()
+    .unwrap();
+  assert!(!result.status.success());
+  assert_eq!(
+    fs::read(root.join("seen.lock")).unwrap(),
+    fs::read(sdk.join("Cargo.lock")).unwrap(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+}
+
 #[test]
 #[ignore = "builds the omapp crate with fat LTO, which takes minutes and needs crates.io or a full Cargo cache"]
 fn builds_the_rust_example_with_cargo() {
   let dir = tempfile::tempdir().unwrap();
   let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rust");
-  for name in ["package.json", "index.html", "preload.ts", "src/main.rs"] {
+  for name in [
+    "package.json",
+    "index.html",
+    "settings.html",
+    "preload.ts",
+    "trayTemplate.png",
+    "src/main.rs",
+  ] {
     fs::create_dir_all(dir.path().join(name).parent().unwrap()).unwrap();
     fs::copy(example.join(name), dir.path().join(name)).unwrap();
   }
