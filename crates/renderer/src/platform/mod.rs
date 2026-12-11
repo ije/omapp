@@ -206,6 +206,11 @@ pub fn post_main_after(delay: Duration, f: impl FnOnce() + 'static) {
   native_after(delay, f);
 }
 
+/// Runs one task that other threads posted to main, or waits up to `limit` for one. Call it only on main.
+pub fn run_main_task(limit: Duration) -> bool {
+  threads::run_main_task(limit)
+}
+
 /// Runs `f` on the main thread and waits for its result.
 pub fn sync_main<R: Send>(f: impl FnOnce() -> R + Send) -> R {
   native_sync(f)

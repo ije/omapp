@@ -507,6 +507,16 @@ pub(super) fn dispatch(
       "data": crate::jsc::payload::write(bytes), "width": width, "height": height
     }));
   }
+  if op == "native.window.handle" {
+    anyhow::ensure!(
+      matches!(role, Role::Main),
+      "Native desktop APIs require the main process"
+    );
+    return Ok(
+      crate::desktop::main::window_handle(values[0].as_u64().context("Expected a window id")?)?
+        .into(),
+    );
+  }
   if let Some(op) = op.strip_prefix("native.") {
     anyhow::ensure!(
       matches!(role, Role::Main)

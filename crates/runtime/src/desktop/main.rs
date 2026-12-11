@@ -55,6 +55,34 @@ pub(crate) fn drive_main() {
   }
 }
 
+// The native handle as Electron gives it: the `NSView` on macOS, the `HWND` on Windows and the X11 window on Linux.
+// A new window opens on its own thread, so main runs the posted work of that open until the window is there.
+pub(crate) fn window_handle(id: u64) -> Result<String> {
+  let main = MAIN.with_borrow(Weak::upgrade).context("No main context")?;
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    let windows = main.windows.borrow();
+    if let Some((_, control)) = windows.get(&id).and_then(|window| window.native.as_ref()) {
+      let pointer = match control.raw_window_handle()? {
+        RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr() as u64,
+        RawWindowHandle::Win32(handle) => handle.hwnd.get() as u64,
+        RawWindowHandle::Xcb(handle) => handle.window.get() as u64,
+        RawWindowHandle::Xlib(handle) => handle.window,
+        RawWindowHandle::Wayland(handle) => handle.surface.as_ptr() as u64,
+        _ => 0,
+      };
+      return Ok(pointer.to_string());
+    }
+    anyhow::ensure!(
+      (windows.contains_key(&id) || main.link.spawning(id)) && Instant::now() < deadline,
+      "The window has no native handle"
+    );
+    drop(windows);
+    renderer::run_main_task(Duration::from_millis(5));
+    main.receive_with(false);
+  }
+}
+
 pub(crate) fn state_json(state: &renderer::WindowState, focused: bool) -> Value {
   let rect = |bounds: Rect<renderer::Pixels>| {
     [

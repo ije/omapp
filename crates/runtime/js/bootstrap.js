@@ -1190,7 +1190,7 @@
     getRepresentedFilename() { return state(this).represented ?? ''; }
     setSheetOffset() { state(this); }
     invalidateShadow() { state(this); }
-    getNativeWindowHandle() { state(this); const handle = node.Buffer.alloc(8); handle.writeBigUInt64LE(BigInt(this.id)); return handle; }
+    getNativeWindowHandle() { state(this); const handle = node.Buffer.alloc(8); handle.writeBigUInt64LE(BigInt(call('native.window.handle', this.id))); return handle; }
     moveTop() { state(this); if (this.isVisible()) this.showInactive(); }
     moveAbove() { state(this); }
     reload() { this.webContents.reload(); }

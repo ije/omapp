@@ -171,6 +171,21 @@ pub(crate) fn native_sync<R: Send>(job: impl FnOnce() -> R + Send) -> R {
   out.expect("The main thread dropped its work")
 }
 
+// Runs one main task that other threads posted, or waits up to `limit` for one. Only main may call it.
+pub(crate) fn run_main_task(limit: Duration) -> bool {
+  let mut inbox = lock(&MAIN.inbox);
+  if inbox.tasks.is_empty() {
+    inbox = MAIN
+      .ready
+      .wait_timeout(inbox, limit)
+      .unwrap_or_else(|e| e.into_inner())
+      .0;
+  }
+  let task = inbox.tasks.pop_front();
+  drop(inbox);
+  task.map(perform).is_some()
+}
+
 enum Answer<R> {
   Pending,
   Ready(R),

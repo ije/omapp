@@ -369,6 +369,32 @@ fn native_glass_appearance_preserves_focus() {
 }
 
 #[test]
+#[ignore = "requires a window server"]
+fn native_window_handles_are_the_system_handles() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const first = new BrowserWindow({ width: 200, height: 100, show: false });
+            const handle = first.getNativeWindowHandle();
+            const second = new BrowserWindow({ width: 200, height: 100, show: false }).getNativeWindowHandle();
+            await first.loadFile('omapp:///index.html');
+            const [a, b] = [handle.readBigUInt64LE(), second.readBigUInt64LE()];
+            if (handle.length !== 8 || a < 4096n || b < 4096n || a === b || !first.getNativeWindowHandle().equals(handle))
+                throw Error('Handles ' + a + ' ' + b);
+            console.log('WINDOW_HANDLE_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(main, "<body></body>");
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("WINDOW_HANDLE_OK"),
+    "{text}"
+  );
+}
+
+#[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
 fn pages_see_the_window_frame_and_levels_apply() {

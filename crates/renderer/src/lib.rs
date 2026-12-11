@@ -31,8 +31,8 @@ pub use input::*;
 pub use platform::system_theme;
 pub use platform::{
   CARET_BLINK, Timer, WindowChange, WindowControl, WindowId, WindowOptions, WindowState, activate,
-  before_exit, control_size, native, post_main, post_main_after, prewarm, quit, sync_main,
-  work_waiting,
+  before_exit, control_size, native, post_main, post_main_after, prewarm, quit, run_main_task,
+  sync_main, work_waiting,
 };
 #[cfg(target_os = "linux")]
 pub use platform::{PREFER_X11, clipboard};
