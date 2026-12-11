@@ -776,9 +776,12 @@ fn rows_have_the_lines_and_the_prompts() {
   );
   assert_eq!(
     test.rows(true),
-    r#"{"cols":6,"prompts":[0,4],"lines":[[0,"$ ls"],[1,"abcdefgh"],[3,"日本 x",[0,2,4,5]],[4,"$"]]}"#
+    r#"{"cols":6,"revision":1,"prompts":[0,4],"lines":[[0,"$ ls"],[1,"abcdefgh"],[3,"日本 x",[0,2,4,5]],[4,"$"]]}"#
   );
-  assert_eq!(test.rows(false), r#"{"cols":6,"prompts":[0,4],"lines":[]}"#);
+  assert_eq!(
+    test.rows(false),
+    r#"{"cols":6,"revision":1,"prompts":[0,4],"lines":[]}"#
+  );
   let top = |test: &Test| char::from_u32(test.frame().1[0].1[0].ch).unwrap();
   test.frame();
   unsafe { omapp_terminal_control(test.0, SCROLL_PROMPTS, -1.) };
@@ -792,6 +795,10 @@ fn rows_have_the_lines_and_the_prompts() {
     "{}",
     test.info()
   );
+  // Only a change of the text gives a new revision.
+  assert!(test.rows(false).contains(r#""revision":1,"#));
+  test.feed("x");
+  assert!(test.rows(false).contains(r#""revision":2,"#));
 }
 
 #[test]

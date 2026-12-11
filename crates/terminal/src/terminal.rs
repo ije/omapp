@@ -211,6 +211,8 @@ struct State {
   held: Option<Instant>,
   // The screen changed since the last poll.
   changed: bool,
+  // Counts the changes of the text of the rows, so `find` searches again only after one.
+  revision: u64,
   size: [u32; 4],
 }
 
@@ -359,6 +361,7 @@ impl State {
   fn write(&mut self, bytes: &[u8]) {
     unsafe { vt_write(self.vt, bytes.as_ptr(), bytes.len()) };
     self.changed = true;
+    self.revision += 1;
     self.settle();
   }
 
@@ -519,6 +522,7 @@ impl Terminal {
           events: String::new(),
           held: None,
           changed: false,
+          revision: 0,
           size: [cols.max(1) as u32, rows.max(1) as u32, 8, 16],
         }),
         waker: Waker((host.waker)(), host),
@@ -896,6 +900,9 @@ pub const SCROLL_PROMPTS: u32 = 10;
 pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32, value: f64) {
   let mut state = unsafe { &*terminal }.shared.state();
   let vt = state.vt;
+  if matches!(op, SCROLLBACK | RESET) {
+    state.revision += 1;
+  }
   unsafe {
     match op {
       FOCUS => vt_focus(vt, value != 0.),
@@ -933,7 +940,8 @@ pub unsafe extern "C" fn omapp_terminal_select(terminal: *mut Terminal, cells: *
   unsafe { vt_select_cells(state.vt, cells, cells.add(2)) };
 }
 
-/// Writes the rows of the screen with the scrollback as a JSON object: `cols`, and `prompts` with the rows
+/// Writes the rows of the screen with the scrollback as a JSON object: `cols`, `revision`, which changes with the
+/// text of the rows, and `prompts` with the rows
 /// where a shell prompt starts (OSC 133). With `text` it also has `lines`, the lines that are not empty,
 /// each as its first row, its text, and when a cell is not one UTF-16 unit, the cell of each unit. A cell
 /// counts from the first cell of the line, so a cell of a wrapped line is past `cols`. Rows count from the
@@ -1019,7 +1027,10 @@ pub unsafe extern "C" fn omapp_terminal_rows(
       list.pop();
     }
   }
-  let json = format!("{{\"cols\":{cols},\"prompts\":[{prompts}],\"lines\":[{lines}]}}");
+  let revision = state.revision;
+  let json = format!(
+    "{{\"cols\":{cols},\"revision\":{revision},\"prompts\":[{prompts}],\"lines\":[{lines}]}}"
+  );
   output(out, alloc, json.as_bytes());
 }
 
@@ -1038,6 +1049,7 @@ pub unsafe extern "C" fn omapp_terminal_resize(
   let mut state = unsafe { &*terminal }.shared.state();
   let (cols, rows) = (cols.max(1), rows.max(1));
   state.size = [cols as u32, rows as u32, cell_w.max(1), cell_h.max(1)];
+  state.revision += 1;
   unsafe { vt_resize(state.vt, cols, rows, cell_w.max(1), cell_h.max(1)) };
   state.settle();
   if let Some(pty) = &state.pty {

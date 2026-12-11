@@ -342,6 +342,8 @@ fn sessions_find_text_jump_to_prompts_and_report_links() {
     r#"{"start":{"x":2,"y":2},"end":{"x":7,"y":2},"index":0,"count":1}|本 foo"#
   );
   assert_eq!(found("term.find('f.o')"), "null|");
+  // A search after new output sees it.
+  assert_eq!(value("term.output('foo'); term.find('foo').count"), "4");
   assert_eq!(value("term.prompts.join()"), "0,3");
   // The scrollback holds no rows, so the screen keeps all rows.
   value("term.output('\\r\\n'.repeat(30))");

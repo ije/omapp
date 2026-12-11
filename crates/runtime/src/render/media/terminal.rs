@@ -365,13 +365,13 @@ impl Terminal {
     found.then(|| String::from_utf8_lossy(&text).into_owned())
   }
 
-  /// The rows with the scrollback: `cols`, `prompts`, and with `text` the `lines`.
-  pub(crate) fn rows(&mut self, text: bool) -> Result<Value> {
+  /// The JSON of the rows with the scrollback: `cols`, `prompts`, and with `text` the `lines`.
+  pub(crate) fn rows(&mut self, text: bool) -> String {
     let (_, json) = self.json(|library, raw, output| unsafe {
       (library.rows)(raw, text, output, alloc);
       true
     });
-    Ok(serde_json::from_slice(&json)?)
+    String::from_utf8_lossy(&json).into_owned()
   }
 
   /// Selects from one cell to another, both included, as columns and rows from the top of the scrollback.

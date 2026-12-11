@@ -169,7 +169,8 @@ pub(crate) fn call(
     }
     "info" => return terminal.info(args[1] == true),
     "text" => return Ok(json!(terminal.text(args[1].as_bool().unwrap_or(false)))),
-    "rows" => return terminal.rows(args[1] == true),
+    // The page parses the JSON, as a JavaScript value from Rust takes much longer for the whole scrollback.
+    "rows" => return Ok(json!(terminal.rows(args[1] == true))),
     "select" => terminal.select([1, 2, 3, 4].map(|index| number(index) as u32)),
     "preedit" => terminal.set_preedit(args[1].as_str().unwrap_or("")),
     _ => bail!("Unknown terminal operation: {op}"),

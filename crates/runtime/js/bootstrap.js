@@ -249,6 +249,8 @@
     #id;
     // The start of the last match of `find`, and its search.
     #found = null;
+    // The rows of the last `find`, which the next one takes when the text did not change.
+    #rows = null;
     // 0 for a closed session.
     static { sessionId = value => typeof value === 'object' && value !== null && #id in value ? sessions.get(value.#id) === value ? value.#id : 0 : undefined; }
     // The native side rejects a new session in a page. Only `adopt` makes the object of a session that exists.
@@ -280,7 +282,7 @@
     scrollLines(count) { this.#control(3, Math.trunc(count) || 0); }
     scrollToRow(row) { this.#control(8, Math.max(0, Math.trunc(row) || 0)); }
     scrollToPrompt(count = -1) { this.#control(10, Math.trunc(count) || 0); }
-    get prompts() { return call('terminal.rows', this.#id, false).prompts; }
+    get prompts() { return JSON.parse(call('terminal.rows', this.#id, false)).prompts; }
     // Selects the next match after the last one, or the one before it with `backwards`, and scrolls to it.
     find(text, { caseSensitive = false, regex = false, backwards = false } = {}) {
       text = String(text);
@@ -288,7 +290,8 @@
       this.#found = null;
       if (text) {
         const pattern = new RegExp(regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
-        const { cols, lines } = call('terminal.rows', this.#id, true);
+        if (this.#rows?.revision !== JSON.parse(call('terminal.rows', this.#id, false)).revision) this.#rows = JSON.parse(call('terminal.rows', this.#id, true));
+        const { cols, lines } = this.#rows;
         for (const [row, line, cells] of lines) for (const match of line.matchAll(pattern)) {
           if (!match[0]) continue;
           const at = index => { const cell = cells ? cells[index] : index; return { x: cell % cols, y: row + Math.floor(cell / cols) }; };
