@@ -217,21 +217,28 @@ impl NodePass<'_> {
                     let flags = previous.anonymous.get(&id).or(previous.flags.get(id));
                     let flags = flags.copied().unwrap_or(0);
                     let same = before.is_some_and(|old| Rc::ptr_eq(old, &styles[id]));
-                    let rest = previous
-                        .vars
-                        .get(id)
-                        .is_some_and(|old| Rc::ptr_eq(old, &custom[id]))
-                        && font == Some(lengths[id].font)
+                    let rest = font == Some(lengths[id].font)
                         && address(previous.containers.get(id)) == address(containers.get(id))
                         && old.selection == new.selection
                         && pointer(old.slotted.as_ref()) == pointer(new.slotted.as_ref());
+                    let host = shadows.roots.contains_key(&id);
+                    let vars = previous.vars.get(id);
+                    let kept = vars.is_some_and(|old| Rc::ptr_eq(old, &custom[id]));
+                    // Children don't take the custom properties that are registered as not inherited.
+                    let handed = kept
+                        || !host
+                            && !local.is_empty()
+                            && vars.is_some_and(|old| {
+                                let inherits = |entry: &&(Prop, Rc<str>)| local.binary_search(&entry.0).is_err();
+                                old.iter().filter(inherits).eq(custom[id].iter().filter(inherits))
+                            });
                     // Children read only the inherited values, the display and the role of their parent, unless
                     // one of them uses `inherit` for a value that does not inherit.
-                    let passed = !rest
+                    let passed = !(rest && handed)
                         || !same
                             && (inheriting[id]
                                 // A shadow root takes all values of its host.
-                                || shadows.roots.contains_key(&id)
+                                || host
                                 || flags >> 8 != style_flags[id] >> 8
                                 || !before.is_some_and(|before| {
                                     [Prop::INTERNAL_BOX, Prop::CANVAS_CONTENT]
@@ -240,7 +247,7 @@ impl NodePass<'_> {
                                         && hands_down(before, &styles[id])
                                 }));
                     changed[id] = stamp | u64::from(
-                        u8::from(!(same && rest)) * CHANGED
+                        u8::from(!(same && kept && rest)) * CHANGED
                         | u8::from(passed) * PASSED
                         | up.map_or(0, |up| changed!(up) & DEEP)
                         | u8::from(pointer(old.exported.as_ref()) != pointer(new.exported.as_ref()))

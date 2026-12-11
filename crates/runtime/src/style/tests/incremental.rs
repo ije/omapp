@@ -477,7 +477,7 @@ fn children_keep_their_styles_when_a_parent_changes_what_it_does_not_pass_on() {
 #[test]
 fn a_pass_visits_no_children_of_a_parent_that_changes_what_it_does_not_pass_on() {
   let mut doc = Document::parse(
-    "<style>.lift{box-shadow:0 1px red}.ink{color:red}</style><div id=a><p>x</p><p>y</p></div><div id=b><p id=c style='box-shadow:inherit'>z</p></div>",
+    "<style>@property --local{syntax:'*';inherits:false} .lift{box-shadow:0 1px red}.ink{color:red}.local{--local:1}.wide{--wide:2}</style><div id=a><p>x</p><p>y</p></div><div id=b><p id=c style='box-shadow:inherit'>z</p></div>",
   );
   let [a, b, c] = ["#a", "#b", "#c"].map(|selector| element(&doc, selector));
   let restyled = || {
@@ -502,6 +502,9 @@ fn a_pass_visits_no_children_of_a_parent_that_changes_what_it_does_not_pass_on()
   assert_eq!(styles.values[c].get(Prop::BOX_SHADOW), Some("0 1px red"));
   // An inherited value reaches the children and their text.
   assert_eq!(set(&mut doc, a, "ink").0, 5);
+  // A custom property that is registered as not inherited stays on its node.
+  assert_eq!(set(&mut doc, a, "ink local").0, 1);
+  assert_eq!(set(&mut doc, a, "ink local wide").0, 5);
 }
 
 #[test]
