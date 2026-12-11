@@ -297,8 +297,9 @@ fn caret_text(
   caret.finish([start, end])
 }
 
-// The innerText algorithm of HTML in one pass over the flat tree. With `range`, only the selected parts of
-// the text nodes in it count.
+// The innerText algorithm of HTML in one pass over the tree, or with `range` over the flat tree, where only the
+// selected parts of the text nodes count. `start` is true at the start of a line or of an inline-block, where
+// collapsible spaces go away. Atoms like images keep the spaces next to them.
 fn rendered_text(
   doc: &Document,
   state: &PageState,
@@ -306,38 +307,39 @@ fn rendered_text(
   root: usize,
   range: Option<&rustc_hash::FxHashMap<usize, [usize; 2]>>,
 ) -> String {
-  let push = |text: &mut String, breaks: &mut usize, space: &mut bool, character: char| {
-    if *breaks > 0 {
-      if !text.is_empty() {
-        text.extend(std::iter::repeat_n('\n', *breaks));
+  let push =
+    |text: &mut String, breaks: &mut usize, space: &mut bool, start: &mut bool, character: char| {
+      if *breaks > 0 {
+        if !text.is_empty() {
+          text.extend(std::iter::repeat_n('\n', *breaks));
+        }
+        *breaks = 0;
+      } else if *space && !matches!(character, '\n' | '\t') && !*start {
+        text.push(' ');
       }
-      *breaks = 0;
-    } else if *space
-      && !matches!(character, '\n' | '\t')
-      && !text.is_empty()
-      && !text.ends_with(['\n', '\t'])
-    {
-      text.push(' ');
-    }
-    *space = false;
-    text.push(character);
-  };
+      *space = false;
+      *start = matches!(character, '\n' | '\t');
+      text.push(character);
+    };
   let mut text = String::new();
-  let (mut breaks, mut space, mut rows, mut cells) = (0, false, false, false);
+  let (mut breaks, mut space, mut start, mut rows, mut cells) = (0, false, true, false, false);
   let mut left = range.map_or(0, |range| range.len());
   enum Step {
     // A node, and whether its parent blockifies its children.
     Open(usize, bool),
-    // The line breaks after a node, and the table state to restore after a table box.
-    Close(usize, Option<(bool, bool)>),
+    // The line breaks after a node, the table state to restore after a table box, and whether it is an atom.
+    Close(usize, Option<(bool, bool)>, bool),
   }
   let mut pending = vec![Step::Open(root, false)];
   while let Some(step) = pending.pop() {
     let (node, blockified) = match step {
       Step::Open(node, blockified) => (node, blockified),
-      Step::Close(required, table) => {
+      Step::Close(required, table, atom) => {
         if let Some(table) = table {
           (rows, cells) = table;
+        }
+        if atom {
+          (space, start) = (false, false);
         }
         breaks = breaks.max(required);
         continue;
@@ -357,21 +359,28 @@ fn rendered_text(
     } else {
       display
     };
-    // Replaced elements draw no children, so their text is not rendered.
-    if node != root
-      && (display == Display::None
-        || matches!(
-          current.tag.as_str(),
-          "textarea" | "canvas" | "video" | "audio" | "iframe" | "terminal"
-        ))
-      || current.tag == "#comment"
-    {
+    if node != root && display == Display::None || current.tag == "#comment" {
       continue;
     }
+    // Replaced elements draw no children, so their text is not rendered.
+    let replaced = matches!(
+      current.tag.as_str(),
+      "textarea"
+        | "canvas"
+        | "video"
+        | "audio"
+        | "iframe"
+        | "terminal"
+        | "img"
+        | "input"
+        | "object"
+        | "embed"
+        | "br"
+    );
     let inside = range.is_none() || left > 0 && !text.is_empty();
     if current.tag == "br" {
-      if inside {
-        push(&mut text, &mut breaks, &mut space, '\n');
+      if inside && node != root {
+        push(&mut text, &mut breaks, &mut space, &mut start, '\n');
       }
       continue;
     }
@@ -422,7 +431,7 @@ fn rendered_text(
         {
           space = true;
         } else {
-          push(&mut text, &mut breaks, &mut space, character);
+          push(&mut text, &mut breaks, &mut space, &mut start, character);
         }
       }
       continue;
@@ -450,41 +459,63 @@ fn rendered_text(
     if node != root {
       breaks = breaks.max(required);
     }
+    // An atom of a line keeps the space before it, and the space after it when text follows.
+    let atom = node != root
+      && required == 0
+      && (replaced
+        || matches!(
+          display,
+          Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
+        ));
+    if atom {
+      if space && !start && breaks == 0 {
+        text.push(' ');
+      }
+      space = false;
+      start = !replaced;
+    }
     let table = style::table_box(style::role(computed, node));
-    pending.push(Step::Close(required, table.then_some((rows, cells))));
+    pending.push(Step::Close(required, table.then_some((rows, cells)), atom));
     if table {
       (rows, cells) = (false, false);
     }
     match display {
       Display::TableRow => {
         if rows && inside {
-          push(&mut text, &mut breaks, &mut space, '\n');
+          push(&mut text, &mut breaks, &mut space, &mut start, '\n');
         }
         (rows, cells) = (true, false);
       }
       Display::TableCell => {
         if cells && inside {
-          push(&mut text, &mut breaks, &mut space, '\t');
+          push(&mut text, &mut breaks, &mut space, &mut start, '\t');
         }
         cells = true;
       }
       _ => {}
     }
-    if crate::render::layout::cull::skipping(doc, &state.layout, computed, node, false) {
+    if replaced
+      || matches!(current.tag.as_str(), "noscript" | "template")
+      || crate::render::layout::cull::skipping(doc, &state.layout, computed, node, false)
+    {
       continue;
     }
     let blockify =
       display.is_flex() || display.is_grid() || display == Display::Contents && blockified;
+    // As in Chrome, `innerText` doesn't go into shadow trees, but a selection can.
+    let children = match range {
+      Some(_) => {
+        (state.styles.shadow_walk.shadows.composed.get(&node)).unwrap_or(&current.children)
+      }
+      None => &current.children,
+    };
+    // A select draws only its options.
+    let select = current.tag == "select";
     pending.extend(
-      state
-        .styles
-        .shadow_walk
-        .shadows
-        .composed
-        .get(&node)
-        .unwrap_or(&current.children)
+      children
         .iter()
         .rev()
+        .filter(|&&child| !select || doc.nodes[child].tag != "#text")
         .map(|&child| Step::Open(child, blockify)),
     );
   }
@@ -843,6 +874,10 @@ pub(super) fn inner_text(
   viewport: [f32; 2],
 ) -> Result<Value> {
   let computed = state.restyle(doc, viewport);
+  // An element that is not rendered gives its `textContent`.
+  if display(&computed, id).or_else(|| computed.values[id].display()) == Some(Display::None) {
+    return Ok(Value::Null);
+  }
   Ok(json!(rendered_text(doc, state, &computed, id, None)))
 }
 

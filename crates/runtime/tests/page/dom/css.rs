@@ -346,6 +346,9 @@ fn labels_walkers_names_documents_selectors_and_validity_follow_browsers() {
         const style = document.createElement('style'); style.textContent = 'div>.c{} a + b{} a~b{} a  b{} .p{& > .q{}}'; document.head.append(style);
         check('selectors serialize with spaced combinators', () => [...style.sheet.cssRules].map(rule => rule.selectorText).join() === 'div > .c,a + b,a ~ b,a b,.p' && style.sheet.cssRules[4].cssRules[0].selectorText === '& > .q');
         check('innerText of a select lists its options', () => $('list').innerText === 'One\nTwo');
+        check('innerText keeps the spaces around atoms', () => { const d = document.createElement('div'); d.innerHTML = 'x <img>  <b>y</b>'; document.body.append(d); const v = d.innerText; d.remove(); return v === 'x  y'; });
+        check('only HTML elements have innerText', () => !('innerText' in document.createElementNS('http://www.w3.org/2000/svg', 'svg')) && 'outerText' in document.body);
+        check('outerText merges the text around it', () => { const p = document.createElement('p'); p.append('a', document.createElement('b'), 'c'); p.childNodes[1].outerText = 'x'; return p.childNodes.length === 1 && p.textContent === 'axc'; });
         const sel = $('sel'), option = new Option('x', 'x', true, true);
         sel.append(option); check('adding an option revalidates its select', () => !sel.matches(':invalid'));
         option.remove(); check('removing an option revalidates its select', () => sel.matches(':invalid'));

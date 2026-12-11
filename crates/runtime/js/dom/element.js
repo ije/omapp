@@ -305,10 +305,10 @@ class Element extends Node {
       ? ''
       : slot(this) < 0
         ? this.textContent
-        : call('dom.innerText', this._id);
+        : (call('dom.innerText', this._id) ?? this.textContent);
   }
   set innerText(value) {
-    const parts = String(value ?? '').split(/\r\n|\r|\n/);
+    const parts = (value === null ? '' : String(value)).split(/\r\n|\r|\n/);
     replaceAll(this, () => {
       release(this);
       detach(this._m);
@@ -678,13 +678,26 @@ class Element extends Node {
     return this.innerText;
   }
   set outerText(value) {
-    if (!this.parentNode) throw new DOMException('The element has no parent', 'NoModificationAllowedError');
+    const parent = this.parentNode;
+    if (!parent) throw new DOMException('The element has no parent', 'NoModificationAllowedError');
+    const previous = this.previousSibling,
+      next = this.nextSibling,
+      parts = (value === null ? '' : String(value)).split(/\r\n|\r|\n/);
+    // As the standard says, an empty value leaves an empty text node, and the text merges with the text around it.
     this.replaceWith(
-      ...String(value ?? '')
-        .split(/\r\n|\r|\n/)
-        .flatMap((part, index) => (index ? [document.createElement('br'), part] : [part]))
-        .filter(part => part !== '')
+      ...(parts.length === 1 && !parts[0]
+        ? [document.createTextNode('')]
+        : parts.flatMap((part, index) => (index ? [document.createElement('br'), part] : [part])).filter(part => part !== ''))
     );
+    const merge = node => {
+      const after = node?.nextSibling;
+      if (node?.nodeType !== 3 || after?.nodeType !== 3) return;
+      node.appendData(after.data);
+      after.remove();
+    };
+    const last = next ? next.previousSibling : parent.lastChild;
+    merge(last);
+    if (previous?.parentNode === parent) merge(previous);
   }
   insertAdjacentHTML(position, source) {
     const outside = /^(beforebegin|afterend)$/i.test(position),
@@ -793,6 +806,11 @@ class HTMLElement extends Element {
   get offsetTop() {
     return offset(this, 1);
   }
+}
+// As in the standard, only HTML elements have `innerText` and `outerText`.
+for (const name of ['innerText', 'outerText']) {
+  Object.defineProperty(HTMLElement.prototype, name, Object.getOwnPropertyDescriptor(Element.prototype, name));
+  delete Element.prototype[name];
 }
 class SVGAnimatedString {
   constructor(element) {

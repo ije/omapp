@@ -554,10 +554,10 @@ html/dom/elements/global-attributes/the-lang-attribute-011.html 0/1
 html/dom/elements/images/bypass-cache-revalidation.html 0/1
 html/dom/elements/name-content-attribute-and-property.html 0/0 error
 html/dom/elements/the-innertext-and-outertext-properties/getter-first-letter-marker-multicol.html 0/1
-html/dom/elements/the-innertext-and-outertext-properties/getter.html 232/276
-html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 120/126
+html/dom/elements/the-innertext-and-outertext-properties/getter.html 261/276
+html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 124/126
 html/dom/elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html 0/2
-html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 34/43
+html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 42/43
 html/dom/historical.html 11/13
 html/dom/idlharness.https.html 0/1
 html/dom/partial-updates/tentative/fragment/sanitize-default.html 0/1 error
