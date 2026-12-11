@@ -333,7 +333,7 @@ pub(crate) struct ComputedStyles {
   pub children: Rc<FxHashMap<usize, Vec<usize>>>,
   pub list_items: Rc<FxHashMap<usize, i64>>,
   pub registry: Rc<Registry>,
-  pub(crate) counter_styles: Rc<crate::css::value::counter::CounterStyles>,
+  pub(crate) counter_styles: Rc<crate::css::value::counter::TreeStyles>,
   pub authored: FxHashMap<usize, Rc<Style>>,
   // The own flags of the nodes that an anonymous table changed. Their own styles are in `authored`.
   pub(crate) anonymous: FxHashMap<usize, u16>,

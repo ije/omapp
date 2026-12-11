@@ -86,6 +86,7 @@ pub(crate) fn number_lists(
     ..
   } = out;
   let counter_styles = &**counter_styles;
+  let tree_styles = |id: usize| counter_styles.of(doc, id);
   if let Some(previous) = previous {
     numbered.clone_from(&previous.numbered);
   }
@@ -273,60 +274,61 @@ pub(crate) fn number_lists(
         }
       }
     };
-    let content = |names: &Names, counters: &[Counter], content: &str| -> Option<String> {
-      if !content.contains("counter") {
-        return None;
-      }
-      let parts: Vec<String> = components(content, ' ')
-        .into_iter()
-        .map(|part| {
-          let Some((function, arguments)) = part
-            .strip_suffix(')')
-            .and_then(|part| part.split_once('('))
-            .filter(|(function, _)| matches!(*function, "counter" | "counters"))
-          else {
-            return part.to_owned();
-          };
-          let arguments: Vec<&str> = components(arguments, ',')
-            .into_iter()
-            .map(str::trim)
-            .collect();
-          let name = names.get(arguments.first().copied().unwrap_or_default());
-          let (separator, kind) = if function == "counters" {
-            (
-              arguments
-                .get(1)
-                .map(|value| value.trim_matches(['"', '\'']))
-                .unwrap_or(""),
-              arguments.get(2),
-            )
-          } else {
-            ("", arguments.get(1))
-          };
-          let kind = kind.copied().unwrap_or("decimal");
-          let values: Vec<i64> = counters
-            .iter()
-            .filter(|counter| Some(&counter.0) == name)
-            .map(|counter| counter.1)
-            .collect();
-          let values = match (function, values.last()) {
-            ("counter", Some(&last)) => vec![last],
-            ("counter", None) => vec![0],
-            _ if values.is_empty() => vec![0],
-            _ => values,
-          };
-          serde_json::to_string(
-            &values
+    let content =
+      |names: &Names, counters: &[Counter], id: usize, content: &str| -> Option<String> {
+        if !content.contains("counter") {
+          return None;
+        }
+        let parts: Vec<String> = components(content, ' ')
+          .into_iter()
+          .map(|part| {
+            let Some((function, arguments)) = part
+              .strip_suffix(')')
+              .and_then(|part| part.split_once('('))
+              .filter(|(function, _)| matches!(*function, "counter" | "counters"))
+            else {
+              return part.to_owned();
+            };
+            let arguments: Vec<&str> = components(arguments, ',')
               .into_iter()
-              .map(|value| counter(counter_styles, kind, value).0)
-              .collect::<Vec<_>>()
-              .join(separator),
-          )
-          .unwrap_or_default()
-        })
-        .collect();
-      Some(parts.join(" "))
-    };
+              .map(str::trim)
+              .collect();
+            let name = names.get(arguments.first().copied().unwrap_or_default());
+            let (separator, kind) = if function == "counters" {
+              (
+                arguments
+                  .get(1)
+                  .map(|value| value.trim_matches(['"', '\'']))
+                  .unwrap_or(""),
+                arguments.get(2),
+              )
+            } else {
+              ("", arguments.get(1))
+            };
+            let kind = kind.copied().unwrap_or("decimal");
+            let values: Vec<i64> = counters
+              .iter()
+              .filter(|counter| Some(&counter.0) == name)
+              .map(|counter| counter.1)
+              .collect();
+            let values = match (function, values.last()) {
+              ("counter", Some(&last)) => vec![last],
+              ("counter", None) => vec![0],
+              _ if values.is_empty() => vec![0],
+              _ => values,
+            };
+            serde_json::to_string(
+              &values
+                .into_iter()
+                .map(|value| counter(tree_styles(id), kind, value).0)
+                .collect::<Vec<_>>()
+                .join(separator),
+            )
+            .unwrap_or_default()
+          })
+          .collect();
+        Some(parts.join(" "))
+      };
     // A node that got no new style in a fast pass still holds the text, so its declared value is in
     // `counting`. A new style drops that entry.
     let pseudo = |names: &mut Names,
@@ -355,7 +357,7 @@ pub(crate) fn number_lists(
       let declared = declared.or_else(|| own.value(Prop::CONTENT).cloned());
       if let Some(text) = declared
         .as_deref()
-        .and_then(|value| content(names, counters, value))
+        .and_then(|value| content(names, counters, id, value))
       {
         let numbered = own.get(Prop::CONTENT) != Some(&text);
         if numbered {

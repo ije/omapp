@@ -37,6 +37,7 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
   let Frame {
     padding, borders, ..
   } = *fr;
+  let counter_styles = styles.counter_styles.of(doc, id);
   let marker_style = styles
     .extras(id)
     .text
@@ -96,9 +97,11 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         },
       );
     let number = styles.list_items.get(&id).copied().unwrap_or(number);
+    let custom =
+      content.is_none() && (counter_styles.contains_key(kind) || kind.starts_with("symbols("));
     let marker = match kind {
-      _ if styles.counter_styles.contains_key(kind) => {
-        let (text, affixes) = css::value::counter::counter(&styles.counter_styles, kind, number);
+      _ if custom => {
+        let (text, affixes) = css::value::counter::counter(counter_styles, kind, number);
         let [prefix, suffix] = affixes.unwrap_or_default();
         prefix + &text + &suffix
       }
@@ -106,17 +109,12 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         css::value::counter::counter_text(kind, number)
       }
       other if other.starts_with(['"', '\'']) => other.trim_matches(['"', '\'']).to_owned(),
-      "cjk-decimal"
-      | "cjk-ideographic"
-      | "trad-chinese-informal"
-      | "simp-chinese-informal"
-      | "hiragana"
-      | "katakana" => format!("{}、", css::value::counter::counter_text(kind, number)),
       _ => {
         let number = css::value::counter::counter_text(kind, number);
-        match rtl {
+        let suffix = css::value::counter::suffix(kind).trim_end();
+        match rtl && suffix == "." {
           true => format!(".{number}"),
-          false => number + ".",
+          false => number + suffix,
         }
       }
     };
@@ -297,8 +295,9 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
         }
       }
     } else if inside && !(content.is_none() && matches!(kind, "disc" | "circle" | "square")) {
+      // The affixes of a counter style are all of its text.
       let marker = match rtl {
-        _ if marker.ends_with(' ') => marker,
+        _ if marker.ends_with(' ') || custom => marker,
         true => format!(" {marker}"),
         false => marker + " ",
       };
@@ -353,9 +352,9 @@ pub(super) fn list_marker(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> re
     } else {
       // Like Chrome, a counter marker ends with a space, and strings and `、` end as they are.
       let space = if content.is_some()
-        || marker.ends_with(['、', ' '])
+        || marker.ends_with(['、', '፦', ' '])
         || kind.starts_with(['"', '\''])
-        || styles.counter_styles.contains_key(kind)
+        || custom
       {
         0.
       } else {

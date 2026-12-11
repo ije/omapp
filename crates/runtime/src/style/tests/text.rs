@@ -1494,5 +1494,5 @@ fn counter_styles_of_the_page_write_counters() {
     .get(Prop::CONTENT)
     .map(str::to_owned);
   assert_eq!(before.as_deref(), Some("\"aa\" \"aa\""));
-  assert!(computed.counter_styles.contains_key("ab"));
+  assert!(computed.counter_styles.document.contains_key("ab"));
 }

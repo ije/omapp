@@ -61,6 +61,26 @@ pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
 }
 
 fn known(name: &str, value: &str) -> Option<bool> {
+  // Like Chrome, `symbols()` takes strings, and two of them for `numeric` and `alphabetic`.
+  if matches!(name, "list-style-type" | "list-style") && value.contains("symbols(") {
+    let valid = crate::css::value::tokens::calls(value, "symbols(").all(|(_, args, _)| {
+      let parts = components(args, ' ');
+      let kind = parts
+        .first()
+        .copied()
+        .filter(|part| !part.starts_with(['"', '\'']));
+      let strings = &parts[usize::from(kind.is_some())..];
+      let least = match kind {
+        None | Some("cyclic" | "symbolic" | "fixed") => 1,
+        Some("numeric" | "alphabetic") => 2,
+        _ => return false,
+      };
+      strings.len() >= least && strings.iter().all(|part| part.starts_with(['"', '\'']))
+    });
+    if !valid {
+      return Some(false);
+    }
+  }
   // The place functions are integers that each element computes.
   if value.contains("sibling-") {
     let value = value

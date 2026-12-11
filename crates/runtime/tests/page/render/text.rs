@@ -1817,6 +1817,34 @@ fn marker_content_reads_counters_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn markers_follow_changed_and_shadow_counter_styles_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      // The text of each item starts after its inside marker, as wide as the text that Chrome gives it.
+      const gaps = () => run(`(() => {
+        const text = li => { const range = document.createRange(); range.selectNodeContents(li.lastChild);
+          return range.getBoundingClientRect().x - li.getBoundingClientRect().x; };
+        const host = document.getElementById('host').shadowRoot;
+        const items = [...document.querySelectorAll('li'), ...host.querySelectorAll('li')];
+        const refs = [...document.querySelectorAll('#refs span')].map(span => span.getBoundingClientRect().width);
+        return items.map(li => Math.round(text(li))).join() + ' ' + refs.map(Math.round).join();
+      })()`);
+      const before = await gaps();
+      await run(`document.getElementById('k').textContent = "@counter-style k{system:cyclic;symbols:'wwww';suffix:''}"`);
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const after = await gaps();
+      if (before !== '4,4,11,19,12 4,46,19' || after !== '46,46,11,19,12 4,46,19') fail(before + ' / ' + after);
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Arial'><style>ol{margin:0;padding:0;list-style-position:inside}span{white-space:pre}       .s{list-style-type:symbols(cyclic '*')}</style><style id=k>@counter-style k{system:cyclic;symbols:'i';suffix:''}</style>       <ol style='list-style-type:k'><li>x</li><li>x</li></ol><ol class=s><li>x</li></ol>       <ol style='list-style-type:thai'><li>x</li></ol>       <div id=host></div>       <div id=refs><span>i</span><span>wwww</span><span>๑. </span></div>       <script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML =        \"<style>@counter-style k{system:cyclic;symbols:'w';suffix:''}</style><ol style='margin:0;padding:0;list-style:inside k'><li>x</li></ol>\"</script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn font_faces_in_media_blocks_apply_only_while_the_block_matches() {
   let font = base64::Engine::encode(
     &base64::engine::general_purpose::STANDARD,

@@ -115,7 +115,7 @@ pub(crate) struct Environment {
   pub(crate) scheme: Option<Rc<str>>,
   // The Tailwind theme, whose variables the document node has.
   pub(crate) theme: Option<Rc<Style>>,
-  pub(crate) counter_styles: Rc<crate::css::value::counter::CounterStyles>,
+  pub(crate) counter_styles: Rc<crate::css::value::counter::TreeStyles>,
   pub(crate) functions: Rc<crate::style::vars::Functions>,
 }
 
@@ -627,9 +627,27 @@ pub(crate) fn compute_styles(
       }
     }
   }
-  let counter_styles = &style_cache.scopes[scopes[0]].counter_styles;
-  if *counter_styles != style_cache.environment.counter_styles {
-    style_cache.environment.counter_styles = counter_styles.clone();
+  let mut counter_styles = crate::css::value::counter::TreeStyles {
+    document: style_cache.scopes[scopes[0]].counter_styles.clone(),
+    shadows: FxHashMap::default(),
+  };
+  // Hosts come before their shadow trees in the walk, so the styles of the outer tree are ready.
+  for (&(root, host), &index) in walk.trees.iter().zip(&scopes).skip(1) {
+    let own = &style_cache.scopes[index].counter_styles;
+    let outer = counter_styles.of(doc, host);
+    let styles = match own.is_empty() {
+      true if std::ptr::eq(outer, &*counter_styles.document) => continue,
+      true => outer.clone(),
+      false => outer
+        .iter()
+        .chain(own.iter())
+        .map(|(name, style)| (name.clone(), style.clone()))
+        .collect(),
+    };
+    counter_styles.shadows.insert(root, Rc::new(styles));
+  }
+  if counter_styles != *style_cache.environment.counter_styles {
+    style_cache.environment.counter_styles = Rc::new(counter_styles);
   }
   let functions = &style_cache.scopes[scopes[0]].functions;
   if *functions != style_cache.environment.functions {
@@ -755,6 +773,14 @@ pub(crate) fn compute_styles(
     });
   }
   number_lists(doc, &walk, &mut out, previous, fast, recount, counters);
+  // Markers don't change the style values, so new counter styles mark the list items to build again.
+  if let Some(previous) = previous
+    && !Rc::ptr_eq(&previous.counter_styles, &out.counter_styles)
+  {
+    let items = (0..count)
+      .filter(|&id| out.values[id].display() == Some(crate::css::properties::Display::ListItem));
+    Rc::make_mut(&mut out.numbered).1.extend(items);
+  }
   style_cache.collapse_tables(doc, &walk, &mut out, [width, height], previous, fast);
   anonymous_tables(doc, &walk, &shadows, &mut out, previous, fast, &mut orphans);
   style_cache.orphans = orphans;
