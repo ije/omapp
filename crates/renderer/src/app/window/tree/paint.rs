@@ -46,6 +46,8 @@ impl Tree {
         if self.copied.is_empty() {
           crate::count!(Culls);
         }
+        #[cfg(not(debug_assertions))]
+        crate::count!(Culls);
         window.cull();
         self.slots[index as usize].culled = self.paints.0;
       }
@@ -102,7 +104,10 @@ impl Tree {
     // Debug builds paint the box to check the copy, unless the boxes inside have old places.
     let lagged = self.slots[index as usize].reuse.lag != Point::default();
     #[cfg(debug_assertions)]
-    if self.copied.is_empty() {
+    let counted = self.copied.is_empty();
+    #[cfg(not(debug_assertions))]
+    let counted = true;
+    if counted {
       match copy.is_some() {
         true => crate::count!(Copies),
         false => crate::count!(Paints),

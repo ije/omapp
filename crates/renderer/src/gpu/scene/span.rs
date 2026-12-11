@@ -265,6 +265,7 @@ impl Scene {
       return None;
     }
     self.follow(Some(span));
+    crate::count!(Replayed, span.instances[1] - span.instances[0]);
     let mark = self.mark();
     let shift = |layer: usize| layer + mark.layers as usize - span.layers[0] as usize;
     for at in span.layers[0]..span.layers[1] {
@@ -393,6 +394,8 @@ impl Scene {
     {
       copying.1 = None;
     }
+    crate::count!(Moved);
+    crate::count!(Replayed, span.instances[1] - span.instances[0]);
     let mark = self.mark();
     let shift = |layer: usize| layer + mark.layers as usize - span.layers[0] as usize;
     // A move keeps what each instance draws, but a clip with other corners gives them to the instances.

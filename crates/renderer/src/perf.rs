@@ -94,6 +94,9 @@ named!(
     Released,
     // Sweeps after a JavaScript GC that freed nodes.
     Collections,
+    // Paint: instances that copies of spans wrote, and copies that moved.
+    Replayed,
+    Moved,
   ]
 );
 
