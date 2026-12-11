@@ -1704,7 +1704,9 @@ fn chances_in(
       chances_in(slots, child, at, avoid, scale, out);
     }
     let bottom = at + other.layout.size.height;
-    last = Some((last.map_or(bottom, |(end, _)| end.max(bottom)), breaks));
+    // The content ends before the border spacing at the end of a table.
+    let end = bottom - spacing(other);
+    last = Some((last.map_or(end, |(last, _)| last.max(end)), breaks));
     used = used.max(bottom + other.layout.margin.bottom.max(0.));
   }
   let count = rows.len() + 1;
@@ -1728,6 +1730,17 @@ fn chances_in(
     out.push((used, bottom, SLICE));
   }
   content
+}
+
+// The border spacing at the end of a table, which a column drops like the gaps between its rows.
+fn spacing(slot: &Slot) -> f32 {
+  let raw = slot.taffy().gap.height.into_raw();
+  match slot.style.breaks & crate::Break::SPACED != 0
+    && raw.tag() == taffy::CompactLength::LENGTH_TAG
+  {
+    true => raw.value(),
+    false => 0.,
+  }
 }
 
 // The offset of a relatively positioned box, which moves it but not its place in a column flow.

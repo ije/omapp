@@ -1184,6 +1184,29 @@ impl DomBox {
       };
       let parts = rows.iter().filter(|[part, up]| part != up);
       let boxes: Vec<[f32; 4]> = match (tracks, doc) {
+        // A row in columns moves with its cells, into the part of the table that holds them.
+        (Some(tracks), Some(doc))
+          if dom
+            .geometry
+            .fragments
+            .get(&self.id)
+            .is_some_and(|parts| parts.len() > 1) =>
+        {
+          let pieces = &dom.geometry.fragments[&self.id];
+          let [x0, y0, ..] = pieces[0];
+          (tracks.rows.iter().zip(parts))
+            .map(|(&[x, y, width, height], &[row, _])| {
+              let cell = (doc.nodes[row].children.iter()).find_map(|cell| bounds.get(cell));
+              let [dx, dy] = cell.map_or([0.; 2], |&[cx, cy, ..]| {
+                let piece = pieces
+                  .iter()
+                  .find(|piece| cx >= piece[0] && cx < piece[0] + piece[2]);
+                [piece.map_or(0., |piece| piece[0] - x0), cy - y0 - y]
+              });
+              [x0 + x + dx, y0 + y + dy, width, height]
+            })
+            .collect()
+        }
         (Some(tracks), _) => (tracks.rows.iter())
           .map(|&[x, y, width, height]| [left + x, top + y, width, height])
           .collect(),
@@ -1243,7 +1266,16 @@ impl DomBox {
         last = rect;
         match &mut group {
           _ if part == up => {}
-          Some((node, all)) if *node == up => all[3] = rect[1] + rect[3] - all[1],
+          // A group in columns is the union of its parts, as in Chrome.
+          Some((node, all)) if *node == up => {
+            let [x, y] = [all[0].min(rect[0]), all[1].min(rect[1])];
+            *all = [
+              x,
+              y,
+              (all[0] + all[2]).max(rect[0] + rect[2]) - x,
+              (all[1] + all[3]).max(rect[1] + rect[3]) - y,
+            ];
+          }
           _ => {
             if let Some((node, all)) = group.take() {
               place(bounds, node, all);

@@ -727,6 +727,9 @@ impl Break {
   pub const AVOID_INSIDE: u8 = 16;
   /// Replaced content and controls, which columns never break.
   pub const WHOLE: u8 = 32;
+  /// A table, whose padding at each edge ends with its row gap, the border spacing. Like the gaps between its rows,
+  /// the spacing at its end takes no room at the end of a column.
+  pub const SPACED: u8 = 64;
 }
 
 /// The content size that a [`Sizing`] width reads.

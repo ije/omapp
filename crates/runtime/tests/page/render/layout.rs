@@ -4663,6 +4663,32 @@ fn columns_break_grids_between_rows_and_wrapping_flex_boxes_between_lines_like_c
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn columns_break_tables_between_rows_without_their_end_spacing_like_chrome() {
+  let rows = (1..=7)
+    .map(|row| format!("<tr id=r{row}><td>r{row}</td></tr>"))
+    .collect::<String>();
+  let (text, rects) = picture_rects(
+    "tables.html",
+    &format!(
+      "<body style='margin:0;font:14px/20px Arial'><style>.w{{columns:2;column-gap:20px;width:380px}}td{{padding:1px}}</style>\
+       <div class=w><table id=t style='width:100%'>{rows}</table></div></body>"
+    ),
+  );
+  // Chrome 156: the 2px spacing at the end of the table takes no room, so the columns are 94px tall and hold 3
+  // and 4 rows. The rows move with their cells.
+  for (id, rect) in [
+    ("t", "0,0,380,94"),
+    ("r1", "2,2,176,22"),
+    ("r3", "2,50,176,22"),
+    ("r4", "202,0,176,22"),
+    ("r7", "202,72,176,22"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn baseline_flex_rows_place_items_on_whole_pixels_like_chrome() {
   let (text, rects) = picture_rects(
     "baseline.html",

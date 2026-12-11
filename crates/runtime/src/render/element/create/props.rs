@@ -1022,6 +1022,9 @@ pub(super) fn new_box(cx: &Cx<'_>) -> renderer::Node {
       // Like Chrome, atomic inline boxes are monolithic.
       el.style().breaks |= Break::WHOLE;
     }
+    if crate::style::table_box(crate::style::role(reader.styles, id)) {
+      el.style().breaks |= Break::SPACED;
+    }
     let kept = [Prop::ORPHANS, Prop::WIDOWS].map(|prop| {
       style
         .get(prop)

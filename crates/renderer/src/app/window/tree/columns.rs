@@ -213,7 +213,7 @@ impl LayoutTree<'_> {
       let slot = &self.slots[child];
       let (at, extent) = (top + slot.layout.location.y - lift(slot), slot.layout.size);
       let first = column(at);
-      let last = column(at + (extent.height - 0.02).max(0.));
+      let last = column(at + (extent.height - spacing(slot) - 0.02).max(0.));
       let shift = place(first);
       let spans = first != last && splits(self.slots, child);
       let mut split = Split {
@@ -225,10 +225,10 @@ impl LayoutTree<'_> {
         split.rects = (first..=last)
           .map(|column| {
             let from = if column == first { at } else { cuts[column] };
-            let to = if column == last {
-              at + extent.height
-            } else {
-              (cuts[column] + height).max(cuts[column + 1])
+            // Like Chrome, a part ends at the end of its column.
+            let to = match column == last {
+              true => at + extent.height - spacing(slot),
+              false => cuts[column] + height,
             };
             let y = from - cuts[column] - at + cuts[first];
             Rect::new(
