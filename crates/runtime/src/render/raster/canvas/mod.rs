@@ -1673,10 +1673,10 @@ mod tests {
   fn svg_sources_draw_capped_at_their_canvas_size() {
     let tree = svg_tree(r##"<svg xmlns="http://www.w3.org/2000/svg" width="30000" height="10"><path d="M0 0h15000v10H0Z" fill="#ff0000"/><path d="M15000 0h15000v10H15000Z" fill="#0000ff"/></svg>"##, &Default::default()).unwrap();
     let pixels = svg_pixels(&tree, 30000, 10, None).unwrap();
-    assert_eq!([pixels.width(), pixels.height()], [RASTER_MAX, 10]);
+    assert_eq!([pixels.width(), pixels.height()], [8192, 10]);
     let [red, blue] = [
-      pixels.pixel(1000, 5).unwrap(),
-      pixels.pixel(3000, 5).unwrap(),
+      pixels.pixel(2000, 5).unwrap(),
+      pixels.pixel(6000, 5).unwrap(),
     ];
     assert_eq!(
       [red.red(), red.blue(), blue.red(), blue.blue()],

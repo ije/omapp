@@ -1211,6 +1211,34 @@ fn gradients_that_repeat_on_one_axis_stay_sharp_on_wide_boxes_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn long_inline_svgs_keep_their_device_pixels_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      const out = [];
+      for (const [x, y] of [[10, 10], [11, 10], [301, 10], [8, 50], [12, 50], [300, 50], [304, 50], [10, 85], [11, 85], [301, 85]]) {
+        const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+        out.push(bytes[1] > 200 ? 'f' : bytes[1] < 60 ? '0' : '?');
+      }
+      // Chrome's colors: 1px stripes of SVGs wider than 4096 device pixels, the last one far wider than 8192.
+      if (out.join('') !== '0ff0ff00ff') fail(out.join(''));
+    "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><svg width=2400 height=20 style='display:block'><defs><pattern id=p width=2 height=20 \
+       patternUnits=userSpaceOnUse><rect width=1 height=20 /></pattern></defs><rect width=2400 height=20 fill=url(#p) /></svg>\
+       <svg width=700 height=700 viewBox='0 0 700 700' style='display:block;width:2800px;height:60px' preserveAspectRatio=none>\
+       <defs><pattern id=q width=2 height=700 patternUnits=userSpaceOnUse><rect width=1 height=700 /></pattern></defs>\
+       <rect width=700 height=700 fill=url(#q) /></svg><svg width=20000 height=10 style='display:block'><defs><pattern id=r \
+       width=2 height=10 patternUnits=userSpaceOnUse><rect width=1 height=10 /></pattern></defs>\
+       <rect width=20000 height=10 fill=url(#r) /></svg></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn inline_svgs_with_visible_overflow_paint_outside_their_box_like_chrome() {
   let page = "<body style='margin:0;background:white'><style>svg{position:absolute;top:50px;width:10px;height:10px}</style>\
         <svg style='left:50px;overflow:visible'><rect x=-20 y=-20 width=40 height=40 fill=red /><rect x=100 y=60 width=20 height=20 fill=blue /></svg>\

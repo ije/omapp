@@ -157,7 +157,15 @@ pub fn render_svg(
   ))
 }
 
-// Route all SVG rasterization here to enforce RASTER_MAX. Keep transforms in requested-size pixels.
+/// The size of an SVG raster for a wanted size. A side can reach 8192 pixels, which all GPUs take, but the raster
+/// holds no more pixels than a square of `RASTER_MAX`.
+pub(crate) fn raster_size(size: [f32; 2]) -> [u32; 2] {
+  let [width, height] = size.map(|side| side.ceil().clamp(1., 8192.));
+  let fit = (RASTER_MAX as f32 / (width * height).sqrt()).min(1.);
+  [width, height].map(|side| (side * fit).round().max(1.) as u32)
+}
+
+// Route all SVG rasterization here to enforce `raster_size`. Keep transforms in requested-size pixels.
 pub fn svg_pixels(
   tree: &usvg::Tree,
   width: u32,
@@ -165,7 +173,7 @@ pub fn svg_pixels(
   transform: Option<([f32; 2], [f32; 6])>,
 ) -> Result<skia::Pixmap> {
   let [width, height] = [width.max(1), height.max(1)];
-  let [w, h] = [width.min(RASTER_MAX), height.min(RASTER_MAX)];
+  let [w, h] = raster_size([width as f32, height as f32]);
   let mut pixels = skia::Pixmap::new(w, h).context("Cannot allocate SVG image")?;
   let size = tree.size();
   let ([fit_width, fit_height], [a, b, c, d, e, f]) =

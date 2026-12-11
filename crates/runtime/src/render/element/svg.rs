@@ -427,8 +427,9 @@ pub(super) fn svg_layer(
             ((y + h) * ky).max(height),
           ];
         }
-        // Above 4 MB of pixels.
-        let large = (edges[2] - edges[0]) * (edges[3] - edges[1]) * scale * scale > 1024. * 1024.;
+        // Above 4 MB of pixels, or a side that a raster can't hold.
+        let [w, h] = [edges[2] - edges[0], edges[3] - edges[1]].map(|side| side * scale);
+        let large = w * h > 1024. * 1024. || w.max(h) > 8192.;
         if (spill || large) && mask.size.width < px(1e5) {
           const STEP: f32 = 256.;
           let [left, top] = [mask.left() - bounds.left(), mask.top() - bounds.top()]
@@ -488,8 +489,9 @@ pub(super) fn svg_layer(
       Some(kept) if kept >= shown && kept <= shown * 2. && kept < 1. => kept,
       _ => (shown * 8.).ceil() / 8.,
     };
-    let raster =
-      [area[2], area[3]].map(|extent| (extent * scale * ratio).ceil().clamp(1., 4096.) as u32);
+    let raster = super::super::raster::svg::raster_size(
+      [area[2], area[3]].map(|extent| extent * scale * ratio),
+    );
     let source = if inline {
       state.media.svg_sources.get(&id).cloned()
     } else {
