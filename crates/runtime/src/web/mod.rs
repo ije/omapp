@@ -876,7 +876,7 @@ impl State {
     let namespace = app.name.as_deref().unwrap_or("omapp");
     self.storage.configure(namespace, window);
     self.indexeddb.configure(self.storage.path.clone());
-    self.workers.configure(app);
+    self.workers.configure(app, window);
   }
   pub fn call(&mut self, op: &str, args: &mut Value) -> Result<Value> {
     match op {
@@ -977,6 +977,7 @@ impl State {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
         {
+          let window = crate::web::worker::window().unwrap_or(window);
           headers.push(("user-agent".into(), user_agent(Some(window)).to_string()));
         }
         let mut body = bytes::Bytes::from(bytes(&args[0]["body"])?);
@@ -1204,7 +1205,9 @@ impl State {
       "userAgent" => {
         let window = match self.role {
           crate::jsc::Role::Main => args[0].as_u64(),
-          crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) => Some(window),
+          crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) => {
+            Some(crate::web::worker::window().unwrap_or(window))
+          }
         };
         if let (crate::jsc::Role::Main, Some(agent)) = (self.role, args[1].as_str()) {
           AGENTS

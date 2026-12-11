@@ -50,6 +50,8 @@ struct Parent {
   id: u64,
   // A worker of `node:worker_threads`, which has no page globals.
   node: bool,
+  // The window of the page that made a dedicated worker, for its user agent.
+  window: Option<u64>,
   stop: Arc<AtomicBool>,
   received: Vec<bytes::Bytes>,
   code: Option<i32>,
@@ -57,6 +59,10 @@ struct Parent {
 
 pub(crate) fn in_worker() -> bool {
   PARENT.with(|parent| parent.borrow().is_some())
+}
+
+pub(crate) fn window() -> Option<u64> {
+  PARENT.with(|parent| parent.borrow().as_ref().and_then(|parent| parent.window))
 }
 
 pub(crate) fn exit(code: i32) -> bool {
@@ -234,6 +240,7 @@ pub(crate) struct State {
   app: crate::bundle::AppInfo,
   channels: Vec<u64>,
   page: bool,
+  window: Option<u64>,
   events: Arc<AtomicBool>,
   run: Run,
 }
@@ -257,13 +264,15 @@ impl State {
       app: crate::bundle::AppInfo::default(),
       channels: Vec::new(),
       page,
+      window: None,
       events,
       run,
     }
   }
 
-  pub(crate) fn configure(&mut self, app: &crate::bundle::AppInfo) {
+  pub(crate) fn configure(&mut self, app: &crate::bundle::AppInfo, window: Option<u64>) {
     self.app = app.clone();
+    self.window = self::window().or(window);
   }
 
   // The script of a new worker: a bundled script for its URL, or the text of a data: or blob: URL.
@@ -323,6 +332,8 @@ impl State {
       running: running.clone(),
     };
     let name = key.as_ref().map(|key| key.2.clone());
+    // A shared worker serves the pages of all windows.
+    let window = if key.is_none() { self.window } else { None };
     std::thread::Builder::new()
       .name(format!("omapp-worker-{id}"))
       .spawn(move || {
@@ -336,6 +347,7 @@ impl State {
             data: data.value,
             id,
             node: ends,
+            window,
             stop: cancelled.clone(),
             received: data.buffers,
             code: None,

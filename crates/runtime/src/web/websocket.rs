@@ -240,8 +240,10 @@ impl State {
         if let crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) = role
           && !request.headers().contains_key("user-agent")
         {
-          (request.headers_mut())
-            .insert("user-agent", crate::web::user_agent(Some(window)).parse()?);
+          (request.headers_mut()).insert(
+            "user-agent",
+            crate::web::user_agent(Some(crate::web::worker::window().unwrap_or(window))).parse()?,
+          );
         }
         let record =
           crate::native::devtools::request(role.window(), "websocket", "GET", url.as_str(), 0);

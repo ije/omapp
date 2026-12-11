@@ -378,6 +378,26 @@ fn workers_never_block_on_post_and_own_no_process_state() {
   );
 }
 
+#[test]
+fn page_workers_get_the_user_agent_of_their_window() {
+  run_together(&[
+    (
+      Role::Main,
+      "__omappEvent('ready'); const win = new __omapp.BrowserWindow(); win.webContents.setUserAgent('Window/' + win.id);",
+    ),
+    (
+      Role::Renderer(1),
+      r#"
+        const source = "navigator.userAgentData.getHighEntropyValues(['platformVersion']).then(v => postMessage([navigator.userAgent, v.platformVersion]))";
+        const worker = new Worker('data:text/javascript,' + encodeURIComponent(source));
+        const [agent, version] = await new Promise((resolve, reject) => { worker.onmessage = event => resolve(event.data); worker.onerror = event => reject(event.error ?? event.message); });
+        worker.terminate();
+        if (navigator.userAgent !== 'Window/1' || agent !== 'Window/1' || !/^\d+\.\d+\.\d+$/.test(version)) throw Error([navigator.userAgent, agent, version].join());
+      "#,
+    ),
+  ]);
+}
+
 // `clone-v1.json` holds IndexedDB values written by the clone codec of `main` at c61b06d. The second format is the
 // JSON text of the clone codec with buffers as base64, as `main` wrote it up to the binary values. Both formats were
 // stored in the first tables, with hex text keys, which the runtime moves to its tables when it opens the file.
@@ -513,7 +533,8 @@ fn indexeddb_keys_indexes_cursors_and_transactions() {
         tx.objectStore('people').put({id:1,name:'Changed',email:'z'});
         const bad=tx.objectStore('people').add({id:2,name:'Twice',email:'y'});bad.onerror=()=>log.push('request:'+bad.error.name);
         const after=tx.objectStore('people').get(1);after.onerror=event=>log.push('pending:'+after.error.name);
-        await new Promise(resolve=>tx.addEventListener('abort',resolve));
+        // As in Chrome, microtasks run after each listener, so the wait is on the last target of the event.
+        await new Promise(resolve=>db.addEventListener('abort',resolve));
         assert(log.join()==='request:ConstraintError,tx:ConstraintError,db:IDBRequest:3,pending:AbortError,tx:AbortError,db:IDBRequest:3,abort:ConstraintError,dbabort:true','Error events: '+log);
         db.onerror=db.onabort=null;
         assert((await req(db.transaction('people').objectStore('people').get(1))).name==='Ann','Abort rolls back');

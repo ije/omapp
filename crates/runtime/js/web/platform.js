@@ -266,7 +266,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
   if (page) {
     const major = String(clock.chrome), platform = clock.platform.startsWith('Mac') ? 'macOS' : clock.platform.startsWith('Win') ? 'Windows' : 'Linux';
     const brands = Object.freeze([Object.freeze({ brand: 'Not:A-Brand', version: '8' }), Object.freeze({ brand: 'Chromium', version: major })]);
-    const high = { architecture: clock.arch, bitness: '64', formFactors: ['Desktop'], fullVersionList: brands.map(({ brand, version }) => ({ brand, version: version + '.0.0.0' })), model: '', platformVersion: '', uaFullVersion: major + '.0.0.0', wow64: false };
+    const high = { architecture: clock.arch, bitness: '64', formFactors: ['Desktop'], fullVersionList: brands.map(({ brand, version }) => ({ brand, version: version + '.0.0.0' })), model: '', platformVersion: undefined, uaFullVersion: major + '.0.0.0', wow64: false };
     class NavigatorUAData {
       constructor(key) { if (key !== illegal) throw new TypeError('Illegal constructor'); }
       get brands() { return brands; }
@@ -274,6 +274,7 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
       get platform() { return platform; }
       getHighEntropyValues(hints) {
         const result = { brands, mobile: false, platform };
+        high.platformVersion ??= call('web.platform.version');
         for (const hint of hints) if (Object.hasOwn(high, hint)) result[hint] = structuredClone(high[hint]);
         return Promise.resolve(result);
       }
