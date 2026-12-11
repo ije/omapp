@@ -490,6 +490,7 @@ html/dom/documents/dom-tree-accessors/nameditem-setattribute-attr-mutation.html 
 html/dom/documents/dom-tree-accessors/nameditem-supported-property-names-order.html 0/1
 html/dom/documents/dom-tree-accessors/nameditem-tree-order.html 0/1
 html/dom/documents/dom-tree-accessors/nameditem-tree-transitions.html 0/2
+html/dom/documents/resource-metadata-management/document-compatmode-03.html 0/1
 html/dom/documents/resource-metadata-management/document-cookie.html 3/5
 html/dom/documents/resource-metadata-management/document-lastModified.html 0/1
 html/dom/documents/resource-metadata-management/document-promises-with-defer-script.tentative.html 0/0 error
