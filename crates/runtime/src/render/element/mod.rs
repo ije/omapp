@@ -375,8 +375,9 @@ pub(crate) fn element(
     return Child::Kept(key);
   }
   let culls = build.culls.get();
+  // A debug build of a box that takes new colors stays out of the release build, which keeps the box.
   #[cfg(debug_assertions)]
-  let checking = build.checking;
+  let checking = build.checking || recolored.is_some();
   #[cfg(not(debug_assertions))]
   let checking = false;
   if !checking && !build.view.repaint.borrow().is_empty() {
@@ -399,10 +400,20 @@ pub(crate) fn element(
     value: hashed(&build.doc.nodes[id].value),
   });
   #[cfg(debug_assertions)]
-  let shadow = oracle::SHADOW.replace(oracle::SHADOW.get() || recolored.is_some());
+  let (shadow, repaint) = (
+    oracle::SHADOW.replace(oracle::SHADOW.get() || recolored.is_some()),
+    recolored
+      .as_ref()
+      .map(|_| build.view.repaint.borrow().clone()),
+  );
   let child = create(build, id, containing, container, None);
   #[cfg(debug_assertions)]
-  oracle::SHADOW.set(shadow);
+  {
+    oracle::SHADOW.set(shadow);
+    if let Some(repaint) = repaint {
+      *build.view.repaint.borrow_mut() = repaint;
+    }
+  }
   #[cfg(debug_assertions)]
   let plan = build.plan.take();
   #[cfg(debug_assertions)]

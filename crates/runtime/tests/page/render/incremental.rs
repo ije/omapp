@@ -821,6 +821,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
         .outline {{ outline: 1px solid var(--line); }}
         </style><div id="app" class="{theme}">
         <div class="box" id="box"></div>
+        <div class="box" id="sticky" style="position: sticky; top: 0"></div>
         <a class="nav" id="nav"><span class="icon" id="icon"></span><span class="label" id="label">Label</span></a>
         <p id="text">Some text</p>
         <p id="f-runs">Some <b>bold</b> text</p>
@@ -881,6 +882,7 @@ fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
       "collapsed",
       "button",
       "fade",
+      "sticky",
     ] {
       assert!(
         recolored.contains(&id) && !built.contains(&id),

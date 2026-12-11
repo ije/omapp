@@ -158,7 +158,7 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
   } && matches!(style::role(styles, id), 0 | style::CELL)
     && matches!(
       style.position(),
-      None | Some(Position::Static | Position::Relative)
+      None | Some(Position::Static | Position::Relative | Position::Sticky)
     )
     && [
       Prop::FLOAT,
