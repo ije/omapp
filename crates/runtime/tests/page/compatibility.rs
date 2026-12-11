@@ -337,6 +337,9 @@ fn node_events_match_node() {
         assert.deepStrictEqual([events.getMaxListeners(new EventEmitter()),events.getMaxListeners(new EventEmitter().setMaxListeners(3)),events.getMaxListeners(new EventTarget())],[10,3,10]);
         const target=new EventTarget();events.setMaxListeners(5,target);assert.strictEqual(events.getMaxListeners(target),5);
         const controller=new AbortController();let aborted=0;const disposable=events.addAbortListener(controller.signal,()=>aborted++);controller.abort();assert.deepStrictEqual([aborted,typeof disposable[Symbol.dispose]],[1,'function']);
+        const abortedSignal=AbortSignal.abort(),got=await new Promise(resolve=>events.addAbortListener(abortedSignal,resolve));assert.deepStrictEqual([got.type,got.target===abortedSignal,got.currentTarget===abortedSignal,got.isTrusted],['abort',true,true,true]);
+        let skipped=0;events.addAbortListener(AbortSignal.abort(),()=>skipped++)[Symbol.dispose]();const stopping=new AbortController();stopping.signal.addEventListener('abort',event=>event.stopImmediatePropagation());let resisted=0;events.addAbortListener(stopping.signal,event=>resisted+=event.isTrusted);stopping.abort();await sleep(0);assert.deepStrictEqual([skipped,resisted],[0,1]);
+        const thrown=new Error('then'),thenable=new EventEmitter({captureRejections:true});let caught;thenable.on('error',error=>caught=error);thenable.on('x',()=>({get then(){throw thrown;}}));thenable.emit('x');assert.strictEqual(caught,thrown);
         assert.throws(()=>new EventEmitter().emit('error','boom'),{code:'ERR_UNHANDLED_ERROR',message:"Unhandled error. ('boom')"});
         assert.throws(()=>new EventEmitter().emit('error'),{code:'ERR_UNHANDLED_ERROR',message:'Unhandled error. (undefined)'});
         assert.throws(()=>new EventEmitter().off('a',1),{code:'ERR_INVALID_ARG_TYPE',message:'The "listener" argument must be of type function. Received type number (1)'});

@@ -1,4 +1,5 @@
 (() => {
+  const internal = globalThis.__omappInternal;
   const capture = Symbol('kCapture'), errorMonitor = Symbol('events.errorMonitor'), captureRejectionSymbol = Symbol.for('nodejs.rejection'), targets = new WeakMap();
   const abortError = signal => Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' });
   const received = value => value == null ? String(value) : typeof value === 'function' ? `function ${value.name}` : typeof value === 'object' ? `an instance of ${value.constructor?.name ?? 'Object'}` : `type ${typeof value} (${typeof value === 'string' ? `'${value.length > 28 ? value.slice(0, 25) + '...' : value}'` : typeof value === 'bigint' ? value + 'n' : Object.is(value, -0) ? '-0' : String(value)})`;
@@ -10,7 +11,13 @@
     const previous = emitter[capture];
     try { emitter[capture] = false; emitter.emit('error', error); } finally { emitter[capture] = previous; }
   };
-  const caught = (emitter, result, name, args) => { if (result != null && typeof result.then === 'function') result.then(undefined, error => { const report = () => rejected(emitter, error, name, args); if (globalThis.process) process.nextTick(report); else queueMicrotask(report); }); };
+  const caught = (emitter, result, name, args) => {
+    if (result == null) return;
+    try {
+      const then = result.then;
+      if (typeof then === 'function') then.call(result, undefined, error => { const report = () => rejected(emitter, error, name, args); if (globalThis.process) process.nextTick(report); else queueMicrotask(report); });
+    } catch (error) { emitter.emit('error', error); }
+  };
   // Preserve lazy, string-keyed _events for subclasses that skip the constructor and mixins that copy
   // prototype properties.
   function EventEmitter(options) {
@@ -167,9 +174,11 @@
   const addAbortListener = (signal, listener) => {
     if (!(signal instanceof AbortSignal)) throw invalid('signal', 'an instance of AbortSignal', signal);
     checkListener(listener);
-    if (signal.aborted) queueMicrotask(() => listener());
-    else signal.addEventListener('abort', listener, { once: true });
-    return { [Symbol.dispose]() { signal.removeEventListener('abort', listener); } };
+    let removed = false;
+    const abortListener = internal?.__omappAbortListener;
+    if (signal.aborted) queueMicrotask(() => { if (!removed) listener(abortListener?.event(signal)); });
+    else signal.addEventListener('abort', listener, { once: true, [abortListener?.resist]: true });
+    return { [Symbol.dispose]() { removed = true; signal.removeEventListener('abort', listener); } };
   };
   Object.defineProperty(EventEmitter, 'captureRejections', { enumerable: true, get: () => EventEmitter.prototype[capture], set: value => { if (typeof value !== 'boolean') throw invalid('EventEmitter.captureRejections', 'of type boolean', value); EventEmitter.prototype[capture] = value; } });
   globalThis.__omappEvents = Object.assign(EventEmitter, { EventEmitter, once, on, errorMonitor, captureRejectionSymbol, getEventListeners, getMaxListeners, setMaxListeners, addAbortListener });

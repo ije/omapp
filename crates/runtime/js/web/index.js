@@ -18,6 +18,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   // `parents` gives the next target of a path for targets that are not nodes, like an IndexedDB request.
   const eventStates = new WeakMap(), eventTargets = new WeakMap(), parents = new WeakMap();
+  // A listener with this option runs after stopImmediatePropagation(), as Node.js `kResistStopPropagation`.
+  const resist = Symbol('kResistStopPropagation'), trusted = event => { eventStates.get(event).trust = true; return event; };
   class Event {
     constructor(type, options) {
       if (!arguments.length) throw new TypeError('Event type is required');
@@ -66,7 +68,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (callback == null || signal?.aborted) return;
       const target = eventTargets.get(this), list = target.get(type) ?? [];
       if (list.some(item => item.callback === callback && item.capture === capture)) return;
-      const item = { callback, capture, once, passive, signal };
+      const item = { callback, capture, once, passive, signal, resist: dictionary && !!options[resist] };
       if (signal) { item.abort = () => this.removeEventListener(type, callback, capture); signal.addEventListener('abort', item.abort, { once: true }); }
       list.push(item); target.set(type, list);
     }
@@ -80,14 +82,14 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (!(event instanceof Event)) throw new TypeError('Expected an Event');
       const state = eventStates.get(event);
       if (state.dispatching || state.uninitialized) throw new DOMException('Event is already in dispatch or not initialized', 'InvalidStateError');
-      Object.assign(state, { target: this, currentTarget: this, eventPhase: 2, dispatching: true, trusted: false, path: null, hidden: null, threw: false });
+      Object.assign(state, { target: this, currentTarget: this, eventPhase: 2, dispatching: true, trusted: !!state.trust, trust: false, path: null, hidden: null, threw: false });
       // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
       const invoke = (node, phase) => {
         const target = eventTargets.get(node), list = target.get(event.type) ?? [];
         state.currentTarget = node; state.eventPhase = phase;
-        for (let i = 0, length = list.length; i < length && !state.immediate; i++) {
+        for (let i = 0, length = list.length; i < length; i++) {
           const item = list[i], current = target.get(event.type) ?? [];
-          if (current !== list && !current.includes(item) || phase === 1 && !item.capture || phase === 3 && item.capture) continue;
+          if (state.immediate && !item.resist || current !== list && !current.includes(item) || phase === 1 && !item.capture || phase === 3 && item.capture) continue;
           if (item.once) node.removeEventListener(event.type, item.callback, item.capture);
           state.passive = item.passive;
           try { if (typeof item.callback === 'function') item.callback.call(node, event); else item.callback.handleEvent(event); }
@@ -138,6 +140,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     });
   };
   internal.__omappHandlers = defineHandlers;
+  internal.__omappAbortListener = { resist, event: signal => { const event = new Event('abort'); Object.assign(eventStates.get(event), { target: signal, currentTarget: signal, eventPhase: 2, trusted: true }); return event; } };
   defineHandlers(globalThis, ['error', 'unhandledrejection', 'rejectionhandled']);
   // A dependent signal (`AbortSignal.any()`, `Request`) follows its sources weakly, so a long-lived source does not
   // keep it. Its sources hold it strongly only while it has `abort` listeners, as the standard says.
@@ -152,8 +155,8 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       if (own && !own.aborted) { own.aborted = true; own.reason = state.reason; own.sources = null; dependents.push(dependent); }
     }
     state.dependents = state.held = null;
-    signal.dispatchEvent(new Event('abort'));
-    for (const dependent of dependents) dependent.dispatchEvent(new Event('abort'));
+    signal.dispatchEvent(trusted(new Event('abort')));
+    for (const dependent of dependents) dependent.dispatchEvent(trusted(new Event('abort')));
   };
   const hold = signal => {
     const state = signals.get(signal);
