@@ -556,6 +556,13 @@ fn cssom_rule_lists_insert_delete_and_nest() {
         if (!(layers instanceof CSSLayerStatementRule) || layers.nameList.join() !== 'a,b' || !(layer instanceof CSSLayerBlockRule) || layer.name !== 'a') throw Error('layers');
         if (!(supports instanceof CSSSupportsRule) || supports.conditionText !== '(display:grid)') throw Error('supports');
         if (!(property instanceof CSSPropertyRule) || property.syntax !== '<length>' || property.inherits || property.initialValue !== '1px') throw Error('property');
+        // Texts from Chrome 156.
+        constructed.replaceSync('@scope (.a) to (.b) { .x { color: red } } @scope { .y{color:blue} } @function --a(--x <length>, --y: 2px) returns <length> { result: calc(var(--x) * 2); } @function --b() { --l:1; result:  red ; }');
+        const [scope, bare, fa, fb] = constructed.cssRules;
+        if (!(scope instanceof CSSScopeRule) || scope.start !== '.a' || scope.end !== '.b' || scope.cssRules.length !== 1 || scope.cssRules[0].parentRule !== scope || !scope.cssText.startsWith('@scope (.a) to (.b) {\n  ')) throw Error('scope ' + scope.cssText);
+        if (!(bare instanceof CSSScopeRule) || bare.start !== null || bare.end !== null || !bare.cssText.startsWith('@scope {')) throw Error('bare scope ' + bare.cssText);
+        if (!(fa instanceof CSSFunctionRule) || fa.name !== '--a' || fa.returnType !== '<length>' || JSON.stringify(fa.getParameters()) !== '[{"name":"--x","type":"<length>"},{"defaultValue":"2px","name":"--y","type":"*"}]' || fa.cssText !== '@function --a(--x <length>, --y: 2px) returns <length> { result: calc(var(--x) * 2); }') throw Error('function ' + fa.cssText);
+        if (fb.returnType !== '*' || fb.cssText !== '@function --b() { --l: 1; result: red; }') throw Error('function ' + fb.cssText);
     "#, "test").unwrap();
 }
 

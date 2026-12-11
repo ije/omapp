@@ -32,6 +32,19 @@ const ruleText = data => {
       return `@supports ${data[1]} {${block(data[2])}}`;
     case 'layer':
       return `@layer ${data[1]} {${block(data[2])}}`;
+    case 'scope':
+      return `@scope${data[1] == null ? '' : ` (${data[1]})`}${data[2] == null ? '' : ` to (${data[2]})`} {${block(data[3])}}`;
+    case 'function': {
+      const body = data[4].includes('{')
+        ? data[4].trim()
+        : data[4]
+            .split(';')
+            .map(part => part.split(':').map(text => text.trim()))
+            .filter(([name, value]) => name && value != null)
+            .map(([name, ...value]) => `${name}: ${value.join(':')};`)
+            .join(' ');
+      return `@function ${data[1]}(${data[2]})${data[3] ? ' returns ' + data[3] : ''} { ${body}${body && ' '}}`;
+    }
     case 'layers':
       return `@layer ${data[1].join(', ')};`;
     case 'container':
@@ -124,7 +137,7 @@ class CSSRule {
 }
 class CSSGroupingRule extends CSSRule {
   get _children() {
-    return this._data[this._data[0] === 'style' ? 3 : 2];
+    return this._data[this._data[0] === 'style' || this._data[0] === 'scope' ? 3 : 2];
   }
   get cssRules() {
     return (this._rules ??= CSSRuleList.from(this._children, data => makeRule(this._sheet, this, data)));
@@ -331,6 +344,34 @@ class CSSPositionTryRule extends CSSRule {
 }
 const tryDescriptor =
   /^(top|right|bottom|left|inset.*|margin.*|(min-|max-)?(width|height|inline-size|block-size)|(align|justify|place)-self|position-(anchor|area))$/;
+class CSSScopeRule extends CSSGroupingRule {
+  get start() {
+    return this._data[1];
+  }
+  get end() {
+    return this._data[2];
+  }
+}
+class CSSFunctionRule extends CSSRule {
+  get name() {
+    return this._data[1];
+  }
+  get returnType() {
+    return this._data[3] || '*';
+  }
+  getParameters() {
+    return this._data[2]
+      .split(',')
+      .map(part => part.trim())
+      .filter(Boolean)
+      .map(part => {
+        const [head, ...rest] = part.split(':');
+        const [name, ...type] = head.trim().split(/\s+/);
+        const parameter = { name, type: type.join(' ') || '*' };
+        return rest.length ? { defaultValue: rest.join(':').trim(), ...parameter } : parameter;
+      });
+  }
+}
 class CSSPropertyRule extends CSSRule {
   get name() {
     return this._data[1];
@@ -372,6 +413,8 @@ const ruleTypes = {
   keyframes: CSSKeyframesRule,
   'font-face': CSSFontFaceRule,
   property: CSSPropertyRule,
+  scope: CSSScopeRule,
+  function: CSSFunctionRule,
   'position-try': CSSPositionTryRule,
   import: CSSImportRule
 };

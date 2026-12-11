@@ -786,6 +786,7 @@ impl<'i> AtRuleParser<'i> for Rules {
       Item::Scope(start, end) => {
         // Without a prelude, the root is the parent rule, or the parent of the owner node of the sheet.
         let implicit = start.is_none() && self.parent.is_none();
+        let written = [start.clone(), end.clone()];
         let start = start.unwrap_or_else(|| match &self.parent {
           Some(parent) => (parent.iter().map(Selector::source))
             .collect::<Vec<_>>()
@@ -801,7 +802,7 @@ impl<'i> AtRuleParser<'i> for Rules {
           OWNER.set(outer);
           return Err(ParseError::unexpected_token());
         }
-        let suffix = end.map_or_else(String::new, |end| {
+        let suffix = end.as_ref().map_or_else(String::new, |end| {
           format!(":not(:where({start}) :where({end}), :where({start}) :where({end}) *)")
         });
         let children = Rules {
@@ -812,7 +813,7 @@ impl<'i> AtRuleParser<'i> for Rules {
         }
         .body(input);
         OWNER.set(outer);
-        Rule::Scope(root, children)
+        Rule::Scope(root, written, children)
       }
       Item::Starting => {
         let mut rules = Rules {
@@ -1851,7 +1852,7 @@ mod tests {
               | Rule::Supports(_, _, rules)
               | Rule::Style(_, rules)
               | Rule::Layer(_, rules)
-              | Rule::Scope(_, rules) => rules,
+              | Rule::Scope(_, _, rules) => rules,
               _ => panic!("{open}"),
             };
             while let Some(
@@ -1859,7 +1860,7 @@ mod tests {
               | Rule::Supports(_, _, inner)
               | Rule::Style(_, inner)
               | Rule::Layer(_, inner)
-              | Rule::Scope(_, inner),
+              | Rule::Scope(_, _, inner),
             ) = rules.first()
             {
               found += 1;

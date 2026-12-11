@@ -1069,7 +1069,11 @@ impl Config {
         self.work.set(0);
       }
       let rewritten = match rule {
-        Rule::Style(selectors, children) | Rule::Scope(selectors, children) => {
+        Rule::Style(selectors, children) | Rule::Scope(selectors, _, children) => {
+          let prelude = match rule {
+            Rule::Scope(_, prelude, _) => Some(prelude.clone()),
+            _ => None,
+          };
           let base: Vec<_> = selectors
             .iter()
             .map(|selector| match parent {
@@ -1083,9 +1087,9 @@ impl Config {
           };
           self
             .apply(children, Some(&base), used)
-            .map(|children| match rule {
-              Rule::Scope(..) => vec![Rule::Scope(selectors.clone(), children)],
-              _ => vec![Rule::Style(selectors.clone(), children)],
+            .map(|children| match prelude {
+              Some(prelude) => vec![Rule::Scope(selectors.clone(), prelude, children)],
+              None => vec![Rule::Style(selectors.clone(), children)],
             })
         }
         Rule::Declarations(values)
@@ -1301,7 +1305,7 @@ fn chunk(utilities: &[(Sort, u64, Vec<Rule>)], layer: &str) -> Rc<Stylesheet> {
 
 fn selectors(rule: &Rule, visit: &mut impl FnMut(&super::SelectorList)) {
   match rule {
-    Rule::Style(list, children) | Rule::Scope(list, children) => {
+    Rule::Style(list, children) | Rule::Scope(list, _, children) => {
       visit(list);
       for child in children {
         selectors(child, visit);

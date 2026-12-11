@@ -42,7 +42,7 @@ pub(crate) struct Stylesheet(pub(crate) Vec<Rc<Rule>>);
 pub(crate) enum Rule {
   Style(SelectorList, Vec<Rule>),
   // An `@scope` rule: its root as `:where(start)`, and its rules, whose selectors keep them in the scope.
-  Scope(SelectorList, Vec<Rule>),
+  Scope(SelectorList, [Option<String>; 2], Vec<Rule>),
   Media(Vec<MediaQuery>, Vec<Rule>),
   Layer(Vec<String>, Vec<Rule>),
   Supports(String, bool, Vec<Rule>),
@@ -146,7 +146,7 @@ pub(crate) fn declare(source: &str) -> Vec<[String; 3]> {
 impl Rule {
   pub(crate) fn bind_parent(&mut self, parent: Option<&SelectorList>) -> anyhow::Result<()> {
     match self {
-      Self::Style(selectors, children) | Self::Scope(selectors, children) => {
+      Self::Style(selectors, children) | Self::Scope(selectors, _, children) => {
         for selector in Rc::make_mut(selectors) {
           selector.bind_parent(parent)?;
         }
@@ -177,7 +177,7 @@ impl Rule {
       | Self::Function(..)
       | Self::PositionTry(..) => false,
       Self::Style(_, children)
-      | Self::Scope(_, children)
+      | Self::Scope(_, _, children)
       | Self::Media(_, children)
       | Self::Supports(_, _, children)
       | Self::Starting(children)
@@ -253,7 +253,7 @@ impl Rule {
           .map(|(at, values)| format!("{}{{{}}}", key_text(*at), values.source()))
           .collect::<String>()
       ),
-      Self::Style(selectors, children) | Self::Scope(selectors, children) => format!(
+      Self::Style(selectors, children) | Self::Scope(selectors, _, children) => format!(
         "{}{{{}}}",
         selectors
           .iter()
@@ -405,7 +405,8 @@ impl Rule {
         .collect::<Vec<_>>()
     };
     match self {
-      Self::Style(selectors, children) | Self::Scope(selectors, children) => json!([
+      Self::Scope(_, [start, end], children) => json!(["scope", start, end, list(children)]),
+      Self::Style(selectors, children) => json!([
         "style",
         selectors
           .iter()
@@ -587,7 +588,7 @@ fn children<'a>(
   parent: &mut Option<SelectorList>,
 ) -> Result<&'a mut Vec<Rule>, &'static str> {
   match rule {
-    Rule::Style(selectors, children) | Rule::Scope(selectors, children) => {
+    Rule::Style(selectors, children) | Rule::Scope(selectors, _, children) => {
       *parent = Some(selectors.clone());
       Ok(children)
     }

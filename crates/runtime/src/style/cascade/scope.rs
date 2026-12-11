@@ -696,7 +696,7 @@ impl<'a> Collect<'a> {
           self.rule(rule, Some(selectors), layer);
         }
       }
-      Rule::Scope(root, children) => {
+      Rule::Scope(root, _, children) => {
         let outer = self.root.replace(root);
         for rule in children {
           self.rule(rule, Some(root), layer);
@@ -895,7 +895,7 @@ impl StyleCache {
               let mut pending = vec![&**rule];
               while let Some(rule) = pending.pop() {
                 match rule {
-                  Rule::Scope(root, _)
+                  Rule::Scope(root, _, _)
                     if root
                       .iter()
                       .any(|root| root.source().contains(":-internal-owner")) =>

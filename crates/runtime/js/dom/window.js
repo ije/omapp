@@ -896,6 +896,8 @@ Object.assign(globalThis, {
   CSSKeyframeRule,
   CSSFontFaceRule,
   CSSPropertyRule,
+  CSSScopeRule,
+  CSSFunctionRule,
   CSSImportRule,
   CSSStyleDeclaration,
   AnimationEvent,
