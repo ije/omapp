@@ -43,3 +43,7 @@ jobs:
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
         continue-on-error: true
         run: cargo test -p omapp-runtime --locked --no-fail-fast --test render --test desktop -- --ignored
+      # The frame pacing test of all systems needs a feature that the other steps do not build.
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        continue-on-error: true
+        run: cargo test -p omapp-renderer --locked --features test-frames --test window_threads -- --ignored
