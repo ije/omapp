@@ -1234,6 +1234,15 @@ impl Scene {
     self.damage = damage;
   }
 
+  // The instances of the window layer that draw, with their reach, while the diff holds this scene.
+  pub(crate) fn window_reaches(&self) -> Option<impl Iterator<Item = (u32, Rect<f32>)> + '_> {
+    (self.stage == Stage::Diffed).then(|| {
+      (self.entries.iter())
+        .filter(|entry| entry.layer == 0 && entry.item & NESTED == 0)
+        .map(|entry| (entry.item, entry.reach))
+    })
+  }
+
   // The backend drew the scene as it is.
   pub(crate) fn drawn(&mut self) {
     self.damage.clear();

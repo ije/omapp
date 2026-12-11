@@ -513,14 +513,21 @@ impl RenderFrame {
           Rect::new(Point::new(x, y), Size::new(width, height))
         })
         .collect();
-      for (at, instance) in scene.layers[0].instances.iter().enumerate() {
-        let reach = instance.reach();
-        if reach.is_empty() {
-          continue;
-        }
+      let mut add = |at: u32, reach: Rect<f32>| {
         for (near, cull) in self.near.iter_mut().zip(&culls) {
           if cull.intersects(reach) {
-            near.push(at as u32);
+            near.push(at);
+          }
+        }
+      };
+      match scene.window_reaches() {
+        Some(reaches) => reaches.for_each(|(at, reach)| add(at, reach)),
+        None => {
+          for (at, instance) in scene.layers[0].instances.iter().enumerate() {
+            let reach = instance.reach();
+            if !reach.is_empty() {
+              add(at as u32, reach);
+            }
           }
         }
       }
@@ -1076,24 +1083,28 @@ impl RenderFrame {
       Some(occluders) => occluders,
       None => {
         let min = self.window[0] as f32 * self.window[1] as f32 / 64.;
-        let mut occluders: Vec<Occluder> = (content.instances.iter())
-          .enumerate()
-          .filter(|(at, instance)| {
-            !skip(*at as u32)
-              && instance.kind() == BOX
-              && instance.color[3] >= 1.
-              && instance.aux == [0.; 4]
-              && instance.radii == [0.; 8]
-              && instance.round_radii == [0.; 8]
-          })
-          .filter_map(|(at, instance)| {
-            let bounds = instance.reach();
-            let area = bounds.size.width * bounds.size.height;
+        let mut occluders: Vec<Occluder> = Vec::new();
+        let mut consider = |at: usize, bounds: Rect<f32>| {
+          let instance = &content.instances[at];
+          let area = bounds.size.width * bounds.size.height;
+          if area >= min
+            && !skip(at as u32)
+            && instance.kind() == BOX
+            && instance.color[3] >= 1.
+            && instance.aux == [0.; 4]
+            && instance.radii == [0.; 8]
+            && instance.round_radii == [0.; 8]
+          {
             let read = reads.partition_point(|&read| read <= at);
             let floor = read.checked_sub(1).map_or(0, |read| reads[read]);
-            (area >= min).then_some((at, bounds, area, floor))
-          })
-          .collect();
+            occluders.push((at, bounds, area, floor));
+          }
+        };
+        match scene.window_reaches().filter(|_| layer == 0) {
+          Some(reaches) => reaches.for_each(|(at, reach)| consider(at as usize, reach)),
+          None => (content.instances.iter().enumerate())
+            .for_each(|(at, instance)| consider(at, instance.reach())),
+        }
         if occluders.len() > 16 {
           occluders.select_nth_unstable_by(16, |a, b| b.2.total_cmp(&a.2));
           occluders.truncate(16);
