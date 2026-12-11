@@ -578,6 +578,10 @@ const nativeEvent = (name, ids, data) => {
       mac = navigator.platform.includes('Mac'),
       primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey,
       lower = event.key.toLowerCase();
+    if (tag === 'input' && plain && event.key === 'ArrowDown' && target.list) {
+      openSelect(target);
+      return false;
+    }
     if (primary && !event.altKey && lower === 'a') {
       edit('selectAll');
       return false;
@@ -1089,7 +1093,7 @@ const nativeEvent = (name, ids, data) => {
     if (focus) focus.focus({ preventScroll: true });
     else if (button === 0) active?.blur();
     scrollStart = target.nodeType === 1 ? target : target.parentElement;
-    if (button === 0 && focus?.localName === 'select') openSelect(focus);
+    if (button === 0 && (focus?.localName === 'select' || focus?.list)) openSelect(focus);
     resizing = button === 0 ? grip(target, data.clientX, data.clientY) : null;
     if (resizing) {
       // The grip takes the drag, so no text gets selected.

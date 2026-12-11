@@ -133,26 +133,39 @@ const pickOption = (select, option) => {
   interacted(select);
   dispatch(select, trusted(new Event('change', { bubbles: true })));
 };
+// A text field with a <datalist> shows the options that contain its value in the same list.
 openSelect = select => {
-  if (!native || select.multiple || select.size > 1 || disabled(select)) return;
+  const field = select.localName === 'input';
+  if (!native || disabled(select) || (field ? select.readOnly || !/^(text|search|url|tel|email|number)$/.test(select.type) : select.multiple || select.size > 1)) return;
   const id = ++nextPick,
     list = [],
     items = [],
     rect = select.getBoundingClientRect();
   let selected = -1;
+  if (field) {
+    const text = select.value.toLowerCase();
+    for (const option of select.list?.options ?? []) {
+      const { value, label } = option;
+      if (!value || disabled(option) || !(value.toLowerCase().includes(text) || label.toLowerCase().includes(text))) continue;
+      list[items.length] = option;
+      items.push([label && label !== value ? value + '  ' + label : value, 0]);
+    }
+    if (!items.length) return;
+  } else {
   const add = (option, group) => {
     if (option.hidden) return;
     if (option._current) selected = items.length;
     list[items.length] = option;
     items.push([(group ? '  ' : '') + option.label, +disabled(option)]);
   };
-  selectedness(select);
-  for (const kid of select._m.kids.map(of)) {
-    if (kid.localName === 'option') add(kid);
-    else if (kid.localName === 'hr') items.push(null);
-    else if (kid.localName === 'optgroup' && !kid.hidden) {
-      items.push([kid.label, 1]);
-      for (const option of kid._m.kids.map(of)) if (option.localName === 'option') add(option, true);
+    selectedness(select);
+    for (const kid of select._m.kids.map(of)) {
+      if (kid.localName === 'option') add(kid);
+      else if (kid.localName === 'hr') items.push(null);
+      else if (kid.localName === 'optgroup' && !kid.hidden) {
+        items.push([kid.label, 1]);
+        for (const option of kid._m.kids.map(of)) if (option.localName === 'option') add(option, true);
+      }
     }
   }
   picks.set(id, [select, list]);
@@ -178,7 +191,14 @@ internal.__omappSelectPicked = (id, index) => {
     press = null;
     call('dom.active', []);
   }
-  if (list?.[index] && select.isConnected) pickOption(select, list[index]);
+  if (!list?.[index] || !select.isConnected) return;
+  if (select.localName !== 'input') return pickOption(select, list[index]);
+  // As in Chrome, a pick fires input and change at once, so a blur fires no second change.
+  assign(select, list[index].value);
+  if (select._edited) select._before = select.value;
+  dispatch(select, trusted(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' })));
+  interacted(select);
+  dispatch(select, trusted(new Event('change', { bubbles: true })));
 };
 class ClipboardItem {
   constructor(items) {

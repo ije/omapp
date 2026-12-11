@@ -1467,6 +1467,28 @@ fn select_popup_picks_options() {
     "#, "test").unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn datalist_suggestions_use_the_select_popup() {
+  let (_, engine) = css_page(
+    "<input id='i' list='l'><datalist id='l'><option value='Apple'><option value='Grape' label='Fruit'><option value='Kiwi' disabled><option value='Banana'><option label='Pear'></datalist>",
+  );
+  engine.eval(r#"
+        const i = document.getElementById('i'), seen = [];
+        for (const type of ['input', 'change']) i.addEventListener(type, event => seen.push(type + ':' + i.value + ':' + (event.inputType ?? '')));
+        i.focus(); i.value = 'AP';
+        __omappDispatch('keydown', [], { key: 'ArrowDown' });
+        __omappSelectPicked(1, 1);
+        if (i.value !== 'Grape' || seen.join() !== 'input:Grape:insertReplacementText,change:Grape:') throw Error('Picked ' + i.value + ' ' + seen);
+        i.blur();
+        if (seen.length !== 2) throw Error('The blur fired a second change: ' + seen);
+        i.focus(); i.value = 'zz'; __omappDispatch('keydown', [], { key: 'ArrowDown' }); __omappSelectPicked(2, 0);
+        if (i.value !== 'zz') throw Error('A list with no match opened');
+        i.value = 'fru'; __omappDispatch('pointerdown', [i._id], {pointerId:1, pointerType:'mouse', clientX:1, clientY:1, button:0, buttons:1}); __omappSelectPicked(3, 0);
+        if (i.value !== 'Grape') throw Error('Labels do not match: ' + i.value);
+    "#, "test").unwrap();
+}
+
 #[test]
 fn tab_order_includes_custom_elements_with_their_own_tab_index() {
   let (_, engine) = css_page(
