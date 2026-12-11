@@ -310,6 +310,27 @@ const computedTiming = (timing, local, rate) => {
   });
 };
 const frameKeys = new Set(['offset', 'easing', 'composite']);
+const rangeNames = ['cover', 'contain', 'entry', 'exit', 'entry-crossing', 'exit-crossing'];
+// A keyframe offset: a number, or like Chrome a timeline range name and a percentage, as text or as an object.
+const offsetOf = value => {
+  if (value == null) return null;
+  if (typeof value !== 'object' && typeof value !== 'string') return Number(value);
+  let name, percent;
+  if (typeof value === 'string') {
+    const match = /^\s*(?:([a-zA-Z-]+)\s+)?(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%\s*$/i.exec(value);
+    if (!match) throw new TypeError('timeline offset must be of the form [timeline-range-name] <percentage>');
+    if (!match[1]) return Number(match[2]) / 100;
+    [name, percent] = [match[1].toLowerCase(), Number(match[2])];
+  } else {
+    if (value.offset == null) throw new TypeError('timeline offset must be a range offset pair. Missing the offset.');
+    if (value.offset.unit !== 'percent')
+      throw new TypeError('CSSNumericValue must be a percentage, resolvable at parse time, for a keyframe offset');
+    [name, percent] = [String(value.rangeName ?? 'none'), value.offset.value];
+  }
+  const range = rangeNames.indexOf(name);
+  if (range < 0) throw new TypeError('timeline offset must be of the form [timeline-range-name] <percentage>');
+  return { rangeName: name, offset: unitValue(percent, 'percent'), range: [range + 1, percent / 100] };
+};
 const keyframesOf = input => {
   if (input == null) return [];
   if (typeof input !== 'object') throw new TypeError('Keyframes must be an object or an array');
@@ -318,7 +339,7 @@ const keyframesOf = input => {
     frames = Array.from(input, frame => {
       if (frame === null || typeof frame !== 'object') throw new TypeError('A keyframe must be an object');
       return {
-        offset: frame.offset == null ? null : Number(frame.offset),
+        offset: offsetOf(frame.offset),
         computed: null,
         easing: easingOf(frame.easing ?? 'linear'),
         composite: frame.composite == null ? 'auto' : String(frame.composite),
@@ -352,7 +373,7 @@ const keyframesOf = input => {
     }
     const list = (value, map) =>
       value === undefined ? [] : Array.isArray(value) ? value.map(map) : [map(value)];
-    list(input.offset, value => (value == null ? null : Number(value))).forEach((offset, index) => {
+    list(input.offset, offsetOf).forEach((offset, index) => {
       if (frames[index]) frames[index].offset = offset;
     });
     const eases = list(input.easing, easingOf),
@@ -364,16 +385,20 @@ const keyframesOf = input => {
   }
   let previous = -Infinity;
   for (const { offset } of frames) {
-    if (offset === null) continue;
+    if (offset === null || offset.range) continue;
     if (!(offset >= 0 && offset <= 1)) throw new TypeError('Keyframe offsets must be between 0 and 1');
     if (offset < previous) throw new TypeError('Keyframe offsets must be in order');
     previous = offset;
   }
-  const known = frames.map(frame => frame.offset ?? frame.computed);
-  if (frames.length === 1) known[0] ??= 1;
-  else if (frames.length) {
+  // Keyframes in a timeline range take no part in the offsets of the others. Like Chrome on a document timeline,
+  // their computed offset is null.
+  const plain = frames.filter(frame => !frame.offset?.range);
+  for (const frame of frames) if (frame.offset?.range) frame.computed = null;
+  const known = plain.map(frame => frame.offset ?? frame.computed);
+  if (plain.length === 1) known[0] ??= 1;
+  else if (plain.length) {
     known[0] ??= 0;
-    known[frames.length - 1] ??= 1;
+    known[plain.length - 1] ??= 1;
   }
   for (let index = 1; index < known.length; index++) {
     if (known[index] !== null) continue;
@@ -383,7 +408,7 @@ const keyframesOf = input => {
       known[step] =
         known[index - 1] + ((known[end] - known[index - 1]) * (step - index + 1)) / (end - index + 1);
   }
-  frames.forEach((frame, index) => {
+  plain.forEach((frame, index) => {
     frame.computed = known[index];
   });
   return frames;
@@ -489,10 +514,24 @@ class KeyframeEffect extends AnimationEffect {
     return 'replace';
   }
   getKeyframes() {
-    return effects.get(this).frames.map(frame => {
+    const { frames, animation } = effects.get(this),
+      timeline = frames.some(frame => frame.offset?.range) && animation?.timeline,
+      state =
+        timeline?._at &&
+        scrollState(timeline, rangeText(animation.rangeStart), rangeText(animation.rangeEnd));
+    // Like Chrome, a keyframe in a timeline range has its offset in the range of the animation on a view timeline.
+    const inRange = ([range, at]) => {
+      const [from, to, entered, left, enter, leave] = [state[3], state[4], ...state.slice(8, 12)];
+      if (from == null || entered == null) return null;
+      const [low, high] = [[0, 100], [entered, left], [0, entered], [left, 100], [0, enter], [leave, 100]][range - 1];
+      return (low - from) / (to - from) + at * ((high - low) / (to - from));
+    };
+    return frames.map(frame => {
       const result = {
-        offset: frame.offset,
-        computedOffset: frame.computed,
+        offset: frame.offset?.range
+          ? { rangeName: frame.offset.rangeName, offset: frame.offset.offset }
+          : frame.offset,
+        computedOffset: frame.offset?.range && state ? inRange(frame.offset.range) : frame.computed,
         easing: frame.easing,
         composite: frame.composite
       };

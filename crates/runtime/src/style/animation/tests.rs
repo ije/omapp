@@ -953,7 +953,11 @@ fn script_animations_follow_web_animations_timing() {
       .map(|value| (value.parse::<f64>().unwrap() * 1e4).round() / 1e4)
   };
   let new = |frames: &[(f64, &str, &str)], timing, direction, fill, easing| {
-    let mut animation = Scripted::new(1, frames, timing, [direction, fill, easing, "replace"], 0);
+    let frames: Vec<_> = frames
+      .iter()
+      .map(|&(at, source, easing)| ((0, at), source, easing))
+      .collect();
+    let mut animation = Scripted::new(1, &frames, timing, [direction, fill, easing, "replace"], 0);
     animation.effect.tracks = tracks(&base, &animation.rules, &Default::default(), 0, false);
     animation
   };
@@ -1682,8 +1686,8 @@ fn script_animations_that_set_display_show_hidden_boxes() {
     Scripted::new(
       1,
       &[
-        (0., "display:block;opacity:0", "linear"),
-        (1., "display:block;opacity:1", "linear"),
+        ((0, 0.), "display:block;opacity:0", "linear"),
+        ((0, 1.), "display:block;opacity:1", "linear"),
       ],
       [0., 0., 1., 1., 0.],
       ["normal", "none", "linear", "replace"],
@@ -1930,7 +1934,10 @@ fn keyframes_interpolate_filters_keywords_shapes_and_steps() {
   let base = styles.values[div].clone();
   let mut animation = Scripted::new(
     1,
-    &[(0., "opacity:0", "linear"), (1., "opacity:1", "linear")],
+    &[
+      ((0, 0.), "opacity:0", "linear"),
+      ((0, 1.), "opacity:1", "linear"),
+    ],
     [1., 0., 1., 1., 0.],
     ["normal", "both", "steps(2, jump-start)", "replace"],
     0,

@@ -88,13 +88,17 @@ pub(super) fn animation(args: &Value, doc: &mut Document, state: &mut PageState)
   };
   state.styles.animating.remove(&node);
   state.styles.animating_pseudos.remove(&node);
-  let frames: Vec<(f64, &str, &str)> = spec["frames"]
+  // An offset is a number, or 1 + the index of a timeline range name and the offset in that range.
+  let frames: Vec<((u8, f64), &str, &str)> = spec["frames"]
     .as_array()
     .into_iter()
     .flatten()
     .filter_map(|frame| {
       Some((
-        frame[0].as_f64()?,
+        match frame[0].as_f64() {
+          Some(at) => (0, at),
+          None => (frame[0][0].as_u64()? as u8, frame[0][1].as_f64()?),
+        },
         frame[1].as_str()?,
         frame[2].as_str().unwrap_or("linear"),
       ))

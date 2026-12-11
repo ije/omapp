@@ -1117,6 +1117,41 @@ fn keyframes_in_timeline_ranges_follow_the_view_timeline_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn scripts_read_and_animate_keyframes_in_timeline_ranges_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const errors = await run(`const u = document.getElementById('u');
+          window.show = k => (k.offset && typeof k.offset == 'object' ? k.offset.rangeName + ' ' + k.offset.offset : k.offset) + '/' + (k.computedOffset === null ? null : +k.computedOffset.toFixed(6)) + '/' + k.opacity;
+          window.a = u.animate([{opacity: 0.2, offset: 'exit 0%'}, {opacity: 0, offset: 'entry 0%'}, {opacity: 1, offset: {rangeName: 'entry', offset: CSS.percent(100)}}, {opacity: 0.6}], {timeline: new ViewTimeline({subject: u}), fill: 'both'});
+          ['foo 10%', 'entry', 'entry calc(10% + 5%)', {rangeName: 'cover'}, {rangeName: 'cover', offset: CSS.px(3)}].map(offset => {
+            try { u.animate([{opacity: 0, offset}]); return 'ok'; } catch (e) { return e.name; }
+          }).join()`);
+        const out = [];
+        for (const top of [150, 250, 300, 450]) {
+          await run(`document.getElementById('s').scrollTop = ${top}`);
+          await win.webContents.capturePage();
+          out.push(await run(`getComputedStyle(document.getElementById('u')).opacity`));
+        }
+        const got = [out.join(), await run(`[document.getElementById('t').getAnimations()[0].effect.getKeyframes().map(show).join(' | '), a.effect.getKeyframes().map(show).join(' | ')].join(' ; ')`)].join(' ; ');
+        // The values of Chrome 156.
+        const want = ['0,0.5,1,0.4', '0/0/0.1 | 0.5/0.5/0.2 | 1/1/0.9 | entry 0%/0/0 | entry 100%/0.333333/1',
+          'exit 0%/0.666667/0.2 | entry 0%/0/0 | entry 100%/0.333333/1 | null/1/0.6'].join(' ; ');
+        if (got !== want) fail(got);
+        if (errors !== 'TypeError,TypeError,TypeError,TypeError,TypeError') fail(errors);
+        "#,
+    &[(
+      "page.html",
+      "<head><style>#s{height:200px;overflow:auto} #c{height:1000px;position:relative}\
+             #c div{position:absolute;top:400px;height:100px;width:10px} #t{animation:a linear both;animation-timeline:view()}\
+             @keyframes a{0%{opacity:0.1} entry 0%{opacity:0} 50%{opacity:0.2} entry 100%{opacity:1} 100%{opacity:0.9}}</style></head><body style='margin:0'>\
+             <div id=s><div id=c><div id=t></div><div id=u></div></div></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn vertical_scroll_boxes_scroll_on_their_block_axis_like_chrome() {
   run_hidden(
     r#"

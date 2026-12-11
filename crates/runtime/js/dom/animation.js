@@ -519,7 +519,7 @@ class Animation extends EventTarget {
       frames: sent
         ? undefined
         : effect.frames.map(frame => [
-            frame.computed,
+            frame.offset?.range ?? frame.computed,
             frame.props.map(([name, value]) => `${name}:${value}`).join(';'),
             frame.easing
           ]),
@@ -862,7 +862,9 @@ const cssOf = (node, subtree) => {
           if (!frame) keyframes.push((frame = { offset, easing: ease }));
           frame[camelName(property)] = value;
         }
-        keyframes.sort((a, b) => a.offset - b.offset);
+        // Like Chrome, keyframes in a timeline range come last.
+        const ranged = offset => typeof offset === 'string';
+        keyframes.sort((a, b) => ranged(a.offset) - ranged(b.offset) || (ranged(a.offset) ? 0 : a.offset - b.offset));
         const own = transitionNodes.get(id);
         const effect = new KeyframeEffect(own ? document.documentElement : wrap(id), keyframes, {
           delay: timing[0],

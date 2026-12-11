@@ -335,7 +335,7 @@ pub(crate) struct Scripted {
 impl Scripted {
   pub fn new(
     id: u32,
-    keyframes: &[(f64, &str, &str)],
+    keyframes: &[((u8, f64), &str, &str)],
     [delay, end_delay, duration, iterations, iteration_start]: [f64; 5],
     [direction, fill, easing, composite]: [&str; 4],
     pseudo: u8,
@@ -346,7 +346,7 @@ impl Scripted {
         .iter()
         .map(|(offset, source, easing)| {
           (
-            (0, *offset),
+            *offset,
             crate::css::sheet::declarations(source),
             Easing::parse(easing),
           )

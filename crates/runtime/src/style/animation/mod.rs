@@ -531,12 +531,10 @@ impl Motion {
           .iter()
           .flat_map(|(prop, keys)| {
             keys.iter().map(move |frame| {
-              let at = match frame.range {
-                0 => frame.at,
-                range => {
-                  let [start, length] = effect.ranges.0.get()[usize::from(range - 1)];
-                  start + frame.at * length
-                }
+              // Like Chrome, scripts read a keyframe in a timeline range by its name.
+              let at: serde_json::Value = match frame.range {
+                0 => frame.at.into(),
+                range => crate::css::sheet::key_text((range, frame.at as f32)).into(),
               };
               serde_json::json!([
                 at,

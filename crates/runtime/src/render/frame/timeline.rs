@@ -293,9 +293,10 @@ impl<'a> Timelines<'a> {
   }
 
   /// What scripts read of a timeline at node `id`: the progress as `progress` gives it or nulls, then its scroller,
-  /// its subject or -1, and its axis.
+  /// its subject or -1, its axis, and the edges of the ranges of a view timeline as `progress` gives them.
   pub(crate) fn read(&self, id: usize, scroll: &Scroll) -> serde_json::Value {
-    let mut out: Vec<serde_json::Value> = match self.progress(id, scroll) {
+    let progress = self.progress(id, scroll);
+    let mut out: Vec<serde_json::Value> = match progress {
       Some(values) => values[..5].iter().map(|&value| value.into()).collect(),
       None => vec![serde_json::Value::Null; 5],
     };
@@ -309,6 +310,12 @@ impl<'a> Timelines<'a> {
         subject.into(),
         AXES[usize::from(axis)].into(),
       ]);
+      out.extend(
+        progress
+          .into_iter()
+          .flat_map(|values| values[5..].to_vec())
+          .map(serde_json::Value::from),
+      );
     }
     out.into()
   }
