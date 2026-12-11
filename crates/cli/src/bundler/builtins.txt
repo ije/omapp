@@ -1,7 +1,7 @@
 assert globalThis.__omapp.assert AssertionError ok fail equal notEqual strictEqual notStrictEqual deepEqual notDeepEqual deepStrictEqual notDeepStrictEqual partialDeepStrictEqual match doesNotMatch throws rejects doesNotThrow doesNotReject ifError strict
 assert/strict globalThis.__omapp.assert.strict AssertionError ok fail equal notEqual strictEqual notStrictEqual deepEqual notDeepEqual deepStrictEqual notDeepStrictEqual partialDeepStrictEqual match doesNotMatch throws rejects doesNotThrow doesNotReject ifError strict
 async_hooks globalThis.__omapp.async_hooks AsyncLocalStorage AsyncResource createHook executionAsyncId triggerAsyncId executionAsyncResource
-buffer globalThis.__omapp.buffer Buffer Blob File atob btoa kMaxLength kStringMaxLength constants INSPECT_MAX_BYTES isUtf8 isAscii transcode
+buffer globalThis.__omapp.buffer Buffer Blob File atob btoa kMaxLength kStringMaxLength constants INSPECT_MAX_BYTES isUtf8 isAscii isLatin1 transcode
 child_process globalThis.__omapp.child_process spawn fork ChildProcess spawnSync execFileSync execFile exec execSync
 cluster globalThis.__omapp.cluster isWorker isPrimary workers settings SCHED_NONE SCHED_RR schedulingPolicy setupPrimary fork disconnect setMaxListeners getMaxListeners addListener prependListener once prependOnceListener removeListener removeAllListeners listeners rawListeners listenerCount eventNames emit on off
 console globalThis.__omapp.console log info warn error debug trace dir dirxml assert count countReset time timeLog timeEnd group groupCollapsed groupEnd table Console

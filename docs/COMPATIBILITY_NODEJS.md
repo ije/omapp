@@ -36,5 +36,5 @@ The main process, preload scripts and their workers can import these built-in mo
 | `TextDecoder` | Decodes `utf-8`, `utf-16le`, `utf-16be` and the single-byte encodings, like `windows-1252` (also named `latin1`), as in pages. The multi-byte legacy encodings, like `gbk` and `shift_jis`, throw a `RangeError` |
 | `assert` | A failed comparison shows both values, not a diff. `ifError()` throws an `Error` value as it is, where Node wraps it in an `AssertionError` |
 | `util.types` | `isExternal()` always returns `false`, and `isProxy()` returns `false` for a revoked Proxy |
-| `buffer` | `kMaxLength` is 2^32 - 1, the JavaScriptCore limit. `transcode()` converts between `ascii`, `latin1`, `utf16le` and `utf8` |
+| `buffer` | `kMaxLength` is 2^32 - 1, the JavaScriptCore limit. `util.inspect()` of a Buffer doesn't show the other properties of the Buffer. `transcode()` converts between `ascii`, `latin1`, `utf16le` and `utf8` |
 | `tty` | `process.stdin` is a readable stream of descriptor 0, not a socket or `tty.ReadStream`, and its `setRawMode()` does nothing, so a terminal gives whole lines. `tty.ReadStream` throws. `tty.WriteStream` works for descriptors 1 and 2 when they are terminals. On Windows, `columns` and `rows` are always 80 and 24, and `resize` is not emitted |
