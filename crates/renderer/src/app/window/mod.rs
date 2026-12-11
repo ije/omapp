@@ -1595,9 +1595,7 @@ impl Window {
       let child = render(tree, self, app);
       let mut at = crate::perf::start();
       let root = tree.commit_root(child, self.viewport_size, self.scale_factor);
-      for node in mem::take(&mut self.patches) {
-        tree.patch(node, self.scale_factor);
-      }
+      tree.patch_all(mem::take(&mut self.patches), self.scale_factor);
       crate::perf::lap(&mut at, crate::perf::Stage::Commit);
       if !mem::take(&mut self.rebuild) {
         return root;

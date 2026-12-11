@@ -201,7 +201,7 @@ fn patches_replace_kept_boxes_in_place() {
   let slots = live(&tree);
   tree.begin(1., 0);
   tree.commit_root(Child::Kept(0usize.into()), viewport, 1.);
-  tree.patch(field(20.), 1.);
+  tree.patch_all([field(20.)], 1.);
   assert_eq!(width(&tree), px(20.).into());
   assert_eq!(slot(&tree, 1).children, [(own as usize).into()]);
   assert_eq!(slot(&tree, 2).parent, parent);
@@ -209,12 +209,46 @@ fn patches_replace_kept_boxes_in_place() {
   assert_eq!(live(&tree), slots);
   tree.begin(1., 0);
   tree.commit_root(page(field(30.).into()), viewport, 1.);
-  tree.patch(field(40.), 1.);
+  tree.patch_all([field(40.)], 1.);
   assert_eq!(
     width(&tree),
     px(30.).into(),
     "a box built in this pass keeps its build"
   );
+}
+
+#[test]
+fn patches_keep_the_layout_caches_around_a_box_with_the_same_layout() {
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  let field = |width: f32, color: u32| {
+    node()
+      .id(2usize)
+      .w(px(width))
+      .bg(crate::Color::hex(color))
+      .child(node().child("a"))
+  };
+  let page = node()
+    .id(0usize)
+    .child(node().id(1usize).child(field(10., 0xff0000ff)));
+  tree.begin(1., 0);
+  tree.commit_root(page.into(), viewport, 1.);
+  let parent = tree.index(1usize.into()).unwrap() as usize;
+  let cached = |tree: &mut Tree, patch| {
+    tree.begin(1., 0);
+    tree.commit_root(Child::Kept(0usize.into()), viewport, 1.);
+    let inputs = taffy::LayoutInput {
+      run_mode: taffy::RunMode::PerformLayout,
+      ..taffy::LayoutInput::HIDDEN
+    };
+    tree.slots[parent]
+      .cache
+      .store(&inputs, taffy::LayoutOutput::HIDDEN);
+    tree.patch_all([patch], 1.);
+    !tree.slots[parent].cache.is_empty()
+  };
+  assert!(cached(&mut tree, field(10., 0x0000ffff)), "a new color");
+  assert!(!cached(&mut tree, field(20., 0x0000ffff)), "a new width");
 }
 
 #[cfg(debug_assertions)]

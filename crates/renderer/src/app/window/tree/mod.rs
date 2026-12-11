@@ -891,7 +891,14 @@ impl Tree {
     root.and(self.root).map(|root| NodeId::from(root as usize))
   }
 
-  pub(crate) fn patch(&mut self, node: Node, scale: f32) {
+  pub(crate) fn patch_all(&mut self, nodes: impl IntoIterator<Item = Node>, scale: f32) {
+    let mut swept = FxHashSet::default();
+    for node in nodes {
+      self.patch_one(node, scale, &mut swept);
+    }
+  }
+
+  fn patch_one(&mut self, node: Node, scale: f32, swept: &mut FxHashSet<u32>) {
     let identity = identity(node.id, 0);
     if node.id.is_none() || self.occurrences.contains_key(&identity) {
       return;
@@ -903,11 +910,9 @@ impl Tree {
     self.commit_node(node, &inherited, scale);
     self.unfar_all();
     changed(&mut self.slots, index as usize);
-    // The boxes around keep their layout caches unless the patch clears them.
-    self.dirty(index, true);
     // The layers nodes of the stacking contexts around paint the positioned boxes in the patch.
     let mut at = self.slots[index as usize].parent;
-    while at != NONE {
+    while at != NONE && swept.insert(at) {
       for kid in 0..self.slots[at as usize].children.len() {
         let child = index_of(self.slots[at as usize].children[kid]) as usize;
         if matches!(self.slots[child].kind, Kind::Layers(_)) {
