@@ -335,7 +335,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
     return Ok(None);
   };
   let primitive = |value| api.kind(ctx, value) <= 4;
-  if crate::native::devtools::enabled()
+  if crate::native::devtools::recording()
     || ![target, kind, id, extra, text].into_iter().all(primitive)
     || api.kind(ctx, target) != 4
   {
@@ -605,7 +605,7 @@ pub(super) fn dispatch(
       .as_str()
       .and_then(|target| target.parse::<Role>().ok());
     let kind = values[1].as_str().unwrap_or_default().to_owned();
-    if crate::native::devtools::enabled() {
+    if crate::native::devtools::recording() {
       let buffers: usize = (values[5].as_array().into_iter().flatten())
         .filter_map(|buffer| payload::slice(buffer)?.ok().map(<[u8]>::len))
         .sum();

@@ -30,6 +30,8 @@ body { -webkit-user-select: none; }
     <button data-tab="layers">Layers</button>
     <button data-tab="console">Console<i id="alert" hidden class="ml-1.5 inline-block size-1.5 rounded-full bg-bad align-middle"></i></button>
     <button data-tab="styles">Styles</button>
+    <button data-tab="network">Network</button>
+    <button data-tab="ipc">IPC</button>
   </div>
   <button id="pick" title="Select an element on the page (⇧⌘C)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M3 2.5l3.6 10 1.6-4 4-1.6z" stroke-linejoin="round"/></svg></button>
   <button id="hud" title="Show the FPS HUD (⌥⌘F)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M2 11.5l3.2-4 2.6 2.4 2.7-5.4 3.5 4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -41,6 +43,7 @@ body { -webkit-user-select: none; }
   <div id="console" hidden class="flex min-w-0 flex-1 flex-col font-mono text-[11px] leading-normal">
     <div id="tools" class="flex flex-none gap-1.5 px-3 pb-2 font-sans text-xs">
       <input id="filter" placeholder="Filter" class="min-w-0 flex-1 rounded-md border border-transparent bg-box px-2 py-1 outline-none placeholder:text-dim focus:border-accent">
+      <select id="level" aria-label="Level" class="flex-none rounded-md bg-box px-1 text-dim outline-none"><option value="">All levels</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option><option value="debug">Debug</option></select>
       <button id="clear" class="rounded-md px-1.5 text-dim hover:bg-raise hover:text-ink">Clear</button>
     </div>
     <div id="output" role="log" class="flex-1 overflow-auto select-text"></div>
@@ -49,6 +52,8 @@ body { -webkit-user-select: none; }
       <textarea id="expression" rows="1" placeholder="Evaluate JavaScript" aria-label="JavaScript expression" class="min-h-[18px] flex-1 resize-none outline-none placeholder:text-dim"></textarea>
     </form>
   </div>
+  <div id="network" hidden class="flex min-w-0 flex-1 flex-col font-mono text-[11px] leading-normal"></div>
+  <div id="ipc" hidden class="flex min-w-0 flex-1 flex-col font-mono text-[11px] leading-normal"></div>
 </div>
 <div id="grip" hidden class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize"></div>
 <script>
@@ -113,13 +118,15 @@ body { -webkit-user-select: none; }
     };
     return row(message.level, h('div', { class: 'min-w-0 flex-1' }, head, kids));
   };
+  // The level of a console type, as the level filter groups them. Commands and their results show only with all levels.
+  const levels = type => /error|assert/.test(type) ? 'error' : /warn/.test(type) ? 'warn' : /debug|trace/.test(type) ? 'debug' : /command|result/.test(type) ? '' : 'info';
   // Adds the rows of new messages and removes the old ones. Only a new filter draws all rows again.
   const drawConsole = full => {
     drawing = false;
-    const filter = $('#filter').value.toLowerCase(), output = $('#output'), end = output.scrollTop + output.clientHeight >= output.scrollHeight - 24;
+    const filter = $('#filter').value.toLowerCase(), level = $('#level').value, output = $('#output'), end = output.scrollTop + output.clientHeight >= output.scrollHeight - 24;
     const old = messages.splice(0, Math.max(0, messages.length - 2000));
     drawn = Math.max(0, drawn - old.length);
-    const rows = list => list.filter(message => !filter || message.text.toLowerCase().includes(filter)).map(message => message.row ??= entry(message));
+    const rows = list => list.filter(message => (!level || levels(message.level) === level) && (!filter || message.text.toLowerCase().includes(filter))).map(message => message.row ??= entry(message));
     if (full === true) output.replaceChildren(...rows(messages));
     else { for (const message of old) message.row?.remove(); output.append(...rows(messages.slice(drawn))); }
     drawn = messages.length;
@@ -132,7 +139,7 @@ body { -webkit-user-select: none; }
   };
   const expression = $('#expression');
   $('#clear').onclick = () => { messages.length = 0; drawConsole(true); request('Console.clear').catch(() => {}); };
-  $('#filter').oninput = () => drawConsole(true);
+  $('#filter').oninput = $('#level').onchange = () => drawConsole(true);
   $('#prompt').onsubmit = async event => {
     event.preventDefault();
     const source = expression.value.trim();
@@ -247,18 +254,65 @@ body { -webkit-user-select: none; }
       list.map(([name, text]) => h('div', { class: 'pl-3 [overflow-wrap:anywhere]' }, h('span', { class: 'text-str' }, name), ': ', text, ';')));
     styles.replaceChildren(...value ? [...value.rules.map(rule => block(rule.selector + (rule.at ? ' ' + rule.at : ''), rule.source, rule.style)), block('Computed', null, value.computed)] : [h('p', { class: 'p-3 font-sans text-dim' }, 'Select a layer to see its styles.')]);
   };
+  // The network and IPC tabs read the records of the runtime each second while they show.
+  const bytes = size => size < 1024 ? size + ' B' : size < 1 << 20 ? (size / 1024).toFixed(1) + ' kB' : (size / (1 << 20)).toFixed(1) + ' MB';
+  const line = (...kids) => h('div', { class: 'flex gap-1.5' }, kids);
+  const cell = (text, more = '') => h('span', { class: 'flex-none' + more }, text);
+  const feeds = {
+    network: {
+      method: 'Network.list',
+      text: item => item.method + ' ' + item.url + ' ' + item.kind + ' ' + (item.type ?? ''),
+      row(item) {
+        let name = item.url, place = '';
+        try { const url = new URL(item.url); name = (url.pathname.split('/').filter(Boolean).pop() ?? '') + url.search || url.host; place = url.host; } catch {}
+        const bad = item.error || item.status >= 400;
+        return h('div', { class: 'flex flex-none flex-col border-b border-white/5 px-2.5 py-[3px]' + (bad ? ' bg-bad-bg text-bad' : ''), title: item.url + (item.error ? '\n' + item.error : '') },
+          line(cell(item.method, ' text-dim'), h('span', { class: 'min-w-0 flex-1 truncate' }, name), cell(item.status ?? (item.error ? 'failed' : '…'), bad ? '' : ' text-num')),
+          line(h('span', { class: 'min-w-0 flex-1 truncate text-dim' }, [place, item.kind, item.type].filter(Boolean).join(' · ')), cell(bytes(item.size) + ' · ' + (item.duration == null ? '…' : item.duration + ' ms'), ' text-dim')));
+      },
+    },
+    ipc: {
+      method: 'Ipc.list',
+      text: item => item.from + ' ' + item.to + ' ' + item.kind + ' ' + (item.channel ?? ''),
+      row: item => h('div', { class: 'flex flex-none flex-col border-b border-white/5 px-2.5 py-[3px]' },
+        line(cell(item.kind, ' text-key'), h('span', { class: 'min-w-0 flex-1 truncate' }, item.channel ?? ''), cell(bytes(item.size), ' text-dim')),
+        line(h('span', { class: 'min-w-0 flex-1 truncate text-dim' }, item.from + ' → ' + item.to), cell(item.time + ' ms', ' text-dim'))),
+    },
+  };
+  for (const [name, feed] of Object.entries(feeds)) {
+    Object.assign(feed, { from: 0, items: [], seen: '' });
+    const filter = h('input', { placeholder: 'Filter', class: 'min-w-0 flex-1 rounded-md border border-transparent bg-box px-2 py-1 outline-none placeholder:text-dim focus:border-accent' });
+    feed.list = h('div', { class: 'flex-1 overflow-auto select-text' });
+    feed.draw = () => {
+      const text = filter.value.toLowerCase(), end = feed.list.scrollTop + feed.list.clientHeight >= feed.list.scrollHeight - 24;
+      const items = feed.items.filter(item => item.id > feed.from && (!text || feed.text(item).toLowerCase().includes(text)));
+      feed.list.replaceChildren(...items.length ? items.map(feed.row) : [h('p', { class: 'p-3 font-sans text-dim' }, 'Nothing since the tools opened.')]);
+      if (end) feed.list.scrollTop = feed.list.scrollHeight;
+    };
+    filter.oninput = feed.draw;
+    const clear = h('button', { class: 'rounded-md px-1.5 text-dim hover:bg-raise hover:text-ink', onclick() { feed.from = feed.items.at(-1)?.id ?? feed.from; feed.draw(); } }, 'Clear');
+    $('#' + name).append(h('div', { class: 'flex flex-none gap-1.5 px-3 pb-2 font-sans text-xs' }, filter, clear), feed.list);
+  }
+  const readFeed = async name => {
+    const feed = feeds[name];
+    if (feed.timer || tab !== name) return;
+    const items = await request(feed.method, { since: feed.from }).catch(() => null), seen = JSON.stringify(items);
+    if (items && seen !== feed.seen) { feed.seen = seen; feed.items = items; feed.draw(); }
+    feed.timer = setTimeout(() => { feed.timer = 0; readFeed(name); }, 1000);
+  };
   const tabs = [...document.querySelectorAll('[data-tab]')];
-  let tab = 'layers';
+  let tab = 'layers', mode = 'docked';
   const show = name => {
     tab = name;
     for (const button of tabs) {
       const on = button.dataset.tab === name;
       button.className = 'flex-1 rounded-md py-1.5 font-medium' + (on ? ' bg-raise text-ink' : ' text-dim');
       // In a window the layers stay at the left.
-      $('#' + button.dataset.tab).hidden = !on && (docked || button.dataset.tab !== 'layers');
+      $('#' + button.dataset.tab).hidden = !on && (mode !== 'window' || button.dataset.tab !== 'layers');
     }
     if (name === 'console') { $('#alert').hidden = true; drawConsole(); expression.focus(); }
     if (name === 'styles') drawStyles();
+    if (feeds[name]) readFeed(name);
   };
   for (const tab of tabs) tab.onclick = () => show(tab.dataset.tab);
   const pick = $('#pick'), meter = $('#hud');
@@ -289,14 +343,17 @@ body { -webkit-user-select: none; }
   });
   const events = {
     // `docked` is a panel at the side of the page with tabs, `window` shows the layers beside the console, and `main` is the console of the main process.
-    init({ mode, titlebar }) {
-      document.body.style.paddingTop = titlebar + 'px';
+    init(message) {
+      ({ mode } = message);
+      document.body.style.paddingTop = message.titlebar + 'px';
       docked = mode === 'docked';
       drawTools();
       if (docked) { $('#grip').hidden = false; document.body.classList.add('border-r', 'border-line'); }
       else { $('[data-tab=layers]').hidden = true; layers.className = 'w-80 flex-none overflow-auto border-r border-line pb-3 outline-none'; }
+      // The main process has no page: only its console and its records.
+      if (mode === 'main') for (const part of [$('[data-tab=styles]'), pick, meter]) part.hidden = true;
       show(docked ? 'layers' : 'console');
-      if (mode === 'main') { $('#bar').hidden = layers.hidden = true; $('#tools').classList.add('pt-2.5'); expression.focus(); } else events.reset();
+      if (mode !== 'main') events.reset();
     },
     console: message => log(message.level ?? 'log', message.text ?? '', { ref: message.ref }),
     error: message => log('error', message.message ?? JSON.stringify(message)),

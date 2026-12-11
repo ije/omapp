@@ -3,7 +3,10 @@ use serde_json::Value;
 use std::{
   collections::VecDeque,
   ffi::{CStr, c_char, c_void},
-  sync::{Mutex, OnceLock, PoisonError, atomic::AtomicU64},
+  sync::{
+    Mutex, OnceLock, PoisonError,
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+  },
   time::Instant,
 };
 
@@ -99,6 +102,13 @@ pub(crate) fn enabled() -> bool {
   LIBRARY.get().is_some()
 }
 
+// Open panels, whose network and IPC tabs read the records too.
+pub(crate) static PANELS: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn recording() -> bool {
+  enabled() || PANELS.load(Ordering::Relaxed) > 0
+}
+
 pub(crate) fn install(key: u64) {
   if let Some(library) = LIBRARY.get() {
     (library.install)(key);
@@ -185,8 +195,8 @@ struct Message {
   size: usize,
 }
 
-// The records of the last moments, by increasing number. Only the server fills them, so they cost nothing without
-// it.
+// The records of the last moments, by increasing number. Only the server and open panels fill them, so they cost
+// nothing without them.
 #[derive(Default)]
 struct Records {
   next: u64,
@@ -207,7 +217,7 @@ fn records() -> std::sync::MutexGuard<'static, Option<Records>> {
   RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// Starts the record of a request while the server runs.
+// Starts the record of a request while the server runs or a panel is open.
 pub(crate) fn request(
   window: Option<u64>,
   kind: &'static str,
@@ -215,7 +225,7 @@ pub(crate) fn request(
   url: &str,
   sent: u64,
 ) -> Option<u64> {
-  if !enabled() {
+  if !recording() {
     return None;
   }
   let start = now();
@@ -254,7 +264,7 @@ pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
   }
 }
 
-// Call it only while the server runs.
+// Call it only while `recording()`.
 pub(crate) fn message(
   from: crate::jsc::Role,
   to: &Value,
@@ -331,4 +341,45 @@ pub(crate) fn report(tool: &[u8], args: &Value) -> Value {
     }
   }
   list.into()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  #[test]
+  fn open_panels_keep_the_records_of_their_tabs() {
+    assert!(!enabled() && request(Some(77), "fetch", "GET", "https://a.test/", 0).is_none());
+    PANELS.fetch_add(1, Ordering::Relaxed);
+    let id = request(Some(77), "fetch", "POST", "https://a.test/save", 3);
+    update(id, |request| {
+      request.status = Some(201);
+      request.received(b"ok");
+      request.end(None);
+    });
+    message(
+      crate::jsc::Role::Renderer(77),
+      &json!("main"),
+      "invoke",
+      &json!("save"),
+      5,
+    );
+    PANELS.fetch_sub(1, Ordering::Relaxed);
+    let list = report(b"network", &json!({"window": 77}));
+    assert_eq!(
+      (
+        &list[0]["url"],
+        &list[0]["status"],
+        &list[0]["size"],
+        list.as_array().unwrap().len()
+      ),
+      (&json!("https://a.test/save"), &json!(201), &json!(2), 1)
+    );
+    let list = report(b"ipc", &json!({"window": 77, "since": id}));
+    assert_eq!(
+      (&list[0]["channel"], &list[0]["from"]),
+      (&json!("save"), &json!("renderer:77"))
+    );
+  }
 }

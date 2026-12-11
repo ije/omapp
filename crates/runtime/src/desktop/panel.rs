@@ -72,6 +72,7 @@ impl DevTools {
     if role != Role::Main {
       PAGE_TOOLS.fetch_add(1, Ordering::Relaxed);
     }
+    crate::native::devtools::PANELS.fetch_add(1, Ordering::Relaxed);
     Ok(Self {
       browser,
       mode,
@@ -186,6 +187,15 @@ impl DevTools {
         .context("Expected a width")
         .and_then(|width| self.browser.dock(width.clamp(200., 800.)))
         .map(Value::from),
+      // The network and IPC records of the window, or of all windows for the main process.
+      Some(method @ ("Network.list" | "Ipc.list")) => Ok(crate::native::devtools::report(
+        if method == "Ipc.list" {
+          b"ipc"
+        } else {
+          b"network"
+        },
+        &json!({"since":params["since"],"window":self.role.window()}),
+      )),
       Some("Hud.toggle") => {
         if let Some(page) = page {
           host.borrow_mut().command(
@@ -259,6 +269,7 @@ impl Drop for DevTools {
     if self.role != Role::Main {
       PAGE_TOOLS.fetch_sub(1, Ordering::Relaxed);
     }
+    crate::native::devtools::PANELS.fetch_sub(1, Ordering::Relaxed);
   }
 }
 
