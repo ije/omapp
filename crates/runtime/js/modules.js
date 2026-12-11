@@ -270,6 +270,6 @@ const dispatch = (body, execute) => {
   for (const id of entries) {
     try { entry(id); } catch (error) { if (!failed) [failed, failure] = [true, error]; }
   }
-  if (failed) throw failure;
+  if (failed && !internal.__omappUncaught?.(failure)) throw failure;
 };
 return dispatch;

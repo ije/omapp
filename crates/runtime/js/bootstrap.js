@@ -643,6 +643,8 @@
     return true;
   };
   hooks.report = error => { if (!uncaught(error)) console.error(error); };
+  // As in Node.js, an error of the main module of a script goes to `uncaughtException`.
+  if (headless) internal.__omappUncaught = uncaught;
   // JavaScriptCore reports the errors of FinalizationRegistry callbacks to the global reportError(), so the main
   // process keeps it as a hidden name. There it goes to `uncaughtException`, as an error of an EventTarget listener.
   globalThis.reportError = role === 'main' ? hooks.report : error => {
