@@ -33,9 +33,10 @@ for (const [name, text] of generated.codegen) writeFileSync(join(codegen, name),
 
 run(
   "src/codegen/builtins-manifest.ts",
-  "--debug=OFF",
-  join(codegen, "builtins.manifest"),
-  join(codegen, "builtin_sources.bin"),
+  `--manifest=${join(codegen, "builtins.manifest")}`,
+  `--archive=${join(codegen, "builtin_sources.bin")}`,
+  `--platform=${process.platform}`,
+  `--arch=${process.arch === "x64" ? "x64" : "arm64"}`,
   `--engine-functions=${join(codegen, "aot_engine_functions.json")}`,
   `--engine-directory=${aot}`,
   `--bundled-helpers=${join(codegen, "runtime.out.js")}`,
@@ -45,10 +46,10 @@ run(
 const { allDeps } = await import(join(root, "scripts/build/deps/index.ts"));
 for (const name of ["lolhtml", "rust-argon2", "boringssl"]) {
   const dep = allDeps.find((dep: { name: string }) => dep.name === name);
-  const { repo, commit } = dep.source({});
+  const { repo, commit, sha256 } = dep.source({});
   const patches = (dep.patches ?? []).map((patch: string) => join(root, patch));
   const cache = join(root, "build/vendor-cache");
-  run("scripts/build/fetch-cli.ts", "dep", name, repo, commit, join(root, "vendor", name), cache, ...patches);
+  run("scripts/build/fetch-cli.ts", "dep", name, repo, commit, sha256, join(root, "vendor", name), cache, ...patches);
 }
 
 // The crate is a member of Bun's workspace, so it builds with Bun's lockfile, patches and toolchain.

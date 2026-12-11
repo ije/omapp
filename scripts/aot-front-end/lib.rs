@@ -36,12 +36,13 @@ fn front_end(directory: &[u8], entries: &[&[u8]]) -> Result<Vec<u8>, String> {
     let mut log = Log::init();
     let linked = with_front_end_inputs(&inputs, &mut log, link_program);
     let Some(Ok(linked)) = linked.filter(|_| !log.has_errors()) else {
-        return Err(describe(&log));
+        return Err(describe(&mut log));
     };
     let mut program = linked.program;
     for (index, module) in program.modules.iter_mut().enumerate() {
         if let Some(source) = linked.summary.texts.get(ModuleId::new(index)) {
-            let text = source.function_source();
+            let mut text = vec![0; source.function_source_len()];
+            linked.summary.texts.copy_function_source_to(source, &mut text);
             if !text.starts_with(b"/*omapp:no-source*/") {
                 module.function_source = text;
             }
@@ -57,9 +58,9 @@ fn front_end(directory: &[u8], entries: &[&[u8]]) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("Cannot emit the AOT program: {error:?}"))
 }
 
-fn describe(log: &Log) -> String {
+fn describe(log: &mut Log) -> String {
     let mut text = String::new();
-    for message in &log.msgs {
+    for message in log.msgs.get_mut().iter() {
         if let Some(location) = message.data.location.as_ref().filter(|location| location.line > 0) {
             let file = String::from_utf8_lossy(&location.file);
             let _ = write!(text, "{file}:{}:{}: ", location.line, location.column + 1);
