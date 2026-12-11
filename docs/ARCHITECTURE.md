@@ -253,6 +253,7 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - A new window size builds only the boxes that read the viewport or the width of their containing block. Layout gives the other boxes their new sizes.
 - A font load builds only the boxes whose style names a family with a new face.
 - Only a new pixel ratio or text direction builds the whole page.
+- A kept box whose style changed only in colors (`create::recolors`) takes them in place, when its colors are fields of its own box (`create::fits`, `create::recolor`): background, one border color, text color, and the runs and hooks of a plain paragraph. It stays `Child::Kept`, and `Window::recolor` gives the renderer box a new style. Layout keeps its caches. Layers, shadows, outlines, pseudo-elements, inline boxes, table parts, scroll containers, and text of mixed fonts build again. A debug build builds the box too and checks it against the new colors.
 
 **Layout**
 
