@@ -47,3 +47,30 @@ jobs:
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
         continue-on-error: true
         run: cargo test -p omapp-renderer --locked --features test-frames --test window_threads -- --ignored
+
+  # The two ignored AOT tests. Bun's AOT sources need the Clang 21 of macos-26, as in release.yml.
+  aot:
+    runs-on: macos-26
+    # The first run on a new JavaScriptCore key builds the AOT libraries.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: 1.100.0 # rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: xcrun -sdk macosx metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal --version; }
+      - uses: ./.github/actions/native
+        with:
+          aot: true
+      # The tests package apps with the omapp-runtime of the workspace.
+      - run: cargo build --locked -p omapp-runtime
+      - run: cargo test --locked -p omapp-cli --test aot -- --ignored
+        env:
+          OMAPP_JSC_LIBRARY: ${{ github.workspace }}/target/bun-jsc/macos-aarch64/libJavaScriptCoreAOT.dylib
