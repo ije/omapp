@@ -110,6 +110,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     }
     ref() { call('child.unref',this.#id,false);this._unreferenced=false;return this; }
     unref() { call('child.unref',this.#id,true);this._unreferenced=true;return this; }
+    [Symbol.dispose]() { if (!this.killed) this.kill(); }
     kill(signal = 'SIGTERM') {
       if (typeof signal === 'number') signal = Object.keys(globalThis.__omapp.os.constants.signals).find(name => globalThis.__omapp.os.constants.signals[name] === signal) ?? signal;
       if (typeof signal !== 'string') throw Object.assign(new TypeError(`Unknown signal: ${signal}`), { code: 'ERR_UNKNOWN_SIGNAL' });
@@ -212,8 +213,12 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
         child.exitCode = event.code;
         child.signalCode = event.signal;
         if (event.event === 'close') { children.delete(event.id); closed(child, event.code, event.signal); }
-        else if (child.connected) child.once('disconnect', () => child.emit('exit', event.code, event.signal));
-        else child.emit('exit', event.code, event.signal);
+        else {
+          // As in Node.js, output that nobody reads flows after the exit, so it ends and closes.
+          process.nextTick(() => { for (const output of [child.stdout, child.stderr]) if (output?.readable && !output._readableState.readableListening) output.resume(); });
+          if (child.connected) child.once('disconnect', () => child.emit('exit', event.code, event.signal));
+          else child.emit('exit', event.code, event.signal);
+        }
       } else child.emit(event.event);
     }, event => children.get(event.id)?.context);
     return children.size > 0;

@@ -1582,6 +1582,8 @@ fn node_files_streams_and_processes() {
         const exec=util.promisify(child_process.exec);
         const {{stdout}}=await exec('echo "$0"',{{shell:'/bin/sh'}});assert.strictEqual(stdout.trim(),'/bin/sh');
         await assert.rejects(exec('echo bad >&2; exit 3'),error=>error.code===3&&error.stderr==='bad\n');
+        const unread=child_process.spawn('/bin/sh',['-c','printf data']),ends=[];unread.stdout.on('end',()=>ends.push('end'));await new Promise(resolve=>unread.on('close',resolve));assert.deepStrictEqual(ends,['end']);
+        const disposed=child_process.spawn('/bin/sh',['-c','sleep 5']);disposed[Symbol.dispose]();assert.strictEqual(await new Promise(resolve=>disposed.on('exit',(code,signal)=>resolve(signal))),'SIGTERM');
         process.env.OMAPP_ENV_TEST='inherited';assert.strictEqual((await exec('printf "$OMAPP_ENV_TEST"')).stdout,'inherited');assert.strictEqual(child_process.execSync('printf "$OMAPP_ENV_TEST"',{{encoding:'utf8'}}),'inherited');
     "#
   ));
