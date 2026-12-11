@@ -1,4 +1,3 @@
-anchor-position_options_and_names_follow_chrome/options.html 2
 flex-percent.html 6
 incremental-animated_boxes_in_positioned_boxes_draw_each_frame/anim.html 1
 incremental-animated_custom_properties_restyle_slotted_children/t.html skip
@@ -10,7 +9,6 @@ incremental-table_cells_build_alone_when_their_text_rows_or_spans_change/table.h
 incremental-turned_boxes_build_again_over_a_new_window_size/turn.html 6
 inline-percent.html 16
 layout-absolute_boxes_in_fieldsets_take_the_box_below_the_legend_like_chrome/fieldset.html 9
-layout-boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_them_like_chrome/page.html 2
 layout-boxes_in_grid_items_take_the_area_for_tables_flex_items_and_far_items_like_chrome/grid.html 4
 layout-boxes_too_deep_to_draw_log_one_console_error/page.html 301
 layout-children_of_inputs_and_images_have_no_boxes/kids.html 1
