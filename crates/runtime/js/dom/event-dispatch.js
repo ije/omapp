@@ -247,6 +247,13 @@ const retarget = (node, against) => {
     node = root.host;
   return node;
 };
+const legacyTypes = {
+  __proto__: null,
+  animationend: 'webkitAnimationEnd',
+  animationiteration: 'webkitAnimationIteration',
+  animationstart: 'webkitAnimationStart',
+  transitionend: 'webkitTransitionEnd'
+};
 const dispatch = (target, event, ancestors = path(target)) => {
   const state = eventState(event);
   if (state.dispatching) throw new DOMException('Event is already in dispatch', 'InvalidStateError');
@@ -278,9 +285,15 @@ const dispatch = (target, event, ancestors = path(target)) => {
   Object.assign(state, { target, path: ancestors, dispatching: true, hidden: shadow ? hidden : null });
   const invoke = (index, capture) => {
     const node = ancestors[index],
-      listeners = events.get(node),
-      list = listeners?.get(event.type);
-    if (!list?.length) return;
+      listeners = events.get(node);
+    let type = event.type,
+      list = listeners?.get(type);
+    // As the standard says, a trusted event that no listener of a node takes goes to its `webkit` alias there.
+    if (!list?.length) {
+      const legacy = state.trusted && legacyTypes[type];
+      if (!legacy || !(list = listeners?.get(legacy))?.length) return;
+      state.type = type = legacy;
+    }
     state.currentTarget = node;
     state.target = targets?.[index] ?? target;
     state.eventPhase = state.target === node ? 2 : capture ? 1 : 3;
@@ -288,9 +301,9 @@ const dispatch = (target, event, ancestors = path(target)) => {
     // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
     for (let i = 0, length = list.length; i < length && !state.immediate; i++) {
       const item = list[i],
-        current = listeners.get(event.type);
+        current = listeners.get(type);
       if (item.capture !== capture || (current !== list && !current.includes(item))) continue;
-      if (item.once) node.removeEventListener(event.type, item.fn, item.capture);
+      if (item.once) node.removeEventListener(type, item.fn, item.capture);
       state.passive = item.passive;
       try {
         if (typeof item.fn === 'function') item.fn.call(node, event);
@@ -300,8 +313,10 @@ const dispatch = (target, event, ancestors = path(target)) => {
       }
       state.passive = false;
     }
+    if (type !== original) state.type = original;
   };
-  const outer = globalThis.event;
+  const original = event.type,
+    outer = globalThis.event;
   globalThis.event = event;
   try {
     for (let index = ancestors.length; index-- && !state.stopped;) invoke(index, true);

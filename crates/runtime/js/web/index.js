@@ -112,7 +112,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   // Like Chrome, a bare `onerror` in a script reads the handler of the window, so `this` can be undefined.
   const handlers = new WeakMap();
   const defineHandlers = (target, names) => {
-    for (const name of names) Object.defineProperty(target, 'on' + name, {
+    for (const name of names) Object.defineProperty(target, 'on' + name.toLowerCase(), {
       configurable: true, enumerable: true,
       get() { return handlers.get(this ?? globalThis)?.[name]?.value ?? null; },
       set(value) {

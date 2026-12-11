@@ -214,10 +214,10 @@ dom/events/scrolling/wheel-event-transactions-target-move.html 0/1
 dom/events/scrolling/wheel-event-transactions-target-removal.html 0/1
 dom/events/scrolling/wheel-event-transactions-target-resize.html 0/0 error
 dom/events/shadow-relatedTarget.html 0/0 error
-dom/events/webkit-animation-end-event.html 1/13 error
-dom/events/webkit-animation-iteration-event.html 1/13 error
-dom/events/webkit-animation-start-event.html 1/13 error
-dom/events/webkit-transition-end-event.html 1/13 error
+dom/events/webkit-animation-end-event.html 4/13 error
+dom/events/webkit-animation-iteration-event.html 4/13 error
+dom/events/webkit-animation-start-event.html 4/13 error
+dom/events/webkit-transition-end-event.html 4/13 error
 dom/nodes/Attr-prefix.html 5/6
 dom/nodes/CharacterData-appendData.html 12/14
 dom/nodes/CharacterData-data.html 14/16

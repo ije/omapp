@@ -60,6 +60,29 @@ fn event_time_stamps_use_the_clock_of_performance_now() {
 }
 
 #[test]
+fn trusted_animation_events_reach_webkit_listeners_of_nodes_without_unprefixed_ones() {
+  let (_host, engine) = css_page("<html><body><main><div id='d'></div></main></body></html>");
+  engine
+    .eval(
+      r#"
+        const div = document.getElementById('d'), main = div.parentNode, seen = [];
+        div.addEventListener('webkitAnimationEnd', e => seen.push('div ' + e.type));
+        main.addEventListener('webkitAnimationEnd', () => seen.push('main prefixed'));
+        main.addEventListener('animationend', e => seen.push('main ' + e.type));
+        div.onwebkittransitionend = e => seen.push('handler ' + e.type);
+        if (div.ontransitionend !== null || typeof div.onwebkittransitionend !== 'function') throw Error('Handlers are aliases');
+        __omappDispatch('animationend', [div._id, main._id, document.body._id], { animationName: 'a' });
+        __omappDispatch('transitionend', [div._id, main._id, document.body._id], { propertyName: 'width' });
+        div.dispatchEvent(new AnimationEvent('animationend', { bubbles: true }));
+        if (seen.join() !== 'div webkitAnimationEnd,main animationend,handler webkitTransitionEnd,main animationend')
+          throw Error(seen.join());
+    "#,
+      "test",
+    )
+    .unwrap();
+}
+
+#[test]
 fn mutations_preserve_tree_and_event_order() {
   let (host, engine) = css_page("<html><body><main id='root'><p>old</p></main></body></html>");
   engine.eval(r#"
