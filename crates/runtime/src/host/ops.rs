@@ -1047,8 +1047,8 @@ impl Host {
       return Ok(Value::Null);
     }
     crate::css::sheet::parser::PAGE.set(match role {
-      Role::Renderer(id) => id,
-      _ => u64::MAX,
+      Role::Renderer(id) | Role::Preload(id) => id,
+      Role::Main => u64::MAX,
     });
     if let Role::Renderer(id) = role {
       ensure!(

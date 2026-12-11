@@ -20,11 +20,12 @@ pub(super) fn lint(
     dom.styles.checked.clear();
     dom.styles.checked_values.clear();
   }
-  // The drops of other pages stay for their frames.
+  // The drops of other pages stay for their frames, and drops of no page go.
   let dropped = css::sheet::parser::DROPPED.with_borrow_mut(|dropped| {
     let (mine, others) = std::mem::take(dropped)
       .into_iter()
-      .partition(|(at, _)| *at == page || *at == u64::MAX);
+      .filter(|(at, _)| *at != u64::MAX)
+      .partition(|(at, _)| *at == page);
     *dropped = others;
     mine
   });
@@ -140,6 +141,9 @@ mod tests {
 
   #[test]
   fn each_page_warns_of_its_own_dropped_css() {
+    // A parse for no page, like one of the main process, warns in no page.
+    PAGE.set(u64::MAX);
+    Stylesheet::parse("@unknown-none { p { color: red } }");
     let pages = [1, 2].map(|page| {
       PAGE.set(page);
       Stylesheet::parse(&format!("@unknown-{page} {{ p {{ color: red }} }}"));
