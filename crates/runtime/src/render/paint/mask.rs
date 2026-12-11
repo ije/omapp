@@ -76,6 +76,18 @@ pub(crate) fn mask(
             text.push_str(part);
             text.push('\0');
         }
+        // An animated image loads its frame each paint, and the frame is an input.
+        if let Some(held) = view.mask_sources.borrow_mut().get_mut(&key) {
+            for (file, source) in held.iter_mut() {
+                if view.animations.borrow().contains_key(file.as_str())
+                    && let Some(frame) = background::load(view, &mut dom.rasters.bitmaps, key.0, file, std::path::Path::new(file), window)
+                {
+                    text.push_str(&frame.0.id.to_string());
+                    text.push('\0');
+                    *source = frame;
+                }
+            }
+        }
         let mut inputs = Inputs::new(text.into(), sized(size, &units).chain(area));
         let [left, top, width, height] = area;
         let bounds = Rect::new(

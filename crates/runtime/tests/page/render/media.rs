@@ -271,6 +271,51 @@ fn animated_images_play_their_frames_and_plays_in_img_and_css() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn animated_images_play_in_masks_border_images_markers_and_content() {
+  use base64::Engine;
+  let gif =
+    base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../images/animated.gif"));
+  // The file shows red, green and half blue frames. Each row is 50px high: a luminance mask, a border image, a list
+  // marker and a `content` image. Each must show more than one frame.
+  let text = run_hidden(
+    r#"await load('animated.html');
+        const look = async y => {
+          const bitmap = (await win.webContents.capturePage({ x: 0, y, width: 50, height: 50 })).toBitmap();
+          const colors = new Set();
+          for (let at = 0; at < bitmap.length; at += 4) colors.add(bitmap[at + 2] + ',' + bitmap[at + 1] + ',' + bitmap[at]);
+          colors.delete('255,255,255');
+          return [...colors].sort().join(' ');
+        };
+        await appears(() => look(150), value => value !== '', 'the content image');
+        const seen = [new Set(), new Set(), new Set(), new Set()];
+        for (const start = Date.now(); Date.now() - start < 1200;) {
+          for (const [row, set] of seen.entries()) set.add(await look(row * 50));
+        }
+        console.log('SEEN ' + JSON.stringify(seen.map(set => set.size)));"#,
+    &[(
+      "animated.html",
+      &format!(
+        "<body style='margin:0;background:#fff'><style>div,ul{{height:50px;margin:0}}\
+         .m,.b{{margin-bottom:10px}}.m{{width:40px;height:40px;background:#000;mask:url(data:image/gif;base64,{gif}) 0 0 / 100% 100% luminance}}\
+         .b{{width:20px;height:20px;border:10px solid;border-image:url(data:image/gif;base64,{gif}) 2 fill / 10px}}\
+         ul{{padding:0 0 0 20px;font:20px/20px sans-serif;color:#fff;list-style-image:url(data:image/gif;base64,{gif})}}\
+         .c::before{{content:url(data:image/gif;base64,{gif})}}</style>\
+         <div class=m></div><div class=b></div><ul><li>x</li></ul><div class=c></div></body>"
+      ),
+    )],
+  );
+  let seen: Vec<usize> = serde_json::from_str(
+    text
+      .lines()
+      .find_map(|line| line.strip_prefix("SEEN "))
+      .unwrap_or_else(|| panic!("{text}")),
+  )
+  .unwrap();
+  assert!(seen.iter().all(|&count| count > 1), "{text}");
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn canvas_frames_that_change_a_small_area_show_all_changes() {
   // Each frame moves a square, and the atlas writes only the changed area into the tile of an old frame.
   let text = run_hidden(

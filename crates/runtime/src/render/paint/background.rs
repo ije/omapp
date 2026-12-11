@@ -1223,8 +1223,10 @@ pub(crate) fn border_image(
       let dom = store.state(view.id);
       let key = (id, BORDER_IMAGE + slot);
       let mut held = held.borrow_mut();
-      if gradient.is_none() && held.is_none() {
-        *held = load(view, &mut dom.rasters.bitmaps, id, &file, &path, window);
+      // An animated image loads its frame each paint.
+      let animated = gradient.is_none() && view.animations.borrow().contains_key(&file);
+      if gradient.is_none() && (held.is_none() || animated) {
+        *held = load(view, &mut dom.rasters.bitmaps, id, &file, &path, window).or(held.take());
       }
       // A gradient has the size of the border image area.
       let Some([nw, nh]) = (match &*held {
@@ -1346,9 +1348,12 @@ pub(crate) fn border_image(
       let cells = parts.iter().flat_map(|part| {
         [0, 1].map(|axis| part.as_ref().map_or(0., |part| cell(part, axis) as f32))
       });
+      let frame = (held.as_ref())
+        .filter(|_| animated)
+        .map_or(0., |(bitmap, _)| f32::from_bits(bitmap.id as u32));
       let inputs = match &gradient {
         Some(_) => Inputs::new(text.clone(), sized([w, h], &units).chain([scale])),
-        None => Inputs::new(text.clone(), cells.chain([scale])),
+        None => Inputs::new(text.clone(), cells.chain([scale, frame])),
       };
       if dom
         .rasters
