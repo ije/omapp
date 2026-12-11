@@ -524,6 +524,56 @@ pub(super) fn update(
 
 // Clear node-ID caches for hidden or removed nodes here, and freed nodes in dom.release. New nodes
 // can reuse their IDs.
+// After its upload, an `<img>` file has its pixels only in a tile. The tile goes when each box of the file is more
+// than two window sizes away, and the file decodes again when a box comes within one window size, so a scroll back
+// finds it decoded. A decode that the window has not uploaded yet goes too. Returns the images to decode again.
+pub(super) fn drop_far_images(
+  dom: &mut PageState,
+  viewport: renderer::Size<renderer::Pixels>,
+  has: impl Fn(&renderer::RenderImage) -> bool,
+  mut release: impl FnMut(Arc<renderer::RenderImage>),
+) -> Vec<(usize, [u32; 2])> {
+  let media = &mut dom.media;
+  let mut decode = Vec::new();
+  if media.stubs.is_empty() && media.fresh.is_empty() {
+    return decode;
+  }
+  let place = |id: usize| dom.geometry.mirror.get(&id).copied();
+  let within = |id: usize, margin: f32| {
+    place(id).is_some_and(|rect| !super::super::element::svg::far(Some(rect), viewport, margin))
+  };
+  let (images, stubs) = (&mut media.images, &mut media.stubs);
+  let tracked = |id: usize, image: &renderer::RenderImage| {
+    media.files.contains_key(&id)
+      && !media.animations.contains_key(&id)
+      && (stubs.contains_key(&image.id) || !image.is_dropped() && media.fresh.contains(&id))
+  };
+  // By file: whether a box is within two window sizes.
+  let mut kept = rustc_hash::FxHashMap::<u64, bool>::default();
+  for (&id, image) in images.iter() {
+    if tracked(id, image) {
+      *kept.entry(image.id).or_default() |= within(id, 2.);
+    }
+  }
+  for (&id, image) in images.iter_mut() {
+    match kept.get(&image.id) {
+      Some(false) if !image.is_dropped() => {
+        *image = Arc::new(image.without_bytes());
+        stubs.insert(image.id, Arc::downgrade(image));
+      }
+      Some(false) if has(image) => release(image.clone()),
+      Some(true) if image.is_dropped() && !has(image) && within(id, 1.) => {
+        decode.push((
+          id,
+          [image.size().width, image.size().height].map(|side| side as u32),
+        ));
+      }
+      _ => {}
+    }
+  }
+  decode
+}
+
 pub(super) fn forget(
   cx: &Cx,
   dom: &mut PageState,
@@ -560,6 +610,15 @@ pub(super) fn forget(
     }
   });
   dom.rasters.svg_trees.retain(|&id, _| !far(id));
+  let has = |image: &renderer::RenderImage| window.has_image(image);
+  let mut released = Vec::new();
+  let decode = drop_far_images(dom, viewport, has, |image| released.push(image));
+  for image in released {
+    window.release_image(image);
+  }
+  for (id, size) in decode {
+    dom.media.redecode(id, size, window);
+  }
   cx.view
     .mask_sources
     .borrow_mut()
@@ -927,6 +986,51 @@ mod tests {
         && dom.rasters.layer_sources.is_empty()
     );
     assert!(dom.media.canvases.contains_key(&canvas));
+  }
+
+  #[test]
+  fn far_img_files_lose_their_tile_and_decode_again_when_near() {
+    use crate::render::media::File;
+    let mut dom = crate::render::PageState::default();
+    let viewport = renderer::size(renderer::px(400.), renderer::px(300.));
+    let stub = |size: u32| {
+      Arc::new(
+        renderer::RenderImage::new(size, size, vec![0; (size * size * 4) as usize]).without_bytes(),
+      )
+    };
+    let file = (File::Bytes(Arc::from(&b"x"[..])), [8, 8], None);
+    // Node 1 is near, node 2 is far and shares a file with node 3 near, node 4 is far, node 5 is a decode that
+    // was not uploaded and is far.
+    let (shared, far) = (stub(2), stub(3));
+    let decoded = Arc::new(renderer::RenderImage::new(4, 4, vec![0; 64]));
+    let near = stub(1);
+    for (id, image) in [
+      (1, &near),
+      (2, &shared),
+      (3, &shared),
+      (4, &far),
+      (5, &decoded),
+    ] {
+      dom.media.images.insert(id, image.clone());
+      dom.media.files.insert(id, file.clone());
+      dom.media.stubs.insert(image.id, Arc::downgrade(image));
+    }
+    dom.media.stubs.remove(&decoded.id);
+    dom.media.fresh.push(5);
+    dom.geometry.mirror.extend([
+      (1, [0., 350., 10., 10.]),
+      (2, [0., 5000., 10., 10.]),
+      (3, [0., 100., 10., 10.]),
+      (4, [0., 950., 10., 10.]),
+      (5, [0., -2000., 10., 10.]),
+    ]);
+    let mut released = Vec::new();
+    let has = |image: &renderer::RenderImage| image.id != near.id;
+    let decode = drop_far_images(&mut dom, viewport, has, |image| released.push(image.id));
+    assert_eq!(released, [far.id]);
+    assert_eq!(decode, [(1, [1, 1])]);
+    assert!(dom.media.images[&5].is_dropped());
+    assert!(dom.media.stubs.contains_key(&decoded.id));
   }
 
   #[test]

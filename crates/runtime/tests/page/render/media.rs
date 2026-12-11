@@ -271,6 +271,29 @@ fn animated_images_play_their_frames_and_plays_in_img_and_css() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn images_far_from_the_view_draw_again_after_a_scroll_back() {
+  use base64::Engine;
+  let png =
+    base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../images/sample.png"));
+  // The first image loses its tile far down the page, and decodes again on the way back.
+  run_hidden(
+    r#"await load('page.html');
+        const look = async () => [...(await win.webContents.capturePage({ x: 20, y: 20, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
+        await appears(look, value => value === '32,128,224', 'the image');
+        for (const y of [1000, 3000, 6000]) { await run(`scrollTo(0, ${y})`); await win.webContents.capturePage(); }
+        for (const y of [2000, 600, 0]) { await run(`scrollTo(0, ${y})`); await win.webContents.capturePage(); }
+        await appears(look, value => value === '32,128,224', 'the image after the scroll back');"#,
+    &[(
+      "page.html",
+      &format!(
+        "<body style='margin:0;background:#fff;height:8000px'><img src='data:image/png;base64,{png}' style='display:block;width:40px;height:30px'></body>"
+      ),
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_images_play_in_masks_border_images_markers_and_content() {
   use base64::Engine;
   let gif =

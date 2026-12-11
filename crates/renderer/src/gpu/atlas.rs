@@ -689,8 +689,10 @@ struct Packer {
   live: usize,
 }
 
+// Tiles up to half a shared page share pages. A larger tile gets a page of its own size, so it never keeps
+// a large page alive for one small tile, or leaves most of a shared page empty.
 fn page_size(tile: Size<i32>) -> Size<i32> {
-  if tile.width <= MIN_TEXTURE_SIDE && tile.height <= MIN_TEXTURE_SIDE {
+  if tile.width <= MIN_TEXTURE_SIDE / 2 && tile.height <= MIN_TEXTURE_SIDE / 2 {
     Size::new(MIN_TEXTURE_SIDE, MIN_TEXTURE_SIDE)
   } else {
     tile
@@ -814,7 +816,16 @@ mod tests {
     let icon = insert(2, 32, 32);
     assert_ne!(big.page, icon.page);
     assert_eq!(atlas.pages.borrow().made, 2);
-    for (id, width, height) in [(3, 1100, 37), (4, 1100, 1), (5, 37, 1100), (6, 16384, 3)] {
+    // Tiles above half a shared page get a page of their own size, so a small tile can't hold a mostly empty
+    // shared page.
+    for (id, width, height) in [
+      (3, 1100, 37),
+      (4, 1100, 1),
+      (5, 37, 1100),
+      (6, 16384, 3),
+      (7, 800, 600),
+      (8, 513, 4),
+    ] {
       let tile = insert(id, width, height);
       assert_eq!(tile.rect.size, Size::new(width, height));
       let backend = atlas.pages.borrow();
