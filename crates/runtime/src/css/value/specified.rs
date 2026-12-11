@@ -16,6 +16,7 @@ pub(crate) fn specified(name: &str, value: &str) -> String {
     || ["var(", "env(", "attr("]
       .iter()
       .any(|function| value.contains(function))
+    || crate::style::vars::conditional(value)
   {
     return value.to_owned();
   }

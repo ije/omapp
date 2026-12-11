@@ -19,7 +19,7 @@ mod tests;
 mod text;
 mod ua;
 mod used;
-mod vars;
+pub(crate) mod vars;
 pub(crate) use cascade::computed::*;
 pub(crate) use cascade::{
   Shadows, Slots, StyleCache, StyleContext, compute_styles, prepare_scopes, section, sections,

@@ -23,9 +23,44 @@ pub(crate) fn initial(name: &str) -> Option<&'static str> {
 pub(crate) fn supports(name: &str, value: &str) -> Option<bool> {
   let name = Prop::unprefixed(name).unwrap_or(name);
   let value = value.trim();
-  if name.starts_with("--") {
-    return Some(true);
+  let custom = name.starts_with("--");
+  let result = if custom {
+    Some(true)
+  } else {
+    known(name, value)
+  };
+  // Only a value with `var()` or `attr()` is valid as it is written with these functions, so most values skip this
+  // search.
+  if result != Some(true)
+    || value.contains('(') && (custom || value.contains("var(") || value.contains("attr("))
+  {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bits = crate::style::vars::functions(value);
+    if bits & 1 != 0 {
+      crate::style::vars::IFS.store(true, Relaxed);
+    }
+    if bits & 2 != 0 {
+      crate::style::vars::RANDOMS.store(true, Relaxed);
+    }
+    if custom {
+      if bits & 2 != 0 || value.contains("sibling-") {
+        crate::style::vars::SIBLING_VARS.store(true, Relaxed);
+      }
+    } else if bits & 1 != 0 {
+      // Like `var()`, `if()` and dashed functions make a value that is checked when it computes.
+      return Some(grammar(name).is_some() && crate::style::vars::valid_ifs(value));
+    } else if bits & 2 != 0 {
+      // Each element computes its own `random()` values.
+      return match crate::style::vars::randoms(value, &|_, _| 0.5) {
+        Some(value) if !value.contains("random(") => supports(name, &value),
+        _ => Some(false),
+      };
+    }
   }
+  result
+}
+
+fn known(name: &str, value: &str) -> Option<bool> {
   // The place functions are integers that each element computes.
   if value.contains("sibling-") {
     let value = value

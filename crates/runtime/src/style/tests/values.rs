@@ -15,6 +15,187 @@ fn custom_property_initial_uses_the_var_fallback() {
   );
 }
 
+// The values are from Chrome 156.
+#[test]
+fn if_takes_the_first_branch_whose_test_is_true() {
+  let doc = Document::parse(
+    "<style>#a{--c:red;--empty:;color:if(style(--c: red): rgb(0, 128, 0); else: blue);width:if(media(width > 100px): 50px; else: 10px);height:if(media(width < 100px): 50px);margin-left:if(style(--c): 3px; else: 4px);margin-top:if(not style(--c: red): 1px; style(--c: red) and media(width > 1px): 2px);padding-left:if(supports(display: grid): 5px; else: 6px);padding-top:if(else: 7px);padding-right:if(style(--zz): 8px);--x:if(style(--zz): 8px);--t:if(style(--c:red):1px;);--u:if(style(--c:red):1px; else: 2px; else: 3px);--v:IF(style(--c: red): up);--k:if(style(--c: rgb(255,0,0)): rgb; else: no);--o:if((style(--c)): paren; else: no);--q:if(style(--c) or media(print): or; else: no);--e:if(style(--empty): e; else: noe);--s:x if(style(--c:red): a b) y;--g:if(media(print): p; media(screen): s; else: n);border-left:if(style(--c: red): 2px solid) red}#b{width:calc(if(style(--c: red): 3px) + var(--d, 1px))}</style><div id=a><p id=b></p></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let a = &styles[element(&doc, "#a")];
+  for (name, value) in [
+    ("color", "rgb(0, 128, 0)"),
+    ("width", "50px"),
+    ("margin-left", "3px"),
+    ("margin-top", "2px"),
+    ("padding-left", "5px"),
+    ("padding-top", "7px"),
+    ("--x", ""),
+    ("--t", "1px"),
+    ("--u", "1px"),
+    ("--v", "up"),
+    ("--k", "no"),
+    ("--o", "paren"),
+    ("--q", "or"),
+    ("--e", "e"),
+    ("--s", "x a b y"),
+    ("--g", "n"),
+    ("border-left-width", "2px"),
+    ("border-left-color", "red"),
+  ] {
+    assert_eq!(a.get(name).map(String::as_str), Some(value), "{name}");
+  }
+  assert!(!a.contains_key("height") && !a.contains_key("padding-right"));
+  assert_eq!(styles[element(&doc, "#b")]["width"], "calc(3px + 1px)");
+  for (value, valid) in [
+    ("if(style(--x): red)", true),
+    ("if(style(--x): red;)", true),
+    ("if(else: red)", true),
+    ("if(foo(): red)", true),
+    ("if((width>1px): red)", true),
+    ("if(style(--x):)", true),
+    ("if(style(--x): red; else: blue; style(--y): green)", true),
+    ("if(style(--x) red)", false),
+    ("if()", false),
+    ("if(;)", false),
+    ("if(foo: 1px; else: 2px)", false),
+    ("if(style(--x) and style(--y) or style(--z): red)", false),
+  ] {
+    assert_eq!(
+      crate::css::value::grammar::supports("color", value),
+      Some(valid),
+      "{value}"
+    );
+  }
+}
+
+#[test]
+fn if_media_follows_the_viewport() {
+  let doc = Document::parse(
+    "<style>div{width:if(media(width > 500px): 50px; else: 10px);--m:if(media(width > 500px): wide)}</style><div></div>",
+  );
+  let (mut sheets, mut cache) = (HashMap::new(), StyleCache::default());
+  let div = element(&doc, "div");
+  for (width, value, var) in [
+    (800., "50px", Some("wide")),
+    (400., "10px", None),
+    (900., "50px", Some("wide")),
+  ] {
+    let computed = compute_styles(&doc, width, 600., None, &mut sheets, &mut cache, None);
+    assert_eq!(computed.values[div].get(Prop::WIDTH), Some(value));
+    assert_eq!(
+      crate::style::vars::var(&computed.vars[div], Prop::new("--m"))
+        .map(|value| &**value)
+        .filter(|value| !value.is_empty()),
+      var
+    );
+  }
+}
+
+// The values are from Chrome 156.
+#[test]
+fn functions_of_function_rules_compute_their_result() {
+  let doc = Document::parse(
+    "<style>@function --double(--x <length>) returns <length> { result: calc(var(--x) * 2); }
+@function --pick(--a, --b: 9px) { --l: var(--b); result: var(--l); }
+@function --wide() { result: narrow; @media (width > 100px) { result: wide; } }
+@function --bad(--x <length>) returns <length> { result: var(--x); }
+@function --nores() { --q: 1; }
+@function --ctx() { result: var(--c); }
+@function --cond(--k) { result: if(style(--k: 1): one; else: other); }
+@function --list(--a) { result: var(--a); }
+@function --rec() { result: --rec(); }
+@function --ty(--x <number>: 3) returns <number> { result: var(--x); }
+#a{--c: ctx; width: --double(5px); height: --pick(1px); --p: --pick(1px, 2px); --w: --wide(); --b: --bad(red); --n: --nores(); --x: --ctx(); --k1: --cond(1); --k2: --cond(2); --li: --list({a, b}); --r: --rec(); --u: --undefined(1); --t: --ty(); --tt: --ty(4)}</style><div id=a></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let a = &styles[element(&doc, "#a")];
+  for (name, value) in [
+    ("width", Some("10px")),
+    ("height", Some("9px")),
+    ("--p", Some("2px")),
+    ("--w", Some("wide")),
+    ("--b", None),
+    ("--n", None),
+    ("--x", Some("ctx")),
+    ("--k1", Some("one")),
+    ("--k2", Some("other")),
+    ("--li", Some("a, b")),
+    ("--r", None),
+    ("--u", None),
+    ("--t", Some("3")),
+    ("--tt", Some("4")),
+  ] {
+    assert_eq!(a.get(name).map(String::as_str), value, "{name}");
+  }
+}
+
+// Like Chrome 156, each element and property has its own value, a key shares one, and a custom property keeps the
+// text.
+#[test]
+fn random_gives_each_element_its_own_value() {
+  let doc = Document::parse(
+    "<style>div{width:random(0px, 100px);height:random(0px, 100px);margin-right:random(--k, 0px, 100px);margin-top:random(--k, 0px, 100px);padding-left:random(fixed 0.5, 0px, 100px);order:round(random(1, 10));--v:random(1, 10);margin-left:calc(var(--v) * 1px)}</style><div></div><div></div><div></div><div></div>",
+  );
+  let (mut sheets, mut cache) = (HashMap::new(), StyleCache::default());
+  let divs: Vec<usize> = (0..doc.nodes.len())
+    .filter(|&id| doc.nodes[id].tag == "div")
+    .collect();
+  let first = compute_styles(&doc, 800., 600., None, &mut sheets, &mut cache, None);
+  let get = |id: usize, prop: &str| first.values[id].get(Prop::new(prop)).unwrap().to_owned();
+  let widths: std::collections::HashSet<_> = divs.iter().map(|&id| get(id, "width")).collect();
+  assert!(widths.len() > 1);
+  assert_ne!(get(divs[0], "width"), get(divs[0], "height"));
+  for &id in &divs {
+    let width = get(id, "width");
+    let number: f64 = width.strip_suffix("px").unwrap().parse().unwrap();
+    assert!((0. ..100.).contains(&number), "{width}");
+    assert_eq!(get(id, "margin-right"), get(divs[0], "margin-top"));
+    assert_eq!(get(id, "padding-left"), "50px");
+    assert!(!get(id, "margin-left").contains("random("));
+    assert_eq!(
+      crate::style::vars::var(&first.vars[id], Prop::new("--v")).map(|value| &**value),
+      Some("random(1, 10)")
+    );
+  }
+  let again = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut sheets,
+    &mut StyleCache::default(),
+    None,
+  );
+  assert_eq!(first.values, again.values);
+  for (value, valid) in [
+    ("random(0px, 1px)", true),
+    ("random(auto, 0px, 1px)", true),
+    ("random(0px)", false),
+    ("random(0px, 1s)", false),
+    ("random(--a --b, 0px, 1px)", false),
+  ] {
+    assert_eq!(
+      crate::css::value::grammar::supports("width", value),
+      Some(valid),
+      "{value}"
+    );
+  }
+}
+
+// Like Chrome 156, the custom property keeps the text and the element that uses it counts.
+#[test]
+fn sibling_index_in_a_custom_property_counts_where_it_is_used() {
+  let doc = Document::parse(
+    "<style>ul{--s:sibling-index()} li{order:var(--s)} #x{--s:sibling-index()} #x{z-index:var(--s)}</style><i></i><ul><li></li><li></li><li id=l3></li></ul><b></b><b id=x></b>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let l3 = &styles[element(&doc, "#l3")];
+  assert_eq!(l3["order"], "3");
+  assert_eq!(l3["--s"], "sibling-index()");
+  assert_eq!(styles[element(&doc, "#x")]["z-index"], "4");
+}
+
 #[test]
 fn a_stronger_transition_shorthand_resets_the_longhands() {
   let doc = Document::parse(

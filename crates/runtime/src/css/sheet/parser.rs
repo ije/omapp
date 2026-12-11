@@ -213,6 +213,10 @@ impl<'i> DeclarationParser<'i> for Rules {
         return Err(ParseError::unexpected_token());
       }
     }
+    if custom {
+      // Notes the `if()` and `sibling-index()` uses.
+      supports(&name, &value);
+    }
     if !custom
       && !self.descriptors
       && !self.theme
@@ -524,6 +528,26 @@ impl<'i> AtRuleParser<'i> for Rules {
       }
       return Ok(Item::Rule(Rule::PositionTry(name, Declarations::default())));
     }
+    if name.eq_ignore_ascii_case("function") && self.parent.is_none() && !self.declarations_only {
+      let name = match input.next()? {
+        Token::Function(name) if name.starts_with("--") && name.len() > 2 => name.to_string(),
+        _ => return Err(ParseError::unexpected_token()),
+      };
+      let params = input.parse_nested_block(|input| text(input))?;
+      let returns = match input.try_parse(|input| input.expect_ident_matching("returns")) {
+        Ok(()) => text(input)?,
+        Err(_) => {
+          input.expect_exhausted()?;
+          String::new()
+        }
+      };
+      return Ok(Item::Rule(Rule::Function(
+        name,
+        params,
+        returns,
+        String::new(),
+      )));
+    }
     if name.eq_ignore_ascii_case("utility") && self.top_level {
       let mut name = text(input)?;
       name.retain(|c| !c.is_whitespace());
@@ -829,6 +853,11 @@ impl<'i> AtRuleParser<'i> for Rules {
         }
         Rule::Property(name, syntax, inherits == 1, initial)
       }
+      Item::Rule(Rule::Function(name, params, returns, _)) => {
+        let mut body = String::new();
+        source(input, &mut body, "/**/")?;
+        Rule::Function(name, params, returns, body)
+      }
       Item::Rule(Rule::Utility(name, _)) => {
         let mut body = String::new();
         source(input, &mut body, "/**/")?;
@@ -1077,6 +1106,53 @@ fn condition(
   } else {
     MediaQuery::Or(items)
   })
+}
+
+// The condition of an `if()` branch. A `media()` test becomes a `Typed("all")` query, a `supports()` test `All` or
+// `Not(All)`, and a `style()` test of a custom property `Style`. Other tests stay and are false.
+pub(crate) fn if_condition(text: &str) -> Option<MediaQuery> {
+  let mut query = Parser::new(text)
+    .parse_entirely(|input| condition(input, true, false))
+    .ok()?;
+  let mut pending = vec![&mut query];
+  while let Some(query) = pending.pop() {
+    match query {
+      MediaQuery::Not(inner) => pending.push(inner),
+      MediaQuery::And(items) | MediaQuery::Or(items) => pending.extend(items.iter_mut()),
+      MediaQuery::Unknown(text) => {
+        let Some((name, args)) = text
+          .split_once('(')
+          .and_then(|(name, args)| Some((name.to_ascii_lowercase(), args.strip_suffix(')')?)))
+        else {
+          continue;
+        };
+        *query = match name.as_str() {
+          "media" => {
+            let parse = |text: &str| {
+              Parser::new(text)
+                .parse_entirely(|input| condition(input, true, false))
+                .ok()
+            };
+            let inner = parse(args).or_else(|| parse(&format!("({args})")));
+            MediaQuery::Typed(
+              "all".into(),
+              Box::new(inner.unwrap_or(MediaQuery::Unknown(String::new()))),
+            )
+          }
+          "supports" if supports_condition(args) => MediaQuery::All,
+          "style" => match args.split_once(':').unwrap_or((args, "")) {
+            (name, value) if name.trim().starts_with("--") => {
+              MediaQuery::Style(name.trim().into(), value.trim().into())
+            }
+            _ => continue,
+          },
+          _ => MediaQuery::Not(Box::new(MediaQuery::All)),
+        };
+      }
+      _ => {}
+    }
+  }
+  Some(query)
 }
 
 fn environment(value: &str) -> String {

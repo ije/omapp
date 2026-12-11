@@ -115,6 +115,7 @@ pub(crate) struct Environment {
   // The Tailwind theme, whose variables the document node has.
   pub(crate) theme: Option<Rc<Style>>,
   pub(crate) counter_styles: Rc<crate::css::value::counter::CounterStyles>,
+  pub(crate) functions: Rc<crate::style::vars::Functions>,
 }
 
 // `scopes` must stay sorted by root, and a tree that the stored pass styled must use the same scope again.
@@ -627,6 +628,11 @@ pub(crate) fn compute_styles(
   if *counter_styles != style_cache.environment.counter_styles {
     style_cache.environment.counter_styles = counter_styles.clone();
   }
+  let functions = &style_cache.scopes[scopes[0]].functions;
+  if *functions != style_cache.environment.functions {
+    style_cache.environment.functions = functions.clone();
+    style_cache.uncache();
+  }
   if scheme != style_cache.environment.scheme {
     style_cache.environment.scheme = scheme.clone();
     style_cache.uncache();
@@ -711,6 +717,8 @@ pub(crate) fn compute_styles(
     }
     None => orphans.clear(),
   }
+  crate::style::vars::MEDIA.set(([width, height], native_theme));
+  crate::style::vars::FUNCTIONS.set(style_cache.environment.functions.clone());
   let (recount, counters) = NodePass {
     doc,
     context,

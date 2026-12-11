@@ -61,6 +61,8 @@ pub(crate) enum Rule {
   Property(String, String, bool, Option<String>),
   Starting(Vec<Rule>),
   PositionTry(String, Declarations),
+  // An `@function` rule: the name, the parameters and the `returns` type as written, and the body.
+  Function(String, String, String, String),
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -95,6 +97,7 @@ pub(crate) fn declare(source: &str) -> Vec<[String; 3]> {
     let mut expanded = Vec::new();
     // Scripts read these shorthands back by name, and `style` has no serializer for them.
     if value.contains("var(")
+      || crate::style::vars::conditional(value)
       || matches!(
         name.as_str(),
         "columns"
@@ -169,6 +172,7 @@ impl Rule {
       | Self::Keyframes(..)
       | Self::Property(..)
       | Self::Theme(..)
+      | Self::Function(..)
       | Self::PositionTry(..) => false,
       Self::Style(_, children)
       | Self::Scope(_, children)
@@ -215,6 +219,13 @@ impl Rule {
         children.iter().map(Self::source).collect::<String>()
       ),
       Self::Utility(name, body) => format!("@utility {name}{{{body}}}"),
+      Self::Function(name, params, returns, body) => {
+        let returns = match returns.is_empty() {
+          true => String::new(),
+          false => format!(" returns {returns}"),
+        };
+        format!("@function {name}({params}){returns}{{{body}}}")
+      }
       Self::PositionTry(name, values) => {
         format!("@position-try {name}{{{}}}", values.source())
       }
@@ -300,7 +311,11 @@ impl Declarations {
       let important = value.ends_with("!important");
       let plain = value.trim_end_matches("!important").trim();
       let mut expanded = Vec::new();
-      if plain.contains("var(") && expand(key, "initial", &mut expanded) {
+      if (plain.contains("var(")
+        || crate::style::vars::IFS.load(std::sync::atomic::Ordering::Relaxed)
+          && crate::style::vars::conditional(plain))
+        && expand(key, "initial", &mut expanded)
+      {
         for (_, value) in &mut expanded {
           *value = format!("\u{1}{key}\u{1}{plain}");
         }
@@ -440,6 +455,9 @@ impl Rule {
       }
       Self::Tailwind(text) if text.starts_with("import") => {
         json!(["import", text.split('"').nth(1)])
+      }
+      Self::Function(name, params, returns, body) => {
+        json!(["function", name, params, returns, body])
       }
       Self::Tailwind(_) | Self::CounterStyle(..) => json!(["other", self.source()]),
       Self::Declarations(_)

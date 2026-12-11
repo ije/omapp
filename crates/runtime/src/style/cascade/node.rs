@@ -22,6 +22,7 @@ use crate::style::cascade::{Container, Passed, TreeWalk};
 use crate::style::keyframes::Animation;
 use crate::style::ua::svg_transform;
 use crate::style::used::{blockify, resolve_keywords};
+use crate::style::vars::{RANDOMS, SIBLING_VARS, random_point, randoms};
 use crate::style::vars::{references, resolve_style, substitute_attributes, var};
 use crate::style::{Shadows, StyleCache, StyleContext, drawable_canvas, presentation};
 use bbtree::unsync::BBTreeMap;
@@ -29,6 +30,7 @@ use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::Ordering::Relaxed;
 pub(crate) struct NodePass<'a> {
   pub(crate) doc: &'a Document,
   pub(crate) context: Option<&'a StyleContext<'a>>,
@@ -956,13 +958,22 @@ impl NodePass<'_> {
                         && matched.iter().any(|(order, ..)| scoped.dynamic.contains(order)))
                         || source
                             .as_deref()
-                            .is_some_and(|source| source.contains("attr(") || source.contains("sibling-"))
+                            .is_some_and(|source| {
+                                source.contains("attr(")
+                                    || source.contains("sibling-")
+                                    || RANDOMS.load(Relaxed) && source.contains("random(")
+                                    || SIBLING_VARS.load(Relaxed) && source.contains("var(")
+                            })
                     {
                         let siblings = node.parent.map_or(&[][..], |parent| &doc.nodes[parent].children);
                         let mut elements = siblings.iter().filter(|&&at| !doc.nodes[at].tag.starts_with('#'));
                         let index = elements.position(|&at| at == id).map_or(1, |index| index + 1);
                         let count = index + elements.count();
                         let mut place = format!("{index} {count}");
+                        // `random()` gives each element its own values.
+                        if RANDOMS.load(Relaxed) {
+                            place.push_str(&format!(" #{id}"));
+                        }
                         for (name, value) in node.attrs.iter() {
                             place.push_str(&format!(" {name:?}={value:?}"));
                         }
@@ -1113,6 +1124,7 @@ impl NodePass<'_> {
       let explicit_size = cascade.contains_key(&Prop::FONT_SIZE);
       let mut reads = Some(style_reads.take());
       let mut missing = Vec::new();
+      let mut media = false;
       let mut owned = Vec::new();
       // An invalid value of a registered inheriting property takes the parent's value.
       let mut fallback = Vec::new();
@@ -1129,7 +1141,7 @@ impl NodePass<'_> {
             fallback.push(*prop);
           }
         }
-        references(value, &mut reads, &mut missing);
+        media |= references(value, &mut reads, &mut missing);
       }
       let agent_display = cascade
         .get(&Prop::DISPLAY)
@@ -1156,29 +1168,39 @@ impl NodePass<'_> {
         }
         Some((prop, value))
       }));
-      if let Some((_, place)) = key
+      let place = key
         .hints
         .iter()
         .find(|(prop, _)| *prop == Prop::INTERNAL_NODE)
-      {
-        let mut numbers = place.split(' ');
-        let [index, count] = [numbers.next(), numbers.next()].map(Option::unwrap_or_default);
-        let attribute = |name: &str| node.attrs.get(name).cloned();
-        let replace = |value: &str, places: bool| {
-          let value = match places {
-            true => value
-              .replace("sibling-index()", index)
-              .replace("sibling-count()", count),
-            false => value.to_owned(),
-          };
-          substitute_attributes(&value, &attribute)
+        .map(|(_, place)| {
+          let mut numbers = place.split(' ');
+          [numbers.next(), numbers.next()].map(Option::unwrap_or_default)
+        });
+      let attribute = |name: &str| node.attrs.get(name).cloned();
+      let replace = |value: &str, places: Option<Prop>| {
+        let mut value = match (places, place) {
+          (Some(_), Some([index, count])) => value
+            .replace("sibling-index()", index)
+            .replace("sibling-count()", count),
+          _ => value.to_owned(),
         };
-        // A value that its functions make invalid is unset.
+        if let Some(prop) = places.filter(|_| value.contains("random(")) {
+          value = randoms(&value, &|key, index| match key {
+            Some(key) => random_point(key),
+            None => random_point((id, prop.name(), index)),
+          })?;
+        }
+        substitute_attributes(&value, &attribute)
+      };
+      // A value that its functions make invalid is unset.
+      let settle = |style: &mut Style| {
         style.retain(|prop, slot| {
-          if prop == Prop::CONTENT || !slot.contains("attr(") && !slot.contains("sibling-") {
+          if prop == Prop::CONTENT
+            || !slot.contains("attr(") && !slot.contains("sibling-") && !slot.contains("random(")
+          {
             return true;
           }
-          let value = replace(slot, true).filter(|value| {
+          let value = replace(slot, Some(prop)).filter(|value| {
             value.contains("var(") || !crate::css::sheet::parser::invalid(prop.name(), value)
           });
           match value.map(Rc::from).or_else(|| {
@@ -1193,9 +1215,12 @@ impl NodePass<'_> {
             None => false,
           }
         });
+      };
+      if place.is_some() {
+        settle(&mut style);
         for (_, value) in &mut declared {
           if value.contains("attr(") {
-            *value = replace(value, false).map_or_else(|| "unset".into(), Rc::from);
+            *value = replace(value, None).map_or_else(|| "unset".into(), Rc::from);
           }
         }
       }
@@ -1207,6 +1232,10 @@ impl NodePass<'_> {
         registry,
         native_theme,
       );
+      // `sibling-index()` in a custom property counts for the element that uses it.
+      if place.is_some() && SIBLING_VARS.load(Relaxed) {
+        settle(&mut style);
+      }
       if folded {
         fold(&mut style, parent_style.map(Rc::as_ref));
       }
@@ -1566,7 +1595,7 @@ impl NodePass<'_> {
         if prop.is_custom() {
           reads = None;
         }
-        references(value, &mut reads, &mut missing);
+        media |= references(value, &mut reads, &mut missing);
       }
       let keep = [
         Prop::ANIMATION,
@@ -1961,7 +1990,7 @@ impl NodePass<'_> {
         flags: style_flags[id],
         lengths: units,
         extras: rare(&extra).then(|| Rc::new(extra)),
-        viewport,
+        viewport: viewport || media,
         keyword,
         positions,
       });

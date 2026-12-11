@@ -16,9 +16,11 @@ use crate::style::cascade::shadow::{HIGHLIGHT, PART, SLOTTED, TRANSITION};
 #[cfg(target_os = "macos")]
 use crate::style::ua::GLASS_SHEET;
 use crate::style::ua::{FULLSCREEN_SHEET, UA_SHEET};
+use crate::style::vars::{Function, Functions, RANDOMS, SIBLING_VARS};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::Ordering::Relaxed;
 pub(crate) type Key = Box<[(u8, String)]>;
 
 thread_local! {
@@ -54,6 +56,7 @@ pub(crate) struct StyleScope {
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
   pub(crate) counter_styles: Rc<CounterStyles>,
+  pub(crate) functions: Rc<Functions>,
   pub(crate) states: u32,
   pub(crate) nodes: Vec<Option<Box<MatchedRules>>>,
   pub(crate) lists: RuleLists,
@@ -177,7 +180,10 @@ impl StyleScope {
       self.medias.push(media);
       let declared: Rc<[Declared]> = body.resolved(false).into();
       let reads = |prop: &Prop, value: &str| {
-        value.contains("attr(") && *prop != Prop::CONTENT || value.contains("sibling-")
+        value.contains("attr(") && *prop != Prop::CONTENT
+          || value.contains("sibling-")
+          || RANDOMS.load(Relaxed) && value.contains("random(")
+          || SIBLING_VARS.load(Relaxed) && value.contains("var(")
       };
       if declared.iter().any(|(prop, value, ..)| reads(prop, value)) {
         self.dynamic.insert(order);
@@ -553,6 +559,7 @@ pub(crate) struct Collect<'a> {
   pub(crate) tries: HashMap<String, Declarations>,
   pub(crate) properties: Registry,
   pub(crate) counter_styles: CounterStyles,
+  pub(crate) functions: Functions,
   // The layer of each `@keyframes` (0), `@property` (1) and `@position-try` (2) rule that wins its name.
   pub(crate) layered: HashMap<(u8, String), Option<usize>>,
 }
@@ -573,6 +580,7 @@ impl Collect<'_> {
       tries: HashMap::new(),
       properties: Registry::default(),
       counter_styles: CounterStyles::default(),
+      functions: Functions::default(),
       layered: HashMap::new(),
     }
   }
@@ -639,6 +647,12 @@ impl<'a> Collect<'a> {
       | Rule::Tailwind(_) => {}
       Rule::CounterStyle(name, values) => {
         self.counter_styles.insert(name.clone(), values.resolve());
+      }
+      Rule::Function(name, params, returns, body) => {
+        let function = Function::new(params, returns, body);
+        if self.functions.get(name).is_none_or(|old| **old != function) {
+          self.functions.insert(name.clone(), Rc::new(function));
+        }
       }
       Rule::Property(name, ..) | Rule::Keyframes(name, _) | Rule::PositionTry(name, _) => {
         let path = |index: Option<usize>| {
@@ -1175,6 +1189,7 @@ impl StyleCache {
               properties,
               blocks,
               counter_styles,
+              functions,
               ..
             } = std::mem::replace(&mut collected, blank());
             // The keyframes of the built-in sheet stay under those of the author.
@@ -1238,6 +1253,9 @@ impl StyleCache {
             if *cached.counter_styles != counter_styles {
               cached.counter_styles = Rc::new(counter_styles);
             }
+            if *cached.functions != functions {
+              cached.functions = Rc::new(functions);
+            }
             index
           } else {
             collected.rules.clear();
@@ -1246,6 +1264,7 @@ impl StyleCache {
             collected.tries.clear();
             collected.properties.clear();
             collected.counter_styles.clear();
+            collected.functions.clear();
             collected.layered.clear();
             collected.blocks.clear();
             usize::MAX
@@ -1295,6 +1314,7 @@ impl StyleCache {
           layers,
           blocks,
           counter_styles,
+          functions,
           ..
         } = collected;
         self.next += 1;
@@ -1309,6 +1329,7 @@ impl StyleCache {
           tries,
           properties,
           counter_styles: Rc::new(counter_styles),
+          functions: Rc::new(functions),
           ..Default::default()
         };
         scope.push(
