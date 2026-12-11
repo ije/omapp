@@ -221,6 +221,38 @@ fn translated_content_in_a_scroll_moves_its_kept_boxes_and_hits() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn faded_content_in_a_scroll_draws_its_kept_boxes_like_a_fresh_page() {
+  // The boxes in a layer that only fades keep the mask around it, so paint culls them and copies their paint.
+  run_hidden(
+    r#"
+          const shot = async () => { for (let n = 0; n < 4; n++) await win.webContents.capturePage(); return (await win.webContents.capturePage()).toBitmap(); };
+          await load('page.html');
+          for (let frame = 0; frame < 12; frame++) {
+              await run(`grid.children[${frame % 6}].style.background = '${frame % 2 ? '#fde68a' : ''}'`);
+              await win.webContents.capturePage();
+          }
+          const kept = await shot();
+          await load('page.html');
+          await run(`grid.children[5].style.background = '#fde68a'; for (const at of [1, 3]) grid.children[at].style.background = '#fde68a'`);
+          if (!kept.equals(await shot())) fail('the frames of the faded grid differ from a fresh page');
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><style>#pane{width:300px;height:150px;overflow:auto}\
+       #grid{display:grid;grid-template-columns:repeat(3,80px);gap:10px;padding:10px;opacity:.6}\
+       .c{height:60px;background:#eee;border:1px solid #999;border-radius:6px}</style>\
+       <div id=pane><div id=grid></div></div><script>\
+       const pane = document.getElementById('pane'), grid = document.getElementById('grid');\
+       for (let i = 0; i < 30; i++) { const c = document.createElement('div'); c.className = 'c';\
+       c.innerHTML = '<b>card ' + i + '</b> <i>open</i>'; grid.append(c); }\
+       pane.scrollTop = 45;\
+       </script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn crossing_a_height_bound_resolves_the_last_margin_in_one_layout() {
   let text = run_hidden(
     r#"

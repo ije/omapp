@@ -526,9 +526,27 @@ impl Window {
         hidden,
       }));
     }
+    // Ancestor clips apply after the effect, in window space, so the layer starts unclipped. A layer that only
+    // fades its content draws it in place, so it keeps the outer mask: paint culls in it, and its boxes have the
+    // keys and the clips of a paint without the layer.
+    let fades = state.transform.is_none()
+      && state.color_matrix.is_none()
+      && state.blur == 0.
+      && state.shadow.is_none()
+      && state.blend_mode == crate::BlendMode::Normal
+      && state.clip.is_none()
+      && state.mask.is_none()
+      && state.backdrop.is_none()
+      && state.glass.is_none()
+      && state.text_mask.is_none()
+      && !joins
+      && !preserves;
+    let inner = match fades {
+      true => self.content_mask(),
+      false => unbounded_mask(),
+    };
     self.scene.push_effect(state, effect.key);
-    // Ancestor clips apply after the effect, in window space, so the layer starts unclipped.
-    self.push_content_mask(unbounded_mask());
+    self.push_content_mask(inner);
     let groups = mem::take(&mut self.group_clips);
     let outer_scale = self.transform_scale;
     if let Some(scale) = effect
