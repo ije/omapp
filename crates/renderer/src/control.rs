@@ -35,11 +35,13 @@ pub struct NativeControl {
   pub seen: u64,
 }
 
+/// `focus` is a click that gave the control the keyboard, so the page focuses its element.
 pub struct ControlEvent {
   pub key: u64,
   pub seq: u64,
   pub value: Option<String>,
   pub done: bool,
+  pub focus: bool,
 }
 
 /// Called on the main thread.

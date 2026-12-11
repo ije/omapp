@@ -2,11 +2,11 @@ use super::{native_after, native_sync};
 use crate::{ControlEvent, ControlKind, ControlSink, NativeControl, Pixels, Rect};
 use objc2::{
   DefinedClass, MainThreadOnly, Message, class, define_class, msg_send,
-  rc::Retained,
+  rc::{Retained, Weak},
   runtime::{AnyObject, Bool, NSObject, Sel},
   sel,
 };
-use objc2_app_kit::{NSApp, NSEventType, NSView};
+use objc2_app_kit::{NSApp, NSEventType, NSResponder, NSView, NSWindow};
 use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::CATransaction;
 use std::{cell::RefCell, ptr, sync::OnceLock, time::Duration};
@@ -122,6 +122,27 @@ impl Target {
       .map(job)
   }
 
+  // A click gave a control the keyboard, so the page focuses its element.
+  fn clicked(&self, window: &NSWindow) {
+    let sink = self.ivars().borrow().sink.clone();
+    let (Some(sink), Some(responder)) = (sink, window.firstResponder()) else {
+      return;
+    };
+    let focused = self.ivars().borrow().views.iter().find_map(|view| {
+      let has = keyboard(&responder, &view.control);
+      (step(view.state.focused, has, false) == Some(Step::Focus)).then_some(view.state.key)
+    });
+    if let Some(key) = focused {
+      sink(ControlEvent {
+        key,
+        seq: 0,
+        value: None,
+        done: false,
+        focus: true,
+      });
+    }
+  }
+
   fn send(&self, key: u64, value: Option<String>, done: bool) {
     let Some(seq) = self.view(key, |view| {
       view.sent += 1;
@@ -136,6 +157,7 @@ impl Target {
         seq,
         value,
         done,
+        focus: false,
       });
     }
   }
@@ -146,6 +168,7 @@ define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
     #[name = "OmappControlClip"]
+    #[ivars = Weak<Target>]
     struct Clip;
 
     impl Clip {
@@ -160,10 +183,17 @@ define_class!(
             // SAFETY: the NSView implementation.
             let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: point] };
             if ptr::eq(hit.cast_const(), ptr::from_ref(self).cast()) {
-                ptr::null_mut()
-            } else {
-                hit
+                return ptr::null_mut();
             }
+            let down = NSApp(self.mtm()).currentEvent().map(|event| event.r#type());
+            if !hit.is_null()
+                && matches!(down, Some(NSEventType::LeftMouseDown | NSEventType::RightMouseDown))
+                && let (Some(target), Some(window)) = (self.ivars().load(), self.window())
+            {
+                // The control takes the keyboard while it handles the click.
+                native_after(Duration::ZERO, move || target.clicked(&window));
+            }
+            hit
         }
     }
 );
@@ -189,6 +219,37 @@ fn detach(view: &View) {
     }
   }
   view.clip.removeFromSuperview();
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+  Take,
+  Drop,
+  Focus,
+}
+
+// The page focus and the keyboard follow each other. On a page focus change (`changed`), the control takes or
+// drops the keyboard. Else AppKit gave it the keyboard, and the page focuses the control. After each step the two
+// agree, so the other side does nothing and there is no loop.
+fn step(focused: bool, has: bool, changed: bool) -> Option<Step> {
+  match (focused, has, changed) {
+    (true, false, true) => Some(Step::Take),
+    (false, true, true) => Some(Step::Drop),
+    (false, true, false) => Some(Step::Focus),
+    _ => None,
+  }
+}
+
+// A text field has the keyboard in its field editor, whose delegate is the field.
+fn keyboard(responder: &NSResponder, control: &AnyObject) -> bool {
+  let responder: &AnyObject = responder;
+  let delegate: *mut AnyObject = unsafe {
+    match msg_send![responder, respondsToSelector: sel!(delegate)] {
+      true => msg_send![responder, delegate],
+      false => ptr::null_mut(),
+    }
+  };
+  ptr::eq(responder, control) || ptr::eq(delegate.cast_const(), control)
 }
 
 fn tag(control: &AnyObject) -> u64 {
@@ -445,8 +506,8 @@ pub(crate) fn update(
       if matches!(state.kind, ControlKind::Text | ControlKind::Search) {
         let () = msg_send![&*control, setDelegate: target];
       }
-      let clip: Retained<Clip> =
-        msg_send![super(Clip::alloc(parent.mtm()).set_ivars(())), initWithFrame: NSRect::ZERO];
+      let clip = Clip::alloc(parent.mtm()).set_ivars(Weak::from_retained(&target.retain()));
+      let clip: Retained<Clip> = msg_send![super(clip), initWithFrame: NSRect::ZERO];
       let clip = Retained::into_super(clip);
       let () = msg_send![&*clip, setWantsLayer: Bool::YES];
       let layer: *mut AnyObject = msg_send![&*clip, layer];
@@ -494,24 +555,16 @@ pub(crate) fn update(
       if fresh || old.enabled != state.enabled {
         let () = msg_send![control, setEnabled: Bool::new(state.enabled)];
       }
-      // The page moves the keyboard when it focuses a control or moves its focus away. A text field has the
-      // keyboard in its field editor, whose delegate is the field.
       if (fresh || old.focused != state.focused)
         && let Some(window) = parent.window()
       {
-        let responder = window.firstResponder();
-        let has = responder.is_some_and(|responder| {
-          let responder: &AnyObject = &responder;
-          let delegate: *mut AnyObject = match msg_send![responder, respondsToSelector: sel!(delegate)] {
-            true => msg_send![responder, delegate],
-            false => ptr::null_mut(),
-          };
-          ptr::eq(responder, control) || ptr::eq(delegate.cast_const(), control)
-        });
-        if state.focused && !has {
-          let _: bool = msg_send![&*window, makeFirstResponder: control];
-        } else if !state.focused && has {
-          window.makeFirstResponder(Some(parent));
+        let has = (window.firstResponder()).is_some_and(|responder| keyboard(&responder, control));
+        match step(state.focused, has, true) {
+          Some(Step::Take) => {
+            let _: bool = msg_send![&*window, makeFirstResponder: control];
+          }
+          Some(Step::Drop) => drop(window.makeFirstResponder(Some(parent))),
+          _ => {}
         }
       }
       // Apply page values only after it acknowledges all native edits, or stale values can undo them.
@@ -625,5 +678,21 @@ mod tests {
     );
     state.clip = Rect::new(point(px(500.), px(0.)), size(px(10.), px(10.)));
     assert_eq!(place(&state, [0.; 4]), None);
+  }
+
+  #[test]
+  fn the_page_focus_and_the_keyboard_follow_each_other_once() {
+    // focus() moves the keyboard, and the next frame finds both in place.
+    assert_eq!(step(true, false, true), Some(Step::Take));
+    assert_eq!(step(true, true, false), None);
+    // blur() takes it back.
+    assert_eq!(step(false, true, true), Some(Step::Drop));
+    assert_eq!(step(false, false, false), None);
+    // A click gives the control the keyboard, and the page focus that follows moves nothing.
+    assert_eq!(step(false, true, false), Some(Step::Focus));
+    assert_eq!(step(true, true, true), None);
+    // A click on the page takes the keyboard first, and the blur that follows moves nothing.
+    assert_eq!(step(true, false, false), None);
+    assert_eq!(step(false, false, true), None);
   }
 }

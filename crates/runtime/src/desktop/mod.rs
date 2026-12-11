@@ -1059,7 +1059,12 @@ impl Desktop {
               && let Err(error) = view::scripted(cx, None, || {
                 renderer.call_logged(
                   "__omappNativeControl",
-                  &[&node.to_string(), &value, &event.done.to_string()],
+                  &[
+                    &node.to_string(),
+                    &value,
+                    &event.done.to_string(),
+                    &event.focus.to_string(),
+                  ],
                   "omapp:control",
                 )
               })

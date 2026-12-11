@@ -566,9 +566,10 @@ Object.assign(Document.prototype, {
     return !!command && enabled(command);
   }
 });
-internal.__omappNativeControl = (id, value, done) => {
+internal.__omappNativeControl = (id, value, done, focus) => {
   const target = wrap(id);
   if (!target || disabled(target)) return;
+  if (focus) return void target.focus();
   if (value === null) return void fireClick(target, { detail: 1 }, true);
   if (target.type === 'range') value = rangeValue(target, value);
   if (value !== target.value) {

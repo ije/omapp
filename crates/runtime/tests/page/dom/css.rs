@@ -473,6 +473,13 @@ fn system_appearance_inputs_keep_their_types() {
         __omappNativeControl($('button')._id, null, true);
         check('native edits run as user input', () => $('text').value === 'hello' && $('text').getAttribute('value') === 'a' && $('range').value === '33' && !$('switch').checked);
         check('native events', () => events === 'text:input text:change range:input range:change switch:click switch:input switch:change button:click ');
+        let focus = '';
+        for (const id of ['text', 'range']) for (const type of ['focus', 'blur']) $(id).addEventListener(type, () => focus += `${id}:${type} `);
+        __omappNativeControl($('text')._id, null, false, true);
+        __omappNativeControl($('text')._id, null, false, true);
+        check('a click on a native control focuses it', () => document.activeElement === $('text') && $('text').matches(':focus') && focus === 'text:focus ' && $('text').value === 'hello');
+        __omappNativeControl($('range')._id, null, false, true);
+        check('a click on another native control moves the focus', () => document.activeElement === $('range') && !$('text').matches(':focus') && focus === 'text:focus text:blur range:focus ' && !events.includes('range:click'));
         "#,
   );
 }
