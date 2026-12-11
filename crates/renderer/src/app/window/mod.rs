@@ -1320,7 +1320,7 @@ impl Window {
     }
     #[cfg(target_os = "macos")]
     if !on {
-      self.platform.set_debug_rects(None);
+      self.platform.set_debug_rects(&[], &[]);
     }
     self.refresh();
   }
@@ -1591,7 +1591,7 @@ impl Window {
             .map(|value| value * scale)
           })
           .collect();
-        self.platform.set_debug_rects(Some((&debug.damage, &boxes)));
+        self.platform.set_debug_rects(&debug.damage, &boxes);
       }
     }
     let (mut frame, snapshots) =

@@ -184,15 +184,15 @@ impl Renderer {
   }
 
   // Fills `damage` and outlines `boxes`, in device pixels, in a layer above the frame that fades out. The frame
-  // does not draw it, so it adds no damage. `None` removes it.
-  pub fn set_debug_rects(&mut self, rects: Option<(&[[i32; 4]], &[[f32; 4]])>) {
+  // does not draw it, so it adds no damage. Empty lists remove it.
+  pub fn set_debug_rects(&mut self, damage: &[[i32; 4]], boxes: &[[f32; 4]]) {
     CATransaction::setDisableActions(true);
     if let Some(layer) = self.debug.take() {
       layer.removeFromSuperlayer();
     }
-    let Some((damage, boxes)) = rects else {
+    if damage.is_empty() && boxes.is_empty() {
       return;
-    };
+    }
     let scale = self.layer.contentsScale();
     let container = CALayer::new();
     let fill = objc2_core_graphics::CGColor::new_srgb(1., 0.25, 0.2, 0.25);
