@@ -54,7 +54,10 @@ pub(super) fn paragraph(
   let made = parsed.made;
   #[cfg(debug_assertions)]
   reader.extra.set(super::super::kept::hashed(&*data.text));
-  let atom_containing = content_box();
+  let atom_containing = match data.atoms.is_empty() {
+    true => [0.; 2],
+    false => content_box(),
+  };
   let mut atom_elements: Vec<renderer::Child> = data
     .atoms
     .iter()
@@ -191,7 +194,7 @@ pub(super) fn paragraph(
     paragraph = paragraph.w(relative(1.));
   }
   // Text straight in a multi-column box breaks between its rows.
-  let multicol = flow
+  let multicol = (flow && multicol)
     .then(|| {
       let content = content_box();
       columns(
@@ -200,7 +203,6 @@ pub(super) fn paragraph(
         content[0],
         [build.sized_area, build.sized_parent],
       )
-      .filter(|_| multicol)
       .map(|set| (set, content))
     })
     .flatten();

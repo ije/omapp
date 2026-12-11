@@ -2251,7 +2251,11 @@ pub(super) fn create(
   let handle = {
     let mut store = view.store.borrow_mut();
     let geometry = &mut store.state(view.id).geometry;
-    geometry.scroll_zooms.entry(id).or_insert(units.font.zoom);
+    // Only a box that clips, or that scrolls the viewport, can scroll, so only such a box keeps its zoom for its
+    // offsets.
+    if overflow != [renderer::Overflow::Visible; 2] || at_viewport || id == 0 {
+      geometry.scroll_zooms.entry(id).or_insert(units.font.zoom);
+    }
     let scroll = &mut geometry.scroll;
     if scrolls.contains(&true)
       || grip
