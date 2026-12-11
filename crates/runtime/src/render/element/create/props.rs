@@ -1011,7 +1011,6 @@ pub(super) fn new_box(cx: &Cx<'_>) -> renderer::Node {
         | "button"
         | "meter"
         | "progress"
-        | "webview"
     ) || display.is_inline_box()
     {
       // Like Chrome, atomic inline boxes are monolithic.

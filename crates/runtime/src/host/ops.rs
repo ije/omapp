@@ -823,8 +823,7 @@ pub(super) fn dispatch(
     }
     Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id) | Role::Preload(id), "dom.open") = (role, op) {
-    // Main runs these with page data, so only these shapes and `<webview>` methods pass.
-    let data = &values[3];
+    // Main runs these with page data, so only these shapes pass.
     let valid = match (values[0].as_str(), values[1].as_str()) {
       (Some("dialog"), Some("alert" | "confirm" | "prompt")) => {
         values[2].is_string() && values[3].is_string()
@@ -832,46 +831,6 @@ pub(super) fn dispatch(
       _ if matches!(role, Role::Preload(_)) => false,
       (Some("open"), _) => (1..5).all(|index| values[index].is_string()),
       (Some("closed" | "close"), _) => values[1].is_u64(),
-      (Some("webview"), Some("attach")) => {
-        values[2].is_null() && data["src"].is_string() && data["partition"].is_string()
-      }
-      (Some("webview"), Some("bounds")) => {
-        values[2].is_u64()
-          && ["x", "y", "width", "height"]
-            .iter()
-            .all(|key| data["bounds"][key].is_number())
-          && data["visible"].is_boolean()
-      }
-      (Some("webview"), Some("detach")) => values[2].is_u64(),
-      (Some("webview"), Some("call")) => {
-        values[2].is_u64()
-          && data["args"].is_array()
-          && (data["reply"].is_null() || data["reply"].is_u64())
-          && matches!(
-            data["method"].as_str(),
-            Some(
-              "loadURL"
-                | "getURL"
-                | "getTitle"
-                | "isLoading"
-                | "canGoBack"
-                | "canGoForward"
-                | "goBack"
-                | "goForward"
-                | "reload"
-                | "stop"
-                | "focus"
-                | "openDevTools"
-                | "setZoomFactor"
-                | "getZoomFactor"
-                | "setZoomLevel"
-                | "getZoomLevel"
-                | "executeJavaScript"
-                | "insertCSS"
-                | "getUserAgent"
-            )
-          )
-      }
       _ => false,
     };
     anyhow::ensure!(valid, "Invalid window request");

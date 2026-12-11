@@ -96,7 +96,6 @@ const load = list => {
     if (tag === 'base' || tag === 'title') rare[tag]++;
     if (tag === 'template' && end > i + 5 && rec.attrs.has('shadowrootmode')) (declarative ??= []).push(rec);
     media ||= tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'link';
-    if (tag === 'webview') (parsedWebviews ??= []).push(rec);
     if (readers) noteNode(rec, up);
     if (tag === 'input' && end > i + 5 && rec.attrs.has('checked')) (radios ??= []).push(rec);
     if (tag === 'details' && end > i + 5 && rec.attrs.get('name')) {

@@ -2,7 +2,7 @@
 
 `omapp` is a Rust desktop runtime with Electron-compatible APIs. It ships JavaScriptCore and implements its own DOM, CSS, layout, and GPU renderer. Rust and JavaScript modules provide the Web and Node APIs.
 
-`BrowserWindow` uses this custom renderer. `WebContentsView`, `<webview>`, and `<iframe>` use the system web view. These are separate paths with different capabilities. The compatibility files describe the supported APIs and their limits: [DOM](COMPATIBILITY_DOM.md), [CSS](COMPATIBILITY_CSS.md), [Electron](COMPATIBILITY_ELECTRON.md), [Node.js](COMPATIBILITY_NODEJS.md), and [Windows](COMPATIBILITY_WINDOWS.md).
+`BrowserWindow` uses this custom renderer. `WebContentsView` and `<iframe>` use the system web view. These are separate paths with different capabilities. The compatibility files describe the supported APIs and their limits: [DOM](COMPATIBILITY_DOM.md), [CSS](COMPATIBILITY_CSS.md), [Electron](COMPATIBILITY_ELECTRON.md), [Node.js](COMPATIBILITY_NODEJS.md), and [Windows](COMPATIBILITY_WINDOWS.md).
 
 ## Source layout
 
@@ -304,7 +304,7 @@ The backend implementations are in [renderer/src/platform](../crates/renderer/sr
 
 ### Native content
 
-System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<webview>` and `<iframe>` bounds and routes view events back to their DOM elements.
+System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<iframe>` bounds.
 
 On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 

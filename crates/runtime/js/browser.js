@@ -141,7 +141,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #debugger;
     hostWebContents = null;
     devToolsWebContents = null;
-    getType() { return this.hostWebContents ? 'webview' : 'browserView'; }
+    getType() { return 'browserView'; }
     isFocused() { return false; }
     getOSProcessId() { return process.pid; }
     getProcessId() { return process.pid; }

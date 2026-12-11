@@ -28,7 +28,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
             setTimeout(() => fail('timeout'), 10000);
-            const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false, webPreferences: {{ webviewTag: {} }} }});
+            const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
@@ -42,8 +42,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             {main}
             console.log('RENDER_OK'); app.quit();
         }});",
-        port.unwrap_or(0),
-        main.contains("webview")
+        port.unwrap_or(0)
     );
   let mut files = vec![serde_json::json!([
     "app.js",

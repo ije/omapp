@@ -1057,60 +1057,6 @@
   hooks.contents = id => windows.get(id)?.webContents ?? null;
   // Results go to the page as data for a fixed page function, never as code.
   const deliver = (win, name, ...args) => { if (!win.isDestroyed()) call('window', 'deliver', win.id, name, args); };
-  const webviews = new Map();
-  // A page must not show a local file in a guest: it could read the file back with executeJavaScript().
-  const guestLoad = (guest, url) => {
-    let local = false;
-    try { local = new URL(String(url)).protocol === 'file:'; } catch {}
-    if (!local) return guest.loadURL(url);
-    guest.emit('did-fail-load', event(), -10, 'ERR_ACCESS_DENIED', String(url), true, -1, -1);
-    return Promise.reject(new Error('A <webview> cannot load file: URLs'));
-  };
-  const webview = (win, op, guestId, data) => {
-    const entry = webviews.get(guestId), contents = win.webContents;
-    if (op === 'attach') {
-      // As in Electron, a page gets guests only when its window has `webviewTag: true`.
-      if (!states.get(win).webviewTag) {
-        if (!info.isPackaged && !warned.has('webviewTag')) { warned.add('webviewTag'); console.warn('omapp: <webview> needs webPreferences.webviewTag: true'); }
-        return null;
-      }
-      const preferences = { partition: data.partition || undefined }, attach = event();
-      contents.emit('will-attach-webview', attach, preferences, { ...data });
-      if (attach.defaultPrevented) return null;
-      const view = new browsers.WebContentsView({ webPreferences: { partition: preferences.partition || undefined } }), guest = view.webContents;
-      guest.hostWebContents = contents;
-      win.contentView.addChildView(view);
-      const emit = guest.emit;
-      guest.emit = (name, ...args) => {
-        if (webviewEvents[name]) deliver(win, 'webviewEvent', guest.id, name, webviewEvents[name](...args));
-        return emit.call(guest, name, ...args);
-      };
-      const drop = () => { if (webviews.delete(guest.id) && !guest.isDestroyed()) guest.close(); };
-      webviews.set(guest.id, { view, guest, drop, win });
-      contents.once('did-start-loading', drop);
-      win.once('closed', drop);
-      contents.emit('did-attach-webview', event(), guest);
-      if (data.src) guestLoad(guest, data.src).catch(() => {});
-      return guest.id;
-    }
-    if (entry?.win !== win) return null;
-    const { view, guest, drop } = entry;
-    if (op === 'bounds') { view.setBounds(data.bounds); view.setVisible(data.visible); return null; }
-    if (op === 'detach') { contents.off('did-start-loading', drop); win.off('closed', drop); win.contentView.removeChildView(view); drop(); return null; }
-    if (op === 'call') {
-      const result = data.method === 'loadURL' ? guestLoad(guest, data.args[0]) : guest[data.method](...data.args);
-      if (typeof result?.then !== 'function') return result ?? null;
-      const reply = (value, error) => deliver(win, 'webviewReply', data.reply ?? null, value ?? null, error ?? null);
-      result.then(value => reply(value), error => reply(null, String(error?.message ?? error)));
-    }
-    return null;
-  };
-  const webviewEvents = {
-    'did-start-loading': () => ({}), 'did-stop-loading': () => ({}), 'dom-ready': () => ({}), 'did-finish-load': () => ({}),
-    'did-navigate': (_event, url) => ({ url }), 'did-navigate-in-page': (_event, url, isMainFrame) => ({ url, isMainFrame }), 'page-title-updated': (_event, title) => ({ title }), 'page-favicon-updated': (_event, favicons) => ({ favicons }),
-    'did-fail-load': (_event, errorCode, errorDescription, validatedURL) => ({ errorCode, errorDescription, validatedURL, isMainFrame: true }),
-    'console-message': (_event, level, message, line, sourceId) => ({ level, message, line, sourceId }), 'ipc-message': (_event, channel, ...args) => ({ channel, args }), 'render-process-gone': (_event, details) => ({ details }), 'destroyed': () => ({}),
-  };
   const modal = (kind, message, value) => {
     // The devtools `dialog` tool can stub dialogs.
     const stub = globalThis.__omapp?.dialog?.[Symbol.for('omapp.devtools.dialog')], answer = stub?.(kind, { message });
@@ -1122,7 +1068,6 @@
     const opener = windows.get(id), [kind, url, frameName, features, disposition] = args;
     if (!opener) return 'null';
     if (kind === 'dialog') try { return JSON.stringify(modal(url, frameName, features)); } catch (error) { dialogFailed(error); return 'null'; }
-    if (kind === 'webview') { const [, op, guestId, data] = args; try { return JSON.stringify(webview(opener, op, guestId, data) ?? null); } catch (error) { hooks.report(error); return 'null'; } }
     // `close` of id 0 is `window.close()` of the page itself. It waits for a task, so the page gets its answer first.
     if (kind === 'close' && url === 0) { setTimeout(() => opener.isDestroyed() || opener.close()); return 'true'; }
     if (kind !== 'open') { const child = windows.get(url), own = states.get(child)?.opener === id; if (own && kind === 'close') child.close(); return JSON.stringify(!own); }
@@ -1192,7 +1137,7 @@
       const { preload, ...preferences } = options.webPreferences ?? {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
-      for (const key in preferences) if (key !== 'webviewTag' && key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
+      for (const key in preferences) if (key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
       for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
@@ -1217,7 +1162,7 @@
         title: options.title, min: [options.minWidth ?? 0, options.minHeight ?? 0], max: [options.maxWidth ?? 0, options.maxHeight ?? 0], alwaysOnTop: options.alwaysOnTop === true,
         resizable: options.resizable !== false, movable: options.movable !== false, minimizable: options.minimizable !== false, maximizable: options.maximizable !== false, closable: options.closable !== false, native: null, closing: false,
         opacity: options.opacity ?? 1, sized: 0, shadow: options.hasShadow !== false, focusable: options.focusable !== false, contentProtection: false, workspaces: false, attention: -1,
-        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect, webviewTag: preferences.webviewTag === true,
+        parent: options.parent ?? 0, modal: !!options.parent && options.modal === true, background: options.backgroundColor, transparent: options.transparent === true, effect,
         preferences: { ...browsers.safe, javascript: true, ...preferences }, enabled: true, fullScreenable: true, missionControl: false, windowsMenu: false, kiosk: false, simple: false, tabbing: tabbingIdentifier, view: browsers.contentView(this, options) });
       windows.set(this.id, this);
       Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });

@@ -675,10 +675,10 @@ export interface WebContentsEvents {
   'before-input-event': [event: Event, input: Input]
   'input-event': [event: Event, inputEvent: object]
   'context-menu': [event: Event, params: ContextMenuParams]
-  'will-attach-webview': [event: Event, webPreferences: WebPreferences, params: Record<string, string>]
-  'did-attach-webview': [event: Event, webContents: WebContentsViewWebContents]
   destroyed: []
   // These never fire.
+  'will-attach-webview': [event: Event, webPreferences: WebPreferences, params: Record<string, string>]
+  'did-attach-webview': [event: Event, webContents: WebContents]
   focus: []
   blur: []
   'enter-html-full-screen': []
@@ -939,9 +939,9 @@ export interface BrowserWindowWebContents extends WebContents {
   stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
 }
 
-/** The web contents of a `WebContentsView` or a `<webview>`. `send()` does nothing, as the page has no preload. */
+/** The web contents of a `WebContentsView`. `send()` does nothing, as the page has no preload. */
 export interface WebContentsViewWebContents extends WebContents {
-  getType(): 'browserView' | 'webview'
+  getType(): 'browserView'
 }
 
 export declare const webContents: {

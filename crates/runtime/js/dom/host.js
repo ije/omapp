@@ -220,9 +220,7 @@ const op = (code, a, b = 0, c = 0) => {
     microtask(drain);
   } else if (size > 1 << 18) flush();
 };
-// Parsed `<webview>` records wait for a wrapper until the next layout. A wrapper registers its guest.
-let parsedWebviews = null,
-  pickFiles,
+let pickFiles,
   openSelect;
 const call = (name, ...args) => {
   flush();

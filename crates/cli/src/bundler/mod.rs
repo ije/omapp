@@ -1031,7 +1031,7 @@ impl Builder {
 
 // Text that makes a system web view: a tag name or HTML with such a tag.
 fn web_view_tag(text: &str) -> bool {
-  matches!(text, "iframe" | "webview") || text.contains("<iframe") || text.contains("<webview")
+  text == "iframe" || text.contains("<iframe")
 }
 
 fn app_relative(root: &Path, path: &Path) -> PathBuf {

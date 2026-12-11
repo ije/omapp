@@ -136,10 +136,7 @@ fn validate(args: &Value) -> Result<()> {
     ),
     "input" | "willChange" | "willNavigate" => ensure!(args[2].is_boolean(), "Expected a boolean"),
     "deliver" => ensure!(
-      matches!(
-        args[2].as_str(),
-        Some("webviewEvent" | "webviewReply" | "filesPicked" | "selectPicked")
-      ) && args[3].is_array(),
+      matches!(args[2].as_str(), Some("filesPicked" | "selectPicked")) && args[3].is_array(),
       "Invalid page delivery"
     ),
     action @ ("executed" | "navigate") => bail!("Unsupported window action: {action}"),

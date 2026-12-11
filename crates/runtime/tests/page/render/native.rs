@@ -361,45 +361,17 @@ fn drops_from_other_apps_carry_text_and_html() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
-fn pages_reach_no_local_files_through_webviews_and_no_devtools() {
+fn pages_reach_no_devtools() {
   run_hidden(
     r#"
         await load('page.html');
-        // A guest attaches when its box is laid out, so frames must go on while the page waits.
-        const attach = src => run(`new Promise(resolve => {
-            const view = document.createElement('webview');
-            view.addEventListener('did-fail-load', event => resolve('failed ' + event.errorDescription));
-            view.addEventListener('did-finish-load', async () => resolve('loaded ' + await view.executeJavaScript('document.body.innerText')));
-            view.src = ${JSON.stringify(src)};
-            document.body.append(view);
-            setTimeout(() => resolve('nothing'), 4000);
-        })`);
-        const settle = async pending => { let result; pending.then(value => result = value); while (result === undefined) await win.webContents.capturePage(); return result; };
-        const control = await settle(attach('data:text/html,<p>guest</p>'));
-        if (control !== 'loaded guest') fail('webview with a data URL: ' + control);
-        const file = await run("'file://' + document.body.dataset.file");
-        const guest = await settle(attach(file));
-        if (guest !== 'failed ERR_ACCESS_DENIED') fail('webview with a local file: ' + guest);
-        const later = await settle(run(`new Promise(resolve => {
-            const view = document.querySelector('webview');
-            view.loadURL('file://' + document.body.dataset.file).then(() => resolve('loaded'), error => resolve('refused'));
-            setTimeout(() => resolve('nothing'), 4000);
-        })`));
-        if (later !== 'refused') fail('loadURL with a local file: ' + later);
         // A page in a browser always names its origin when it posts. Tool clients don't.
         // A page can post without an origin too, but it doesn't know the token.
         const post = (headers, url = MCP) => fetch(url + '/input', { method: 'POST', headers, body: JSON.stringify({ window: win.id, action: 'move', x: 1, y: 1 }) }).then(response => response.status);
         const statuses = [await post({}), await post({ Origin: 'http://localhost:3000' }), await post({ Origin: 'null' }), await post({}, BARE), await post({}, BARE + '/wrong-token'), await post({}, MCP + 'x')].join();
         if (statuses !== '200,403,403,403,403,403') fail('devtools answered ' + statuses);
         "#,
-    &[(
-      "page.html",
-      concat!(
-        "<body style='margin:0' data-file='",
-        env!("CARGO_MANIFEST_DIR"),
-        "/Cargo.toml'><p>page</p></body>"
-      ),
-    )],
+    &[("page.html", "<body style='margin:0'><p>page</p></body>")],
   );
 }
 
@@ -455,54 +427,6 @@ fn frames_with_iframes_do_not_wait_for_a_busy_main_script() {
     .and_then(|late| late.parse().ok())
     .unwrap_or_else(|| panic!("{text}"));
   assert!(late < 400, "the frame waited {late} ms for main");
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn webviews_report_one_event_for_a_navigation_inside_a_page() {
-  run_hidden(
-    r#"
-        await load('page.html');
-        const pending = run(`new Promise(resolve => {
-            const view = document.createElement('webview');
-            let count = 0;
-            view.addEventListener('did-navigate-in-page', () => count++);
-            view.addEventListener('did-finish-load', async () => {
-                await view.executeJavaScript("location.hash = 'a'");
-                setTimeout(() => resolve(count), 500);
-            });
-            view.src = 'data:text/html,<p>guest</p>';
-            document.body.append(view);
-        })`);
-        let count;
-        pending.then(value => count = value);
-        while (count === undefined) await win.webContents.capturePage();
-        if (count !== 1) fail('did-navigate-in-page fired ' + count + ' times');
-        "#,
-    &[("page.html", "<body style='margin:0'><p>page</p></body>")],
-  );
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn webviews_get_ipc_message_events_of_their_guest() {
-  run_hidden(
-    r#"
-        await load('page.html');
-        const pending = run(`new Promise(resolve => {
-            const view = document.createElement('webview');
-            view.addEventListener('ipc-message', event => resolve(event.channel + ' ' + JSON.stringify(event.args)));
-            view.addEventListener('did-finish-load', () => view.executeJavaScript("omapp.postMessage({ text: 'hi' }), 1"));
-            view.src = 'data:text/html,<p>guest</p>';
-            document.body.append(view);
-        })`);
-        let got;
-        pending.then(value => got = value);
-        for (let n = 0; got === undefined && n < 200; n++) await win.webContents.capturePage();
-        if (got !== 'message [{"text":"hi"}]') fail('ipc-message: ' + got);
-        "#,
-    &[("page.html", "<body style='margin:0'><p>page</p></body>")],
-  );
 }
 
 #[test]
@@ -1118,60 +1042,4 @@ fn pretty_rows_rects_and_carets_of_case_mappings_like_chrome() {
              <p id=h style='font:15px/20px Helvetica;width:200px;text-align:justify;text-wrap:wrap'>The quick brown fox jumps over the lazy dog while a small band of otters</p>\
              </body>")],
     );
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn webviews_in_shadow_roots_attach() {
-  run_hidden(
-    r#"
-        await load('page.html');
-        const pending = run(`new Promise(resolve => {
-            const host = document.createElement('div');
-            document.body.append(host);
-            // Only parsing wraps the guest: a script that reads it first would attach it anyway.
-            host.attachShadow({ mode: 'open' }).innerHTML = "<webview src='data:text/html,<p>guest</p>' style='display:block;width:100px;height:100px'></webview>";
-            setTimeout(() => { try { host.shadowRoot.querySelector('webview').getWebContentsId(); resolve('attached'); } catch { resolve('nothing'); } }, 1000);
-        })`);
-        let result;
-        pending.then(value => result = value);
-        while (result === undefined) await win.webContents.capturePage();
-        if (result !== 'attached') fail('webview in a shadow root: ' + result);
-        "#,
-    &[("page.html", "<body style='margin:0'><p>page</p></body>")],
-  );
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn webviews_outside_the_page_tree_do_not_attach() {
-  run_hidden(
-    r#"
-        await load('page.html');
-        const pending = run(`new Promise(resolve => {
-            const view = id => "<webview id=" + id + " src='data:text/html,<p>guest</p>' style='display:block;width:100px;height:100px'></webview>";
-            const inner = document.createElement('div');
-            inner.innerHTML = '<template>' + view('inner') + '</template>';
-            document.body.append(inner);
-            new DOMParser().parseFromString(view('parsed'), 'text/html');
-            document.implementation.createHTMLDocument('').body.innerHTML = view('made');
-            setTimeout(() => {
-                const before = attached.join(), clone = document.getElementById('page').content.cloneNode(true);
-                clone.firstElementChild.id = 'clone';
-                document.body.append(clone);
-                setTimeout(() => resolve(before + ' ' + attached.join()), 1000);
-            }, 1000);
-        })`);
-        let result;
-        pending.then(value => result = value);
-        while (result === undefined) await win.webContents.capturePage();
-        if (result !== ' clone') fail('webviews outside the page: ' + result);
-        "#,
-    &[(
-      "page.html",
-      "<script>globalThis.attached = []; const send = HTMLWebViewElement.prototype.dispatchEvent; \
-             HTMLWebViewElement.prototype.dispatchEvent = function (event) { if (event.type === 'did-attach') attached.push(this.id); return send.call(this, event); };</script>\
-             <body style='margin:0'><p>page</p><template id=page><webview id=page src='data:text/html,<p>guest</p>' style='display:block;width:100px;height:100px'></webview></template></body>",
-    )],
-  );
 }

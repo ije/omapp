@@ -5,60 +5,6 @@ internal.__omappLayout = () => {
     observing = false;
     if (lost) active.blur();
   }
-  if (parsedWebviews) {
-    for (const rec of parsedWebviews) if (!rec.ref && records[rec.id] === rec) of(rec);
-    parsedWebviews = null;
-  }
-  for (const ref of webviewRefs) {
-    const view = ref.deref();
-    if (!view) {
-      webviewRefs.delete(ref);
-      continue;
-    }
-    // Only views in the page tree show, not those in other documents or in parsed template contents.
-    let rec = view._m;
-    while ((rec.up ?? rec.host) && rec.tag !== 'template') rec = rec.up ?? rec.host;
-    if (rec !== records[0]) {
-      if (view._guest !== null) {
-        attachedWebviews.delete(view._guest);
-        call('dom.open', 'webview', 'detach', view._guest, null);
-        view._guest = null;
-        view._bounds = '';
-      }
-      continue;
-    }
-    const src = view.getAttribute('src');
-    if (view._guest === null) {
-      const guest = call('dom.open', 'webview', 'attach', null, {
-        src: src ?? '',
-        partition: view.partition
-      });
-      if (guest === null) {
-        webviewRefs.delete(ref);
-        continue;
-      }
-      view._guest = guest;
-      view._src = src;
-      attachedWebviews.set(guest, view);
-      view.dispatchEvent(new Event('did-attach'));
-    } else if (src !== view._src) {
-      view._src = src;
-      if (src) view.loadURL(src).catch(() => {});
-    }
-    const rect = view.getBoundingClientRect(),
-      bounds = {
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height)
-      };
-    const visible = bounds.width > 0 && bounds.height > 0 && getComputedStyle(view).visibility !== 'hidden',
-      key = `${bounds.x},${bounds.y},${bounds.width},${bounds.height},${visible}`;
-    if (key !== view._bounds) {
-      view._bounds = key;
-      call('dom.open', 'webview', 'bounds', view._guest, { bounds, visible });
-    }
-  }
   for (const event of call('dom.scrollEvents')) {
     // The last item can list `content-visibility: auto` boxes, each with whether it skips its contents now.
     if (event.skips) {

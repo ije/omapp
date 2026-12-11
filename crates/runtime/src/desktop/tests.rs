@@ -296,7 +296,7 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,webviewTag:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -1439,34 +1439,6 @@ fn message_ports_cross_between_main_and_preload() {
     "The port cannot be transferred,give:x:1,preload:hello,closed"
   );
   assert_eq!(preload.eval("got.join()", "test").unwrap(), "main:x,reply");
-}
-
-#[test]
-fn webviews_need_the_webview_tag_preference() {
-  let desktop = app(
-    "globalThis.warns = []; globalThis.console = { ...console, warn: text => warns.push(text) }; __omapp.app.whenReady().then(() => { globalThis.win = new __omapp.BrowserWindow(); globalThis.attached = []; win.webContents.on('will-attach-webview', () => attached.push('asked')); })",
-    &[],
-    std::path::PathBuf::new(),
-  );
-  let id = desktop.js().eval("String(win.id)", "test").unwrap();
-  let result = desktop
-    .js()
-    .call(
-      "__omappWindowOpen",
-      &[
-        &id,
-        r#"["webview","attach",null,{"src":"https://example.com/"}]"#,
-      ],
-    )
-    .unwrap();
-  assert_eq!(result, "null");
-  assert_eq!(
-    desktop
-      .js()
-      .eval("[attached.length, warns.length].join()", "test")
-      .unwrap(),
-    "0,1"
-  );
 }
 
 #[test]

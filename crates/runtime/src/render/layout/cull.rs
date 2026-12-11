@@ -654,10 +654,7 @@ pub(crate) fn content(
 }
 
 pub(crate) fn replaced(tag: &str) -> bool {
-  matches!(
-    tag,
-    "iframe" | "webview" | "canvas" | "video" | "embed" | "object"
-  )
+  matches!(tag, "iframe" | "canvas" | "video" | "embed" | "object")
 }
 
 pub(crate) fn flags(

@@ -5,7 +5,7 @@ const textEscape = /[&<>\u00a0]/,
   attrEscape = /[&"<>\u00a0]/;
 // Tags whose copies need their wrapper: form state, media, frames, templates, slots and attribute side effects.
 const copied =
-  /^(input|select|textarea|option|optgroup|button|fieldset|output|form|label|details|dialog|slot|template|img|video|audio|canvas|iframe|webview|terminal)$/;
+  /^(input|select|textarea|option|optgroup|button|fieldset|output|form|label|details|dialog|slot|template|img|video|audio|canvas|iframe|terminal)$/;
 const integration = /^(foreignObject|desc|title)$/,
   inSvg = rec => !!rec && rec.tag[0] !== '#' && of(rec) instanceof SVGElement && !integration.test(rec.tag);
 // Use a stack, not recursion: deep trees overflow the JavaScript stack.

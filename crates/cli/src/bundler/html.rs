@@ -28,12 +28,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
   let http = shared.enabled(omapp_runtime::bundle::Feature::HttpImport);
   let mut blocking = Vec::new();
   let mut scripts: [Vec<(usize, Entry)>; 2] = Default::default();
-  if !in_packages(path)
-    && doc
-      .nodes
-      .iter()
-      .any(|node| matches!(node.tag.as_str(), "iframe" | "webview"))
-  {
+  if !in_packages(path) && doc.nodes.iter().any(|node| node.tag == "iframe") {
     shared.webview.set(true);
   }
   // The code of inline event handler attributes, and the attribute names.
@@ -205,13 +200,9 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         && [
           "WebContentsView",
           "<iframe",
-          "<webview",
           "iframe'",
           "iframe\"",
           "iframe`",
-          "webview'",
-          "webview\"",
-          "webview`",
         ]
         .iter()
         .any(|mark| source.contains(mark))

@@ -1574,16 +1574,12 @@ mod tests {
         .unwrap_err()
         .to_string()
     };
-    for args in [
-      serde_json::json!(["webview", "call", 1, {"method":"constructor","args":[]}]),
-      serde_json::json!(["webview", "call", 1, {"method":"getURL","args":[],"reply":"1)"}]),
-      serde_json::json!(["webview", "call", "1", {"method":"getURL","args":[]}]),
-      serde_json::json!(["closed", "1"]),
-    ] {
-      assert_eq!(open(args.clone()), "Invalid window request", "{args}");
-    }
     assert_eq!(
-      open(serde_json::json!(["webview", "call", 1, {"method":"getURL","args":[]}])),
+      open(serde_json::json!(["closed", "1"])),
+      "Invalid window request"
+    );
+    assert_eq!(
+      open(serde_json::json!(["closed", 1])),
       "The main process is unavailable"
     );
     let picker = |picker| {

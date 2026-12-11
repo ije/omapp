@@ -472,8 +472,6 @@ impl Desktop {
           }
           "deliver" => {
             let name = match args[2].as_str() {
-              Some("webviewEvent") => "__omappWebviewEvent",
-              Some("webviewReply") => "__omappWebviewReply",
               Some("filesPicked") => "__omappFilesPicked",
               Some("selectPicked") => "__omappSelectPicked",
               _ => continue,

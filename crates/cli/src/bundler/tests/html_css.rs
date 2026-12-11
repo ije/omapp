@@ -1076,7 +1076,7 @@ fn fallback_page_names_do_not_collide() {
 fn package_marks_system_web_views_of_app_code() {
   for (page, html, main, webview) in [
     ("document.createElement('iframe')", "", "", true),
-    ("el.innerHTML = `<webview src=${url}>`", "", "", true),
+    ("el.innerHTML = `<iframe src=${url}>`", "", "", true),
     (
       "",
       "",
@@ -1095,7 +1095,7 @@ fn package_marks_system_web_views_of_app_code() {
     ("", "<script src=old.js></script>", "", true),
     (
       "",
-      "<script>document.createElement('webview')</script>",
+      "<script>document.createElement('iframe')</script>",
       "",
       true,
     ),
