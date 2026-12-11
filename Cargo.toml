@@ -141,6 +141,8 @@ naga.opt-level = "s"
 libsqlite3-sys.opt-level = "s"
 rustls.opt-level = "s"
 rustls-webpki.opt-level = "s"
+# ring builds its C code with this level too. Its hot loops are assembly.
+ring.opt-level = "s"
 usvg.opt-level = "s"
 harfrust.opt-level = "s"
 roxmltree.opt-level = "s"
@@ -193,6 +195,7 @@ ecdsa.opt-level = "s"
 rsa.opt-level = "s"
 crypto-bigint.opt-level = "s"
 curve25519-dalek.opt-level = "s"
+x25519-dalek.opt-level = "s"
 
 # avif-parse asserts on truncated input before returning its decoding error.
 [profile.dev.package.avif-parse]
