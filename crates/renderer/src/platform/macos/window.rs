@@ -147,6 +147,9 @@ pub(crate) struct Window {
   renderer: Renderer,
   pacer: Shared<Pacer>,
   idle: u32,
+  // The time of a display tick that had no frame to draw. No frame used its refresh interval, so the next
+  // request draws at once.
+  spare: Option<std::time::Instant>,
   quiet: Option<crate::Timer>,
   presents: Arc<Latest<Present>>,
   controls_sent: Vec<crate::NativeControl>,
@@ -195,6 +198,7 @@ impl Window {
       renderer,
       pacer,
       idle: 0,
+      spare: None,
       quiet: None,
       presents: Arc::default(),
       controls_sent: Vec::new(),
@@ -223,9 +227,25 @@ impl Window {
     self.control.snapshot().state
   }
 
+  // Like Chrome, a frame does not wait for the next display tick when no frame used the last one. This is also
+  // the frame after a rest, when the display link takes more than a refresh to start again.
   pub fn request_frame(&mut self) {
     self.idle = 0;
-    lock(&self.pacer).want(true);
+    let mut pacer = lock(&self.pacer);
+    pacer.want(true);
+    if !pacer.paced() {
+      return;
+    }
+    if let Some(at) = self.spare.take() {
+      let now = std::time::Instant::now();
+      // The tick of a display link that stopped is no frame time.
+      let at = Some(at).filter(|at| now - *at < std::time::Duration::from_millis(17));
+      let callbacks = self.callbacks;
+      post(
+        callbacks.thread,
+        Box::new(move || events().tick(callbacks, Some(at.unwrap_or(now)))),
+      );
+    }
   }
 
   pub fn display(&self) -> Option<u32> {
@@ -240,7 +260,9 @@ impl Window {
     );
   }
 
-  pub(crate) fn rest(&mut self) {
+  // `spare` is the time of a display tick that had no frame to draw.
+  pub(crate) fn rest(&mut self, spare: Option<std::time::Instant>) {
+    self.spare = spare.or(self.spare);
     self.idle += 1;
     if self.idle < LINGER {
       return;
@@ -289,6 +311,7 @@ impl Window {
 
   // False when the drawable queue is too long, and this display tick should draw no frame.
   pub(crate) fn tick(&mut self) -> bool {
+    self.spare = None;
     !self.renderer.take_congested()
   }
 

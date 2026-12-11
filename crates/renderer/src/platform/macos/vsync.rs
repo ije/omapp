@@ -222,6 +222,11 @@ impl Pacer {
     self.display
   }
 
+  // Whether display ticks come.
+  pub fn paced(&self) -> bool {
+    self.on.is_some()
+  }
+
   pub fn close(&mut self) {
     self.closed = true;
     self.sync();

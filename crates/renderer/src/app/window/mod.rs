@@ -1327,9 +1327,10 @@ impl Window {
       }
       self.frame_at = Some(at);
     }
+    let spare = at.filter(|_| !self.wants_frame() && self.captures.is_empty());
     self.frame(app);
     if !self.wants_frame() {
-      self.platform.rest();
+      self.platform.rest(spare);
     }
   }
 
