@@ -324,8 +324,8 @@ impl Default for Scene {
       last_shots: Vec::new(),
       copying: Vec::new(),
       damage: Damage {
-        rects: Vec::new(),
         whole: true,
+        ..Default::default()
       },
       digests: Vec::new(),
       stale: Vec::new(),

@@ -816,6 +816,23 @@ fn damage_joins_near_rectangles_and_keeps_a_few() {
 }
 
 #[test]
+fn damage_in_paint_order_joins_near_rectangles_before_it_settles() {
+  let mut damage = Damage::default();
+  damage.add_near(bounds([0., 0., 10., 10.]));
+  damage.add_near(bounds([12., 0., 10., 10.]));
+  damage.add_near(bounds([500., 500., 10., 10.]));
+  assert_eq!(damage.rects, [bounds([0., 0., 22., 10.])]);
+  damage.settle();
+  assert_eq!(
+    damage.rects,
+    [bounds([0., 0., 22., 10.]), bounds([500., 500., 10., 10.])]
+  );
+  damage.add_near(bounds([0., 0., f32::INFINITY, 1.]));
+  damage.settle();
+  assert!(damage.whole);
+}
+
+#[test]
 fn damage_regions_that_meet_split_instead_of_joining() {
   let mut damage = Damage::default();
   damage.add(bounds([0., 280., 400., 20.]));

@@ -5,6 +5,8 @@ use super::*;
 pub(crate) struct Damage {
   pub rects: Vec<Rect<f32>>,
   pub whole: bool,
+  // Rects of `add_near` that `settle` adds as one.
+  pub(super) near: Option<Rect<f32>>,
 }
 
 pub(super) const DAMAGE_RECTS: usize = 16;
@@ -144,7 +146,34 @@ impl Damage {
     }
   }
 
+  // Like `add`, for rects that come in paint order: a rect near the last ones joins them, and `settle` adds
+  // them as one rect.
+  pub(super) fn add_near(&mut self, rect: Rect<f32>) {
+    if self.whole || rect.is_empty() {
+      return;
+    }
+    let area = |rect: Rect<f32>| rect.size.width * rect.size.height;
+    match self.near {
+      Some(near) if area(near.union(rect)) - area(near) - area(rect) <= DAMAGE_SLACK => {
+        self.near = Some(near.union(rect));
+      }
+      near => {
+        if let Some(near) = near {
+          self.add(near);
+        }
+        self.near = Some(rect);
+      }
+    }
+  }
+
+  pub(super) fn settle(&mut self) {
+    if let Some(near) = self.near.take() {
+      self.add(near);
+    }
+  }
+
   pub(super) fn clear(&mut self) {
+    self.near = None;
     self.rects.clear();
     self.whole = false;
   }
@@ -818,8 +847,8 @@ impl Scene {
     if copy.is_none() {
       for &(at, prior, _) in &moved {
         for damage in [&mut damage, &mut under] {
-          damage.add(self.scrolls[at].viewport.bounds);
-          damage.add(self.prior_scrolls[prior].viewport.bounds);
+          damage.add_near(self.scrolls[at].viewport.bounds);
+          damage.add_near(self.prior_scrolls[prior].viewport.bounds);
         }
       }
     }
@@ -835,7 +864,7 @@ impl Scene {
       .map(|at| copy.is_some_and(|(_, outer, _)| within(&self.prior_scrolls, at, outer)))
       .collect();
     let copied = |damage: &mut Damage, reach: Rect<f32>| {
-      damage.add((reach - by).intersect(viewport));
+      damage.add_near((reach - by).intersect(viewport));
     };
     if copy.is_some() {
       let patched = damage.rects.clone();
@@ -857,17 +886,17 @@ impl Scene {
         (by.x < 0.).then(|| Rect::new(point(x, y), Size::new(-by.x, height))),
       ];
       for edge in edges.into_iter().flatten() {
-        damage.add(edge);
-        under.add(edge);
+        damage.add_near(edge);
+        under.add_near(edge);
       }
     }
     let added =
       |damage: &mut Damage, under: &mut Damage, entries: &[Entry], maps: &[Map], at: usize| {
         let entry = &entries[at];
         let reach = window_reach(maps, entry.layer, entry.reach);
-        damage.add(reach);
+        damage.add_near(reach);
         if !after_new(entry.top) {
-          under.add(reach);
+          under.add_near(reach);
         }
       };
     let removed =
@@ -881,7 +910,7 @@ impl Scene {
           .flatten()
         {
           if !inside {
-            damage.add(reach);
+            damage.add_near(reach);
           }
           if copy.is_some() {
             copied(damage, reach);
@@ -1063,15 +1092,15 @@ impl Scene {
       let both = reach.intersect(was);
       let (after_new, after_old) = (after_new(entry.top), after_old(prior.top));
       outside(reach, both, |part| {
-        damage.add(part);
+        damage.add_near(part);
         if !after_new {
-          under.add(part);
+          under.add_near(part);
         }
       });
       outside(was, both, |part| {
-        damage.add(part);
+        damage.add_near(part);
         if !after_old {
-          under.add(part);
+          under.add_near(part);
         }
       });
     }
@@ -1118,10 +1147,10 @@ impl Scene {
             continue;
           }
         }
-        damage.add(reach.intersect(viewport));
+        damage.add_near(reach.intersect(viewport));
         copied(&mut damage, reach);
         if !after_new(entry.top) {
-          under.add(reach.intersect(viewport));
+          under.add_near(reach.intersect(viewport));
           copied(&mut under, reach);
         }
       }
@@ -1144,6 +1173,8 @@ impl Scene {
     });
     // The same instance can read a tile with new pixels. Its layers can't keep their pixels either.
     self.stale.clear();
+    damage.settle();
+    under.settle();
     let Some(fresh) = fresh else {
       damage.whole = true;
       self.stale.extend_from_slice(&self.digests);
@@ -1173,9 +1204,9 @@ impl Scene {
           continue;
         }
         let reach = window_reach(&self.maps, entry.layer, entry.reach);
-        damage.add(reach);
+        damage.add_near(reach);
         if !after_new(entry.top) {
-          under.add(reach);
+          under.add_near(reach);
         }
         let mut layer = entry.layer;
         while layer != 0 {
@@ -1184,6 +1215,8 @@ impl Scene {
         }
       }
     }
+    damage.settle();
+    under.settle();
     if damage.whole {
       self.shift = None;
     }
