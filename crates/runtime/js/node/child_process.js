@@ -2,11 +2,23 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
   const children = new Map();
   const key = {};
   let failureID = 0;
+  // A MessagePortMain sent to a utility process stays here as a relay: its messages and its close go over the IPC
+  // channel with the ID of the link, and the other side has a relay port too.
+  const relays = new Map();
+  const relay = (target, port, id = crypto.randomUUID()) => {
+    relays.set(id, [target, port]);
+    port.on('message', ({ data }) => { if (target.connected) target.send({ $omappPort: id, data }, () => {}); });
+    port.once('close', () => { if (relays.delete(id) && target.connected) target.send({ $omappPort: id, close: true }, () => {}); });
+    port.start();
+    return id;
+  };
+  const adopt = (target, id) => { const { port1, port2 } = new globalThis.__omapp.MessageChannelMain(); relay(target, port2, id); return port1; };
   const channel = (target, id, name) => {
     let parts = [];
     const disconnect = now => {
       if (!target.connected) return;
       target.connected = false; target.channel = null;
+      for (const [link, [owner, port]] of relays) if (owner === target) { relays.delete(link); port.close(); }
       try { call('child.end', id, name); call('child.destroy', id, name); } catch {}
       if (now) target.emit('disconnect'); else process.nextTick(() => target.emit('disconnect'));
     };
@@ -23,8 +35,15 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
         for (const line of lines) {
           const message = JSON.parse(line);
           if (!target.connected || typeof message?.cmd === 'string' && message.cmd.startsWith('NODE_')) continue;
+          if (typeof message?.$omappPort === 'string') {
+            const [owner, port] = relays.get(message.$omappPort) ?? [];
+            if (owner !== target) continue;
+            if (message.close) { relays.delete(message.$omappPort); port.close(); } else port.postMessage(message.data);
+            continue;
+          }
+          const ports = Array.isArray(message?.$omappPorts) && target.parentPort ? message.$omappPorts.map(id => adopt(target, String(id))) : [], data = ports.length ? message.data : message;
           // A listener that throws must not lose the other messages of this chunk.
-          try { target.emit('message', message); target.parentPort?.emit('message', { data: message, ports: [] }); } catch (error) { fail(error); }
+          try { target.emit('message', data); target.parentPort?.emit('message', { data, ports }); } catch (error) { fail(error); }
         }
         return true;
       },
@@ -259,9 +278,10 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
       child.on('spawn', () => this.emit('spawn')).on('message', message => this.emit('message', message));
       child.on('exit', (code, signal) => { this.pid = undefined; this.emit('exit', code ?? globalThis.__omapp.os.constants.signals[signal] ?? 1); });
     }
-    postMessage(message, transfer) {
-      if (transfer?.length) throw Object.assign(new TypeError('Transferring MessagePortMain objects is not supported'), { code: 'ERR_INVALID_ARG_VALUE' });
-      this.#child.send(message, () => {});
+    postMessage(message, transfer = []) {
+      if (!transfer.length) return void this.#child.send(message, () => {});
+      for (const port of transfer) if (!(port instanceof globalThis.__omapp.MessagePortMain) || port._closed || port._link) throw Object.assign(new TypeError('Expected a MessagePortMain that was not sent'), { code: 'ERR_INVALID_ARG_VALUE' });
+      this.#child.send({ $omappPorts: transfer.map(port => relay(this.#child, port)), data: message }, () => {});
     }
     kill() { return this.#child.kill(); }
   }

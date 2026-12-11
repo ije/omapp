@@ -321,6 +321,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       if (this._handler) { this.addEventListener('message', this._handler); this.start(); }
     }
     // Dispatch messages as tasks so React yields to style and paint. Microtasks run before the frame.
+    _post(data, ports) { this._pending.push(new Queued(data, ports)); if (this._started) this._deliver(); }
     _deliver() { task(() => { if (!this._closed && this._pending.length) { const [data, ports] = this._next(); this._emit('message', data, ports); } }); }
     _next() { const entry = this._pending.shift(); return !(entry instanceof Queued) ? [entry, []] : entry.raw ? [decode(parse(entry.raw[0]), () => entry.raw.slice(1)), portsOf] : [entry.data, entry.ports]; }
     start() { if (this._started) return; this._started = true; for (let i = 0; i < this._pending.length; i++) this._deliver(); }

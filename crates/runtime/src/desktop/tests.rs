@@ -1464,6 +1464,27 @@ fn message_ports_cross_between_main_and_preload() {
 }
 
 #[test]
+fn message_ports_carry_ports_over_links_and_in_main() {
+  let page = "<script type='preload'>const {ipcRenderer}=__omapp;globalThis.got=[];ipcRenderer.on('port',event=>{const [port]=event.ports;port.onmessage=e=>{const [carried]=e.ports;got.push(e.data+':'+e.ports.length);carried.onmessage=x=>got.push('carried:'+x.data);carried.postMessage('from preload');const {port1,port2}=new MessageChannel();port1.onmessage=x=>got.push('back:'+x.data);port.postMessage('give',[port2])}})</script>";
+  let code = "const {app,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('omapp:///page.html');const link=new MessageChannelMain(),carried=new MessageChannelMain(),local=new MessageChannelMain(),inner=new MessageChannelMain();win.webContents.postMessage('port','x',[link.port2]);link.port1.on('message',e=>{log.push(e.data+':'+e.ports.length);e.ports[0].postMessage('from main')});link.port1.start();carried.port1.on('message',e=>log.push('carried:'+e.data));carried.port1.start();link.port1.postMessage('carry',[carried.port2]);local.port2.on('message',e=>{log.push('local:'+e.data+':'+e.ports.length);e.ports[0].postMessage('inner')});local.port2.start();inner.port1.on('message',e=>log.push('inner:'+e.data));inner.port1.start();local.port1.postMessage('hi',[inner.port2])})";
+  let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
+  let preload = desktop.views[&1].preload.clone().unwrap();
+  for _ in 0..6 {
+    desktop.pump(None, None).unwrap();
+    desktop.js().tick().unwrap();
+    preload.tick().unwrap();
+  }
+  assert_eq!(
+    desktop.js().eval("log.sort().join()", "test").unwrap(),
+    "carried:from preload,give:1,inner:inner,local:hi:1"
+  );
+  assert_eq!(
+    preload.eval("got.sort().join()", "test").unwrap(),
+    "back:from main,carry:1"
+  );
+}
+
+#[test]
 fn screenshots_clip_elements_that_start_above_or_left_of_the_window() {
   let frame = |size: u32| ([size, size], vec![255; (size * size * 4) as usize]);
   let rect = serde_json::json!({"x": -2, "y": -1, "width": 5, "height": 4});

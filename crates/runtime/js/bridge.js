@@ -61,18 +61,20 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   class MessagePortMain extends(EventEmitter??Object){
     _peer=null;_link=null;_queue=[];_started=false;_closed=false;
     postMessage(message,transfer=[]){
-      if(transfer.length)throw new Error('A MessagePortMain message cannot transfer ports');
       if(this._closed)return;
-      if(this._link)return send(this._link[0],'port',0,this._link[1],encode([message],this._link[0]));
-      if(this._peer&&!this._peer._closed)this._peer._receive(structuredClone(message));
+      if(this._link)return send(this._link[0],'port',0,this._link[1],encode([message,linkPorts(this._link[0],transfer)],this._link[0]));
+      for(const port of transfer)if(!(port instanceof MessagePortMain)||port._closed||port===this)throw new TypeError('Expected an open MessagePortMain');
+      if(this._peer&&!this._peer._closed)this._peer._receive(structuredClone(message),[...transfer]);
     }
-    _receive(data){if(this._closed)return;this._queue.push(data);if(this._started)this._flush();}
-    _flush(){setImmediate(()=>{while(this._started&&!this._closed&&this._queue.length)this.emit('message',{data:this._queue.shift(),ports:[]});});}
+    _receive(data,ports=[]){if(this._closed)return;this._queue.push([data,ports]);if(this._started)this._flush();}
+    _flush(){setImmediate(()=>{while(this._started&&!this._closed&&this._queue.length){const[data,ports]=this._queue.shift();this.emit('message',{data,ports});}});}
     start(){if(this._started)return;this._started=true;if(this._queue.length)this._flush();}
     close(){if(this._closed)return;if(this._link){links.delete(this._link[1]);try{send(this._link[0],'port',0,this._link[1]);}catch{}}else this._peer?._end();this._end();}
     _end(){if(this._closed&&this._ended)return;this._closed=this._ended=true;this._queue.length=0;this.emit('close');}
   }
   class MessageChannelMain{constructor(){this.port1=new MessagePortMain();this.port2=new MessagePortMain();this.port1._peer=this.port2;this.port2._peer=this.port1;}}
+  // A page port whose peer is in main. A message carries its data and the link IDs of the ports that it transfers.
+  const remotePort=(target,id)=>({post:(data,options)=>send(target,'port',0,id,encode([data,linkPorts(target,Array.isArray(options)?options:options?.transfer??[])],target)),close:()=>{links.delete(id);try{send(target,'port',0,id);}catch{}}});
   // The peer of a sent port stays here and sends over the link from now on.
   const linkPorts=(target,transfer)=>[...transfer].map(port=>{
     const id=random(),peer=port?._peer;
@@ -80,13 +82,13 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     if(port._closed||!peer||peer._closed||peer._link||peer._remote)throw new Error('The port cannot be transferred');
     port._closed=true;port._peer=null;peer._peer=null;links.set(id,peer);
     if(role==='main')peer._link=[target,id];
-    else peer._remote={post:data=>send(target,'port',0,id,encode([data],target)),close:()=>{links.delete(id);try{send(target,'port',0,id);}catch{}}};
+    else peer._remote=remotePort(target,id);
     return id;
   });
   const receivePorts=(source,ids)=>ids.map(id=>{
     let port;
     if(role==='main'){port=new MessagePortMain();port._link=[source,id];}
-    else{port=new MessagePort();port._remote={post:data=>send(source,'port',0,id,encode([data],source)),close:()=>{links.delete(id);try{send(source,'port',0,id);}catch{}}};}
+    else{port=new MessagePort();port._remote=remotePort(source,id);}
     links.set(id,port);return port;
   });
   // Events, invoke handlers and replies of one peer keep their send order, as they do over one Electron IPC channel.
@@ -117,7 +119,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
     if(kind==='reply'){const done=()=>settle(sender,id,extra==='error',value);if(queue.length)enqueue(done);else done();return null;}
     if(kind==='event'){if(emitter)enqueue(()=>emit(extra,event(sender),false,...value()));return null;}
     if(kind==='post'){if(emitter)enqueue(()=>{const[message,ids]=value(),eventObject=event(sender);eventObject.ports=receivePorts(sender,ids);emit(extra,eventObject,false,message);});return null;}
-    if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data]=value();if(role==='main')port._receive(data);else{port._pending.push(data);if(port._started)port._deliver();}return;}links.delete(extra);if(role==='main')port._end();else{port._remote=null;port.close();}});return null;}
+    if(kind==='port'){enqueue(()=>{const port=links.get(extra);if(!port||(role==='main'?port._link[0]:'main')!==sender)return;if(text!=null){const[data,ids=[]]=value(),ports=receivePorts(sender,ids);if(role==='main')port._receive(data,ports);else port._post(data,ports);return;}links.delete(extra);if(role==='main')port._end();else{port._remote=null;port.close();}});return null;}
     if(kind==='sync'){drain();const eventObject=event(sender);try{emit(extra,eventObject,true,...value());}catch(error){report(error);}return['value',...encode(eventObject.returnValue,sender)];}
     if(kind==='expose'){if(extra!=null)return extra in globalThis;internal.__omappSyncBridge();return null;}
     if(kind==='release'){for(const id of value()){const entry=functions.get(id);if(entry?.recipient===sender&&!entry.persistent&&--entry.count<=0)functions.delete(id);}return null;}

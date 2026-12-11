@@ -2597,7 +2597,7 @@ fn fork_and_utility_process_speak_node_ipc() {
   let dir = tempfile::tempdir().unwrap();
   let child = r#"const port=process.parentPort,send=port?m=>port.postMessage(m):m=>process.send(m);
 send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CHANNEL_FD??null,connected:process.connected});
-(port??process).on('message',m=>{m=port?m.data:m;if(m==='big')send({big:'é\n'.repeat(1<<20)});else if(m==='bye'){send(1);send(2);process.exit(3);}else send({echo:m});});"#;
+(port??process).on('message',m=>{const ports=port?m.ports:[];m=port?m.data:m;if(ports.length){ports[0].on('message',e=>ports[0].postMessage('child:'+e.data));ports[0].start();send({ported:m});}else if(m==='big')send({big:'é\n'.repeat(1<<20)});else if(m==='bye'){send(1);send(2);process.exit(3);}else send({echo:m});});"#;
   std::fs::write(dir.path().join("child.js"), child).unwrap();
   let bundle = dir.path().join("bundle.json");
   std::fs::write(
@@ -2649,6 +2649,11 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
         assert.strictEqual(code(()=>utility.postMessage('x',[{{}}])),'ERR_INVALID_ARG_VALUE');
         assert.deepStrictEqual(await talk(utility,m=>utility.postMessage(m)),[1,2,'exit 3']);
         assert.strictEqual(utility.pid,undefined);utility.postMessage('late');
+        const ported=utilityProcess.fork('omapp:///child.js',[],{{execPath:runtime,env}});await once(ported,'message');
+        const {{port1,port2}}=new __omapp.MessageChannelMain();ported.postMessage('port',[port2]);
+        assert.deepStrictEqual((await once(ported,'message'))[0],{{ported:'port'}});
+        port1.start();port1.postMessage('hi');assert.strictEqual((await once(port1,'message'))[0].data,'child:hi');
+        const portClosed=once(port1,'close');ported.postMessage('bye');await portClosed;
         if(node){{
             assert.deepStrictEqual(await talk(fork(file,['a','b'],{{execPath:'node',env}})),[1,2,'disconnect','exit 3','close']);
             const parent=spawn('node',['-e',`const c=require('child_process').fork('omapp:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
