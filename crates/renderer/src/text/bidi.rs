@@ -567,6 +567,9 @@ mod tests {
   fn rows_break_in_text_order_and_show_in_visual_order() {
     assert_eq!(visual("abc", &[run(3, false)], None), ["abc"]);
     assert_eq!(visual("ab אבג cd", &[run(12, false)], None), ["ab גבא cd"]);
+    // An inline box ends in the right-to-left text, which stays one run.
+    let runs = [run(3, false), run(4, false), run(5, false)];
+    assert_eq!(visual("ab אב גד", &runs, None), ["ab דג בא"]);
     assert_eq!(visual("hi!", &[run(3, true)], None), ["!hi"]);
     // The first row holds the start of the text, with its trailing space after it.
     let hebrew = "אבג דהו";

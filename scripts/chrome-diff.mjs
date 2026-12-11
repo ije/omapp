@@ -92,7 +92,7 @@ while (index < pages.length) {
       app.quit();
     });`
   const bundle = {
-    files: [['app.js', `$omappDefine(${JSON.stringify({ id: 0, imports: [], exports: [], stars: [], code: main })});`], ...files.map(name => [name, readFileSync(join(dir, name), 'latin1')])],
+    files: [['app.js', `$omappDefine(${JSON.stringify({ id: 0, imports: [], exports: [], stars: [], code: main })});`], ...files.map(name => [name, readFileSync(join(dir, name), 'utf8')])],
     pages: []
   }
   const child = spawn(runtime, ['--bundle-fd=0'], { stdio: ['pipe', 'pipe', 'inherit'] })

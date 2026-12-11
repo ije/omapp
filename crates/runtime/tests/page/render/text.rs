@@ -1665,8 +1665,8 @@ fn hyphens_indents_last_lines_and_mixed_directions_lay_out_like_chrome() {
     "{text}"
   );
   assert!(
-    at("i")[0] > 45.,
-    "the first word of a run is at its right: {text}"
+    (at("i")[0] - 46.73).abs() < 0.1,
+    "the first word of a run is at its right, as in Chrome: {text}"
   );
   assert!(
     at("j")[0] > 10. && at("j")[0] < 25.,
