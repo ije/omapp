@@ -4048,6 +4048,25 @@ fn keyword_sizes_baselines_shapes_and_turned_boxes_lay_out_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn checkboxes_drop_padding_and_borders_and_have_no_size_without_appearance_like_chrome() {
+  let text = run_hidden(
+    r#"await load('page.html');
+        console.log('BOXES ' + await run(`[...document.querySelectorAll('input')].map(e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return [r.width, r.height, s.paddingLeft, s.borderLeftWidth, s.borderTopLeftRadius].join(' '); }).join()`));"#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><style>input{padding:5px;border:3px solid red;border-radius:4px}</style>\
+       <input type=checkbox><input type=checkbox style='appearance:textfield'><input type=checkbox style='width:30px;height:30px'>\
+       <input type=checkbox style='appearance:none'><input type=checkbox style='-webkit-appearance:none;padding:0;border:0'>",
+    )],
+  );
+  assert!(
+    text.contains("BOXES 13 13 0px 0px 0px,13 13 0px 0px 0px,30 30 0px 0px 0px,16 16 5px 3px 4px,0 0 0px 0px 4px"),
+    "as in Chrome: {text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn children_of_inputs_and_images_have_no_boxes() {
   let (text, rects) = picture_rects(
     "kids.html",

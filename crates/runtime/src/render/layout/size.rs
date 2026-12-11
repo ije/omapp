@@ -259,8 +259,12 @@ pub(crate) fn natural_size(
     }
     ("iframe" | "object" | "embed", _) => Some(([attr("width", 300.), attr("height", 150.)], None)),
     ("input", _) if kind.eq_ignore_ascii_case("range") => Some(([129., 16.], None)),
+    // Like Chrome, a checkbox without an appearance has no natural size.
     ("input", _) if kind.eq_ignore_ascii_case("checkbox") || kind.eq_ignore_ascii_case("radio") => {
-      Some(([13., 13.], None))
+      let plain = [Prop::APPEARANCE, Prop::WEBKIT_APPEARANCE]
+        .into_iter()
+        .any(|prop| style.get(prop) == Some("none"));
+      Some((if plain { [0.; 2] } else { [13.; 2] }, None))
     }
     _ => None,
   }

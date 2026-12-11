@@ -84,6 +84,36 @@ impl NodePass<'_> {
           }
         }
       }
+      // Like Chrome, a checkbox or a radio button with an appearance has no padding and no border.
+      if node.tag == "input"
+        && ["checkbox", "radio"]
+          .iter()
+          .any(|kind| node.input_type().eq_ignore_ascii_case(kind))
+        && [Prop::APPEARANCE, Prop::WEBKIT_APPEARANCE]
+          .into_iter()
+          .all(|prop| style.get(prop).is_none_or(|value| value != "none"))
+      {
+        let radii = [
+          Prop::BORDER_TOP_LEFT_RADIUS,
+          Prop::BORDER_TOP_RIGHT_RADIUS,
+          Prop::BORDER_BOTTOM_RIGHT_RADIUS,
+          Prop::BORDER_BOTTOM_LEFT_RADIUS,
+        ];
+        let image = [
+          Prop::BORDER_IMAGE_SOURCE,
+          Prop::BORDER_IMAGE_SLICE,
+          Prop::BORDER_IMAGE_WIDTH,
+          Prop::BORDER_IMAGE_OUTSET,
+          Prop::BORDER_IMAGE_REPEAT,
+        ];
+        for prop in (crate::css::properties::PADDING.into_iter())
+          .chain(crate::css::properties::BORDERS.into_iter().flatten())
+          .chain(radii)
+          .chain(image)
+        {
+          style.remove(prop);
+        }
+      }
       let grouped = table_box(parent_role) || matches!(parent_role, 5..=7);
       let display;
       (role, display) = match style.display().unwrap_or(Display::Inline) {
