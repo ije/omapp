@@ -13,6 +13,7 @@ impl Tree {
   // Like `keep`, it takes a box whose layout and place stayed to give what it gave.
   pub(crate) fn unmoved(&mut self, root: NodeId, scale: f32) -> bool {
     let mut pending = vec![(index_of(root), Point::default())];
+    let mut scrolls = Vec::new();
     while let Some((index, parent)) = pending.pop() {
       let slot = &self.slots[index as usize];
       let location = slot.layout.location;
@@ -30,21 +31,8 @@ impl Tree {
             Some(old) => (slot.hooks.as_ref().zip(old.as_ref()))
               .is_some_and(|(hooks, old)| hooks.reads_like(&**old)),
           };
-          // A scroll container takes its range in prepaint.
-          let scroll = (slot.events.as_ref()).and_then(|events| events.scroll.clone());
-          let style = slot.style.clone();
-          let clamps = scroll.is_none_or(|handle| {
-            let client = unsnapped(&self.slots[index as usize].layout, scale);
-            let content = match self.slots[index as usize].children.is_empty() {
-              true => client,
-              false => self.content(index, origin, scale),
-            };
-            handle.rests() && handle.clamps_like(&style, client, content, scale)
-          });
-          let slot = &self.slots[index as usize];
           // Text that the tree measures and column parts take their places in prepaint.
           if !hooks
-            || !clamps
             || slot.laid == 0
             || slot.laid != laid_key(slot)
             || slot.origin != origin
@@ -52,6 +40,12 @@ impl Tree {
             || slot.measure.is_some() && slot.hooks.is_none()
           {
             return false;
+          }
+          if let Some(handle) = (slot.events.as_ref()).and_then(|events| events.scroll.as_ref()) {
+            if !handle.rests() {
+              return false;
+            }
+            scrolls.push((index, origin));
           }
         }
       }
@@ -62,7 +56,19 @@ impl Tree {
       }
       pending.extend(slot.children.iter().map(|&child| (index_of(child), origin)));
     }
-    true
+    // A scroll container takes its range in prepaint. Its content costs a walk, so it comes last.
+    scrolls.into_iter().all(|(index, origin)| {
+      let slot = &self.slots[index as usize];
+      let client = unsnapped(&slot.layout, scale);
+      let content = match slot.children.is_empty() {
+        true => client,
+        false => self.content(index, origin, scale),
+      };
+      let slot = &self.slots[index as usize];
+      (slot.events.as_ref())
+        .and_then(|events| events.scroll.as_ref())
+        .is_some_and(|handle| handle.clamps_like(&slot.style, client, content, scale))
+    })
   }
 
   pub(crate) fn prepaint(&mut self, root: NodeId, window: &mut Window) {
