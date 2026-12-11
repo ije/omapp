@@ -1727,6 +1727,55 @@ fn scroll_state_queries_follow_stuck_and_scrollable_states_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn scroll_state_queries_follow_snapped_areas_like_chrome() {
+  // Widths from Chrome 156 on the same page.
+  let text = run_hidden(
+    r#"
+            win.setContentSize(800, 600);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            await load('snap.html');
+            const widths = "[...document.querySelectorAll('#s>div *, #x>div *')].map(e => e.parentNode.id + e.tagName[0] + getComputedStyle(e).width).join(' ')";
+            await win.webContents.capturePage();
+            await win.webContents.capturePage();
+            const first = await run(widths);
+            await run("document.getElementById('s').scrollTop = 100; document.getElementById('x').scrollLeft = 100");
+            await win.webContents.capturePage();
+            await win.webContents.capturePage();
+            console.log('SNAP ' + first + ' / ' + await run(widths));
+            "#,
+    &[(
+      "snap.html",
+      "<!doctype html><body style='margin:8px'><style>\
+           #s{height:100px;width:200px;overflow:auto;scroll-snap-type:y mandatory}\
+           #s>div{height:100px;scroll-snap-align:start;container-type:scroll-state}\
+           #x{height:60px;width:100px;overflow:auto;scroll-snap-type:x mandatory;white-space:nowrap}\
+           #x>div{display:inline-block;width:100px;height:40px;scroll-snap-align:start;container-type:scroll-state}\
+           i{display:block;width:1px}\
+           @container scroll-state(snapped: y){i{width:2px}}\
+           @container scroll-state(snapped: block){b{display:block;width:3px}}\
+           @container scroll-state(snapped: x){u{display:block;width:4px}}\
+           @container scroll-state(snapped: both){em{display:block;width:5px}}\
+           @container scroll-state(snapped){s{display:block;width:6px}}\
+           @container not scroll-state(snapped: none){q{display:block;width:7px}}\
+           @container scroll-state(snapped: inline){i{width:8px}}</style>\
+           <div id=s><div id=a><i></i><b></b><u></u><em></em><s></s><q></q></div><div id=b><i></i><b></b></div>\
+           <div id=c><i></i></div></div>\
+           <div id=x><div id=d><i></i><u></u><em></em><s></s></div><div id=e><i></i><u></u></div></div></body>",
+    )],
+  );
+  let line = (text.lines()).find_map(|line| line.strip_prefix("SNAP "));
+  assert_eq!(
+    line,
+    Some(
+      "aI2px aB3px aUauto aEauto aS6px aQ7px bI1px bBauto cI1px dI8px dU4px dEauto dS6px eI1px eUauto / \
+       aI1px aBauto aUauto aEauto aSauto aQauto bI2px bB3px cI1px dI1px dUauto dEauto dSauto eI8px eU4px"
+    ),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn sticky_legends_stay_in_their_fieldset_when_the_page_scrolls_like_chrome() {
   // A rendered legend doesn't scroll with its fieldset, but the page scrolls it, and the fieldset is its containing
   // block: a `top: 0` legend stops at the bottom of the fieldset, and a `bottom: 0` legend below the window stays at the

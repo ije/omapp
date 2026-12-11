@@ -85,8 +85,19 @@ pub(crate) const STUCK: u16 = 0xf;
 pub(crate) const SCROLLABLE: u16 = 0xf0;
 pub(crate) const SNAPPED: u16 = 0x300;
 
+// Whether a query has only `scroll-state()` tests, with `not`, `and` and `or`.
+fn state_only(query: &MediaQuery) -> bool {
+  match query {
+    MediaQuery::State(_) => true,
+    MediaQuery::Not(query) => state_only(query),
+    MediaQuery::And(items) | MediaQuery::Or(items) => items.iter().all(state_only),
+    _ => false,
+  }
+}
+
 fn state_query(query: &MediaQuery, state: u16) -> bool {
   match query {
+    MediaQuery::State(query) => state_query(query, state),
     MediaQuery::Not(query) => !state_query(query, state),
     MediaQuery::And(items) => items.iter().all(|item| state_query(item, state)),
     MediaQuery::Or(items) => items.iter().any(|item| state_query(item, state)),
@@ -144,10 +155,10 @@ pub(crate) fn query_containers(
         })
       };
       let mut link = chain;
-      if let MediaQuery::State(inner) = query {
+      if state_only(query) {
         while let Some(container) = link {
           if container.scroll && named(container) {
-            return state_query(inner, states.get(&container.id).copied().unwrap_or(0));
+            return state_query(query, states.get(&container.id).copied().unwrap_or(0));
           }
           link = container.up.as_deref();
         }

@@ -738,6 +738,11 @@ impl ScrollRef {
     self.0.borrow().snaps.is_some()
   }
 
+  /// The areas that the box is at on the x and y axes.
+  pub fn snapped(&self) -> [Option<u64>; 2] {
+    self.0.borrow().snapped
+  }
+
   /// Takes the snap areas of a new layout. True when the offset moved to one.
   pub fn set_snaps(&self, snaps: Option<ScrollSnaps>) -> bool {
     let scroll = &mut *self.0.borrow_mut();

@@ -21,7 +21,7 @@ mod ua;
 mod used;
 pub(crate) mod vars;
 pub(crate) use cascade::computed::*;
-pub(crate) use cascade::container::{SCROLLABLE, STUCK};
+pub(crate) use cascade::container::STUCK;
 pub(crate) use cascade::{
   Shadows, Slots, StyleCache, StyleContext, compute_styles, prepare_scopes, section, sections,
   span, table_columns, table_rows,

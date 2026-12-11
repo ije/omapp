@@ -7,7 +7,7 @@ use crate::render::paint::{background, scrollbar, spacer};
 use crate::render::{PageState, ViewState, inspect};
 use crate::render::{effects, paint};
 use crate::style::ComputedStyles;
-use crate::style::SCROLLABLE;
+use crate::style::STUCK;
 use renderer::Event;
 use std::rc::Rc;
 
@@ -452,17 +452,26 @@ impl renderer::Hooks for Mirror {
       }
       dom.geometry.sync_scroll();
       if !dom.layout.scroll_states.is_empty() {
-        for (id, state) in &mut dom.layout.scroll_states {
-          let Some(handle) = dom.geometry.scroll.get(id) else {
-            continue;
-          };
-          let ([low, high], at) = (handle.range(), handle.offset());
-          let scrollable = u16::from(at.y < high.y)
-            | u16::from(at.x > low.x) << 1
-            | u16::from(at.y > low.y) << 2
-            | u16::from(at.x < high.x) << 3;
-          if *state & SCROLLABLE != scrollable << 4 {
-            *state = *state & !SCROLLABLE | scrollable << 4;
+        let snapped: Vec<_> = (dom.geometry.scroll.values())
+          .filter(|handle| handle.snaps())
+          .map(|handle| handle.snapped())
+          .collect();
+        for (&id, state) in &mut dom.layout.scroll_states {
+          let mut bits = *state & STUCK;
+          if let Some(handle) = dom.geometry.scroll.get(&id) {
+            let ([low, high], at) = (handle.range(), handle.offset());
+            bits |= (u16::from(at.y < high.y)
+              | u16::from(at.x > low.x) << 1
+              | u16::from(at.y > low.y) << 2
+              | u16::from(at.x < high.x) << 3)
+              << 4;
+          }
+          let area = Some(id as u64);
+          for [x, y] in &snapped {
+            bits |= u16::from(*x == area) << 8 | u16::from(*y == area) << 9;
+          }
+          if *state != bits {
+            *state = bits;
             dom.layout.containers_changed = true;
             window.redraw();
           }
