@@ -295,7 +295,16 @@ impl Desktop {
           };
           let line = text.shape_line("Ag", renderer::px(13.), &run);
           if let Some(glyph) = line.line.glyphs.first() {
-            text.glyph_pixels(glyph.font, glyph.id, glyph.size, 2., 0, false, 0.);
+            text.glyph_pixels(
+              glyph.font,
+              glyph.id,
+              glyph.size,
+              2.,
+              0,
+              false,
+              0.,
+              renderer::Join::TEXT,
+            );
           }
           text.face(&Font {
             weight: 600.,

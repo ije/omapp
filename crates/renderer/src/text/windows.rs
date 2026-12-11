@@ -960,6 +960,7 @@ impl TextSystem {
       emoji: false,
       dilation: 0,
       stroke: 0.,
+      join: crate::text::Join::TEXT,
     };
     let bounds = self.raster_bounds(&raster).ok()?;
     let (canvas, pixels) = self.rasterize(&raster, bounds).ok()?;

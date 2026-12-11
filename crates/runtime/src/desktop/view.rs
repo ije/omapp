@@ -1476,9 +1476,16 @@ pub(crate) fn show_bubble(page: u64, bubble: &serde_json::Value) {
       let lines = ["message", "title"].map(|name| bubble[name].as_str().unwrap_or("").to_owned());
       let width = |text: &str, font| {
         f32::from(
-          crate::render::raster::canvas::text::line(system, &fonts.aliases, font, text, [0.; 2])
-            .0
-            .width,
+          crate::render::raster::canvas::text::line(
+            system,
+            &fonts.aliases,
+            font,
+            text,
+            [0.; 2],
+            false,
+          )
+          .0
+          .width,
         )
       };
       let width = 1.

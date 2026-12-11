@@ -41,7 +41,7 @@ pub use taffy::CollapsibleMarginSet;
 pub use text::{
   AdjustMetric, Caps, Decoration, DecorationStyle, Embedding, Emphasis, FaceRules, FloatBands,
   Font, FontId, FontStyle, FontWeight, Glyph, GlyphId, Hyphen, Hyphenation, Indent, InlineEdges,
-  Line, LineBreak, Paragraph, Part, SOFT_HYPHEN, SUBPIXEL_STEPS, SharedString, SizeAdjust,
+  Join, Line, LineBreak, Paragraph, Part, SOFT_HYPHEN, SUBPIXEL_STEPS, SharedString, SizeAdjust,
   TextAlign, TextLine, TextOverrides, TextRun, TextStyle, TextSystem, TextWrap, WhiteSpace,
   WordBreak, Wrapping, line_ratio, reorders, right_to_left, warm, widest_piece,
 };

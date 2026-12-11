@@ -673,14 +673,57 @@ fn canvas_text_follows_direction_and_spacing_units_like_chrome() {
         const rtl = document.getElementById('r').getContext('2d'); rtl.fillStyle = '#000'; rtl.font = '20px sans-serif'; rtl.fillText('III', 50, 30);
         const ink = [...rtl.getImageData(0, 0, 100, 50).data].some((value, index) => index % 4 === 3 && value && (index / 4) % 100 > 50);
         check(ink, false, 'rtl start draws left of x');
+        // As in Chrome 156, `rtl` orders the runs of bidirectional text from the right.
+        const draw = (direction, value) => {
+          const context = Object.assign(document.createElement('canvas'), { width: 200, height: 50 }).getContext('2d');
+          Object.assign(context, { font: '24px sans-serif', direction, textAlign: 'left' });
+          context.fillText(value, 10, 35);
+          return String(context.getImageData(0, 0, 200, 50).data);
+        };
+        check([draw('rtl', 'ab \u05d0\u05d1') === draw('ltr', '\u05d0\u05d1 ab'), draw('rtl', 'ab \u05d0\u05d1') === draw('ltr', 'ab \u05d0\u05d1')], [true, false], 'bidi order');
         const text = document.createElement('canvas').getContext('2d'); text.font = '20px sans-serif';
         const base = text.measureText('abc').width, grown = value => { text.letterSpacing = '0px'; text.letterSpacing = value; return [text.letterSpacing, Math.round(text.measureText('abc').width - base)]; };
         check([grown('1em'), grown('1rem'), grown('2pt'), grown('1.25PX'), grown('1e1px'), grown('1in'), grown('-2px')], [['1em', 60], ['1rem', 60], ['2pt', 8], ['1.25px', 4], ['10px', 30], ['1in', 288], ['-2px', -6]], 'letterSpacing units');
         check([grown('10%'), grown(' 3px'), grown('calc(1px + 1px)')], [['0px', 0], ['0px', 0], ['0px', 0]], 'bad letterSpacing');
+        // As in Chrome 156: font units are of the glyphs of the context font, and viewport and line units are 0.
+        const near = (value, glyph, key) => { const got = grown(value)[1]; text.letterSpacing = '0px'; return Math.abs(got - 3 * text.measureText(glyph)[key]) <= 1; };
+        check([near('1ex', 'x', 'actualBoundingBoxAscent'), near('1ch', '0', 'width'), near('1cap', 'H', 'actualBoundingBoxAscent'), near('1rch', '0', 'width')], [true, true, true, true], 'font units');
+        check([grown('2vw'), grown('1dvh'), grown('1lh'), grown('1cqw')], [['2vw', 0], ['1dvh', 0], ['1lh', 0], ['1cqw', 0]], 'viewport units');
         text.letterSpacing = '1em'; text.font = '40px sans-serif'; const wide = text.measureText('abc').width; text.letterSpacing = '0px';
         check(Math.round(wide - text.measureText('abc').width), 120, 'em follows the font');
         window.result = 'ok';
         } catch (error) { window.result = String(error); }
+        </script></body>"#,
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn canvas_text_strokes_join_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const ink = await run('ink');
+        // Chrome 156 gives miter 4495, round 4392 and bevel 4264, and a miter limit of 1 bevels.
+        const want = { miter10: 4495, round10: 4392, bevel10: 4264, miter1: 4264 };
+        for (const [key, value] of Object.entries(want))
+          if (Math.abs(ink[key] - value) > value * 0.03) fail(key + ': ' + JSON.stringify(ink));
+        if (!(ink.miter10 > ink.round10 && ink.round10 > ink.bevel10 && ink.miter1 === ink.bevel10)) fail(JSON.stringify(ink));
+        "#,
+    &[(
+      "page.html",
+      r#"<body><script>
+        window.ink = {};
+        for (const [join, limit] of [['miter', 10], ['miter', 1], ['round', 10], ['bevel', 10]]) {
+          const context = Object.assign(document.createElement('canvas'), { width: 200, height: 200 }).getContext('2d');
+          Object.assign(context, { font: '700 100px Helvetica', lineWidth: 16, lineJoin: join, miterLimit: limit });
+          context.strokeText('V', 50, 140);
+          const data = context.getImageData(0, 0, 200, 200).data;
+          let sum = 0;
+          for (let index = 3; index < data.length; index += 4) sum += data[index];
+          window.ink[join + limit] = Math.round(sum / 255);
+        }
         </script></body>"#,
     )],
   );

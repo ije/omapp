@@ -260,31 +260,28 @@ class CanvasRenderingContext2D extends CanvasPath {
     this._texts.push(alone(text));
     this._op(code, text.length, x, y, maxWidth);
   }
-  // `start` and `end` follow `direction`. With `inherit`, the first text after a change reads the direction of the
-  // canvas element.
+  // `start` and `end` follow `direction`, which also orders bidirectional text. With `inherit`, the first text after
+  // a change reads the direction of the canvas element.
   _side() {
     const state = this._state;
     if (state.side) return state.side;
+    const rtl =
+      (state.direction === 'inherit' && this.canvas.isConnected
+        ? getComputedStyle(this.canvas).direction
+        : state.direction) === 'rtl';
     let side = state.textAlign;
-    if (side === 'start' || side === 'end') {
-      const direction =
-        state.direction === 'inherit' && this.canvas.isConnected
-          ? getComputedStyle(this.canvas).direction
-          : state.direction;
-      side = (side === 'end') === (direction === 'rtl') ? 'left' : 'right';
-    }
-    this._texts.push(side);
-    this._op(7, side.length);
+    if (side === 'start' || side === 'end') side = (side === 'end') === rtl ? 'left' : 'right';
+    const value = rtl ? side + ' rtl' : side;
+    this._texts.push(value);
+    this._op(7, value.length);
+    state.rtl = rtl;
     return (state.side = side);
   }
   // The font that Rust gets also has `fontStretch`, the `fontVariantCaps` that the font text cannot hold and `nokern`
   // for `fontKerning: none` as words before the size. `textRendering` is kept only, as in page text.
   _font() {
     const state = this._state,
-      { fontKerning, fontStretch, fontVariantCaps } = state,
-      font = `${fontKerning === 'none' ? 'nokern ' : ''}${fontStretch === 'normal' ? '' : fontStretch + ' '}${
-        fontVariantCaps === 'normal' || fontVariantCaps === 'small-caps' ? '' : fontVariantCaps + ' '
-      }${state.font}`;
+      font = usedFont(state);
     if (font !== state.usedFont) {
       state.usedFont = font;
       this._texts.push(font);
@@ -294,17 +291,19 @@ class CanvasRenderingContext2D extends CanvasPath {
       ['letterSpacing', 38],
       ['wordSpacing', 39]
     ])
-      if (state[name].endsWith('em')) this._op(spaced, spacing(this, name));
+      if (/(em|ex|ch|cap|ic)$/.test(state[name])) this._op(spaced, spacing(this, name));
   }
   measureText(text) {
     const state = this._state,
+      side = this._side(),
       [width, left, right, top, bottom, ascent, descent, emAscent, emDescent] = call(
         'dom.measureText',
         this.canvas._id,
         String(text),
         state.usedFont,
         spacing(this, 'letterSpacing'),
-        spacing(this, 'wordSpacing')
+        spacing(this, 'wordSpacing'),
+        state.rtl
       );
     const base =
         {
@@ -314,7 +313,7 @@ class CanvasRenderingContext2D extends CanvasPath {
           bottom: -emDescent,
           ideographic: -descent
         }[state.textBaseline] ?? 0,
-      anchor = width * ({ center: 0.5, right: 1 }[this._side()] ?? 0);
+      anchor = width * ({ center: 0.5, right: 1 }[side] ?? 0);
     return Object.assign(Object.create(TextMetrics.prototype), {
       width,
       actualBoundingBoxLeft: left === right ? anchor : anchor - left,
@@ -795,10 +794,20 @@ for (const [name, code, valid] of [
       }
     }
   });
-const spacingUnits = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
-// As in Chrome, `em` and `rem` are the font size of the context.
+const usedFont = ({ fontKerning, fontStretch, fontVariantCaps, font }) =>
+  `${fontKerning === 'none' ? 'nokern ' : ''}${fontStretch === 'normal' ? '' : fontStretch + ' '}${
+    fontVariantCaps === 'normal' || fontVariantCaps === 'small-caps' ? '' : fontVariantCaps + ' '
+  }${font}`;
+// As in Chrome 156, viewport, container and line-height units are 0.
+const spacingUnits = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, lh: 0, rlh: 0 };
+// A glyph and the `measureText()` value that gives each of these units: the top of `x` or `H`, or the width.
+const glyphUnits = { ex: ['x', 3], rex: ['x', 3], cap: ['H', 3], ch: ['0', 0], rch: ['0', 0], ic: ['\u6c34', 0] };
+// As in Chrome, the font units, `em` and `rem` are of the font of the context.
 const spacing = (context, name) => {
   const [, number, unit] = /^(.*?)([a-z]+)$/.exec(context._state[name]);
+  const glyph = glyphUnits[unit];
+  if (glyph) return number * call('dom.measureText', context.canvas._id, glyph[0], usedFont(context._state), 0, 0)[glyph[1]];
+  if (/^([sld]?v|cq)/.test(unit)) return 0;
   return number * (spacingUnits[unit] ?? +/(\d*\.?\d+)px/.exec(context._state.font)[1]);
 };
 for (const [name, code] of [
@@ -812,7 +821,10 @@ for (const [name, code] of [
       return this._state[name];
     },
     set(value) {
-      const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|em|rem|pt|pc|in|cm|mm|q)$/i.exec(String(value));
+      const match =
+        /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|r?em|pt|pc|in|cm|mm|q|r?ex|r?ch|cap|ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))$/i.exec(
+          String(value)
+        );
       if (!match) return;
       this._state[name] = `${+match[1]}${match[2].toLowerCase()}`;
       this._op(code, spacing(this, name));

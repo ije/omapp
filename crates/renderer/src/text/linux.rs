@@ -212,11 +212,18 @@ impl Shelf {
       false => &[Source::Bitmap(StrikeWith::ExactSize), Source::Outline],
     };
     let shift = f32::from(glyph.subpixel) / f32::from(crate::SUBPIXEL_STEPS);
-    // Bitmaps have no outline to stroke. Strokes join with miters up to 4 times the width, like Skia.
+    // Bitmaps have no outline to stroke.
     let stroked = glyph.stroke > 0.;
     let mut render = Render::new(if stroked { &[Source::Outline] } else { sources });
     if stroked {
-      render.style(swash::zeno::Stroke::new(glyph.stroke * glyph.scale));
+      use swash::zeno::Join as Joint;
+      let mut stroke = swash::zeno::Stroke::new(glyph.stroke * glyph.scale);
+      match glyph.join {
+        super::Join::Miter(limit) => stroke.join(Joint::Miter).miter_limit(limit),
+        super::Join::Round => stroke.join(Joint::Round),
+        super::Join::Bevel => stroke.join(Joint::Bevel),
+      };
+      render.style(stroke);
     }
     render
       .format(Format::Alpha)

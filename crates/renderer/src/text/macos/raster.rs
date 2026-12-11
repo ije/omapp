@@ -61,14 +61,14 @@ impl TextSystem {
       ((left + width) * s).ceil() as i32,
       ((top + height) * s).ceil() as i32,
     );
-    // A miter join reaches twice the stroke width past the outline at most. `drawn` holds half the synthetic
-    // bold, and sharp corners can reach half more.
+    // A join reaches at most its reach in stroke widths past the outline. `drawn` holds half the synthetic bold, and
+    // sharp corners can reach half more.
     let bold = if face.bold {
       embolden(glyph.size.0, s) / 2.
     } else {
       0.
     };
-    let reach = ((glyph.stroke * 2. + bold) * s).ceil() as i32;
+    let reach = ((glyph.stroke * glyph.join.reach() + bold) * s).ceil() as i32;
     Ok(Rect::new(min, size(max.x - min.x, max.y - min.y)).outset(1 + reach))
   }
 
@@ -144,9 +144,14 @@ impl TextSystem {
     } else {
       0.
     };
-    // Like Skia, whose stroked text has miter joins up to 4 times the width.
     CGContext::set_line_width(cx, (glyph.stroke + bold) as CGFloat);
-    CGContext::set_miter_limit(cx, 4.);
+    let (join, limit) = match glyph.join {
+      Join::Miter(limit) => (CGLineJoin::Miter, limit),
+      Join::Round => (CGLineJoin::Round, 4.),
+      Join::Bevel => (CGLineJoin::Bevel, 4.),
+    };
+    CGContext::set_line_join(cx, join);
+    CGContext::set_miter_limit(cx, limit as CGFloat);
     CGContext::set_gray_stroke_color(cx, 0., 1.);
     if glyph.stroke > 0. {
       CGContext::set_text_drawing_mode(cx, CGTextDrawingMode::Stroke);
@@ -291,6 +296,7 @@ mod tests {
         emoji: false,
         dilation,
         stroke,
+        join: crate::text::Join::TEXT,
       };
       let (_, pixels) = text
         .rasterize(&raster, text.raster_bounds(&raster).unwrap())

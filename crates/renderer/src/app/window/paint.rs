@@ -788,6 +788,7 @@ impl Window {
         0
       },
       stroke: stroke.0,
+      join: crate::text::Join::TEXT,
     };
     let text = &self.text_system;
     let Some((tile, shown)) = self

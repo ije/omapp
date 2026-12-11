@@ -931,6 +931,7 @@ mod tests {
       emoji: false,
       dilation: 0,
       stroke: 0.,
+      join: crate::text::Join::TEXT,
     })
   }
 

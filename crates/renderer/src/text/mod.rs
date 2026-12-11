@@ -161,13 +161,40 @@ pub struct GlyphRaster {
   pub dilation: u8,
   /// The width of a line along the outline, in CSS pixels, for `-webkit-text-stroke` and `strokeText()`. 0 fills.
   pub stroke: f32,
+  pub join: Join,
+}
+
+/// How the stroke of a glyph joins its segments. A miter is cut at its limit, in stroke widths.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Join {
+  Miter(f32),
+  Round,
+  Bevel,
+}
+
+impl Join {
+  /// The joins of `-webkit-text-stroke`, as in Skia.
+  pub const TEXT: Self = Self::Miter(4.);
+
+  /// How far the stroke reaches past the outline, in stroke widths.
+  pub fn reach(self) -> f32 {
+    match self {
+      Self::Miter(limit) => limit.max(1.) / 2.,
+      _ => 0.5,
+    }
+  }
 }
 
 impl Eq for GlyphRaster {}
 
 impl Hash for GlyphRaster {
   fn hash<H: Hasher>(&self, state: &mut H) {
-    let bits = [self.size.0, self.scale, self.stroke].map(f32::to_bits);
+    let join = match self.join {
+      Join::Miter(limit) => limit,
+      Join::Round => -1.,
+      Join::Bevel => -2.,
+    };
+    let bits = [self.size.0, self.scale, self.stroke, join].map(f32::to_bits);
     (
       self.font,
       self.glyph,

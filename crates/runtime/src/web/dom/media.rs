@@ -539,6 +539,7 @@ pub(super) fn measure_text(args: &Value, state: &mut PageState) -> Result<Value>
       args[3].as_f64().unwrap_or(0.) as f32,
       args[4].as_f64().unwrap_or(0.) as f32,
     ],
+    args[5] == true,
   );
   let [left, right, top, bottom] = crate::render::raster::canvas::text::ink(system, &line);
   Ok(json!([

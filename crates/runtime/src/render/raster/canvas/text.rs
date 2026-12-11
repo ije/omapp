@@ -72,6 +72,7 @@ pub fn line(
   font: &str,
   text: &str,
   [letter, word]: [f32; 2],
+  rtl: bool,
 ) -> (Rc<renderer::Line>, [f32; 4]) {
   let text = text.replace(['\n', '\r', '\t'], " ");
   let (size, family) = font.split_once("px").unwrap_or(("10", "sans-serif"));
@@ -135,7 +136,7 @@ pub fn line(
     nowrap: false,
     preserve: true,
     hyphenation: None,
-    rtl: false,
+    rtl,
     plaintext: false,
     embedding: None,
     clear: 0,

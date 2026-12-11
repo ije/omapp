@@ -18,6 +18,7 @@ impl Fonts {
     subpixel: u8,
     emoji: bool,
     stroke: f32,
+    join: crate::text::Join,
   ) -> Option<(Point<i32>, Size<i32>, Vec<u8>)> {
     let raster = GlyphRaster {
       font,
@@ -28,6 +29,7 @@ impl Fonts {
       emoji,
       dilation: 0,
       stroke,
+      join,
     };
     let (shown, size, bytes) = self.raster(&raster, i32::MAX).ok()??;
     Some((shown.origin, size, bytes))
@@ -97,6 +99,7 @@ mod tests {
         emoji: false,
         dilation,
         stroke: 0.,
+        join: crate::text::Join::TEXT,
       };
       let (_, size, bytes) = text.raster(&raster, 512).unwrap().unwrap();
       bytes
@@ -124,6 +127,7 @@ mod tests {
       emoji: false,
       dilation: 0,
       stroke: 0.,
+      join: crate::text::Join::TEXT,
     };
     let full = text.backend.raster_bounds(&raster).unwrap();
     assert!(full.size.width > 16384, "{full:?}");
@@ -145,7 +149,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     assert!(
       text
-        .glyph_pixels(font, glyph, px(16.), 2., 0, false, 1e5)
+        .glyph_pixels(
+          font,
+          glyph,
+          px(16.),
+          2.,
+          0,
+          false,
+          1e5,
+          crate::text::Join::TEXT
+        )
         .is_none()
     );
     let small = GlyphRaster {

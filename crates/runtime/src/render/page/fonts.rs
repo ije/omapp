@@ -473,9 +473,16 @@ mod tests {
     assert!(!state.fonts.files.contains_key("cyrillic.woff2"));
     assert!(!state.fonts.aliases.contains_key("Ranked"));
     let width = |state: &PageState, font: &str, text: &str| {
-      crate::render::raster::canvas::text::line(&system, &state.fonts.aliases, font, text, [0.; 2])
-        .0
-        .width
+      crate::render::raster::canvas::text::line(
+        &system,
+        &state.fonts.aliases,
+        font,
+        text,
+        [0.; 2],
+        false,
+      )
+      .0
+      .width
     };
     for family in ["Fallback", "Brand", "Ranked"] {
       assert_eq!(
@@ -539,7 +546,8 @@ mod tests {
           &state.fonts.aliases,
           &font,
           "AB",
-          [0.; 2]
+          [0.; 2],
+          false
         )
         .0
         .width,

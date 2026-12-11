@@ -8,7 +8,7 @@ use shape::Words;
 use crate::{
   Color, Pixels, Rect, Size, point, px, size,
   text::{
-    FaceMetrics, Features, Font, FontId, FontStyle, Glyph, GlyphId, GlyphRaster, Line,
+    FaceMetrics, Features, Font, FontId, FontStyle, Glyph, GlyphId, GlyphRaster, Join, Line,
     SUBPIXEL_STEPS, SharedString, Span, best,
     intercept::{Segment, intercept},
   },
@@ -19,7 +19,7 @@ use objc2_core_foundation::{
   CFRetained, CFString, CFType, CFURL, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
-  CGBitmapContextCreate, CGColorSpace, CGContext, CGPathDrawingMode, CGPathElement,
+  CGBitmapContextCreate, CGColorSpace, CGContext, CGLineJoin, CGPathDrawingMode, CGPathElement,
   CGPathElementType, CGTextDrawingMode,
 };
 use objc2_core_text::{
@@ -1129,6 +1129,7 @@ mod tests {
       emoji: false,
       dilation: 0,
       stroke: 0.,
+      join: crate::text::Join::TEXT,
     };
     let bounds = |font| text.raster_bounds(&raster(font, 48., 2.)).unwrap();
     let [plain, bold_box, slanted_box] = [regular, bold, slanted].map(bounds);

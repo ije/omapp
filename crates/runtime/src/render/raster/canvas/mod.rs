@@ -28,6 +28,8 @@ struct State {
   spacing: [f32; 2],
   font: Rc<str>,
   align: f32,
+  // `direction: rtl` orders bidirectional text.
+  rtl: bool,
   baseline: u8,
   clip: Option<Rc<skia::Mask>>,
   shadow: (skia::Color, f32, [f32; 2]),
@@ -260,7 +262,7 @@ pub struct Canvas {
   gradients: rustc_hash::FxHashMap<Box<str>, skia::Shader<'static>>,
 }
 
-type GlyphKey = (u32, u16, [u32; 3], u8, bool);
+type GlyphKey = (u32, u16, [u32; 4], u8, bool);
 
 type Glyph = (renderer::Point<i32>, renderer::Size<i32>, Vec<u8>);
 
@@ -361,6 +363,7 @@ impl Canvas {
         spacing: [0.; 2],
         font: "10px sans-serif".into(),
         align: 0.,
+        rtl: false,
         baseline: 0,
         clip: None,
         shadow: (skia::Color::TRANSPARENT, 0., [0.; 2]),
@@ -608,7 +611,9 @@ impl Canvas {
         }
         6 => state.font = string(a[0]).into(),
         7 => {
-          state.align = match string(a[0]) {
+          let value = string(a[0]);
+          state.rtl = value.ends_with(" rtl");
+          state.align = match value.trim_end_matches(" rtl") {
             "center" => 0.5,
             "right" => 1.,
             _ => 0.,
@@ -749,8 +754,14 @@ impl Canvas {
           else {
             skip!()
           };
-          let (line, [ascent, descent, em_ascent, em_descent]) =
-            line(system, aliases, &state.font, value, state.spacing);
+          let (line, [ascent, descent, em_ascent, em_descent]) = line(
+            system,
+            aliases,
+            &state.font,
+            value,
+            state.spacing,
+            state.rtl,
+          );
           // As in Chrome, empty text draws nothing, while text outside the canvas still composites.
           if line.glyphs.is_empty() {
             skip!()
@@ -845,16 +856,21 @@ impl Canvas {
             {
               continue;
             }
+            let (join, kind) = match state.join {
+              skia::LineJoin::Round => (renderer::Join::Round, -1.),
+              skia::LineJoin::Bevel => (renderer::Join::Bevel, -2.),
+              _ => (renderer::Join::Miter(state.miter), state.miter),
+            };
             let key = (
               glyph.font,
               glyph.id,
-              [f32::from(glyph.size), raster, stroke].map(f32::to_bits),
+              [f32::from(glyph.size), raster, stroke, kind].map(f32::to_bits),
               ((x - x.floor()) * variants) as u8,
               glyph.emoji,
             );
             if !self.glyphs.contains_key(&key) {
               let pixels = system.glyph_pixels(
-                glyph.font, glyph.id, glyph.size, raster, key.3, key.4, stroke,
+                glyph.font, glyph.id, glyph.size, raster, key.3, key.4, stroke, join,
               );
               self.glyph_bytes += pixels.as_ref().map_or(0, |pixels| pixels.2.len()) + 64;
               self.glyphs.insert(key, pixels);
