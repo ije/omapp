@@ -154,21 +154,32 @@ const labeled = list => {
     control = label && labelControl(label);
   return control && !list.includes(control) ? [...list, control] : list;
 };
-// `between` runs after the pointer events, before the mouse events.
-const hover = (target, data, between) => {
-  if (target === hovered) return;
-  const previous = hovered,
-    from = previous ? path(previous) : [],
+// `between` runs after the pointer events, before the mouse events. As in Chrome, a drag ends the pointer hover but
+// keeps the mouse one, so `pointerOnly` with no target only fires the pointer boundary events.
+let pointerOut = false;
+const hover = (target, data, between, pointerOnly = false) => {
+  const pointerFrom = pointerOut ? null : hovered;
+  if (target === hovered && pointerFrom === target) return;
+  const mouseFrom = hovered,
     to = target ? path(target) : [];
-  hovered = target;
-  call(
-    'dom.hover',
-    labeled(to).map(node => node._id)
-  );
+  pointerOut = pointerOnly;
+  if (!pointerOnly) {
+    hovered = target;
+    call(
+      'dom.hover',
+      labeled(to).map(node => node._id)
+    );
+  }
   for (const [kind, Type] of [
     ['pointer', PointerEvent],
     ['mouse', MouseEvent]
   ]) {
+    const previous = kind === 'pointer' ? pointerFrom : mouseFrom,
+      from = previous ? path(previous) : [];
+    if (previous === target || (pointerOnly && kind === 'mouse')) {
+      if (kind === 'pointer') between?.();
+      continue;
+    }
     const fire = (node, type, ancestors, relatedTarget, bubbles) => {
       const event = trusted(
         new Type(kind + type, {
@@ -225,7 +236,7 @@ const settleCapture = data => {
 let hoverLayout = 0;
 const checkHover = () => {
   hoverCheck = null;
-  if (!last || !hovered || (press && !pointerCapture)) return;
+  if (!last || !hovered || (press && !pointerCapture) || pageDrag?.store) return;
   const data = { clientX: last[0], clientY: last[1], buttons: press ? 1 : 0, pointerType: press?.type },
     capture = pointerCapture,
     hit = capture ?? hitAt(last[0], last[1]);
@@ -414,6 +425,11 @@ const nativeEvent = (name, ids, data) => {
     return true;
   }
   if (name === 'keydown' || name === 'keyup') {
+    // As in Chrome, the page gets no keys during a drag, and Escape cancels it.
+    if (pageDrag?.store) {
+      if (name === 'keydown' && (nativeKeys[data.nativeKey] ?? data.key) === 'Escape' && !pageDrag.ended) endPageDrag(...(last ?? [0, 0]), true, true);
+      return true;
+    }
     if (name === 'keydown' && !hadKey && !data.metaKey && !data.ctrlKey && !data.altKey) {
       hadKey = true;
       if (active && !ring)
@@ -1048,9 +1064,9 @@ const nativeEvent = (name, ids, data) => {
     pageDrag &&
     moved &&
     data.buttons & 1 &&
-    (Math.abs(data.clientX - pageDrag.x) >= 4 || Math.abs(data.clientY - pageDrag.y) >= 4)
+    Math.max(Math.abs(data.clientX - pageDrag.x), Math.abs(data.clientY - pageDrag.y)) * devicePixelRatio >= 4
   )
-    startPageDrag(data, init);
+    startPageDrag(target, init);
   if (ended || name === 'pointerdown') pageDrag = null;
   // Like Chrome, every press sets the place where Tab starts.
   if (name === 'pointerdown') navStart = [target.nodeType === 1 ? target : target.parentElement];

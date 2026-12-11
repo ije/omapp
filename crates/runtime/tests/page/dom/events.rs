@@ -487,31 +487,51 @@ fn pointer_hover_tracks_boundary_events_and_interaction_states() {
     "#, "test").unwrap();
 }
 
+// The expected logs come from Chrome 156 (Electron 45) with a real drag through the DevTools protocol, with the same
+// page. Chrome fires `drag` at most every 50 ms or so, while omapp fires it on each move.
 #[test]
-fn draggable_elements_drag_inside_the_page() {
+fn draggable_elements_links_and_images_drag_inside_the_page_like_chrome() {
   let (host, engine) = css_page(
-    "<html><body><div id='source' draggable='true'>drag</div><div id='zone'></div><a id='link' href='https://example.com/'>link</a></body></html>",
+    "<html><body><div id=src draggable=true></div><div id=accept></div><div id=reject></div>\
+     <a id=link href='https://example.com/'>link text</a><img id=img src='data:image/png;base64,iVBORw0KGgo='>\
+     <div id=parent draggable=true><span id=child draggable=false></span></div><p id=text>select me</p></body></html>",
   );
-  engine.eval(r#"
-        const [source, zone, link] = ['#source', '#zone', '#link'].map(s => document.querySelector(s));
-        const log = [];
-        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dragstart', 'drag', 'dragenter', 'dragleave', 'dragover', 'drop', 'dragend'])
-          document.addEventListener(type, event => {
-            log.push(type + ':' + event.target.id + (event.dataTransfer ? ':' + event.dataTransfer.getData('text/plain') + ':' + event.dataTransfer.dropEffect : ''));
-          }, true);
-        source.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', 'moved'));
-        zone.addEventListener('dragover', event => event.preventDefault());
-        zone.addEventListener('drop', event => event.preventDefault());
-        globalThis.ids = [source._id, zone._id, link._id];
-        globalThis.check = (expected, label) => { const actual = log.splice(0).join(); if (actual !== expected) throw Error(label + ': ' + actual); };
-    "#, "test").unwrap();
-  let ids: Vec<usize> =
-    serde_json::from_str(&engine.eval("JSON.stringify(ids)", "test").unwrap()).unwrap();
-  for (id, bounds) in ids.into_iter().zip([
-    [0., 0., 100., 50.],
-    [0., 50., 100., 50.],
-    [0., 100., 100., 20.],
-  ]) {
+  let ids: Vec<usize> = serde_json::from_str(
+    &engine
+      .eval(
+        r#"
+        const $ = id => document.getElementById(id), log = [];
+        const types = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave',
+          'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'click', 'keydown',
+          'dragstart', 'drag', 'dragenter', 'dragleave', 'dragover', 'drop', 'dragend'];
+        for (const type of types) document.addEventListener(type, e => {
+          let s = type + ':' + (e.target.id || e.target.nodeName);
+          if (e.dataTransfer) s += ':' + [...e.dataTransfer.types].join('+') + ':' + e.dataTransfer.effectAllowed + ':' + e.dataTransfer.dropEffect;
+          if (type === 'drop') s += ':' + e.dataTransfer.getData('text/plain');
+          log.push(s);
+        }, true);
+        for (const type of ['dragenter', 'dragover', 'drop']) $('accept').addEventListener(type, e => e.preventDefault());
+        $('src').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'moved'));
+        $('parent').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'parent'));
+        globalThis.take = () => { const out = []; for (const s of log.splice(0)) if (out.at(-1) !== s) out.push(s); return out.join(' '); };
+        JSON.stringify(['src', 'accept', 'reject', 'link', 'img', 'parent', 'child', 'text'].map(id => $(id)._id))
+        "#,
+        "test",
+      )
+      .unwrap(),
+  )
+  .unwrap();
+  let bounds = [
+    [0., 0., 100., 40.],
+    [0., 50., 100., 40.],
+    [0., 100., 100., 40.],
+    [0., 150., 100., 20.],
+    [0., 180., 40., 40.],
+    [200., 0., 100., 40.],
+    [200., 0., 50., 40.],
+    [200., 100., 100., 20.],
+  ];
+  for (id, bounds) in ids.into_iter().zip(bounds) {
     let store = host.borrow().store.clone();
     store
       .borrow_mut()
@@ -520,25 +540,80 @@ fn draggable_elements_drag_inside_the_page() {
       .mirror
       .insert(id, bounds);
   }
-  engine.eval(r#"
-        const send = (type, x, y, buttons) => __omappDispatch(type, [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y, button:0, buttons});
-        send('pointerdown', 10, 10, 1);
-        send('pointermove', 12, 12, 1);
-        check('pointerdown:source,mousedown:source,pointermove:source', 'under the threshold');
-        send('pointermove', 10, 30, 1);
-        check('pointermove:source,dragstart:source::none,pointercancel:source,drag:source::none,dragenter:source::copy,dragover:source::copy', 'start');
-        send('pointermove', 10, 60, 1);
-        check('drag:source::none,dragenter:zone::copy,dragleave:source::none,dragover:zone::copy', 'enter the zone');
-        send('pointerup', 10, 60, 0);
-        check('drop:zone:moved:copy,dragend:source::copy', 'drop');
-        send('pointermove', 10, 61, 0);
-        log.length = 0;
-        send('pointerdown', 10, 110, 1);
-        link.addEventListener('dragstart', event => { log.push(event.dataTransfer.getData('text/uri-list')); event.preventDefault(); }, { once: true });
-        send('pointermove', 10, 90, 1);
-        send('pointerup', 10, 90, 0);
-        check('pointerdown:link,mousedown:link,pointermove:zone,dragstart:link:https://example.com/:none,https://example.com/,pointerup:zone,mouseup:zone', 'canceled dragstart');
-    "#, "test").unwrap();
+  let result = engine
+    .eval(
+      r#"
+      const send = (type, x, y, buttons) => __omappDispatch(type, [], {pointerId:1, pointerType:'mouse', clientX:x, clientY:y, button:0, buttons});
+      const run = ([x, y], moves, end = 'drop') => {
+        send('pointermove', 450, 380, 0); take();
+        send('pointermove', x, y, 0); take();
+        const out = [];
+        send('pointerdown', x, y, 1); out.push('press ' + take());
+        send('pointermove', x + 3, y, 1); out.push('3px ' + take());
+        send('pointermove', x + 4, y, 1); out.push('4px ' + take());
+        for (const [mx, my] of moves) { send('pointermove', mx, my, 1); out.push('move ' + take()); }
+        const [ex, ey] = moves.at(-1);
+        if (end === 'escape') { __omappDispatch('keydown', [], { key: 'Escape', code: 'Escape' }); out.push('escape ' + take()); }
+        send('pointerup', ex, ey, 0); out.push('release ' + take());
+        send('pointermove', ex + 1, ey, 0); out.push('after ' + take());
+        return out.join(' | ');
+      };
+      const A = [60, 70], R = [60, 120];
+      const start = (source, under, types = '') => `press pointerdown:${under} mousedown:${under} | 3px pointermove:${under} mousemove:${under} | 4px pointermove:${under} mousemove:${under} dragstart:${source}:${types}:uninitialized:none pointercancel:${under} pointerout:${under} pointerleave:${under}${under === source ? '' : ' pointerleave:' + source} pointerleave:BODY pointerleave:HTML pointerleave:#document`;
+      const after = (source, target, under = source) => `after pointerover:${target} pointerenter:#document pointerenter:HTML pointerenter:BODY pointerenter:${target} mouseout:${under} mouseleave:${under}${under === source ? '' : ' mouseleave:' + source} mouseover:${target} mouseenter:${target} pointermove:${target} mousemove:${target}`;
+      const d = (type, target, types, effect) => `${type}:${target}:${types}:${type === 'drag' || type === 'dragend' ? 'uninitialized' : 'all'}:${effect}`;
+      const expected = {
+        accept: [start('src', 'src'), `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'src', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragover', 'src', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'accept', 'text/plain', 'copy')} ${d('dragleave', 'src', 'text/plain', 'none')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragover', 'accept', 'text/plain', 'copy')}`,
+          `release ${d('drag', 'src', 'text/plain', 'none')} ${d('dragover', 'accept', 'text/plain', 'copy')} ${d('drop', 'accept', 'text/plain', 'copy')}:moved ${d('dragend', 'src', 'text/plain', 'copy')}`,
+          after('src', 'accept')],
+        reject: [start('src', 'src'), `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'src', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'reject', 'text/plain', 'copy')} ${d('dragleave', 'src', 'text/plain', 'none')}`,
+          `release ${d('drag', 'src', 'text/plain', 'none')} ${d('dragover', 'reject', 'text/plain', 'copy')} ${d('dragleave', 'reject', 'text/plain', 'none')} ${d('dragend', 'src', 'text/plain', 'none')}`,
+          after('src', 'reject')],
+        escape: [start('src', 'src'), `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'src', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'accept', 'text/plain', 'copy')} ${d('dragleave', 'src', 'text/plain', 'none')}`,
+          `escape ${d('dragend', 'src', 'text/plain', 'none')}`, 'release ', after('src', 'accept')],
+        reenter: [start('src', 'src'), `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'src', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'accept', 'text/plain', 'copy')} ${d('dragleave', 'src', 'text/plain', 'none')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'HTML', 'text/plain', 'copy')} ${d('dragleave', 'accept', 'text/plain', 'none')}`,
+          `move ${d('drag', 'src', 'text/plain', 'none')} ${d('dragenter', 'accept', 'text/plain', 'copy')} ${d('dragleave', 'HTML', 'text/plain', 'none')}`,
+          `release ${d('drag', 'src', 'text/plain', 'none')} ${d('dragover', 'accept', 'text/plain', 'copy')} ${d('drop', 'accept', 'text/plain', 'copy')}:moved ${d('dragend', 'src', 'text/plain', 'copy')}`,
+          after('src', 'accept')],
+        child: [start('parent', 'child'), `move ${d('drag', 'parent', 'text/plain', 'none')} ${d('dragenter', 'child', 'text/plain', 'copy')}`,
+          `move ${d('drag', 'parent', 'text/plain', 'none')} ${d('dragenter', 'accept', 'text/plain', 'copy')} ${d('dragleave', 'child', 'text/plain', 'none')}`,
+          `release ${d('drag', 'parent', 'text/plain', 'none')} ${d('dragover', 'accept', 'text/plain', 'copy')} ${d('drop', 'accept', 'text/plain', 'copy')}:parent ${d('dragend', 'parent', 'text/plain', 'copy')}`,
+          after('parent', 'accept', 'child')],
+        link: [start('link', 'link', 'text/uri-list+text/plain+text/html'), `move ${d('drag', 'link', 'text/uri-list+text/plain+text/html', 'none')} ${d('dragenter', 'link', 'text/uri-list+text/plain+text/html', 'copy')}`,
+          `move ${d('drag', 'link', 'text/uri-list+text/plain+text/html', 'none')} ${d('dragenter', 'accept', 'text/uri-list+text/plain+text/html', 'copy')} ${d('dragleave', 'link', 'text/uri-list+text/plain+text/html', 'none')}`,
+          `release ${d('drag', 'link', 'text/uri-list+text/plain+text/html', 'none')} ${d('dragover', 'accept', 'text/uri-list+text/plain+text/html', 'copy')} ${d('drop', 'accept', 'text/uri-list+text/plain+text/html', 'copy')}:https://example.com/ ${d('dragend', 'link', 'text/uri-list+text/plain+text/html', 'copy')}`,
+          after('link', 'accept')],
+        img: [start('img', 'img', 'text/uri-list+text/html'), `move ${d('drag', 'img', 'text/uri-list+text/html', 'none')} ${d('dragenter', 'img', 'text/uri-list+text/html', 'copy')}`,
+          `move ${d('drag', 'img', 'text/uri-list+text/html', 'none')} ${d('dragenter', 'accept', 'text/uri-list+text/html', 'copy')} ${d('dragleave', 'img', 'text/uri-list+text/html', 'none')}`,
+          `release ${d('drag', 'img', 'text/uri-list+text/html', 'none')} ${d('dragover', 'accept', 'text/uri-list+text/html', 'copy')} ${d('drop', 'accept', 'text/uri-list+text/html', 'copy')}: ${d('dragend', 'img', 'text/uri-list+text/html', 'copy')}`,
+          after('img', 'accept')],
+        text: ['press pointerdown:text mousedown:text', '3px pointermove:text mousemove:text', '4px pointermove:text mousemove:text', 'move pointermove:text mousemove:text',
+          'move pointerout:text pointerleave:text pointerover:accept pointerenter:accept mouseout:text mouseleave:text mouseover:accept mouseenter:accept pointermove:accept mousemove:accept',
+          'release pointerup:accept mouseup:accept click:BODY', 'after pointermove:accept mousemove:accept'],
+      };
+      const actual = {
+        accept: run([30, 20], [[40, 30], [40, 30], A, [61, 70]]),
+        reject: run([30, 20], [[40, 30], R]),
+        escape: run([30, 20], [[40, 30], A], 'escape'),
+        reenter: run([30, 20], [[40, 30], A, [450, 380], A]),
+        child: run([210, 20], [[220, 30], A]),
+        link: run([30, 160], [[40, 165], A]),
+        img: run([20, 200], [[30, 205], A]),
+        text: run([260, 110], [[270, 112], A]),
+      };
+      Object.entries(expected).map(([name, parts]) => actual[name] === parts.join(' | ') ? '' : name + ':\n' + actual[name] + '\n' + parts.join(' | ')).join('')
+      "#,
+      "test",
+    )
+    .unwrap();
+  assert_eq!(result, "");
 }
 
 #[test]
