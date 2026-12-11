@@ -317,8 +317,23 @@ impl Desktop {
           native.insert(name.into(), json!({"count": count, "bytes": bytes}));
         }
       }
+      // The pixels of canvases and of the canvas images that the window did not take yet.
+      let view = view.data.upgrade();
+      if let Some(view) = &view
+        && let Ok(store) = view.store.try_borrow()
+        && let Some(state) = store.page_state(view.id)
+      {
+        let canvases = &state.media.canvases;
+        let bytes = (canvases.values())
+          .map(|canvas| canvas.pixels.data().len() + canvas.image.bytes().len())
+          .sum::<usize>();
+        native.insert(
+          "canvas pixels".into(),
+          json!({"count": canvases.len(), "bytes": bytes}),
+        );
+      }
       window["native"] = native.into();
-      if let (Some(view), Some(maps)) = (view.data.upgrade(), window["maps"].as_object_mut()) {
+      if let (Some(view), Some(maps)) = (view, window["maps"].as_object_mut()) {
         view.sizes(maps);
       }
     }

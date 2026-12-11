@@ -181,6 +181,16 @@ impl ViewState {
     if dom.media.take_redecoded() {
       window.repaint();
     }
+    let mut settling = false;
+    for canvas in dom.media.canvases.values_mut() {
+      settling |= canvas.settle(window);
+    }
+    let now = std::time::Instant::now();
+    if settling && dom.media.settle.as_ref().is_none_or(|(due, _)| *due <= now) {
+      let wait = std::time::Duration::from_millis(500);
+      let timer = window.timer(wait, |window, _| window.refresh());
+      dom.media.settle = Some((now + wait, timer));
+    }
     // The pixels of `<img>` files go once the window uploaded them: a later draw without the tile decodes again.
     if !dom.media.fresh.is_empty() {
       let media = &mut dom.media;

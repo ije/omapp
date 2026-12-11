@@ -688,6 +688,37 @@ fn canvas_text_follows_direction_and_spacing_units_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn canvas_images_drop_their_pixels_and_draw_again_after_their_tile_goes() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        // [red, green, blue] at one CSS pixel.
+        const at = async (x, y) => { const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap(); return [bytes[2], bytes[1], bytes[0]].join(); };
+        const red = '255,0,0', green = '0,128,0';
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        await appears(() => at(50, 50), value => value === red, 'the canvas');
+        // The image drops its pixels in the timer frame, so a later draw changes only its part of the tile.
+        await wait(700); await win.webContents.capturePage(); await wait(100);
+        await run(`document.querySelector('canvas').getContext('2d').fillRect(0, 0, 10, 10)`);
+        await appears(async () => [await at(5, 5), await at(50, 50)].join(' '), value => value === green + ' ' + red, 'the change');
+        // Out of view the tile goes, and back in view the image comes again from the canvas.
+        await wait(700); await win.webContents.capturePage();
+        await run('scrollTo(0, 1500)'); await win.webContents.capturePage(); await wait(1500);
+        await run('scrollTo(0, 0)');
+        await appears(async () => [await at(5, 5), await at(50, 50)].join(' '), value => value === green + ' ' + red, 'the canvas again');
+        "#,
+    &[(
+      "page.html",
+      r#"<body style="margin:0;height:3000px"><canvas width=300 height=100 style="display:block"></canvas><script>
+        const context = document.querySelector('canvas').getContext('2d');
+        context.fillStyle = 'red'; context.fillRect(0, 0, 300, 100); context.fillStyle = 'green';
+        </script></body>"#,
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn images_draw_in_every_frame_and_capture() {
   use base64::Engine;
   let encode = |width, height| {

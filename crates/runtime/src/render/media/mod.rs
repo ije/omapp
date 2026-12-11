@@ -162,6 +162,8 @@ pub struct Media {
   pub(crate) animations: rustc_hash::FxHashMap<usize, Rc<crate::render::raster::image::Animation>>,
   // The last drawing of each drawable element of a canvas, with its device pixels per CSS pixel.
   pub(crate) snapshots: rustc_hash::FxHashMap<usize, (Rc<tiny_skia::Pixmap>, f32)>,
+  // The time and the timer of the next frame that lets canvas images drop their pixels.
+  pub(crate) settle: Option<(std::time::Instant, renderer::Timer)>,
 }
 
 impl Media {

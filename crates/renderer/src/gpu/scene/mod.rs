@@ -1274,6 +1274,7 @@ impl RenderImage {
       dropped: true,
       display_p3: self.display_p3,
       premultiplied: self.premultiplied,
+      stream: self.stream,
       ..Self::new(0, 0, Vec::new())
     }
     .sized(self.width, self.height)

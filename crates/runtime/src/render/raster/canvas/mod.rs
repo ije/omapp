@@ -248,6 +248,8 @@ pub struct Canvas {
   changed: Option<[i32; 4]>,
   // The stream id of the images and the number of the last one.
   stream: [u64; 2],
+  // The number of the last image that the window held.
+  held: u64,
   state: State,
   stack: Vec<State>,
   path: skia::PathBuilder,
@@ -342,6 +344,7 @@ impl Canvas {
       opaque: false,
       changed: Some(ALL),
       stream: [renderer::Stream::new_id(), 0],
+      held: 0,
       state: State {
         transform: [1., 0., 0., 1., 0., 0.],
         fill: Brush::Shader(skia::Shader::SolidColor(skia::Color::BLACK)),
@@ -1182,6 +1185,37 @@ impl Canvas {
       );
       std::mem::replace(&mut self.image, image)
     }))
+  }
+
+  // Runs before each paint. The image keeps its pixels while the canvas draws, so the next one copies only the
+  // change. Once the window held it at two calls, they go, and the image gets them again when its tile goes. True
+  // when the image waits for a second call.
+  pub(crate) fn settle(&mut self, window: &renderer::Window) -> bool {
+    if !self.present || self.stream[1] == 0 {
+      return false;
+    }
+    let held = window.has_image(&self.image);
+    if self.image.is_dropped() {
+      if !held {
+        let size = [self.pixels.width(), self.pixels.height()];
+        self.stream[1] += 1;
+        self.image = render_changed(
+          &self.pixels,
+          Vec::new(),
+          [0, 0, size[0], size[1]],
+          Some(self.stream),
+        );
+      }
+      return false;
+    }
+    if !held {
+      return false;
+    }
+    if std::mem::replace(&mut self.held, self.stream[1]) != self.stream[1] {
+      return true;
+    }
+    self.image = Arc::new(self.image.without_bytes());
+    false
   }
 
   /// Moves the drawing into a new canvas, and leaves this one blank.
