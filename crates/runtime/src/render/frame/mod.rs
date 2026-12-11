@@ -395,6 +395,8 @@ impl ViewState {
     let (mut restore, restore_pseudos, paint) =
       motion::swap(dom, &mut styles, animated, pseudos, &mut lengths);
     let relaid = !restore.is_empty() || !lengths.is_empty();
+    // Animated units are not in the values, so the change pass visits their nodes by this list.
+    (dom.layout.cull.swapped).extend(lengths.iter().map(|(id, _)| *id));
     let frame = [width, height, window.scale_factor(), dom.fonts.loads as f32];
     // The mirror has the places of the last frame, so the view moved by the scroll since then.
     let near = dom.layout.cull.enabled.then(|| {
@@ -827,7 +829,6 @@ impl ViewState {
       dom.layout.cull.fresh = fresh;
       dom.layout.cull.visible = visible;
       dom.layout.measurements = measured.into_inner();
-      let units = !lengths.is_empty();
       motion::restore(
         dom,
         &mut styles,
@@ -836,7 +837,7 @@ impl ViewState {
         lengths,
         relayouts,
       );
-      dom.layout.cull.seen = (!units).then(|| (seen.0, seen.1, styles.clone()));
+      dom.layout.cull.seen = Some((seen.0, seen.1, styles.clone()));
       if taken {
         dom.styles.computed = Some(styles);
       }

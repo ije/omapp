@@ -1031,6 +1031,31 @@ fn font_kerning_none_turns_kerning_off_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn running_font_size_animations_resize_em_boxes_in_each_frame() {
+  run_hidden(
+    r#"
+        await load('grow.html');
+        const seen = new Set(), bad = [];
+        for (let i = 0; i < 12; i++) {
+            await win.webContents.capturePage();
+            const [size, height] = JSON.parse(await run(`JSON.stringify([parseFloat(getComputedStyle(document.getElementById('a')).fontSize), document.getElementById('a').getBoundingClientRect().height])`));
+            seen.add(size);
+            if (Math.abs(height - 2 * size) > 0.01) bad.push(size + ':' + height);
+            await new Promise(done => setTimeout(done, 30));
+        }
+        if (seen.size < 3 || bad.length) fail('frames: ' + [...seen] + ' ' + bad);
+        "#,
+    &[(
+      "grow.html",
+      "<style>body{margin:0;font:12px Helvetica}@keyframes grow{from{font-size:10px}to{font-size:20px}}\
+             div{animation:grow .2s linear infinite alternate}</style>\
+             <div id=a style='height:2em'></div><div>Text <span style='padding:0 1em'>b</span></div>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn text_decorations_take_their_place_and_thickness_like_chrome() {
   let text = run_hidden(
     r#"

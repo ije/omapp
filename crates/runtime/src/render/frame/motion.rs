@@ -569,10 +569,10 @@ pub(super) fn restore(
   dom.styles.animating.clear();
   dom.styles.animating_pseudos.clear();
   let restored = !restore.is_empty() || !restore_pseudos.is_empty() || !lengths.is_empty();
-  // Animated values go back to the cascade values here, and the next frame visits their nodes again.
-  // Animated units are not in the values, so a frame after them visits all nodes.
+  // Animated values and units go back to the cascade ones here, and the next frame visits their nodes again.
   dom.layout.cull.swapped = (restore[..relayouts].iter().map(|(id, _)| *id))
     .chain(restore_pseudos.iter().map(|(id, _)| *id))
+    .chain(lengths.iter().map(|(id, _)| *id))
     .collect();
   let units = !lengths.is_empty();
   // Animated padding and borders change content boxes that resize observers read.
