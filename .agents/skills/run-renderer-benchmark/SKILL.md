@@ -47,11 +47,24 @@ Before a run:
 
 - The first table is the app as a whole: first contentful paint from the process start, memory and CPU of all processes while the app is idle (the goal for omapp is 0 frames and about 0%), memory after the tests, and the CPU and GPU time of all tests. GPU time is only there on Apple silicon.
 - Then one table for each group. `Ratio p50` is omapp divided by Electron, in bold when omapp is more than 10% slower.
+- `M instr` is the instructions of all processes during the test, on macOS. Use it to compare runs on a loaded machine.
 - `frame` is the work on the thread of the page. In omapp it ends after the GPU submit. In Electron, raster and present run in other processes after it, so `frame` is too good for Electron. `CPU %` is of all processes during the test: compare it too.
 - Electron rounds the times of a page to 0.1 ms.
 - `wait` of a cold action is frame pacing: how long the first frame after an idle time takes to start.
 - The CPU is slow after an idle time, so `cold` is several times slower than `warm` in both engines. One busy process on the machine makes `cold` look like `warm`. Compare cold with cold, from runs on a quiet machine.
 - A test with long frames, or an action over 50 ms, is a finding also when its median is good.
+
+## The micro page
+
+`benchmarks/micro` is one page with 6,115 elements (a sidebar, a pane of rows, a table, cards) and a list of cases that each change it in one way. `benchmarks/micro.mjs` runs it in both engines and gives, for each case, the time of style and layout for one change (a change, then a read of `offsetHeight`, with no frame), the work of a frame with one change, and the instructions, cycles and GPU time of all processes for each frame, less those of a frame with no change. It also sends real input (hover, click, typing).
+
+```sh
+node benchmarks/micro.mjs [--runs 3] [--only omapp|electron] [--cases style-inline-1,paint-bg-1] [--stages] [--no-build]
+```
+
+- It runs `omapp run` with devtools, from `packages/omapp-<platform>-<arch>/bin` or `$OMAPP`, so a build of `omapp` and `omapp-runtime` of the checkout is enough. It packages the Electron twin into `benchmarks/dist`.
+- Use it to prove a fix of one stage: instruction and cycle counts change little with the load of the machine, unlike times. `--stages` gives the stage split of each frame: the omapp profile, and a Chrome trace.
+- Instructions, cycles and GPU time need macOS.
 
 ## Check the rendering
 

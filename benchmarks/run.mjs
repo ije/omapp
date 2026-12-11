@@ -69,6 +69,8 @@ const gpu = (pids) => {
   }
   return time
 }
+// Instructions of all processes in millions, from proc_pid_rusage on macOS.
+const instructions = (pids) => (mac ? Number(exec('python3', [path.join(here, 'rusage.py'), ...pids]).split(' ')[1]) / 1e6 : null)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // One start of the app: the start time, the idle numbers, and the result of each test with the CPU of its time.
@@ -93,10 +95,12 @@ const run = (engine, warm) => new Promise((resolve, reject) => {
       const after = tree(child.pid)
       Object.assign(result, { idleCpu: (after.cpu - before.cpu) / 50, idleMemory: memory(after.pids) })
       result.work = { cpu: after.cpu, gpu: gpu(after.pids), at: performance.now() }
-    } else if (line.e === 'start') mark = { cpu: tree(child.pid).cpu, at: performance.now() }
-    else if (line.e === 'result') {
-      const { e, id, ...test } = line
-      result.tests[id] = { ...test, cpu: (tree(child.pid).cpu - mark.cpu) / (performance.now() - mark.at) * 100 }
+    } else if (line.e === 'start') {
+      const { pids, cpu } = tree(child.pid)
+      mark = { cpu, at: performance.now(), instructions: instructions(pids) }
+    } else if (line.e === 'result') {
+      const { e, id, ...test } = line, { pids, cpu } = tree(child.pid), count = instructions(pids)
+      result.tests[id] = { ...test, cpu: (cpu - mark.cpu) / (performance.now() - mark.at) * 100, instructions: count == null ? null : count - mark.instructions }
     } else if (line.e === 'done') {
       const { pids, cpu } = tree(child.pid), time = gpu(pids), { work } = result
       Object.assign(result, { refresh: line.refresh, memory: memory(pids), cpu: cpu - work.cpu, gpu: time == null ? null : time - work.gpu, seconds: (performance.now() - work.at) / 1000 })
@@ -159,17 +163,17 @@ for (const [name, pick, digits] of [
 const ids = Object.keys(first.tests)
 for (const group of new Set(ids.map((id) => id.split('/')[0]))) {
   console.log(`\n### ${group}\n`)
-  head('Test', 'omapp script / wait / frame', 'p50', 'p95', 'max', 'long', 'CPU %', 'Electron script / wait / frame', 'p50', 'p95', 'max', 'long', 'CPU %', 'Ratio p50')
+  head('Test', 'omapp script / wait / frame', 'p50', 'p95', 'max', 'long', 'CPU %', 'M instr', 'Electron script / wait / frame', 'p50', 'p95', 'max', 'long', 'CPU %', 'M instr', 'Ratio p50')
   for (const id of ids.filter((id) => id.startsWith(group + '/'))) {
     const cells = (engine) => {
       const value = (key) => of(engine, (run) => run.tests[id]?.[key])
       const error = all[engine]?.map((run) => run.tests[id]?.error).find(Boolean)
-      if (error || !all[engine]) return [error ? `failed: ${error}` : 'n/a', '', '', '', '', '']
-      return [`${show(value('script'), 2)} / ${show(value('wait'), 2)} / ${show(value('frame'), 2)}`, show(value('p50'), 2), show(value('p95'), 2), show(value('max')), String(value('long')), show(value('cpu'), 0)]
+      if (error || !all[engine]) return [error ? `failed: ${error}` : 'n/a', '', '', '', '', '', '']
+      return [`${show(value('script'), 2)} / ${show(value('wait'), 2)} / ${show(value('frame'), 2)}`, show(value('p50'), 2), show(value('p95'), 2), show(value('max')), String(value('long')), show(value('cpu'), 0), show(value('instructions'), 0)]
     }
     console.log(`| ${id.split('/')[1]} | ${[...cells('omapp'), ...cells('electron')].join(' | ')} | ${ratio(of('omapp', (run) => run.tests[id]?.p50), of('electron', (run) => run.tests[id]?.p50))} |`)
   }
 }
-console.log('\nscript: the change of a frame, or the event handlers of an action. wait: from the handlers to the start of the frame. frame: style, layout and paint on the thread of the page. Electron draws and presents in other processes after that, so compare CPU % too, which is of all processes. p50, p95 and max are script + frame of a frame, or the whole latency of an action. long: frames over 1.5 refresh intervals, or actions over 50 ms.')
+console.log('\nscript: the change of a frame, or the event handlers of an action. wait: from the handlers to the start of the frame. frame: style, layout and paint on the thread of the page. Electron draws and presents in other processes after that, so compare CPU % and M instr too, which are of all processes for the whole test (macOS). Instruction counts change little with the load of the machine, unlike times. p50, p95 and max are script + frame of a frame, or the whole latency of an action. long: frames over 1.5 refresh intervals, or actions over 50 ms.')
 // The esbuild service would keep this process alive.
 process.exit(0)
