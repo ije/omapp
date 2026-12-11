@@ -1,5 +1,5 @@
 use crate::build_target::BuildTarget;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bbtree::unsync::BBTreeMap;
 use std::{fs, path::Path};
 
@@ -262,15 +262,74 @@ pub fn package_app(
           .as_str()
           .context("package.json mac.icon must be a string")?,
       );
-      ensure!(
-        icon
-          .extension()
-          .is_some_and(|extension| extension == "icns"),
-        "package.json mac.icon must be an .icns file: {}",
-        icon.display()
-      );
-      bytes += fs::copy(&icon, assets.join("icon.icns"))
-        .with_context(|| format!("Cannot copy {}", icon.display()))? as usize;
+      let output = assets.join("icon.icns");
+      match icon.extension().and_then(|extension| extension.to_str()) {
+        Some("icns") => {
+          bytes += fs::copy(&icon, &output)
+            .with_context(|| format!("Cannot copy {}", icon.display()))?
+            as usize;
+        }
+        // Like electron-builder, a PNG becomes an .icns file, here with the sips and iconutil tools of macOS.
+        Some("png") => {
+          ensure!(
+            cfg!(target_os = "macos"),
+            "A PNG mac.icon needs a macOS build machine. Use an .icns file: {}",
+            icon.display()
+          );
+          let png = fs::read(&icon).with_context(|| format!("Cannot read {}", icon.display()))?;
+          ensure!(
+            png.starts_with(b"\x89PNG\r\n\x1a\n") && png.len() >= 24,
+            "Invalid PNG: {}",
+            icon.display()
+          );
+          let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+          let folder = tempfile::tempdir()?;
+          let set = folder.path().join("icon.iconset");
+          fs::create_dir(&set)?;
+          // An icon set has sizes from 16 to 512 points, at 1x and 2x. Sizes above the PNG would only be blurred.
+          for size in [16, 32, 128, 256, 512] {
+            for (scale, suffix) in [(1, ""), (2, "@2x")] {
+              let pixels = size * scale;
+              if pixels > width.max(16) {
+                continue;
+              }
+              let status = std::process::Command::new("sips")
+                .args([
+                  "-s",
+                  "format",
+                  "png",
+                  "-z",
+                  &pixels.to_string(),
+                  &pixels.to_string(),
+                ])
+                .arg(&icon)
+                .arg("--out")
+                .arg(set.join(format!("icon_{size}x{size}{suffix}.png")))
+                .stdout(std::process::Stdio::null())
+                .status()
+                .context("Cannot start sips")?;
+              ensure!(status.success(), "sips could not resize {}", icon.display());
+            }
+          }
+          let status = std::process::Command::new("iconutil")
+            .args(["-c", "icns"])
+            .arg(&set)
+            .arg("-o")
+            .arg(&output)
+            .status()
+            .context("Cannot start iconutil")?;
+          ensure!(
+            status.success(),
+            "iconutil could not convert {}",
+            icon.display()
+          );
+          bytes += fs::metadata(&output)?.len() as usize;
+        }
+        _ => bail!(
+          "package.json mac.icon must be an .icns or .png file: {}",
+          icon.display()
+        ),
+      }
       info["CFBundleIconFile"] = "icon".into();
     }
     // The keys of electron-builder: `protocols` and `fileAssociations` take an object or an array of them.
@@ -934,7 +993,7 @@ mod tests {
     );
     fs::write(
       dir.path().join("package.json"),
-      r#"{"mac":{"icon":"icon.png"}}"#,
+      r#"{"mac":{"icon":"icon.gif"}}"#,
     )
     .unwrap();
     let error = package_app(
@@ -948,6 +1007,34 @@ mod tests {
     )
     .unwrap_err();
     assert!(error.to_string().contains(".icns"), "{error}");
+    fs::copy(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/diffshub/diffshub-avatars/alex.png"),
+      dir.path().join("icon.png"),
+    )
+    .unwrap();
+    fs::write(
+      dir.path().join("package.json"),
+      r#"{"mac":{"icon":"icon.png"}}"#,
+    )
+    .unwrap();
+    package_app(
+      &out,
+      &BBTreeMap::from([("app.js".into(), String::new())]),
+      &runtime,
+      dir.path(),
+      BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap(),
+      None,
+      None,
+    )
+    .unwrap();
+    let icon = fs::read(out.join("App.app/Contents/Resources/icon.icns")).unwrap();
+    // The 256 point icon at 1x is the largest that a 400 pixel PNG gives.
+    assert!(
+      icon.starts_with(b"icns") && icon.windows(4).any(|kind| kind == b"ic08"),
+      "{}",
+      icon.len()
+    );
   }
 
   #[test]
