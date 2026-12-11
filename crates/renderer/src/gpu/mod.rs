@@ -129,6 +129,8 @@ pub(crate) const COMPOSITE_SHADOW: u32 = 8;
 pub(crate) const COMPOSITE_BACKDROP: u32 = 16;
 pub(crate) const COMPOSITE_BLEND: u32 = 32;
 pub(crate) const COMPOSITE_LINEAR: u32 = 64;
+// The source holds linearRGB pixels, from a blur in linearRGB.
+pub(crate) const COMPOSITE_LINEAR_SOURCE: u32 = 128;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -166,6 +168,9 @@ pub struct Blur {
   pub direction: [f32; 2],
   pub sigma: f32,
   pub scale: f32,
+  /// 1 when the pass reads sRGB pixels and blurs them in linearRGB.
+  pub linear: u32,
+  pub pad: [u32; 3],
 }
 
 /// Data that `bytes` can hand to the GPU.

@@ -288,7 +288,17 @@ mod tests {
       ("margin-right", "20px"),
       ("border-top-left-radius", "30px"),
     ]);
-    let clip = |value: &str| clip(value, &box_, &units, [100., 60.], &doc, None, &Ids::default());
+    let clip = |value: &str| {
+      clip(
+        value,
+        &box_,
+        &units,
+        [100., 60.],
+        &doc,
+        None,
+        &Ids::default(),
+      )
+    };
     let rounded = |value: &str| match clip(value) {
       Some(Clip::Rounded(rect, radii)) => (rect, radii),
       _ => panic!("{value}"),

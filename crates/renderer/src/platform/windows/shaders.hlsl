@@ -1,7 +1,7 @@
 // A hand port of gpu/shaders.wgsl. Keep the math, the layouts and the entry points in step with it. naga writes
 // HLSL only for shader model 5.1 and later, with register spaces and a sampler heap, and Direct3D 11 at feature
 // level 10 runs shader model 4. A test of gpu/mod.rs fails when the WGSL changes and this line keeps the old hash.
-// WGSL 7172068ac8502526
+// WGSL b7e29570cea2e97a
 //
 // Registers, by the WGSL binding they stand for:
 //   b0  globals      group 0 binding 0
@@ -33,6 +33,7 @@ static const uint COMPOSITE_BACKDROP = 16u;
 static const uint COMPOSITE_BLEND = 32u;
 // The color matrix works on linear-light values, like SVG filters with `color-interpolation-filters: linearRGB`.
 static const uint COMPOSITE_LINEAR = 64u;
+static const uint COMPOSITE_LINEAR_SOURCE = 128u;
 
 static const float PI = 3.14159265;
 static const float3 REC709 = float3(0.2126, 0.7152, 0.0722);
@@ -84,6 +85,10 @@ struct Blur {
     float2 direction;
     float sigma;
     float scale;
+    uint linear_rgb;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 
 cbuffer GlobalsBlock : register(b0) { Globals globals; };
@@ -784,19 +789,37 @@ float2 edge_mirror(float2 at, float4 edge) {
     return edge.xy + 0.5 + clamp(span - abs(span - abs(at - edge.xy - 0.5)), 0.0, span);
 }
 
-float4 gaussian(Texture2D source, float2 at, float2 direction, float sigma, float texel, float4 rect, float4 edge) {
+float3 to_linear(float3 c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, (float3)2.4);
+}
+
+float3 to_srgb(float3 c) {
+    float3 curve = 1.055 * pow(max(c, (float3)1e-6), (float3)(1.0 / 2.4)) - 0.055;
+    return c <= 0.0031308 ? c * 12.92 : curve;
+}
+
+// A pixel of a layer, in linearRGB when `linear_rgb`.
+float4 tap(Texture2D source, float2 at, float4 rect, bool linear_rgb) {
+    float4 c = layer_pixel(source, at, rect);
+    if (!linear_rgb || c.a <= 0.0) {
+        return c;
+    }
+    return float4(to_linear(c.rgb / c.a) * c.a, c.a);
+}
+
+float4 gaussian(Texture2D source, float2 at, float2 direction, float sigma, float texel, float4 rect, float4 edge, bool linear_rgb) {
     if (sigma < 0.25) {
-        return layer_pixel(source, at, rect);
+        return tap(source, at, rect, linear_rgb);
     }
     float reach = ceil(3.0 * sigma / texel);
     float taps = min(reach, 32.0);
     float stride = reach / taps * texel;
-    float4 sum = layer_pixel(source, at, rect);
+    float4 sum = tap(source, at, rect, linear_rgb);
     float total = 1.0;
-    [loop] for (float tap = 1.0; tap <= taps; tap += 1.0) {
-        float offset = tap * stride;
+    [loop] for (float n = 1.0; n <= taps; n += 1.0) {
+        float offset = n * stride;
         float weight = exp(-0.5 * offset * offset / (sigma * sigma));
-        sum += (layer_pixel(source, edge_mirror(at + direction * offset, edge), rect) + layer_pixel(source, edge_mirror(at - direction * offset, edge), rect)) * weight;
+        sum += (tap(source, edge_mirror(at + direction * offset, edge), rect, linear_rgb) + tap(source, edge_mirror(at - direction * offset, edge), rect, linear_rgb)) * weight;
         total += 2.0 * weight;
     }
     return sum / total;
@@ -874,24 +897,27 @@ float4 composite_fragment(Placed v) : SV_Target {
     }
     float4 color;
     if ((c.flags & COMPOSITE_BACKDROP) != 0u) {
-        color = gaussian(t0, p, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, c.shadow);
+        color = gaussian(t0, p, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, c.shadow, false);
     } else if ((c.flags & COMPOSITE_SHADOW) != 0u) {
-        color = v.shadow * gaussian(t0, v.local - c.shadow.xy, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, (float4)0.0).a;
+        color = v.shadow * gaussian(t0, v.local - c.shadow.xy, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, (float4)0.0, false).a;
     } else {
-        color = gaussian(t0, v.local, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, (float4)0.0);
+        color = gaussian(t0, v.local, float2(0.0, 1.0), c.blur, 1.0, c.source_rect, (float4)0.0, false);
     }
+    // A blur in linearRGB leaves its pixels in linearRGB.
+    bool from_linear = (c.flags & COMPOSITE_LINEAR_SOURCE) != 0u;
     if ((c.flags & COMPOSITE_MATRIX) != 0u && color.a > 0.0) {
         bool linear_light = (c.flags & COMPOSITE_LINEAR) != 0u;
         float3 rgb = color.rgb / color.a;
-        if (linear_light) {
-            rgb = rgb <= 0.04045 ? rgb / 12.92 : pow((rgb + 0.055) / 1.055, (float3)2.4);
+        if (linear_light && !from_linear) {
+            rgb = to_linear(rgb);
         }
         float4 mapped = saturate(mul(c.color_matrix, float4(rgb, color.a)) + c.color_offset);
-        if (linear_light) {
-            float3 curve = 1.055 * pow(max(mapped.rgb, (float3)1e-6), (float3)(1.0 / 2.4)) - 0.055;
-            mapped = float4(mapped.rgb <= 0.0031308 ? mapped.rgb * 12.92 : curve, mapped.a);
+        if (linear_light || from_linear) {
+            mapped = float4(to_srgb(mapped.rgb), mapped.a);
         }
         color = premultiply(mapped);
+    } else if (from_linear && color.a > 0.0) {
+        color = float4(to_srgb(color.rgb / color.a) * color.a, color.a);
     }
     float coverage = c.opacity * rounded_clip(p, c.rounded_mask, c.rounded_rx, c.rounded_ry, c.shapes.zw);
     if ((c.flags & COMPOSITE_CLIP) != 0u) {
@@ -928,5 +954,5 @@ float4 blur_vertex(uint index : SV_VertexID) : SV_Position {
 
 float4 blur_fragment(float4 position : SV_Position) : SV_Target {
     float2 at = globals.viewport.xy + position.xy * blur.scale;
-    return gaussian(t0, at, blur.direction, blur.sigma, blur.scale, blur.source_rect, blur.edge);
+    return gaussian(t0, at, blur.direction, blur.sigma, blur.scale, blur.source_rect, blur.edge, blur.linear_rgb != 0u);
 }

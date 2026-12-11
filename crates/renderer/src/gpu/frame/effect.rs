@@ -18,6 +18,7 @@ impl RenderFrame {
     sigma: f32,
     release: bool,
     mirror: bool,
+    linear: bool,
   ) -> (Target, f32) {
     // A pooled texture can be larger than its layer, so the blur covers only the texels that the layer holds.
     let covered = match src {
@@ -31,7 +32,7 @@ impl RenderFrame {
     };
     if sigma < HALF_RESOLUTION_SIGMA {
       let horizontal = self.acquire(covered, 1);
-      self.blur_pass(src, horizontal, region, sigma, [1., 0.], mirror);
+      self.blur_pass(src, horizontal, region, sigma, [1., 0.], mirror, linear);
       if release {
         self.release(src);
       }
@@ -43,7 +44,15 @@ impl RenderFrame {
     let (mut source, mut owned) = (src, release);
     for half in 1..=halves {
       let target = self.acquire(covered, 1 << half);
-      self.blur_pass(source, target, region, 0., [1., 0.], mirror);
+      self.blur_pass(
+        source,
+        target,
+        region,
+        0.,
+        [1., 0.],
+        mirror,
+        linear && half == 1,
+      );
       if owned {
         self.release(source);
       }
@@ -54,10 +63,10 @@ impl RenderFrame {
     let sigma = (sigma * sigma - boxed).max(0.).sqrt();
     let scale = 1 << halves;
     let horizontal = self.acquire(covered, scale);
-    self.blur_pass(source, horizontal, region, sigma, [1., 0.], mirror);
+    self.blur_pass(source, horizontal, region, sigma, [1., 0.], mirror, false);
     self.release(source);
     let both = self.acquire(covered, scale);
-    self.blur_pass(horizontal, both, region, sigma, [0., 1.], mirror);
+    self.blur_pass(horizontal, both, region, sigma, [0., 1.], mirror, false);
     self.release(horizontal);
     (both, 0.)
   }
@@ -69,6 +78,7 @@ impl RenderFrame {
     region: [i32; 4],
     sigma: f32,
     release: bool,
+    linear: bool,
     key: Option<(u64, u64, bool)>,
   ) -> (Target, f32) {
     let key = key.map(|(key, digest, keep)| {
@@ -92,7 +102,7 @@ impl RenderFrame {
         },
       );
     }
-    let (blurred, left) = self.blur(src, region, sigma, release, false);
+    let (blurred, left) = self.blur(src, region, sigma, release, false, linear);
     if let Some((key, digest, true)) = key {
       self.keep(blurred, key, digest, [x, y, width, height]);
     }
@@ -107,6 +117,7 @@ impl RenderFrame {
     sigma: f32,
     direction: [f32; 2],
     mirror: bool,
+    linear: bool,
   ) {
     let index = self.blurs.len() as u32;
     let region = region.map(|value| value as f32);
@@ -120,6 +131,8 @@ impl RenderFrame {
         Target::Layer(index) => self.layers[index].scale,
         Target::Frame => 1.,
       },
+      linear: linear as u32,
+      pad: [0; 3],
     });
     self.commands.push(Command::Blur { src, dst, index });
   }
@@ -245,7 +258,7 @@ impl RenderFrame {
         region,
       });
       let (src, sigma) = if backdrop.blur > 0.25 {
-        self.blur(copy, region, backdrop.blur, true, true)
+        self.blur(copy, region, backdrop.blur, true, true, false)
       } else {
         (copy, 0.)
       };
@@ -505,7 +518,7 @@ impl RenderFrame {
     let mut held = Vec::new();
     let shadow = effect.shadow.map(|(offset, sigma, color)| {
       let (src, left) = if sigma > 0.25 {
-        self.blurred(texture, region, sigma, false, kept(1))
+        self.blurred(texture, region, sigma, false, false, kept(1))
       } else {
         (texture, 0.)
       };
@@ -532,8 +545,17 @@ impl RenderFrame {
       (src, mask_texture, composite)
     });
 
-    let (src, sigma) = if effect.blur > 0.25 {
-      self.blurred(texture, region, effect.blur, true, kept(2))
+    let blurs = effect.blur > 0.25;
+    let (src, sigma) = if blurs {
+      let kind = if effect.linear { 3 } else { 2 };
+      self.blurred(
+        texture,
+        region,
+        effect.blur,
+        true,
+        effect.linear,
+        kept(kind),
+      )
     } else {
       (texture, 0.)
     };
@@ -541,6 +563,9 @@ impl RenderFrame {
     matrix(&effect.color_matrix, &mut composite);
     if effect.linear {
       composite.flags |= COMPOSITE_LINEAR;
+    }
+    if effect.linear && blurs {
+      composite.flags |= COMPOSITE_LINEAR_SOURCE;
     }
     composite.blur = sigma;
     composite.bounds = region_rect;

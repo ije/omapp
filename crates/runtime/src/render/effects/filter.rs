@@ -134,12 +134,24 @@ fn svg_filter(
         })
         .unwrap_or_default()
     };
+    let style = styles.and_then(|styles| styles.values.get(child));
+    // `color-interpolation-filters` is inherited, and its initial value is `linearRGB`. A shadow is the same in both.
+    let linear = match style {
+      Some(style) => style.get(Prop::COLOR_INTERPOLATION_FILTERS),
+      None => std::iter::successors(Some(child), |&at| doc.nodes[at].parent).find_map(|at| {
+        (doc.nodes[at].attrs)
+          .get("color-interpolation-filters")
+          .map(String::as_str)
+      }),
+    }
+    .is_none_or(|space| space.eq_ignore_ascii_case("linearRGB"));
     match node.tag.to_ascii_lowercase().as_str() {
       "fegaussianblur" => {
         let sigma = numbers("stdDeviation").first().copied().unwrap_or(0.);
         if sigma > 0. {
           effects.push(PaintEffect {
             blur: px(sigma),
+            linear,
             ..Default::default()
           });
         }
@@ -151,7 +163,6 @@ fn svg_filter(
         );
       }
       "fedropshadow" => {
-        let style = styles.and_then(|styles| styles.values.get(child));
         let read = |prop: Prop| match style {
           Some(style) => style.get(prop),
           None => node.attrs.get(prop.name()).map(String::as_str),
@@ -199,20 +210,10 @@ fn svg_filter(
           let (filter, opacity) = css::value::Filter::parse(&css, units);
           color_matrix(filter, opacity)
         };
-        // `color-interpolation-filters` is inherited, and its initial value is `linearRGB`.
-        let space = match styles.and_then(|styles| styles.values.get(child)) {
-          Some(style) => style.get(Prop::COLOR_INTERPOLATION_FILTERS),
-          None => std::iter::successors(Some(child), |&at| doc.nodes[at].parent).find_map(|at| {
-            doc.nodes[at]
-              .attrs
-              .get("color-interpolation-filters")
-              .map(String::as_str)
-          }),
-        };
         if let Some(matrix) = matrix {
           effects.push(PaintEffect {
             color_matrix: Some(matrix),
-            linear: space.is_none_or(|space| space.eq_ignore_ascii_case("linearRGB")),
+            linear,
             ..Default::default()
           });
         }

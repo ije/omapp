@@ -1056,7 +1056,7 @@ pub struct PaintEffect {
   pub transform: Option<[f32; 16]>,
   pub opacity: f32,
   pub color_matrix: Option<[f32; 20]>,
-  // The color matrix works on linear-light values.
+  // The color matrix and the blur work on linear-light values.
   pub linear: bool,
   pub blur: Pixels,
   pub shadow: Option<(Point<Pixels>, Pixels, Color)>,

@@ -1602,19 +1602,25 @@ fn svg_masks_and_filters_take_stylesheet_rules_like_chrome() {
         const red = async x => (await win.webContents.capturePage({ x, y: 50, width: 1, height: 1 })).toBitmap()[2];
         const [srgb, linear] = [await red(250), await red(350)];
         if (!(srgb > 110 && srgb < 145 && linear > 170 && linear < 200)) fail('filters: ' + srgb + ' ' + linear);
+        // Chrome blurs red into green to about 164 green in sRGB and 190 in linearRGB.
+        const green = async x => (await win.webContents.capturePage({ x, y: 150, width: 1, height: 1 })).toBitmap()[1];
+        const [blurred, blurredLinear] = [await green(50), await green(150)];
+        if (!(blurredLinear > blurred + 15)) fail('blurs: ' + blurred + ' ' + blurredLinear);
         "#,
     &[(
       "page.html",
-      "<body style='margin:0;display:flex;background:#fff'><style>div{width:100px;height:100px}\
-       #m rect{fill:white} #m .g{fill:#808080} #m .o{opacity:.5} #c{fill:white;stroke:white;stroke-width:20px}\
-       #s{color-interpolation-filters:sRGB}</style>\
+      "<body style='margin:0;display:flex;flex-wrap:wrap;align-content:start;width:400px;background:#fff'>\
+       <style>div{width:100px;height:100px}#m rect{fill:white} #m .g{fill:#808080} #m .o{opacity:.5} #c{fill:white;stroke:white;stroke-width:20px}\
+       #s,.x{color-interpolation-filters:sRGB} .g{background:linear-gradient(to right,red 50%,#0f0 50%)}</style>\
        <svg width=0 height=0 style='position:absolute'><mask id=m><rect x=10 y=0 width=40 height=100 />\
        <rect class=g x=50 y=0 width=20 height=100 /><rect class=o x=70 width=20 height=100 /></mask>\
        <mask id=n><circle id=c cx=50 cy=50 r=20 fill=none /></mask>\
        <filter id=s><feColorMatrix values='.5 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'/></filter>\
-       <filter id=l><feColorMatrix values='.5 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'/></filter></svg>\
+       <filter id=l><feColorMatrix values='.5 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'/></filter>\
+       <filter id=b><feGaussianBlur stdDeviation=8 /></filter><filter id=t class=x><feGaussianBlur stdDeviation=8 /></filter></svg>\
        <div style='background:red;mask:url(#m)'></div><div style='background:blue;mask:url(#n)'></div>\
-       <div style='background:red;filter:url(#s)'></div><div style='background:red;filter:url(#l)'></div></body>",
+       <div style='background:red;filter:url(#s)'></div><div style='background:red;filter:url(#l)'></div>\
+       <div class=g style='filter:url(#t)'></div><div class=g style='filter:url(#b)'></div></body>",
     )],
   );
 }

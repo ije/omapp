@@ -43,6 +43,7 @@ const COMPOSITE_BACKDROP: u32 = 16u;
 const COMPOSITE_BLEND: u32 = 32u;
 // The color matrix works on linear-light values, like SVG filters with `color-interpolation-filters: linearRGB`.
 const COMPOSITE_LINEAR: u32 = 64u;
+const COMPOSITE_LINEAR_SOURCE: u32 = 128u;
 
 const PI: f32 = 3.14159265;
 const REC709: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -95,6 +96,10 @@ struct Blur {
     direction: vec2<f32>,
     sigma: f32,
     scale: f32,
+    linear: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
 }
 
 struct Copy {
@@ -851,19 +856,37 @@ fn edge_mirror(at: vec2<f32>, edge: vec4<f32>) -> vec2<f32> {
 }
 
 // A Gaussian along `direction` with at most 32 taps a side. `texel` is a source pixel in window pixels.
-fn gaussian(source: texture_2d<f32>, at: vec2<f32>, direction: vec2<f32>, sigma: f32, texel: f32, rect: vec4<f32>, edge: vec4<f32>) -> vec4<f32> {
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let curve = 1.055 * pow(max(c, vec3<f32>(1e-6)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(curve, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+// A pixel of a layer, in linearRGB when `linear`.
+fn tap(source: texture_2d<f32>, at: vec2<f32>, rect: vec4<f32>, linear: bool) -> vec4<f32> {
+    let c = layer_pixel(source, at, rect);
+    if !linear || c.a <= 0.0 {
+        return c;
+    }
+    return vec4<f32>(to_linear(c.rgb / c.a) * c.a, c.a);
+}
+
+fn gaussian(source: texture_2d<f32>, at: vec2<f32>, direction: vec2<f32>, sigma: f32, texel: f32, rect: vec4<f32>, edge: vec4<f32>, linear: bool) -> vec4<f32> {
     if sigma < 0.25 {
-        return layer_pixel(source, at, rect);
+        return tap(source, at, rect, linear);
     }
     let reach = ceil(3.0 * sigma / texel);
     let taps = min(reach, 32.0);
     let step = reach / taps * texel;
-    var sum = layer_pixel(source, at, rect);
+    var sum = tap(source, at, rect, linear);
     var total = 1.0;
-    for (var tap = 1.0; tap <= taps; tap += 1.0) {
-        let offset = tap * step;
+    for (var n = 1.0; n <= taps; n += 1.0) {
+        let offset = n * step;
         let weight = exp(-0.5 * offset * offset / (sigma * sigma));
-        sum += (layer_pixel(source, edge_mirror(at + direction * offset, edge), rect) + layer_pixel(source, edge_mirror(at - direction * offset, edge), rect)) * weight;
+        sum += (tap(source, edge_mirror(at + direction * offset, edge), rect, linear) + tap(source, edge_mirror(at - direction * offset, edge), rect, linear)) * weight;
         total += 2.0 * weight;
     }
     return sum / total;
@@ -942,24 +965,27 @@ fn composite_fragment(v: Placed) -> @location(0) vec4<f32> {
     }
     var color: vec4<f32>;
     if (c.flags & COMPOSITE_BACKDROP) != 0u {
-        color = gaussian(t0, p, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, c.shadow);
+        color = gaussian(t0, p, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, c.shadow, false);
     } else if (c.flags & COMPOSITE_SHADOW) != 0u {
-        color = v.shadow * gaussian(t0, v.local - c.shadow.xy, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, vec4<f32>(0.0)).a;
+        color = v.shadow * gaussian(t0, v.local - c.shadow.xy, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, vec4<f32>(0.0), false).a;
     } else {
-        color = gaussian(t0, v.local, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, vec4<f32>(0.0));
+        color = gaussian(t0, v.local, vec2<f32>(0.0, 1.0), c.blur, 1.0, c.source_rect, vec4<f32>(0.0), false);
     }
+    // A blur in linearRGB leaves its pixels in linearRGB.
+    let from_linear = (c.flags & COMPOSITE_LINEAR_SOURCE) != 0u;
     if (c.flags & COMPOSITE_MATRIX) != 0u && color.a > 0.0 {
         let linear = (c.flags & COMPOSITE_LINEAR) != 0u;
         var rgb = color.rgb / color.a;
-        if linear {
-            rgb = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
+        if linear && !from_linear {
+            rgb = to_linear(rgb);
         }
         var mapped = saturate(c.color_matrix * vec4<f32>(rgb, color.a) + c.color_offset);
-        if linear {
-            let curve = 1.055 * pow(max(mapped.rgb, vec3<f32>(1e-6)), vec3<f32>(1.0 / 2.4)) - 0.055;
-            mapped = vec4<f32>(select(curve, mapped.rgb * 12.92, mapped.rgb <= vec3<f32>(0.0031308)), mapped.a);
+        if linear || from_linear {
+            mapped = vec4<f32>(to_srgb(mapped.rgb), mapped.a);
         }
         color = premultiply(mapped);
+    } else if from_linear && color.a > 0.0 {
+        color = vec4<f32>(to_srgb(color.rgb / color.a) * color.a, color.a);
     }
     var coverage = c.opacity * rounded_clip(p, c.rounded_mask, c.rounded_rx, c.rounded_ry, c.shapes.zw);
     if (c.flags & COMPOSITE_CLIP) != 0u {
@@ -998,7 +1024,7 @@ fn blur_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32
 @fragment
 fn blur_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let at = globals.viewport.xy + position.xy * blur.scale;
-    return gaussian(t0, at, blur.direction, blur.sigma, blur.scale, blur.source_rect, blur.edge);
+    return gaussian(t0, at, blur.direction, blur.sigma, blur.scale, blur.source_rect, blur.edge, blur.linear != 0u);
 }
 
 @vertex
