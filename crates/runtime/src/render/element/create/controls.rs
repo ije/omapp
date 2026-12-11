@@ -234,6 +234,7 @@ pub(super) fn controls(
       word_spacing: px(0.),
       font_size: None,
       inset: Default::default(),
+      inset_share: [0.; 2],
       nowrap: false,
       preserve: true,
       hyphenation: None,

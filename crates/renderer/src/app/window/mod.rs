@@ -715,6 +715,7 @@ pub struct Window {
   most_rebars: u8,
   atoms: Vec<[f32; 3]>,
   final_atoms: bool,
+  parent_width: Option<Pixels>,
   row_ends: Option<Rc<[Pixels]>>,
   // The marks that texts placed in this prepaint.
   marks: Vec<(u64, Point<Pixels>, Option<bool>)>,
@@ -817,6 +818,7 @@ impl Window {
       most_rebars: REBARS,
       atoms: Vec::new(),
       final_atoms: false,
+      parent_width: None,
       row_ends: None,
       marks: Vec::new(),
       restart: false,
@@ -853,6 +855,11 @@ impl Window {
   /// The margin-box width, height and baseline of each child of the paragraph under measurement.
   pub fn atoms(&self) -> (&[[f32; 3]], bool) {
     (&self.atoms, self.final_atoms)
+  }
+
+  /// The width that percentages of the paragraph under measurement are of, or `None` in a content size.
+  pub fn parent_width(&self) -> Option<Pixels> {
+    self.parent_width
   }
 
   /// Gives column layout the bottom of each measured text row in content coordinates.

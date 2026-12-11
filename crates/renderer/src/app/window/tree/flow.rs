@@ -2642,6 +2642,7 @@ impl LayoutTree<'_> {
         return taffy::Size::ZERO;
       };
       let window = window.as_mut().expect("a measure needs a window");
+      window.parent_width = width.map(|width| Pixels(width / scale));
       let known = size(
         known
           .width

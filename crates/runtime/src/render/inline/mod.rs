@@ -41,6 +41,8 @@ pub(crate) struct InlineText {
   pub key: usize,
   /// The text has emphasis marks and starts its block, so its first row can reach into the margins before it.
   pub leads: bool,
+  /// Runs, inline boxes or marks have percentages in their edges.
+  pub percent: bool,
   fallback: std::cell::OnceCell<bool>,
 }
 
@@ -103,8 +105,91 @@ pub(crate) struct Mark {
   pub block: bool,
   pub opened: bool,
   /// The edges of inline boxes between the last character and the mark, and between it and the next one.
-  pub lead: f32,
-  pub trail: f32,
+  pub lead: Len,
+  pub trail: Len,
+}
+
+/// A length in the text: pixels and a share of the width of the block, from percentages, which layout and paint
+/// resolve. Chrome resolves them against 0 for the content sizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Len {
+  pub px: f32,
+  pub share: f32,
+}
+
+impl Len {
+  const NAN: Self = Self {
+    px: f32::NAN,
+    share: 0.,
+  };
+
+  pub(crate) fn at(self, base: f32) -> f32 {
+    self.px + self.share * base
+  }
+
+  fn of(run: &renderer::TextRun, side: usize) -> Self {
+    Self {
+      px: f32::from(run.inset[side]),
+      share: run.inset_share[side],
+    }
+  }
+
+  fn add_to(self, run: &mut renderer::TextRun, side: usize) {
+    run.inset[side] += renderer::px(self.px);
+    run.inset_share[side] += self.share;
+  }
+
+  fn put(self, run: &mut renderer::TextRun, side: usize) {
+    (run.inset[side], run.inset_share[side]) = (renderer::px(self.px), self.share);
+  }
+}
+
+impl std::ops::Add for Len {
+  type Output = Self;
+  fn add(self, other: Self) -> Self {
+    Self {
+      px: self.px + other.px,
+      share: self.share + other.share,
+    }
+  }
+}
+
+impl std::ops::Sub for Len {
+  type Output = Self;
+  fn sub(self, other: Self) -> Self {
+    Self {
+      px: self.px - other.px,
+      share: self.share - other.share,
+    }
+  }
+}
+
+impl std::ops::AddAssign for Len {
+  fn add_assign(&mut self, other: Self) {
+    *self = *self + other;
+  }
+}
+
+impl From<f32> for Len {
+  fn from(px: f32) -> Self {
+    Self { px, share: 0. }
+  }
+}
+
+/// The lengths of `sides`, with the share of the width of the block of each percentage.
+fn lens(units: &Lengths, style: &Style, sides: [Prop; 4]) -> [Len; 4] {
+  sides.map(|side| {
+    style.get(side).map_or(Len::default(), |value| {
+      let px = units.resolve(value, 0.).unwrap_or(0.);
+      match value.contains('%') {
+        true => Len {
+          px,
+          share: (units.resolve(value, 100.).unwrap_or(0.) - px) / 100.,
+        },
+        false => px.into(),
+      }
+    })
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -112,15 +197,16 @@ pub(crate) struct InlineBox {
   pub index: usize,
   pub fill: renderer::Color,
   pub rtl: bool,
-  pub margins: [f32; 2],
-  pub edges: [f32; 4],
+  pub margins: [Len; 2],
+  /// The padding and borders of each side.
+  pub edges: [Len; 4],
   pub borders: [f32; 4],
   /// The color and style of each side.
   pub border: [(renderer::Color, renderer::BorderStyle); 4],
   /// The box has a `background-image`, which the text draws on each part of the box.
   pub image: bool,
-  pub lead: f32,
-  pub trail: f32,
+  pub lead: Len,
+  pub trail: Len,
   /// The opacity of the spliced boxes around the box and of the box, which its colors take.
   pub fade: f32,
   /// The opacity of a box whose text draws as a group with its background and borders, or 1.
@@ -623,7 +709,8 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
           | Prop::MARGIN_LEFT
           | Prop::MARGIN_RIGHT
       ) {
-        return value.contains('%');
+        // Layout takes a percentage as a share of the width, which a `min()`, `max()` or `clamp()` is not.
+        return value.contains('%') && ["min(", "max(", "clamp("].iter().any(|f| value.contains(f));
       }
       key.is_known()
         && parent.value(key) != Some(value)
@@ -1110,21 +1197,21 @@ pub(crate) fn inline_text(
     && !parent
       .display()
       .is_some_and(|value| value.is_flex() || value.is_grid());
-  let mut opening = 0f32;
-  let mut leads: Vec<(f32, Option<(usize, f32)>)> = Vec::new();
+  let mut opening = Len::default();
+  let mut leads: Vec<(Len, Option<(usize, Len)>)> = Vec::new();
   // The static places, with the run that comes next and the edges that are open before it.
-  let mut marks: Vec<(Mark, usize, f32)> = Vec::new();
+  let mut marks: Vec<(Mark, usize, Len)> = Vec::new();
   let mut floats = Vec::new();
-  let mark = |key, block, at, runs: &[renderer::TextRun], opening: f32| {
-    let trail = runs.last().map_or(0., |run| f32::from(run.inset[1])) + opening;
-    let opened = opening > 0.;
+  let mark = |key, block, at, runs: &[renderer::TextRun], opening: Len| {
+    let trail = runs.last().map_or(Len::default(), |run| Len::of(run, 1)) + opening;
+    let opened = opening.px > 0. || opening.share > 0.;
     let trailed = Mark {
       key,
       at,
       block,
       opened,
-      lead: 0.,
-      trail: 0.,
+      lead: Len::default(),
+      trail: Len::default(),
     };
     (trailed, runs.len(), trail)
   };
@@ -1348,15 +1435,15 @@ pub(crate) fn inline_text(
         let right = inline.edges[end];
         let margin = match last {
           true if inline.pseudo != 0 => inline.margins[usize::from(end == 1)],
-          true => styles.lengths[child].edges(&styles.values[child], MARGIN, 0.)[end],
-          false => 0.,
+          true => lens(&styles.lengths[child], &styles.values[child], MARGIN)[end],
+          false => Len::default(),
         };
         if empty {
           opening += right + margin;
         } else if let Some(last) = runs.len().checked_sub(1) {
-          runs[last].inset[1] += renderer::px(right);
-          leads[at].1 = Some((last, f32::from(runs[last].inset[1])));
-          runs[last].inset[1] += renderer::px(margin);
+          right.add_to(&mut runs[last], 1);
+          leads[at].1 = Some((last, Len::of(&runs[last], 1)));
+          margin.add_to(&mut runs[last], 1);
         }
       }
       continue 'nodes;
@@ -1380,12 +1467,9 @@ pub(crate) fn inline_text(
         let (style, units) = pseudo_style(styles, owner, index as u8 + 1);
         if kind == FRAMED {
           let faded = fade(owner) * inner;
-          let (padding, margin) = (
-            units.edges(style, PADDING, 0.),
-            units.edges(style, MARGIN, 0.),
-          );
+          let (padding, margin) = (lens(&units, style, PADDING), lens(&units, style, MARGIN));
           let borders = units.borders(style, 0.);
-          let edges: [f32; 4] = std::array::from_fn(|side| padding[side] + borders[side]);
+          let edges: [Len; 4] = std::array::from_fn(|side| padding[side] + borders[side].into());
           let rtl = style.get(Prop::DIRECTION) == Some("rtl");
           opening += margin[if rtl { 1 } else { 3 }];
           leads.push((opening, None));
@@ -1405,8 +1489,8 @@ pub(crate) fn inline_text(
             borders,
             border: border_sides(style, faded),
             image: imaged(style),
-            lead: f32::NAN,
-            trail: f32::NAN,
+            lead: Len::NAN,
+            trail: Len::NAN,
             fade: faded,
             group: 1.,
             open: [false; 2],
@@ -1470,16 +1554,16 @@ pub(crate) fn inline_text(
             mark.at = mark.at.min(text.len());
           }
         }
-        if opening != 0.
+        if opening != Len::default()
           && !text.ends_with('\n')
           && let Some(last) = runs.last_mut()
         {
-          last.inset[1] += renderer::px(opening);
+          opening.add_to(last, 1);
           for (inline, (mark, _)) in boxes[led..].iter_mut().zip(&leads[led..]) {
-            inline.lead = opening - mark;
+            inline.lead = opening - *mark;
           }
           led = boxes.len();
-          opening = 0.;
+          opening = Len::default();
         }
         ranges.push((child, text.len()..text.len()));
         text.push('\n');
@@ -1567,26 +1651,26 @@ pub(crate) fn inline_text(
         .or(background);
       if node.tag != "#text" {
         let units = &styles.lengths[child];
-        let mut padding = units.edges(style, PADDING, 0.);
-        let mut margin = units.edges(style, MARGIN, 0.);
+        let mut padding = lens(units, style, PADDING);
+        let mut margin = lens(units, style, MARGIN);
         let mut borders = units.borders(style, 0.);
         // A part of a spliced box is open at the sides where the box goes on.
         for (flag, side) in [(CUT_FIRST, 3), (CUT_LAST, 1)] {
           if part.is_some_and(|flags| flags & flag == 0) {
-            (padding[side], margin[side], borders[side]) = (0., 0., 0.);
+            (padding[side], margin[side], borders[side]) = (Len::default(), Len::default(), 0.);
           }
         }
         let fill = (background != inherited_background)
           .then_some(background)
           .flatten()
           .unwrap_or_default();
-        let edges: [f32; 4] = std::array::from_fn(|side| padding[side] + borders[side]);
+        let edges: [Len; 4] = std::array::from_fn(|side| padding[side] + borders[side].into());
         // The parts of a spliced box draw its shadow.
         if !fill.is_transparent()
           || imaged(style)
-          || edges != [0.; 4]
-          || margin[1] != 0.
-          || margin[3] != 0.
+          || edges != [Len::default(); 4]
+          || margin[1] != Len::default()
+          || margin[3] != Len::default()
           || part.is_some()
             && style
               .get(Prop::BOX_SHADOW)
@@ -1607,8 +1691,8 @@ pub(crate) fn inline_text(
             borders,
             border: border_sides(style, faded),
             image: imaged(style),
-            lead: f32::NAN,
-            trail: f32::NAN,
+            lead: Len::NAN,
+            trail: Len::NAN,
             fade: faded,
             group: match part.is_none() && !fades(style) {
               true => opacity(style),
@@ -1650,12 +1734,12 @@ pub(crate) fn inline_text(
       run.color = renderer::Color::TRANSPARENT;
       run.nowrap = style.get(Prop::WHITE_SPACE) == Some("nowrap");
       run.font_size = Some(renderer::px(0.));
-      run.inset[0] = renderer::px(opening);
+      opening.put(&mut run, 0);
       for (inline, (mark, _)) in boxes[led..].iter_mut().zip(&leads[led..]) {
-        inline.lead = opening - mark;
+        inline.lead = opening - *mark;
       }
       led = boxes.len();
-      opening = 0.;
+      opening = Len::default();
       atoms.push(Atom {
         node,
         at,
@@ -1767,12 +1851,12 @@ pub(crate) fn inline_text(
           styles,
           if child < doc.nodes.len() { child } else { id },
         );
-        run.inset[0] = renderer::px(opening);
+        opening.put(&mut run, 0);
         for (inline, (mark, _)) in boxes[led..].iter_mut().zip(&leads[led..]) {
-          inline.lead = opening - mark;
+          inline.lead = opening - *mark;
         }
         led = boxes.len();
-        opening = 0.;
+        opening = Len::default();
         runs.push(run);
         line_heights.push((
           text.len(),
@@ -1810,16 +1894,19 @@ pub(crate) fn inline_text(
     }
   }
   // Like Chrome, the edges of a spliced box next to a block make a line of their own, which an empty object holds.
-  if text.is_empty() && !cuts.is_empty() && (run.is_empty() || opening > 0.) {
+  if text.is_empty()
+    && !cuts.is_empty()
+    && (run.is_empty() || opening.px > 0. || opening.share > 0.)
+  {
     text.push('\u{fffc}');
     let mut run = styled_run(parent, &styles.lengths[id], text.len());
     run.color = renderer::Color::TRANSPARENT;
     run.font_size = Some(renderer::px(0.));
-    run.inset[0] = renderer::px(opening);
+    opening.put(&mut run, 0);
     for (inline, (mark, _)) in boxes[led..].iter_mut().zip(&leads[led..]) {
-      inline.lead = opening - mark;
+      inline.lead = opening - *mark;
     }
-    opening = 0.;
+    opening = Len::default();
     runs.push(run);
     line_heights.push((text.len(), LineHeight::Fixed(0.)));
   }
@@ -1827,16 +1914,19 @@ pub(crate) fn inline_text(
     return None;
   }
   // The edges of empty inline boxes at the end of the text take room after its last run.
-  if let Some(last) = runs.last_mut().filter(|_| opening > 0.) {
-    last.inset[1] += renderer::px(opening);
+  if let Some(last) = runs
+    .last_mut()
+    .filter(|_| opening.px > 0. || opening.share > 0.)
+  {
+    opening.add_to(last, 1);
   }
   // Before `::first-letter` splits runs, which moves their indices.
   let marks = marks
     .into_iter()
     .map(|(mark, next, trail)| {
       let before = next.checked_sub(1).and_then(|run| runs.get(run));
-      let edges = before.map_or(0., |run| f32::from(run.inset[1]))
-        + runs.get(next).map_or(0., |run| f32::from(run.inset[0]));
+      let edges = before.map_or(Len::default(), |run| Len::of(run, 1))
+        + runs.get(next).map_or(Len::default(), |run| Len::of(run, 0));
       Mark {
         lead: trail,
         trail: edges - trail,
@@ -1845,14 +1935,16 @@ pub(crate) fn inline_text(
     })
     .collect();
   for (inline, (mark, closed)) in boxes.iter_mut().zip(&leads) {
-    if inline.lead.is_nan() {
-      inline.lead = opening - mark;
+    if inline.lead.px.is_nan() {
+      inline.lead = opening - *mark;
     }
     if let Some((run, at)) = closed {
       inline.trail = runs
         .get(*run)
-        .map_or(0., |run| f32::from(run.inset[1]) - at)
-        + runs.get(run + 1).map_or(0., |run| f32::from(run.inset[0]));
+        .map_or(Len::default(), |run| Len::of(run, 1) - *at)
+        + runs
+          .get(run + 1)
+          .map_or(Len::default(), |run| Len::of(run, 0));
     }
   }
   if !boxes.is_empty()
@@ -1870,8 +1962,8 @@ pub(crate) fn inline_text(
           id: inline.index,
           rtl: inline.rtl,
           ends: [start <= range.start, range.end <= end],
-          margins: inline.margins.map(renderer::px),
-          edges: [inline.edges[3], inline.edges[1]].map(renderer::px),
+          margins: inline.margins.map(|margin| renderer::px(margin.px)),
+          edges: [inline.edges[3], inline.edges[1]].map(|edge| renderer::px(edge.px)),
         })
       });
       let around: Vec<_> = around.collect();
@@ -1977,7 +2069,10 @@ pub(crate) fn inline_text(
     || line_heights.iter().any(|(_, kind)| *kind != height);
   let greedy = break_spaces || pseudos.is_some_and(|pseudos| pseudos[2].is_some());
   let leads = ends[0] && runs.iter().any(|run| run.emphasis.is_some());
+  let percent = runs.iter().any(|run| run.inset_share != [0.; 2])
+    || (boxes.iter()).any(|inline| inline.edges.iter().any(|edge| edge.share != 0.));
   let inline = InlineText {
+    percent,
     mixed,
     greedy,
     cuts: cuts.iter().map(|&(cut, _)| cut).collect(),

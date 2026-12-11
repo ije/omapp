@@ -1059,19 +1059,28 @@ pub(crate) fn text_index(
   layout.index_at(position, nearest)
 }
 
+// The runs of the text with the widths of their atoms and with their percent insets of `base`, and with the style of
+// its first line.
 fn first_line(
   data: &crate::render::inline::InlineText,
   width: Option<Pixels>,
+  base: f32,
   font_size: Pixels,
   text_system: &renderer::TextSystem,
   metrics: &[AtomMetric],
 ) -> (SharedString, Rc<[renderer::TextRun]>) {
-  let runs = if metrics.is_empty() {
+  let runs = if metrics.is_empty() && !data.percent {
     data.runs.clone()
   } else {
     let mut runs = data.runs.to_vec();
     for (atom, &(_, size, _)) in data.atoms.iter().zip(metrics) {
       runs[atom.run].inset[1] += px(size[0]);
+    }
+    for run in runs.iter_mut().filter(|_| data.percent) {
+      for side in 0..2 {
+        run.inset[side] += px(run.inset_share[side] * base);
+        run.inset_share[side] = 0.;
+      }
     }
     runs.into()
   };
@@ -1145,6 +1154,8 @@ pub(crate) struct Prepainted {
   shaped_at: Point<Pixels>,
   // Some rows moved to later columns, so rows don't go down in order.
   split: bool,
+  // The width that percentages in the edges of inline boxes are of.
+  share_base: f32,
 }
 
 pub(crate) struct AtomSlot {
@@ -1185,7 +1196,7 @@ impl renderer::Hooks for MarkBox {
   }
 }
 
-type MeasuredSize = ((bool, Option<Pixels>), renderer::Size<Pixels>);
+type MeasuredSize = ((bool, Option<Pixels>, f32), renderer::Size<Pixels>);
 type RowEnds = Rc<[Pixels]>;
 
 // The used size, alignment and contributions of an atom, and whether layout gives its contributions.
@@ -1225,11 +1236,12 @@ impl PartialEq for Measured {
 impl From<InlineText> for renderer::Node {
   fn from(text: InlineText) -> Self {
     let data = &text.data;
-    if data.first_line.is_none() && !text.mixed && text.atoms.is_empty() {
+    if data.first_line.is_none() && !text.mixed && text.atoms.is_empty() && !data.percent {
       return renderer::text(data.text.clone(), Some(data.runs.clone())).hooks(text);
     }
     let mut node = renderer::node();
     node.style().inline_atoms = !text.atoms.is_empty();
+    node.style().measures_percent = data.percent;
     node
       .measure(
         Measured {
@@ -1283,9 +1295,16 @@ impl From<InlineText> for renderer::Node {
           let width = room.filter(|_| wraps);
           // A percentage of `text-indent` is of the width of the paragraph.
           let indent = style.indent(room.unwrap_or_default());
+          // Like Chrome, percentages in the edges of inline boxes are of the width of the block, and of 0 in the
+          // content sizes.
+          let base = match data.percent {
+            true => window.parent_width().map_or(0., f32::from),
+            false => 0.,
+          };
           let key = (
             min_content,
             room.filter(|_| style.text_indent_percent != 0.).or(width),
+            base,
           );
           let floats = (window.text_system().floats()).filter(|_| room.is_some() && !min_content);
           // Only a layout with a width keeps its floats for prepaint. The cache holds results with them.
@@ -1327,7 +1346,7 @@ impl From<InlineText> for renderer::Node {
               (atom.at, size, align)
             })
             .collect();
-          let (text, runs) = first_line(data, wrap, font_size, &system, &metrics);
+          let (text, runs) = first_line(data, wrap, base, font_size, &system, &metrics);
           let scale = window.scale_factor();
           let strut = (system.face(&style.font()), font_size, line_height);
           let row_metrics = super::super::layout::line::RowMetrics::new(
@@ -1500,6 +1519,7 @@ impl InlineText {
     extents: &[[Pixels; 2]],
     style: &renderer::TextStyle,
     origin: Point<Pixels>,
+    base: f32,
   ) {
     let (text, height, bounds) = (&*self.data.text, layout.line_height(), layout.bounds());
     // The start of each row, and whether the row before it is wider than the text with its last space.
@@ -1557,7 +1577,7 @@ impl InlineText {
             visible - offset,
             row - rows,
             placed.gap,
-            [mark.lead, mark.trail].map(px),
+            [mark.lead, mark.trail].map(|edge| px(edge.at(base))),
           )
         })
       });
@@ -1585,7 +1605,8 @@ impl InlineText {
       } else if start == at && row > 0 {
         bounds.left() + placed.shift
       } else {
-        text_position(layout, text, rows, at).map_or(bounds.left(), |at| at.x - px(mark.trail))
+        text_position(layout, text, rows, at)
+          .map_or(bounds.left(), |at| at.x - px(mark.trail.at(base)))
       };
       let rtl = mixed.map(|(_, rtl)| rtl);
       place.set((point(x, y) - bounds.origin + origin, rtl));
@@ -1707,44 +1728,8 @@ impl renderer::Hooks for InlineText {
     let final_rows = state.and_then(|kept| kept.final_rows.borrow().clone());
     let window = &mut *cx.window;
     let variable_bands = final_rows.as_ref().is_some_and(|rows| rows.banded);
-    if let Some(rows) = &final_rows {
-      rows
-        .paragraph
-        .place(renderer::Rect::new(exact.origin, bounds.size));
-      *self.shaped.borrow_mut() = Some((rows.paragraph.clone(), rows.runs.clone()));
-    } else if let Some(measured) = measured {
-      let wrap = if self.atoms.is_empty() {
-        // Snapped bounds can be narrower than measured text. Do not wrap or truncate again.
-        measured
-          .into_iter()
-          .filter(|width| *width >= bounds.size.width && *width - bounds.size.width < px(1.))
-          .fold(bounds.size.width, Pixels::max)
-      } else {
-        exact.size.width
-      };
-      let width = (style.white_space == renderer::WhiteSpace::Normal).then_some(wrap);
-      let font_size = style.font_size;
-      let system = window.text_system().clone();
-      let (text, runs) = first_line(&self.data, width, font_size, &system, metrics);
-      // Like Chromium, text starts at its exact place, and only each row's baseline snaps to a device pixel.
-      let placed = renderer::Rect::new(exact.origin, bounds.size);
-      let floats = cx_floats;
-      let system = window.text_system().clone();
-      let scale = window.scale_factor();
-      let layout = system.beside(floats, || {
-        renderer::Paragraph::shape(text, runs.clone(), &style, wrap, placed, &system, scale)
-      });
-      *self.shaped.borrow_mut() = Some((layout, runs));
-    }
-    let shaped = self.shaped.borrow();
-    let (layout, runs) = match (&*shaped, &node_layout) {
-      (Some((layout, runs)), _) => (layout, &runs[..]),
-      (None, Some(layout)) => (layout, &self.data.runs[..]),
-      (None, None) => return,
-    };
-    let mut rows = Vec::new();
     // Like Chrome, a percentage is of the content width of the block, which its paint hook records first.
-    let base = (style.text_indent_percent != 0.)
+    let block = (style.text_indent_percent != 0. || self.data.percent)
       .then(|| {
         let store = self.view.store.borrow();
         let (page, dom) = (
@@ -1766,7 +1751,44 @@ impl renderer::Hooks for InlineText {
       })
       .flatten()
       .unwrap_or(bounds.size.width);
-    let indent = style.indent(base);
+    let share_base = f32::from(block);
+    if let Some(rows) = &final_rows {
+      rows
+        .paragraph
+        .place(renderer::Rect::new(exact.origin, bounds.size));
+      *self.shaped.borrow_mut() = Some((rows.paragraph.clone(), rows.runs.clone()));
+    } else if let Some(measured) = measured {
+      let wrap = if self.atoms.is_empty() {
+        // Snapped bounds can be narrower than measured text. Do not wrap or truncate again.
+        measured
+          .into_iter()
+          .filter(|width| *width >= bounds.size.width && *width - bounds.size.width < px(1.))
+          .fold(bounds.size.width, Pixels::max)
+      } else {
+        exact.size.width
+      };
+      let width = (style.white_space == renderer::WhiteSpace::Normal).then_some(wrap);
+      let font_size = style.font_size;
+      let system = window.text_system().clone();
+      let (text, runs) = first_line(&self.data, width, share_base, font_size, &system, metrics);
+      // Like Chromium, text starts at its exact place, and only each row's baseline snaps to a device pixel.
+      let placed = renderer::Rect::new(exact.origin, bounds.size);
+      let floats = cx_floats;
+      let system = window.text_system().clone();
+      let scale = window.scale_factor();
+      let layout = system.beside(floats, || {
+        renderer::Paragraph::shape(text, runs.clone(), &style, wrap, placed, &system, scale)
+      });
+      *self.shaped.borrow_mut() = Some((layout, runs));
+    }
+    let shaped = self.shaped.borrow();
+    let (layout, runs) = match (&*shaped, &node_layout) {
+      (Some((layout, runs)), _) => (layout, &runs[..]),
+      (None, Some(layout)) => (layout, &self.data.runs[..]),
+      (None, None) => return,
+    };
+    let mut rows = Vec::new();
+    let indent = style.indent(block);
     let strut = window.text_system().face_of(&style, || style.font());
     let placed_extents;
     let extents: &[[Pixels; 2]] = if let Some(rows) = &final_rows {
@@ -1890,7 +1912,7 @@ impl renderer::Hooks for InlineText {
     let edged = layout.lines().iter().any(|line| line.lead(0).is_some());
     for inline in &self.data.boxes {
       let (id, range) = &self.data.ranges[inline.index];
-      if inline.lead == 0. || range.start == range.end || edged {
+      if inline.lead.at(share_base) == 0. || range.start == range.end || edged {
         continue;
       }
       let clone = lead_styles
@@ -1907,8 +1929,8 @@ impl renderer::Hooks for InlineText {
         let wrapped = row.start > 0 && self.data.text.as_bytes().get(row.start - 1) != Some(&b'\n');
         let inside = row.start > range.start && row.start < range.end && clone;
         if wrapped && (row.start == range.start || inside) {
-          row.shift += px(inline.lead);
-          row.right += px(inline.lead);
+          row.shift += px(inline.lead.at(share_base));
+          row.right += px(inline.lead.at(share_base));
         }
       }
     }
@@ -1972,7 +1994,7 @@ impl renderer::Hooks for InlineText {
       inner(window);
     }
     if !self.data.marks.is_empty() {
-      self.place_marks(layout, &rows, extents, &style, exact.origin);
+      self.place_marks(layout, &rows, extents, &style, exact.origin, share_base);
     }
     let hitboxes = self
       .cursors(layout, &rows, bounds)
@@ -2024,8 +2046,8 @@ impl renderer::Hooks for InlineText {
             window,
           )
         {
-          let top = top - px(inline.edges[0]);
-          let height = height + px(inline.edges[0] + inline.edges[2]);
+          let top = top - px(inline.edges[0].at(share_base));
+          let height = height + px((inline.edges[0] + inline.edges[2]).at(share_base));
           let parts = box_parts(layout, &rows, at);
           pseudo_parts.extend(parts.iter().map(|&(y, [l, r], _)| {
             (
@@ -2034,10 +2056,10 @@ impl renderer::Hooks for InlineText {
             )
           }));
           if parts.is_empty() && a.y == b.y {
-            a.x -= px(inline.lead);
-            b.x = match inline.trail.is_nan() {
-              true => a.x + px(inline.edges[1] + inline.edges[3]),
-              false => b.x - px(inline.trail),
+            a.x -= px(inline.lead.at(share_base));
+            b.x = match inline.trail.px.is_nan() {
+              true => a.x + px((inline.edges[1] + inline.edges[3]).at(share_base)),
+              false => b.x - px(inline.trail.at(share_base)),
             };
             let y = a.y + top + shift.y;
             pseudo_parts.push((*id, [(a.x + shift.x).0, y.0, (b.x - a.x).0, height.0]));
@@ -2072,19 +2094,19 @@ impl renderer::Hooks for InlineText {
         }
         let mut parts: Vec<[f32; 4]> = Vec::new();
         if let Some(inline) = boxed {
-          top -= px(inline.edges[0]);
-          height += px(inline.edges[0] + inline.edges[2]);
+          top -= px(inline.edges[0].at(share_base));
+          height += px((inline.edges[0] + inline.edges[2]).at(share_base));
           parts.extend(
             box_parts(layout, &rows, at)
               .into_iter()
               .map(|(y, [l, r], _)| [(l + shift.x).0, (y + top + shift.y).0, (r - l).0, height.0]),
           );
           if parts.is_empty() {
-            a.x -= px(inline.lead);
-            b.x = if inline.trail.is_nan() {
-              a.x + px(inline.edges[1] + inline.edges[3])
+            a.x -= px(inline.lead.at(share_base));
+            b.x = if inline.trail.px.is_nan() {
+              a.x + px((inline.edges[1] + inline.edges[3]).at(share_base))
             } else {
-              b.x - px(inline.trail)
+              b.x - px(inline.trail.at(share_base))
             };
           } else {
             a.x = px(parts[0][0]) - shift.x;
@@ -2127,11 +2149,11 @@ impl renderer::Hooks for InlineText {
             part[1] += shift.y.0;
           }
           if !reordered && let Some(first) = parts.first_mut() {
-            let lead = boxed.map_or(0., |inline| inline.lead);
+            let lead = boxed.map_or(0., |inline| inline.lead.at(share_base));
             first[0] -= lead;
             first[2] += lead;
             let last = parts.last_mut().unwrap();
-            last[2] -= boxed.map_or(end_inset.0, |inline| inline.trail);
+            last[2] -= boxed.map_or(end_inset.0, |inline| inline.trail.at(share_base));
           }
         }
         if boxed.is_none()
@@ -2308,6 +2330,7 @@ impl renderer::Hooks for InlineText {
       origin: exact.origin,
       shaped_at: exact.origin,
       split: !moves.is_empty(),
+      share_base,
     };
   }
 
@@ -2410,6 +2433,7 @@ impl renderer::Hooks for InlineText {
       hitboxes,
       rows,
       split,
+      share_base,
       ..
     } = &*prepainted;
     for (hitbox, cursor) in hitboxes.iter() {
@@ -2491,9 +2515,14 @@ impl renderer::Hooks for InlineText {
           let clone = style
             .get(Prop::BOX_DECORATION_BREAK)
             .is_some_and(|value| value == "clone");
-          let [above, right_edge, below, left_edge] =
-            inline.map_or([0.; 4], |inline| inline.edges).map(px);
-          let (lead, trail) = inline.map_or((0., 0.), |inline| (inline.lead, inline.trail));
+          let [above, right_edge, below, left_edge] = inline
+            .map_or([0.; 4], |inline| {
+              inline.edges.map(|edge| edge.at(*share_base))
+            })
+            .map(px);
+          let (lead, trail) = inline.map_or((0., 0.), |inline| {
+            (inline.lead.at(*share_base), inline.trail.at(*share_base))
+          });
           let placed = match inline {
             Some(inline) => box_parts(layout, rows, inline.index),
             None => Vec::new(),
@@ -2668,7 +2697,9 @@ impl renderer::Hooks for InlineText {
             }
             let mut backgrounds = self.backgrounds.borrow_mut();
             let layers = backgrounds.entry((inline.index, part)).or_insert_with(|| {
-              let padding = std::array::from_fn(|side| inline.edges[side] - inline.borders[side]);
+              let padding = std::array::from_fn(|side| {
+                inline.edges[side].at(*share_base) - inline.borders[side]
+              });
               super::background::background_painters(
                 style,
                 units,

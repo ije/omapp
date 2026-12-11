@@ -788,6 +788,7 @@ fn truncate_text(
     .map(|run| TextRun {
       len: affix.len(),
       inset: Default::default(),
+      inset_share: [0.; 2],
       nowrap: false,
       ..run
     })

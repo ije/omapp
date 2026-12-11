@@ -162,6 +162,8 @@ pub(super) fn paragraph(
     && placed.is_empty()
     && data.lifted.is_empty()
     && data.atoms.is_empty()
+    // Percentages in the text are of the content width of the block, which a box in it reads as its parent size.
+    && !data.percent
     && trim_top == 0.
     && trim_bottom == 0.
     && after.is_empty()

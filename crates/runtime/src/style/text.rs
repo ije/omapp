@@ -80,10 +80,10 @@ pub(crate) fn restyle(
       piece.len = to - from;
       // The edges of inline boxes stay at the ends of the run.
       if from > start {
-        piece.inset[0] = renderer::px(0.);
+        (piece.inset[0], piece.inset_share[0]) = (renderer::px(0.), 0.);
       }
       if to < end {
-        piece.inset[1] = renderer::px(0.);
+        (piece.inset[1], piece.inset_share[1]) = (renderer::px(0.), 0.);
       }
       if inside {
         if piece.color == base.color {
@@ -345,6 +345,7 @@ pub(crate) fn text_run(style: &Style, units: &Lengths, len: usize) -> renderer::
     word_spacing: spacing(style, units, Prop::WORD_SPACING),
     font_size: None,
     inset: Default::default(),
+    inset_share: [0.; 2],
     nowrap: false,
     hyphenation: hyphenation(style, None),
     rtl: style.get(Prop::DIRECTION) == Some("rtl"),

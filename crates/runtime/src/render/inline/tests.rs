@@ -256,6 +256,33 @@ fn text_pseudo_elements_restyle_runs_and_parse_shadows() {
 }
 
 #[test]
+fn percent_edges_of_inline_boxes_stay_in_the_text_as_shares_of_the_width() {
+  let doc = Document::parse(
+    "<p>a <span style='padding:0 10%;margin-left:calc(5% + 2px);border-left:1px solid'>b</span> c</p>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let inline = inline_text(&doc, &computed, element(&doc, "p"), &[], &[], [true; 2]).unwrap();
+  assert!(inline.percent);
+  assert_eq!(&*inline.text, "a b c");
+  let close = |a: f32, b: f32| (a - b).abs() < 1e-6;
+  let edges = inline.boxes[0].edges;
+  assert!(close(edges[1].share, 0.1) && edges[1].px == 0.);
+  assert!(close(edges[3].share, 0.1) && edges[3].px == 1.);
+  assert!(close(inline.boxes[0].margins[0].share, 0.05) && inline.boxes[0].margins[0].px == 2.);
+  let b = &inline.runs[1];
+  assert!(close(b.inset_share[0], 0.15) && b.inset[0] == renderer::px(3.));
+  assert!(close(b.inset_share[1], 0.1) && b.inset[1] == renderer::px(0.));
+}
+
+#[test]
 fn inline_boxes_and_atoms_stay_in_one_text_layout() {
   let doc = Document::parse(
     r#"<style>code { padding: 1px 4px; border: 1px solid red; background: #111 }
@@ -277,9 +304,9 @@ fn inline_boxes_and_atoms_stay_in_one_text_layout() {
   assert_eq!(&*inline.text, "a b \u{fffc} \u{fffc}d e");
   assert_eq!(inline.atoms.len(), 2);
   assert_eq!(inline.boxes.len(), 1);
-  assert_eq!(inline.boxes[0].edges, [2., 5., 2., 5.]);
-  assert_eq!(inline.boxes[0].lead, 5.);
-  assert_eq!(inline.boxes[0].trail, 0.);
+  assert_eq!(inline.boxes[0].edges, [2., 5., 2., 5.].map(Len::from));
+  assert_eq!(inline.boxes[0].lead, Len::from(5.));
+  assert_eq!(inline.boxes[0].trail, Len::from(0.));
   let run_of = |text: &str| {
     let at = inline.text.find(text).unwrap();
     let mut end = 0;

@@ -101,6 +101,7 @@ impl Fingerprint for Style {
       self.mark.map(|mark| mark.key),
       self.follow.map(|follow| follow.mark),
       self.inline_atoms,
+      self.measures_percent,
     )
       .hash(hasher);
   }
@@ -171,7 +172,8 @@ impl Interned<Styled> {
           .chain(sides(taffy.padding.map(|value| value.into_raw())))
           .chain(sides(taffy.border.map(|value| value.into_raw())))
           .chain(sides(taffy.margin.map(|value| value.into_raw())))
-          .all(fixed);
+          .all(fixed)
+          || style.measures_percent;
         Styled {
           taffy,
           scaled: bounds,

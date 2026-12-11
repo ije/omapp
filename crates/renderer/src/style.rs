@@ -313,6 +313,8 @@ style! {
     float_offsets: Option<Rc<Vec<u32>>> = None,
     /// The children of a measured paragraph are its inline atoms, in text order.
     inline_atoms: bool = false,
+    /// The measure reads percentages of the width of the parent, see [`crate::Window::parent_width`].
+    measures_percent: bool = false,
     atom_opacities: Option<Rc<Vec<f32>>> = None,
     /// A box that a spacer can stand for when it is far from the view. Its last layout keeps its min-content and
     /// max-content widths, see [`crate::Tree::contents`].

@@ -46,6 +46,9 @@ pub struct TextRun {
   pub word_spacing: Pixels,
   pub font_size: Option<Pixels>,
   pub inset: [Pixels; 2],
+  /// Shares of the width of the block that `inset` also takes, from percentages. Warning: the paragraphs here do
+  /// not read them, the runtime adds them to `inset` before layout.
+  pub inset_share: [f32; 2],
   pub nowrap: bool,
   /// Spaces at the end of a row stay.
   pub preserve: bool,
@@ -223,6 +226,7 @@ impl TextStyle {
       word_spacing,
       font_size: None,
       inset: [Pixels::ZERO; 2],
+      inset_share: [0.; 2],
       nowrap: false,
       preserve: false,
       hyphenation: None,

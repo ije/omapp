@@ -131,6 +131,7 @@ pub fn line(
     word_spacing: renderer::px(word),
     font_size: None,
     inset: Default::default(),
+    inset_share: [0.; 2],
     nowrap: false,
     preserve: true,
     hyphenation: None,

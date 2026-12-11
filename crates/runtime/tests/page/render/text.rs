@@ -844,6 +844,44 @@ fn percent_heights_tables_and_measured_lines_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn percent_padding_and_margins_of_inline_boxes_take_the_width_of_their_block_like_chrome() {
+  let (text, rects) = picture_rects(
+    "inline-percent.html",
+    "<!doctype html><body style='margin:0;font:16px/24px Arial'>\
+       <style>.w{width:300px;margin-bottom:8px}span{background:#cde}</style>\
+       <div class=w>Before <span id=a style='padding:0 10%'>padded</span> after text that wraps onto the next line here.</div>\
+       <div class=w>Before <span id=b style='margin:0 5%'>margin</span> after.</div>\
+       <div class=w>Before <span id=c style='padding:5%'>all sides</span> after.</div>\
+       <div class=w style='width:200px'>A long run <span id=d style='padding-left:20%'>that wraps over two lines inside the box</span> end.</div>\
+       <div class=w><span id=e style='padding:0 10%'><span id=e1 style='padding:0 10%'>nested</span></span> x</div>\
+       <div class=w style='display:flex'><div id=f style='width:50%'>in flex <span id=f1 style='padding:0 10%'>item</span></div></div>\
+       <div class=w style='width:auto;display:inline-block'>shrink <span id=g style='padding:0 10%'>fit</span></div></body>",
+  );
+  // Chrome's rects. Text widths can differ by 0.01 from the 1/64 pixel units of Chrome.
+  for (id, rect) in [
+    ("a", [51.59, 3., 113.39, 17.]),
+    ("b", [66.59, 3., 48.91, 17.]),
+    ("c", [51.59, -12., 87.81, 47.]),
+    ("d", [0., 3., 190.31, 65.]),
+    ("e", [0., 3., 168.05, 17.]),
+    ("e1", [30., 3., 108.05, 17.]),
+    ("f", [0., 0., 150., 24.]),
+    ("f1", [46.25, 3., 60.23, 17.]),
+    ("g", [0., 27., 24.36, 17.]),
+  ] {
+    let got: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
+    assert!(
+      got
+        .iter()
+        .zip(rect)
+        .all(|(got, want)| (got - want).abs() <= 0.02),
+      "{id}: {got:?}, Chrome {rect:?}: {text}"
+    );
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn percent_widths_of_inline_boxes_take_the_line_like_chrome() {
   let (text, rects) = picture_rects(
     "percent.html",
