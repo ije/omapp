@@ -71,17 +71,7 @@ pub(crate) struct ViewState {
   promote: Cell<Option<(std::time::Instant, bool)>>,
   pub(super) composited_transforms: RefCell<rustc_hash::FxHashMap<usize, CompositedTransform>>,
   // The largest scale of each composited transform animation, with the animation state, units and place it is for.
-  pub(super) largest_scales: RefCell<
-    rustc_hash::FxHashMap<
-      usize,
-      (
-        u64,
-        crate::css::value::units::Lengths,
-        CompositedTransform,
-        Option<f32>,
-      ),
-    >,
-  >,
+  pub(super) largest_scales: RefCell<rustc_hash::FxHashMap<usize, LargestScale>>,
   reach: RefCell<Vec<[f32; 2]>>,
   reaching: RefCell<Vec<([f32; 2], paint::Reach)>>,
   caret: RefCell<Option<text::Blink>>,
@@ -147,6 +137,12 @@ pub(crate) struct Frame {
 type Clips = Vec<(usize, [bool; 2])>;
 type Mismatches = rustc_hash::FxHashSet<(usize, [u32; 4])>;
 type CompositedTransform = (renderer::Rect<renderer::Pixels>, Option<(f32, [f32; 2])>);
+type LargestScale = (
+  u64,
+  crate::css::value::units::Lengths,
+  CompositedTransform,
+  Option<f32>,
+);
 
 // Layout revisions are unique across pages and reloads, so a kept box never matches a node of another page.
 static LAYOUT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
