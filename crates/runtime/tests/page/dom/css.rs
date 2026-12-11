@@ -460,7 +460,7 @@ fn system_appearance_inputs_keep_their_types() {
         check('range sanitizes', () => $('range').value === '100');
         const mac = navigator.platform.startsWith('Mac');
         check('native boxes draw nothing on macOS', () => getComputedStyle($('text')).borderTopWidth === (mac ? '0px' : '2px') && getComputedStyle($('text')).paddingLeft === (mac ? '0px' : '4px'));
-        check('other types keep their box', () => getComputedStyle($('radio')).borderTopWidth === '2px');
+        check('a radio button with an appearance has no border, as in Chrome', () => getComputedStyle($('radio')).borderTopWidth === '0px');
         events = '';
         __omappNativeControl($('text')._id, 'hello', false);
         __omappNativeControl($('text')._id, 'hello', true);
