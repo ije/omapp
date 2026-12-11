@@ -196,11 +196,16 @@ impl DevTools {
         },
         &json!({"since":params["since"],"window":self.role.window()}),
       )),
-      Some("Hud.toggle") => {
+      Some(method @ ("Hud.toggle" | "Overlay.toggle")) => {
         if let Some(page) = page {
+          let action = if method == "Hud.toggle" {
+            "hud"
+          } else {
+            "overlay"
+          };
           host.borrow_mut().command(
             crate::host::link::Target::Window(page.id),
-            json!({"op":"window","args":["hud",page.id]}),
+            json!({"op":"window","args":[action,page.id]}),
           );
         }
         Ok(Value::Null)
@@ -354,6 +359,17 @@ impl super::Desktop {
         });
         if let Some(tools) = self.devtools.get(&id) {
           tools.inspected(&data)?;
+        }
+      }
+      // The debug overlays of the window: damage regions and built boxes.
+      "overlay" => {
+        if self.host.borrow().app.packaged {
+          return Ok(());
+        }
+        if let (Some(handle), Some(cx)) = (self.views.get(&id).and_then(|view| view.handle), cx) {
+          cx.update_window(handle, |window, _| {
+            window.set_frame_debug(window.frame_debug().is_none())
+          });
         }
       }
       // The picker of the developer tools: the pointer moved to a place on the page, or

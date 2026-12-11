@@ -125,6 +125,34 @@ fn devtools_profile_reports_stages_and_counts_and_memory_reports_native_parts() 
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
+        const frame = async () => JSON.parse(await tool('windows', {})).find(item => item.id === win.id).state.overlay;
+        if (await frame()) fail('a frame without overlays');
+        await tool('emulate', { window: win.id, overlay: true });
+        await win.webContents.capturePage();
+        await run("document.getElementById('b').innerHTML = '<i>x</i>'; 1");
+        await win.webContents.capturePage();
+        const { damage, built } = await frame();
+        // Only the new text draws again, inside the box at 20, 40 to 80, 120 device pixels.
+        const near = ([x, y, w, h]) => x < 80 && y < 120 && x + w > 20 && y + h > 40 && w < 80 && h < 100;
+        if (!damage.length || !damage.every(near)) fail('damage: ' + JSON.stringify(damage));
+        if (!built.some(([x, y]) => x === 10 && y === 20)) fail('built: ' + JSON.stringify(built));
+        await tool('emulate', { window: win.id, overlay: false });
+        if (await frame()) fail('a frame after the overlays');
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><div id='b' style='position:absolute;left:10px;top:20px;width:30px;height:40px;background:blue'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_lets_the_gc_free_removed_nodes_that_sampled_functions_held() {
   run_hidden(
     r#"

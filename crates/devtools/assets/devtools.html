@@ -35,6 +35,7 @@ body { -webkit-user-select: none; }
   </div>
   <button id="pick" title="Select an element on the page (⇧⌘C)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M3 2.5l3.6 10 1.6-4 4-1.6z" stroke-linejoin="round"/></svg></button>
   <button id="hud" title="Show the FPS HUD (⌥⌘F)"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M2 11.5l3.2-4 2.6 2.4 2.7-5.4 3.5 4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button id="overlay" title="Show what each frame draws again and builds"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/><rect x="6.5" y="6.5" width="7" height="7" rx="1" stroke-dasharray="2 1.5"/></svg></button>
   <button id="close" title="Close (F12)" class="grid size-7 flex-none place-items-center rounded-md text-dim hover:bg-raise hover:text-ink"><svg viewBox="0 0 16 16" class="size-4 fill-none stroke-current stroke-[1.5]"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></svg></button>
 </header>
 <div class="flex min-h-0 flex-1">
@@ -315,10 +316,12 @@ body { -webkit-user-select: none; }
     if (feeds[name]) readFeed(name);
   };
   for (const tab of tabs) tab.onclick = () => show(tab.dataset.tab);
-  const pick = $('#pick'), meter = $('#hud');
-  const drawTools = () => { for (const [button, on] of [[pick, picking], [meter, hud]]) button.className = 'grid size-7 flex-none place-items-center rounded-md' + (on ? ' bg-accent text-white' : ' text-dim hover:bg-raise hover:text-ink'); };
+  const pick = $('#pick'), meter = $('#hud'), overlay = $('#overlay');
+  let overlaid = false;
+  const drawTools = () => { for (const [button, on] of [[pick, picking], [meter, hud], [overlay, overlaid]]) button.className = 'grid size-7 flex-none place-items-center rounded-md' + (on ? ' bg-accent text-white' : ' text-dim hover:bg-raise hover:text-ink'); };
   pick.onclick = () => request('Inspect.set', { pick: !picking });
   meter.onclick = () => request('Hud.toggle');
+  overlay.onclick = () => { overlaid = !overlaid; drawTools(); request('Overlay.toggle'); };
   // Without tabs the console is always there.
   const showConsole = () => tab === 'console' ? expression.focus() : show('console');
   $('#close').onclick = () => request('Panel.close');
@@ -351,7 +354,7 @@ body { -webkit-user-select: none; }
       if (docked) { $('#grip').hidden = false; document.body.classList.add('border-r', 'border-line'); }
       else { $('[data-tab=layers]').hidden = true; layers.className = 'w-80 flex-none overflow-auto border-r border-line pb-3 outline-none'; }
       // The main process has no page: only its console and its records.
-      if (mode === 'main') for (const part of [$('[data-tab=styles]'), pick, meter]) part.hidden = true;
+      if (mode === 'main') for (const part of [$('[data-tab=styles]'), pick, meter, overlay]) part.hidden = true;
       show(docked ? 'layers' : 'console');
       if (mode !== 'main') events.reset();
     },

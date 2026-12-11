@@ -309,6 +309,10 @@ impl Window {
     self.renderer.set_caret(caret);
   }
 
+  pub(crate) fn set_debug_rects(&mut self, rects: Option<(&[[i32; 4]], &[[f32; 4]])>) {
+    self.renderer.set_debug_rects(rects);
+  }
+
   // False when the drawable queue is too long, and this display tick should draw no frame.
   pub(crate) fn tick(&mut self) -> bool {
     self.spare = None;

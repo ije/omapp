@@ -607,6 +607,8 @@ type Refined = (Rc<TextStyle>, Vec<(crate::TextOverrides, Rc<TextStyle>)>);
 
 #[derive(Default)]
 pub struct Tree {
+  // The keys of the boxes that the builds since the last frame made or changed, while debug overlays are on.
+  pub(crate) built: Option<Vec<(u64, u32)>>,
   slots: Vec<Slot>,
   free: Vec<u32>,
   keys: FxHashMap<(u64, u32), u32>,
@@ -891,6 +893,14 @@ impl Tree {
     root.and(self.root).map(|root| NodeId::from(root as usize))
   }
 
+  // The window bounds of the boxes in `built` that are still in the tree.
+  pub(crate) fn take_built(&mut self) -> Vec<Rect<Pixels>> {
+    let built = self.built.as_mut().map(mem::take).unwrap_or_default();
+    (built.iter())
+      .filter_map(|key| Some(self.slots[*self.keys.get(key)? as usize].bounds))
+      .collect()
+  }
+
   pub(crate) fn patch_all(&mut self, nodes: impl IntoIterator<Item = Node>, scale: f32) {
     let mut swept = FxHashSet::default();
     for node in nodes {
@@ -1009,6 +1019,9 @@ impl Tree {
     let occurrence = self.occurrences.entry(identity).or_default();
     let key = (identity, *occurrence);
     *occurrence += 1;
+    if let Some(built) = &mut self.built {
+      built.push(key);
+    }
     let kept = self.keys.get(&key).copied();
     let text = match kept.map(|index| &self.slots[index as usize]) {
       _ if style.text.inherits() => inherited.clone(),

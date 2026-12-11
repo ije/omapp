@@ -433,6 +433,14 @@ pub(crate) struct PrepaintMark {
   transforms: u32,
 }
 
+// What the last frame drew again: its damage regions in device pixels, or the whole window, and the window
+// bounds of the boxes that the builds since the frame before made or changed.
+#[derive(Default)]
+pub struct FrameDebug {
+  pub damage: Vec<[i32; 4]>,
+  pub built: Vec<Rect<Pixels>>,
+}
+
 // Where a paint span starts: in the scene and in the paint records of the input.
 #[derive(Clone, Copy)]
 pub(crate) struct PaintMark {
@@ -697,6 +705,8 @@ pub struct Window {
   ime_key: Option<(Event, bool)>,
   #[cfg(target_os = "macos")]
   caret: Option<Caret>,
+  // `None` while debug overlays are off, so frames record nothing for them.
+  debug: Option<FrameDebug>,
   #[cfg(target_os = "macos")]
   caret_covered: bool,
   #[cfg(target_os = "macos")]
@@ -804,6 +814,7 @@ impl Window {
       ime_key: None,
       #[cfg(target_os = "macos")]
       caret: None,
+      debug: None,
       #[cfg(target_os = "macos")]
       caret_covered: false,
       #[cfg(target_os = "macos")]
@@ -1298,6 +1309,27 @@ impl Window {
 
   // Gives back the GPU memory that the window does not need while it is idle.
   /// The parts of the window memory: a name, a count and bytes. GPU parts are measured on macOS only.
+  // Debug overlays: the damage regions and the boxes built in each frame, drawn above the frame on macOS.
+  pub fn set_frame_debug(&mut self, on: bool) {
+    if on == self.debug.is_some() {
+      return;
+    }
+    self.debug = on.then(FrameDebug::default);
+    if let Some(tree) = &mut self.tree {
+      tree.built = on.then(Vec::new);
+    }
+    #[cfg(target_os = "macos")]
+    if !on {
+      self.platform.set_debug_rects(None);
+    }
+    self.refresh();
+  }
+
+  // What the last frame drew again, while debug overlays are on.
+  pub fn frame_debug(&self) -> Option<&FrameDebug> {
+    self.debug.as_ref()
+  }
+
   pub fn memory(&self) -> Vec<(&'static str, u64, u64)> {
     let [boxes, tree] = self.tree.as_ref().map_or([0; 2], Tree::bytes);
     let [entries, text] = self.text_system.cache_bytes();
@@ -1539,6 +1571,29 @@ impl Window {
     let fresh = self.atlas.take_fresh();
     self.scene.diff(fresh.as_deref());
     crate::perf::lap(&mut at, crate::perf::Stage::Diff);
+    if let Some(debug) = &mut self.debug {
+      let (size, scale) = self.native;
+      let window = [size.width.0, size.height.0].map(|side| (side * scale) as u32);
+      debug.damage = (self.scene.damage_regions(window, &[]))
+        .unwrap_or_else(|| vec![[0, 0, window[0] as i32, window[1] as i32]]);
+      debug.built = (self.tree.as_mut()).map_or_else(Vec::new, Tree::take_built);
+      #[cfg(target_os = "macos")]
+      if !debug.damage.is_empty() || !debug.built.is_empty() {
+        let scale = self.scale_factor;
+        let boxes: Vec<_> = (debug.built.iter())
+          .map(|bounds| {
+            [
+              bounds.origin.x.0,
+              bounds.origin.y.0,
+              bounds.size.width.0,
+              bounds.size.height.0,
+            ]
+            .map(|value| value * scale)
+          })
+          .collect();
+        self.platform.set_debug_rects(Some((&debug.damage, &boxes)));
+      }
+    }
     let (mut frame, snapshots) =
       (self.platform).draw(&self.scene, Some(self.native), !captures.is_empty());
     crate::perf::lap(&mut at, crate::perf::Stage::Gpu);

@@ -169,6 +169,14 @@ extern "C" fn call(
       Ok(Some(Value::Null))
     })(),
     (b"windows", Some((desktop, cx))) => Ok(Some(desktop.windows(cx))),
+    (b"overlay", Some((desktop, cx))) => {
+      desktop.window(args["window"].as_u64()).map(|(_, handle)| {
+        cx.update_window(handle, |window, _| {
+          window.set_frame_debug(args["on"] == true)
+        });
+        Some(Value::Null)
+      })
+    }
     (b"screenshot", Some((desktop, cx))) => screenshot(&args, desktop, cx, &reply),
     (b"input", Some((desktop, cx))) => input(&args, desktop, cx, &reply),
     (b"memory", Some((desktop, cx))) => desktop.memory(args["gc"] == true, cx).map(Some),
@@ -225,6 +233,19 @@ impl Desktop {
         cx.update_window(handle, |window, _| {
           let mut state = state_json(&window.window_state(), window.is_active());
           state["cursor"] = format!("{:?}", window.cursor()).into();
+          if let Some(debug) = window.frame_debug() {
+            let built: Vec<_> = (debug.built.iter())
+              .map(|bounds| {
+                [
+                  bounds.origin.x.0,
+                  bounds.origin.y.0,
+                  bounds.size.width.0,
+                  bounds.size.height.0,
+                ]
+              })
+              .collect();
+            state["overlay"] = json!({"damage": debug.damage, "built": built});
+          }
           state
         })
       });

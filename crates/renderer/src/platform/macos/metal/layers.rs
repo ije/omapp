@@ -183,6 +183,54 @@ impl Renderer {
     self.caret = Some((layer, bounds, color, since));
   }
 
+  // Fills `damage` and outlines `boxes`, in device pixels, in a layer above the frame that fades out. The frame
+  // does not draw it, so it adds no damage. `None` removes it.
+  pub fn set_debug_rects(&mut self, rects: Option<(&[[i32; 4]], &[[f32; 4]])>) {
+    CATransaction::setDisableActions(true);
+    if let Some(layer) = self.debug.take() {
+      layer.removeFromSuperlayer();
+    }
+    let Some((damage, boxes)) = rects else {
+      return;
+    };
+    let scale = self.layer.contentsScale();
+    let container = CALayer::new();
+    let fill = objc2_core_graphics::CGColor::new_srgb(1., 0.25, 0.2, 0.25);
+    let line = objc2_core_graphics::CGColor::new_srgb(0.05, 0.6, 1., 0.9);
+    let rects = (damage
+      .iter()
+      .map(|rect| (rect.map(|value| value as f64), true)))
+    .chain(boxes.iter().map(|rect| (rect.map(f64::from), false)));
+    for ([x, y, w, h], damage) in rects {
+      let layer = CALayer::new();
+      layer.setAnchorPoint(objc2_core_foundation::CGPoint::new(0., 0.));
+      layer.setBounds(objc2_core_foundation::CGRect::new(
+        objc2_core_foundation::CGPoint::new(0., 0.),
+        CGSize::new(w / scale, h / scale),
+      ));
+      layer.setPosition(objc2_core_foundation::CGPoint::new(x / scale, y / scale));
+      if damage {
+        layer.setBackgroundColor(Some(&fill));
+      } else {
+        layer.setBorderColor(Some(&line));
+        layer.setBorderWidth(1.);
+      }
+      container.addSublayer(&layer);
+    }
+    let animation = CAKeyframeAnimation::animationWithKeyPath(Some(ns_string!("opacity")));
+    let values = NSArray::from_retained_slice(&[NSNumber::new_f32(1.), NSNumber::new_f32(0.)]);
+    // SAFETY: an array of numbers is an array of objects, which is what this key path animates.
+    unsafe { animation.setValues(Some(&*Retained::as_ptr(&values).cast::<NSArray>())) };
+    animation.setDuration(1.);
+    // SAFETY: a constant of Core Animation.
+    animation.setFillMode(unsafe { kCAFillModeBoth });
+    animation.setRemovedOnCompletion(false);
+    container.addAnimation_forKey(&animation, Some(ns_string!("opacity")));
+    self.overlay.addSublayer(&container);
+    self.debug = Some(container);
+    self.caret_moved = true;
+  }
+
   // Present glass and the frame in one main-thread Core Animation transaction, including AppKit's resize
   // transaction.
   pub fn take_glass_update(

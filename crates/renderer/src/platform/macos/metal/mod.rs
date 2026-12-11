@@ -168,6 +168,8 @@ pub(crate) struct Renderer {
   restacked: bool,
   // The caret layer changed, so the next frame presents in its transaction. The window pixels stay valid.
   caret_moved: bool,
+  // The layer of the debug overlays, above the frame.
+  debug: Option<Retained<CALayer>>,
   snapshots: Vec<crate::Snapshot>,
   // Copies of the snapshot layers of the last frame that read them, for the next one with the same sizes.
   shot_copies: Vec<Texture>,
@@ -476,6 +478,7 @@ impl Renderer {
       caret: None,
       restacked: false,
       caret_moved: false,
+      debug: None,
       snapshots: Vec::new(),
       shot_copies: Vec::new(),
       last: None,

@@ -560,7 +560,7 @@ impl Desktop {
             state.styles.invalidate();
             page.dirty = true;
           }
-          "devtools" | "hud" | "inspect" => {
+          "devtools" | "hud" | "inspect" | "overlay" => {
             if let Err(error) = self.tools(action, id, args, cx.as_deref_mut()) {
               eprintln!("omapp: developer tools: {error:#}");
             }

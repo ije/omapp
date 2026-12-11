@@ -658,9 +658,17 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
         let answer = dispatch("evaluate", json!({"expression": expression}), None)?;
         text = format!("{} {text}", answer.value.as_str().unwrap_or_default());
       }
+      if let Some(on) = args["overlay"].as_bool() {
+        route("overlay", json!({"window": args["window"], "on": on}))?;
+        text += if on {
+          " Debug overlays on."
+        } else {
+          " Debug overlays off."
+        };
+      }
       ensure!(
         !text.is_empty(),
-        "Pass width, height, color_scheme or reduced_motion"
+        "Pass width, height, color_scheme, reduced_motion or overlay"
       );
       Ok(Value::from(text.trim_end()).into())
     }
@@ -887,7 +895,8 @@ const TOOLS: &str = r#"[
     "width": {"type": "number", "description": "Content width in CSS pixels."},
     "height": {"type": "number", "description": "Content height in CSS pixels."},
     "color_scheme": {"type": "string", "enum": ["light", "dark", "system"], "description": "prefers-color-scheme."},
-    "reduced_motion": {"type": "string", "enum": ["reduce", "no-preference", "system"], "description": "prefers-reduced-motion."}
+    "reduced_motion": {"type": "string", "enum": ["reduce", "no-preference", "system"], "description": "prefers-reduced-motion."},
+    "overlay": {"type": "boolean", "description": "Debug overlays of the window: each frame shows its damage regions in red and the boxes that it built in blue, and `windows` gives them in `state.overlay` (damage in device pixels, built boxes as [x, y, width, height] in CSS pixels)."}
   }}},
   {"name": "input", "description": "Sends real mouse and keyboard input to a window: click, move, press, pressed_move and release for a paced drag, drag (from x, y to to_x, to_y), drop (paths or data dragged from another app, from x, y to to_x, to_y, canceled with leave), scroll, pinch (a trackpad pinch by scale), key (for example `enter`, `cmd-a`, `shift-tab`) or type (text into the focused element).", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
@@ -1212,9 +1221,11 @@ pub unsafe extern "C" fn omapp_devtools_mcp_paused(ctx: usize, done: *mut bool) 
 
 fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
   let result = match tool.as_str() {
-    "windows" | "screenshot" | "input" | "memory" if app.is_null() => Err(anyhow!(PAUSED)),
-    "windows" => {
-      desktop(app, "windows", &args, reply.clone());
+    "windows" | "screenshot" | "input" | "memory" | "overlay" if app.is_null() => {
+      Err(anyhow!(PAUSED))
+    }
+    "windows" | "overlay" => {
+      desktop(app, &tool, &args, reply.clone());
       Ok(None)
     }
     "evaluate" => evaluate(&args, &reply),
