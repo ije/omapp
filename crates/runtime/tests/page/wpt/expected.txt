@@ -62,7 +62,6 @@ IndexedDB/idbfactory-open-opaque-origin.html 0/4 error
 IndexedDB/idbfactory-origin-isolation.html 0/1 error
 IndexedDB/idbindex-cross-realm-methods.html 0/7 error
 IndexedDB/idbobjectstore-cross-realm-methods.html 0/11 error
-IndexedDB/idbtransaction_objectStoreNames.any.js 7/8
 IndexedDB/idlharness.any.js 0/1
 IndexedDB/key_invalid.any.js 33/35
 IndexedDB/keypath-exceptions.any.js 5/6

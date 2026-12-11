@@ -585,6 +585,9 @@ fn indexeddb_keys_indexes_cursors_and_transactions() {
         const deleting=indexedDB.deleteDatabase('lib'),deleted=await new Promise(resolve=>deleting.onsuccess=resolve);
         assert(deleted.oldVersion===2&&deleted.newVersion===null&&!(await indexedDB.databases()).some(item=>item.name==='lib'),'deleteDatabase');
         const fresh=await open('lib');assert(fresh.version===1&&fresh.objectStoreNames.length===0,'Deleted database is new');fresh.close();
+        const lone=await open('lone',1,db=>{for(const name of ['\ud800','\ufffd','\uf8ff{','"\udc00"'])db.createObjectStore(name).createIndex('\udc00'+name,'x')});
+        const loneNames=[...lone.objectStoreNames];lone.close();const lone2=await open('lone');
+        assert(loneNames.length===4&&[...lone2.objectStoreNames].join()===loneNames.join()&&[...lone2.transaction('\ud800').objectStore('\ud800').indexNames].join()==='\udc00\ud800','Lone surrogate names');lone2.close();
         assert(name(()=>indexedDB.open('lib',0))==='TypeError'&&name(()=>indexedDB.open('lib',0.9))==='TypeError'&&await req(indexedDB.open('lib',1.5)).then(db=>{db.close();return db.version})===1,'Versions');
     "#),
   );

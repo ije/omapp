@@ -398,7 +398,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       if (tx._state !== 'active') throw fail('TransactionInactiveError', 'The transaction is not active');
       if (name === info.name) return;
       if (tx._db._schema.has(name)) throw fail('ConstraintError', `An object store named ${name} exists already`);
-      native('renameStore', tx._id, info.id, name);
+      native('renameStore', tx._id, info.id, wire(name));
       tx._db._schema.delete(info.name); info.name = name; tx._db._schema.set(name, info);
     }
     get keyPath() { const path = this._info.keyPath; return Array.isArray(path) ? this._path ??= [...path] : path; }
@@ -489,7 +489,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       if (info.indexes.has(name)) throw fail('ConstraintError', `An index named ${name} exists already`);
       const path = keyPathOf(keyPath ?? String(keyPath)), unique = !!options?.unique, multiEntry = !!options?.multiEntry;
       if (multiEntry && Array.isArray(path)) throw fail('InvalidAccessError', 'A multiEntry index cannot have an array key path');
-      const index = { id: native('createIndex', tx._id, info.id, name, stringify(path), unique, multiEntry), name, keyPath: path, path: compile(path), unique, multiEntry, deleted: false };
+      const index = { id: native('createIndex', tx._id, info.id, wire(name), stringify(path), unique, multiEntry), name, keyPath: path, path: compile(path), unique, multiEntry, deleted: false };
       info.indexes.set(name, index); tx._created.push(index);
       // Index the records that exist. A unique index with two equal keys aborts the upgrade.
       tx._requests.push([null, () => {
@@ -527,7 +527,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       if (tx._state !== 'active') throw fail('TransactionInactiveError', 'The transaction is not active');
       if (name === info.name) return;
       if (indexes.has(name)) throw fail('ConstraintError', `An index named ${name} exists already`);
-      native('renameIndex', tx._id, info.id, name);
+      native('renameIndex', tx._id, info.id, wire(name));
       indexes.delete(info.name); info.name = name; indexes.set(name, info);
     }
     get objectStore() { return this._store; }
@@ -638,11 +638,15 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     get value() { return this._value; }
   }
 
+  // Rust strings can't hold lone surrogates, so a store or index name with one goes as a marked JSON string.
+  const MARK = '\uF8FF', wire = name => name.isWellFormed() && name[0] !== MARK ? name : MARK + JSON.stringify(name);
+  const unwire = name => name[0] === MARK ? JSON.parse(name.slice(1)) : name;
   const load = name => {
     const schema = new Map();
-    for (const [id, storeName, keyPath, autoIncrement, indexes] of native('schema', name)) {
+    for (let [id, storeName, keyPath, autoIncrement, indexes] of native('schema', name)) {
+      storeName = unwire(storeName);
       const path = keyPath === null ? null : parse(keyPath), own = new Map();
-      for (const [indexId, indexName, indexPath, unique, multiEntry] of indexes) { const value = parse(indexPath); own.set(indexName, { id: indexId, name: indexName, keyPath: value, path: compile(value), unique, multiEntry, deleted: false }); }
+      for (let [indexId, indexName, indexPath, unique, multiEntry] of indexes) { indexName = unwire(indexName); const value = parse(indexPath); own.set(indexName, { id: indexId, name: indexName, keyPath: value, path: compile(value), unique, multiEntry, deleted: false }); }
       schema.set(storeName, { id, name: storeName, keyPath: path, path: compile(path), autoIncrement, indexes: own, deleted: false });
     }
     return schema;
@@ -667,7 +671,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       const tx = this._upgrading(), keyPath = keyPathOf(options?.keyPath), autoIncrement = !!options?.autoIncrement;
       if (this._schema.has(name)) throw fail('ConstraintError', `An object store named ${name} exists already`);
       if (autoIncrement && (keyPath === '' || Array.isArray(keyPath))) throw fail('InvalidAccessError', 'A key generator needs a key path that is not empty and not an array');
-      const info = { id: native('createStore', tx._id, name, keyPath === null ? null : stringify(keyPath), autoIncrement), name, keyPath, path: compile(keyPath), autoIncrement, indexes: new Map(), deleted: false };
+      const info = { id: native('createStore', tx._id, wire(name), keyPath === null ? null : stringify(keyPath), autoIncrement), name, keyPath, path: compile(keyPath), autoIncrement, indexes: new Map(), deleted: false };
       this._schema.set(name, info); tx._created.push(info);
       return tx.objectStore(name);
     }
@@ -691,7 +695,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       for (const name of names) if (!this._schema.has(name)) throw fail('NotFoundError', `No object store named ${name}`);
       if (!names.length) throw fail('InvalidAccessError', 'The scope is empty');
       if (mode === 'versionchange') throw new TypeError(`'${mode}' is not a valid transaction mode`);
-      const tx = new IDBTransaction(token, this, names, mode, durability, native('begin', this._connection, names.join('\0'), mode, durability));
+      const tx = new IDBTransaction(token, this, names, mode, durability, native('begin', this._connection, names.map(wire).join('\0'), mode, durability));
       if (fresh.push(tx) === 1) internal.__omappAfterTask(deactivate);
       return tx;
     }
