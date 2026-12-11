@@ -135,6 +135,11 @@ impl Sound {
       return (time + ((position - start) / channels) as f64 * step + elapsed * clock.speed)
         .max(clock.time);
     }
+    // A sound that the device plays holds the clock until the device plays it, so the clock never runs ahead of the
+    // sound and then goes back.
+    if self.ring.get().is_some() && !self.unmixed.load(Relaxed) && mixer().is_some() {
+      return clock.time;
+    }
     clock.time + clock.at.elapsed().as_secs_f64() * clock.speed
   }
 
