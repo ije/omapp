@@ -9,7 +9,7 @@ const BEHIND: u64 = 4 << 20;
 // A read at most this far after the downloaded bytes waits for them, in place of a new request.
 const GAP: u64 = 1 << 20;
 // As in Chrome, a response that breaks after it started is requested again from its end this many times, after
-// 250 ms and 50 ms more each time.
+// 300 ms and 50 ms more each time: about 31 s in all.
 const RETRIES: u64 = 30;
 
 /// The waits of remote media in percent of the real ones: the retry delays and the 3 s before `stalled`. Tests make
@@ -218,7 +218,7 @@ impl Download {
           }
           from = window.start + window.bytes.len() as u64;
         }
-        tokio::time::sleep(wait_time(250 + 50 * retry)).await;
+        tokio::time::sleep(wait_time(300 + 50 * retry)).await;
       }
     }));
     window.task = Some(task.abort_handle());
