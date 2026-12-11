@@ -137,6 +137,8 @@ Each platform has its own owner of native windows and frame pacing:
 
 Each task has a microtask checkpoint. A tick runs due tasks for at most 8 ms. On a render thread, a tick returns when a frame, input, or a command waits. The loop arms the next timer and requests a frame only when the page needs one, so an idle app does not wake.
 
+On macOS, a requested frame draws at once when no frame used the last display tick, as in Chrome. So the first frame after an idle time does not wait for the display link, which stops after 30 ticks without a frame. Later frames come with the display ticks, one per refresh.
+
 A frame does its work in this order, as in Chrome:
 
 1. Move the scrolls that run by one step.
