@@ -270,6 +270,28 @@ fn script_animations_show_boxes_that_the_cascade_hides() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn tables_with_display_block_fill_their_line_and_keep_their_columns_like_chrome() {
+  let (text, rects) = picture_rects(
+    "tables.html",
+    "<!doctype html><body style='margin:0'><style>td{border:4px solid;width:40px;height:20px}</style>\
+     <div class=w style='width:300px'><table id=b style='display:block;border-collapse:collapse'><tr><td id=c7></td></tr></table>\
+     <table id=y style='display:block;width:200px'><tr><td id=y1>a</td></tr></table>\
+     <table id=z style='display:block' dir=rtl><tr><td id=z1>a</td></tr></table></div>",
+  );
+  for (id, rect) in [
+    ("b", "0,0,300,30"),
+    ("c7", "2,2,46,26"),
+    ("y", "0,30,200,34"),
+    ("y1", "2,32,50,30"),
+    ("z", "0,64,300,34"),
+    ("z1", "248,66,50,30"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}, as in Chrome: {text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn table_cells_keep_their_boxes_and_follow_their_rows() {
   let text = run_hidden(
     &format!(
