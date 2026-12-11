@@ -1365,6 +1365,7 @@ impl From<InlineText> for renderer::Node {
                 renderer::WordBreak::BreakWord if min_content => renderer::WordBreak::Normal,
                 word_break => word_break,
               },
+              line_break: style.line_break,
             },
             floats
               .as_deref()

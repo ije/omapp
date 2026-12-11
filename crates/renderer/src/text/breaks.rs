@@ -1,4 +1,4 @@
-use super::{Hyphen, Line, TextWrap, WordBreak};
+use super::{Hyphen, Line, LineBreak, TextWrap, WordBreak};
 use crate::{Pixels, px};
 use std::ops::Range;
 
@@ -38,6 +38,7 @@ pub struct Wrapping {
   pub indent: Indent,
   pub wrap: TextWrap,
   pub word_break: WordBreak,
+  pub line_break: LineBreak,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +225,7 @@ pub(crate) fn breaks_beside(
                         ch,
                         class,
                         &text[index + ch.len_utf8()..],
+                        wrapping.line_break,
                     )
                     && !(wrapping.word_break == WordBreak::KeepAll
                         && LETTERS & 1 << line_class(previous) != 0
@@ -574,20 +576,15 @@ fn line_class(c: char) -> u8 {
     | '\u{303b}'
     | '\u{309b}'..='\u{309e}'
     | '\u{30a0}'
-    | '\u{30fb}'..='\u{30fe}'
-    | '\u{31f0}'..='\u{31ff}'
+    | '\u{30fb}'
+    | '\u{30fd}'
+    | '\u{30fe}'
     | '\u{203c}'
     | '\u{203d}'
     | '\u{2047}'..='\u{2049}'
     | '\u{ff1a}'
     | '\u{ff1b}'
-    | '\u{ff65}'
-    | '\u{ff67}'..='\u{ff70}' => NS,
-    // Small kana.
-    '\u{3041}' | '\u{3043}' | '\u{3045}' | '\u{3047}' | '\u{3049}' | '\u{3063}' | '\u{3083}'
-    | '\u{3085}' | '\u{3087}' | '\u{308e}' | '\u{3095}' | '\u{3096}' | '\u{30a1}' | '\u{30a3}'
-    | '\u{30a5}' | '\u{30a7}' | '\u{30a9}' | '\u{30c3}' | '\u{30e3}' | '\u{30e5}' | '\u{30e7}'
-    | '\u{30ee}' | '\u{30f5}' | '\u{30f6}' => NS,
+    | '\u{ff65}' => NS,
     '\u{660}'..='\u{669}' | '\u{6f0}'..='\u{6f9}' => NU,
     '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' => SA,
     '\u{1100}'..='\u{115f}'
@@ -606,6 +603,16 @@ fn line_class(c: char) -> u8 {
   }
 }
 
+/// Small kana and prolonged sound marks (UAX #14 class CJ), which break like ideographs unless `line-break` is
+/// `strict`.
+fn conditional(c: char) -> bool {
+  matches!(c,
+    '\u{3041}' | '\u{3043}' | '\u{3045}' | '\u{3047}' | '\u{3049}' | '\u{3063}' | '\u{3083}' | '\u{3085}'
+    | '\u{3087}' | '\u{308e}' | '\u{3095}' | '\u{3096}' | '\u{30a1}' | '\u{30a3}' | '\u{30a5}' | '\u{30a7}'
+    | '\u{30a9}' | '\u{30c3}' | '\u{30e3}' | '\u{30e5}' | '\u{30e7}' | '\u{30ee}' | '\u{30f5}' | '\u{30f6}'
+    | '\u{30fc}' | '\u{31f0}'..='\u{31ff}' | '\u{ff67}'..='\u{ff70}')
+}
+
 /// East Asian wide and fullwidth characters, roughly.
 fn wide(c: char) -> bool {
   matches!(c,
@@ -615,7 +622,14 @@ fn wide(c: char) -> bool {
 }
 
 /// Whether a line can break between `previous` and `ch` (of `class`), with no spaces between them.
-fn can_break(before_previous: char, previous: char, ch: char, class: u8, after: &str) -> bool {
+fn can_break(
+  before_previous: char,
+  previous: char,
+  ch: char,
+  class: u8,
+  after: &str,
+  line_break: LineBreak,
+) -> bool {
   // Like Chrome, pairs of ASCII characters break only after `-` and `?`, and before an opening bracket after some symbols.
   if previous.is_ascii() && ch.is_ascii() {
     let ch = ch as u8;
@@ -627,7 +641,21 @@ fn can_break(before_previous: char, previous: char, ch: char, class: u8, after: 
       _ => b"([{<".contains(&ch) && b"!\"#%&)*+,-.:;=>?\\]|}~".contains(&(previous as u8)),
     };
   }
-  let before = line_class(previous);
+  // Like Chrome, `strict` keeps small kana and `ー` with the character before them, and `loose` breaks before
+  // iteration marks.
+  let level = |c: char, class: u8| match line_break {
+    LineBreak::Strict if conditional(c) => NS,
+    LineBreak::Loose
+      if matches!(
+        c,
+        '\u{3005}' | '\u{303b}' | '\u{309d}' | '\u{309e}' | '\u{30fd}' | '\u{30fe}'
+      ) =>
+    {
+      ID
+    }
+    _ => class,
+  };
+  let (before, class) = (level(previous, line_class(previous)), level(ch, class));
   if matches!(before, ZW | CB) || class == CB {
     return true;
   }
@@ -804,6 +832,27 @@ mod tests {
       breaks(&line(text), text, &wrapping(0., TextWrap::Wrap), &[]),
       [3, 6, 8, 11, 12]
     );
+  }
+
+  #[test]
+  fn line_break_levels_break_around_kana_like_chrome() {
+    // Small kana, an iteration mark and a prolonged sound mark.
+    let text = "かっ々ー";
+    for (line_break, starts) in [
+      (LineBreak::Normal, &[1, 3][..]),
+      (LineBreak::Strict, &[]),
+      (LineBreak::Loose, &[1, 2, 3]),
+    ] {
+      let wrapping = Wrapping {
+        line_break,
+        ..wrapping(0., TextWrap::Wrap)
+      };
+      assert_eq!(
+        breaks(&line(text), text, &wrapping, &[]),
+        starts,
+        "{line_break:?}"
+      );
+    }
   }
 
   #[test]

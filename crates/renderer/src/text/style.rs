@@ -22,6 +22,7 @@ keywords! {
     TextAlign { Left, Center, Right }
     WhiteSpace { Normal, Nowrap }
     WordBreak { Normal, BreakWord, Anywhere, BreakAll, KeepAll }
+    LineBreak { Normal, Loose, Strict }
     TextWrap { Wrap, Balance, Pretty }
 }
 
@@ -168,6 +169,7 @@ text_style! {
     float set_float: Pixels = Pixels::ZERO,
     text_wrap set_text_wrap: TextWrap = TextWrap::Wrap,
     word_break set_word_break: WordBreak = WordBreak::Normal,
+    line_break set_line_break: LineBreak = LineBreak::Normal,
     font_smoothing set_font_smoothing: bool = true,
     // The `orphans` and `widows` lines that a column break keeps together.
     lines_kept set_lines_kept: [u8; 2] = [2, 2],

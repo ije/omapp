@@ -295,6 +295,7 @@ impl TextState {
                 indent: indent.line(index),
                 wrap,
                 word_break,
+                line_break: style.line_break,
               };
               let boundaries = breaks_beside(
                 line.logical(),
@@ -350,6 +351,7 @@ impl TextState {
           style.text_wrap
         },
         word_break,
+        line_break: style.line_break,
       };
       let shape = |runs: &[TextRun]| system.shape_text(&text, style.font_size, runs, &wrapping);
       let beside = (float > px(0.) && !(min_content && wraps))
@@ -718,7 +720,7 @@ impl Paragraph {
 
 pub(crate) fn same_shaping(a: &TextStyle, b: &TextStyle) -> bool {
   same!(a, b; font_family, font_features, font_size, line_height, font_weight, font_style, font_synthesis, font_size_adjust,
-        white_space, text_overflow, line_clamp, letter_spacing, word_spacing, text_indent, text_indent_percent, text_indent_rows, float, text_wrap, word_break)
+        white_space, text_overflow, line_clamp, letter_spacing, word_spacing, text_indent, text_indent_percent, text_indent_rows, float, text_wrap, word_break, line_break)
 }
 
 fn truncate_text(
@@ -740,6 +742,7 @@ fn truncate_text(
     &Wrapping {
       width: clamp.map(|(_, width)| width),
       word_break: style.word_break,
+      line_break: style.line_break,
       ..Wrapping::default()
     },
   );

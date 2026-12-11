@@ -442,6 +442,12 @@ pub(super) fn props(
       Prop::TEXT_WRAP if value.contains("nowrap") => el = el.whitespace_nowrap().flex_nowrap(),
       Prop::WORD_BREAK | Prop::OVERFLOW_WRAP | Prop::LINE_BREAK => {
         el.text_style().set_word_break(style::word_break(style));
+        el.text_style()
+          .set_line_break(match style.get(Prop::LINE_BREAK) {
+            Some("loose") => renderer::LineBreak::Loose,
+            Some("strict") => renderer::LineBreak::Strict,
+            _ => renderer::LineBreak::Normal,
+          });
       }
       Prop::TEXT_WRAP => {
         el.text_style().set_text_wrap(if value.contains("balance") {
