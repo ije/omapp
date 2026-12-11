@@ -92,7 +92,11 @@ impl PageState {
     self.styles.walk.sizes("style walk", &mut out);
     if let Some(walk) = &self.styles.cache.walk {
       walk.walk.sizes("cascade walk", &mut out);
-      sizes!(out, "cascade walk tree": *walk.tree);
+      let len = walk.tree.len();
+      out.insert(
+        "cascade walk tree".into(),
+        serde_json::json!([len, len, len * 4]),
+      );
     }
     self.styles.cache.matches.sizes(&mut out);
     let rules = self.styles.cache.scopes.iter().map(|scope| &scope.nodes);
