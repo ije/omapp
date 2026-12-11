@@ -152,6 +152,74 @@ fn video_frames_keep_the_boxes_around_them() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn video_cues_take_their_settings_and_tags_like_chrome() {
+  let clip = url::Url::from_file_path(
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/clip.mp4"),
+  )
+  .unwrap();
+  let page = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cues.html");
+  std::fs::write(&page, format!("<body style='margin:0'><video id=v muted src='{clip}' style='display:block;width:320px;height:180px;background:#444'></video><script>
+    const t = document.getElementById('v').addTextTrack('subtitles');
+    t.mode = 'showing';
+    for (const [text, settings] of [
+      ['<b>Bold</b> top', {{ line: 0, position: 5, size: 40, align: 'start' }}],
+      ['<i>Italic</i> mid', {{ line: 50, snapToLines: false, align: 'end' }}],
+      ['Plain <u>under</u>', {{}}],
+      ['Wrapped words in a narrow box', {{ line: 1, position: 75, size: 30 }}],
+      ['Up two', {{ line: -3, position: 30, align: 'center' }}]
+    ]) t.addCue(Object.assign(new VTTCue(0, 10, text), settings));
+  </script></body>")).unwrap();
+  // The box of the dark backgrounds and white text of each cue, in CSS pixels.
+  let text = run_hidden(
+    &format!(
+      r#"await win.loadFile({page:?});
+        const boxes = async () => {{
+          const shot = await win.webContents.capturePage(), {{ width }} = shot.getSize(), scale = width / 400, bitmap = shot.toBitmap();
+          return JSON.stringify(Object.entries({{ bold: [0, 0, 150, 30], wrapped: [150, 0, 320, 40], italic: [250, 80, 320, 110], up: [0, 130, 160, 165], plain: [100, 165, 250, 180] }}).map(([name, [left, top, right, bottom]]) => {{
+            const found = [Infinity, Infinity, -Infinity, -Infinity];
+            for (let y = top * scale; y < bottom * scale; y++)
+              for (let x = left * scale; x < right * scale; x++) {{
+                const at = (y * width + x) * 4, [b, g, r] = bitmap.subarray(at, at + 3);
+                if (Math.max(r, g, b) < 50 || Math.min(r, g, b) > 220)
+                  found.splice(0, 4, Math.min(found[0], x), Math.min(found[1], y), Math.max(found[2], x + 1), Math.max(found[3], y + 1));
+              }}
+            return [name, ...found.map(value => value / scale)].join(' ');
+          }}));
+        }};
+        console.log('BOXES ' + await appears(boxes, value => !value.includes('Infinity'), 'the cues'));
+        "#
+    ),
+    &[("package.json", r#"{"features":["media"]}"#)],
+  );
+  let boxes: Vec<String> = serde_json::from_str(
+    text
+      .lines()
+      .find_map(|line| line.strip_prefix("BOXES "))
+      .unwrap_or_else(|| panic!("{text}")),
+  )
+  .unwrap();
+  // From Chrome 156 at a scale of 2. The left of the italic cue and the right of others follow the text width.
+  for (found, chrome) in boxes.iter().zip([
+    "bold 16 0 51 10.5",
+    "wrapped 200 10.5 282.5 31.5",
+    "italic 284.5 90 320 100.5",
+    "up 82 148.5 110 159",
+    "plain 137 169.5 183 180",
+  ]) {
+    let [found, chrome] = [found, chrome].map(|line| line.split(' ').collect::<Vec<_>>());
+    assert_eq!(found[0], chrome[0]);
+    for (value, expected) in found[1..].iter().zip(&chrome[1..]) {
+      let [value, expected] = [value, expected].map(|value| value.parse::<f64>().unwrap());
+      assert!(
+        (value - expected).abs() <= 1.5,
+        "{found:?} against {chrome:?}"
+      );
+    }
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_images_play_their_frames_and_plays_in_img_and_css() {
   use base64::Engine;
   let gif =

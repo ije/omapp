@@ -491,14 +491,14 @@ class HTMLMediaElement extends HTMLElement {
         events.push([track, 'cuechange']);
         if (track._element) events.push([track._element, 'cuechange']);
       }
-      if (track._mode === 'showing') for (const cue of active) shown.push(cueText(cue.text));
+      if (track._mode === 'showing') for (const cue of active) shown.push(cueBox(cue));
     }
     if (events.length)
       setTimeout(() => {
         for (const [target, type] of events)
           target instanceof Node ? dispatch(target, new Event(type)) : target.dispatchEvent(new Event(type));
       }, 0);
-    const text = shown.join('\n');
+    const text = shown.length ? JSON.stringify(shown) : '';
     if (this.localName === 'video' && text !== (this._cueText ?? '')) {
       this._cueText = text;
       op(7, this._id, text, text ? 0 : 1);
@@ -836,6 +836,35 @@ const fill = (list, items) => {
 const entities = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' };
 // The text of a cue without its tags, like `<b>`, `<v Name>` and timestamps.
 const cueText = text => text.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_, name) => entities[name]);
+// A cue as the video draws it: its runs of text with the flags 1 bold, 2 italic and 4 underline, the left and the width
+// of its box in percent of the video width as WebVTT places them, its text alignment (0 left, 1 center, 2 right), and
+// its line: a line number or null for auto, or a percent with its alignment (0 start, 1 center, 2 end).
+const cueBox = cue => {
+  const runs = [],
+    flags = [0];
+  for (const [, end, tag, text] of cue.text.matchAll(/<(\/?)([a-z]*)[^>]*>|([^<]+)/g))
+    if (text !== undefined) runs.push([cueText(text), flags.at(-1)]);
+    else if (!/^[biu]$/.test(tag)) continue;
+    else if (!end) flags.push(flags.at(-1) | { b: 1, i: 2, u: 4 }[tag]);
+    else if (flags.length > 1) flags.pop();
+  const start = cue.align === 'start' || cue.align === 'left',
+    end = cue.align === 'end' || cue.align === 'right',
+    position = cue.position === 'auto' ? (start ? 0 : end ? 100 : 50) : cue.position,
+    side = cue.positionAlign !== 'auto' ? cue.positionAlign : start ? 'line-left' : end ? 'line-right' : 'center',
+    size = Math.min(
+      cue.size,
+      side === 'line-left' ? 100 - position : side === 'line-right' ? position : 2 * Math.min(position, 100 - position)
+    );
+  return [
+    runs,
+    side === 'line-left' ? position : side === 'line-right' ? position - size : position - size / 2,
+    size,
+    start ? 0 : end ? 2 : 1,
+    cue.line === 'auto' ? (cue.snapToLines ? null : 100) : cue.line,
+    cue.snapToLines,
+    ['start', 'center', 'end'].indexOf(cue.lineAlign)
+  ];
+};
 const vttTime = text => {
   const parts = text.split(':').map(Number);
   return parts.reduce((total, part) => total * 60 + part, 0);

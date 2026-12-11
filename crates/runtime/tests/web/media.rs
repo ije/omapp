@@ -453,16 +453,28 @@ fn text_tracks_load_webvtt_and_follow_the_time() {
     .unwrap()
     .parse()
     .unwrap();
-  // The value of the video node is the text that its cue box shows.
+  // The value of the video node gives the cues that its cue box shows: their runs of text and flags, the left and the
+  // width of the box, the text alignment, and the line.
   let shown = || {
     let node = format!("{:?}", host.borrow().store.borrow().pages[&1].doc.nodes[id]);
     node[node.rfind("value: ").unwrap() + 7..node.len() - 2].to_owned()
   };
-  assert_eq!(shown(), r#"Some("Hello world\nSecond line")"#);
+  let intro = format!(
+    "{:?}",
+    Some(r#"[[[["Hello ",0],["world",1],["\nSecond line",0]],0,100,0,90,false,0]]"#)
+  );
+  assert_eq!(shown(), intro);
   for (time, active, text) in [
-    ("0.6", "Tom &amp; Jerry", r#"Some("Tom & Jerry")"#),
-    ("0.45", "", "None"),
-    ("0.2", "intro", r#"Some("Hello world\nSecond line")"#),
+    (
+      "0.6",
+      "Tom &amp; Jerry",
+      format!(
+        "{:?}",
+        Some(r#"[[[["Tom & Jerry",0]],0,100,1,null,true,0]]"#)
+      ),
+    ),
+    ("0.45", "", "None".into()),
+    ("0.2", "intro", intro.clone()),
   ] {
     engine
       .eval(

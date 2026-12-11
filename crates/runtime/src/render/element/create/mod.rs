@@ -2119,39 +2119,130 @@ pub(super) fn create(
     }
     el = el.child(image);
   }
-  // The cues of the showing text tracks, above the picture, as in Chrome: lines of white sans-serif text in 5% of the
-  // video height, each on a black box, at the bottom center.
+  // The cues of the showing text tracks, above the picture, placed as Chrome places WebVTT cues: lines of white
+  // sans-serif text in 5% of the video height on 80% black, with `<b>`, `<i>` and `<u>`. `media.js` gives each cue
+  // as `[runs, left, width, align, line, snap to lines, line align]`.
   if node.tag == "video"
     && let Some(text) = reader.inputs().value(id).filter(|text| !text.is_empty())
+    && let Ok(serde_json::Value::Array(cues)) = serde_json::from_str(text)
   {
-    let text: Rc<str> = text.into();
     let cues = renderer::canvas(
       |_, _| (),
       move |bounds, _, window| {
-        let height = f32::from(bounds.size.height);
-        let (font, line) = (px(height * 0.05), px(height * 0.05 * 1.15));
-        let mut top = f32::from(bounds.origin.y) + height * 0.975
-          - f32::from(line) * text.split('\n').count() as f32;
-        for row in text.split('\n') {
-          let run = renderer::TextRun {
-            len: row.len(),
-            font: renderer::Font::new("Helvetica\nArial\nDejaVu Sans\nLiberation Sans"),
-            color: renderer::Color::WHITE,
+        let [width, height] = [bounds.size.width, bounds.size.height].map(f32::from);
+        // The normal line height of Helvetica, in device pixels as Chrome lays it out.
+        let scale = window.scale_factor();
+        let (font, step) = (
+          height * 0.05,
+          (height * 0.05 * 1.15 * scale).round() / scale,
+        );
+        // The tops and bottoms of the boxes of cues that snap to lines.
+        let mut taken: Vec<[f32; 2]> = Vec::new();
+        for cue in &cues {
+          let number = |at: usize| cue[at].as_f64().map(|value| value as f32);
+          let left = number(1).unwrap_or(0.) * width / 100.;
+          let size = px(number(2).unwrap_or(100.) * width / 100.);
+          let align = match cue[3].as_u64() {
+            Some(0) => renderer::TextAlign::Left,
+            Some(2) => renderer::TextAlign::Right,
+            _ => renderer::TextAlign::Center,
+          };
+          let mut paragraphs = vec![(String::new(), Vec::new())];
+          for run in cue[0].as_array().into_iter().flatten() {
+            let flags = run[1].as_u64().unwrap_or(0);
+            let style = renderer::TextRun {
+              len: 0,
+              font: renderer::Font {
+                weight: if flags & 1 != 0 { 700. } else { 400. },
+                style: match flags & 2 {
+                  0 => renderer::FontStyle::Normal,
+                  _ => renderer::FontStyle::Italic,
+                },
+                ..renderer::Font::new("Helvetica\nArial\nDejaVu Sans\nLiberation Sans")
+              },
+              color: renderer::Color::WHITE,
+              background_color: Some(renderer::Color {
+                a: 0.8,
+                ..renderer::Color::BLACK
+              }),
+              underline: (flags & 4 != 0).then_some(renderer::Decoration {
+                thickness: px(font / 10.),
+                color: None,
+                style: renderer::DecorationStyle::Solid,
+                offset: None,
+                under: false,
+                skip_ink: true,
+              }),
+              ..Default::default()
+            };
+            for (index, part) in run[0].as_str().unwrap_or("").split('\n').enumerate() {
+              if index > 0 {
+                paragraphs.push(Default::default());
+              }
+              let (text, runs) = paragraphs.last_mut().unwrap();
+              if !part.is_empty() {
+                text.push_str(part);
+                runs.push(renderer::TextRun {
+                  len: part.len(),
+                  ..style.clone()
+                });
+              }
+            }
+          }
+          let wrapping = renderer::Wrapping {
+            width: Some(size),
             ..Default::default()
           };
-          let shaped = window.text_system().shape_line(row, font, &run);
-          let origin = point(
-            bounds.origin.x + (bounds.size.width - shaped.line.width) / 2.,
-            px(top),
-          );
-          window.draw_box(
-            Rect::new(origin, size(shaped.line.width, line)),
-            px(0.),
-            renderer::Color::BLACK,
-            renderer::Border::default(),
-          );
-          shaped.paint(origin, line, renderer::TextAlign::Left, None, window);
-          top += f32::from(line);
+          let lines: Vec<_> = (paragraphs.iter())
+            .flat_map(|(text, runs)| {
+              (window.text_system()).shape_text(text, px(font), runs, &wrapping)
+            })
+            .collect();
+          let tall = lines.iter().map(|line| line.rows()).sum::<usize>() as f32 * step;
+          let mut top = match number(4) {
+            Some(percent) if cue[5] != true => {
+              let shift = tall * number(6).unwrap_or(0.) / 2.;
+              (percent * height / 100. - shift).clamp(0., (height - tall).max(0.))
+            }
+            line => {
+              // Line `auto` is the last line. A box that does not fit moves a line at a time, up from the bottom or down
+              // from the top, and the other way once when it leaves the video.
+              let line = line.unwrap_or(-1.);
+              let start = if line < 0. {
+                height + line * step
+              } else {
+                line * step
+              };
+              let (mut top, mut move_by, mut turned) =
+                (start, if line < 0. { -step } else { step }, false);
+              loop {
+                let fits = top >= 0.
+                  && top + tall <= height
+                  && !taken
+                    .iter()
+                    .any(|[above, below]| top < *below && *above < top + tall);
+                if fits {
+                  break;
+                }
+                if move_by < 0. && top < 0. || move_by > 0. && top + tall > height {
+                  if turned {
+                    top = start.clamp(0., (height - tall).max(0.));
+                    break;
+                  }
+                  (top, move_by, turned) = (start, -move_by, true);
+                }
+                top += move_by;
+              }
+              taken.push([top, top + tall]);
+              top
+            }
+          };
+          for line in &lines {
+            let origin = point(bounds.origin.x + px(left), bounds.origin.y + px(top));
+            line.paint_background(origin, px(step), align, Some(size), window);
+            line.paint(origin, px(step), align, Some(size), window);
+            top += line.rows() as f32 * step;
+          }
         }
       },
     );
