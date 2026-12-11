@@ -1,4 +1,6 @@
 # electron 45.6.1, node v26.14.0
+electron BaseWindow# contentView
+electron BaseWindow# id
 electron NativeImage# getBitmap
 electron Session# getAllExtensions
 electron Session# getExtension
@@ -23,8 +25,6 @@ electron WebContents# goForward
 electron WebContents# goToIndex
 electron WebContents# goToOffset
 electron WebContents# setEmbedder
-electron exports BaseWindow
-electron exports BaseWindow#
 electron exports BrowserView
 electron exports BrowserView#
 electron exports contentTracing
@@ -914,6 +914,17 @@ types App setToastActivatorCLSID
 types App setUserTasks
 types App startAccessingSecurityScopedResource
 types App toastActivatorCLSID
+types BaseWindow getAccentColor
+types BaseWindow hookWindowMessage
+types BaseWindow isSnapped
+types BaseWindow isWindowMessageHooked
+types BaseWindow setAccentColor
+types BaseWindow setAppDetails
+types BaseWindow setThumbnailClip
+types BaseWindow setThumbnailToolTip
+types BaseWindow snapped
+types BaseWindow unhookAllWindowMessages
+types BaseWindow unhookWindowMessage
 types BrowserWindow getAccentColor
 types BrowserWindow hookWindowMessage
 types BrowserWindow isSnapped
@@ -1057,7 +1068,6 @@ types WebPreferences webgl
 types WebPreferences webviewTag
 types WebPreferences zoomFactor
 types WebPreferences zoomMode
-types exports BaseWindow
 types exports BrowserView
 types exports IpcMainServiceWorker
 types exports LanguageModelUtility
