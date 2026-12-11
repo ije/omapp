@@ -1857,23 +1857,25 @@ fn font_faces_in_media_blocks_apply_only_while_the_block_matches() {
         for (let n = 0; n < 3; n++) await win.webContents.capturePage();
         await new Promise(resolve => setTimeout(resolve, 100));
         await win.webContents.capturePage();
-        return run(`Math.round(document.getElementById('s').getBoundingClientRect().width)`);
+        return run(`['s', 'l'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().width)).join()`);
       };
-      const reference = await run(`Math.round(document.getElementById('r').getBoundingClientRect().width)`);
+      const plain = await run(`Math.round(document.getElementById('r').getBoundingClientRect().width)`);
+      const reference = plain + ',' + plain;
       const narrow = await width();
-      if (narrow === reference) fail('the face of a matching block applies: ' + narrow);
+      if (narrow.split(',').includes(String(plain))) fail('the faces of a matching block apply: ' + narrow);
       win.setSize(700, 300);
       const wide = await width();
-      if (wide !== reference) fail('the face of a block that stops matching leaves: ' + wide + ' ' + reference);
+      if (wide !== reference) fail('the faces of a block that stops matching leave: ' + wide + ' ' + reference);
       win.setSize(400, 300);
       const again = await width();
-      if (again !== narrow) fail('the face comes back: ' + again + ' ' + narrow);
+      if (again !== narrow) fail('the faces come back: ' + again + ' ' + narrow);
     "#,
     &[(
       "page.html",
       &format!(
-        "<body><style>@media (max-width:500px){{@font-face{{font-family:Webby;src:url(data:font/woff2;base64,{font})}}}}\
-         span{{font:20px Webby, monospace}} #r{{font-family:monospace}}</style><span id=s>AAAA</span><br><span id=r>AAAA</span></body>"
+        "<body><style>@media (max-width:500px){{@font-face{{font-family:Webby;src:url(data:font/woff2;base64,{font})}}\
+         @font-face{{font-family:Localy;src:local(Georgia)}}}} span{{font:20px Webby, monospace}} #l{{font-family:Localy, monospace}}\
+         #r{{font-family:monospace}}</style><span id=s>AAAA</span><br><span id=l>AAAA</span><br><span id=r>AAAA</span></body>"
       ),
     )],
   );

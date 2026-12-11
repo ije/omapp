@@ -65,13 +65,15 @@ impl PageState {
         .map(|face| (sources(&face.src), face, "unloaded"))
         .collect();
       cache.media = media;
-      // A face whose rule stopped to apply, or moved, leaves the fonts. A face that moved is added again.
+      // A face whose rule stopped to apply, or moved, leaves the fonts, also as the alias that `local()` gave its
+      // family. A face that moved is added again.
       let mut removed = Vec::new();
       for (index, placed) in self.fonts.placed.iter_mut().enumerate() {
         if let Some(face) =
           placed.take_if(|face| cache.list.get(index).is_none_or(|(_, new, _)| new != face))
-          && (self.fonts.system.as_ref())
+          && ((self.fonts.system.as_ref())
             .is_some_and(|system| system.remove_face(&face.family, index))
+            || self.fonts.aliases.remove(&face.family).is_some())
         {
           removed.push(face.family);
         }
@@ -152,6 +154,10 @@ impl PageState {
         for (kind, value) in sources.iter() {
           if *kind == "local" {
             if self.local_font(family, value) {
+              if self.fonts.placed.len() <= index {
+                self.fonts.placed.resize(index + 1, None);
+              }
+              self.fonts.placed[index] = Some(face.clone());
               break 'status "loaded";
             }
             continue;
