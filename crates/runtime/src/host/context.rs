@@ -1459,6 +1459,21 @@ mod tests {
   }
 
   #[test]
+  fn replaced_text_frees_without_gc() {
+    let api = JavaScriptCore::load().unwrap();
+    let host = page_host(1, "<body><p id=label>a</p></body>");
+    let page = JsContext::new(api, host.clone(), Role::Renderer(1)).unwrap();
+    assert_eq!(
+      page.eval_page("const label = document.getElementById('label');for (let i = 0; i < 5000; i++) { label.textContent = 'v' + i; if (i % 100 === 0) this.__omappInternal.__omappDomSweep(); }this.__omappInternal.__omappDomSweep();label.textContent", "test").unwrap(),
+      "v4999"
+    );
+    let host = host.borrow().store.clone();
+    let host = host.borrow();
+    let used = host.pages[&1].doc.nodes.len() - host.pages[&1].state.tree.free_count();
+    assert!(used < 2500, "{used}");
+  }
+
+  #[test]
   fn replaced_rows_free_without_gc() {
     let api = JavaScriptCore::load().unwrap();
     let host = page_host(1, "<body><div id=list></div></body>");

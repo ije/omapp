@@ -85,12 +85,11 @@ class Node {
       detach(this._m);
       op(1, this._id, '');
       if (value) {
-        const text = document.createTextNode(value);
-        op(2, this._id, text._id, -1);
-        text._m.up = this._m;
-        text._m.i = 0;
-        this._m.kids.push(text._m);
-        hold(this, text);
+        const text = records[create('#text', value)];
+        op(2, this._id, text.id, -1);
+        text.up = this._m;
+        text.i = 0;
+        this._m.kids.push(text);
         relist(this._m);
       }
     });

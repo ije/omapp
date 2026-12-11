@@ -344,7 +344,7 @@ A `<terminal>` element shows a terminal session: a terminal and the program that
 The runtime uses data again across frames and releases temporary resources when activity stops.
 
 - Runtime JavaScript sources inflate one time from compressed build data. VMs share those sources and the cached bytecode.
-- The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup.
+- The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup. Nodes that the runtime makes for the page, like the text of `textContent =`, get a wrapper only when a script reads them, so the old text goes at the next cleanup.
 - A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the GC, so a full GC comes before they fill the arena. JSC collects on helper threads, so a busy machine can make that GC late: after each 512 MB of native memory that a thread reports (wrappers, removed nodes, canvas pixels, GPU memory), the report waits for a synchronous full GC. When the free end is more than half of the arena, the release cuts it at once.
 - Each VM schedules heap cleanup after quiet periods, with one timer per thread, so an idle app does not wake each second.
 - macOS startup sets `MallocSpaceEfficient=1`. A global allocator caches small blocks per thread and returns them during idle cleanup. Linux uses mimalloc.

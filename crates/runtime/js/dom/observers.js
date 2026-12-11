@@ -225,6 +225,7 @@ internal.__omappDomSweep = (force = false) => {
     timed = force || collected || performance.now() >= sweepAt,
     dead = [];
   if (!timed && !detached) return;
+  const loose = detached;
   detached = false;
   if (collected) canary = new WeakRef({});
   if (timed) {
@@ -247,7 +248,7 @@ internal.__omappDomSweep = (force = false) => {
     wrapped[cursor] = wrapped[wrapped.length - 1];
     wrapped.pop();
   }
-  if (!dead.length && !registered.length && !changed) return;
+  if (!dead.length && !registered.length && !changed && !loose) return;
   changed = false;
   for (const id of call('dom.release', dead, registered.splice(0))[1]) {
     const rec = records[id];
