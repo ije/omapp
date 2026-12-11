@@ -614,6 +614,30 @@ pub fn decode_at(
   bytes: Arc<[u8]>,
   want: [u32; 2],
 ) -> anyhow::Result<(renderer::RenderImage, [u32; 2], Animated)> {
+  // ImageIO decodes a big JPEG shown small at about its size, with no full image in memory.
+  #[cfg(target_os = "macos")]
+  if bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+    && let Some(natural) = probe(&bytes)
+    && let Some(target) = smaller(natural, want)
+  {
+    let (mut image, mut p3) = (Image::default(), false);
+    let side = target[0].max(target[1]) as usize;
+    if unsafe {
+      omapp_image_thumbnail(
+        bytes.as_ptr(),
+        bytes.len(),
+        side,
+        true,
+        allocate,
+        &mut image,
+        &mut p3,
+      )
+    } {
+      let (pixels, [width, height]) = image;
+      let image = renderer::RenderImage::new(width as u32, height as u32, pixels);
+      return Ok((if p3 { image.display_p3() } else { image }, natural, None));
+    }
+  }
   let (image, frames) = decode_frames(bytes)?;
   let natural = [image.size().width as u32, image.size().height as u32];
   let Some([width, height]) = smaller(natural, want).filter(|_| frames.is_none()) else {
@@ -656,6 +680,38 @@ pub fn decode_at(
   }
   let image = renderer::RenderImage::new(width as u32, height as u32, out);
   Ok((image, natural, None))
+}
+
+#[cfg(target_os = "macos")]
+type Image = (Vec<u8>, [usize; 2]);
+
+#[cfg(target_os = "macos")]
+#[allow(improper_ctypes)]
+unsafe extern "C" {
+  fn omapp_image_decode(
+    bytes: *const u8,
+    length: usize,
+    allocate: extern "C" fn(&mut Image, usize, usize) -> *mut u8,
+    image: &mut Image,
+  ) -> bool;
+  fn omapp_image_thumbnail(
+    bytes: *const u8,
+    length: usize,
+    side: usize,
+    turn: bool,
+    allocate: extern "C" fn(&mut Image, usize, usize) -> *mut u8,
+    image: &mut Image,
+    p3: &mut bool,
+  ) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+extern "C" fn allocate(image: &mut Image, width: usize, height: usize) -> *mut u8 {
+  if !fits(width, height) {
+    return std::ptr::null_mut();
+  }
+  *image = (vec![0; width * height * 4], [width, height]);
+  image.0.as_mut_ptr()
 }
 
 // Straight BGRA pixels, their size and their color profile.
@@ -729,23 +785,6 @@ pub(crate) fn pixels(
     }
     #[cfg(target_os = "macos")]
     _ => {
-      type Image = (Vec<u8>, [usize; 2]);
-      #[allow(improper_ctypes)]
-      unsafe extern "C" {
-        fn omapp_image_decode(
-          bytes: *const u8,
-          length: usize,
-          allocate: extern "C" fn(&mut Image, usize, usize) -> *mut u8,
-          image: &mut Image,
-        ) -> bool;
-      }
-      extern "C" fn allocate(image: &mut Image, width: usize, height: usize) -> *mut u8 {
-        if !fits(width, height) {
-          return std::ptr::null_mut();
-        }
-        *image = (vec![0; width * height * 4], [width, height]);
-        image.0.as_mut_ptr()
-      }
       let mut image = Image::default();
       anyhow::ensure!(
         unsafe { omapp_image_decode(bytes.as_ptr(), bytes.len(), allocate, &mut image) },

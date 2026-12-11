@@ -50,6 +50,20 @@ bool omapp_display_p3(void) {
     return p3 < 0 ? [NSScreen.mainScreen canRepresentDisplayGamut:NSDisplayGamutP3] : p3;
 }
 
+// Draws `image` into premultiplied BGRA pixels from `allocate`, in sRGB or Display P3, and releases it.
+static bool OmappImageDraw(CGImageRef image, uint8_t *(*allocate)(void *, size_t, size_t), void *context, bool p3) {
+    if (!image) return false;
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    uint8_t *pixels = allocate(context, width, height);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(p3 ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
+    CGContextRef bitmap = pixels ? CGBitmapContextCreate(pixels, width, height, 8, width * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little) : NULL;
+    CGColorSpaceRelease(space);
+    if (bitmap) CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(bitmap);
+    CGImageRelease(image);
+    return bitmap;
+}
+
 bool omapp_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate)(void *, size_t, size_t), void *context) {
     @autoreleasepool {
         CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, length, kCFAllocatorNull);
@@ -69,16 +83,23 @@ bool omapp_image_decode(const uint8_t *bytes, size_t length, uint8_t *(*allocate
             image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
         }
         CFRelease(source);
+        return OmappImageDraw(image, allocate, context, false);
+    }
+}
+
+// A JPEG at most `side` pixels on its longest side. ImageIO scales in the DCT, so the whole image is never in memory.
+bool omapp_image_thumbnail(const uint8_t *bytes, size_t length, size_t side, bool turn, uint8_t *(*allocate)(void *, size_t, size_t), void *context, bool *p3) {
+    @autoreleasepool {
+        CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, length, kCFAllocatorNull);
+        CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
+        CFRelease(data);
+        if (!source) return false;
+        NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @(turn), (id)kCGImageSourceThumbnailMaxPixelSize: @(side)};
+        CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(source);
         if (!image) return false;
-        size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
-        uint8_t *pixels = allocate(context, width, height);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef bitmap = pixels ? CGBitmapContextCreate(pixels, width, height, 8, width * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little) : NULL;
-        CGColorSpaceRelease(space);
-        if (bitmap) CGContextDrawImage(bitmap, CGRectMake(0, 0, width, height), image);
-        CGContextRelease(bitmap);
-        CGImageRelease(image);
-        return bitmap;
+        *p3 = CGColorSpaceIsWideGamutRGB(CGImageGetColorSpace(image));
+        return OmappImageDraw(image, allocate, context, *p3);
     }
 }
 
