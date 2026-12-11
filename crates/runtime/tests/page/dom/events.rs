@@ -118,6 +118,14 @@ fn geometry_values_clone_like_chrome() {
 }
 
 #[test]
+fn rp_is_hidden_like_chrome() {
+  checked_page(
+    "<html><body><ruby>x<rp id=rp>(</rp><rt>y</rt></ruby><rp id=out>)</rp></body></html>",
+    "check('rp', () => ['rp', 'out'].every(id => getComputedStyle(document.getElementById(id)).display === 'none'))",
+  );
+}
+
+#[test]
 fn trusted_animation_events_reach_webkit_listeners_of_nodes_without_unprefixed_ones() {
   let (_host, engine) = css_page("<html><body><main><div id='d'></div></main></body></html>");
   engine

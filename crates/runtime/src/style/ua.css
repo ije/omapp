@@ -5,7 +5,7 @@ img,svg,canvas,video,audio,iframe,embed,object,input,button,select,textarea,prog
 input:not([type=hidden i],[type=image i],[type=file i]),button,select,textarea,meter,progress{appearance:auto}
 canvas[content=drawable i]{-canvas-content:drawable}
 canvas[content=drawable i] [drawable]{isolation:isolate;contain:layout}
-head,script,style,title,meta,link,template,noscript,datalist,base,param,[hidden]:not([hidden=until-found i]),input[type=hidden],dialog:not([open]){display:none}
+head,script,style,title,meta,link,template,noscript,datalist,base,param,rp,[hidden]:not([hidden=until-found i]),input[type=hidden],dialog:not([open]){display:none}
 [hidden=until-found i]{content-visibility:hidden}
 audio:not([controls]),embed:not([src]):not([type]){display:none!important}
 audio{width:300px;height:54px}
