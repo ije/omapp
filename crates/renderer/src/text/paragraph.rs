@@ -183,10 +183,8 @@ impl TextState {
     } = self;
     let (runs, style) = (self.runs.borrow(), self.style.borrow());
     let (runs, style): (&[TextRun], _) = (&runs, &*style);
-    // Like Chrome's layout units, a line is at most 2^25 pixels of lines tall.
-    let line_height = style
-      .line_height
-      .min(px(33_554_431. / super::line_ratio(scale.max(1.))));
+    // Like Chrome's layout units, which count device pixels, a line is at most 2^25 device pixels tall.
+    let line_height = style.line_height.min(px(33_554_431. / scale.max(1.)));
     let definite = |space: AvailableSpace| match space {
       AvailableSpace::Definite(width) => Some(width),
       _ => None,

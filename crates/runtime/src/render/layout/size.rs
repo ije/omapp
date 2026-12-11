@@ -53,13 +53,12 @@ pub(crate) fn pseudo_lengths(
       style::LineHeight::Fixed(height) => height,
       style::LineHeight::Scale(scale) => scale * size,
       style::LineHeight::Normal => {
-        let ratio = renderer::line_ratio(pixel_ratio);
         text
-          .line_metrics(face, px(size * ratio))
+          .line_metrics(face, px(size * pixel_ratio))
           .into_iter()
           .map(f32::from)
           .sum::<f32>()
-          / ratio
+          / pixel_ratio
       }
     },
     absolute: units.font.absolute,
@@ -358,12 +357,11 @@ pub(crate) fn field_size(
       .map(|value| value.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
       .unwrap_or_default();
     let id = text.face(&face);
-    let scale = renderer::line_ratio(pixel_ratio);
+    let scale = pixel_ratio;
     let advance = |ch| {
       text
-        .advance(id, em, ch)
-        .map_or(units.font.em / 2., f32::from)
-        * scale
+        .advance(id, em * scale, ch)
+        .map_or(units.font.em * scale / 2., f32::from)
     };
     // Like Chrome, the average is the width of `x`, rounded up from half a pixel, unless the face is known to give a
     // wrong one or it is wider than 1.7 zeros: then it is the width of `0`.
@@ -457,13 +455,12 @@ pub(crate) fn option_row(
   text: &renderer::TextSystem,
   pixel_ratio: f32,
 ) -> f32 {
-  let ratio = renderer::line_ratio(pixel_ratio);
   let normal = text
-    .line_metrics(text.face(face), px(em * ratio))
+    .line_metrics(text.face(face), px(em * pixel_ratio))
     .map(f32::from)
     .iter()
     .sum::<f32>()
-    / ratio;
+    / pixel_ratio;
   (normal.max(1.2 * em) * 64.).round() / 64. + 1.
 }
 
@@ -520,7 +517,7 @@ pub(crate) fn widest_option(
 }
 
 /// The line height of a field. Like Chrome, a single-line field whose `line-height` is not above its font size, in
-/// the pixels of lines, takes the normal line height.
+/// device pixels, takes the normal line height.
 pub(crate) fn field_line(
   node: &crate::dom::Node,
   style: &css::properties::Style,
@@ -528,7 +525,7 @@ pub(crate) fn field_line(
   text: &renderer::TextSystem,
   pixel_ratio: f32,
 ) -> f32 {
-  let ratio = renderer::line_ratio(pixel_ratio.max(1.));
+  let ratio = pixel_ratio.max(1.);
   if node.tag == "textarea" || (units.font.lh * ratio).floor() > (units.font.em * ratio).round() {
     return units.font.lh;
   }

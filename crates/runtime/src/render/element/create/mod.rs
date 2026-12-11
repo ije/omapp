@@ -353,10 +353,9 @@ pub(super) fn create(
     let view = view.clone();
     let above = above(reader, &units, &parsed);
     // Like Chromium, the box of a `<br>` is the content area of its font, not the line.
-    let ratio = renderer::line_ratio(pixel_ratio);
     let [ascent, descent, _] = text
-      .line_metrics(text.face(face), px(units.font.em * ratio))
-      .map(|value| f32::from(value) / ratio);
+      .line_metrics(text.face(face), px(units.font.em * pixel_ratio))
+      .map(|value| f32::from(value) / pixel_ratio);
     let mut br = renderer::canvas(
       move |bounds, _| {
         let view = &*view;
@@ -1159,12 +1158,11 @@ pub(super) fn create(
         && cx.empty_inline()
         && !crate::render::inline::makes_no_line(doc, styles, id)
       {
-        let ratio = renderer::line_ratio(pixel_ratio);
         let [ascent, descent, _] = text
-          .line_metrics(text.face(&parsed.face), px(units.font.em * ratio))
+          .line_metrics(text.face(&parsed.face), px(units.font.em * pixel_ratio))
           .map(f32::from);
-        let lead = ((units.font.lh * ratio - ascent - descent) / 2.).floor();
-        let baseline = (lead + ascent) / ratio;
+        let lead = ((units.font.lh * pixel_ratio - ascent - descent) / 2.).floor();
+        let baseline = (lead + ascent) / pixel_ratio;
         let mut mark = renderer::node()
           .h(px(baseline))
           .mb(px(-baseline))

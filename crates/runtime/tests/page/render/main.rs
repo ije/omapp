@@ -74,9 +74,11 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
     std::fs::write(&token_file, format!("{port} test-token 0")).unwrap();
     command.env("OMAPP_DEVTOOLS_MCP_FILE", &token_file);
   }
-  // The typed numbers come from a 2x display: snapped lengths and layout units change with the scale.
+  // The typed numbers come from Chrome at device scale 2: snapped lengths and layout units change with the scale.
+  // A script with `SCALE_ONE` runs at scale 1, to compare with Chrome at scale 1.
   if std::env::var_os("OMAPP_FORCE_DEVICE_SCALE_FACTOR").is_none() {
-    command.env("OMAPP_FORCE_DEVICE_SCALE_FACTOR", "2");
+    let scale = if main.contains("SCALE_ONE") { "1" } else { "2" };
+    command.env("OMAPP_FORCE_DEVICE_SCALE_FACTOR", scale);
   }
   if main.contains("BUILT") {
     command.env("OMAPP_TRACE_BUILDS", "1");

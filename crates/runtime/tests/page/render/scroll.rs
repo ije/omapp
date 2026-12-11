@@ -764,7 +764,7 @@ fn inline_pseudos_empty_boxes_grid_offsets_and_scroll_transforms_lay_out_like_ch
   let rects = rects(&text);
   for (id, rect) in [
     ("li", "40,0,360,40"),
-    ("pad", "0,53,8,26"),
+    ("pad", "0,52.5,8,26.5"),
     ("after", "0,92,400,20"),
     ("rel", "0,132,100,10"),
     ("abs", "190,192,20,20"),
@@ -773,11 +773,11 @@ fn inline_pseudos_empty_boxes_grid_offsets_and_scroll_transforms_lay_out_like_ch
     ("floats", "0,372,400,60"),
     ("scroll", "0,432,150,60"),
     ("video", "0,492,300,150"),
-    ("trail", "0,699,400,0"),
-    ("vpad", "0,699,400,0"),
-    ("etop", "0,739,400,0"),
-    ("clr", "0,754,400,30"),
-    ("fimg", "0,784,10,30"),
+    ("trail", "0,698.5,400,0"),
+    ("vpad", "0,698.5,400,0"),
+    ("etop", "0,738.5,400,0"),
+    ("clr", "0,753.5,400,30"),
+    ("fimg", "0,783.5,10,30"),
   ] {
     assert_eq!(rects[id], rect, "{id}, as in Chrome: {text}");
   }

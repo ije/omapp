@@ -634,45 +634,53 @@ fn emphasis_marks_draw_over_letters_and_grow_the_line_like_chrome() {
 #[ignore = "requires the macOS window server"]
 fn emphasis_marks_grow_lines_only_on_their_side_like_chrome() {
   // Marks reach half the font size beyond the em box. A line with a negative leading grows only on the side of its
-  // marks, and its other side stays the line height. Chrome's heights; each block has a border so that no block
-  // borrows room from the one before it.
+  // marks, and its other side stays the line height. Chrome's heights at device scale 2 and 1; each block has a
+  // border so that no block borrows room from the one before it.
   let cases = [
-    ("16px/20px Helvetica", "over", 27.),
-    ("16px/20px Helvetica", "under", 26.),
-    ("16px Helvetica", "over", 26.),
-    ("16px Helvetica", "under", 25.),
-    ("30px/30px Helvetica", "over", 45.),
-    ("40px/20px Helvetica", "over", 49.),
-    ("40px/20px Helvetica", "under", 52.),
-    ("40px/20px Arial", "over", 48.),
-    ("40px/20px Georgia", "over", 48.),
-    ("16px/16px Arial", "over", 24.),
-    ("12px/1.5 Georgia", "under", 22.),
+    ("16px/20px Helvetica", "over", 26., 27.),
+    ("16px/20px Helvetica", "under", 26.5, 26.),
+    ("16px Helvetica", "over", 25., 26.),
+    ("16px Helvetica", "under", 26., 25.),
+    ("30px/30px Helvetica", "over", 44.5, 45.),
+    ("40px/20px Helvetica", "over", 49., 49.),
+    ("40px/20px Helvetica", "under", 51.5, 52.),
+    ("40px/20px Arial", "over", 48., 48.),
+    ("40px/20px Georgia", "over", 48., 48.),
+    ("16px/16px Arial", "over", 23., 24.),
+    ("12px/1.5 Georgia", "under", 21.5, 22.),
   ];
   let page = cases
     .iter()
-    .map(|(font, side, _)| {
+    .map(|(font, side, ..)| {
       format!("<section style='border-top:1px solid'><div style='font:{font};text-emphasis:dot;text-emphasis-position:{side} right'>Ab</div></section>")
     })
     .collect::<String>();
-  let text = run_hidden(
-    r#"
-        await load('page.html');
-        await win.webContents.capturePage();
-        console.log('HEIGHTS ' + await win.webContents.executeJavaScript(`[...document.querySelectorAll('section>div')].map(e => e.getBoundingClientRect().height).join(',')`));
-        "#,
-    &[(
-      "page.html",
-      &format!("<body style='margin:0'>{page}</body>"),
-    )],
-  );
-  let heights: Vec<f32> = (text.lines().find_map(|line| line.strip_prefix("HEIGHTS ")))
-    .unwrap_or_else(|| panic!("{text}"))
-    .split(',')
-    .map(|value| value.parse().unwrap())
-    .collect();
-  for ((font, side, want), got) in cases.iter().zip(heights) {
-    assert_eq!(got, *want, "{font} {side}\n{text}");
+  for (scale, one) in [("", false), ("// SCALE_ONE", true)] {
+    let text = run_hidden(
+      &format!(
+        r#"{scale}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('HEIGHTS ' + await win.webContents.executeJavaScript(`[...document.querySelectorAll('section>div')].map(e => e.getBoundingClientRect().height).join(',')`));
+            "#
+      ),
+      &[(
+        "page.html",
+        &format!("<body style='margin:0'>{page}</body>"),
+      )],
+    );
+    let heights: Vec<f32> = (text.lines().find_map(|line| line.strip_prefix("HEIGHTS ")))
+      .unwrap_or_else(|| panic!("{text}"))
+      .split(',')
+      .map(|value| value.parse().unwrap())
+      .collect();
+    for ((font, side, two, at_one), got) in cases.iter().zip(heights) {
+      assert_eq!(
+        got,
+        if one { *at_one } else { *two },
+        "{font} {side} {scale}\n{text}"
+      );
+    }
   }
 }
 
@@ -847,8 +855,8 @@ fn faded_inline_text_stays_in_its_lines() {
   );
   for (id, expected) in [
     ("p", "0,0,300,90"),
-    ("c", "0,3,281.2,53"),
-    ("b", "56.7,1,60,20"),
+    ("c", "0,3.5,281.2,53"),
+    ("b", "56.7,2,60,20"),
   ] {
     let at: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
     let want: Vec<f32> = expected.split(',').map(|v| v.parse().unwrap()).collect();
@@ -867,9 +875,9 @@ fn faded_inline_boxes_with_backgrounds_draw_as_groups_in_their_lines() {
         await load('group.html');
         await win.webContents.capturePage();
         const rect = await run("(r => [r.x, r.y].map(Math.round).join())(document.getElementById('g').getBoundingClientRect())");
-        if (rect !== '18,3') fail('the box left its line: ' + rect);
+        if (rect !== '18,4') fail('the box left its line: ' + rect);
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
-        const back = await pixel(21, 25);
+        const back = await pixel(21, 26);
         if (!/^12[78],12[78],255$/.test(back)) fail('the background is not half faded: ' + back);
         "#,
     &[(

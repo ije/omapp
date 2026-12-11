@@ -2099,7 +2099,7 @@ fn cleared_blocks_far_below_floats_stay_spacers() {
     "a cleared block far below floats is a spacer, which stays: {built:?}"
   );
   assert!(
-    text.contains("TOP 3018"),
+    text.contains("TOP 3019"),
     "the spacer keeps the clearance: {text}"
   );
 }
@@ -2882,7 +2882,7 @@ fn lifted_baseline_cells_lay_out_the_same_in_the_exact_layout() {
   let top = |id: &str| rects[id].split(',').nth(1).unwrap().to_owned();
   assert_eq!(
     ["d", "n", "s", "p"].map(top),
-    ["21", "19", "17", "21"],
+    ["20.5", "18.5", "16.5", "20.5"],
     "{text}"
   );
 }
@@ -3209,7 +3209,7 @@ fn a_new_page_keeps_no_box_of_the_last_page_under_the_same_id() {
     &[("first.html", first), ("second.html", second)],
   );
   // Chrome's numbers.
-  assert_eq!(rects(&text)["in"], "248,0,120,21", "{text}");
+  assert_eq!(rects(&text)["in"], "248,0,120,21.5", "{text}");
 }
 
 #[test]

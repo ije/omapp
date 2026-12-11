@@ -107,7 +107,7 @@ fn text_between_atoms_accumulates_at_layout_precision() {
         const box = i => row.children[i].getBoundingClientRect();
         return [box(79).left, box(79).top - box(78).top].join();
       })()`);
-      if (tops !== '8,15.59375') fail('row break ' + tops);
+      if (tops !== '8,15.09375') fail('row break ' + tops);
     "#,
     &[(
       "page.html",
@@ -1179,14 +1179,14 @@ fn boxes_in_flex_items_and_items_of_rows_that_fit_their_content_take_percent_edg
   // Chrome's numbers. Text widths can differ by 0.01 from the 1/64 pixel units of Chrome.
   for (id, rect) in [
     ("a2", [10.8, 0., 97.2, 10.]),
-    ("b1", [10.8, 0., 97.2, 18.]),
+    ("b1", [10.8, 0., 97.2, 18.5]),
     ("c1", [0., 0., 216., 10.]),
     ("c2", [36., 0., 72., 10.]),
     ("c3", [234., 0., 126., 10.]),
     ("c4", [234., 0., 31.5, 10.]),
-    ("d1", [0., 0., 68.73, 46.]),
+    ("d1", [0., 0., 68.73, 47.]),
     ("d2", [0., 0., 34.36, 10.]),
-    ("d3", [68.73, 0., 17.53, 46.]),
+    ("d3", [68.73, 0., 17.53, 47.]),
   ] {
     let got: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
     assert!(
@@ -1374,11 +1374,11 @@ fn replaced_boxes_and_controls_avoid_floats_like_chrome() {
     ("c", "0,0,74,20"),
     ("c1", "40,0,34,14"),
     ("d", "0,3,90,20"),
-    ("d1", "40,3,50,15"),
-    ("e", "40,0,30,15"),
+    ("d1", "40,3,50,15.5"),
+    ("e", "40,0,30,15.5"),
     ("f", "0,20,50,10"),
     ("g", "40,0,30,14"),
-    ("calc", "0,0,400,41.2"),
+    ("calc", "0,0,400,40.7"),
     ("calcImg", "40,0,20,30"),
   ];
   for (id, want) in chrome {
@@ -1453,7 +1453,7 @@ fn boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_
     ("f", "140,0,60,20"),
     ("g", "216.5,0,83.5,19"),
     ("h", "220,0,50,10"),
-    ("i", "147,0,153,21"),
+    ("i", "153,0,147,21.5"),
     ("j", "121.25,0,57.5,19"),
     ("k", "-100,20,400,10"),
   ];
@@ -1539,7 +1539,7 @@ fn content_keyword_widths_keep_their_flex_controls_and_percentages_like_chrome()
   let chrome = [
     "0,0,200,40",
     "0,0,200,40",
-    "0,0,183,36",
+    "0,0,183,37",
     "0,0,70,20",
     "0,0,77.59,29.55",
     "1,8.55,75.59,20",
@@ -2936,11 +2936,11 @@ fn top_and_bottom_boxes_and_hanging_spaces_align_like_chrome() {
   for (id, [x, y]) in [
     ("m0", [0., 0.]),
     ("m1", [30.23, 0.]),
-    ("m2", [95.58, 31.]),
-    ("f0", [20., 31.]),
-    ("f1", [40., 31.]),
-    ("f2", [40., 9.]),
-    ("f3", [24.45, 49.]),
+    ("m2", [95.58, 31.5]),
+    ("f0", [20., 31.5]),
+    ("f1", [40., 31.5]),
+    ("f2", [40., 9.5]),
+    ("f3", [24.45, 49.5]),
     ("h0", [5., 0.]),
     ("h1", [10., 0.]),
   ] {
@@ -3175,10 +3175,10 @@ fn pseudo_elements_size_and_place_like_chrome() {
       "{id}: {why}, as in Chrome: {text}"
     );
   }
-  assert_eq!(at("h1", 1), 18., "a block takes its own line: {text}");
+  assert_eq!(at("h1", 1), 18.5, "a block takes its own line: {text}");
   assert_eq!(
     [at("i1", 1), at("i1", 3)],
-    [1., 18.],
+    [0.5, 18.5],
     "a lowered box keeps the line of 20px: {text}"
   );
 }
@@ -3386,8 +3386,8 @@ fn blocks_without_a_table_cell_share_an_anonymous_cell() {
   assert_eq!(
     ["empty", "e", "filled", "a", "b"].map(|id| &*rects[id]),
     [
-      "45.37,17,0,2",
-      "45.37,17,0,0",
+      "45.37,17.5,0,2",
+      "45.37,17.5,0,0",
       "45.37,24,30,18",
       "45.37,24,20,11",
       "45.37,35,30,7",
@@ -3961,7 +3961,7 @@ fn size_containment_sizes_the_box_as_if_empty_and_lays_out_its_contents_in_it_li
       "0,0,10,10",
       "0,0,60,30",
       "0,0,10,70",
-      "5,6,39.13,58",
+      "5,5.5,39.13,58.5",
       "0,0,2,42",
       "0,0,400,2",
       "1,1,398,20",
@@ -4437,7 +4437,7 @@ fn floats_give_their_block_no_baseline_after_new_content() {
         await win.webContents.capturePage();
         // Like Chrome, an inline-block with only a float sits on its bottom edge.
         const y = await run("document.getElementById('x').getBoundingClientRect().y");
-        if (y !== 52) fail('the text after the inline-block is at ' + y + ' instead of 52');
+        if (y !== 51.5) fail('the text after the inline-block is at ' + y + ' instead of 51.5');
         "#,
     &[(
       "float.html",
@@ -4704,15 +4704,15 @@ fn baseline_flex_rows_place_items_on_whole_pixels_like_chrome() {
   // Chrome's tops and heights.
   for (id, [y, height]) in [
     ("a1", [5., 37.]),
-    ("a2", [20., 18.]),
-    ("a3", [0., 38.]),
-    ("b1", [18., 36.]),
-    ("b2", [28., 28.]),
-    ("b3", [0., 54.]),
-    ("c1", [0., 32.]),
-    ("c2", [11., 18.]),
-    ("c3", [43., 11.]),
-    ("c4", [32., 26.]),
+    ("a2", [20., 18.5]),
+    ("a3", [0., 38.5]),
+    ("b1", [18.5, 37.]),
+    ("b2", [29.5, 27.5]),
+    ("b3", [0., 55.5]),
+    ("c1", [0., 32.5]),
+    ("c2", [11.5, 18.5]),
+    ("c3", [43.5, 11.5]),
+    ("c4", [32.5, 25.]),
   ] {
     let at: Vec<f32> = rects[id].split(',').map(|v| v.parse().unwrap()).collect();
     assert!(
@@ -4792,7 +4792,7 @@ fn tables_lay_out_in_the_renderer_like_chrome() {
     ("m1", "2,2,196,22"),
     ("m2", "200,2,102.21,22"),
     ("m3", "304.21,2,93.79,22"),
-    ("v", "3,36,25.78,18"),
+    ("v", "3,35.5,25.78,18.5"),
   ];
   for (id, rect) in expected {
     assert_eq!(rects[id], rect, "{id}: {text}");
@@ -4868,8 +4868,8 @@ fn table_cells_on_a_baseline_move_their_content_like_chrome() {
   // Chrome's tops and heights.
   let expected = [
     ("a", 4., 84.),
-    ("b", 25., 16.),
-    ("c", 25., 16.),
+    ("b", 25.5, 16.),
+    ("c", 25.5, 16.),
     ("d", 92., 115.59),
     ("e", 112., 16.),
     ("f", 92., 88.),
@@ -5036,7 +5036,7 @@ fn inline_blocks_take_no_last_line_from_a_table() {
   // Chrome's numbers.
   assert_eq!(
     ["a", "b"].map(|id| &*rects[id]),
-    ["63.15,41,7.79,16", "63.15,1,7.79,16"],
+    ["63.15,41,7.79,16", "63.15,1.5,7.79,16"],
     "{text}"
   );
 }
@@ -5118,7 +5118,7 @@ fn ratios_of_content_boxes_add_padding_and_borders_like_chrome() {
     ("c", [0., 250., 200., 115.]),
     ("d", [0., 365., 330., 180.]),
     ("e", [0., 545., 110., 70.]),
-    ("f", [0., 619.89, 100., 63.78]),
+    ("f", [0., 619.4, 100., 63.8]),
   ];
   assert!(near(&rects, &expected), "{text}");
 }
@@ -5262,38 +5262,48 @@ fn a_box_with_a_ratio_takes_its_new_content_height_after_a_padding_change() {
 #[test]
 #[ignore = "requires the macOS window server"]
 fn text_inputs_take_their_width_from_the_average_and_widest_characters_like_chrome() {
-  let (text, rects) = picture_rects(
-    "inputs.html",
-    "<body style='margin:0'><div class=w><input id=a></div><div class=w><input id=b size=5></div>\
+  let page = "<body style='margin:0'><div class=w><input id=a></div><div class=w><input id=b size=5></div>\
      <div class=w><input id=c style='font:13.333px Arial;padding:0;border:0'></div>\
      <div class=w><input id=d size=2 style='font:16px Arial;padding:0;border:0'></div>\
      <div class=w><input id=e style='font:20px Helvetica;padding:0;border:0'></div>\
      <div class=w><input id=f style='font:16px Verdana'></div><div class=w><input id=g style='font:12px Menlo'></div>\
-     <div class=w><input id=h style='font:16px system-ui'></div><div class=w><input id=i style='font:16px Georgia'></div>\
+     <div class=w><input id=i style='font:16px Georgia'></div>\
      <div class=w><input id=j style='font:14px Courier New'></div><div class=w><input id=k style='font:16px monospace'></div>\
-     <div class=w><textarea id=t></textarea></div><div class=w><textarea id=u style='font:16px Verdana'></textarea></div></body>",
-  );
-  // Chrome 156 widths, laid out in CSS pixels as on macOS: the average is the width of `x`, rounded up from half a
-  // pixel only, or the width of `0` for some faces. `system-ui` (`h`) is 183 in Chrome, which reads the advance of
-  // `x` at the optical size of the font.
-  for (id, width) in [
-    ("a", "153"),
-    ("b", "48"),
-    ("c", "145"),
-    ("d", "22"),
-    ("e", "223"),
-    ("f", "204"),
-    ("g", "157"),
-    ("i", "177"),
-    ("j", "180"),
-    ("k", "213"),
-    ("t", "183"),
-    ("u", "212"),
+     <div class=w><textarea id=t></textarea></div><div class=w><textarea id=u style='font:16px Verdana'></textarea></div></body>";
+  // Chrome 156 widths at device scale 2 and 1. Fields measure in device pixels: the average is the width of `x`,
+  // rounded up from half a pixel only, or the width of `0` for some faces.
+  let ids = ["a", "b", "c", "d", "e", "f", "g", "i", "j", "k", "t", "u"];
+  for (scale, chrome) in [
+    (
+      "",
+      [
+        "147", "47", "139", "22.5", "222.5", "204.5", "156.5", "176", "181", "206.5", "183", "212",
+      ],
+    ),
+    (
+      "// SCALE_ONE",
+      [
+        "153", "48", "145", "22", "223", "204", "157", "177", "180", "213", "183", "212",
+      ],
+    ),
   ] {
-    assert!(
-      rects[id].split(',').nth(2) == Some(width),
-      "{id} is {width} wide, as in Chrome: {text}"
+    let text = run_hidden(
+      &format!(
+        r#"{RECTS} {scale}
+            await load('inputs.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+      ),
+      &[("inputs.html", page)],
     );
+    let rects = rects(&text);
+    for (id, width) in ids.into_iter().zip(chrome) {
+      assert!(
+        rects[id].split(',').nth(2) == Some(width),
+        "{id} is {width} wide, as in Chrome: {text}"
+      );
+    }
   }
 }
 
@@ -5328,10 +5338,10 @@ fn turned_grid_items_cells_controls_and_absolute_boxes_take_their_sizes_like_chr
     ("a", [0., 0., 60., 50.]),
     ("b", [0., 50., 130., 49.59]),
     ("c", [130., 50., 102., 49.59]),
-    ("d", [0., 123.84, 175., 102.5]),
-    ("e", [175., 99.59, 130., 80.]),
-    ("f", [0., 226.34, 210., 120.]),
-    ("g", [300., 226.34, 300., 165.]),
+    ("d", [0., 125.59, 169., 99.5]),
+    ("e", [169., 99.59, 130., 80.]),
+    ("f", [0., 225.09, 210., 120.]),
+    ("g", [300., 225.09, 300., 165.]),
   ];
   assert!(near(&rects, &expected), "{text}");
 }

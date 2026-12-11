@@ -95,10 +95,7 @@ pub(crate) fn paint_caret(
     Rect::new(at, size(px(1.), line_height))
   } else {
     // The content area of the font, as in Chrome.
-    let (system, scale) = (
-      window.text_system(),
-      renderer::line_ratio(window.scale_factor()),
-    );
+    let (system, scale) = (window.text_system(), window.scale_factor());
     let [ascent, descent, _] = system
       .line_metrics(face, font_size * scale)
       .map(|value| value / scale);
@@ -1003,7 +1000,7 @@ fn inline_box(
     return Some((a, b, px(0.), layout.line_height()));
   };
   let system = window.text_system();
-  let scale = renderer::line_ratio(window.scale_factor());
+  let scale = window.scale_factor();
   let [ascent, descent, _] = system
     .line_metrics(face, px(units.font.em * scale))
     .map(|value| value / scale);
@@ -1292,9 +1289,9 @@ impl From<InlineText> for renderer::Node {
           }
           // Like the renderer's paragraphs, a line is at most 2^25 device pixels tall.
           let font_size = style.font_size;
-          let line_height = style.line_height.min(px(
-            33_554_431. / renderer::line_ratio(window.scale_factor().max(1.)),
-          ));
+          let line_height = style
+            .line_height
+            .min(px(33_554_431. / window.scale_factor().max(1.)));
           let wraps = style.white_space == renderer::WhiteSpace::Normal;
           let min_content = wraps
             && known.width.is_none()
