@@ -5267,19 +5267,32 @@ fn text_inputs_take_their_width_from_the_average_and_widest_characters_like_chro
     "<body style='margin:0'><div class=w><input id=a></div><div class=w><input id=b size=5></div>\
      <div class=w><input id=c style='font:13.333px Arial;padding:0;border:0'></div>\
      <div class=w><input id=d size=2 style='font:16px Arial;padding:0;border:0'></div>\
-     <div class=w><input id=e style='font:20px Helvetica;padding:0;border:0'></div></body>",
+     <div class=w><input id=e style='font:20px Helvetica;padding:0;border:0'></div>\
+     <div class=w><input id=f style='font:16px Verdana'></div><div class=w><input id=g style='font:12px Menlo'></div>\
+     <div class=w><input id=h style='font:16px system-ui'></div><div class=w><input id=i style='font:16px Georgia'></div>\
+     <div class=w><input id=j style='font:14px Courier New'></div><div class=w><input id=k style='font:16px monospace'></div>\
+     <div class=w><textarea id=t></textarea></div><div class=w><textarea id=u style='font:16px Verdana'></textarea></div></body>",
   );
-  // Chrome's sizes.
-  for (id, size) in [
-    ("a", "153,21"),
-    ("b", "48,21"),
-    ("c", "145,15"),
-    ("d", "22,18"),
-    ("e", "223,23"),
+  // Chrome 156 widths, laid out in CSS pixels as on macOS: the average is the width of `x`, rounded up from half a
+  // pixel only, or the width of `0` for some faces. `system-ui` (`h`) is 183 in Chrome, which reads the advance of
+  // `x` at the optical size of the font.
+  for (id, width) in [
+    ("a", "153"),
+    ("b", "48"),
+    ("c", "145"),
+    ("d", "22"),
+    ("e", "223"),
+    ("f", "204"),
+    ("g", "157"),
+    ("i", "177"),
+    ("j", "180"),
+    ("k", "213"),
+    ("t", "183"),
+    ("u", "212"),
   ] {
     assert!(
-      rects[id].ends_with(&format!(",{size}")),
-      "{id} is {size}, as in Chrome: {text}"
+      rects[id].split(',').nth(2) == Some(width),
+      "{id} is {width} wide, as in Chrome: {text}"
     );
   }
 }

@@ -359,29 +359,30 @@ pub(crate) fn field_size(
       .unwrap_or_default();
     let id = text.face(&face);
     let scale = renderer::line_ratio(pixel_ratio);
-    let (char_width, extra) = if "|american typewriter|arial hebrew|chalkboard|cochin|\
+    let advance = |ch| {
+      text
+        .advance(id, em, ch)
+        .map_or(units.font.em / 2., f32::from)
+        * scale
+    };
+    // Like Chrome, the average is the width of `x`, rounded up from half a pixel, unless the face is known to give a
+    // wrong one or it is wider than 1.7 zeros: then it is the width of `0`.
+    let (average, zero) = (advance('x'), advance('0'));
+    let valid = !"|american typewriter|arial hebrew|chalkboard|cochin|\
             corsiva hebrew|courier|euphemia ucas|geneva|gill sans|hei|helvetica|hoefler text|\
             inaimathi|kai|lucida grande|marker felt|monaco|mshtakan|new peninim mt|osaka|\
             raanana|stheiti|symbol|times|apple braille|apple ligothic|apple lisung|\
             apple symbols|applegothic|applemyungjo|#gungseo|#headlinea|#pcmyungjo|#pilgi|"
       .contains(&format!("|{family}|"))
-    {
-      let zero = text
-        .advance(id, em, '0')
-        .map_or(units.font.em / 2., f32::from);
-      (zero * scale, 0.)
-    } else {
-      let average = text
-        .advance(id, em, 'x')
-        .map_or(units.font.em / 2., f32::from)
-        * scale;
-      // Like Chrome, a single-line field rounds the average and adds the widest character, which is the ascent.
-      if textarea {
-        (average, 0.)
-      } else {
-        let ascent = f32::from(text.line_metrics(id, em * scale)[0]);
-        (average.round(), ascent - average.round())
-      }
+      && average <= zero * 1.7;
+    let char_width = match valid {
+      true => average.max(average.round()),
+      false => zero,
+    };
+    // A single-line field adds the widest character, which is the ascent on macOS.
+    let extra = match valid && !textarea {
+      true => (f32::from(text.line_metrics(id, em * scale)[0]) - char_width).max(0.),
+      false => 0.,
     };
     if textarea {
       let bar = match style.get(Prop::SCROLLBAR_WIDTH) {
