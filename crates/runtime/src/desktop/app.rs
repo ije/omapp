@@ -539,9 +539,67 @@ fn label_roles(items: &mut Value, name: &str) {
   }
 }
 
+// The answers that the devtools `dialog` tool queued, and the dialogs that showed since its last call.
+type Stub = (std::collections::VecDeque<Value>, Vec<Value>);
+static STUB: std::sync::Mutex<Option<Stub>> = std::sync::Mutex::new(None);
+
 // Native calls run on the main thread, and wait for it on other threads.
 fn native(operation: &str, arguments: Value) -> Result<Value> {
+  if operation.starts_with("dialog.") {
+    let mut stub = STUB
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((answers, shown)) = stub.as_mut() {
+      let answer = answers.pop_front().unwrap_or(json!({"canceled": true}));
+      let canceled = answer["canceled"] == true;
+      shown.push(json!({"dialog": operation, "title": arguments["title"], "message": arguments["message"], "answer": answer}));
+      let buttons = arguments["buttons"].as_array().into_iter().flatten();
+      let cancel = (arguments["cancelId"].as_u64())
+        .or_else(|| {
+          (buttons.clone())
+            .position(|label| {
+              matches!(
+                label.as_str().map(str::to_lowercase).as_deref(),
+                Some("cancel" | "no")
+              )
+            })
+            .map(|at| at as u64)
+        })
+        .unwrap_or(0);
+      return Ok(match operation {
+        "dialog.open" => {
+          json!({"filePaths": if canceled { Value::Null } else { answer["paths"].clone() }})
+        }
+        "dialog.save" => {
+          json!({"filePath": if canceled { Value::Null } else { answer["path"].clone() }})
+        }
+        _ => {
+          json!({"response": if canceled { cancel } else { answer["response"].as_u64().unwrap_or(0) }})
+        }
+      });
+    }
+  }
   renderer::sync_main(|| crate::native::native_call(operation, &arguments))
+}
+
+// The devtools `dialog` tool for a Rust main: queues `answers`, or with `off` shows real dialogs again.
+pub(crate) fn stub_dialogs(arguments: &Value) -> Value {
+  let mut stub = STUB
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  if arguments["off"] == true {
+    let shown = stub.take().map(|(_, shown)| shown).unwrap_or_default();
+    return json!({"queued": 0, "shown": shown});
+  }
+  let (answers, shown) = stub.get_or_insert_default();
+  answers.extend(
+    arguments["answers"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .cloned(),
+  );
+  json!({"queued": answers.len(), "shown": std::mem::take(shown)})
 }
 
 /// Native file and message dialogs. They block until the user closes them, and on another thread they wait for
@@ -1340,6 +1398,47 @@ mod tests {
     );
     assert!(main.rust.borrow().listeners.is_empty() && main.rust.borrow().parents.is_empty());
     assert!(desktop.link.quitting());
+    Ok(())
+  }
+
+  #[test]
+  fn the_devtools_dialog_tool_answers_rust_dialogs() -> Result<()> {
+    assert_eq!(
+      stub_dialogs(
+        &json!({"answers": [{"paths": ["/tmp/a.txt"]}, {"path": "/tmp/b.txt"}, {"canceled": true}]})
+      ),
+      json!({"queued": 3, "shown": []})
+    );
+    assert_eq!(
+      dialog::open(&dialog::FileOptions::default())?,
+      [PathBuf::from("/tmp/a.txt")]
+    );
+    let options = dialog::FileOptions {
+      title: Some("Save".into()),
+      ..Default::default()
+    };
+    assert_eq!(dialog::save(&options)?, Some(PathBuf::from("/tmp/b.txt")));
+    let message = dialog::MessageOptions {
+      message: "Sure?".into(),
+      buttons: vec!["OK".into(), "Cancel".into()],
+      ..Default::default()
+    };
+    assert_eq!(dialog::message(&message)?, 1);
+    assert_eq!(dialog::message(&message)?, 1);
+    let shown = stub_dialogs(&json!({"off": true}));
+    assert_eq!(shown["queued"], 0);
+    let names: Vec<_> = (shown["shown"].as_array().unwrap().iter())
+      .map(|dialog| format!("{} {}", dialog["dialog"], dialog["title"]))
+      .collect();
+    assert_eq!(
+      names,
+      [
+        r#""dialog.open" null"#,
+        r#""dialog.save" "Save""#,
+        r#""dialog.message" null"#,
+        r#""dialog.message" null"#
+      ]
+    );
     Ok(())
   }
 

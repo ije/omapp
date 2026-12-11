@@ -142,6 +142,11 @@ extern "C" fn call(
       renderer::perf::set(args["on"] == true);
       Ok(Some(Value::Null))
     }
+    (b"dialog", _) => Ok(Some(super::app::stub_dialogs(&args))),
+    (b"clipboard", _) => match args["text"].as_str() {
+      Some(text) => super::app::clipboard::write_text(text).map(|()| Some("Written".into())),
+      None => super::app::clipboard::read_text().map(|text| Some(text.into())),
+    },
     (b"network" | b"ipc", _) => Ok(Some(crate::native::devtools::report(op, &args))),
     (b"emulate", _) => (|| {
       use std::sync::atomic::Ordering;

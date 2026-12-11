@@ -49,6 +49,8 @@ extern "C" fn call(
     b"emulate" | b"perf" => b"null",
     b"network" => br#"[{"id":1,"url":"https://example.com/"}]"#,
     b"ipc" => br#"[{"id":2,"channel":"save"}]"#,
+    b"dialog" => br#"{"queued":0,"shown":[]}"#,
+    b"clipboard" => br#""copied""#,
     _ => b"No window server",
   };
   done(
@@ -279,8 +281,9 @@ fn each_tool_answers_over_http_without_windows() {
     ),
     ("storage", "", 400, "The app has no windows"),
     ("text", "", 400, "The app has no windows"),
-    ("dialog", "", 400, "No JavaScript context for Main"),
-    ("clipboard", "", 400, "No JavaScript context for Main"),
+    // Without a main script, as in a Rust app, the native side answers them.
+    ("dialog", "", 200, r#"{"queued":0"#),
+    ("clipboard", "", 200, "copied"),
     ("missing", "", 404, "Not found"),
   ] {
     let answer = tool(name, body);

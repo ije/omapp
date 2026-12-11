@@ -680,6 +680,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
         let answers = json!(args["answers"].as_array().cloned().unwrap_or_default());
         let expression = format!("({DIALOG})({answers},{})", args["off"] == true);
         dispatch("evaluate", json!({"expression": expression}), None)
+          .or_else(|error| rust_main(error, tool, &args))
       }
       _ => route(tool, args),
     }
@@ -693,6 +694,7 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
         None => "__omapp.clipboard.readText()".into(),
       };
       dispatch("evaluate", json!({"expression": expression}), None)
+        .or_else(|error| rust_main(error, tool, &args))
     }
     "network" | "ipc" => desktop_now(std::ptr::null_mut(), tool, &args).map(Answer::from),
     "navigate" => {
@@ -1389,6 +1391,14 @@ fn desktop(app: *mut c_void, op: &str, args: &Value, reply: Reply) {
     reply,
     done,
   );
+}
+
+// A Rust main has no JavaScript, so its native dialogs and the system clipboard answer these tools.
+fn rust_main(error: anyhow::Error, tool: &str, args: &Value) -> Result<Answer> {
+  match error.to_string().contains("No JavaScript context for Main") {
+    true => desktop_now(std::ptr::null_mut(), tool, args).map(Answer::from),
+    false => Err(error),
+  }
 }
 
 fn desktop_now(app: *mut c_void, op: &str, args: &Value) -> Result<Value> {
