@@ -362,15 +362,37 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
   fs::write(&entry, "console.log(1);").unwrap();
   fs::write(root.join("package.json"), r#"{"name":"tea"}"#).unwrap();
   let registry = root.join("registry");
+  // Warning: the build fetches the runtime only for a platform that is not the one of this machine.
+  let (platform, os, runtime, library, app) = if cfg!(target_os = "linux") {
+    (
+      "windows",
+      "win32",
+      "omapp-runtime.exe",
+      "JavaScriptCore.dll",
+      "tea.exe",
+    )
+  } else {
+    (
+      "linux",
+      "linux",
+      "omapp-runtime",
+      "libJavaScriptCore.so",
+      "tea",
+    )
+  };
   for (arch, valid) in [("x64", true), ("arm64", false)] {
     let package = root.join(format!("pack-{arch}/package"));
     fs::create_dir_all(package.join("bin")).unwrap();
-    fs::write(package.join("package.json"), r#"{"name":"@omapp/linux"}"#).unwrap();
-    for name in ["omapp-runtime", "libJavaScriptCore.so"] {
-      fs::write(package.join("bin").join(name), binary("linux", arch)).unwrap();
+    fs::write(
+      package.join("package.json"),
+      format!(r#"{{"name":"@omapp/{os}-{arch}"}}"#),
+    )
+    .unwrap();
+    for name in [runtime, library] {
+      fs::write(package.join("bin").join(name), binary(platform, arch)).unwrap();
     }
     fs::write(package.join("bin/JavaScriptCore.LICENSE"), "engine license").unwrap();
-    let tarball = root.join(format!("linux-{arch}.tgz"));
+    let tarball = root.join(format!("{os}-{arch}.tgz"));
     assert!(
       Command::new("tar")
         .arg("-czf")
@@ -390,7 +412,7 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
     );
     fs::create_dir_all(registry.join("@omapp")).unwrap();
     fs::write(
-      registry.join(format!("@omapp/linux-{arch}")),
+      registry.join(format!("@omapp/{os}-{arch}")),
       serde_json::json!({"versions": {env!("CARGO_PKG_VERSION"): {"dist": {
         "tarball": url::Url::from_file_path(&tarball).unwrap().as_str(),
         "integrity": integrity,
@@ -405,7 +427,7 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
         "build",
         entry.to_str().unwrap(),
         "--target",
-        &format!("linux-{arch}"),
+        &format!("{platform}-{arch}"),
       ])
       .env_remove("OMAPP_RUNTIME")
       .env_remove("OMAPP_JSC_LIBRARY")
@@ -425,11 +447,11 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
     "{}",
     String::from_utf8_lossy(&result.stderr)
   );
-  let out = root.join("dist/linux-x64");
-  assert_eq!(fs::read(out.join("tea")).unwrap(), binary("linux", "x64"));
+  let out = root.join(format!("dist/{platform}-x64"));
+  assert_eq!(fs::read(out.join(app)).unwrap(), binary(platform, "x64"));
   assert_eq!(
-    fs::read(out.join("libJavaScriptCore.so")).unwrap(),
-    binary("linux", "x64")
+    fs::read(out.join(library)).unwrap(),
+    binary(platform, "x64")
   );
   let result = build("arm64");
   assert!(!result.status.success());

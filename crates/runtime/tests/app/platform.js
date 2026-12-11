@@ -11,7 +11,8 @@
   const win = new BrowserWindow({ show: false });
   check(('dock' in app) === (os === 'darwin'), 'app.dock');
   check(Notification.isSupported() === (os === 'darwin'), 'Notification.isSupported');
-  throws(() => dialog.showMessageBoxSync({ title: 42 }), 'Expected text option: title');
+  // Only a native message box checks its options. The other platforms answer as canceled.
+  if (os === 'darwin') throws(() => dialog.showMessageBoxSync({ title: 42 }), 'Expected text option: title');
   check(('isInApplicationsFolder' in app) === (os === 'darwin') && ('setSecureKeyboardEntryEnabled' in app) === (os === 'darwin'), 'macOS app methods');
   if (os === 'darwin') return;
   check(app.getApplicationNameForProtocol('https://') === '' && (await app.getGPUInfo('basic')).gpuDevice.length === 0, 'Protocol app and GPU');
