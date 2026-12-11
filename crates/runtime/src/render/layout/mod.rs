@@ -48,7 +48,7 @@ pub(crate) struct LayoutNode {
 }
 
 /// The used columns and rows of a grid, and the repetitions of `auto-fill` or `auto-fit` of each axis.
-pub(crate) type UsedTracks = ([Box<[f32]>; 2], [u16; 2]);
+pub(crate) type UsedTracks = ([Box<[f32]>; 2], [u32; 2]);
 
 #[derive(Default)]
 pub struct Layout {

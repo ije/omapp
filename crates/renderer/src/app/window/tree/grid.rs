@@ -7,9 +7,8 @@ use taffy::{
   AvailableSpace as Space, MaybeMath, MaybeResolve, RequestedAxis, ResolveOrZero, SizingMode,
 };
 
-// Chrome's limit of the lines of a grid. Placement makes at most a row or a column for each spanned cell of an
-// item, so the count stays within the items.
-const LINES: usize = 10_000_000;
+// Placement makes at most a row or a column for each spanned cell of an item, so the count stays within the items.
+const LINES: usize = crate::GRID_LINES;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Sizing {
@@ -146,7 +145,7 @@ pub(super) struct Share<'a> {
   gap: f32,
   names: &'a [(u32, usize)],
   // The names of the areas of the parent, in pairs.
-  areas: &'a [(u32, u16)],
+  areas: &'a [(u32, u32)],
   first: usize,
   rtl: bool,
   // For the rows of the area, the place of the first and of the last baseline that the items of the parent share.
@@ -163,7 +162,7 @@ impl Share<'_> {
       .filter(|line| !self.areas.iter().any(|area| area.0 == line.0))
       .map(move |&(name, line)| (name, line - first));
     let areas = (self.areas.as_chunks::<2>().0.iter())
-      .map(|pair| pair.map(|(name, line)| (name, usize::from(line))))
+      .map(|pair| pair.map(|(name, line)| (name, line as usize)))
       .filter(move |[start, end]| start.1 < last && end.1 > first)
       .flat_map(move |[start, end]| {
         [
@@ -320,8 +319,8 @@ pub(super) fn expand(
   names: &mut Vec<(u32, usize)>,
 ) -> Option<(usize, usize)> {
   let sizing = |track| sizing(track, base, scale, bounds);
-  list.extend(axis.tracks.iter().take(4096).map(|&track| sizing(track)));
-  names.extend((axis.names.iter()).map(|&(name, line)| (name, usize::from(line))));
+  list.extend(axis.tracks.iter().take(LINES).map(|&track| sizing(track)));
+  names.extend((axis.names.iter()).map(|&(name, line)| (name, line as usize)));
   let repeat = axis
     .repeat
     .as_deref()
@@ -344,14 +343,14 @@ pub(super) fn expand(
       if least { count.ceil() } else { count.floor() }
     })
     .max(1.) as usize;
-  let count = count.min(4096usize.saturating_sub(list.len()) / len);
-  let at = usize::from(repeat.at).min(list.len());
-  let before = usize::from(repeat.before).min(names.len());
+  let count = count.min(LINES.saturating_sub(list.len()) / len);
+  let at = (repeat.at as usize).min(list.len());
+  let before = (repeat.before as usize).min(names.len());
   for name in &mut names[before..] {
     name.1 += len * count;
   }
   for at in (0..count).map(|repeat| at + repeat * len) {
-    names.extend((repeat.names.iter()).map(|&(name, line)| (name, at + usize::from(line))));
+    names.extend((repeat.names.iter()).map(|&(name, line)| (name, at + line as usize)));
   }
   list.splice(
     at..at,
@@ -374,10 +373,10 @@ pub(super) fn placement(
   let side = |line: GridLine| -> (Option<isize>, usize, Option<u32>) {
     match line {
       GridLine::Auto | GridLine::Line(0) => (None, 0, None),
-      GridLine::Line(n) if n > 0 => (Some(isize::from(n) - 1), 0, None),
-      GridLine::Line(n) => (Some(explicit as isize + 1 + isize::from(n)), 0, None),
-      GridLine::Span(n) => (None, usize::from(n).max(1), None),
-      GridLine::SpanName(name, n) => (None, usize::from(n).max(1), Some(name)),
+      GridLine::Line(n) if n > 0 => (Some(n as isize - 1), 0, None),
+      GridLine::Line(n) => (Some(explicit as isize + 1 + n as isize), 0, None),
+      GridLine::Span(n) => (None, (n as usize).max(1), None),
+      GridLine::SpanName(name, n) => (None, (n as usize).max(1), Some(name)),
       // As in Chrome, the lines after the explicit grid have every name that is missing.
       GridLine::Name { name, area, nth: 0 } => {
         let first = found(area).first().or(found(name).first());
@@ -391,8 +390,8 @@ pub(super) fn placement(
         let lines = found(name);
         let count = lines.len() as isize;
         let at = match nth > 0 {
-          true => isize::from(nth) - 1,
-          false => count + isize::from(nth),
+          true => nth as isize - 1,
+          false => count + nth as isize,
         };
         let line = match usize::try_from(at).ok().and_then(|at| lines.get(at)) {
           Some(line) => line.1 as isize,
@@ -1241,9 +1240,9 @@ impl LayoutTree<'_> {
         }));
         // Each name list of `subgrid` is a line, and name 0 marks an empty one. An automatic repetition fills the
         // lines that the other lists leave. Lists past the last line don't count.
-        let lists = |names: &[(u32, u16)]| {
+        let lists = |names: &[(u32, u32)]| {
           (names.iter())
-            .map(|line| usize::from(line.1) + 1)
+            .map(|line| line.1 as usize + 1)
             .max()
             .unwrap_or(0)
         };
@@ -1252,20 +1251,19 @@ impl LayoutTree<'_> {
           .as_deref()
           .filter(|repeat| repeat.tracks.is_empty());
         let (at, len) = repeat.map_or((usize::MAX, 0), |repeat| {
-          (usize::from(repeat.at), lists(&repeat.names))
+          (repeat.at as usize, lists(&repeat.names))
         });
         let fixed = lists(&own.names[usize::from(own.area_names).min(own.names.len())..]);
         let times = (count + 1).saturating_sub(fixed) / len.max(1);
         let repeated = repeat.into_iter().flat_map(|repeat| {
           (0..times).flat_map(move |time| {
-            (repeat.names.iter())
-              .map(move |&(name, line)| (name, at + time * len + usize::from(line)))
+            (repeat.names.iter()).map(move |&(name, line)| (name, at + time * len + line as usize))
           })
         });
         names[axis].extend(
           (own.names.iter())
             .map(|&(name, line)| {
-              let line = usize::from(line);
+              let line = line as usize;
               (name, if line >= at { line + len * times } else { line })
             })
             .chain(repeated)
@@ -1294,7 +1292,7 @@ impl LayoutTree<'_> {
         );
         explicit[axis] = (definitions[axis].len())
           .max(usize::from(own.areas))
-          .min(4096);
+          .min(LINES);
       }
       names[axis].sort_unstable();
       names[axis].dedup();
@@ -1449,7 +1447,7 @@ impl LayoutTree<'_> {
         for (i, item) in items.iter().enumerate() {
           let lines = self.slots[item.node].style.grid_cell().lines;
           let span = |axis: usize| match lines[axis][1] {
-            GridLine::Span(span) => usize::from(span).max(1),
+            GridLine::Span(span) => (span as usize).max(1),
             _ => 1,
           };
           let lane = at_of[i][1];
@@ -2944,7 +2942,7 @@ impl LayoutTree<'_> {
         let side = |at: usize| {
           match own[at] {
             GridLine::Auto => None,
-            GridLine::Line(n) if n < 0 && explicit[axis] as isize + 1 + isize::from(n) < 0 => None,
+            GridLine::Line(n) if n < 0 && explicit[axis] as isize + 1 + (n as isize) < 0 => None,
             GridLine::Span(_) | GridLine::SpanName(..) => line.map(|line| line + [0, span][at]),
             other => placement([other, GridLine::Auto], &names[axis], explicit[axis]).0,
           }
@@ -3057,7 +3055,7 @@ impl LayoutTree<'_> {
       (own.repeat.as_deref())
         .filter(|repeat| shared[axis].is_none() && !repeat.tracks.is_empty())
         .map_or(0, |repeat| {
-          ((expanded[axis] - own.tracks.len().min(4096)) / repeat.tracks.len()) as u16
+          ((expanded[axis] - own.tracks.len().min(LINES)) / repeat.tracks.len()) as u32
         })
     });
     let mut output = finish(outer, border, contain, baselines.first);

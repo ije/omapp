@@ -433,6 +433,42 @@ fn grid_tracks_take_content_only_where_their_sizing_reads_it() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn grid_templates_lines_and_spans_go_past_65535_like_chrome() {
+  let page = "<body style='margin:0'><style>.w{width:400px;height:20px;overflow:hidden}.g{display:grid;\
+       grid-auto-columns:1px;grid-auto-rows:10px}i{display:block;height:10px}</style>\
+       <div class=w><div class=g style='grid-template-columns:repeat(5000,1px)'><i id=a style='grid-column:-2'></i></div>\
+       </div><div class=w><div class=g><i id=b style='grid-column:40000'></i></div></div>\
+       <div class=w><div class=g><i id=c style='grid-column:2 / span 40000'></i></div></div>\
+       <div class=w><div class=g style='grid-template-columns:repeat(70000,1px) [x] 1px'><i id=d style='grid-column:x'></i>\
+       </div></div><div class=w><div class=g style='grid-template-columns:[y] repeat(40000,1px [y])'><i id=f \
+       style='grid-column:y 39000'></i></div></div></body>";
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            await win.webContents.capturePage();
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[("page.html", page)],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers.
+  assert_eq!(
+    ["a", "b", "c", "d", "f"].map(|id| &*rects[id]),
+    [
+      "4999,0,1,10",
+      "39999,0,1,10",
+      "1,0,40000,10",
+      "70000,0,1,10",
+      "38999,0,1,10"
+    ],
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn grids_size_like_chrome_in_flex_boxes_and_collapsed_rows() {
   let text = run_hidden(
     &format!(

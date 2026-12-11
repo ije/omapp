@@ -1101,7 +1101,7 @@ pub(super) fn computed(
             .and_then(|inner| inner.strip_suffix(')')?.split_once(','))
             .and_then(|(count, body)| {
               let count = match count.trim() {
-                "auto-fill" | "auto-fit" => usize::from(tracks.1[axis]),
+                "auto-fill" | "auto-fit" => tracks.1[axis] as usize,
                 count => count.parse::<usize>().ok()?,
               };
               Some((count, body.trim()))

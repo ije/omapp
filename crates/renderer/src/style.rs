@@ -370,12 +370,12 @@ pub struct Track {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutoRepeat {
   /// Where the repetitions go in the tracks of the axis.
-  pub at: u16,
+  pub at: u32,
   pub tracks: Vec<Track>,
   /// Line names of one repetition, from its first line.
-  pub names: Vec<(u32, u16)>,
+  pub names: Vec<(u32, u32)>,
   /// The line names of the axis before this index keep their line. The others come after the repetitions.
-  pub before: u16,
+  pub before: u32,
   /// `auto-fit`: repeated tracks without items collapse.
   pub fit: bool,
 }
@@ -389,7 +389,7 @@ pub struct GridAxis {
   /// `grid-auto-columns` or `grid-auto-rows`. Empty is `auto`.
   pub auto: Vec<Track>,
   /// Line names as numbers, and their lines from 0. The `-start` and `-end` names of areas are here too.
-  pub names: Vec<(u32, u16)>,
+  pub names: Vec<(u32, u32)>,
   /// The tracks that `grid-template-areas` gives the axis.
   pub areas: u16,
   /// The first entries of `names` are the `-start` and `-end` names of the areas, in pairs.
@@ -431,23 +431,26 @@ pub struct GridTable {
   pub height: Length,
 }
 
+/// Chrome's limit of the lines of a grid in each axis.
+pub const GRID_LINES: usize = 10_000_000;
+
 /// A grid line of a grid item.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GridLine {
   #[default]
   Auto,
   /// From 1, or from the end of the explicit grid when negative. 0 is `auto`.
-  Line(i16),
-  Span(u16),
+  Line(i32),
+  Span(u32),
   /// The `nth` line of a name, from the end when negative. Without `nth` (0), the first line of `area` (the name
   /// with `-start` or `-end` of its side), or else of `name`.
   Name {
     name: u32,
     area: u32,
-    nth: i16,
+    nth: i32,
   },
   /// A span to the next line of a name. The count applies only when both lines are spans.
-  SpanName(u32, u16),
+  SpanName(u32, u32),
 }
 
 /// The place of a grid item: the start and end lines of the columns, then of the rows, and [`GridItem`] bits.
@@ -510,7 +513,7 @@ pub struct GridTracks {
   /// The heights of the captions above and below a table.
   pub captions: [f32; 2],
   /// The repetitions of `auto-fill` or `auto-fit` in each axis, also the ones that `auto-fit` dropped.
-  pub repeats: [u16; 2],
+  pub repeats: [u32; 2],
   /// The width and height of the grid area of each in-flow item, by its box.
   pub(crate) areas: Vec<(u32, [f32; 2])>,
   /// The box of each row of [`GridTable::rows`] in the border box of the table: x, y, width and height.

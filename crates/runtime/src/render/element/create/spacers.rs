@@ -331,11 +331,11 @@ impl Spacers {
           lines: [
             [
               renderer::GridLine::Auto,
-              renderer::GridLine::Span(columns.len() as u16),
+              renderer::GridLine::Span(columns.len() as u32),
             ],
             [
               renderer::GridLine::Auto,
-              renderer::GridLine::Span(run.len() as u16),
+              renderer::GridLine::Span(run.len() as u32),
             ],
           ],
           table: order[run[0].0].0,

@@ -63,11 +63,11 @@ fn px_width(width: f32) -> crate::CellWidth {
   crate::CellWidth::Px(width.to_bits())
 }
 
-fn line(n: i16) -> GridLine {
+fn line(n: i32) -> GridLine {
   GridLine::Line(n)
 }
 
-fn span(n: u16) -> GridLine {
+fn span(n: u32) -> GridLine {
   GridLine::Span(n)
 }
 
@@ -394,7 +394,7 @@ fn min_content_sizing_keeps_base_sizes() {
 
 #[test]
 fn auto_repeat_fills_the_available_space() {
-  let repeat = |tracks: Vec<Track>, at: u16, fit: bool| {
+  let repeat = |tracks: Vec<Track>, at: u32, fit: bool| {
     Some(Box::new(crate::AutoRepeat {
       at,
       tracks,
@@ -444,7 +444,7 @@ fn auto_repeat_fills_the_available_space() {
     ..GridAxis::default()
   };
   assert_eq!(expanded(&flexible, Some(160.), 0.).0.len(), 1);
-  assert_eq!(expand_all(&vec![fixed(1.); 99999], None, 0.).0.len(), 4096);
+  assert_eq!(expand_all(&vec![fixed(1.); 99999], None, 0.).0.len(), 99999);
   let percent = TrackSize::Length(Length::Fraction(0.25));
   assert_eq!(expand_all(&[track(percent)], None, 0.).0[0], (Auto, Auto));
 }
@@ -519,14 +519,14 @@ fn placement_resolves_numbers_names_and_spans() {
   );
   assert_eq!(placement([GridLine::Auto, span(3)], &names, 3), (None, 3));
   assert_eq!(
-    placement([line(i16::MAX), GridLine::Auto], &names, 3),
-    (Some(32766), 1)
+    placement([line(i32::MAX), GridLine::Auto], &names, 3),
+    (Some(crate::GRID_LINES - 1), 1)
   );
   assert_eq!(
-    placement([line(1), span(u16::MAX)], &names, 3),
-    (Some(0), 65535)
+    placement([line(1), span(u32::MAX)], &names, 3),
+    (Some(0), crate::GRID_LINES)
   );
-  let nth = |nth: i16| GridLine::Name {
+  let nth = |nth: i32| GridLine::Name {
     name: c,
     area: 0,
     nth,
@@ -2012,7 +2012,7 @@ fn spanned(id: usize, row: u32, group: u32, spans: [u16; 2]) -> Node {
   let mut item = node().id(id).w(px(10.)).h(px(10.));
   let cell = grid_cell(&mut item);
   cell.table = [row, group];
-  cell.lines = spans.map(|span| [GridLine::Auto, GridLine::Span(span)]);
+  cell.lines = spans.map(|span| [GridLine::Auto, GridLine::Span(span.into())]);
   item
 }
 

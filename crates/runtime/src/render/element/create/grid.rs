@@ -2,7 +2,7 @@ use super::cx::{self, Cx, Frame};
 use crate::css;
 use crate::css::properties::Prop;
 use crate::style::{self};
-use renderer::{GridLine, Track, TrackSize, px};
+use renderer::{GRID_LINES as LINES, GridLine, Track, TrackSize, px};
 
 // A name as a number: FNV-1a of its parts, so `a` with `-start` is the number of `a-start`.
 pub(super) fn name(parts: [&str; 2]) -> u32 {
@@ -51,7 +51,7 @@ pub(super) fn tracks(
       .map_or((part, Vec::new()), |(name, body)| {
         (name, css::value::tokens::components(body, ','))
       });
-    let line = axis.tracks.len() as u16;
+    let line = axis.tracks.len() as u32;
     match (function, arguments.as_slice()) {
       _ if part.starts_with('[') => axis.names.extend(
         part
@@ -71,17 +71,17 @@ pub(super) fn tracks(
               at: line,
               tracks: one.tracks,
               names: one.names,
-              before: axis.names.len() as u16,
+              before: axis.names.len() as u32,
               fit: *count == "auto-fit",
             }));
           }
           continue;
         }
-        for _ in 0..count.parse::<usize>().unwrap_or(0).min(4096) {
-          if axis.tracks.len() + one.tracks.len() > 4096 {
+        for _ in 0..count.parse::<usize>().unwrap_or(0).min(LINES) {
+          if axis.tracks.len() + one.tracks.len() > LINES {
             break;
           }
-          let at = axis.tracks.len() as u16;
+          let at = axis.tracks.len() as u32;
           axis
             .names
             .extend(one.names.iter().map(|&(name, line)| (name, at + line)));
@@ -105,8 +105,8 @@ pub(super) fn tracks(
         });
       }
     }
-    if axis.tracks.len() >= 4096 {
-      axis.tracks.truncate(4096);
+    if axis.tracks.len() >= LINES {
+      axis.tracks.truncate(LINES);
       break;
     }
   }
@@ -253,16 +253,17 @@ pub(super) fn grid_item(
       }
     }
     match (span, number, word) {
-      (true, count, Some(word)) => {
-        GridLine::SpanName(name([word, ""]), count.unwrap_or(1).clamp(1, 4096) as u16)
-      }
-      (true, count, None) => GridLine::Span(count.unwrap_or(1).clamp(1, 4096) as u16),
+      (true, count, Some(word)) => GridLine::SpanName(
+        name([word, ""]),
+        count.unwrap_or(1).clamp(1, LINES as i32) as u32,
+      ),
+      (true, count, None) => GridLine::Span(count.unwrap_or(1).clamp(1, LINES as i32) as u32),
       (false, None, None) => GridLine::Auto,
-      (false, Some(number), None) => GridLine::Line(number.clamp(-4096, 4096) as i16),
+      (false, Some(number), None) => GridLine::Line(number.clamp(-(LINES as i32), LINES as i32)),
       (false, nth, Some(word)) => GridLine::Name {
         name: name([word, ""]),
         area: name([word, if end { "-end" } else { "-start" }]),
-        nth: nth.unwrap_or(0).clamp(-4096, 4096) as i16,
+        nth: nth.unwrap_or(0).clamp(-(LINES as i32), LINES as i32),
       },
     }
   };
@@ -287,7 +288,7 @@ pub(super) fn grid_item(
   .fold(own, |flags, (_, flag)| flags | flag);
   let cell = match table {
     Some((keys, spans, own, width)) => renderer::GridCell {
-      lines: spans.map(|span| [GridLine::Auto, GridLine::Span(span)]),
+      lines: spans.map(|span| [GridLine::Auto, GridLine::Span(span.into())]),
       flags: flags | own,
       table: keys,
       width,

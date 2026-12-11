@@ -1648,8 +1648,8 @@ pub(super) fn create(
         own.area_names = (2 * regions.len()).min(4096) as u16;
         for (cell, region) in &regions {
           own.names.extend([
-            (grid::name([cell, "-start"]), region[axis] as u16),
-            (grid::name([cell, "-end"]), region[axis + 2] as u16),
+            (grid::name([cell, "-start"]), region[axis] as u32),
+            (grid::name([cell, "-end"]), region[axis + 2] as u32),
           ]);
         }
         match style
@@ -1677,13 +1677,13 @@ pub(super) fn create(
           {
             own.subgrid = true;
             // Each list is a line, and name 0 marks it, also when it is empty.
-            let names = |lists: &[&str], names: &mut Vec<(u32, u16)>| {
+            let names = |lists: &[&str], names: &mut Vec<(u32, u32)>| {
               for (line, list) in lists.iter().enumerate() {
-                names.push((0, line as u16));
+                names.push((0, line as u32));
                 names.extend(
                   list
                     .split_whitespace()
-                    .map(|word| (grid::name([word, ""]), line as u16)),
+                    .map(|word| (grid::name([word, ""]), line as u32)),
                 );
               }
             };
@@ -1693,7 +1693,7 @@ pub(super) fn create(
               let mut repeated = Vec::new();
               names(&lists, &mut repeated);
               own.repeat = Some(Box::new(renderer::AutoRepeat {
-                at: at as u16,
+                at: at as u32,
                 tracks: Vec::new(),
                 names: repeated,
                 before: 0,
