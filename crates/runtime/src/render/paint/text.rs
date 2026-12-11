@@ -176,6 +176,8 @@ enum Fill {
     Rect<Pixels>,
     renderer::Clip<Pixels>,
   ),
+  // The color and layers of a `background-blend-mode`, which blend with each other only.
+  Blend(Vec<(renderer::BlendMode, Fill)>),
 }
 
 impl Fill {
@@ -184,6 +186,15 @@ impl Fill {
       Fill::Box(rect, corners, fill, border) => window.draw_box(*rect, *corners, *fill, *border),
       Fill::Image(draw, area, clip) => window.scope(renderer::Scope::Clip(Some(*clip)), |window| {
         draw(*area, window)
+      }),
+      Fill::Blend(fills) => window.with_effect(Default::default(), |window| {
+        for (blend_mode, fill) in fills {
+          let effect = renderer::PaintEffect {
+            blend_mode: *blend_mode,
+            ..Default::default()
+          };
+          window.with_effect(effect, |window| fill.draw(window));
+        }
       }),
     }
   }
@@ -2725,6 +2736,36 @@ impl renderer::Hooks for InlineText {
             .iter()
             .map(|(rect, _)| rect.size.width)
             .sum::<Pixels>();
+          // Like Chrome, the color fills the clip box of the bottom layer.
+          let fill_inset = match inline.fill.is_transparent() {
+            true => None,
+            false => {
+              let list =
+                |prop, empty| css::value::tokens::components(style.get(prop).unwrap_or(empty), ',');
+              let (clips, images) = (
+                list(Prop::BACKGROUND_CLIP, ""),
+                list(Prop::BACKGROUND_IMAGE, "none"),
+              );
+              match clips
+                .get((images.len().max(1) - 1) % clips.len().max(1))
+                .map(|clip| clip.trim())
+              {
+                Some("padding-box") => Some(inline.borders),
+                Some("content-box") => Some(inline.edges),
+                _ => None,
+              }
+            }
+          };
+          let modes = match inline.image {
+            true => css::value::tokens::components(
+              style.get(Prop::BACKGROUND_BLEND_MODE).unwrap_or(""),
+              ',',
+            ),
+            false => Vec::new(),
+          };
+          let blends = modes
+            .iter()
+            .any(|mode| !matches!(mode.trim(), "" | "normal"));
           let mut before = px(0.);
           for (part, (rect, [left_side, right_side])) in parts.into_iter().enumerate() {
             let layers = layers(if clone { part } else { 0 });
@@ -2744,7 +2785,7 @@ impl renderer::Hooks for InlineText {
                 .filter(|&other| shown(other))
                 .all(|other| sides[other] == sides[side])
             });
-            if same && layers.is_empty() {
+            if same && layers.is_empty() && fill_inset.is_none() {
               let (color, style) = (0..4)
                 .find(|&side| shown(side))
                 .map_or(sides[0], |side| sides[side]);
@@ -2760,9 +2801,23 @@ impl renderer::Hooks for InlineText {
                 },
               ));
             } else {
-              if !inline.fill.is_transparent() {
+              if let Some(inset) = fill_inset.or((!inline.fill.is_transparent()).then_some([0.; 4]))
+              {
+                let open =
+                  |closed: bool, side: usize| if closed { px(inset[side]) } else { px(0.) };
+                let [top, right, bottom, left] = [
+                  px(inset[0]),
+                  open(right_side, 1),
+                  px(inset[2]),
+                  open(left_side, 3),
+                ];
+                let part = Rect::between(
+                  point(rect.left() + left, rect.top() + top),
+                  point(rect.right() - right, rect.bottom() - bottom),
+                );
+                let corners = corners.inset(top, right, bottom, left).fit(part.size);
                 fills.push(Fill::Box(
-                  rect,
+                  part,
                   corners,
                   inline.fill,
                   renderer::Border::default(),
@@ -2770,8 +2825,16 @@ impl renderer::Hooks for InlineText {
               }
               let area = match clone {
                 true => rect,
+                // Like Chrome, the parts of a right-to-left box go side by side from the right.
                 false => Rect::new(
-                  point(rect.left() - before, rect.top()),
+                  point(
+                    rect.left()
+                      - match inline.rtl {
+                        true => total - before - rect.size.width,
+                        false => before,
+                      },
+                    rect.top(),
+                  ),
                   size(total, rect.size.height),
                 ),
               };
@@ -2794,6 +2857,25 @@ impl renderer::Hooks for InlineText {
                   ),
                   renderer::Clip::rounded(part, corners),
                 ));
+              }
+              if blends {
+                let mut index = layers
+                  .iter()
+                  .filter(|layer| layer.1.is_none())
+                  .map(|layer| layer.0);
+                let color = fills.len() - index.clone().count();
+                let blended = fills
+                  .drain(..)
+                  .enumerate()
+                  .map(|(at, fill)| match at < color {
+                    true => (renderer::BlendMode::Normal, fill),
+                    false => {
+                      let index = index.next().unwrap_or_default();
+                      let mode = modes[index % modes.len()];
+                      (super::super::effects::filter::blend_mode(mode), fill)
+                    }
+                  });
+                fills = vec![Fill::Blend(blended.collect())];
               }
               // Sides that look the same draw at once, so their joins have no seams.
               for side in (0..4).filter(|&side| shown(side)) {
@@ -2851,8 +2933,9 @@ impl renderer::Hooks for InlineText {
           let radii = radii(style, units, &parts);
           // A focus ring is 2px of the outline color over a 1px ring of white, or of #101010 in a dark
           // scheme, and has a radius of 3px without a border radius.
-          // Rings as (grow, width, color, style), and how radii grow: (by, then, without a radius).
-          let (rings, (by, then, square)) = if kind == "auto" {
+          // Rings as (grow, width, color, style, sides, how radii grow), and how radii grow then, and without a
+          // radius.
+          let (rings, (then, square)) = if kind == "auto" {
             let at = offset.trunc()
               - if inline.is_some_and(|inline| inline.borders.iter().all(|w| *w >= 1.)) {
                 1.
@@ -2864,8 +2947,11 @@ impl renderer::Hooks for InlineText {
             } else {
               0xffffffff
             });
-            let rings = vec![(at + 2., 2., under, "solid"), (at + 1., 2., color, "solid")];
-            (rings, (at, 1., 4.))
+            let rings = vec![
+              (at + 2., 2., under, "solid", 0, at),
+              (at + 1., 2., color, "solid", 0, at),
+            ];
+            (rings, (1., 4.))
           } else {
             let Some(line) = units
               .resolve(style.get(Prop::OUTLINE_WIDTH).unwrap_or("3px"), 0.)
@@ -2873,13 +2959,36 @@ impl renderer::Hooks for InlineText {
             else {
               continue;
             };
-            (
-              vec![(offset + line, line, color, kind)],
-              (offset + line, 0., 0.),
-            )
+            // Like a border, `groove` and `ridge` draw two bands, and the top and left sides of each differ from
+            // the right and bottom ones. Like Chrome, the light sides of an outline over more lines keep the color.
+            let lines = parts.len() > 1;
+            let [top, bottom] = [true, false].map(|raised| {
+              super::super::element::border::bevel(kind, color, raised, |color, dark| {
+                match dark || !lines {
+                  true => super::super::element::border::shade_border(color, dark),
+                  false => color,
+                }
+              })
+            });
+            let bands: Vec<[Color; 2]> = std::iter::once([top.0, bottom.0])
+              .chain(top.1.zip(bottom.1).map(Into::into))
+              .collect();
+            let band = line / bands.len() as f32;
+            let mut rings = Vec::new();
+            for (at, [first, second]) in bands.into_iter().enumerate() {
+              let grow = offset + line - band * at as f32;
+              match first == second {
+                true => rings.push((grow, band, first, kind, 0, grow)),
+                false => rings.extend([
+                  (grow, band, first, kind, 9, grow),
+                  (grow, band, second, kind, 6, grow),
+                ]),
+              }
+            }
+            (rings, (0., 0.))
           };
           for (rect, [left_side, right_side]) in parts {
-            for &(grow, line, color, kind) in &rings {
+            for &(grow, line, color, kind, sides, by) in &rings {
               let rect = Rect::new(
                 rect.origin - point(px(grow), px(grow)),
                 rect.size + size(px(grow * 2.), px(grow * 2.)),
@@ -2909,7 +3018,7 @@ impl renderer::Hooks for InlineText {
                   widths: renderer::Edges::all(px(line)),
                   color,
                   style: super::super::effects::border_style(kind),
-                  sides: 0,
+                  sides,
                 },
               ));
             }

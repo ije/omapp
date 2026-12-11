@@ -730,8 +730,9 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
               .get(prop)
               .is_none_or(|value| matches!(value, "auto" | "0" | "0px"))
           }))
-        && !matches!(
-          &**value,
+        // A value of each layer, like `scroll, scroll`, counts as one.
+        && !value.split(',').all(|value| matches!(
+          value.trim(),
           "" | "0"
             | "0px"
             | "none"
@@ -751,7 +752,7 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
             | "scroll"
             | "padding-box"
             | "auto auto"
-        )
+        ))
         && !matches!(
           key,
           Prop::WHITE_SPACE
@@ -789,6 +790,7 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
             | Prop::BACKGROUND_POSITION_Y
             | Prop::BACKGROUND_REPEAT
             | Prop::BACKGROUND_ORIGIN
+            | Prop::BACKGROUND_BLEND_MODE
             | Prop::BORDER_TOP_LEFT_RADIUS
             | Prop::BORDER_TOP_RIGHT_RADIUS
             | Prop::BORDER_BOTTOM_RIGHT_RADIUS

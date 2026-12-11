@@ -2801,6 +2801,45 @@ fn inline_backgrounds_and_borders_break_over_lines_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn inline_backgrounds_clip_blend_and_shade_over_lines_like_chrome() {
+  run_hidden(
+    r#"
+        const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
+        await load('page.html');
+        const near = (got, want) => got.every((value, at) => Math.abs(value - want[at]) < 8);
+        // Chrome's pixels.
+        const checks = [
+            ['content-box color', 30, 20, [255, 0, 0]],
+            ['padding of a content-box color', 30, 35, [255, 255, 255]],
+            ['content-box color on the next line', 30, 60, [255, 0, 0]],
+            ['blended layers', 220, 20, [255, 199, 255]],
+            ['blended layers on the next line', 220, 60, [255, 199, 255]],
+            ['past the blended first line', 265, 20, [255, 255, 255]],
+            ['outer band of a groove', 15, 120, [121, 0, 0]],
+            ['inner band of a groove keeps its color', 18, 120, [204, 0, 0]],
+            ['groove on the next line', 18, 160, [204, 0, 0]],
+            ['right side of a groove', 72, 120, [204, 0, 0]],
+            ['first right-to-left part takes the right of the image', 250, 120, [0, 0, 255]],
+            ['next part takes the left', 260, 160, [255, 0, 0]],
+        ];
+        for (const [name, x, y, want] of checks) {
+            const got = await pixel(x, y);
+            if (!near(got, want)) fail(name + ': ' + got);
+        }
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;background:white'><style>div{position:absolute;width:130px;font:20px/40px Menlo;color:transparent}</style>\
+       <div style='top:0;left:10px'><span style='background:#f00;background-clip:content-box;padding:8px;border:4px solid #00f'>aaaa bbbb</span></div>\
+       <div style='top:0;left:200px;width:70px'><span style='background:linear-gradient(#08f,#08f),#f80;background-blend-mode:screen'>aaaa bbbb</span></div>\
+       <div style='top:100px;left:20px;width:70px'><span style='outline:6px groove #c00'>aaaa bbbb</span></div>\
+       <div style='top:100px;left:200px;width:70px;direction:rtl'><span style='background:linear-gradient(to right,#f00 50%,#00f 50%)'>aaaa bbbb</span></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn resize_grips_size_their_boxes_like_chrome() {
   run_hidden(
     r#"

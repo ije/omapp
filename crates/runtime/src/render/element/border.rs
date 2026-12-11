@@ -2,7 +2,7 @@ use renderer::{Child, Rect, point, px, size};
 use std::rc::Rc;
 
 // The outer color of a side and, for `groove` and `ridge`, its inner one. The top and left sides are `raised`.
-pub(super) fn bevel(
+pub(crate) fn bevel(
   kind: &str,
   color: renderer::Color,
   raised: bool,
@@ -52,7 +52,7 @@ pub(super) fn bands(
   bands
 }
 
-pub(super) fn shade_border(color: renderer::Color, dark: bool) -> renderer::Color {
+pub(crate) fn shade_border(color: renderer::Color, dark: bool) -> renderer::Color {
   let value = color.r.max(color.g).max(color.b);
   if value <= 0. {
     let gray = if dark { 0.33 } else { 0.66 };
