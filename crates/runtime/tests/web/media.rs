@@ -740,6 +740,46 @@ fn absurd_pixel_aspect_ratios_fit_the_frame_size_limit() {
 }
 
 #[test]
+fn videos_turn_as_their_display_matrix_says() {
+  let (host, engine, base) = page(omapp_runtime::bundle::Features::default());
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('video'); document.body.replaceChildren(media); media.src = '{base}turned.mp4'"),
+      "media-test",
+    )
+    .unwrap();
+  // As in Chrome 156, the size is that of the turned frame, and the left half of the frame shows at the top.
+  assert_eq!(
+    wait(
+      &engine,
+      "media.readyState === 4 ? [media.videoWidth, media.videoHeight].join() : media.error?.message ?? 'pending'"
+    ),
+    "48,64"
+  );
+  let id: usize = engine
+    .eval("media._id", "media-test")
+    .unwrap()
+    .parse()
+    .unwrap();
+  let image = host.borrow().store.borrow().pages[&1].state.media.images[&id].clone();
+  assert_eq!(
+    [image.size().width as u32, image.size().height as u32],
+    [48, 64]
+  );
+  for (y, expected) in [(2, [32, 32, 224]), (61, [224, 32, 32])] {
+    let at = (y * 48 + 24) * 4;
+    let pixel = &image.bytes()[at..at + 3];
+    assert!(
+      pixel
+        .iter()
+        .zip(expected)
+        .all(|(value, expected)| value.abs_diff(expected) <= 8),
+      "{y}: {pixel:?}"
+    );
+  }
+}
+
+#[test]
 fn videos_need_the_media_feature() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
   engine

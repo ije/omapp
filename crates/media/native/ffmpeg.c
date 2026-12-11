@@ -7,6 +7,10 @@
 #include <libswscale/swscale.h>
 #include <math.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 #ifdef __linux__
 #include <dlfcn.h>
 #include <libavutil/hwcontext_vaapi.h>
@@ -51,7 +55,10 @@ typedef struct {
   struct SwsContext *scale;
   SwrContext *resample;
   AVChannelLayout layout, input;
-  int rate, input_format, input_rate, width, height, read_end, software_only, slow;
+  // `turn` is the number of quarter turns clockwise that the display matrix gives, and `turned` holds a frame before
+  // it turns.
+  int rate, input_format, input_rate, width, height, turn, read_end, software_only, slow;
+  uint8_t *turned;
   // Frames and audio packets up to these times came before the video changed to software.
   // Each surface holds a reference.
   AVBufferRef *surfaces;
@@ -179,6 +186,20 @@ OmappMedia *omapp_ffmpeg_open(const char *path, void *source, OmappRead read, Om
     if (width > 0 && height > 0) {
       m->width = (int)fmax(1, lrint(width * fit));
       m->height = (int)fmax(1, lrint(height * fit));
+      // The clockwise angle of the display matrix, as `av_display_rotation_get` gives it, which libFFmpeg doesn't
+      // export.
+      const AVCodecParameters *parameters = m->video.stream->codecpar;
+      for (int i = 0; i < parameters->nb_coded_side_data; i++) {
+        const AVPacketSideData *data = &parameters->coded_side_data[i];
+        if (data->type != AV_PKT_DATA_DISPLAYMATRIX || data->size < 9 * 4) continue;
+        const int32_t *matrix = (const int32_t *)data->data;
+        double angle = atan2(matrix[1] / hypot(matrix[1], matrix[4]), matrix[0] / hypot(matrix[0], matrix[3]));
+        if (isfinite(angle)) m->turn = ((int)lrint(angle * 2 / M_PI) % 4 + 4) % 4;
+      }
+      if (m->turn && !(m->turned = av_malloc((size_t)m->width * m->height * 4))) {
+        status = AVERROR(ENOMEM);
+        goto fail;
+      }
     } else {
       // Without a size the caller never wants video, so its packets must not queue.
       avcodec_free_context(&m->video.codec);
@@ -192,8 +213,8 @@ OmappMedia *omapp_ffmpeg_open(const char *path, void *source, OmappRead read, Om
     if (m->format->streams[i] != m->video.stream && m->format->streams[i] != m->audio.stream)
       m->format->streams[i]->discard = AVDISCARD_ALL;
   info->duration = m->format->duration == AV_NOPTS_VALUE ? INFINITY : m->format->duration / (double)AV_TIME_BASE;
-  info->width = m->width;
-  info->height = m->height;
+  info->width = m->turn & 1 ? m->height : m->width;
+  info->height = m->turn & 1 ? m->width : m->height;
   info->audio = m->audio.codec != NULL;
   return m;
 fail:
@@ -313,8 +334,8 @@ int omapp_ffmpeg_next(OmappMedia *m, int want, double *time, int *width, int *he
         *time = seconds(m, track, m->frame->best_effort_timestamp);
         av_frame_unref(m->picture);
         av_frame_move_ref(m->picture, m->frame);
-        *width = m->width;
-        *height = m->height;
+        *width = m->turn & 1 ? m->height : m->width;
+        *height = m->turn & 1 ? m->width : m->height;
         return 1;
       }
       if (status != AVERROR(EAGAIN)) return status;
@@ -353,16 +374,30 @@ static int color_matrix(const AVFrame *frame) {
                                                                                                   : SWS_CS_DEFAULT;
 }
 
-static int convert(struct SwsContext **scale, const AVFrame *frame, int width, int height, uint8_t *pixels) {
+// Writes `frame` as BGRA pixels of `width` by `height`, then turned by `turn` quarter turns clockwise through `turned`.
+static int convert(struct SwsContext **scale, const AVFrame *frame, int width, int height, int turn, uint8_t *turned,
+                   uint8_t *pixels) {
   *scale = sws_getCachedContext(*scale, frame->width, frame->height, frame->format, width, height, AV_PIX_FMT_BGRA,
                                 SWS_BILINEAR, NULL, NULL, NULL);
   if (!*scale) return AVERROR(EINVAL);
   sws_setColorspaceDetails(*scale, sws_getCoefficients(color_matrix(frame)), frame->color_range == AVCOL_RANGE_JPEG,
                            sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
-  uint8_t *planes[4] = {pixels};
+  uint8_t *planes[4] = {turn ? turned : pixels};
   int strides[4] = {width * 4};
   int rows = sws_scale(*scale, (const uint8_t *const *)frame->data, frame->linesize, 0, frame->height, planes, strides);
-  return rows == height ? 0 : AVERROR(EINVAL);
+  if (rows != height) return AVERROR(EINVAL);
+  if (!turn) return 0;
+  const uint32_t *from = (const uint32_t *)turned;
+  uint32_t *to = (uint32_t *)pixels;
+  // Tiles keep the reads and writes of a quarter turn in the cache.
+  for (int top = 0; top < height; top += 32)
+    for (int left = 0; left < width; left += 32)
+      for (int y = top; y < height && y < top + 32; y++)
+        for (int x = left; x < width && x < left + 32; x++)
+          to[turn == 1   ? x * height + height - 1 - y
+             : turn == 2 ? (height - 1 - y) * width + width - 1 - x
+                         : (width - 1 - x) * height + y] = from[y * width + x];
+  return 0;
 }
 
 // A decoded frame in GPU memory. Change `Surface` in `crates/abi/src/media.rs` together with this.
@@ -397,7 +432,7 @@ int omapp_ffmpeg_read(void *handle, int width, int height, uint8_t *pixels) {
   AVFrame *frame = av_frame_alloc();
   int status = frame ? av_hwframe_transfer_data(frame, held->frame, 0) : AVERROR(ENOMEM);
   if (status >= 0) status = av_frame_copy_props(frame, held->frame);
-  if (status >= 0) status = convert(&scale, frame, width, height, pixels);
+  if (status >= 0) status = convert(&scale, frame, width, height, 0, NULL, pixels);
   sws_freeContext(scale);
   av_frame_free(&frame);
   return status;
@@ -407,7 +442,8 @@ int omapp_ffmpeg_read(void *handle, int width, int height, uint8_t *pixels) {
 int omapp_ffmpeg_surface(OmappMedia *m, OmappSurface *out) {
 #ifdef __linux__
   AVFrame *frame = m->picture;
-  if (frame->format != AV_PIX_FMT_VAAPI || !frame->hw_frames_ctx) return 0;
+  // The renderer can't turn a surface.
+  if (frame->format != AV_PIX_FMT_VAAPI || !frame->hw_frames_ctx || m->turn) return 0;
   AVHWFramesContext *frames = (AVHWFramesContext *)frame->hw_frames_ctx->data;
   if (frames->sw_format != AV_PIX_FMT_NV12) return 0;
   // FFmpeg has loaded libva.
@@ -492,7 +528,7 @@ int omapp_ffmpeg_pixels(OmappMedia *m, uint8_t *pixels) {
     if (status < 0) return status;
     frame = m->software;
   }
-  return convert(&m->scale, frame, m->width, m->height, pixels);
+  return convert(&m->scale, frame, m->width, m->height, m->turn, m->turned, pixels);
 }
 
 int omapp_ffmpeg_seek(OmappMedia *m, double time) {
@@ -538,5 +574,6 @@ void omapp_ffmpeg_close(OmappMedia *m) {
   av_channel_layout_uninit(&m->layout);
   av_channel_layout_uninit(&m->input);
   av_free(m->samples);
+  av_free(m->turned);
   av_free(m);
 }
