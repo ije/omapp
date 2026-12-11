@@ -136,7 +136,8 @@ pub(crate) fn draw(
   }
   let scale = window.scale_factor();
   let mut store = view.store.borrow_mut();
-  let backgrounds = &mut store.state(view.id).rasters.backgrounds;
+  let rasters = &mut store.state(view.id).rasters;
+  let backgrounds = &mut rasters.backgrounds;
   let key = (id, usize::MAX - look.control as usize);
   let seen = [width, height, scale].map(f32::to_bits);
   if drawn.replace(seen) != seen || !backgrounds.contains_key(&key) {
@@ -148,14 +149,25 @@ pub(crate) fn draw(
     if backgrounds.get(&key).is_none_or(|(old, image)| {
       *old.text != *source
         || [image.size().width, image.size().height].map(|side| side as u32) != [rw, rh]
-    }) && let Ok(image) = super::super::raster::svg::svg(&source, rw, rh)
-      && let Some((_, old)) = backgrounds.insert(
-        key,
-        (super::super::raster::Inputs::new(source.into(), []), image),
-      )
-      && std::sync::Arc::strong_count(&old) == 1
-    {
-      window.release_image(old);
+    }) {
+      let shared = (std::rc::Rc::<str>::from(source), [rw, rh]);
+      let image = match rasters.controls.get(&shared) {
+        Some(image) => Some(image.clone()),
+        None => super::super::raster::svg::svg(&shared.0, rw, rh)
+          .ok()
+          .inspect(|image| {
+            rasters.controls.insert(shared.clone(), image.clone());
+          }),
+      };
+      if let Some(image) = image
+        && let Some((_, old)) = backgrounds.insert(
+          key,
+          (super::super::raster::Inputs::new(shared.0, []), image),
+        )
+        && std::sync::Arc::strong_count(&old) == 1
+      {
+        window.release_image(old);
+      }
     }
   }
   if let Some((_, image)) = backgrounds.get(&key) {

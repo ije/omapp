@@ -315,6 +315,12 @@ pub(super) fn drop_hidden_images(
       false
     }
   });
+  dom.rasters.controls.retain(|_, image| {
+    Arc::strong_count(image) > 1 || {
+      release(image.clone());
+      false
+    }
+  });
 }
 
 // Boxes forced to show their contents for a script skip them again in the next frame.
@@ -945,6 +951,38 @@ mod tests {
     assert!(
       dom.rasters.masks.contains_key(&(ids[0], 0)) && dom.rasters.masks.contains_key(&(ids[1], 0))
     );
+  }
+
+  #[test]
+  fn shared_control_rasters_go_with_the_last_control_that_draws_them() {
+    let doc = crate::dom::Document::parse("<input type=checkbox><input type=checkbox>");
+    let mut dom = crate::render::PageState::default();
+    let styles = dom.restyle(&mut doc.clone(), [800., 600.]);
+    let ids: Vec<usize> = (doc.nodes.iter().enumerate())
+      .filter(|(_, node)| node.tag == "input")
+      .map(|(id, _)| id)
+      .collect();
+    let image = Arc::new(renderer::RenderImage::new(1, 1, vec![0; 4]));
+    let key: (std::rc::Rc<str>, [u32; 2]) = ("<svg/>".into(), [1, 1]);
+    dom.rasters.controls.insert(key.clone(), image.clone());
+    for &id in &ids {
+      let inputs = crate::render::raster::Inputs::new(key.0.clone(), []);
+      (dom.rasters.backgrounds).insert((id, usize::MAX - 1), (inputs, image.clone()));
+    }
+    drop(image);
+    let mut released = Vec::new();
+    let mut visible = vec![true; doc.nodes.len()];
+    visible[ids[0]] = false;
+    drop_hidden_images(&doc, &mut dom, &visible, &styles, |image| {
+      released.push(image.id)
+    });
+    assert!(released.is_empty() && dom.rasters.controls.contains_key(&key));
+    visible[ids[1]] = false;
+    drop_hidden_images(&doc, &mut dom, &visible, &styles, |image| {
+      released.push(image.id)
+    });
+    assert_eq!(released.len(), 1);
+    assert!(dom.rasters.controls.is_empty());
   }
 
   #[test]

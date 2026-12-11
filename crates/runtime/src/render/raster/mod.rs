@@ -139,6 +139,8 @@ pub struct Rasters {
     HashMap<Rc<str>, (svg::SvgGeometry, Vec<Arc<renderer::RenderImage>>)>,
   pub(in crate::render) backgrounds: HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>,
   pub(in crate::render) bitmaps: HashMap<String, Arc<renderer::RenderImage>>,
+  // The rasters of form controls by their SVG source and size, which all controls of a page share.
+  pub(in crate::render) controls: HashMap<(Rc<str>, [u32; 2]), Arc<renderer::RenderImage>>,
   // The decoded source of each background layer, kept while the layer keeps its raster, so `retire` keeps it.
   pub(in crate::render) layer_sources: HashMap<(usize, usize), Arc<renderer::RenderImage>>,
   // The ramps of gradients that new boxes can share, by their inputs.
