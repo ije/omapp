@@ -382,3 +382,65 @@ pub unsafe extern "C" fn omapp_devtools_hud_paint(
     );
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  extern "C" fn collect(cx: *mut c_void, item: &Item) {
+    let items = unsafe { &mut *cx.cast::<Vec<(u32, String)>>() };
+    if !item.text.is_null() {
+      let text = unsafe { std::slice::from_raw_parts(item.text, item.len) };
+      items.push((item.color, String::from_utf8_lossy(text).into_owned()));
+    }
+  }
+
+  fn paint(hud: *mut Hud, draw: f32, redrawing: bool) -> Vec<(u32, String)> {
+    let mut items = Vec::new();
+    let cx = (&raw mut items).cast();
+    unsafe {
+      omapp_devtools_hud_paint(
+        hud,
+        (draw * 1e9) as u64,
+        redrawing,
+        0,
+        800.,
+        600.,
+        2.,
+        cx,
+        collect,
+      )
+    };
+    items
+  }
+
+  #[test]
+  fn the_hud_records_page_frames_and_grades_their_times() {
+    let hud = omapp_devtools_hud_new();
+    // An idle tick asks for one frame of the HUD itself, which is not a sample.
+    assert!(unsafe { omapp_devtools_hud_tick(hud) });
+    let items = paint(hud, 0.001, false);
+    assert!(items.iter().any(|(_, text)| text == "800x600 @2x"));
+    let budget = unsafe { (*hud).budget };
+    assert!(unsafe { (*hud).frames.is_empty() });
+
+    paint(hud, budget * 0.5, false);
+    paint(hud, budget * 1.5, false);
+    paint(hud, budget * 9., false);
+    // A second paint of the same frame takes the place of its sample.
+    unsafe { (*hud).readout_at = None };
+    let items = paint(hud, budget * 3., true);
+    assert_eq!(unsafe { (*hud).frames.len() }, 3);
+    assert!(!unsafe { omapp_devtools_hud_tick(hud) });
+    let value = |label: &str| {
+      let at = items.iter().position(|(_, text)| text == label).unwrap();
+      items[at + 1].clone()
+    };
+    let ms = budget * 1e3;
+    assert_eq!(value("FPS"), (FOREGROUND, "3".into()));
+    assert_eq!(value("Frame"), (WARN, format!("{:.2}ms", ms * 5. / 3.)));
+    assert_eq!(value("P95"), (BAD, format!("{:.2}ms", ms * 3.)));
+    assert_eq!(value("Dropped"), (WARN, "66.7%".into()));
+    unsafe { omapp_devtools_hud_free(hud) };
+  }
+}

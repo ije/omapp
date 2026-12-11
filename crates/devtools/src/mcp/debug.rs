@@ -387,3 +387,157 @@ pub(super) fn source_map(script: &Script) -> Option<Rc<SourceMap>> {
     .get_or_init(|| SourceMap::parse(&script.raw.take()).map(Rc::new))
     .clone()
 }
+
+#[cfg(test)]
+mod tests {
+  use super::super::tests::{SENT, event, fake, result};
+  use super::*;
+
+  fn call(args: Value) -> Result<String> {
+    let (reply, _) = mpsc::channel();
+    Ok(debugger(&args, &reply)?.map_or(String::new(), |text| text.as_str().unwrap().to_owned()))
+  }
+
+  fn sent(method: &str) -> Vec<Value> {
+    SENT.with_borrow(|sent| {
+      (sent.iter())
+        .filter(|message| message["method"] == method)
+        .map(|message| message["params"].clone())
+        .collect()
+    })
+  }
+
+  #[test]
+  fn breakpoints_by_url_and_logpoints_are_listed_and_cleared() {
+    fake();
+    result(
+      "Debugger.setBreakpointByUrl",
+      json!({"breakpointId": "b1", "locations": [{}]}),
+    );
+    let text =
+      call(json!({"action": "break", "url": "./src/app.ts", "line": 12, "log": "'x is', x"}))
+        .unwrap();
+    let at = "./src/app.ts:12 (1 loaded script(s) match; scripts loaded later match by URL)";
+    assert_eq!(text, format!("Breakpoint b1 at {at}"));
+    assert_eq!(
+      sent("Debugger.setBreakpointByUrl"),
+      [
+        json!({"lineNumber": 11, "columnNumber": 0, "urlRegex": "src/app\\.ts$", "options": {"condition": "(true\n)&&(console.log('x is', x\n),false)"}})
+      ]
+    );
+    assert_eq!(sent("Debugger.enable").len(), 1);
+    assert_eq!(
+      state(&json!({})).unwrap(),
+      format!("Running. Breakpoints:\n  b1 at {at}")
+    );
+    assert_eq!(
+      call(json!({"action": "clear"})).unwrap(),
+      "Removed 1 breakpoint(s)."
+    );
+    assert_eq!(
+      sent("Debugger.removeBreakpoint"),
+      [json!({"breakpointId": "b1"})]
+    );
+    assert_eq!(state(&json!({})).unwrap(), "Running. Breakpoints: none");
+    let error = |args| format!("{:#}", call(args).unwrap_err());
+    assert_eq!(
+      error(json!({"action": "step_over"})),
+      "The app is not paused"
+    );
+    assert_eq!(error(json!({"action": "watch"})), "Expected an expression");
+    assert_eq!(
+      error(json!({"action": "jump"})),
+      "Unknown debugger action: jump"
+    );
+  }
+
+  #[test]
+  fn a_pause_shows_source_mapped_frames_watches_and_variables() {
+    fake();
+    assert_eq!(
+      call(json!({"action": "exceptions"})).unwrap(),
+      "Pause on exceptions: uncaught."
+    );
+    // Generated line 1 column 4 comes from line 0 column 4 of it's.ts, and line 2 column 0 from line 1 column 4.
+    let map = "data:,%7B%22sources%22%3A%5B%22%2Fapp%2Fit%27s.ts%22%5D%2C%22mappings%22%3A%22%3BAAAA%2CIAAI%3BAACA%22%7D";
+    event(
+      "Debugger.scriptParsed",
+      json!({"scriptId": "5", "url": "file:///app/out.js", "sourceMapURL": map}),
+    );
+    result(
+      "Debugger.setBreakpoint",
+      json!({"breakpointId": "b2", "actualLocation": {"scriptId": "5", "lineNumber": 1, "columnNumber": 4}}),
+    );
+    let text =
+      call(json!({"action": "break", "url": "/app/it's.ts", "line": 1, "column": 5})).unwrap();
+    assert_eq!(text, "Breakpoint b2 at /app/it's.ts:1:5");
+    assert_eq!(
+      sent("Debugger.setBreakpoint")[0]["location"],
+      json!({"scriptId": "5", "lineNumber": 1, "columnNumber": 4})
+    );
+    call(json!({"action": "watch", "expression": "n"})).unwrap();
+    call(json!({"action": "watch", "expression": "boom"})).unwrap();
+    assert_eq!(
+      call(json!({"action": "unwatch", "expression": "boom"})).unwrap(),
+      "Watching 1 expression(s)."
+    );
+    call(json!({"action": "watch", "expression": "boom"})).unwrap();
+
+    event(
+      "Debugger.paused",
+      json!({"reason": "other", "callFrames": [
+        {"callFrameId": "f0", "functionName": "run", "location": {"scriptId": "5", "lineNumber": 2, "columnNumber": 0},
+         "scopeChain": [{"type": "local", "object": {"objectId": "s1"}}, {"type": "global", "object": {"objectId": "g"}}]},
+        {"callFrameId": "f1", "functionName": "", "location": {"scriptId": "4294967295", "lineNumber": 0, "columnNumber": 0}, "scopeChain": []},
+      ]}),
+    );
+    result(
+      "Debugger.evaluateOnCallFrame",
+      json!({"result": {"type": "number", "value": 3}}),
+    );
+    result(
+      "Debugger.evaluateOnCallFrame",
+      json!({"result": {"type": "object", "description": "Error: x\n    at run"}, "wasThrown": true}),
+    );
+    result(
+      "Runtime.getProperties",
+      json!({"properties": [
+        {"name": "items", "value": {"type": "object", "subtype": "array", "preview": {"overflow": true, "properties": [{"type": "number", "value": "1"}, {"type": "string", "value": "a"}]}}},
+        {"name": "$omappHidden", "value": {"type": "number", "value": 1}},
+        {"name": "user", "value": {"type": "object", "className": "User", "preview": {"properties": [{"name": "id", "type": "number", "value": "7"}]}}},
+        {"name": "f", "value": {"type": "function", "description": "function f() {\n}"}},
+        {"name": "u", "value": {"type": "undefined"}},
+      ]}),
+    );
+    assert_eq!(
+      state(&json!({})).unwrap(),
+      "Paused (other)\n#0 run  /app/it's.ts:2:5\n#1 (anonymous)  [native code]\nWatch:\n  n = 3\n  boom = Uncaught Error: x\nlocal:\n  items = [1, \"a\", …]\n  user = User {id: 7}\n  f = function f() {\n  u = undefined"
+    );
+    assert_eq!(sent("Runtime.getProperties").len(), 1);
+    assert_eq!(
+      format!("{:#}", state(&json!({"frame": 2})).unwrap_err()),
+      "No such call frame"
+    );
+
+    assert_eq!(call(json!({"action": "resume"})).unwrap(), "Resumed.");
+    assert_eq!(sent("Debugger.resume").len(), 1);
+    event("Debugger.resumed", json!({}));
+    assert_eq!(
+      state(&json!({})).unwrap(),
+      "Running. Breakpoints:\n  b2 at /app/it's.ts:1:5"
+    );
+  }
+
+  #[test]
+  fn long_values_are_cut_at_a_char_boundary() {
+    let text = short(&json!({"type": "string", "value": "é".repeat(400)}));
+    assert!(
+      text.ends_with('…') && text.len() <= 300 + '…'.len_utf8(),
+      "{text}"
+    );
+    assert_eq!(
+      short(&json!({"type": "object", "description": "Map(2)"})),
+      "Map(2)"
+    );
+  }
+}

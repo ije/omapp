@@ -1865,14 +1865,53 @@ mod tests {
   use super::*;
   use std::net::Shutdown;
 
+  // A fake inspector of one main context, 1. It answers each request with the next result queued for its
+  // method, or `{}`.
+  thread_local! {
+    pub(super) static SENT: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    pub(super) static RESULTS: RefCell<HashMap<String, VecDeque<Value>>> = RefCell::default();
+    static OUTBOX: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+  }
+
+  pub(super) fn fake() {
+    let _ = HOST.set(&FAKE);
+  }
+
+  pub(super) fn event(method: &str, params: Value) {
+    OUTBOX.with_borrow_mut(|outbox| {
+      outbox.push(json!({"method": method, "params": params}).to_string())
+    });
+  }
+
+  pub(super) fn result(method: &str, result: Value) {
+    RESULTS.with_borrow_mut(|results| results.entry(method.into()).or_default().push_back(result));
+  }
+
   extern "C" fn connect(_: usize) -> i32 {
-    -1
+    0
   }
-  extern "C" fn inspect(_: usize, _: *const u8, _: usize) -> bool {
-    false
+  extern "C" fn inspect(_: usize, message: *const u8, len: usize) -> bool {
+    let message: Value =
+      serde_json::from_slice(unsafe { std::slice::from_raw_parts(message, len) }).unwrap();
+    let method = message["method"].as_str().unwrap();
+    let result =
+      RESULTS.with_borrow_mut(|results| results.get_mut(method).and_then(VecDeque::pop_front));
+    let answer = json!({"id": message["id"], "result": result.unwrap_or(json!({}))});
+    OUTBOX.with_borrow_mut(|outbox| outbox.push(answer.to_string()));
+    SENT.with_borrow_mut(|sent| sent.push(message));
+    true
   }
-  extern "C" fn messages(_: *mut c_void, _: extern "C" fn(*mut c_void, usize, *const u8, usize)) {}
-  extern "C" fn contexts(_: *mut c_void, _: extern "C" fn(*mut c_void, usize, u32, u64)) {}
+  extern "C" fn messages(
+    list: *mut c_void,
+    push: extern "C" fn(*mut c_void, usize, *const u8, usize),
+  ) {
+    for message in OUTBOX.take() {
+      push(list, 1, message.as_ptr(), message.len());
+    }
+  }
+  extern "C" fn contexts(list: *mut c_void, push: extern "C" fn(*mut c_void, usize, u32, u64)) {
+    push(list, 1, 0, 0);
+  }
   extern "C" fn wake(_: u64) {}
   extern "C" fn call(
     _: *mut c_void,
@@ -1884,7 +1923,7 @@ mod tests {
     _: Done,
   ) {
   }
-  static NONE: Host = Host {
+  static FAKE: Host = Host {
     connect,
     inspect,
     messages,
@@ -1924,7 +1963,7 @@ mod tests {
     let saved = format!("{port} secret {first}");
     std::fs::write(&file, &saved).unwrap();
     unsafe { std::env::set_var("OMAPP_DEVTOOLS_MCP_FILE", &file) };
-    assert!(omapp_devtools_mcp_start(0, &NONE).is_null());
+    assert!(omapp_devtools_mcp_start(0, &FAKE).is_null());
 
     // The numbers of a later start come after the ones of the first start, and nothing writes the file again.
     let logs = br#"[{"method":"Runtime.consoleAPICalled","params":{"type":"log","text":"after","context":"main"}}]"#;
