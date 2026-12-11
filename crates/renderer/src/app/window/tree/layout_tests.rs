@@ -47,3 +47,27 @@ fn column_sets_that_fit_their_content_are_at_least_a_column_wide() {
   let tree = laid_out(fit(multicol(2, Some(60.), &[20.; 2])), 400.);
   assert_eq!(place(&tree, 2)[2], 130.);
 }
+
+#[test]
+fn size_containment_sizes_boxes_as_empty_and_lays_out_their_children_in_them() {
+  let contained = |axes: [Option<f32>; 2]| {
+    let mut item = node()
+      .id(2usize)
+      .child(node().id(3usize).w(px(100.)).h(px(40.)));
+    item.style().contained = axes;
+    item
+  };
+  // In a flex row, the width of the item is its content width, and its height stretches to the row.
+  let row = |item: Node| node().id(1usize).flex().flex_row().child(item);
+  let tree = laid_out(row(contained([Some(30.), Some(5.)])), 400.);
+  assert_eq!(place(&tree, 2), [0., 0., 30., 5.]);
+  assert_eq!(place(&tree, 3), [0., 0., 100., 40.]);
+  let tree = laid_out(row(contained([Some(0.), None])), 400.);
+  assert_eq!(place(&tree, 2), [0., 0., 0., 40.]);
+  // A block keeps the width that its parent gives it.
+  let tree = laid_out(
+    node().id(1usize).child(contained([Some(0.), Some(0.)])),
+    400.,
+  );
+  assert_eq!(place(&tree, 2), [0., 0., 400., 0.]);
+}
