@@ -26,7 +26,6 @@ fn wait_for(engine: &omapp_runtime::host::context::JsContext, condition: &str) {
 }
 
 // Windows of parallel tests take the focus from each other, so the window tests run one at a time.
-#[cfg(target_os = "macos")]
 fn window_lock() -> std::sync::MutexGuard<'static, ()> {
   static WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
   WINDOWS
@@ -290,7 +289,6 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
   );
 }
 
-#[cfg(target_os = "macos")]
 fn run_window_test(main: &str, page: &str) -> std::process::Output {
   use std::{
     io::Write,
@@ -402,8 +400,7 @@ fn pages_see_the_window_frame_and_levels_apply() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn page_visibility_follows_the_window() {
   let _windows = window_lock();
   let main = r#"
@@ -470,8 +467,7 @@ fn user_agents_reach_the_page() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn send_input_event_reaches_the_page_as_real_input() {
   let _windows = window_lock();
   let main = r#"
@@ -583,8 +579,7 @@ fn native_captures_repeat_and_timer_errors_keep_the_app() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn closing_a_loading_window_keeps_the_app() {
   let _windows = window_lock();
   // The big value makes the bridge sync of the page slow, so a close can stop it.
@@ -633,8 +628,7 @@ fn closing_a_loading_window_keeps_the_app() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn animation_end_handlers_run_before_the_final_frame() {
   let _windows = window_lock();
   use base64::Engine;
@@ -696,8 +690,7 @@ fn animation_end_handlers_run_before_the_final_frame() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn textarea_content_sizing_follows_text_and_constraints() {
   let _windows = window_lock();
   let main = r#"
@@ -764,8 +757,7 @@ three</textarea></main>
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn layout_callbacks_can_request_the_next_frame() {
   let _windows = window_lock();
   let main = r#"
@@ -1267,8 +1259,7 @@ fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[ignore = "requires a window server"]
 fn late_window_states_keep_the_size_of_set_size() {
   let _windows = window_lock();
   let main = r#"

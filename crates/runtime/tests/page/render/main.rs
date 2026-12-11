@@ -1,5 +1,3 @@
-#![cfg(target_os = "macos")]
-
 fn run_hidden(main: &str, pages: &[(&str, &str)]) -> String {
   run_app(main, pages, false)
 }
@@ -23,7 +21,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
       .port()
   });
   let main = format!(
-        "const {{ app, BrowserWindow }} = __omapp; app.setActivationPolicy('prohibited');
+        "const {{ app, BrowserWindow }} = __omapp; if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
