@@ -179,6 +179,7 @@ pub(super) fn canvas(
         .system
         .as_deref()
         .map(|system| (system, &state.fonts.aliases)),
+      Some(&*doc),
     );
     state.media.canvases.insert(id, canvas);
     state.media.retire(id, result?);

@@ -867,6 +867,7 @@ mod tests {
         &[],
         &|_| None,
         None,
+        None,
       )
       .unwrap();
     dom.media.canvases.insert(canvas, drawn);

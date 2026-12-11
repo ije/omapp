@@ -388,6 +388,7 @@ impl Canvas {
       &renderer::TextSystem,
       &std::collections::HashMap<String, String>,
     )>,
+    doc: Option<&crate::dom::Document>,
   ) -> Result<Option<Arc<renderer::RenderImage>>> {
     // Shadows, filters and modes that change pixels outside the shape draw the shape into a layer at `origin`, which
     // holds only the part of the shape that can show. One batch reuses the buffer of its layers.
@@ -399,15 +400,35 @@ impl Canvas {
                   state: &State| {
       for step in state.filter.iter() {
         if let Some(m) = step.color_matrix {
+          // An SVG filter mixes colors in linear light by default.
+          let [decode, encode]: [fn(f32) -> f32; 2] = match step.linear {
+            true => [
+              |v| match v <= 0.04045 {
+                true => v / 12.92,
+                false => ((v + 0.055) / 1.055).powf(2.4),
+              },
+              |v| match v <= 0.0031308 {
+                true => v * 12.92,
+                false => 1.055 * v.powf(1. / 2.4) - 0.055,
+              },
+            ],
+            false => [|v| v, |v| v],
+          };
           for pixel in layer.pixels_mut() {
             if pixel.alpha() == 0 {
               continue;
             }
             let c = pixel.demultiply();
             let v = [c.red(), c.green(), c.blue(), c.alpha()].map(|v| f32::from(v) / 255.);
+            let v = [decode(v[0]), decode(v[1]), decode(v[2]), v[3]];
             let [r, g, b, a] = std::array::from_fn(|i| {
               let row = &m[i * 5..i * 5 + 5];
               let value = row[0] * v[0] + row[1] * v[1] + row[2] * v[2] + row[3] * v[3] + row[4];
+              let value = if i < 3 {
+                encode(value.clamp(0., 1.))
+              } else {
+                value
+              };
               (value.clamp(0., 1.) * 255.).round() as u8
             });
             *pixel = skia::ColorU8::from_rgba(r, g, b, a).premultiply();
@@ -640,10 +661,12 @@ impl Canvas {
           let value = string(a[0]);
           if a[1].is_finite() && a[1] > 0. {
             let units = crate::css::value::units::Lengths::new(a[1] as f32, 0., 0.);
+            // A `url()` filter reads the `<filter>` of the document that holds the canvas.
+            let none = crate::dom::Document::default();
             state.filter = crate::render::effects::filter::filters(
               value,
               &units,
-              &Default::default(),
+              doc.unwrap_or(&none),
               None,
               &Default::default(),
             )
@@ -1306,7 +1329,9 @@ mod tests {
   use text::font;
 
   fn draw(canvas: &mut Canvas, ops: &[f64], strings: &str) {
-    canvas.draw(ops, strings, &[], &|_| None, None).unwrap();
+    canvas
+      .draw(ops, strings, &[], &|_| None, None, None)
+      .unwrap();
   }
 
   fn pixel(canvas: &Canvas, x: u32, y: u32) -> [u8; 4] {
@@ -1424,7 +1449,14 @@ mod tests {
       let mut ops = vec![21., 0., 0., 10., 10., 37., 4.];
       ops.extend(tail);
       canvas
-        .draw(&ops, "copy", &[], &|_| None, Some((&system, &aliases)))
+        .draw(
+          &ops,
+          "copy",
+          &[],
+          &|_| None,
+          Some((&system, &aliases)),
+          None,
+        )
         .unwrap();
       assert_eq!(pixel(&canvas, 5, 5)[3], 255, "{tail:?}");
     }
@@ -1509,6 +1541,7 @@ mod tests {
           &[],
           &|_| None,
           Some((&system, &aliases)),
+          None,
         )
         .unwrap();
       (0..400)
@@ -1563,6 +1596,7 @@ mod tests {
         &[],
         &|_| None,
         None,
+        None,
       )
       .unwrap();
     assert!(canvas.image.is_premultiplied());
@@ -1570,14 +1604,14 @@ mod tests {
     assert_eq!(canvas.pixels.pixels()[0].red(), 128);
     assert_eq!(pixmap(&canvas.image).unwrap().data()[..4], [128, 0, 0, 128]);
     let (id, buffer) = (canvas.image.id, canvas.image.bytes().as_ptr());
-    let old = canvas.draw(&[23., 0., 0., 1., 1.], "", &[], &|_| None, None);
+    let old = canvas.draw(&[23., 0., 0., 1., 1.], "", &[], &|_| None, None, None);
     let old = old.unwrap().unwrap();
     assert_eq!((old.id, old.bytes().len()), (id, 0));
     assert_eq!(canvas.image.bytes().as_ptr(), buffer);
     assert_eq!(canvas.image.bytes()[..8], [0, 0, 0, 0, 0, 0, 128, 128]);
     let held = canvas.image.clone();
     canvas
-      .draw(&[23., 0., 0., 2., 2.], "", &[], &|_| None, None)
+      .draw(&[23., 0., 0., 2., 2.], "", &[], &|_| None, None, None)
       .unwrap();
     assert_eq!(held.bytes()[4..8], [0, 0, 128, 128]);
     assert_eq!(canvas.image.bytes(), [0; 16]);
@@ -1600,7 +1634,9 @@ mod tests {
             4., 4., 0., 2., 1., 0., 0., 1., 2., 0., 17., 0., 0., 2., 4., 20., 0.,
             21., -2., 0., 4., 4., 1., 4., 4., 21., 0., 0., 1., 1.,
         ];
-    canvas.draw(&ops, "#f00blue", &[], &|_| None, None).unwrap();
+    canvas
+      .draw(&ops, "#f00blue", &[], &|_| None, None, None)
+      .unwrap();
     let red = |x: usize| canvas.pixels.pixels()[x].red();
     assert_eq!(canvas.pixels.pixels()[0].blue(), 255);
     assert_eq!([red(1), red(2), red(3)], [0, 255, 255]);
@@ -1620,7 +1656,14 @@ mod tests {
     ];
     let strings = format!("20px sans-serifcenterHi{text}");
     canvas
-      .draw(&ops, &strings, &[], &|_| None, Some((&system, &aliases)))
+      .draw(
+        &ops,
+        &strings,
+        &[],
+        &|_| None,
+        Some((&system, &aliases)),
+        None,
+      )
       .unwrap();
     let inked = |range: std::ops::Range<usize>| {
       canvas
@@ -1647,7 +1690,14 @@ mod tests {
         ];
     let strings = "1e7px serifWNaNpx serifW10px serifW";
     canvas
-      .draw(&ops, strings, &[], &|_| None, Some((&system, &aliases)))
+      .draw(
+        &ops,
+        strings,
+        &[],
+        &|_| None,
+        Some((&system, &aliases)),
+        None,
+      )
       .unwrap();
     assert!(canvas.glyph_bytes < 3 * (1100 * 1100 * 4 + 64));
   }
@@ -1664,7 +1714,14 @@ mod tests {
             3., 0.001, 50., -50., 104857.6, 150., 75., 24., 100_000., 0., 0., f64::INFINITY,
         ];
     canvas
-      .draw(&ops, &strings, &[], &|_| None, Some((&system, &aliases)))
+      .draw(
+        &ops,
+        &strings,
+        &[],
+        &|_| None,
+        Some((&system, &aliases)),
+        None,
+      )
       .unwrap();
     assert!(canvas.glyph_bytes < 64 << 10, "{}", canvas.glyph_bytes);
 
@@ -1692,6 +1749,7 @@ mod tests {
         &[],
         &|_| None,
         Some((&system, &aliases)),
+        None,
       )
       .unwrap();
     let inked = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
@@ -1746,7 +1804,7 @@ mod tests {
       asked.set(Some(size));
       (id == 5).then_some(Source::Pixels(&red))
     };
-    canvas.draw(&ops, "", &[], &source, None).unwrap();
+    canvas.draw(&ops, "", &[], &source, None, None).unwrap();
     assert_eq!(asked.get(), Some([10, 10]));
     assert_eq!(
       [pixel(&canvas, 0, 0), pixel(&canvas, 9, 9)],
@@ -1759,15 +1817,22 @@ mod tests {
     let mut canvas = Canvas::new(8, 8).unwrap();
     assert!(
       canvas
-        .draw(&[42., 0., 21., 0.], "", &[], &|_| None, None)
+        .draw(&[42., 0., 21., 0.], "", &[], &|_| None, None, None)
         .is_err()
     );
     for value in [f64::NAN, f64::INFINITY, -1., 0., 1., 1e300] {
       for (code, &count) in ARGS.iter().enumerate() {
         let mut ops = vec![code as f64];
         ops.extend(std::iter::repeat_n(value, count));
-        let _ = canvas.draw(&ops, "", &[], &|_| None, None);
-        let _ = canvas.draw(&[42., value, code as f64, value], "", &[], &|_| None, None);
+        let _ = canvas.draw(&ops, "", &[], &|_| None, None, None);
+        let _ = canvas.draw(
+          &[42., value, code as f64, value],
+          "",
+          &[],
+          &|_| None,
+          None,
+          None,
+        );
       }
     }
   }
@@ -1877,6 +1942,48 @@ mod tests {
   }
 
   #[test]
+  fn url_filters_draw_with_the_filter_of_the_document() {
+    // Chrome 156 for a red square: an sRGB matrix that moves red to green, a half in linear light, and no filter.
+    let doc = crate::dom::Document::parse(
+      r#"<svg><filter id=m color-interpolation-filters=sRGB><feColorMatrix type=matrix values="0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/></filter><filter id=l><feColorMatrix type=matrix values="0.5 0 0 0 0 0 0.5 0 0 0 0 0 0.5 0 0 0 0 0 1 0"/></filter></svg>"#,
+    );
+    for (filter, want) in [
+      ("url(#m)", [0, 255, 0, 255]),
+      ("url(#l)", [188, 0, 0, 255]),
+      ("url(#missing)", [255, 0, 0, 255]),
+    ] {
+      let mut canvas = Canvas::new(40, 40).unwrap();
+      let color = "#ff0000";
+      let ops = [
+        44.,
+        filter.len() as f64,
+        10.,
+        4.,
+        7.,
+        21.,
+        10.,
+        10.,
+        20.,
+        20.,
+      ];
+      (canvas.draw(
+        &ops,
+        &format!("{filter}{color}"),
+        &[],
+        &|_| None,
+        None,
+        Some(&doc),
+      ))
+      .unwrap();
+      let got = pixel(&canvas, 20, 20);
+      assert!(
+        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2),
+        "{filter}: {got:?}"
+      );
+    }
+  }
+
+  #[test]
   fn gradients_are_parsed_once_for_each_spec() {
     let spec = r##"gradient:[[0,0,10,0],[[0,"#ff0000"],[1,"#0000ff"]]]"##;
     let mut canvas = Canvas::new(10, 10).unwrap();
@@ -1894,7 +2001,7 @@ mod tests {
     for (color, at) in [("red", 0.), ("blue", 8.), ("lime", 14.)] {
       drop(
         canvas
-          .draw(&ops(color, at), color, &[], &|_| None, None)
+          .draw(&ops(color, at), color, &[], &|_| None, None, None)
           .unwrap(),
       );
       assert_eq!(
@@ -1903,9 +2010,9 @@ mod tests {
       );
     }
     let mut taken = canvas.take().unwrap();
-    drop(canvas.draw(&[], "", &[], &|_| None, None).unwrap());
+    drop(canvas.draw(&[], "", &[], &|_| None, None, None).unwrap());
     assert!(canvas.image.bytes().iter().all(|&byte| byte == 0));
-    drop(taken.draw(&[], "", &[], &|_| None, None).unwrap());
+    drop(taken.draw(&[], "", &[], &|_| None, None, None).unwrap());
     assert_eq!(&taken.image.bytes()[..4], &[0, 0, 255, 255]);
   }
 }

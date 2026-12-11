@@ -879,7 +879,7 @@ for (const [name, valid] of [
       this._op(43, state.shadowColor.length, state.shadowBlur, state.shadowOffsetX, state.shadowOffsetY);
     }
   });
-// `em` is the font size of the context, as in Chrome. A `url()` filter draws nothing extra.
+// `em` is the font size of the context, as in Chrome. A `url()` filter reads the `<filter>` of the document.
 Object.defineProperty(CanvasRenderingContext2D.prototype, 'filter', {
   configurable: true,
   enumerable: true,
