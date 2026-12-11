@@ -710,6 +710,37 @@ fn grid_items_build_in_place_when_only_their_paint_changes() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn a_grid_of_buttons_that_fades_in_and_out_draws_like_a_fresh_page() {
+  // The debug build checks the kept buttons of the grid that builds in place against a full build.
+  run_hidden(
+    r#"
+        const shot = async () => { for (let n = 0; n < 4; n++) await win.webContents.capturePage(); return (await win.webContents.capturePage()).toBitmap(); };
+        await load('page.html');
+        for (let frame = 0; frame < 6; frame++) {
+          await run(`grid.style.opacity = '${frame % 2 ? '' : '0.6'}'`);
+          await win.webContents.capturePage();
+        }
+        const kept = await shot();
+        await load('page.html');
+        if (!kept.equals(await shot())) fail('the frames of the grid differ from a fresh page');
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0'><style>#pane{width:300px;height:150px;overflow:hidden}\
+       #grid{display:grid;grid-template-columns:repeat(3,80px);gap:10px;padding:10px}\
+       .c{height:60px;background:#eee;border:1px solid #999}</style>\
+       <div id=pane><div id=grid></div></div><script>\
+       const pane = document.getElementById('pane'), grid = document.getElementById('grid');\
+       for (let i = 0; i < 30; i++) { const c = document.createElement('div'); c.className = 'c';\
+       c.innerHTML = '<b>card ' + i + '</b> <button>open</button>'; grid.append(c); }\
+       pane.scrollTop = 45;\
+       </script></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_boxes_in_positioned_boxes_draw_each_frame() {
   let page = r#"<style>
         body { margin: 0; }

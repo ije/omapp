@@ -31,6 +31,9 @@ pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &ren
     );
     for (fresh, placed) in fresh.kids().iter().zip(placed.kids()) {
       match (fresh, placed) {
+        // A build in place has no view to cull in, so it keeps the boxes that a full build makes spacers for.
+        (Child::Node(fresh), _)
+          if fresh.style_ref().scroll_anchor & renderer::ScrollAnchor::STANDS_IN != 0 => {}
         (Child::Node(fresh), Child::Node(placed)) => same(fresh, placed, tree),
         (Child::Node(fresh), Child::Kept(kept)) => assert!(
           tree.style_of(*kept) == Some(fresh.style_ref()),
