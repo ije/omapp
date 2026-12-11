@@ -73,7 +73,7 @@ struct Server {
   task: JoinHandle<()>,
   listener: Arc<Mutex<Option<(tokio::net::TcpListener, crate::web::Listening)>>>,
   stop: watch::Sender<bool>,
-  streams: HashMap<u64, (mpsc::Sender<Bytes>, Arc<AtomicBool>)>,
+  streams: HashMap<u64, (mpsc::Sender<std::io::Result<Bytes>>, Arc<AtomicBool>)>,
   sockets: Vec<u64>,
   uploads: HashMap<u64, mpsc::Sender<()>>,
 }
@@ -311,6 +311,13 @@ impl State {
         let id = args[1].as_u64().context("Expected request ID")?;
         if op == "cancel" {
           server.uploads.remove(&id);
+          // At the end of the handler, a response stream that did not end failed, so the connection breaks, as in
+          // Node.js.
+          if args[2] == true
+            && let Some((stream, _)) = server.streams.remove(&id)
+          {
+            let _ = stream.try_send(Err(std::io::Error::other("The response stream failed")));
+          }
         } else if let Some(upload) = server.uploads.get(&id) {
           match upload.try_send(()) {
             Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
@@ -334,7 +341,7 @@ impl State {
         let body = crate::web::bytes(&value["body"])?;
         let response = head(value)?;
         let body = if value["stream"] == true {
-          let (sender, receiver) = mpsc::channel::<Bytes>(16);
+          let (sender, receiver) = mpsc::channel::<std::io::Result<Bytes>>(16);
           let full = Arc::new(AtomicBool::new(false));
           server.streams.insert(id, (sender, full.clone()));
           let closed = crate::jsc::WakeOnDrop(crate::jsc::Waker::current());
@@ -347,7 +354,7 @@ impl State {
                 closed.0.wake();
               }
               Some((
-                Ok::<_, std::io::Error>(hyper::body::Frame::data(bytes)),
+                bytes.map(hyper::body::Frame::data),
                 (receiver, closed, full),
               ))
             },
@@ -376,7 +383,7 @@ impl State {
           .get(&id)
           .context("Response stream is closed")?;
         full.store(true, Ordering::Release);
-        match stream.try_send(Bytes::from(crate::web::bytes(&args[2])?)) {
+        match stream.try_send(Ok(Bytes::from(crate::web::bytes(&args[2])?))) {
           Ok(()) => {
             full.store(false, Ordering::Release);
             Ok(json!(true))

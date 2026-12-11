@@ -102,7 +102,7 @@ globalThis.__omappServe = (call, each) => {
           } catch (error) {
             console.error(String(error)+'\n'+(error?.stack??''));
             call('web.serve.respond', event.server, event.id, { status: 500, headers: [], body: new TextEncoder().encode('Internal Server Error') });
-          } finally { signals.delete(key);if(uploads.has(key)){uploads.delete(key);upload.resolve?.();upload.controller.error(new TypeError('Request ended'));}try{call('web.serve.cancel',event.server,event.id);}catch{} }
+          } finally { signals.delete(key);if(uploads.has(key)){uploads.delete(key);upload.resolve?.();upload.controller.error(new TypeError('Request ended'));}try{call('web.serve.cancel',event.server,event.id,true);}catch{} }
         })().catch(error => console.error(error?.stack ?? String(error)));
       }, event => servers.get(event.server)?.context);
     },
