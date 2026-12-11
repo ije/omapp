@@ -131,8 +131,9 @@ fn loads_return_promises_and_failures_never_quit() {
         globalThis.log = [];
         __omapp.app.whenReady().then(() => {
             globalThis.win = new __omapp.BrowserWindow();
-            for (const name of ['did-start-loading', 'did-start-navigation', 'did-navigate', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'did-navigate-in-page', 'destroyed'])
-                win.webContents.on(name, (event, ...args) => log.push(name + (/fail|navigat/.test(name) ? ':' + args.slice(0, 3).join(' ') : '')));
+            for (const name of ['did-start-loading', 'did-start-navigation', 'did-navigate', 'page-title-updated', 'dom-ready', 'did-frame-finish-load', 'did-finish-load', 'did-stop-loading', 'did-fail-load', 'did-navigate-in-page', 'destroyed'])
+                win.webContents.on(name, (event, ...args) => log.push(name + (/fail|navigat|title/.test(name) ? ':' + args.slice(0, 3).join(' ') : '')));
+            win.on('ready-to-show', () => log.push('ready-to-show'));
             win.loadFile('missing.html').then(() => log.push('resolved'), error => log.push('rejected:' + [error.message, error.code, error.errno].join(' ')));
         });
     "#;
@@ -171,7 +172,7 @@ fn loads_return_promises_and_failures_never_quit() {
   assert_eq!(
     eval(&desktop, "log.join('|')"),
     format!(
-      "did-navigate:omapp://app/ 200 OK|dom-ready|did-frame-finish-load|did-finish-load|resolved:omapp://app/:false|did-stop-loading|did-start-loading|did-start-navigation:omapp://app/#r true true|did-navigate-in-page:omapp://app/#r true {}|did-stop-loading",
+      "did-navigate:omapp://app/ 200 OK|page-title-updated:T true|dom-ready|did-frame-finish-load|did-finish-load|resolved:omapp://app/:false|did-stop-loading|ready-to-show|did-start-loading|did-start-navigation:omapp://app/#r true true|did-navigate-in-page:omapp://app/#r true {}|did-stop-loading",
       std::process::id()
     )
   );

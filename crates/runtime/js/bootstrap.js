@@ -779,7 +779,7 @@
     // dom-ready, did-frame-finish-load, did-finish-load and did-stop-loading after its scripts ran.
     _event(name, data) {
       const page = pages.get(this), load = page.load?.request === data?.request ? page.load : null;
-      if (name === 'title') { page.title = data; if (page.history[page.index]) page.history[page.index].title = data; return; }
+      if (name === 'title') { page.title = data; if (page.history[page.index]) page.history[page.index].title = data; return this.emit('page-title-updated', event(), data, true); }
       if (name === 'in-page') {
         const { url } = data, at = page.start + data.index;
         page.url = url;
@@ -824,7 +824,11 @@
       this.emit('did-frame-finish-load', event(), true, info.pid, 1);
       this.emit('did-finish-load', event());
       load?.resolve();
-      queueMicrotask(() => this.emit('did-stop-loading'));
+      queueMicrotask(() => {
+        this.emit('did-stop-loading');
+        const win = windows.get(page.win), state = win && states.get(win);
+        if (state && !state.shown) { state.shown = true; win.emit('ready-to-show'); }
+      });
     }
     loadFile(file, options = {}) {
       let target = String(file);
@@ -1546,7 +1550,7 @@
       win.emit('page-title-updated', updated, data, true);
       if (!updated.defaultPrevented) { states.get(win).title = data; call('window', 'title', id, data); }
     }
-    else if (name === 'loaded' || name === 'failed' || name === 'committed' || name === 'in-page') { win?.webContents._event(name, data); if (name === 'loaded' && win && !states.get(win).shown) { states.get(win).shown = true; win.emit('ready-to-show'); } }
+    else if (name === 'loaded' || name === 'failed' || name === 'committed' || name === 'in-page') win?.webContents._event(name, data);
     else if (name === 'navigate') {
       if (!win) return;
       const { url } = data, frame = win.webContents.mainFrame, details = Object.assign(event(), { url, isSameDocument: false, isMainFrame: true, frame, initiator: frame });

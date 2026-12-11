@@ -450,6 +450,10 @@ impl Desktop {
     if let (Some(handle), Some(cx)) = (view.handle, cx) {
       cx.refresh_window(handle);
     }
+    // As in Electron, the title of the new page comes before dom-ready.
+    if !self.host.borrow().app.rust_main {
+      self.titles(None)?;
+    }
     self.link.event("loaded", id, Some(event), "omapp:loaded");
     Ok(())
   }
