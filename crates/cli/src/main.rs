@@ -100,7 +100,8 @@ Environment:
 Create an app in a new or empty directory from a template.
 
 Options:
-  -t, --template <name>  react, vue, svelte, shadcn or rust. Default react.
+  -t, --template <name>  react, vue, svelte or shadcn. Default react. rust needs a CLI built from
+                         source, or OMAPP_RUST_SDK set to the omapp crate directory.
   -h, --help             Show this help.",
     "doctor" => "Usage: omapp doctor
 
@@ -285,6 +286,14 @@ The npm package also installs this command as oma.",
     .canonicalize()
     .with_context(|| format!("Cannot find the entry {}", entry.display()))?;
   let rust = rust::project(&entry)?;
+  ensure!(
+    rust.is_none() || target == host,
+    "A Rust app can't be built for {}-{} on a {}-{} machine. Build it on the target platform",
+    target.platform,
+    target.arch,
+    host.platform,
+    host.arch
+  );
   ensure!(
     !aot || rust.is_none(),
     "--aot currently supports JavaScript and TypeScript apps only"

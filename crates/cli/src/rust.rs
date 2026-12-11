@@ -28,6 +28,16 @@ pub fn project(entry: &Path) -> Result<Option<PathBuf>> {
   Ok(Some(path.parent().unwrap().to_owned()))
 }
 
+// The omapp crate for Rust apps: OMAPP_RUST_SDK, else the source folder of this CLI. The crate is not published, so a
+// CLI from npm has none.
+pub fn sdk() -> Option<PathBuf> {
+  std::env::var_os("OMAPP_RUST_SDK")
+    .map(PathBuf::from)
+    .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+    .canonicalize()
+    .ok()
+}
+
 pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> Result<PathBuf> {
   let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
   let mut manifest = root.join("Cargo.toml");
@@ -74,12 +84,7 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
   } else {
     let package = fs::read_to_string(root.join("package.json"))?;
     name = omapp_runtime::bundle::Package::parse(Some(&package))?.name;
-    let sdk = std::env::var_os("OMAPP_RUST_SDK")
-      .map(PathBuf::from)
-      .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    let sdk = sdk
-      .canonicalize()
-      .context("Set OMAPP_RUST_SDK to the omapp crate directory")?;
+    let sdk = sdk().context("Set OMAPP_RUST_SDK to the omapp crate directory")?;
     let directory = root.join(".apps/cargo");
     fs::create_dir_all(&directory)?;
     manifest = directory.join("Cargo.toml");

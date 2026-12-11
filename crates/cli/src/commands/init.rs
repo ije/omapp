@@ -5,14 +5,17 @@ type Files = &'static [(&'static str, &'static [u8])];
 const TEMPLATES: &[(&str, Files)] = include!(concat!(env!("OUT_DIR"), "/templates.rs"));
 
 pub fn run(directory: &Path, template: &str) -> Result<()> {
-  let (_, files) = TEMPLATES
-    .iter()
+  let templates = || {
+    TEMPLATES
+      .iter()
+      .filter(|(name, _)| *name != "rust" || crate::rust::sdk().is_some())
+  };
+  let (_, files) = templates()
     .find(|(name, _)| *name == template)
     .with_context(|| {
       format!(
         "Unknown template {template:?}; expected {}",
-        TEMPLATES
-          .iter()
+        templates()
           .map(|(name, _)| *name)
           .collect::<Vec<_>>()
           .join(", ")

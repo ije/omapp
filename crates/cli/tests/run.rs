@@ -117,6 +117,20 @@ fn init_copies_a_template_from_the_examples() {
       .unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("is not empty"));
   }
+  // A CLI with no omapp crate has no rust template.
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .args(["init", "--template", "rust"])
+    .arg(directory.path().join("no-sdk"))
+    .env("OMAPP_RUST_SDK", directory.path().join("missing"))
+    .output()
+    .unwrap();
+  let error = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    error
+      .split_once("Unknown template \"rust\"; expected")
+      .is_some_and(|(_, list)| list.contains("react") && !list.contains("rust")),
+    "{error}"
+  );
 }
 
 #[cfg(unix)]

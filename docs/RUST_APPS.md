@@ -13,6 +13,8 @@ omapp build    # make the app in dist/
 
 `package.json` has `"type": "rust"`, `"main": "src/main.rs"` and the preload script. Without a `Cargo.toml`, the CLI makes one in `.apps/cargo` that depends on the `omapp` crate. With your own `Cargo.toml`, `main` must be a binary target of it.
 
+The `omapp` crate is not on crates.io yet. The `rust` template works only in a CLI built from the omapp source, or with `OMAPP_RUST_SDK` set to the folder of the `omapp` crate. `omapp build` makes a Rust app only for the platform and architecture of the build machine.
+
 ## Setup
 
 ```rust

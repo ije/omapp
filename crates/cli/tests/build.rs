@@ -350,6 +350,22 @@ fn rejects_invalid_options_and_missing_target_runtime() {
     .unwrap();
   assert!(!result.status.success());
   assert!(String::from_utf8_lossy(&result.stderr).contains("Cannot read"));
+  fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
+  fs::write(
+    dir.path().join("package.json"),
+    r#"{"name":"rusty","type":"rust","main":"main.rs"}"#,
+  )
+  .unwrap();
+  let result = omapp(&dir.path().join("main.rs"), &runtime)
+    .args(["--platform", platform])
+    .output()
+    .unwrap();
+  assert!(!result.status.success());
+  assert!(
+    String::from_utf8_lossy(&result.stderr).contains("A Rust app can't be built for"),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
 }
 
 #[test]
