@@ -2447,7 +2447,7 @@ impl LayoutTree<'_> {
             // A probe can lay the child out again. Its final entry must still match the retained metrics.
             if slot
               .cache
-              .get(&cache_input(slot.free, false, &full))
+              .get(&cache_input(slot.free, false, false, &full))
               .is_some()
             {
               metrics.push(used.metrics);

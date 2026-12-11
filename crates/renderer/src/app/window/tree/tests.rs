@@ -307,3 +307,35 @@ fn a_new_scale_releases_the_hooks_of_all_boxes() {
   tree.begin(2., 0);
   assert_eq!(released.get(), 1);
 }
+
+#[test]
+fn rigid_boxes_follow_their_text_and_children() {
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  let rigid = |tree: &Tree, id: usize| slot(tree, id).flow_state & super::RIGID != 0;
+  let page = |nowrap: bool, grid: bool| {
+    let row = node()
+      .id(1usize)
+      .flex()
+      .flex_row()
+      .child(node().id(2usize).child("text"));
+    let row = if nowrap { row.whitespace_nowrap() } else { row };
+    let outer = node().id(0usize).child(row);
+    if grid { outer.grid() } else { outer }.into()
+  };
+  tree.begin(1., 0);
+  tree.commit_root(page(true, false), viewport, 1.);
+  assert!(rigid(&tree, 2) && rigid(&tree, 1) && rigid(&tree, 0));
+  // A kept box takes the white space of its new parent, and the boxes around it follow.
+  tree.begin(1., 0);
+  let row = node()
+    .id(1usize)
+    .flex()
+    .flex_row()
+    .child(Child::Kept(2usize.into()));
+  tree.commit_root(node().id(0usize).child(row).into(), viewport, 1.);
+  assert!(!rigid(&tree, 2) && !rigid(&tree, 1) && !rigid(&tree, 0));
+  tree.begin(1., 0);
+  tree.commit_root(page(true, true), viewport, 1.);
+  assert!(rigid(&tree, 1) && !rigid(&tree, 0));
+}

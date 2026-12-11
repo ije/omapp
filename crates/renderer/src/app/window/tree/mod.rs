@@ -215,6 +215,8 @@ const HAS_FLOATS: u8 = 1;
 const ADJOINING: u8 = 2;
 const THROUGH: u8 = 4;
 const MAY_BE_EMPTY: u8 = 8;
+// The min-content and max-content sizes of the box are the same, so a query of one answers the other (`rigid()`).
+const RIGID: u8 = 16;
 
 type ContentSizes = (taffy::Size<Option<f32>>, [f32; 10]);
 
@@ -900,6 +902,10 @@ impl Tree {
       at = self.slots[at as usize].parent;
     }
     let mut parent = self.slots[index as usize].parent;
+    while parent != NONE && set_rigid(&mut self.slots, parent as usize) {
+      parent = self.slots[parent as usize].parent;
+    }
+    let mut parent = self.slots[index as usize].parent;
     while parent != NONE && self.slots[index as usize].free != [true; 2] {
       let [wide, tall] = self.slots[index as usize].free;
       let free = &mut self.slots[parent as usize].free;
@@ -966,6 +972,7 @@ impl Tree {
       let child = index_of(self.slots[index as usize].children[child]);
       self.inherit(child, &text, scale);
     }
+    set_rigid(&mut self.slots, index as usize);
   }
 
   fn commit_node(&mut self, node: Node, inherited: &Rc<TextStyle>, scale: f32) -> NodeId {
@@ -1236,13 +1243,15 @@ impl Tree {
     }
     let slot = &mut self.slots[index as usize];
     (slot.free, slot.reuse.below, slot.lively) = (free, below, lively);
-    let state = (slot.flow_state & THROUGH)
+    let state = (slot.flow_state & (THROUGH | RIGID))
       | (u8::from(adjoining) * ADJOINING)
       | (u8::from(floats) * HAS_FLOATS)
       | (u8::from(may_be_empty) * MAY_BE_EMPTY);
     if mem::replace(&mut slot.flow_state, state) != state {
       outer = true;
     }
+    set_rigid(&mut self.slots, index as usize);
+    let slot = &mut self.slots[index as usize];
     if relaid || outer {
       // A box that changed can be another box than a table cell now, and lays out again.
       if outer && let Some(cold) = &mut slot.cold {
@@ -1888,10 +1897,45 @@ fn table(slot: &Slot) -> bool {
   (slot.style.grid.as_deref()).is_some_and(|grid| grid.table.is_some())
 }
 
-fn cache_input(free: [bool; 2], relative: bool, input: &LayoutInput) -> LayoutInput {
+// Min-content and max-content sizes are the same: the box and the boxes in it have no lines that wrap, and none of
+// them sizes from the room it gets or places floats. Returns whether this changed.
+fn set_rigid(slots: &mut [Slot], index: usize) -> bool {
+  let slot = &slots[index];
+  let style = slot.taffy();
+  let nowrap =
+    slot.text.white_space == crate::WhiteSpace::Nowrap && slot.text.float == Pixels::ZERO;
+  let own = match slot.kind {
+    Kind::Text(_) => nowrap,
+    _ if slot.measure.is_some() => slot.style.inline_atoms && nowrap,
+    _ => true,
+  };
+  let rigid = own
+    && slot.style.display != Display::Grid
+    && style.flex_wrap == taffy::FlexWrap::NoWrap
+    && style.aspect_ratio.is_none()
+    && slot.style.sizing.is_none()
+    && slot.style.turn.is_none()
+    && slot.style.columns.is_none()
+    && slot.style.flow & Flow::FLOAT == 0
+    && slot.flow_state & HAS_FLOATS == 0
+    && (slot.children.iter()).all(|&kid| slots[usize::from(kid)].flow_state & RIGID != 0);
+  let state = &mut slots[index].flow_state;
+  let was = *state;
+  *state = (was & !RIGID) | (u8::from(rigid) * RIGID);
+  was != *state
+}
+
+// `rigid`: the box is `Slot::rigid`, and the cache may answer a min-content query with a max-content result.
+fn cache_input(free: [bool; 2], rigid: bool, relative: bool, input: &LayoutInput) -> LayoutInput {
   let mut input = *input;
   if !relative {
     input.parent_size = taffy::Size::NONE;
+  }
+  if rigid
+    && input.known_dimensions.width.is_none()
+    && input.available_space.width == taffy::AvailableSpace::MinContent
+  {
+    input.available_space.width = taffy::AvailableSpace::MaxContent;
   }
   if input.run_mode == RunMode::ComputeSize {
     match input.axis {
@@ -2792,8 +2836,12 @@ impl CacheTree for LayoutTree<'_> {
   fn cache_get(&mut self, node: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
     let slot = &mut self.slots[usize::from(node)];
     let relative = self.exact || slot.style.relative;
-    let output = (slot.cache.get(&cache_input(slot.free, relative, input)))
-      .filter(|_| !(slot.unlaid && input.run_mode == RunMode::PerformLayout));
+    let rigid =
+      slot.flow_state & RIGID != 0 && !self.exact && input.run_mode == RunMode::ComputeSize;
+    let output = (slot
+      .cache
+      .get(&cache_input(slot.free, rigid, relative, input)))
+    .filter(|_| !(slot.unlaid && input.run_mode == RunMode::PerformLayout));
     if output.is_some() {
       crate::count!(Cached);
     }
@@ -2804,10 +2852,12 @@ impl CacheTree for LayoutTree<'_> {
     self.laid(node, input);
     let slot = &mut self.slots[usize::from(node)];
     let relative = self.exact || slot.style.relative;
+    let rigid =
+      slot.flow_state & RIGID != 0 && !self.exact && input.run_mode == RunMode::ComputeSize;
     slot.uncached = false;
     slot
       .cache
-      .store(&cache_input(slot.free, relative, input), output);
+      .store(&cache_input(slot.free, rigid, relative, input), output);
   }
 
   fn cache_clear(&mut self, node: NodeId) {
