@@ -45,6 +45,7 @@ pub(super) fn bundle(
     modules: Vec::new(),
     lines: Vec::new(),
     ids: BBTreeMap::new(),
+    order: Vec::new(),
     graph,
     requests: Vec::new(),
     preload_modules: (preloads.is_some() && !production).then(Vec::new),
@@ -108,7 +109,73 @@ pub(super) fn bundle(
   builder
     .shared
     .store_graph(key, std::mem::take(&mut builder.graph));
-  let entries = result?;
+  let mut entries = result?;
+  // Cached modules keep the IDs of the build that made them, so a new import or a removed file would give other
+  // numbers than a build with no cache. A production build numbers its modules again in the order it reached them.
+  let renumbered = (production
+    && (builder.modules.len() != builder.order.len()
+      || builder.order.iter().enumerate().any(|(at, &id)| at != id)))
+  .then(|| {
+    let mut map = vec![usize::MAX; builder.modules.len()];
+    for (at, &id) in builder.order.iter().enumerate() {
+      map[id] = at;
+    }
+    let rename = |name: &mut String| {
+      if let Some(id) = namespace_id(name) {
+        *name = format!("$omappN{}", map[id]);
+      }
+    };
+    let mut modules = Vec::with_capacity(builder.order.len());
+    for &id in &builder.order {
+      let mut module = std::mem::take(&mut builder.modules[id]);
+      for list in [
+        &mut module.deps,
+        &mut module.stars,
+        &mut module.imported,
+        &mut module.required,
+        &mut module.defers,
+      ] {
+        for id in list {
+          *id = map[*id];
+        }
+      }
+      for import in &mut module.imports {
+        import.dep = map[import.dep];
+        if let Some(local) = &mut import.local {
+          rename(local);
+        }
+      }
+      for (_, export) in &mut module.exports {
+        match export {
+          Export::Local(name) => rename(name),
+          Export::Reexport(dep, _) => *dep = map[*dep],
+        }
+      }
+      module.live = std::mem::take(&mut module.live)
+        .into_iter()
+        .map(|mut name| {
+          rename(&mut name);
+          name
+        })
+        .collect();
+      modules.push(module);
+    }
+    builder.modules = modules;
+    builder.lines = vec![None; builder.order.len()];
+    for id in builder.ids.values_mut() {
+      *id = map[*id];
+    }
+    builder.dynamic = builder.dynamic.iter().map(|&id| map[id]).collect();
+    for id in entries.iter_mut().chain(
+      preloads
+        .iter_mut()
+        .flat_map(|groups| groups.iter_mut())
+        .flat_map(|(_, ids)| ids),
+    ) {
+      *id = map[*id];
+    }
+    map
+  });
   let groups = preloads.as_deref().filter(|groups| groups.len() > 1);
   let mut chunked = serde_json::Map::new();
   // The source map of each module factory, and its column in the module line.
@@ -352,6 +419,16 @@ pub(super) fn bundle(
           &source,
         ));
       }
+      if let Some(map) = &renumbered {
+        // The wrapper has no line break before the code.
+        let start = source.find('\n').map_or(0, |at| at + 1) as u32;
+        Renumber {
+          map,
+          allocator: &allocator,
+          code: start..start + module.code.len() as u32,
+        }
+        .visit_program(&mut parsed.program);
+      }
       let result = Minifier::new(minifier(module)).minify(&allocator, &mut parsed.program);
       let scoping = result.scoping.as_ref().unwrap();
       let references = scoping.root_unresolved_references();
@@ -520,6 +597,14 @@ pub(super) fn bundle(
           Path::new(&format!("module {id}")),
           &source,
         ));
+      }
+      if let Some(map) = &renumbered {
+        Renumber {
+          map,
+          allocator: &allocator,
+          code: 0..module.code.len() as u32,
+        }
+        .visit_program(&mut parsed.program);
       }
       let mut linker = Slots {
         ast: AstBuilder::new(&allocator),
@@ -906,6 +991,45 @@ fn joined(
     }
   }
   builder.into_sourcemap().to_json_string()
+}
+
+// Gives the module IDs in the code of a module, at `code` in the source, their new numbers.
+struct Renumber<'m> {
+  map: &'m [usize],
+  allocator: &'m Allocator,
+  code: std::ops::Range<u32>,
+}
+
+impl<'a> VisitMut<'a> for Renumber<'a> {
+  fn visit_identifier_reference(&mut self, ident: &mut IdentifierReference<'a>) {
+    if self.code.contains(&ident.span.start)
+      && let Some(id) = namespace_id(&ident.name)
+    {
+      ident.name = self
+        .allocator
+        .alloc_str(&format!("$omappN{}", self.map[id]))
+        .into();
+    }
+  }
+
+  fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
+    if self.code.contains(&call.span.start)
+      && match call.callee.get_inner_expression() {
+        Expression::Identifier(callee) => {
+          matches!(callee.name.as_str(), "$omappRequire" | "$omappImport")
+        }
+        Expression::StaticMemberExpression(member) => {
+          member.property.name == "defer" && member.object.is_specific_id("$omappImport")
+        }
+        _ => false,
+      }
+      && let Some(Argument::NumericLiteral(id)) = call.arguments.first_mut()
+    {
+      id.value = self.map[id.value as usize] as f64;
+      id.raw = None;
+    }
+    walk_mut::walk_call_expression(self, call);
+  }
 }
 
 struct Unplaced;

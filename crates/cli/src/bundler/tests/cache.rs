@@ -321,3 +321,49 @@ fn disk_cache_reuses_modules_of_unchanged_files_in_a_new_process() {
     fs::remove_dir_all(&folder).unwrap();
   }
 }
+
+#[test]
+fn a_warm_build_after_a_new_import_matches_a_cold_build() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::create_dir(root.join("node_modules")).unwrap();
+  fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+  for (name, code) in [
+    (
+      "first.ts",
+      "import {shared} from './shared.ts'; export const first = shared + 1;",
+    ),
+    (
+      "shared.ts",
+      "export let shared = 1; export const bump = () => shared++;",
+    ),
+    ("old.cjs", "exports.old = require('./shared.ts').shared;"),
+    ("late.ts", "export default 'LATE';"),
+    (
+      "added.ts",
+      "import {bump} from './shared.ts'; export const added = bump;",
+    ),
+    ("added.cjs", "module.exports = require('./old.cjs');"),
+  ] {
+    fs::write(root.join(name), code).unwrap();
+  }
+  let entry = root.join("app.ts");
+  fs::write(&entry, "import {first} from './first.ts'; import {old} from './old.cjs'; console.log(first, old, import('./late.ts'));").unwrap();
+  let build = || {
+    compile(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      true,
+      Some(Rc::new(Cache::persistent())),
+    )
+    .unwrap()
+  };
+  build();
+  fs::write(&entry, "import {added} from './added.ts'; import {first} from './first.ts'; import {old} from './old.cjs'; console.log(require('./added.cjs'), added, first, old, import('./late.ts'));").unwrap();
+  let warm = build();
+  fs::remove_dir_all(root.join("node_modules/.cache/omapp")).unwrap();
+  let cold = build();
+  assert_eq!(warm, cold);
+}

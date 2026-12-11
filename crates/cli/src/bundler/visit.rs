@@ -1156,6 +1156,7 @@ impl Builder {
       modules: Vec::new(),
       lines: Vec::new(),
       ids: Default::default(),
+      order: Vec::new(),
       graph: Default::default(),
       requests: Vec::new(),
       preload_modules: None,

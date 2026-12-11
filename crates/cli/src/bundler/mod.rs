@@ -33,6 +33,8 @@ struct Builder {
   modules: Vec<Module>,
   lines: Vec<Option<Rc<str>>>,
   ids: BBTreeMap<PathBuf, usize>,
+  // The IDs in the order that the build reached them. A build with no cache numbers modules in this order.
+  order: Vec<usize>,
   graph: Graph,
   requests: Vec<(PathBuf, String, bool, usize)>,
   preload_modules: Option<Vec<usize>>,
@@ -988,7 +990,9 @@ impl Builder {
       self.graph.changed = true;
       next
     });
-    self.ids.insert(key, id);
+    if self.ids.insert(key, id).is_none() {
+      self.order.push(id);
+    }
     if let Some(members) = &mut self.preload_modules {
       members.push(id);
     }
