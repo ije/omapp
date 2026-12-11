@@ -86,6 +86,10 @@ pub(crate) struct ViewState {
   // The cull flags of each style, kept across frames. It holds the styles, so their addresses stay unused.
   flags: RefCell<frame::Flags>,
   repaint: RefCell<rustc_hash::FxHashSet<usize>>,
+  // The boxes of `repaint` whose style changed only in `create::recolors`, with their last style.
+  recolors: RefCell<rustc_hash::FxHashMap<usize, Rc<crate::css::properties::Style>>>,
+  // The new colors of kept boxes, which the window takes after the build.
+  recolored: RefCell<Vec<renderer::Recolor>>,
   // The composed children lists of the last frame, kept for their memory.
   composed: RefCell<rustc_hash::FxHashMap<usize, Vec<usize>>>,
   built: RefCell<rustc_hash::FxHashSet<usize>>,
@@ -355,6 +359,8 @@ impl ViewState {
       plans: RefCell::default(),
       flags: RefCell::default(),
       repaint: RefCell::default(),
+      recolors: RefCell::default(),
+      recolored: RefCell::default(),
       composed: RefCell::default(),
       built: RefCell::default(),
       culled: RefCell::default(),

@@ -287,6 +287,43 @@ pub trait Hooks: 'static {
   fn overflows_left(&self) -> bool {
     false
   }
+  // The outer and inner hooks of a chain.
+  #[doc(hidden)]
+  fn chained(&self) -> Option<[&Rc<dyn Hooks>; 2]> {
+    None
+  }
+}
+
+// The hooks with their innermost hooks replaced, which go.
+pub(crate) fn rechain(hooks: &Rc<dyn Hooks>, inner: Rc<dyn Hooks>) -> Rc<dyn Hooks> {
+  match hooks.chained() {
+    Some([outer, old]) => Rc::new(Chain(outer.clone(), rechain(old, inner))),
+    None => {
+      hooks.release();
+      inner
+    }
+  }
+}
+
+/// New colors of a kept box whose style changed only in colors, see [`crate::Window::recolor`].
+pub type Retext = (NodeKey, Rc<[TextRun]>, Rc<dyn Hooks>);
+
+pub struct Recolor {
+  pub key: NodeKey,
+  pub background: Option<Color>,
+  pub border_color: Option<Color>,
+  pub color: Option<Color>,
+  /// The text box, which is the box or its child, its new runs, and the hooks that replace its innermost hooks.
+  pub text: Option<Retext>,
+}
+
+impl Recolor {
+  pub fn apply(&self, style: &Style) -> Style {
+    let mut style = style.clone();
+    (style.background, style.border_color) = (self.background, self.border_color);
+    style.text.color = self.color;
+    style
+  }
 }
 
 // Two hooks of one node: the outer one wraps the inner one.
@@ -333,6 +370,10 @@ impl Chain {
 }
 
 impl Hooks for Chain {
+  fn chained(&self) -> Option<[&Rc<dyn Hooks>; 2]> {
+    Some([&self.0, &self.1])
+  }
+
   fn atom_position(&self, index: usize) -> Option<Point<Pixels>> {
     self
       .0

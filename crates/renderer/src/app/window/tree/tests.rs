@@ -251,6 +251,81 @@ fn patches_keep_the_layout_caches_around_a_box_with_the_same_layout() {
   assert!(!cached(&mut tree, field(20., 0x0000ffff)), "a new width");
 }
 
+#[test]
+fn new_colors_keep_the_layout_and_replace_the_text_runs_and_hooks() {
+  use std::{cell::Cell, rc::Rc};
+  struct Counted(Rc<Cell<u32>>);
+  impl crate::Hooks for Counted {
+    fn release(&self) {
+      self.0.set(self.0.get() + 1);
+    }
+  }
+  let [outer, inner] = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+  let run = |color: u32| {
+    Rc::from([crate::TextRun {
+      len: 1,
+      color: crate::Color::hex(color),
+      ..Default::default()
+    }])
+  };
+  let mut tree = Tree::default();
+  let viewport = size(px(100.), px(100.));
+  // The text of the box is its own, and the hooks of the text are the inner ones of its chain.
+  let mut field = node()
+    .id(2usize)
+    .bg(crate::Color::hex(0xff0000ff))
+    .adopt(crate::text("a", Some(run(0x000000ff))).hooks(Counted(inner.clone())))
+    .hooks(Counted(outer.clone()));
+  field.style().text.set_color(crate::Color::hex(0x000000ff));
+  let page = node().id(0usize).child(node().id(1usize).child(field));
+  tree.begin(1., 0);
+  tree.commit_root(page.into(), viewport, 1.);
+  let parent = tree.index(1usize.into()).unwrap() as usize;
+  let state = slot(&tree, 2).state.clone().unwrap();
+  tree.begin(1., 0);
+  tree.commit_root(Child::Kept(0usize.into()), viewport, 1.);
+  let inputs = taffy::LayoutInput {
+    run_mode: taffy::RunMode::PerformLayout,
+    ..taffy::LayoutInput::HIDDEN
+  };
+  tree.slots[parent]
+    .cache
+    .store(&inputs, taffy::LayoutOutput::HIDDEN);
+  assert_eq!(tree.text_of(2usize), Some(Some("a")));
+  let green = crate::Color::hex(0x00ff00ff);
+  tree.recolor_all(
+    &mut vec![crate::Recolor {
+      key: 2usize.into(),
+      background: Some(green),
+      border_color: None,
+      color: Some(green),
+      text: Some((
+        2usize.into(),
+        run(0x00ff00ff),
+        Rc::new(Counted(inner.clone())),
+      )),
+    }],
+    1.,
+  );
+  let own = slot(&tree, 2);
+  assert_eq!(own.style.background, Some(green));
+  assert_eq!(own.text.color, green);
+  let kept = own.state.clone().unwrap();
+  let text = kept.downcast_ref::<super::TextState>().unwrap();
+  assert!(Rc::ptr_eq(&state, &kept), "the text keeps its measure");
+  assert_eq!(text.runs()[0].color, green);
+  assert_eq!(
+    [outer.get(), inner.get()],
+    [0, 1],
+    "only the hooks of the text go"
+  );
+  assert!(own.reuse.placed.is_none());
+  assert!(
+    !tree.slots[parent].cache.is_empty(),
+    "the box around keeps its layout"
+  );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn copies_match_their_paint_but_for_rounding() {

@@ -465,7 +465,16 @@ pub(super) fn detect(
         .children
         .iter()
         .all(|&kid| cx.doc.nodes[kid].tag == "#text");
-    let repainted = placing
+    // A box that takes new colors in place costs less than one in a build of the boxes around it.
+    let recolors = restyled
+      && !text_item
+      && old.is_some_and(|old| {
+        old.pseudos.is_none()
+          && pseudos.is_none()
+          && cull::differs_only(&old.style, style, crate::render::element::create::recolors)
+      })
+      && crate::render::element::create::fits(cx.doc, styles, id);
+    let repainted = (placing || recolors)
       && (restyled || text_item)
       && !resized
       && old.is_some_and(|old| {
@@ -482,6 +491,12 @@ pub(super) fn detect(
           id,
         )
         .is_ok();
+    if repainted
+      && recolors
+      && let Some(old) = old
+    {
+      cx.view.recolors.borrow_mut().insert(id, old.style.clone());
+    }
     framed |= repainted && (flags | marks) & (cull::READS_LAST_FRAME | cull::READS_AROUND) != 0;
     let mut relisted = false;
     if own && !repainted || old.is_some_and(|old| old.out != out || old.kids != kids) {

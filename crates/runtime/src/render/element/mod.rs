@@ -213,9 +213,19 @@ pub(crate) fn element(
   };
   #[cfg(not(debug_assertions))]
   let repainted = build.view.repaint.borrow_mut().remove(&id);
+  #[cfg(debug_assertions)]
+  let recolors = repainted && !build.checking;
+  #[cfg(not(debug_assertions))]
+  let recolors = repainted;
+  // The last style of a box that can take new colors in place.
+  let old = recolors
+    .then(|| build.view.recolors.borrow().get(&id).cloned())
+    .flatten();
+  #[cfg(debug_assertions)]
+  let mut recolored = None;
   let keep = 'keep: {
     if !storable
-      || repainted
+      || repainted && old.is_none()
       || build.resized && info.flags & cull::READS_VIEWPORT != 0
       || !build.settled && info.flags & cull::READS_LAST_FRAME != 0
       || !build.tree.contains(id)
@@ -306,6 +316,22 @@ pub(crate) fn element(
     if !held {
       break 'keep None;
     }
+    if let Some(old) = &old {
+      let Some(recolor) = create::recolor(build, id, record, old) else {
+        break 'keep None;
+      };
+      // A debug build builds the box and checks it against the new colors.
+      #[cfg(debug_assertions)]
+      {
+        recolored = Some((recolor, record.key, record.reads.clone()));
+        break 'keep None;
+      }
+      #[cfg(not(debug_assertions))]
+      {
+        renderer::count!(Recolors);
+        build.view.recolored.borrow_mut().push(recolor);
+      }
+    }
     record.epoch.set(build.epoch);
     record.pass.set(build.pass);
     record.containing.set([containing, container]);
@@ -380,7 +406,10 @@ pub(crate) fn element(
     && *TRACE
     && let Some(name) = build.doc.nodes[id].attrs.get("id")
   {
-    eprintln!("BUILT {name}");
+    match recolored.is_some() || oracle::RECOLORING.get() == id {
+      true => eprintln!("RECOLORED {name}"),
+      false => eprintln!("BUILT {name}"),
+    }
   }
   let reads = {
     let below = |read: &Read| usize::from(read.reader) > depth;
@@ -429,6 +458,17 @@ pub(crate) fn element(
       false => build.view.outs.borrow_mut().insert(id, patch),
     };
   }
+  #[cfg(debug_assertions)]
+  let recolored = recolored.map(|(recolor, key, old)| {
+    oracle::recolored(&child, &recolor, build.tree);
+    assert!(
+      reads.as_deref() == Some(&*old),
+      "box {id} that takes new colors reads otherwise when built again"
+    );
+    renderer::count!(Recolors);
+    build.view.recolored.borrow_mut().push(recolor);
+    key
+  });
   if !text {
     let mut kept = build.view.kept.borrow_mut();
     match reads {
@@ -457,6 +497,10 @@ pub(crate) fn element(
         kept.remove(&id);
       }
     }
+  }
+  #[cfg(debug_assertions)]
+  if let Some(key) = recolored {
+    return Child::Kept(key);
   }
   child
 }

@@ -61,6 +61,8 @@ named!(
     Elements,
     Kept,
     Creates,
+    // Kept boxes that took new colors in place.
+    Recolors,
     Reads,
     Replays,
     Spacers,

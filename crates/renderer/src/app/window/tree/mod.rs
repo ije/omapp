@@ -10,7 +10,10 @@ mod prepaint;
 
 use super::{
   PaintKey, PaintSpan, Placement, PrepaintMark,
-  node::{Child, Content, Events, MeasureFn, Measurement, Node, NodeCx, NodeKey, NodeStyle, Split},
+  node::{
+    Child, Content, Events, MeasureFn, Measurement, Node, NodeCx, NodeKey, NodeStyle, Split,
+    rechain,
+  },
   scroll::Anchor,
 };
 use crate::{
@@ -871,6 +874,85 @@ impl Tree {
 
   pub fn style_of(&self, id: impl Into<NodeKey>) -> Option<&Style> {
     Some(&self.slots[self.index(id.into())? as usize].style)
+  }
+
+  /// The text of the box, or of its only child with text: `Some(None)` when it has none, `None` when the box is not
+  /// in the tree or has more than one.
+  /// The text of a box: `None` when there is no such box, `Some(None)` when the box is not text.
+  pub fn text_of(&self, id: impl Into<NodeKey>) -> Option<Option<&str>> {
+    let slot = &self.slots[self.index(id.into())? as usize];
+    Some(matches!(slot.kind, Kind::Text(_)).then(|| {
+      (slot.state.as_ref())
+        .and_then(|state| state.downcast_ref::<TextState>())
+        .map_or("", |state| state.text())
+    }))
+  }
+
+  pub fn child_count(&self, id: impl Into<NodeKey>) -> Option<usize> {
+    Some(self.slots[self.index(id.into())? as usize].children.len())
+  }
+
+  // New colors of kept boxes. They keep their layout, but a new text can measure again.
+  pub(crate) fn recolor_all(&mut self, list: &mut Vec<crate::Recolor>, scale: f32) {
+    type Colors = [Option<[u32; 4]>; 3];
+    let mut made: FxHashMap<(*const Styled, Colors), [Rc<Styled>; 2]> = FxHashMap::default();
+    for recolor in list.drain(..) {
+      let Some(index) = self.index(recolor.key) else {
+        continue;
+      };
+      let at = index as usize;
+      let old = self.slots[at].style.clone();
+      let colors = [recolor.background, recolor.border_color, recolor.color]
+        .map(|color| color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)));
+      let styles = &mut self.styles;
+      // The entry holds the old style, so its address stays unused.
+      let [_, styled] = made.entry((Rc::as_ptr(&old), colors)).or_insert_with(|| {
+        let style = recolor.apply(&old.style);
+        let new = match style == old.style {
+          true => old.clone(),
+          false => styles.styled(style, scale),
+        };
+        [old.clone(), new]
+      });
+      let retext = styled.text != old.text;
+      self.slots[at].style = styled.clone();
+      if retext {
+        let (inherited, own) = (self.slots[at].inherited.clone(), styled.clone());
+        let text = match own.text.inherits() {
+          true => inherited,
+          false => self.refine(&inherited, &own.text),
+        };
+        self.slots[at].text = text.clone();
+        for kid in 0..self.slots[at].children.len() {
+          let kid = index_of(self.slots[at].children[kid]);
+          self.inherit(kid, &text, scale);
+        }
+      }
+      if let Some((key, runs, hooks)) = recolor.text
+        && let Some(text) = self.index(key).map(|text| text as usize)
+      {
+        let slot = &mut self.slots[text];
+        if let Some(state) = slot.state.clone()
+          && let Some(state) = state.downcast_ref::<TextState>()
+        {
+          let new = TextState::new(state.text().clone(), Some(runs), &slot.text, scale);
+          if !state.keep(&new) {
+            let (state, measure) = text_measurement(new);
+            (slot.state, slot.measure) = (Some(state), Some(measure));
+            self.dirty(text as u32, false);
+          }
+        }
+        let slot = &mut self.slots[text];
+        let hooks = match &slot.hooks {
+          Some(old) => rechain(old, hooks),
+          None => hooks,
+        };
+        slot.volatile = hooks.volatile();
+        slot.hooks = Some(hooks);
+        changed(&mut self.slots, text);
+      }
+      changed(&mut self.slots, at);
+    }
   }
 
   pub(crate) fn commit_root(

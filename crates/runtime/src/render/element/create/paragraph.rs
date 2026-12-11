@@ -40,7 +40,6 @@ pub(super) fn paragraph(
     doc,
     styles,
     top_layer,
-    view,
     flex_parent,
     ..
   } = *reader;
@@ -135,29 +134,17 @@ pub(super) fn paragraph(
   if data.greedy && hit.is_none() {
     el.text_style().set_text_wrap(renderer::TextWrap::Wrap);
   }
-  let (justify, last) = crate::style::row_aligns(style, rtl);
-  let plaintext = last.is_none()
-    && style
-      .get(Prop::TEXT_ALIGN)
-      .is_none_or(|value| value == "start")
-    && crate::style::plaintext(doc, styles, id);
-  let mut paragraph = renderer::Node::from(InlineText {
-    data: data.clone(),
-    mixed: data.mixed(build.text),
-    columned: build.columned || multicol,
-    atoms: atom_slots.clone(),
-    marks: marks.clone(),
-    view: view.clone(),
-    shaped: Default::default(),
-    prepainted: Default::default(),
-    backgrounds: Default::default(),
-    rtl,
-    plaintext,
-    justify,
-    last,
-    reversed: style.get(Prop::WRITING_MODE) == Some("vertical-lr"),
-    room: cx.margin_room(&data, id),
-  });
+  let hooks = text_hooks(
+    build,
+    id,
+    data.clone(),
+    build.columned || multicol,
+    atom_slots.clone(),
+    marks.clone(),
+    cx.margin_room(&data, id),
+  );
+  let (justify, last, plaintext) = (hooks.justify, hooks.last, hooks.plaintext);
+  let mut paragraph = renderer::Node::from(hooks);
   let alone = el.kids().is_empty()
     && placed.is_empty()
     && data.lifted.is_empty()
@@ -241,6 +228,43 @@ pub(super) fn paragraph(
     el = el.child(child);
   }
   el
+}
+
+// The hooks of the text of a box, which a box that takes new colors makes again.
+pub(super) fn text_hooks(
+  build: &Build<'_>,
+  id: usize,
+  data: Rc<crate::render::inline::InlineText>,
+  columned: bool,
+  atoms: Rc<[AtomSlot]>,
+  marks: Rc<[std::cell::Cell<crate::render::paint::text::MarkPlace>]>,
+  room: f32,
+) -> InlineText {
+  let (doc, styles) = (build.doc, build.styles);
+  let style = &styles.values[id];
+  let rtl = super::super::query::rtl(doc, styles, id);
+  let (justify, last) = crate::style::row_aligns(style, rtl);
+  InlineText {
+    mixed: data.mixed(build.text),
+    data,
+    columned,
+    atoms,
+    marks,
+    view: build.view.clone(),
+    shaped: Default::default(),
+    prepainted: Default::default(),
+    backgrounds: Default::default(),
+    rtl,
+    plaintext: last.is_none()
+      && style
+        .get(Prop::TEXT_ALIGN)
+        .is_none_or(|value| value == "start")
+      && crate::style::plaintext(doc, styles, id),
+    justify,
+    last,
+    reversed: style.get(Prop::WRITING_MODE) == Some("vertical-lr"),
+    room,
+  }
 }
 
 /// The marks of the static places in a text, and its out-of-flow boxes, which lay out beside it. `padding` is around

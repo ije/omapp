@@ -741,6 +741,104 @@ fn a_grid_of_buttons_that_fades_in_and_out_draws_like_a_fresh_page() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn kept_boxes_take_new_colors_in_place_and_draw_like_a_fresh_load() {
+  // The first ids take only new colors. The `f-` ids are kinds of boxes that build again: runs of other fonts, layers,
+  // shadows, pseudo-elements, inline boxes, table parts, scroll containers, mixed borders and outlines. The box around
+  // them builds again too.
+  let page = |theme: &str| {
+    format!(
+      r#"<body style="margin:0"><style>
+        #app {{ --fg: rgb(20, 20, 20); --bg: rgb(250, 250, 250); --line: rgb(180, 180, 180); --panel: rgb(230, 230, 230);
+          font: 14px/18px Helvetica; color: var(--fg); background: var(--bg); padding: 4px; }}
+        #app.dark {{ --fg: rgb(230, 230, 230); --bg: rgb(10, 20, 40); --line: rgb(60, 80, 120); --panel: rgb(30, 40, 70); }}
+        .box {{ width: 120px; height: 16px; background: var(--panel); border: 2px solid var(--line); }}
+        .nav {{ display: flex; gap: 4px; align-items: center; }}
+        .icon {{ width: 10px; height: 10px; background: var(--line); }}
+        .label {{ text-decoration: underline; }}
+        .grid {{ display: grid; grid-template-columns: 40px 40px; background: var(--panel); }}
+        .fade {{ opacity: 0.5; background: var(--panel); }}
+        #app.dark .vis {{ visibility: hidden; }}
+        .shadow {{ box-shadow: 0 0 4px var(--line); }}
+        .pseudo::before {{ content: "x"; color: var(--line); }}
+        .inline {{ background: var(--panel); border: 1px solid var(--line); }}
+        td {{ background: var(--panel); border: 1px solid var(--line); }}
+        .scroll {{ overflow: auto; height: 30px; background: var(--panel); }}
+        .mixed {{ border-top: 2px solid var(--line); border-bottom: 2px solid rgb(255, 0, 0); }}
+        .outline {{ outline: 1px solid var(--line); }}
+        </style><div id="app" class="{theme}">
+        <div class="box" id="box"></div>
+        <a class="nav" id="nav"><span class="icon" id="icon"></span><span class="label" id="label">Label</span></a>
+        <p id="text">Some text</p>
+        <p id="f-runs">Some <b>bold</b> text</p>
+        <div class="grid" id="grid"><div id="cell">a</div><div>b</div></div>
+        <div class="fade" id="f-fade"><div>faded</div></div>
+        <div class="vis" id="f-vis">shown</div>
+        <div class="shadow" id="f-shadow">shadow</div>
+        <div class="pseudo" id="f-pseudo">pseudo</div>
+        <p>in <span class="inline" id="f-inline">line</span> box</p>
+        <table><tr><td id="f-cell">cell</td></tr></table>
+        <div class="scroll" id="f-scroll"><div style="height: 60px">scroll</div></div>
+        <div class="mixed" id="f-mixed">mixed</div>
+        <div class="outline" id="f-outline">outline</div>
+        </div></body>"#
+    )
+  };
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+        const shot = async () => [...(await win.webContents.capturePage({{ x: 0, y: 0, width: 200, height: 420 }})).toBitmap()].join();
+        for (const [from, to] of [['light', 'dark'], ['dark', 'light']]) {{
+          await load(from + '.html');
+          await step(to, () => run(`document.getElementById('app').classList.toggle('dark')`));
+          const changed = await shot();
+          await load(to + '.html');
+          if (changed !== await shot()) fail('new colors differ from a fresh load in ' + to);
+        }}
+        console.log('SAME');
+        "#
+    ),
+    &[("light.html", &page("")), ("dark.html", &page("dark"))],
+  );
+  assert!(text.contains("SAME"), "{text}");
+  // Only debug builds name the boxes. They build the boxes that take new colors, to check them.
+  for step in ["dark", "light"]
+    .into_iter()
+    .filter(|_| cfg!(debug_assertions))
+  {
+    let (start, done) = (format!("STEP {step}"), format!("DONE {step}"));
+    let recolored: Vec<&str> = (text.lines())
+      .skip_while(|line| *line != start)
+      .take_while(|line| *line != done)
+      .filter_map(|line| line.strip_prefix("RECOLORED "))
+      .collect();
+    let built = built(&text, step);
+    for id in ["box", "nav", "icon", "label", "text", "grid", "cell"] {
+      assert!(
+        recolored.contains(&id) && !built.contains(&id),
+        "{step}: {id} takes new colors in place: {recolored:?}, built {built:?}"
+      );
+    }
+    for id in [
+      "f-runs",
+      "f-fade",
+      "f-vis",
+      "f-shadow",
+      "f-pseudo",
+      "f-cell",
+      "f-scroll",
+      "f-mixed",
+      "f-outline",
+    ] {
+      assert!(
+        !recolored.contains(&id) && built.contains(&id),
+        "{step}: {id} builds again: {recolored:?}, built {built:?}"
+      );
+    }
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn animated_boxes_in_positioned_boxes_draw_each_frame() {
   let page = r#"<style>
         body { margin: 0; }

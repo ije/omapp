@@ -4,7 +4,51 @@ use super::kept::Read;
 use super::query::passed;
 use renderer::Child;
 
-pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &renderer::Tree) {
+// A kept box that takes new colors equals the box that a build gives.
+pub(crate) fn recolored(child: &Child, recolor: &renderer::Recolor, tree: &renderer::Tree) {
+  let key = recolor.key;
+  let Child::Node(node) = child else {
+    panic!("box {key:?} that takes new colors is kept in its build");
+  };
+  let style = tree.style_of(key).map(|style| recolor.apply(style));
+  assert!(
+    node.element_id() == Some(key) && style.as_ref() == Some(node.style_ref()),
+    "box {key:?} that takes new colors has another style than a build gives: {style:?} instead of {:?}",
+    node.style_ref()
+  );
+  assert_eq!(
+    tree.child_count(key),
+    Some(node.kids().len()),
+    "box {key:?} that takes new colors has other children than a build gives"
+  );
+  let mut texts = std::iter::once(&**node)
+    .chain(node.kids().iter().filter_map(|kid| match kid {
+      Child::Node(kid) if kid.text_content().is_some() => Some(&**kid),
+      _ => None,
+    }))
+    .filter(|node| node.text_content().is_some());
+  let same = match (&recolor.text, texts.next()) {
+    (Some((key, runs, _)), Some(text)) => {
+      let (content, fresh) = text.text_content().unwrap();
+      (text.element_id() == Some(*key) || std::ptr::eq(text, &**node) && *key == recolor.key)
+        && tree.text_of(*key) == Some(Some(content))
+        && fresh.is_some_and(|fresh| **runs == *fresh)
+    }
+    (None, None) => true,
+    _ => false,
+  };
+  assert!(
+    same,
+    "box {key:?} that takes new colors has other text than a build gives"
+  );
+}
+
+pub(crate) fn same_in_place(
+  fresh: &Child,
+  placed: &[renderer::Node],
+  tree: &renderer::Tree,
+  recolored: &[renderer::Recolor],
+) {
   fn find(child: &Child, id: renderer::NodeKey) -> Option<&renderer::Node> {
     let Child::Node(node) = child else {
       return None;
@@ -14,7 +58,12 @@ pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &ren
     }
     node.kids().iter().find_map(|kid| find(kid, id))
   }
-  fn same(fresh: &renderer::Node, placed: &renderer::Node, tree: &renderer::Tree) {
+  fn same(
+    fresh: &renderer::Node,
+    placed: &renderer::Node,
+    tree: &renderer::Tree,
+    recolored: &[renderer::Recolor],
+  ) {
     let id = fresh.element_id();
     assert!(
       fresh.style_ref() == placed.style_ref(),
@@ -34,11 +83,19 @@ pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &ren
         // A build in place has no view to cull in, so it keeps the boxes that a full build makes spacers for.
         (Child::Node(fresh), _)
           if fresh.style_ref().scroll_anchor & renderer::ScrollAnchor::STANDS_IN != 0 => {}
-        (Child::Node(fresh), Child::Node(placed)) => same(fresh, placed, tree),
-        (Child::Node(fresh), Child::Kept(kept)) => assert!(
-          tree.style_of(*kept) == Some(fresh.style_ref()),
-          "box {kept:?} kept in a box built in place has another style than a full build gives"
-        ),
+        (Child::Node(fresh), Child::Node(placed)) => same(fresh, placed, tree, recolored),
+        (Child::Node(fresh), Child::Kept(kept)) => {
+          let style = tree.style_of(*kept).map(|style| {
+            match recolored.iter().rfind(|recolor| recolor.key == *kept) {
+              Some(recolor) => recolor.apply(style),
+              None => style.clone(),
+            }
+          });
+          assert!(
+            style.as_ref() == Some(fresh.style_ref()),
+            "box {kept:?} kept in a box built in place has another style than a full build gives"
+          )
+        }
         _ => {}
       }
     }
@@ -47,9 +104,14 @@ pub(crate) fn same_in_place(fresh: &Child, placed: &[renderer::Node], tree: &ren
     if let Some(id) = node.element_id()
       && let Some(fresh) = find(fresh, id)
     {
-      same(fresh, node, tree);
+      same(fresh, node, tree, recolored);
     }
   }
+}
+
+thread_local! {
+  // The box that a debug build builds to check its new colors, which traces name apart.
+  pub(crate) static RECOLORING: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
 pub(super) static TRACE: std::sync::LazyLock<bool> =

@@ -88,6 +88,15 @@ impl TextState {
     )
   }
 
+  pub(crate) fn text(&self) -> &SharedString {
+    &self.text
+  }
+
+  #[cfg(test)]
+  pub(crate) fn runs(&self) -> Rc<[TextRun]> {
+    self.runs.borrow().clone()
+  }
+
   pub(crate) fn keep(&self, new: &TextState) -> bool {
     if self.text != new.text
       || self.scale != new.scale

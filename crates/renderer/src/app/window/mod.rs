@@ -735,6 +735,7 @@ pub struct Window {
   observed: u16,
   rebuild: bool,
   patches: Vec<crate::Node>,
+  recolors: Vec<crate::Recolor>,
   // The boxes whose style moved or sized them since the last layout, which keeps the offset for scroll anchors in
   // or below them.
   unanchored: rustc_hash::FxHashSet<u64>,
@@ -837,6 +838,7 @@ impl Window {
       observed: 0,
       rebuild: false,
       patches: Vec::new(),
+      recolors: Vec::new(),
       unanchored: Default::default(),
       pointer: Point::default(),
       closed: false,
@@ -969,6 +971,11 @@ impl Window {
   // The node needs its key, or the patch is ignored.
   pub fn patch(&mut self, node: crate::Node) {
     self.patches.push(node);
+  }
+
+  // The box takes new colors after the patches, and keeps its layout.
+  pub fn recolor(&mut self, recolor: crate::Recolor) {
+    self.recolors.push(recolor);
   }
 
   pub fn redrawing(&self) -> bool {
@@ -1658,6 +1665,7 @@ impl Window {
       let mut at = crate::perf::start();
       let root = tree.commit_root(child, self.viewport_size, self.scale_factor);
       tree.patch_all(mem::take(&mut self.patches), self.scale_factor);
+      tree.recolor_all(&mut self.recolors, self.scale_factor);
       crate::perf::lap(&mut at, crate::perf::Stage::Commit);
       if !mem::take(&mut self.rebuild) {
         return root;

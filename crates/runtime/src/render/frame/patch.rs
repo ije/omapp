@@ -147,8 +147,47 @@ pub(super) fn place(
   };
   places.sort_unstable();
   let mut placed = Vec::new();
+  // Boxes that a debug build builds to check the ones that take new colors.
+  #[cfg(debug_assertions)]
+  let mut checked = Vec::new();
   for (_, id) in places {
     if !view.repaint.borrow().contains(&id) {
+      continue;
+    }
+    let old = view.recolors.borrow().get(&id).cloned();
+    let recolor = old.and_then(|old| {
+      let kept = view.kept.borrow();
+      element::create::recolor(build, id, kept.get(&id)?, &old)
+    });
+    if let Some(recolor) = recolor {
+      view.repaint.borrow_mut().remove(&id);
+      #[cfg(debug_assertions)]
+      {
+        let old = view
+          .kept
+          .borrow()
+          .get(&id)
+          .map(|record| record.reads.clone());
+        element::oracle::RECOLORING.set(id);
+        let node = element::repaint(build, id).map(|node| renderer::Child::Node(Box::new(node)));
+        element::oracle::RECOLORING.set(usize::MAX);
+        let node = node.unwrap_or_else(|| renderer::Child::Kept(recolor.key));
+        element::oracle::recolored(&node, &recolor, build.tree);
+        assert!(
+          old
+            == view
+              .kept
+              .borrow()
+              .get(&id)
+              .map(|record| record.reads.clone()),
+          "box {id} that takes new colors reads otherwise when built again"
+        );
+        if let renderer::Child::Node(node) = node {
+          checked.push(*node);
+        }
+      }
+      renderer::count!(Recolors);
+      view.recolored.borrow_mut().push(recolor);
       continue;
     }
     if let Some(node) = element::repaint(build, id) {
@@ -156,9 +195,11 @@ pub(super) fn place(
     }
   }
   view.repaint.borrow_mut().clear();
+  view.recolors.borrow_mut().clear();
   view.built.borrow_mut().clear();
+  let recolored = std::mem::take(&mut *view.recolored.borrow_mut());
   #[cfg(debug_assertions)]
-  if !placed.is_empty() {
+  if !placed.is_empty() || !checked.is_empty() {
     let records = std::mem::take(&mut *view.kept.borrow_mut());
     let (printed, mark) = (build.prints.borrow().len(), build.reads.borrow().len());
     let culls = Cell::new([0; 2]);
@@ -175,12 +216,17 @@ pub(super) fn place(
     let fresh = renderer::muted!(element(&full, 0, size, size));
     build.prints.borrow_mut().truncate(printed);
     build.reads.borrow_mut().truncate(mark);
-    element::oracle::same_in_place(&fresh, &placed, build.tree);
+    for placed in [&placed, &checked] {
+      element::oracle::same_in_place(&fresh, placed, build.tree, &recolored);
+    }
     drop(records);
   }
   #[cfg(debug_assertions)]
   view.around.borrow_mut().clear();
   for node in placed {
     window.patch(node);
+  }
+  for recolor in recolored {
+    window.recolor(recolor);
   }
 }
