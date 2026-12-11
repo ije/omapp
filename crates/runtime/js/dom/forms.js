@@ -330,6 +330,105 @@ const messages = {
   stepMismatch: 'Please enter a valid value.',
   badInput: 'Please enter a number.'
 };
+// The value of a number, date or time input as a number, with its limits, step base and step, as the standard says.
+const stepRange = node => {
+  const kind = stepKinds[node.type];
+  if (!kind) return null;
+  const [scale, fallback, origin, parse] = kind,
+    attr = node.getAttribute('step'),
+    min = parse(node.getAttribute('min') ?? ''),
+    start = parse(node.getAttribute('value') ?? '');
+  return [
+    parse(node.value),
+    min,
+    parse(node.getAttribute('max') ?? ''),
+    Number.isNaN(min) ? (Number.isNaN(start) ? origin : start) : min,
+    attr?.trim().toLowerCase() === 'any' ? NaN : (parseFloat(attr) > 0 ? parseFloat(attr) : fallback) * scale
+  ];
+};
+// A number, date or time as Chrome shows it in validation messages, with the date format of the system.
+const limitText = (type, value) => {
+  const format = options => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', ...options }).format(value),
+    day = { day: '2-digit', month: '2-digit', year: 'numeric' },
+    clock = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  if (type === 'date') return format(day);
+  if (type === 'time') return format(clock);
+  if (type === 'datetime-local') return format(day) + ', ' + format(clock);
+  if (type === 'month') {
+    value = Date.UTC(1970 + Math.floor(value / 12), ((value % 12) + 12) % 12);
+    return format({ month: 'long', year: 'numeric' });
+  }
+  if (type === 'week') {
+    const [year, week] = stepKinds.week[4](value).split('-W');
+    return `Week ${week}, ${year}`;
+  }
+  return String(+value.toPrecision(15));
+};
+const localPart = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]$/i,
+  domainPart = /^[a-z0-9.-]$/i;
+// The email messages of Chrome, for the first address that is not valid.
+const emailText = (value, multiple) => {
+  for (const part of multiple ? value.split(',').map(part => part.trim()) : [value]) {
+    if (emailPattern.test(part)) continue;
+    if (!part) return 'Please enter a non-empty email address.';
+    const at = part.indexOf('@');
+    if (at < 0) return `Please include an '@' in the email address. '${part}' is missing an '@'.`;
+    const local = part.slice(0, at),
+      domain = part.slice(at + 1);
+    if (!local) return `Please enter a part followed by '@'. '${part}' is incomplete.`;
+    if (!domain) return `Please enter a part following '@'. '${part}' is incomplete.`;
+    const bad = [...local].find(char => !localPart.test(char));
+    if (bad) return `A part followed by '@' should not contain the symbol '${bad}'.`;
+    const wrong = [...domain].find(char => !domainPart.test(char));
+    if (wrong) return `A part following '@' should not contain the symbol '${wrong}'.`;
+    if (domain[0] === '.' || domain.endsWith('.') || domain.includes('..'))
+      return `'.' is used at a wrong position in '${domain}'.`;
+    return multiple ? 'Please enter a comma-separated list of email addresses.' : 'Please enter an email address.';
+  }
+  return '';
+};
+// The validation messages of Chrome in English.
+const validationText = (node, state) => {
+  const type = node.type,
+    length = node.value?.length;
+  if (state.valueMissing)
+    return node.localName === 'select'
+      ? 'Please select an item in the list.'
+      : type === 'checkbox'
+        ? 'Please check this box if you want to proceed.'
+        : type === 'radio'
+          ? 'Please select one of these options.'
+          : type === 'file'
+            ? node.multiple
+              ? 'Please select one or more files.'
+              : 'Please select a file.'
+            : messages.valueMissing;
+  if (state.badInput) return messages.badInput;
+  if (state.typeMismatch) return type === 'email' ? emailText(node.value, node.multiple) : 'Please enter a URL.';
+  if (state.patternMismatch) return messages.patternMismatch;
+  if (state.tooLong)
+    return `Please shorten this text to ${node.maxLength} characters or less (you are currently using ${length} characters).`;
+  if (state.tooShort)
+    return `Please lengthen this text to ${node.minLength} characters or more (you are currently using ${length} characters).`;
+  const [number, min, max, base, step] = stepRange(node) ?? [],
+    dated = type !== 'number' && type !== 'range';
+  if (state.rangeUnderflow)
+    return dated
+      ? `Value must be ${limitText(type, min)} or later.`
+      : `Value must be greater than or equal to ${limitText(type, min)}.`;
+  if (state.rangeOverflow)
+    return dated
+      ? `Value must be ${limitText(type, max)} or earlier.`
+      : `Value must be less than or equal to ${limitText(type, max)}.`;
+  if (state.stepMismatch) {
+    const lower = base + Math.floor((number - base) / step) * step,
+      upper = lower + step;
+    return upper > max
+      ? `Please enter a valid value. The nearest valid value is ${limitText(type, lower)}.`
+      : `Please enter a valid value. The two nearest valid values are ${limitText(type, lower)} and ${limitText(type, upper)}.`;
+  }
+  return '';
+};
 const validity = (node, members) => {
   const flags = {
     valueMissing: false,
@@ -359,6 +458,7 @@ const validity = (node, members) => {
             node.size > 1)
       );
   else if (type === 'checkbox') flags.valueMissing = required && !node.checked;
+  else if (type === 'file') flags.valueMissing = required && !node._files?.length;
   else if (type === 'radio') {
     members ??= group(node);
     flags.valueMissing =
@@ -387,21 +487,14 @@ const validity = (node, members) => {
         flags.tooLong = length > Number(attr('maxlength'));
       if (node._edited !== undefined && attr('minlength') !== null)
         flags.tooShort = length < Number(attr('minlength'));
-      if (type === 'number' || type === 'range') {
-        const number = Number(value),
-          min = parseFloat(attr('min')),
-          max = parseFloat(attr('max')),
-          step = attr('step') === 'any' ? NaN : parseFloat(attr('step') ?? '1');
-        flags.badInput = Number.isNaN(number);
-        if (!flags.badInput) {
+      const range = stepRange(node);
+      if (range) {
+        const [number, min, max, base, step] = range;
+        flags.badInput = type === 'number' && Number.isNaN(number);
+        if (!Number.isNaN(number)) {
           flags.rangeUnderflow = number < min;
           flags.rangeOverflow = number > max;
-          flags.stepMismatch =
-            step > 0 &&
-            Math.abs(
-              Math.round((number - (Number.isNaN(min) ? 0 : min)) / step) * step -
-                (number - (Number.isNaN(min) ? 0 : min))
-            ) > 1e-7;
+          flags.stepMismatch = step > 0 && Math.abs(Math.round((number - base) / step) * step - (number - base)) > 1e-7;
         }
       }
     }
@@ -534,11 +627,7 @@ const constraints = {
   get validationMessage() {
     if (!candidate(this)) return '';
     const state = validity(this);
-    return state.customError
-      ? this._custom
-      : (Object.keys(messages)
-          .map(name => state[name] && messages[name])
-          .find(Boolean) ?? '');
+    return state.customError ? this._custom : validationText(this, state);
   },
   setCustomValidity(message) {
     this._custom = String(message);

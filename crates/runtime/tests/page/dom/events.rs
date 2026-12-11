@@ -102,6 +102,43 @@ fn event_methods_and_character_data_check_their_arguments_like_webidl() {
   assert_eq!(result, "ok");
 }
 
+// The texts come from Chrome 156 (Electron 45) in English.
+#[test]
+fn validation_messages_are_the_texts_of_chrome() {
+  checked_page(
+    "<html><body><form id=f></form></body></html>",
+    r#"
+        document.getElementById('f').innerHTML = `<input id=rtext required><input id=rcheck type=checkbox required><input id=rradio type=radio name=g required>
+          <select id=rselect required><option value="">-</option></select><input id=rfile type=file required><input id=rfiles type=file multiple required>
+          <input id=email1 type=email value="a"><input id=email2 type=email value="a@"><input id=email3 type=email value="@b"><input id=email4 type=email value="a@b@c">
+          <input id=email5 type=email value="a@-b"><input id=email6 type=email value="a b@c"><input id=emailm type=email multiple value="a@b,c"><input id=emaile type=email multiple value="a@b,">
+          <input id=dots type=email value="a@b..c"><input id=url type=url value="x"><input id=pattern pattern="[0-9]+" value="ab">
+          <input id=min type=number min=5.5 value=3><input id=max type=number max=5 value=7><input id=step type=number step=2 value=3>
+          <input id=step2 type=number step=0.5 min=0.2 value=1><input id=steponly type=number step=10 min=5 max=11 value=7>
+          <input id=tmin type=time min="10:00" value="09:00"><input id=mmin type=month min="2020-02" value="2020-01"><input id=wstep type=week step=2 min="2020-W01" value="2020-W02">
+          <input id=dmax type=date max="2020-01-02" value="2020-01-03"><input id=short minlength=5 value=abc>`;
+        const $ = id => document.getElementById(id);
+        $('short')._edited = true;
+        const expected = {
+          rtext: 'Please fill out this field.', rcheck: 'Please check this box if you want to proceed.', rradio: 'Please select one of these options.',
+          rselect: 'Please select an item in the list.', rfile: 'Please select a file.', rfiles: 'Please select one or more files.',
+          email1: "Please include an '@' in the email address. 'a' is missing an '@'.", email2: "Please enter a part following '@'. 'a@' is incomplete.",
+          email3: "Please enter a part followed by '@'. '@b' is incomplete.", email4: "A part following '@' should not contain the symbol '@'.",
+          email5: 'Please enter an email address.', email6: "A part followed by '@' should not contain the symbol ' '.",
+          emailm: "Please include an '@' in the email address. 'c' is missing an '@'.", emaile: 'Please enter a non-empty email address.',
+          dots: "'.' is used at a wrong position in 'b..c'.", url: 'Please enter a URL.', pattern: 'Please match the requested format.',
+          min: 'Value must be greater than or equal to 5.5.', max: 'Value must be less than or equal to 5.', step: '',
+          step2: 'Please enter a valid value. The two nearest valid values are 0.7 and 1.2.', steponly: 'Please enter a valid value. The nearest valid value is 5.',
+          tmin: 'Value must be 10:00 or later.', mmin: 'Value must be February 2020 or later.',
+          wstep: 'Please enter a valid value. The two nearest valid values are Week 01, 2020 and Week 03, 2020.',
+          short: 'Please lengthen this text to 5 characters or more (you are currently using 3 characters).',
+        };
+        for (const [id, text] of Object.entries(expected)) check(id + ': ' + $(id).validationMessage, () => $(id).validationMessage === text);
+        check('date', () => /^Value must be \d\d\/\d\d\/2020 or earlier\.$/.test($('dmax').validationMessage));
+        "#,
+  );
+}
+
 #[test]
 fn geometry_values_clone_like_chrome() {
   checked_page(
