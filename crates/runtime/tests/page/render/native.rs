@@ -30,10 +30,12 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         if (busy !== 400 || !busyText.includes('still false')) fail('idle while it animates: ' + busy + ' ' + busyText);
         await run("clearInterval(spin); document.body.style.background = ''");
         await check('wait for idle', 'wait', { window: win.id, until: 'idle' }, text => text === 'Done');
+        // CI runners turn on reduced motion in the system.
+        const motion = await run("matchMedia('(prefers-reduced-motion: reduce)').matches");
         await check('emulate', 'emulate', { window: win.id, width: 320, height: 200, reduced_motion: 'reduce', color_scheme: 'dark' }, text => text === 'Window ' + win.id + ' viewport: 320x200 Media features set for all windows.');
         await check('emulated media', 'wait', { window: win.id, expression: "matchMedia('(prefers-reduced-motion: reduce)').matches && matchMedia('(prefers-color-scheme: dark)').matches && getComputedStyle(document.body).color === 'rgb(0, 0, 255)'" }, text => text === 'Done');
         await check('system media', 'emulate', { reduced_motion: 'system', color_scheme: 'system' }, () => true);
-        await check('system motion', 'wait', { window: win.id, expression: "!matchMedia('(prefers-reduced-motion: reduce)').matches" }, text => text === 'Done');
+        await check('system motion', 'wait', { window: win.id, expression: "matchMedia('(prefers-reduced-motion: reduce)').matches === " + motion }, text => text === 'Done');
         await run("console.log('first')");
         const first = await check('console', 'console', {}, text => /^\d+ \[log\] .*first$/m.test(text));
         const number = parseInt(first.trim().split('\n').at(-1));
@@ -179,7 +181,8 @@ fn devtools_profile_writes_call_trees() {
     page["samples"].as_array().unwrap(),
   );
   assert_eq!(samples.len(), page["timeDeltas"].as_array().unwrap().len());
-  assert!(samples.len() > 50, "{}", samples.len());
+  // A CI runner takes about one sample in 8 ms.
+  assert!(samples.len() > 10, "{}", samples.len());
   // Microseconds: the page spun for 200 ms.
   let time: i64 = page["timeDeltas"]
     .as_array()
@@ -635,6 +638,8 @@ fn keys_focus_and_fragments_scroll_like_chrome() {
   run_hidden(
     &format!(
       r#"{INPUT}
+        // The height of the title bar changes with the macOS version, and a page step with the view.
+        win.setContentSize(400, 268);
         await load('scroll.html');
         await expect('autofocus', "document.activeElement.id", 'auto');
         await input({{ action: 'click', x: 200, y: 120 }});
