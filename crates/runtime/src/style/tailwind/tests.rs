@@ -642,6 +642,79 @@ fn child_and_descendant_variants_go_without_a_full_pass() {
   );
 }
 
+// Run with `--release --ignored --nocapture`: the time of a pass that compiles a new class, against a pass that
+// takes a class that is compiled already.
+#[test]
+#[ignore]
+fn bench_first_compile_of_a_class() {
+  let others: String = (0..300)
+    .map(|i| format!("<i class='p-{}'></i>", i % 12))
+    .collect();
+  let mut doc = Document::parse(&format!(
+    "<html><style>@import 'tailwindcss';</style><body>{others}<p></p></body></html>"
+  ));
+  let p = id(&doc, "p");
+  let (mut cache, mut sheets, mut last) = (StyleCache::default(), HashMap::new(), None);
+  let mut pass = |doc: &Document| {
+    let context = super::super::StyleContext {
+      previous: last.take(),
+      ..Default::default()
+    };
+    let at = std::time::Instant::now();
+    let styles = compute_styles(
+      doc,
+      800.,
+      600.,
+      None,
+      &mut sheets,
+      &mut cache,
+      Some(&context),
+    );
+    cache.finish();
+    last = Some(Rc::new(styles));
+    at.elapsed().as_secs_f64() * 1e6
+  };
+  pass(&doc);
+  let (mut new, mut known) = (0., 0.);
+  for i in 0..1000 {
+    for (class, total) in [
+      (format!("w-[{}px]", 1000 + i), &mut new),
+      ("w-4".into(), &mut known),
+    ] {
+      doc.nodes[p].attrs.set("class", &class);
+      *total += pass(&doc);
+    }
+  }
+  println!(
+    "one new class {:.1} us, one known class {:.1} us",
+    new / 1000.,
+    known / 1000.
+  );
+  // 200 new classes in one pass, against 200 known ones.
+  let nodes: Vec<usize> = (0..doc.nodes.len())
+    .filter(|&id| doc.nodes[id].tag == "i")
+    .take(200)
+    .collect();
+  let (mut new, mut known) = (0., 0.);
+  for round in 0..20 {
+    for (at, &node) in nodes.iter().enumerate() {
+      doc.nodes[node]
+        .attrs
+        .set("class", &format!("h-[{}px]", 5000 + round * 200 + at));
+    }
+    new += pass(&doc);
+    for &node in &nodes {
+      doc.nodes[node].attrs.set("class", "h-4");
+    }
+    known += pass(&doc);
+  }
+  println!(
+    "200 new classes {:.1} us, 200 known classes {:.1} us",
+    new / 20.,
+    known / 20.
+  );
+}
+
 #[test]
 #[cfg(debug_assertions)]
 fn classes_that_no_node_holds_go_without_a_full_pass() {
