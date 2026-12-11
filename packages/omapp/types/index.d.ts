@@ -124,7 +124,6 @@ export interface App extends EventEmitter<AppEvents> {
   setAppUserModelId(id: string): void
   setDesktopName(desktopName: string): void
   readonly runningUnderARM64Translation: boolean
-  readonly runningUnderRosettaTranslation: boolean
   readonly isPackaged: boolean
   readonly platform: NodeJS.Platform
   readonly hasWindows: boolean
@@ -1073,16 +1072,9 @@ export interface Session extends EventEmitter<{
   downloadURL(url: string, options?: { headers?: Record<string, string> }): void
   /** Logs a warning the first time it gets a value: the TLS settings stay. */
   setSSLConfig(config: object): void
-  /** Rejects: extensions are not supported. */
-  loadExtension(path: string, options?: object): Promise<never>
+  /** `loadExtension()` rejects: extensions are not supported. */
   readonly extensions: EventEmitter & { loadExtension(path: string, options?: object): Promise<never>; getExtension(extensionId: string): null; getAllExtensions(): []; removeExtension(extensionId: string): void }
-  getExtension(extensionId: string): null
-  getAllExtensions(): []
-  removeExtension(extensionId: string): void
-  getPreloads(): []
   getPreloadScripts(): []
-  /** Throws for a preload: use `webPreferences.preload` or a `<script type="preload">`. */
-  setPreloads(preloads: string[]): void
   /** Throws: use `webPreferences.preload` or a `<script type="preload">`. */
   registerPreloadScript(script: object): string
   unregisterPreloadScript(id: string): void
@@ -1278,7 +1270,6 @@ export declare class NativeImage {
   toPNG(): Buffer
   toJPEG(quality: number): Buffer
   toBitmap(): Buffer
-  getBitmap(): Buffer
   toDataURL(): string
   resize(options: { width?: number; height?: number; quality?: 'good' | 'better' | 'best' }): NativeImage
   crop(rect: Rectangle): NativeImage
@@ -1732,7 +1723,6 @@ export declare const systemPreferences: {
   getAnimationSettings(): { shouldRenderRichAnimation: boolean; scrollAnimationsEnabledBySystem: boolean; prefersReducedMotion: boolean }
   canPromptTouchID(): boolean
   promptTouchID(reason: string): Promise<void>
-  readonly accessibilityDisplayShouldReduceTransparency: boolean
   /** User info that isn't JSON, like dates and data, arrives as an empty object. */
   subscribeNotification(event: string | null, callback: (event: string, userInfo: Record<string, unknown>, object: string) => void): number
   unsubscribeNotification(id: number): void

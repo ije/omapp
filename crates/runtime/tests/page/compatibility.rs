@@ -2266,7 +2266,7 @@ fn node_process_env_constants_and_worker_exit() {
         delete process.env.OMAPP_COERCE;assert.ok(!('OMAPP_COERCE' in process.env));
         assert.throws(()=>Object.defineProperty(process.env,'OMAPP_GETTER',{get(){}}),{code:'ERR_INVALID_OBJECT_DEFINE_PROPERTY'});
         const require=module.createRequire();
-        assert.strictEqual(typeof require('constants').O_RDONLY,'number');assert.strictEqual(require('sys'),util);
+        assert.strictEqual(typeof require('constants').O_RDONLY,'number');
         const prepare=Error.prepareStackTrace,holder={};Error.prepareStackTrace=(_,stack)=>stack;(function named(){Error.captureStackTrace(holder);})();Error.prepareStackTrace=prepare;
         assert.ok(holder.stack[0].getFunctionName()==='named'&&typeof holder.stack[0].getFileName()==='string'&&holder.stack[0].getLineNumber()>0&&holder.stack[0].isNative()===false);
         const worker=new worker_threads.Worker(`const{parentPort}=require('node:worker_threads');process.on('exit',code=>parentPort.postMessage('exit '+code));process.exit(7);parentPort.postMessage('after');`,{eval:true});

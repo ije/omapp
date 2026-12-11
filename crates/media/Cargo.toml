@@ -8,9 +8,12 @@ license.workspace = true
 # The file name of the shared library: libOmaMedia.dylib, libOmaMedia.so or OmaMedia.dll.
 name = "OmaMedia"
 crate-type = ["cdylib", "rlib"]
+# Only the cdylib links FFmpeg, so a test executable has no FFmpeg to call.
+test = false
+doctest = false
 
 [dependencies]
-cpal.workspace = true
+omapp-abi = { path = "../abi" }
 
 [build-dependencies]
 cc.workspace = true

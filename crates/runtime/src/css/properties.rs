@@ -53,7 +53,6 @@ props! {
     MACOS_GLASS "-macos-glass" "none|regular|clear",
     MACOS_GLASS_INTERACTIVE "-macos-glass-interactive" "false|true",
     MACOS_GLASS_TINT_COLOR "-macos-glass-tint-color" "<color>",
-    MOZ_OSX_FONT_SMOOTHING "-moz-osx-font-smoothing" inherited "auto|grayscale",
     TERMINAL_BLACK "-terminal-black" inherited "auto|<color>",
     TERMINAL_BLUE "-terminal-blue" inherited "auto|<color>",
     TERMINAL_BRIGHT_BLACK "-terminal-bright-black" inherited "auto|<color>",

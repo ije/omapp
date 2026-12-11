@@ -1558,8 +1558,8 @@ fn protocol_callbacks_sessions_notifications_and_menus_follow_electron() {
     result.push(notification.id, notification.body, notification.subtitle, notification.hasReply, (await Notification.getHistory()).length);
     const item = new MenuItem({ role: 'copy' }), menu = Menu.buildFromTemplate([{ label: 'First' }, item]);
     result.push(menu.getItemCount(), menu.getIndexOfCommandId(item.commandId), item.getDefaultRoleAccelerator(), item.userAccelerator);
-    let preload; try { s.setPreloads(['/preload.js']); } catch (error) { preload = error.message; }
-    result.push(preload, s.getPreloads().length, s.spellCheckerEnabled, s.addWordToSpellCheckerDictionary('word'), await s.loadExtension('/x').catch(error => error.message));
+    let preload; try { s.registerPreloadScript({ type: 'frame', filePath: '/preload.js' }); } catch (error) { preload = error.message; }
+    result.push(preload, s.getPreloadScripts().length, s.spellCheckerEnabled, s.addWordToSpellCheckerDictionary('word'), await s.extensions.loadExtension('/x').catch(error => error.message));
     globalThis.result = JSON.stringify(result);
   }).catch(error => globalThis.result = String(error))"#;
   let desktop = app(code, &[], std::path::PathBuf::new());

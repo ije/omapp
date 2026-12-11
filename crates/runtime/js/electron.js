@@ -10,7 +10,6 @@ globalThis.__omappElectron = (call, EventEmitter, ready) => {
     toJPEG(quality = 90) { return this.isEmpty() ? Buffer.alloc(0) : bytes(image({ op: 'jpeg', quality }, this.#png)); }
     // The image keeps its pixels after the first read, as they don't change.
     toBitmap() { return this.isEmpty() ? Buffer.alloc(0) : Buffer.from(this.#bitmap ??= bytes(image({ op: 'bitmap' }, this.#png))); }
-    getBitmap() { return this.toBitmap(); }
     toDataURL() { return 'data:image/png;base64,' + this.toPNG().toString('base64'); }
     resize({ width, height } = {}) {
       if (this.isEmpty() || (width === undefined && height === undefined)) return this;

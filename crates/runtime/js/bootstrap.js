@@ -1427,7 +1427,6 @@
     setDesktopName() {},
     getAppMetrics: () => [{ pid: info.pid, type: 'Browser', creationTime: 0, cpu: { percentCPUUsage: 0, cumulativeCPUUsage: 0, idleWakeupsPerSecond: 0 }, memory: { workingSetSize: process.memoryUsage.rss() >> 10, peakWorkingSetSize: 0 } }],
     runningUnderARM64Translation: false,
-    runningUnderRosettaTranslation: false,
     isPackaged: info.isPackaged, platform: info.platform,
     setAppPath: path => { info.appPath = String(path); },
     setVersion: version => { info.appVersion = String(version); },
@@ -1710,7 +1709,7 @@
   lazy(modules, 'ffi', ffi);
   lazy(modules, 'constants', once(() => Object.assign({}, os.constants.errno, os.constants.priority, os.constants.signals, fs.constants, crypto().constants)));
   const builtins = Object.defineProperties({}, Object.getOwnPropertyDescriptors(modules));
-  Object.assign(builtins, { module: null, sys: node.util, 'fs/promises': fs.promises });
+  Object.assign(builtins, { module: null, 'fs/promises': fs.promises });
   lazy(builtins, 'stream/promises', () => stream().promises);
   lazy(builtins, 'stream/consumers', () => stream().consumers);
   Object.assign(builtins, { 'stream/web': { ReadableStream, WritableStream, TransformStream, ByteLengthQueuingStrategy, CountQueuingStrategy, TextEncoderStream, TextDecoderStream, CompressionStream, DecompressionStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamBYOBRequest, ReadableStreamDefaultController, ReadableByteStreamController, WritableStreamDefaultWriter, WritableStreamDefaultController, TransformStreamDefaultController }, 'timers/promises': timerModule.promises, 'util/types': node.util.types, 'path/posix': path.posix, 'path/win32': path.win32, 'assert/strict': node.assert.strict });

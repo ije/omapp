@@ -19,7 +19,7 @@ fn main() {
   };
   if !lib.join(name).is_file() {
     println!(
-      "cargo:warning=FFmpeg is missing, so video and audio will not play. Run bash scripts/build-ffmpeg.sh"
+      "cargo:warning=FFmpeg is missing, so the media feature will not work. Run bash scripts/build-ffmpeg.sh"
     );
     return;
   }

@@ -14,7 +14,7 @@
 | [crates/renderer](../crates/renderer) | Native windows, input, retained box trees, layout, text, atlases, and GPU backends |
 | [crates/webview](../crates/webview) | System web views and their native bridge |
 | [crates/webgpu](../crates/webgpu) | The optional WebGPU API through wgpu |
-| [crates/media](../crates/media) | The audio and video player through FFmpeg and cpal |
+| [crates/media](../crates/media) | The optional FFmpeg decoder for video and audio |
 | [crates/terminal](../crates/terminal) | The optional terminal for `<terminal>`: libghostty-vt and the PTY of the program |
 | [crates/devtools](../crates/devtools) | The devtools panel page, the devtools server, and the FPS HUD |
 | [crates/abi](../crates/abi) | The C ABI types and version constants that the runtime and the native plugins share |
@@ -318,8 +318,8 @@ On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass
 - Canvas, video, WebGPU and animated image frames are streams: the atlas writes each frame into the tile of an old frame of the same source, and uploads only the area that changed since that frame.
 - A canvas with `content="drawable"` paints each child with the `drawable` attribute into a layer of its own. The renderer reads back the layers that changed, and the page gets a `paint` event.
 - [WebGPU](../crates/runtime/src/render/media/gpu.rs) uses `omapp-webgpu`, an optional shared library on macOS and Windows. Linux links it into the runtime. Canvas frames reach the page renderer through CPU readback.
-- [Media](../crates/runtime/src/render/media/player.rs) uses the optional `omapp-media` shared library, with FFmpeg for decode and cpal for audio output. FFmpeg decodes video in hardware where it can.
-- The runtime also compiles the source of `omapp-media` into itself without FFmpeg. This player plays WAV files in `<audio>` when the `media` feature is off.
+- [Media](../crates/runtime/src/render/media/player/mod.rs) has the player, the WAV decoder, and the audio output through cpal. Web Audio and `<audio>` with WAV files need nothing else.
+- The `media` feature loads `omapp-media`, an optional shared library that only decodes with FFmpeg, in hardware where it can. Its C ABI is in [crates/abi](../crates/abi/src/media.rs).
 
 ## Terminal
 

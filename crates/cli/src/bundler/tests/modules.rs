@@ -470,7 +470,7 @@ fn commonjs_require_runtime_semantics() {
             const name = 'pa' + 'th';
             result.push(typeof require(name).join, typeof require('events'), require('events') === require('events').EventEmitter, typeof require('assert'), require('fs') === require('node:fs'));
             Object.defineProperty(require('fs'), Symbol.for('patched'), { value: 1 });
-            result.push(require('node:fs')[Symbol.for('patched')], typeof require('constants').O_RDONLY, require('sys') === require('util'));
+            result.push(require('node:fs')[Symbol.for('patched')], typeof require('constants').O_RDONLY);
             for (let i = 0; i < 2; i++) try { require('./bad.js'); } catch (error) { result.push(error.message + globalThis.runs); }
             result.push(__filename.endsWith('main.js'), __dirname === require('path').dirname(__filename), module.filename === __filename, module.id === __filename, require.main, typeof module.require);
             result.push(require.resolve('./bad.js') === require('path').join(__dirname, 'bad.js'), require.resolve('fs'), require.cache[__filename] === module);
@@ -493,7 +493,7 @@ fn commonjs_require_runtime_semantics() {
     engine.load_bundle(&files, "app.js").unwrap();
     assert_eq!(
       engine.eval("result", "test").unwrap(),
-      "MODULE_NOT_FOUND,MODULE_NOT_FOUND,function,function,true,function,true,1,number,true,bad1,bad2,true,true,true,true,,function,true,fs,true,MODULE_NOT_FOUND",
+      "MODULE_NOT_FOUND,MODULE_NOT_FOUND,function,function,true,function,true,1,number,bad1,bad2,true,true,true,true,,function,true,fs,true,MODULE_NOT_FOUND",
       "production={production}"
     );
   }

@@ -726,7 +726,6 @@ pub(crate) fn splits(style: &Rc<Style>, parent: &Rc<Style>) -> bool {
             | Prop::FONT_OPTICAL_SIZING
             | Prop::FONT_VARIATION_SETTINGS
             | Prop::WEBKIT_FONT_SMOOTHING
-            | Prop::MOZ_OSX_FONT_SMOOTHING
             | Prop::OUTLINE_COLOR
             | Prop::OUTLINE_STYLE
             | Prop::OUTLINE_WIDTH
