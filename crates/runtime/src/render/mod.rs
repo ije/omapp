@@ -52,8 +52,8 @@ pub(crate) struct ViewState {
   pub(crate) frames: RefCell<HashMap<usize, Frame>>,
   controls: RefCell<native::Controls>,
   ids: RefCell<(u64, Rc<effects::Ids>)>,
-  svgs: RefCell<HashMap<usize, element::svg::Svg>>,
-  fields: RefCell<HashMap<usize, field::Caret>>,
+  svgs: RefCell<rustc_hash::FxHashMap<usize, element::svg::Svg>>,
+  fields: RefCell<rustc_hash::FxHashMap<usize, field::Caret>>,
   decoding: RefCell<HashMap<String, (usize, background::Decoding)>>,
   // The animations of image files, which `bitmaps` holds the frames of.
   animations: RefCell<HashMap<String, Rc<raster::image::Animation>>>,
