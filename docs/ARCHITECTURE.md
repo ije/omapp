@@ -251,6 +251,11 @@ Each stage does work only for what changed. Debug builds compare each incrementa
 - A font load builds only the boxes whose style names a family with a new face.
 - Only a new pixel ratio or text direction builds the whole page.
 
+**Layout**
+
+- Each box keeps its last layout and its sizes for other inputs. A box whose content can't wrap has one min-content and max-content size, so one cache entry answers both.
+- A subgrid gives its contributions to each axis of its parent once in a layout. The other sizing passes of the parent use them again.
+
 **Prepaint and paint**
 
 - Paint skips a box whose reach is outside the window. A filter, a composited transform, or a 3D context makes the reach unknown, so such a box always paints.
