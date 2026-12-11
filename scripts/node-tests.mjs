@@ -26,7 +26,10 @@ const MODULES = {
   string_decoder: /^test-string-decoder/,
   zlib: /^test-zlib/,
   fs: /^test-fs-/,
-  timers: /^test-timers/
+  timers: /^test-timers/,
+  http: /^test-http[-.]/,
+  // No crypto: test/common skips each crypto test when process.versions.openssl is missing, and omapp has no OpenSSL.
+  net: /^test-net[-.]/
 }
 const RULES = [
   ['internals', /--expose[-_]internals|internalBinding|process\.binding\(|require\('internal\//],
