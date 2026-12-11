@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::{
   cell::Cell,
   collections::{BTreeSet, HashMap},
+  path::PathBuf,
   rc::{Rc, Weak},
   sync::{
     Arc,
@@ -32,22 +33,49 @@ struct State {
   name: String,
 }
 
-type Listener = Rc<dyn Fn(&WindowEvent)>;
+type Callback<E> = Rc<dyn Fn(&E)>;
+type Listener = Callback<WindowEvent>;
+type Click = Rc<dyn Fn()>;
+type Clicks = HashMap<u64, Click>;
+type MessageListener = Rc<dyn Fn(u64, Vec<Value>)>;
 
 // The Rust callbacks that main calls.
 #[derive(Default)]
 pub(crate) struct Hooks {
   menu: Option<Value>,
   ready: bool,
-  clicks: HashMap<u64, Rc<dyn Fn()>>,
+  // Native calls that wait for the native app on macOS.
+  waiting: Vec<(&'static str, Value)>,
+  // The menu clicks of each owner: 0 for the application menu, else a tray ID.
+  clicks: HashMap<u64, Clicks>,
   listeners: HashMap<u64, Listener>,
   // The last frame and focus of each window.
   seen: HashMap<u64, ([f32; 4], bool)>,
+  messages: HashMap<String, MessageListener>,
+  // The parent of each child window.
+  parents: HashMap<u64, u64>,
+  trays: HashMap<u64, Callback<TrayEvent>>,
+  shortcuts: HashMap<String, (u64, Click)>,
+  notifications: HashMap<String, Callback<NotificationEvent>>,
+}
+
+impl Hooks {
+  pub(crate) fn message_listener(&self, channel: &str) -> Option<MessageListener> {
+    self.messages.get(channel).cloned()
+  }
+
+  fn idle(&self) -> bool {
+    self.clicks.values().all(HashMap::is_empty)
+      && self.trays.is_empty()
+      && self.shortcuts.is_empty()
+      && self.notifications.is_empty()
+  }
 }
 
 impl App {
   /// Answers `ipcRenderer.invoke(channel, ...args)` of preload scripts. The handler gets the window ID and the
-  /// arguments, and its value or error settles the promise of the page.
+  /// arguments, and its value or error settles the promise of the page. It also answers
+  /// `ipcRenderer.sendSync(channel, ...args)`, which waits for the value or throws the error.
   ///
   /// Handlers run on a pool of threads. The pool adds a thread when all threads are busy, up to 64, so a handler
   /// that blocks does not stop the others. A thread that has no job for 10 seconds exits. A handler that never
@@ -60,6 +88,15 @@ impl App {
     handler: impl Fn(u64, Vec<Value>) -> Result<Value> + Send + Sync + 'static,
   ) -> Result<()> {
     self.main()?.handle(channel, Arc::new(handler))
+  }
+
+  /// Listens to `ipcRenderer.send(channel, ...args)` of preload scripts. The listener runs on the main thread and
+  /// gets the window ID and the arguments. It replaces the listener of an earlier call.
+  pub fn on(&self, channel: &str, listener: impl Fn(u64, Vec<Value>) + 'static) -> Result<()> {
+    let main = self.main()?;
+    let mut hooks = main.rust.borrow_mut();
+    hooks.messages.insert(channel.to_owned(), Rc::new(listener));
+    Ok(())
   }
 
   /// A handle that other threads can use to send events to pages and to quit.
@@ -76,7 +113,7 @@ impl App {
     label_roles(&mut template, &self.0.name);
     let main = self.main()?;
     let mut hooks = main.rust.borrow_mut();
-    hooks.clicks = menu.clicks.into_iter().collect();
+    hooks.clicks.insert(0, menu.clicks.into_iter().collect());
     hooks.menu = Some(template.clone());
     if hooks.ready {
       drop(hooks);
@@ -92,6 +129,18 @@ impl App {
 
   fn main(&self) -> Result<Rc<Main>> {
     self.0.main.upgrade().context("App has exited")
+  }
+
+  // A native call on macOS waits for the native app, and then gives no value.
+  fn native(&self, operation: &'static str, arguments: Value) -> Result<Value> {
+    let main = self.main()?;
+    let mut hooks = main.rust.borrow_mut();
+    if cfg!(target_os = "macos") && !hooks.ready {
+      hooks.waiting.push((operation, arguments));
+      return Ok(Value::Null);
+    }
+    drop(hooks);
+    native(operation, arguments)
   }
 }
 
@@ -170,6 +219,12 @@ pub struct WindowOptions {
   pub always_on_top: bool,
   /// Show the window when it opens. Default: `true`. Call [`BrowserWindow::show`] to show it later.
   pub show: bool,
+  /// The [`BrowserWindow::id`] of the parent window. A child window stays above its parent and closes with it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub parent: Option<u64>,
+  /// With a `parent`, the window is a sheet of the parent on macOS. Windows and Linux show it as a child window.
+  /// Default: `false`.
+  pub modal: bool,
 }
 
 impl Default for WindowOptions {
@@ -190,6 +245,8 @@ impl Default for WindowOptions {
       transparent: false,
       always_on_top: false,
       show: true,
+      parent: None,
+      modal: false,
     }
   }
 }
@@ -206,6 +263,10 @@ impl BrowserWindow {
   /// ready.
   pub fn new(app: &App, options: WindowOptions) -> Result<Self> {
     let id = app.0.next_id.get();
+    if let Some(parent) = options.parent {
+      ensure!(parent < id, "Unknown parent window {parent}");
+      app.main()?.rust.borrow_mut().parents.insert(id, parent);
+    }
     app.0.next_id.set(id + 1);
     app
       .0
@@ -382,7 +443,8 @@ impl CloseRequest {
   }
 }
 
-static NEXT_CLICK: AtomicU64 = AtomicU64::new(1);
+// The IDs of menu items, trays, shortcuts and notifications.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// An application menu or a submenu, made with calls in a chain.
 ///
@@ -407,7 +469,7 @@ impl Menu {
   /// Adds an item that calls `click` on the main thread. `accelerator` is a shortcut like `"CmdOrCtrl+O"`, or
   /// `""` for none.
   pub fn item(mut self, label: &str, accelerator: &str, click: impl Fn() + 'static) -> Self {
-    let id = NEXT_CLICK.fetch_add(1, Ordering::Relaxed);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let mut item = json!({"label": label, "type": "normal", "click": id});
     if !accelerator.is_empty() {
       item["accelerator"] = accelerator.into();
@@ -626,42 +688,364 @@ pub mod shell {
   }
 }
 
-// Sets the stored menu when the native app is ready.
-pub(crate) fn init_menu(main: &Main) {
-  let menu = {
+/// An icon in the menu bar of macOS. Windows and Linux have no support yet, and [`Tray::new`] returns an error
+/// there. The icon stays when this value drops: call [`Tray::destroy`] to remove it.
+#[derive(Clone)]
+pub struct Tray {
+  app: App,
+  id: u64,
+}
+
+impl Tray {
+  /// Adds an icon from the bytes of an image file, like `include_bytes!("icon.png")`. The icon gets the height of
+  /// the menu bar. A `template` image has black and clear pixels, and macOS colors it for the light or dark menu
+  /// bar.
+  pub fn new(app: &App, image: &[u8], template: bool) -> Result<Self> {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    app.native(
+      "tray.create",
+      json!({"id": id, "image": data_url(image, template)}),
+    )?;
+    Ok(Self {
+      app: app.clone(),
+      id,
+    })
+  }
+
+  fn call(&self, operation: &'static str, mut arguments: Value) -> Result<Value> {
+    arguments["id"] = self.id.into();
+    self.app.native(operation, arguments)
+  }
+
+  /// Sets the image of the icon, as [`Tray::new`] takes it.
+  pub fn set_image(&self, image: &[u8], template: bool) -> Result<()> {
+    self.call("tray.image", json!({"image": data_url(image, template)}))?;
+    Ok(())
+  }
+
+  /// Sets the text that shows when the pointer stays on the icon.
+  pub fn set_tool_tip(&self, text: &str) -> Result<()> {
+    self.call("tray.toolTip", json!({ "text": text }))?;
+    Ok(())
+  }
+
+  /// Sets the text next to the icon.
+  pub fn set_title(&self, title: &str) -> Result<()> {
+    self.call("tray.title", json!({ "text": title }))?;
+    Ok(())
+  }
+
+  /// Sets the menu that opens when the user clicks the icon, or removes it with `None`.
+  pub fn set_context_menu(&self, menu: Option<Menu>) -> Result<()> {
+    let (mut template, clicks) = match menu {
+      Some(menu) => (Value::Array(menu.items), menu.clicks.into_iter().collect()),
+      None => (Value::Null, HashMap::new()),
+    };
+    label_roles(&mut template, &self.app.0.name);
+    self.call("tray.menu", json!({ "template": template }))?;
+    self
+      .app
+      .main()?
+      .rust
+      .borrow_mut()
+      .clicks
+      .insert(self.id, clicks);
+    Ok(())
+  }
+
+  /// The position and size of the icon on the screen, to show a window next to it.
+  pub fn bounds(&self) -> Result<Rectangle> {
+    let bounds = self.call("tray.bounds", json!({}))?;
+    let number = |name: &str| bounds[name].as_f64().context("The tray is not ready");
+    Ok(Rectangle {
+      x: number("x")?.round() as i32,
+      y: number("y")?.round() as i32,
+      width: number("width")?.round() as u32,
+      height: number("height")?.round() as u32,
+    })
+  }
+
+  /// Calls `listener` with the events of the icon. It replaces the listener of an earlier call.
+  pub fn on_event(&self, listener: impl Fn(&TrayEvent) + 'static) -> Result<()> {
+    let main = self.app.main()?;
+    main
+      .rust
+      .borrow_mut()
+      .trays
+      .insert(self.id, Rc::new(listener));
+    Ok(())
+  }
+
+  /// Removes the icon.
+  pub fn destroy(&self) -> Result<()> {
+    self.call("tray.destroy", json!({}))?;
+    let main = self.app.main()?;
     let mut hooks = main.rust.borrow_mut();
-    hooks.ready = true;
-    hooks.menu.clone()
-  };
-  if let Some(menu) = menu
-    && let Err(error) = native("menu.set", menu)
-  {
-    eprintln!("omapp: {error:#}");
+    hooks.trays.remove(&self.id);
+    hooks.clicks.remove(&self.id);
+    Ok(())
   }
 }
 
-// Runs the menu items that the user chose.
+fn data_url(image: &[u8], template: bool) -> String {
+  use base64::Engine;
+  let kind = if template { "template;" } else { "" };
+  let data = base64::engine::general_purpose::STANDARD.encode(image);
+  format!("data:image/png;{kind}base64,{data}")
+}
+
+/// A rectangle on the screen, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rectangle {
+  /// The left edge.
+  pub x: i32,
+  /// The top edge.
+  pub y: i32,
+  /// The width.
+  pub width: u32,
+  /// The height.
+  pub height: u32,
+}
+
+/// An event of a [`Tray`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum TrayEvent {
+  /// The user clicked the icon. A click that opens the context menu also comes here.
+  Click,
+  /// The user clicked the icon two times.
+  DoubleClick,
+  /// The user clicked the icon with the right button.
+  RightClick,
+  /// The pointer went onto the icon.
+  MouseEnter,
+  /// The pointer left the icon.
+  MouseLeave,
+  /// The user dropped files on the icon.
+  DropFiles(Vec<PathBuf>),
+  /// The user dropped text on the icon.
+  DropText(String),
+}
+
+/// The options of [`Notification::show`].
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct NotificationOptions {
+  /// The title.
+  pub title: String,
+  /// A line below the title. macOS only.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub subtitle: Option<String>,
+  /// The text.
+  pub body: String,
+  /// Show the notification with no sound.
+  pub silent: bool,
+  /// The name of a system sound, like `"Glass"`. Default: the sound of the system.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub sound: Option<String>,
+}
+
+/// A system notification. macOS shows notifications only for an app that has a bundle ID, so `omapp run` gets
+/// [`NotificationEvent::Failed`]; a built app has one. Windows and Linux have no support yet, and
+/// [`Notification::show`] returns an error there.
+pub struct Notification {
+  app: App,
+  /// The ID of the notification.
+  pub id: String,
+}
+
+impl Notification {
+  /// Shows a notification. The first time, macOS asks the user to allow notifications of the app.
+  pub fn show(app: &App, options: &NotificationOptions) -> Result<Self> {
+    let id = format!(
+      "omapp-{}-{}",
+      std::process::id(),
+      NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let mut arguments = serde_json::to_value(options)?;
+    arguments["id"] = id.as_str().into();
+    app.native("notification.show", arguments)?;
+    Ok(Self {
+      app: app.clone(),
+      id,
+    })
+  }
+
+  /// Calls `listener` with the events of the notification. It replaces the listener of an earlier call.
+  pub fn on_event(&self, listener: impl Fn(&NotificationEvent) + 'static) -> Result<()> {
+    let main = self.app.main()?;
+    let mut hooks = main.rust.borrow_mut();
+    hooks
+      .notifications
+      .insert(self.id.clone(), Rc::new(listener));
+    Ok(())
+  }
+
+  /// Removes the notification from the screen and the notification center.
+  pub fn close(&self) -> Result<()> {
+    self
+      .app
+      .native("notification.close", self.id.as_str().into())?;
+    let main = self.app.main()?;
+    main.rust.borrow_mut().notifications.remove(&self.id);
+    Ok(())
+  }
+}
+
+/// An event of a [`Notification`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum NotificationEvent {
+  /// The system showed the notification.
+  Show,
+  /// The user clicked the notification.
+  Click,
+  /// The system did not show the notification, with the reason.
+  Failed(String),
+}
+
+/// Keyboard shortcuts that work when the app does not have the focus. Windows and Linux have no support yet, and
+/// [`register`](global_shortcut::register) returns an error there.
+pub mod global_shortcut {
+  use super::*;
+
+  /// Calls `callback` on the main thread when the user presses `accelerator`, like `"CmdOrCtrl+Shift+K"`.
+  ///
+  /// Returns an error when the app or another app already uses the shortcut.
+  pub fn register(app: &App, accelerator: &str, callback: impl Fn() + 'static) -> Result<()> {
+    let main = app.main()?;
+    ensure!(
+      !main.rust.borrow().shortcuts.contains_key(accelerator),
+      "The shortcut {accelerator} is already registered"
+    );
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let arguments = json!({"id": id, "accelerator": accelerator});
+    if app.native("shortcut.register", arguments)? == false {
+      bail!("Cannot register the shortcut {accelerator}");
+    }
+    let mut hooks = main.rust.borrow_mut();
+    hooks
+      .shortcuts
+      .insert(accelerator.into(), (id, Rc::new(callback)));
+    Ok(())
+  }
+
+  /// Whether the app registered `accelerator`.
+  pub fn is_registered(app: &App, accelerator: &str) -> bool {
+    app
+      .main()
+      .is_ok_and(|main| main.rust.borrow().shortcuts.contains_key(accelerator))
+  }
+
+  /// Removes a shortcut.
+  pub fn unregister(app: &App, accelerator: &str) -> Result<()> {
+    let removed = app.main()?.rust.borrow_mut().shortcuts.remove(accelerator);
+    if let Some((id, _)) = removed {
+      app.native("shortcut.unregister", id.into())?;
+    }
+    Ok(())
+  }
+
+  /// Removes all shortcuts of the app.
+  pub fn unregister_all(app: &App) -> Result<()> {
+    let removed = std::mem::take(&mut app.main()?.rust.borrow_mut().shortcuts);
+    for (id, _) in removed.into_values() {
+      app.native("shortcut.unregister", id.into())?;
+    }
+    Ok(())
+  }
+}
+
+// Sets the stored menu and runs the waiting native calls when the native app is ready.
+pub(crate) fn init_menu(main: &Main) {
+  let (menu, waiting) = {
+    let mut hooks = main.rust.borrow_mut();
+    hooks.ready = true;
+    (hooks.menu.clone(), std::mem::take(&mut hooks.waiting))
+  };
+  let calls = menu
+    .map(|menu| ("menu.set", menu))
+    .into_iter()
+    .chain(waiting);
+  for (operation, arguments) in calls {
+    if let Err(error) = native(operation, arguments) {
+      eprintln!("omapp: {error:#}");
+    }
+  }
+}
+
+// Runs the menu clicks, shortcuts, and tray and notification events of the native app.
 pub(crate) fn poll(main: &Main) {
-  if main.rust.borrow().clicks.is_empty() {
+  if main.rust.borrow().idle() {
     return;
   }
-  let events = match crate::native::native_call("poll", &Value::Null) {
-    Ok(events) => events,
-    Err(error) => return eprintln!("omapp: {error:#}"),
-  };
+  match crate::native::native_call("poll", &Value::Null) {
+    Ok(events) => dispatch(main, &events),
+    Err(error) => eprintln!("omapp: {error:#}"),
+  }
+}
+
+fn dispatch(main: &Main, events: &Value) {
   for event in events.as_array().into_iter().flatten() {
-    let click = (event["type"] == "menu")
-      .then(|| {
-        main
-          .rust
-          .borrow()
-          .clicks
-          .get(&event["id"].as_u64()?)
-          .cloned()
-      })
-      .flatten();
-    if let Some(click) = click {
-      click();
+    let id = event["id"].as_u64();
+    let hooks = main.rust.borrow();
+    match event["type"].as_str() {
+      Some("menu") => {
+        let click = (hooks.clicks.values()).find_map(|clicks| clicks.get(&id?).cloned());
+        drop(hooks);
+        if let Some(click) = click {
+          click();
+        }
+      }
+      Some("shortcut") => {
+        let callback = (hooks.shortcuts.values())
+          .find(|(shortcut, _)| Some(*shortcut) == id)
+          .map(|(_, callback)| callback.clone());
+        drop(hooks);
+        if let Some(callback) = callback {
+          callback();
+        }
+      }
+      Some("tray") if event["request"].is_null() => {
+        let listener = id.and_then(|id| hooks.trays.get(&id).cloned());
+        drop(hooks);
+        let data = &event["data"];
+        let event = match event["event"].as_str() {
+          Some("click") => TrayEvent::Click,
+          Some("double-click") => TrayEvent::DoubleClick,
+          Some("right-click") => TrayEvent::RightClick,
+          Some("mouse-enter") => TrayEvent::MouseEnter,
+          Some("mouse-leave") => TrayEvent::MouseLeave,
+          Some("drop-files") => {
+            TrayEvent::DropFiles(serde_json::from_value(data.clone()).unwrap_or_default())
+          }
+          Some("drop-text") => TrayEvent::DropText(data.as_str().unwrap_or_default().into()),
+          _ => continue,
+        };
+        if let Some(listener) = listener {
+          listener(&event);
+        }
+      }
+      Some("notification") => {
+        drop(hooks);
+        let key = event["id"].as_str().unwrap_or_default();
+        let event = match event["event"].as_str() {
+          Some("show") => NotificationEvent::Show,
+          Some("click") => NotificationEvent::Click,
+          Some("failed") => NotificationEvent::Failed(event["error"].as_str().unwrap_or("").into()),
+          _ => continue,
+        };
+        let mut hooks = main.rust.borrow_mut();
+        // A notification gives no events after a click or a failure.
+        let listener = match event {
+          NotificationEvent::Show => hooks.notifications.get(key).cloned(),
+          _ => hooks.notifications.remove(key),
+        };
+        drop(hooks);
+        if let Some(listener) = listener {
+          listener(&event);
+        }
+      }
+      _ => {}
     }
   }
 }
@@ -720,12 +1104,21 @@ pub(crate) fn close_requested(main: &Main, id: u64) -> bool {
   !request.0.get()
 }
 
+// As in Electron, the children of a window close with it.
 pub(crate) fn closed(main: &Main, id: u64) {
-  let listener = {
+  let (listener, children) = {
     let mut hooks = main.rust.borrow_mut();
     hooks.seen.remove(&id);
-    hooks.listeners.remove(&id)
+    hooks.parents.remove(&id);
+    let children: Vec<_> = (hooks.parents.iter())
+      .filter(|&(_, &parent)| parent == id)
+      .map(|(&child, _)| child)
+      .collect();
+    (hooks.listeners.remove(&id), children)
   };
+  for child in children {
+    main.native(json!({"op":"window","args":["close", child]}));
+  }
   if let Some(listener) = listener {
     listener(&WindowEvent::Closed);
   }
@@ -843,15 +1236,17 @@ mod tests {
       x: Some(10),
       min_width: Some(300),
       title_bar_style: TitleBarStyle::HiddenInset,
+      parent: Some(1),
+      modal: true,
       ..Default::default()
     };
     let options = serde_json::to_value(options).unwrap();
     assert_eq!(
       options,
       json!({"title":"omapp","width":800,"height":600,"x":10,"minWidth":300,"resizable":true,"frame":true,
-        "titleBarStyle":"hiddenInset","transparent":false,"alwaysOnTop":false,"show":true})
+        "titleBarStyle":"hiddenInset","transparent":false,"alwaysOnTop":false,"show":true,"parent":1,"modal":true})
     );
-    crate::host::window::route(&json!(["create", 1, options])).unwrap();
+    crate::host::window::route(&json!(["create", 2, options])).unwrap();
     let message = dialog::MessageOptions {
       kind: dialog::MessageKind::Warning,
       message: "Sure?".into(),
@@ -874,13 +1269,32 @@ mod tests {
     let mut window = None;
     let mut desktop = Desktop::rust(bundle, |app| {
       let opened = BrowserWindow::new(app, WindowOptions::default())?;
+      let parent = seen.clone();
       opened.on_event(move |event| {
         if let WindowEvent::CloseRequested(request) = event {
           request.prevent();
         }
-        seen.borrow_mut().push(format!("{event:?}"));
+        parent.borrow_mut().push(format!("{event:?}"));
       })?;
       opened.load_file("index.html")?;
+      let options = WindowOptions {
+        parent: Some(opened.id),
+        modal: true,
+        ..Default::default()
+      };
+      let child = BrowserWindow::new(app, options)?;
+      let seen = seen.clone();
+      child.on_event(move |event| seen.borrow_mut().push(format!("child {event:?}")))?;
+      assert!(
+        BrowserWindow::new(
+          app,
+          WindowOptions {
+            parent: Some(5),
+            ..Default::default()
+          }
+        )
+        .is_err()
+      );
       window = Some(opened);
       Ok(())
     })?;
@@ -894,6 +1308,7 @@ mod tests {
     assert_eq!(
       desktop.link.native_commands(),
       [
+        json!(["parent", 2, 1, true, true]),
         json!(["title", 1, "Notes"]),
         json!(["bounds", 1, null, null, 640, 480, null, true]),
         json!(["bounds", 1, 5, 6, null, null, null, true]),
@@ -915,15 +1330,16 @@ mod tests {
     state.frame.origin.x = px(30.);
     changed(&main, 1, &state, false);
     assert!(!close_requested(&main, 1));
-    assert!(close_requested(&main, 2));
+    assert!(close_requested(&main, 3));
     window.close();
     desktop.pump(None, None)?;
     assert_eq!(
       events.borrow().join(", "),
       "Focus, Resize { width: 900, height: 600 }, Blur, Move { x: 30, y: 20 }, \
-       CloseRequested(CloseRequest(Cell { value: true })), Closed"
+       CloseRequested(CloseRequest(Cell { value: true })), child Closed, Closed"
     );
-    assert!(main.rust.borrow().listeners.is_empty() && desktop.link.quitting());
+    assert!(main.rust.borrow().listeners.is_empty() && main.rust.borrow().parents.is_empty());
+    assert!(desktop.link.quitting());
     Ok(())
   }
 
@@ -965,7 +1381,7 @@ mod tests {
       let mut template = items;
       label_roles(&mut template, &name);
       assert_eq!(hooks.menu.as_ref(), Some(&template));
-      hooks.clicks[&id]();
+      hooks.clicks[&0][&id]();
       assert_eq!(clicked.get(), 1);
       // An app without a menu gets the standard one.
       let desktop = Desktop::rust(Bundle::default(), |_| Ok(()))?;
@@ -979,6 +1395,98 @@ mod tests {
   }
 
   #[test]
+  fn trays_shortcuts_and_notifications_wait_for_the_native_app_and_get_their_events() -> Result<()>
+  {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut ids = (0, 0, String::new());
+    let desktop = Desktop::rust(Bundle::default(), |app| {
+      let tray = Tray::new(app, b"png", true);
+      if cfg!(not(target_os = "macos")) {
+        assert!(tray.is_err());
+        return Ok(());
+      }
+      let tray = tray?;
+      let seen = events.clone();
+      let menu = Menu::new()
+        .item("Show", "", move || seen.borrow_mut().push("show".into()))
+        .role("quit");
+      tray.set_context_menu(Some(menu))?;
+      let seen = events.clone();
+      tray.on_event(move |event| seen.borrow_mut().push(format!("{event:?}")))?;
+      assert!(tray.bounds().is_err());
+      let seen = events.clone();
+      global_shortcut::register(app, "CmdOrCtrl+K", move || {
+        seen.borrow_mut().push("key".into())
+      })?;
+      assert!(global_shortcut::register(app, "CmdOrCtrl+K", || {}).is_err());
+      assert!(global_shortcut::is_registered(app, "CmdOrCtrl+K"));
+      let options = NotificationOptions {
+        title: "Done".into(),
+        ..Default::default()
+      };
+      let notification = Notification::show(app, &options)?;
+      let seen = events.clone();
+      notification.on_event(move |event| seen.borrow_mut().push(format!("{event:?}")))?;
+      let main = app.main()?;
+      let hooks = main.rust.borrow();
+      ids = (
+        tray.id,
+        hooks.shortcuts["CmdOrCtrl+K"].0,
+        notification.id.clone(),
+      );
+      let calls: Vec<_> = hooks
+        .waiting
+        .iter()
+        .map(|(operation, _)| *operation)
+        .collect();
+      assert_eq!(
+        calls,
+        [
+          "tray.create",
+          "tray.menu",
+          "tray.bounds",
+          "shortcut.register",
+          "notification.show"
+        ]
+      );
+      assert_eq!(
+        hooks.waiting[0].1["image"],
+        "data:image/png;template;base64,cG5n"
+      );
+      assert_eq!(
+        hooks.waiting[1].1["template"][1]["label"],
+        format!("Quit {}", app.0.name)
+      );
+      Ok(())
+    })?;
+    if cfg!(not(target_os = "macos")) {
+      return Ok(());
+    }
+    let main = desktop.main.as_ref().unwrap();
+    let (tray, shortcut, notification) = ids;
+    let click = main.rust.borrow().clicks[&tray].keys().copied().next();
+    dispatch(
+      main,
+      &json!([
+        {"type": "menu", "id": click},
+        {"type": "tray", "id": tray, "event": "drop-files", "data": ["/a.txt"]},
+        {"type": "tray", "id": tray, "event": "mouse-move"},
+        {"type": "tray", "id": tray, "request": 4},
+        {"type": "shortcut", "id": shortcut},
+        {"type": "notification", "id": notification, "event": "show"},
+        {"type": "notification", "id": notification, "event": "click"},
+        {"type": "notification", "id": notification, "event": "click"},
+      ]),
+    );
+    assert_eq!(
+      events.borrow().join(", "),
+      "show, DropFiles([\"/a.txt\"]), key, Show, Click"
+    );
+    assert!(main.rust.borrow().notifications.is_empty());
+    Ok(())
+  }
+
+  #[test]
   fn preload_invokes_rust_on_the_pool_and_threads_send_events() -> Result<()> {
     let page = r#"<h1></h1><script type="preload">
             const {ipcRenderer,contextBridge} = __omapp;
@@ -986,7 +1494,9 @@ mod tests {
             ipcRenderer.invoke('missing').catch(e => globalThis.missing = e.message);
             ipcRenderer.invoke('fails').catch(e => globalThis.failed = e.message);
             ipcRenderer.on('progress', (_event, value) => globalThis.progress = value);
-            for (const name of ['send', 'sendSync']) try { ipcRenderer[name]('x'); } catch (error) { globalThis[name] = error.message; }
+            ipcRenderer.send('log', 'one', { n: 2 });
+            globalThis.sync = ipcRenderer.sendSync('double', 4);
+            try { ipcRenderer.sendSync('fails'); } catch (error) { globalThis.syncError = error.message; }
         </script><script type="module">
             double(21).then(n => document.querySelector('h1').textContent = String(n));
         </script>"#;
@@ -994,7 +1504,12 @@ mod tests {
     bundle.files.insert("index.html".into(), page.into());
     let thread = std::thread::current().id();
     let mut handle = None;
+    let logs = Rc::new(RefCell::new(Vec::new()));
+    let log = logs.clone();
     let mut desktop = Desktop::rust(bundle, |app| {
+      app.on("log", move |window, args| {
+        log.borrow_mut().push((window, args))
+      })?;
       app.handle("double", move |id, args| {
         ensure!(id == 1 && thread != std::thread::current().id());
         Ok((args[0].as_i64().unwrap() * 2).into())
@@ -1040,10 +1555,9 @@ mod tests {
     assert!(preload.eval("missing", "test")?.contains("No Rust handler"));
     assert!(preload.eval("failed", "test")?.contains("It failed"));
     assert_eq!(preload.eval("progress.done", "test")?, "7");
-    assert_eq!(
-      preload.eval("send === sendSync && send", "test")?,
-      "A Rust main answers only ipcRenderer.invoke()"
-    );
+    assert_eq!(preload.eval("sync", "test")?, "8");
+    assert!(preload.eval("syncError", "test")?.contains("It failed"));
+    assert_eq!(*logs.borrow(), [(1, vec![json!("one"), json!({"n": 2})])]);
     Ok(())
   }
 

@@ -2,7 +2,8 @@
 
 pub use omapp_runtime::app;
 pub use omapp_runtime::app::{
-  App, AppHandle, BrowserWindow, CloseRequest, Menu, TitleBarStyle, WindowEvent, WindowOptions,
-  clipboard, dialog, shell,
+  App, AppHandle, BrowserWindow, CloseRequest, Menu, Notification, NotificationEvent,
+  NotificationOptions, Rectangle, TitleBarStyle, Tray, TrayEvent, WindowEvent, WindowOptions,
+  clipboard, dialog, global_shortcut, shell,
 };
 pub use omapp_runtime::{Result, Value};

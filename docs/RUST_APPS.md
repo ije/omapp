@@ -1,6 +1,6 @@
 # Rust Apps
 
-A Rust app has its main process in Rust and its pages in HTML, CSS and JavaScript. Pages and preload scripts work as in a JavaScript app. Rust replaces the main script: it opens windows, sets the menu and answers `ipcRenderer.invoke()`.
+A Rust app has its main process in Rust and its pages in HTML, CSS and JavaScript. Pages and preload scripts work as in a JavaScript app. Rust replaces the main script: it opens windows, sets the menu and answers the messages of preload scripts.
 
 ## Start
 
@@ -34,13 +34,24 @@ fn main() -> omapp::Result<()> {
 
 ## Pages and Rust
 
-- `App::handle(channel, handler)` answers `ipcRenderer.invoke(channel, ...args)` from a preload script. The handler gets the window ID and the arguments as JSON values. It runs on a thread pool, so it can block.
+- `App::handle(channel, handler)` answers `ipcRenderer.invoke(channel, ...args)` from a preload script. The handler gets the window ID and the arguments as JSON values. It runs on a thread pool, so it can block. It also answers `ipcRenderer.sendSync(channel, ...args)`, which waits for the value.
+- `App::on(channel, listener)` gets `ipcRenderer.send(channel, ...args)` on the main thread, with the window ID and the arguments.
 - `AppHandle::send(window, channel, payload)` sends any `serde::Serialize` value to the preload script of a window, which gets it with `ipcRenderer.on(channel, (event, payload) => ...)`. `AppHandle` is `Send`, so threads can keep a clone.
+- `ipcRenderer.postMessage()` throws with a Rust main.
 - Pages have no Node.js API. Expose functions to the page from the preload script with `contextBridge`.
+
+```rust
+app.on("log", |window, args| println!("window {window}: {args:?}"))?;
+```
+
+```js
+ipcRenderer.send('log', 'saved', { bytes: 120 })
+const total = ipcRenderer.sendSync('total') // the value of the `total` handler
+```
 
 ## Windows
 
-`WindowOptions` sets the title, size, position, size limits, `resizable`, `frame`, `title_bar_style`, `transparent`, `always_on_top` and `show`. Fill the fields that you need and take the rest from `Default`:
+`WindowOptions` sets the title, size, position, size limits, `resizable`, `frame`, `title_bar_style`, `transparent`, `always_on_top`, `show`, `parent` and `modal`. Fill the fields that you need and take the rest from `Default`:
 
 ```rust
 let window = BrowserWindow::new(app, WindowOptions {
@@ -67,6 +78,18 @@ window.on_event(|event| {
 
 `App`, `BrowserWindow`, menu clicks and window events are on the main thread. Do not block in them for a long time.
 
+A window with a `parent` is a child window: it stays above its parent and closes with it. With `modal: true` it is a sheet of the parent on macOS.
+
+```rust
+let settings = BrowserWindow::new(app, WindowOptions {
+  parent: Some(window.id),
+  modal: true,
+  width: 400,
+  height: 300,
+  ..Default::default()
+})?;
+```
+
 ## Menu
 
 `App::set_menu` sets the application menu on macOS. A Rust app has a standard menu until it sets one. Windows and Linux have no application menu, and `set_menu` returns an error there.
@@ -86,6 +109,30 @@ The first submenu is the app menu. A role item is an item that the system runs, 
 - `shell::open_external` opens a URL in the app of the system, like the web browser.
 
 They run on the main thread. On another thread, they wait for the main thread. Where a platform has no support, they return an error. The [Electron compatibility table](COMPATIBILITY_ELECTRON.md) shows the support of each platform for `dialog`, `clipboard` and `shell`, which use the same native code.
+
+## Tray, notifications and shortcuts
+
+They use the same native code as the JavaScript API, and work on macOS only. On Windows and Linux they return an error.
+
+```rust
+let tray = Tray::new(app, include_bytes!("../trayTemplate.png"), true)?;
+tray.set_tool_tip("My app")?;
+tray.set_context_menu(Some(Menu::new().item("Show", "", || println!("show")).role("quit")))?;
+tray.on_event(|event| println!("{event:?}"))?;
+
+let notification = Notification::show(app, &NotificationOptions {
+  title: "Done".into(),
+  body: "The export is ready.".into(),
+  ..Default::default()
+})?;
+notification.on_event(|event| println!("{event:?}"))?;
+
+global_shortcut::register(app, "CmdOrCtrl+Shift+K", || println!("pressed"))?;
+```
+
+- `Tray` has `set_image`, `set_title`, `set_tool_tip`, `set_context_menu`, `bounds` (to show a window next to the icon), `on_event` and `destroy`. The icon stays when the value drops.
+- macOS shows notifications only for an app with a bundle ID: in `omapp run`, a notification gets `NotificationEvent::Failed`.
+- `global_shortcut::register` returns an error when another app uses the shortcut. `unregister`, `unregister_all` and `is_registered` complete it.
 
 ## Reference
 

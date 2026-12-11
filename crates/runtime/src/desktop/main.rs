@@ -309,7 +309,8 @@ impl Main {
             eprintln!("omapp: {error:#}");
           }
         }
-        (ToMain::Bridge(message), None) => self.invoke(message.value),
+        (ToMain::Bridge(message), None) => self.invoke(message.value, None),
+        (ToMain::Sync(message, answer), None) => self.invoke(message.value, Some(answer)),
         (ToMain::Sync(message, answer), Some(engine)) => {
           let _ = answer.send(engine.receive(message));
         }
@@ -363,7 +364,7 @@ impl Main {
         }
         (ToMain::Event("__omappInitMenu", ..), None) => super::app::init_menu(self),
         (ToMain::OpenTools | ToMain::Navigate(..), None) => {}
-        (ToMain::Event(..) | ToMain::Sync(..) | ToMain::Open(..), None) => {}
+        (ToMain::Event(..) | ToMain::Open(..), None) => {}
       }
     }
     if !later.is_empty() {
@@ -554,7 +555,7 @@ impl Main {
     }
   }
 
-  fn native(&self, command: Value) {
+  pub(crate) fn native(&self, command: Value) {
     let args = &command["args"];
     if command["op"] == "focus" {
       renderer::activate(args[0] == true);
@@ -747,23 +748,33 @@ impl Main {
     sized();
   }
 
-  // A message from a preload script to a Rust handler: sender, kind, call ID, channel and the JSON of its arguments.
-  fn invoke(&self, message: Value) {
+  // A message from a preload script to Rust: sender, kind, call ID, channel and the JSON of its arguments. An
+  // `event` goes to the listener of `App::on` on this thread; `rust` (invoke) and `sync` go to the handler on the pool.
+  fn invoke(&self, message: Value, answer: Option<crate::host::link::Answer>) {
     let Ok(crate::jsc::Role::Preload(window)) = message[0].as_str().unwrap_or_default().parse()
     else {
       return;
     };
-    let id = message[2].clone();
     let channel = message[3].as_str().unwrap_or_default();
+    let mut args = message[4].as_str().unwrap_or_default().to_owned();
+    crate::jsc::well_formed(&mut args);
+    let args = serde_json::from_str(&args).map_err(anyhow::Error::from);
+    if message[1] == "event" {
+      let listener = self.rust.borrow().message_listener(channel);
+      match (listener, args) {
+        (Some(listener), Ok(args)) => listener(window, args),
+        (_, Err(error)) => eprintln!("omapp: {error:#}"),
+        (None, _) => {}
+      }
+      return;
+    }
+    let id = message[2].clone();
     let handler = self
       .handlers
       .borrow()
       .get(channel)
       .cloned()
       .with_context(|| format!("No Rust handler registered for {channel:?}"));
-    let mut args = message[4].as_str().unwrap_or_default().to_owned();
-    crate::jsc::well_formed(&mut args);
-    let args = serde_json::from_str(&args).map_err(anyhow::Error::from);
     let link = self.link.clone();
     self.spawn(Box::new(move || {
       let result = handler.and_then(|handler| handler(window, args?));
@@ -775,8 +786,16 @@ impl Main {
           json!({"value":{"r":0},"nodes":[["error","Error",format!("{error:#}"),null]]}),
         ),
       };
-      let reply = json!(["main", "reply", id, error, text.to_string()]);
-      link.page(ToPage::Bridge(window, reply.into()));
+      match answer {
+        Some(answer) => {
+          let mode = if error.is_null() { "value" } else { "thrown" };
+          let _ = answer.send(Ok(json!([mode, text.to_string()]).into()));
+        }
+        None => {
+          let reply = json!(["main", "reply", id, error, text.to_string()]);
+          link.page(ToPage::Bridge(window, reply.into()));
+        }
+      }
     }));
   }
 

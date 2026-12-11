@@ -633,7 +633,13 @@ pub(super) fn dispatch(
           return Ok(serde_json::Value::Null);
         }
         (Role::Preload(_), Some(Role::Main)) => {
-          anyhow::ensure!(rust == (kind == "rust"), "Bridge target is unavailable");
+          anyhow::ensure!(
+            match rust {
+              true => matches!(kind.as_str(), "rust" | "event" | "sync"),
+              false => kind != "rust",
+            },
+            "Bridge target is unavailable"
+          );
           let message = Payload::snapshot(message);
           return Ok(match kind.as_str() {
             "sync" => link

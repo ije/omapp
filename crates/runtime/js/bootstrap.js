@@ -482,7 +482,9 @@
   if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBIndex', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange', 'IDBRecord', 'IDBVersionChangeEvent', 'DOMStringList']) delete globalThis[name];
   if (info.rustMain && typeof role === 'object' && 'preload' in role) {
     bridge.ipcRenderer.invoke = (channel, ...args) => new Promise(resolve => resolve(bridge.rpc('main', 'rust', channel, [stringify(args)])));
-    bridge.ipcRenderer.send = bridge.ipcRenderer.sendSync = () => { throw new Error('A Rust main answers only ipcRenderer.invoke()'); };
+    bridge.ipcRenderer.send = (channel, ...args) => { bridge.rpc('main', 'event', channel, [stringify(args)]); };
+    bridge.ipcRenderer.sendSync = (channel, ...args) => bridge.rpc('main', 'sync', channel, [stringify(args)]);
+    bridge.ipcRenderer.postMessage = () => { throw new Error('A Rust main takes no ipcRenderer.postMessage()'); };
   }
   globalThis.global = globalThis;
   const capture = Error.captureStackTrace;

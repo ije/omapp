@@ -91,7 +91,7 @@ pub use web::dom::call as dom_call;
 
 pub use anyhow::Result;
 pub use desktop::app::{
-  self, App, AppHandle, BrowserWindow, CloseRequest, Menu, TitleBarStyle, WindowEvent,
-  WindowOptions,
+  self, App, AppHandle, BrowserWindow, CloseRequest, Menu, Notification, NotificationEvent,
+  NotificationOptions, Rectangle, TitleBarStyle, Tray, TrayEvent, WindowEvent, WindowOptions,
 };
 pub use serde_json::Value;

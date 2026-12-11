@@ -116,7 +116,7 @@ The runtime uses threads in one process, so a native crash can end the whole app
 |---|---|
 | Main | Main script or Rust setup callback, menus, system web views, and native windows on macOS and Windows |
 | Per-window render | Page and preload contexts, their JavaScriptCore VM, timers, DOM, layout, and GPU frames |
-| Rust handler pool | `ipcRenderer.invoke()` handlers registered with `App::handle()`. It adds a thread when all are busy, up to 64, and a thread exits after 10 s without a job |
+| Rust handler pool | `ipcRenderer.invoke()` and `sendSync()` handlers registered with `App::handle()`. It adds a thread when all are busy, up to 64, and a thread exits after 10 s without a job |
 | Shared blocking pool | Async file, DNS lookup, crypto, zlib, and Node-API work, on up to four threads or `UV_THREADPOOL_SIZE` |
 | Network | A shared Tokio runtime for HTTP, WebSocket, TCP, and server I/O |
 | JavaScript workers | One thread and JavaScriptCore VM per worker. A shared worker is one thread for all pages that connect to it |
