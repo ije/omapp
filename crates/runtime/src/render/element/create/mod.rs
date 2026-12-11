@@ -671,6 +671,7 @@ pub(super) fn create(
   });
   cx.share = share;
   cx.hit = share.and_then(|key| {
+    renderer::count!(ShareTries);
     let shared = view.shared.borrow();
     let store = view.store.borrow();
     let dom = store.page_state(view.id);
@@ -696,6 +697,7 @@ pub(super) fn create(
         reader: depth as u16,
         ..here(read)
       }));
+    renderer::count!(ShareHits);
     Some(found.style.clone())
   });
   let hit = &cx.hit;

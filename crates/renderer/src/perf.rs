@@ -97,6 +97,10 @@ named!(
     // Paint: instances that copies of spans wrote, and copies that moved.
     Replayed,
     Moved,
+    InlineTexts,
+    ShareTries,
+    ShareHits,
+    PlanMisses,
   ]
 );
 

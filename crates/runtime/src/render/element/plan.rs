@@ -140,6 +140,7 @@ impl Plans {
       );
       return plan.clone();
     }
+    renderer::count!(PlanMisses);
     let plan = Rc::new(Plan::new(style, units, pixel_ratio));
     if list.len() == 8 {
       list.remove(0);
