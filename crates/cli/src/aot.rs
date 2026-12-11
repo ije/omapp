@@ -132,17 +132,15 @@ pub fn compile(
   let mut globals = BTreeSet::new();
   let mut skipped = Vec::new();
   for (name, source) in scripts {
-    // Do not wrap classic scripts: wrappers change their global declarations.
-    if name.starts_with("script-")
+    let classic = name.starts_with("script-")
       && !source.starts_with(loader)
       && !source.starts_with(crate::bundler::PRELOAD_ENTRY)
-      && !source.starts_with("(($omappDefine)=>{\n")
-    {
-      skipped.push((name, "it is a classic page script"));
-      continue;
-    }
-    // the front end is built without Bun's built-in sources, which hold the helper of its own
-    // `using`. So `using` becomes try and finally blocks here, with the helper in using.js.
+      && !source.starts_with("(($omappDefine)=>{\n");
+    let source_type = if classic {
+      oxc_span::SourceType::script()
+    } else {
+      oxc_span::SourceType::cjs()
+    };
     let mut map = maps
       .iter()
       .position(|(map, _)| map.strip_suffix(".map") == Some(name))
@@ -152,10 +150,12 @@ pub fn compile(
           .map_err(|error| anyhow::anyhow!("Invalid source map of {name}: {error:?}"))
       })
       .transpose()?;
+    // the front end is built without Bun's built-in sources, which hold the helper of its own
+    // `using`. So `using` becomes try and finally blocks here, with the helper in using.js.
     let (mut lowered, mut lowered_map) = (String::new(), None);
     if source.contains("using ") {
       let allocator = oxc_allocator::Allocator::default();
-      let mut program = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::cjs())
+      let mut program = oxc_parser::Parser::new(&allocator, source, source_type)
         .parse()
         .program;
       let scoping = oxc_semantic::SemanticBuilder::new()
@@ -183,115 +183,23 @@ pub fn compile(
       *input = lowered.compose(std::mem::take(input));
     }
     let source = if using { lowered.as_str() } else { source };
-    let allocator = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::cjs()).parse();
-    if let Some(error) = parsed.diagnostics.first() {
-      bail!("Cannot parse {name} for --aot: {error}");
-    }
-    let Some((Statement::ExpressionStatement(expression), before)) =
-      parsed.program.body.split_last()
-    else {
-      skipped.push((name, "it does not end with an expression"));
-      continue;
-    };
-    if before
-      .iter()
-      .any(|statement| !matches!(statement, Statement::ExpressionStatement(_)))
-    {
-      skipped.push((name, "it has top-level declarations"));
-      continue;
-    }
-    let semantic = oxc_semantic::SemanticBuilder::new()
-      .with_build_nodes(true)
-      .build(&parsed.program);
-    // Wrappers can hide Wasm from Bun's scan. Supply its bytes separately so JSC can match them by
-    // digest.
-    for node in semantic.semantic.nodes().iter() {
-      let AstKind::CallExpression(call) = node.kind() else {
-        continue;
-      };
-      if !call.callee.is_specific_id("atob") || call.arguments.len() != 1 {
-        continue;
-      }
-      let text = match &call.arguments[0] {
-        Argument::StringLiteral(literal) => literal.value.as_str(),
-        Argument::TemplateLiteral(literal) if literal.expressions.is_empty() => literal.quasis[0]
-          .value
-          .cooked
-          .as_ref()
-          .and_then(|text| text.as_str()),
-        _ => None,
-      };
-      if let Some(text) = text.filter(|text| text.starts_with("AGFzbQEAAA"))
-        && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(text)
-        && bytes.starts_with(b"\0asm\x01\0\0\0")
-      {
-        wasm.insert(bytes);
-      }
-    }
-    let (scoping, nodes) = (semantic.semantic.scoping(), semantic.semantic.nodes());
-    // Bun's front end takes `process` and `Bun` for objects that always exist, also on `globalThis`,
-    // and a .cjs entry binds the other names. omapp has no global `Bun`, and a page has none of these names.
-    // So the runtime passes the global object of the realm as the `globalThis` parameter, and each free
-    // reference reads from it: `typeof Bun` is `undefined`.
-    let mut edits = Vec::new();
-    for (name, references) in scoping.root_unresolved_references() {
-      globals.insert(name.to_string());
-      if !matches!(
-        name.as_str(),
-        "process" | "Bun" | "require" | "module" | "exports" | "__filename" | "__dirname"
-      ) {
-        continue;
-      }
-      for &reference in references {
-        let node = scoping.get_reference(reference).node_id();
-        let shorthand = match nodes.parent_kind(node) {
-          AstKind::ObjectProperty(property) => property.shorthand,
-          AstKind::AssignmentTargetPropertyIdentifier(_) => true,
-          _ => false,
-        };
-        let span = nodes.kind(node).span();
-        edits.push((span.start as usize, span.end as usize, shorthand));
-      }
-    }
-    edits.sort_unstable();
-    let span = expression.expression.span();
-    let (result, end) = (span.start as usize, span.end as usize);
-    let mut at = before
-      .first()
-      .map_or(result, |statement| statement.span().start as usize);
-    let mut text = String::with_capacity(end - at + edits.len() * 16 + 64);
     let internal = omapp_runtime::jsc::runtime_scripts().any(|script| script.0 == name);
-    if internal {
-      text.push_str(NO_SOURCE);
-    }
-    text.push_str("module.exports=function(globalThis){");
-    if using {
-      text.push_str(include_str!("using.js"));
-    }
-    let mut returned = false;
-    // Parts of the source as they are in the text: (start in the source, end, start in the text).
-    let mut copied = Vec::with_capacity(edits.len() + 2);
-    for (from, to, shorthand) in edits.into_iter().chain([(end, end, false)]) {
-      if !returned && from >= result {
-        copied.push((at, result, text.len()));
-        text.push_str(&source[at..result]);
-        text.push_str("return (\n");
-        (at, returned) = (result, true);
+    let (text, copied) = match wrap(
+      source,
+      classic,
+      if internal { NO_SOURCE } else { "" },
+      if using { include_str!("using.js") } else { "" },
+      &mut globals,
+      &mut wasm,
+    )
+    .map_err(|error| anyhow::anyhow!("Cannot parse {name} for --aot: {error}"))?
+    {
+      Ok(entry) => entry,
+      Err(reason) => {
+        skipped.push((name, reason));
+        continue;
       }
-      copied.push((at, from, text.len()));
-      text.push_str(&source[at..from]);
-      at = from;
-      if from == end {
-        break;
-      }
-      if shorthand {
-        text.push_str(&source[from..to]);
-        text.push(':');
-      }
-      text.push_str("globalThis.");
-    }
-    text.push_str("\n);};\n");
+    };
     if let Some((index, map)) = map {
       maps[index].1 = through(map, source, &text, &copied).to_json_string();
     }
@@ -438,6 +346,405 @@ pub fn compile(
     manifest.len(),
   )?;
   Ok(directory)
+}
+
+// The text of an entry, and the parts of the source in it: (start in the source, end, start in the text).
+type Entry = (String, Vec<(usize, usize, usize)>);
+
+// The text of an AOT entry: a function of the global object that runs `source`, and the parts of the source in it
+// as `through` takes them. Gives the reason when the function can't run the script as it is.
+//
+// A classic script runs in the global scope, which a function can't give. So its top-level `var` and function
+// names become properties of the global object before it runs, as for a script, and the code uses those
+// properties. Its top-level `let`, `const` and `class` names would be in the global lexical scope, which other
+// scripts share, so a script with them is not compiled.
+fn wrap(
+  source: &str,
+  classic: bool,
+  prefix: &str,
+  head: &str,
+  globals: &mut BTreeSet<String>,
+  wasm: &mut BTreeSet<Vec<u8>>,
+) -> Result<std::result::Result<Entry, &'static str>> {
+  use oxc_ast::ast::{
+    AssignmentOperator, AssignmentTarget, BindingPattern, Expression, ForStatementLeft,
+    VariableDeclarationKind,
+  };
+  use oxc_semantic::{ScopeFlags, SymbolFlags};
+  let allocator = oxc_allocator::Allocator::default();
+  let source_type = if classic {
+    oxc_span::SourceType::script()
+  } else {
+    oxc_span::SourceType::cjs()
+  };
+  let parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
+  if let Some(error) = parsed.diagnostics.first() {
+    bail!("{error}");
+  }
+  let body = &parsed.program.body;
+  let (start, result, end) = if classic {
+    (0, None, source.len())
+  } else {
+    let Some((Statement::ExpressionStatement(expression), before)) = body.split_last() else {
+      return Ok(Err("it does not end with an expression"));
+    };
+    if before
+      .iter()
+      .any(|statement| !matches!(statement, Statement::ExpressionStatement(_)))
+    {
+      return Ok(Err("it has top-level declarations"));
+    }
+    let span = expression.expression.span();
+    let start = before
+      .first()
+      .map_or(span.start, |statement| statement.span().start);
+    (start as usize, Some(span.start as usize), span.end as usize)
+  };
+  let semantic = oxc_semantic::SemanticBuilder::new()
+    .with_build_nodes(true)
+    .build(&parsed.program);
+  // Wrappers can hide Wasm from Bun's scan. Supply its bytes separately so JSC can match them by
+  // digest.
+  for node in semantic.semantic.nodes().iter() {
+    let AstKind::CallExpression(call) = node.kind() else {
+      continue;
+    };
+    if !call.callee.is_specific_id("atob") || call.arguments.len() != 1 {
+      continue;
+    }
+    let text = match &call.arguments[0] {
+      Argument::StringLiteral(literal) => literal.value.as_str(),
+      Argument::TemplateLiteral(literal) if literal.expressions.is_empty() => literal.quasis[0]
+        .value
+        .cooked
+        .as_ref()
+        .and_then(|text| text.as_str()),
+      _ => None,
+    };
+    if let Some(text) = text.filter(|text| text.starts_with("AGFzbQEAAA"))
+      && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(text)
+      && bytes.starts_with(b"\0asm\x01\0\0\0")
+    {
+      wasm.insert(bytes);
+    }
+  }
+  let (scoping, nodes) = (semantic.semantic.scoping(), semantic.semantic.nodes());
+  // In the var scope of the script, not in a function or a class static block.
+  let top = |mut scope| loop {
+    let flags = scoping.scope_flags(scope);
+    if flags.intersects(ScopeFlags::Var) {
+      break flags.is_top();
+    }
+    scope = scoping.scope_parent_id(scope).unwrap();
+  };
+  // (start, end, text): the text replaces the source from start to end.
+  let mut edits: Vec<(usize, usize, String)> = Vec::new();
+  // Bun's front end takes `process` and `Bun` for objects that always exist, also on `globalThis`,
+  // and a .cjs entry binds the other names. omapp has no global `Bun`, and a page has none of these names.
+  // So the runtime passes the global object of the realm as the `globalThis` parameter, and each free
+  // reference reads from it: `typeof Bun` is `undefined`.
+  for (name, references) in scoping.root_unresolved_references() {
+    globals.insert(name.to_string());
+    // A function has its own `arguments`.
+    if classic
+      && name.as_str() == "arguments"
+      && references.iter().any(|&reference| {
+        let scope = nodes
+          .get_node(scoping.get_reference(reference).node_id())
+          .scope_id();
+        scoping.scope_ancestors(scope).all(|scope| {
+          let flags = scoping.scope_flags(scope);
+          !flags.is_function() || flags.is_arrow()
+        })
+      })
+    {
+      return Ok(Err(
+        "it is a classic page script. It reads `arguments` outside functions",
+      ));
+    }
+    if !matches!(
+      name.as_str(),
+      "process" | "Bun" | "require" | "module" | "exports" | "__filename" | "__dirname"
+    ) {
+      continue;
+    }
+    for &reference in references {
+      let node = scoping.get_reference(reference).node_id();
+      let span = nodes.kind(node).span();
+      let at = span.start as usize;
+      edits.push(match nodes.parent_kind(node) {
+        AstKind::ObjectProperty(property) if property.shorthand => {
+          (at, at, format!("{name}:globalThis."))
+        }
+        AstKind::AssignmentTargetPropertyIdentifier(_) => (at, at, format!("{name}:globalThis.")),
+        _ => (at, at, "globalThis.".into()),
+      });
+    }
+  }
+  let mut declared = String::new();
+  if classic {
+    let root = scoping.root_scope_id();
+    let (mut functions, mut vars) = (Vec::new(), Vec::new());
+    for symbol in scoping.iter_bindings_in(root) {
+      let flags = scoping.symbol_flags(symbol);
+      if flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class) {
+        return Ok(Err(
+          "it is a classic page script. It has top-level `let`, `const` or `class` names, which other scripts share",
+        ));
+      }
+      if flags.is_function() {
+        functions.push(symbol);
+      } else {
+        vars.push(symbol);
+      }
+    }
+    // The wrapper sets `module.exports`, and each name in the script that it rewrites becomes `globalThis.name`.
+    if scoping.symbol_names().any(|name| name == "globalThis")
+      || functions
+        .iter()
+        .any(|&symbol| scoping.symbol_name(symbol) == "module")
+    {
+      return Ok(Err(
+        "it is a classic page script. It declares `globalThis`, or a top-level function `module`",
+      ));
+    }
+    let symbols: std::collections::HashSet<_> = functions.iter().chain(&vars).copied().collect();
+    let global = |symbol| symbols.contains(&symbol);
+    // A function given to a name gets the name. The text keeps it for a property of the global object.
+    let named = |edits: &mut Vec<(usize, usize, String)>, name: &str, value: &Expression| {
+      if value.is_anonymous_function_definition() {
+        let key = serde_json::to_string(name).unwrap();
+        let span = value.span();
+        edits.push((
+          span.start as usize,
+          span.start as usize,
+          format!("{{[{key}]:"),
+        ));
+        edits.push((span.end as usize, span.end as usize, format!("}}[{key}]")));
+      }
+    };
+    // A read is `(0,globalThis.name)`, so that a call of it gets no `this`, as a call of a global name. These edits
+    // go first: the end of a name can be the end of a function that gets a name below.
+    for &symbol in functions.iter().chain(&vars) {
+      let name = scoping.symbol_name(symbol);
+      for &reference in scoping.get_resolved_reference_ids(symbol) {
+        let reference = scoping.get_reference(reference);
+        let node = reference.node_id();
+        let span = nodes.kind(node).span();
+        let (at, end) = (span.start as usize, span.end as usize);
+        let label = match nodes.parent_kind(node) {
+          AstKind::ObjectProperty(property) if property.shorthand => format!("{name}:"),
+          AstKind::AssignmentTargetPropertyIdentifier(_) => format!("{name}:"),
+          _ => String::new(),
+        };
+        if reference.is_write() {
+          edits.push((at, at, label + "globalThis."));
+        } else {
+          edits.push((at, at, label + "(0,globalThis."));
+          edits.push((end, end, ")".into()));
+        }
+      }
+    }
+    for node in nodes.iter() {
+      match node.kind() {
+        // The object of a `with` could take a name of the script.
+        AstKind::WithStatement(_) if !functions.is_empty() || !vars.is_empty() => {
+          return Ok(Err(
+            "it is a classic page script. It has a `with` statement and top-level names",
+          ));
+        }
+        AstKind::Function(function)
+          if function.is_declaration()
+            && !matches!(nodes.parent_kind(node.id()), AstKind::Program(_))
+            && top(nodes.parent_node(node.id()).scope_id()) =>
+        {
+          return Ok(Err(
+            "it is a classic page script. It declares a function in a block outside functions",
+          ));
+        }
+        AstKind::VariableDeclaration(declaration)
+          if declaration.kind == VariableDeclarationKind::Var && top(node.scope_id()) =>
+        {
+          let left = match nodes.parent_kind(node.id()) {
+            AstKind::ForInStatement(statement) => {
+              matches!(&statement.left, ForStatementLeft::VariableDeclaration(left) if left.span == declaration.span)
+            }
+            AstKind::ForOfStatement(statement) => {
+              matches!(&statement.left, ForStatementLeft::VariableDeclaration(left) if left.span == declaration.span)
+            }
+            _ => false,
+          };
+          let at = declaration.span.start as usize;
+          edits.push((at, at + 3, String::new()));
+          for declarator in &declaration.declarations {
+            let (from, to) = (declarator.span.start as usize, declarator.span.end as usize);
+            match &declarator.init {
+              None if !left => {
+                edits.push((from, to, "void 0".into()));
+              }
+              Some(_) if left => {
+                return Ok(Err(
+                  "it is a classic page script. It has `for (var x = y in z)`",
+                ));
+              }
+              Some(init) => match &declarator.id {
+                BindingPattern::BindingIdentifier(binding) => {
+                  named(&mut edits, &binding.name, init)
+                }
+                _ => {
+                  edits.push((from, from, "void(".into()));
+                  edits.push((to, to, ")".into()));
+                }
+              },
+              None => {}
+            }
+          }
+        }
+        AstKind::BindingIdentifier(binding)
+          if binding.symbol_id.get().is_some_and(global)
+            && !matches!(nodes.parent_kind(node.id()), AstKind::Function(_)) =>
+        {
+          // A var in a catch block with the name of its parameter sets the parameter.
+          if nodes
+            .ancestor_kinds(node.id())
+            .any(|kind| matches!(kind, AstKind::CatchParameter(_)))
+          {
+            return Ok(Err(
+              "it is a classic page script. It has a `var` with the name of a catch parameter",
+            ));
+          }
+          let at = binding.span.start as usize;
+          let mut parents = nodes.ancestor_kinds(node.id());
+          let shorthand = match parents.next() {
+            Some(AstKind::AssignmentPattern(_)) => parents.next(),
+            parent => parent,
+          };
+          edits.push(match shorthand {
+            Some(AstKind::BindingProperty(property)) if property.shorthand => {
+              (at, at, format!("{}:globalThis.", binding.name))
+            }
+            _ => (at, at, "globalThis.".into()),
+          });
+        }
+        AstKind::AssignmentPattern(pattern) => {
+          if let BindingPattern::BindingIdentifier(binding) = &pattern.left
+            && binding.symbol_id.get().is_some_and(global)
+          {
+            named(&mut edits, &binding.name, &pattern.right);
+          }
+        }
+        AstKind::AssignmentExpression(assignment)
+          if matches!(
+            assignment.operator,
+            AssignmentOperator::Assign
+              | AssignmentOperator::LogicalAnd
+              | AssignmentOperator::LogicalOr
+              | AssignmentOperator::LogicalNullish
+          ) =>
+        {
+          if let AssignmentTarget::AssignmentTargetIdentifier(target) = &assignment.left
+            && scoping
+              .get_reference(target.reference_id())
+              .symbol_id()
+              .is_some_and(global)
+          {
+            named(&mut edits, &target.name, &assignment.right);
+          }
+        }
+        AstKind::AssignmentTargetWithDefault(target) => {
+          if let AssignmentTarget::AssignmentTargetIdentifier(binding) = &target.binding
+            && scoping
+              .get_reference(binding.reference_id())
+              .symbol_id()
+              .is_some_and(global)
+          {
+            named(&mut edits, &binding.name, &target.init);
+          }
+        }
+        AstKind::AssignmentTargetPropertyIdentifier(target) => {
+          if let Some(init) = &target.init
+            && scoping
+              .get_reference(target.binding.reference_id())
+              .symbol_id()
+              .is_some_and(global)
+          {
+            named(&mut edits, &target.binding.name, init);
+          }
+        }
+        _ => {}
+      }
+    }
+    // As a script, it first makes its functions and then its other `var` names properties of the global object.
+    // A function takes the place of its last declaration.
+    functions.sort_by_key(|&symbol| {
+      body.iter().rposition(|statement| {
+        matches!(statement, Statement::FunctionDeclaration(function)
+            if function.id.as_ref().and_then(|id| id.symbol_id.get()) == Some(symbol))
+      })
+    });
+    vars.sort_by_key(|&symbol| scoping.symbol_span(symbol).start);
+    if !functions.is_empty() || !vars.is_empty() {
+      let list = |symbols: &[_], value: bool| {
+        symbols
+          .iter()
+          .map(|&symbol| {
+            let name = scoping.symbol_name(symbol);
+            let key = serde_json::to_string(name).unwrap();
+            if value {
+              format!("[{key},{name}]")
+            } else {
+              key
+            }
+          })
+          .collect::<Vec<_>>()
+          .join(",")
+      };
+      declared = format!(
+        "{}[{}],[{}]);",
+        include_str!("declare.js").trim_end(),
+        list(&functions, true),
+        list(&vars, false)
+      );
+    }
+  }
+  let at = body
+    .first()
+    .map_or(end, |statement| statement.span().start as usize);
+  // These go before the edits at the same place.
+  let mut first = Vec::new();
+  if !declared.is_empty() {
+    first.push((at, at, declared));
+  }
+  if let Some(result) = result {
+    first.push((result, result, "return (\n".into()));
+  }
+  first.append(&mut edits);
+  let mut edits = first;
+  edits.sort_by_key(|edit| edit.0);
+  let mut text = String::with_capacity(end - start + edits.len() * 16 + 64);
+  text.push_str(prefix);
+  text.push_str("module.exports=function(globalThis){");
+  text.push_str(head);
+  let mut copied = Vec::with_capacity(edits.len() + 1);
+  let mut at = start;
+  for (from, to, insert) in edits {
+    // An edit inside the text that an edit replaced.
+    if from < at {
+      continue;
+    }
+    copied.push((at, from, text.len()));
+    text.push_str(&source[at..from]);
+    text.push_str(&insert);
+    at = to;
+  }
+  copied.push((at, end, text.len()));
+  text.push_str(&source[at..end]);
+  text.push_str(if result.is_some() {
+    "\n);};\n"
+  } else {
+    "\n};\n"
+  });
+  Ok(Ok((text, copied)))
 }
 
 // Moves a map of `source` to `text`, which has the `copied` parts of the source at other places.
@@ -758,6 +1065,132 @@ fn check_elf_range(file: &object::File, address: u64, size: u64, executable: boo
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  // Runs the scripts one after the other, as scripts or in their AOT wrappers, and gives `log` after them.
+  fn run_classic(scripts: &[&str], wrapped: bool) -> String {
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Default::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine.eval("var log=[]", "setup.js").unwrap();
+    for (index, script) in scripts.iter().enumerate() {
+      let url = format!("script-{index}.js");
+      let result = if wrapped {
+        let (text, _) = wrap(
+          script,
+          true,
+          "",
+          "",
+          &mut BTreeSet::new(),
+          &mut BTreeSet::new(),
+        )
+        .unwrap()
+        .unwrap();
+        // The runtime calls the entry with no `this`, which JavaScriptCore makes the global object.
+        engine.eval(
+          &format!("(function(module){{{text}}})(globalThis.$entry={{}});$entry.exports.call(globalThis,globalThis)"),
+          &url,
+        )
+      } else {
+        engine.eval(script, &url)
+      };
+      if let Err(error) = result {
+        let error = error.to_string();
+        let name = error.split(':').next().unwrap().to_owned();
+        engine
+          .eval(&format!("log.push('{index} threw {name}')"), "error.js")
+          .unwrap();
+      }
+    }
+    engine.eval("JSON.stringify(log)", "log.js").unwrap()
+  }
+
+  #[test]
+  fn classic_scripts_keep_their_globals_in_aot_wrappers() {
+    let scripts = [
+      r#""use strict";
+log.push(typeof f, typeof v, String(v), f(), this === globalThis, (() => this === globalThis)());
+var v = 1, w;
+function f() { return this === undefined; }
+function callF() { return f(); }
+function h() { return typeof h; }
+log.push(JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 'v')), JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 'f'), (k, x) => typeof x == 'function' ? 'fn' : x));
+log.push({v}.v, h(), callF.name);"#,
+      r#"log.push(v, f(), typeof g, typeof later, g());
+function g() { return this === globalThis; }
+var v;
+v = 2;
+var x = function() {}, y = () => 1, C = class {}, {a, b: [c] = [3], q = () => 0} = {a: 4};
+var z; z ||= function() {};
+for (var i = 0; i < 2; i++);
+for (var k in {p: 1});
+for (var [m] of [[5]]);
+if (v) var inner = 6;
+try { throw 1 } catch (error) { var caught = error; }
+log.push(x.name, y.name, C.name, z.name, q.name, a, c, i, k, m, inner, caught, v);
+({v} = {v: 9}); [w] = [8];
+h = 7;
+log.push(v, w, h)
+var [p2] = [7]
+if (0) {} else var e2 = 3; lbl: var l2 = 4;
+log.push(p2, e2, l2);
+var later = 1;"#,
+      "globalThis.f = function() { return 'replaced'; }; log.push(callF(), typeof later, Object.keys(globalThis).filter(key => 'vwfhgxyCabcqzikminnercaughtlater'.includes(key) && key.length < 7).sort().join());",
+      "function undefined() {} log.push('not reached');",
+      "var a2 = 1; function NaN() {} log.push('not reached');",
+      "log.push(typeof a2);",
+      "'use strict'; var undefined; log.push(typeof undefined);",
+    ];
+    let script = run_classic(&scripts, false);
+    assert_eq!(run_classic(&scripts, true), script);
+    for part in [
+      r#""function","undefined","undefined",true,true,true"#,
+      r#""x","y","C","z","q",4,3,2,"p",5,6,1,2"#,
+      r#"9,8,7,7,3,4"#,
+      r#""replaced","number""#,
+      "3 threw TypeError",
+      "4 threw TypeError",
+      r#""undefined""#,
+    ] {
+      assert!(script.contains(part), "{part} {script}");
+    }
+    for (source, reason) in [
+      ("let a = 1;", "`let`"),
+      ("class A {}", "`let`"),
+      ("(() => typeof arguments)();", "`arguments`"),
+      ("var a; with (Math) PI;", "`with`"),
+      ("if (1) { function a() {} }", "in a block"),
+      ("try {} catch (e) { var e = 1; }", "catch parameter"),
+      ("function module() {}", "`module`"),
+    ] {
+      let error = wrap(
+        source,
+        true,
+        "",
+        "",
+        &mut BTreeSet::new(),
+        &mut BTreeSet::new(),
+      )
+      .unwrap()
+      .unwrap_err();
+      assert!(error.contains(reason), "{source}: {error}");
+    }
+    // A function has its own `arguments`, and blocks in functions are not global.
+    assert!(
+      wrap(
+        "function a() { if (1) { function b() {} } return arguments; }",
+        true,
+        "",
+        "",
+        &mut BTreeSet::new(),
+        &mut BTreeSet::new(),
+      )
+      .unwrap()
+      .is_ok()
+    );
+  }
 
   #[test]
   fn maps_move_with_the_text_put_into_the_source() {

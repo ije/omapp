@@ -475,6 +475,71 @@ setTimeout(async () => {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
+fn classic_page_scripts_compile_and_keep_their_globals() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"AotClassic","features":[]}"#,
+  )
+  .unwrap();
+  fs::write(root.join("main.js"), "import {app,BrowserWindow,ipcMain} from 'electron';\napp.on('window-all-closed', () => {});\nipcMain.handle('done', (_event, value) => { console.log('RESULT ' + value); process.exit(0); });\nawait app.whenReady();\napp.setActivationPolicy('prohibited');\nawait new BrowserWindow({show:false, focusable:false}).loadFile(import.meta.resolve('./page.html'));\n").unwrap();
+  fs::write(root.join("preload.js"), "import {contextBridge,ipcRenderer} from 'electron'; contextBridge.exposeInMainWorld('bridge',{done:value=>ipcRenderer.invoke('done',value)});").unwrap();
+  fs::write(
+    root.join("page.html"),
+    r#"<script type="preload" src="./preload.js"></script>
+<script>var log = []; log.push(typeof early, typeof hoisted, hoisted(), this === window); function hoisted() { return typeof shared; } var shared = 1;</script>
+<script src="./classic.js"></script>
+<script type="module" src="./page.js"></script>
+<script>"use strict"; log.push(this === window, typeof shared, shared, typeof later, (function () { return this; })() === undefined); var later = 'late'; function early() { return this; }</script>
+<button onclick="log.push('click', typeof event, early() === undefined)">b</button>
+<script>(() => log.push(typeof arguments))();</script>"#,
+  )
+  .unwrap();
+  fs::write(root.join("classic.js"), "shared = shared + 1; var fromFile = () => 0; log.push(fromFile.name, Object.getOwnPropertyDescriptor(window, 'fromFile').configurable, Object.getOwnPropertyDescriptor(window, 'hoisted').enumerable);").unwrap();
+  fs::write(root.join("page.js"), "log.push('module', typeof later, shared, typeof hoisted, window.later); document.querySelector('button').click(); await bridge.done(JSON.stringify(log));").unwrap();
+  let mut results = Vec::new();
+  for aot in [false, true] {
+    let mut build = Command::new(env!("CARGO_BIN_EXE_omapp"));
+    build.current_dir(root).args(["build", "main.js"]);
+    if aot {
+      build.arg("--aot");
+    }
+    let output = build.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    if aot {
+      // Only the script that reads `arguments` outside functions runs in the interpreter.
+      assert_eq!(
+        stderr.matches("--aot cannot compile").count(),
+        1,
+        "{stderr}"
+      );
+      assert!(
+        stderr.contains("because it is a classic page script. It reads `arguments`"),
+        "{stderr}"
+      );
+    }
+    let output = run(&root.join("dist/AotClassic"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    results.push(
+      stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("RESULT "))
+        .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)))
+        .to_owned(),
+    );
+  }
+  assert_eq!(
+    results[0],
+    r#"["undefined","function","undefined",true,"fromFile",false,true,true,"number",2,"undefined",true,"undefined","module","string",2,"function","late","click","object",true]"#
+  );
+  assert_eq!(results[1], results[0]);
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn source_maps_give_the_places_in_stacks_of_aot_code() {
   let directory = tempfile::tempdir().unwrap();
   let root = directory.path();
