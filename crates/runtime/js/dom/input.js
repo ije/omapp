@@ -226,7 +226,7 @@ let hoverLayout = 0;
 const checkHover = () => {
   hoverCheck = null;
   if (!last || !hovered || (press && !pointerCapture)) return;
-  const data = { clientX: last[0], clientY: last[1], buttons: press ? 1 : 0 },
+  const data = { clientX: last[0], clientY: last[1], buttons: press ? 1 : 0, pointerType: press?.type },
     capture = pointerCapture,
     hit = capture ?? hitAt(last[0], last[1]);
   native++;
@@ -294,7 +294,7 @@ const mouseInit = (data, extra) => ({
   detail: data.detail ?? 0,
   movementX: last ? data.clientX - last[0] : 0,
   movementY: last ? data.clientY - last[1] : 0,
-  pointerId: 1,
+  pointerId: data.pointerType === 'pen' ? 2 : 1,
   pointerType: data.pointerType ?? 'mouse',
   pressure: data.pressure,
   tiltX: data.tiltX,
@@ -986,7 +986,7 @@ const nativeEvent = (name, ids, data) => {
   const first = name === 'pointerdown' && (!press || press.button === button),
     ended = name === 'pointerup' && !data.buttons;
   if (first) {
-    press = { target, button, detail: data.detail ?? 1, mouse: true };
+    press = { target, button, detail: data.detail ?? 1, mouse: true, id: init.pointerId, type: init.pointerType };
   }
   if (first || ended) {
     if (autos.length || hints.length) {

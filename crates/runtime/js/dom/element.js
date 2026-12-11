@@ -638,16 +638,17 @@ class Element extends Node {
     return this._shadow?.mode === 'open' ? this._shadow : null;
   }
   // Only the mouse, pointer 1, can be active. With no button down it captures nothing.
+  // The mouse (id 1) is always active, and a pen (id 2) while it presses.
   setPointerCapture(id) {
-    if (id !== 1) throw new DOMException('Pointer is not active', 'NotFoundError');
+    if (id !== 1 && id !== press?.id) throw new DOMException('Pointer is not active', 'NotFoundError');
     if (!this.isConnected) throw new DOMException('The element is not connected', 'InvalidStateError');
-    if (press) pointerCapture = this;
+    if (press?.id === id) pointerCapture = this;
   }
   hasPointerCapture(id) {
-    return id === 1 && pointerCapture === this;
+    return id === press?.id && pointerCapture === this;
   }
   releasePointerCapture(id) {
-    if (id === 1 && pointerCapture === this) pointerCapture = null;
+    if (id === press?.id && pointerCapture === this) pointerCapture = null;
   }
   insertAdjacentElement(position, node) {
     if (!(node instanceof Element)) throw new TypeError('Expected an Element');

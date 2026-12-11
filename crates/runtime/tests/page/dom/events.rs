@@ -422,6 +422,24 @@ fn pointer_hover_tracks_boundary_events_and_interaction_states() {
 }
 
 #[test]
+fn pen_pointers_have_their_own_id_capture_and_angles() {
+  let (_host, engine) = css_page("<html><body><div id='pad'></div></body></html>");
+  engine.eval(r#"
+        const pad = document.querySelector('#pad'), log = [];
+        for (const type of ['pointerdown', 'gotpointercapture', 'lostpointercapture', 'pointerup', 'click']) pad.addEventListener(type, event => log.push(type + ':' + event.pointerId + ':' + event.pointerType));
+        pad.addEventListener('pointerdown', event => { pad.setPointerCapture(event.pointerId); log.push('has:' + pad.hasPointerCapture(2) + pad.hasPointerCapture(1)); });
+        let missing = '';
+        try { pad.setPointerCapture(3); } catch (error) { missing = error.name; }
+        const pen = {pointerType:'pen', clientX:1, clientY:1, button:0, pressure:0.5, tiltX:20, tiltY:30};
+        __omappDispatch('pointerdown', [pad._id], {...pen, buttons:1});
+        __omappDispatch('pointerup', [pad._id], pen);
+        const angles = [new PointerEvent('x', {tiltX:20, tiltY:30}), new PointerEvent('x', {altitudeAngle:1, azimuthAngle:4})].map(e => [e.altitudeAngle.toFixed(4), e.azimuthAngle.toFixed(4), e.tiltX, e.tiltY].join());
+        const actual = [missing, ...log, ...angles].join('|');
+        if (actual !== 'NotFoundError|pointerdown:2:pen|has:truefalse|gotpointercapture:2:pen|pointerup:2:pen|lostpointercapture:2:pen|click:2:pen|0.9719,1.0083,20,30|1.0000,4.0000,-23,-26') throw Error(actual);
+    "#, "test").unwrap();
+}
+
+#[test]
 fn uncaught_page_errors_fire_error_events() {
   let (_, engine) = checked_page(
     "<html><body></body></html>",

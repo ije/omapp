@@ -317,17 +317,37 @@ class PointerEvent extends MouseEvent {
   constructor(type, options) {
     options ??= {};
     super(type, options);
+    // As in Chrome, the tilt gives the angles when only the tilt is set, and the angles give the tilt.
+    let { tiltX, tiltY, altitudeAngle, azimuthAngle } = options;
+    const rad = Math.PI / 180;
+    if (altitudeAngle === undefined && azimuthAngle === undefined && (tiltX || tiltY)) {
+      const x = (tiltX ?? 0) * rad,
+        y = (tiltY ?? 0) * rad;
+      if (!y) [azimuthAngle, altitudeAngle] = [x < 0 ? Math.PI : 0, Math.PI / 2 - Math.abs(x)];
+      else if (!x) [azimuthAngle, altitudeAngle] = [y < 0 ? Math.PI * 1.5 : Math.PI / 2, Math.PI / 2 - Math.abs(y)];
+      else {
+        const [tx, ty] = [Math.tan(x), Math.tan(y)];
+        azimuthAngle = (Math.atan2(ty, tx) + Math.PI * 2) % (Math.PI * 2);
+        altitudeAngle = Math.atan(1 / Math.hypot(tx, ty));
+      }
+    } else if (tiltX === undefined && tiltY === undefined && (altitudeAngle !== undefined || azimuthAngle !== undefined)) {
+      const a = altitudeAngle ?? Math.PI / 2,
+        z = azimuthAngle ?? 0,
+        r = Math.cos(a) / Math.max(Math.sin(a), 1e-9);
+      tiltX = Math.round(Math.atan(Math.cos(z) * r) / rad) || 0;
+      tiltY = Math.round(Math.atan(Math.sin(z) * r) / rad) || 0;
+    }
     Object.assign(this, {
       pointerId: options.pointerId ?? 0,
       width: options.width ?? 1,
       height: options.height ?? 1,
       pressure: options.pressure ?? (this.buttons ? 0.5 : 0),
       tangentialPressure: options.tangentialPressure ?? 0,
-      tiltX: options.tiltX ?? 0,
-      tiltY: options.tiltY ?? 0,
+      tiltX: tiltX ?? 0,
+      tiltY: tiltY ?? 0,
       twist: options.twist ?? 0,
-      altitudeAngle: options.altitudeAngle ?? Math.PI / 2,
-      azimuthAngle: options.azimuthAngle ?? 0,
+      altitudeAngle: altitudeAngle ?? Math.PI / 2,
+      azimuthAngle: azimuthAngle ?? 0,
       pointerType: options.pointerType ?? '',
       isPrimary: options.isPrimary ?? false
     });
