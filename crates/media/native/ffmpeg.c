@@ -325,7 +325,8 @@ int omapp_ffmpeg_next(OmappMedia *m, int want, double *time, int *width, int *he
     if (!waiting) return 0;
     if (!(waiting & 2)) continue;
     int status = av_read_frame(m->format, m->packet);
-    if (status == AVERROR_EOF || (status == AVERROR(EIO) && avio_feof(m->format->pb))) {
+    // A read error of the source is not the end.
+    if (status == AVERROR_EOF || (status == AVERROR(EIO) && avio_feof(m->format->pb) && !m->format->pb->error)) {
       m->read_end = 1;
       continue;
     }

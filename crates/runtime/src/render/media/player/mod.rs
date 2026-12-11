@@ -66,6 +66,10 @@ struct State {
   // that plays.
   loops: VecDeque<f64>,
   base: f64,
+  has_video: bool,
+  has_audio: bool,
+  // Playing stopped because a read waits for bytes.
+  stalled: bool,
 }
 
 impl State {
@@ -86,6 +90,7 @@ struct Shared {
   state: Mutex<State>,
   signal: Condvar,
   sound: Arc<Sound>,
+  download: Option<Arc<Download>>,
 }
 
 impl Shared {
@@ -108,6 +113,18 @@ impl Shared {
     }
   }
 
+  // Stops the clock when the played media runs out while a read waits for bytes, as Chrome does.
+  fn waiting(&self, state: &mut State, waker: &Waker) {
+    let dry =
+      state.has_video && state.frames.is_empty() || state.has_audio && self.sound.queued() == 0;
+    if state.playing && state.ready && !state.closed && dry {
+      (state.ready, state.stalled) = (false, true);
+      self.update(state);
+      state.events.push(json!(["waiting"]));
+      waker.wake();
+    }
+  }
+
   fn update(&self, state: &State) {
     let running = state.playing && state.ready && !state.closed;
     if self.sound.run(running)
@@ -120,7 +137,6 @@ impl Shared {
 
 struct Element {
   shared: Arc<Shared>,
-  download: Option<Arc<Download>>,
   video: bool,
   volume: f32,
   muted: bool,
@@ -128,7 +144,7 @@ struct Element {
 
 impl Drop for Element {
   fn drop(&mut self) {
-    if let Some(download) = &self.download {
+    if let Some(download) = &self.shared.download {
       download.cancel();
     }
     let mut state = lock(&self.shared.state);
@@ -200,7 +216,11 @@ fn open(
     }
   };
   let duration = info.duration;
-  lock(&shared.state).duration = Some(duration);
+  let (has_video, has_audio) = (info.width > 0, info.audio != 0);
+  {
+    let mut state = lock(&shared.state);
+    (state.duration, state.has_video, state.has_audio) = (Some(duration), has_video, has_audio);
+  }
   // An infinite duration is null in JSON.
   event(json!([
     "meta",
@@ -209,7 +229,6 @@ fn open(
     info.height,
     info.audio
   ]));
-  let (has_video, has_audio) = (info.width > 0, info.audio != 0);
   if has_audio {
     let length = ((rate as usize * channels) as f64 * AHEAD) as usize;
     let ring = (0..length.next_power_of_two()).map(|_| AtomicU32::new(0));
@@ -270,10 +289,16 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
   let output = mixer().map(|mixer| (mixer.rate, mixer.channels));
   let (rate, channels) = output.unwrap_or((8000, 1));
   let fail = |message: String| {
+    let network = shared
+      .download
+      .as_ref()
+      .is_some_and(|download| download.failed());
     let mut state = lock(&shared.state);
     state.ready = false;
     shared.update(&state);
-    state.events.push(json!(["error", 3, message]));
+    state
+      .events
+      .push(json!(["error", if network { 2 } else { 3 }, message]));
     waker.wake();
   };
   let sound = &shared.sound;
@@ -336,6 +361,12 @@ fn run(shared: Arc<Shared>, decoder: Decoder) {
         .events
         .push(json!([if loaded { "seeked" } else { "loaded" }]));
       loaded = true;
+      shared.update(&state);
+      waker.wake();
+    }
+    if state.stalled && ready && state.generation == generation {
+      (state.stalled, state.ready) = (false, true);
+      state.events.push(json!(["playing"]));
       shared.update(&state);
       waker.wake();
     }
@@ -616,8 +647,17 @@ impl Player {
       state: Mutex::default(),
       signal: Condvar::new(),
       sound: Arc::new(Sound::new()),
+      download,
     });
     let waker = Waker::current();
+    if let Some(download) = &shared.download {
+      let (weak, waker) = (Arc::downgrade(&shared), waker.clone());
+      download.on_wait(Box::new(move || {
+        if let Some(shared) = weak.upgrade() {
+          shared.waiting(&mut lock(&shared.state), &waker);
+        }
+      }));
+    }
     self.elements.remove(&id);
     spawn(&shared, &mut lock(&shared.state), move |shared| {
       open(shared, library, input, video, waker)
@@ -626,7 +666,6 @@ impl Player {
       id,
       Element {
         shared,
-        download,
         video,
         volume: 1.,
         muted: false,
@@ -659,7 +698,7 @@ impl Player {
         state.seek = Some(time);
         state.loops.clear();
         state.base = 0.;
-        state.ready = false;
+        (state.ready, state.stalled) = (false, false);
         let State { frames, spare, .. } = &mut *state;
         spare.extend(frames.drain(..).filter(|frame| frame.surface.is_none()));
         state.woken = false;
@@ -703,6 +742,44 @@ impl Player {
       let time = element.shared.sound.time().0;
       lock(&element.shared.state).media(time)
     })
+  }
+
+  /// Whether a remote source still downloads, and whether its load moved since the last call.
+  pub fn network(&self, id: u64) -> (bool, bool) {
+    let download = self
+      .elements
+      .get(&id)
+      .and_then(|element| element.shared.download.as_ref());
+    download.map_or((false, false), |download| download.progress())
+  }
+
+  /// The end of the seekable range and the buffered time ranges of element `id`. As in Chrome, the downloaded bytes
+  /// of a remote source map to times in proportion to the size, and a server without range requests seeks only to
+  /// the start.
+  pub fn ranges(&self, id: u64) -> (f64, Vec<[f64; 2]>) {
+    let Some(element) = self.elements.get(&id) else {
+      return (0., Vec::new());
+    };
+    let Some(duration) = lock(&element.shared.state).duration else {
+      return (0., Vec::new());
+    };
+    let Some(download) = &element.shared.download else {
+      return (duration, vec![[0., duration]]);
+    };
+    let (size, loaded, ranges) = download.loaded();
+    let seekable = if ranges == Some(false) && duration.is_finite() {
+      0.
+    } else {
+      duration
+    };
+    let buffered = match size {
+      Some(size) if size > 0 && duration.is_finite() => loaded
+        .iter()
+        .map(|range| range.map(|at| (at.min(size) as f64 / size as f64) * duration))
+        .collect(),
+      _ => Vec::new(),
+    };
+    (seekable, buffered)
   }
 
   /// The events since the last poll, as `[id, kind, ...values]`. Kind `frame` means that `frame` has a new
@@ -804,12 +881,12 @@ mod tests {
       state: Mutex::default(),
       signal: Condvar::new(),
       sound: Arc::new(Sound::new()),
+      download: None,
     });
     player.elements.insert(
       1,
       Element {
         shared: shared.clone(),
-        download: None,
         video: false,
         volume: 1.,
         muted: false,

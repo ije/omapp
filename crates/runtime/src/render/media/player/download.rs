@@ -6,6 +6,9 @@ const AHEAD: u64 = 16 << 20;
 const BEHIND: u64 = 4 << 20;
 // A read at most this far after the downloaded bytes waits for them, in place of a new request.
 const GAP: u64 = 1 << 20;
+// As in Chrome, a response that breaks after it started is requested again from its end this many times, after
+// 250 ms and 50 ms more each time.
+const RETRIES: u64 = 30;
 
 // A remote media file that downloads while the decoder thread reads it. With range requests, a read far from the
 // bytes in memory starts a new request there. Without them, the body comes in order from the start, so a read ahead
@@ -15,7 +18,11 @@ pub(super) struct Download {
   window: Mutex<Window>,
   arrived: Condvar,
   read: tokio::sync::Notify,
+  // Called while a read waits for bytes, every `TICK`.
+  waiting: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
+
+const TICK: std::time::Duration = std::time::Duration::from_millis(50);
 
 #[derive(Default)]
 struct Window {
@@ -27,8 +34,15 @@ struct Window {
   ranges: Option<bool>,
   ended: bool,
   failed: bool,
+  // The download waits until the reads come nearer.
+  paused: bool,
   generation: u64,
   task: Option<tokio::task::AbortHandle>,
+  // The byte ranges that ever arrived, in order and apart.
+  loaded: Vec<[u64; 2]>,
+  // Counts arrived bytes and reads, so JS can tell if the load moved since it last asked.
+  progress: u64,
+  reported: u64,
 }
 
 impl Download {
@@ -38,6 +52,7 @@ impl Download {
       window: Mutex::default(),
       arrived: Condvar::new(),
       read: tokio::sync::Notify::new(),
+      waiting: std::sync::OnceLock::new(),
     });
     download.start(&mut download.window(), 0);
     download
@@ -59,7 +74,7 @@ impl Download {
     if let Some(task) = window.task.take() {
       task.abort();
     }
-    (window.start, window.ended) = (from, false);
+    (window.start, window.ended, window.paused) = (from, false, false);
     window.bytes.clear();
     let Ok(network) = crate::web::network() else {
       window.failed = true;
@@ -67,97 +82,130 @@ impl Download {
     };
     let (download, generation) = (self.clone(), window.generation);
     let task = network.spawn(crate::web::boxed(async move {
-      let record = crate::native::devtools::request(None, "media", "GET", &download.url, 0);
-      let result: Result<()> = async {
-        use http_body_util::BodyExt;
-        let response = crate::web::media_request(&download.url, from).await?;
-        let status = response.status().as_u16();
-        crate::native::devtools::update(record, |request| request.status = Some(status));
-        let header = |name| {
-          response
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-        };
-        // `bytes 0-99/100`, or `bytes */100` in a 416 response.
-        let (range, total) = header("content-range")
-          .trim_start_matches("bytes ")
-          .split_once('/')
-          .unwrap_or_default();
-        let total = total.parse().ok();
+      let mut from = from;
+      for retry in 0.. {
+        let record = crate::native::devtools::request(None, "media", "GET", &download.url, 0);
+        // A failed response status ends the download. Other errors after the first bytes try again.
+        let mut fatal = false;
+        let result: Result<()> = async {
+          use http_body_util::BodyExt;
+          let response = crate::web::media_request(&download.url, from).await?;
+          let status = response.status().as_u16();
+          crate::native::devtools::update(record, |request| request.status = Some(status));
+          let header = |name| {
+            response
+              .headers()
+              .get(name)
+              .and_then(|value| value.to_str().ok())
+              .unwrap_or("")
+          };
+          // `bytes 0-99/100`, or `bytes */100` in a 416 response.
+          let (range, total) = header("content-range")
+            .trim_start_matches("bytes ")
+            .split_once('/')
+            .unwrap_or_default();
+          let total = total.parse().ok();
+          {
+            let mut window = download.window();
+            if window.generation != generation {
+              return Ok(());
+            }
+            match status {
+              206 => {
+                let start = range
+                  .split('-')
+                  .next()
+                  .and_then(|start| start.parse().ok())
+                  .context("Invalid Content-Range")?;
+                if start != window.start + window.bytes.len() as u64 {
+                  window.bytes.clear();
+                  window.start = start;
+                }
+                window.size = total.or(window.size);
+                window.ranges = Some(true);
+              }
+              200 => {
+                window.bytes.clear();
+                window.start = 0;
+                window.size = header("content-length").parse().ok();
+                window.ranges = Some(false);
+              }
+              416 => {
+                window.size = total.or(Some(from));
+                window.ranges.get_or_insert(true);
+                window.ended = true;
+              }
+              _ => {
+                fatal = true;
+                anyhow::bail!("Media request failed: {status}")
+              }
+            }
+            download.arrived.notify_all();
+            if window.ended {
+              return Ok(());
+            }
+          }
+          let mut body = response.into_body();
+          while let Some(frame) = body.frame().await {
+            let Ok(data) = frame?.into_data() else {
+              continue;
+            };
+            crate::native::devtools::update(record, |request| request.received(&data));
+            loop {
+              {
+                let mut window = download.window();
+                if window.generation != generation {
+                  return Ok(());
+                }
+                let end = window.start + window.bytes.len() as u64;
+                if end <= window.read + AHEAD {
+                  window.bytes.extend_from_slice(&data);
+                  let range = [end, end + data.len() as u64];
+                  let at = window.loaded.partition_point(|loaded| loaded[1] < range[0]);
+                  let last =
+                    window.loaded[at..].partition_point(|loaded| loaded[0] <= range[1]) + at;
+                  let merged = window.loaded[at..last].iter().fold(range, |range, loaded| {
+                    [range[0].min(loaded[0]), range[1].max(loaded[1])]
+                  });
+                  window.loaded.splice(at..last, [merged]);
+                  (window.progress, window.paused) = (window.progress + 1, false);
+                  download.arrived.notify_all();
+                  break;
+                }
+                window.paused = true;
+              }
+              download.read.notified().await;
+            }
+          }
+          let mut window = download.window();
+          if window.generation == generation {
+            window.ended = true;
+            let end = window.start + window.bytes.len() as u64;
+            window.size.get_or_insert(end);
+            download.arrived.notify_all();
+          }
+          Ok(())
+        }
+        .await;
+        crate::native::devtools::update(record, |request| {
+          request.end(result.as_ref().err().map(|error| format!("{error:#}")))
+        });
+        if result.is_ok() {
+          return;
+        }
         {
           let mut window = download.window();
           if window.generation != generation {
-            return Ok(());
+            return;
           }
-          match status {
-            206 => {
-              window.start = range
-                .split('-')
-                .next()
-                .and_then(|start| start.parse().ok())
-                .context("Invalid Content-Range")?;
-              window.size = total.or(window.size);
-              window.ranges = Some(true);
-            }
-            200 => {
-              window.start = 0;
-              window.size = header("content-length").parse().ok();
-              window.ranges = Some(false);
-            }
-            416 => {
-              window.size = total.or(Some(from));
-              window.ranges.get_or_insert(true);
-              window.ended = true;
-            }
-            _ => anyhow::bail!("Media request failed: {status}"),
+          if fatal || retry == RETRIES || window.ranges != Some(true) {
+            window.failed = true;
+            download.arrived.notify_all();
+            return;
           }
-          download.arrived.notify_all();
-          if window.ended {
-            return Ok(());
-          }
+          from = window.start + window.bytes.len() as u64;
         }
-        let mut body = response.into_body();
-        while let Some(frame) = body.frame().await {
-          let Ok(data) = frame?.into_data() else {
-            continue;
-          };
-          crate::native::devtools::update(record, |request| request.received(&data));
-          loop {
-            {
-              let mut window = download.window();
-              if window.generation != generation {
-                return Ok(());
-              }
-              if window.start + window.bytes.len() as u64 <= window.read + AHEAD {
-                window.bytes.extend_from_slice(&data);
-                download.arrived.notify_all();
-                break;
-              }
-            }
-            download.read.notified().await;
-          }
-        }
-        let mut window = download.window();
-        if window.generation == generation {
-          window.ended = true;
-          let end = window.start + window.bytes.len() as u64;
-          window.size.get_or_insert(end);
-          download.arrived.notify_all();
-        }
-        Ok(())
-      }
-      .await;
-      crate::native::devtools::update(record, |request| {
-        request.end(result.as_ref().err().map(|error| format!("{error:#}")))
-      });
-      if result.is_err() {
-        let mut window = download.window();
-        if window.generation == generation {
-          window.failed = true;
-          download.arrived.notify_all();
-        }
+        tokio::time::sleep(std::time::Duration::from_millis(250 + 50 * retry)).await;
       }
     }));
     window.task = Some(task.abort_handle());
@@ -178,6 +226,7 @@ impl Download {
         let at = (position - window.start) as usize;
         let count = bytes.len().min(window.bytes.len() - at);
         bytes[..count].copy_from_slice(&window.bytes[at..][..count]);
+        window.progress += 1;
         if position - window.start > 2 * BEHIND {
           let behind = (position - window.start - BEHIND) as usize;
           window.bytes.drain(..behind);
@@ -202,8 +251,45 @@ impl Download {
         };
         self.start(&mut window, from);
       }
-      window = self.wait(window);
+      let Some(waiting) = self.waiting.get() else {
+        window = self.wait(window);
+        continue;
+      };
+      let timeout;
+      (window, timeout) = self
+        .arrived
+        .wait_timeout(window, TICK)
+        .unwrap_or_else(PoisonError::into_inner);
+      if timeout.timed_out() {
+        drop(window);
+        waiting();
+        window = self.window();
+      }
     }
+  }
+
+  // Calls `waiting` while a read waits for bytes.
+  pub fn on_wait(&self, waiting: Box<dyn Fn() + Send + Sync>) {
+    let _ = self.waiting.set(waiting);
+  }
+
+  pub fn failed(&self) -> bool {
+    self.window().failed
+  }
+
+  // Whether bytes still come, and whether bytes came or reads ran since the last call.
+  pub fn progress(&self) -> (bool, bool) {
+    let mut window = self.window();
+    let moved = window.progress != window.reported;
+    window.reported = window.progress;
+    let loading = !window.ended && !window.failed && !window.paused;
+    (loading, moved)
+  }
+
+  // The size, the byte ranges that arrived, and whether the server takes range requests.
+  pub fn loaded(&self) -> (Option<u64>, Vec<[u64; 2]>, Option<bool>) {
+    let window = self.window();
+    (window.size, window.loaded.clone(), window.ranges)
   }
 
   // The size in bytes, or -1 when it is not known. Blocks until the response starts.

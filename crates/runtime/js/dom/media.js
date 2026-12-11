@@ -364,10 +364,10 @@ class HTMLMediaElement extends HTMLElement {
   }
   set preservesPitch(value) {}
   get buffered() {
-    return new TimeRanges(this._ready ? [[0, this.duration]] : []);
+    return new TimeRanges(this._ready && this._open ? call('media.ranges', this._id)[1] : []);
   }
   get seekable() {
-    return this.buffered;
+    return new TimeRanges(this._ready && this._open ? [[0, call('media.ranges', this._id)[0]]] : []);
   }
   get played() {
     return new TimeRanges();
@@ -521,7 +521,7 @@ class HTMLMediaElement extends HTMLElement {
       playing.add(this);
       control(this, PLAY);
       this._fire('play');
-      if (this._ready > 2) this._fire('playing');
+      this._fire(this._ready > 2 ? 'playing' : 'waiting');
       if (this._tracks) this._march();
     }
     if (this._ready > 2) this._settle();
@@ -547,21 +547,69 @@ class HTMLMediaElement extends HTMLElement {
   }
   _fail(code, message) {
     this._error = new MediaError(code, message);
-    if (code === 4) this._network = 3;
+    this._network = code === 4 ? 3 : 1;
+    this._watch(false);
     playing.delete(this);
     this._fire('error');
+    // As in Chrome, a failure while playing pauses.
+    if (code !== 4 && !this.paused) {
+      this._paused = true;
+      this._fire('pause');
+    }
     this._settle(new DOMException(message, 'NotSupportedError'));
   }
+  // As in Chrome, a seek goes to the nearest time that can be seeked to.
   _seek(time) {
     if (!this._open || !this._ready) {
       this._time = time;
       return;
     }
-    time = Math.max(0, Math.min(time, this._duration));
+    time = Math.max(0, Math.min(time, call('media.ranges', this._id)[0]));
     this._seeking = true;
     this._ended = false;
+    this._ready = 1;
     control(this, SEEK, time);
     this._fire('seeking');
+    if (!this.paused) this._fire('waiting');
+  }
+  // As in Chrome, the element has enough data again after a seek or a wait.
+  _enough(old) {
+    this._ready = 4;
+    if (this._seeking) {
+      this._seeking = false;
+      this._fire('timeupdate');
+      this._fire('seeked');
+    }
+    if (old < 3) {
+      this._fire('canplay');
+      if (!this.paused) this._fire('playing');
+    }
+    this._fire('canplaythrough');
+    if (!this.paused) this._settle();
+  }
+  // Fires `progress`, `stalled` and `suspend` of a remote source as Chrome does: `progress` each 350 ms while bytes
+  // come or the media reads them, `stalled` after 3 s without that, and `suspend` when the download stops.
+  _watch(check = true) {
+    const [loading, moved] = check && this._open ? call('media.network', this._id) : [false, false],
+      now = performance.now();
+    if (moved) [this._moved, this._stalled] = [now, false];
+    if (loading) {
+      if (this._network !== 2) [this._network, this._moved] = [2, now];
+      else if (moved) this._fire('progress');
+      else if (!this._stalled && now - this._moved >= 3000) {
+        this._stalled = true;
+        this._fire('stalled');
+      }
+      this._watcher ??= setInterval(() => this._watch(), 350);
+      return;
+    }
+    clearInterval(this._watcher);
+    this._watcher = undefined;
+    if (this._network === 2 && check) {
+      this._network = 1;
+      if (moved) this._fire('progress');
+      this._fire('suspend');
+    }
   }
   _poster() {
     const source = this.getAttribute('poster'),
@@ -602,7 +650,9 @@ class HTMLMediaElement extends HTMLElement {
       _duration: NaN,
       _size: null,
       _source: element?.src ?? '',
-      _network: element ? 2 : 0
+      _network: element ? 2 : 0,
+      _moved: performance.now(),
+      _stalled: false
     });
     this._poster();
     if (!element) return;
@@ -615,14 +665,22 @@ class HTMLMediaElement extends HTMLElement {
       this._fire('suspend');
       return;
     }
-    // Remote files download while they play, with range requests.
-    (/^https?:/.test(this._source) ? Promise.resolve(this._source) : resource(this._source, 'Media'))
+    // Remote files download while they play, with range requests. A `blob:` URL gives the bytes of its Blob, or the
+    // file that the user picked.
+    const blob = this._source.startsWith('blob:') && blobs.objectURL(this._source);
+    this._stream = /^https?:/.test(this._source);
+    (this._stream
+      ? Promise.resolve(this._source)
+      : blob
+        ? Promise.resolve(droppedFiles.get(blob) ?? blobs.bytes(blob))
+        : resource(this._source, 'Media'))
       .then(data => {
         if (this._token !== token) return;
         call('media.open', this._id, data, this.localName === 'video');
         if (!players.has(this._id)) released.register(this, this._id);
         this._open = true;
         players.set(this._id, new WeakRef(this));
+        if (this._stream) this._watch();
         if (this.volume !== 1) control(this, VOLUME, this.volume);
         if (this.muted) control(this, MUTED, 1);
         if (this.playbackRate !== 1) control(this, SPEED, this.playbackRate);
@@ -637,6 +695,7 @@ class HTMLMediaElement extends HTMLElement {
   // Frees the native player and its thread. A later play() or load() opens it again.
   _close() {
     this._token = null;
+    this._watch(false);
     if (this._open) {
       this._open = false;
       call('media.close', this._id);
@@ -645,6 +704,12 @@ class HTMLMediaElement extends HTMLElement {
   _event(kind, values) {
     if (kind === 'meta') {
       const [duration, width, height] = values;
+      // A local source has all its bytes.
+      if (!this._stream) {
+        this._network = 1;
+        this._fire('progress');
+        this._fire('suspend');
+      }
       this._duration = duration ?? Infinity;
       this._size = [width, height];
       this._ready = 1;
@@ -656,28 +721,33 @@ class HTMLMediaElement extends HTMLElement {
         this._time = 0;
         this._seek(time);
       }
-    } else if (kind === 'loaded' || kind === 'seeked') {
-      const first = this._ready < 2;
-      this._ready = 4;
-      this._network = 1;
-      if (this._seeking) {
-        this._seeking = false;
-        this._fire('timeupdate');
-        this._fire('seeked');
-      }
-      if (first) {
+    } else if (kind === 'loaded' || kind === 'seeked' || kind === 'playing') {
+      const old = this._ready;
+      if (this._stream) this._watch();
+      if (kind === 'loaded') {
+        this._ready = 2;
+        if (this._seeking) {
+          this._seeking = false;
+          this._fire('timeupdate');
+          this._fire('seeked');
+        }
         this._fire('loadeddata');
-        this._fire('canplay');
-        this._fire('canplaythrough');
-        if (!this.paused) this._fire('playing');
       }
-      if (!this.paused) this._settle();
-    } else if (kind === 'time') this._fire('timeupdate');
+      this._enough(old);
+    } else if (kind === 'waiting') {
+      this._ready = 2;
+      this._fire('timeupdate');
+      this._fire('waiting');
+    } else if (kind === 'time') {
+      this._fire('timeupdate');
+      if (this._stream && !this._watcher) this._watch();
+    }
     // The player reads the start before the end, so the loop has no gap. Chrome fires a seek at each loop.
     else if (kind === 'looped') {
       this._fire('seeking');
-      this._fire('timeupdate');
-      this._fire('seeked');
+      this._fire('waiting');
+      this._seeking = true;
+      this._enough(1);
     } else if (kind === 'ended') {
       this._ended = true;
       this._paused = true;

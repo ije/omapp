@@ -1001,7 +1001,20 @@ impl Host {
           "The media feature is disabled. Add \"media\" to \"features\" in package.json"
         );
         use crate::render::media::player::Source;
-        if let Some(url) = args[1].as_str() {
+        // A file that the user picked or dropped, for a `blob:` URL of it.
+        if let Some(index) = args[1].as_u64() {
+          let path = self
+            .dropped
+            .get(&id)
+            .and_then(|paths| paths.get(index as usize))
+            .context("Unknown file")?;
+          media.open(
+            node,
+            Source::File(std::path::Path::new(path)),
+            video,
+            ffmpeg,
+          )?;
+        } else if let Some(url) = args[1].as_str() {
           if url.starts_with("http:") || url.starts_with("https:") {
             media.open(node, Source::Url(url), video, ffmpeg)?;
           } else {
@@ -1031,6 +1044,8 @@ impl Host {
         args[2].as_f64().unwrap_or(0.),
       ),
       "time" => return Ok(json!(media.time(node))),
+      "network" => return Ok(json!(media.network(node))),
+      "ranges" => return Ok(json!(media.ranges(node))),
       "close" => {
         media.close(node);
         state.show_frame(node as usize, None);
