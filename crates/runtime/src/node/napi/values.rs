@@ -382,7 +382,7 @@ impl State {
       env.object(object)?;
       let existing = env.js("type_tag", &[object])?;
       check((env.api.value_type)(env.ctx, existing) == 0, 1)?;
-      env.js("type_tag", &[object, env.text(&format!("{:?}", *tag))])?;
+      env.js("type_tag", &[object, env.text(&format!("{} {}", (*tag)[0], (*tag)[1]))])?;
       Ok(())
   });
   api!(napi_check_object_type_tag(env, object: Ptr, tag: *const [u64; 2], result: *mut bool) {
@@ -390,7 +390,7 @@ impl State {
       env.object(object)?;
       let existing = env.js("type_tag", &[object])?;
       *result = (env.api.value_type)(env.ctx, existing) != 0
-          && env.api.text(env.ctx, existing) == format!("{:?}", *tag);
+          && env.api.text(env.ctx, existing) == format!("{} {}", (*tag)[0], (*tag)[1]);
       Ok(())
   });
   api!(napi_create_bigint_words(

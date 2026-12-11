@@ -93,8 +93,13 @@ pub(crate) fn network() -> Result<&'static tokio::runtime::Runtime> {
   Ok(NETWORK.get().unwrap())
 }
 
-#[derive(Debug)]
 pub(crate) struct NativeRoots(bool, rustls::crypto::WebPkiSupportedAlgorithms);
+
+impl std::fmt::Debug for NativeRoots {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("NativeRoots")
+  }
+}
 
 impl rustls::client::danger::ServerCertVerifier for NativeRoots {
   fn verify_server_cert(

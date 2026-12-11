@@ -867,7 +867,12 @@ impl renderer::View for PageView {
         let renderer = input.try_renderer();
         if let Some(renderer) = renderer
           && let Err(error) = scripted(cx, Some(window), || {
-            renderer.call_logged("__omappPaint", &[&format!("{changed:?}")], "omapp:paint")
+            let list = changed
+              .iter()
+              .map(u64::to_string)
+              .collect::<Vec<_>>()
+              .join(", ");
+            renderer.call_logged("__omappPaint", &[&format!("[{list}]")], "omapp:paint")
           })
         {
           eprintln!("omapp: {error}");

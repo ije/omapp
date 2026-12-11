@@ -33,7 +33,6 @@ enum Upgrade {
   Connect(Arc<ClientConfig>, ServerName<'static>, Arc<Checked>),
   Accept(Arc<rustls::ServerConfig>),
 }
-#[derive(Debug)]
 struct Checked {
   verifier: Arc<dyn ServerCertVerifier>,
   native: bool,
@@ -43,6 +42,13 @@ struct Checked {
   // The Node.js code and message of the last failed check.
   failure: Mutex<Option<(&'static str, String)>>,
 }
+// rustls needs `Debug`. A short text lets the linker drop the `Debug` code of the verifier and its roots.
+impl std::fmt::Debug for Checked {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Checked")
+  }
+}
+
 impl ServerCertVerifier for Checked {
   fn verify_server_cert(
     &self,

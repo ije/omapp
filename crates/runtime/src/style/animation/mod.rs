@@ -40,12 +40,33 @@ pub(crate) struct Shape<'a>(&'a Animation);
 
 impl std::fmt::Display for Shape<'_> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    let shape = Animation {
-      name: String::new(),
-      delay: 0.,
-      ..self.0.clone()
-    };
-    write!(f, "{shape:?}")
+    let a = self.0;
+    write!(
+      f,
+      "{} {} {} {} {} {} {} {} {} {} {}",
+      a.paused,
+      a.duration,
+      a.iterations,
+      a.direction,
+      a.fill,
+      a.timing,
+      a.easing,
+      a.end_delay,
+      a.iteration_start,
+      a.composite,
+      a.pseudo
+    )?;
+    for (prop, frames) in &a.tracks {
+      write!(f, ";{}", prop.name())?;
+      for frame in frames {
+        let value = &frame.value;
+        write!(f, ",{} {} {} {value}", frame.range, frame.at, value.len())?;
+        if let Some(timing) = &frame.timing {
+          write!(f, " {timing}")?;
+        }
+      }
+    }
+    Ok(())
   }
 }
 

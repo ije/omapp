@@ -88,6 +88,29 @@ pub(crate) struct Lengths {
 }
 
 impl Lengths {
+  /// The bits of all numbers, and the flags, for cache keys.
+  pub(crate) fn key(&self) -> ([u32; 18], u8) {
+    let mut numbers = [0; 18];
+    let container = self.container.unwrap_or_default();
+    let fonts = [&self.font, &self.root].map(|font| {
+      [
+        font.em, font.ch, font.ex, font.cap, font.ic, font.lh, font.zoom,
+      ]
+    });
+    let all = fonts
+      .as_flattened()
+      .iter()
+      .chain(&self.viewport)
+      .chain(&container);
+    for (slot, number) in numbers.iter_mut().zip(all) {
+      *slot = number.to_bits();
+    }
+    let flags = u8::from(self.font.absolute)
+      | u8::from(self.root.absolute) << 1
+      | u8::from(self.container.is_some()) << 2;
+    (numbers, flags)
+  }
+
   pub fn new(font: f32, vw: f32, vh: f32) -> Self {
     Self {
       font: FontUnits::new(font),

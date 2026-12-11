@@ -677,11 +677,9 @@ impl Root {
           });
         let file = folder.join(format!("{hash:016x}.node"));
         if std::fs::read(&file).ok().as_deref() != Some(&bytes[..]) {
-          let temporary = file.with_extension(format!(
-            "{}.{:?}.tmp",
-            std::process::id(),
-            std::thread::current().id()
-          ));
+          static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          let at = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+          let temporary = file.with_extension(format!("{}.{at}.tmp", std::process::id()));
           std::fs::create_dir_all(&folder)
             .and_then(|()| std::fs::write(&temporary, &bytes))
             .and_then(|()| std::fs::rename(&temporary, &file))

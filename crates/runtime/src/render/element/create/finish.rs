@@ -742,7 +742,19 @@ fn shape_outside(cx: &Cx<'_>, fr: &Frame, value: &str) -> Option<Rc<renderer::Ou
   let key = hashed((
     &value,
     inset.map(f32::to_bits),
-    format!("{radii:?}"),
+    {
+      use renderer::Length;
+      let bits = |length: Length| match length {
+        Length::Auto => [0, 0, 0],
+        Length::Px(px) => [1, px.0.to_bits(), 0],
+        Length::Fraction(share) => [2, share.to_bits(), 0],
+        Length::Calc(share, px) => [3, share.to_bits(), px.0.to_bits()],
+        Length::Bound(at) => [4, at.into(), 0],
+      };
+      let corners = [radii.x, radii.y]
+        .map(|c| [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(bits));
+      (corners, radii.shape)
+    },
     margin.to_bits(),
     {
       let viewed = f32::from(u8::from(

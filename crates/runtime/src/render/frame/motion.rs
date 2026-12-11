@@ -222,13 +222,34 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
               if let Some(shape) = shape.filter(|_| left >= 2. - phase / period)
                 && let Some(start) = now.checked_sub(std::time::Duration::from_secs_f64(phase))
               {
-                let values = COMPOSITED_PROPS.map(|prop| base.get(prop));
-                let units = &styles.lengths[*id];
-                let size = transformed.map(|(bounds, perspective)| match origin {
-                  Some(_) => format!("{:?}", bounds.size),
-                  None => format!("{bounds:?}{perspective:?}"),
-                });
-                let shape_key = format!("{slot}{shape}{values:?}{units:?}{size:?}");
+                use std::fmt::Write;
+                let mut shape_key = format!("{slot}{shape}");
+                for value in COMPOSITED_PROPS.map(|prop| base.get(prop)) {
+                  match value {
+                    Some(value) => write!(shape_key, "|{} {value}", value.len()),
+                    None => write!(shape_key, "|-"),
+                  }
+                  .ok();
+                }
+                let (units, flags) = styles.lengths[*id].key();
+                write!(shape_key, "|{flags}|").ok();
+                let mut numbers = units.to_vec();
+                // Each optional pair writes "+" or "-", so the list of numbers reads one way.
+                let mut maybe = |value: Option<[f32; 2]>| {
+                  shape_key.push(if value.is_some() { '+' } else { '-' });
+                  numbers.extend(value.into_iter().flatten().map(f32::to_bits));
+                };
+                if let Some((bounds, perspective)) = transformed {
+                  maybe(Some([bounds.size.width.0, bounds.size.height.0]));
+                  if origin.is_none() {
+                    maybe(Some([bounds.origin.x.0, bounds.origin.y.0]));
+                    maybe(perspective.map(|(depth, _)| [depth, depth]));
+                    maybe(perspective.map(|(_, at)| at));
+                  }
+                }
+                for number in numbers {
+                  write!(shape_key, " {number}").ok();
+                }
                 timing = (
                   step,
                   count as u32,

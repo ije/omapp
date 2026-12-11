@@ -751,7 +751,7 @@ fn content_sizes(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node, fit: bool) -> 
         values,
         (values.iter().flatten())
           .any(|value| value.contains('('))
-          .then(|| format!("{keyed:?}")),
+          .then(|| keyed.key()),
       )),
       width,
       height: tall,

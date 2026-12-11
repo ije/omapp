@@ -267,7 +267,15 @@ impl JsContext {
     let devtools = !host.borrow().app.packaged;
     // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
     let worker = interrupt.is_some();
-    let mut engine = Engine::new(api.clone(), &format!("omapp {role:?}"), devtools)?;
+    let mut engine = Engine::new(
+      api.clone(),
+      &match role {
+        Role::Main => "omapp Main".into(),
+        Role::Preload(id) => format!("omapp Preload({id})"),
+        Role::Renderer(id) => format!("omapp Renderer({id})"),
+      },
+      devtools,
+    )?;
     #[cfg(debug_assertions)]
     let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();
     #[cfg(not(debug_assertions))]
