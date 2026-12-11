@@ -1544,6 +1544,12 @@ fn node_zlib_options_and_errors() {
         for(const byte of members)unzip.write(Buffer.from([byte]));
         unzip.end();await ended;
         assert.strictEqual(Buffer.concat(parts).toString(),'abcdef');
+        const leveled=zlib.createDeflate({level:9}),stored=[],second=Buffer.alloc(3000,'b');leveled.on('data',chunk=>stored.push(chunk));
+        await new Promise(resolve=>leveled.write(Buffer.alloc(5000,'a'),()=>leveled.params(0,0,()=>{leveled.end(second);leveled.on('end',resolve);})));
+        assert.ok(Buffer.concat(stored).includes(second)&&zlib.inflateSync(Buffer.concat(stored)).length===8000);
+        const writing=zlib.createDeflate();writing.write('x');assert.throws(()=>writing._handle.reset(),{message:'Cannot reset zlib stream while a write is in progress'});
+        const brotli=new Blob([Buffer.from('CwCAYQM=','base64')]).stream().pipeThrough(new DecompressionStream('brotli'));
+        assert.strictEqual(new TextDecoder().decode((await Array.fromAsync(brotli))[0]),'a');
     "#,
   );
 }

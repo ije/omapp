@@ -788,7 +788,6 @@ impl State {
           .codecs
           .get_mut(&args[0].as_u64().context("Expected zlib ID")?)
         {
-          // zlib-rs cannot switch to a level with another match strategy mid-stream, so such a change keeps the old level.
           let _ = encoder.set_level(flate2::Compression::new(
             args[1].as_u64().filter(|level| *level <= 9).unwrap_or(6) as u32,
           ));

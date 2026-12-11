@@ -86,6 +86,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const finish = self => self._handle?.format === 'brotli' ? 2 : 4;
     function ZlibBase(format, inflate, o) {
       const h = settings(format, inflate, o);
+      // Node.js tests call reset() on the handle too.
+      h.reset = () => this.reset();
       stream.Transform.call(this, { ...Object(o ?? {}), objectMode: false, readableObjectMode: false, writableObjectMode: false });
       Object.assign(this, { bytesWritten: 0, _handle: h, _chunkSize: h.chunkSize, _defaultFlushFlag: h.flush, _finishFlushFlag: h.finishFlush, _defaultFullFlushFlag: format === 'brotli' ? 1 : 3, _info: h.info, _maxOutputLength: h.maxOutputLength, _rejectGarbageAfterEnd: h.reject, _level: h.level, _strategy: h.strategy, _hadError: false });
     }

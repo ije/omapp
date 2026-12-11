@@ -40,12 +40,9 @@ fail test-zlib-decode-strings.js
 fail test-zlib-empty-buffer.js
 fail test-zlib-flush-write-sync-interleaved.js
 fail test-zlib-invalid-input.js
-fail test-zlib-params.js
 fail test-zlib-reject-garbage-after-end.js
-fail test-zlib-reset-during-write.js
 fail test-zlib-sync-without-options.js
 fail test-zlib-truncated.js
-fail test-zlib-type-error.js
 fail test-zlib-write-after-flush.js
 fail test-zlib-zero-byte.js
 fail test-zlib-zip-coverage.js
