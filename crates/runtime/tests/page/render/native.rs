@@ -152,29 +152,98 @@ fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
 }
 
 #[test]
-#[ignore = "requires the macOS window server and chrome-headless-shell"]
-fn devtools_compare_finds_the_boxes_that_differ_from_chrome() {
-  let text = run_hidden(
+#[ignore = "requires the macOS window server"]
+fn devtools_compare_reads_chrome_over_its_protocol_and_explains_failures() {
+  run_hidden(
     r#"
         await load('page.html');
         const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
-        const [status, same] = await tool('compare', { window: win.id, selector: '#a' });
-        if (status !== 200 || !same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + status + ' ' + same);
-        await run("document.querySelector('#a b').style.width = '50px'; 1");
-        const [, other] = await tool('compare', { window: win.id });
-        console.log('COMPARE ' + JSON.stringify(other));
+        const require = __omapp.module.createRequire(), fs = require('fs'), dir = fs.mkdtempSync(require('os').tmpdir() + '/omapp-fake-chrome-');
+        // A Chrome that answers the DevTools protocol over a WebSocket with fixed rects and a 1x1 PNG.
+        const chrome = () => {
+          const server = require('http').createServer(), png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+          const results = {
+            'Browser.getVersion': { product: 'FakeChrome/1' }, 'Target.createTarget': { targetId: 't' }, 'Target.attachToTarget': { sessionId: 's' },
+            'Runtime.evaluate': { result: { value: JSON.stringify({ viewport: [400, 300, 2], rects: { '#a': [8, 8, 100, 40], '#a>b:0': [8, 8, 30, 20] }, checked: [], clip: [8, 8, 100, 40] }) } },
+            'Page.captureScreenshot': { data: png },
+          };
+          server.on('upgrade', (request, socket) => {
+            const accept = require('crypto').createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+            socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+            const send = message => {
+              const data = Buffer.from(JSON.stringify(message)), head = Buffer.alloc(data.length < 126 ? 2 : 4);
+              head[0] = 0x81;
+              if (data.length < 126) head[1] = data.length; else { head[1] = 126; head.writeUInt16BE(data.length, 2); }
+              socket.write(Buffer.concat([head, data]));
+            };
+            let buffer = Buffer.alloc(0);
+            socket.on('data', chunk => {
+              for (buffer = Buffer.concat([buffer, chunk]); buffer.length >= 2;) {
+                let length = buffer[1] & 127, at = 2;
+                if (length === 126) [length, at] = [buffer.readUInt16BE(2), 4];
+                if (buffer.length < at + 4 + length) return;
+                const mask = buffer.subarray(at, at + 4), data = buffer.subarray(at + 4, at + 4 + length).map((byte, n) => byte ^ mask[n % 4]), op = buffer[0] & 15;
+                buffer = buffer.subarray(at + 4 + length);
+                if (op === 8) return socket.end();
+                if (op !== 1) continue;
+                const { id, method, sessionId } = JSON.parse(Buffer.from(data).toString());
+                send({ id, result: results[method] ?? {} });
+                if (method === 'Page.navigate') send({ method: 'Page.loadEventFired', sessionId, params: {} });
+              }
+            });
+          });
+          server.listen(0, '127.0.0.1', () => console.error('DevTools listening on ws://127.0.0.1:' + server.address().port + '/devtools/browser/fake'));
+        };
+        const script = (name, body) => { const path = dir + '/' + name; fs.writeFileSync(path, '#!/usr/bin/env node\n(' + body + ')()\n'); fs.chmodSync(path, 0o755); return path; };
+        const fake = script('chrome', chrome), mute = script('mute', () => setInterval(() => {}, 1000)), shot = dir + '/chrome.png';
+
+        const [status, text] = await tool('compare', { window: win.id, selector: '#a', chrome: fake, save: shot });
+        const lines = ['FakeChrome/1: 1 of 2 boxes differ by more than 1 px. The screenshots have other sizes: omapp [200,80], Chrome [1,1].', '#a>b:0  Chrome [8,8,30,20]  omapp [8,8,20,20]', 'Wrote the Chrome screenshot to ' + shot, ''];
+        if (status !== 200 || text !== lines.join('\n')) fail('compare: ' + status + ' ' + JSON.stringify(text));
+        if (fs.statSync(shot).size < 50) fail('the saved screenshot');
+        const missing = await tool('compare', { window: win.id, chrome: dir + '/none' });
+        if (missing[0] !== 400 || !missing[1].startsWith('No Chrome at ' + dir + '/none. Install it with: npx')) fail('no Chrome: ' + missing);
+        const silent = await tool('compare', { window: win.id, chrome: mute, timeout: 1000 });
+        if (silent[0] !== 400 || !silent[1].includes('The start of Chrome took more than 1 s')) fail('a Chrome that does not start: ' + silent);
+        fs.rmSync(dir, { recursive: true, force: true });
         "#,
+    &[(
+      "page.html",
+      "<style>#a { width: 100px; height: 40px; background: teal } #a b { display: block; width: 20px; height: 20px; background: gold }</style><div id=a><b></b></div>",
+    )],
+  );
+}
+
+// The real Chrome: set OMAPP_TEST_CHROME to the path of chrome-headless-shell 156.0.8078.80, as the nightly
+// workflow does. Without it the test says so and checks nothing; the test above checks the tool with a fake Chrome.
+#[test]
+#[ignore = "requires the macOS window server and OMAPP_TEST_CHROME"]
+fn devtools_compare_finds_no_differences_from_chrome_on_a_simple_page() {
+  let Some(chrome) = std::env::var_os("OMAPP_TEST_CHROME") else {
+    eprintln!(
+      "devtools_compare_finds_no_differences_from_chrome_on_a_simple_page: OMAPP_TEST_CHROME is not set, so Chrome is not checked"
+    );
+    return;
+  };
+  let main = r#"
+        allow(50000);
+        await load('page.html');
+        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
+        const [status, same] = await tool('compare', { window: win.id, selector: '#a', chrome: CHROME, timeout: 20000 });
+        if (status !== 200 || !same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + status + ' ' + same);
+        // Chrome gets the page as it shows now, after a script changed it.
+        await run("document.querySelector('#a b').style.width = '50px'; 1");
+        const [, other] = await tool('compare', { window: win.id, chrome: CHROME, timeout: 20000 });
+        if (!other.includes(': 0 of 3 boxes differ')) fail('compare after a change: ' + other);
+        "#
+  .replace("CHROME", &serde_json::json!(chrome.to_string_lossy()).to_string());
+  run_hidden(
+    &main,
     &[(
       "page.html",
       "<style>#a { width: 100px; height: 40px; background: teal } #a b { display: block; width: 20px; height: 20px; background: gold }</style><div id=a><b></b></div><script>document.title = 'x'</script>",
     )],
   );
-  let other = text
-    .lines()
-    .find_map(|line| line.strip_prefix("COMPARE "))
-    .unwrap_or_else(|| panic!("{text}"));
-  // The page changed after its load, and Chrome gets it as it shows now.
-  assert!(other.contains(": 0 of 3 boxes differ"), "{other}");
 }
 
 #[test]

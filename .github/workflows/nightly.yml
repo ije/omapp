@@ -73,6 +73,7 @@ jobs:
           # The render tests write their pages. Their result is for the CI workflow.
           OMAPP_RENDER_PAGES=$RUNNER_TEMP/pages cargo test --release --locked -p omapp-runtime --test render -- --ignored > /dev/null || true
           status=0
+          OMAPP_TEST_CHROME=$chrome cargo test --release --locked -p omapp-runtime --test render -- --ignored --exact native::devtools_compare_finds_no_differences_from_chrome_on_a_simple_page || status=1
           node scripts/chrome-diff.mjs crates/runtime/tests/page/chrome --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/own" || status=1
           node scripts/chrome-diff.mjs "$RUNNER_TEMP/pages" --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/render" || status=1
           exit $status

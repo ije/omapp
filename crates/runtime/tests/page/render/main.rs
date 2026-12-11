@@ -25,7 +25,9 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
-            setTimeout(() => fail('timeout'), 10000);
+            let limit = setTimeout(() => fail('timeout'), 10000);
+            // For a test that waits for a slow process, like Chrome.
+            const allow = ms => {{ clearTimeout(limit); limit = setTimeout(() => fail('timeout'), ms); }};
             const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
