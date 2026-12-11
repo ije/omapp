@@ -1015,10 +1015,11 @@ fn damage_regions_draw_as_each_region_alone_and_walk_only_what_reaches_them() {
   scene.push(Instance::new(BOX, bounds([200., 0., 200., 150.]), mask));
   scene.diff(Some(&[]));
   let regions = vec![[100, 0, 100, 80], [0, 90, 80, 80], [150, 240, 120, 60]];
+  crate::perf::take_count(crate::perf::Count::Recorded);
   let alone: Vec<_> = (regions.iter())
     .flat_map(|&region| drawn_by_region(&scene, vec![region]))
     .collect();
-  crate::perf::take_count(crate::perf::Count::Recorded);
+  assert!(crate::perf::take_count(crate::perf::Count::Recorded) < 30);
   let all = drawn_by_region(&scene, regions);
   assert!(crate::perf::take_count(crate::perf::Count::Recorded) < 30);
   assert!(alone.iter().all(|(instances, _)| !instances.is_empty()));

@@ -500,41 +500,14 @@ impl RenderFrame {
     if !self.damage.is_empty() {
       self.bases.push(Target::Frame);
     }
-    // Damage regions draw straight into the window under a scissor. Each draws only the instances that reach it,
-    // and the regions share the occluders.
+    // Damage regions draw straight into the window under a scissor.
     crate::count!(Regions, self.damage.len());
-    self.occluders = None;
-    self.near.resize_with(self.damage.len(), Vec::new);
-    self.near.iter_mut().for_each(Vec::clear);
-    if self.damage.len() > 1 {
-      let culls: Vec<Rect<f32>> = (self.damage.iter())
-        .map(|region| {
-          let [x, y, width, height] = region.map(|value| value as f32);
-          Rect::new(Point::new(x, y), Size::new(width, height))
-        })
-        .collect();
-      let mut add = |at: u32, reach: Rect<f32>| {
-        for (near, cull) in self.near.iter_mut().zip(&culls) {
-          if cull.intersects(reach) {
-            near.push(at);
-          }
-        }
-      };
-      match scene.window_reaches() {
-        Some(reaches) => reaches.for_each(|(at, reach)| add(at, reach)),
-        None => {
-          for (at, instance) in scene.layers[0].instances.iter().enumerate() {
-            let reach = instance.reach();
-            if !reach.is_empty() {
-              add(at as u32, reach);
-            }
-          }
-        }
-      }
-    }
+    let damage = mem::take(&mut self.damage);
+    self.find_near(scene, &damage);
+    self.damage = damage;
     for at in 0..self.damage.len() {
       let region = self.damage[at];
-      self.region_at = (self.damage.len() > 1).then_some(at);
+      self.region_at = Some(at);
       self.commands.push(Command::Scissor(Some(region)));
       match under {
         Some(split) => {
@@ -656,12 +629,15 @@ impl RenderFrame {
       kept.view = view;
       kept.ring = [0, 1].map(|axis| (kept.ring[axis] + by[axis]).rem_euclid(view[axis + 2].max(1)));
     }
+    self.find_near(scene, &regions);
     let mut copies = Vec::with_capacity(regions.len());
-    for region in regions {
+    for (at, region) in regions.into_iter().enumerate() {
       let base = self.region_base(region);
+      self.region_at = Some(at);
       self.record_region(scene, base, region, Some((split, false)), true);
       copies.push((base, region));
     }
+    self.region_at = None;
     for &(base, region) in &copies {
       self.copy_kept(base, region, true);
     }
@@ -759,6 +735,38 @@ impl RenderFrame {
     self.half = half;
     self.record_layer(scene, 0, base, clear, 0);
     (self.cull, self.half) = (None, None);
+  }
+
+  // Lists for each region the instances of the window layer that reach it, so a region draws only those. The
+  // regions share the occluders.
+  fn find_near(&mut self, scene: &Scene, regions: &[[i32; 4]]) {
+    self.occluders = None;
+    self.near.resize_with(regions.len(), Vec::new);
+    self.near.iter_mut().for_each(Vec::clear);
+    let culls: Vec<Rect<f32>> = (regions.iter())
+      .map(|region| {
+        let [x, y, width, height] = region.map(|value| value as f32);
+        Rect::new(Point::new(x, y), Size::new(width, height))
+      })
+      .collect();
+    let mut add = |at: u32, reach: Rect<f32>| {
+      for (near, cull) in self.near.iter_mut().zip(&culls) {
+        if cull.intersects(reach) {
+          near.push(at);
+        }
+      }
+    };
+    match scene.window_reaches() {
+      Some(reaches) => reaches.for_each(|(at, reach)| add(at, reach)),
+      None => {
+        for (at, instance) in scene.layers[0].instances.iter().enumerate() {
+          let reach = instance.reach();
+          if !reach.is_empty() {
+            add(at as u32, reach);
+          }
+        }
+      }
+    }
   }
 
   pub fn texture(&self, target: Target) -> Option<usize> {
@@ -1185,12 +1193,12 @@ impl RenderFrame {
       if skip(at as u32) {
         continue;
       }
-      let mut instance = content.instances[at];
-      let mut bounds = instance.reach();
+      let mut bounds = content.instances[at].reach();
       // A scroll viewport can cut an instance away.
       if bounds.is_empty() || cull.is_some_and(|cull| !cull.intersects(bounds)) {
         continue;
       }
+      let mut instance = content.instances[at];
       let trim = instance.kind() == BOX && instance.round_radii == [0.; 8];
       if !visible(at, &mut bounds, trim) {
         continue;
