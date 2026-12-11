@@ -212,6 +212,7 @@ props! {
     CLIP_PATH "clip-path" "*",
     CLIP_RULE "clip-rule" inherited "nonzero|evenodd",
     COLOR "color" inherited "<color>",
+    COLOR_INTERPOLATION_FILTERS "color-interpolation-filters" inherited "auto|srgb|linearrgb",
     COLOR_SCHEME "color-scheme" inherited "normal|[light|dark|only]+",
     COLUMN_COUNT "column-count" "auto|<integer>",
     COLUMN_FILL "column-fill" "auto|balance|balance-all",

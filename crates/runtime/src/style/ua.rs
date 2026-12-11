@@ -19,10 +19,11 @@ thread_local! {
     pub(crate) static GLASS_SHEET: Rc<Stylesheet> = Rc::new(Stylesheet::parse(include_str!("tailwind/liquid-glass.css")));
 }
 
-pub(crate) const SVG: [Prop; 43] = [
+pub(crate) const SVG: [Prop; 44] = [
   Prop::CLIP_PATH,
   Prop::CLIP_RULE,
   Prop::COLOR,
+  Prop::COLOR_INTERPOLATION_FILTERS,
   Prop::DISPLAY,
   Prop::FILL,
   Prop::FILL_OPACITY,

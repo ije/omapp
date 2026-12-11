@@ -1615,6 +1615,7 @@ const INITIAL: &[(&str, &str)] = &[
   ("clear", "none"),
   ("clip-path", "none"),
   ("color", "canvastext"),
+  ("color-interpolation-filters", "linearrgb"),
   ("color-scheme", "normal"),
   ("column-count", "auto"),
   ("column-gap", "normal"),

@@ -23,6 +23,7 @@ pub(crate) fn clip(
   units: &Lengths,
   size: [f32; 2],
   doc: &Document,
+  styles: Option<&crate::style::ComputedStyles>,
   ids: &Ids,
 ) -> Option<Clip> {
   if let Some(Shaped { shape, reference }) = Shaped::parse(value) {
@@ -82,19 +83,7 @@ pub(crate) fn clip(
         .attrs
         .get("clipPathUnits")
         .is_some_and(|value| value == "objectBoundingBox");
-      let shapes: String = doc.nodes[clip]
-        .children
-        .iter()
-        .map(|&child| {
-          doc.serialize_svg(child, false, &|node| {
-            doc.nodes[node]
-              .attrs
-              .get("style")
-              .map(|style| vec![("style", style.clone())])
-              .unwrap_or_default()
-          })
-        })
-        .collect();
+      let shapes = crate::render::element::svg::computed_svg(doc, styles, ids, clip, false);
       Some(Clip::Shape(
         if object {
           format!("<g transform=\"scale({width} {height})\">{shapes}</g>")
@@ -299,7 +288,7 @@ mod tests {
       ("margin-right", "20px"),
       ("border-top-left-radius", "30px"),
     ]);
-    let clip = |value: &str| clip(value, &box_, &units, [100., 60.], &doc, &Ids::default());
+    let clip = |value: &str| clip(value, &box_, &units, [100., 60.], &doc, None, &Ids::default());
     let rounded = |value: &str| match clip(value) {
       Some(Clip::Rounded(rect, radii)) => (rect, radii),
       _ => panic!("{value}"),

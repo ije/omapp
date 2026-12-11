@@ -315,7 +315,15 @@ impl Hooks for Masked {
         .find_map(|prop| self.style.get(prop))
         .filter(|value| *value != "none")
         .and_then(|value| {
-          super::effects::clip::clip(value, &self.style, &self.units, size, doc, &self.ids)
+          super::effects::clip::clip(
+            value,
+            &self.style,
+            &self.units,
+            size,
+            doc,
+            state.styles.last().map(|styles| &**styles),
+            &self.ids,
+          )
         }) {
         Some(Clip::Rounded(rect, radii)) if self.filtered => {
           (None, Some(super::effects::clip::rounded_shape(rect, radii)))
@@ -2241,13 +2249,17 @@ impl DomBox {
     let (doc, state, app) = store.page_parts(view.id);
     let doc = doc.unwrap_or(&empty);
     let mut layers = value(&[Prop::FILTER, Prop::WEBKIT_FILTER])
-      .map(|value| effects::filter::filters(value, &units, doc, &self.ids))
+      .map(|value| {
+        let styles = state.styles.last().map(|styles| &**styles);
+        effects::filter::filters(value, &units, doc, styles, &self.ids)
+      })
       .unwrap_or_default();
     let mut clip = None;
     let mut shapes = None;
-    match value(&[Prop::CLIP_PATH, Prop::WEBKIT_CLIP_PATH])
-      .and_then(|value| effects::clip::clip(value, style, &units, size, doc, &self.ids))
-    {
+    match value(&[Prop::CLIP_PATH, Prop::WEBKIT_CLIP_PATH]).and_then(|value| {
+      let styles = state.styles.last().map(|styles| &**styles);
+      effects::clip::clip(value, style, &units, size, doc, styles, &self.ids)
+    }) {
       // A filter draws before the clip, so its layer takes a mask.
       Some(Clip::Rounded(rect, radii)) if !layers.is_empty() => {
         shapes = Some(effects::clip::rounded_shape(rect, radii));

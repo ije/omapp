@@ -23,6 +23,7 @@ pub(crate) fn mask(
 ) -> Option<(std::sync::Arc<renderer::RenderImage>, Rect<Pixels>)> {
   let size = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
   let base = dom.base.clone();
+  let styles = dom.styles.last().cloned();
   let images = style
     .get(Prop::MASK_IMAGE)
     .filter(|value| !value.is_empty() && *value != "none");
@@ -60,9 +61,7 @@ pub(crate) fn mask(
                     .iter()
                     .copied()
                     .find(|&node| doc.nodes[node].tag == "mask")?;
-                Some(doc.serialize_svg(node, false, &|node| {
-                    doc.nodes[node].attrs.get("style").map(|style| vec![("style", style.clone())]).unwrap_or_default()
-                }))
+                Some(crate::render::element::svg::computed_svg(doc, styles.as_deref(), ids, node, true))
             })
             .collect();
         let mut text = String::new();

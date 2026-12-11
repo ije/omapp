@@ -242,6 +242,58 @@ impl SvgSource<'_> {
   }
 }
 
+/// The SVG text of the children of `root` (or of `root` itself when `whole`), with the computed paint of each node,
+/// for a `<mask>` or `<clipPath>` that another SVG document draws. Without computed styles, only `style` attributes
+/// apply.
+pub(crate) fn computed_svg(
+  doc: &Document,
+  styles: Option<&ComputedStyles>,
+  ids: &super::super::effects::Ids,
+  root: usize,
+  whole: bool,
+) -> String {
+  let parts = |attrs: &dyn Fn(usize) -> Vec<(&'static str, String)>| match whole {
+    true => doc.serialize_svg(root, false, attrs),
+    false => (doc.nodes[root].children.iter())
+      .map(|&child| doc.serialize_svg(child, false, attrs))
+      .collect(),
+  };
+  let own = |node: usize| {
+    doc.nodes[node]
+      .attrs
+      .get("style")
+      .map(|style| vec![("style", style.clone())])
+      .unwrap_or_default()
+  };
+  let Some(styles) = styles.filter(|styles| styles.values.len() > root) else {
+    return parts(&own);
+  };
+  let svg = SvgSource {
+    doc,
+    styles,
+    root,
+    scale: 1.,
+    view: [0.; 2],
+    header: "<svg xmlns=\"http://www.w3.org/2000/svg\"".into(),
+    ids,
+  };
+  let text = parts(&|node| match styles.values.len() > node {
+    true => svg.attrs(node, true, true),
+    false => own(node),
+  });
+  // The children don't repeat what they inherit, so a group gives them the inherited paint of the root.
+  match whole {
+    true => text,
+    false => {
+      let mut group = String::from("<g");
+      for (name, value) in svg.attrs(root, true, false) {
+        group.push_str(&format!(" {name}=\"{}\"", crate::dom::escape(&value)));
+      }
+      format!("{group}>{text}</g>")
+    }
+  }
+}
+
 // The device pixels above which the raster of a box outside the window is made on another thread.
 const AHEAD: u32 = 128 * 128;
 

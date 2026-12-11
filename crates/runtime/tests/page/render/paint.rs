@@ -1579,6 +1579,48 @@ fn masks_use_svg_mask_elements_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn svg_masks_and_filters_take_stylesheet_rules_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        const look = async points => {
+            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            const out = [];
+            for (const [x, y] of points) {
+                const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
+                out.push([bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '8').join(''));
+            }
+            return out.join(' ');
+        };
+        // Chrome's colors: `fill`, `opacity` and `stroke` of mask children from rules.
+        const masks = await look([[5, 50], [15, 50], [55, 50], [75, 50], [95, 50], [115, 50], [125, 50], [150, 50]]);
+        if (masks !== 'fff f00 f88 f88 fff fff 00f 00f') fail('masks: ' + masks);
+        await run("document.querySelector('#m .o').classList.remove('o')");
+        const changed = await look([[75, 50]]);
+        if (changed !== 'f00') fail('changed: ' + changed);
+        // Chrome halves red to about 126 in sRGB and 187 in linearRGB.
+        const red = async x => (await win.webContents.capturePage({ x, y: 50, width: 1, height: 1 })).toBitmap()[2];
+        const [srgb, linear] = [await red(250), await red(350)];
+        if (!(srgb > 110 && srgb < 145 && linear > 170 && linear < 200)) fail('filters: ' + srgb + ' ' + linear);
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;display:flex;background:#fff'><style>div{width:100px;height:100px}\
+       #m rect{fill:white} #m .g{fill:#808080} #m .o{opacity:.5} #c{fill:white;stroke:white;stroke-width:20px}\
+       #s{color-interpolation-filters:sRGB}</style>\
+       <svg width=0 height=0 style='position:absolute'><mask id=m><rect x=10 y=0 width=40 height=100 />\
+       <rect class=g x=50 y=0 width=20 height=100 /><rect class=o x=70 width=20 height=100 /></mask>\
+       <mask id=n><circle id=c cx=50 cy=50 r=20 fill=none /></mask>\
+       <filter id=s><feColorMatrix values='.5 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'/></filter>\
+       <filter id=l><feColorMatrix values='.5 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0'/></filter></svg>\
+       <div style='background:red;mask:url(#m)'></div><div style='background:blue;mask:url(#n)'></div>\
+       <div style='background:red;filter:url(#s)'></div><div style='background:red;filter:url(#l)'></div></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn bitmap_masks_draw_again_at_new_sizes() {
   run_hidden(
     r#"

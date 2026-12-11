@@ -1,5 +1,6 @@
 use super::{Ids, index};
-use crate::css;
+use crate::css::{self, properties::Prop};
+use crate::style::ComputedStyles;
 use crate::{
   css::{value::tokens::components, value::units::Lengths},
   dom::Document,
@@ -36,7 +37,13 @@ fn then_matrix(inner: &[f32; 20], outer: &[f32; 20]) -> [f32; 20] {
   result
 }
 
-pub(crate) fn filters(value: &str, units: &Lengths, doc: &Document, ids: &Ids) -> Vec<PaintEffect> {
+pub(crate) fn filters(
+  value: &str,
+  units: &Lengths,
+  doc: &Document,
+  styles: Option<&ComputedStyles>,
+  ids: &Ids,
+) -> Vec<PaintEffect> {
   let mut effects: Vec<PaintEffect> = Vec::new();
   for part in components(value, ' ') {
     let Some((name, args)) = part.strip_suffix(')').and_then(|part| part.split_once('(')) else {
@@ -65,7 +72,7 @@ pub(crate) fn filters(value: &str, units: &Lengths, doc: &Document, ids: &Ids) -
           });
         }
       }
-      "url" => effects.extend(svg_filter(args, units, doc, ids)),
+      "url" => effects.extend(svg_filter(args, units, doc, styles, ids)),
       _ => {
         let (filter, opacity) = css::value::Filter::parse(part, units);
         let Some(matrix) = color_matrix(filter, opacity) else {
@@ -92,7 +99,13 @@ pub(crate) fn filters(value: &str, units: &Lengths, doc: &Document, ids: &Ids) -
   effects
 }
 
-fn svg_filter(reference: &str, units: &Lengths, doc: &Document, ids: &Ids) -> Vec<PaintEffect> {
+fn svg_filter(
+  reference: &str,
+  units: &Lengths,
+  doc: &Document,
+  styles: Option<&ComputedStyles>,
+  ids: &Ids,
+) -> Vec<PaintEffect> {
   let id = reference.trim().trim_matches(['"', '\'']);
   let Some(id) = id.strip_prefix('#') else {
     return Vec::new();
@@ -138,12 +151,20 @@ fn svg_filter(reference: &str, units: &Lengths, doc: &Document, ids: &Ids) -> Ve
         );
       }
       "fedropshadow" => {
-        let color = node
-          .attrs
-          .get("flood-color")
-          .and_then(|value| css::value::color::color(value))
+        let style = styles.and_then(|styles| styles.values.get(child));
+        let read = |prop: Prop| match style {
+          Some(style) => style.get(prop),
+          None => node.attrs.get(prop.name()).map(String::as_str),
+        };
+        let color = read(Prop::FLOOD_COLOR)
+          .and_then(css::value::color::color)
           .unwrap_or((0, 255));
-        let opacity = numbers("flood-opacity").first().copied().unwrap_or(1.);
+        let opacity = read(Prop::FLOOD_OPACITY)
+          .and_then(|value| match value.strip_suffix('%') {
+            Some(percent) => percent.trim().parse::<f32>().ok().map(|value| value / 100.),
+            None => value.trim().parse().ok(),
+          })
+          .unwrap_or(1.);
         let mut ink: Color = renderer::Color::hex(color.0 << 8 | color.1 as u32);
         ink.a *= opacity;
         effects.push(PaintEffect {
@@ -178,25 +199,16 @@ fn svg_filter(reference: &str, units: &Lengths, doc: &Document, ids: &Ids) -> Ve
           let (filter, opacity) = css::value::Filter::parse(&css, units);
           color_matrix(filter, opacity)
         };
-        // `color-interpolation-filters` is inherited, and its initial value is `linearRGB`. A `style` attribute
-        // wins over the attribute. Stylesheet rules are not read.
-        let space = std::iter::successors(Some(child), |&at| doc.nodes[at].parent).find_map(|at| {
-          let attrs = &doc.nodes[at].attrs;
-          let styled = attrs.get("style").and_then(|style| {
-            style.split(';').find_map(|declaration| {
-              let (name, value) = declaration.split_once(':')?;
-              name
-                .trim()
-                .eq_ignore_ascii_case("color-interpolation-filters")
-                .then_some(value.trim())
-            })
-          });
-          styled
-            .or(attrs.get("color-interpolation-filters").map(String::as_str))
-            .filter(|value| {
-              !value.eq_ignore_ascii_case("auto") && !value.eq_ignore_ascii_case("inherit")
-            })
-        });
+        // `color-interpolation-filters` is inherited, and its initial value is `linearRGB`.
+        let space = match styles.and_then(|styles| styles.values.get(child)) {
+          Some(style) => style.get(Prop::COLOR_INTERPOLATION_FILTERS),
+          None => std::iter::successors(Some(child), |&at| doc.nodes[at].parent).find_map(|at| {
+            doc.nodes[at]
+              .attrs
+              .get("color-interpolation-filters")
+              .map(String::as_str)
+          }),
+        };
         if let Some(matrix) = matrix {
           effects.push(PaintEffect {
             color_matrix: Some(matrix),
@@ -232,7 +244,7 @@ pub(crate) fn lone_blur(value: Option<&str>) -> Option<&str> {
 pub(crate) fn backdrop(value: &str, units: &Lengths) -> Option<(Pixels, Option<[f32; 20]>)> {
   let mut blur = px(0.);
   let mut matrix: Option<[f32; 20]> = None;
-  for effect in filters(value, units, &Document::default(), &Ids::default()) {
+  for effect in filters(value, units, &Document::default(), None, &Ids::default()) {
     blur = blur.max(effect.blur);
     if let Some(next) = effect.color_matrix {
       matrix = Some(match matrix {
@@ -278,6 +290,7 @@ mod tests {
       "grayscale(1) contrast(2) blur(4px) drop-shadow(1px 2px 6px red) opacity(.5)",
       &units,
       &doc,
+      None,
       &Ids::default(),
     );
     assert_eq!(effects.len(), 4);

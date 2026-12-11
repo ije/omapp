@@ -706,7 +706,9 @@ pub(super) fn pseudo_elements(
       .find_map(|prop| pseudo.get(prop))
       .filter(|value| *value != "none")
     {
-      for effect in crate::render::effects::filter::filters(value, &pseudo_units, doc, ids) {
+      for effect in
+        crate::render::effects::filter::filters(value, &pseudo_units, doc, Some(styles), ids)
+      {
         decoration = decoration.hooks(crate::render::paint::Effected {
           effect,
           backdrop: None,
