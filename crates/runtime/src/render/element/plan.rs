@@ -57,13 +57,9 @@ impl Plan {
         / pixel_ratio,
       spacing: [Prop::LETTER_SPACING, Prop::WORD_SPACING]
         .map(|prop| style::spacing(style, units, prop)),
-      smoothing: [Prop::WEBKIT_FONT_SMOOTHING, Prop::MOZ_OSX_FONT_SMOOTHING]
-        .into_iter()
-        .any(|name| {
-          style
-            .get(name)
-            .is_some_and(|v| v == "antialiased" || v == "grayscale")
-        }),
+      smoothing: style
+        .get(Prop::WEBKIT_FONT_SMOOTHING)
+        .is_some_and(|v| v == "antialiased"),
       ink,
       background: style
         .get(Prop::BACKGROUND_COLOR)

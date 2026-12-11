@@ -427,15 +427,9 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     // These do nothing: they tune the network stack of Chromium, which the web views don't have.
     preconnect() {} enableNetworkEmulation() {} disableNetworkEmulation() {} allowNTLMCredentialsForDomains() {} setCodeCachePath() {} setBluetoothPairingHandler() {} setUSBProtectedClassesHandler() {} registerLocalAIHandler() {} createInterruptedDownload() {}
     // Extensions and session preload scripts would change what pages run, so they fail and are not silently dropped.
-    loadExtension() { return Promise.reject(new Error('Extensions are not supported')); }
-    getExtension() { return null; }
-    getAllExtensions() { return []; }
-    removeExtension() {}
-    get extensions() { return this.#extensions ??= Object.assign(new EventEmitter(), { loadExtension: (...args) => this.loadExtension(...args), getExtension: () => null, getAllExtensions: () => [], removeExtension() {} }); }
+    get extensions() { return this.#extensions ??= Object.assign(new EventEmitter(), { loadExtension: () => Promise.reject(new Error('Extensions are not supported')), getExtension: () => null, getAllExtensions: () => [], removeExtension() {} }); }
     #extensions;
-    getPreloads() { return []; }
     getPreloadScripts() { return []; }
-    setPreloads(preloads) { if (preloads?.length) throw unsupportedPreloads(); }
     registerPreloadScript() { throw unsupportedPreloads(); }
     unregisterPreloadScript() {}
     get netLog() { return this.#netLog ??= { currentlyLogging: false, startLogging: () => Promise.reject(new Error('netLog is not supported')), stopLogging: () => Promise.resolve() }; }
@@ -893,7 +887,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     promptTouchID: async reason => { const value = await later('prefs.promptTouchID', { reason: String(reason) }); if (value !== true) throw new Error(value); },
   });
   Object.defineProperty(systemPreferences, 'effectiveAppearance', { enumerable: true, get: () => native(__platformOperation('systemPreferences.effectiveAppearance')) });
-  Object.defineProperty(systemPreferences, 'accessibilityDisplayShouldReduceTransparency', { enumerable: true, get: () => nativeTheme.prefersReducedTransparency });
   const notices = new Map();
   for (const [kind, center, subscribe, post] of [['', 'distributed', __platformOperation('systemPreferences.subscribeNotification'), __platformOperation('systemPreferences.postNotification')], ['Local', 'local', __platformOperation('systemPreferences.subscribeLocalNotification'), __platformOperation('systemPreferences.postLocalNotification')], ['Workspace', 'workspace', __platformOperation('systemPreferences.subscribeWorkspaceNotification'), __platformOperation('systemPreferences.postWorkspaceNotification')]]) Object.assign(systemPreferences, {
     [`subscribe${kind}Notification`](event, callback) {

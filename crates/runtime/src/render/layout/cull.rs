@@ -575,7 +575,6 @@ pub(crate) fn paints(prop: Prop) -> bool {
           | Prop::WILL_CHANGE
           | Prop::WEBKIT_TAP_HIGHLIGHT_COLOR
           | Prop::WEBKIT_FONT_SMOOTHING
-          | Prop::MOZ_OSX_FONT_SMOOTHING
       )
   }
   static PAINT: std::sync::LazyLock<Vec<bool>> = std::sync::LazyLock::new(|| {

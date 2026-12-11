@@ -151,8 +151,7 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
   const inspector = { open: notAvailable, close() {}, url: () => undefined, waitForDebugger: unsupported('', 'ERR_INSPECTOR_NOT_ACTIVE', 'Inspector is not active'), console,
     Session: class Session extends EventEmitter { connect() { notAvailable(); } connectToMainThread() { notAvailable(); } post() { notAvailable(); } disconnect() {} } };
   // This process is always the primary. It can't fork workers.
-  const cluster = Object.assign(new EventEmitter(), { isWorker: false, isMaster: true, isPrimary: true, workers: {}, settings: {}, SCHED_NONE: 1, SCHED_RR: 2, schedulingPolicy: 2,
+  const cluster = Object.assign(new EventEmitter(), { isWorker: false, isPrimary: true, workers: {}, settings: {}, SCHED_NONE: 1, SCHED_RR: 2, schedulingPolicy: 2,
     setupPrimary(settings) { Object.assign(this.settings, settings); }, fork: unsupported('cluster.fork'), disconnect(callback) { if (callback) queueMicrotask(callback); } });
-  cluster.setupMaster = cluster.setupPrimary;
   return { async_hooks, cluster, dgram, diagnostics_channel, http2, inspector, sea, undici, v8, EventEmitterAsyncResource };
 };
