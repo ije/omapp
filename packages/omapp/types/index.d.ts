@@ -255,7 +255,7 @@ export declare function serve<WebSocketData = undefined>(options: ServeOptions<W
 
 export type VibrancyType = 'appearance-based' | 'titlebar' | 'selection' | 'menu' | 'popover' | 'sidebar' | 'header' | 'sheet' | 'window' | 'hud' | 'fullscreen-ui' | 'tooltip' | 'content' | 'under-window' | 'under-page'
 
-export interface BrowserWindowConstructorOptions {
+export interface BaseWindowConstructorOptions {
   width?: number
   height?: number
   x?: number
@@ -276,7 +276,7 @@ export interface BrowserWindowConstructorOptions {
   fullscreen?: boolean
   skipTaskbar?: boolean
   show?: boolean
-  parent?: BrowserWindow
+  parent?: BaseWindow
   modal?: boolean
   title?: string
   /** Ignored, as in Electron on macOS. */
@@ -295,10 +295,6 @@ export interface BrowserWindowConstructorOptions {
   /** Full screen, as `setKiosk(true)`. */
   kiosk?: boolean
   hiddenInMissionControl?: boolean
-  webPreferences?: WebPreferences & {
-    /** Runs in the bundled pages of the window, after the `package.json` preload. The build must read the path from the code, like `path.join(__dirname, 'preload.ts')`. */
-    preload?: string
-  }
   // Ignored, as they only tune Chromium.
   autoHideMenuBar?: boolean
   disableAutoHideCursor?: boolean
@@ -321,6 +317,14 @@ export interface BrowserWindowConstructorOptions {
   appShim?: object
 }
 
+export interface BrowserWindowConstructorOptions extends BaseWindowConstructorOptions {
+  webPreferences?: WebPreferences & {
+    /** Runs in the bundled pages of the window, after the `package.json` preload. The build must read the path from the code, like `path.join(__dirname, 'preload.ts')`. */
+    preload?: string
+  }
+}
+
+/** The page events (`page-title-updated`, `ready-to-show` and the HTML full screen) fire only on a `BrowserWindow`. */
 export interface BrowserWindowEvents {
   close: [event: Event]
   closed: []
@@ -374,18 +378,19 @@ export interface LoadURLOptions {
   extraHeaders?: string
 }
 
-/** Getters return cached values. The real values arrive with the window events. */
-export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
-  constructor(options?: BrowserWindowConstructorOptions)
-  static getAllWindows(): BrowserWindow[]
-  static getFocusedWindow(): BrowserWindow | null
-  static fromId(id: number): BrowserWindow | null
-  static fromWebContents(webContents: WebContents): BrowserWindow | null
-  static fromBrowserView(browserView: unknown): null
+/**
+ * A window with no page: it shows the views of its `contentView`, like `WebContentsView`s, on its background color.
+ * Getters return cached values. The real values arrive with the window events.
+ */
+export declare class BaseWindow extends EventEmitter<BrowserWindowEvents> {
+  constructor(options?: BaseWindowConstructorOptions)
+  /** All windows, also the `BrowserWindow`s. */
+  static getAllWindows(): BaseWindow[]
+  static getFocusedWindow(): BaseWindow | null
+  static fromId(id: number): BaseWindow | null
   /** Does nothing. */
   static clearPersistedState(name: string): void
   readonly id: number
-  readonly webContents: BrowserWindowWebContents
   readonly contentView: View
   getContentView(): View
   /** Moves the views of the window to `view`, which must have no parent. */
@@ -426,7 +431,6 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   isHiddenInMissionControl(): boolean
   /** `#RRGGBB`, without alpha. */
   getBackgroundColor(): string
-  capturePage(rect?: Rectangle): Promise<NativeImage>
   getMediaSourceId(): string
   isTabletMode(): boolean
   setThumbarButtons(buttons: object[]): boolean
@@ -436,29 +440,13 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   setTouchBar(touchBar: TouchBar | null): void
   previewFile(path: string, displayName?: string): void
   closeFilePreview(): void
-  addTabbedWindow(browserWindow: BrowserWindow): void
+  addTabbedWindow(browserWindow: BaseWindow): void
   selectNextTab(): void
   selectPreviousTab(): void
   showAllTabs(): void
   mergeAllWindows(): void
   moveTabToNewWindow(): void
   toggleTabBar(): void
-  blurWebView(): void
-  focusOnWebView(): void
-  showDefinitionForSelection(): void
-  getBrowserView(): null
-  getBrowserViews(): []
-  /** Throws for a view: use `WebContentsView`. */
-  setBrowserView(browserView: null): void
-  addBrowserView(browserView: never): void
-  removeBrowserView(browserView: never): void
-  setTopBrowserView(browserView: never): void
-  /** Loads an HTML string. It gets no preload. */
-  load(html: string): Promise<void>
-  /** A string literal `<name>.html` is bundled with its scripts, styles and preload. */
-  loadFile(filePath: string, options?: LoadFileOptions): Promise<void>
-  loadURL(url: string, options?: LoadURLOptions): Promise<void>
-  reload(): void
   close(): void
   destroy(): void
   isDestroyed(): boolean
@@ -533,9 +521,9 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   isMenuBarVisible(): boolean
   /** `animationDuration` is ignored. */
   setVibrancy(type: VibrancyType | null, options?: { animationDuration?: number }): void
-  setParentWindow(parent: BrowserWindow | null): void
-  getParentWindow(): BrowserWindow | null
-  getChildWindows(): BrowserWindow[]
+  setParentWindow(parent: BaseWindow | null): void
+  getParentWindow(): BaseWindow | null
+  getChildWindows(): BaseWindow[]
   isModal(): boolean
   setWindowButtonVisibility(visible: boolean): void
   setWindowButtonPosition(position: Point | null): void
@@ -552,6 +540,35 @@ export declare class BrowserWindow extends EventEmitter<BrowserWindowEvents> {
   getNativeWindowHandle(): Buffer
   moveTop(): void
   moveAbove(mediaSourceId: string): void
+}
+
+/** A `BaseWindow` with a page under its views. */
+export declare class BrowserWindow extends BaseWindow {
+  constructor(options?: BrowserWindowConstructorOptions)
+  /** Only the `BrowserWindow`s. */
+  static getAllWindows(): BrowserWindow[]
+  static getFocusedWindow(): BrowserWindow | null
+  static fromId(id: number): BrowserWindow | null
+  static fromWebContents(webContents: WebContents): BrowserWindow | null
+  static fromBrowserView(browserView: unknown): null
+  readonly webContents: BrowserWindowWebContents
+  capturePage(rect?: Rectangle): Promise<NativeImage>
+  blurWebView(): void
+  focusOnWebView(): void
+  showDefinitionForSelection(): void
+  getBrowserView(): null
+  getBrowserViews(): []
+  /** Throws for a view: use `WebContentsView`. */
+  setBrowserView(browserView: null): void
+  addBrowserView(browserView: never): void
+  removeBrowserView(browserView: never): void
+  setTopBrowserView(browserView: never): void
+  /** Loads an HTML string. It gets no preload. */
+  load(html: string): Promise<void>
+  /** A string literal `<name>.html` is bundled with its scripts, styles and preload. */
+  loadFile(filePath: string, options?: LoadFileOptions): Promise<void>
+  loadURL(url: string, options?: LoadURLOptions): Promise<void>
+  reload(): void
 }
 
 export interface ViewEvents {
@@ -1857,6 +1874,7 @@ export declare class ClipboardItem {
 
 declare const omapp: {
   app: typeof app
+  BaseWindow: typeof BaseWindow
   BrowserWindow: typeof BrowserWindow
   View: typeof View
   WebContentsView: typeof WebContentsView

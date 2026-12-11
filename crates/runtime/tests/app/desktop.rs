@@ -499,6 +499,35 @@ fn user_agents_reach_the_page() {
 
 #[test]
 #[ignore = "requires a window server"]
+fn base_windows_show_web_contents_views() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BaseWindow, WebContentsView } = __omapp;
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 8000);
+            const base = new BaseWindow({ width: 320, height: 240, show: false });
+            const view = new WebContentsView();
+            base.contentView.addChildView(view);
+            view.setBounds({ x: 0, y: 0, width: 320, height: 240 });
+            await view.webContents.loadURL('data:text/html,<p>guest</p>');
+            const text = await view.webContents.executeJavaScript('document.body.textContent');
+            const closed = new Promise(resolve => base.once('closed', resolve));
+            base.close();
+            await closed;
+            if (text !== 'guest' || BaseWindow.getAllWindows().length) throw Error('Base window ' + text);
+            console.log('BASE_WINDOW_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(main, "<body></body>");
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("BASE_WINDOW_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires a window server"]
 fn web_request_listeners_cancel_redirect_and_change_page_requests() {
   use std::io::{Read, Write};
   let _windows = window_lock();

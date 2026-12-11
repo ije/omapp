@@ -253,6 +253,31 @@ fn destroy_is_synchronous_and_web_contents_are_real() {
 }
 
 #[test]
+fn base_windows_have_no_page_and_browser_windows_extend_them() {
+  let code = r#"
+        const {app, BaseWindow, BrowserWindow, webContents} = __omapp;
+        globalThis.log = [];
+        app.on('browser-window-created', (_, win) => log.push('created:' + win.constructor.name));
+        app.on('window-all-closed', () => log.push('all-closed'));
+        app.whenReady().then(() => {
+            globalThis.base = new BaseWindow({ width: 300, height: 200, title: 'Base' });
+            globalThis.win = new BrowserWindow({ parent: base });
+            base.on('closed', () => log.push('closed'));
+            log.push('webContents' in base, typeof base.loadURL, win instanceof BaseWindow, base.getTitle(), win.getParentWindow() === base,
+                BaseWindow.getAllWindows().length, BrowserWindow.getAllWindows().length, BrowserWindow.fromId(base.id), BaseWindow.fromId(win.id) === win,
+                webContents.getAllWebContents().length, base.contentView.constructor.name);
+            base.destroy();
+        });
+    "#;
+  let desktop = app(code, &[], std::path::PathBuf::new());
+  assert_eq!(
+    desktop.js().eval("log.join('|')", "test").unwrap(),
+    "created:BrowserWindow|false|undefined|true|Base|true|2|1||true|1|View|closed"
+  );
+  assert!(!desktop.views.contains_key(&1) && desktop.views.contains_key(&2));
+}
+
+#[test]
 fn page_navigation_stays_local_and_never_quits() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("page.html");
@@ -696,10 +721,7 @@ fn window_extras_follow_electron() {
       "parent.setParentWindow(child)",
       "A window cannot be its own ancestor",
     ),
-    (
-      "child.setParentWindow({})",
-      "Expected a BrowserWindow or null",
-    ),
+    ("child.setParentWindow({})", "Expected a BaseWindow or null"),
     ("child.setOpacity(NaN)", "Expected a number for opacity"),
     ("child.setMenu({})", "Invalid Menu"),
     (
@@ -716,7 +738,7 @@ fn window_extras_follow_electron() {
     ),
     (
       "new __omapp.BrowserWindow({parent: {}})",
-      "Expected a BrowserWindow for parent",
+      "Expected a BaseWindow for parent",
     ),
   ] {
     assert_eq!(thrown(&desktop, script), error, "{script}");

@@ -281,12 +281,12 @@ impl Platform {
     }
     let mut window_overrides = String::new();
     if !stubs.is_empty() {
-      writeln!(window_overrides, "for (const method of [{}]) BrowserWindow.prototype[method] = () => {{ throw Error('BrowserWindow.' + method + {suffix:?}); }};", stubs.join(",")).unwrap();
+      writeln!(window_overrides, "for (const method of [{}]) BaseWindow.prototype[method] = () => {{ throw Error('BrowserWindow.' + method + {suffix:?}); }};", stubs.join(",")).unwrap();
     }
     if !methods.is_empty() {
       writeln!(
         window_overrides,
-        "Object.assign(BrowserWindow.prototype, {{ {} }});",
+        "Object.assign(BaseWindow.prototype, {{ {} }});",
         methods.join(",")
       )
       .unwrap();

@@ -1029,7 +1029,7 @@
   };
   browsers.hooks.download = (session, url) => saveDownload(null, undefined, url, '', '', null, session);
   const webContents = Object.freeze({
-    getAllWebContents: () => [...[...windows.values()].map(win => win.webContents), ...browsers.all()],
+    getAllWebContents: () => [...[...windows.values()].flatMap(win => win.webContents ?? []), ...browsers.all()],
     fromId: id => webContents.getAllWebContents().find(contents => contents.id === id),
     fromFrame: frame => webContents.getAllWebContents().find(contents => contents.mainFrame === frame),
     fromDevToolsTargetId: id => webContents.fromId(Number(id)),
@@ -1040,10 +1040,10 @@
     windows.delete(win.id);
     for (const child of win.contentView.children) win.contentView.removeChildView(child);
     const page = pages.get(win.webContents);
-    page.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
-    page.load = null;
+    page?.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
+    if (page) page.load = null;
     for (const [id, request] of captures) if (request.win === win.id) { captures.delete(id); request.reject(destroyed()); }
-    for (const [target, name] of [[win.webContents, 'destroyed'], [win, 'closed'], [app, 'window-close']]) try { target.emit(name); } catch (error) { hooks.report(error); }
+    for (const [target, name] of [[win.webContents, 'destroyed'], [win, 'closed'], [app, 'window-close']]) try { target?.emit(name); } catch (error) { hooks.report(error); }
     if (windows.size) return;
     if (closing) willQuit();
     else if (quitting) return;
@@ -1123,14 +1123,16 @@
     if (win.isNormal()) windowState.normal = { ...target };
     windowState.content = { x: target.x + dx, y: target.y + dy, width: target.width - dw, height: target.height - dh };
   };
-  class BrowserWindow extends events.EventEmitter {
+  // A window with no page: its content is the views of its `contentView`. A `BrowserWindow` adds a page under them.
+  class BaseWindow extends events.EventEmitter {
     #frames = false;
     constructor(options = {}) {
       super();
       if (!ready) throw Error('Call app.whenReady() before creating a window');
+      const page = this instanceof BrowserWindow;
       const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier } = options;
       options = { ...options, title: String(options.title ?? name) };
-      const { preload, ...preferences } = options.webPreferences ?? {};
+      const { preload, ...preferences } = page && options.webPreferences || {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
       const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
       for (const key in preferences) if (key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
@@ -1140,7 +1142,7 @@
       if (/^omapp:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(9);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
       if (typeof options.backgroundColor === 'string') options.backgroundColor = argb(options.backgroundColor);
-      if (options.parent != null && !(options.parent instanceof BrowserWindow)) throw new TypeError('Expected a BrowserWindow for parent');
+      if (options.parent != null && !(options.parent instanceof BaseWindow)) throw new TypeError('Expected a BaseWindow for parent');
       if (options.parent) { state(options.parent); options.parent = options.parent.id; } else delete options.parent;
       if (typeof options.opacity === 'number') options.opacity = Math.min(Math.max(options.opacity, 0), 1);
       if (options.vibrancy !== undefined) options.vibrancy = material(options.vibrancy) ?? undefined;
@@ -1149,7 +1151,7 @@
       options.visualEffectState = effect;
       this.id = ++nextWindow;
       call('window', 'create', this.id, options);
-      Object.defineProperty(this, 'webContents', { value: new WebContents(this.id), enumerable: true });
+      if (page) Object.defineProperty(this, 'webContents', { value: new WebContents(this.id), enumerable: true });
       // The native window reports its bounds later, so the first content bounds come from the title bar height.
       const { x = 0, y = 0, width = 800, height = 600 } = options, inner = options.useContentSize === true;
       const bar = info.platform === 'darwin' && options.frame !== false && (options.titleBarStyle ?? 'default') === 'default' ? titleBar ??= call('native.window.titleBar') : 0;
@@ -1165,15 +1167,13 @@
       if (fullscreenable === false) this.setFullScreenable(false);
       if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
       if (kiosk) this.setKiosk(true);
+      if (!page) return;
       this.webContents._listen();
       app.emit('web-contents-created', event(), this.webContents);
       app.emit('browser-window-created', event(), this);
     }
     #listen() { const on = this.listenerCount('will-resize') + this.listenerCount('will-move') > 0; if (on !== this.#frames && !this.isDestroyed()) { this.#frames = on; call('window', 'willChange', this.id, on); } return this; }
     static { for (const method of ['on', 'addListener', 'prependListener', 'removeListener', 'off', 'removeAllListeners']) this.prototype[method] = function(...args) { events.EventEmitter.prototype[method].apply(this, args); return this.#listen(); }; }
-    load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
-    loadFile(file, options) { return this.webContents.loadFile(file, options); }
-    loadURL(url, options) { return this.webContents.loadURL(url, options); }
     setWindowButtonPosition(position) { const windowState = state(this); windowState.buttonPosition = position ?? null; call('window', 'buttonPosition', this.id, position ? int(position.x, 'x') : null, position ? int(position.y, 'y') : null); }
     getWindowButtonPosition() { return state(this).buttonPosition ?? null; }
     setAutoHideCursor() { state(this); }
@@ -1193,7 +1193,6 @@
     getNativeWindowHandle() { state(this); const handle = node.Buffer.alloc(8); handle.writeBigUInt64LE(BigInt(call('native.window.handle', this.id))); return handle; }
     moveTop() { state(this); if (this.isVisible()) this.showInactive(); }
     moveAbove() { state(this); }
-    reload() { this.webContents.reload(); }
     close() {
       if (state(this).closing) return;
       const close = event();
@@ -1293,7 +1292,7 @@
     setParentWindow(parent) {
       const windowState = state(this);
       if (windowState.modal) throw Error('Can not be called for modal window');
-      if (parent !== null && !(parent instanceof BrowserWindow)) throw new TypeError('Expected a BrowserWindow or null');
+      if (parent !== null && !(parent instanceof BaseWindow)) throw new TypeError('Expected a BaseWindow or null');
       for (let win = parent; win; win = win.getParentWindow()) if (win === this) throw Error('A window cannot be its own ancestor');
       call('window', 'parent', this.id, parent?.id ?? null);
       windowState.parent = parent?.id ?? 0;
@@ -1315,7 +1314,6 @@
     getBackgroundColor() { const windowState = state(this); return windowState.background === undefined ? windowState.transparent ? '#000000' : '#FFFFFF' : call('web.color', windowState.background) ?? '#FFFFFF'; }
     getContentView() { return this.contentView; }
     setContentView(view) { const windowState = state(this); if (view === windowState.view) return; browsers.replaceContentView(this, windowState.view, view); windowState.view = view; }
-    capturePage(rect) { return this.webContents.capturePage(rect); }
     getMediaSourceId() { state(this); return `window:${this.id}:0`; }
     isTabletMode() { state(this); return false; }
     setThumbarButtons() { state(this); return false; }
@@ -1331,6 +1329,29 @@
     mergeAllWindows() { state(this); }
     moveTabToNewWindow() { state(this); }
     toggleTabBar() { state(this); }
+    get tabbingIdentifier() { return state(this).tabbing; }
+    get accessibleTitle() { const windowState = state(this); return windowState.accessibleTitle ?? windowState.title; }
+    set accessibleTitle(title) { state(this).accessibleTitle = String(title); }
+    get excludedFromShownWindowsMenu() { return state(this).windowsMenu; }
+    set excludedFromShownWindowsMenu(excluded) { this.#flag('windowsMenu', excluded); }
+    static {
+      const properties = { title: 'Title', resizable: 'Resizable', movable: 'Movable', minimizable: 'Minimizable', maximizable: 'Maximizable', closable: 'Closable', fullScreen: 'FullScreen', fullScreenable: 'FullScreenable', focusable: 'Focusable', visibleOnAllWorkspaces: 'VisibleOnAllWorkspaces', kiosk: 'Kiosk', documentEdited: 'DocumentEdited', simpleFullScreen: 'SimpleFullScreen', representedFilename: 'RepresentedFilename', shadow: ['hasShadow', 'setHasShadow'], menuBarVisible: ['isMenuBarVisible', 'setMenuBarVisibility'], autoHideMenuBar: ['isMenuBarAutoHide', 'setAutoHideMenuBar'] };
+      for (const [name, value] of Object.entries(properties)) {
+        const [get, set] = Array.isArray(value) ? value : [`${typeof this.prototype['is' + value] === 'function' ? 'is' : 'get'}${value}`, 'set' + value];
+        Object.defineProperty(this.prototype, name, { get() { return this[get](); }, set(next) { this[set](next); }, configurable: true });
+      }
+    }
+    static clearPersistedState() {}
+    static getAllWindows() { return [...windows.values()]; }
+    static fromId(id) { return windows.get(id) ?? null; }
+    static getFocusedWindow() { for (const win of windows.values()) if (states.get(win).focused) return win; return null; }
+  }
+  class BrowserWindow extends BaseWindow {
+    load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
+    loadFile(file, options) { return this.webContents.loadFile(file, options); }
+    loadURL(url, options) { return this.webContents.loadURL(url, options); }
+    reload() { this.webContents.reload(); }
+    capturePage(rect) { return this.webContents.capturePage(rect); }
     getBrowserView() { state(this); return null; }
     getBrowserViews() { state(this); return []; }
     setBrowserView(view) { state(this); if (view != null) throw unsupportedViews(); }
@@ -1353,24 +1374,11 @@
     focusOnWebView() { this.webContents.focus(); }
     blurWebView() { state(this); }
     showDefinitionForSelection() { state(this); }
-    get tabbingIdentifier() { return state(this).tabbing; }
-    get accessibleTitle() { const windowState = state(this); return windowState.accessibleTitle ?? windowState.title; }
-    set accessibleTitle(title) { state(this).accessibleTitle = String(title); }
-    get excludedFromShownWindowsMenu() { return state(this).windowsMenu; }
-    set excludedFromShownWindowsMenu(excluded) { this.#flag('windowsMenu', excluded); }
-    static {
-      const properties = { title: 'Title', resizable: 'Resizable', movable: 'Movable', minimizable: 'Minimizable', maximizable: 'Maximizable', closable: 'Closable', fullScreen: 'FullScreen', fullScreenable: 'FullScreenable', focusable: 'Focusable', visibleOnAllWorkspaces: 'VisibleOnAllWorkspaces', kiosk: 'Kiosk', documentEdited: 'DocumentEdited', simpleFullScreen: 'SimpleFullScreen', representedFilename: 'RepresentedFilename', shadow: ['hasShadow', 'setHasShadow'], menuBarVisible: ['isMenuBarVisible', 'setMenuBarVisibility'], autoHideMenuBar: ['isMenuBarAutoHide', 'setAutoHideMenuBar'] };
-      for (const [name, value] of Object.entries(properties)) {
-        const [get, set] = Array.isArray(value) ? value : [`${typeof this.prototype['is' + value] === 'function' ? 'is' : 'get'}${value}`, 'set' + value];
-        Object.defineProperty(this.prototype, name, { get() { return this[get](); }, set(next) { this[set](next); }, configurable: true });
-      }
-    }
     static fromBrowserView() { return null; }
-    static clearPersistedState() {}
-    static getAllWindows() { return [...windows.values()]; }
-    static fromId(id) { return windows.get(id) ?? null; }
+    static getAllWindows() { return super.getAllWindows().filter(win => win instanceof BrowserWindow); }
+    static fromId(id) { const win = super.fromId(id); return win instanceof BrowserWindow ? win : null; }
     static fromWebContents(webContents) { for (const win of windows.values()) if (win.webContents === webContents) return win; return null; }
-    static getFocusedWindow() { for (const win of windows.values()) if (states.get(win).focused) return win; return null; }
+    static getFocusedWindow() { const win = super.getFocusedWindow(); return win instanceof BrowserWindow ? win : null; }
   }
   __platformWindowOverrides();
   const app = new events.EventEmitter();
@@ -1452,7 +1460,7 @@
   Object.defineProperty(app, 'accessibilitySupportEnabled', { get: () => false, set() {}, enumerable: true });
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });
-  nativeShell.bindApp?.(app, info.appName, () => BrowserWindow.getFocusedWindow(), () => { for (const win of windows.values()) win.webContents._listen(); });
+  nativeShell.bindApp?.(app, info.appName, () => BaseWindow.getFocusedWindow(), () => { for (const win of windows.values()) win.webContents?._listen(); });
   if (role === 'main' && workers.api.isMainThread) internal.__omappStart = options => {
     if (!options || typeof options !== 'object') return;
     const handlers = [['ready', 'ready'], ['activate', 'activate'], ['windowClose', 'window-close']];
@@ -1808,7 +1816,7 @@
   const webFrame = Object.freeze({ getZoomFactor: () => 1, getZoomLevel: () => 0, setZoomFactor() {}, setZoomLevel() {}, setVisualZoomLevelLimits() {}, insertCSS: () => '', removeInsertedCSS() {} });
   process.getBuiltinModule = name => isBuiltin(name) ? builtins[String(name).replace(/^node:/, '')] : undefined;
   if (info.node) internal.__omappFinish = () => { process.emit('beforeExit', Number(process.exitCode ?? 0) | 0); return internal.__omappAlive() ? -1 : finish(); };
-  const main = role === 'main' ? { app, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter,
+  const main = role === 'main' ? { app, BaseWindow, BrowserWindow, View: browsers.View, WebContentsView: browsers.WebContentsView, session: browsers.session, webContents, protocol: electron.protocol, autoUpdater: electron.autoUpdater, desktopCapturer: electron.desktopCapturer, crashReporter: electron.crashReporter,
     TouchBar: electron.TouchBar, ShareMenu: electron.ShareMenu, pushNotifications: electron.pushNotifications, inAppPurchase: electron.inAppPurchase, ServiceWorkerMain: electron.ServiceWorkerMain, sharedTexture: electron.sharedTexture,
     // It shows no image.
     ImageView: class ImageView extends browsers.View { setImage() {} } } : {};
@@ -1820,6 +1828,6 @@
   lazy(omapp, 'ws', () => http().ws);
   if (role === 'main') lazy(omapp, 'utilityProcess', () => childProcess().utilityProcess);
   // An import of these fails at build time, but `require('electron')` reaches them only here.
-  if (role === 'main') for (const name of ['BaseWindow', 'BrowserView', 'webFrameMain', 'contentTracing', 'netLog']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
+  if (role === 'main') for (const name of ['BrowserView', 'webFrameMain', 'contentTracing', 'netLog']) Object.defineProperty(omapp, name, { get() { throw new Error(`electron.${name} is not supported`); } });
   globalThis.__omapp = Object.freeze(omapp);
 })();

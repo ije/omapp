@@ -162,6 +162,7 @@ pub(super) fn tsconfig(file: &Path, depth: usize, read: &mut Vec<PathBuf>) -> Re
 
 pub(super) const ELECTRON: &[&str] = &[
   "app",
+  "BaseWindow",
   "BrowserWindow",
   "View",
   "WebContentsView",
