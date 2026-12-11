@@ -287,6 +287,11 @@ fn videos_decode_frames_seek_and_end() {
   for (file, codecs) in [
     ("clip.mp4", "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""),
     ("clip.webm", "video/webm; codecs=\"vp9, opus\""),
+    // VideoToolbox decodes it on macOS.
+    (
+      "hevc.mp4",
+      "video/mp4; codecs=\"hvc1.1.6.L93.B0, mp4a.40.2\"",
+    ),
   ] {
     engine
             .eval(
@@ -396,6 +401,33 @@ fn video_frame_callbacks_get_the_frame_metadata() {
       "frames.length < 3 ? media.error?.message ?? 'pending' : frames.map(f => [f.width, f.height, f.mediaTime >= 0 && f.mediaTime <= 1, f.presentedFrames > 0, typeof f.presentationTime].join()).join(' ') + ' ' + (frames[2].mediaTime > frames[0].mediaTime && frames[2].presentedFrames > frames[0].presentedFrames)"
     ),
     "64,48,true,true,number 64,48,true,true,number 64,48,true,true,number true"
+  );
+}
+
+// Each frame shows when the audio clock reaches its time, so the frame that shows is the one of the audio that plays.
+#[test]
+fn video_frames_follow_the_audio_clock() {
+  let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); media.src = '{base}long.mp4'; globalThis.gaps = []; const record = (now, data) => {{ gaps.push(media.currentTime - data.mediaTime); if (gaps.length < 25) media.requestVideoFrameCallback(record); }}; media.requestVideoFrameCallback(record); media.play()"),
+      "media-test",
+    )
+    .unwrap();
+  let gaps: Vec<f64> = wait(
+    &engine,
+    "gaps.length < 25 ? media.error?.message ?? 'pending' : gaps.join()",
+  )
+  .split(',')
+  .map(|gap| gap.parse().unwrap())
+  .collect();
+  // The first frame shows at the load, before the clock runs. The frames are 0.1 s apart. A busy machine can run a
+  // callback late, but not most of them.
+  let mut sorted = gaps[1..].to_vec();
+  sorted.sort_by(f64::total_cmp);
+  assert!(
+    sorted[0] >= -0.01 && sorted[sorted.len() / 2] < 0.1,
+    "{gaps:?}"
   );
 }
 
