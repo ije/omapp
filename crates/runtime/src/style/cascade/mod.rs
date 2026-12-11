@@ -79,6 +79,8 @@ pub(crate) struct StyleCache {
   // Counts the changes of the `@position-try` rules.
   pub(crate) rules: u64,
   pub(crate) changed: Vec<u64>,
+  // Nodes with a child that used `inherit` for a value that does not inherit, since the last full pass.
+  pub(crate) inheriting: Vec<bool>,
   pub(crate) stamp: u64,
   pub(crate) tables: FxHashMap<usize, CollapsedTable>,
   // Parents of table parts that are outside a table, so they can hold an anonymous table.
@@ -903,7 +905,15 @@ fn check_incremental(
     unshared: true,
     ..Default::default()
   };
-  let full = compute_styles(doc, width, height, text_system, cache, &mut fresh, context);
+  let full = renderer::muted!(compute_styles(
+    doc,
+    width,
+    height,
+    text_system,
+    cache,
+    &mut fresh,
+    context
+  ));
   style_cache.tailwind = fresh.tailwind;
   style_cache.tailwind.keep_seen(seen);
   let groups = |a: Option<&Shadowed>, b: Option<&Shadowed>| match (a, b) {

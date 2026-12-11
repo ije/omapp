@@ -139,8 +139,10 @@ impl NodePass<'_> {
       ..
     } = out;
     *revision = doc.nodes.latest();
+    // The style of the node changed, values that its children read changed, and all nodes below it need a visit.
     const CHANGED: u8 = 1;
     const DEEP: u8 = 2;
+    const PASSED: u8 = 4;
     macro_rules! changed {
       ($id:expr) => {
         match changed[$id] ^ stamp {
@@ -163,6 +165,25 @@ impl NodePass<'_> {
     let mut root = FontUnits::new(16.);
     let mut font_metrics = HashMap::new();
     let mut passed_on = FxHashMap::default();
+    // Whether a child gets the same style below `new` as below `old`, if it uses no `inherit` keyword.
+    let mut hands_down = |old: &Rc<Style>, new: &Rc<Style>| {
+      *passed_on
+        .entry((Rc::as_ptr(old), Rc::as_ptr(new)))
+        .or_insert_with(|| {
+          let inherited = |(prop, _): &(Prop, _)| prop.inherited();
+          // A `contents` box hands down the display of its ancestors.
+          old.display() == new.display()
+            && (new.display() != Some(Display::Other)
+              || old.get(Prop::DISPLAY) == new.get(Prop::DISPLAY))
+            && new.display() != Some(Display::Contents)
+            && old.own().filter(inherited).eq(new.own().filter(inherited))
+        })
+    };
+    let mut inheriting = std::mem::take(&mut style_cache.inheriting);
+    if !fast && stored {
+      inheriting.clear();
+    }
+    inheriting.resize(doc.nodes.len(), false);
     let mut merges = FxHashMap::default();
     let last = context.and_then(|context| context.previous.as_deref());
     let address =
@@ -192,29 +213,41 @@ impl NodePass<'_> {
                     let pointer = |list: Option<&Shadowed>| list.map(Rc::as_ptr);
                     let old = previous.extras(id);
                     let new = extras.get(id).unwrap_or(&NO_EXTRAS);
-                    changed[id] = stamp | u64::from(u8::from(
-                        !(previous
-                            .authored
-                            .get(&id)
-                            .or(previous.values.get(id))
-                            .is_some_and(|old| Rc::ptr_eq(old, &styles[id]))
-                            && previous
-                                .vars
-                                .get(id)
-                                .is_some_and(|old| Rc::ptr_eq(old, &custom[id]))
-                            && font == Some(lengths[id].font)
-                            && address(previous.containers.get(id)) == address(containers.get(id))
-                            && old.selection == new.selection
-                            && pointer(old.slotted.as_ref()) == pointer(new.slotted.as_ref())),
-                    ) * CHANGED
+                    let before = previous.authored.get(&id).or(previous.values.get(id));
+                    let flags = previous.anonymous.get(&id).or(previous.flags.get(id));
+                    let flags = flags.copied().unwrap_or(0);
+                    let same = before.is_some_and(|old| Rc::ptr_eq(old, &styles[id]));
+                    let rest = previous
+                        .vars
+                        .get(id)
+                        .is_some_and(|old| Rc::ptr_eq(old, &custom[id]))
+                        && font == Some(lengths[id].font)
+                        && address(previous.containers.get(id)) == address(containers.get(id))
+                        && old.selection == new.selection
+                        && pointer(old.slotted.as_ref()) == pointer(new.slotted.as_ref());
+                    // Children read only the inherited values, the display and the role of their parent, unless
+                    // one of them uses `inherit` for a value that does not inherit.
+                    let passed = !rest
+                        || !same
+                            && (inheriting[id]
+                                // A shadow root takes all values of its host.
+                                || shadows.roots.contains_key(&id)
+                                || flags >> 8 != style_flags[id] >> 8
+                                || !before.is_some_and(|before| {
+                                    [Prop::INTERNAL_BOX, Prop::CANVAS_CONTENT]
+                                        .into_iter()
+                                        .all(|prop| before.get(prop) == styles[id].get(prop))
+                                        && hands_down(before, &styles[id])
+                                }));
+                    changed[id] = stamp | u64::from(
+                        u8::from(!(same && rest)) * CHANGED
+                        | u8::from(passed) * PASSED
                         | up.map_or(0, |up| changed!(up) & DEEP)
                         | u8::from(pointer(old.exported.as_ref()) != pointer(new.exported.as_ref()))
                             * DEEP);
                     all |= (id == 0 || html.contains(&id)) && font != Some(root);
                     let pseudos = old.generated.as_ref().map(Rc::as_ptr) != new.generated.as_ref().map(Rc::as_ptr);
-                    let old = previous.anonymous.get(&id).or(previous.flags.get(id));
-                    let old = old.copied().unwrap_or(0);
-                    let before = previous.authored.get(&id).or(previous.values.get(id));
+                    let old = flags;
                     if (old ^ style_flags[id]) & (COUNTED | DISPLAY_NONE) != 0
                         || style_flags[id] & COUNTED != 0
                             && (pseudos || before.is_none_or(|before| {
@@ -290,7 +323,7 @@ impl NodePass<'_> {
     let mut visited: Option<(usize, usize)> = None;
     loop {
       if let Some((at, id)) = visited.take()
-        && changed!(id) != 0
+        && changed!(id) & (PASSED | DEEP) != 0
       {
         scan = scan.max(at + walk.walk.span(id));
       }
@@ -316,7 +349,7 @@ impl NodePass<'_> {
         if !all
           && !matches.is_dirty(id)
           && moving.get(id) != Some(&true)
-          && (up == u32::MAX || changed!(up as usize) == 0)
+          && (up == u32::MAX || changed!(up as usize) & (PASSED | DEEP) == 0)
         {
           if id == 0 || html.contains(&id) {
             root = lengths[id].font;
@@ -641,24 +674,7 @@ impl NodePass<'_> {
                     let same = match (&cached.parent, parent_style) {
                         (None, None) => true,
                         (Some(old), Some(new)) => {
-                            Rc::ptr_eq(&old.0, new)
-                                || !cached.value.keyword
-                                    && *passed_on
-                                        .entry((Rc::as_ptr(&old.0), Rc::as_ptr(new)))
-                                        .or_insert_with(|| {
-                                            let own = |style: &'_ Rc<Style>| {
-                                                style
-                                                    .own()
-                                                    .filter(|(prop, _)| prop.inherited())
-                                                    .map(|(prop, value)| (prop, value.clone()))
-                                                    .collect::<Vec<_>>()
-                                            };
-                                            // A `contents` box hands down the display of its ancestors.
-                                            old.0.display() == new.display()
-                                                && (new.display() != Some(Display::Other) || old.0.get(Prop::DISPLAY) == new.get(Prop::DISPLAY))
-                                                && new.display() != Some(Display::Contents)
-                                                && own(&old.0) == own(new)
-                                        })
+                            Rc::ptr_eq(&old.0, new) || !cached.value.keyword && hands_down(&old.0, new)
                         }
                         _ => false,
                     };
@@ -1006,6 +1022,9 @@ impl NodePass<'_> {
                 });
       if let Some((cached, vars)) = cached {
         cached.used.set(style_cache.pass);
+        if let Some(up) = up.filter(|_| cached.keyword) {
+          inheriting[up] = true;
+        }
         style_cache.anchoring |= cached.positions;
         if let Some(node) = scoped.nodes[id].as_mut() {
           if let Some(key) = &key {
@@ -1921,6 +1940,9 @@ impl NodePass<'_> {
         }
         _ => Rc::new(style),
       };
+      if let Some(up) = up.filter(|_| keyword) {
+        inheriting[up] = true;
+      }
       let cached = Rc::new(CachedStyle {
         used: std::cell::Cell::new(style_cache.pass),
         inline: written.map(Into::into),
@@ -1970,6 +1992,7 @@ impl NodePass<'_> {
       settle!(id, up, seen);
     }
     style_cache.inheritable = inheritable;
+    style_cache.inheriting = inheriting;
     style_cache.changed = changed;
     (recount, counters)
   }

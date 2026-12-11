@@ -475,6 +475,36 @@ fn children_keep_their_styles_when_a_parent_changes_what_it_does_not_pass_on() {
 }
 
 #[test]
+fn a_pass_visits_no_children_of_a_parent_that_changes_what_it_does_not_pass_on() {
+  let mut doc = Document::parse(
+    "<style>.lift{box-shadow:0 1px red}.ink{color:red}</style><div id=a><p>x</p><p>y</p></div><div id=b><p id=c style='box-shadow:inherit'>z</p></div>",
+  );
+  let [a, b, c] = ["#a", "#b", "#c"].map(|selector| element(&doc, selector));
+  let restyled = || {
+    let at = (renderer::perf::names().split(' '))
+      .position(|name| name == "Restyled")
+      .unwrap();
+    renderer::perf::take()[at]
+  };
+  let mut state = crate::render::PageState::default();
+  let mut set = |doc: &mut Document, id: usize, class: &str| {
+    doc.nodes[id].attrs.insert("class".into(), class.into());
+    state.styles.invalidate();
+    restyled();
+    let styles = state.restyle(doc, [800., 600.]);
+    (restyled(), styles)
+  };
+  set(&mut doc, a, "");
+  assert_eq!(set(&mut doc, a, "lift").0, 1);
+  // A child that takes `inherit` of a value that does not inherit, but not its text.
+  let (count, styles) = set(&mut doc, b, "lift");
+  assert_eq!(count, 2);
+  assert_eq!(styles.values[c].get(Prop::BOX_SHADOW), Some("0 1px red"));
+  // An inherited value reaches the children and their text.
+  assert_eq!(set(&mut doc, a, "ink").0, 5);
+}
+
+#[test]
 fn attributes_that_no_selector_reads_keep_matches() {
   let mut doc = Document::parse(
     "<style>[data-on] p{color:red}[aria-x=y]{color:blue}</style><div id=a><p id=b></p></div><i id=c></i>",
