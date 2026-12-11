@@ -716,40 +716,8 @@ fn brotli_compresses_on_macos_and_zlib_has_node_constants() {
 
 #[test]
 fn tls_and_https_servers_take_pem_keys() {
-  // An RSA key: the LibreSSL of macOS writes an EC key with a short scalar without padding, which ring refuses.
-  // Not a CA: OpenSSL 3 makes one by default, and rustls refuses a CA as the certificate of a server.
-  let dir = tempfile::tempdir().unwrap();
-  let output = std::process::Command::new("openssl")
-    .args([
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-days",
-      "1",
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1,DNS:localhost",
-      "-addext",
-      "basicConstraints=critical,CA:FALSE",
-      "-keyout",
-    ])
-    .arg(dir.path().join("key.pem"))
-    .arg("-out")
-    .arg(dir.path().join("cert.pem"))
-    .output()
-    .unwrap();
-  assert!(
-    output.status.success(),
-    "{}",
-    String::from_utf8_lossy(&output.stderr)
-  );
-  let [cert, key] =
-    ["cert.pem", "key.pem"].map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap());
   run(
-    &(format!("const cert=`{cert}`,key=Buffer.from(`{key}`);")
+    &(format!("const cert=`{CERT}`,key=Buffer.from(`{KEY}`);")
       + r#"
         const {assert,https,tls}=__omapp,seen=[],client=[];
         const server=tls.createServer({key,cert,ALPNProtocols:['echo']},socket=>{seen.push(socket.encrypted,socket.alpnProtocol,socket.getProtocol());socket.on('data',data=>socket.end('echo:'+data));});
