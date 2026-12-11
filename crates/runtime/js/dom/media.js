@@ -593,13 +593,12 @@ class HTMLMediaElement extends HTMLElement {
   // Fires `progress`, `stalled` and `suspend` of a remote source as Chrome does: `progress` each 350 ms while bytes
   // come or the media reads them, `stalled` after 3 s without that, and `suspend` when the download stops.
   _watch(check = true) {
-    const [loading, moved] = check && this._open ? call('media.network', this._id) : [false, false],
-      now = performance.now();
-    if (moved) [this._moved, this._stalled] = [now, false];
+    const [loading, moved, stalled] = check && this._open ? call('media.network', this._id) : [false, false, false];
+    if (moved) this._stalled = false;
     if (loading) {
-      if (this._network !== 2) [this._network, this._moved] = [2, now];
+      if (this._network !== 2) this._network = 2;
       else if (moved) this._fire('progress');
-      else if (!this._stalled && now - this._moved >= 3000) {
+      else if (stalled && !this._stalled) {
         this._stalled = true;
         this._fire('stalled');
       }
@@ -654,7 +653,6 @@ class HTMLMediaElement extends HTMLElement {
       _size: null,
       _source: element?.src ?? '',
       _network: element ? 2 : 0,
-      _moved: performance.now(),
       _stalled: false
     });
     this._poster();

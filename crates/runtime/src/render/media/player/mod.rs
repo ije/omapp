@@ -7,6 +7,7 @@ use crate::jsc::Waker;
 use anyhow::{Context, Result};
 use codec::{Codec, Held, Input, Step};
 use download::Download;
+pub use download::WAITS;
 use omapp_abi::media::Codec as Library;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
@@ -777,12 +778,12 @@ impl Player {
   }
 
   /// Whether a remote source still downloads, and whether its load moved since the last call.
-  pub fn network(&self, id: u64) -> (bool, bool) {
+  pub fn network(&self, id: u64) -> (bool, bool, bool) {
     let download = self
       .elements
       .get(&id)
       .and_then(|element| element.shared.download.as_ref());
-    download.map_or((false, false), |download| download.progress())
+    download.map_or((false, false, false), |download| download.progress())
   }
 
   /// The end of the seekable range and the buffered time ranges of element `id`. As in Chrome, the downloaded bytes

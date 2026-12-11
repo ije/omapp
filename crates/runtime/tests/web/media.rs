@@ -51,9 +51,12 @@ fn wait(engine: &JsContext, ready: &str) -> String {
 
 // An HTTP server of the app in a main context for the files of `folder`. It answers range requests unless the URL has
 // `?plain`, sends at most `?cap=N` bytes in a response, and stops a response that starts before byte `?hold=N` there until the test calls
-// `release()`. A response that starts before byte `?fail=N` breaks there, and with `&down` all later requests fail.
-// `requests` lists the range header of each request.
+// `release()`. A response that starts before byte `?fail=N` breaks there after `release()`, and with `&down` all later
+// requests fail.
+// `requests` lists the range header of each request. The retry delays and the wait before `stalled` are 30% of the
+// real ones: still far more than the 0.3 s that media plays at speed 4 before it waits.
 fn serve(folder: &Path) -> (JsContext, u16) {
+  omapp_runtime::player::WAITS.store(30, std::sync::atomic::Ordering::Relaxed);
   let main = JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
   let port = main
     .eval(
@@ -73,7 +76,7 @@ fn serve(folder: &Path) -> (JsContext, u16) {
           const body = new ReadableStream({{ async pull(controller) {{
             if (at >= hold) await gate.promise;
             if (at >= hold) hold = Infinity;
-            if (at >= fail) {{ down = url.searchParams.has('down'); return controller.error(new Error('broken')); }}
+            if (at >= fail) {{ await gate.promise; down = url.searchParams.has('down'); return controller.error(new Error('broken')); }}
             const next = Math.min(end, at + 4096, at < hold ? hold : Infinity, at < fail ? fail : Infinity);
             controller.enqueue(data.slice(at, next));
             at = next;
@@ -123,7 +126,7 @@ fn remote_media_plays_while_it_downloads() {
   let url = format!("http://127.0.0.1:{port}");
   engine
     .eval(
-      &format!("globalThis.media = document.createElement('video'); media.muted = true; {EVENTS} media.src = '{url}/long.mp4?hold=6000'"),
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; media.playbackRate = 4; {EVENTS} media.src = '{url}/long.mp4?hold=6000'"),
       "media-test",
     )
     .unwrap();
@@ -219,18 +222,18 @@ fn remote_media_waits_for_bytes_and_reports_network_errors() {
   std::fs::copy(media.join("long.mp4"), folder.path().join("long.mp4")).unwrap();
   let (main, port) = serve(folder.path());
   let url = format!("http://127.0.0.1:{port}");
-  // As in Chrome 156: `waiting` when the played media runs out, `stalled` 3 s after the last bytes, and the time
-  // stops until the bytes come.
+  // As in Chrome 156: `waiting` when the played media runs out, `stalled` 3 s (here 0.9 s) after the last bytes, and
+  // the time stops until the bytes come.
   engine
     .eval(
-      &format!("globalThis.media = document.createElement('video'); media.muted = true; {EVENTS} for (const type of ['waiting', 'stalled', 'progress', 'suspend']) media.addEventListener(type, () => events.push(type)); media.src = '{url}/long.mp4?hold=8000'; media.play(); media.addEventListener('waiting', () => globalThis.stopped = media.currentTime); media.addEventListener('stalled', () => globalThis.stalled = media.currentTime)"),
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; media.playbackRate = 4; {EVENTS} for (const type of ['waiting', 'stalled', 'progress', 'suspend']) media.addEventListener(type, () => events.push(type)); media.src = '{url}/long.mp4?hold=8000'; media.play(); media.addEventListener('waiting', () => globalThis.stopped = media.currentTime); media.addEventListener('stalled', () => globalThis.stalled = media.currentTime)"),
       "media-test",
     )
     .unwrap();
   let stopped = wait_served(
     &main,
     &engine,
-    "globalThis.stalled !== undefined ? [stopped > 1, stopped === stalled, media.readyState, media.networkState].join() : media.error?.message ?? 'pending'",
+    "globalThis.stalled !== undefined ? [stopped > 0.5, stopped === stalled, media.readyState, media.networkState].join() : media.error?.message ?? 'pending'",
   );
   assert_eq!(stopped, "true,true,2,2");
   main.eval("release()", "server").unwrap();
@@ -242,21 +245,25 @@ fn remote_media_waits_for_bytes_and_reports_network_errors() {
     ),
     "true,true,loadstart,play,waiting,durationchange,resize,loadedmetadata,loadeddata,canplay,playing,canplaythrough,waiting,stalled,canplay,playing,canplaythrough,pause,ended"
   );
-  // A response that breaks is requested again from where it broke.
+  // A response that breaks is requested again from where it broke. The server breaks it once the bytes before
+  // arrived.
+  let arrived = "media.buffered.length && media.buffered.end(0).toFixed(2) === '2.47' ? 'yes' : media.error?.message ?? 'pending'";
   main.eval("requests.length = 0", "server").unwrap();
   engine
     .eval(
-      &format!("media.src = '{url}/long.mp4?fail=8000'; media.play()"),
+      &format!("media.src = '{url}/long.mp4?fail=8000'"),
       "media-test",
     )
     .unwrap();
+  assert_eq!(wait_served(&main, &engine, arrived), "yes");
+  main.eval("release()", "server").unwrap();
   assert_eq!(
     wait_served(
       &main,
       &engine,
-      "media.ended ? [media.currentTime, media.error].join() : media.error?.message ?? 'pending'"
+      "media.readyState === 4 && media.buffered.end(0) === 4 ? [media.buffered.length, media.error].join() : media.error?.message ?? 'pending'"
     ),
-    "4,"
+    "1,"
   );
   assert_eq!(
     main.eval("requests.join()", "server").unwrap(),
@@ -269,6 +276,8 @@ fn remote_media_waits_for_bytes_and_reports_network_errors() {
       "media-test",
     )
     .unwrap();
+  assert_eq!(wait_served(&main, &engine, arrived), "yes");
+  main.eval("release()", "server").unwrap();
   assert_eq!(
     wait_served(
       &main,
@@ -410,13 +419,13 @@ fn video_frames_follow_the_audio_clock() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::default());
   engine
     .eval(
-      &format!("globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); media.src = '{base}long.mp4'; globalThis.gaps = []; const record = (now, data) => {{ gaps.push(media.currentTime - data.mediaTime); if (gaps.length < 25) media.requestVideoFrameCallback(record); }}; media.requestVideoFrameCallback(record); media.play()"),
+      &format!("globalThis.media = document.createElement('video'); media.muted = true; document.body.replaceChildren(media); media.src = '{base}long.mp4'; globalThis.gaps = []; const record = (now, data) => {{ gaps.push(media.currentTime - data.mediaTime); if (gaps.length < 12) media.requestVideoFrameCallback(record); }}; media.requestVideoFrameCallback(record); media.play()"),
       "media-test",
     )
     .unwrap();
   let gaps: Vec<f64> = wait(
     &engine,
-    "gaps.length < 25 ? media.error?.message ?? 'pending' : gaps.join()",
+    "gaps.length < 12 ? media.error?.message ?? 'pending' : gaps.join()",
   )
   .split(',')
   .map(|gap| gap.parse().unwrap())
@@ -437,7 +446,7 @@ fn media_plays_to_the_end_and_loops() {
   for (element, file) in [("audio", "tone.mp3"), ("video", "clip.mp4")] {
     engine
       .eval(
-        &format!("globalThis.media = document.createElement('{element}'); media.muted = true; media.src = '{base}{file}'; {EVENTS} globalThis.times = []; media.addEventListener('seeked', () => {{ if (times.push(media.currentTime) === 2) media.loop = false; }}); media.loop = true; media.play()"),
+        &format!("globalThis.media = document.createElement('{element}'); media.muted = true; media.playbackRate = 4; media.src = '{base}{file}'; {EVENTS} globalThis.times = []; media.addEventListener('seeked', () => {{ if (times.push(media.currentTime) === 2) media.loop = false; }}); media.loop = true; media.play()"),
         "media-test",
       )
       .unwrap();

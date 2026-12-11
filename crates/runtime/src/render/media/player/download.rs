@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 // The download stops this far ahead of the reads, and keeps this much behind them for short seeks back.
 const AHEAD: u64 = 16 << 20;
@@ -9,6 +11,14 @@ const GAP: u64 = 1 << 20;
 // As in Chrome, a response that breaks after it started is requested again from its end this many times, after
 // 250 ms and 50 ms more each time.
 const RETRIES: u64 = 30;
+
+/// The waits of remote media in percent of the real ones: the retry delays and the 3 s before `stalled`. Tests make
+/// them short.
+pub static WAITS: AtomicU64 = AtomicU64::new(100);
+
+fn wait_time(ms: u64) -> Duration {
+  Duration::from_millis(ms * WAITS.load(Relaxed) / 100)
+}
 
 // A remote media file that downloads while the decoder thread reads it. With range requests, a read far from the
 // bytes in memory starts a new request there. Without them, the body comes in order from the start, so a read ahead
@@ -22,7 +32,7 @@ pub(super) struct Download {
   waiting: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
-const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+const TICK: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Window {
@@ -43,6 +53,8 @@ struct Window {
   // Counts arrived bytes and reads, so JS can tell if the load moved since it last asked.
   progress: u64,
   reported: u64,
+  // When JS last saw the load move.
+  moved: Option<Instant>,
 }
 
 impl Download {
@@ -75,6 +87,7 @@ impl Download {
       task.abort();
     }
     (window.start, window.ended, window.paused) = (from, false, false);
+    window.moved = Some(Instant::now());
     window.bytes.clear();
     let Ok(network) = crate::web::network() else {
       window.failed = true;
@@ -205,7 +218,7 @@ impl Download {
           }
           from = window.start + window.bytes.len() as u64;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250 + 50 * retry)).await;
+        tokio::time::sleep(wait_time(250 + 50 * retry)).await;
       }
     }));
     window.task = Some(task.abort_handle());
@@ -278,12 +291,19 @@ impl Download {
   }
 
   // Whether bytes still come, and whether bytes came or reads ran since the last call.
-  pub fn progress(&self) -> (bool, bool) {
+  pub fn progress(&self) -> (bool, bool, bool) {
     let mut window = self.window();
     let moved = window.progress != window.reported;
     window.reported = window.progress;
+    if moved {
+      window.moved = Some(Instant::now());
+    }
     let loading = !window.ended && !window.failed && !window.paused;
-    (loading, moved)
+    let stalled = loading
+      && window
+        .moved
+        .is_some_and(|at| at.elapsed() >= wait_time(3000));
+    (loading, moved, stalled)
   }
 
   // The size, the byte ranges that arrived, and whether the server takes range requests.
