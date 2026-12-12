@@ -126,7 +126,7 @@ pub fn run() -> Result<i32> {
       None => report(
         None,
         "display",
-        "no WAYLAND_DISPLAY and no DISPLAY, apps need one to start".into(),
+        "no WAYLAND_DISPLAY and no DISPLAY, an app needs one to open a window".into(),
       ),
     }
     if crate::supports_aot(host) {

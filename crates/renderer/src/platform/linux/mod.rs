@@ -267,6 +267,38 @@ trait Display {
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened>;
 }
 
+// Stands in when no display can be reached, so that an app without windows still runs.
+struct NoDisplay(String);
+
+impl Display for NoDisplay {
+  fn fd(&self) -> RawFd {
+    -1
+  }
+  fn prepare(&self) -> bool {
+    true
+  }
+  fn finish(&self, _: bool) -> bool {
+    true
+  }
+  fn read_clipboard(&self) -> Read<Option<String>> {
+    Box::new(|| None)
+  }
+  fn clipboard_types(&self) -> Read<Vec<String>> {
+    Box::new(Vec::new)
+  }
+  fn read_clipboard_data(&self, _: &str) -> Read<Option<Vec<u8>>> {
+    Box::new(|| None)
+  }
+  fn write_clipboard(&self, _: Vec<(String, Vec<u8>)>) {}
+  fn screens(&self) -> Vec<Screen> {
+    Vec::new()
+  }
+  fn open(self: Rc<Self>, _: &WindowOptions, _: Callbacks) -> Result<Opened> {
+    eprintln!("omapp: no display: {}", self.0);
+    std::process::exit(1);
+  }
+}
+
 type Opened = (Rc<dyn Native>, Handles);
 
 /// A clipboard read that runs off the display thread, since the owner of the clipboard can take seconds to answer.
@@ -370,10 +402,12 @@ impl Platform {
         };
         let prefer_x11 = PREFER_X11.load(Ordering::Relaxed);
         let display = connect(prefer_x11).or_else(|| connect(!prefer_x11));
-        let Some(display) = display else {
-          eprintln!("omapp: no display: {}", reasons.join("; "));
-          std::process::exit(1);
-        };
+        let display = display.unwrap_or_else(|| {
+          if reasons.is_empty() {
+            reasons.push("no WAYLAND_DISPLAY and no DISPLAY".to_owned());
+          }
+          Rc::new(NoDisplay(reasons.join("; ")))
+        });
         DISPLAY.set(Some(display.clone()));
         let _ = ready.send(());
         let bell = BELL.get().map_or(-1, |bell| bell.as_raw_fd());
