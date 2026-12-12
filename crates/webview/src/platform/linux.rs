@@ -3,8 +3,9 @@ use ::wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 use gtk::{gdk, gio, glib, prelude::*};
 use std::cell::Cell;
 use webkit2gtk::{
-  LoadEvent, SettingsExt, SnapshotOptions, SnapshotRegion, UserContentManagerExt, WebViewExt,
-  WebsiteDataManagerExtManual, WebsiteDataTypes,
+  LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision,
+  PolicyDecisionExt, PolicyDecisionType, SettingsExt, SnapshotOptions, SnapshotRegion,
+  URIRequestExt, UserContentManagerExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 pub(crate) struct Window {
@@ -16,6 +17,11 @@ pub(crate) struct Window {
   shown: Cell<bool>,
   bounds: Cell<Option<[f64; 4]>>,
   closed: Rc<Cell<bool>>,
+  // Whether `will-navigate` is sent, and the navigations that wait for their answer.
+  navigation: bool,
+  decisions: Rc<RefCell<HashMap<u64, PolicyDecision>>>,
+  // Set by a load that the app asked for, which sends no `will-navigate`.
+  own_load: Rc<Cell<bool>>,
 }
 
 impl Window {
@@ -61,6 +67,9 @@ impl Window {
       shown: Cell::new(true),
       bounds: Cell::new(None),
       closed,
+      navigation: options["navigation"] == true,
+      decisions: Rc::default(),
+      own_load: Rc::default(),
     };
     if let Some(parent) = parent {
       result.attach(parent, scale)?;
@@ -91,6 +100,34 @@ impl Window {
       }
     });
     manager.register_script_message_handler("omapp");
+    if self.navigation {
+      let (decisions, own_load, asks) = (
+        self.decisions.clone(),
+        self.own_load.clone(),
+        events.clone(),
+      );
+      let next = Cell::new(0u64);
+      // The page waits for the answer of the app, which comes with the `decide` command.
+      webkit.connect_decide_policy(move |_, decision, kind| {
+        let action = decision
+          .downcast_ref::<NavigationPolicyDecision>()
+          .filter(|_| kind == PolicyDecisionType::NavigationAction)
+          .and_then(|decision| decision.navigation_action());
+        let Some(mut action) = action else {
+          return false;
+        };
+        if own_load.take() || action.is_redirect() {
+          return false;
+        }
+        let url = action.request().and_then(|request| request.uri());
+        next.set(next.get() + 1);
+        decisions.borrow_mut().insert(next.get(), decision.clone());
+        asks.push(
+          json!({"type":"will-navigate", "id":next.get(), "url":url.unwrap_or_default().as_str()}),
+        );
+        true
+      });
+    }
     let failed = Rc::new(Cell::new(false));
     let failure = failed.clone();
     let failures = events.clone();
@@ -164,6 +201,10 @@ impl Window {
     self.set_bounds(bounds)
   }
 
+  pub fn own_load(&self) {
+    self.own_load.set(true);
+  }
+
   pub fn detach(&self) -> Result<()> {
     self.window.hide();
     let native = self
@@ -224,7 +265,21 @@ impl Window {
     events: &Arc<Events>,
   ) -> Result<()> {
     let webkit = view.webview();
+    if matches!(operation, "loadHTML" | "back" | "forward" | "reload") {
+      self.own_load.set(true);
+    }
     match operation {
+      "decide" => {
+        let id = arguments["id"]
+          .as_u64()
+          .context("Expected a navigation id")?;
+        if let Some(decision) = self.decisions.borrow_mut().remove(&id) {
+          match arguments["allow"] == true {
+            true => decision.use_(),
+            false => decision.ignore(),
+          }
+        }
+      }
       "loadHTML" => webkit.load_html(
         arguments["html"].as_str().unwrap(),
         arguments["baseURL"].as_str(),

@@ -239,6 +239,7 @@ impl Browser {
   pub fn command(&self, operation: &str, arguments: &Value) -> Result<()> {
     match operation {
       "visible" => self.window.set_visible(arguments.as_bool().unwrap())?,
+      #[cfg(target_os = "windows")]
       "decide" => {}
       "loadURL" => {
         let url = arguments.as_str().unwrap();
@@ -249,6 +250,8 @@ impl Browser {
           ),
           "Unsupported browser URL scheme"
         );
+        #[cfg(target_os = "linux")]
+        self.window.own_load();
         self.view.load_url(url)?;
       }
       "evaluate" => {

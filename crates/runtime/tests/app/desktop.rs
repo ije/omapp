@@ -434,6 +434,40 @@ fn page_visibility_follows_the_window() {
   );
 }
 
+// GTK allows one thread, and each window has its own render thread.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires an X11 window server"]
+fn iframes_of_two_windows_and_a_view_share_the_gtk_thread() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow, WebContentsView } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 10000);
+            const first = new BrowserWindow({ width: 300, height: 200 }), second = new BrowserWindow({ width: 300, height: 200 });
+            await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
+            await sleep(500);
+            const view = new WebContentsView();
+            second.contentView.addChildView(view);
+            await view.webContents.loadURL('data:text/html,<p>guest</p>');
+            if (await view.webContents.executeJavaScript('document.body.textContent') !== 'guest') throw Error('Guest');
+            first.close();
+            await sleep(300);
+            console.log('GTK_THREAD_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body><iframe src='data:text/html,<p>frame</p>' style='width:200px;height:100px'></iframe></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("GTK_THREAD_OK"),
+    "{text}"
+  );
+}
+
 #[test]
 #[cfg(unix)]
 #[ignore = "requires a window server, which is X11 on Linux"]

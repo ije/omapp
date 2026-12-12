@@ -24,7 +24,7 @@ These parts of the Linux backend differ from Chrome and Electron on Linux:
 | Theme | `nativeTheme`, `prefers-color-scheme` and `prefers-reduced-motion` follow the `color-scheme`, `contrast` and `reduced-motion` settings of the XDG desktop portal. No accent color |
 | Desktop services | File dialogs need a portal with a file chooser and have no parent window. `shell.openExternal()` uses the portal or `xdg-open`, `openPath()` runs `xdg-open` and fails when it exits with an error, `showItemInFolder()` the file manager. `trashItem()` moves the file to the freedesktop trash |
 | Missing native parts | Message boxes, context menus, a menu bar, notifications, `safeStorage`, global shortcuts, power events and a tray icon. `new Tray()` gives an instance that shows nothing: see [the Electron table](COMPATIBILITY_ELECTRON.md) |
-| Web views | `<iframe>` and `WebContentsView` need WebKitGTK 4.1 and X11 or XWayland. Each iframe has its own temporary storage. `will-navigate` is not emitted, and `senderFrame` is `null` |
+| Web views | `<iframe>` and `WebContentsView` need WebKitGTK 4.1 and X11 or XWayland. All web views run on one GTK thread of `libOmaWebview.so`. The iframes of an app share one temporary store, which ends with the app. `will-navigate` fires for navigations of the page, also of its frames, and can be cancelled; it does not fire for `loadURL()`, `reload()`, back and forward. `senderFrame` is `null` |
 | Media | VA-API frames go to the GPU only as NV12. AV1 decodes only in hardware. Sound needs `libasound.so.2` |
 | WebGPU | Vulkan only, no `texture_external` |
 | Node.js | A recursive `fs.watch` adds one inotify watch per folder. Brotli compression throws. No system proxy |
