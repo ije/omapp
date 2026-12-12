@@ -5,6 +5,7 @@ These parts of the Linux backend differ from Chrome and Electron on Linux:
 | Feature | Support |
 |---|---|
 | Display server | Wayland first. X11 first when the app code has web views, or when Wayland fails. A compositor without server-side decorations (GNOME) gives no title bar on Wayland, so with `DISPLAY` set the app uses XWayland there. When the first display fails and the other one is used, one line on stderr gives the reason |
+| Windows without a frame | A resizable window with `frame: false` or a hidden title bar has resize edges of its own: 5 pixels inside each edge, and 16 pixels along the edges at a corner. A press there starts the resize of the window manager or compositor and does not reach the page |
 | System floor | glibc 2.36 and the ICU of the build system (ICU 74 on Ubuntu 24.04). `omapp doctor` starts the runtime and names a library that the system lacks |
 | Window position | X11 only. On Wayland `x`, `y`, `center()`, `setPosition()` and the position of `setBounds()` have no effect, and `getBounds()` has no real position |
 | Window changes | `setAlwaysOnTop()`, `setVisibleOnAllWorkspaces()`, `setOpacity()`, `setFocusable()` and `setAspectRatio()` work on X11 when the window manager follows the hint, and have no effect on Wayland. `setAlwaysOnTop()` ignores the level. `blur()`, `setHasShadow()`, `setMovable()`, `setMinimizable()`, `setMaximizable()`, `setClosable()` and `setContentProtection()` have no effect |

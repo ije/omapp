@@ -55,6 +55,11 @@ struct Limits {
 }
 
 pub(super) struct Toplevel {
+  // No frame of the window manager, so the window finds its own resize edges.
+  bare: bool,
+  // The cursor of the app, and the resize edge under the pointer, whose cursor shows in its place.
+  cursor: Cell<crate::Cursor>,
+  edge: Cell<Option<(i8, i8)>>,
   id: xproto::Window,
   visual: xproto::Visualid,
   // The server keeps a colormap and a counter until the client frees them, not until the window closes.
@@ -227,6 +232,9 @@ impl Toplevel {
       drawing_sync: None,
     };
     let made = Rc::new(Self {
+      bare: options.titlebar_hidden || options.frameless,
+      cursor: Cell::default(),
+      edge: Cell::new(None),
       id: window,
       visual,
       colormap: own_colormap,
@@ -411,6 +419,44 @@ impl Toplevel {
   }
 
   // A configure in device pixels.
+  /// The resize edge under the pointer. Shows its cursor, or the one of the app again.
+  pub fn edge(&self, at: crate::Point<Pixels>, held: bool) -> Option<(i8, i8)> {
+    let shape = self.shape.borrow();
+    let free = self.bare
+      && !held
+      && self.limits.borrow().resizable
+      && !shape.fullscreen
+      && shape.maximized == [false; 2];
+    let edge = free.then(|| super::super::resize_edge(at, shape.bounds.size));
+    let edge = edge.flatten();
+    drop(shape);
+    if self.edge.replace(edge) != edge
+      && let Some(client) = self.client.upgrade()
+    {
+      let cursor = edge.map_or(self.cursor.get(), super::super::edge_cursor);
+      client.show_cursor(self.id, cursor);
+      let _ = client.xcb.flush();
+    }
+    edge
+  }
+
+  /// Lets the window manager move the window (8) or resize it from an edge (0 to 7, from the top left).
+  pub fn move_resize(&self, direction: u32) {
+    let Some(client) = self.client.upgrade() else {
+      return;
+    };
+    // The window manager can't grab the pointer while the press keeps it grabbed for this window.
+    let _ = client.xcb.ungrab_pointer(x11rb::CURRENT_TIME);
+    let asked = client.xcb.query_pointer(self.id);
+    let Some(pointer) = asked.ok().and_then(|cookie| cookie.reply().ok()) else {
+      return;
+    };
+    // With button 1, from a normal application.
+    let (x, y) = (pointer.root_x as u32, pointer.root_y as u32);
+    client.ask_manager(self.id, client.atoms.MoveResize, [x, y, direction, 1, 1]);
+    let _ = client.xcb.flush();
+  }
+
   pub fn bounds(&self) -> Rect {
     self.shape.borrow().bounds
   }
@@ -770,20 +816,7 @@ impl Native for Toplevel {
         hints.input = Some(on);
         let _ = hints.set(xcb, id);
       }
-      Action::Move => {
-        // The window manager can't grab the pointer while the press keeps it grabbed for this window.
-        let _ = xcb.ungrab_pointer(x11rb::CURRENT_TIME);
-        let Some(pointer) = xcb
-          .query_pointer(id)
-          .ok()
-          .and_then(|cookie| cookie.reply().ok())
-        else {
-          return;
-        };
-        // A move with button 1, from a normal application.
-        let (x, y) = (pointer.root_x as u32, pointer.root_y as u32);
-        client.ask_manager(id, atoms.MoveResize, [x, y, 8, 1, 1]);
-      }
+      Action::Move => self.move_resize(8),
       Action::Parent(parent, modal) => {
         let transient = AtomEnum::WM_TRANSIENT_FOR;
         let _ = match parent {
@@ -796,7 +829,12 @@ impl Native for Toplevel {
         self.set_state(&client, atoms.Modal, modal && parent.is_some());
       }
       Action::CancelComposition => client.reset_ime(),
-      Action::Cursor(cursor) => client.show_cursor(id, cursor),
+      Action::Cursor(cursor) => {
+        self.cursor.set(cursor);
+        if self.edge.get().is_none() {
+          client.show_cursor(id, cursor);
+        }
+      }
     }
     let _ = xcb.flush();
   }

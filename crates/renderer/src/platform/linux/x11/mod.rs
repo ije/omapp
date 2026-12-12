@@ -957,6 +957,14 @@ impl Client {
           6 => point(NOTCH_LINES, 0.),
           7 => point(-NOTCH_LINES, 0.),
           detail => {
+            if detail == 1
+              && let Some((across, down)) = window.edge(at, false)
+            {
+              // The directions go around the window from the top left corner.
+              let direction = [[0, 1, 2], [7, 8, 3], [6, 5, 4]];
+              window.move_resize(direction[(down + 1) as usize][(across + 1) as usize]);
+              return Some(());
+            }
             let button = button(detail)?;
             let clicks = self.live.borrow_mut().clicks.press(button, at);
             super::send(
@@ -1018,6 +1026,7 @@ impl Client {
           let held = pressed
             .into_iter()
             .find_map(|(bit, button)| (buttons & bit != 0).then_some(button));
+          window.edge(at, held.is_some());
           super::send(
             window.calls,
             Event::PointerMove {

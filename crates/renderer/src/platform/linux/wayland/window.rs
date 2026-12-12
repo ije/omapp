@@ -120,6 +120,10 @@ pub(super) struct Surface {
   // The smallest and largest size and the resizable flag. A hide drops them and the title in the compositor.
   limits: Cell<(Size<Pixels>, Size<Pixels>, bool)>,
   title: RefCell<String>,
+  // No frame of the compositor, so the window finds its own resize edges.
+  bare: bool,
+  // The resize edge under the pointer, whose cursor shows in place of the one of the app.
+  pub edge: Cell<Option<(i8, i8)>>,
   // The name that another app, like the portal, uses to put a dialog over this window.
   exported: RefCell<Option<String>>,
   hide_waiting: Cell<bool>,
@@ -209,6 +213,8 @@ impl Surface {
       max_side: Cell::default(),
       limits: Cell::new((Size::default(), Size::default(), options.resizable)),
       title: RefCell::new(options.title.clone()),
+      bare: options.titlebar_hidden || options.frameless,
+      edge: Cell::new(None),
       exported: RefCell::new(None),
       hide_waiting: Cell::default(),
       cursor: Cell::default(),
@@ -233,6 +239,30 @@ impl Surface {
 
   pub fn surface(&self) -> &WlSurface {
     &self.roles.surface
+  }
+
+  /// Finds the resize edge under the pointer. True when it changed, so the cursor must change too.
+  pub fn find_edge(&self, at: crate::Point<Pixels>, held: bool) -> bool {
+    let shape = self.shape.borrow();
+    let (.., resizable) = self.limits.get();
+    let free = self.bare && !held && resizable && !shape.fullscreen && !shape.maximized;
+    let edge = free.then(|| super::super::resize_edge(at, shape.extent));
+    let edge = edge.flatten();
+    self.edge.replace(edge) != edge
+  }
+
+  /// Lets the compositor resize the window from the edge under the pointer.
+  pub fn resize(
+    &self,
+    seat: &wayland_client::protocol::wl_seat::WlSeat,
+    serial: u32,
+    (across, down): (i8, i8),
+  ) {
+    // Top is 1, bottom 2, left 4 and right 8.
+    let bits = [1, 0, 2][(down + 1) as usize] | [4, 0, 8][(across + 1) as usize];
+    if let Ok(edge) = xdg_toplevel::ResizeEdge::try_from(bits) {
+      self.roles.role.resize(seat, serial, edge);
+    }
   }
 
   pub fn focus(&self, active: bool) {

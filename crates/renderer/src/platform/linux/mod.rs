@@ -946,6 +946,31 @@ impl WindowControl {
   }
 }
 
+// The edge of a window without a frame that `at` is on: -1, 0 or 1 across and down. A corner reaches further
+// along its edges.
+fn resize_edge(at: Point<Pixels>, extent: Size<Pixels>) -> Option<(i8, i8)> {
+  let side = |at: Pixels, end: Pixels, reach: f32| {
+    let (at, end) = (f32::from(at), f32::from(end));
+    i8::from(at >= end - reach) - i8::from(at < reach)
+  };
+  let near = (side(at.x, extent.width, 5.), side(at.y, extent.height, 5.));
+  (near != (0, 0)).then(|| {
+    (
+      side(at.x, extent.width, 16.),
+      side(at.y, extent.height, 16.),
+    )
+  })
+}
+
+fn edge_cursor(edge: (i8, i8)) -> Cursor {
+  match edge {
+    (0, _) => Cursor::NsResize,
+    (_, 0) => Cursor::EwResize,
+    (across, down) if across == down => Cursor::NwseResize,
+    _ => Cursor::NeswResize,
+  }
+}
+
 fn app_name() -> String {
   let executable = std::env::current_exe().ok();
   let stem = executable.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));

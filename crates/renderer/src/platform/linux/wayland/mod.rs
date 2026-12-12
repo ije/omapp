@@ -714,7 +714,8 @@ impl Client {
     let Some(hovered) = live.window(live.mouse.focus.as_ref()) else {
       return;
     };
-    let (window_scale, cursor) = (hovered.scale().ceil() as i32, hovered.cursor.get());
+    let cursor = (hovered.edge.get()).map_or(hovered.cursor.get(), super::edge_cursor);
+    let window_scale = hovered.scale().ceil() as i32;
     let mouse = &mut live.mouse;
     let Some(pointer) = &mouse.pointer else {
       return;
@@ -1291,6 +1292,11 @@ impl Client {
             pen: None,
           },
         );
+        let window = live.window(live.mouse.focus.as_ref());
+        drop(live);
+        if window.is_some_and(|window| window.find_edge(at, held.is_some())) {
+          self.show_cursor();
+        }
       }
       Ptr::Button {
         serial,
@@ -1325,6 +1331,12 @@ impl Client {
             },
           );
           return;
+        }
+        if button == Button::Left {
+          window.find_edge(at, false);
+          if let Some(edge) = window.edge.get() {
+            return window.resize(&live.seat, serial, edge);
+          }
         }
         // Only press serials count: compositors decline requests with release serials.
         live.press = Some((serial, window.surface().clone()));
