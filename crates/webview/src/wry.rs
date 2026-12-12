@@ -174,10 +174,11 @@ impl Browser {
     let ipc_events = events.clone();
     let ipc_token = token.clone();
     let popup_events = events.clone();
-    // A message of the page, with the URL of the page.
-    let on_message = move |url: String, body: &str| {
+    // A message of the page, with the URL of the page. `frame` says if it comes from the main frame, where
+    // the platform knows that.
+    let on_message = move |url: String, body: &str, frame: Option<bool>| {
       if body.len() > 4 * 1024 * 1024 {
-        ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":url, "mainFrame":null}));
+        ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":url, "mainFrame":frame}));
         return;
       }
       let Ok(data) = serde_json::from_str::<Value>(body) else {
@@ -186,41 +187,52 @@ impl Browser {
       if data["type"] == "evaluation" {
         ipc_events.evaluation(&ipc_token, &ipc_waiting, data);
       } else if data["message"]["kind"] == "dom-ready" {
-        if data["mainFrame"] == true {
+        // On Linux only the frame that the platform names counts.
+        if frame.unwrap_or(cfg!(windows) && data["mainFrame"] == true) {
           ipc_events.push(json!({"type":"dom-ready"}));
         }
       } else if data["message"].is_object() {
-        // The page controls the body. Use the page URL and leave the frame unknown.
+        // The page controls the body, so the frame is only known when the platform names it.
         ipc_events
-          .push(json!({"type":"message", "data":data["message"], "url":url, "mainFrame":null}));
+          .push(json!({"type":"message", "data":data["message"], "url":url, "mainFrame":frame}));
       }
     };
+    // How the bridge sends a message. On Linux it goes through the script that knows the frame.
+    #[cfg(target_os = "linux")]
+    macro_rules! send {
+      () => {
+        ")(data=>document.dispatchEvent(new CustomEvent('omapp-frame',{detail:JSON.stringify({message:data})})))"
+      };
+    }
+    #[cfg(windows)]
+    macro_rules! send {
+      () => {
+        ")(data=>(window.ipc??window.webkit.messageHandlers.omapp).postMessage(JSON.stringify({message:data,mainFrame:window===window.top})))"
+      };
+    }
     let mut context = session.context.borrow_mut();
     let mut builder = WebViewBuilder::new_with_web_context(&mut context);
     if let Some(agent) = options["userAgent"].as_str() {
       builder = builder.with_user_agent(agent);
     }
     builder = builder
-            .with_devtools(options["inspectable"] == true)
-            .with_initialization_script_for_main_only(
-                concat!(
-                    "(",
-                    include_str!("../js/bridge.js"),
-                    ")(data=>(window.ipc??window.webkit.messageHandlers.omapp).postMessage(JSON.stringify({message:data,mainFrame:window===window.top})))"
-                ),
-                false,
-            )
-            .with_new_window_req_handler(move |url, _| {
-                popup_events.push(json!({"type":"window-open", "url":url}));
-                ::wry::NewWindowResponse::Deny
-            });
+      .with_devtools(options["inspectable"] == true)
+      .with_initialization_script_for_main_only(
+        concat!("(", include_str!("../js/bridge.js"), send!()),
+        false,
+      )
+      .with_new_window_req_handler(move |url, _| {
+        popup_events.push(json!({"type":"window-open", "url":url}));
+        ::wry::NewWindowResponse::Deny
+      });
     if options["javascript"] == false {
       builder = builder.with_javascript_disabled();
     }
     #[cfg(target_os = "windows")]
     let view = window.build(
-      builder
-        .with_ipc_handler(move |request| on_message(request.uri().to_string(), request.body())),
+      builder.with_ipc_handler(move |request| {
+        on_message(request.uri().to_string(), request.body(), None)
+      }),
       events.clone(),
     )?;
     #[cfg(target_os = "linux")]

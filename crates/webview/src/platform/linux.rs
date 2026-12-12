@@ -5,7 +5,8 @@ use std::cell::Cell;
 use webkit2gtk::{
   LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision,
   PolicyDecisionExt, PolicyDecisionType, SettingsExt, SnapshotOptions, SnapshotRegion,
-  URIRequestExt, UserContentManagerExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
+  URIRequestExt, UserContentInjectedFrames, UserContentManagerExt, UserScript,
+  UserScriptInjectionTime, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 pub(crate) struct Window {
@@ -83,8 +84,9 @@ impl Window {
     &self,
     builder: WebViewBuilder<'_>,
     events: Arc<Events>,
-    on_message: impl Fn(String, &str) + 'static,
+    on_message: impl Fn(String, &str, Option<bool>) + 'static,
   ) -> Result<WebView> {
+    let on_message = Rc::new(on_message);
     let view = builder.build_gtk(&self.window)?;
     let webkit = view.webview();
     // WARNING: not the message handler of wry: it drops the messages of a page whose URL the `http` crate can't
@@ -92,14 +94,38 @@ impl Window {
     let manager = webkit
       .user_content_manager()
       .context("Browser has no content manager")?;
-    let page = webkit.clone();
+    let (page, plain) = (webkit.clone(), on_message.clone());
     manager.connect_script_message_received(Some("omapp"), move |_, message| {
       if let Some(body) = message.js_value() {
         let url = page.uri().unwrap_or_default();
-        on_message(url.into(), &javascriptcore::ValueExt::to_str(&body));
+        plain(url.into(), &javascriptcore::ValueExt::to_str(&body), None);
       }
     });
     manager.register_script_message_handler("omapp");
+    // WARNING: page code must not reach this handler. WebKitGTK messages carry no frame, so a script in a world
+    // of its own, which page code can't change, says if the message comes from the main frame. The page gives
+    // its messages to that script through an event on the document, which both worlds see.
+    let page = webkit.clone();
+    manager.connect_script_message_received(Some("omappFrame"), move |_, message| {
+      let body = message
+        .js_value()
+        .map(|body| javascriptcore::ValueExt::to_str(&body));
+      let body = body.and_then(|body| serde_json::from_str::<Value>(&body).ok());
+      if let Some(body) = body
+        && let (Some(text), Some(main)) = (body["body"].as_str(), body["mainFrame"].as_bool())
+      {
+        on_message(page.uri().unwrap_or_default().into(), text, Some(main));
+      }
+    });
+    manager.register_script_message_handler_in_world("omappFrame", "omapp");
+    manager.add_script(&UserScript::for_world(
+      "document.addEventListener('omapp-frame',event=>webkit.messageHandlers.omappFrame.postMessage(JSON.stringify({body:String(event.detail),mainFrame:window===window.top})))",
+      UserContentInjectedFrames::AllFrames,
+      UserScriptInjectionTime::Start,
+      "omapp",
+      &[],
+      &[],
+    ));
     if self.navigation {
       let (decisions, own_load, asks) = (
         self.decisions.clone(),
