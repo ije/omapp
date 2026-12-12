@@ -84,10 +84,21 @@ struct Face {
   color: bool,
   // Like Chrome, a face without the asked bold or slant draws its glyphs emboldened or skewed.
   synthetic: [bool; 2],
+  // What the style asked for, with the other families of its list after the first line.
+  request: Font,
+  // The faces of these other families, which are loaded when the face lacks a glyph.
+  rest: Option<Vec<FontId>>,
 }
 
-/// Face, weight, features, axis value bits, and the synthetic bold and slant.
-type FaceKey = (fontdb::ID, u16, Features, Vec<([u8; 4], u32)>, [bool; 2]);
+/// Face, weight, features, axis value bits, the synthetic bold and slant, and the family list.
+type FaceKey = (
+  fontdb::ID,
+  u16,
+  Features,
+  Vec<([u8; 4], u32)>,
+  [bool; 2],
+  Rc<str>,
+);
 
 struct Shelf {
   library: Library,
@@ -182,6 +193,7 @@ impl Shelf {
       font.features.clone(),
       bits.collect(),
       synthetic,
+      font.family.clone(),
     );
     if let Some(&known) = self.known.get(&key) {
       return Some(known);
@@ -194,6 +206,7 @@ impl Shelf {
       info.weight,
     );
     let features = &font.features;
+    let request = font.clone();
     let font = data;
     let swash = font.as_swash();
     let wght = axes
@@ -228,9 +241,70 @@ impl Shelf {
       axes,
       color,
       synthetic,
+      request,
+      rest: None,
     });
     self.known.insert(key, face);
     Some(face)
+  }
+
+  // The face of `family` that fits the weight, style and stretch of `font` best.
+  fn pick(&mut self, family: &str, font: &Font) -> Option<FontId> {
+    let shelf = self;
+    let db = shelf.library.get().db();
+    let family = match family {
+      ".SystemUIFont" => db.family_name(&Family::SansSerif).to_owned(),
+      name => name.to_owned(),
+    };
+    let mut faces: Vec<_> = db
+      .faces()
+      .filter(|face| {
+        face
+          .families
+          .iter()
+          .any(|(name, _)| name.eq_ignore_ascii_case(&family))
+      })
+      .map(|face| face.id)
+      .collect();
+    // A family that the app added hides the installed one of the same name.
+    if faces.iter().any(|id| shelf.added.contains(id)) {
+      faces.retain(|id| shelf.added.contains(id));
+    }
+    let traits: Vec<_> = faces
+      .iter()
+      .filter_map(|&id| {
+        let face = db.face(id)?;
+        let range = db.with_face_data(id, |data, index| {
+          let axis = swash::FontRef::from_index(data, index as usize)?
+            .variations()
+            .find_by_tag(tag_from_bytes(b"wght"))?;
+          Some((axis.min_value(), axis.max_value()))
+        });
+        let weight = match range.flatten() {
+          Some((low, high)) => font.weight.clamp(low, high),
+          None => f32::from(face.weight.0),
+        };
+        Some((
+          weight,
+          match face.style {
+            fontdb::Style::Normal => FontStyle::Normal,
+            fontdb::Style::Italic => FontStyle::Italic,
+            fontdb::Style::Oblique => FontStyle::Oblique,
+          },
+          f32::from(face.stretch.to_number()) / 5.,
+        ))
+      })
+      .collect();
+    let at = best(&traits, font.weight, font.style, font.stretch)?;
+    let (weight, style, _) = traits[at];
+    let [bold, oblique] = font.synthetic;
+    let synthetic = [
+      bold.unwrap_or(font.synthesis[0] && font.weight >= 600. && weight < 600.),
+      oblique.unwrap_or(
+        font.synthesis[1] && font.style != FontStyle::Normal && style != FontStyle::Italic,
+      ),
+    ];
+    shelf.face(faces[at], weight, font, synthetic)
   }
 
   fn render(&mut self, glyph: &GlyphRaster) -> Option<swash::scale::image::Image> {
@@ -520,18 +594,66 @@ impl Shelf {
       let Some(face) = self.faces.get(span.font as usize) else {
         continue;
       };
+      // A glyph that the face lacks comes from the next family of the CSS list that has it. Marks and joiners
+      // stay with the character before them. What no family of the list has is left to the fallback by script.
+      let lacks = |face: &Face, ch: char| ch >= ' ' && face.font.as_swash().charmap().map(ch) == 0;
+      let listed = face.request.family.contains('\n');
+      if listed && face.rest.is_none() && text[from..to].chars().any(|ch| lacks(face, ch)) {
+        let request = face.request.clone();
+        let mut rest = Vec::new();
+        for family in request.family.split('\n').skip(1) {
+          let font = Font {
+            family: family.into(),
+            ..request.clone()
+          };
+          rest.extend(self.pick(family, &font));
+        }
+        self.faces[span.font as usize].rest = Some(rest);
+      }
+      let face = &self.faces[span.font as usize];
       let size = span.size.0;
-      attrs.add_span(
-        from - start..to - start,
-        &Attrs::new()
-          .metadata(span.font as usize)
-          .family(Family::Name(&face.family))
-          .style(face.style)
-          .stretch(face.stretch)
-          .weight(face.weight)
-          .font_features(face.features.clone())
-          .metrics(Metrics::new(size, size)),
-      );
+      let mut run = (from, span.font);
+      let mut chars = text[from..to].char_indices();
+      loop {
+        let next = chars.next();
+        let wanted = match next {
+          Some((_, ch)) if lacks(face, ch) => {
+            let joins = matches!(ch, '\u{200d}' | '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}');
+            let rest = face.rest.iter().flatten();
+            let found = rest
+              .copied()
+              .find(|id| !lacks(&self.faces[*id as usize], ch));
+            if joins {
+              run.1
+            } else {
+              found.unwrap_or(span.font)
+            }
+          }
+          Some((_, ch)) if ch < ' ' => run.1,
+          _ => span.font,
+        };
+        let end = next.map_or(to, |(at, _)| from + at);
+        if (next.is_none() || wanted != run.1) && end > run.0 {
+          let face = &self.faces[run.1 as usize];
+          attrs.add_span(
+            run.0 - start..end - start,
+            &Attrs::new()
+              .metadata(run.1 as usize)
+              .family(Family::Name(&face.family))
+              .style(face.style)
+              .stretch(face.stretch)
+              .weight(face.weight)
+              .font_features(face.features.clone())
+              .metrics(Metrics::new(size, size)),
+          );
+        }
+        if next.is_none() {
+          break;
+        }
+        if wanted != run.1 {
+          run = (end, wanted);
+        }
+      }
     }
     let piece = &text[start..end];
     let shaped = ShapeLine::new(self.library.get(), piece, &attrs, Shaping::Advanced, 4);
@@ -670,61 +792,8 @@ impl TextSystem {
   }
 
   pub fn font(&self, font: &Font) -> Option<FontId> {
-    let shelf = &mut *self.0.borrow_mut();
-    let db = shelf.library.get().db();
-    let family = match font.family.split('\n').next().unwrap_or_default() {
-      ".SystemUIFont" => db.family_name(&Family::SansSerif).to_owned(),
-      name => name.to_owned(),
-    };
-    let mut faces: Vec<_> = db
-      .faces()
-      .filter(|face| {
-        face
-          .families
-          .iter()
-          .any(|(name, _)| name.eq_ignore_ascii_case(&family))
-      })
-      .map(|face| face.id)
-      .collect();
-    // A family that the app added hides the installed one of the same name.
-    if faces.iter().any(|id| shelf.added.contains(id)) {
-      faces.retain(|id| shelf.added.contains(id));
-    }
-    let traits: Vec<_> = faces
-      .iter()
-      .filter_map(|&id| {
-        let face = db.face(id)?;
-        let range = db.with_face_data(id, |data, index| {
-          let axis = swash::FontRef::from_index(data, index as usize)?
-            .variations()
-            .find_by_tag(tag_from_bytes(b"wght"))?;
-          Some((axis.min_value(), axis.max_value()))
-        });
-        let weight = match range.flatten() {
-          Some((low, high)) => font.weight.clamp(low, high),
-          None => f32::from(face.weight.0),
-        };
-        Some((
-          weight,
-          match face.style {
-            fontdb::Style::Normal => FontStyle::Normal,
-            fontdb::Style::Italic => FontStyle::Italic,
-            fontdb::Style::Oblique => FontStyle::Oblique,
-          },
-          f32::from(face.stretch.to_number()) / 5.,
-        ))
-      })
-      .collect();
-    let at = best(&traits, font.weight, font.style, font.stretch)?;
-    let (weight, style, _) = traits[at];
-    let [bold, oblique] = font.synthetic;
-    let synthetic = [
-      bold.unwrap_or(font.synthesis[0] && font.weight >= 600. && weight < 600.),
-      oblique.unwrap_or(
-        font.synthesis[1] && font.style != FontStyle::Normal && style != FontStyle::Italic,
-      ),
-    ];
-    shelf.face(faces[at], weight, font, synthetic)
+    let family = font.family.split('\n').next().unwrap_or_default();
+    self.0.borrow_mut().pick(family, font)
   }
 
   pub fn metrics(&self, font: FontId) -> FaceMetrics {

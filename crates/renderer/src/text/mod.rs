@@ -77,7 +77,7 @@ pub type Variations = Rc<[([u8; 4], f32)]>;
 
 #[derive(Clone, PartialEq)]
 pub struct Font {
-  /// The family, then the families for glyphs it lacks, one per line. Only macOS uses the others yet.
+  /// The family, then the families for glyphs it lacks, one per line. Windows uses only the first.
   pub family: Rc<str>,
   pub features: Features,
   pub variations: Variations,
