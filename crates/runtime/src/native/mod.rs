@@ -9,7 +9,7 @@ pub mod library;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "linux")]
-mod tray;
+pub(crate) mod tray;
 #[cfg(target_os = "linux")]
 pub mod webview;
 
@@ -307,6 +307,10 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "tray.guid"
     | "tray.bounds"
     | "tray.getIgnoreDoubleClick" => {}
+    "window.icon" => ensure!(
+      arguments["window"].is_u64() && arguments["image"].is_string(),
+      "Expected a window and an image"
+    ),
     "menu.popup" => {
       validate_menu(&arguments["template"])?;
       ensure!(

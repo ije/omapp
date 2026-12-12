@@ -41,6 +41,7 @@ x11rb::atom_manager! {
         CurrentDesktop: b"_NET_CURRENT_DESKTOP",
         WorkArea: b"_NET_WORKAREA",
         Opacity: b"_NET_WM_WINDOW_OPACITY",
+        Icon: b"_NET_WM_ICON",
         UserTime: b"_NET_WM_USER_TIME",
         Focused: b"_NET_WM_STATE_FOCUSED",
         ActiveWindow: b"_NET_ACTIVE_WINDOW",
@@ -1310,6 +1311,21 @@ impl Display for Client {
 
   fn screens(&self) -> Vec<Screen> {
     self.monitors.borrow().clone()
+  }
+
+  fn set_icon(&self, window: u32, words: &[u32]) {
+    let _ = match words.is_empty() {
+      true => self.xcb.delete_property(window, self.atoms.Icon),
+      false => x11rb::wrapper::ConnectionExt::change_property32(
+        &self.xcb,
+        xproto::PropMode::REPLACE,
+        window,
+        self.atoms.Icon,
+        xproto::AtomEnum::CARDINAL,
+        words,
+      ),
+    };
+    let _ = self.xcb.flush();
   }
 
   fn grab_key(&self, id: u32, key: Option<(&str, [bool; 4])>) -> bool {

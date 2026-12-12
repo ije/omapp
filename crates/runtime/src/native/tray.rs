@@ -68,7 +68,7 @@ fn path(id: u64) -> String {
 }
 
 // A path or the data URL of a nativeImage, as straight ARGB bytes.
-fn icon(image: &str) -> Result<(i32, i32, Vec<u8>)> {
+pub(super) fn icon(image: &str) -> Result<(i32, i32, Vec<u8>)> {
   let bytes = match image.split_once("base64,") {
     Some((_, data)) if image.starts_with("data:") => base64.decode(data)?,
     _ => std::fs::read(image)?,

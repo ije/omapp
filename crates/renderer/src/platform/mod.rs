@@ -17,7 +17,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::*;
 #[cfg(target_os = "linux")]
-pub use linux::{PREFER_X11, Screen, WindowControl, clipboard, screen, shortcut};
+pub use linux::{PREFER_X11, Screen, WindowControl, clipboard, screen, shortcut, window_icon};
 
 pub mod native;
 mod threads;

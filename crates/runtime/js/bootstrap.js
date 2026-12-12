@@ -1127,7 +1127,7 @@
     constructor(options = {}) {
       super();
       if (!ready) throw Error('Call app.whenReady() before creating a window');
-      const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier } = options;
+      const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier, icon } = options;
       options = { ...options, title: String(options.title ?? name) };
       const { preload, ...preferences } = options.webPreferences ?? {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
@@ -1161,6 +1161,7 @@
         preferences: { ...browsers.safe, javascript: true, ...preferences }, enabled: true, fullScreenable: true, missionControl: false, windowsMenu: false, kiosk: false, simple: false, tabbing: tabbingIdentifier, view: browsers.contentView(this, options) });
       windows.set(this.id, this);
       Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });
+      if (icon != null) this.setIcon(icon);
       if (fullscreenable === false) this.setFullScreenable(false);
       if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
       if (kiosk) this.setKiosk(true);
@@ -1178,7 +1179,7 @@
     setAutoHideCursor() { state(this); }
     setTitleBarOverlay() { state(this); }
     setOverlayIcon() { state(this); }
-    setIcon() { state(this); }
+    setIcon(image) { state(this); if (__platformAvailable('BrowserWindow.setIcon')) call('native.window.icon', { window: this.id, image: typeof image === 'string' ? image : image?.isEmpty?.() === false ? image.toDataURL() : '' }); }
     setAutoHideMenuBar() { state(this); }
     isMenuBarAutoHide() { state(this); return false; }
     setMenuBarVisibility() { state(this); }

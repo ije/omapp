@@ -108,6 +108,11 @@ pub mod screen {
   }
 }
 
+/// Sets `_NET_WM_ICON` of an X11 window: width, height, then ARGB pixels. No words take the icon away.
+pub fn window_icon(window: u32, words: Vec<u32>) {
+  display_call(move || with_display(|display| display.set_icon(window, &words)));
+}
+
 /// Keys that the app gets while another app has the focus. Only X11 has them.
 pub mod shortcut {
   use super::{display_call, with_display};
@@ -291,6 +296,7 @@ trait Display {
   fn pointer(&self) -> Option<Point<Pixels>> {
     None
   }
+  fn set_icon(&self, _window: u32, _words: &[u32]) {}
   /// Takes a global key for `id`, or gives it back with `None`.
   fn grab_key(&self, _id: u32, _key: Option<(&str, [bool; 4])>) -> bool {
     false

@@ -67,10 +67,23 @@ pub(super) fn emit(event: Json) {
 // The X11 window of each app window, which the portal takes as the parent of a dialog.
 static PARENTS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
 
+// The `_NET_WM_ICON` words of each window that has an icon: width, height, then ARGB pixels.
+static ICONS: Mutex<Vec<(u64, Vec<u32>)>> = Mutex::new(Vec::new());
+
 pub(crate) fn parent(id: u64, window: Option<u32>) {
   let mut parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
   parents.retain(|(known, _)| *known != id);
   parents.extend(window.map(|window| (id, window)));
+  let mut icons = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+  match window {
+    // An icon that was set before the window came.
+    Some(window) => {
+      if let Some((_, icon)) = icons.iter().find(|(known, _)| *known == id) {
+        renderer::window_icon(window, icon.clone());
+      }
+    }
+    None => icons.retain(|(known, _)| *known != id),
+  }
 }
 
 pub(crate) fn observe() {
@@ -994,6 +1007,31 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
     }
     operation if operation.starts_with("tray.") => {
       super::tray::call(operation, args);
+      Json::Null
+    }
+    // X11 only: a Wayland window takes its icon from the desktop entry.
+    "window.icon" => {
+      let id = args["window"].as_u64().unwrap_or(0);
+      let image = args["image"].as_str().unwrap_or_default();
+      let mut words = Vec::new();
+      if !image.is_empty() {
+        let (width, height, pixels) = super::tray::icon(image)?;
+        words.extend([width as u32, height as u32]);
+        words.extend(
+          pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| u32::from_be_bytes(*pixel)),
+        );
+      }
+      let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
+      if let Some((_, window)) = parents.iter().find(|(known, _)| *known == id) {
+        renderer::window_icon(*window, words.clone());
+      }
+      let mut icons = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+      icons.retain(|(known, _)| *known != id);
+      icons.push((id, words));
       Json::Null
     }
     "safeStorage.available" => secret_key().is_ok().into(),

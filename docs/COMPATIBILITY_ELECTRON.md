@@ -50,7 +50,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 <!-- electron-platform -->
 | API | Members | macOS | Windows | Linux |
 |---|---|---|---|---|
-| `BrowserWindow` | `setSkipTaskbar`, `setIcon`, `removeMenu`, `setBackgroundMaterial`, `setShape`, `setTouchBar`, `previewFile`, `closeFilePreview`, `addTabbedWindow`, `selectNextTab`, `selectPreviousTab`, `showAllTabs`, `mergeAllWindows`, `moveTabToNewWindow`, `toggleTabBar`, `blurWebView`, `showDefinitionForSelection` | No effect | No effect | No effect |
+| `BrowserWindow` | `setSkipTaskbar`, `removeMenu`, `setBackgroundMaterial`, `setShape`, `setTouchBar`, `previewFile`, `closeFilePreview`, `addTabbedWindow`, `selectNextTab`, `selectPreviousTab`, `showAllTabs`, `mergeAllWindows`, `moveTabToNewWindow`, `toggleTabBar`, `blurWebView`, `showDefinitionForSelection` | No effect | No effect | No effect |
+| `BrowserWindow` | `setIcon` | No effect | No effect | Supported |
 | `BrowserWindow` | `setThumbarButtons`, `isTabletMode` | Returns false | Returns false | Returns false |
 | `BrowserWindow` | `setEnabled`, `setFullScreenable`, `setHiddenInMissionControl`, `flashFrame`, `setProgressBar`, `setVibrancy` | Supported | No effect | No effect |
 | `BrowserWindow` | `setVisibleOnAllWorkspaces` | Supported | No effect | Supported |
