@@ -170,9 +170,9 @@ const OPERATIONS: &[Group] = operations! {
     "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Native;
   }
   "globalShortcut" {
-    "register" => "shortcut.register", Native, False, False;
-    "registerAll" => "shortcut.register", Native, Ignore, Ignore;
-    "unregister unregisterAll" => "shortcut.unregister", Native, Guarded, Guarded;
+    "register" => "shortcut.register", Native, False, Native;
+    "registerAll" => "shortcut.register", Native, Ignore, Native;
+    "unregister unregisterAll" => "shortcut.unregister", Native, Guarded, Native;
   }
   "powerSaveBlocker" {
     "start" => "power.block", Native, Ignore, Native;

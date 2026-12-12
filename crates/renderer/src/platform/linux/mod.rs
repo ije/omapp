@@ -108,6 +108,33 @@ pub mod screen {
   }
 }
 
+/// Keys that the app gets while another app has the focus. Only X11 has them.
+pub mod shortcut {
+  use super::{display_call, with_display};
+
+  /// Takes the key named `key`, an XKB key name or one character, with `held` (shift, control, alt, super).
+  /// False when the key is unknown or another app has it.
+  pub fn register(id: u32, key: String, held: [bool; 4]) -> bool {
+    display_call(move || with_display(|display| display.grab_key(id, Some((&key, held)))))
+      .unwrap_or(false)
+  }
+
+  pub fn unregister(id: u32) {
+    display_call(move || with_display(|display| display.grab_key(id, None)));
+  }
+  static WATCH: std::sync::OnceLock<Box<dyn Fn(u32) + Send + Sync>> = std::sync::OnceLock::new();
+
+  /// `call` runs on the display thread with the id of a pressed shortcut. Only the first call is kept.
+  pub fn watch(call: impl Fn(u32) + Send + Sync + 'static) {
+    let _ = WATCH.set(Box::new(call));
+  }
+  pub(super) fn pressed(id: u32) {
+    if let Some(call) = WATCH.get() {
+      call(id);
+    }
+  }
+}
+
 fn with_display<R>(read: impl FnOnce(&Rc<dyn Display>) -> R) -> R {
   let display = DISPLAY.take().expect("the display thread has a connection");
   DISPLAY.set(Some(display.clone()));
@@ -263,6 +290,10 @@ trait Display {
   fn screens(&self) -> Vec<Screen>;
   fn pointer(&self) -> Option<Point<Pixels>> {
     None
+  }
+  /// Takes a global key for `id`, or gives it back with `None`.
+  fn grab_key(&self, _id: u32, _key: Option<(&str, [bool; 4])>) -> bool {
+    false
   }
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened>;
 }

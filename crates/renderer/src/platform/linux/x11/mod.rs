@@ -238,11 +238,16 @@ pub(super) struct Client {
   scale: f32,
   // In points, the primary monitor first.
   monitors: RefCell<Vec<Screen>>,
+  // The global keys: id, key code and held modifiers.
+  shortcuts: RefCell<Vec<(u32, u8, u16)>>,
   // The `DESKTOP_STARTUP_ID` of the launcher, until the first window ends its busy state.
   startup: RefCell<Option<String>>,
   live: RefCell<Live>,
   clipboard: clipboard::Selection,
 }
+
+// The modifiers that a shortcut names: shift, control, alt and super.
+const HELD: u16 = 1 | 4 | 8 | 64;
 
 fn fixed(value: xinput::Fp3232) -> f32 {
   (f64::from(value.integral) + f64::from(value.frac) / 4_294_967_296.) as f32
@@ -507,6 +512,7 @@ impl Client {
       root,
       scale,
       monitors,
+      shortcuts: RefCell::default(),
       startup: RefCell::new(
         std::env::var("DESKTOP_STARTUP_ID")
           .ok()
@@ -612,6 +618,20 @@ impl Client {
   }
 
   fn route(&self, event: XEvent) {
+    // A key that is grabbed on the root is a global shortcut, which no input method sees.
+    if let XEvent::KeyPress(key) | XEvent::KeyRelease(key) = &event
+      && key.event == self.root
+    {
+      let held = u16::from(key.state) & HELD;
+      let shortcuts = self.shortcuts.borrow();
+      let found = shortcuts.iter().find(|(_, code, mods)| {
+        matches!(event, XEvent::KeyPress(_)) && *code == key.detail && *mods == held
+      });
+      if let Some((id, ..)) = found {
+        super::shortcut::pressed(*id);
+      }
+      return;
+    }
     let Some((mut im, mut link)) = self.live.borrow_mut().ime.take() else {
       self.handle(event);
       return;
@@ -1290,6 +1310,69 @@ impl Display for Client {
 
   fn screens(&self) -> Vec<Screen> {
     self.monitors.borrow().clone()
+  }
+
+  fn grab_key(&self, id: u32, key: Option<(&str, [bool; 4])>) -> bool {
+    // The lock keys are part of the state, so each key is taken with and without them.
+    let locks = [0u16, 2, 16, 18];
+    let mut shortcuts = self.shortcuts.borrow_mut();
+    let release = |code: u8, mods: u16| {
+      for lock in locks {
+        let _ = self
+          .xcb
+          .ungrab_key(code, self.root, xproto::ModMask::from(mods | lock));
+      }
+      let _ = self.xcb.flush();
+    };
+    shortcuts.retain(|(known, code, mods)| {
+      if *known == id {
+        release(*code, *mods);
+      }
+      *known != id
+    });
+    let Some((name, held)) = key else {
+      return true;
+    };
+    let mut letters = name.chars();
+    let symbol = match (letters.next(), letters.next()) {
+      (Some(letter), None) => xkbc::utf32_to_keysym(letter.to_ascii_lowercase() as u32),
+      _ => xkbc::keysym_from_name(name, xkbc::KEYSYM_CASE_INSENSITIVE),
+    };
+    // The second level has keys like plus, which Electron names without shift.
+    let keymap = self.live.borrow().xkb.get_keymap();
+    let has = |code: u32, level| {
+      keymap
+        .key_get_syms_by_level(code.into(), 0, level)
+        .contains(&symbol)
+    };
+    let codes = keymap.min_keycode().raw()..=keymap.max_keycode().raw();
+    let code = [0, 1]
+      .into_iter()
+      .find_map(|level| codes.clone().find(|code| has(*code, level)))
+      .filter(|_| symbol.raw() != 0);
+    let Some(code) = code.and_then(|code| u8::try_from(code).ok()) else {
+      return false;
+    };
+    // Shift, control, alt and super, as the bits of the key state.
+    let mods = [1u16, 4, 8, 64]
+      .into_iter()
+      .zip(held)
+      .filter_map(|(mask, held)| held.then_some(mask))
+      .sum::<u16>();
+    let mode = xproto::GrabMode::ASYNC;
+    let taken = locks.map(|lock| {
+      let mods = xproto::ModMask::from(mods | lock);
+      self.xcb.grab_key(false, self.root, mods, code, mode, mode)
+    });
+    // Another app that has the key makes the request fail.
+    let free = taken
+      .into_iter()
+      .all(|request| request.is_ok_and(|request| request.check().is_ok()));
+    match free {
+      true => shortcuts.push((id, code, mods)),
+      false => release(code, mods),
+    }
+    free
   }
 
   fn pointer(&self) -> Option<Point<Pixels>> {

@@ -1431,7 +1431,7 @@ fn platform_methods_use_the_target_dispatch() {
         if (calls.join() !== expected || (!mac && response !== 1)) throw Error(calls);
         if (!mac) {
           calls.length = 0;
-          if (shell.globalShortcut.register('A', () => {}) || (windows && (shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0))) throw Error('Shortcut or screen');
+          if (windows && (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0)) throw Error('Shortcut or screen');
           if (windows) shell.screen.on('display-added', () => {});
           if (windows) {
             shell.powerMonitor.on('resume', () => {});

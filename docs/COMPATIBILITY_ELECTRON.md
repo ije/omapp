@@ -96,9 +96,9 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `dialog` | `showErrorBox` | Supported | Prints to stderr | Prints to stderr |
 | `dialog` | `showOpenDialog`, `showSaveDialog` | Supported | Rejects promise | Supported |
 | `dialog` | `showOpenDialogSync`, `showSaveDialogSync` | Supported | Throws | Supported |
-| `globalShortcut` | `unregister`, `unregisterAll` | Supported | No active registration | No active registration |
-| `globalShortcut` | `registerAll` | Supported | No effect | No effect |
-| `globalShortcut` | `register` | Supported | Returns false | Returns false |
+| `globalShortcut` | `unregister`, `unregisterAll` | Supported | No active registration | Supported |
+| `globalShortcut` | `registerAll` | Supported | No effect | Supported |
+| `globalShortcut` | `register` | Supported | Returns false | Supported |
 | `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Supported | Supported |
 | `net` | `isOnline`, `online` | Supported | Returns true | Supported |
 | `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Supported |

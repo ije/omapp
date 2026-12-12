@@ -865,6 +865,60 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       std::io::Write::write_all(&mut &*wake, &[0])?;
       Json::Null
     }
+    // X11 only: a Wayland app can't take a key of other apps without the portal.
+    "shortcut.register" => {
+      static WATCH: Once = Once::new();
+      WATCH.call_once(|| {
+        renderer::shortcut::watch(|id| emit(json!({"type": "shortcut", "id": id})));
+      });
+      let accelerator = args["accelerator"].as_str().unwrap_or_default();
+      let mut parts: Vec<&str> = accelerator.split('+').collect();
+      // `Ctrl++` ends with the plus key.
+      let key = match parts.pop() {
+        Some("") => {
+          parts.pop();
+          "plus"
+        }
+        key => key.unwrap_or_default(),
+      };
+      let mut held = [false; 4];
+      for part in parts {
+        let at = match part.to_ascii_lowercase().as_str() {
+          "shift" => 0,
+          "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => 1,
+          "alt" | "option" | "altgr" => 2,
+          "super" | "meta" | "cmd" | "command" => 3,
+          _ => return Ok(Some(false.into())),
+        };
+        held[at] = true;
+      }
+      // The names of Electron that XKB spells in another way.
+      let key = match key.to_ascii_lowercase().as_str() {
+        "enter" => "Return",
+        "esc" => "Escape",
+        "pageup" => "Prior",
+        "pagedown" => "Next",
+        "plus" => "plus",
+        "printscreen" => "Print",
+        "capslock" => "Caps_Lock",
+        "numlock" => "Num_Lock",
+        "scrolllock" => "Scroll_Lock",
+        "volumeup" => "XF86AudioRaiseVolume",
+        "volumedown" => "XF86AudioLowerVolume",
+        "volumemute" => "XF86AudioMute",
+        "medianexttrack" => "XF86AudioNext",
+        "mediaprevioustrack" => "XF86AudioPrev",
+        "mediastop" => "XF86AudioStop",
+        "mediaplaypause" => "XF86AudioPlay",
+        _ => key,
+      };
+      let id = args["id"].as_u64().unwrap_or(0) as u32;
+      renderer::shortcut::register(id, key.to_owned(), held).into()
+    }
+    "shortcut.unregister" => {
+      renderer::shortcut::unregister(args.as_u64().unwrap_or(0) as u32);
+      Json::Null
+    }
     "safeStorage.available" => secret_key().is_ok().into(),
     // The bytes are `OMAPP`, a 12 byte nonce, and the AES-256-GCM text with its tag.
     "safeStorage.encrypt" => {
