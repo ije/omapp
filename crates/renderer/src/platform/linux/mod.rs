@@ -106,6 +106,10 @@ pub mod screen {
   pub fn pointer() -> Option<Point<Pixels>> {
     display_call(|| with_display(|display| display.pointer()))?
   }
+  /// The milliseconds since the last input of the user. Only X11 tells it.
+  pub fn idle() -> Option<u32> {
+    display_call(|| with_display(|display| display.idle()))?
+  }
 }
 
 /// Sets `_NET_WM_ICON` of an X11 window: width, height, then ARGB pixels. No words take the icon away.
@@ -299,6 +303,10 @@ trait Display {
   fn save_clipboard(&self) {}
   fn screens(&self) -> Vec<Screen>;
   fn pointer(&self) -> Option<Point<Pixels>> {
+    None
+  }
+  /// The milliseconds since the last input of the user, where the display knows it.
+  fn idle(&self) -> Option<u32> {
     None
   }
   fn set_icon(&self, _window: u32, _words: &[u32]) {}

@@ -181,7 +181,7 @@ const OPERATIONS: &[Group] = operations! {
   }
   "powerMonitor" {
     "on addListener prependListener" => "power.init", Native, NoEvent, Native;
-    "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Throw;
+    "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Native;
     "getCurrentThermalState" => "power.thermal", Native, Throw, Throw;
     "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Native;
   }

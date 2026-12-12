@@ -1477,7 +1477,7 @@ fn platform_methods_use_the_target_dispatch() {
     assert_eq!(
       dispatch
         .contains("\"powerMonitor.getSystemIdleState\" => (\"power.idle\", Some(\"powerMonitor.getSystemIdleState\"))"),
-      target != "macos"
+      target == "windows"
     );
     let window = platform.javascript(include_str!("../../js/bootstrap.js"));
     assert!(!window.contains("__platform"));

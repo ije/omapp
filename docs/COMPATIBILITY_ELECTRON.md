@@ -103,8 +103,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Supported | Supported |
 | `net` | `isOnline`, `online` | Supported | Returns true | Supported |
 | `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Supported |
-| `powerMonitor` | `isOnBatteryPower`, `onBatteryPower` | Supported | Throws | Supported |
-| `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState` | Supported | Throws | Throws |
+| `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `isOnBatteryPower`, `onBatteryPower` | Supported | Throws | Supported |
+| `powerMonitor` | `getCurrentThermalState` | Supported | Throws | Throws |
 | `powerSaveBlocker` | `start`, `stop` | Supported | No effect | Supported |
 | `safeStorage` | `isAsyncEncryptionAvailable`, `encryptStringAsync`, `decryptStringAsync` | Supported | Rejects promise | Supported |
 | `safeStorage` | `isEncryptionAvailable` | Supported | Returns false | Supported |

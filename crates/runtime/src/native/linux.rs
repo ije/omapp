@@ -1098,6 +1098,33 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       Json::Null
     }
     "power.battery" => on_battery().into(),
+    // Seconds without input: from mutter, from the screen saver service of KDE, or from the X server.
+    "power.idle" => {
+      let services = [
+        (
+          "org.gnome.Mutter.IdleMonitor",
+          "/org/gnome/Mutter/IdleMonitor/Core",
+          "GetIdletime",
+        ),
+        (
+          "org.freedesktop.ScreenSaver",
+          "/org/freedesktop/ScreenSaver",
+          "GetSessionIdleTime",
+        ),
+      ];
+      let asked = Bus::session().ok().and_then(|mut bus| {
+        services.into_iter().find_map(|(name, path, method)| {
+          let answer = bus.call(name, path, name, method, &[]).ok()?;
+          match answer.first()?.plain() {
+            Value::U64(time) => Some(*time),
+            Value::U32(time) => Some(u64::from(*time)),
+            _ => None,
+          }
+        })
+      });
+      let time = asked.or_else(|| renderer::screen::idle().map(u64::from));
+      (time.unwrap_or(0) as f64 / 1000.).into()
+    }
     "power.block" => {
       static NEXT: AtomicU32 = AtomicU32::new(1);
       let id = NEXT.fetch_add(1, Ordering::Relaxed);

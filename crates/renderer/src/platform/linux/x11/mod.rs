@@ -1314,6 +1314,17 @@ impl Display for Client {
     self.monitors.borrow().clone()
   }
 
+  fn idle(&self) -> Option<u32> {
+    use x11rb::protocol::screensaver::ConnectionExt as _;
+    let info = self
+      .xcb
+      .screensaver_query_info(self.root)
+      .ok()?
+      .reply()
+      .ok()?;
+    Some(info.ms_since_user_input)
+  }
+
   // Mutter and other GTK based window managers read this hint.
   fn set_theme(&self, window: u32, dark: Option<bool>) {
     let _ = match dark {
