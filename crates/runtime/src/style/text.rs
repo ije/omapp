@@ -619,6 +619,10 @@ pub(crate) fn font(style: &Style) -> renderer::Font {
           };
         }
       };
+      // Linux has the family that fontconfig picks for a generic name.
+      if let Some(family) = names.0.get(&lower) {
+        return Some(family.clone());
+      }
       generic
         .iter()
         .find(|name| name.starts_with('.') || names.0.contains_key(&name.to_ascii_lowercase()))

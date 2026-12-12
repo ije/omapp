@@ -66,6 +66,10 @@ pub(crate) fn font_names(system: &renderer::TextSystem, aliases: &HashMap<String
             .map(|(alias, name)| (alias.to_ascii_lowercase(), name.clone())),
         )
         .collect();
+      #[cfg(target_os = "linux")]
+      for (generic, family) in system.generics() {
+        names.0.insert((*generic).to_owned(), family.clone());
+      }
     }
   });
 }

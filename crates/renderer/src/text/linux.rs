@@ -24,8 +24,38 @@ use swash::{
 
 pub(crate) struct TextSystem(RefCell<Shelf>);
 
-static INSTALLED: LazyLock<(String, fontdb::Database)> =
-  LazyLock::new(|| FontSystem::new().into_locale_and_db());
+// The locale, the fonts, and the families that fontconfig picks for the generic names, as Chrome asks it.
+// Without `fc-match`, the families of cosmic-text and the lists of the style stay.
+type Installed = (String, fontdb::Database, Vec<(&'static str, String)>);
+static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
+  let asked = ["sans-serif", "serif", "monospace"].map(|generic| {
+    let mut ask = std::process::Command::new("fc-match");
+    ask.args(["-f", "%{family[0]}", generic]);
+    ask.stdin(std::process::Stdio::null());
+    ask.stderr(std::process::Stdio::null());
+    (generic, ask.stdout(std::process::Stdio::piped()).spawn())
+  });
+  let (locale, mut db) = FontSystem::new().into_locale_and_db();
+  let mut generics = Vec::new();
+  for (generic, asked) in asked {
+    let answer = asked.and_then(|asked| asked.wait_with_output());
+    let Ok(family) = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
+    else {
+      continue;
+    };
+    let installed = |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| *name == family);
+    if !db.faces().any(installed) {
+      continue;
+    }
+    match generic {
+      "sans-serif" => db.set_sans_serif_family(&family),
+      "serif" => db.set_serif_family(&family),
+      _ => db.set_monospace_family(&family),
+    }
+    generics.push((generic, family));
+  }
+  (locale, db, generics)
+});
 
 #[derive(Default)]
 struct Library(Option<Box<FontSystem>>);
@@ -33,7 +63,7 @@ struct Library(Option<Box<FontSystem>>);
 impl Library {
   fn get(&mut self) -> &mut FontSystem {
     self.0.get_or_insert_with(|| {
-      let (locale, db) = &*INSTALLED;
+      let (locale, db, _) = &*INSTALLED;
       Box::new(FontSystem::new_with_locale_and_db(
         locale.clone(),
         db.clone(),
@@ -598,6 +628,11 @@ impl TextSystem {
     let id = db.push_face_info(info);
     shelf.added.push(id);
     Ok(family.to_owned())
+  }
+
+  // The family of each generic name that fontconfig answered for.
+  pub fn generics(&self) -> &'static [(&'static str, String)] {
+    &INSTALLED.2
   }
 
   pub fn families(&self) -> Vec<String> {

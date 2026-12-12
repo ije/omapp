@@ -262,6 +262,11 @@ impl Fonts {
     self.backend.shape(text, font_size, spans)
   }
 
+  #[cfg(target_os = "linux")]
+  pub fn generics(&self) -> &'static [(&'static str, String)] {
+    self.backend.generics()
+  }
+
   pub fn families(&self) -> Vec<String> {
     let mut names = self.backend.families();
     names.retain(|name| !name.starts_with('\u{2}'));
