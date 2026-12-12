@@ -669,13 +669,25 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (type === 'aes' ? ![128, 192, 256].includes(length) : !(Number.isInteger(length) && length >= 8 && length <= 2 ** 31 - 1)) fail('ERR_INVALID_ARG_VALUE', `The property 'options.length' is invalid. Received ${inspect(length)}`, TypeError);
     return wrap({ type: 'secret', key: fill(Buffer.alloc(length >> 3)) });
   };
+  const source = (value, name, types = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView') => {
+    if (typeof value === 'string' || ArrayBuffer.isView(value)) return Buffer.from(input(value));
+    if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) return Buffer.from(new Uint8Array(value));
+    throw typeError(name, types, value);
+  };
+  // The checks and their order are the ones of Node.js.
   const hkdf = (name, ikm, salt, info, length) => {
-    name = String(name).toLowerCase();
+    if (typeof name !== 'string') throw typeError('digest', 'of type string', name);
+    ikm = ikm instanceof KeyObject ? secret(ikm) : source(ikm, 'ikm', 'of type string or an instance of SecretKeyObject, ArrayBuffer, TypedArray, DataView, or Buffer');
+    salt = source(salt, 'salt');
+    info = source(info, 'info');
+    if (typeof length !== 'number') throw typeError('length', 'of type number', length);
+    if (!Number.isInteger(length)) throw rangeError('length', 'an integer', length);
+    if (length < 0 || length > buffer.kMaxLength) throw rangeError('length', `>= 0 && <= ${buffer.kMaxLength}`, length);
+    if (info.length > 1024) fail('ERR_OUT_OF_RANGE', `The value of "info" is out of range. It must not contain more than 1024 bytes. Received ${info.length}`, RangeError);
+    name = name.toLowerCase();
     const size = { md5: 16, ripemd160: 20, sha1: 20, sha224: 28, sha256: 32, 'sha3-224': 28, 'sha3-256': 32, 'sha3-384': 48, 'sha3-512': 64, sha384: 48, sha512: 64, 'sha512-256': 32 }[name] ?? fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError);
-    info = secret(info);
-    if (info.length > 1024) fail('ERR_OUT_OF_RANGE', `The value of "info" is out of range. It must be <= 1024. Received ${info.length}`, RangeError);
-    if (!Number.isInteger(length) || length < 0 || length > 255 * size) fail('ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length', RangeError);
-    return [name, secret(ikm), secret(salt), info, length];
+    if (length > 255 * size) fail('ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length', RangeError);
+    return [name, ikm, salt, info, length];
   };
   const scrypt = (password, salt, length, o = {}) => {
     const option = (names, fallback) => names.map(name => o[name]).find(value => value !== undefined) ?? fallback;
@@ -715,7 +727,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     generateKeySync,
     generateKey: (type, o, callback) => later(callback, () => generateKeySync(type, o)),
     hkdfSync: (...args) => arrayBuffer(sync('hkdf', ...hkdf(...args))),
-    hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); asyncCall('hkdf', ...args).then(result => callback(null, arrayBuffer(result)), callback); },
+    hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); asyncCall('hkdf', ...args).then(result => callback(null, arrayBuffer(result)), callback); },
     scryptSync: (...args) => { try { return output(sync('scrypt', ...scrypt(...args))); } catch (error) { throw scryptError(error); } },
     scrypt: (password, salt, length, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; asyncCall('scrypt', ...scrypt(password, salt, length, o)).then(result => callback(null, output(result)), error => callback(scryptError(error))); },
     timingSafeEqual: (a, b) => { a = input(a); b = input(b); if (a.length !== b.length) throw Object.assign(new RangeError('Input buffers must have the same byte length'), { code: 'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH' }); return codec.equal(a, b); },
