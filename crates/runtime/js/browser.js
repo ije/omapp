@@ -725,8 +725,25 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     insert(position, item) { if (!(item instanceof MenuItem)) throw new TypeError('Expected a MenuItem'); item.menu = this; this.items.splice(position, 0, item); }
     getMenuItemById(id) { for (const item of this.items) { const found = item.id === id ? item : item.submenu?.getMenuItemById(id); if (found) return found; } return null; }
     popup(options = {}) {
-      if (!__platformAvailable('Menu.popup')) return;
+      if (__platformSilent('Menu.popup')) return;
       const items = new Map(), template = serialize(this, items), request = ++nextNativeID;
+      // Without a system menu, the window draws one list. A submenu shows as a title with its items below it.
+      if (!__platformAvailable('Menu.popup')) {
+        const win = options.window ?? focused(), rows = [];
+        if (!win || win.isDestroyed()) return;
+        const add = (list, indent) => list.forEach(item => {
+          if (!item.visible) return;
+          if (item.type === 'separator') return rows.push(null);
+          const mark = item.type === 'checkbox' || item.type === 'radio' ? item.checked ? '✓ ' : '    ' : '';
+          rows.push([indent + mark + item.label, item.enabled && !item.submenu, item.click]);
+          if (item.submenu) add(item.submenu, indent + '    ');
+        });
+        add(template, '');
+        this.emit('menu-will-show', eventOf());
+        popups.set(request, { menu: this, items, callback: options.callback, win });
+        call('window', 'menu', win.id, { items: rows, request, dark: !!nativeTheme.shouldUseDarkColors, ...(options.x === undefined ? {} : { x: Number(options.x), y: Number(options.y) }) });
+        return;
+      }
       this.emit('menu-will-show', eventOf());
       native('menu.popup', { template, request, ...Object.fromEntries(['x', 'y', 'positioningItem', 'minWidth'].flatMap(key => options[key] === undefined ? [] : [[key, options[key]]])) });
       popups.set(request, { menu: this, items, callback: options.callback });
@@ -752,6 +769,17 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     return (keyNames[key] ?? key) === String(input.code).toLowerCase() && Object.keys(held).every(name => held[name] === !!input[name]);
   };
   const menuKeys = menu => menu?.items.some(item => item.enabled && (item.submenu ? menuKeys(item.submenu) : item.accelerator && item.registerAccelerator !== false)) ?? false;
+  // Runs a menu item where the system has no menu to run it: its role, or else its click.
+  const activate = (item, window, event) => {
+    const role = item.role?.toLowerCase(), contents = window?.webContents;
+    if (editRoles[role]) contents?.[editRoles[role]]();
+    else if (role === 'toggledevtools') contents?.toggleDevTools();
+    else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
+    else if (role === 'minimize') window?.minimize();
+    else if (role === 'close') window?.close();
+    else if (role === 'quit') nativeApp?.quit();
+    else item.click(event, window, contents);
+  };
   const accelerate = (input, window) => {
     if (__platformAvailable('Menu.setApplicationMenu') || input.type !== 'keyDown' || !applicationMenu) return false;
     const find = menu => {
@@ -761,15 +789,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         if (found) return found;
       }
     };
-    const item = find(applicationMenu), role = item?.role?.toLowerCase(), contents = window?.webContents;
+    const item = find(applicationMenu);
     if (!item) return false;
-    if (editRoles[role]) contents?.[editRoles[role]]();
-    else if (role === 'toggledevtools') contents?.toggleDevTools();
-    else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
-    else if (role === 'minimize') window?.minimize();
-    else if (role === 'close') window?.close();
-    else if (role === 'quit') nativeApp?.quit();
-    else item.click({ shiftKey: !!input.shift, ctrlKey: !!input.control, altKey: !!input.alt, metaKey: !!input.meta, triggeredByAccelerator: true }, window, contents);
+    activate(item, window, { shiftKey: !!input.shift, ctrlKey: !!input.control, altKey: !!input.alt, metaKey: !!input.meta, triggeredByAccelerator: true });
     return true;
   };
   class Tray extends EventEmitter {
@@ -987,5 +1009,14 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       }
     });
   };
-  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
+  // The drawn menu of a window closed, with the click number of the picked item.
+  const menuClosed = ({ request, click }) => {
+    const popup = popups.get(request);
+    popups.delete(request);
+    const item = click == null ? null : popup?.items.get(click);
+    if (item) activate(item, popup.win, { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, triggeredByAccelerator: false });
+    popup?.menu.emit('menu-will-close', eventOf());
+    popup?.callback?.();
+  };
+  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
 };

@@ -543,6 +543,8 @@ impl Desktop {
               ));
             }
           }
+          #[cfg(not(target_os = "macos"))]
+          "menu" => view::open_menu(id, &args[2]),
           "edit" => {
             if let Some(renderer) = self.views[&id].renderer.clone() {
               let command = args[2].as_str().unwrap_or_default();

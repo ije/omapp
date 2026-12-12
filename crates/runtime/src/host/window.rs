@@ -106,6 +106,15 @@ fn validate(args: &Value) -> Result<()> {
       "Invalid script request"
     ),
     "capture" => ensure!(args[2].is_u64(), "Invalid capture request"),
+    "menu" => ensure!(
+      args[2]["request"].is_u64()
+        && args[2]["items"].as_array().is_some_and(|rows| {
+          rows.iter().all(|row| {
+            row.is_null() || row[0].is_string() && row[1].is_boolean() && row[2].is_u64()
+          })
+        }),
+      "Invalid menu"
+    ),
     "zoom" => ensure!(
       number(&args[2], 0.25, 5.),
       "Zoom must be between 0.25 and 5"

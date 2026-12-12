@@ -26,6 +26,7 @@ enum Behavior {
   Empty,
   NotAtLogin,
   Keys,
+  Drawn,
 }
 use Behavior::*;
 
@@ -142,7 +143,7 @@ const OPERATIONS: &[Group] = operations! {
   }
   "Menu" {
     "setApplicationMenu" => "menu.set", Native, Keys, Keys;
-    "popup" => "menu.popup", Native, Ignore, Ignore;
+    "popup" => "menu.popup", Native, Ignore, Drawn;
     "sendActionToFirstResponder" => "menu.action", Native, Ignore, Ignore;
   }
   "Tray" {
@@ -389,6 +390,7 @@ mod tests {
         Empty => "Returns empty",
         NotAtLogin => "Returns `openAtLogin: false`",
         Keys => "No menu bar, accelerators work",
+        Drawn => "Draws a list in the window",
       };
       let common = (
         group.owner,

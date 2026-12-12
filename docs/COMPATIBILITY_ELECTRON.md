@@ -61,7 +61,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `BrowserWindow` | `setHasShadow` | Supported | Throws | No effect |
 | `BrowserWindow` | `setIgnoreMouseEvents`, `setAspectRatio`, `setFocusable`, `setOpacity` | Supported | Throws | Supported |
 | `BrowserWindow` | `setMenu` | Validates menu only | Validates menu only | Validates menu only |
-| `Menu` | `popup`, `sendActionToFirstResponder` | Supported | No effect | No effect |
+| `Menu` | `popup` | Supported | No effect | Draws a list in the window |
+| `Menu` | `sendActionToFirstResponder` | Supported | No effect | No effect |
 | `Menu` | `setApplicationMenu` | Supported | No menu bar, accelerators work | No menu bar, accelerators work |
 | `Notification` | `show` | Supported | Emits `failed` | Supported |
 | `Notification` | `close` | Supported | No active registration | Supported |

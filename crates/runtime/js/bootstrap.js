@@ -1541,6 +1541,7 @@
       globalThis.__omapp.Menu.buildFromTemplate(data.items.map((item, index) => item ? { label: item[0], type: 'checkbox', checked: index === data.selected, enabled: !item[1], click() { picked = index; } } : { type: 'separator' }))
         .popup({ x: data.x * zoom, y: data.y * zoom, minWidth: data.width * zoom, positioningItem: data.selected, callback: () => deliver(win, 'selectPicked', data.id, picked) });
     }
+    else if (name === 'menu-closed') nativeShell.menuClosed?.(data);
     else if (name === 'activate') app.emit('activate', event(), !!data);
     else if (name === 'open-url' || name === 'open-file') app.emit(name, event(), data);
     else if (name === 'before-quit') quit();
@@ -1811,7 +1812,7 @@
     // It shows no image.
     ImageView: class ImageView extends browsers.View { setImage() {} } } : {};
   const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
-  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
+  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', 'menuClosed', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
   omapp.module = builtins.module;
   lazy(omapp, 'pty', () => ptyModule().api);
