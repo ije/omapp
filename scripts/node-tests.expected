@@ -36,7 +36,6 @@ fail test-crypto-encap-decap.js
 fail test-crypto-encoding-validation-error.js
 fail test-crypto-gcm-implicit-short-tag.js
 fail test-crypto-getcipherinfo.js
-fail test-crypto-hash-stream-pipe.js
 fail test-crypto-hkdf.js
 fail test-crypto-job-error-parity.js
 fail test-crypto-jwk-raw-validation.js

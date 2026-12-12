@@ -281,14 +281,15 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   };
   const handles = new FinalizationRegistry(id => { try { sync('hash.free', id); } catch {} });
   class Hash extends stream.Transform {
-    #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false;
+    #algorithm; #secret; #chunks = []; #size = 0; #id = null; #done = false; #flushed = null;
     constructor(algorithm, _options, secret = null, state) {
       super();
       this.#algorithm = digest(algorithm); this.#secret = secret;
       if (state) { this.#chunks = [...state.chunks]; this.#size = state.size; if (state.id !== null) { this.#id = sync('hash.copy', state.id); handles.register(this, this.#id, this); } }
     }
     _transform(chunk, encoding, callback) { this.update(chunk, encoding); callback(); }
-    _flush(callback) { callback(null, this.digest()); }
+    // As in Node.js, one digest() after the stream end gives the digest again.
+    _flush(callback) { callback(null, this.#flushed = this.digest()); }
     update(data, encoding) {
       if (this.#done) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' });
       // Copy views before digest(): callers can mutate their bytes. String bytes are already private.
@@ -301,6 +302,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       return this;
     }
     digest(encoding) {
+      if (this.#flushed) { const result = this.#flushed; this.#flushed = null; return encoded(result, encoding); }
       if (this.#done) throw Object.assign(new Error('Digest already called'), { code: 'ERR_CRYPTO_HASH_FINALIZED' });
       this.#done = true;
       const data = this.#chunks.length === 1 ? this.#chunks[0] : Buffer.concat(this.#chunks);
