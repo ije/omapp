@@ -184,7 +184,11 @@ impl Tree {
 
   // Empties a dead node and gives its ID back.
   pub(crate) fn free(&mut self, doc: &mut Document, id: usize) {
-    doc.nodes[id] = Node::default();
+    doc.pseudos.remove(&id);
+    match doc.pseudo_index(id) {
+      0 => doc.nodes[id] = Node::default(),
+      _ => doc.nodes.put_hidden(id, Node::default()),
+    }
     if let Some(root) = self.shadows.remove(&id) {
       self.hosts.remove(&root);
     }

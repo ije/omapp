@@ -978,7 +978,8 @@ fn check_incremental(
     }
     (a, b) => a.is_none() && b.is_none(),
   };
-  for id in 0..doc.nodes.len() {
+  // The hidden nodes of pseudo-elements get their styles after the pass.
+  for id in (0..doc.nodes.len()).filter(|&id| doc.pseudo_index(id) == 0) {
     let (full_extras, extras) = (full.extras(id), out.extras(id));
     // Counters don't number a hidden tree, so its pseudo-elements keep the text of when it was shown.
     let hidden = std::iter::successors(Some(id), |&at| doc.nodes[at].parent)

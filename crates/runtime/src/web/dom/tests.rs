@@ -82,6 +82,73 @@ fn font_faces_load_woff_and_list_css_faces() {
 }
 
 #[test]
+fn drawn_pseudo_elements_get_hidden_nodes_that_the_dom_api_never_shows() {
+  let (host, engine) = engine(
+    "<html><head><style>.on::before{content:'a'}#d::after{content:'b';display:block}#d::before{color:red}</style></head><body><div id=d class=on><i>x</i></div></body></html>",
+  );
+  assert_eq!(
+    engine
+      .eval(
+        "globalThis.d=document.getElementById('d');globalThis.o=new MutationObserver(()=>{});o.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});getComputedStyle(d).color;const w=document.createTreeWalker(document);let n=0;while(w.nextNode())n++;const r=document.createRange();r.selectNodeContents(d);JSON.stringify([d.childNodes.length,d.children.length,document.querySelectorAll('*').length,d.innerHTML,d.firstChild.nodeName,d.lastChild.nodeName,n,r.toString(),d.textContent,o.takeRecords().length,getComputedStyle(d,'::before').content])",
+        "test",
+      )
+      .unwrap(),
+    r#"[1,1,6,"<i>x</i>","I","I",8,"x","x",0,"\"a\""]"#
+  );
+  let pseudos = |host: &Rc<RefCell<Host>>| {
+    let host = host.borrow();
+    let store = host.store.borrow();
+    let page = &store.pages[&1];
+    let div = (0..page.doc.nodes.len())
+      .find(|&id| {
+        page.doc.nodes[id]
+          .attrs
+          .get("id")
+          .is_some_and(|id| id == "d")
+      })
+      .unwrap();
+    let styles = page.state.styles.computed.clone().unwrap();
+    let slots = page.doc.pseudos.get(&div).copied().unwrap_or_default();
+    for (index, &id) in slots.iter().enumerate().filter(|(_, id)| **id != 0) {
+      let node = &page.doc.nodes[id];
+      assert_eq!(
+        (node.tag.as_str(), node.parent, node.children.len()),
+        (["::before", "::after"][index], Some(div), 0)
+      );
+      assert!(!page.doc.nodes[div].children.contains(&id));
+      assert_eq!(
+        styles.values[id].get(Prop::CONTENT),
+        styles.generated(div).unwrap()[index].get(Prop::CONTENT)
+      );
+    }
+    slots
+  };
+  let [before, after] = pseudos(&host);
+  assert!(before != 0 && after != 0);
+  // A pseudo-element without content has no node, and its node goes back to the arena.
+  assert_eq!(
+    engine
+      .eval(
+        "d.classList.remove('on');getComputedStyle(d).color;o.takeRecords().filter(r=>r.type!=='attributes').length+','+d.childNodes.length",
+        "test"
+      )
+      .unwrap(),
+    "0,1"
+  );
+  assert_eq!(pseudos(&host), [0, after]);
+  assert!(
+    host.borrow().store.borrow().pages[&1].doc.nodes[before]
+      .tag
+      .is_empty()
+  );
+  // A node out of the tree draws no pseudo-elements.
+  engine
+    .eval("d.remove();getComputedStyle(document.body).color", "test")
+    .unwrap();
+  assert_eq!(pseudos(&host), [0, 0]);
+}
+
+#[test]
 fn detached_nodes_keep_styles_that_a_frame_holds() {
   let (host, engine) = engine("<html><body><div id='editor'></div></body></html>");
   engine

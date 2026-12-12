@@ -212,6 +212,21 @@ pub struct Document {
   // The element of the URL fragment, which `:target` matches.
   #[serde(skip)]
   pub(crate) target: Option<usize>,
+  // The hidden nodes of the drawn `::before` and `::after` of each element, 0 for none. A hidden node has the
+  // element as parent, but no list of children has it, so the DOM API never finds it.
+  #[serde(skip)]
+  pub(crate) pseudos: rustc_hash::FxHashMap<usize, [usize; 2]>,
+}
+
+impl Document {
+  // Whether `id` is the hidden node of a pseudo-element: 1 for `::before`, 2 for `::after`, else 0.
+  pub(crate) fn pseudo_index(&self, id: usize) -> u8 {
+    match self.nodes.get(id).map(|node| node.tag.as_str()) {
+      Some("::before") => 1,
+      Some("::after") => 2,
+      _ => 0,
+    }
+  }
 }
 
 static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -269,6 +284,17 @@ impl Nodes {
     self.latest = stamp();
     self.tree = self.latest;
     self.revisions.push(self.latest);
+  }
+
+  // Puts a hidden node in the arena. It is in no tree walk and no change log, so walks stay valid.
+  pub(crate) fn put_hidden(&mut self, id: usize, node: Node) {
+    if id == self.list.len() {
+      self.list.push(node);
+      self.revisions.push(stamp());
+    } else {
+      self.list[id] = node;
+      self.revisions[id] = stamp();
+    }
   }
 
   pub fn get_mut(&mut self, id: usize) -> Option<&mut Node> {

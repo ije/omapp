@@ -284,6 +284,7 @@ impl PageState {
       font_aliases: &self.fonts.aliases,
       text_system: self.fonts.system.as_deref(),
       bounds: &mut self.geometry.mirror,
+      free: &mut self.tree.free,
     };
     self.styles.prepare(doc, key, &page);
     self.load_fonts(doc, assets);

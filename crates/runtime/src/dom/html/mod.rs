@@ -1585,6 +1585,7 @@ impl Document {
         return Self {
           nodes: builder.nodes.into(),
           target: None,
+          pseudos: Default::default(),
         };
       }
       builder.push(0, context == "svg", None);
@@ -1809,6 +1810,7 @@ impl Document {
     Self {
       nodes: builder.nodes.into(),
       target: None,
+      pseudos: Default::default(),
     }
   }
 }

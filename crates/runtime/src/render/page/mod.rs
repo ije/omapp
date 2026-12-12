@@ -246,11 +246,27 @@ impl PageState {
     }
   }
 
+  // Drops the data of a freed node.
+  fn forget_node(&mut self, id: usize) {
+    self.geometry.forget(id);
+    self.layout.forget(id);
+    self.media.forget(id);
+    self.rasters.forget(id, &mut self.media.retired);
+    self.styles.motion.forget(id);
+  }
+
   // Frees the detached subtrees that no wrapper holds. Returns the media elements among them and all freed
   // nodes.
   pub(crate) fn release(&mut self, doc: &mut Document) -> (Vec<usize>, Vec<usize>) {
     self.drop_removed(doc);
-    let freed = self.tree.collect(doc);
+    let mut freed = self.tree.collect(doc);
+    let pseudos: Vec<usize> = (freed.iter())
+      .filter_map(|id| doc.pseudos.get(id))
+      .flatten()
+      .copied()
+      .filter(|&id| id != 0)
+      .collect();
+    freed.extend(pseudos);
     // Removed nodes that wrappers hold wait for a full GC, so they count as garbage for it.
     let held = std::mem::take(&mut self.tree.waiting).saturating_sub(freed.len());
     self.tree.note_created(held * 16384);
@@ -266,12 +282,8 @@ impl PageState {
         canvases.push(id);
       }
       self.tree.free(doc, id);
-      self.geometry.forget(id);
-      self.layout.forget(id);
-      self.media.forget(id);
-      self.rasters.forget(id, &mut self.media.retired);
+      self.forget_node(id);
       self.styles.cache.adopted.remove(&id);
-      self.styles.motion.forget(id);
       if doc.target == Some(id) {
         doc.target = None;
       }
@@ -371,8 +383,12 @@ impl PageState {
         font_aliases: &self.fonts.aliases,
         text_system: self.fonts.system.as_deref(),
         bounds: &mut self.geometry.mirror,
+        free: &mut self.tree.free,
       },
     );
+    for id in std::mem::take(&mut self.styles.freed_pseudos) {
+      self.forget_node(id);
+    }
     // Like Chrome, a scroll box keeps its offset in CSS pixels when its zoom changes, and no anchor moves it.
     let zooms = &mut self.geometry.scroll_zooms;
     for (&id, handle) in &self.geometry.scroll {

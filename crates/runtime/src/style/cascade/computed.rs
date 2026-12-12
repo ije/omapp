@@ -462,6 +462,13 @@ pub(crate) struct ExtrasMap {
 }
 
 impl ExtrasMap {
+  // The nodes with `::before` or `::after` styles.
+  pub(crate) fn generated_ids(&self) -> impl Iterator<Item = usize> + '_ {
+    (self.map.iter())
+      .filter(|(_, extras)| extras.generated.is_some())
+      .map(|(&id, _)| id)
+  }
+
   pub(crate) fn get(&self, id: usize) -> Option<&Extras> {
     self.map.get(&id).map(|extras| &**extras)
   }

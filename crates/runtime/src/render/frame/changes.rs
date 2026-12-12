@@ -105,6 +105,7 @@ pub(super) fn detect(
     }
     for id in styles.values.differing(&computed.values).flatten() {
       if id < cx.doc.nodes.len()
+        && cx.doc.pseudo_index(id) == 0
         && !computed
           .values
           .get(id)
@@ -216,6 +217,42 @@ pub(super) fn detect(
   // with a new layout, a box with a new layout builds with it.
   let mut steady: Vec<u8> = Vec::new();
   for id in nodes {
+    // A hidden pseudo-element node gets a new revision with a new style.
+    for &pseudo in (cx.doc.pseudos.get(&id).into_iter().flatten()).filter(|&&pseudo| pseudo != 0) {
+      let style = &styles.values[pseudo];
+      let flags = own_flags(&cx.doc.nodes[pseudo].tag, style, pseudo);
+      let node = &mut dom.layout.layout_nodes[pseudo];
+      if node
+        .as_ref()
+        .is_none_or(|old| !Rc::ptr_eq(&old.style, style))
+      {
+        let revision = LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *node = Some(Box::new(crate::render::layout::LayoutNode {
+          shape: 0,
+          attrs: 0,
+          seen: 0,
+          style: style.clone(),
+          pseudos: None,
+          units: units(&styles.lengths[pseudo]),
+          list: 0,
+          kids: 0,
+          out: 0,
+          revision,
+          geometry: revision,
+          shell: revision,
+          flags,
+          marks: 0,
+          hid: None,
+        }));
+      }
+      let revision = node.as_ref().map_or(0, |node| node.revision);
+      info[pseudo] = cull::Info {
+        revision,
+        subtree: revision,
+        shell: revision,
+        flags,
+      };
+    }
     let node = &cx.doc.nodes[id];
     let style = &styles.values[id];
     let revision = cx.doc.nodes.revision(id);

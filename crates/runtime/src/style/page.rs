@@ -42,6 +42,9 @@ pub(crate) struct Styles {
   pub(crate) recolored: Vec<usize>,
   // The nodes whose style moved or sized them since the last frame, which suppress scroll anchoring.
   pub(crate) unanchored: Vec<usize>,
+  pseudo_nodes: FxHashMap<usize, Synced>,
+  // The hidden pseudo-element nodes that the last pass freed, whose data the page drops.
+  pub(crate) freed_pseudos: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -71,6 +74,16 @@ pub(crate) struct Page<'a> {
   pub(crate) font_aliases: &'a HashMap<String, String>,
   pub(crate) text_system: Option<&'a renderer::TextSystem>,
   pub(crate) bounds: &'a mut LayoutMirror,
+  pub(crate) free: &'a mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
+}
+
+// What the hidden nodes of the pseudo-elements of an element were made from: its pseudo styles, its style and units,
+// and the style, units and flags of each node.
+struct Synced {
+  pair: Rc<[Style; 2]>,
+  parent: Rc<Style>,
+  units: crate::css::value::units::Lengths,
+  nodes: [Option<(Rc<Style>, crate::css::value::units::Lengths, u16)>; 2],
 }
 
 // The pass that made the selection marks. Each pass has its own number, also in the copies that frames make to
@@ -279,7 +292,7 @@ impl Styles {
     &mut self,
     doc: &mut Document,
     Pending { key, animated }: Pending,
-    page: Page,
+    mut page: Page,
   ) -> Rc<ComputedStyles> {
     let viewport = key.0;
     let animating = !animated.is_empty();
@@ -640,6 +653,13 @@ impl Styles {
     if let Some(kept) = kept {
       result.children = kept;
     }
+    self.sync_pseudos(
+      doc,
+      &mut result,
+      context.previous.as_deref(),
+      &mut page,
+      key.1,
+    );
     if let Some(previous) = &context.previous {
       for range in result.values.differing(&previous.values) {
         for id in range {
@@ -680,6 +700,131 @@ impl Styles {
     self.computed = Some(result.clone());
     self.previous = None;
     result
+  }
+
+  // Gives each drawn `::before` and `::after` a hidden node with its style, and frees the nodes of the ones that are
+  // not drawn any more.
+  fn sync_pseudos(
+    &mut self,
+    doc: &mut Document,
+    result: &mut ComputedStyles,
+    previous: Option<&ComputedStyles>,
+    page: &mut Page,
+    scale: Option<f32>,
+  ) {
+    self
+      .pseudo_nodes
+      .retain(|el, _| doc.pseudos.contains_key(el));
+    let mut elements: Vec<usize> = doc.pseudos.keys().copied().collect();
+    match previous {
+      Some(previous) => elements.extend(
+        (result.values.differing(&previous.values).flatten())
+          .filter(|&id| result.extras(id).generated.is_some()),
+      ),
+      None => elements.extend(result.extras.generated_ids()),
+    }
+    if elements.is_empty() {
+      return;
+    }
+    elements.sort_unstable();
+    elements.dedup();
+    let mut freed = Vec::new();
+    for el in elements {
+      let pair = result
+        .generated(el)
+        .filter(|_| self.walk.contains(el))
+        .cloned();
+      let parent = result.values[el].clone();
+      let want = [0, 1].map(|index| {
+        (pair.as_ref())
+          .is_some_and(|pair| crate::render::inline::drawn(&pair[index], &parent).is_some())
+      });
+      let mut slots = doc.pseudos.get(&el).copied().unwrap_or_default();
+      let (Some(pair), true) = (pair, want != [false; 2]) else {
+        freed.extend(slots.into_iter().filter(|&id| id != 0));
+        doc.pseudos.remove(&el);
+        self.pseudo_nodes.remove(&el);
+        continue;
+      };
+      let units = result.lengths[el];
+      let synced = self.pseudo_nodes.entry(el).or_insert_with(|| Synced {
+        pair: pair.clone(),
+        parent: parent.clone(),
+        units,
+        nodes: [None, None],
+      });
+      let fresh = !Rc::ptr_eq(&synced.pair, &pair)
+        || !Rc::ptr_eq(&synced.parent, &parent)
+        || synced.units != units;
+      (synced.pair, synced.parent, synced.units) = (pair.clone(), parent.clone(), units);
+      for index in 0..2 {
+        if !want[index] {
+          freed.extend(Some(slots[index]).filter(|&id| id != 0));
+          (slots[index], synced.nodes[index]) = (0, None);
+          continue;
+        }
+        if slots[index] == 0 {
+          let id = page.free.pop().map_or(doc.nodes.len(), |free| free.0);
+          let tag = ["::before", "::after"][index];
+          doc.nodes.put_hidden(
+            id,
+            crate::dom::Node {
+              tag: tag.into(),
+              parent: Some(el),
+              ..Default::default()
+            },
+          );
+          result.place(id, doc.nodes.len());
+          slots[index] = id;
+        }
+        let pseudo = &pair[index];
+        let node = match synced.nodes[index].take() {
+          Some(node) if !fresh => node,
+          old => {
+            let style = match old {
+              Some((style, ..)) if *style == *pseudo => style,
+              _ => Rc::new(pseudo.clone()),
+            };
+            let lengths = match page.text_system {
+              Some(text) => crate::render::layout::size::pseudo_lengths(
+                &units,
+                &parent,
+                pseudo,
+                text,
+                scale.unwrap_or(1.),
+              ),
+              None => units,
+            };
+            let flags = match pseudo.display() {
+              Some(crate::css::properties::Display::None) => super::DISPLAY_NONE,
+              Some(crate::css::properties::Display::Contents) => super::DISPLAY_CONTENTS,
+              _ => 0,
+            } | match pseudo.get(Prop::VISIBILITY) {
+              Some("hidden" | "collapse") => super::INVISIBLE,
+              _ => 0,
+            };
+            (style, lengths, flags)
+          }
+        };
+        let id = slots[index];
+        result.values.set(id, node.0.clone(), Rc::ptr_eq);
+        result.vars.set(id, node.0.vars().clone(), Rc::ptr_eq);
+        result.lengths.set(id, node.1);
+        result.flags.set(id, node.2, u16::eq);
+        result
+          .user_select
+          .set(id, (super::UserSelect::None, id), |a, b| a == b);
+        synced.nodes[index] = Some(node);
+      }
+      doc.pseudos.insert(el, slots);
+    }
+    page.bounds.reserve(doc.nodes.len().saturating_sub(1));
+    for &id in &freed {
+      doc.nodes.put_hidden(id, crate::dom::Node::default());
+      result.place(id, doc.nodes.len());
+      page.free.push(std::cmp::Reverse(id));
+    }
+    self.freed_pseudos.extend(freed);
   }
 
   pub(crate) fn inert(&self, id: usize) -> bool {
