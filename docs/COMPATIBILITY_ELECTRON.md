@@ -53,8 +53,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `BrowserWindow` | `setSkipTaskbar`, `removeMenu`, `setBackgroundMaterial`, `setShape`, `setTouchBar`, `previewFile`, `closeFilePreview`, `addTabbedWindow`, `selectNextTab`, `selectPreviousTab`, `showAllTabs`, `mergeAllWindows`, `moveTabToNewWindow`, `toggleTabBar`, `blurWebView`, `showDefinitionForSelection` | No effect | No effect | No effect |
 | `BrowserWindow` | `setIcon` | No effect | No effect | Supported |
 | `BrowserWindow` | `setThumbarButtons`, `isTabletMode` | Returns false | Returns false | Returns false |
-| `BrowserWindow` | `setEnabled`, `setFullScreenable`, `setHiddenInMissionControl`, `flashFrame`, `setProgressBar`, `setVibrancy` | Supported | No effect | No effect |
-| `BrowserWindow` | `setVisibleOnAllWorkspaces` | Supported | No effect | Supported |
+| `BrowserWindow` | `setEnabled`, `setFullScreenable`, `setHiddenInMissionControl`, `flashFrame`, `setVibrancy` | Supported | No effect | No effect |
+| `BrowserWindow` | `setProgressBar`, `setVisibleOnAllWorkspaces` | Supported | No effect | Supported |
 | `BrowserWindow` | `isVisibleOnAllWorkspaces` | Supported | Returns false | Supported |
 | `BrowserWindow` | `blur`, `setMovable`, `setMinimizable`, `setMaximizable`, `setClosable`, `setContentProtection` | Supported | Supported | No effect |
 | `BrowserWindow` | `isContentProtected` | Supported | Supported | Returns false |
@@ -76,8 +76,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `app` | `setUserActivity`, `getCurrentActivityType`, `invalidateCurrentActivity`, `resignCurrentActivity`, `updateCurrentActivity` | No effect | Absent | Absent |
 | `app` | `setAccessibilitySupportEnabled`, `setAccessibilitySupportFeatures`, `configureHostResolver`, `disableDomainBlockingFor3DAPIs`, `setClientCertRequestPasswordHandler`, `configureWebAuthn`, `startAppShimServer`, `stopAppShimServer` | No effect | No effect | No effect |
 | `app` | `dock`, `hide`, `show`, `isHidden`, `isActive`, `setActivationPolicy`, `showEmojiPanel`, `addRecentDocument`, `clearRecentDocuments`, `isInApplicationsFolder`, `setSecureKeyboardEntryEnabled`, `isSecureKeyboardEntryEnabled`, `getRecentDocuments` | Supported | Absent | Absent |
-| `app` | `getBadgeCount`, `badgeCount` | Supported | Absent | Returns 0 |
-| `app` | `isEmojiPanelSupported`, `setBadgeCount` | Supported | Absent | Returns false |
+| `app` | `isEmojiPanelSupported` | Supported | Absent | Returns false |
+| `app` | `getBadgeCount`, `badgeCount`, `setBadgeCount` | Supported | Absent | Supported |
 | `app` | `getFileIcon` | Supported | Empty image | Empty image |
 | `app` | `activate`, `open-url`, `open-file` | Supported | Event does not fire | Event does not fire |
 | `app` | `getLocale`, `getSystemLocale`, `getPreferredSystemLanguages`, `getLocaleCountryCode` | Supported | Host locale | Host locale |

@@ -1447,7 +1447,9 @@ fn platform_methods_use_the_target_dispatch() {
           }
           if (('setBadgeCount' in app) !== !windows || windows && shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion) throw Error('Startup calls');
           if (!windows) {
-            if (app.setBadgeCount(2) || app.getBadgeCount() !== 0 || app.badgeCount !== 0 || app.isEmojiPanelSupported()) throw Error('Badge');
+            try { app.setBadgeCount(2); } catch (error) { if (error.message !== 'Backend failure') throw error; }
+            if (calls.join() !== 'native.app.badge' || app.getBadgeCount() !== 0 || app.isEmojiPanelSupported()) throw Error('Badge ' + calls);
+            calls.length = 0;
           }
           if (calls.length) throw Error(calls);
         }

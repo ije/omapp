@@ -257,6 +257,8 @@ struct Primary {
   selection: Option<(PrimaryOffer, Vec<String>)>,
   // The source and the text that this app gave.
   copied: Option<(primary_source::ZwpPrimarySelectionSourceV1, String)>,
+  // A text that came without the keyboard focus. It goes out at the next focus.
+  waiting: Option<String>,
 }
 
 #[derive(Default)]
@@ -290,6 +292,8 @@ struct Live {
   pasted: Arc<Mutex<Option<(ObjectId, String)>>>,
   drag: Drag,
   primary: Primary,
+  // A clipboard write that came without the keyboard focus. It goes out at the next focus.
+  waiting: Option<Vec<(String, Vec<u8>)>>,
   startup: Option<String>,
 }
 
@@ -577,6 +581,7 @@ impl Client {
       pasted: Arc::default(),
       drag: Drag::default(),
       primary,
+      waiting: None,
       startup,
     };
     let client = Rc::new_cyclic(|me| Self {
@@ -1037,6 +1042,20 @@ impl Client {
         live.focused = Some(serial);
         if let Some(window) = live.window(live.focus.as_ref()) {
           window.focus(true);
+        }
+        // The writes that waited for the focus go out after this event, when `live` is free again.
+        let (items, text) = (live.waiting.take(), live.primary.waiting.take());
+        if items.is_some() || text.is_some() {
+          super::display_post(Box::new(move || {
+            super::with_display(|display| {
+              if let Some(items) = items {
+                display.write_clipboard(items);
+              }
+              if let Some(text) = text {
+                display.write_primary(text);
+              }
+            });
+          }));
         }
       }
       Kb::Leave { surface, .. } => {
@@ -1763,9 +1782,11 @@ impl Display for Client {
       .as_ref()
       .map(|(serial, _)| *serial)
       .max(live.focused);
-    let (Some(manager), Some(device), Some(serial)) =
-      (&self.globals.primary, &live.primary.device, serial)
-    else {
+    let (Some(manager), Some(device)) = (&self.globals.primary, &live.primary.device) else {
+      return;
+    };
+    let Some(serial) = serial else {
+      live.primary.waiting = Some(text);
       return;
     };
     let source = manager.create_source(&self.qh, ());
@@ -1826,8 +1847,13 @@ impl Display for Client {
       .as_ref()
       .map(|(serial, _)| *serial)
       .max(live.focused);
-    let (Some(manager), Some(device), Some(serial)) = (&self.globals.devices, &live.device, serial)
-    else {
+    let (Some(manager), Some(device)) = (&self.globals.devices, &live.device) else {
+      return;
+    };
+    // The app reads its own data back at once, and the compositor gets it with the next focus.
+    let Some(serial) = serial else {
+      live.copied.clone_from(&items);
+      live.waiting = Some(items);
       return;
     };
     let source = manager.create_data_source(&self.qh, ());

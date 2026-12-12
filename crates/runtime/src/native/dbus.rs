@@ -11,6 +11,7 @@ pub(crate) enum Value {
   U32(u32),
   I32(i32),
   U64(u64),
+  I64(i64),
   F64(f64),
   Str(String),
   Path(String),
@@ -45,6 +46,7 @@ impl Value {
       Self::U32(_) => "u".into(),
       Self::I32(_) => "i".into(),
       Self::U64(_) => "t".into(),
+      Self::I64(_) => "x".into(),
       Self::F64(_) => "d".into(),
       Self::Str(_) => "s".into(),
       Self::Path(_) => "o".into(),
@@ -126,6 +128,7 @@ fn put(out: &mut Vec<u8>, value: &Value) {
     Value::U32(number) => word(out, &number.to_le_bytes()),
     Value::I32(number) => word(out, &number.to_le_bytes()),
     Value::U64(number) => word(out, &number.to_le_bytes()),
+    Value::I64(number) => word(out, &number.to_le_bytes()),
     Value::F64(number) => word(out, &number.to_le_bytes()),
     Value::Str(text) | Value::Path(text) => {
       word(out, &(text.len() as u32).to_le_bytes());

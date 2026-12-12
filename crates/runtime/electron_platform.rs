@@ -20,7 +20,6 @@ enum Behavior {
   Cancel,
   Stderr,
   OneDisplay,
-  Zero,
   Animations,
   Origin,
   Empty,
@@ -59,7 +58,7 @@ const OPERATIONS: &[Group] = operations! {
     "setHasShadow" => "", Native, Throw, Ignore;
     "setIgnoreMouseEvents setAspectRatio setFocusable" => "", Native, Throw, Native;
     "flashFrame" => "", Native, Ignore, Ignore;
-    "setProgressBar" => "app.progress", Native, Ignore, Ignore;
+    "setProgressBar" => "app.progress", Native, Ignore, Native;
     "setVisibleOnAllWorkspaces" => "", Native, Ignore, Native;
     "isVisibleOnAllWorkspaces" => "", Native, False, Native;
     "setVibrancy" => "", Native, Ignore, Ignore;
@@ -78,12 +77,12 @@ const OPERATIONS: &[Group] = operations! {
     "getLoginItemSettings" => "app.loginItem", Native, NotAtLogin, NotAtLogin;
     "setLoginItemSettings" => "app.loginItem", Native, Ignore, Ignore;
     "dock" => "", Native, Absent, Absent;
-    "getBadgeCount badgeCount" => "", Native, Absent, Zero;
+    "getBadgeCount badgeCount" => "", Native, Absent, Native;
     "isEmojiPanelSupported" => "", Native, Absent, False;
     "hide show" => "app.hidden", Native, Absent, Absent;
     "isHidden isActive" => "app.state", Native, Absent, Absent;
     "setActivationPolicy" => "app.activationPolicy", Native, Absent, Absent;
-    "setBadgeCount" => "app.badge", Native, Absent, False;
+    "setBadgeCount" => "app.badge", Native, Absent, Native;
     "showEmojiPanel" => "app.emojiPanel", Native, Absent, Absent;
     "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Absent, Absent;
     "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, HostLocale, HostLocale;
@@ -394,7 +393,6 @@ mod tests {
         Cancel => "Answers as canceled",
         Stderr => "Prints to stderr",
         OneDisplay => "One 1920×1080 display",
-        Zero => "Returns 0",
         Animations => "Animations on",
         Origin => "Returns (0, 0)",
         Empty => "Returns empty",

@@ -1394,6 +1394,44 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       watch_power();
       Json::Null
     }
+    // The progress and the count on the launcher icon of docks with the Unity launcher API, like Ubuntu Dock and
+    // KDE Plasma. The icon is the one of the desktop file with the name of the program.
+    "app.progress" | "app.badge" => {
+      static SHOWN: Mutex<(f64, i64)> = Mutex::new((-1., 0));
+      let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+      match operation {
+        "app.progress" => shown.0 = args.as_f64().unwrap_or(-1.),
+        _ => {
+          shown.1 = args
+            .as_str()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0)
+        }
+      }
+      let (progress, count) = *shown;
+      let app = std::env::current_exe().ok();
+      let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
+      let update = [
+        Value::str(format!("application://{}.desktop", app.unwrap_or_default())),
+        Value::dict(vec![
+          ("progress", Value::F64(progress.clamp(0., 1.))),
+          (
+            "progress-visible",
+            Value::Bool((0. ..=1.).contains(&progress)),
+          ),
+          ("count", Value::I64(count)),
+          ("count-visible", Value::Bool(count > 0)),
+        ]),
+      ];
+      let path = format!("/com/canonical/unity/launcherentry/{}", std::process::id());
+      Bus::session()?.emit(
+        &path,
+        "com.canonical.Unity.LauncherEntry",
+        "Update",
+        &update,
+      )?;
+      Json::Null
+    }
     "power.battery" => on_battery().into(),
     // Seconds without input: from mutter, from the screen saver service of KDE, or from the X server.
     "power.idle" => {
