@@ -692,12 +692,45 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     if (length > 255 * size) fail('ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length', RangeError);
     return [name, ikm, salt, info, length];
   };
-  const scrypt = (password, salt, length, o = {}) => {
-    const option = (names, fallback) => names.map(name => o[name]).find(value => value !== undefined) ?? fallback;
-    if (!Number.isInteger(length) || length < 0) fail('ERR_OUT_OF_RANGE', `The value of "keylen" is out of range. It must be >= 0 && <= 2147483647. Received ${length}`, RangeError);
-    return [secret(password), secret(salt), option(['N', 'cost'], 16384), option(['r', 'blockSize'], 8), option(['p', 'parallelization'], 1), length, option(['maxmem'], 32 << 20)];
+  // Reads each option once, as Node.js does. 0 takes the default.
+  const scrypt = (password, salt, length, o) => {
+    const args = [source(password, 'password'), source(salt, 'salt')];
+    int32(length, 'keylen', 0);
+    const uint32 = (value, name) => {
+      if (typeof value !== 'number') throw typeError(name, 'of type number', value);
+      if (!Number.isInteger(value)) throw rangeError(name, 'an integer', value);
+      if (value < 0 || value > 4294967295) throw rangeError(name, '>= 0 && <= 4294967295', value);
+      return value;
+    };
+    const option = (short, long, fallback) => {
+      let value = o[short];
+      const has = value !== undefined;
+      if (has) uint32(value, short);
+      const other = o[long];
+      if (other !== undefined) {
+        if (has) fail('ERR_INCOMPATIBLE_OPTION_PAIR', `Option "${short}" cannot be used in combination with option "${long}"`, TypeError);
+        value = uint32(other, long);
+      }
+      return value || fallback;
+    };
+    let [N, r, p, maxmem] = [16384, 8, 1, 32 << 20];
+    if (o) {
+      [N, r, p] = [option('N', 'cost', N), option('r', 'blockSize', r), option('p', 'parallelization', p)];
+      const memory = o.maxmem;
+      if (memory !== undefined) {
+        if (typeof memory !== 'number') throw typeError('maxmem', 'of type number', memory);
+        if (!Number.isInteger(memory)) throw rangeError('maxmem', 'an integer', memory);
+        if (memory < 0 || memory > Number.MAX_SAFE_INTEGER) throw rangeError('maxmem', `>= 0 && <= ${Number.MAX_SAFE_INTEGER}`, memory);
+        maxmem = memory || maxmem;
+      }
+    }
+    const invalid = message => fail('ERR_CRYPTO_INVALID_SCRYPT_PARAMS', message, RangeError);
+    if (N < 2 || !Number.isInteger(Math.log2(N))) invalid('Invalid scrypt params');
+    // As in OpenSSL, these limits are memory errors.
+    if (r * p >= 2 ** 30 || 16 * r < 64 && N >= 2 ** (16 * r) || 128 * r * (N + 2 + p) > maxmem) invalid('Invalid scrypt params: memory limit exceeded');
+    return [...args, N, r, p, length, maxmem];
   };
-  const scryptError = error => Object.assign(error, { code: 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS' });
+  const scryptError = error => error.code ? error : Object.assign(error, { code: 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS' });
   const arrayBuffer = data => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
   const key = value => typeof value === 'string' ? Buffer.from(value) : secret(value);
   const int32 = (value, name, min) => {
@@ -755,7 +788,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     hkdfSync: (...args) => arrayBuffer(sync('hkdf', ...hkdf(...args))),
     hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); asyncCall('hkdf', ...args).then(result => callback(null, arrayBuffer(result)), callback); },
     scryptSync: (...args) => { try { return output(sync('scrypt', ...scrypt(...args))); } catch (error) { throw scryptError(error); } },
-    scrypt: (password, salt, length, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; asyncCall('scrypt', ...scrypt(password, salt, length, o)).then(result => callback(null, output(result)), error => callback(scryptError(error))); },
+    scrypt: (password, salt, length, o, callback) => {
+      if (typeof o === 'function') [o, callback] = [undefined, o];
+      const args = scrypt(password, salt, length, o);
+      if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      asyncCall('scrypt', ...args).then(result => callback(null, output(result)), error => callback(scryptError(error)));
+    },
     timingSafeEqual: (a, b) => { a = input(a); b = input(b); if (a.length !== b.length) throw Object.assign(new RangeError('Input buffers must have the same byte length'), { code: 'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH' }); return codec.equal(a, b); },
     constants: { OPENSSL_VERSION_NUMBER: 0x30000100, RSA_PKCS1_PADDING: 1, RSA_NO_PADDING: 3, RSA_PKCS1_OAEP_PADDING: 4, RSA_X931_PADDING: 5, RSA_PKCS1_PSS_PADDING: 6, RSA_PSS_SALTLEN_DIGEST: -1, RSA_PSS_SALTLEN_MAX_SIGN: -2, RSA_PSS_SALTLEN_AUTO: -2, POINT_CONVERSION_COMPRESSED: 2, POINT_CONVERSION_UNCOMPRESSED: 4, POINT_CONVERSION_HYBRID: 6 },
     createCipheriv: (algorithm, secret, iv, options) => new Cipheriv(algorithm, secret, iv, options),
