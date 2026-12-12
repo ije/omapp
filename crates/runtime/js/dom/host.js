@@ -167,6 +167,11 @@ const flush = () => {
       if (rec.up && !seen.has(rec)) rec.up = null;
       relist(rec);
     }
+  for (const key of docNames.keys()) Reflect.deleteProperty(namedDoc, key);
+  docNames.clear();
+  namedIn.clear();
+  namedOut = 0;
+  namedLoaded(records.filter(rec => rec && namedTags.has(rec.tag)));
   wakeAll();
 };
 const drain = () => {

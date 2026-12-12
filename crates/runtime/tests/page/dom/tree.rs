@@ -978,6 +978,45 @@ fn document_named_access_like_chrome() {
 }
 
 #[test]
+fn document_names_follow_the_tree_after_a_failed_batch() {
+  let (host, engine) = checked_page(
+    "<html><body><form id=f name=x></form><form id=g></form><form name=z></form><div id=d></div></body></html>",
+    "check('start', () => document.x.id === 'f' && document.z instanceof HTMLFormElement && document.y === undefined)",
+  );
+  {
+    let store = host.borrow().store.clone();
+    let mut store = store.borrow_mut();
+    let doc = &mut store.pages.get_mut(&1).unwrap().doc;
+    let find = |id: &str| {
+      doc
+        .nodes
+        .iter()
+        .position(|node| node.attrs.get("id").map(String::as_str) == Some(id))
+        .unwrap()
+    };
+    let (f, g) = (find("f"), find("g"));
+    let body = doc.nodes[f].parent.unwrap();
+    let node = doc.nodes.get_mut(body).unwrap();
+    node.children.retain(|&kid| kid != f);
+    doc.nodes.get_mut(f).unwrap().parent = None;
+    doc.nodes.get_mut(g).unwrap().attrs.set("name", "y");
+  }
+  // Rust has no `f` in the body now, so the insert fails and the page reloads its tree.
+  engine
+    .eval("globalThis.f = document.getElementById('f'); document.body.insertBefore(document.createElement('p'), f); document.body.offsetWidth", "test")
+    .unwrap();
+  assert_eq!(
+    engine
+      .eval(
+        "const g = document.getElementById('g'), names = () => [document.x === f, document.y === g, document.z instanceof HTMLFormElement].join(); const after = names(); document.body.append(f); after + ' ' + names()",
+        "test"
+      )
+      .unwrap(),
+    "false,true,true true,true,true"
+  );
+}
+
+#[test]
 fn runtime_paths_ignore_document_names() {
   checked_page(
     "<html><head><style>#box{width:300px;height:50px}</style></head><body><div id=box contenteditable>one two</div><form id=f><label for=in id=lab>L</label><input id=in autofocus></form><input id=out form=f><select id=sel></select><table id=t></table><dialog id=dlg><button autofocus>x</button></dialog><button id=opener commandfor=dlg command=show-modal></button><img name=body><img name=head><img name=documentElement><img name=createElement><img name=createElementNS><img name=createTextNode><img name=createComment><img name=createDocumentFragment><img name=createRange><img name=createTreeWalker><img name=querySelector><img name=querySelectorAll><img name=getElementById><img name=title><img name=parentNode><img name=getRootNode><img name=host><img name=contains><img name=scrollingElement><img name=baseURI><img name=URL><img name=implementation><img name=activeElement><img name=fullscreenElement><img name=caretRangeFromPoint><img name=defaultView><img name=ownerDocument><img name=addEventListener><img name=dispatchEvent><img name=execCommand><img name=getSelection><img name=elementFromPoint><img name=fonts></body></html>",
