@@ -2599,10 +2599,9 @@ impl LayoutTree<'_> {
       }
     }
     // Taffy gives a known size of a box with a ratio the other size of the ratio of its border box, also over the
-    // size of its style. Like Chrome, the ratio of a content box gives it, and only where the style size is `auto`.
-    if let Some(ratio) = style.aspect_ratio
-      && style.box_sizing == taffy::BoxSizing::ContentBox
-    {
+    // size of its style, and before its min and max sizes. Like Chrome, the ratio of the box of `box-sizing` gives
+    // it from the limited size, and only where the style size is `auto`.
+    if let Some(ratio) = style.aspect_ratio {
       use taffy::{MaybeMath, MaybeResolve};
       let calc = |value, basis| crate::style::resolve_calc(value, basis);
       let parent = inputs.parent_size;

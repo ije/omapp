@@ -2618,9 +2618,9 @@ impl LayoutTree<'_> {
       .and_then(|cold| cold.limited.as_deref())
       .or(stretched.as_deref())
       .unwrap_or(&style.taffy);
-    // Taffy takes the ratio of the border box for a leaf, so `compute()` gives a content box its sizes.
+    // Taffy gives a leaf with a ratio the other size from its size before min and max sizes, so `compute()` gives it.
     let unratioed;
-    if taffy.aspect_ratio.is_some() && taffy.box_sizing == taffy::BoxSizing::ContentBox {
+    if taffy.aspect_ratio.is_some() {
       unratioed = taffy::Style {
         aspect_ratio: None,
         ..taffy.clone()

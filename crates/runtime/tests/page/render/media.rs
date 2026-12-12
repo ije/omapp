@@ -569,9 +569,9 @@ fn videos_without_frames_take_the_ratio_of_their_attributes_like_chrome() {
     r#"
         await load('video.html');
         // The attributes are an `aspect-ratio: auto 20 / 10` hint, which author styles replace. Like Chrome, a video without a
-        // frame has the natural size 300x150, so `auto 1/1` takes its ratio.
+        // frame has no natural size, so `auto 1/1` takes the ratio 1/1.
         const heights = JSON.parse(await run(`JSON.stringify([...document.querySelectorAll('video')].map(v => v.getBoundingClientRect().height))`));
-        if (heights[0] !== 10 || heights[1] !== 50) fail('heights: ' + heights);
+        if (heights[0] !== 10 || heights[1] !== 100) fail('heights: ' + heights);
         "#,
     &[(
       "video.html",
@@ -579,6 +579,42 @@ fn videos_without_frames_take_the_ratio_of_their_attributes_like_chrome() {
              <video width=20 height=10 style='width:100px;height:auto;aspect-ratio:auto 1/1'></video>",
     )],
   );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn videos_and_frames_without_a_natural_size_fill_the_line_with_a_ratio_like_chrome() {
+  let (text, rects) = picture_rects(
+    "fill.html",
+    "<body style='margin:0'><style>.w{display:flow-root;width:400px}</style>\
+         <div class=w><video id=a style='aspect-ratio:2'></video></div>\
+         <div class=w><video id=b style='aspect-ratio:2;padding:10px;border:5px solid'></video></div>\
+         <div class=w><video id=c style='aspect-ratio:2;max-width:250px'></video></div>\
+         <div class=w><video id=d style='aspect-ratio:2;margin:0 20px'></video></div>\
+         <div class=w><div style='float:left'><video id=e style='aspect-ratio:2'></video></div></div>\
+         <div class=w style='display:flex'><div style='width:100px;flex:none'></div><video id=f style='aspect-ratio:2'></video></div>\
+         <div class=w style='display:grid;grid-template-columns:150px'><video id=g style='aspect-ratio:2'></video></div>\
+         <div class=w><iframe id=h style='aspect-ratio:2'></iframe></div>\
+         <div class=w><object id=i style='aspect-ratio:1'></object></div>\
+         <div class=w><video id=j width=100></video></div><div class=w><video id=k height=50></video></div>\
+         <div class=w><video id=l></video></div></body>",
+  );
+  for (id, rect) in [
+    ("a", "0,0,400,200"),
+    ("b", "0,0,400,215"),
+    ("c", "0,0,250,125"),
+    ("d", "20,0,360,180"),
+    ("e", "0,15.5,0,0"),
+    ("f", "100,0,400,200"),
+    ("g", "0,0,150,75"),
+    ("h", "0,0,400,202"),
+    ("i", "0,0,400,400"),
+    ("j", "0,0,100,150"),
+    ("k", "0,0,300,50"),
+    ("l", "0,0,300,150"),
+  ] {
+    assert_eq!(rects[id], rect, "{id}, as in Chrome: {text}");
+  }
 }
 
 #[test]

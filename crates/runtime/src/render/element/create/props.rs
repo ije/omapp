@@ -808,7 +808,10 @@ pub(super) fn natural_box(
       .get(["width", "height"][axis])
       .filter(|_| {
         style.get(props[axis]).is_none()
-          && matches!(node.tag.as_str(), "img" | "video")
+          && matches!(
+            node.tag.as_str(),
+            "img" | "video" | "iframe" | "object" | "embed"
+          )
           && !(broken && natural == [16., 16.])
       })
       .and_then(|value| dimension(value, false))
@@ -878,6 +881,12 @@ pub(super) fn natural_box(
     }))
   .then(|| (containing[1] - margin[0] - margin[2] - chrome[1]).max(0.));
   let sized = !set[0] && !stretch[0] && !(css && set[1]);
+  // Like Chrome, a box without a natural size, like an iframe or a video without a frame, gets 300x150 only
+  // without a ratio. With a ratio it fills the line, and its content sizes are 0.
+  let fills = sized
+    && css
+    && natural_ratio.is_none()
+    && matches!(node.tag.as_str(), "video" | "iframe" | "object" | "embed");
   let width = if set[0] {
     content_width
   } else if !sized {
@@ -889,7 +898,15 @@ pub(super) fn natural_box(
       None => Some(natural[0]),
     }
   };
-  if sized {
+  if fills {
+    el = match (line, el.style().aspect_ratio) {
+      (Some(line), Some(ratio)) => el.w(px(line * ratio + chrome[0] - inner[0])),
+      _ => el.w(renderer::Length::Calc(
+        1.,
+        px(-margin[1] - margin[3] - inner[0]),
+      )),
+    };
+  } else if sized {
     if let Some(width) = width {
       el = el.w(px(width + chrome[0] - inner[0]));
       if let Some(min) = fr.floor(cx, 0, width + chrome[0]) {
