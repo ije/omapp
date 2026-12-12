@@ -18,7 +18,7 @@ runs:
       run: |
         mkdir -p ~/apt/partial
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true libicu-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev libudev-dev libglib2.0-dev libwebkit2gtk-4.1-dev libvulkan-dev libva-dev xvfb xauth
+        sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$HOME/apt" -o APT::Keep-Downloaded-Packages=true libicu-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libfreetype6-dev libasound2-dev libudev-dev libglib2.0-dev libwebkit2gtk-4.1-dev libvulkan-dev libva-dev mesa-vulkan-drivers xvfb xauth
     - if: runner.os == 'Linux' && steps.apt.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:

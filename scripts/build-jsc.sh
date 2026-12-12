@@ -330,8 +330,10 @@ if ((aot)); then
         exit 1
       }
     done
-    for symbol in JSLoadAOT JSAttachAOT JSGetAOTFunction; do
-      nm -D --defined-only "$output/libJavaScriptCoreAOT.so" | awk '{ print $NF }' | grep -qx "$symbol" || {
+    # The AOT engine ships as the engine of an app, so it needs every function that the runtime loads. It has no inspector.
+    aot_symbols=$(nm -D --defined-only "$output/libJavaScriptCoreAOT.so" | awk '{ print $NF }')
+    for symbol in JSLoadAOT JSAttachAOT JSGetAOTFunction $(grep -oE 'b"JS[A-Za-z0-9_]+\\0"' "$root/crates/runtime/src/jsc/mod.rs" | sed 's/^b"//; s/\\0"$//' | grep -v Inspector); do
+      grep -qx "$symbol" <<<"$aot_symbols" || {
         printf '%s\n' "libJavaScriptCoreAOT.so does not export $symbol" >&2
         exit 1
       }
