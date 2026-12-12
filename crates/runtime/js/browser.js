@@ -561,7 +561,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     read: format => read('clipboard.read', String(format)).toString(),
   });
   const shell = Object.freeze({
-    async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
+    async openExternal(url) { if (__platformAvailable('shell.openExternal') && !(process.platform === 'linux' ? await later('shell.openExternal', { url: String(url) }) : native('shell.openExternal', String(url)))) throw new Error('Could not open URL'); },
     async openPath(path) { return (process.platform === 'linux' ? await later('shell.openPath', { path: String(path) }) : native('shell.openPath', String(path))) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
     async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },

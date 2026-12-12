@@ -584,18 +584,32 @@ fn notify(commands: &mpsc::Receiver<Note>, mut wake: std::io::PipeReader) -> Res
 }
 
 // The portal opens only web and mail links for apps outside a sandbox, and desktops without it still have xdg-open.
+// Blocks until the desktop answers, which can be after the user picked an app.
 fn open_uri(uri: &str) -> bool {
   let portal = Bus::session().and_then(|mut bus| {
-    let args = [Value::str(""), Value::str(uri), Value::dict(vec![])];
-    bus.call(
-      PORTAL,
-      DESKTOP,
-      "org.freedesktop.portal.OpenURI",
-      "OpenURI",
-      &args,
-    )
+    let sender = bus.name.trim_start_matches(':').replace('.', "_");
+    let request = format!("{DESKTOP}/request/{sender}/omappopen");
+    bus.watch(&format!(
+      "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='{request}'"
+    ))?;
+    let options = Value::dict(vec![("handle_token", Value::str("omappopen"))]);
+    let args = [Value::str(""), Value::str(uri), options];
+    let open = "org.freedesktop.portal.OpenURI";
+    bus.call(PORTAL, DESKTOP, open, "OpenURI", &args)?;
+    loop {
+      let signal = bus.signal()?;
+      if signal.path == request && signal.member == "Response" {
+        return Ok(signal.body.first().and_then(Value::as_u32));
+      }
+    }
   });
-  portal.is_ok() || xdg_open(uri)
+  match portal {
+    Ok(Some(0)) => true,
+    // The user said no.
+    Ok(Some(1)) => false,
+    _ => (std::process::Command::new("xdg-open").arg(uri).status())
+      .is_ok_and(|status| status.success()),
+  }
 }
 
 fn dialog(open: bool, args: &Json) -> Result<Json> {
@@ -1209,7 +1223,16 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       clipboard::write(items.collect::<Result<_>>()?);
       Json::Null
     }
-    "shell.openExternal" => open_uri(text()).into(),
+    "shell.openExternal" => {
+      let (uri, id) = (
+        args["url"].as_str().unwrap_or_default().to_owned(),
+        args["async"].clone(),
+      );
+      std::thread::spawn(move || {
+        emit(json!({"type": "reply", "id": id, "value": open_uri(&uri)}));
+      });
+      Json::Null
+    }
     "notification.show" | "notification.close" => {
       let note = match operation {
         "notification.show" => Note::Show(args.clone()),

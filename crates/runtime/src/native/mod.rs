@@ -354,8 +354,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     ),
     // As in Electron, any scheme goes to the system, but not local files or script URLs.
     "shell.openExternal" => ensure!(
-      arguments
-        .as_str()
+      (arguments.as_str().or_else(|| arguments["url"].as_str()))
         .and_then(|url| url::Url::parse(url).ok())
         .is_some_and(|url| !matches!(
           url.scheme(),
