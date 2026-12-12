@@ -197,20 +197,21 @@ const op = (code, a, b = 0, c = 0) => {
   version++;
   // 2 inserts and 12 moves a node, 3 removes one.
   if (code === 2 || code === 3 || code === 12) {
+    const kid = records[b];
     shape++;
-    if (shadows) {
-      const kid = records[b];
-      if (kid.tag === 'slot' || kid.kids.length) {
-        dropSlots(records[a]);
-        if (code !== 3 && kid.up) dropSlots(kid.up);
-      }
+    if (shadows && (kid.tag === 'slot' || kid.kids.length)) {
+      dropSlots(records[a]);
+      if (code !== 3 && kid.up) dropSlots(kid.up);
     }
     if (readers) {
-      const kid = records[b];
       if (code !== 3 && kid.up) noteTree(kid, kid.up);
       noteTree(kid, records[a], code === 3);
     }
-    if (namedSeen) namedMove(records[b], records[a], code === 3);
+    if (
+      ((namedIn.size && kid.up) || (namedOut && code !== 3)) &&
+      (kid.kids.length || (kid.attrs !== noAttrs && namedTags.has(kid.tag)))
+    )
+      namedMove(kid, records[a], code === 3);
   }
   codes[size] = code;
   codes[size + 1] = a;

@@ -256,7 +256,7 @@ const detach = rec => {
   version++;
   shape++;
   if (rec.kids.length) {
-    if (namedSeen && inDocument(rec)) for (const kid of rec.kids) namedMove(kid, null, true);
+    if (namedIn.size) for (const kid of rec.kids) namedMove(kid, null, true);
     if (shadows) dropSlots(rec);
     if (readers) for (const kid of rec.kids) noteTree(kid, rec);
     for (const kid of rec.kids) kid.up = null;

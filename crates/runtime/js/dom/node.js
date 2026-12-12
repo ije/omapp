@@ -480,7 +480,7 @@ class Node {
               copy.attrs = new Attrs(kid.attrs.list.slice());
               const id = copy.attrs.get('id');
               if (id) idAdd(id, copy);
-              if (namedTags.has(tag) && recNames(copy).length) namedSeen++;
+              if (namedTags.has(tag) && recNames(copy).length) namedOut++;
             }
             nodes.push(kid, null, copy, null, inferred);
           } else {

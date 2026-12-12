@@ -260,11 +260,11 @@ const all = (root, test) => {
 };
 // Named access on `document`, as in Chrome: forms, embeds and iframes by name, objects by name and id, and images by
 // name, and by id when they have a name. Each name of such an element in the document tree is an own accessor of
-// `document`, so other reads of `document` stay plain reads. Tree changes look for these elements only after the page
-// had one (`namedSeen`).
+// `document`, so other reads of `document` stay plain reads. `namedIn` holds these elements in the document tree,
+// and `namedOut` counts the others, so a tree change looks for them only when it can move one.
 // WARNING: a name must not hide an internal field of the document, so names of its first own properties and names that
 // start with `_` are skipped.
-let namedSeen = 0,
+let namedOut = 0,
   namedDoc = null,
   namedSkip = null,
   namedPending = null,
@@ -273,6 +273,7 @@ let namedSeen = 0,
 // `real(node)` when the node can be the document.
 const real = node => (node === namedDoc ? docView : node);
 const namedTags = new Set(['form', 'img', 'embed', 'object', 'iframe']),
+  namedIn = new Set(),
   docNames = new Map();
 const namedKeys = (tag, name, id) => {
   name ||= '';
@@ -342,38 +343,73 @@ const namedLoaded = list => {
   for (const rec of list) {
     const keys = recNames(rec);
     if (!keys.length) continue;
-    namedSeen++;
-    if (inDocument(rec)) for (const key of keys) nameShow(rec, key);
+    if (!inDocument(rec)) namedOut++;
+    else {
+      namedIn.add(rec);
+      for (const key of keys) nameShow(rec, key);
+    }
   }
 };
 // `kid` moves under `parent`, or leaves its parent.
 const namedMove = (kid, parent, leaves) => {
   if (kid.tag[0] === '#') return;
-  const now = !leaves && parent.tag !== 'template' && inDocument(parent);
-  if (now === (kid.up !== null && inDocument(kid))) return;
-  const stack = [kid];
-  while (stack.length) {
-    const rec = stack.pop(),
-      kids = rec.kids;
-    if (namedTags.has(rec.tag)) for (const key of recNames(rec)) (now ? nameShow : nameHide)(rec, key);
-    if (rec.tag !== 'template')
-      for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tag[0] !== '#') stack.push(kids[i]);
+  let inside = null;
+  if (namedIn.size && kid.up) {
+    if (namedIn.size < 16) {
+      for (const rec of namedIn)
+        for (let up = rec; up; up = up.up)
+          if (up === kid) {
+            (inside ??= []).push(rec);
+            break;
+          }
+    } else if (inDocument(kid)) {
+      const under = rec => void (namedIn.has(rec) && (inside ??= []).push(rec));
+      under(kid);
+      find(kid, under);
+    }
   }
+  if (!inside && (!namedOut || (kid.up && inDocument(kid)))) return;
+  const now = !leaves && parent.tag !== 'template' && inDocument(parent);
+  if (inside) {
+    if (!now)
+      for (const rec of inside) {
+        for (const key of recNames(rec)) nameHide(rec, key);
+        namedIn.delete(rec);
+        namedOut++;
+      }
+    return;
+  }
+  if (!now) return;
+  const show = rec => {
+    const keys = namedTags.has(rec.tag) ? recNames(rec) : [];
+    if (!keys.length) return;
+    namedIn.add(rec);
+    namedOut--;
+    for (const key of keys) nameShow(rec, key);
+  };
+  show(kid);
+  find(kid, show);
 };
 const namedAttr = (element, name, oldValue) => {
   const rec = element._m,
     attrs = rec.attrs;
   if (element.namespaceURI !== XHTML) return;
-  const after = namedKeys(rec.tag, attrs.get('name'), attrs.get('id'));
-  if (after.length) namedSeen++;
-  if (!namedSeen || !inDocument(rec)) return;
-  const before = namedKeys(
-    rec.tag,
-    name === 'name' ? oldValue : attrs.get('name'),
-    name === 'id' ? oldValue : attrs.get('id')
-  );
+  const after = namedKeys(rec.tag, attrs.get('name'), attrs.get('id')),
+    before = namedKeys(
+      rec.tag,
+      name === 'name' ? oldValue : attrs.get('name'),
+      name === 'id' ? oldValue : attrs.get('id')
+    );
+  if (!before.length && !after.length) return;
+  if (!(before.length ? namedIn.has(rec) : inDocument(rec))) {
+    if (!before.length) namedOut++;
+    else if (!after.length) namedOut--;
+    return;
+  }
   for (const key of before) if (!after.includes(key)) nameHide(rec, key);
   for (const key of after) if (!before.includes(key)) nameShow(rec, key);
+  if (after.length) namedIn.add(rec);
+  else namedIn.delete(rec);
 };
 class NamedNodeMap extends List {
   getNamedItem(name) {

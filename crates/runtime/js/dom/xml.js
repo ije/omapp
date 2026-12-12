@@ -320,6 +320,7 @@ const parseXML = (source, type) => {
             if (colon > 0 || key === 'xmlns')
               (element._spaces ??= new Map()).set(key, colon < 0 ? XMLNS : scope[key.slice(0, colon)]);
           }
+          if (namedTags.has(tag) && recNames(element._m).length) namedOut++;
         }
         link(element);
         if (!empty) {
