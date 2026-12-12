@@ -321,6 +321,7 @@ const parseXML = (source, type) => {
               (element._spaces ??= new Map()).set(key, colon < 0 ? XMLNS : scope[key.slice(0, colon)]);
           }
           if (namedTags.has(tag) && recNames(element._m).length) namedOut++;
+          if (tag === 'details') noteDetails(element._m);
         }
         link(element);
         if (!empty) {

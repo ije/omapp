@@ -99,9 +99,9 @@ const load = list => {
     media ||= tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'link';
     if (readers) noteNode(rec, up);
     if (tag === 'input' && end > i + 5 && rec.attrs.has('checked')) (radios ??= []).push(rec);
-    if (tag === 'details' && end > i + 5 && rec.attrs.get('name')) {
-      namedDetails++;
-      if (rec.attrs.has('open')) (details ??= []).push(rec);
+    if (tag === 'details' && end > i + 5 && rec.attrs.get('name') && rec.attrs.has('open')) {
+      openDetails.add(rec);
+      (details ??= []).push(rec);
     }
     if ((tag === 'input' || tag === 'select' || tag === 'textarea') && end > i + 5 && limited(rec.attrs))
       (controls ??= []).push(rec);

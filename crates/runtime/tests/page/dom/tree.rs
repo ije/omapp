@@ -1181,6 +1181,10 @@ fn details_with_a_name_make_an_exclusive_group() {
       $('a').open = true; $('a').name = '';
       $('c').open = true;
       check('an empty name is no group', () => opened() === 'a,c');
+      const copy = wrap.cloneNode(true); copy.firstChild.open = true; copy.firstChild.id = 'g'; document.body.append(copy);
+      check('insert of a clone', () => opened() === 'a,c' && !copy.firstChild.open);
+      const moved = document.createElement('div'); moved.innerHTML = '<p><details name=g id=i open></details></p>'; $('a').remove(); document.body.append(moved);
+      check('insert of a moved subtree', () => opened() === 'c' && !moved.querySelector('details').open);
     "#,
   );
 }

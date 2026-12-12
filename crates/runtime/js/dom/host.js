@@ -172,6 +172,8 @@ const flush = () => {
   namedIn.clear();
   namedOut = 0;
   namedLoaded(records.filter(rec => rec && namedTags.has(rec.tag)));
+  openDetails.clear();
+  for (const rec of records) if (rec?.tag === 'details') noteDetails(rec);
   wakeAll();
 };
 const drain = () => {

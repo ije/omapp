@@ -254,6 +254,7 @@ internal.__omappDomSweep = (force = false) => {
     const rec = records[id];
     if (!rec) continue;
     records[id] = undefined;
+    openDetails.delete(rec);
     if (namedOut && namedTags.has(rec.tag) && !namedIn.has(rec) && recNames(rec).length) namedOut--;
     const name = rec.attrs?.get('id');
     if (name) idDrop(name, rec);

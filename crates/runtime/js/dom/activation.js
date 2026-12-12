@@ -121,8 +121,12 @@ const selectors = (name, id, selector, first) => {
   }
 };
 const toggles = new Map();
-// The count of `<details>` with a `name` that the page ever had. Without them, inserts check no groups.
-let namedDetails = 0;
+// The open `<details>` with a `name`, in all trees. With less than two, an insert closes none.
+const openDetails = new Set();
+const noteDetails = rec =>
+  rec.attrs.get('name') && rec.attrs.has('open') && (rec.ref?.deref()?.namespaceURI ?? XHTML) === XHTML
+    ? openDetails.add(rec)
+    : openDetails.delete(rec);
 // As in browsers, one `<details>` of a name group is open: open `element` closes the others with its name in its
 // tree, or, with `self`, a newly open or inserted `element` closes when another one is open. `skip` has the
 // elements that the parser has not inserted yet.
@@ -194,7 +198,7 @@ const attributeChanged = (element, name, oldValue, value) => {
       if (element._face) faceChanged(element);
       else if (element.localName === 'fieldset') reactions(element._m, 'formDisabledCallback');
   } else if (name === 'name' && element.localName === 'details') {
-    if (value) namedDetails++;
+    noteDetails(element._m);
     exclusive(element, true);
   } else if (validated.test(name)) {
     if (name === 'form' && element._face) faceChanged(element);
@@ -209,7 +213,8 @@ const attributeChanged = (element, name, oldValue, value) => {
         }
     }
   } else if (name === 'open' && element.localName === 'details' && (oldValue === null) !== (value === null)) {
-    if (namedDetails && value !== null) exclusive(element, false);
+    noteDetails(element._m);
+    if (openDetails.size > 1 && value !== null) exclusive(element, false);
     const pending = toggles.get(element),
       newState = value === null ? 'closed' : 'open';
     if (pending) pending.newState = newState;

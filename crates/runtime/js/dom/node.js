@@ -237,12 +237,21 @@ class Node {
       if (this._nodes || this._elements || this._lists) listInsert(this, kid, kid.i);
     }
     hold(this, child);
-    if (namedDetails && (kid.tag === 'details' || kid.kids.length)) {
-      if (kid.tag === 'details') exclusive(child, true);
-      find(kid, other => {
-        if (other.tag === 'details') exclusive(of(other), true);
-        return false;
-      });
+    if (openDetails.size > 1 && (kid.tag === 'details' || kid.kids.length)) {
+      if (openDetails.size < 16) {
+        for (const other of openDetails)
+          for (let up = other; up; up = up.up)
+            if (up === kid) {
+              exclusive(of(other), true);
+              break;
+            }
+      } else {
+        if (kid.tag === 'details') exclusive(child, true);
+        find(kid, other => {
+          if (other.tag === 'details') exclusive(of(other), true);
+          return false;
+        });
+      }
     }
     if (rec.tag === 'select' || rec.tag === 'optgroup')
       revalidate(rec.tag === 'select' ? this : this.parentElement);
@@ -481,6 +490,7 @@ class Node {
               const id = copy.attrs.get('id');
               if (id) idAdd(id, copy);
               if (namedTags.has(tag) && recNames(copy).length) namedOut++;
+              if (tag === 'details') noteDetails(copy);
             }
             nodes.push(kid, null, copy, null, inferred);
           } else {
