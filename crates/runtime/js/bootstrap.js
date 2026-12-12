@@ -549,7 +549,8 @@
   delete globalThis.__omappBrowser;
   nativeShell = globalThis.__omappNativeShell(call, events.EventEmitter, role !== 'main', electron.nativeImage, each);
   delete globalThis.__omappNativeShell;
-  const nodeVersion = '24.0.0', electronVersion = '40.0.0';
+  // omapp has no OpenSSL. It reports the one of this Node.js release, so packages and Node.js tests know that `crypto` works.
+  const nodeVersion = '24.0.0', electronVersion = '40.0.0', opensslVersion = '3.0.16';
   let exiting = false;
   const finish = code => {
     if (code !== undefined) process.exitCode = code;
@@ -570,7 +571,7 @@
   memoryUsage.rss = () => call('node.process.memory');
   const process = globalThis.process = Object.assign(new events.EventEmitter(), {
     platform: info.platform, arch: info.arch, pid: info.pid, title: info.appName, type: info.node ? undefined : role === 'main' ? 'browser' : 'renderer',
-    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
+    version: 'v' + nodeVersion, versions: Object.freeze({ node: nodeVersion, electron: electronVersion, omapp: info.version, javascriptcore: info.javascriptcore, openssl: opensslVersion, sqlite: info.sqlite, napi: '10', modules: '137' }), release: Object.freeze({ name: 'node' }),
     argv: [info.execPath ?? info.argv[0], ...info.argv.slice(1)], argv0: info.argv[0], execArgv: [], env, execPath: info.execPath, exitCode: undefined,
     cwd: () => call('cwd'),
     dlopen(module, filename) {
@@ -607,7 +608,7 @@
     availableMemory: () => node.os.freemem(),
     getActiveResourcesInfo: () => [],
     features: Object.freeze({ inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: true, tls: true, cached_builtins: true, require_module: true, typescript: false }),
-    config: Object.freeze({ target_defaults: Object.freeze({}), variables: Object.freeze({}) }),
+    config: Object.freeze({ target_defaults: Object.freeze({}), variables: Object.freeze({ node_use_openssl: true, node_shared_openssl: false, openssl_is_fips: false, openssl_version: 0x3000010F }) }),
     allowedNodeEnvironmentFlags: new Set(),
     debugPort: 9229,
     report: Object.freeze({ compact: false, directory: '', filename: '', getReport: () => ({}), reportOnFatalError: false, reportOnSignal: false, reportOnUncaughtException: false, signal: 'SIGUSR2', writeReport: () => '' }),

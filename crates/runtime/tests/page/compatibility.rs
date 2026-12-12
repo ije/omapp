@@ -1545,6 +1545,7 @@ fn node_core_modules() {
         assert.strictEqual(typeof setTimeout(()=>{},0).unref().hasRef,'function');
         assert.strictEqual(await util.promisify(setTimeout)(1,'done'),'done');
         assert.ok(process.memoryUsage().rss>0&&process.cpuUsage().user>=0&&process.versions.node);
+        assert.deepStrictEqual([process.versions.openssl,crypto.constants.OPENSSL_VERSION_NUMBER,process.config.variables.openssl_version,process.config.variables.node_use_openssl],['3.0.16',0x30000100,0x3000010F,true]);
         assert.ok(__omapp.module.isBuiltin('node:readline/promises'));
     "#,
   );
