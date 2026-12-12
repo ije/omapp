@@ -29,6 +29,15 @@ fn emit(event: Json) {
   }
 }
 
+// The X11 window of each app window, which the portal takes as the parent of a dialog.
+static PARENTS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+
+pub(crate) fn parent(id: u64, window: Option<u32>) {
+  let mut parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
+  parents.retain(|(known, _)| *known != id);
+  parents.extend(window.map(|window| (id, window)));
+}
+
 pub(crate) fn observe() {
   let _ = WAKER.set(crate::jsc::Waker::current());
 }
@@ -581,7 +590,18 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
     .as_str()
     .unwrap_or(if open { "Open" } else { "Save" });
   let method = if open { "OpenFile" } else { "SaveFile" };
-  let call = [Value::str(""), Value::str(title), Value::dict(options)];
+  // Wayland needs an exported handle of the surface, which is not made yet.
+  let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
+  let parent = parents
+    .iter()
+    .find(|(id, _)| Some(*id) == args["window"].as_u64())
+    .map(|(_, window)| format!("x11:{window:x}"));
+  drop(parents);
+  let call = [
+    Value::Str(parent.unwrap_or_default()),
+    Value::str(title),
+    Value::dict(options),
+  ];
   bus.call(
     PORTAL,
     DESKTOP,

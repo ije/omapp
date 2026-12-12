@@ -7,7 +7,7 @@ pub(crate) mod devtools;
 mod instance;
 pub mod library;
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "linux")]
 pub mod webview;
 

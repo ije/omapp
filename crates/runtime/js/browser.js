@@ -566,7 +566,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
   });
   if (preload) return { clipboard, shell };
-  const options = args => args.length > 1 ? args[1] : args[0] ?? {};
+  // Linux gives the window to the portal, which keeps the dialog above it.
+  const options = args => args.length > 1 ? process.platform === 'linux' && args[0]?.id ? { ...args[1], window: args[0].id } : args[1] : args[0] ?? {};
   const replies = new Map();
   let nextReply = 0;
   const later = (op, value) => new Promise(resolve => {

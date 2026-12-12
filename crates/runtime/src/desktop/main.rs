@@ -300,6 +300,10 @@ impl Main {
         (ToMain::Window(id, window, control), _) => {
           // A window that closed on its way here must not stay retained.
           if let Some(entry) = self.windows.borrow_mut().get_mut(&id) {
+            #[cfg(target_os = "linux")]
+            if let Ok(RawWindowHandle::Xcb(handle)) = control.raw_window_handle() {
+              crate::native::linux::parent(id, Some(handle.window.get()));
+            }
             entry.native = Some((window, control));
             let mut changed = self.changed.borrow_mut();
             if !changed.contains(&id) {
@@ -566,6 +570,8 @@ impl Main {
       if let Some((_, control)) = removed {
         control.change(WindowChange::Hide);
       }
+      #[cfg(target_os = "linux")]
+      crate::native::linux::parent(id, None);
       self
         .waiting
         .borrow_mut()
