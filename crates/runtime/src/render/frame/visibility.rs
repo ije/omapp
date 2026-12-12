@@ -414,11 +414,13 @@ pub(super) fn update(
       || dom.layout.cull.cascaded
         && (!rewalked || touched.is_some())
         && last.as_ref().is_some_and(|(.., computed)| {
+          // Hidden pseudo-element nodes show with their elements.
           (styles.values.differing(&computed.values).flatten()).all(|id| {
             let (Some(old), Some(new)) = (computed.values.get(id), styles.values.get(id)) else {
               return computed.values.get(id).is_none();
             };
-            if !Rc::ptr_eq(old, new) && (none(old) != none(new) || skips(id, old) != skips(id, new)) {
+            if !Rc::ptr_eq(old, new)
+              && doc.pseudo_index(id) == 0 && (none(old) != none(new) || skips(id, old) != skips(id, new)) {
               styled.push(id);
             }
             true

@@ -675,7 +675,8 @@ impl Styles {
             continue;
           }
           page.bounds.restamp(id);
-          if old.is_some_and(|old| old.differs_in(new, &ANCHORING_PROPS))
+          if doc.pseudo_index(id) == 0
+            && old.is_some_and(|old| old.differs_in(new, &ANCHORING_PROPS))
             && self.unanchored.len() < 4096
           {
             self.unanchored.push(id);
