@@ -141,6 +141,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
       | "button"
       | "td"
       | "th"
+      | "::before"
+      | "::after"
   ) && !style.list_item()
     && match style.display() {
     Some(
@@ -155,7 +157,8 @@ pub(crate) fn fits(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
     // A hidden box paints nothing, so its new colors need no work.
     Some(Display::None) => true,
     Some(Display::TableCell) => style::role(styles, id) == style::CELL,
-    None | Some(Display::Inline) => item(),
+    // An inline `::before` or `::after` with a node is a box in a line.
+    None | Some(Display::Inline) => item() || node.tag.starts_with("::"),
     _ => false,
   } && matches!(style::role(styles, id), 0 | style::CELL)
     && matches!(
@@ -226,7 +229,7 @@ pub(crate) fn recolor(
     || effects::establishes(style).layer
     || record.call.columned
     || style.display().is_none_or(|value| value == Display::Inline)
-      && !(record.call.flex_parent || record.call.grid_parent)
+      && !(record.call.flex_parent || record.call.grid_parent || node.tag.starts_with("::"))
   {
     return None;
   }
@@ -316,7 +319,8 @@ pub(crate) fn recolor(
       let flow = !style
         .display()
         .is_some_and(|value| value.is_flex() || value.is_grid());
-      if own.is_some()
+      // The text of a `::before` or `::after` is its own, in the color of its box.
+      if own.is_some() && !node.tag.starts_with("::")
         || !node.children.iter().all(|&child| {
           let kid = &doc.nodes[child];
           match kid.tag.as_str() {

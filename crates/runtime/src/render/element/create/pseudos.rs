@@ -43,7 +43,9 @@ pub(super) fn pseudo_elements(
     let held = cx.inline_text().or_else(|| cx.edge_text(index));
     let merged = !editable
       && !matches!(node.tag.as_str(), "svg" | "canvas" | "iframe" | "terminal")
-      && held.as_ref().is_some_and(|data| data.pseudos[index]);
+      && held.as_ref().is_some_and(|data| {
+        data.pseudos[index] || data.floats.iter().any(|&(float, _)| float == pseudo_id)
+      });
     if merged {
       continue;
     }
@@ -285,6 +287,10 @@ pub(super) fn generated(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> rend
   };
   match images {
     Some(row) => el.child(row),
+    // Plain text is the text of the box, like a paragraph.
+    None if !words.is_empty() && !collapsed && el.kids().is_empty() => {
+      el.adopt(renderer::text(words, None))
+    }
     None if !words.is_empty() && !collapsed => el.child(SharedString::from(words)),
     None => el,
   }

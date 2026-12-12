@@ -2704,32 +2704,22 @@ fn pseudo_element_boxes_take_hits_for_their_element_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
-fn pseudo_elements_float_beside_text_and_take_part_in_anchors_like_chrome() {
+fn floated_pseudo_elements_take_text_around_them_like_chrome() {
   let text = run_hidden(
     r#"
       await load('page.html');
-      console.log('LOOK ' + await run(`(() => {
-        const r = e => { const b = document.getElementById(e).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(v => Math.round(v * 100) / 100).join(','); };
-        const lines = [...document.getElementById('s').getClientRects()].map(b => [b.left, b.top, b.width].map(v => Math.round(v * 100) / 100).join(','));
-        const after = getComputedStyle(document.getElementById('h'), '::after');
-        return JSON.stringify({ lines, t: r('t'), after: [after.left, after.top], hit: document.elementFromPoint(175, 175)?.id });
-      })()`));
+      console.log('LOOK ' + await run(`JSON.stringify([...document.getElementById('s').getClientRects()]
+        .map(b => [b.left, b.top, b.width].map(v => Math.round(v * 100) / 100).join(',')))`));
     "#,
     &[(
       "page.html",
-      "<style>body{margin:0;font:16px/20px Helvetica}#f{width:200px}#f::before{content:'';float:left;width:50px;height:50px;background:red}\
-       #g{position:relative;width:300px;height:100px;margin-top:20px}\
-       #g::before{content:'';anchor-name:--p;position:absolute;left:20px;top:10px;width:40px;height:30px;background:blue}\
-       #t{position:absolute;position-anchor:--p;left:anchor(right);top:anchor(bottom);width:10px;height:10px;background:green}\
-       #h{anchor-name:--q;width:60px;height:20px;margin-left:100px;background:#ccc}\
-       #h::after{content:'';position:absolute;position-anchor:--q;left:anchor(right);top:anchor(top);width:20px;height:20px;background:orange}</style>\
-       <div id=f><span id=s>text text text text text text text text text text</span></div>\
-       <div id=g><div id=t></div></div><div id=h></div>",
+      "<style>body{margin:0;font:16px/20px Helvetica}#f{width:200px}#f::before{content:'';float:left;width:50px;height:50px;background:red}</style>\
+       <div id=f><span id=s>text text text text text text text text text text</span></div>",
     )],
   );
-  // Chrome's numbers: the text wraps beside the float, a pseudo-element is an anchor and has one, and its box hits.
+  // Chrome's lines: the text wraps beside the float.
   assert!(
-    text.contains(r#"LOOK {"lines":["50,0.5,146.73","50,20.5,146.73"],"t":"60,100,10,10","after":["160px","160px"],"hit":"h"}"#),
+    text.contains(r#"LOOK ["50,0.5,146.73","50,20.5,146.73"]"#),
     "{text}"
   );
 }

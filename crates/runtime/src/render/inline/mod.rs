@@ -1237,6 +1237,19 @@ pub(crate) fn inline_text(
     let pseudo = &styles.generated(id).filter(|_| atomic_allowed)?[index];
     inline_pseudo(doc, styles, id, pseudo)
   });
+  // A floated `::before` or `::after` of the block is a float of its paragraph.
+  let floated = |index: usize| {
+    doc.pseudo(id, index).filter(|&pseudo| {
+      markers
+        && styles.values[pseudo]
+          .get(Prop::FLOAT)
+          .is_some_and(|value| value != "none")
+        && styles.values[pseudo]
+          .position()
+          .is_none_or(|value| !value.is_absolute())
+    })
+  };
+  floats.extend(floated(0).map(|pseudo| (pseudo, 0)));
   // The marker of an inline list item is an atom before its `::before`.
   let marked = atomic_allowed && parent.list_item() && parent.display() == Some(Display::Inline);
   // A run with spliced boxes holds the pseudo-elements and the first line of the box when it starts or ends it.
@@ -2091,6 +2104,7 @@ pub(crate) fn inline_text(
   let leads = ends[0] && runs.iter().any(|run| run.emphasis.is_some());
   let percent = runs.iter().any(|run| run.inset_share != [0.; 2])
     || (boxes.iter()).any(|inline| inline.edges.iter().any(|edge| edge.share != 0.));
+  floats.extend(floated(1).map(|pseudo| (pseudo, text.len() as u32)));
   let inline = InlineText {
     percent,
     mixed,

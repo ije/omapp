@@ -35,6 +35,8 @@ pub(crate) fn recolored(child: &Child, recolor: &renderer::Recolor, tree: &rende
         && fresh.is_some_and(|fresh| **runs == *fresh)
     }
     (None, None) => true,
+    // Text without runs takes the color of its box.
+    (None, Some(text)) => text.text_content().is_some_and(|(_, runs)| runs.is_none()),
     _ => false,
   };
   assert!(

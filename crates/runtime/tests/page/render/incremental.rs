@@ -710,6 +710,40 @@ fn nested_grids_relayout_their_tracks_when_a_text_item_builds_in_place() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn pseudo_elements_take_new_colors_in_place() {
+  let page = r#"<style>
+        body { margin: 0; font: 14px/18px Helvetica; }
+        .row::before { content: ''; display: block; height: 10px; background: rgb(0, 0, 255); }
+        .row::after { content: 'x'; margin-left: 6px; color: rgb(0, 0, 255); }
+        .hot .row::before { background: rgb(255, 0, 0); }
+        .hot .row::after { color: rgb(255, 0, 0); }
+        </style>
+        <div id="list"><div class="row" id="r0"><div>Row</div></div><div class="row" id="r1"><div>Row</div></div></div>"#;
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('rows.html');
+            console.log('BEFORE ' + await pixel(5, 5));
+            await step('hot', () => run("document.body.classList.add('hot')"));
+            console.log('HOT ' + await pixel(5, 5));
+            "#
+    ),
+    &[("rows.html", page)],
+  );
+  // Bitmaps are BGRA.
+  assert!(
+    text.contains("BEFORE 255,0,0") && text.contains("HOT 0,0,255"),
+    "{text}"
+  );
+  // Only debug builds name the boxes they build. The rows stay, and the boxes of their pseudo-elements take
+  // the colors.
+  if cfg!(debug_assertions) {
+    assert_eq!(built(&text, "hot"), Vec::<&str>::new(), "{text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn grid_items_build_in_place_when_only_their_paint_changes() {
   let page = r#"<style>
         body { margin: 0; }

@@ -216,23 +216,59 @@ pub(super) fn detect(
   // Whether the style of each parent changed at most in paint, filled on demand: 1 for yes, 2 for no. Under a parent
   // with a new layout, a box with a new layout builds with it.
   let mut steady: Vec<u8> = Vec::new();
-  let (mut pseudo_same, mut pseudo_made) = (
+  let (mut pseudo_same, mut pseudo_made, mut pseudo_kept) = (
+    rustc_hash::FxHashMap::default(),
     rustc_hash::FxHashMap::default(),
     rustc_hash::FxHashMap::default(),
   );
   for id in nodes {
     // A hidden pseudo-element node gets a new revision with a new style. Elements with equal styles share theirs.
+    // A kept box whose style changed only in colors takes them in place.
+    let (mut rebuilt, mut recolored) = (false, false);
     for &pseudo in (cx.doc.pseudos.get(&id).into_iter().flatten()).filter(|&&pseudo| pseudo != 0) {
       let style = &styles.values[pseudo];
       let own_units = units(&styles.lengths[pseudo]);
       let node = &mut dom.layout.layout_nodes[pseudo];
-      let same = node.as_ref().is_some_and(|old| {
-        old.units == own_units
-          && (Rc::ptr_eq(&old.style, style)
-            || *(pseudo_same.entry((Rc::as_ptr(&old.style), Rc::as_ptr(style))))
-              .or_insert_with(|| *old.style == **style))
-      });
-      if !same {
+      let change = match node.as_ref() {
+        Some(old) if old.units == own_units && Rc::ptr_eq(&old.style, style) => 0,
+        Some(old) if old.units == own_units => *pseudo_same
+          .entry((Rc::as_ptr(&old.style), Rc::as_ptr(style)))
+          .or_insert_with(|| match *old.style == **style {
+            true => 0,
+            false
+              if crate::render::element::create::recolors(&old.style, style, false)
+                && crate::render::element::create::fits(cx.doc, styles, pseudo) =>
+            {
+              1
+            }
+            false => 2,
+          }),
+        _ => 2,
+      };
+      let change = match (change, node.as_ref()) {
+        (1, Some(old))
+          if cx.tree.contains(pseudo)
+            && (cx.view.kept.borrow().get(&pseudo)).is_some_and(|record| {
+              #[cfg(debug_assertions)]
+              if let Some(path) = record.in_place() {
+                cx.view.around.borrow_mut().extend(path.iter());
+              }
+              record.in_place().is_some()
+            }) =>
+        {
+          cx.view
+            .recolors
+            .borrow_mut()
+            .insert(pseudo, old.style.clone());
+          cx.view.repaint.borrow_mut().insert(pseudo);
+          recolored = true;
+          0
+        }
+        (0, _) => 0,
+        _ => 2,
+      };
+      rebuilt |= change == 2;
+      if change == 2 {
         let (revision, flags) = *pseudo_made
           .entry((Rc::as_ptr(style), own_units))
           .or_insert_with(|| {
@@ -292,8 +328,33 @@ pub(super) fn detect(
       (Some(old), Some(new)) => !Rc::ptr_eq(old, new),
       (old, new) => old.is_some() != new.is_some(),
     };
-    let restyled =
-      old.is_none_or(|old| !Rc::ptr_eq(&old.style, style) || repseudoed(old) || old.shape != shape);
+    // Pseudo-elements that only take new colors leave their element as it was.
+    let recolored = recolored
+      && !rebuilt
+      && old.is_some_and(|old| {
+        let ptr = |pair: Option<&Rc<[css::properties::Style; 2]>>| {
+          pair.map_or(std::ptr::null(), Rc::as_ptr)
+        };
+        *pseudo_kept
+          .entry((
+            Rc::as_ptr(&old.style),
+            Rc::as_ptr(style),
+            ptr(old.pseudos.as_ref()),
+            ptr(pseudos),
+          ))
+          .or_insert_with(|| {
+            (Rc::ptr_eq(&old.style, style) || *old.style == **style)
+              && (old.pseudos.iter().zip(pseudos)).all(|(old, new)| {
+                old
+                  .iter()
+                  .zip(new.iter())
+                  .all(|(old, new)| cull::cosmetic(old, new))
+              })
+          })
+      });
+    let restyled = old.is_none_or(|old| {
+      (!Rc::ptr_eq(&old.style, style) || repseudoed(old)) && !recolored || old.shape != shape
+    });
     let own = restyled || old.is_some_and(|old| old.attrs != attrs);
     // Pseudo-elements are boxes of the element, and grid items. The ones that change other than in
     // paint, and `true` when they can change the size of the box.
@@ -651,7 +712,7 @@ pub(super) fn detect(
     } else if let Some(old) = &mut dom.layout.layout_nodes[id] {
       old.seen = revision;
       old.geometry = old.geometry.max(moved);
-      if repainted {
+      if repainted || recolored {
         old.style = style.clone();
         old.pseudos = pseudos.cloned();
       }
