@@ -2680,6 +2680,62 @@ fn clip_paths_clip_hit_tests_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn pseudo_element_boxes_take_hits_for_their_element_like_chrome() {
+  run_hidden(
+    r#"
+      await load('page.html');
+      const hits = await run(`[[350, 50], [50, 50], [250, 170], [205, 125], [295, 215], [180, 260], [50, 260]]
+        .map(([x, y]) => { const hit = document.elementFromPoint(x, y); return hit.id || hit.tagName; }).join()`);
+      // Chrome's hits: a box outside its element, the corners that its clip path cuts, and `pointer-events: none`.
+      if (hits !== 'a,a,b,BODY,BODY,BODY,c') fail(hits);
+    "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0}#a{position:relative;width:100px;height:100px;background:#eee}\
+       #a::before{content:'';position:absolute;left:300px;top:0;width:100px;height:100px;background:red}\
+       #b{width:100px;height:100px;margin-top:20px;background:#ddd}\
+       #b::after{content:'';display:block;width:100px;height:100px;margin-left:200px;background:blue;clip-path:circle(50px at 50px 50px)}\
+       #c{position:relative;width:100px;height:40px;background:#ccc;margin-top:20px}\
+       #c::before{content:'';position:absolute;left:150px;top:0;width:80px;height:40px;background:green;pointer-events:none}</style>\
+       <div id=a></div><div id=b></div><div id=c></div>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn pseudo_elements_float_beside_text_and_take_part_in_anchors_like_chrome() {
+  let text = run_hidden(
+    r#"
+      await load('page.html');
+      console.log('LOOK ' + await run(`(() => {
+        const r = e => { const b = document.getElementById(e).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(v => Math.round(v * 100) / 100).join(','); };
+        const lines = [...document.getElementById('s').getClientRects()].map(b => [b.left, b.top, b.width].map(v => Math.round(v * 100) / 100).join(','));
+        const after = getComputedStyle(document.getElementById('h'), '::after');
+        return JSON.stringify({ lines, t: r('t'), after: [after.left, after.top], hit: document.elementFromPoint(175, 175)?.id });
+      })()`));
+    "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0;font:16px/20px Helvetica}#f{width:200px}#f::before{content:'';float:left;width:50px;height:50px;background:red}\
+       #g{position:relative;width:300px;height:100px;margin-top:20px}\
+       #g::before{content:'';anchor-name:--p;position:absolute;left:20px;top:10px;width:40px;height:30px;background:blue}\
+       #t{position:absolute;position-anchor:--p;left:anchor(right);top:anchor(bottom);width:10px;height:10px;background:green}\
+       #h{anchor-name:--q;width:60px;height:20px;margin-left:100px;background:#ccc}\
+       #h::after{content:'';position:absolute;position-anchor:--q;left:anchor(right);top:anchor(top);width:20px;height:20px;background:orange}</style>\
+       <div id=f><span id=s>text text text text text text text text text text</span></div>\
+       <div id=g><div id=t></div></div><div id=h></div>",
+    )],
+  );
+  // Chrome's numbers: the text wraps beside the float, a pseudo-element is an anchor and has one, and its box hits.
+  assert!(
+    text.contains(r#"LOOK {"lines":["50,0.5,146.73","50,20.5,146.73"],"t":"60,100,10,10","after":["160px","160px"],"hit":"h"}"#),
+    "{text}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn url_clip_paths_clip_hit_tests_like_chrome() {
   run_hidden(
     r#"

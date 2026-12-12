@@ -226,6 +226,7 @@ The runtime owns HTML and CSS behavior. The renderer owns windows and the lower-
 - **Vertical text**: `Style::turn` swaps the axes of a frame and its inner box.
 - **Inline atoms**: an inline-block, image, or control in a line is a child box. The paragraph measures it for line breaks, line height, and baseline.
 - **Floats**: floats are boxes of their block column. The renderer places them as in CSS 2, in a list for the block formatting context. Boxes beside floats skip the layout cache.
+- **`::before` and `::after`**: a drawn pseudo-element gets a hidden node in the DOM arena, with its element as parent. No child list holds it, it has no wrapper, and no DOM API finds it; `Document::pseudos` links it to its element. The style pass (`Styles::sync_pseudos`) makes and frees these nodes after each pass and gives them the pseudo-element styles, shared by elements with the same styles. The normal builder builds their boxes by node id, and the generated content is the content of that box (`create/pseudos.rs`). An inline one with plain text stays runs of the text of its element. Hit tests visit their boxes and give the element.
 - **Columns**: the renderer lays out the flow of a multi-column box as one column. Then it finds the break chances, balances the height, and moves each box into its column.
 
 Some build inputs depend on the containing block, like sticky insets. The runtime marks these boxes with `READS_BLOCK`. If an area that a box read changes, the runtime builds that box again in the same frame.

@@ -139,7 +139,7 @@ pub(super) fn check(
     ..*build
   };
   let start = build.reads.borrow().len();
-  let fresh = renderer::muted!(create(&shadow, id, containing, container, None));
+  let fresh = renderer::muted!(create(&shadow, id, containing, container));
   let depth = build.ancestors.len();
   let set = |reads: &[Read]| {
     let mut set: Vec<_> = reads

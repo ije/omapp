@@ -26,7 +26,6 @@ pub(super) struct Cx<'a> {
   pub(super) position: Position,
   pub(super) containing: [f32; 2],
   pub(super) container: [f32; 2],
-  pub(super) pseudo: Option<usize>,
   pub(super) depth: usize,
   pub(super) multicol: bool,
   pub(super) flow: bool,
@@ -73,16 +72,14 @@ pub(super) struct Cx<'a> {
 /// The boxes and line state that a stage leaves for the stages after it.
 #[derive(Default)]
 pub(super) struct Carry {
-  pub(super) after: Vec<(i32, renderer::Node)>,
+  pub(super) after: Vec<(i32, renderer::Child)>,
   // Inline pseudo-elements of a block that also holds blocks, which join the first and last lines.
-  pub(super) lines: [Option<renderer::Node>; 2],
+  pub(super) lines: [Option<renderer::Child>; 2],
   // The placeholder of an out-of-flow `::after` at its static place, at the end of the last line.
   pub(super) static_anchor: Option<renderer::Node>,
   // In-flow pseudo-elements of a grid or flex box are its first and last items, which the grid places and
   // flex orders among the children.
-  pub(super) items: [Option<(i32, renderer::Node, [f32; 4])>; 2],
-  // Pseudo-elements that are atoms of the element's text, built here and placed with the text below.
-  pub(super) pseudo_atoms: [Option<renderer::Node>; 2],
+  pub(super) items: [Option<(i32, renderer::Child, [f32; 4])>; 2],
   pub(super) pseudo_origin: Option<Rc<std::cell::Cell<renderer::Point<renderer::Pixels>>>>,
   pub(super) strut_due: bool,
   // Each line has the strut: each box of a line of boxes carries one, or the space that it joins.

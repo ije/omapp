@@ -49,16 +49,14 @@ use crate::render::{
 };
 use crate::style::{self};
 use renderer::{Child, Rect, point, px, relative, size};
-use std::{cell::RefCell, ops::ControlFlow, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
-/// Builds the box of `id`, or with `pseudo` only that pseudo-element: a block of a spliced inline box, an atom in
-/// the text around an inline box, or an out-of-flow box beside that text.
+/// Builds the box of `id`.
 pub(super) fn create(
   build: &Build<'_>,
   id: usize,
   containing: [f32; 2],
   container: [f32; 2],
-  pseudo: Option<usize>,
 ) -> Child {
   renderer::count!(Creates);
   let reader = build;
@@ -272,7 +270,13 @@ pub(super) fn create(
       })
   };
   let containing = block_size.unwrap_or(containing);
-  let opacity = parsed.opacity;
+  // The keyed layer of a fading pseudo-element takes its opacity in `pseudos::hooks`.
+  let opacity = match node.parent.filter(|&parent| {
+    info[parent].flags & cull::COMPOSITED_PSEUDO != 0 && doc.pseudo_index(id) != 0
+  }) {
+    Some(_) => 1.,
+    None => parsed.opacity,
+  };
   // Use element opacity at zero. A hidden layer still costs two render passes.
   // A leaf fades each of its paints alone, which is right only when they don't overlap. Paints outside the border
   // box (outer shadows, an outline) can overlap only each other, and paints inside it only each other.
@@ -433,7 +437,10 @@ pub(super) fn create(
   } else {
     (false, false, None, None)
   };
-  let content_image = crate::render::inline::content_image(&node.tag, style);
+  // The 1-based index of a `::before` or `::after` that this box is.
+  let generated = doc.pseudo_index(id);
+  let content_image =
+    crate::render::inline::content_image(&node.tag, style).filter(|_| generated == 0);
   let mut flat = Vec::new();
   let drawable = style::drawable_canvas(node, style);
   let mut pending: Vec<usize> = if skipped || content_image.is_some() {
@@ -527,7 +534,6 @@ pub(super) fn create(
     position,
     containing,
     container,
-    pseudo,
     depth,
     multicol,
     flow,
@@ -1155,6 +1161,7 @@ pub(super) fn create(
       // Like Chrome, an empty inline box with inline margins, padding or borders makes a line, so it
       // takes the line height and its baseline.
       if extras.generated.is_none()
+        && doc.pseudo_index(id) == 0
         && cx.empty_inline()
         && !crate::render::inline::makes_no_line(doc, styles, id)
       {
@@ -2394,7 +2401,7 @@ pub(super) fn create(
   let mut bars = grid_bar.or(bars);
   let decorations = el.kids().len();
   // The marker of an inline list item is an atom in its text.
-  if style.list_item() && display != Display::Inline {
+  if style.list_item() && display != Display::Inline && generated == 0 {
     el = list_marker(&cx, &fr, el);
   }
   let content_box = || fr.content_box(&cx);
@@ -2418,14 +2425,8 @@ pub(super) fn create(
     dom.layout.containers.insert(id, size);
     size
   });
-  if let Some(pseudos) = styles
-    .generated(id)
-    .filter(|_| !skipped && content_image.is_none())
-  {
-    el = match pseudo_elements(&cx, &fr, el, &mut carry, pseudos, own) {
-      ControlFlow::Continue(el) => el,
-      ControlFlow::Break(done) => return done,
-    };
+  if !skipped && content_image.is_none() && doc.pseudos.contains_key(&id) {
+    el = pseudo_elements(&cx, &fr, el, &mut carry, own);
   }
   let preserve = style
     .get(Prop::WHITE_SPACE)
@@ -2527,6 +2528,9 @@ pub(super) fn create(
       &mut cut_parts,
       &mut reach,
     );
+  }
+  if generated != 0 {
+    el = pseudos::generated(&cx, &fr, el);
   }
   if let Some([width, height]) = intrinsic.filter(|size| skipped && size != &[0.; 2]) {
     el = el.child(renderer::node().w(px(width)).h(px(height)).flex_shrink_0());
@@ -2695,6 +2699,9 @@ pub(super) fn create(
     );
     inner = inner.children(content).children(bars.take());
     el = el.children(decorations).child(inner).children(legend);
+  }
+  if generated != 0 {
+    el = pseudos::hooks(&cx, el);
   }
   finish(
     &cx,

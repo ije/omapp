@@ -191,7 +191,19 @@ fn visibility(
       }
     }
   }
+  pseudos(doc, &mut visible);
   visible
+}
+
+// The hidden nodes of pseudo-elements are visible with their elements.
+fn pseudos(doc: &crate::dom::Document, visible: &mut [bool]) {
+  for (&id, slots) in &doc.pseudos {
+    for &pseudo in slots.iter().filter(|&&pseudo| pseudo != 0) {
+      if let Some(shown) = visible.get(id).copied() {
+        visible[pseudo] = shown;
+      }
+    }
+  }
 }
 
 pub(super) fn drop_hidden_images(
@@ -490,6 +502,9 @@ pub(super) fn update(
     );
     for &id in &flips {
       dom.geometry.mirror.show(id, visible[id]);
+    }
+    if !same {
+      pseudos(doc, &mut visible);
     }
   } else {
     renderer::count!(FullVisibility);

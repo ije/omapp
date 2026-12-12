@@ -3,7 +3,6 @@ use super::super::columns::{column_set, columns};
 use super::super::kept::hashed;
 use super::super::margin::{clear_bits, in_flow, inline_fade, run_cuts};
 use super::super::{Build, element};
-use super::create;
 use super::cx::{Carry, Cx, Frame, spread};
 use crate::css;
 use crate::css::properties::{Display, Overflow, Position, Prop};
@@ -68,7 +67,6 @@ pub(super) fn children(
     items,
     lines,
     static_anchor,
-    pseudo_atoms,
     ..
   } = carry;
   let Frame {
@@ -115,8 +113,8 @@ pub(super) fn children(
   )
   .filter(|_| multicol);
   let mut line_strut = false;
-  let open_line = |decoration: renderer::Node, line_strut: &mut bool| {
-    let (first, rest, aligned) = cx.with_strut(decoration.into(), line_justify);
+  let open_line = |decoration: renderer::Child, line_strut: &mut bool| {
+    let (first, rest, aligned) = cx.with_strut(decoration, line_justify);
     *line_strut = aligned;
     let mut next = renderer::node()
       .flex()
@@ -588,9 +586,9 @@ pub(super) fn children(
           last -= 1;
         }
         let key = |at: usize| match cut_pseudos.binary_search_by_key(&at, |part| part.0) {
-          Ok(found) => {
-            crate::render::inline::atom_key(children[at], cut_pseudos[found].1 as u8 + 1)
-          }
+          Ok(found) => doc
+            .pseudo(children[at], cut_pseudos[found].1)
+            .unwrap_or_default(),
           Err(_) => children[at],
         };
         cut_parts.push((
@@ -672,17 +670,9 @@ pub(super) fn children(
           .map(|atom| match atom.pseudo {
             0 => element(build, atom.node, content, container),
             3 => super::marker::inline_marker(build, atom.node),
-            pseudo if atom.node == id => pseudo_atoms[usize::from(pseudo - 1)]
-              .take()
-              .unwrap_or_default()
-              .into(),
-            pseudo => create(
-              build,
-              atom.node,
-              content,
-              container,
-              Some(usize::from(pseudo - 1)),
-            ),
+            pseudo => {
+              super::paragraph::pseudo_box(build, id, atom.node, pseudo, content, container)
+            }
           })
           .collect();
         let atom_slots: Rc<[crate::render::paint::text::AtomSlot]> = data
@@ -780,7 +770,8 @@ pub(super) fn children(
         place!(open, None);
       }
       let part = cut_pseudos[found].1;
-      let decoration = create(build, child, content_box(), container, Some(part));
+      let decoration =
+        super::paragraph::pseudo_box(build, id, child, part as u8 + 1, content_box(), container);
       // The pseudo-element is in its box, which `faded` leaves out.
       let fade = crate::render::effects::opacity(&styles.values[child]);
       let decoration = match fade < 1. {
@@ -1225,12 +1216,12 @@ pub(super) fn children(
     match line.take() {
       Some(open) => line = Some(open.child(anchor)),
       None if all_inline => place!(anchor, None),
-      None => line = Some(open_line(anchor, &mut line_strut)),
+      None => line = Some(open_line(anchor.into(), &mut line_strut)),
     }
   }
   match (line.take(), tail) {
     (Some(open), Some(tail)) => {
-      let (first, rest, _) = cx.with_strut(tail.into(), line_justify);
+      let (first, rest, _) = cx.with_strut(tail, line_justify);
       place!(open.child(first).children(rest), None);
     }
     (open, tail) => {

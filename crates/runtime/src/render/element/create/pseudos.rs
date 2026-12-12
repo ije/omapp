@@ -1,1000 +1,336 @@
-use super::super::Build;
-use super::super::border::{bands, border_canvas, inset_shadows, shade_border};
-use super::super::margin::{clear_bits, float_side, percent_bound, percent_calc};
-use super::super::query::{inset_axes, only_auto_ratio, static_mark};
-use super::cx::{Carry, Cx, Frame, percentage, viewport};
+use super::super::margin::float_side;
+use super::super::query::static_mark;
+use super::super::{Build, element};
+use super::cx::{Carry, Cx, Frame};
 use crate::css;
-use crate::css::properties::{Display, Overflow, Position, Prop, Style};
-use crate::render::layout::size::{aspect_ratio, pseudo_lengths};
-use crate::render::{layout::cull, paint::background::css_background};
+use crate::css::properties::{Display, Position, Prop};
 use crate::style::{self};
-use renderer::{Color, Rect, SharedString, px, relative};
-use std::ops::ControlFlow;
-use std::rc::Rc;
+use renderer::{SharedString, px, relative};
 
-/// Builds `::before` and `::after`, and puts each where it goes: in the box, its lines, its text or its items.
-/// `Break` holds the result of `create` when the box is the pseudo-element itself.
+/// Places the boxes of `::before` and `::after`, which their hidden nodes build like other elements: in the box,
+/// its lines or its items. The text of the box places the ones that are a part of it.
 pub(super) fn pseudo_elements(
   cx: &Cx<'_>,
   fr: &Frame,
   mut el: renderer::Node,
   carry: &mut Carry,
-  pseudos: &[Style; 2],
   own: Option<[f32; 2]>,
-) -> ControlFlow<renderer::Child, renderer::Node> {
+) -> renderer::Node {
   let Cx {
     reader,
+    build,
     id,
     node,
-    style,
-    units,
-    parsed,
     display,
-    containing,
-    pseudo,
+    parsed,
     flow,
     all_inline,
-    rtl,
     flexbox,
     editable,
     ..
   } = *cx;
   let Build {
-    doc,
-    ids,
-    info,
-    pixel_ratio,
-    styles,
-    text,
-    view,
-    ..
+    doc, styles, view, ..
   } = *reader;
-  let Carry {
-    after,
-    lines,
-    static_anchor,
-    items,
-    pseudo_atoms,
-    pseudo_origin,
-    ..
-  } = carry;
-  let padding = fr.padding;
-  let content_box = || fr.content_box(cx);
-  let viewport = || viewport(reader);
-  let made = parsed.made;
-  let ink = parsed.ink.unwrap_or(Color::BLACK);
-  let sides = css::properties::BORDERS.map(|[width, kind, color]| (width, kind, color));
-  let mut units = units;
-  units.container = own.or(units.container);
-  let keyed = info[id].flags & cull::COMPOSITED_PSEUDO != 0;
-  for (index, style_of) in pseudos.iter().enumerate() {
-    if pseudo.is_some_and(|only| only != index) {
-      continue;
-    }
-    let pseudo_only = pseudo.is_some();
-    let pseudo = style_of;
-    let Some(content) = crate::render::inline::drawn(pseudo, style) else {
+  let container = own.unwrap_or(cx.container);
+  let content = fr.content_box(cx);
+  for index in 0..2 {
+    let Some(pseudo_id) = doc.pseudo(id, index) else {
       continue;
     };
+    let pseudo = &styles.values[pseudo_id];
     // The text holds an inline pseudo-element: plain text as runs, a box as an atom.
     let held = cx.inline_text().or_else(|| cx.edge_text(index));
     let merged = !editable
       && !matches!(node.tag.as_str(), "svg" | "canvas" | "iframe" | "terminal")
       && held.as_ref().is_some_and(|data| data.pseudos[index]);
-    let atom = merged
-      && held.is_some_and(|data| {
-        data
-          .atoms
-          .iter()
-          .any(|atom| usize::from(atom.pseudo) == index + 1)
-      });
-    if merged && !atom {
+    if merged {
       continue;
     }
-    let imaged = css::value::image::holds_image(content);
-    let words = match imaged {
-      true => String::new(),
-      false => style::pseudo_content(doc, id, pseudo, content),
-    };
-    let pseudo_units = pseudo_lengths(&units, style, pseudo, text, pixel_ratio);
-    let face = style::font(pseudo);
-    let own = pseudo.display().unwrap_or(Display::Inline);
-    let mut decoration = renderer::node()
-      .flex()
-      .flex_col()
-      .text_size(px(pseudo_units.font.em))
-      .font_family(face.family.clone())
-      .font_weight(face.weight);
-    decoration.style().flex_shrink = if flexbox { 1. } else { 0. };
-    if face.style != renderer::FontStyle::Normal {
-      decoration.text_style().set_font_style(face.style);
-    }
-    if face.synthesis != [true; 3] {
-      decoration.text_style().set_font_synthesis(face.synthesis);
-    }
-    if face.size_adjust.is_some() {
-      decoration
-        .text_style()
-        .set_font_size_adjust(face.size_adjust);
-    }
-    match own {
-      Display::Flex | Display::InlineFlex => {
-        decoration = decoration.flex_row();
-        if pseudo
-          .get(Prop::FLEX_DIRECTION)
-          .is_some_and(|v| v.starts_with("column"))
-        {
-          decoration = decoration.flex_col();
-        }
-      }
-      // The text of a grid pseudo-element is its only item, so a column places it like one cell.
-      Display::Grid | Display::InlineGrid => {
-        for (prop, axis) in [
-          (Prop::JUSTIFY_ITEMS, Prop::ALIGN_ITEMS),
-          (Prop::ALIGN_ITEMS, Prop::JUSTIFY_CONTENT),
-        ] {
-          let place = |value| match value {
-            "center" => Some(renderer::AlignItems::Center),
-            "end" | "flex-end" | "self-end" => Some(renderer::AlignItems::FlexEnd),
-            "start" | "flex-start" | "self-start" => Some(renderer::AlignItems::FlexStart),
-            _ => None,
-          };
-          match (pseudo.get(prop).and_then(place), axis) {
-            (Some(align), Prop::ALIGN_ITEMS) => decoration.style().align_items = Some(align),
-            (Some(align), _) => {
-              decoration.style().justify_content = Some(match align {
-                renderer::AlignItems::Center => renderer::AlignContent::Center,
-                renderer::AlignItems::FlexEnd => renderer::AlignContent::FlexEnd,
-                _ => renderer::AlignContent::FlexStart,
-              })
-            }
-            _ => {}
-          }
-        }
-      }
-      _ => {}
-    }
-    match style::line_height(pseudo, pseudo_units.font.zoom) {
-      style::LineHeight::Fixed(height) => decoration = decoration.line_height(px(height)),
-      style::LineHeight::Scale(scale) => {
-        decoration = decoration.line_height(px(scale * pseudo_units.font.em))
-      }
-      style::LineHeight::Normal => {}
-    }
-    if let Some(ink) = pseudo.get(Prop::COLOR).and_then(css::value::color::color) {
-      decoration = decoration.text_color(css::value::color::rgba(ink));
-    }
+    let own_display = pseudo.display().unwrap_or(Display::Inline);
     let absolute = pseudo.position().is_some_and(Position::is_absolute);
-    // A float goes to its side of the first line. Text doesn't flow around it.
-    let floated = float_side(pseudo).filter(|_| !absolute && !flexbox && !display.is_grid());
+    let floated = float_side(pseudo).is_some() && !absolute && !flexbox && !display.is_grid();
     let own_line = !absolute
-      && floated.is_none()
-      && !own.is_inline()
+      && !floated
+      && !own_display.is_inline()
       && (all_inline || display == Display::Inline);
-    // In a column, layout places the float. In a line, it goes to its side of the first line.
-    let column = !all_inline && display != Display::Inline && !flexbox;
-    decoration.style().collapse = super::super::margin::collapse(
-      pseudo,
-      own,
-      !absolute
-        && floated.is_none()
-        && !flexbox
-        && !display.is_grid()
-        && pseudo
-          .overflow()
-          .into_iter()
-          .flatten()
-          .all(|axis| matches!(axis, Overflow::Visible | Overflow::Clip)),
-    );
-    if !absolute {
-      decoration.style().flow = clear_bits(pseudo)
-        | match floated {
-          Some(true) if column => renderer::Flow::RIGHT,
-          Some(false) if column => renderer::Flow::LEFT,
-          _ => 0,
-        }
-        | if rtl { renderer::Flow::RTL } else { 0 };
-    }
-    let floated = floated.filter(|_| !column);
-    if floated.is_some() {
-      decoration.style().align_self = Some(renderer::AlignItems::FlexStart);
-    }
-    if floated == Some(true) {
-      decoration = decoration
-        .absolute()
-        .top(px(padding[0]))
-        .right(px(padding[1]));
-    }
-    let grid_item = !absolute && display.is_grid() && !cx.build.grid_parent;
-    if absolute || grid_item {
-      decoration = decoration.absolute();
-    }
-    // Percentages of a pseudo-element take the width of its element, the padding box when absolute.
-    let base = content_box()[0]
-      + if absolute {
-        padding[1] + padding[3]
-      } else {
-        0.
-      };
-    let pseudo_padding = pseudo_units
-      .edges(pseudo, css::properties::PADDING, base)
-      .map(|v| v.max(0.));
-    let pseudo_margin = pseudo_units.edges(pseudo, css::properties::MARGIN, base);
-    let pseudo_borders = pseudo_units.borders(pseudo, base);
-    decoration = decoration
-      .pt(px(pseudo_padding[0]))
-      .pr(px(pseudo_padding[1]))
-      .pb(px(pseudo_padding[2]))
-      .pl(px(pseudo_padding[3]))
-      .mt(px(pseudo_margin[0]))
-      .mr(px(pseudo_margin[1]))
-      .mb(px(pseudo_margin[2]))
-      .ml(px(pseudo_margin[3]))
-      .border_t(px(pseudo_borders[0]))
-      .border_r(px(pseudo_borders[1]))
-      .border_b(px(pseudo_borders[2]))
-      .border_l(px(pseudo_borders[3]));
-    for (side, prop) in css::properties::MARGIN.iter().enumerate() {
-      if pseudo.get(*prop) == Some("auto") {
-        decoration = match side {
-          0 => decoration.mt_auto(),
-          1 => decoration.mr_auto(),
-          2 => decoration.mb_auto(),
-          _ => decoration.ml_auto(),
-        };
-      }
-    }
-    if !absolute && !grid_item && !flexbox {
-      super::grid::block_margins(&pseudo_units, pseudo, decoration.style());
-    }
-    let pseudo_extra = if pseudo.get(Prop::BOX_SIZING) == Some("border-box") {
-      [0.; 2]
-    } else {
-      [
-        pseudo_padding[1] + pseudo_padding[3] + pseudo_borders[1] + pseudo_borders[3],
-        pseudo_padding[0] + pseudo_padding[2] + pseudo_borders[0] + pseudo_borders[2],
-      ]
+    let positioned = match pseudo.position() {
+      Some(Position::Absolute) => parsed.made.absolute,
+      Some(Position::Fixed) => parsed.made.fixed,
+      _ => false,
     };
-    let pseudo_radius = crate::render::effects::clip::radii(pseudo, &pseudo_units, || containing);
-    decoration.style().corner_radii = pseudo_radius;
-    let colors = sides.map(|(_, _, color)| {
-      pseudo
-        .get(color)
-        .and_then(css::value::color::paint)
-        .unwrap_or(ink)
-    });
-    let border_image = crate::render::paint::background::border_image(
-      pseudo,
-      pseudo_units,
-      id,
-      index + 1,
-      pseudo_borders,
-      view,
-    );
-    let mut shown = (0..4).filter(|&side| pseudo_borders[side] > 0.);
-    if border_image.is_some() {
-      decoration = decoration.border_color(renderer::Color::TRANSPARENT);
-    } else if let Some(first) = shown.next() {
-      let kinds = sides.map(|(_, kind, _)| pseudo.get(kind).unwrap_or("solid"));
-      // Like the borders of a box: shaded or mixed styles, or mixed colors, draw as their own child.
-      if !matches!(kinds[first], "groove" | "ridge" | "inset" | "outset")
-        && shown.all(|side| (colors[side], kinds[side]) == (colors[first], kinds[first]))
-      {
-        decoration = decoration.border_color(colors[first]);
-        decoration.style().border_style = crate::render::effects::border_style(kinds[first]);
-      } else {
-        decoration = decoration.border_color(renderer::Color::TRANSPARENT);
-        decoration = decoration.child(border_canvas(
-          bands(pseudo_borders, colors, kinds, shade_border),
-          pseudo_borders,
-          pseudo_radius,
-          kinds.map(crate::render::effects::border_style),
-          true,
-          None,
-        ));
-      }
-    }
-    let mut pseudo_shadows = Vec::new();
-    let placed = absolute || pseudo.position() == Some(Position::Relative);
-    // An out-of-flow pseudo-element whose element makes no containing block for it goes to the one of an
-    // ancestor: the viewport (`usize::MAX`), the initial block (0) or a box, with its padding box size.
-    let fixed = pseudo.position() == Some(Position::Fixed);
-    let gives = if fixed { made.fixed } else { made.absolute };
-    // Built alone, an out-of-flow pseudo-element is beside the text that holds its inline box, so it
-    // follows its containing block from there, also when its element gives it.
-    let lifted = pseudo_only && absolute;
-    let escaped = (absolute && id != 0 && (!gives || lifted)).then(|| {
-      let block = match gives {
-        true => Some(id),
-        false => reader.inputs().positioner(if fixed {
-          Position::Fixed
-        } else {
-          Position::Absolute
-        }),
-      };
-      match block {
-        None | Some(0) => (block.unwrap_or(usize::MAX), viewport(), false),
-        Some(block) => {
-          let size = reader
-            .inputs()
-            .block(view.store.borrow().page_state(view.id), block);
-          (block, size.unwrap_or(containing), true)
-        }
-      }
-    });
-    let own_flex = own.is_flex();
-    for (prop, value) in pseudo.iter() {
-      let value: &str = value;
-      let vertical = matches!(
-        prop,
-        Prop::HEIGHT | Prop::MIN_HEIGHT | Prop::MAX_HEIGHT | Prop::TOP | Prop::BOTTOM
-      );
-      let base = escaped.map_or(containing, |(_, size, _)| size)[usize::from(vertical)];
-      // Layout takes percentages from the element, so those of another block resolve here.
-      let length = |extra: f32, own: &mut renderer::Style| -> Option<renderer::Length> {
-        if escaped.is_some() {
-          return pseudo_units
-            .resolve(value, base)
-            .map(|value| px(value + extra).into());
-        }
-        match percentage(value) {
-          Some(percent) if extra == 0. => Some(relative(percent / 100.)),
-          Some(percent) => Some(renderer::Length::Calc(percent / 100., px(extra))),
-          None => match percent_calc(&pseudo_units, value) {
-            Some((fraction, offset)) => Some(renderer::Length::Calc(fraction, px(offset + extra))),
-            None => percent_bound(&pseudo_units, value, extra, own).or_else(|| {
-              pseudo_units
-                .resolve(value, base)
-                .map(|value| px(value + extra).into())
-            }),
-          },
-        }
-      };
-      match prop {
-        Prop::WIDTH
-        | Prop::HEIGHT
-        | Prop::MIN_WIDTH
-        | Prop::MAX_WIDTH
-        | Prop::MIN_HEIGHT
-        | Prop::MAX_HEIGHT => {
-          let Some(length) = length(pseudo_extra[usize::from(vertical)], decoration.style()) else {
-            continue;
-          };
-          decoration = match prop {
-            Prop::WIDTH => decoration.w(length),
-            Prop::HEIGHT => decoration.h(length),
-            Prop::MIN_WIDTH => decoration.min_w(length),
-            Prop::MAX_WIDTH => decoration.max_w(length),
-            Prop::MIN_HEIGHT => decoration.min_h(length),
-            _ => decoration.max_h(length),
-          };
-        }
-        Prop::LEFT | Prop::TOP | Prop::RIGHT | Prop::BOTTOM if placed => {
-          let Some(length) = length(0., decoration.style()) else {
-            continue;
-          };
-          decoration = match prop {
-            Prop::LEFT => decoration.left(length),
-            Prop::TOP => decoration.top(length),
-            Prop::RIGHT => decoration.right(length),
-            _ => decoration.bottom(length),
-          };
-        }
-        Prop::ASPECT_RATIO => {
-          if let Some(ratio) = aspect_ratio(value) {
-            decoration.style().aspect_ratio = Some(ratio);
-            decoration = only_auto_ratio(decoration, pseudo);
-          }
-        }
-        Prop::FLEX_GROW | Prop::FLEX_SHRINK if flexbox => {
-          if let Some(factor) = value
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && *v >= 0.)
-          {
-            if prop == Prop::FLEX_GROW {
-              decoration.style().flex_grow = factor;
-            } else {
-              decoration.style().flex_shrink = factor;
-            }
-          }
-        }
-        Prop::FLEX_BASIS if flexbox => {
-          let axis = usize::from(
-            style
-              .get(Prop::FLEX_DIRECTION)
-              .is_some_and(|v| v.starts_with("column")),
-          );
-          decoration.style().flex_basis = match value
-            .strip_suffix('%')
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-          {
-            Some(percent) => renderer::Length::Calc(percent.max(0.) / 100., px(pseudo_extra[axis])),
-            None => pseudo_units
-              .resolve(value, containing[axis])
-              .map_or(renderer::Length::Auto, |length| {
-                px(length.max(0.) + pseudo_extra[axis]).into()
-              }),
-          };
-        }
-        Prop::ALIGN_SELF | Prop::ALIGN_ITEMS if prop == Prop::ALIGN_SELF && flexbox || own_flex => {
-          let align = match value {
-            "center" => renderer::AlignItems::Center,
-            "flex-start" | "start" | "self-start" => renderer::AlignItems::FlexStart,
-            "flex-end" | "end" | "self-end" => renderer::AlignItems::FlexEnd,
-            "baseline" | "first baseline" => renderer::AlignItems::Baseline,
-            "last baseline" => renderer::AlignItems::LastBaseline,
-            "stretch" | "normal" => renderer::AlignItems::Stretch,
-            _ => continue,
-          };
-          if prop == Prop::ALIGN_SELF {
-            decoration.style().align_self = Some(align);
-          } else {
-            decoration.style().align_items = Some(align);
-          }
-        }
-        Prop::JUSTIFY_CONTENT if own_flex => {
-          decoration.style().justify_content = Some(match value {
-            "center" => renderer::AlignContent::Center,
-            "flex-end" | "end" | "right" => renderer::AlignContent::FlexEnd,
-            "space-between" => renderer::AlignContent::SpaceBetween,
-            "space-around" => renderer::AlignContent::SpaceAround,
-            "space-evenly" => renderer::AlignContent::SpaceEvenly,
-            _ => renderer::AlignContent::FlexStart,
-          });
-        }
-        Prop::TEXT_ALIGN => {
-          decoration = match (value, rtl) {
-            ("center" | "-webkit-center", _) => decoration.text_center(),
-            ("right" | "-webkit-right", _) | ("end", false) | ("start" | "justify", true) => {
-              decoration.text_right()
-            }
-            _ => decoration.text_left(),
-          }
-        }
-        Prop::WHITE_SPACE if matches!(value, "nowrap" | "pre") => {
-          decoration = decoration.whitespace_nowrap().flex_nowrap()
-        }
-        Prop::OVERFLOW_X if pseudo.overflow_x() != Some(Overflow::Visible) => {
-          decoration.style().overflow.x = renderer::Overflow::Hidden;
-        }
-        Prop::OVERFLOW_Y if pseudo.overflow_y() != Some(Overflow::Visible) => {
-          decoration.style().overflow.y = renderer::Overflow::Hidden;
-        }
-        Prop::VISIBILITY if matches!(value, "hidden" | "collapse") => {
-          decoration.style().visibility = renderer::Visibility::Hidden;
-        }
-        Prop::BACKGROUND_COLOR => {
-          if let Some(color) = css::value::color::paint(value) {
-            decoration = decoration.bg(color);
-          }
-        }
-        Prop::OPACITY if !keyed => {
-          decoration = decoration.opacity(crate::render::effects::opacity(pseudo));
-        }
-        Prop::BOX_SHADOW => {
-          decoration.style().box_shadow = css::value::box_shadows(&pseudo_units, value, false);
-          pseudo_shadows = css::value::box_shadows(&pseudo_units, value, true);
-        }
-        _ => {}
-      }
-    }
-    if pseudo.get(Prop::TEXT_OVERFLOW) == Some("ellipsis")
-      && matches!(pseudo.get(Prop::WHITE_SPACE), Some("nowrap" | "pre"))
-      && decoration.style_ref().overflow.x != renderer::Overflow::Visible
-    {
-      decoration.text_style().set_text_overflow(Some("…".into()));
-    }
-    if pseudo
-      .get(Prop::BACKGROUND_IMAGE)
-      .is_some_and(|value| value != "none")
-    {
-      let base = view
-        .store
-        .borrow()
-        .page_state(view.id)
-        .and_then(|state| state.base.clone());
-      decoration = decoration.children(css_background(
-        pseudo,
-        units,
-        id,
-        index + 1,
-        pseudo_radius,
-        // Pseudo-element borders paint below their layers, so the layers keep out of them.
-        [[0.; 4], pseudo_padding, pseudo_borders],
-        view.clone(),
-        base.as_ref(),
-        &view.store.borrow().app.assets,
-        false,
-      ));
-    }
-    if !pseudo_shadows.is_empty() {
-      decoration = decoration.child(inset_shadows(pseudo_shadows, pseudo_radius, pseudo_borders));
-    }
-    decoration = decoration.children(border_image);
-    // Images of the content sit in a line with its text, at their natural size. A gradient has none, so it takes
-    // the size of the box, or 0 on an axis where the box shrinks to fit.
-    let images = imaged.then(|| {
-      let font = text.face(&face);
-      let em = px(pseudo_units.font.em);
-      let [ascent, descent, _] = text.line_metrics(font, em * pixel_ratio).map(f32::from);
-      let line = match own {
-        Display::Inline => (ascent + descent) / pixel_ratio,
-        _ => pseudo_units.font.lh,
-      };
-      let above = f32::from(text.baseline(font, em, px(line), pixel_ratio));
-      let mut row = renderer::node().flex().flex_row().child(
-        renderer::node()
-          .w(px(0.))
-          .h(px(above))
-          .mb(px(line - above))
-          .flex_shrink_0()
-          .baseline(renderer::Baseline::Bottom),
-      );
-      row.style().align_items = Some(renderer::AlignItems::Baseline);
-      let size = decoration.style_ref().size;
-      let fill = [
-        match size.width {
-          renderer::Length::Px(width) => px(f32::from(width) - pseudo_extra[0]).into(),
-          _ if !own.is_inline() && !absolute && floated.is_none() => relative(1.),
-          _ => px(0.).into(),
-        },
-        match size.height {
-          renderer::Length::Px(height) => px(f32::from(height) - pseudo_extra[1]).into(),
-          _ => px(0.).into(),
-        },
-      ];
-      let mut words = String::new();
-      let mut count = 0;
-      // The text after `/` is for assistive tools only.
-      let shown = css::value::tokens::components(content, '/');
-      for part in css::value::tokens::components(shown.first().copied().unwrap_or_default(), ' ') {
-        if !css::value::image::is_image(part) {
-          words.push_str(&style::pseudo_content(doc, id, pseudo, part));
-          continue;
-        }
-        let natural = crate::render::paint::background::natural_size(view, id, part);
-        let [width, height] = match natural {
-          Some(crate::render::paint::background::Natural::Ready(size)) => {
-            size.map(|side| px(side).into())
-          }
-          None => fill,
-          _ => continue,
-        };
-        if !words.is_empty() {
-          row = row.child(SharedString::from(std::mem::take(&mut words)));
-        }
-        let slot = crate::render::paint::background::CONTENT_SLOT + index * 16 + count.min(15);
-        count += 1;
-        let mut image =
-          crate::render::paint::background::image_box(view, pseudo, pseudo_units, id, slot, part)
-            .w(width)
-            .h(height)
-            .baseline(renderer::Baseline::Bottom);
-        // Like Chrome, a gradient in a block one starts at its top, not on the baseline.
-        if natural.is_none() && !own.is_inline() {
-          image.style().align_self = Some(renderer::AlignItems::FlexStart);
-        }
-        row = row.child(image);
-      }
-      if !words.is_empty() {
-        row = row.child(SharedString::from(words));
-      }
-      reader.inputs().naturals();
-      row
-    });
-    // An inside disclosure marker starts the line of a list item, as for a `<summary>`.
-    let images = images.or_else(|| {
-      let kind = pseudo
-        .get(Prop::LIST_STYLE_TYPE)
-        .filter(|kind| kind.starts_with("disclosure-"))
-        .filter(|_| pseudo.list_item() && !words.is_empty())
-        .filter(|_| pseudo.get(Prop::LIST_STYLE_POSITION) == Some("inside"))?;
-      let ink = pseudo
-        .get(Prop::COLOR)
-        .and_then(css::value::color::color)
-        .map_or(0, |(ink, _)| ink);
-      let marker = super::marker::disclosure(
-        reader,
-        text.face(&face),
-        [pseudo_units.font.em, pseudo_units.font.lh],
-        pseudo_units.font.zoom,
-        ink,
-        kind == "disclosure-open",
-        rtl,
-        id,
-      );
-      let mut row = renderer::node().flex().flex_row().child(marker);
-      row.style().align_items = Some(renderer::AlignItems::Baseline);
-      Some(row.child(SharedString::from(words.clone())))
-    });
-    let blank = words.trim_ascii().is_empty() && images.is_none();
-    let collapsed = blank
-      && pseudo.display().is_some_and(|value| !value.is_inline())
-      && pseudo
-        .get(Prop::WHITE_SPACE)
-        .is_none_or(|value| !matches!(value, "pre" | "pre-wrap" | "pre-line" | "break-spaces"));
-    if let Some(row) = images {
-      decoration = decoration.child(row);
-    } else if !words.is_empty() && !collapsed {
-      decoration = decoration.child(SharedString::from(words));
-    }
-    // Vertical alignment in a line. A line aligns text baselines, or the bottom border edge of a box
-    // without one, so a relative offset moves the box and margins make room for it in the line.
-    if !absolute && own.is_inline() && (all_inline || display == Display::Inline || atom) {
-      let align = pseudo.get(Prop::VERTICAL_ALIGN).unwrap_or("baseline");
-      let height = match decoration.style().size.height {
-        renderer::Length::Px(height) => Some(f32::from(height)),
-        _ => None,
-      };
-      let line = units.font;
-      let [ascent, descent, _] = if own == Display::Inline {
-        text
-          .line_metrics(text.face(&face), px(pseudo_units.font.em * pixel_ratio))
-          .map(f32::from)
-      } else {
-        [0.; 3]
-      };
-      let centered = align == "middle" && height.is_none() && own != Display::Inline;
-      decoration.style().align_self = match align {
-        "top" => Some(renderer::AlignItems::FlexStart),
-        "text-top" if height.is_none() => Some(renderer::AlignItems::FlexStart),
-        "bottom" => Some(renderer::AlignItems::FlexEnd),
-        _ => None,
-      };
-      let edge = decoration.style().align_self.is_none()
-        && own != Display::Inline
-        && !centered
-        && (matches!(align, "text-top" | "text-bottom" | "middle") || blank);
-      if centered {
-        decoration.style().baseline = renderer::Baseline::Middle;
-      } else if edge {
-        decoration.style().baseline = renderer::Baseline::None;
-      }
-      let lift = match (align, height) {
-        _ if decoration.style().align_self.is_some() => 0.,
-        _ if centered => line.ex / 2. + (pseudo_margin[2] - pseudo_margin[0]) / 2.,
-        ("middle", _) if own == Display::Inline => {
-          line.ex / 2. - (ascent - descent) / pixel_ratio / 2.
-        }
-        _ if !edge => 0.,
-        ("text-top" | "text-bottom", _) => {
-          let [above, below, _] = text
-            .line_metrics(text.face(&parsed.face), px(line.em * pixel_ratio))
-            .map(|value| f32::from(value) / pixel_ratio);
-          match height {
-            Some(height) if align == "text-top" => above - pseudo_margin[0] - height,
-            _ => pseudo_margin[2] - below,
-          }
-        }
-        ("middle", Some(height)) => line.ex / 2. - height / 2.,
-        _ => pseudo_margin[2],
-      };
-      let raise = match align {
-        "super" => line.em / 3. + 1. / pixel_ratio + lift,
-        "sub" => -line.em / 5. - 1. / pixel_ratio + lift,
-        "baseline" | "middle" | "top" | "bottom" | "text-top" | "text-bottom" => lift,
-        value => {
-          pseudo_units
-            .resolve(value, pseudo_units.font.lh)
-            .unwrap_or(0.)
-            + lift
-        }
-      };
-      // Like browsers, an inline box paints its content area, and its leading, padding and borders
-      // hang outside its line.
-      let [top, bottom] = if own == Display::Inline {
-        let leading = pseudo_units.font.lh * pixel_ratio - ascent - descent;
-        let above = (leading / 2.).floor();
-        decoration = decoration.line_height(px((ascent + descent) / pixel_ratio));
-        [
-          above / pixel_ratio - pseudo_padding[0] - pseudo_borders[0],
-          (leading - above) / pixel_ratio - pseudo_padding[2] - pseudo_borders[2],
-        ]
-      } else {
-        [pseudo_margin[0], pseudo_margin[2]]
-      };
-      if raise != 0. || own == Display::Inline {
-        decoration = decoration.mt(px(top + raise)).mb(px(bottom - raise));
-      }
-      if raise != 0. && !placed {
-        decoration = decoration.relative().top(px(-raise));
-      }
-    }
-    if let Some(value) = [Prop::FILTER, Prop::WEBKIT_FILTER]
-      .into_iter()
-      .find_map(|prop| pseudo.get(prop))
-      .filter(|value| *value != "none")
-    {
-      for effect in
-        crate::render::effects::filter::filters(value, &pseudo_units, doc, Some(styles), ids)
-      {
-        decoration = decoration.hooks(crate::render::paint::Effected {
-          effect,
-          backdrop: None,
-        });
-      }
-    }
-    let pseudo_ink = pseudo
-      .get(Prop::COLOR)
-      .and_then(css::value::color::paint)
-      .unwrap_or(ink);
-    let dark = || {
-      pseudo.get(Prop::COLOR_SCHEME).is_some_and(|value| {
-        value.contains("dark") && (!value.contains("light") || reader.inputs().theme() != 0)
-      })
+    let containing = match positioned {
+      true => [
+        content[0] + fr.padding[1] + fr.padding[3],
+        content[1] + fr.padding[0] + fr.padding[2],
+      ],
+      false => content,
     };
-    decoration = super::outline::outline_of(
-      (pseudo, pseudo_units, base, pseudo_ink),
-      pseudo_borders,
-      pseudo_radius,
-      dark,
-      decoration,
-    );
-    let effects = [
-      Prop::MASK_IMAGE,
-      Prop::WEBKIT_MASK_IMAGE,
-      Prop::CLIP_PATH,
-      Prop::WEBKIT_CLIP_PATH,
-    ];
-    if effects
-      .iter()
-      .any(|&prop| pseudo.get(prop).is_some_and(|value| value != "none"))
-    {
-      decoration = decoration.hooks(crate::render::paint::Masked {
-        view: view.clone(),
-        key: (id, index as u8 + 1),
-        style: Rc::new(pseudo.clone()),
-        units: pseudo_units,
-        ids: ids.clone(),
-        reads_page: effects.iter().any(|&prop| {
-          pseudo
-            .get(prop)
-            .is_some_and(|value| value.contains("url(#"))
-        }),
-        filtered: [Prop::FILTER, Prop::WEBKIT_FILTER]
-          .into_iter()
-          .any(|prop| pseudo.get(prop).is_some_and(|value| value != "none")),
-      });
+    if !matches!(
+      own_display,
+      Display::Inline | Display::None | Display::Contents
+    ) {
+      carry
+        .pseudo_origin
+        .get_or_insert_with(|| view.pseudo_origin(id));
     }
-    if let Some(value) = pseudo
-      .get(Prop::MIX_BLEND_MODE)
-      .filter(|value| *value != "normal")
-    {
-      decoration = decoration.hooks(crate::render::paint::Effected {
-        effect: renderer::PaintEffect {
-          blend_mode: crate::render::effects::filter::blend_mode(value),
-          ..Default::default()
-        },
-        backdrop: None,
-      });
-    }
-    // An opacity animation keeps one keyed layer, so its frames only patch the layer's opacity.
-    if keyed {
-      decoration = decoration.hooks(crate::render::paint::Effected {
-        effect: renderer::PaintEffect {
-          opacity: crate::render::effects::opacity(pseudo),
-          key: Some(crate::render::effects::pseudo_key(id, index as u8 + 1)),
-          ..Default::default()
-        },
-        backdrop: None,
-      });
-    }
-    let decoration = match [Prop::BACKDROP_FILTER, Prop::WEBKIT_BACKDROP_FILTER]
-      .into_iter()
-      .find_map(|prop| pseudo.get(prop))
-      .filter(|_| {
-        pseudo
-          .get(Prop::VISIBILITY)
-          .is_none_or(|value| value == "visible")
-      })
-      .and_then(|value| crate::render::effects::filter::backdrop(value, &pseudo_units))
-    {
-      Some((blur, color_matrix)) => decoration.hooks(crate::render::paint::Effected {
-        effect: renderer::PaintEffect {
-          backdrop: Some(renderer::Backdrop {
-            bounds: Rect::default(),
-            corner_radii: Default::default(),
-            blur,
-            color_matrix,
-          }),
-          ..Default::default()
-        },
-        backdrop: Some(pseudo_radius),
-      }),
-      None => decoration,
-    };
-    let decoration = if crate::render::effects::TRANSFORM_PROPS
-      .iter()
-      .any(|&prop| pseudo.get(prop).is_some_and(|value| value != "none"))
-    {
-      decoration.hooks(crate::render::paint::Transformed {
-        style: Rc::new(pseudo.clone()),
-        units: pseudo_units,
-        matrix: Default::default(),
-        local: Default::default(),
-      })
-    } else {
-      decoration
-    };
-    let mut contained = None;
-    let mut decoration = match escaped {
-      Some((container, size, sized)) => {
-        let inset = [Prop::TOP, Prop::RIGHT, Prop::BOTTOM, Prop::LEFT].map(|prop| {
-          let axis = usize::from(matches!(prop, Prop::TOP | Prop::BOTTOM));
-          pseudo
-            .get(prop)
-            .and_then(|v| pseudo_units.resolve(v, size[axis]))
-        });
-        // Both insets of an axis stretch an auto size across the containing block.
-        let mut decoration = decoration;
-        for (axis, [start, end]) in [(0, [3, 1]), (1, [0, 2])] {
-          let prop = if axis == 0 { Prop::WIDTH } else { Prop::HEIGHT };
-          if let (Some(first), Some(last)) = (inset[start], inset[end])
-            && pseudo.get(prop).is_none_or(|value| value == "auto")
-          {
-            let length =
-              px((size[axis] - first - last - pseudo_margin[start] - pseudo_margin[end]).max(0.));
-            decoration = if axis == 0 {
-              decoration.w(length)
-            } else {
-              decoration.h(length)
-            };
-          }
-        }
-        decoration.style().escape = if fixed {
-          renderer::Escape::FIXED
-        } else {
-          renderer::Escape::ABSOLUTE
-        };
-        decoration.style().placed = inset_axes(pseudo);
-        contained = Some(crate::render::paint::PseudoBlock {
-          view: view.clone(),
-          unplaced: [1, 2].map(|axis| inset_axes(pseudo) & axis == 0),
-          place: Some(crate::render::paint::Contained {
-            key: crate::render::effects::pseudo_key(id, index as u8 + 1) as usize,
-            container,
-            viewport: units.viewport,
-            sized: sized.then_some(size),
-            inset,
-            margin: pseudo_margin,
-            auto: css::properties::MARGIN.map(|prop| pseudo.get(prop) == Some("auto")),
-            rtl: reader.inputs().rtl(
-              id,
-              if container == usize::MAX {
-                0
-              } else {
-                container
-              },
-            ),
-          }),
-          offset: Default::default(),
-        });
-        decoration
-      }
-      None => decoration,
-    };
+    let child = element(build, pseudo_id, containing, container);
     // Like an out-of-flow child, an `::after` at its static place in the last line follows a placeholder there.
-    if index == 1 && crate::render::inline::static_after(styles, id) {
-      let key = crate::render::inline::atom_key(id, 2);
-      if flow
-        && !flexbox
-        && !display.is_grid()
-        && !node.children.is_empty()
-        && cx.inline_text().is_none()
-      {
-        let mut placeholder = static_mark(key, false).flex_shrink_0();
-        placeholder.style().align_self = Some(renderer::AlignItems::FlexStart);
-        *static_anchor = Some(placeholder);
-      }
-      decoration.style().follow = Some(renderer::Follow {
-        mark: key as u64,
-        axes: 3 & !inset_axes(pseudo),
-        below: false,
-        rtl,
-      });
-    }
-    if cx.build.grid_parent {
-      decoration = super::grid::grid_item(pseudo, rtl, decoration, 0, None);
-      if !absolute {
-        super::grid::area_edges(&pseudo_units, pseudo, decoration.style(), [0.; 4], true);
-      }
-    }
-    let order = pseudo
-      .get(Prop::Z_INDEX)
-      .and_then(|value| value.parse::<i32>().ok())
-      .unwrap_or(0);
-    // Like positioned elements, positioned pseudo-elements with `z-index: auto` or 0 paint after the in-flow
-    // boxes of their stacking context.
-    let decoration = if pseudo
-      .position()
-      .is_some_and(|value| value != Position::Static)
-      || order != 0 && (grid_item || cx.build.grid_parent && !absolute)
+    if index == 1
+      && crate::render::inline::static_after(styles, id)
+      && flow
+      && !flexbox
+      && !display.is_grid()
+      && !node.children.is_empty()
+      && cx.inline_text().is_none()
     {
-      decoration.z_index(order)
-    } else {
-      decoration
-    };
-    // Only boxes that `getComputedStyle()` reads keep their place.
-    let decoration = if matches!(own, Display::Inline | Display::None | Display::Contents) {
-      decoration
-    } else {
-      decoration.hooks(crate::render::paint::PseudoBox {
-        view: view.clone(),
-        element: id,
-        origin: pseudo_origin.get_or_insert_default().clone(),
-        shift: contained.as_ref().map(|contained| contained.offset.clone()),
-        mirrored: lifted,
-        key: crate::render::inline::atom_key(id, index as u8 + 1),
-      })
-    };
-    // Outside `PseudoBox`, which reads its move.
-    let decoration = match contained {
-      Some(contained) => decoration.hooks(contained),
-      None => decoration,
-    };
-    // An atom in the text of a block around an inline box gets its place from that text.
-    if lifted || pseudo_only && own.is_inline() {
-      return ControlFlow::Break(decoration.into());
-    }
-    // The part of a spliced box gives the box its bounds.
-    if pseudo_only {
-      return ControlFlow::Break(
-        decoration
-          .hooks(crate::render::paint::PseudoPart {
-            view: view.clone(),
-            node: id,
-            key: crate::render::inline::atom_key(id, index as u8 + 1),
-          })
-          .into(),
-      );
+      let mut placeholder = static_mark(pseudo_id, false).flex_shrink_0();
+      placeholder.style().align_self = Some(renderer::AlignItems::FlexStart);
+      carry.static_anchor = Some(placeholder);
     }
     // A block pseudo-element in a line of text takes a line of its own.
-    let decoration = if own_line {
-      renderer::node()
+    let child: renderer::Child = match own_line {
+      true => renderer::node()
         .w_full()
         .flex()
         .flex_col()
-        .child(decoration)
-    } else {
-      decoration
+        .child(child)
+        .into(),
+      false => child,
     };
+    let grid_item = !absolute && display.is_grid() && !build.grid_parent;
     // Children with an `order` are sorted, so an ordered pseudo-element only moves to the far end.
-    let flex_order = pseudo
+    let order = pseudo
       .get(Prop::ORDER)
-      .filter(|_| flexbox || cx.build.grid_parent)
+      .filter(|_| flexbox || build.grid_parent)
       .and_then(|value| value.parse::<i32>().ok())
       .unwrap_or(0);
-    let flex_order = if floated == Some(false) {
-      i32::MIN
-    } else {
-      flex_order
-    };
-    if atom && !absolute {
-      pseudo_atoms[index] = Some(decoration);
-    } else if grid_item || (flexbox || cx.build.grid_parent) && !absolute {
-      items[index] = Some((flex_order, decoration, pseudo_margin));
+    // A float in a line comes before the line.
+    let column = !all_inline && display != Display::Inline && !flexbox;
+    let order = if floated && !column { i32::MIN } else { order };
+    if grid_item || (flexbox || build.grid_parent) && !absolute {
+      let base = content[0];
+      let margin = styles.lengths[pseudo_id].edges(pseudo, css::properties::MARGIN, base);
+      carry.items[index] = Some((order, child, margin));
     } else if flow
       && !all_inline
       && display != Display::Inline
       && !absolute
-      && own.is_inline()
-      && float_side(pseudo).is_none()
+      && own_display.is_inline()
+      && !floated
       && !node.children.is_empty()
       && !editable
       && !matches!(node.tag.as_str(), "svg" | "canvas" | "iframe" | "terminal")
       && cx.inline_text().is_none()
     {
-      lines[index] = Some(decoration);
-    } else if index == 0 && flex_order <= 0 || index == 1 && flex_order < 0 {
+      carry.lines[index] = Some(child);
+    } else if index == 0 && order <= 0 || index == 1 && order < 0 {
       if std::mem::take(&mut carry.strut_due) {
         el = el.child(cx.strut());
       }
-      el = el.child(decoration);
+      el = el.child(child);
     } else {
-      after.push((flex_order, decoration));
+      carry.after.push((order, child));
     }
   }
-  ControlFlow::Continue(el)
+  el
+}
+
+/// The generated content of the box of a `::before` or `::after`: its text, its images, or an inside disclosure
+/// marker and its text.
+pub(super) fn generated(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node) -> renderer::Node {
+  let Cx {
+    reader,
+    id,
+    node,
+    style: pseudo,
+    units,
+    parsed,
+    display: own,
+    rtl,
+    ..
+  } = *cx;
+  let Build {
+    doc,
+    text,
+    pixel_ratio,
+    view,
+    ..
+  } = *reader;
+  let element = node.parent.unwrap_or_default();
+  let content = pseudo.get(Prop::CONTENT).unwrap_or_default();
+  let imaged = css::value::image::holds_image(content);
+  let words = match imaged {
+    true => String::new(),
+    false => style::pseudo_content(doc, element, pseudo, content),
+  };
+  let face = &parsed.face;
+  let absolute = pseudo.position().is_some_and(Position::is_absolute);
+  let floated = float_side(pseudo).is_some();
+  // Images of the content sit in a line with its text, at their natural size. A gradient has none, so it takes
+  // the size of the box, or 0 on an axis where the box shrinks to fit.
+  let images = imaged.then(|| {
+    let font = text.face(face);
+    let em = px(units.font.em);
+    let [ascent, descent, _] = text.line_metrics(font, em * pixel_ratio).map(f32::from);
+    let line = match own {
+      Display::Inline => (ascent + descent) / pixel_ratio,
+      _ => units.font.lh,
+    };
+    let above = f32::from(text.baseline(font, em, px(line), pixel_ratio));
+    let mut row = renderer::node().flex().flex_row().child(
+      renderer::node()
+        .w(px(0.))
+        .h(px(above))
+        .mb(px(line - above))
+        .flex_shrink_0()
+        .baseline(renderer::Baseline::Bottom),
+    );
+    row.style().align_items = Some(renderer::AlignItems::Baseline);
+    let size = el.style_ref().size;
+    let fill = [
+      match size.width {
+        renderer::Length::Px(width) => px(f32::from(width) - fr.extra[0]).into(),
+        _ if !own.is_inline() && !absolute && !floated => relative(1.),
+        _ => px(0.).into(),
+      },
+      match size.height {
+        renderer::Length::Px(height) => px(f32::from(height) - fr.extra[1]).into(),
+        _ => px(0.).into(),
+      },
+    ];
+    let mut words = String::new();
+    let mut count = 0;
+    // The text after `/` is for assistive tools only.
+    let shown = css::value::tokens::components(content, '/');
+    for part in css::value::tokens::components(shown.first().copied().unwrap_or_default(), ' ') {
+      if !css::value::image::is_image(part) {
+        words.push_str(&style::pseudo_content(doc, element, pseudo, part));
+        continue;
+      }
+      let natural = crate::render::paint::background::natural_size(view, id, part);
+      let [width, height] = match natural {
+        Some(crate::render::paint::background::Natural::Ready(size)) => {
+          size.map(|side| px(side).into())
+        }
+        None => fill,
+        _ => continue,
+      };
+      if !words.is_empty() {
+        row = row.child(SharedString::from(std::mem::take(&mut words)));
+      }
+      let slot = crate::render::paint::background::CONTENT_SLOT + 48 + count.min(15);
+      count += 1;
+      let mut image =
+        crate::render::paint::background::image_box(view, pseudo, units, id, slot, part)
+          .w(width)
+          .h(height)
+          .baseline(renderer::Baseline::Bottom);
+      // Like Chrome, a gradient in a block one starts at its top, not on the baseline.
+      if natural.is_none() && !own.is_inline() {
+        image.style().align_self = Some(renderer::AlignItems::FlexStart);
+      }
+      row = row.child(image);
+    }
+    if !words.is_empty() {
+      row = row.child(SharedString::from(words));
+    }
+    reader.inputs().naturals();
+    row
+  });
+  // An inside disclosure marker starts the line of a list item, as for a `<summary>`.
+  let images = images.or_else(|| {
+    let kind = pseudo
+      .get(Prop::LIST_STYLE_TYPE)
+      .filter(|kind| kind.starts_with("disclosure-"))
+      .filter(|_| pseudo.list_item() && !words.is_empty())
+      .filter(|_| pseudo.get(Prop::LIST_STYLE_POSITION) == Some("inside"))?;
+    let ink = pseudo
+      .get(Prop::COLOR)
+      .and_then(css::value::color::color)
+      .map_or(0, |(ink, _)| ink);
+    let marker = super::marker::disclosure(
+      reader,
+      text.face(face),
+      [units.font.em, units.font.lh],
+      units.font.zoom,
+      ink,
+      kind == "disclosure-open",
+      rtl,
+      id,
+    );
+    let mut row = renderer::node().flex().flex_row().child(marker);
+    row.style().align_items = Some(renderer::AlignItems::Baseline);
+    Some(row.child(SharedString::from(words.clone())))
+  });
+  let blank = words.trim_ascii().is_empty() && images.is_none();
+  let collapsed = blank
+    && !own.is_inline()
+    && pseudo
+      .get(Prop::WHITE_SPACE)
+      .is_none_or(|value| !matches!(value, "pre" | "pre-wrap" | "pre-line" | "break-spaces"));
+  if matches!(pseudo.get(Prop::WHITE_SPACE), Some("nowrap" | "pre")) {
+    el = el.whitespace_nowrap().flex_nowrap();
+    if pseudo.get(Prop::TEXT_OVERFLOW) == Some("ellipsis")
+      && el.style_ref().overflow.x != renderer::Overflow::Visible
+    {
+      el.text_style().set_text_overflow(Some("…".into()));
+    }
+  }
+  el = match (pseudo.get(Prop::TEXT_ALIGN), rtl) {
+    (Some("center" | "-webkit-center"), _) => el.text_center(),
+    (Some("right" | "-webkit-right") | Some("end"), false)
+    | (Some("start" | "justify") | None, true) => el.text_right(),
+    _ => el,
+  };
+  match images {
+    Some(row) => el.child(row),
+    None if !words.is_empty() && !collapsed => el.child(SharedString::from(words)),
+    None => el,
+  }
+}
+
+/// The hooks of the box of a `::before` or `::after`: its place for `getComputedStyle()`, and the keyed layer of an
+/// opacity animation.
+pub(super) fn hooks(cx: &Cx<'_>, mut el: renderer::Node) -> renderer::Node {
+  let Cx {
+    reader,
+    id,
+    node,
+    style,
+    display,
+    ..
+  } = *cx;
+  let Build {
+    doc,
+    styles,
+    view,
+    info,
+    ..
+  } = *reader;
+  let element = node.parent.unwrap_or_default();
+  let pseudo = doc.pseudo_index(id);
+  // An opacity animation keeps one keyed layer, so its frames only patch the layer's opacity.
+  if info[element].flags & crate::render::layout::cull::COMPOSITED_PSEUDO != 0 {
+    el = el.hooks(crate::render::paint::Effected {
+      effect: renderer::PaintEffect {
+        opacity: crate::render::effects::opacity(style),
+        key: Some(crate::render::effects::pseudo_key(element, pseudo)),
+        ..Default::default()
+      },
+      backdrop: None,
+    });
+  }
+  // Only boxes that `getComputedStyle()` reads keep their place.
+  if matches!(display, Display::Inline | Display::None | Display::Contents) {
+    return el;
+  }
+  el.hooks(crate::render::paint::PseudoBox {
+    view: view.clone(),
+    element,
+    origin: view.pseudo_origin(element),
+    shift: None,
+    mirrored: !crate::render::inline::own_box(doc, styles, element),
+    key: crate::render::inline::atom_key(element, pseudo),
+  })
 }

@@ -216,41 +216,61 @@ pub(super) fn detect(
   // Whether the style of each parent changed at most in paint, filled on demand: 1 for yes, 2 for no. Under a parent
   // with a new layout, a box with a new layout builds with it.
   let mut steady: Vec<u8> = Vec::new();
+  let (mut pseudo_same, mut pseudo_made) = (
+    rustc_hash::FxHashMap::default(),
+    rustc_hash::FxHashMap::default(),
+  );
   for id in nodes {
-    // A hidden pseudo-element node gets a new revision with a new style.
+    // A hidden pseudo-element node gets a new revision with a new style. Elements with equal styles share theirs.
     for &pseudo in (cx.doc.pseudos.get(&id).into_iter().flatten()).filter(|&&pseudo| pseudo != 0) {
       let style = &styles.values[pseudo];
-      let flags = own_flags(&cx.doc.nodes[pseudo].tag, style, pseudo);
+      let own_units = units(&styles.lengths[pseudo]);
       let node = &mut dom.layout.layout_nodes[pseudo];
-      if node
-        .as_ref()
-        .is_none_or(|old| !Rc::ptr_eq(&old.style, style))
-      {
-        let revision = LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        *node = Some(Box::new(crate::render::layout::LayoutNode {
-          shape: 0,
-          attrs: 0,
-          seen: 0,
-          style: style.clone(),
-          pseudos: None,
-          units: units(&styles.lengths[pseudo]),
-          list: 0,
-          kids: 0,
-          out: 0,
-          revision,
-          geometry: revision,
-          shell: revision,
-          flags,
-          marks: 0,
-          hid: None,
-        }));
+      let same = node.as_ref().is_some_and(|old| {
+        old.units == own_units
+          && (Rc::ptr_eq(&old.style, style)
+            || *(pseudo_same.entry((Rc::as_ptr(&old.style), Rc::as_ptr(style))))
+              .or_insert_with(|| *old.style == **style))
+      });
+      if !same {
+        let (revision, flags) = *pseudo_made
+          .entry((Rc::as_ptr(style), own_units))
+          .or_insert_with(|| {
+            (
+              LAYOUT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+              own_flags(&cx.doc.nodes[pseudo].tag, style, pseudo) | pseudo_reads(style),
+            )
+          });
+        match node {
+          Some(old) => (old.revision, old.flags, old.units) = (revision, flags, own_units),
+          None => {
+            *node = Some(Box::new(crate::render::layout::LayoutNode {
+              shape: 0,
+              attrs: 0,
+              seen: 0,
+              style: style.clone(),
+              pseudos: None,
+              units: own_units,
+              list: 0,
+              kids: 0,
+              out: 0,
+              revision,
+              geometry: revision,
+              shell: revision,
+              flags,
+              marks: 0,
+              hid: None,
+            }))
+          }
+        }
       }
-      let revision = node.as_ref().map_or(0, |node| node.revision);
+      let Some(node) = node else { continue };
+      node.style = style.clone();
       info[pseudo] = cull::Info {
-        revision,
-        subtree: revision,
-        shell: revision,
-        flags,
+        revision: node.revision,
+        subtree: node.revision,
+        shell: node.revision,
+        flags: node.flags,
       };
     }
     let node = &cx.doc.nodes[id];
@@ -324,29 +344,9 @@ pub(super) fn detect(
         // Pseudo-elements with counters or quotes, heights, percent edges or viewport units.
         let generated = pseudos.map_or(0, |pair| {
           *(pseudo_marks.entry(Rc::as_ptr(pair))).or_insert_with(|| {
-            pair.iter().fold(0, |marks, pseudo| {
-              [
-                (
-                  (pseudo.get(Prop::CONTENT))
-                    .is_some_and(|value| value.contains("counter") || value.contains("quote")),
-                  cull::READS_LAST_FRAME,
-                ),
-                (cull::reads_height(pseudo), cull::READS_HEIGHT),
-                (
-                  cull::reads_block(pseudo)
-                    || (css::properties::PADDING.iter())
-                      .chain(&[Prop::MARGIN_LEFT, Prop::MARGIN_RIGHT])
-                      .any(|&prop| pseudo.get(prop).is_some_and(|value| value.contains('%'))),
-                  cull::READS_BLOCK,
-                ),
-                (cull::viewed(pseudo), cull::READS_VIEWPORT),
-              ]
-              .into_iter()
-              .fold(
-                marks,
-                |marks, (on, bit)| if on { marks | bit } else { marks },
-              )
-            })
+            pair
+              .iter()
+              .fold(0, |marks, pseudo| marks | pseudo_reads(pseudo))
           })
         });
         // A turned box takes its room from the height of its containing block or of the viewport, and percent widths
@@ -707,6 +707,28 @@ pub(super) fn detect(
   (changed, sources, framed)
 }
 
+// What a pseudo-element reads around it: counters or quotes, heights, percent edges or viewport units.
+fn pseudo_reads(pseudo: &css::properties::Style) -> u32 {
+  [
+    (
+      (pseudo.get(Prop::CONTENT))
+        .is_some_and(|value| value.contains("counter") || value.contains("quote")),
+      cull::READS_LAST_FRAME,
+    ),
+    (cull::reads_height(pseudo), cull::READS_HEIGHT),
+    (
+      cull::reads_block(pseudo)
+        || (css::properties::PADDING.iter())
+          .chain(&[Prop::MARGIN_LEFT, Prop::MARGIN_RIGHT])
+          .any(|&prop| pseudo.get(prop).is_some_and(|value| value.contains('%'))),
+      cull::READS_BLOCK,
+    ),
+    (cull::viewed(pseudo), cull::READS_VIEWPORT),
+  ]
+  .into_iter()
+  .fold(0, |marks, (on, bit)| if on { marks | bit } else { marks })
+}
+
 // Animated boxes take their flags and build in place where they can, and painted values go into `styles` until
 // the end of the frame. It gives the number of restored values that move boxes.
 pub(super) fn animate(
@@ -725,6 +747,23 @@ pub(super) fn animate(
   for &id in cx.pseudo_layers {
     info[id].flags |= cull::COMPOSITED_PSEUDO;
     fresh.iter_mut().for_each(|fresh| fresh.push(id));
+  }
+  // The hidden nodes of animated pseudo-elements take the values of the frame, and build with them.
+  for &(id, _) in cx.restore_pseudos {
+    let Some(pair) = styles.generated(id).cloned() else {
+      continue;
+    };
+    for (index, style) in pair.iter().enumerate() {
+      if let Some(pseudo) = cx.doc.pseudo(id, index) {
+        let values = &mut Rc::make_mut(styles).values;
+        restore.push((
+          pseudo,
+          std::mem::replace(&mut values[pseudo], Rc::new(style.clone())),
+        ));
+        info[pseudo].flags |= cull::ANIMATED;
+        fresh.iter_mut().for_each(|fresh| fresh.push(pseudo));
+      }
+    }
   }
   // Walk parents go from a shadow tree to its host, and from a slotted node to its slot.
   let parents = &dom.layout.cull.parents;

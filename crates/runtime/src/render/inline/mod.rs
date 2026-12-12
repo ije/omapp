@@ -1888,7 +1888,8 @@ pub(crate) fn inline_text(
     }
   }
   if markers && run.is_empty() && (cuts.is_empty() || ends[1]) && static_after(styles, id) {
-    marks.push(mark(atom_key(id, 2), false, text.len(), &runs, opening));
+    let key = doc.pseudo(id, 1).unwrap_or_default();
+    marks.push(mark(key, false, text.len(), &runs, opening));
   }
   let rtl = parent.get(Prop::DIRECTION) == Some("rtl");
   let plaintext = crate::style::plaintext(doc, styles, id);

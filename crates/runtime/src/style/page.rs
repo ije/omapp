@@ -1,4 +1,5 @@
 use super::{Motion, Shadows, StyleCache};
+use crate::css::value::units::Lengths;
 use crate::css::{properties::Prop, properties::Style, selector::Selector, sheet::Stylesheet};
 use crate::dom::{Document, LayoutMirror, Walk};
 use crate::style::cascade::computed::ComputedStyles;
@@ -42,7 +43,9 @@ pub(crate) struct Styles {
   pub(crate) recolored: Vec<usize>,
   // The nodes whose style moved or sized them since the last frame, which suppress scroll anchoring.
   pub(crate) unanchored: Vec<usize>,
-  pseudo_nodes: FxHashMap<usize, Synced>,
+  pseudo_made: FxHashMap<(*const [Style; 2], *const Style), Made>,
+  // The pass whose hidden pseudo-element nodes have their styles.
+  pseudo_pass: u64,
   // The hidden pseudo-element nodes that the last pass freed, whose data the page drops.
   pub(crate) freed_pseudos: Vec<usize>,
 }
@@ -77,13 +80,15 @@ pub(crate) struct Page<'a> {
   pub(crate) free: &'a mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
 }
 
-// What the hidden nodes of the pseudo-elements of an element were made from: its pseudo styles, its style and units,
-// and the style, units and flags of each node.
-struct Synced {
+// The styles of the hidden nodes of one pair of pseudo styles under one parent style, with their units under the
+// last units of the parent. Elements with equal styles share them.
+struct Made {
   pair: Rc<[Style; 2]>,
   parent: Rc<Style>,
-  units: crate::css::value::units::Lengths,
-  nodes: [Option<(Rc<Style>, crate::css::value::units::Lengths, u16)>; 2],
+  styles: [(Rc<Style>, u16); 2],
+  // Whether each of the two draws a box.
+  want: [bool; 2],
+  lengths: Vec<(Lengths, [Lengths; 2])>,
 }
 
 // The pass that made the selection marks. Each pass has its own number, also in the copies that frames make to
@@ -312,6 +317,7 @@ impl Styles {
     self.sheets.retain(|text, _| Rc::strong_count(text) > 1);
     result.children = shadow_walk.children.clone();
     let serial = self.walk.serial;
+    let walked = serial;
     let mut relisted = false;
     if self
       .walk
@@ -659,6 +665,7 @@ impl Styles {
       context.previous.as_deref(),
       &mut page,
       key.1,
+      walked,
     );
     if let Some(previous) = &context.previous {
       for range in result.values.differing(&previous.values) {
@@ -711,65 +718,125 @@ impl Styles {
     previous: Option<&ComputedStyles>,
     page: &mut Page,
     scale: Option<f32>,
+    walked: u64,
   ) {
-    self
-      .pseudo_nodes
-      .retain(|el, _| doc.pseudos.contains_key(el));
     let mut elements: Vec<usize> = doc.pseudos.keys().copied().collect();
+    // The nodes that joined the tree, when the walk was patched.
+    let joined: Option<Vec<usize>> = (self.walk.serial == walked)
+      .then_some(&[][..])
+      .or_else(|| self.walk.since(walked))
+      .map(|touched| touched.iter().map(|&id| id as usize).collect());
     match previous {
       Some(previous) => elements.extend(
         (result.values.differing(&previous.values).flatten())
-          .filter(|&id| result.extras(id).generated.is_some()),
+          .filter(|&id| result.extras(id).generated.is_some() && !doc.pseudos.contains_key(&id)),
       ),
-      None => elements.extend(result.extras.generated_ids()),
+      None => {
+        elements.extend((result.extras.generated_ids()).filter(|id| !doc.pseudos.contains_key(id)))
+      }
     }
+    // Only new styles and nodes that left the tree change the nodes of a pass that came from the last synced one.
+    let base = previous.filter(|previous| previous.pass == self.pseudo_pass && joined.is_some());
+    if base.is_some() {
+      elements.extend(
+        (joined.iter().flatten().copied())
+          .filter(|&id| result.extras(id).generated.is_some() && !doc.pseudos.contains_key(&id)),
+      );
+    }
+    self.pseudo_pass = result.pass;
+    let joined: FxHashSet<usize> = joined.into_iter().flatten().collect();
+    elements.sort_unstable();
+    elements.dedup();
+    elements.retain(|&el| {
+      base.is_none_or(|base| {
+        !self.walk.contains(el)
+          || joined.contains(&el)
+          || (std::iter::once(el).chain(doc.pseudos.get(&el).into_iter().flatten().copied())).any(
+            |id| {
+              (base.values.get(id).zip(result.values.get(id)))
+                .is_none_or(|(old, new)| !Rc::ptr_eq(old, new))
+            },
+          )
+      })
+    });
     if elements.is_empty() {
       return;
     }
-    elements.sort_unstable();
-    elements.dedup();
+    if self.pseudo_made.len() > 1024 {
+      self
+        .pseudo_made
+        .retain(|_, made| Rc::strong_count(&made.pair) > 1);
+    }
     let mut freed = Vec::new();
     for el in elements {
-      let pair = result
+      let mut slots = doc.pseudos.get(&el).copied().unwrap_or_default();
+      let units = result.lengths[el];
+      let made = result
         .generated(el)
         .filter(|_| self.walk.contains(el))
-        .cloned();
-      let parent = result.values[el].clone();
-      let want = [0, 1].map(|index| {
-        (pair.as_ref())
-          .is_some_and(|pair| crate::render::inline::drawn(&pair[index], &parent).is_some())
-      });
-      let mut slots = doc.pseudos.get(&el).copied().unwrap_or_default();
-      let (Some(pair), true) = (pair, want != [false; 2]) else {
+        .map(|pair| {
+          let parent = &result.values[el];
+          (self.pseudo_made)
+            .entry((Rc::as_ptr(pair), Rc::as_ptr(parent)))
+            .or_insert_with(|| Made {
+              styles: [0, 1].map(|index| {
+                let style = &pair[index];
+                let flags = match style.display() {
+                  Some(crate::css::properties::Display::None) => super::DISPLAY_NONE,
+                  Some(crate::css::properties::Display::Contents) => super::DISPLAY_CONTENTS,
+                  _ => 0,
+                } | match style.get(Prop::VISIBILITY) {
+                  Some("hidden" | "collapse") => super::INVISIBLE,
+                  _ => 0,
+                };
+                (Rc::new(style.clone()), flags)
+              }),
+              want: [0, 1]
+                .map(|index| crate::render::inline::drawn(&pair[index], parent).is_some()),
+              pair: pair.clone(),
+              parent: parent.clone(),
+              lengths: Vec::new(),
+            })
+        })
+        .filter(|made| made.want != [false; 2]);
+      let Some(made) = made else {
         freed.extend(slots.into_iter().filter(|&id| id != 0));
         doc.pseudos.remove(&el);
-        self.pseudo_nodes.remove(&el);
         continue;
       };
-      let units = result.lengths[el];
-      let synced = self.pseudo_nodes.entry(el).or_insert_with(|| Synced {
-        pair: pair.clone(),
-        parent: parent.clone(),
-        units,
-        nodes: [None, None],
-      });
-      let fresh = !Rc::ptr_eq(&synced.pair, &pair)
-        || !Rc::ptr_eq(&synced.parent, &parent)
-        || synced.units != units;
-      (synced.pair, synced.parent, synced.units) = (pair.clone(), parent.clone(), units);
+      let want = made.want;
+      let lengths = match made.lengths.iter().find(|(old, _)| *old == units) {
+        Some((_, lengths)) => *lengths,
+        None => {
+          let lengths = [0, 1].map(|index| match page.text_system {
+            Some(text) => crate::render::layout::size::pseudo_lengths(
+              &units,
+              &made.parent,
+              &made.pair[index],
+              text,
+              scale.unwrap_or(1.),
+            ),
+            None => units,
+          });
+          if made.lengths.len() == 8 {
+            made.lengths.remove(0);
+          }
+          made.lengths.push((units, lengths));
+          lengths
+        }
+      };
       for index in 0..2 {
         if !want[index] {
           freed.extend(Some(slots[index]).filter(|&id| id != 0));
-          (slots[index], synced.nodes[index]) = (0, None);
+          slots[index] = 0;
           continue;
         }
         if slots[index] == 0 {
           let id = page.free.pop().map_or(doc.nodes.len(), |free| free.0);
-          let tag = ["::before", "::after"][index];
           doc.nodes.put_hidden(
             id,
             crate::dom::Node {
-              tag: tag.into(),
+              tag: ["::before", "::after"][index].into(),
               parent: Some(el),
               ..Default::default()
             },
@@ -777,44 +844,14 @@ impl Styles {
           result.place(id, doc.nodes.len());
           slots[index] = id;
         }
-        let pseudo = &pair[index];
-        let node = match synced.nodes[index].take() {
-          Some(node) if !fresh => node,
-          old => {
-            let style = match old {
-              Some((style, ..)) if *style == *pseudo => style,
-              _ => Rc::new(pseudo.clone()),
-            };
-            let lengths = match page.text_system {
-              Some(text) => crate::render::layout::size::pseudo_lengths(
-                &units,
-                &parent,
-                pseudo,
-                text,
-                scale.unwrap_or(1.),
-              ),
-              None => units,
-            };
-            let flags = match pseudo.display() {
-              Some(crate::css::properties::Display::None) => super::DISPLAY_NONE,
-              Some(crate::css::properties::Display::Contents) => super::DISPLAY_CONTENTS,
-              _ => 0,
-            } | match pseudo.get(Prop::VISIBILITY) {
-              Some("hidden" | "collapse") => super::INVISIBLE,
-              _ => 0,
-            };
-            (style, lengths, flags)
-          }
-        };
-        let id = slots[index];
-        result.values.set(id, node.0.clone(), Rc::ptr_eq);
-        result.vars.set(id, node.0.vars().clone(), Rc::ptr_eq);
-        result.lengths.set(id, node.1);
-        result.flags.set(id, node.2, u16::eq);
+        let (id, (style, flags)) = (slots[index], &made.styles[index]);
+        result.values.set(id, style.clone(), Rc::ptr_eq);
+        result.vars.set(id, style.vars().clone(), Rc::ptr_eq);
+        result.lengths.set(id, lengths[index]);
+        result.flags.set(id, *flags, u16::eq);
         result
           .user_select
           .set(id, (super::UserSelect::None, id), |a, b| a == b);
-        synced.nodes[index] = Some(node);
       }
       doc.pseudos.insert(el, slots);
     }

@@ -1,7 +1,6 @@
 use super::super::columns::{column_set, columns};
 use super::super::query::static_mark;
 use super::super::{Build, element};
-use super::create;
 use super::cx::{Carry, Cx, Frame};
 use crate::css::properties::{Display, Position, Prop};
 use crate::render::paint::text::{AtomSlot, InlineText, MarkBox};
@@ -43,11 +42,7 @@ pub(super) fn paragraph(
     flex_parent,
     ..
   } = *reader;
-  let Carry {
-    after,
-    pseudo_atoms,
-    ..
-  } = carry;
+  let Carry { after, .. } = carry;
   let padding = fr.padding;
   let content_box = || fr.content_box(cx);
   let made = parsed.made;
@@ -63,17 +58,7 @@ pub(super) fn paragraph(
     .map(|atom| match atom.pseudo {
       0 => element(build, atom.node, atom_containing, container),
       3 => super::marker::inline_marker(build, atom.node),
-      pseudo if atom.node == id => pseudo_atoms[usize::from(pseudo - 1)]
-        .take()
-        .unwrap_or_default()
-        .into(),
-      pseudo => create(
-        build,
-        atom.node,
-        atom_containing,
-        container,
-        Some(usize::from(pseudo - 1)),
-      ),
+      pseudo => pseudo_box(build, id, atom.node, pseudo, atom_containing, container),
     })
     .collect();
   let atom_slots: Rc<[AtomSlot]> = data
@@ -326,13 +311,7 @@ pub(super) fn beside(
     let containing = if contains { padded } else { content };
     children.push(match pseudo {
       0 => element(&lifted, node, containing, container),
-      pseudo => create(
-        &lifted,
-        node,
-        containing,
-        container,
-        Some(usize::from(pseudo - 1)),
-      ),
+      pseudo => pseudo_box(build, id, node, pseudo, containing, container),
     });
   }
   children
@@ -348,6 +327,22 @@ pub(super) fn float_box(cx: &Cx<'_>, node: usize, containing: [f32; 2]) -> rende
       containing,
       cx.container,
     )
+  }
+}
+
+/// The box of `::before` (1) or `::after` (2) of `node`, in the text of `id` or beside it.
+pub(super) fn pseudo_box(
+  build: &Build<'_>,
+  id: usize,
+  node: usize,
+  pseudo: u8,
+  containing: [f32; 2],
+  container: [f32; 2],
+) -> renderer::Child {
+  match build.doc.pseudo(node, usize::from(pseudo - 1)) {
+    Some(pseudo) if node == id => element(build, pseudo, containing, container),
+    Some(pseudo) => element(&lifted(build, id, pseudo), pseudo, containing, container),
+    None => renderer::node().into(),
   }
 }
 

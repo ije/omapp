@@ -219,6 +219,9 @@ impl Layout {
     if let Some(node) = self.layout_nodes.get_mut(id) {
       *node = None;
     }
+    if let Some(shown) = self.cull.visible.get_mut(id) {
+      *shown = false;
+    }
     self.measurements.texts.remove(&id);
     self.cull.spills.remove(&id);
     self.blocks.remove(&id);

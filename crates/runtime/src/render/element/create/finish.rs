@@ -678,7 +678,7 @@ pub(super) fn finish(
         plan: Default::default(),
         ..*reader
       };
-      let fresh = renderer::muted!(super::create(&shadow, id, containing, cx.container, None));
+      let fresh = renderer::muted!(super::create(&shadow, id, containing, cx.container));
       reader.prints.borrow_mut().truncate(printed);
       let own = |reads: &[Read]| {
         let mut own: Vec<_> = reads

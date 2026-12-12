@@ -157,6 +157,7 @@ pub(crate) fn hit_test(
     let mut at = 0;
     while let Some(&(id, _)) = order.get(at) {
       order.extend((computed.flat_children(doc, id).iter()).map(|&child| (child, id)));
+      order.extend((0..2).filter_map(|index| Some((doc.pseudo(id, index)?, id))));
       at += 1;
     }
     let rects = &mut ink.1;
@@ -558,11 +559,10 @@ pub(crate) fn hit_test(
     }
     path.push((id, clip, None, ring, None));
     pending.extend(
-      computed
-        .flat_children(doc, id)
-        .iter()
+      (computed.flat_children(doc, id).iter().copied())
+        .chain((0..2).filter_map(|index| doc.pseudo(id, index)))
         .filter(|child| !top.contains(child))
-        .map(|&id| Pending {
+        .map(|id| Pending {
           id,
           clip,
           hit: false,
@@ -598,6 +598,17 @@ pub(crate) fn hit_test(
       None => (painted(id), 0, 0),
     })
   });
+  // A box of `::before` or `::after` hits its element.
+  if !doc.pseudos.is_empty() {
+    let mut seen = rustc_hash::FxHashSet::default();
+    hits = (hits.into_iter())
+      .map(|id| match doc.pseudo_index(id) {
+        0 => id,
+        _ => doc.nodes[id].parent.unwrap_or(id),
+      })
+      .filter(|&id| seen.insert(id))
+      .collect();
+  }
   for &id in top.iter().rev() {
     if hits
       .first()

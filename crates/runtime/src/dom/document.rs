@@ -219,6 +219,15 @@ pub struct Document {
 }
 
 impl Document {
+  // The hidden node of `::before` (0) or `::after` (1) of `id`.
+  pub(crate) fn pseudo(&self, id: usize, index: usize) -> Option<usize> {
+    self
+      .pseudos
+      .get(&id)
+      .map(|slots| slots[index])
+      .filter(|&slot| slot != 0)
+  }
+
   // Whether `id` is the hidden node of a pseudo-element: 1 for `::before`, 2 for `::after`, else 0.
   pub(crate) fn pseudo_index(&self, id: usize) -> u8 {
     match self.nodes.get(id).map(|node| node.tag.as_str()) {

@@ -382,7 +382,9 @@ pub(crate) fn element(
     build.view.built.borrow_mut().insert(id);
   }
   let field = text_field(&build.doc.nodes[id], &build.styles.values[id]);
-  let positioned = storable && info.flags & cull::OUT_OF_FLOW != 0;
+  // A pseudo-element builds with its element, which its changes restyle.
+  let positioned =
+    storable && info.flags & cull::OUT_OF_FLOW != 0 && build.doc.pseudo_index(id) == 0;
   let patch = (field || positioned).then(|| Patch {
     ancestors: build.ancestors.clone(),
     containing,
@@ -404,7 +406,7 @@ pub(crate) fn element(
       .as_ref()
       .map(|_| build.view.repaint.borrow().clone()),
   );
-  let child = create(build, id, containing, container, None);
+  let child = create(build, id, containing, container);
   #[cfg(debug_assertions)]
   {
     oracle::SHADOW.set(shadow);
