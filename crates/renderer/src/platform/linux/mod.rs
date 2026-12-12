@@ -221,7 +221,8 @@ trait Display {
   fn read_clipboard_data(&self, kind: &str) -> Read<Option<Vec<u8>>>;
   /// Each item is a MIME type and its data. `text/plain` is also offered under the other text types.
   fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>);
-  fn set_cursor(&self, cursor: Cursor);
+  /// Gives the clipboard to the clipboard manager, so it lives on after the app.
+  fn save_clipboard(&self) {}
   fn display_bounds(&self) -> Option<Rect>;
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened>;
 }
@@ -243,8 +244,24 @@ enum Action {
   Raise,
   Resize(Size<Pixels>),
   Move,
-  Parent(Option<u32>),
+  // The X11 window or the `wl_surface` pointer of the parent, and the modal flag.
+  Parent(Option<usize>, bool),
   CancelComposition,
+  Show,
+  Hide,
+  Restore,
+  // The smallest and largest content size, where 0 is no limit.
+  Limits(Size<Pixels>, Size<Pixels>),
+  Resizable(bool),
+  Place(Rect),
+  Center,
+  Above(bool),
+  Sticky(bool),
+  Opacity(f32),
+  IgnoreMouse(bool),
+  Focusable(bool),
+  Aspect(f32),
+  Cursor(Cursor),
 }
 
 enum Drawable {
@@ -440,7 +457,11 @@ impl Platform {
   pub fn quit() {
     native_post(Box::new(|| {
       if crate::native::should_quit() {
-        display_post(Box::new(|| TURN.with(|turn| turn.done.set(true))));
+        // WARNING: the process can end right after this, so the clipboard handover runs first and is waited for.
+        display_call(|| {
+          with_display(|display| display.save_clipboard());
+          TURN.with(|turn| turn.done.set(true));
+        });
         threads::end_thread();
       }
     }));
@@ -477,11 +498,6 @@ impl Platform {
   }
   pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
     clipboard::write(items);
-  }
-  pub fn set_cursor(&self, cursor: Cursor) {
-    display_post(Box::new(move || {
-      with_display(|display| display.set_cursor(cursor))
-    }));
   }
   pub fn primary_display_bounds(&self) -> Option<Rect> {
     display_call(|| with_display(|display| display.display_bounds())).flatten()
@@ -687,14 +703,36 @@ impl WindowControl {
 
   pub fn change(&self, change: WindowChange) {
     match change {
-      WindowChange::Show(_) => self.act(Action::Raise),
-      WindowChange::Parent(parent, _) => self.act(Action::Parent(match parent {
-        Some(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
-        _ => None,
-      })),
+      WindowChange::Show(true) => self.act(Action::Raise),
+      WindowChange::Show(false) => self.act(Action::Show),
+      WindowChange::Parent(parent, modal) => {
+        let parent = match parent {
+          Some(RawWindowHandle::Xcb(handle)) => Some(handle.window.get() as usize),
+          Some(RawWindowHandle::Wayland(handle)) => Some(handle.surface.as_ptr() as usize),
+          _ => None,
+        };
+        self.act(Action::Parent(parent, modal));
+      }
       WindowChange::CancelComposition => self.act(Action::CancelComposition),
+      WindowChange::Hide => self.act(Action::Hide),
+      WindowChange::Restore => self.act(Action::Restore),
+      WindowChange::SizeLimits(min, max) => self.act(Action::Limits(min, max)),
+      WindowChange::Resizable(on) => self.act(Action::Resizable(on)),
+      WindowChange::Frame(frame) => self.act(Action::Place(frame)),
+      WindowChange::Center => self.act(Action::Center),
+      WindowChange::AlwaysOnTop(level) => self.act(Action::Above(level > 0)),
+      WindowChange::AllWorkspaces(on, _) => self.act(Action::Sticky(on)),
+      WindowChange::Opacity(opacity) => self.act(Action::Opacity(opacity)),
+      WindowChange::IgnoreMouse(on, _) => self.act(Action::IgnoreMouse(on)),
+      WindowChange::Focusable(on) => self.act(Action::Focusable(on)),
+      WindowChange::AspectRatio(ratio, _) => self.act(Action::Aspect(ratio)),
+      // The window manager owns these on Linux.
       _ => {}
     }
+  }
+
+  pub fn set_cursor(&self, cursor: Cursor) {
+    self.act(Action::Cursor(cursor));
   }
 
   pub fn set_title(&self, title: &str) {

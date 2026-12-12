@@ -13,7 +13,7 @@ use raw_window_handle::{RawWindowHandle, WaylandDisplayHandle, WaylandWindowHand
 use std::time::{Duration, Instant};
 use std::{cell::Cell, cell::RefCell, ptr::NonNull, rc::Rc, rc::Weak};
 use wayland_backend::client::ObjectId;
-use wayland_client::protocol::{wl_callback, wl_surface, wl_surface::WlSurface};
+use wayland_client::protocol::{wl_callback, wl_region, wl_surface, wl_surface::WlSurface};
 use wayland_client::{Proxy as _, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
@@ -108,6 +108,13 @@ pub(super) struct Surface {
   client: Weak<Client>,
   transparent: bool,
   draw_scale: Cell<Option<i32>>,
+  // The largest side in device pixels, 0 when the window has no limit.
+  max_side: Cell<i32>,
+  // The smallest and largest size and the resizable flag. A hide drops them and the title in the compositor.
+  limits: Cell<(Size<Pixels>, Size<Pixels>, bool)>,
+  title: RefCell<String>,
+  hide_waiting: Cell<bool>,
+  pub cursor: Cell<crate::Cursor>,
   configure_waiting: Cell<Option<(u32, Option<Asked>)>>,
   drawing: Cell<bool>,
   roles: Roles,
@@ -160,19 +167,12 @@ impl Surface {
       fraction,
     };
     let extent = options.bounds.size;
-    let pixels = [extent.width, extent.height].map(|side| side.0.round().max(1.) as u32);
     let display = NonNull::new(client.conn.backend().display_ptr().cast())
       .map(|display| {
         raw_window_handle::RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display))
       })
       .ok_or_else(|| anyhow::anyhow!("no Wayland display"));
     let handles = Handles(display?, handle(&roles.surface));
-    let role = &roles.role;
-    if !options.resizable {
-      let [width, height] = pixels.map(|side| side as i32);
-      role.set_min_size(width, height);
-      role.set_max_size(width, height);
-    }
     let shape = Shape {
       extent,
       windowed: extent,
@@ -192,6 +192,11 @@ impl Surface {
       calls,
       client: Rc::downgrade(client),
       draw_scale: Cell::default(),
+      max_side: Cell::default(),
+      limits: Cell::new((Size::default(), Size::default(), options.resizable)),
+      title: RefCell::new(options.title.clone()),
+      hide_waiting: Cell::default(),
+      cursor: Cell::default(),
       configure_waiting: Cell::default(),
       drawing: Cell::default(),
       roles,
@@ -200,6 +205,7 @@ impl Surface {
       pace: Pace::default(),
     });
     window.pace.shown.set(options.show);
+    window.limit();
     client
       .live
       .borrow_mut()
@@ -304,6 +310,9 @@ impl Surface {
       }
     }
     drop(shape);
+    if changed {
+      self.limit();
+    }
     self.roles.xdg.set_window_geometry(0, 0, width, height);
     if !self.transparent {
       let region = client.globals.compositor.create_region(&client.qh, ());
@@ -356,6 +365,48 @@ impl Surface {
     if first {
       self.kick();
     }
+  }
+
+  fn limit(&self) {
+    let (min, max, resizable) = self.limits.get();
+    let shape = self.shape.borrow();
+    let whole =
+      |extent: Size<Pixels>| [extent.width, extent.height].map(|side| side.0.round() as i32);
+    let (min, max) = match resizable {
+      true => {
+        let side = (self.max_side.get() as f32 / shape.scale) as i32;
+        let most = |max: i32| match (max, side) {
+          (0, side) => side,
+          (max, 0) => max,
+          (max, side) => max.min(side),
+        };
+        (whole(min), whole(max).map(most))
+      }
+      // A window that the user can't resize has its size as both limits.
+      false => (whole(shape.extent), whole(shape.extent)),
+    };
+    self.roles.role.set_min_size(min[0], min[1]);
+    self.roles.role.set_max_size(max[0], max[1]);
+  }
+
+  // Takes the buffer off the surface. The compositor then forgets the state of the toplevel, so it is sent
+  // again, and the commit without a buffer asks for the configure that a later show waits for.
+  fn hide(&self) {
+    let pace = &self.pace;
+    pace.shown.set(false);
+    pace.configured.set(false);
+    pace.presented.set(false);
+    pace.waiting.set(0);
+    pace.drew.set(false);
+    let (surface, role) = (&self.roles.surface, &self.roles.role);
+    surface.attach(None, 0, 0);
+    surface.commit();
+    role.set_title(self.title.borrow().clone());
+    role.set_app_id(super::super::app_name());
+    self.limit();
+    surface.commit();
+    let calls = self.calls;
+    soon(move || events().changed(calls));
   }
 
   fn integer_scale(&self, scale: i32) {
@@ -417,7 +468,8 @@ impl Native for Surface {
   }
 
   fn limit_size(&self, max: i32) {
-    self.roles.role.set_max_size(max, max);
+    self.max_side.set(max);
+    self.limit();
   }
 
   fn before_draw(&self) -> Drawable {
@@ -473,6 +525,9 @@ impl Native for Surface {
       }
     }
     self.drawing.set(false);
+    if self.hide_waiting.take() {
+      self.hide();
+    }
     if let Some((serial, asked)) = self.configure_waiting.take() {
       self.configure(serial, asked);
     }
@@ -482,20 +537,62 @@ impl Native for Surface {
     let client = self.client.upgrade();
     let role = &self.roles.role;
     match action {
-      Action::Title(title) => role.set_title(title),
+      Action::Title(title) => {
+        role.set_title(title.clone());
+        *self.title.borrow_mut() = title;
+      }
       Action::Minimize => role.set_minimized(),
       Action::Zoom if self.shape.borrow().maximized => role.unset_maximized(),
       Action::Zoom => role.set_maximized(),
       Action::Fullscreen if self.shape.borrow().fullscreen => role.unset_fullscreen(),
       Action::Fullscreen => role.set_fullscreen(None),
-      Action::Raise => {
+      Action::Raise | Action::Restore | Action::Show => {
+        self.hide_waiting.set(false);
         if !self.pace.shown.replace(true) {
           self.want_frames();
         }
-        if let Some(client) = client {
+        if let Some(client) = client
+          && !matches!(action, Action::Show)
+        {
           client.activate(&self.roles.surface);
         }
       }
+      // The buffer of a frame that draws now would show the window again.
+      Action::Hide if self.drawing.get() => self.hide_waiting.set(true),
+      Action::Hide => {
+        if self.pace.shown.get() {
+          self.hide();
+        }
+      }
+      Action::Limits(min, max) => {
+        let (.., resizable) = self.limits.get();
+        self.limits.set((min, max, resizable));
+        self.limit();
+      }
+      Action::Resizable(on) => {
+        let (min, max, _) = self.limits.get();
+        self.limits.set((min, max, on));
+        self.limit();
+      }
+      // A client can't place a Wayland window.
+      Action::Place(frame) => self.set_size(Some(frame.size), None),
+      Action::IgnoreMouse(on) => {
+        if let Some(client) = client {
+          // An empty input region lets the pointer through. It applies with the next frame.
+          let region = on.then(|| client.globals.compositor.create_region(&client.qh, ()));
+          self.roles.surface.set_input_region(region.as_ref());
+          region.iter().for_each(wl_region::WlRegion::destroy);
+          let calls = self.calls;
+          soon(move || events().appearance_changed(calls));
+        }
+      }
+      // Wayland has no protocol for these.
+      Action::Center
+      | Action::Above(_)
+      | Action::Sticky(_)
+      | Action::Opacity(_)
+      | Action::Focusable(_)
+      | Action::Aspect(_) => {}
       Action::Resize(extent) => self.set_size(Some(extent), None),
       Action::Move => {
         if let Some(client) = client
@@ -505,8 +602,21 @@ impl Native for Surface {
           role._move(&live.seat, *serial);
         }
       }
-      // A Wayland toplevel gets no parent here.
-      Action::Parent(_) => {}
+      Action::Parent(parent, _) => {
+        let parent = parent.zip(client).and_then(|(parent, client)| {
+          let live = client.live.borrow();
+          let mut windows = live.windows.values().filter_map(Weak::upgrade);
+          windows.find(|window| window.roles.surface.id().as_ptr() as usize == parent)
+        });
+        role.set_parent(parent.as_ref().map(|parent| &parent.roles.role));
+      }
+      Action::Cursor(cursor) => {
+        if self.cursor.replace(cursor) != cursor
+          && let Some(client) = client
+        {
+          client.show_cursor();
+        }
+      }
       Action::CancelComposition => {
         if let Some(client) = client {
           client.cancel_composition();

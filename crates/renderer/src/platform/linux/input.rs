@@ -227,6 +227,41 @@ pub(super) fn key(state: &xkb::State, code: Keycode, mut modifiers: Modifiers) -
     125 => "MetaLeft",
     126 => "MetaRight",
     127 => "ContextMenu",
+    89 => "IntlRo",
+    90 => "Lang3",
+    91 => "Lang4",
+    92 => "Convert",
+    93 => "KanaMode",
+    94 => "NonConvert",
+    113 => "AudioVolumeMute",
+    114 => "AudioVolumeDown",
+    115 => "AudioVolumeUp",
+    116 => "Power",
+    122 => "Lang1",
+    123 => "Lang2",
+    124 => "IntlYen",
+    138 => "Help",
+    140 => "LaunchApp2",
+    142 => "Sleep",
+    143 => "WakeUp",
+    155 => "LaunchMail",
+    156 => "BrowserFavorites",
+    158 => "BrowserBack",
+    159 => "BrowserForward",
+    161 => "Eject",
+    163 => "MediaTrackNext",
+    164 => "MediaPlayPause",
+    165 => "MediaTrackPrevious",
+    166 => "MediaStop",
+    172 => "BrowserHome",
+    173 => "BrowserRefresh",
+    217 => "BrowserSearch",
+    evdev @ 183..=194 => {
+      const KEYS: [&str; 12] = [
+        "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+      ];
+      KEYS[evdev as usize - 183]
+    }
     evdev => crate::input::scan_code(evdev),
   };
   (Key { name, text, code }, modifiers)

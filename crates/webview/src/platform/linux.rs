@@ -33,6 +33,8 @@ impl Window {
     }
     if !gtk::is_initialized() {
       gdk::set_allowed_backends("x11");
+      // WARNING: GTK must not change the locale, other threads format numbers with C code.
+      gtk::disable_setlocale();
     }
     gtk::init().context("WebKitGTK requires an X11 display and GTK on the main thread")?;
     ensure!(

@@ -27,6 +27,7 @@ use wayland_protocols::wp::viewporter::client as views;
 use wayland_protocols::xdg::activation::v1::client as activation;
 use wayland_protocols::xdg::decoration::zv1::client as decorations;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols::xdg::xdg_output::zv1::client as outputs;
 use window::Surface;
 use xkbcommon::xkb;
 
@@ -96,6 +97,7 @@ route! {
     wl_registry::WlRegistry, GlobalListContents => on_registry;
     XdgWmBase, () => on_base;
     wl_output::WlOutput, () => on_output;
+    XdgOutput, () => on_xdg_output;
     wl_seat::WlSeat, () => on_seat;
     wl_keyboard::WlKeyboard, () => on_keyboard;
     ZwpTextInputV3, () => on_text_input;
@@ -120,7 +122,9 @@ delegate_noop!(Hub: ignore fractions::wp_fractional_scale_manager_v1::WpFraction
 delegate_noop!(Hub: ignore decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(Hub: ignore texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(Hub: ignore activation::xdg_activation_v1::XdgActivationV1);
+delegate_noop!(Hub: ignore outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1);
 
+type XdgOutput = outputs::zxdg_output_v1::ZxdgOutputV1;
 type Shaper = shapes::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 type ZwpTextInputV3 = texts::zwp_text_input_v3::ZwpTextInputV3;
 type WlDataOffer = wl_data_offer::WlDataOffer;
@@ -144,6 +148,7 @@ struct Globals {
   decorations: Option<decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
   activation: Option<activation::xdg_activation_v1::XdgActivationV1>,
   typing: Option<texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+  outputs: Option<outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1>,
 }
 
 #[derive(Default)]
@@ -151,6 +156,10 @@ struct Screen {
   at: Option<Point<i32>>,
   pixels: Option<crate::Size<i32>>,
   scale: i32,
+  // The place and size in logical pixels: right also for a fractional scale and a rotated output.
+  xdg: Option<XdgOutput>,
+  logical_at: Option<Point<i32>>,
+  logical: Option<crate::Size<i32>>,
   // In mHz, 0 when unknown.
   refresh: i32,
 }
@@ -198,7 +207,6 @@ struct Mouse {
   // A device time and its time here, which place the later device times.
   clock: Option<(u32, Instant)>,
   entered: u32,
-  cursor: Cursor,
   // For compositors without cursor shapes: a theme at a scale, and the surface that shows it.
   theme: Option<(CursorTheme, i32)>,
   theme_size: u32,
@@ -427,7 +435,7 @@ impl Client {
         match (global.interface.as_str(), version) {
           ("wl_seat", 5..) => seat = Some(registry.bind(name, version.min(9), &qh, ())),
           ("wl_output", 2..) => {
-            let output = registry.bind(name, version.min(4), &qh, ());
+            let output: wl_output::WlOutput = registry.bind(name, version.min(4), &qh, ());
             screens.insert(name, (output, Screen::default()));
           }
           _ => {}
@@ -435,6 +443,12 @@ impl Client {
       }
     });
     let seat: wl_seat::WlSeat = seat.context("the Wayland compositor has no seat")?;
+    let outputs: Option<outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1> = maybe(&list, &qh);
+    if let Some(manager) = &outputs {
+      for (output, screen) in screens.values_mut() {
+        screen.xdg = Some(manager.get_xdg_output(output, &qh, ()));
+      }
+    }
     let viewporter = maybe(&list, &qh);
     let globals = Globals {
       compositor: list
@@ -451,6 +465,7 @@ impl Client {
       decorations: maybe(&list, &qh),
       activation: maybe(&list, &qh),
       typing: maybe(&list, &qh),
+      outputs,
     };
     anyhow::ensure!(
       !needs_decorations || globals.decorations.is_some(),
@@ -492,7 +507,6 @@ impl Client {
       gliding: false,
       clock: None,
       entered: 0,
-      cursor: Cursor::Default,
       theme: None,
       theme_size: theme_size.unwrap_or(24),
       image,
@@ -641,17 +655,20 @@ impl Client {
   fn show_cursor(&self) {
     let live = &mut *self.live.borrow_mut();
     let serial = live.mouse.entered;
-    let hovered = live.window(live.mouse.focus.as_ref());
-    let window_scale = hovered.map_or(1, |window| window.scale().ceil() as i32);
+    // The pointer shows the cursor of the window that it is over.
+    let Some(hovered) = live.window(live.mouse.focus.as_ref()) else {
+      return;
+    };
+    let (window_scale, cursor) = (hovered.scale().ceil() as i32, hovered.cursor.get());
     let mouse = &mut live.mouse;
     let Some(pointer) = &mouse.pointer else {
       return;
     };
-    if mouse.cursor == Cursor::None {
+    if cursor == Cursor::None {
       pointer.set_cursor(serial, None, 0, 0);
       return;
     }
-    let names = input::cursor_names(mouse.cursor);
+    let names = input::cursor_names(cursor);
     if let Some(shaper) = &mouse.shaper {
       let css = names.split(' ').next().unwrap_or("default");
       let index = SHAPES.iter().position(|name| *name == css).unwrap_or(0);
@@ -840,14 +857,23 @@ impl Client {
         interface,
         version,
       } if interface == "wl_output" && version >= 2 => {
-        let output = registry.bind(name, version.min(4), &self.qh, ());
-        live.screens.insert(name, (output, Screen::default()));
+        let output: wl_output::WlOutput = registry.bind(name, version.min(4), &self.qh, ());
+        let xdg = self.globals.outputs.as_ref();
+        let xdg = xdg.map(|manager| manager.get_xdg_output(&output, &self.qh, ()));
+        let screen = Screen {
+          xdg,
+          ..Screen::default()
+        };
+        live.screens.insert(name, (output, screen));
       }
       wl_registry::Event::GlobalRemove { name } => {
-        if let Some((output, _)) = live.screens.remove(&name)
-          && output.version() >= 3
-        {
-          output.release();
+        if let Some((output, screen)) = live.screens.remove(&name) {
+          if let Some(xdg) = screen.xdg {
+            xdg.destroy();
+          }
+          if output.version() >= 3 {
+            output.release();
+          }
         }
       }
       _ => {}
@@ -878,6 +904,23 @@ impl Client {
         screen.pixels = Some(size(width, height));
         screen.refresh = refresh;
       }
+      _ => {}
+    }
+  }
+
+  fn on_xdg_output(&self, output: &XdgOutput, message: outputs::zxdg_output_v1::Event, _: &()) {
+    use outputs::zxdg_output_v1::Event as Out;
+    let mut live = self.live.borrow_mut();
+    let screens = &mut live.screens;
+    let Some((_, screen)) = screens
+      .values_mut()
+      .find(|(_, screen)| screen.xdg.as_ref() == Some(output))
+    else {
+      return;
+    };
+    match message {
+      Out::LogicalPosition { x, y } => screen.logical_at = Some(point(x, y)),
+      Out::LogicalSize { width, height } => screen.logical = Some(size(width, height)),
       _ => {}
     }
   }
@@ -1488,6 +1531,10 @@ impl Client {
     // Window states ask for this inside other calls, so it gives up instead of panicking on a borrow.
     let live = self.live.try_borrow().ok()?;
     let bounds = |screen: &Screen| {
+      if let (Some(at), Some(extent)) = (screen.logical_at, screen.logical) {
+        let extent = size(px(extent.width as f32), px(extent.height as f32));
+        return Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent));
+      }
       let (at, pixels) = (screen.at?, screen.pixels?);
       let scale = screen.scale.max(1) as f32;
       let extent = size(
@@ -1653,13 +1700,6 @@ impl Display for Client {
     source.offer(self.own_type.clone());
     device.set_selection(Some(&source), serial);
     live.copied = items;
-  }
-
-  fn set_cursor(&self, cursor: Cursor) {
-    let old = std::mem::replace(&mut self.live.borrow_mut().mouse.cursor, cursor);
-    if old != cursor {
-      self.show_cursor();
-    }
   }
 
   fn display_bounds(&self) -> Option<Rect> {

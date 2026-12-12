@@ -1665,6 +1665,14 @@ impl Window {
 
   fn update_cursor(&mut self, app: &mut App) {
     let cursor = self.cursor();
+    // On Linux each window keeps its own cursor, also while it is not active.
+    #[cfg(target_os = "linux")]
+    if self.cursor != Some(cursor) {
+      let _ = app;
+      self.cursor = Some(cursor);
+      self.platform.set_cursor(cursor);
+    }
+    #[cfg(not(target_os = "linux"))]
     if self.cursor != Some(cursor) && self.platform.is_active() {
       self.cursor = Some(cursor);
       app.platform.set_cursor(cursor);

@@ -149,10 +149,16 @@ impl Selection {
   }
 }
 
-impl Drop for Selection {
-  fn drop(&mut self) {
+impl Selection {
+  pub fn save(&self) {
     let handed = self.owner.hand_over();
     let _ = handed.inspect_err(|error| eprintln!("omapp: clipboard manager: {error:#}"));
+  }
+}
+
+impl Drop for Selection {
+  fn drop(&mut self) {
+    self.save();
     let port = &self.owner.port;
     let _ = port.conn.destroy_window(port.window);
     let _ = port.conn.flush();
@@ -479,6 +485,10 @@ impl Owner {
   fn hand_over(&self) -> Result<()> {
     let empty = lock(&self.items).is_none();
     if empty || !self.owns()? {
+      return Ok(());
+    }
+    let manager = self.port.conn.get_selection_owner(self.names.Manager)?;
+    if manager.reply()?.owner == x11rb::NONE {
       return Ok(());
     }
     let (finished, wait) = mpsc::sync_channel(1);

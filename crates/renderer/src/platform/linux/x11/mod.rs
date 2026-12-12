@@ -32,6 +32,13 @@ x11rb::atom_manager! {
         Wide: b"_NET_WM_STATE_MAXIMIZED_HORZ",
         Fullscreen: b"_NET_WM_STATE_FULLSCREEN",
         Hidden: b"_NET_WM_STATE_HIDDEN",
+        Above: b"_NET_WM_STATE_ABOVE",
+        Sticky: b"_NET_WM_STATE_STICKY",
+        Modal: b"_NET_WM_STATE_MODAL",
+        Desktop: b"_NET_WM_DESKTOP",
+        CurrentDesktop: b"_NET_CURRENT_DESKTOP",
+        Opacity: b"_NET_WM_WINDOW_OPACITY",
+        UserTime: b"_NET_WM_USER_TIME",
         Focused: b"_NET_WM_STATE_FOCUSED",
         ActiveWindow: b"_NET_ACTIVE_WINDOW",
         SyncRequest: b"_NET_WM_SYNC_REQUEST",
@@ -201,7 +208,6 @@ struct Drag {
 struct Live {
   windows: FxHashMap<xproto::Window, Weak<Toplevel>>,
   focus: Option<xproto::Window>,
-  hover: Option<xproto::Window>,
   context: xkbc::Context,
   device: i32,
   xkb: xkbc::State,
@@ -212,7 +218,6 @@ struct Live {
   composing: bool,
   // A press that went to the input method, sent with the change it makes.
   waiting_press: Option<xproto::KeyPressEvent>,
-  cursor: Cursor,
   cursors: FxHashMap<Cursor, Option<xproto::Cursor>>,
   themes: x11rb::cursor::Handle,
   scrollers: FxHashMap<xinput::DeviceId, Scroller>,
@@ -444,7 +449,6 @@ impl Client {
     let live = Live {
       windows: FxHashMap::default(),
       focus: None,
-      hover: None,
       composer: Composer::new(&context),
       context,
       device,
@@ -454,7 +458,6 @@ impl Client {
       ime,
       composing: false,
       waiting_press: None,
-      cursor: Cursor::Default,
       cursors: FxHashMap::default(),
       themes,
       scrollers: found,
@@ -960,13 +963,8 @@ impl Client {
           super::send(window.calls, wheel_event(at, scroll, modifiers));
         }
       }
-      XEvent::XinputEnter(enter) if enter.mode == xinput::NotifyMode::NORMAL => {
-        self.live.borrow_mut().hover = Some(enter.event);
-        self.show_cursor();
-      }
       XEvent::XinputLeave(leave) if leave.mode == xinput::NotifyMode::NORMAL => {
         self.forget_scrolls();
-        self.live.borrow_mut().hover = None;
         let at = self.at(leave.event_x, leave.event_y);
         super::send(self.window(leave.event)?.calls, Event::PointerLeave { at });
       }
@@ -1108,12 +1106,10 @@ impl Client {
     let _ = self.xcb.flush();
   }
 
-  fn show_cursor(&self) {
+  // An X11 window keeps its cursor, so the server shows it while the pointer is over the window.
+  fn show_cursor(&self, window: xproto::Window, cursor: Cursor) {
     let live = &mut *self.live.borrow_mut();
-    let Some(window) = live.hover else {
-      return;
-    };
-    let (xcb, themes, cursor) = (&*self.xcb, &live.themes, live.cursor);
+    let (xcb, themes) = (&*self.xcb, &live.themes);
     let loaded = *live.cursors.entry(cursor).or_insert_with(|| {
       if cursor == Cursor::None {
         return blank_cursor(xcb, self.root).ok();
@@ -1217,6 +1213,10 @@ impl Display for Client {
     self.xcb.as_raw_fd()
   }
 
+  fn save_clipboard(&self) {
+    self.clipboard.save();
+  }
+
   // Replies to requests can read events into the queue of xcb, which doesn't wake `poll`, so each turn drains it.
   fn prepare(&self) -> bool {
     self.drain() && self.xcb.flush().is_ok()
@@ -1240,13 +1240,6 @@ impl Display for Client {
 
   fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
     self.clipboard.copy(items);
-  }
-
-  fn set_cursor(&self, cursor: Cursor) {
-    let old = std::mem::replace(&mut self.live.borrow_mut().cursor, cursor);
-    if old != cursor {
-      self.show_cursor();
-    }
   }
 
   fn display_bounds(&self) -> Option<Rect> {

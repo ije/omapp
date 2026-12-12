@@ -22,7 +22,8 @@ use std::{
   time::{Duration, Instant},
 };
 use x11rb::connection::Connection as _;
-use x11rb::properties::WmSizeHints;
+use x11rb::properties::{AspectRatio, WmHints, WmSizeHints, WmSizeHintsSpecification};
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::sync;
 use x11rb::protocol::xinput::{ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{self, AtomEnum, ConnectionExt as _, EventMask, PropMode};
@@ -42,6 +43,17 @@ struct Shape {
   drawing_sync: Option<sync::Int64>,
 }
 
+// The parts of `WM_NORMAL_HINTS`, in device pixels. 0 is no limit.
+struct Limits {
+  min: [i32; 2],
+  max: [i32; 2],
+  // The largest side that the GPU can draw.
+  side: i32,
+  resizable: bool,
+  aspect: f32,
+  at: Option<[i32; 2]>,
+}
+
 pub(super) struct Toplevel {
   id: xproto::Window,
   visual: xproto::Visualid,
@@ -51,6 +63,7 @@ pub(super) struct Toplevel {
   client: Weak<Client>,
 
   shape: RefCell<Shape>,
+  limits: RefCell<Limits>,
   mapped: Cell<bool>,
   obscured: Cell<bool>,
   wants: Cell<bool>,
@@ -189,12 +202,6 @@ impl Toplevel {
       let raw = NonNull::new(xcb.get_raw_xcb_connection());
       let display = RawDisplayHandle::Xcb(XcbDisplayHandle::new(raw, client.screen as i32));
       let handles = Handles(display, handle(window, visual));
-      let mut hints = WmSizeHints::new();
-      if !options.resizable {
-        hints.min_size = Some((i32::from(width), i32::from(height)));
-        hints.max_size = hints.min_size;
-      }
-      hints.set_normal_hints(xcb, window)?.check()?;
       Ok((counter, handles))
     })();
     let (counter, handles) = match made {
@@ -226,6 +233,15 @@ impl Toplevel {
       calls,
       client: Rc::downgrade(client),
       shape: RefCell::new(shape),
+      limits: RefCell::new(Limits {
+        min: [0; 2],
+        max: [0; 2],
+        side: 0,
+        resizable: options.resizable,
+        aspect: 0.,
+        // Without this hint most window managers choose the place.
+        at: Some([i32::from(x), i32::from(y)]),
+      }),
       mapped: Cell::new(false),
       obscured: Cell::new(false),
       wants: Cell::new(false),
@@ -237,6 +253,7 @@ impl Toplevel {
       .borrow_mut()
       .windows
       .insert(window, Rc::downgrade(&made));
+    made.hint(xcb);
     made.act(Action::Title(options.title.clone()));
     let name = super::super::app_name();
     let class = [name.as_bytes(), b"\0", name.as_bytes(), b"\0"].concat();
@@ -252,6 +269,62 @@ impl Toplevel {
     }
     let _ = xcb.flush();
     Ok((made, handles))
+  }
+
+  fn hint(&self, xcb: &x11rb::xcb_ffi::XCBConnection) {
+    let limits = self.limits.borrow();
+    let mut hints = WmSizeHints::new();
+    let pair = |[width, height]: [i32; 2]| (width, height);
+    if limits.resizable {
+      let side = |index: usize| match (limits.max[index], limits.side) {
+        (0, side) => side,
+        (max, 0) => max,
+        (max, side) => max.min(side),
+      };
+      let max = [side(0), side(1)];
+      hints.min_size = (limits.min != [0; 2]).then(|| pair(limits.min.map(|side| side.max(1))));
+      hints.max_size =
+        (max != [0; 2]).then(|| pair(max.map(|side| if side == 0 { i32::MAX } else { side })));
+    } else {
+      let extent = self.shape.borrow().bounds.size.to_device(self.scale());
+      hints.min_size = Some((extent.width.max(1), extent.height.max(1)));
+      hints.max_size = hints.min_size;
+    }
+    if limits.aspect > 0. {
+      let ratio = AspectRatio::new((limits.aspect * 10000.) as i32, 10000);
+      hints.aspect = Some((ratio, ratio));
+    }
+    hints.position = limits
+      .at
+      .map(|[x, y]| (WmSizeHintsSpecification::UserSpecified, x, y));
+    let _ = hints.set_normal_hints(xcb, self.id);
+  }
+
+  // Changes a `_NET_WM_STATE` atom: the window manager does it for a mapped window, and reads the property at
+  // the map of a hidden one.
+  fn set_state(&self, client: &Client, state: xproto::Atom, on: bool) {
+    if self.mapped.get() {
+      return client.ask_manager(self.id, client.atoms.State, [on as u32, state, 0, 1, 0]);
+    }
+    let (xcb, property) = (&*client.xcb, client.atoms.State);
+    let asked = xcb.get_property(false, self.id, property, AtomEnum::ATOM, 0, u32::MAX);
+    let reply = asked.ok().and_then(|cookie| cookie.reply().ok());
+    let kept = reply.as_ref().and_then(|reply| reply.value32());
+    let mut states: Vec<u32> = kept
+      .into_iter()
+      .flatten()
+      .filter(|kept| *kept != state)
+      .collect();
+    if on {
+      states.push(state);
+    }
+    let _ = xcb.change_property32(
+      PropMode::REPLACE,
+      self.id,
+      property,
+      AtomEnum::ATOM,
+      &states,
+    );
   }
 
   fn visible(&self) -> bool {
@@ -325,12 +398,7 @@ impl Toplevel {
     let resized = {
       let mut shape = self.shape.borrow_mut();
       let resized = extent != shape.bounds.size;
-      // The origin that comes with a resize can be wrong, so only moves set it.
-      if resized {
-        shape.bounds.size = extent;
-      } else {
-        shape.bounds.origin = point(px(x as f32 / scale), px(y as f32 / scale));
-      }
+      shape.bounds = Rect::new(point(px(x as f32 / scale), px(y as f32 / scale)), extent);
       resized
     };
     match resized {
@@ -412,7 +480,7 @@ impl Native for Toplevel {
       maximized: shape.maximized == [true; 2] && !shape.hidden && !shape.fullscreen,
       fullscreen: shape.fullscreen,
       visible: self.mapped.get(),
-      occluded: false,
+      occluded: self.obscured.get(),
       resizing: false,
       display,
       work_area: display,
@@ -455,9 +523,8 @@ impl Native for Toplevel {
 
   fn limit_size(&self, max: i32) {
     if let Some(client) = self.client.upgrade() {
-      let mut hints = WmSizeHints::new();
-      hints.max_size = Some((max, max));
-      let _ = hints.set_normal_hints(&*client.xcb, self.id);
+      self.limits.borrow_mut().side = max;
+      self.hint(&client.xcb);
     }
   }
 
@@ -510,12 +577,167 @@ impl Native for Toplevel {
       Action::Resize(extent) => {
         let pixels = extent.to_device(client.scale);
         let [width, height] = [pixels.width, pixels.height].map(|side| side.max(1) as u32);
+        // A window that the user can't resize has its size as both limits, so they move first.
+        if !self.limits.borrow().resizable {
+          self.shape.borrow_mut().bounds.size = extent;
+          self.hint(xcb);
+        }
         let _ = xcb.configure_window(
           id,
           &xproto::ConfigureWindowAux::new()
             .width(width)
             .height(height),
         );
+      }
+      Action::Place(frame) => {
+        let pixels = frame.to_device(client.scale);
+        let [width, height] =
+          [pixels.size.width, pixels.size.height].map(|side| side.max(1) as u32);
+        self.limits.borrow_mut().at = Some([pixels.origin.x, pixels.origin.y]);
+        if !self.limits.borrow().resizable {
+          self.shape.borrow_mut().bounds.size = frame.size;
+        }
+        self.hint(xcb);
+        let _ = xcb.configure_window(
+          id,
+          &xproto::ConfigureWindowAux::new()
+            .x(pixels.origin.x)
+            .y(pixels.origin.y)
+            .width(width)
+            .height(height),
+        );
+      }
+      Action::Center => {
+        let bounds = self.shape.borrow().bounds;
+        let screen = client.monitor(bounds).0;
+        let at = screen.origin
+          + point(
+            (screen.size.width - bounds.size.width) / 2.,
+            (screen.size.height - bounds.size.height) / 2.,
+          );
+        return self.act(Action::Place(Rect::new(at, bounds.size)));
+      }
+      Action::Show => {
+        if !self.mapped.get() {
+          // A user time of 0 asks the window manager not to give the focus at the map.
+          let _ = xcb.change_property32(
+            PropMode::REPLACE,
+            id,
+            atoms.UserTime,
+            AtomEnum::CARDINAL,
+            &[0],
+          );
+          let _ = xcb.map_window(id);
+        }
+      }
+      Action::Hide => {
+        let _ = xcb.unmap_window(id);
+        // ICCCM: a synthetic unmap also withdraws a window that is iconic.
+        let event = xproto::UnmapNotifyEvent {
+          response_type: xproto::UNMAP_NOTIFY_EVENT,
+          sequence: 0,
+          event: client.root,
+          window: id,
+          from_configure: false,
+        };
+        let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        let _ = xcb.send_event(false, client.root, to, event);
+      }
+      Action::Restore => {
+        let (hidden, maximized) = {
+          let shape = self.shape.borrow();
+          (shape.hidden, shape.maximized != [false; 2])
+        };
+        if hidden {
+          client.ask_manager(id, atoms.ActiveWindow, [1, x11rb::CURRENT_TIME, 0, 0, 0]);
+        } else if maximized {
+          client.ask_manager(id, atoms.State, [0, atoms.Tall, atoms.Wide, 1, 0]);
+        }
+      }
+      Action::Limits(min, max) => {
+        let device = |extent: Size<Pixels>| {
+          let pixels = extent.to_device(client.scale);
+          [pixels.width.max(0), pixels.height.max(0)]
+        };
+        {
+          let mut limits = self.limits.borrow_mut();
+          (limits.min, limits.max) = (device(min), device(max));
+        }
+        self.hint(xcb);
+      }
+      Action::Resizable(on) => {
+        self.limits.borrow_mut().resizable = on;
+        self.hint(xcb);
+      }
+      Action::Aspect(ratio) => {
+        self.limits.borrow_mut().aspect = ratio;
+        self.hint(xcb);
+      }
+      Action::Above(on) => self.set_state(&client, atoms.Above, on),
+      Action::Sticky(on) => {
+        self.set_state(&client, atoms.Sticky, on);
+        let current = || {
+          let asked = xcb.get_property(
+            false,
+            client.root,
+            atoms.CurrentDesktop,
+            AtomEnum::CARDINAL,
+            0,
+            1,
+          );
+          let reply = asked.ok()?.reply().ok()?;
+          reply.value32()?.next()
+        };
+        let desktop = if on { Some(u32::MAX) } else { current() };
+        if let Some(desktop) = desktop {
+          match self.mapped.get() {
+            true => client.ask_manager(id, atoms.Desktop, [desktop, 1, 0, 0, 0]),
+            false => {
+              let _ = xcb.change_property32(
+                PropMode::REPLACE,
+                id,
+                atoms.Desktop,
+                AtomEnum::CARDINAL,
+                &[desktop],
+              );
+            }
+          }
+        }
+      }
+      Action::Opacity(opacity) => {
+        let _ = match opacity < 1. {
+          true => {
+            let value = (f64::from(opacity.max(0.)) * f64::from(u32::MAX)) as u32;
+            xcb.change_property32(
+              PropMode::REPLACE,
+              id,
+              atoms.Opacity,
+              AtomEnum::CARDINAL,
+              &[value],
+            )
+          }
+          false => xcb.delete_property(id, atoms.Opacity),
+        };
+      }
+      Action::IgnoreMouse(on) => {
+        // An empty input shape lets the pointer through to the windows below.
+        let _ = match on {
+          true => xcb.shape_rectangles(
+            shape::SO::SET,
+            shape::SK::INPUT,
+            xproto::ClipOrdering::UNSORTED,
+            id,
+            0,
+            0,
+            &[],
+          ),
+          false => xcb.shape_mask(shape::SO::SET, shape::SK::INPUT, id, 0, 0, x11rb::NONE),
+        };
+      }
+      Action::Focusable(on) => {
+        let mut hints = WmHints::new();
+        hints.input = Some(on);
+        let _ = hints.set(xcb, id);
       }
       Action::Move => {
         // The window manager can't grab the pointer while the press keeps it grabbed for this window.
@@ -531,17 +753,19 @@ impl Native for Toplevel {
         let (x, y) = (pointer.root_x as u32, pointer.root_y as u32);
         client.ask_manager(id, atoms.MoveResize, [x, y, 8, 1, 1]);
       }
-      Action::Parent(parent) => {
+      Action::Parent(parent, modal) => {
         let transient = AtomEnum::WM_TRANSIENT_FOR;
         let _ = match parent {
           Some(parent) => {
-            let owner = [parent];
+            let owner = [parent as u32];
             xcb.change_property32(PropMode::REPLACE, id, transient, AtomEnum::WINDOW, &owner)
           }
           _ => xcb.delete_property(id, transient.into()),
         };
+        self.set_state(&client, atoms.Modal, modal && parent.is_some());
       }
       Action::CancelComposition => client.reset_ime(),
+      Action::Cursor(cursor) => client.show_cursor(id, cursor),
     }
     let _ = xcb.flush();
   }
@@ -562,9 +786,6 @@ impl Drop for Toplevel {
       live.windows.remove(&self.id);
       if live.focus == Some(self.id) {
         live.focus = None;
-      }
-      if live.hover == Some(self.id) {
-        live.hover = None;
       }
     }
     let _ = client.xcb.destroy_window(self.id);
