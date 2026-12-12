@@ -288,16 +288,14 @@ const inDocument = rec => {
   while (rec.up) if ((rec = rec.up).tag === 'template') return false;
   return rec === records[0];
 };
-const namedRead = key => {
-  const at = docNames.get(key);
-  if (!Array.isArray(at)) return at ? [of(at)] : [];
+const treeOrder = list => {
   const paths = new Map();
-  for (const rec of at) {
+  for (const rec of list) {
     const path = [];
     for (let up = rec; up.up; up = up.up) path.push(index(up));
     paths.set(rec, path.reverse());
   }
-  return at
+  return list
     .slice()
     .sort((a, b) => {
       const x = paths.get(a),
@@ -306,32 +304,37 @@ const namedRead = key => {
     })
     .map(of);
 };
+const namedRead = key => {
+  const at = docNames.get(key);
+  return Array.isArray(at) ? treeOrder(at) : at ? [of(at)] : [];
+};
+const nameSkipped = key => (key[0] === '_' && key !== '__proto__') || namedSkip.has(key);
 const nameShow = (rec, key) => {
-  if ((key[0] === '_' && key !== '__proto__') || namedSkip.has(key)) return;
   const at = docNames.get(key);
   if (Array.isArray(at)) at.includes(rec) || at.push(rec);
   else if (at) at !== rec && docNames.set(key, [at, rec]);
-  else if (
-    Reflect.defineProperty(namedDoc, key, {
-      configurable: true,
-      enumerable: true,
-      get() {
-        const at = docNames.get(key);
-        if (Array.isArray(at)) return live(namedDoc, '\0named ' + key, HTMLCollection, () => namedRead(key));
-        return at && (at.tag === 'iframe' ? (of(at).contentWindow ?? of(at)) : of(at));
-      },
-      set(value) {
-        Object.defineProperty(namedDoc, key, { value, writable: true, enumerable: true, configurable: true });
-      }
-    })
-  )
+  else {
     docNames.set(key, rec);
+    if (!nameSkipped(key))
+      Reflect.defineProperty(namedDoc, key, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          const at = docNames.get(key);
+          if (Array.isArray(at)) return live(namedDoc, '\0named ' + key, HTMLCollection, () => namedRead(key));
+          return at && (at.tag === 'iframe' ? (of(at).contentWindow ?? of(at)) : of(at));
+        },
+        set(value) {
+          Object.defineProperty(namedDoc, key, { value, writable: true, enumerable: true, configurable: true });
+        }
+      });
+  }
 };
 const nameHide = (rec, key) => {
   const at = docNames.get(key);
   if (at === rec) {
     docNames.delete(key);
-    Reflect.deleteProperty(namedDoc, key);
+    if (!nameSkipped(key)) Reflect.deleteProperty(namedDoc, key);
   } else if (Array.isArray(at) && at.includes(rec)) {
     at.splice(at.indexOf(rec), 1);
     if (at.length === 1) docNames.set(key, at[0]);

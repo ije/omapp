@@ -26,7 +26,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-const FOLDERS: &str = "dom/nodes dom/events dom/ranges dom/traversal url encoding html/dom streams IndexedDB FileAPI fetch/api/headers fetch/api/request WebCryptoAPI/digest WebCryptoAPI/import_export";
+const FOLDERS: &str = "dom/nodes dom/events dom/ranges dom/traversal url encoding html/dom html/browsers/the-window-object/named-access-on-the-window-object streams IndexedDB FileAPI fetch/api/headers fetch/api/request WebCryptoAPI/digest WebCryptoAPI/import_export";
 // The WPT server adds this to `.any.js` tests.
 const GLOBAL: &str =
   "self.GLOBAL = { isWindow: () => true, isWorker: () => false, isShadowRealm: () => false };";

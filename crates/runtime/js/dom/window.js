@@ -708,7 +708,8 @@ for (const tag of ['a', 'area', 'link'])
 load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
 namedDoc = document;
-namedSkip = new Set(Object.getOwnPropertyNames(document));
+// `location` is unforgeable in Chrome, so no name hides it.
+namedSkip = new Set([...Object.getOwnPropertyNames(document), 'location']);
 docView = { host: null };
 document._view = docView;
 for (const key of [
@@ -730,6 +731,49 @@ for (const key of [
 if (namedPending) {
   namedLoaded(namedPending);
   namedPending = null;
+}
+// Named access on the window, as in Chrome: Rust gives the global object of a page an empty prototype above a proxy,
+// and these traps of the proxy find elements by id, and embeds, forms, images, objects and iframes by name, after all
+// other properties of the chain.
+const windowNames = internal.windowNames;
+delete internal.windowNames;
+if (windowNames) {
+  // The elements that `window[key]` gives, or the window of the first iframe with this name.
+  const windowItems = key => {
+    const at = docNames.get(key),
+      found = ids.has(key) ? idsWithin(records[0], key) : [];
+    for (const rec of Array.isArray(at) ? at : at ? [at] : []) {
+      if (rec.attrs.get('name') !== key) continue;
+      if (rec.tag !== 'iframe') found.includes(rec) || found.push(rec);
+      else if (of(rec).contentWindow) return of(rec).contentWindow;
+    }
+    return found;
+  };
+  const windowNamed = key => {
+    const found = windowItems(key);
+    if (!Array.isArray(found)) return found;
+    if (found.length < 2) return found.length ? of(found[0]) : undefined;
+    return live(namedDoc, '\0window ' + key, HTMLCollection, () => {
+      const now = windowItems(key);
+      return Array.isArray(now) ? treeOrder(now) : [];
+    });
+  };
+  Object.assign(windowNames, {
+    has: (target, key) =>
+      key in target || ((docNames.has(key) || ids.has(key)) && windowNamed(key) !== undefined),
+    get: (target, key, receiver) =>
+      (docNames.has(key) || ids.has(key)) && !(key in target)
+        ? windowNamed(key)
+        : Reflect.get(target, key, receiver),
+    getOwnPropertyDescriptor(target, key) {
+      const value = (docNames.has(key) || ids.has(key)) && !(key in target) ? windowNamed(key) : undefined;
+      return value === undefined ? undefined : { value, writable: true, enumerable: false, configurable: true };
+    },
+    defineProperty: () => false,
+    deleteProperty: () => false,
+    setPrototypeOf: () => false,
+    preventExtensions: () => false
+  });
 }
 globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis.frames = globalThis;
 // A shared worker runs this script after it sets its own `name` and `close()`.

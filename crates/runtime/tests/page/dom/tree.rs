@@ -978,6 +978,31 @@ fn document_named_access_like_chrome() {
 }
 
 #[test]
+fn window_named_access_like_chrome() {
+  checked_page(
+    "<html><body><div id=foo></div><div id=toString></div><img name=pic><form name=fm></form><embed name=em><object name=ob></object><a name=an></a><div name=dn></div><p id=two></p><p id=two></p><div id=z></div><div id=v></div><div id=asg></div><template><div id=inside></div></template><div id=box></div></body></html>",
+    r#"
+        const q = selector => document.querySelector(selector), global = (0, eval);
+        check('id', () => window.foo === q('#foo') && global('foo') === q('#foo') && 'foo' in window && !window.hasOwnProperty('foo') && Object.getOwnPropertyDescriptor(window, 'foo') === undefined);
+        check('lowest', () => window.toString === Object.prototype.toString && typeof hasOwnProperty === 'function' && typeof missingGlobal === 'undefined' && !('missingGlobal' in window));
+        check('names', () => pic === q('img') && fm === q('form') && em === q('embed') && ob === q('object') && !('an' in window) && !('dn' in window) && !('inside' in window));
+        const two = window.two;
+        check('collection', () => two instanceof HTMLCollection && two.length === 2 && two[0] === q('#two'));
+        box.append(Object.assign(document.createElement('p'), { id: 'two' })); check('live', () => two.length === 3);
+        check('descriptor', () => { let at = window; while (at && !Object.getOwnPropertyDescriptor(at, 'foo')) at = Object.getPrototypeOf(at); const d = at && Object.getOwnPropertyDescriptor(at, 'foo'); return d.value === q('#foo') && d.writable && !d.enumerable && d.configurable; });
+        window.z = 5; check('own wins', () => z === 5 && delete window.z && z === q('#z'));
+        global('var v;'); check('var', () => v === undefined && window.hasOwnProperty('v'));
+        global('asg = 1'); check('assign', () => asg === 1 && window.hasOwnProperty('asg'));
+        q('#foo').id = 'renamed'; check('id change', () => !('foo' in window) && renamed === q('#renamed'));
+        const kept = q('#renamed'); kept.remove(); check('removed', () => window.renamed === undefined);
+        const fragment = document.createDocumentFragment(); fragment.append(kept); check('fragment', () => window.renamed === undefined);
+        box.append(fragment); check('back', () => window.renamed === kept);
+        check('prototype', () => Object.getPrototypeOf(window) !== Object.prototype && !Reflect.setPrototypeOf(window, {}) && window instanceof Object);
+        "#,
+  );
+}
+
+#[test]
 fn document_names_follow_the_tree_after_a_failed_batch() {
   let (host, engine) = checked_page(
     "<html><body><form id=f name=x></form><form id=g></form><form name=z></form><div id=d></div></body></html>",

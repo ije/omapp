@@ -4585,7 +4585,7 @@ fn move_before_keeps_and_insert_before_restarts_transitions_and_animations_like_
         await run(`document.getElementById('t').style.width = '120px'`);
         for (let i = 0; i < 3; i++) await win.webContents.capturePage();
         const read = () => run(`JSON.stringify(['t', 'a'].map(id => { const node = document.getElementById(id), animation = node.getAnimations()[0];
-          const same = animation === (globalThis[id] ??= animation);
+          const same = animation === (globalThis['kept ' + id] ??= animation);
           return [node.parentNode.id, node.getAnimations().length, Math.round(animation?.startTime), Math.round(node.getBoundingClientRect().width), same]; }))`).then(JSON.parse);
         const [t, a] = await read();
         if (t[0] !== 'from' || t[1] !== 1 || a[1] !== 1 || t[3] < 60 || t[3] > 80 || a[3] < 50 || a[3] > 70) fail('before: ' + JSON.stringify([t, a]));

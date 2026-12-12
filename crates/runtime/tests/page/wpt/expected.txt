@@ -1,4 +1,4 @@
-FileAPI/Blob-methods-from-detached-frame.html 0/5
+FileAPI/Blob-methods-from-detached-frame.html 0/5 error
 FileAPI/BlobURL/cross-partition-navigation.https.html 0/0 error
 FileAPI/BlobURL/cross-partition-self-fetch.https.html 0/0 error
 FileAPI/BlobURL/cross-partition-worker-creation.https.html 0/0 error
@@ -160,9 +160,9 @@ dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html 0/2 error
 dom/events/scrolling/scroll-cross-origin-iframes.html 0/1 error
 dom/events/scrolling/scroll-event-fired-to-element.html 1/4
 dom/events/scrolling/scroll-event-fired-to-iframe.html 0/4 error
-dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html 0/1
+dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html 0/1 error
 dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html 0/2
-dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html 0/0 error
+dom/events/scrolling/scrollIntoView-in-onscroll-to-sticky.html 0/1
 dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html 0/1 error
 dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html 0/1
 dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html 0/0 error
@@ -182,8 +182,8 @@ dom/events/scrolling/scrollend-event-handler-content-attributes.html 0/0 error
 dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html 0/0 error
 dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html 0/4
 dom/events/scrolling/scrollend-fires-to-text-input.html 0/5 error
-dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html 0/0 error
-dom/events/scrolling/visibility-hidden-scrolls.html 0/2 error
+dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html 0/1
+dom/events/scrolling/visibility-hidden-scrolls.html 0/2
 dom/events/scrolling/wheel-event-composed.html 0/1 error
 dom/events/scrolling/wheel-event-no-scroll-after-prevent-default.html 0/1
 dom/events/scrolling/wheel-event-transactions-basic.html 0/0 error
@@ -193,7 +193,6 @@ dom/events/scrolling/wheel-event-transactions-target-elements.html 0/1
 dom/events/scrolling/wheel-event-transactions-target-move.html 0/1
 dom/events/scrolling/wheel-event-transactions-target-removal.html 0/1
 dom/events/scrolling/wheel-event-transactions-target-resize.html 0/0 error
-dom/events/shadow-relatedTarget.html 0/0 error
 dom/events/webkit-animation-end-event.html 4/13 error
 dom/events/webkit-animation-iteration-event.html 4/13 error
 dom/events/webkit-animation-start-event.html 4/13 error
@@ -318,38 +317,22 @@ dom/nodes/moveBefore/css-transition-cross-document.html 0/1 error
 dom/nodes/moveBefore/css-transition-cross-shadow.html 0/1 error
 dom/nodes/moveBefore/css-transition-to-disconnected-document.html 0/1 error
 dom/nodes/moveBefore/css-transition-trigger.html 0/1 error
-dom/nodes/moveBefore/custom-element-move-reactions.html 6/7
 dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html 0/7
-dom/nodes/moveBefore/fieldset-child-blur-event.html 0/1
-dom/nodes/moveBefore/fieldset-child-date-input-blur-event.html 0/1
-dom/nodes/moveBefore/fire-focusin-focusout.html 0/5
+dom/nodes/moveBefore/fire-focusin-focusout.html 1/5
 dom/nodes/moveBefore/focus-preserve.html 2/5
 dom/nodes/moveBefore/focus-within.html 1/5
 dom/nodes/moveBefore/fullscreen-preserve.html 0/0 error
 dom/nodes/moveBefore/hover-style-update.html 0/2
 dom/nodes/moveBefore/iframe-document-preserve.window.js 0/7 error
-dom/nodes/moveBefore/live-range-updates.html 0/3
-dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html 0/9
 dom/nodes/moveBefore/moveBefore-custom-element-registry.html 0/4
-dom/nodes/moveBefore/moveBefore-dir.html 0/1
-dom/nodes/moveBefore/moveBefore-disconnected-id-map.html 3/4
 dom/nodes/moveBefore/moveBefore-from-light-to-shadow.html 0/1
-dom/nodes/moveBefore/moveBefore-id-map.html 1/4
 dom/nodes/moveBefore/moveBefore-image-map.html 0/3
 dom/nodes/moveBefore/moveBefore-into-display-none.html 0/1
-dom/nodes/moveBefore/moveBefore-lang.html 0/1
-dom/nodes/moveBefore/moveBefore-name-map.html 1/3
-dom/nodes/moveBefore/moveBefore-option-recalc-style.html 0/1
 dom/nodes/moveBefore/moveBefore-radio-groups.html 6/8
-dom/nodes/moveBefore/moveBefore-selector-matching.html 0/1
-dom/nodes/moveBefore/moveBefore-shadow-boundary-id-change.html 1/2
-dom/nodes/moveBefore/moveBefore-shadow-host-id-map.html 2/4
 dom/nodes/moveBefore/moveBefore-shadow-inside.html 0/1
-dom/nodes/moveBefore/moveBefore-shadow-root.html 0/5 error
+dom/nodes/moveBefore/moveBefore-shadow-root.html 1/5 error
 dom/nodes/moveBefore/moveBefore-size-query.html 0/1
-dom/nodes/moveBefore/mutation-observer.html 1/2
 dom/nodes/moveBefore/nonce.html 0/1
-dom/nodes/moveBefore/object-crash-regression.html 0/1
 dom/nodes/moveBefore/pointer-events.html 0/1
 dom/nodes/moveBefore/preserve-render-blocking-style.html 0/1
 dom/nodes/moveBefore/relevant-mutations.html 0/2 error
@@ -371,8 +354,6 @@ dom/nodes/processing-instruction-attributes-clone-and-range.html 0/136
 dom/nodes/processing-instruction-attributes-greater-than.html 0/21
 dom/nodes/processing-instruction-attributes.html 0/755
 dom/nodes/query-target-in-load-event.html 0/1 error
-dom/nodes/querySelector-empty-id.html 0/1
-dom/nodes/querySelector-id-nth-child.html 1/2
 dom/nodes/querySelector-mixed-case.html 0/1
 dom/nodes/remove-and-adopt-thcrash.html 0/1
 dom/nodes/remove-next-sibling-during-replace-with.html 0/1
@@ -460,6 +441,14 @@ fetch/api/request/request-init-003.sub.html 0/0 error
 fetch/api/request/request-init-priority.any.js 5/8
 fetch/api/request/request-keepalive-quota.html 1/3
 fetch/api/request/request-reset-attributes.https.html 0/0 error
+html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html 0/1 error
+html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-named-access.sub.html 0/3 error
+html/browsers/the-window-object/named-access-on-the-window-object/id-non-html-elements.html 28/30
+html/browsers/the-window-object/named-access-on-the-window-object/live-collection.html 1/2
+html/browsers/the-window-object/named-access-on-the-window-object/named-objects.html 5/6 error
+html/browsers/the-window-object/named-access-on-the-window-object/navigated-named-objects.window.js 0/12 error
+html/browsers/the-window-object/named-access-on-the-window-object/prototype.html 0/4
+html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html 2/7 error
 html/dom/access-key-label.html 1/2
 html/dom/documents/dom-tree-accessors/Document.currentScript.html 1/18 error
 html/dom/documents/dom-tree-accessors/document.embeds-document.plugins-01.html 2/5
@@ -477,7 +466,6 @@ html/dom/documents/dom-tree-accessors/nameditem-names.html 20/21
 html/dom/documents/dom-tree-accessors/nameditem-no-shadowing.tentative.html 1/8
 html/dom/documents/dom-tree-accessors/nameditem-sandboxed-iframe.html 0/2
 html/dom/documents/dom-tree-accessors/nameditem-setattribute-attr-mutation.html 0/4
-html/dom/documents/dom-tree-accessors/nameditem-tree-order.html 0/1
 html/dom/documents/resource-metadata-management/document-compatmode-03.html 0/1
 html/dom/documents/resource-metadata-management/document-cookie.html 3/5
 html/dom/documents/resource-metadata-management/document-lastModified.html 0/1
@@ -489,10 +477,8 @@ html/dom/documents/resource-metadata-management/document-promises.tentative.html
 html/dom/elements/global-attributes/cdata-dir_auto.html 1/4 error
 html/dom/elements/global-attributes/custom-attrs.html 0/1
 html/dom/elements/global-attributes/dir-assorted.window.js 38/41
-html/dom/elements/global-attributes/dir-auto-div-append-child.html 0/1
-html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 8/21
+html/dom/elements/global-attributes/dir-auto-dynamic-changes.window.js 9/21
 html/dom/elements/global-attributes/dir-auto-form-associated.window.js 18/22
-html/dom/elements/global-attributes/dir-bdi-script.html 0/1
 html/dom/elements/global-attributes/dir-not-changed-text-input-typing.html 0/1 error
 html/dom/elements/global-attributes/dir-slots-directionality.html 10/17
 html/dom/elements/global-attributes/lang-attribute-document-element-replacement.html 0/1
@@ -509,12 +495,10 @@ html/dom/elements/global-attributes/the-lang-attribute-008.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-009.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-010.html 0/1
 html/dom/elements/global-attributes/the-lang-attribute-011.html 0/1
-html/dom/elements/images/bypass-cache-revalidation.html 0/1
+html/dom/elements/images/bypass-cache-revalidation.html 0/1 error
 html/dom/elements/name-content-attribute-and-property.html 0/0 error
-html/dom/elements/the-innertext-and-outertext-properties/getter-first-letter-marker-multicol.html 0/1
 html/dom/elements/the-innertext-and-outertext-properties/getter.html 264/276
 html/dom/elements/the-innertext-and-outertext-properties/innertext-setter.html 124/126
-html/dom/elements/the-innertext-and-outertext-properties/innertext-whitespace-pre-line.html 0/2
 html/dom/elements/the-innertext-and-outertext-properties/outertext-setter.html 42/43
 html/dom/historical.html 11/13
 html/dom/idlharness.https.html 0/1
@@ -537,16 +521,16 @@ html/dom/render-blocking/blocking-idl-attr.html 0/6
 html/dom/render-blocking/element-render-blocking-001.html 1/1 error
 html/dom/render-blocking/element-render-blocking-002.html 0/1 error
 html/dom/render-blocking/element-render-blocking-003.html 1/1 error
-html/dom/render-blocking/element-render-blocking-004.html 0/0 error
-html/dom/render-blocking/element-render-blocking-005.html 0/0 error
-html/dom/render-blocking/element-render-blocking-006.html 0/0 error
+html/dom/render-blocking/element-render-blocking-004.html 0/1 error
+html/dom/render-blocking/element-render-blocking-005.html 0/1 error
+html/dom/render-blocking/element-render-blocking-006.html 1/1 error
 html/dom/render-blocking/element-render-blocking-007.html 0/1 error
-html/dom/render-blocking/element-render-blocking-008.html 0/0 error
-html/dom/render-blocking/element-render-blocking-009.html 0/0 error
-html/dom/render-blocking/element-render-blocking-010.html 0/0 error
-html/dom/render-blocking/element-render-blocking-011.html 0/0 error
-html/dom/render-blocking/element-render-blocking-012.html 0/0 error
-html/dom/render-blocking/element-render-blocking-013.html 0/0 error
+html/dom/render-blocking/element-render-blocking-008.html 1/1 error
+html/dom/render-blocking/element-render-blocking-009.html 0/1 error
+html/dom/render-blocking/element-render-blocking-010.html 0/1 error
+html/dom/render-blocking/element-render-blocking-011.html 1/1 error
+html/dom/render-blocking/element-render-blocking-012.html 1/1 error
+html/dom/render-blocking/element-render-blocking-013.html 0/1 error
 html/dom/render-blocking/element-render-blocking-014.html 0/1 error
 html/dom/render-blocking/element-render-blocking-015.html 0/1 error
 html/dom/render-blocking/element-render-blocking-016.html 0/1 error
@@ -560,7 +544,7 @@ html/dom/render-blocking/element-render-blocking-023.html 0/1 error
 html/dom/render-blocking/element-render-blocking-024.html 1/1 error
 html/dom/render-blocking/element-render-blocking-025.html 0/1 error
 html/dom/render-blocking/element-render-blocking-026.html 0/1 error
-html/dom/render-blocking/element-render-blocking-027.html 0/0 error
+html/dom/render-blocking/element-render-blocking-027.html 1/1 error
 html/dom/render-blocking/element-render-blocking-028.html 0/1 error
 html/dom/render-blocking/element-render-blocking-029.html 0/1 error
 html/dom/render-blocking/element-render-blocking-030.html 0/1 error

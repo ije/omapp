@@ -167,7 +167,7 @@ const flush = () => {
       if (rec.up && !seen.has(rec)) rec.up = null;
       relist(rec);
     }
-  for (const key of docNames.keys()) Reflect.deleteProperty(namedDoc, key);
+  for (const key of docNames.keys()) if (!nameSkipped(key)) Reflect.deleteProperty(namedDoc, key);
   docNames.clear();
   namedIn.clear();
   namedOut = 0;
