@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result, bail};
 use std::os::fd::AsRawFd as _;
 use std::sync::{Arc, Mutex, mpsc};
 use std::{thread::JoinHandle, time::Duration, time::Instant};
-use x11rb::connection::Connection as _;
+use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{self, Atom, AtomEnum, ConnectionExt as _, EventMask};
 use x11rb::{NONE, rust_connection::RustConnection, wrapper::ConnectionExt as _};
@@ -73,6 +73,8 @@ struct Handover {
 
 // The data of each target, with text under all text targets.
 type Items = Vec<(Atom, Arc<[u8]>)>;
+// A transfer in parts (INCR): the requestor, its property, the kind, the data and the place in it.
+type Parts = (xproto::Window, Atom, Atom, Arc<[u8]>, usize);
 
 struct Owner {
   port: Port,
@@ -390,8 +392,36 @@ impl Owner {
 
   fn serve(&self) -> Result<()> {
     let names = &self.names;
+    let conn = &self.port.conn;
+    // Data past the request size goes in parts.
+    let mut parts: Vec<Parts> = Vec::new();
+    let room = conn.maximum_request_bytes().saturating_sub(64).min(1 << 20);
     loop {
-      match self.port.conn.wait_for_event()? {
+      match conn.wait_for_event()? {
+        // The requestor took a part, so the next one goes out. An empty part ends the transfer.
+        Event::PropertyNotify(change) if change.state == xproto::Property::DELETE => {
+          let Some(at) = parts
+            .iter()
+            .position(|(to, property, ..)| (*to, *property) == (change.window, change.atom))
+          else {
+            continue;
+          };
+          let (to, property, kind, data, from) = &mut parts[at];
+          let part = &data[*from..(*from + room).min(data.len())];
+          *from += part.len();
+          let last = part.is_empty();
+          let sent = conn
+            .change_property8(xproto::PropMode::REPLACE, *to, *property, *kind, part)
+            .map_err(anyhow::Error::from)
+            .and_then(|_| Ok(conn.flush()?));
+          if last || sent.is_err() {
+            let quiet = xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT);
+            let _ = conn.change_window_attributes(*to, &quiet);
+            let _ = conn.flush();
+            parts.remove(at);
+            self.progress(|handover| handover.read = true);
+          }
+        }
         Event::DestroyNotify(gone) if gone.window == self.port.window => return Ok(()),
         Event::SelectionClear(lost) if lost.selection == names.CLIPBOARD => {
           *lock(&self.items) = None;
@@ -399,12 +429,16 @@ impl Owner {
         Event::SelectionRequest(request) => {
           // One refused answer, like a text past the request size limit, must not end the server.
           // A lost connection ends it at the next wait.
-          if let Err(error) = self.answer(&request) {
-            eprintln!("omapp: clipboard: {error:#}");
-            continue;
-          }
-          if request.target != names.Targets {
-            self.progress(|handover| handover.read = true);
+          match self.answer(&request, room) {
+            Err(error) => eprintln!("omapp: clipboard: {error:#}"),
+            Ok(Some(part)) => {
+              parts.retain(|(to, property, ..)| (*to, *property) != (part.0, part.1));
+              parts.push(part);
+            }
+            Ok(None) if request.target != names.Targets => {
+              self.progress(|handover| handover.read = true);
+            }
+            Ok(None) => {}
           }
         }
         Event::SelectionNotify(note) if note.selection == names.Manager => {
@@ -428,7 +462,9 @@ impl Owner {
     }
   }
 
-  fn answer(&self, request: &xproto::SelectionRequestEvent) -> Result<()> {
+  // Gives the transfer to go on with when the data is too large for one request.
+  fn answer(&self, request: &xproto::SelectionRequestEvent, room: usize) -> Result<Option<Parts>> {
+    let mut parts = None;
     let names = &self.names;
     let conn = &self.port.conn;
     // Obsolete clients name no property, and then the target is the property.
@@ -453,6 +489,15 @@ impl Owner {
         true
       }
       Some(items) => match items.iter().find(|(atom, _)| *atom == request.target) {
+        Some((_, data)) if data.len() > room => {
+          let watch =
+            xproto::ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+          conn.change_window_attributes(to, &watch)?;
+          let size = [data.len() as u32];
+          conn.change_property32(xproto::PropMode::REPLACE, to, property, names.Parts, &size)?;
+          parts = Some((to, property, request.target, data.clone(), 0));
+          true
+        }
         Some((_, data)) => {
           conn.change_property8(
             xproto::PropMode::REPLACE,
@@ -478,7 +523,7 @@ impl Owner {
     };
     conn.send_event(false, to, EventMask::NO_EVENT, note)?;
     conn.flush()?;
-    Ok(())
+    Ok(parts)
   }
 
   // Waits for the clipboard manager at most 100 ms.
