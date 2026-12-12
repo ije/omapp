@@ -82,10 +82,12 @@ struct Face {
   coords: Vec<i16>,
   axes: Vec<([u8; 4], f32)>,
   color: bool,
+  // Like Chrome, a face without the asked bold or slant draws its glyphs emboldened or skewed.
+  synthetic: [bool; 2],
 }
 
-/// Face, weight, features and axis value bits.
-type FaceKey = (fontdb::ID, u16, Features, Vec<([u8; 4], u32)>);
+/// Face, weight, features, axis value bits, and the synthetic bold and slant.
+type FaceKey = (fontdb::ID, u16, Features, Vec<([u8; 4], u32)>, [bool; 2]);
 
 struct Shelf {
   library: Library,
@@ -148,7 +150,13 @@ struct Word {
 }
 
 impl Shelf {
-  fn face(&mut self, id: fontdb::ID, weight: f32, font: &Font) -> Option<FontId> {
+  fn face(
+    &mut self,
+    id: fontdb::ID,
+    weight: f32,
+    font: &Font,
+    synthetic: [bool; 2],
+  ) -> Option<FontId> {
     let system = self.library.get();
     let data = system.get_font(id, fontdb::Weight(weight as u16))?;
     let mut axes = Vec::new();
@@ -168,7 +176,13 @@ impl Shelf {
       }
     }
     let bits = axes.iter().map(|&(tag, value)| (tag, value.to_bits()));
-    let key = (id, weight as u16, font.features.clone(), bits.collect());
+    let key = (
+      id,
+      weight as u16,
+      font.features.clone(),
+      bits.collect(),
+      synthetic,
+    );
     if let Some(&known) = self.known.get(&key) {
       return Some(known);
     }
@@ -213,6 +227,7 @@ impl Shelf {
       coords,
       axes,
       color,
+      synthetic,
     });
     self.known.insert(key, face);
     Some(face)
@@ -247,6 +262,13 @@ impl Shelf {
     let mut render = Render::new(if stroked { &[Source::Outline] } else { sources });
     if stroked {
       render.style(swash::zeno::Stroke::new(glyph.stroke * glyph.scale));
+    } else if face.synthetic[0] {
+      // swash moves each side by the strength. Skia's line adds half its width to each side.
+      render.embolden(super::embolden(glyph.size.0, glyph.scale) * glyph.scale / 2.);
+    }
+    if face.synthetic[1] {
+      let skew = swash::zeno::Transform::new(1., 0., super::SKEW, 1., 0., 0.);
+      render.transform(Some(skew));
     }
     render
       .format(Format::Alpha)
@@ -549,6 +571,7 @@ impl Shelf {
             glyph.font_id,
             f32::from(glyph.font_weight.0),
             &Font::default(),
+            [false; 2],
           )
         }) else {
           continue;
@@ -693,7 +716,15 @@ impl TextSystem {
       })
       .collect();
     let at = best(&traits, font.weight, font.style, font.stretch)?;
-    shelf.face(faces[at], traits[at].0, font)
+    let (weight, style, _) = traits[at];
+    let [bold, oblique] = font.synthetic;
+    let synthetic = [
+      bold.unwrap_or(font.synthesis[0] && font.weight >= 600. && weight < 600.),
+      oblique.unwrap_or(
+        font.synthesis[1] && font.style != FontStyle::Normal && style != FontStyle::Italic,
+      ),
+    ];
+    shelf.face(faces[at], weight, font, synthetic)
   }
 
   pub fn metrics(&self, font: FontId) -> FaceMetrics {

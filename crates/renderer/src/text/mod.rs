@@ -204,6 +204,19 @@ pub struct FaceMetrics {
   pub tall: bool,
 }
 
+/// Skia's skew for a synthetic slant.
+#[cfg(not(target_os = "windows"))]
+pub(crate) const SKEW: f32 = 0.25;
+
+/// The width of the line that Skia strokes around outlines for a synthetic bold, in CSS pixels: 1/24 of the size
+/// up to 9px, 1/32 from 36px. Like Chromium, the size is in device pixels, so the line is thinner at 2x.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn embolden(size: f32, scale: f32) -> f32 {
+  let device = size * scale;
+  let t = ((device - 9.) / 27.).clamp(0., 1.);
+  size * (1. / 24. + t * (1. / 32. - 1. / 24.))
+}
+
 const STAND_INS: [&str; 6] = [
   "Helvetica",
   "Segoe UI",
