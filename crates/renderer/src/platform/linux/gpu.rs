@@ -719,8 +719,13 @@ impl Renderer {
       })
     });
     self.frame.prepare_scissors(damage, keep);
-    let (read, shots) = match self.encode(scene, &output.texture, last.as_ref(), &prelude, capture)
-    {
+    // GL can't read the window. A capture there draws into a texture of its own, and the window draws again.
+    let shot = (capture && !self.config.usage.contains(TextureUsages::COPY_SRC)).then(|| {
+      let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+      texture(&self.gpu.device, size, self.config.format, usage)
+    });
+    let target = shot.as_ref().unwrap_or(&output.texture);
+    let (read, shots) = match self.encode(scene, target, last.as_ref(), &prelude, capture) {
       Ok(reads) => reads,
       Err(error) => {
         if self.failures.0 == 0 {
@@ -732,7 +737,7 @@ impl Renderer {
         return (self.wait(), capture.then_some(Err(error)));
       }
     };
-    {
+    if shot.is_none() {
       let _guard = crate::platform::lock(&self.gpu.submitting);
       self.gpu.queue.present(output);
     }
@@ -746,7 +751,11 @@ impl Renderer {
         Err(error) => eprintln!("omapp: failed to read a layer: {error:#}"),
       }
     }
-    (Drawn::Shown, read.map(|buffer| self.read(buffer?, size)))
+    let drawn = match shot {
+      Some(_) => Drawn::Again,
+      None => Drawn::Shown,
+    };
+    (drawn, read.map(|buffer| self.read(buffer?, size)))
   }
 
   // Runs the video draws of the atlas that no frame took, so their decoder surfaces come free.
@@ -1177,7 +1186,7 @@ impl Renderer {
       buffer
     };
     let read = capture.then(|| {
-      let readable = self.config.usage.contains(TextureUsages::COPY_SRC);
+      let readable = output.usage().contains(TextureUsages::COPY_SRC);
       ensure!(readable, "The window surface can't be read");
       Ok(copy(output, [output.width(), output.height()]))
     });

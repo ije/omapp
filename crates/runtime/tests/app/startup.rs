@@ -163,8 +163,8 @@ fn process_exit_argv_and_non_utf8_environment() {
   );
 }
 
-#[cfg(windows)]
 #[test]
+#[cfg_attr(unix, ignore = "requires a window server")]
 fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
   let code = r#"
         const {app, BrowserWindow} = globalThis.__omapp;
@@ -199,6 +199,8 @@ fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
     ..Default::default()
   };
   let (reader, mut sender) = std::io::pipe().unwrap();
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
+  #[cfg(windows)]
   let handle = {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
@@ -207,7 +209,19 @@ fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
       .unwrap();
     handle as usize
   };
-  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
+  #[cfg(unix)]
+  let handle = {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let fd = reader.as_raw_fd();
+    unsafe {
+      command.pre_exec(move || match libc::fcntl(fd, libc::F_SETFD, 0) {
+        ..0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(()),
+      });
+    }
+    fd
+  };
+  let mut child = command
     .arg(format!("--bundle-fd={handle}"))
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())

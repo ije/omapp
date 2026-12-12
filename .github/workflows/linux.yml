@@ -37,3 +37,5 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() }}
         run: bash scripts/check.sh webview
+      - if: ${{ !cancelled() }}
+        run: bash scripts/check.sh window
