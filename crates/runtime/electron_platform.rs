@@ -117,6 +117,7 @@ const OPERATIONS: &[Group] = operations! {
     "availableFormats" => "clipboard.formats", Native, Empty, Native;
     "has" => "clipboard.formats", Native, False, Native;
     "clear" => "clipboard.clear", Native, Ignore, Native;
+    "selection" => "clipboard.primary", Ignore, Ignore, Native;
   }
   "shell" {
     "openExternal" => "shell.openExternal", Native, Ignore, Native;

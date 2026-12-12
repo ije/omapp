@@ -22,6 +22,12 @@ use wayland_client::{Connection, EventQueue, Proxy, QueueHandle, WEnum, delegate
 use wayland_cursor::CursorTheme;
 use wayland_protocols::wp::cursor_shape::v1::client as shapes;
 use wayland_protocols::wp::fractional_scale::v1::client as fractions;
+use wayland_protocols::wp::primary_selection::zv1::client::{
+  zwp_primary_selection_device_manager_v1 as primary_manager,
+  zwp_primary_selection_device_v1 as primary_device,
+  zwp_primary_selection_offer_v1 as primary_offer,
+  zwp_primary_selection_source_v1 as primary_source,
+};
 use wayland_protocols::wp::text_input::zv3::client as texts;
 use wayland_protocols::wp::viewporter::client as views;
 use wayland_protocols::xdg::activation::v1::client as activation;
@@ -105,6 +111,9 @@ route! {
     wl_data_device::WlDataDevice, () => on_device + wl_data_device::EVT_DATA_OFFER_OPCODE => WlDataOffer;
     WlDataOffer, () => on_offer;
     wl_data_source::WlDataSource, () => on_source;
+    primary_device::ZwpPrimarySelectionDeviceV1, () => on_primary_device + primary_device::EVT_DATA_OFFER_OPCODE => PrimaryOffer;
+    PrimaryOffer, () => on_primary_offer;
+    primary_source::ZwpPrimarySelectionSourceV1, () => on_primary_source;
     Token, ObjectId => on_token;
 }
 
@@ -114,6 +123,7 @@ delegate_noop!(Hub: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Hub: ignore wl_buffer::WlBuffer);
 delegate_noop!(Hub: ignore wl_region::WlRegion);
 delegate_noop!(Hub: ignore wl_data_device_manager::WlDataDeviceManager);
+delegate_noop!(Hub: ignore primary_manager::ZwpPrimarySelectionDeviceManagerV1);
 delegate_noop!(Hub: ignore shapes::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
 delegate_noop!(Hub: ignore Shaper);
 delegate_noop!(Hub: ignore views::wp_viewporter::WpViewporter);
@@ -128,6 +138,7 @@ type XdgOutput = outputs::zxdg_output_v1::ZxdgOutputV1;
 type Shaper = shapes::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 type ZwpTextInputV3 = texts::zwp_text_input_v3::ZwpTextInputV3;
 type WlDataOffer = wl_data_offer::WlDataOffer;
+type PrimaryOffer = primary_offer::ZwpPrimarySelectionOfferV1;
 type WlSurface = wl_surface::WlSurface;
 type Token = activation::xdg_activation_token_v1::XdgActivationTokenV1;
 
@@ -142,6 +153,7 @@ struct Globals {
   compositor: wl_compositor::WlCompositor,
   wm_base: XdgWmBase,
   devices: Option<wl_data_device_manager::WlDataDeviceManager>,
+  primary: Option<primary_manager::ZwpPrimarySelectionDeviceManagerV1>,
   shapes: Option<shapes::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
   viewporter: Option<views::wp_viewporter::WpViewporter>,
   fractions: Option<fractions::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
@@ -236,6 +248,17 @@ struct Offer {
   action: bool,
 }
 
+// The primary selection: the last selected text, which a middle click pastes.
+#[derive(Default)]
+struct Primary {
+  device: Option<primary_device::ZwpPrimarySelectionDeviceV1>,
+  // The newest offer with its types, which waits for its selection event.
+  coming: Option<(PrimaryOffer, Vec<String>)>,
+  selection: Option<(PrimaryOffer, Vec<String>)>,
+  // The source and the text that this app gave.
+  copied: Option<(primary_source::ZwpPrimarySelectionSourceV1, String)>,
+}
+
 #[derive(Default)]
 struct Drag {
   offer: Option<WlDataOffer>,
@@ -266,6 +289,7 @@ struct Live {
   // The text of a selection, which a read off the display thread keeps.
   pasted: Arc<Mutex<Option<(ObjectId, String)>>>,
   drag: Drag,
+  primary: Primary,
   startup: Option<String>,
 }
 
@@ -474,6 +498,7 @@ impl Client {
         .bind(&qh, 1..=6, ())
         .context("the compositor has no xdg_wm_base")?,
       devices: list.bind(&qh, 3..=3, ()).ok(),
+      primary: maybe(&list, &qh),
       shapes: maybe(&list, &qh),
       // A fractional scale sizes the buffer through a viewport.
       fractions: viewporter.as_ref().and_then(|_| maybe(&list, &qh)),
@@ -492,6 +517,10 @@ impl Client {
       .context("the compositor has no wl_shm")?;
     let devices = globals.devices.as_ref();
     let device = devices.map(|manager| manager.get_data_device(&seat, &qh, ()));
+    let primary = Primary {
+      device: (globals.primary.as_ref()).map(|manager| manager.get_device(&seat, &qh, ())),
+      ..Primary::default()
+    };
     let image = globals.compositor.create_surface(&qh, ());
     let theme_size = std::env::var("XCURSOR_SIZE")
       .ok()
@@ -547,6 +576,7 @@ impl Client {
       copied: Vec::new(),
       pasted: Arc::default(),
       drag: Drag::default(),
+      primary,
       startup,
     };
     let client = Rc::new_cyclic(|me| Self {
@@ -1528,6 +1558,62 @@ impl Client {
     }
   }
 
+  fn on_primary_device(
+    &self,
+    _: &primary_device::ZwpPrimarySelectionDeviceV1,
+    message: primary_device::Event,
+    _: &(),
+  ) {
+    let primary = &mut self.live.borrow_mut().primary;
+    match message {
+      primary_device::Event::DataOffer { offer } => {
+        if let Some((old, _)) = primary.coming.replace((offer, Vec::new())) {
+          old.destroy();
+        }
+      }
+      primary_device::Event::Selection { id } => {
+        let coming = primary.coming.take();
+        let chosen = coming.filter(|(offer, _)| Some(offer) == id.as_ref());
+        if let Some((old, _)) = std::mem::replace(&mut primary.selection, chosen) {
+          old.destroy();
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn on_primary_offer(&self, offer: &PrimaryOffer, message: primary_offer::Event, _: &()) {
+    let primary = &mut self.live.borrow_mut().primary;
+    let kept = [&mut primary.coming, &mut primary.selection];
+    let kept = kept.into_iter().flatten().find(|(kept, _)| kept == offer);
+    if let (Some((_, types)), primary_offer::Event::Offer { mime_type }) = (kept, message) {
+      types.push(mime_type);
+    }
+  }
+
+  fn on_primary_source(
+    &self,
+    source: &primary_source::ZwpPrimarySelectionSourceV1,
+    message: primary_source::Event,
+    _: &(),
+  ) {
+    match message {
+      primary_source::Event::Send { fd, .. } => {
+        if let Some((_, text)) = &self.live.borrow().primary.copied {
+          send(fd, text.clone().into_bytes());
+        }
+      }
+      primary_source::Event::Cancelled => {
+        source.destroy();
+        let copied = &mut self.live.borrow_mut().primary.copied;
+        if copied.as_ref().is_some_and(|(own, _)| own == source) {
+          *copied = None;
+        }
+      }
+      _ => {}
+    }
+  }
+
   fn on_token(
     &self,
     token: &Token,
@@ -1640,6 +1726,55 @@ impl Display for Client {
       *lock(&keep) = Some((id, text.clone()));
       Some(text)
     })
+  }
+
+  fn read_primary(&self) -> Read<Option<String>> {
+    let live = self.live.borrow();
+    let Some((offer, types)) = &live.primary.selection else {
+      return Box::new(|| None);
+    };
+    // The selection of this app comes from its own text, not through a pipe.
+    if types.contains(&self.own_type) {
+      let text = live.primary.copied.as_ref().map(|(_, text)| text.clone());
+      return Box::new(move || text);
+    }
+    let Some(kind) = TEXT_TYPES
+      .iter()
+      .find(|kind| types.iter().any(|offered| offered == *kind))
+    else {
+      return Box::new(|| None);
+    };
+    let Ok((pipe, writer)) = std::io::pipe() else {
+      return Box::new(|| None);
+    };
+    offer.receive((*kind).to_owned(), writer.as_fd());
+    drop(writer);
+    let _ = self.conn.flush();
+    Box::new(move || {
+      let text = input::read_pipe(pipe).ok()?;
+      Some(String::from_utf8(text).ok()?.replace("\r\n", "\n"))
+    })
+  }
+
+  fn write_primary(&self, text: String) {
+    let mut live = self.live.borrow_mut();
+    let serial = live
+      .press
+      .as_ref()
+      .map(|(serial, _)| *serial)
+      .max(live.focused);
+    let (Some(manager), Some(device), Some(serial)) =
+      (&self.globals.primary, &live.primary.device, serial)
+    else {
+      return;
+    };
+    let source = manager.create_source(&self.qh, ());
+    for kind in TEXT_TYPES {
+      source.offer((*kind).into());
+    }
+    source.offer(self.own_type.clone());
+    device.set_selection(Some(&source), serial);
+    live.primary.copied = Some((source, text));
   }
 
   fn clipboard_types(&self) -> Read<Vec<String>> {

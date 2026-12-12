@@ -340,6 +340,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     }
 
     "clipboard.readText"
+    | "clipboard.primary"
     | "clipboard.readHTML"
     | "clipboard.formats"
     | "clipboard.clear"

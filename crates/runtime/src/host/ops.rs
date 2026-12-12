@@ -841,6 +841,19 @@ pub(super) fn dispatch(
         .ask(|answer| crate::host::link::ToMain::Open(id, args.clone(), answer))?
         .into_value(),
     )
+  } else if let (Role::Renderer(_), "dom.primary") = (role, op) {
+    // The primary selection of Linux: a text sets it, and null reads it.
+    #[cfg(target_os = "linux")]
+    if CLIPBOARD.get().is_some() {
+      return Ok(match values[0].as_str() {
+        Some(text) => {
+          renderer::clipboard::write_primary(text.to_owned());
+          serde_json::Value::Null
+        }
+        None => renderer::clipboard::primary().into(),
+      });
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(_), "dom.clipboard") = (role, op) {
     // `execCommand` and `navigator.clipboard` check for user input before they call this.
     Ok(

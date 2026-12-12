@@ -545,7 +545,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     native(operation, items);
   };
   const clipboard = Object.freeze({
-    readText: () => clip ? native('clipboard.readText') : '', writeText: text => write('clipboard.write', { text }),
+    // `selection` is the primary selection of Linux: the last selected text, which a middle click pastes.
+    readText: type => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary') : clip ? native('clipboard.readText') : '',
+    writeText: (text, type) => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary', String(text)) : write('clipboard.write', { text }),
     readHTML: () => clip ? native('clipboard.readHTML') : '', writeHTML: html => write('clipboard.write', { html }),
     readRTF: () => read('clipboard.read', 'public.rtf').toString(), writeRTF: rtf => write('clipboard.write', { rtf }),
     readImage() { const png = read('clipboard.read', 'public.png'); return nativeImage.createFromBuffer(png.length ? png : read('clipboard.read', 'public.tiff')); },

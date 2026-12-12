@@ -69,6 +69,13 @@ pub mod clipboard {
   pub fn write(items: Vec<(String, Vec<u8>)>) {
     display_call(move || with_display(|display| display.write_clipboard(items)));
   }
+  /// The primary selection: the last selected text, which a middle click pastes.
+  pub fn primary() -> Option<String> {
+    display_call(|| with_display(|display| display.read_primary()))?()
+  }
+  pub fn write_primary(text: String) {
+    display_call(move || with_display(|display| display.write_primary(text)));
+  }
 }
 
 /// A monitor, in logical pixels.
@@ -299,6 +306,11 @@ trait Display {
   fn read_clipboard_data(&self, kind: &str) -> Read<Option<Vec<u8>>>;
   /// Each item is a MIME type and its data. `text/plain` is also offered under the other text types.
   fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>);
+  /// The text of the primary selection: the last selected text, which a middle click pastes.
+  fn read_primary(&self) -> Read<Option<String>> {
+    Box::new(|| None)
+  }
+  fn write_primary(&self, _text: String) {}
   /// Gives the clipboard to the clipboard manager, so it lives on after the app.
   fn save_clipboard(&self) {}
   fn screens(&self) -> Vec<Screen>;

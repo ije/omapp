@@ -1033,6 +1033,14 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       };
       types.map(named).collect::<Vec<_>>().into()
     }
+    // The primary selection: a text sets it, and no text reads it.
+    "clipboard.primary" => match args.as_str() {
+      Some(text) => {
+        clipboard::write_primary(text.to_owned());
+        Json::Null
+      }
+      None => clipboard::primary().unwrap_or_default().into(),
+    },
     "clipboard.clear" => {
       clipboard::write(Vec::new());
       Json::Null

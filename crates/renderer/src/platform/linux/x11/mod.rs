@@ -246,6 +246,8 @@ pub(super) struct Client {
   startup: RefCell<Option<String>>,
   live: RefCell<Live>,
   clipboard: clipboard::Selection,
+  // The primary selection, with its own connection, from its first use.
+  primary: std::cell::OnceCell<Option<clipboard::Selection>>,
 }
 
 // The modifiers that a shortcut names: shift, control, alt and super.
@@ -481,7 +483,7 @@ impl Client {
     let _ = xcb.randr_select_input(root, changes);
     let found = scrollers(&xcb, &FxHashMap::default());
     let xcb = Rc::new(xcb);
-    let clipboard = clipboard::Selection::open()?;
+    let clipboard = clipboard::Selection::open(false)?;
     let ime = X11rbClient::init(xcb.clone(), screen, None)
       .ok()
       .map(|client| (client, ImeLink::default()));
@@ -507,6 +509,7 @@ impl Client {
     xcb.flush()?;
     Ok(Rc::new(Self {
       clipboard,
+      primary: std::cell::OnceCell::new(),
       live: RefCell::new(live),
       xcb,
       atoms,
@@ -1296,6 +1299,24 @@ impl Display for Client {
 
   fn read_clipboard(&self) -> Read<Option<String>> {
     self.clipboard.paste()
+  }
+
+  fn read_primary(&self) -> Read<Option<String>> {
+    let primary = self
+      .primary
+      .get_or_init(|| clipboard::Selection::open(true).ok());
+    primary
+      .as_ref()
+      .map_or_else(|| Box::new(|| None) as Read<_>, clipboard::Selection::paste)
+  }
+
+  fn write_primary(&self, text: String) {
+    let primary = self
+      .primary
+      .get_or_init(|| clipboard::Selection::open(true).ok());
+    if let Some(primary) = primary {
+      primary.copy(vec![("text/plain".into(), text.into_bytes())]);
+    }
   }
 
   fn clipboard_types(&self) -> Read<Vec<String>> {

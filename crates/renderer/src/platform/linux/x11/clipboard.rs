@@ -12,6 +12,7 @@ use x11rb::{NONE, rust_connection::RustConnection, wrapper::ConnectionExt as _};
 x11rb::atom_manager! {
     Names: NamesCookie {
         CLIPBOARD,
+        PRIMARY,
         Manager: b"CLIPBOARD_MANAGER",
         Save: b"SAVE_TARGETS",
         Targets: b"TARGETS",
@@ -79,6 +80,8 @@ type Parts = (xproto::Window, Atom, Atom, Arc<[u8]>, usize);
 struct Owner {
   port: Port,
   names: Names,
+  // The selection that this owner serves and reads: `CLIPBOARD` or `PRIMARY`.
+  which: Atom,
   items: Mutex<Option<Items>>,
   handover: Mutex<Handover>,
   // The connection of reads, which run on the threads that ask for the clipboard.
@@ -91,13 +94,19 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-  pub fn open() -> Result<Self> {
+  pub fn open(primary: bool) -> Result<Self> {
     let port = Port::open()?;
     let names = Names::new(&port.conn)?.reply()?;
+    let which = if primary {
+      names.PRIMARY
+    } else {
+      names.CLIPBOARD
+    };
     let (items, handover) = (Mutex::new(None), Mutex::default());
     let owner = Arc::new(Owner {
       port,
       names,
+      which,
       items,
       handover,
       reader: Mutex::new(None),
@@ -153,6 +162,10 @@ impl Selection {
 
 impl Selection {
   pub fn save(&self) {
+    // Only the clipboard lives on in the clipboard manager.
+    if self.owner.which != self.owner.names.CLIPBOARD {
+      return;
+    }
     let handed = self.owner.hand_over();
     let _ = handed.inspect_err(|error| eprintln!("omapp: clipboard manager: {error:#}"));
   }
@@ -280,7 +293,7 @@ impl Owner {
     conn.delete_property(window, names.Landing)?;
     conn.convert_selection(
       window,
-      names.CLIPBOARD,
+      self.which,
       target,
       names.Landing,
       x11rb::CURRENT_TIME,
@@ -375,7 +388,7 @@ impl Owner {
       owned.push((atom, data));
     }
     *lock(&self.items) = Some(owned);
-    conn.set_selection_owner(self.port.window, names.CLIPBOARD, x11rb::CURRENT_TIME)?;
+    conn.set_selection_owner(self.port.window, self.which, x11rb::CURRENT_TIME)?;
     conn.flush()?;
     Ok(())
   }
@@ -384,7 +397,7 @@ impl Owner {
     let owner = self
       .port
       .conn
-      .get_selection_owner(self.names.CLIPBOARD)?
+      .get_selection_owner(self.which)?
       .reply()?
       .owner;
     Ok(owner == self.port.window)
@@ -423,7 +436,7 @@ impl Owner {
           }
         }
         Event::DestroyNotify(gone) if gone.window == self.port.window => return Ok(()),
-        Event::SelectionClear(lost) if lost.selection == names.CLIPBOARD => {
+        Event::SelectionClear(lost) if lost.selection == self.which => {
           *lock(&self.items) = None;
         }
         Event::SelectionRequest(request) => {
@@ -474,7 +487,7 @@ impl Owner {
       request.property
     };
     let items = lock(&self.items).clone();
-    let (to, ours) = (request.requestor, request.selection == names.CLIPBOARD);
+    let (to, ours) = (request.requestor, request.selection == self.which);
     let given = match items.filter(|_| ours) {
       Some(items) if request.target == names.Targets => {
         let mut targets = vec![names.Targets, names.Save];
