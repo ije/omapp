@@ -66,11 +66,9 @@ impl NodePass<'_> {
         style.insert(Prop::DISPLAY, "block");
       }
       blockify(style, item && !table_item || root, table_item);
-      // Like Chrome, a replaced element takes `calc-size(auto, …)` as `auto`.
+      // Like Chrome, a replaced element takes `calc-size(auto, …)` as `auto` in its min and max sizes.
       if node.tag == "img" || crate::render::layout::cull::replaced(&node.tag) {
         for prop in [
-          Prop::WIDTH,
-          Prop::HEIGHT,
           Prop::MIN_WIDTH,
           Prop::MIN_HEIGHT,
           Prop::MAX_WIDTH,

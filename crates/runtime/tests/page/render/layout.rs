@@ -2628,11 +2628,11 @@ fn image_width_keywords_use_the_natural_size_and_definite_height_like_chrome() {
      <div class=w><img id=c src='PICTURE' height=20 style='width:calc-size(auto,size * 2)'><img id=d src='PICTURE' style='height:20px;width:10px;min-width:max-content'></div>\
      <div class=w><img id=e width=40 height=20 style='zoom:2;width:100px;max-width:min-content'></div></body>",
   );
-  // Like Chrome, a replaced element takes `calc-size(auto, …)` as `auto`.
+  // Like Chrome 156, `calc-size(auto, …)` of a replaced element takes the size that `auto` gives.
   for (id, size) in [
-    ("a", "40,20"),
+    ("a", "80,20"),
     ("b", "40,20"),
-    ("c", "25,20"),
+    ("c", "50,20"),
     ("d", "25,20"),
     ("e", "80,40"),
   ] {

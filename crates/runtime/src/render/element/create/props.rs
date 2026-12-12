@@ -116,7 +116,11 @@ pub(super) fn props(
       .then_some(containing),
     };
     match prop {
-      Prop::WIDTH | Prop::HEIGHT if sizeless => {}
+      // The natural box sizes a replaced element with `calc-size(auto, …)`.
+      Prop::WIDTH | Prop::HEIGHT
+        if sizeless
+          || value.starts_with("calc-size(auto")
+            && (node.tag == "img" || crate::render::layout::cull::replaced(&node.tag)) => {}
       // A cell of a table fills its column, and its width sizes the column.
       Prop::WIDTH if grid_parent && style::role(styles, id) == style::CELL => {}
       Prop::WIDTH
@@ -823,15 +827,34 @@ pub(super) fn natural_box(
   if let Some(height) = hint[1] {
     el = el.h(px(height - inner[1]));
   }
+  // Like Chrome 156, `calc-size(auto, …)` takes the size that `auto` gives.
+  let calc = props.map(|prop| {
+    style
+      .get(prop)
+      .filter(|value| value.starts_with("calc-size(auto"))
+  });
   let set = [0, 1].map(|axis| {
     hint[axis].is_some()
-      || style.get(props[axis]).is_some_and(|value| {
-        !matches!(
-          value,
-          "auto" | "min-content" | "max-content" | "fit-content"
-        ) && !(axis == 1 && line_base == Some(false) && value.contains('%'))
-      })
+      || calc[axis].is_none()
+        && style.get(props[axis]).is_some_and(|value| {
+          !matches!(
+            value,
+            "auto" | "min-content" | "max-content" | "fit-content"
+          ) && !(axis == 1 && line_base == Some(false) && value.contains('%'))
+        })
   });
+  let calc_size = |axis: usize, size: f32| match calc[axis] {
+    Some(value) => keyword_content(
+      value,
+      &units,
+      [size; 2],
+      None,
+      size,
+      containing[axis],
+      chrome[axis] - extra[axis],
+    ),
+    None => Some(size),
+  };
   let [content_width, content_height] = [0, 1].map(|axis| {
     hint[axis]
       .or_else(|| {
@@ -897,6 +920,7 @@ pub(super) fn natural_box(
       Some(ratio) => Some(line.map_or(natural[0], |line| line * ratio)),
       None => Some(natural[0]),
     }
+    .and_then(|width| calc_size(0, width))
   };
   if fills {
     el = match (line, el.style().aspect_ratio) {
@@ -920,9 +944,11 @@ pub(super) fn natural_box(
   if let Some(height) = match natural_ratio {
     _ if set[1] || line.is_some() || css => None,
     None => Some(natural[1]),
-    Some(ratio) if position.is_absolute() => width.map(|width| width / ratio),
+    Some(ratio) if position.is_absolute() || calc[1].is_some() => width.map(|width| width / ratio),
     Some(_) => None,
-  } {
+  }
+  .and_then(|height| calc_size(1, height))
+  {
     let height = height + chrome[1] - inner[1];
     if stretch[1]
       && style
