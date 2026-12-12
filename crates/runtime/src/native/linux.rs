@@ -143,6 +143,18 @@ fn set_system(state: u32) {
 fn watch_theme() -> Result<()> {
   let mut bus = Bus::session()?;
   bus.watch("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'")?;
+  // A portal that the bus must start first takes long, so the first page does not wait for it: the theme
+  // comes as a change then.
+  let owned = bus.call(
+    "org.freedesktop.DBus",
+    "/org/freedesktop/DBus",
+    "org.freedesktop.DBus",
+    "NameHasOwner",
+    &[Value::str(PORTAL)],
+  );
+  if !matches!(owned.ok().as_deref(), Some([Value::Bool(true)])) {
+    set_system(0);
+  }
   let mut value = |key: &str| {
     let args = [Value::str("org.freedesktop.appearance"), Value::str(key)];
     // Old portals have only `Read`, which wraps the value in one more variant.
