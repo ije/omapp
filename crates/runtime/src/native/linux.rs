@@ -19,7 +19,7 @@ static SYSTEM: (Mutex<Option<u32>>, Condvar) = (Mutex::new(None), Condvar::new()
 static SOURCE: AtomicU8 = AtomicU8::new(0);
 const SOURCES: [&str; 3] = ["system", "light", "dark"];
 
-fn emit(event: Json) {
+pub(super) fn emit(event: Json) {
   EVENTS
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -917,6 +917,19 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
     }
     "shortcut.unregister" => {
       renderer::shortcut::unregister(args.as_u64().unwrap_or(0) as u32);
+      Json::Null
+    }
+    // A host shows the menu and has no place, pressed image or double click to tell.
+    "tray.getTitle" => super::tray::title(args["id"].as_u64().unwrap_or(0)).into(),
+    "tray.bounds" => json!({"x": 0, "y": 0, "width": 0, "height": 0}),
+    "tray.getIgnoreDoubleClick" => false.into(),
+    // Only the host can open the menu, so the popup ends at once.
+    "tray.popup" => {
+      emit(json!({"type": "tray", "id": args["id"], "request": args["request"]}));
+      Json::Null
+    }
+    operation if operation.starts_with("tray.") => {
+      super::tray::call(operation, args);
       Json::Null
     }
     "safeStorage.available" => secret_key().is_ok().into(),

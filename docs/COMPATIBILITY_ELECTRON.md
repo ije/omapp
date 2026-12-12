@@ -68,8 +68,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `Notification` | `close` | Supported | No active registration | Supported |
 | `Notification` | `isSupported` | Supported | Returns false | Supported |
 | `Tray` | `displayBalloon`, `removeBalloon`, `focus` | No effect | No tray instance | No effect |
-| `Tray` | `destroy`, `setImage`, `setPressedImage`, `setToolTip`, `setTitle`, `getTitle`, `getGUID`, `getBounds`, `setIgnoreDoubleClickEvents`, `getIgnoreDoubleClickEvents`, `setContextMenu`, `popUpContextMenu`, `closeContextMenu` | Supported | No tray instance | No effect |
-| `Tray` | `constructor` | Supported | Throws | No effect |
+| `Tray` | `destroy`, `setImage`, `setPressedImage`, `setToolTip`, `setTitle`, `getTitle`, `getGUID`, `getBounds`, `setIgnoreDoubleClickEvents`, `getIgnoreDoubleClickEvents`, `setContextMenu`, `popUpContextMenu`, `closeContextMenu` | Supported | No tray instance | Supported |
+| `Tray` | `constructor` | Supported | Throws | Supported |
 | `View` | `setBackgroundColor`, `setBorderRadius`, `setBackgroundBlur`, `setLayout` | No effect | No effect | No effect |
 | `app` | `render-process-gone`, `child-process-gone`, `login`, `certificate-error`, `select-client-certificate`, `gpu-info-update`, `accessibility-support-changed`, `did-become-active`, `did-resign-active`, `continue-activity` | Event does not fire | Event does not fire | Event does not fire |
 | `app` | `setUserActivity`, `getCurrentActivityType`, `invalidateCurrentActivity`, `resignCurrentActivity`, `updateCurrentActivity` | No effect | Absent | Absent |

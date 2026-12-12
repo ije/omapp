@@ -147,20 +147,20 @@ const OPERATIONS: &[Group] = operations! {
     "sendActionToFirstResponder" => "menu.action", Native, Ignore, Ignore;
   }
   "Tray" {
-    "constructor" => "tray.create", Native, Throw, Ignore;
-    "destroy" => "tray.destroy", Native, NoInstance, Ignore;
-    "setImage" => "tray.image", Native, NoInstance, Ignore;
-    "setPressedImage" => "tray.pressedImage", Native, NoInstance, Ignore;
-    "setToolTip" => "tray.toolTip", Native, NoInstance, Ignore;
-    "setTitle" => "tray.title", Native, NoInstance, Ignore;
-    "getTitle" => "tray.getTitle", Native, NoInstance, Ignore;
-    "getGUID" => "tray.guid", Native, NoInstance, Ignore;
-    "getBounds" => "tray.bounds", Native, NoInstance, Ignore;
-    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, NoInstance, Ignore;
-    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, NoInstance, Ignore;
-    "setContextMenu" => "tray.menu", Native, NoInstance, Ignore;
-    "popUpContextMenu" => "tray.popup", Native, NoInstance, Ignore;
-    "closeContextMenu" => "tray.close", Native, NoInstance, Ignore;
+    "constructor" => "tray.create", Native, Throw, Native;
+    "destroy" => "tray.destroy", Native, NoInstance, Native;
+    "setImage" => "tray.image", Native, NoInstance, Native;
+    "setPressedImage" => "tray.pressedImage", Native, NoInstance, Native;
+    "setToolTip" => "tray.toolTip", Native, NoInstance, Native;
+    "setTitle" => "tray.title", Native, NoInstance, Native;
+    "getTitle" => "tray.getTitle", Native, NoInstance, Native;
+    "getGUID" => "tray.guid", Native, NoInstance, Native;
+    "getBounds" => "tray.bounds", Native, NoInstance, Native;
+    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, NoInstance, Native;
+    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, NoInstance, Native;
+    "setContextMenu" => "tray.menu", Native, NoInstance, Native;
+    "popUpContextMenu" => "tray.popup", Native, NoInstance, Native;
+    "closeContextMenu" => "tray.close", Native, NoInstance, Native;
     "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, Ignore;
   }
   "safeStorage" {

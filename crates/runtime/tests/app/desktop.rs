@@ -1447,11 +1447,6 @@ fn platform_methods_use_the_target_dispatch() {
           if (('setBadgeCount' in app) !== !windows || windows && shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion) throw Error('Startup calls');
           if (!windows) {
             if (app.setBadgeCount(2) || app.getBadgeCount() !== 0 || app.badgeCount !== 0 || app.isEmojiPanelSupported()) throw Error('Badge');
-            const ready = { isReady: () => true };
-            shell.bindApp(ready, 'tray');
-            const tray = new shell.Tray('icon.png');
-            tray.setToolTip('x'); tray.setContextMenu(shell.Menu.buildFromTemplate([{ label: 'A' }])); tray.destroy();
-            if (!tray.isDestroyed()) throw Error('Tray');
           }
           if (calls.length) throw Error(calls);
         }

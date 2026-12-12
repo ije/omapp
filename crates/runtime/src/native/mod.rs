@@ -9,6 +9,8 @@ pub mod library;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(target_os = "linux")]
+mod tray;
+#[cfg(target_os = "linux")]
 pub mod webview;
 
 // Linux loads the system web view from this library, next to the runtime.
