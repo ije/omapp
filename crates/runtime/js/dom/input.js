@@ -126,7 +126,7 @@ const selectionExtent = (text, offset, granularity) => {
   return word ? [word.index, word.index + word.segment.length] : [offset, offset];
 };
 const selectionRange = (node, offset, granularity, mode, boundary) => {
-  const range = document.createRange();
+  const range = docView.createRange();
   if (mode === 'all') range.selectNodeContents(wrap(boundary));
   else if (mode === 'none') range.selectNode(wrap(boundary));
   else if (granularity > 1) {
@@ -319,11 +319,11 @@ internal.__omappDispatch = (name, ids, data = {}) => {
     transition?._phase === 'animate' &&
     /^(pointer|mouse|click|dblclick|auxclick|contextmenu|wheel|drag|drop)/.test(name)
   )
-    ids = ids?.map(() => document.documentElement._id);
+    ids = ids?.map(() => docView.documentElement._id);
   else if (transitionNodes.size && ids?.some(id => transitionNodes.has(id))) {
     if (transitionNodes.has(ids[0]) && /^(animation|transition)/.test(name))
       data = { ...data, pseudoElement: transitionNodes.get(ids[0]) };
-    ids = ids.map(id => (transitionNodes.has(id) ? document.documentElement._id : id));
+    ids = ids.map(id => (transitionNodes.has(id) ? docView.documentElement._id : id));
   }
   const run = () => {
     native++;
@@ -440,7 +440,7 @@ const nativeEvent = (name, ids, data) => {
           !windowFocused
         );
     }
-    const target = active ?? document.body;
+    const target = active ?? docView.body;
     if (!target) return false;
     if (data.nativeKey !== undefined) {
       const raw = data.nativeKey,
@@ -818,7 +818,7 @@ const nativeEvent = (name, ids, data) => {
     if (sign) {
       // Like Chrome: the focused box, or else the box of the last press, or the nearest ancestor that can scroll that way. Then the page.
       const x = /Left|Right/.test(event.key),
-        root = document.scrollingElement;
+        root = docView.scrollingElement;
       let box = active ?? scrollStart;
       for (; box && box !== root && box.nodeType === 1; box = box.parentElement) {
         const style = getComputedStyle(box),
@@ -839,7 +839,7 @@ const nativeEvent = (name, ids, data) => {
         )
           break;
       }
-      if (!box?.isConnected || box.nodeType !== 1 || box === document.body) box = root;
+      if (!box?.isConnected || box.nodeType !== 1 || box === docView.body) box = root;
       const size = x ? box.clientWidth : box.clientHeight,
         step = /Arrow/.test(event.key)
           ? 40
@@ -949,7 +949,7 @@ const nativeEvent = (name, ids, data) => {
     return !!element;
   }
   if (name === 'wheel') {
-    const target = element ?? document.body,
+    const target = element ?? docView.body,
       result =
         !target ||
         dispatch(
@@ -1123,8 +1123,8 @@ const nativeEvent = (name, ids, data) => {
         y: data.clientY
       };
     } else if (button === 0 && !blocked && !pageDrag && call('dom.userSelect', target._id)[0] !== 'none') {
-      const host = focus?.isContentEditable ? focus : target.getRootNode();
-      const point = document.caretRangeFromPoint(data.clientX, data.clientY);
+      const host = focus?.isContentEditable ? focus : real(target).getRootNode();
+      const point = docView.caretRangeFromPoint(data.clientX, data.clientY);
       if (point && host.contains(point.startContainer)) {
         const [mode, boundary] = call('dom.userSelect', point.startContainer._id);
         if (
@@ -1244,7 +1244,7 @@ const nativeEvent = (name, ids, data) => {
         true
       );
     } else {
-      const point = document.caretRangeFromPoint(data.clientX, data.clientY);
+      const point = docView.caretRangeFromPoint(data.clientX, data.clientY);
       if (point && host.contains(point.startContainer)) {
         const [mode, boundary] = call('dom.userSelect', point.startContainer._id);
         const range = selectionRange(point.startContainer, point.startOffset, granularity, mode, boundary);

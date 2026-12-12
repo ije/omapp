@@ -75,7 +75,7 @@ fn page_text_selection_respects_user_select() {
         const all=document.getElementById('all'), alias=document.getElementById('alias').firstChild;
         const selected=getSelection();
         let hit=first;
-        document.caretRangeFromPoint=x=>{const range=document.createRange();range.setStart(hit,x);return range};
+        Document.prototype.caretRangeFromPoint=x=>{const range=document.createRange();range.setStart(hit,x);return range};
         const pointer=(type,node,x,extra={})=>{hit=node;__omappDispatch(type,[node._id],{pointerId:1,clientX:x,clientY:0,buttons:type==='pointerup'?0:1,...extra})};
         pointer('pointerdown',first,1);pointer('pointerup',first,5);
         assert(selected.toString()==='lpha','Plain text drag');

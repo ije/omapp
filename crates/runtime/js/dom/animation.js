@@ -486,7 +486,7 @@ class Animation extends EventTarget {
     const effect = this.#effect && effects.get(this.#effect),
       own =
         effect?.pseudo?.startsWith('::view-transition') &&
-        effect.target === document.documentElement &&
+        effect.target === docView.documentElement &&
         transition?._pseudos?.get(effect.pseudo),
       target = own ? { _id: own } : effect?.target,
       time = this.#current(),
@@ -866,7 +866,7 @@ const cssOf = (node, subtree) => {
         const ranged = offset => typeof offset === 'string';
         keyframes.sort((a, b) => ranged(a.offset) - ranged(b.offset) || (ranged(a.offset) ? 0 : a.offset - b.offset));
         const own = transitionNodes.get(id);
-        const effect = new KeyframeEffect(own ? document.documentElement : wrap(id), keyframes, {
+        const effect = new KeyframeEffect(own ? docView.documentElement : wrap(id), keyframes, {
           delay: timing[0],
           endDelay: timing[1],
           duration: timing[2],
@@ -896,7 +896,7 @@ const cssOf = (node, subtree) => {
     : [];
   if (!pseudos.length) return list;
   const rest = list.filter(animation => !pseudos.includes(animation)),
-    root = document.documentElement._id;
+    root = docView.documentElement._id;
   pseudos.sort(
     (a, b) =>
       transitionOrder(transition, cssData.get(a).node) - transitionOrder(transition, cssData.get(b).node)
@@ -934,7 +934,7 @@ Object.defineProperties(Element.prototype, {
       const subtree = !!options?.subtree;
       const css = cssOf(this, subtree);
       return [
-        ...(subtree ? cssIn(css, this.getRootNode()) : css),
+        ...(subtree ? cssIn(css, real(this).getRootNode()) : css),
         ...animationsOf(
           ({ target, pseudo }) =>
             (target === this && (!pseudo || subtree)) || (subtree && !!target && this.contains(target))
@@ -953,7 +953,7 @@ const cssIn = (list, root) =>
   });
 const treeAnimations = root => [
   ...cssIn(cssOf(root, true), root),
-  ...animationsOf(({ target }) => !!target?.isConnected && target.getRootNode() === root)
+  ...animationsOf(({ target }) => !!target?.isConnected && real(target).getRootNode() === root)
 ];
 Object.defineProperty(ShadowRoot.prototype, 'getAnimations', {
   value() {

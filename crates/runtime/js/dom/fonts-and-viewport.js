@@ -240,15 +240,15 @@ class VisualViewport extends EventTarget {
 }
 globalThis.VisualViewport = VisualViewport;
 globalThis.visualViewport = new VisualViewport();
-const page = axis => ({ get: () => document.documentElement?.[axis] ?? 0, configurable: true });
+const page = axis => ({ get: () => docView.documentElement?.[axis] ?? 0, configurable: true });
 Object.defineProperties(globalThis, {
   scrollX: page('scrollLeft'),
   scrollY: page('scrollTop'),
   pageXOffset: page('scrollLeft'),
   pageYOffset: page('scrollTop')
 });
-globalThis.scrollTo = globalThis.scroll = (left, top) => document.documentElement?.scrollTo(left, top);
-globalThis.scrollBy = (left, top) => document.documentElement?.scrollBy(left, top);
+globalThis.scrollTo = globalThis.scroll = (left, top) => docView.documentElement?.scrollTo(left, top);
+globalThis.scrollBy = (left, top) => docView.documentElement?.scrollBy(left, top);
 globalThis.getSelection = () => selection;
 globalThis.getComputedStyle = (node, pseudo = null) => {
   if (!(node instanceof Element)) throw new TypeError('Expected an element');
@@ -256,7 +256,7 @@ globalThis.getComputedStyle = (node, pseudo = null) => {
     kind = pseudo == null ? '' : String(pseudo);
   if (kind.startsWith('::view-transition')) {
     const pseudo = kind.replace(/\s+/g, '').replace(/\([^)]*$/, '$&)'),
-      own = node === document.documentElement && transition?._pseudos?.get(pseudo);
+      own = node === docView.documentElement && transition?._pseudos?.get(pseudo);
     if (own) {
       id = own;
       kind = '';

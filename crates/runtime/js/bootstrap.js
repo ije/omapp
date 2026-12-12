@@ -743,11 +743,11 @@
   const windows = new Map(), captures = new Map(), states = new WeakMap(), pages = new WeakMap();
   let nextCapture = 0, nextLoad = 0, nextCSS = 0, nextFind = 0;
   const finder = (text, active, matchCase) => {
-    const ranges = [], needle = matchCase ? text : text.toLowerCase(), walker = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_TEXT);
+    const ranges = [], needle = matchCase ? text : text.toLowerCase(), doc = document._view, walker = doc.createTreeWalker(doc.body ?? document, NodeFilter.SHOW_TEXT);
     for (let node; (node = walker.nextNode());) {
       if (!node.parentElement?.getClientRects().length) continue;
       const data = matchCase ? node.data : node.data.toLowerCase();
-      for (let at = data.indexOf(needle); at >= 0; at = data.indexOf(needle, at + needle.length)) { const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length); ranges.push(range); }
+      for (let at = data.indexOf(needle); at >= 0; at = data.indexOf(needle, at + needle.length)) { const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + needle.length); ranges.push(range); }
     }
     const fresh = !CSS.highlights.has('omapp-find');
     CSS.highlights.set('omapp-find', new Highlight(...ranges));

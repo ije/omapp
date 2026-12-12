@@ -82,7 +82,7 @@ const path = node => {
   const result = [];
   while (node) {
     result.push(node);
-    const parent = node.parentNode;
+    const parent = real(node).parentNode;
     node = assignedSlot(node, parent) ?? parent ?? (node instanceof ShadowRoot ? node.host : null);
   }
   return result;
@@ -225,24 +225,26 @@ const hitAt = (x, y) => {
   return wrap(call('dom.hitTest', x, y, true));
 };
 const rootOf = (root, node) => {
-  for (let up = node.getRootNode?.(); up; up = up.host?.getRootNode()) if (up === root) return true;
+  for (let up = real(node).getRootNode?.(); up; up = up instanceof ShadowRoot ? up.host.getRootNode() : null)
+    if (up === root) return true;
   return false;
 };
 const hidden = (node, from) => {
-  const root = node.getRootNode?.();
+  const root = real(node).getRootNode?.();
   return (
     root instanceof ShadowRoot && !rootOf(root, from) && (root.mode === 'closed' || hidden(root.host, from))
   );
 };
 const within = (node, root) => {
-  while (node && node.getRootNode() !== root) node = node.getRootNode().host ?? null;
+  for (let up; node && (up = real(node).getRootNode()) !== root; )
+    node = up instanceof ShadowRoot ? up.host : null;
   return node ?? null;
 };
 const retarget = (node, against) => {
   for (
-    let root = node.getRootNode?.();
+    let root = real(node).getRootNode?.();
     root instanceof ShadowRoot && !rootOf(root, against);
-    root = node.getRootNode()
+    root = real(node).getRootNode()
   )
     node = root.host;
   return node;
@@ -260,7 +262,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
   state.trusted ??= true;
   const shadow = shadows > 0 && ancestors.some(node => node instanceof ShadowRoot);
   if (shadow && !event.composed) {
-    const root = target.getRootNode();
+    const root = real(target).getRootNode();
     if (root instanceof ShadowRoot) ancestors.length = ancestors.indexOf(root) + 1;
   }
   // As in the standard, `load` events of the document tree don't reach the window.
@@ -269,7 +271,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
   const targets = shadow
     ? ancestors.map(node => {
         const value = seen;
-        if (node instanceof ShadowRoot && seen.getRootNode() === node) seen = node.host;
+        if (node instanceof ShadowRoot && real(seen).getRootNode() === node) seen = node.host;
         return value;
       })
     : null;
@@ -298,7 +300,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
     state.target = targets?.[index] ?? target;
     state.eventPhase = state.target === node ? 2 : capture ? 1 : 3;
     // As the standard says, listeners in shadow trees don't see the event in `window.event`.
-    if (shadow) globalThis.event = node.getRootNode?.() instanceof ShadowRoot ? undefined : event;
+    if (shadow) globalThis.event = real(node).getRootNode?.() instanceof ShadowRoot ? undefined : event;
     if (related) event.relatedTarget = relatedTargets[index];
     // Removal replaces the list and adding appends to it, so the first `length` items are the snapshot.
     for (let i = 0, length = list.length; i < length && !state.immediate; i++) {
@@ -327,7 +329,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
   } finally {
     globalThis.event = outer;
     Object.assign(state, {
-      target: shadow && target.getRootNode() instanceof ShadowRoot ? null : target,
+      target: shadow && real(target).getRootNode() instanceof ShadowRoot ? null : target,
       currentTarget: null,
       eventPhase: 0,
       dispatching: false,
@@ -335,7 +337,7 @@ const dispatch = (target, event, ancestors = path(target)) => {
       immediate: false,
       passive: false
     });
-    if (related) event.relatedTarget = related.getRootNode() instanceof ShadowRoot ? null : related;
+    if (related) event.relatedTarget = real(related).getRootNode() instanceof ShadowRoot ? null : related;
   }
   return !event.defaultPrevented;
 };

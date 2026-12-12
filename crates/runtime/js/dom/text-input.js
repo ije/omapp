@@ -79,7 +79,7 @@ internal.__omappInput = (
       target.contains(selection.getRangeAt(0).startContainer)
     )
       return selection.getRangeAt(0).cloneRange();
-    const range = document.createRange(),
+    const range = docView.createRange(),
       [node, at] = textPoint(target, start + (start < end));
     range.setStart(node, at - (start < end));
     range.setEnd(...textPoint(target, end));
@@ -216,7 +216,7 @@ internal.__omappInput = (
         }
         // Like Chrome, a block that the delete emptied keeps a <br> for its line.
         if (node !== target && node.nodeType === 1 && blockTag.test(node.localName) && !node.firstChild)
-          node.append(document.createElement('br'));
+          node.append(docView.createElement('br'));
         let before = node.nodeType === 1 && of(node._m.kids[at - 1]),
           after = node.nodeType === 1 && of(node._m.kids[at]);
         while (before?.nodeType === 1 && !blockTag.test(before.localName) && before.lastChild)
@@ -242,13 +242,13 @@ internal.__omappInput = (
         if (inside && lead) first.replaceData(0, lead === first.length ? 0 : lead, ' ');
         selection.collapse(first, inside ? 0 : lead);
       } else if (inputType === 'insertLineBreak' && !plain) {
-        const br = document.createElement('br');
+        const br = docView.createElement('br');
         range.insertNode(br);
         if (
           !br.nextSibling ||
           (br.nextSibling.nodeType === 3 && !br.nextSibling.data && !br.nextSibling.nextSibling)
         )
-          br.after(document.createElement('br'));
+          br.after(docView.createElement('br'));
         selection.collapse(br.parentNode, index(br._m) + 1);
         style = [];
       } else if (pasted?.firstChild) {
@@ -425,7 +425,7 @@ const edit = (command, text = '') => {
     } else if (state) selection.selectAllChildren(target);
     else {
       const root = selection.anchorNode?.getRootNode();
-      selection.selectAllChildren(root?.host ? root : document.body);
+      selection.selectAllChildren(root?.host ? root : docView.body);
     }
     return true;
   }
@@ -467,7 +467,7 @@ const remove = (state, forward, unit) => {
     const point = range.collapsed && selection._point('extend', forward ? 'forward' : 'backward', unit),
       caret = [selection.focusNode, selection.focusOffset];
     if (point) {
-      range = document.createRange();
+      range = docView.createRange();
       range.setStart(...(forward ? caret : point.slice(0, 2)));
       range.setEnd(...(forward ? point.slice(0, 2) : caret));
     }
@@ -529,7 +529,7 @@ const openWindow = (globalThis.open = (
 ) => {
   [url, target, features] = [url, target, features].map(String);
   try {
-    url = url && new URL(url, document.baseURI).href;
+    url = url && new URL(url, docView.baseURI).href;
   } catch {
     throw new DOMException(`Invalid URL '${url}'`, 'SyntaxError');
   }

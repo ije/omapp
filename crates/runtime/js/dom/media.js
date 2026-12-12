@@ -191,7 +191,7 @@ const decode = (node, data, density = 1, source = '') =>
 const decodes = new Map();
 internal.__omappDecoded = () => {
   // The faces that download settle their `loaded` promises.
-  if (document.fonts?._loading) document.fonts._all();
+  if (documentFonts._loading) documentFonts._all();
   if (decodes.size)
     for (const [request, result] of host('dom.decoded')) {
       decodes.get(request)?.(result);
@@ -820,7 +820,7 @@ class HTMLVideoElement extends HTMLMediaElement {
 }
 class HTMLAudioElement extends HTMLMediaElement {}
 function Audio(src) {
-  const audio = document.createElement('audio');
+  const audio = docView.createElement('audio');
   audio.preload = 'auto';
   if (src !== undefined) audio.src = src;
   return audio;
@@ -1066,13 +1066,13 @@ class VTTCue extends TextTrackCue {
   }
   // `<b>`, `<i>` and `<u>` give their elements, and other tags only their text.
   getCueAsHTML() {
-    const fragment = document.createDocumentFragment(),
+    const fragment = docView.createDocumentFragment(),
       stack = [fragment];
     for (const [, end, tag, text] of this._text.matchAll(/<(\/?)([a-z]*)[^>]*>|([^<]+)/g)) {
       const top = stack.at(-1);
       if (text !== undefined) top.append(cueText(text));
       else if (!/^[biu]$/.test(tag)) continue;
-      else if (!end) stack.push(top.appendChild(document.createElement(tag)));
+      else if (!end) stack.push(top.appendChild(docView.createElement(tag)));
       else if (stack.length > 1) stack.pop();
     }
     return fragment;

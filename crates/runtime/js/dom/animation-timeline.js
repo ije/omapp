@@ -127,15 +127,15 @@ class ScrollTimeline extends AnimationTimeline {
       this._spec = spec;
       return;
     }
-    const source = options?.source === undefined ? document.scrollingElement : options.source;
+    const source = options?.source === undefined ? docView.scrollingElement : options.source;
     this._axis = axisOf(options?.axis);
     this._at = source;
     this._spec =
-      source === document.scrollingElement ? `scroll(root ${this._axis})` : `scroll(self ${this._axis})`;
+      source === docView.scrollingElement ? `scroll(root ${this._axis})` : `scroll(self ${this._axis})`;
   }
   get source() {
     const state = scrollState(this);
-    return state ? (state[5] === 0 ? document.scrollingElement : wrap(state[5])) : (this._at ?? null);
+    return state ? (state[5] === 0 ? docView.scrollingElement : wrap(state[5])) : (this._at ?? null);
   }
   get axis() {
     return this._axis ?? scrollState(this)?.[7] ?? 'block';

@@ -267,7 +267,11 @@ const all = (root, test) => {
 let namedSeen = 0,
   namedDoc = null,
   namedSkip = null,
-  namedPending = null;
+  namedPending = null,
+  docView = null;
+// WARNING: page names hide the members of `document`. The runtime reads the document through `docView`, or
+// `real(node)` when the node can be the document.
+const real = node => (node === namedDoc ? docView : node);
 const namedTags = new Set(['form', 'img', 'embed', 'object', 'iframe']),
   docNames = new Map();
 const namedKeys = (tag, name, id) => {

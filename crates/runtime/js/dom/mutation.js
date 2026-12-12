@@ -399,7 +399,7 @@ const replaceAll = scoped((node, replace) => {
   forgetRemoved(node);
   if (shadows) {
     if (node._shadow) for (const kid of rec.kids) signal(node, of(kid));
-    slotsIn(node.getRootNode(), rec);
+    slotsIn(real(node).getRootNode(), rec);
   }
   if (observed && (old.length || rec.kids.length))
     change({
@@ -410,7 +410,7 @@ const replaceAll = scoped((node, replace) => {
     });
 });
 const convert = children =>
-  children.map(child => (child instanceof Node ? child : document.createTextNode(String(child))));
+  children.map(child => (child instanceof Node ? child : docView.createTextNode(String(child))));
 const viable = (node, nodes) => {
   while (node && nodes.includes(node)) node = node.nextSibling;
   return node;
@@ -461,7 +461,7 @@ const contextTag = node =>
         ? 'body'
         : node.localName;
 const parseFragment = scoped((source, context) => {
-  const fragment = document.createDocumentFragment(),
+  const fragment = docView.createDocumentFragment(),
     tag = contextTag(context);
   if (tag === 'svg') fragment._svg = true;
   if (load(json(call('dom.html', fragment._id, String(source), tag)))) internal.__omappImages(fragment);

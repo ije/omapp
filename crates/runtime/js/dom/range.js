@@ -64,14 +64,20 @@ class Range {
   }
   setStart(node, offset) {
     offset = checkPoint(node, offset);
-    if (node.getRootNode() !== this._ec.getRootNode() || comparePoints(node, offset, this._ec, this._eo) > 0)
+    if (
+      real(node).getRootNode() !== real(this._ec).getRootNode() ||
+      comparePoints(node, offset, this._ec, this._eo) > 0
+    )
       place(this, false, node, offset);
     place(this, true, node, offset);
     if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
   }
   setEnd(node, offset) {
     offset = checkPoint(node, offset);
-    if (node.getRootNode() !== this._sc.getRootNode() || comparePoints(node, offset, this._sc, this._so) < 0)
+    if (
+      real(node).getRootNode() !== real(this._sc).getRootNode() ||
+      comparePoints(node, offset, this._sc, this._so) < 0
+    )
       place(this, true, node, offset);
     place(this, false, node, offset);
     if (selection?.ranges[0] === this) selection._setRange(this, selection.direction, true);
@@ -116,7 +122,7 @@ class Range {
     return this.cloneContents().textContent;
   }
   cloneContents() {
-    const fragment = document.createDocumentFragment();
+    const fragment = docView.createDocumentFragment();
     if (this.collapsed) return fragment;
     const sc = this._sc._m,
       ec = this._ec._m,
@@ -129,7 +135,7 @@ class Range {
     const copy = (rec, parent) => {
       if (rec.tag === '#text' || rec.tag === '#comment') {
         const text = own(rec).slice(rec === sc ? so : 0, rec === ec ? eo : undefined);
-        parent.append(rec.tag === '#text' ? document.createTextNode(text) : document.createComment(text));
+        parent.append(rec.tag === '#text' ? docView.createTextNode(text) : docView.createComment(text));
         return;
       }
       const first = rec === sc ? null : starts.get(rec),
@@ -201,7 +207,7 @@ class Range {
     this.collapse(true);
   }
   extractContents() {
-    const fragment = document.createDocumentFragment();
+    const fragment = docView.createDocumentFragment();
     if (this.collapsed) return fragment;
     const sc = this._sc,
       so = this._so,
@@ -320,7 +326,7 @@ class Range {
   compareBoundaryPoints(how, range) {
     how = Number(how) & 0xffff;
     if (how > 3) throw new DOMException('Invalid comparison', 'NotSupportedError');
-    if (this._sc.getRootNode() !== range.startContainer.getRootNode())
+    if (real(this._sc).getRootNode() !== real(range.startContainer).getRootNode())
       throw new DOMException('The ranges are in other trees', 'WrongDocumentError');
     return how === 0
       ? comparePoints(this.startContainer, this.startOffset, range.startContainer, range.startOffset)
@@ -331,7 +337,7 @@ class Range {
           : comparePoints(this.startContainer, this.startOffset, range.endContainer, range.endOffset);
   }
   isPointInRange(node, offset) {
-    if (node.getRootNode() !== this._sc.getRootNode()) return false;
+    if (real(node).getRootNode() !== real(this._sc).getRootNode()) return false;
     offset = checkPoint(node, offset);
     return (
       comparePoints(node, offset, this.startContainer, this.startOffset) >= 0 &&
@@ -339,7 +345,7 @@ class Range {
     );
   }
   comparePoint(node, offset) {
-    if (node.getRootNode() !== this._sc.getRootNode())
+    if (real(node).getRootNode() !== real(this._sc).getRootNode())
       throw new DOMException('The node is in another tree', 'WrongDocumentError');
     offset = checkPoint(node, offset);
     return comparePoints(node, offset, this.startContainer, this.startOffset) < 0
@@ -349,7 +355,7 @@ class Range {
         : 0;
   }
   intersectsNode(node) {
-    if (node.getRootNode() !== this._sc.getRootNode()) return false;
+    if (real(node).getRootNode() !== real(this._sc).getRootNode()) return false;
     if (!node.parentNode) return true;
     const parent = node.parentNode,
       at = index(node._m);

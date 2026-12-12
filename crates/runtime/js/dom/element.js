@@ -348,7 +348,7 @@ class Element extends Node {
     quiet++;
     try {
       parts.forEach((part, index) => {
-        if (index) this.append(document.createElement('br'));
+        if (index) this.append(docView.createElement('br'));
         if (part) this.append(part);
       });
     } finally {
@@ -450,9 +450,9 @@ class Element extends Node {
     const width = target.width + margin('Left') + margin('Right'),
       height = target.height + margin('Top') + margin('Bottom');
     for (
-      let child = this, p = this.assignedSlot ?? this.parentElement ?? this.getRootNode().host;
+      let child = this, p = this.assignedSlot ?? this.parentElement ?? real(this.getRootNode()).host;
       p;
-      child = p, p = p.assignedSlot ?? p.parentElement ?? p.getRootNode().host
+      child = p, p = p.assignedSlot ?? p.parentElement ?? real(p.getRootNode()).host
     ) {
       if (
         p.localName === 'fieldset' &&
@@ -464,7 +464,7 @@ class Element extends Node {
       )
         continue;
       const style = getComputedStyle(p),
-        root = p === document.documentElement,
+        root = p === docView.documentElement,
         z = zoomOf(p),
         bounds = root ? new DOMRect() : p.getBoundingClientRect(),
         [viewWidth, viewHeight] = root ? viewSize() : [],
@@ -572,7 +572,7 @@ class Element extends Node {
     if (!options?.preventScroll) this.scrollIntoView({ block: 'if-needed', inline: 'if-needed' });
     // Like Chrome, an editing host that gets focus without the selection in it gets a caret at its start.
     if (this.isContentEditable && !this.contains(selection.anchorNode))
-      selection.collapse(document.createTreeWalker(this, 4).nextNode() ?? this, 0);
+      selection.collapse(docView.createTreeWalker(this, 4).nextNode() ?? this, 0);
     else if (this.isContentEditable && selection.isCollapsed) selection._send();
     // Defer focus events while the window lacks focus. On window focus, emit them for the current element.
     if (!windowFocused) return;
@@ -650,7 +650,7 @@ class Element extends Node {
       )
     )
       throw new DOMException(`<${this.localName}> cannot have a shadow root`, 'NotSupportedError');
-    const root = document.createDocumentFragment();
+    const root = docView.createDocumentFragment();
     shadows++;
     Object.setPrototypeOf(root, ShadowRoot.prototype);
     root.host = this;
@@ -686,7 +686,7 @@ class Element extends Node {
     return adjacent(this, position, node);
   }
   insertAdjacentText(position, text) {
-    adjacent(this, position, document.createTextNode(String(text)));
+    adjacent(this, position, docView.createTextNode(String(text)));
   }
   webkitMatchesSelector(selector) {
     return this.matches(selector);
@@ -717,8 +717,8 @@ class Element extends Node {
     // As the standard says, an empty value leaves an empty text node, and the text merges with the text around it.
     this.replaceWith(
       ...(parts.length === 1 && !parts[0]
-        ? [document.createTextNode('')]
-        : parts.flatMap((part, index) => (index ? [document.createElement('br'), part] : [part])).filter(part => part !== ''))
+        ? [docView.createTextNode('')]
+        : parts.flatMap((part, index) => (index ? [docView.createElement('br'), part] : [part])).filter(part => part !== ''))
     );
     const merge = node => {
       const after = node?.nextSibling;

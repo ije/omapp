@@ -978,6 +978,43 @@ fn document_named_access_like_chrome() {
 }
 
 #[test]
+fn runtime_paths_ignore_document_names() {
+  checked_page(
+    "<html><head><style>#box{width:300px;height:50px}</style></head><body><div id=box contenteditable>one two</div><form id=f><label for=in id=lab>L</label><input id=in autofocus></form><input id=out form=f><select id=sel></select><table id=t></table><dialog id=dlg><button autofocus>x</button></dialog><button id=opener commandfor=dlg command=show-modal></button><img name=body><img name=head><img name=documentElement><img name=createElement><img name=createElementNS><img name=createTextNode><img name=createComment><img name=createDocumentFragment><img name=createRange><img name=createTreeWalker><img name=querySelector><img name=querySelectorAll><img name=getElementById><img name=title><img name=parentNode><img name=getRootNode><img name=host><img name=contains><img name=scrollingElement><img name=baseURI><img name=URL><img name=implementation><img name=activeElement><img name=fullscreenElement><img name=caretRangeFromPoint><img name=defaultView><img name=ownerDocument><img name=addEventListener><img name=dispatchEvent><img name=execCommand><img name=getSelection><img name=elementFromPoint><img name=fonts></body></html>",
+    r#"
+        const D = Document.prototype, own = (key, at = D) => Object.getOwnPropertyDescriptor(at, key) ?? own(key, Object.getPrototypeOf(at));
+        const read = key => own(key).get.call(document), q = s => D.querySelector.call(document, s), $ = id => q('#' + id);
+        const names = 'NAMELIST'.split(' ');
+        check('page sees names', () => names.every(name => document[name] === q('img[name=' + name + ']')));
+        const box = $('box');
+        box.innerHTML = '<p>a<b>b</b></p>'; check('innerHTML', () => box.firstChild.localName === 'p');
+        box.innerText = 'x\ny'; check('innerText', () => box.innerHTML === 'x<br>y');
+        box.insertAdjacentText('beforeend', 'z'); box.append('w'); box.lastChild.splitText(0); check('text', () => box.textContent === 'xyzw');
+        check('clone', () => box.cloneNode(true).innerHTML === box.innerHTML && q('form').cloneNode(true).elements.length === 1);
+        check('labels', () => $('in').labels[0] === $('lab') && $('lab').control === $('in') && $('out').form === $('f'));
+        $('sel').length = 2; check('options', () => $('sel').options.length === 2);
+        $('t').insertRow().insertCell(); check('table', () => $('t').rows.length === 1 && $('t').tBodies.length === 1);
+        let seen = 0; const listen = own('addEventListener').value; listen.call(document, 'ping', event => { seen = event.composedPath().length; });
+        own('dispatchEvent').value.call($('in'), new Event('ping', { bubbles: true })); check('events', () => seen === 6);
+        $('in').click(); $('in').focus(); check('focus', () => read('activeElement') === $('in') && $('in').matches(':focus'));
+        $('opener').click(); check('dialog', () => $('dlg').open && $('dlg').matches(':modal') && read('activeElement') === $('dlg').firstChild);
+        $('dlg').close(); check('dialog closed', () => !$('dlg').open);
+        getSelection().selectAllChildren(box); check('selection', () => getSelection().toString() === box.innerText);
+        box.focus(); own('execCommand').value.call(document, 'insertText', false, 'typed'); own('execCommand').value.call(document, 'insertParagraph');
+        check('editing', () => box.textContent.startsWith('typed'));
+        const range = new Range(); range.selectNodeContents(box); check('range', () => range.cloneContents().textContent === box.textContent && range.extractContents().childNodes.length > 0);
+        box.textContent = 'text';
+        check('style and layout', () => getComputedStyle(box).width === '300px' && box.getBoundingClientRect() instanceof DOMRect && own('elementFromPoint').value.call(document, 5, 5) !== null);
+        box.scrollIntoView(); scrollTo(0, 0); check('scroll', () => read('scrollingElement').scrollTop === 0);
+        check('title', () => { own('title').set.call(document, 'T'); return read('title') === 'T' && q('title').textContent === 'T'; });
+        check('still named', () => names.every(name => document[name] === q('img[name=' + name + ']')));
+        "#
+      .replace("NAMELIST", "body head documentElement createElement createElementNS createTextNode createComment createDocumentFragment createRange createTreeWalker querySelector querySelectorAll getElementById title parentNode getRootNode host contains scrollingElement baseURI URL implementation activeElement fullscreenElement caretRangeFromPoint defaultView ownerDocument addEventListener dispatchEvent execCommand getSelection elementFromPoint fonts")
+      .as_str(),
+  );
+}
+
+#[test]
 fn xml_documents_attribute_nodes_and_highlights() {
   checked_page(
     "<html><body><div id=d a=1>some text</div></body></html>",

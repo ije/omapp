@@ -384,7 +384,7 @@ for (const tag of ['a', 'area', 'link'])
             get() {
               const value = this._m.attrs.get(attr);
               return kind === 'a' && !value
-                ? document.URL
+                ? docView.URL
                 : value === undefined || kind === '' || kind === 'n'
                   ? (value ?? '')
                   : resolved(value);
@@ -582,7 +582,7 @@ for (const tag of ['a', 'area', 'link'])
     );
   const insertRow = (section, index, all = kids(section, 'tr')) => {
     if (index < -1 || index > all.length) throw new DOMException('Row index out of range', 'IndexSizeError');
-    const row = document.createElement('tr');
+    const row = docView.createElement('tr');
     return index === -1 || index === all.length
       ? (all.at(-1)?.parentNode ?? section).appendChild(row)
       : (all[index].before(row) ?? row);
@@ -594,7 +594,7 @@ for (const tag of ['a', 'area', 'link'])
     item.remove();
   };
   const section = (table, tag, before) =>
-    kids(table, tag)[0] ?? table.insertBefore(document.createElement(tag), before?.() ?? null);
+    kids(table, tag)[0] ?? table.insertBefore(docView.createElement(tag), before?.() ?? null);
   Object.defineProperties(
     HTMLTableElement.prototype,
     Object.getOwnPropertyDescriptors({
@@ -630,7 +630,7 @@ for (const tag of ['a', 'area', 'link'])
       },
       createTBody() {
         return this.insertBefore(
-          document.createElement('tbody'),
+          docView.createElement('tbody'),
           kids(this, 'tbody').at(-1)?.nextSibling ?? null
         );
       },
@@ -647,7 +647,7 @@ for (const tag of ['a', 'area', 'link'])
         const all = rows(this);
         return all.length || kids(this, 'tbody').length
           ? insertRow(kids(this, 'tbody').at(-1) ?? this, index, all)
-          : this.appendChild(document.createElement('tbody')).appendChild(document.createElement('tr'));
+          : this.appendChild(docView.createElement('tbody')).appendChild(docView.createElement('tr'));
       },
       deleteRow(index) {
         remove(rows(this), index);
@@ -688,7 +688,7 @@ for (const tag of ['a', 'area', 'link'])
         const cells = kids(this, 'td', 'th');
         if (index < -1 || index > cells.length)
           throw new DOMException('Cell index out of range', 'IndexSizeError');
-        const cell = document.createElement('td');
+        const cell = docView.createElement('td');
         return index === -1 || index === cells.length
           ? this.appendChild(cell)
           : this.insertBefore(cell, cells[index]);
@@ -709,6 +709,24 @@ load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
 namedDoc = document;
 namedSkip = new Set(Object.getOwnPropertyNames(document));
+docView = { host: null };
+document._view = docView;
+for (const key of [
+  'body', 'head', 'documentElement', 'scrollingElement', 'baseURI', 'URL', 'implementation', 'fullscreen',
+  'fullscreenElement', 'exitFullscreen', 'createElement', 'createElementNS', 'createTextNode', 'createComment',
+  'createDocumentFragment', 'createRange', 'createTreeWalker', 'caretRangeFromPoint', 'getElementById',
+  'querySelector', 'querySelectorAll', 'getRootNode', 'parentNode', 'contains'
+]) {
+  let at = Document.prototype, own;
+  while (!(own = Object.getOwnPropertyDescriptor(at, key))) at = Object.getPrototypeOf(at);
+  Object.defineProperty(
+    docView,
+    key,
+    own.get
+      ? { get: own.get.bind(document) }
+      : { value: (...args) => Document.prototype[key].apply(document, args) }
+  );
+}
 if (namedPending) {
   namedLoaded(namedPending);
   namedPending = null;
@@ -1035,9 +1053,9 @@ if (internal.__omappDev) {
       return true;
     });
   internal.__omappStyle = ([file, text]) => {
-    const sheet = document.createElement('style');
+    const sheet = docView.createElement('style');
     sheet.textContent = text;
-    document.head.append(sheet);
+    docView.head.append(sheet);
     modules.set(file, sheet);
     return text;
   };
@@ -1045,11 +1063,11 @@ if (internal.__omappDev) {
 Object.defineProperty(Node.prototype, 'baseURI', {
   configurable: true,
   get() {
-    return document.baseURI;
+    return docView.baseURI;
   }
 });
 globalThis.Option = function Option(text = '', value, defaultSelected = false, selected = false) {
-  const option = document.createElement('option');
+  const option = docView.createElement('option');
   if (text !== '') option.text = text;
   if (value !== undefined) option.value = value;
   option.defaultSelected = defaultSelected;
@@ -1103,7 +1121,7 @@ internal.__omappLoaded = () => {
   readyState = 'interactive';
   const interactive = performance.now();
   // As in Chrome, the fragment of the URL shows its target when the page is parsed.
-  const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  const target = location.hash.length > 1 && docView.getElementById(decodeURIComponent(location.hash.slice(1)));
   if (target) {
     document._reveal(target);
     document._target(target);
@@ -1224,7 +1242,7 @@ globalThis.requestIdleCallback = (callback, options) => {
 };
 globalThis.cancelIdleCallback = id => idleCallbacks.delete(id);
 globalThis.Image = function Image(width, height) {
-  const image = document.createElement('img');
+  const image = docView.createElement('img');
   if (width !== undefined) image.width = width;
   if (height !== undefined) image.height = height;
   return image;

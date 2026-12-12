@@ -507,7 +507,7 @@ const validity = (node, members) => {
 const formOf = (node, top) => {
   const id = node.getAttribute('form');
   if (id !== null) {
-    const form = !top && id && node.getRootNode().getElementById?.(id);
+    const form = !top && id && real(node.getRootNode()).getElementById?.(id);
     return form?.localName === 'form' ? form : null;
   }
   for (let rec = node._m; rec && rec.tag[0] !== '#'; rec = rec === top ? null : rec.up)
@@ -655,10 +655,10 @@ const constraints = {
       NodeList,
       () => {
         const result = [],
-          root = this.getRootNode(),
+          root = real(this).getRootNode(),
           id = this.getAttribute('id');
         if (id && root.querySelectorAll)
-          for (const label of root.querySelectorAll('label[for=' + quote(id) + ']'))
+          for (const label of real(root).querySelectorAll('label[for=' + quote(id) + ']'))
             if (labelControl(label) === this) result.push(label);
         for (let rec = this._m.up; rec; rec = rec.up)
           if (rec.tag === 'label' && !rec.attrs.has('for') && labelControl(of(rec)) === this)
@@ -767,7 +767,7 @@ class HTMLInputElement extends HTMLElement {
   }
   get list() {
     const id = this.getAttribute('list');
-    return id ? document.getElementById(id) : null;
+    return id ? docView.getElementById(id) : null;
   }
   // Like Chrome, the selection API works only on text fields. Editing code uses the fields, as number and email
   // inputs keep a selection too.
@@ -976,7 +976,7 @@ class HTMLSelectElement extends HTMLElement {
   set length(value) {
     const list = options(this);
     value >>>= 0;
-    for (let i = list.length; i < value; i++) this.append(document.createElement('option'));
+    for (let i = list.length; i < value; i++) this.append(docView.createElement('option'));
     for (const option of list.slice(value)) option.remove();
   }
   get selectedOptions() {
@@ -1150,7 +1150,7 @@ const controlTags = ['button', 'fieldset', 'input', 'object', 'output', 'select'
 const associated = rec => faces > 0 && !!definitionOf(rec)?.formAssociated;
 const controlsOf = form => {
   const id = form.getAttribute('id'),
-    root = form.getRootNode(),
+    root = real(form).getRootNode(),
     control = rec =>
       listed.test(rec.tag)
         ? !(rec.tag === 'input' && rec.attrs.get('type')?.toLowerCase() === 'image') &&

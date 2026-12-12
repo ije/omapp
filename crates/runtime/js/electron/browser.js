@@ -50,7 +50,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     getOrCreateDevToolsTargetId() { return String(this.id); }
     sendToFrame(frameId, channel, ...args) { if ((Array.isArray(frameId) ? frameId[1] : frameId) === this.mainFrame.routingId) this.send(channel, ...args); }
     scrollToTop() { this.executeJavaScript('scrollTo(scrollX, 0)').catch(() => {}); }
-    scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, document.documentElement.scrollHeight)').catch(() => {}); }
+    scrollToBottom() { this.executeJavaScript('scrollTo(scrollX, document._view.documentElement.scrollHeight)').catch(() => {}); }
     centerSelection() { this.executeJavaScript("getSelection().rangeCount && getSelection().getRangeAt(0).startContainer.parentElement?.scrollIntoView({ block: 'center' })").catch(() => {}); }
     print() { throw new Error('webContents.print() is not supported'); }
     printToPDF() { return Promise.reject(new Error('webContents.printToPDF() is not supported')); }
@@ -145,10 +145,10 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #agent;
     getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); }
     setZoomLevel(level) { this.setZoomFactor(1.2 ** level); }
-    insertCSS(css) { const key = `omapp-css-${++nextRequest}`; return this.executeJavaScript(`document.head.append(Object.assign(document.createElement('style'),{id:${JSON.stringify(key)},textContent:${JSON.stringify(String(css))}}))`).then(() => key); }
-    removeInsertedCSS(key) { return this.executeJavaScript(`document.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
+    insertCSS(css) { const key = `omapp-css-${++nextRequest}`; return this.executeJavaScript(`document._view.head.append(Object.assign(document._view.createElement('style'),{id:${JSON.stringify(key)},textContent:${JSON.stringify(String(css))}}))`).then(() => key); }
+    removeInsertedCSS(key) { return this.executeJavaScript(`document._view.getElementById(${JSON.stringify(String(key))})?.remove()`).then(() => {}); }
     postMessage() {}
-    insertText(text) { return this.executeJavaScript(`document.execCommand('insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
+    insertText(text) { return this.executeJavaScript(`Document.prototype.execCommand.call(document,'insertText',false,${JSON.stringify(String(text))})`).then(() => {}); }
     send() {}
     replaceMisspelling() {}
     getURL() { return this.#url; }
@@ -209,7 +209,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       else if (event.type === 'dom-ready') {
         this.emit(event.type, eventOf());
         this.#frame?.emit('dom-ready');
-        this.executeJavaScript(`[...document.querySelectorAll('link[rel~="icon"]')].map(link => link.href)`).then(icons => { if (!this.#destroyed && icons?.length) this.emit('page-favicon-updated', eventOf(), icons); }, () => {});
+        this.executeJavaScript(`[...document._view.querySelectorAll('link[rel~="icon"]')].map(link => link.href)`).then(icons => { if (!this.#destroyed && icons?.length) this.emit('page-favicon-updated', eventOf(), icons); }, () => {});
       }
       else if (event.type === 'did-finish-load') this.emit(event.type, eventOf());
       else if (event.type === 'render-process-gone') this.emit(event.type, eventOf(), { reason: 'crashed', exitCode: 0 });

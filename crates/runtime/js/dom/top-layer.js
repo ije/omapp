@@ -195,7 +195,7 @@ const referenced = (node, name, key) => {
   const set = node[key]?.deref();
   if (set && node.hasAttribute(name)) return set;
   const id = node.getAttribute(name);
-  return id ? (node.getRootNode().getElementById?.(id) ?? null) : null;
+  return id ? (real(node.getRootNode()).getElementById?.(id) ?? null) : null;
 };
 const reference = (node, name, key, value) => {
   if (value === null || value === undefined) {
@@ -425,7 +425,7 @@ class HTMLLabelElement extends HTMLElement {
 }
 const resolved = value => {
   try {
-    return new URL(value, document.baseURI).href;
+    return new URL(value, docView.baseURI).href;
   } catch {
     return value;
   }

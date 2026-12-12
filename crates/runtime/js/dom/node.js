@@ -20,7 +20,7 @@ class Node {
   }
   get ownerDocument() {
     if (this.nodeType === 9) return null;
-    const root = this.getRootNode();
+    const root = real(this).getRootNode();
     return root.nodeType === 9 ? root : (root._owner ?? document);
   }
   get parentNode() {
@@ -132,7 +132,7 @@ class Node {
         kids.some(kid => !kid.ref?.deref() && kid.tag !== 'link')
       ) {
         const connected = definitions.size > 0 && this.isConnected,
-          root = shadows ? this.getRootNode() : null;
+          root = shadows ? real(this).getRootNode() : null;
         frag.kids = [];
         for (const kid of kids) {
           kid.up = null;
@@ -266,7 +266,7 @@ class Node {
     }
     if (shadows) {
       if (this._shadow) signal(this, child);
-      slotsIn(this.getRootNode(), kid, true);
+      slotsIn(real(this).getRootNode(), kid, true);
     }
     if (parented) forgetRemoved();
     if (removal) change(removal);
@@ -411,7 +411,7 @@ class Node {
         for (const kid of this._m.kids.map(of))
           copy.append(
             kid.nodeType === 10
-              ? document.implementation.createDocumentType(kid.name, kid.publicId, kid.systemId)
+              ? docView.implementation.createDocumentType(kid.name, kid.publicId, kid.systemId)
               : kid.cloneNode(true)
           );
       return copy;
@@ -422,16 +422,16 @@ class Node {
         : this.nodeType === 7
           ? new ProcessingInstruction(create('#comment', this.data), this.target)
           : this.nodeType === 3
-            ? document.createTextNode(this.data)
+            ? docView.createTextNode(this.data)
             : this.nodeType === 8
-              ? document.createComment(this.data)
+              ? docView.createComment(this.data)
               : this.nodeType === 11
-                ? document.createDocumentFragment()
+                ? docView.createDocumentFragment()
                 : this.nodeType === 10
                   ? wrap(create('#doctype', own(this._m)))
                   : this.namespaceURI === XHTML
                     ? wrap(create(this.localName))
-                    : document.createElementNS(this.namespaceURI, this._m.tag);
+                    : docView.createElementNS(this.namespaceURI, this._m.tag);
     if (this.nodeType === 1) {
       if (this._m.is) cloned._m.is = this._m.is;
       if (this._spaces) cloned._spaces = new Map(this._spaces);
@@ -655,8 +655,8 @@ class Node {
         (scroll &&
           (this === globalThis ||
             this === document ||
-            this === document.documentElement ||
-            this === document.body))
+            this === docView.documentElement ||
+            this === docView.body))
       ),
       signal: abortSignal,
       abort: null
@@ -879,7 +879,7 @@ class Text extends CharacterData {
     offset >>>= 0;
     const value = this.data;
     if (offset > value.length) throw new DOMException('Invalid offset', 'IndexSizeError');
-    const other = document.createTextNode(value.slice(offset)),
+    const other = docView.createTextNode(value.slice(offset)),
       parent = this.parentNode;
     if (parent) {
       parent.insertBefore(other, this.nextSibling);

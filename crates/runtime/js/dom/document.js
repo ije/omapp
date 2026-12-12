@@ -79,7 +79,7 @@ class Document extends Node {
     tag = String(tag);
     const [space, prefix] = qualify(namespace, tag, true);
     if (space === XHTML && !this._xml && prefix === null && asciiLower(tag) === tag)
-      return this.createElement(tag, options);
+      return real(this).createElement(tag, options);
     return this._element(create(tag), space, tag);
   }
   createTextNode(text) {
@@ -213,10 +213,10 @@ class Document extends Node {
     if (!(value instanceof HTMLElement)) throw new TypeError('The value is not an HTML element');
     if (value.localName !== 'body' && value.localName !== 'frameset')
       throw new DOMException('The value is not a body or frameset element', 'HierarchyRequestError');
-    const body = this.body;
+    const self = real(this), body = self.body;
     if (value === body) return;
     if (body) body.parentNode.replaceChild(value, body);
-    else if (this.documentElement) this.documentElement.appendChild(value);
+    else if (self.documentElement) self.documentElement.appendChild(value);
     else throw new DOMException('The document has no root element', 'HierarchyRequestError');
   }
   get head() {
@@ -227,7 +227,7 @@ class Document extends Node {
     return of(this._m.kids.find(rec => rec.tag[0] !== '#'));
   }
   get activeElement() {
-    return within(active, this) ?? this.body ?? this.documentElement;
+    return within(active, this) ?? real(this).body ?? real(this).documentElement;
   }
   get defaultView() {
     return this === document ? globalThis : null;
@@ -251,7 +251,7 @@ class Document extends Node {
     return this === document ? location.href : 'about:blank';
   }
   get documentURI() {
-    return this.URL;
+    return real(this).URL;
   }
   get location() {
     return this === document ? location : null;
@@ -315,7 +315,7 @@ class Document extends Node {
     return this._xml ?? 'text/html';
   }
   get scrollingElement() {
-    return this.documentElement;
+    return real(this).documentElement;
   }
   get readyState() {
     return this === document ? readyState : 'complete';
@@ -350,12 +350,13 @@ class Document extends Node {
       ? find(this._m, rec => rec.tag === 'title' && !(of(rec) instanceof SVGElement))
       : null;
     if (!title) {
-      let head = this.head;
+      const self = real(this);
+      let head = self.head;
       if (!head) {
-        head = this.createElement('head');
-        (this.documentElement ?? this).prepend(head);
+        head = self.createElement('head');
+        (self.documentElement ?? this).prepend(head);
       }
-      title = this.createElement('title');
+      title = self.createElement('title');
       head.append(title);
     }
     title.textContent = String(value);
@@ -375,13 +376,13 @@ class Document extends Node {
   caretRangeFromPoint(x, y) {
     const node = wrap(call('dom.hitTest', x, y, true, true));
     if (!node) return null;
-    const range = this.createRange();
+    const range = real(this).createRange();
     range.setStart(node, node.nodeType === 3 ? textCall('dom.textIndex', node._id, x, y) : 0);
     range.collapse(true);
     return range;
   }
   caretPositionFromPoint(x, y) {
-    const range = this.caretRangeFromPoint(x, y);
+    const range = real(this).caretRangeFromPoint(x, y);
     return range ? { offsetNode: range.startContainer, offset: range.startOffset } : null;
   }
   elementFromPoint(x, y) {
@@ -391,7 +392,7 @@ class Document extends Node {
   elementsFromPoint(x, y) {
     laidOut();
     const list = [...new Set(call('dom.hitTest', x, y).map(id => retarget(wrap(id), this)))],
-      root = document.documentElement;
+      root = docView.documentElement;
     if (root && !list.includes(root) && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)
       list.push(root);
     return list;
@@ -403,7 +404,7 @@ class Document extends Node {
     return true;
   }
   get fullscreen() {
-    return !!this.fullscreenElement;
+    return !!real(this).fullscreenElement;
   }
   exitFullscreen() {
     return fullscreens.length
@@ -411,22 +412,22 @@ class Document extends Node {
       : Promise.reject(new TypeError('The document is not in fullscreen'));
   }
   get webkitFullscreenElement() {
-    return this.fullscreenElement;
+    return real(this).fullscreenElement;
   }
   get webkitCurrentFullScreenElement() {
-    return this.fullscreenElement;
+    return real(this).fullscreenElement;
   }
   get webkitFullscreenEnabled() {
     return true;
   }
   get webkitIsFullScreen() {
-    return this.fullscreen;
+    return real(this).fullscreen;
   }
   webkitExitFullscreen() {
-    return this.exitFullscreen();
+    return real(this).exitFullscreen();
   }
   webkitCancelFullScreen() {
-    return this.exitFullscreen();
+    return real(this).exitFullscreen();
   }
 }
 // The Name production of XML 1.0.
@@ -461,7 +462,7 @@ for (const [name, selector, tags, attrs] of [
   Object.defineProperty(Document.prototype, name, {
     configurable: true,
     get() {
-      return live(this, name, HTMLCollection, () => this.querySelectorAll(selector), {
+      return live(this, name, HTMLCollection, () => real(this).querySelectorAll(selector), {
         root: this._m,
         tags,
         attrs
@@ -518,7 +519,7 @@ class ParentNode {
     if (
       node.nodeType === 9 ||
       node.nodeType === 11 ||
-      node.getRootNode({ composed: true }) !== this.getRootNode({ composed: true })
+      real(node).getRootNode({ composed: true }) !== real(this).getRootNode({ composed: true })
     )
       throw new DOMException('Cannot move the node here', 'HierarchyRequestError');
     reactionDepth++;

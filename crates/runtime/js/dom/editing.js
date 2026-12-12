@@ -283,7 +283,7 @@ const paragraph = (host, range) => {
   let block = range.startContainer.nodeType === 3 ? range.startContainer.parentNode : range.startContainer;
   while (block !== host && !/^(div|p|li|h[1-6]|blockquote|pre)$/.test(block.localName))
     block = block.parentNode;
-  const tail = document.createRange();
+  const tail = docView.createRange();
   tail.setStart(range.startContainer, range.startOffset);
   if (range.startContainer.nodeType === 3 && range.startOffset === range.startContainer.length)
     tail.setStartAfter(range.startContainer);
@@ -306,7 +306,7 @@ const paragraph = (host, range) => {
     )
       clones.push(node);
     if (clones.length && !fragment.textContent && !fragment.querySelector('br,img'))
-      clones.at(-1).replaceChildren(document.createElement('br'));
+      clones.at(-1).replaceChildren(docView.createElement('br'));
     for (const node of clones.reverse()) {
       node.removeAttribute('id');
       if (!node.textContent && !node.querySelector('br,img')) node.remove();
@@ -323,20 +323,20 @@ const paragraph = (host, range) => {
     else tail.setEnd(host, host._m.kids.length);
     // Warning: the new line goes into the page before its content, so that undo records where the content went.
     const fragment = extract(),
-      line = document.createElement('div');
+      line = docView.createElement('div');
     host.insertBefore(line, next);
     line.append(fragment);
-    if (!line.textContent && !line.querySelector('br')) line.replaceChildren(document.createElement('br'));
-    if (!host.textContent && !host.querySelector('br')) host.prepend(document.createElement('br'));
+    if (!line.textContent && !line.querySelector('br')) line.replaceChildren(docView.createElement('br'));
+    if (!host.textContent && !host.querySelector('br')) host.prepend(docView.createElement('br'));
     return line;
   }
   tail.setEndAfter(block.lastChild ?? block);
   const fragment = extract(),
-    line = document.createElement(/^(li|p)$/.test(block.localName) ? block.localName : 'div');
+    line = docView.createElement(/^(li|p)$/.test(block.localName) ? block.localName : 'div');
   block.after(line);
   line.append(fragment);
-  if (!line.textContent && !line.querySelector('br')) line.replaceChildren(document.createElement('br'));
-  if (!block.textContent && !block.querySelector('br')) block.append(document.createElement('br'));
+  if (!line.textContent && !line.querySelector('br')) line.replaceChildren(docView.createElement('br'));
+  if (!block.textContent && !block.querySelector('br')) block.append(docView.createElement('br'));
   return line;
 };
 const insertText = (range, text) => {
@@ -348,7 +348,7 @@ const insertText = (range, text) => {
   }
   const before = of(node._m.kids[at - 1]),
     after = of(node._m.kids[at]),
-    created = document.createTextNode(text);
+    created = docView.createTextNode(text);
   if (before?.nodeType === 3) {
     const length = before.length;
     before.appendData(text);

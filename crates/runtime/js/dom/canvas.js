@@ -259,7 +259,7 @@ const imageSize = image => [
   image.videoHeight ?? image.naturalHeight ?? image.height
 ];
 const canvasNode = (width, height) => {
-  const node = document.createElement('omapp-canvas');
+  const node = docView.createElement('omapp-canvas');
   node.setAttribute('width', width);
   node.setAttribute('height', height);
   return node;
@@ -435,7 +435,7 @@ globalThis.createImageBitmap = async (source, ...rest) => {
     throw new DOMException('The resized image is empty', 'InvalidStateError');
   let decoded;
   if (source instanceof Blob) {
-    const image = document.createElement('img'),
+    const image = docView.createElement('img'),
       size = await decode(image, new Uint8Array(await source.arrayBuffer()));
     if (typeof size === 'string')
       throw new DOMException('The source image could not be decoded', 'InvalidStateError');

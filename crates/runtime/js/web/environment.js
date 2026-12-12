@@ -126,7 +126,7 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
       if (!nav) return;
       const oldURL = current.href, from = navigation.currentEntry;
       position = next; current = new URL(entries[position].url);
-      const id = decodeURIComponent(current.hash.slice(1)); globalThis.document?._target?.(id && document.getElementById(id));
+      const id = decodeURIComponent(current.hash.slice(1)); globalThis.document?._target?.(id && document._view.getElementById(id));
       dispatchEvent(Object.assign(new (globalThis.PopStateEvent ?? Event)('popstate'), { state: history.state })); changed(oldURL); entryChanged('traverse', from);
       committed(nav);
     }, 0);

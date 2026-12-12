@@ -158,7 +158,7 @@ const extent = (node, axis) => {
   return Math.round(Math.max(inner, end && end - box[2 + axis] + inner + box[5 + axis]) / z);
 };
 const offset = (node, axis) => {
-  if (slot(node) < 0 || node === document.body) return 0;
+  if (slot(node) < 0 || node === docView.body) return 0;
   const own = (moves[3] || marks[node._id] & 128) && client(node);
   const start = node.getBoundingClientRect()[axis ? 'top' : 'left'] + (own ? own[10 + axis] : 0),
     parent = node.offsetParent;

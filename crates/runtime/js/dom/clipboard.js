@@ -1,7 +1,7 @@
 // Pasted HTML loses what can run or load other documents, as in Chrome: scripts, frames, event handler attributes and
 // javascript: URLs.
 const pasteFragment = html => {
-  const template = document.createElement('template');
+  const template = docView.createElement('template');
   template.innerHTML = html;
   const fragment = template.content;
   const dropped = 'script,style,link,meta,base,title,iframe,frame,frameset,object,embed,noscript,template';
@@ -13,7 +13,7 @@ const pasteFragment = html => {
         (/^(href|src|action|formaction|xlink:href)$/i.test(name) && /^\s*javascript:/i.test(value))
       )
         element.removeAttribute(name);
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_COMMENT),
+  const walker = docView.createTreeWalker(fragment, NodeFilter.SHOW_COMMENT),
     comments = [];
   while (walker.nextNode()) comments.push(walker.currentNode);
   for (const comment of comments) comment.remove();
@@ -22,7 +22,7 @@ const pasteFragment = html => {
 // Items are an object of types and text, with the bytes of `image/png` in base64. A copy or cut returns the items to
 // write, or null.
 internal.__omappClipboard = (type, items = {}, plain = false) => {
-  const target = active ?? document.body,
+  const target = active ?? docView.body,
     data = new DataTransfer();
   if (type !== 'paste' && target.localName === 'input' && target.type === 'password') return null;
   if (type === 'paste')
@@ -50,7 +50,7 @@ internal.__omappClipboard = (type, items = {}, plain = false) => {
       data.setData('text/plain', state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end)));
     else if (selection.rangeCount && !selection.isCollapsed) {
       // Like Chrome, a copy of the page holds the text and the HTML of the selection.
-      const box = document.createElement('div');
+      const box = docView.createElement('div');
       box.append(selection.getRangeAt(0).cloneContents());
       data.setData('text/plain', selection.toString());
       data.setData('text/html', box.innerHTML);
@@ -306,7 +306,7 @@ internal.__omappDrag = (kind, x, y, names, types = []) => {
     dragTarget = null;
   }
   if (!dragData) return;
-  const target = hitAt(x, y) ?? document.body;
+  const target = hitAt(x, y) ?? docView.body;
   if (target !== dragTarget) {
     const previous = dragTarget;
     dragEvent('dragenter', target, x, y, previous);
@@ -358,7 +358,7 @@ const dragSide = (target, effect) => {
 const dragMoved = (x, y) => {
   const { source, allowed } = pageDrag;
   if (dragEvent('drag', source, x, y, null, dragSide(false, 'none')).defaultPrevented) return false;
-  const over = hitAt(x, y) ?? document.body,
+  const over = hitAt(x, y) ?? docView.body,
     effect = dropEffectOf(allowed === 'uninitialized' ? 'all' : allowed);
   if (over === dragTarget)
     dragAccepted = dragEvent('dragover', over, x, y, null, dragSide(true, effect)).defaultPrevented;
@@ -408,7 +408,7 @@ const endPageDrag = (x, y, canceled, escape) => {
   pageDrag.ended = true;
 };
 internal.__omappDrop = (files, x, y, items = {}) => {
-  const target = hitAt(x, y) ?? document.body,
+  const target = hitAt(x, y) ?? docView.body,
     previous = dragTarget,
     accepted = dragAccepted;
   dragTarget = dragData = null;

@@ -654,7 +654,7 @@ let highlightOrder = '[]',
   rangeIds = 0;
 const rangeParts = range => {
   const { startContainer: node, startOffset: start, endContainer: end, endOffset: to } = range;
-  if (!node.isConnected || (end !== node && end.getRootNode() !== node.getRootNode())) return [];
+  if (!node.isConnected || (end !== node && real(end).getRootNode() !== real(node).getRootNode())) return [];
   if (node === end && node.nodeType === 3) return to > start ? [[node._id, start, to]] : [];
   return call('dom.rangeNodes', node._id, start, end._id, to).filter(part => part[2] > part[1]);
 };

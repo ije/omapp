@@ -9,7 +9,7 @@ const deferred = () => {
   return out;
 };
 const transitionTypes = () => {
-  const root = document.documentElement;
+  const root = docView.documentElement;
   if (root) {
     if (transition) op(4, root._id, ':vt', [...transition._types].join(' '));
     else op(5, root._id, ':vt');
@@ -107,7 +107,7 @@ const transitionOrder = (t, id, cancel) => {
 const standIn = pseudo => {
   const [, kind, name = '*', classes = ''] =
     /^::view-transition(-group|-image-pair|-old|-new)?(?:\(([^).]*)\.?([^)]*)\))?$/.exec(pseudo) ?? [];
-  const root = document.documentElement;
+  const root = docView.documentElement;
   if ((kind === undefined && pseudo !== '::view-transition') || !root || (kind && (name === '*' || classes)))
     return null;
   const hidden = create('::view-transition'),
@@ -149,7 +149,7 @@ const endTransition = (t, done) => {
           entry => entry[2] === 'animation' && entry[5] !== 'finished'
         );
     running.sort((a, b) => transitionOrder(t, b[1], true) - transitionOrder(t, a[1], true));
-    const root = document.documentElement,
+    const root = docView.documentElement,
       events = running.map(
         entry =>
           new AnimationEvent('animationcancel', {
@@ -184,7 +184,7 @@ const transitionNames = () => {
     const key = name === 'match-element' ? '-ua-match-element-' + id : name;
     if (names.has(key)) return key;
     const element = wrap(id),
-      root = element === document.documentElement,
+      root = element === docView.documentElement,
       rect = root ? null : element.getBoundingClientRect();
     names.set(key, {
       id,
@@ -258,7 +258,7 @@ const captureNew = t => {
     transitionNodes.set(id, pseudo);
     return id;
   };
-  const vt = (t._vt = node('', document.documentElement._id, null, '', []));
+  const vt = (t._vt = node('', docView.documentElement._id, null, '', []));
   for (const name of new Set([...t._old.keys(), ...names.keys()])) {
     const before = t._old.get(name),
       after = names.get(name),
@@ -330,7 +330,7 @@ Object.defineProperties(Document.prototype, {
       if (update !== null && typeof update !== 'function')
         throw new TypeError('The update callback is not a function');
       const t = new ViewTransition(cssToken, update, types == null ? [] : [...types].map(String));
-      if (this !== document || !document.documentElement) {
+      if (this !== document || !docView.documentElement) {
         skipTransition(t, new DOMException('The document has no root', 'InvalidStateError'));
         return t;
       }

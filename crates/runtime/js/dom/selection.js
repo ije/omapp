@@ -67,7 +67,7 @@ class Selection {
     const roots = new Set();
     for (const shadow of shadowRoots) {
       if (!(shadow instanceof ShadowRoot)) throw new TypeError('Expected a ShadowRoot');
-      for (let root = shadow; root instanceof ShadowRoot; root = root.host.getRootNode()) roots.add(root);
+      for (let root = shadow; root instanceof ShadowRoot; root = real(root.host).getRootNode()) roots.add(root);
     }
     if (!this.rangeCount) return [];
     const range = this.ranges[0],
@@ -76,9 +76,9 @@ class Selection {
       let node = range[side + 'Container'],
         offset = range[side + 'Offset'];
       for (
-        let root = node.getRootNode();
+        let root = real(node).getRootNode();
         root instanceof ShadowRoot && !roots.has(root);
-        root = node.getRootNode()
+        root = real(node).getRootNode()
       ) {
         const host = root.host;
         node = host.parentNode;
@@ -128,7 +128,7 @@ class Selection {
     const range = new Range();
     range.setStart(anchor, start);
     range.setEnd(focus, end);
-    if (!anchor.isConnected || anchor.getRootNode() !== focus.getRootNode()) return;
+    if (!anchor.isConnected || real(anchor).getRootNode() !== real(focus).getRootNode()) return;
     const order = comparePoints(anchor, start, focus, end);
     if (order > 0) {
       range.setStart(focus, end);
@@ -141,7 +141,7 @@ class Selection {
     this.setBaseAndExtent(this.anchorNode, this.anchorOffset, node, offset);
   }
   containsNode(node, partial = false) {
-    if (!this.rangeCount || node.getRootNode() !== this.anchorNode.getRootNode()) return false;
+    if (!this.rangeCount || real(node).getRootNode() !== real(this.anchorNode).getRootNode()) return false;
     const range = this.ranges[0],
       end = characterData(node) ? node.length : node._m.kids.length;
     return partial
@@ -184,7 +184,7 @@ class Selection {
     let host = focus.nodeType === 1 ? focus : focus.parentElement;
     if (host?.isContentEditable) while (host.parentElement?.isContentEditable) host = host.parentElement;
     else host = null;
-    const root = host ?? document.body;
+    const root = host ?? docView.body;
     if (!root) return;
     if (/line|paragraph$/.test(granularity)) layout();
     // Read the text near the focus first, and more of it when a move reaches the edge of what was read.

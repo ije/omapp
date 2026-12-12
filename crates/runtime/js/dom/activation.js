@@ -3,7 +3,7 @@ const labelable = rec =>
   (rec.tag === 'input' && rec.attrs.get('type')?.toLowerCase() !== 'hidden');
 const labelControl = label => {
   const id = label.getAttribute('for'),
-    control = id === null ? find(label._m, labelable) : id && label.getRootNode().getElementById?.(id);
+    control = id === null ? find(label._m, labelable) : id && real(label.getRootNode()).getElementById?.(id);
   return control && labelable(control._m) ? control : null;
 };
 const disabled = (node, top) => {
@@ -39,7 +39,7 @@ const activation = node => {
 const group = radio => {
   const name = radio.name,
     form = radio.form,
-    root = radio.getRootNode();
+    root = real(radio).getRootNode();
   if (!name || root === radio) return [radio];
   const result = [],
     stack = [];
@@ -131,7 +131,7 @@ const exclusive = (element, self, skip) => {
     name = rec.attrs.get('name');
   if (!name || !rec.attrs.has('open') || element.namespaceURI !== XHTML) return;
   const open = all(
-    element.getRootNode()._m,
+    real(element).getRootNode()._m,
     other =>
       other.tag === 'details' &&
       other !== rec &&
@@ -155,7 +155,7 @@ const attributeChanged = (element, name, oldValue, value) => {
     wake(attrReaders.get(name === 'id' && element._m.tag === 'form' ? 'form id' : name), element._m);
   }
   if (faces && name === 'id' && element._m.tag === 'form')
-    for (const other of all(element.getRootNode()._m, rec => {
+    for (const other of all(real(element).getRootNode()._m, rec => {
       const form = rec.attrs.get('form');
       return !!form && (form === oldValue || form === value) && rec.tag.includes('-');
     }))
@@ -175,7 +175,7 @@ const attributeChanged = (element, name, oldValue, value) => {
     signal(element.parentNode, element, oldValue ?? '');
     signal(element.parentNode, element);
   } else if (shadows && name === 'name' && element.localName === 'slot') {
-    const root = element.getRootNode();
+    const root = real(element).getRootNode();
     if (root instanceof ShadowRoot) root._slots = null;
     if (root instanceof ShadowRoot && (slotted(root.host, oldValue ?? '') || slotted(root.host, value ?? '')))
       queueSlot(element);
@@ -201,10 +201,8 @@ const attributeChanged = (element, name, oldValue, value) => {
     revalidate(element.localName === 'option' ? element.select : element);
     if ((name === 'name' || name === 'form') && element.localName === 'input' && element.type === 'radio') {
       const forms = new Set();
-      for (const other of element
-        .getRootNode()
-        .querySelectorAll?.('input[name=' + quote(name === 'name' ? (oldValue ?? '') : element.name) + ']') ??
-        [])
+      const selector = 'input[name=' + quote(name === 'name' ? (oldValue ?? '') : element.name) + ']';
+      for (const other of real(element.getRootNode()).querySelectorAll?.(selector) ?? [])
         if (other !== element && other.type === 'radio' && !forms.has(other.form)) {
           forms.add(other.form);
           revalidate(other);
