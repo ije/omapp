@@ -26,6 +26,8 @@ x11rb::atom_manager! {
         DeleteWindow: b"WM_DELETE_WINDOW",
         ChangeState: b"WM_CHANGE_STATE",
         Pid: b"_NET_WM_PID",
+        StartupBegin: b"_NET_STARTUP_INFO_BEGIN",
+        StartupInfo: b"_NET_STARTUP_INFO",
         Name: b"_NET_WM_NAME",
         State: b"_NET_WM_STATE",
         Tall: b"_NET_WM_STATE_MAXIMIZED_VERT",
@@ -236,6 +238,8 @@ pub(super) struct Client {
   scale: f32,
   // In points, the primary monitor first.
   monitors: RefCell<Vec<Screen>>,
+  // The `DESKTOP_STARTUP_ID` of the launcher, until the first window ends its busy state.
+  startup: RefCell<Option<String>>,
   live: RefCell<Live>,
   clipboard: clipboard::Selection,
 }
@@ -503,6 +507,11 @@ impl Client {
       root,
       scale,
       monitors,
+      startup: RefCell::new(
+        std::env::var("DESKTOP_STARTUP_ID")
+          .ok()
+          .filter(|id| !id.is_empty()),
+      ),
     }))
   }
 

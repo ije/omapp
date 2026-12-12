@@ -264,6 +264,24 @@ impl Toplevel {
       AtomEnum::STRING,
       &class,
     );
+    // The startup notification protocol: the message goes to the root in pieces of 20 bytes.
+    if let Some(id) = client.startup.take() {
+      let id = id
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(' ', "\\ ");
+      let text = format!("remove: ID={id}\0");
+      for (index, piece) in text.as_bytes().chunks(20).enumerate() {
+        let mut data = [0; 20];
+        data[..piece.len()].copy_from_slice(piece);
+        let kind = match index {
+          0 => client.atoms.StartupBegin,
+          _ => client.atoms.StartupInfo,
+        };
+        let event = xproto::ClientMessageEvent::new(8, window, kind, data);
+        let _ = xcb.send_event(false, client.root, EventMask::PROPERTY_CHANGE, event);
+      }
+    }
     if options.show {
       let _ = xcb.map_window(window);
     }
