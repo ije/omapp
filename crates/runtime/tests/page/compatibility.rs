@@ -1857,6 +1857,9 @@ fn node_zlib_streams_crypto_digests_and_os_priority() {
         assert.strictEqual(crypto.createHmac('md5','key').update('data').digest('hex'),'9d5c73ef85594d34ec4438b7c97e51d8');
         assert.deepStrictEqual(hashes.map(name=>crypto.pbkdf2Sync('pw','salt',3,40,name).toString('hex').slice(0,24)),['d684741fdc128b5679ae66b7','b095208e7496b1a485a5dbe9','26ada39be31f195500c2ef78','3c671234e386cb307220d70e','b9a2cf5af8187f5db8f65515','6a7be24f5b46c5c3769d73a6']);
         assert.strictEqual((await __omapp.util.promisify(crypto.pbkdf2)('pw','salt',1,16,'md5')).toString('hex'),'9887054ca80d1507d8b6e84a29476d04');
+        assert.throws(()=>crypto.pbkdf2('pw','salt',1,16,'sha1'),{code:'ERR_INVALID_ARG_TYPE',message:/"callback"/});assert.throws(()=>crypto.pbkdf2Sync('pw','salt',0,16,'sha1'),{code:'ERR_OUT_OF_RANGE'});assert.throws(()=>crypto.pbkdf2Sync('pw','salt',1,NaN,'sha1'),{code:'ERR_OUT_OF_RANGE',message:'The value of "keylen" is out of range. It must be an integer. Received NaN'});
+        assert.throws(()=>crypto.pbkdf2Sync('pw','salt',1,8),{code:'ERR_INVALID_ARG_TYPE',message:'The "digest" argument must be of type string. Received undefined'});assert.throws(()=>crypto.pbkdf2Sync('pw','salt',1,8,'md55'),{code:'ERR_CRYPTO_INVALID_DIGEST',message:'Invalid digest: md55'});assert.throws(()=>crypto.pbkdf2Sync(1,'salt',1,8,'sha1'),{code:'ERR_INVALID_ARG_TYPE'});
+        assert.deepStrictEqual(crypto.pbkdf2Sync(new Float64Array(2),new SharedArrayBuffer(4),1,8,'sha1'),crypto.pbkdf2Sync(Buffer.alloc(16),Buffer.alloc(4),1,8,'sha1'));
         assert.strictEqual(crypto.constants.RSA_PKCS1_PADDING,1);assert.deepStrictEqual(crypto.getCurves(),['prime256v1','secp384r1','secp521r1']);
         assert.throws(()=>crypto.timingSafeEqual(Buffer.from('a'),Buffer.from('ab')),{code:'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH'});
         if(process.platform!=='win32'){

@@ -697,7 +697,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const scryptError = error => Object.assign(error, { code: 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS' });
   const arrayBuffer = data => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
   const key = value => typeof value === 'string' ? Buffer.from(value) : secret(value);
-  const pbkdf2 = (password, salt, iterations, length, name) => [key(password), key(salt), iterations, length, digest(name)];
+  const int32 = (value, name, min) => {
+    if (typeof value !== 'number') throw typeError(name, 'of type number', value);
+    if (!Number.isInteger(value)) throw rangeError(name, 'an integer', value);
+    if (value < min || value > 2147483647) throw rangeError(name, `>= ${min} && <= 2147483647`, value);
+    return value;
+  };
+  const pbkdf2 = (password, salt, iterations, length, name) => {
+    if (typeof name !== 'string') throw typeError('digest', 'of type string', name);
+    const args = [source(password, 'password'), source(salt, 'salt'), int32(iterations, 'iterations', 1), int32(length, 'keylen', 0)];
+    try { return [...args, digest(name)]; } catch { fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`, TypeError); }
+  };
   const fill = (target, offset = 0, size) => { const bytes = input(target, undefined, true); size ??= bytes.length - offset; for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size))); return target; };
   // As in Node.js, these classes also work without `new`.
   const callable = Class => new Proxy(Class, { apply: (target, self, args) => new target(...args) });
@@ -735,7 +745,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     createCipheriv: (algorithm, secret, iv, options) => new Cipheriv(algorithm, secret, iv, options),
     createDecipheriv: (algorithm, secret, iv, options) => new Decipheriv(algorithm, secret, iv, options),
     pbkdf2Sync: (...args) => output(sync('pbkdf2', ...pbkdf2(...args))),
-    pbkdf2: (password, salt, iterations, length, name, callback) => { asyncCall('pbkdf2', ...pbkdf2(password, salt, iterations, length, name)).then(result => callback(null, output(result)), callback); },
+    pbkdf2: (password, salt, iterations, length, name, callback) => {
+      if (typeof name === 'function') [name, callback] = [undefined, name];
+      const args = pbkdf2(password, salt, iterations, length, name);
+      if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      asyncCall('pbkdf2', ...args).then(result => callback(null, output(result)), callback);
+    },
     randomFillSync: fill,
     randomFill(target, offset, size, callback) { callback = [offset, size, callback].find(value => typeof value === 'function'); fill(target, typeof offset === 'number' ? offset : 0, typeof size === 'number' ? size : undefined); queueMicrotask(() => callback(null, target)); },
     randomInt(min, max, callback) {

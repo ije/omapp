@@ -87,7 +87,6 @@ fail test-crypto-oneshot-hash-xof.js
 fail test-crypto-oneshot-hash.js
 fail test-crypto-openssl-error-queue.js
 fail test-crypto-padding.js
-fail test-crypto-pbkdf2.js
 fail test-crypto-pkcs12.js
 fail test-crypto-pqc-keygen-ml-dsa.js
 fail test-crypto-pqc-keygen-ml-kem.js
