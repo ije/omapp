@@ -664,9 +664,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     catch { fail(decrypt && hash ? 'ERR_OSSL_RSA_OAEP_DECODING_ERROR' : 'ERR_OSSL_RSA_OPERATION_FAILED', decrypt && hash ? 'error:02000079:rsa routines::oaep decoding error' : 'RSA operation failed'); }
   };
   const generateKeySync = (type, o) => {
-    const length = o?.length;
-    if (type !== 'hmac' && type !== 'aes') fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
-    if (type === 'aes' ? ![128, 192, 256].includes(length) : !(Number.isInteger(length) && length >= 8 && length <= 2 ** 31 - 1)) fail('ERR_INVALID_ARG_VALUE', `The property 'options.length' is invalid. Received ${inspect(length)}`, TypeError);
+    if (typeof type !== 'string') throw typeError('type', 'of type string', type);
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) throw typeError('options', 'of type object', o);
+    const { length } = o;
+    if (type === 'hmac') int32(length, 'options.length', 8);
+    else if (type !== 'aes') fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
+    else if (![128, 192, 256].includes(length)) fail('ERR_INVALID_ARG_VALUE', `The property 'options.length' must be one of: 128, 192, 256. Received ${inspect(length)}`, TypeError);
     return wrap({ type: 'secret', key: fill(Buffer.alloc(length >> 3)) });
   };
   const source = (value, name, types = 'of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView') => {
@@ -735,7 +738,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     generateKeyPairSync,
     generateKeyPair: (type, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; later(callback, () => { const pair = generateKeyPairSync(type, o); return [pair.publicKey, pair.privateKey]; }); },
     generateKeySync,
-    generateKey: (type, o, callback) => later(callback, () => generateKeySync(type, o)),
+    generateKey: (type, o, callback) => {
+      if (typeof o === 'function') [o, callback] = [undefined, o];
+      if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      const key = generateKeySync(type, o);
+      queueMicrotask(() => callback(null, key));
+    },
     hkdfSync: (...args) => arrayBuffer(sync('hkdf', ...hkdf(...args))),
     hkdf: (name, ikm, salt, info, length, callback) => { const args = hkdf(name, ikm, salt, info, length); if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback); asyncCall('hkdf', ...args).then(result => callback(null, arrayBuffer(result)), callback); },
     scryptSync: (...args) => { try { return output(sync('scrypt', ...scrypt(...args))); } catch (error) { throw scryptError(error); } },

@@ -105,7 +105,6 @@ fail test-crypto-rsa-multiprime-jwk.js
 fail test-crypto-rsa-oaep-mgf1.js
 fail test-crypto-rsa-pkcs1-public-key.js
 fail test-crypto-scrypt.js
-fail test-crypto-secret-keygen.js
 fail test-crypto-sha3.js
 fail test-crypto-sign-verify.js
 fail test-crypto-stream.js
