@@ -143,6 +143,11 @@ pub mod shortcut {
   pub fn unregister(id: u32) {
     display_call(move || with_display(|display| display.grab_key(id, None)));
   }
+
+  /// Whether the display can take keys. Wayland can't: there the portal binds shortcuts.
+  pub fn grabs() -> bool {
+    display_call(|| with_display(|display| display.grabs_keys())).unwrap_or(false)
+  }
   static WATCH: std::sync::OnceLock<Box<dyn Fn(u32) + Send + Sync>> = std::sync::OnceLock::new();
 
   /// `call` runs on the display thread with the id of a pressed shortcut. Only the first call is kept.
@@ -323,6 +328,9 @@ trait Display {
   }
   fn set_icon(&self, _window: u32, _words: &[u32]) {}
   fn set_theme(&self, _window: u32, _dark: Option<bool>) {}
+  fn grabs_keys(&self) -> bool {
+    false
+  }
   /// Takes a global key for `id`, or gives it back with `None`.
   fn grab_key(&self, _id: u32, _key: Option<(&str, [bool; 4])>) -> bool {
     false

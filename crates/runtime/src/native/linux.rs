@@ -737,6 +737,147 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
   Ok(Json::Null)
 }
 
+type Shortcut = (u32, Option<(String, String)>);
+
+// Binds a global shortcut through the portal, or gives it back with `None`. False when the portal has no global
+// shortcuts. The bind goes on after the answer: the desktop can ask the user about the key first.
+fn portal_shortcut(id: u32, bind: Option<(String, String)>) -> bool {
+  static SHORTCUTS: OnceLock<Option<(mpsc::Sender<Shortcut>, std::io::PipeWriter)>> =
+    OnceLock::new();
+  let started = SHORTCUTS.get_or_init(|| {
+    let mut bus = Bus::session().ok()?;
+    let version = [
+      Value::str("org.freedesktop.portal.GlobalShortcuts"),
+      Value::str("version"),
+    ];
+    let properties = "org.freedesktop.DBus.Properties";
+    bus
+      .call(PORTAL, DESKTOP, properties, "Get", &version)
+      .ok()?;
+    let (send, commands) = mpsc::channel();
+    let (wake, writer) = std::io::pipe().ok()?;
+    let thread = std::thread::Builder::new()
+      .name("omapp-shortcuts".into())
+      .stack_size(128 << 10);
+    let run = move || {
+      if let Err(error) = portal_shortcuts(bus, &commands, wake) {
+        eprintln!("omapp: global shortcuts: {error:#}");
+      }
+    };
+    thread.spawn(run).ok()?;
+    Some((send, writer))
+  });
+  let Some((send, wake)) = started else {
+    return false;
+  };
+  send.send((id, bind)).is_ok() && std::io::Write::write_all(&mut &*wake, &[0]).is_ok()
+}
+
+// Each shortcut has its own portal session, as a session binds its shortcuts one time.
+fn portal_shortcuts(
+  mut bus: Bus,
+  commands: &mpsc::Receiver<Shortcut>,
+  mut wake: std::io::PipeReader,
+) -> Result<()> {
+  const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
+  bus.watch("type='signal',interface='org.freedesktop.portal.Request',member='Response'")?;
+  bus.watch(&format!(
+    "type='signal',interface='{SHORTCUTS}',member='Activated'"
+  ))?;
+  let sender = bus.name.trim_start_matches(':').replace('.', "_");
+  // The shortcuts that wait for their session, by request path, and the sessions that are bound.
+  let mut asked: Vec<(String, u32, String, String)> = Vec::new();
+  let mut sessions: Vec<(u32, String)> = Vec::new();
+  loop {
+    let mut ready = [bus.fd(), std::os::fd::AsRawFd::as_raw_fd(&wake)].map(|fd| libc::pollfd {
+      fd,
+      events: libc::POLLIN,
+      revents: 0,
+    });
+    // SAFETY: the array lives for the call and has two entries.
+    if unsafe { libc::poll(ready.as_mut_ptr(), 2, -1) } < 0 {
+      continue;
+    }
+    let mut signals = Vec::new();
+    if ready[0].revents != 0 {
+      signals.push(bus.signal()?);
+    }
+    if ready[1].revents != 0 {
+      std::io::Read::read(&mut wake, &mut [0; 64])?;
+      for (id, bind) in commands.try_iter() {
+        let Some((trigger, description)) = bind else {
+          asked.retain(|(_, known, ..)| *known != id);
+          if let Some(at) = sessions.iter().position(|(known, _)| *known == id) {
+            let (_, session) = sessions.remove(at);
+            let _ = bus.call(
+              PORTAL,
+              &session,
+              "org.freedesktop.portal.Session",
+              "Close",
+              &[],
+            );
+          }
+          continue;
+        };
+        let token = format!("omapp{id}");
+        let options = Value::dict(vec![
+          ("handle_token", Value::str(token.as_str())),
+          ("session_handle_token", Value::str(token.as_str())),
+        ]);
+        bus.call(PORTAL, DESKTOP, SHORTCUTS, "CreateSession", &[options])?;
+        let request = format!("{DESKTOP}/request/{sender}/{token}");
+        asked.push((request, id, trigger, description));
+      }
+    }
+    // A call below can queue more signals while it waits for its reply, so the queue is read to its end.
+    let mut signals = signals.into_iter();
+    while let Some(signal) = signals.next().or_else(|| bus.queued()) {
+      if signal.member == "Activated" {
+        let session = signal.body.first().and_then(Value::as_str);
+        let found = sessions
+          .iter()
+          .find(|(_, known)| Some(known.as_str()) == session);
+        if let Some((id, _)) = found {
+          emit(json!({"type": "shortcut", "id": id}));
+        }
+        continue;
+      }
+      let Some(at) = asked
+        .iter()
+        .position(|(request, ..)| *request == signal.path)
+      else {
+        continue;
+      };
+      let (_, id, trigger, description) = asked.remove(at);
+      let session = signal
+        .body
+        .get(1)
+        .and_then(|results| results.get("session_handle"));
+      let (Some(0), Some(session)) = (
+        signal.body.first().and_then(Value::as_u32),
+        session.and_then(Value::as_str),
+      ) else {
+        continue;
+      };
+      let shortcut = Value::Struct(vec![
+        Value::str(id.to_string()),
+        Value::dict(vec![
+          ("description", Value::str(description)),
+          ("preferred_trigger", Value::str(trigger)),
+        ]),
+      ]);
+      let bind = [
+        Value::Path(session.to_owned()),
+        Value::Array("(sa{sv})".into(), vec![shortcut]),
+        Value::str(""),
+        Value::dict(vec![("handle_token", Value::str(format!("omapp{id}b")))]),
+      ];
+      bus.call(PORTAL, DESKTOP, SHORTCUTS, "BindShortcuts", &bind)?;
+      sessions.push((id, session.to_owned()));
+    }
+  }
+}
+
 // A message box is a `zenity` or `kdialog` process, as the portal has none. Without these tools the box counts as
 // dismissed, and the text goes to stderr.
 fn message(args: &Json) -> Result<Json> {
@@ -1127,10 +1268,33 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         _ => key,
       };
       let id = args["id"].as_u64().unwrap_or(0) as u32;
-      renderer::shortcut::register(id, key.to_owned(), held).into()
+      if renderer::shortcut::grabs() {
+        return Ok(Some(
+          renderer::shortcut::register(id, key.to_owned(), held).into(),
+        ));
+      }
+      // The trigger of the portal: modifier names, then the XKB key name.
+      let mut trigger = String::new();
+      for (name, held) in ["SHIFT", "CTRL", "ALT", "LOGO"].into_iter().zip(held) {
+        if held {
+          trigger += name;
+          trigger.push('+');
+        }
+      }
+      trigger += &match key.chars().count() {
+        1 => key.to_lowercase(),
+        _ => key.to_owned(),
+      };
+      portal_shortcut(id, Some((trigger, accelerator.to_owned()))).into()
     }
     "shortcut.unregister" => {
-      renderer::shortcut::unregister(args.as_u64().unwrap_or(0) as u32);
+      let id = args.as_u64().unwrap_or(0) as u32;
+      match renderer::shortcut::grabs() {
+        true => renderer::shortcut::unregister(id),
+        false => {
+          portal_shortcut(id, None);
+        }
+      }
       Json::Null
     }
     // A host shows the menu and has no place, pressed image or double click to tell.

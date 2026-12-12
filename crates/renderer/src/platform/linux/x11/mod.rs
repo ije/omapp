@@ -1377,6 +1377,10 @@ impl Display for Client {
     let _ = self.xcb.flush();
   }
 
+  fn grabs_keys(&self) -> bool {
+    true
+  }
+
   fn grab_key(&self, id: u32, key: Option<(&str, [bool; 4])>) -> bool {
     // The lock keys are part of the state, so each key is taken with and without them.
     let locks = [0u16, 2, 16, 18];

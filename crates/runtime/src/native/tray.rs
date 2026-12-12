@@ -234,8 +234,9 @@ fn serve(commands: &mpsc::Receiver<Command>, mut wake: std::io::PipeReader) -> R
           Err(_) => return false,
         }
       }
-      messages.extend(std::iter::from_fn(|| bus.queued()));
-      for message in messages {
+      // A call below can queue more messages while it waits for its reply.
+      let mut messages = messages.into_iter();
+      while let Some(message) = messages.next().or_else(|| bus.queued()) {
         if message.signal {
           // A new host: the first value is the name, the third its new owner.
           if message.body.get(2).and_then(Value::as_str) != Some("") {
