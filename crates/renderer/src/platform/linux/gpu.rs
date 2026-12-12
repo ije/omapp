@@ -639,6 +639,8 @@ impl Renderer {
     &mut self,
     scene: &Scene,
     capture: bool,
+    // The window is not on screen, so the capture draws only into a texture.
+    hidden: bool,
     snapshots: &mut Vec<crate::Snapshot>,
   ) -> (Drawn, Capture) {
     let failed = |message: &str| capture.then(|| Err(anyhow!("{message}")));
@@ -663,7 +665,7 @@ impl Renderer {
     let last = self
       .last
       .take()
-      .filter(|last| [last.width(), last.height()] == window);
+      .filter(|last| !hidden && [last.width(), last.height()] == window);
     let damage = scene.frame_damage(window, last.is_some(), capture);
     // Nothing changed, so the window keeps its last frame.
     if damage.as_ref().is_some_and(Vec::is_empty) {
@@ -671,7 +673,8 @@ impl Renderer {
       return (Drawn::Skipped, None);
     }
     let output = match surface.get_current_texture() {
-      Next::Success(output) => output,
+      _ if hidden => None,
+      Next::Success(output) => Some(output),
       Next::Suboptimal(stale) => {
         // The texture must go before the surface can be configured again.
         drop(stale);
@@ -691,7 +694,9 @@ impl Renderer {
       }
       Next::Validation => return (Drawn::Skipped, failed("The window surface is not valid")),
     };
-    let size = [output.texture.width(), output.texture.height()];
+    let size = output.as_ref().map_or(window, |output| {
+      [output.texture.width(), output.texture.height()]
+    });
     let (damage, last) = match size == window {
       true => (damage.unwrap_or_default(), last),
       false => (Vec::new(), None),
@@ -720,11 +725,15 @@ impl Renderer {
     });
     self.frame.prepare_scissors(damage, keep);
     // GL can't read the window. A capture there draws into a texture of its own, and the window draws again.
-    let shot = (capture && !self.config.usage.contains(TextureUsages::COPY_SRC)).then(|| {
+    let readable = self.config.usage.contains(TextureUsages::COPY_SRC);
+    let shot = (hidden || capture && !readable).then(|| {
       let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
       texture(&self.gpu.device, size, self.config.format, usage)
     });
-    let target = shot.as_ref().unwrap_or(&output.texture);
+    let target = shot
+      .as_ref()
+      .or(output.as_ref().map(|output| &output.texture));
+    let target = target.expect("a window on screen has a frame");
     let (read, shots) = match self.encode(scene, target, last.as_ref(), &prelude, capture) {
       Ok(reads) => reads,
       Err(error) => {
@@ -737,7 +746,7 @@ impl Renderer {
         return (self.wait(), capture.then_some(Err(error)));
       }
     };
-    if shot.is_none() {
+    if let Some(output) = output.filter(|_| shot.is_none()) {
       let _guard = crate::platform::lock(&self.gpu.submitting);
       self.gpu.queue.present(output);
     }
@@ -752,6 +761,7 @@ impl Renderer {
       }
     }
     let drawn = match shot {
+      Some(_) if hidden => Drawn::Skipped,
       Some(_) => Drawn::Again,
       None => Drawn::Shown,
     };

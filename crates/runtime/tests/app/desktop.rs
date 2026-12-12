@@ -443,7 +443,7 @@ fn user_agents_reach_the_page() {
         const { app, BrowserWindow, session } = __omapp;
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
-            const chrome = /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/;
+            const chrome = /^Mozilla\/5\.0 \((Macintosh; Intel Mac OS X 10_15_7|X11; Linux x86_64)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/;
             const first = new BrowserWindow({ show: false }), second = new BrowserWindow({ show: false });
             if (!chrome.test(app.userAgentFallback) || first.webContents.getUserAgent() !== app.userAgentFallback || session.defaultSession.getUserAgent() !== app.userAgentFallback) throw Error('Default ' + first.webContents.getUserAgent());
             app.userAgentFallback = 'App/1';
@@ -470,8 +470,8 @@ fn user_agents_reach_the_page() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn send_input_event_reaches_the_page_as_real_input() {
   let _windows = window_lock();
   let main = r#"
@@ -506,8 +506,8 @@ fn send_input_event_reaches_the_page_as_real_input() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
   let main = r#"
         const { app, BrowserWindow, clipboard } = __omapp;
@@ -554,8 +554,8 @@ fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
   let _windows = window_lock();
   let capture = r#"
@@ -633,8 +633,8 @@ fn closing_a_loading_window_keeps_the_app() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn animation_end_handlers_run_before_the_final_frame() {
   let _windows = window_lock();
   use base64::Engine;
@@ -1297,8 +1297,8 @@ fn late_window_states_keep_the_size_of_set_size() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn session_data_works_without_a_web_view_and_stays_on_disk() {
   let _windows = window_lock();
   let common = r#"

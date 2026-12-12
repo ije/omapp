@@ -13,7 +13,7 @@ These parts of the Linux backend differ from Chrome and Electron on Linux:
 | Frameless windows | `frame: false` and a hidden title bar remove the window border, so the window can't be resized from its edges |
 | Page visibility | A page is `hidden` when its window is hidden, minimized (X11), fully covered without a compositing window manager (X11), or suspended by the compositor (Wayland) |
 | Displays | `screen` lists the monitors with their scale and refresh rate, and sends the display events. X11 has one scale for all monitors, takes the work area from `_NET_WORKAREA` and knows the pointer place. Wayland has no primary display (the one at the origin is first), no work area and no pointer place: `getCursorScreenPoint()` is (0, 0). The bounds of a Wayland display come from `xdg-output` when the compositor has it. `center()` on X11 uses the work area |
-| OpenGL | Used only when no Vulkan GPU can draw. On Wayland the presents then do not wait for the display (`vblank_mode=0` for Mesa), because a waiting present of a hidden window would stop all windows. OpenGL cannot read the window, so `capturePage()` draws one more frame into a texture |
+| OpenGL | Used only when no Vulkan GPU can draw. On Wayland the presents then do not wait for the display (`vblank_mode=0` for Mesa), because a waiting present of a hidden window would stop all windows. OpenGL cannot read the window, so `capturePage()` draws one more frame into a texture, as it does for a window that is not on screen |
 | Cursor | `url()` cursors show their fallback keyword |
 | Touch, pen, pinch | Not read |
 | File drop | A drop from another app carries files only |

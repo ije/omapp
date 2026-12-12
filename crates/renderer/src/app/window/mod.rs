@@ -1799,6 +1799,10 @@ impl Window {
       }
       return app.event_stopped;
     }
+    // A window that was never on screen has no painted frame to hit, but code can send it events.
+    if self.dirty && self.live.listeners.is_empty() {
+      self.draw(app);
+    }
     for track in &self.tracks {
       if let Some(matrix) = track.current() {
         self.live.turn(track.key, matrix);

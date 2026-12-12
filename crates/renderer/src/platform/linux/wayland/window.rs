@@ -473,12 +473,17 @@ impl Native for Surface {
   }
 
   fn before_draw(&self) -> Drawable {
+    let size = || {
+      let shape = self.shape.borrow();
+      let size = shape.extent.to_device(shape.scale);
+      [size.width.max(1) as u32, size.height.max(1) as u32]
+    };
     let Some(client) = self.client.upgrade() else {
-      return Drawable::Hidden;
+      return Drawable::Hidden(size());
     };
     let pace = &self.pace;
     if !pace.shown.get() {
-      return Drawable::Hidden;
+      return Drawable::Hidden(size());
     }
     if !pace.configured.get() {
       return Drawable::Waiting;
@@ -496,9 +501,7 @@ impl Native for Surface {
       self.roles.surface.set_buffer_scale(scale);
     }
     self.draw_scale.set(scale);
-    let shape = self.shape.borrow();
-    let size = shape.extent.to_device(shape.scale);
-    Drawable::Ready([size.width.max(1) as u32, size.height.max(1) as u32])
+    Drawable::Ready(size())
   }
 
   fn after_draw(&self, drawn: Drawn) {

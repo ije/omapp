@@ -307,7 +307,8 @@ enum Action {
 enum Drawable {
   Ready([u32; 2]),
   Waiting,
-  Hidden,
+  // With the size that a capture draws.
+  Hidden([u32; 2]),
 }
 
 /// `scale` is device pixels per point, `extent` the content in points.
@@ -653,18 +654,26 @@ impl Window {
     let renderer = renderer
       .as_mut()
       .expect("the render thread owns the window");
-    let Some(Drawable::Ready(pixels)) = drawable else {
-      renderer.flush();
-      renderer.forget_frame();
-      let hidden = !matches!(drawable, Some(Drawable::Waiting));
-      return (
-        (capture && hidden).then(|| Err(anyhow::anyhow!("the window is not on screen"))),
-        snapshots,
-      );
+    let (pixels, hidden) = match drawable {
+      Some(Drawable::Ready(pixels)) => (pixels, false),
+      Some(Drawable::Hidden(pixels)) if capture => (pixels, true),
+      _ => {
+        renderer.flush();
+        renderer.forget_frame();
+        let closed = capture && drawable.is_none();
+        return (
+          closed.then(|| Err(anyhow::anyhow!("the window is closed"))),
+          snapshots,
+        );
+      }
     };
     renderer.resize(pixels);
-    let (drawn, image) = renderer.draw(scene, capture, &mut snapshots);
+    let (drawn, image) = renderer.draw(scene, capture, hidden, &mut snapshots);
     renderer.flush();
+    if hidden {
+      renderer.forget_frame();
+      return (image, snapshots);
+    }
     self.control.post(move |native| native.after_draw(drawn));
     match drawn {
       Drawn::Again => events().appearance_changed(self.calls),
