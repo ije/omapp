@@ -1534,6 +1534,7 @@ fn node_core_modules() {
         const emitter=new events.EventEmitter();let added;emitter.on('newListener',name=>added=name);emitter.on('x',()=>{});assert.strictEqual(added,'x');
         setTimeout(()=>{emitter.emit('tick',1);emitter.emit('tick',2);},1);const ticks=[];for await(const [value] of events.on(emitter,'tick')){ticks.push(value);if(ticks.length===2)break;}assert.deepStrictEqual(ticks,[1,2]);
         assert.strictEqual(crypto.createHash('md5').update('a').digest('hex'),'0cc175b9c0f1b6a831c399e269772661');
+        assert.ok(crypto.Hash('md5') instanceof crypto.Hash&&crypto.Hmac('md5','k') instanceof crypto.Hmac&&crypto.Sign('sha256') instanceof crypto.Sign&&crypto.Verify('sha256') instanceof crypto.Verify&&crypto.Cipheriv('aes-128-cbc',Buffer.alloc(16),Buffer.alloc(16)) instanceof crypto.Cipheriv&&crypto.Decipheriv('aes-128-cbc',Buffer.alloc(16),Buffer.alloc(16)) instanceof crypto.Decipheriv);
         const big=crypto.createHash('sha256');for(let i=0;i<40;i++)big.update(Buffer.alloc(4096,i));const copy=big.copy();assert.strictEqual(big.digest('hex'),copy.digest('hex'));
         const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
         const sealed=Buffer.concat([cipher.update('secret','utf8'),cipher.final()]),decipher=crypto.createDecipheriv('aes-256-gcm',key,iv);decipher.setAuthTag(cipher.getAuthTag());

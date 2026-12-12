@@ -685,9 +685,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const key = value => typeof value === 'string' ? Buffer.from(value) : secret(value);
   const pbkdf2 = (password, salt, iterations, length, name) => [key(password), key(salt), iterations, length, digest(name)];
   const fill = (target, offset = 0, size) => { const bytes = input(target, undefined, true); size ??= bytes.length - offset; for (let at = offset; at < offset + size; at += 65536) webcrypto.getRandomValues(bytes.subarray(at, Math.min(at + 65536, offset + size))); return target; };
+  // As in Node.js, these classes also work without `new`.
+  const callable = Class => new Proxy(Class, { apply: (target, self, args) => new target(...args) });
   const crypto = {
     webcrypto, subtle: webcrypto.subtle, getRandomValues: array => webcrypto.getRandomValues(array),
-    Hash, Hmac, Cipheriv, Decipheriv, getCipherInfo,
+    Hash: callable(Hash), Hmac: callable(Hmac), Cipheriv: callable(Cipheriv), Decipheriv: callable(Decipheriv), getCipherInfo,
     createHash: (algorithm, options) => new Hash(algorithm, options),
     createHmac: (algorithm, secret, options) => new Hmac(algorithm, secret, options),
     hash: (algorithm, data, encoding = 'hex') => new Hash(algorithm).update(data).digest(encoding),
@@ -695,7 +697,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     getCiphers: () => ['aes-128-cbc', 'aes-128-ctr', 'aes-128-gcm', 'aes-192-cbc', 'aes-192-ctr', 'aes-256-cbc', 'aes-256-ctr', 'aes-256-gcm', 'aes128', 'aes192', 'aes256', 'chacha20-poly1305'],
     getFips: () => 0,
     getCurves: () => ['prime256v1', 'secp384r1', 'secp521r1'],
-    KeyObject, Sign, Verify, ECDH,
+    KeyObject, Sign: callable(Sign), Verify: callable(Verify), ECDH,
     createECDH: curve => new ECDH(curve),
     diffieHellman: (o, callback) => callback ? later(callback, () => diffieHellman(o)) : diffieHellman(o),
     publicEncrypt: rsaCipher(false), privateDecrypt: rsaCipher(true),
