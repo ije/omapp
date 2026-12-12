@@ -1306,8 +1306,8 @@ struct Linker<'a, 'b> {
   followed: bool,
   views: Vec<oxc_span::Span>,
   error: Option<anyhow::Error>,
-  // Whether app code names a system web view. Packages are left out, because React DOM and others name all
-  // HTML tags.
+  // Whether app code names a system web view. In packages only a JSX call that makes an `<iframe>` counts,
+  // because React DOM and others name all HTML tags.
   webview: Option<bool>,
 }
 
@@ -1680,6 +1680,26 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
     {
       *webview = true;
     }
+  }
+
+  fn visit_call_expression(&mut self, call: &mut CallExpression<'a>) {
+    let callee = match &call.callee {
+      Expression::Identifier(name) => Some(name.name.as_str()),
+      Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
+      _ => None,
+    };
+    let jsx = matches!(
+      callee,
+      Some("jsx" | "jsxs" | "jsxDEV" | "_jsx" | "_jsxs" | "_jsxDEV" | "h")
+    ) || callee == Some("createElement")
+      && !matches!(&call.callee, Expression::StaticMemberExpression(member)
+        if matches!(&member.object, Expression::Identifier(object) if object.name != "React"));
+    if jsx
+      && matches!(call.arguments.first(), Some(Argument::StringLiteral(tag)) if tag.value == "iframe")
+    {
+      self.webview = Some(true);
+    }
+    walk_mut::walk_call_expression(self, call);
   }
 
   fn visit_string_literal(&mut self, literal: &mut StringLiteral<'a>) {

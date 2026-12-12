@@ -1084,6 +1084,7 @@ fn package_marks_system_web_views_of_app_code() {
       true,
     ),
     ("import 'lib'", "", "", false),
+    ("import 'embed'", "", "", true),
     ("const text = 'an iframe'", "", "", false),
     ("", "<iframe src=https://example.com></iframe>", "", true),
     (
@@ -1104,7 +1105,20 @@ fn package_marks_system_web_views_of_app_code() {
     let lib = dir.path().join("node_modules/lib");
     fs::create_dir_all(&lib).unwrap();
     fs::write(lib.join("package.json"), "{}").unwrap();
-    fs::write(lib.join("index.js"), "globalThis.tags = ['iframe'];").unwrap();
+    // A package counts only with a JSX call that makes the frame, not with a table of tag names.
+    fs::write(
+      lib.join("index.js"),
+      "globalThis.tags = ['iframe']; document.createElement('iframe');",
+    )
+    .unwrap();
+    let embed = dir.path().join("node_modules/embed");
+    fs::create_dir_all(&embed).unwrap();
+    fs::write(embed.join("package.json"), "{}").unwrap();
+    fs::write(
+      embed.join("index.js"),
+      "export const Embed = () => jsx('iframe', {});",
+    )
+    .unwrap();
     fs::write(dir.path().join("page.ts"), page).unwrap();
     fs::write(
       dir.path().join("old.js"),
