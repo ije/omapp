@@ -118,7 +118,7 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `shell` | `openExternal` | Supported | No effect | Supported |
 | `shell` | `openPath`, `trashItem` | Supported | Rejects promise | Supported |
 | `shell` | `showItemInFolder` | Supported | Throws | Supported |
-| `systemPreferences` | `getAnimationSettings` | Supported | Animations on | Animations on |
+| `systemPreferences` | `getAnimationSettings` | Supported | Animations on | Supported |
 | `systemPreferences` | `askForMediaAccess`, `promptTouchID` | Supported | Rejects promise | Rejects promise |
 | `systemPreferences` | `getAccentColor` | Supported | Throws | Supported |
 | `systemPreferences` | `getColor`, `getSystemColor`, `getEffectiveAppearance`, `effectiveAppearance`, `getMediaAccessStatus`, `canPromptTouchID`, `isTrustedAccessibilityClient`, `getUserDefault`, `setUserDefault`, `removeUserDefault`, `registerDefaults`, `isSwipeTrackingFromScrollEventsEnabled`, `subscribeNotification`, `subscribeLocalNotification`, `subscribeWorkspaceNotification`, `postNotification`, `postLocalNotification`, `postWorkspaceNotification` | Supported | Throws | Throws |

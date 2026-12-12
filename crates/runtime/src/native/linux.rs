@@ -142,7 +142,9 @@ fn set_system(state: u32) {
 
 fn watch_theme() -> Result<()> {
   let mut bus = Bus::session()?;
+  const GNOME: &str = "org.gnome.desktop.interface";
   bus.watch("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'")?;
+  bus.watch(&format!("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='{GNOME}',arg1='enable-animations'"))?;
   // A portal that the bus must start first takes long, so the first page does not wait for it: the theme
   // comes as a change then.
   let owned = bus.call(
@@ -155,8 +157,8 @@ fn watch_theme() -> Result<()> {
   if !matches!(owned.ok().as_deref(), Some([Value::Bool(true)])) {
     set_system(0);
   }
-  let mut value = |key: &str| {
-    let args = [Value::str("org.freedesktop.appearance"), Value::str(key)];
+  let mut setting = |space: &str, key: &str| {
+    let args = [Value::str(space), Value::str(key)];
     // Old portals have only `Read`, which wraps the value in one more variant.
     let value = ["ReadOne", "Read"].into_iter().find_map(|method| {
       let settings = "org.freedesktop.portal.Settings";
@@ -164,6 +166,7 @@ fn watch_theme() -> Result<()> {
     });
     value.and_then(|value| value.into_iter().next())
   };
+  let mut value = |key: &str| setting("org.freedesktop.appearance", key);
   // Red, green and blue from 0 to 1. Numbers out of this range mean no accent color.
   let accent = |value: Option<&Value>| {
     let mut color = 1u32;
@@ -178,21 +181,33 @@ fn watch_theme() -> Result<()> {
     // The bit above the color says that the desktop has one.
     if color >> 24 == 1 { color } else { 0 }
   };
-  let mut read = |key: &str| value(key).and_then(|value| value.as_u32()).unwrap_or(0);
+  let mut read = |key: &str| value(key).and_then(|value| value.as_u32());
   // `color-scheme` is 1 for dark, `contrast` is 1 for high, `reduced-motion` is 1 for less motion.
   let (mut scheme, mut contrast) = (read("color-scheme"), read("contrast"));
-  let mut motion = read("reduced-motion");
+  let motion = read("reduced-motion");
   ACCENT.store(accent(value("accent-color").as_ref()), Ordering::Relaxed);
+  // Portals before `reduced-motion` still give the GNOME setting that turns animations off.
+  let still =
+    |value: Option<&Value>| value.is_some_and(|value| *value.plain() == Value::Bool(false));
+  let (old, mut motion) = match motion {
+    Some(motion) => (false, motion),
+    None => (
+      true,
+      u32::from(still(setting(GNOME, "enable-animations").as_ref())),
+    ),
+  };
   loop {
-    let state =
-      u32::from(scheme == 1) | u32::from(contrast == 1) << 1 | u32::from(motion == 1) << 5;
+    let state = u32::from(scheme == Some(1))
+      | u32::from(contrast == Some(1)) << 1
+      | u32::from(motion == 1) << 5;
     set_system(state);
     let signal = bus.signal()?;
-    let value = signal.body.get(2).and_then(Value::as_u32).unwrap_or(0);
+    let value = signal.body.get(2).and_then(Value::as_u32);
     match signal.body.get(1).and_then(Value::as_str) {
       Some("color-scheme") => scheme = value,
       Some("contrast") => contrast = value,
-      Some("reduced-motion") => motion = value,
+      Some("reduced-motion") => motion = value.unwrap_or(0),
+      Some("enable-animations") if old => motion = u32::from(still(signal.body.get(2))),
       Some("accent-color") => {
         let color = accent(signal.body.get(2));
         if ACCENT.swap(color, Ordering::Relaxed) != color {
@@ -1551,6 +1566,13 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         color => color & 0xff_ffff,
       };
       format!("#{color:06x}ff").into()
+    }
+    "prefs.animation" => {
+      let still = theme_state() & 32 != 0;
+      json!({
+          "shouldRenderRichAnimation": !still, "scrollAnimationsEnabledBySystem": !still,
+          "prefersReducedMotion": still,
+      })
     }
     "theme.get" => {
       let state = theme_state();

@@ -199,7 +199,7 @@ const OPERATIONS: &[Group] = operations! {
     "removeUserDefault" => "prefs.removeDefault", Native, Throw, Throw;
     "registerDefaults" => "prefs.registerDefaults", Native, Throw, Throw;
     "isSwipeTrackingFromScrollEventsEnabled" => "prefs.swipe", Native, Throw, Throw;
-    "getAnimationSettings" => "prefs.animation", Native, Animations, Animations;
+    "getAnimationSettings" => "prefs.animation", Native, Animations, Native;
     "subscribeNotification subscribeLocalNotification subscribeWorkspaceNotification" => "prefs.subscribe", Native, Throw, Throw;
     "postNotification postLocalNotification postWorkspaceNotification" => "prefs.post", Native, Throw, Throw;
   }
