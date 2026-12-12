@@ -6,17 +6,20 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
 
   const makeZlib = () => {
     const kMaxLength = buffer.kMaxLength;
-    const constants = Object.freeze({ Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5, Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6, Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4, Z_DEFAULT_STRATEGY: 0, DEFLATE: 1, INFLATE: 2, GZIP: 3, GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8, BROTLI_ENCODE: 9, Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity, Z_DEFAULT_CHUNK: 16384, Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9, Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1, BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2, BROTLI_OPERATION_EMIT_METADATA: 3, BROTLI_PARAM_MODE: 0, BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2, BROTLI_DEFAULT_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_MIN_QUALITY: 0, BROTLI_MAX_QUALITY: 11, BROTLI_DEFAULT_QUALITY: 11, BROTLI_PARAM_LGWIN: 2, BROTLI_MIN_WINDOW_BITS: 10, BROTLI_MAX_WINDOW_BITS: 24, BROTLI_LARGE_MAX_WINDOW_BITS: 30, BROTLI_DEFAULT_WINDOW: 22, BROTLI_PARAM_LGBLOCK: 3, BROTLI_MIN_INPUT_BLOCK_BITS: 16, BROTLI_MAX_INPUT_BLOCK_BITS: 24, BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING: 4, BROTLI_PARAM_SIZE_HINT: 5, BROTLI_PARAM_LARGE_WINDOW: 6, BROTLI_PARAM_NPOSTFIX: 7, BROTLI_PARAM_NDIRECT: 8, BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION: 0, BROTLI_DECODER_PARAM_LARGE_WINDOW: 1 });
+    const constants = Object.freeze({ Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4, Z_BLOCK: 5, Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6, Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4, Z_DEFAULT_STRATEGY: 0, DEFLATE: 1, INFLATE: 2, GZIP: 3, GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8, BROTLI_ENCODE: 9, ZSTD_DECOMPRESS: 11, ZSTD_COMPRESS: 10, Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity, Z_DEFAULT_CHUNK: 16384, Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9, Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1, BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2, BROTLI_OPERATION_EMIT_METADATA: 3, BROTLI_PARAM_MODE: 0, BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2, BROTLI_DEFAULT_MODE: 0, BROTLI_PARAM_QUALITY: 1, BROTLI_MIN_QUALITY: 0, BROTLI_MAX_QUALITY: 11, BROTLI_DEFAULT_QUALITY: 11, BROTLI_PARAM_LGWIN: 2, BROTLI_MIN_WINDOW_BITS: 10, BROTLI_MAX_WINDOW_BITS: 24, BROTLI_LARGE_MAX_WINDOW_BITS: 30, BROTLI_DEFAULT_WINDOW: 22, BROTLI_PARAM_LGBLOCK: 3, BROTLI_MIN_INPUT_BLOCK_BITS: 16, BROTLI_MAX_INPUT_BLOCK_BITS: 24, BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING: 4, BROTLI_PARAM_SIZE_HINT: 5, BROTLI_PARAM_LARGE_WINDOW: 6, BROTLI_PARAM_NPOSTFIX: 7, BROTLI_PARAM_NDIRECT: 8, BROTLI_DECODER_PARAM_DISABLE_RING_BUFFER_REALLOCATION: 0, BROTLI_DECODER_PARAM_LARGE_WINDOW: 1, ZSTD_e_continue: 0, ZSTD_e_flush: 1, ZSTD_e_end: 2, ZSTD_fast: 1, ZSTD_dfast: 2, ZSTD_greedy: 3, ZSTD_lazy: 4, ZSTD_lazy2: 5, ZSTD_btlazy2: 6, ZSTD_btopt: 7, ZSTD_btultra: 8, ZSTD_btultra2: 9, ZSTD_c_compressionLevel: 100, ZSTD_c_windowLog: 101, ZSTD_c_hashLog: 102, ZSTD_c_chainLog: 103, ZSTD_c_searchLog: 104, ZSTD_c_minMatch: 105, ZSTD_c_targetLength: 106, ZSTD_c_strategy: 107, ZSTD_c_enableLongDistanceMatching: 160, ZSTD_c_ldmHashLog: 161, ZSTD_c_ldmMinMatch: 162, ZSTD_c_ldmBucketSizeLog: 163, ZSTD_c_ldmHashRateLog: 164, ZSTD_c_contentSizeFlag: 200, ZSTD_c_checksumFlag: 201, ZSTD_c_dictIDFlag: 202, ZSTD_c_nbWorkers: 400, ZSTD_c_jobSize: 401, ZSTD_c_overlapLog: 402, ZSTD_d_windowLogMax: 100, ZSTD_CLEVEL_DEFAULT: 3, ZSTD_error_no_error: 0, ZSTD_error_GENERIC: 1, ZSTD_error_prefix_unknown: 10, ZSTD_error_version_unsupported: 12, ZSTD_error_frameParameter_unsupported: 14, ZSTD_error_frameParameter_windowTooLarge: 16, ZSTD_error_corruption_detected: 20, ZSTD_error_checksum_wrong: 22, ZSTD_error_literals_headerWrong: 24, ZSTD_error_dictionary_corrupted: 30, ZSTD_error_dictionary_wrong: 32, ZSTD_error_dictionaryCreation_failed: 34, ZSTD_error_parameter_unsupported: 40, ZSTD_error_parameter_combination_unsupported: 41, ZSTD_error_parameter_outOfBound: 42, ZSTD_error_tableLog_tooLarge: 44, ZSTD_error_maxSymbolValue_tooLarge: 46, ZSTD_error_maxSymbolValue_tooSmall: 48, ZSTD_error_stabilityCondition_notRespected: 50, ZSTD_error_stage_wrong: 60, ZSTD_error_init_missing: 62, ZSTD_error_memory_allocation: 64, ZSTD_error_workSpace_tooSmall: 66, ZSTD_error_dstSize_tooSmall: 70, ZSTD_error_srcSize_wrong: 72, ZSTD_error_dstBuffer_null: 74, ZSTD_error_noForwardProgress_destFull: 80, ZSTD_error_noForwardProgress_inputEmpty: 82 });
     const zlib = { constants }, codes = {};
     // As in Node.js, the zlib constants are also hidden properties of the module, and `codes` maps the results both ways.
     for (const name in constants) if (name.startsWith('Z_')) Object.defineProperty(zlib, name, { value: constants[name] });
     for (const name of ['Z_OK', 'Z_STREAM_END', 'Z_NEED_DICT', 'Z_ERRNO', 'Z_STREAM_ERROR', 'Z_DATA_ERROR', 'Z_MEM_ERROR', 'Z_BUF_ERROR', 'Z_VERSION_ERROR']) codes[codes[name] = constants[name]] = name;
     Object.defineProperty(zlib, 'codes', { value: Object.freeze(codes), enumerable: true });
+    // The Zstd errors that the decoder can tell, by their libzstd messages.
+    const zstdErrors = { 'Unknown frame descriptor': 'prefix_unknown', 'Frame requires too much memory for decoding': 'frameParameter_windowTooLarge', 'Data corruption detected': 'corruption_detected', "Restored data doesn't match checksum": 'checksum_wrong', 'Dictionary mismatch': 'dictionary_wrong' };
     const zlibError = error => {
-      const { message } = error;
+      const { message } = error, zstd = zstdErrors[message];
+      if (zstd) return Object.assign(error, { code: 'ZSTD_error_' + zstd, errno: constants['ZSTD_error_' + zstd] });
       if (/^Cannot create a Buffer/.test(message)) return Object.assign(new RangeError(message), { code: 'ERR_BUFFER_TOO_LARGE' });
       if (/^Trailing junk/.test(message)) return Object.assign(new TypeError(message), { code: 'ERR_TRAILING_JUNK_AFTER_STREAM_END' });
-      return Object.assign(error, message === 'unexpected end of file' ? { code: 'Z_BUF_ERROR', errno: -5 } : /dictionary$/.test(message) ? { code: 'Z_NEED_DICT', errno: 2 } : /^Brotli compression is only/.test(message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
+      return Object.assign(error, message === 'unexpected end of file' ? { code: 'Z_BUF_ERROR', errno: -5 } : /dictionary$/.test(message) ? { code: 'Z_NEED_DICT', errno: 2 } : /^(Brotli compression is only|Zstd compression is not)/.test(message) ? { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' } : { code: 'Z_DATA_ERROR', errno: -3 });
     };
     const number = (value, name, min, max, fallback) => {
       if (value === undefined || Number.isNaN(value)) return fallback;
@@ -29,8 +32,8 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     // The checked options of a stream, which also hold the state of its native codec.
     const settings = (format, inflate, o) => {
       o = Object(o ?? {});
-      const brotli = format === 'brotli', top = brotli ? 3 : 5;
-      const s = { format, inflate, id: null, ended: false, head: null, emitted: false, incomplete: false, writing: false, chunkSize: number(o.chunkSize, 'options.chunkSize', 64, Infinity, 16384), flush: number(o.flush, 'options.flush', 0, top, 0), finishFlush: number(o.finishFlush, 'options.finishFlush', 0, top, brotli ? 2 : 4), maxOutputLength: number(o.maxOutputLength, 'options.maxOutputLength', 1, kMaxLength, kMaxLength), level: -1, bits: 15, strategy: 0, dictionary: null, info: Boolean(o.info), reject: o.rejectGarbageAfterEnd === undefined ? false : o.rejectGarbageAfterEnd };
+      const brotli = format === 'brotli', zstd = format === 'zstd', top = zstd ? 2 : brotli ? 3 : 5;
+      const s = { format, inflate, id: null, ended: false, head: null, emitted: false, incomplete: false, writing: false, chunkSize: number(o.chunkSize, 'options.chunkSize', 64, Infinity, 16384), flush: number(o.flush, 'options.flush', 0, top, 0), finishFlush: number(o.finishFlush, 'options.finishFlush', 0, top, brotli || zstd ? 2 : 4), maxOutputLength: number(o.maxOutputLength, 'options.maxOutputLength', 1, kMaxLength, kMaxLength), level: -1, bits: 15, strategy: 0, dictionary: null, info: Boolean(o.info), reject: o.rejectGarbageAfterEnd === undefined ? false : o.rejectGarbageAfterEnd };
       if (typeof s.reject !== 'boolean') throw typeError('options.rejectGarbageAfterEnd', 'of type boolean', s.reject);
       if (brotli) {
         const params = [];
@@ -41,6 +44,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
           params[id] = +value;
         }
         if (!inflate) { s.level = params[1] ?? -1; s.bits = params[2] ?? 15; }
+      } else if (zstd) {
+        const params = [], max = inflate ? 100 : 402;
+        if (o.params != null) for (const key of Object.keys(o.params)) {
+          const id = +key, value = o.params[key];
+          if (Number.isNaN(id) || id < 0 || id > max || params[id] !== undefined) throw Object.assign(new RangeError(`${key} is not a valid zstd parameter`), { code: 'ERR_ZSTD_INVALID_PARAM' });
+          if (typeof value !== 'number' && typeof value !== 'boolean') throw typeError('options.params[key]', 'of type number', value);
+          params[id] = +value;
+        }
+        // The decoder has one parameter, ZSTD_d_windowLogMax.
+        if (inflate && params.some((value, id) => id !== 100 || !(value >= 10 && value <= 31))) throw Object.assign(new Error('Setting parameter failed'), { code: 'ERR_ZLIB_INITIALIZATION_FAILED' });
+        s.bits = params[100] ?? 27;
       } else {
         s.bits = inflate && format !== 'deflate-raw' && (o.windowBits == null || o.windowBits === 0) ? 0 : number(o.windowBits, 'options.windowBits', format === 'gzip' && !inflate ? 9 : 8, 15, 15);
         s.level = number(o.level, 'options.level', -1, 9, -1);
@@ -48,6 +62,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         s.strategy = number(o.strategy, 'options.strategy', 0, 4, 0);
       }
       if (o.dictionary !== undefined) s.dictionary = bytesOf(o.dictionary, 'options.dictionary');
+      s.window = zstd ? s.bits : s.bits === 0 ? 15 : Math.max(s.bits, 9);
       return s;
     };
     const codecs = new FinalizationRegistry(id => { try { sync('zlib.free', id); } catch {} }), flushes = new WeakMap();
@@ -61,7 +76,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         if (chunk.length < 2 && flush !== 4) { h.head = Buffer.from(chunk); return null; }
       }
       h.kind = h.format === 'unzip' ? (chunk[0] === 0x1f && chunk[1] === 0x8b ? 'gzip' : 'deflate') : h.format;
-      h.id = sync('zlib.new', h.kind, h.inflate, h.level, h.bits === 0 ? 15 : Math.max(h.bits, 9), h.dictionary, h.reject);
+      h.id = sync('zlib.new', h.kind, h.inflate, h.level, h.window, h.dictionary, h.reject);
       codecs.register(h, h.id, h);
       return chunk;
     };
@@ -83,13 +98,13 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
         if (!self.push(data)) { self._pending = () => run(self, chunk, flush, callback); return; }
       }
     };
-    const finish = self => self._handle?.format === 'brotli' ? 2 : 4;
+    const finish = self => self._handle?.format === 'brotli' || self._handle?.format === 'zstd' ? 2 : 4;
     function ZlibBase(format, inflate, o) {
       const h = settings(format, inflate, o);
       // Node.js tests call reset() on the handle too.
       h.reset = () => this.reset();
       stream.Transform.call(this, { ...Object(o ?? {}), objectMode: false, readableObjectMode: false, writableObjectMode: false });
-      Object.assign(this, { bytesWritten: 0, _handle: h, _chunkSize: h.chunkSize, _defaultFlushFlag: h.flush, _finishFlushFlag: h.finishFlush, _defaultFullFlushFlag: format === 'brotli' ? 1 : 3, _info: h.info, _maxOutputLength: h.maxOutputLength, _rejectGarbageAfterEnd: h.reject, _level: h.level, _strategy: h.strategy, _hadError: false });
+      Object.assign(this, { bytesWritten: 0, _handle: h, _chunkSize: h.chunkSize, _defaultFlushFlag: h.flush, _finishFlushFlag: h.finishFlush, _defaultFullFlushFlag: format === 'brotli' || format === 'zstd' ? 1 : 3, _info: h.info, _maxOutputLength: h.maxOutputLength, _rejectGarbageAfterEnd: h.reject, _level: h.level, _strategy: h.strategy, _hadError: false });
     }
     Object.setPrototypeOf(ZlibBase.prototype, stream.Transform.prototype);
     Object.setPrototypeOf(ZlibBase, stream.Transform);
@@ -129,7 +144,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       },
       flush(kind, callback) {
         if (typeof kind === 'function') [kind, callback] = [undefined, kind];
-        kind = number(kind, 'kind', 0, this._handle?.format === 'brotli' ? 3 : 5, this._defaultFullFlushFlag);
+        kind = number(kind, 'kind', 0, { brotli: 3, zstd: 2 }[this._handle?.format] ?? 5, this._defaultFullFlushFlag);
         if (this.writableFinished) { if (callback) queueMicrotask(callback); } else if (this.writableEnded) { if (callback) this.once('end', callback); } else { const marker = Buffer.alloc(0); flushes.set(marker, kind); this.write(marker, callback); }
       },
       params(level, strategy, callback) {
@@ -166,12 +181,12 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     const crcTable = poly => Int32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? poly ^ (n >>> 1) : n >>> 1; return n; });
     zlib.crc32 = (data, value = 0) => typeof data !== 'string' && data?.length > 512 && typeof value === 'number' && value >>> 0 === value ? sync('zlib.crc32', input(data), value) : crc(data, value, () => table ??= crcTable(0xEDB88320));
     zlib.crc32c = (data, value = 0) => crc(data, value, () => castagnoli ??= crcTable(0x82F63B78));
-    for (const [name, format, inflate] of [['Deflate', 'deflate', false], ['Inflate', 'deflate', true], ['Gzip', 'gzip', false], ['Gunzip', 'gzip', true], ['DeflateRaw', 'deflate-raw', false], ['InflateRaw', 'deflate-raw', true], ['Unzip', 'unzip', true], ['BrotliCompress', 'brotli', false], ['BrotliDecompress', 'brotli', true]]) {
+    for (const [name, format, inflate] of [['Deflate', 'deflate', false], ['Inflate', 'deflate', true], ['Gzip', 'gzip', false], ['Gunzip', 'gzip', true], ['DeflateRaw', 'deflate-raw', false], ['InflateRaw', 'deflate-raw', true], ['Unzip', 'unzip', true], ['BrotliCompress', 'brotli', false], ['BrotliDecompress', 'brotli', true], ['ZstdCompress', 'zstd', false], ['ZstdDecompress', 'zstd', true]]) {
       const Class = { [name]: function (o) { if (!(this instanceof Class)) return new Class(o); ZlibBase.call(this, format, inflate, o); } }[name];
       Object.setPrototypeOf(Class.prototype, ZlibBase.prototype);
       Object.setPrototypeOf(Class, ZlibBase);
       const method = name[0].toLowerCase() + name.slice(1);
-      const args = (data, h) => [format, inflate, data, h.level, h.maxOutputLength, h.bits === 0 ? 15 : Math.max(h.bits, 9), h.dictionary, h.finishFlush, h.reject];
+      const args = (data, h) => [format, inflate, data, h.level, h.maxOutputLength, h.window, h.dictionary, h.finishFlush, h.reject];
       zlib[method + 'Sync'] = (data, o) => {
         data = bytesOf(data, 'buffer');
         if (o?.info) { const engine = new Class(o); return { buffer: engine._processChunk(data, engine._finishFlushFlag), engine }; }

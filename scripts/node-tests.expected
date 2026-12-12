@@ -354,7 +354,6 @@ fail test-util-inspect-regexp.js
 fail test-util-promisify-custom-names.mjs
 fail test-whatwg-url-custom-searchparams.js
 fail test-zlib-brotli-dictionary.js
-fail test-zlib-brotli-flush-invalid-kind.js
 fail test-zlib-brotli-flush.js
 fail test-zlib-brotli.js
 fail test-zlib-convenience-async-large.js
@@ -392,8 +391,6 @@ fail test-zlib-zstd-compress-single-frame.js
 fail test-zlib-zstd-dictionary.js
 fail test-zlib-zstd-flush.js
 fail test-zlib-zstd-from-string.js
-fail test-zlib-zstd-from-zstd.js
-fail test-zlib-zstd-kmaxlength-rangeerror.js
 fail test-zlib-zstd-pledged-src-size.js
 fail test-zlib-zstd-reset-incomplete-frame.js
 fail test-zlib-zstd-reset.js

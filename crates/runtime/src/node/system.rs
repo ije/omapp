@@ -180,6 +180,177 @@ pub(crate) enum Codec {
   // until its header asks for it.
   Decode(flate2::Decompress, bool, Option<Vec<u8>>),
   Brotli(Brotli),
+  Zstd(Box<Zstd>),
+}
+
+// A Zstd decoder that takes input in any pieces. It keeps at most one frame header or one block of input.
+pub(crate) struct Zstd {
+  decoder: ruzstd::decoding::FrameDecoder,
+  input: Vec<u8>,
+  // The largest window, as `ZSTD_d_windowLogMax`.
+  window: u64,
+  // In a frame: whether it has a checksum, and whether its last block is decoded.
+  frame: Option<(bool, bool)>,
+  skip: u64,
+  // A frame ended, so input that starts no frame is junk after the end, not an error.
+  frames: bool,
+}
+
+impl Zstd {
+  fn new(window_log: u64, dictionary: Option<&[u8]>) -> Self {
+    let mut decoder = ruzstd::decoding::FrameDecoder::new();
+    // Only dictionaries in the Zstd format have an ID that a frame can ask for.
+    if let Some(dictionary) =
+      dictionary.and_then(|raw| ruzstd::decoding::Dictionary::decode_dict(raw).ok())
+    {
+      decoder.add_dict(dictionary).ok();
+    }
+    Self {
+      decoder,
+      input: Vec::new(),
+      window: 1 << window_log.clamp(10, 31),
+      frame: None,
+      skip: 0,
+      frames: false,
+    }
+  }
+
+  // Output grows up to `limit` bytes. Returns the output and how much input it read.
+  fn write(&mut self, input: &[u8], ended: &mut bool, limit: usize) -> Result<(Vec<u8>, usize)> {
+    use ruzstd::decoding::errors::FrameDecoderError;
+    let corrupt = |error: FrameDecoderError| match error {
+      FrameDecoderError::DictNotProvided { .. } => anyhow::anyhow!("Dictionary mismatch"),
+      FrameDecoderError::WindowSizeTooBig { .. } => {
+        anyhow::anyhow!("Frame requires too much memory for decoding")
+      }
+      _ => anyhow::anyhow!("Data corruption detected"),
+    };
+    self.input.extend_from_slice(input);
+    let (mut output, mut size, mut at) = (Vec::new(), 0, 0);
+    let junk = loop {
+      let rest = &self.input[at..];
+      if self.skip > 0 {
+        let length = rest.len().min(self.skip as usize);
+        (at, self.skip) = (at + length, self.skip - length as u64);
+        if self.skip > 0 {
+          break None;
+        }
+        continue;
+      }
+      let Some((checksum, last)) = self.frame else {
+        let Some(&first) = rest.first() else {
+          break None;
+        };
+        let head = &rest[..rest.len().min(4)];
+        let skippable = first & 0xf0 == 0x50 && head[1..] == [0x2a, 0x4d, 0x18][..head.len() - 1];
+        if !skippable && head != &[0x28, 0xb5, 0x2f, 0xfd][..head.len()] {
+          ensure!(self.frames, "Unknown frame descriptor");
+          break Some(at);
+        }
+        if skippable {
+          if rest.len() < 8 {
+            break None;
+          }
+          self.skip = u64::from(u32::from_le_bytes(rest[4..8].try_into()?));
+          at += 8;
+          continue;
+        }
+        let Some(&descriptor) = rest.get(4) else {
+          break None;
+        };
+        let single = descriptor & 0x20 != 0;
+        let sizes = [usize::from(single), 2, 4, 8][usize::from(descriptor >> 6)];
+        let length = 5 + usize::from(!single) + [0, 1, 2, 4][usize::from(descriptor & 3)] + sizes;
+        if rest.len() < length {
+          break None;
+        }
+        let window = if single {
+          let mut bytes = [0; 8];
+          bytes[..sizes].copy_from_slice(&rest[length - sizes..length]);
+          u64::from_le_bytes(bytes) + if sizes == 2 { 256 } else { 0 }
+        } else {
+          let base = 1u64 << (10 + (rest[5] >> 3));
+          base + base / 8 * u64::from(rest[5] & 7)
+        };
+        ensure!(
+          window <= self.window,
+          "Frame requires too much memory for decoding"
+        );
+        self.decoder.init(&rest[..length]).map_err(corrupt)?;
+        self.frame = Some((descriptor & 4 != 0, false));
+        at += length;
+        continue;
+      };
+      // Warning: with less than 4 bytes, the decoder takes a checksum that it did not read.
+      if last && checksum && self.decoder.get_checksum_from_data().is_none() {
+        if rest.len() < 4 {
+          break None;
+        }
+        self
+          .decoder
+          .decode_from_to(&rest[..4], &mut [])
+          .map_err(corrupt)?;
+        at += 4;
+      }
+      while self.decoder.can_collect() > 0 && size < limit {
+        if size == output.len() {
+          output.resize(size + size.max(64 << 10).min(limit - size), 0);
+        }
+        size += self
+          .decoder
+          .decode_from_to(&[], &mut output[size..])
+          .map_err(corrupt)?
+          .1;
+      }
+      if last {
+        if self.decoder.can_collect() > 0 {
+          break None;
+        }
+        ensure!(
+          self.decoder.get_checksum_from_data()
+            == self.decoder.get_calculated_checksum().filter(|_| checksum),
+          "Restored data doesn't match checksum"
+        );
+        (self.frame, self.frames) = (None, true);
+        continue;
+      }
+      // Gives the decoder one whole block, so it never reads a part of one.
+      if size == limit || rest.len() < 3 {
+        break None;
+      }
+      let header = u32::from(rest[0]) | u32::from(rest[1]) << 8 | u32::from(rest[2]) << 16;
+      let kind = header >> 1 & 3;
+      ensure!(
+        kind != 3 && header >> 3 <= 128 << 10,
+        "Data corruption detected"
+      );
+      let length = 3 + if kind == 1 { 1 } else { header as usize >> 3 };
+      if rest.len() < length {
+        break None;
+      }
+      self
+        .decoder
+        .decode_from_to(&rest[..length], &mut [])
+        .map_err(corrupt)?;
+      self.frame = Some((checksum, header & 1 != 0));
+      at += length;
+    };
+    output.truncate(size);
+    let read = match junk {
+      Some(at) => {
+        let junk = self.input.len() - at;
+        self.input.clear();
+        input.len().saturating_sub(junk)
+      }
+      None => {
+        self.input.drain(..at);
+        input.len()
+      }
+    };
+    *ended = junk.is_some()
+      || self.frames && self.frame.is_none() && self.skip == 0 && self.input.is_empty();
+    Ok((output, read))
+  }
 }
 
 // macOS decodes Brotli in libcompression, so the runtime ships no decoder there.
@@ -351,6 +522,8 @@ impl Codec {
       )),
       ("gzip", true) => Self::Decode(Decompress::new_gzip(bits), true, None),
       ("brotli", _) => Self::Brotli(Brotli::new(!inflate, quality, window)?),
+      ("zstd", true) => Self::Zstd(Box::new(Zstd::new(window.unwrap_or(27), dictionary))),
+      ("zstd", false) => bail!("Zstd compression is not available"),
       ("deflate" | "deflate-raw", true) => Self::Decode(
         Decompress::new_with_window_bits(format == "deflate", bits),
         false,
@@ -363,7 +536,7 @@ impl Codec {
         Self::Encode(encoder) => encoder.set_dictionary(dictionary).map(drop)?,
         Self::Decode(_, _, pending) if format == "deflate" => *pending = Some(dictionary.to_vec()),
         Self::Decode(decoder, ..) => decoder.set_dictionary(dictionary).map(drop)?,
-        Self::Brotli(_) => {}
+        Self::Brotli(_) | Self::Zstd(_) => {}
       }
     }
     Ok(codec)
@@ -387,6 +560,9 @@ impl Codec {
       (*ended, read) = brotli.process(input, flush, &mut output, limit)?;
       return Ok((output, read));
     }
+    if let Self::Zstd(zstd) = self {
+      return zstd.write(input, ended, limit);
+    }
     let length = input.len();
     let (mut output, mut size) = (Vec::new(), 0);
     loop {
@@ -395,7 +571,7 @@ impl Codec {
         output.resize(size + grow, 0);
       }
       let (status, read, written) = match self {
-        Self::Brotli(_) => break,
+        Self::Brotli(_) | Self::Zstd(_) => break,
         Self::Encode(encoder) => {
           if *ended {
             break;
@@ -668,9 +844,16 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         !reject || !ended || read == input.len(),
         "Trailing junk found after the end of the compressed stream"
       );
-      // Brotli finishes with 2, the other formats with 4.
+      // Brotli and Zstd finish with 2, the other formats with 4.
       ensure!(
-        !inflate || ended || flush != if format == "brotli" { 2 } else { 4 },
+        !inflate
+          || ended
+          || flush
+            != if matches!(format, "brotli" | "zstd") {
+              2
+            } else {
+              4
+            },
         "unexpected end of file"
       );
       Ok(crate::jsc::payload::write(output))
@@ -1377,4 +1560,97 @@ pub(crate) unsafe extern "C" fn digest(
     out.copy_from_slice(&digest);
     Ok(array)
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Codec;
+
+  fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+      .step_by(2)
+      .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+      .collect()
+  }
+
+  // Frames from Node.js `zlib.zstdCompressSync`. The second one has a checksum.
+  const HELLO: &str = "28b52ffd20176500003068656c6c6f200100994b11";
+  const WORLD: &str = "28b52ffd2405290000776f726c64ef51ee66";
+  // 1 MiB of `a` with a 1 MiB window and no content size.
+  const LARGE: &str = "28b52ffd00505400001061610100fbff39c00202001061020010610200106102001061020010610200106103001061";
+
+  // Writes the input in pieces of `step` bytes and gives the output, whether the stream ended, and the bytes read.
+  fn decode(
+    input: &[u8],
+    step: usize,
+    window: u64,
+    limit: usize,
+  ) -> anyhow::Result<(Vec<u8>, bool, usize)> {
+    let mut codec = Codec::new("zstd", true, None, Some(window), None)?;
+    let (mut output, mut ended, mut total) = (Vec::new(), false, 0);
+    for piece in input.chunks(step) {
+      let mut piece = piece;
+      loop {
+        let (out, read) = codec.write(piece, 0, &mut ended, limit)?;
+        assert!(out.len() <= limit);
+        (total, piece) = (total + read, &piece[read..]);
+        output.extend(&out);
+        if out.len() < limit || ended && !piece.is_empty() {
+          break;
+        }
+      }
+    }
+    Ok((output, ended, total))
+  }
+
+  #[test]
+  fn zstd_frames_decode_in_any_pieces() {
+    let input = [bytes(HELLO), bytes(WORLD)].concat();
+    for step in [1, 2, 5, input.len()] {
+      let (output, ended, read) = decode(&input, step, 27, 1 << 20).unwrap();
+      assert_eq!(
+        (output.as_slice(), ended, read),
+        (
+          b"hello hello hello helloworld".as_slice(),
+          true,
+          input.len()
+        )
+      );
+    }
+    // A skippable frame, and a large frame in output pieces of 64 KiB.
+    let skippable = [0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3];
+    let (output, ended, _) =
+      decode(&[&skippable[..], &bytes(LARGE)].concat(), 7, 27, 64 << 10).unwrap();
+    assert!(ended && output.len() == 1 << 20 && output.iter().all(|byte| *byte == b'a'));
+  }
+
+  #[test]
+  fn zstd_errors_and_ends_match_node() {
+    let error = |input: &[u8], window| decode(input, 3, window, 1 << 20).unwrap_err().to_string();
+    let hello = bytes(HELLO);
+    // A cut stream does not end.
+    for cut in [3, hello.len() - 3] {
+      assert!(!decode(&hello[..cut], 1, 27, 1 << 20).unwrap().1);
+    }
+    let mut world = bytes(WORLD);
+    *world.last_mut().unwrap() ^= 1;
+    assert_eq!(error(&world, 27), "Restored data doesn't match checksum");
+    assert_eq!(
+      error(&bytes(LARGE), 19),
+      "Frame requires too much memory for decoding"
+    );
+    assert_eq!(
+      decode(&bytes(LARGE), 64, 20, 1 << 20).unwrap().0.len(),
+      1 << 20
+    );
+    assert_eq!(error(b"hello world", 27), "Unknown frame descriptor");
+    assert_eq!(
+      error(&bytes("28b52ffd2005ffffffffff"), 27),
+      "Data corruption detected"
+    );
+    // Data after a frame that starts no frame is junk: the stream ends and does not read it.
+    let input = [hello.as_slice(), b"junk"].concat();
+    let (output, ended, read) = decode(&input, input.len(), 27, 1 << 20).unwrap();
+    assert_eq!((output.len(), ended, read), (23, true, hello.len()));
+  }
 }

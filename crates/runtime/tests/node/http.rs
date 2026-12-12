@@ -581,6 +581,39 @@ fn brotli_streams_give_output_in_chunk_size_pieces() {
 }
 
 #[test]
+fn zstd_decodes_in_zlib_as_in_node() {
+  run(
+    r#"
+        const {assert,zlib}=__omapp,C=zlib.constants;
+        const hello=Buffer.from('28b52ffd20176500003068656c6c6f200100994b11','hex'),world=Buffer.from('28b52ffd2405290000776f726c64ef51ee66','hex');
+        const large=Buffer.from('28b52ffd00505400001061610100fbff39c00202001061020010610200106102001061020010610200106103001061','hex');
+        assert.deepStrictEqual([C.ZSTD_e_end,C.ZSTD_d_windowLogMax,C.ZSTD_error_checksum_wrong,C.ZSTD_DECOMPRESS],[2,100,22,11]);
+        assert.strictEqual(zlib.zstdDecompressSync(Buffer.concat([hello,world])).toString(),'hello hello hello helloworld');
+        const bad=Buffer.from(world);bad[bad.length-1]^=1;
+        assert.throws(()=>zlib.zstdDecompressSync(bad),{code:'ZSTD_error_checksum_wrong',errno:22,message:"Restored data doesn't match checksum"});
+        assert.throws(()=>zlib.zstdDecompressSync(hello.subarray(0,-3)),{code:'Z_BUF_ERROR',message:'unexpected end of file'});
+        assert.throws(()=>zlib.zstdDecompressSync(large,{params:{[C.ZSTD_d_windowLogMax]:19}}),{code:'ZSTD_error_frameParameter_windowTooLarge',errno:16});
+        assert.strictEqual(zlib.zstdDecompressSync(large,{params:{[C.ZSTD_d_windowLogMax]:20}}).length,1<<20);
+        assert.throws(()=>zlib.zstdDecompressSync(hello,{params:{101:20}}),{code:'ERR_ZSTD_INVALID_PARAM',message:'101 is not a valid zstd parameter'});
+        assert.throws(()=>zlib.zstdDecompressSync(hello,{params:{100:5}}),{code:'ERR_ZLIB_INITIALIZATION_FAILED'});
+        assert.throws(()=>zlib.zstdDecompressSync(large,{maxOutputLength:5}),{code:'ERR_BUFFER_TOO_LARGE'});
+        assert.throws(()=>zlib.zstdDecompressSync(Buffer.concat([hello,Buffer.from('junk')]),{rejectGarbageAfterEnd:true}),{code:'ERR_TRAILING_JUNK_AFTER_STREAM_END'});
+        assert.strictEqual(zlib.zstdDecompressSync(Buffer.concat([hello,Buffer.from('junk')])).toString(),'hello hello hello hello');
+        assert.throws(()=>zlib.zstdDecompressSync(Buffer.from('hello world')),{code:'ZSTD_error_prefix_unknown',errno:10});
+        assert.throws(()=>zlib.zstdCompressSync('x'),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        await assert.rejects(new Promise((resolve,reject)=>zlib.zstdCompress('x',(error,data)=>error?reject(error):resolve(data))),{code:'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'});
+        assert.strictEqual((await new Promise((resolve,reject)=>zlib.zstdDecompress(hello,(error,data)=>error?reject(error):resolve(data)))).toString(),'hello hello hello hello');
+        const stream=zlib.createZstdDecompress({chunkSize:4096}),sizes=[];
+        stream.on('data',chunk=>sizes.push(chunk.length));
+        await new Promise((resolve,reject)=>{stream.on('end',resolve).on('error',reject);for(const byte of large)stream.write(Buffer.from([byte]));stream.end();});
+        assert.ok(sizes.length===256&&sizes.every(size=>size===4096),String(sizes.length));
+        const cut=await new Promise(resolve=>{const stream=zlib.createZstdDecompress();stream.on('error',resolve).resume();stream.end(hello.subarray(0,-3));});
+        assert.strictEqual(cut.code,'Z_BUF_ERROR');
+    "#,
+  );
+}
+
+#[test]
 fn stream_options_that_are_not_functions_keep_the_defaults() {
   run(
     r#"
