@@ -118,6 +118,21 @@ pub fn run() -> Result<i32> {
         ),
       }
     }
+    // The runtime uses packed relocations, which the loader knows from glibc 2.36.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+      // SAFETY: glibc returns a static C string.
+      let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+      let version = version.to_string_lossy();
+      let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0u32));
+      let new = (parts.next(), parts.next()) >= (Some(2), Some(36));
+      let needs = if new {
+        ""
+      } else {
+        ", the runtime needs 2.36 or later"
+      };
+      report(Some(new), "glibc", format!("{version}{needs}"));
+    }
     let display = ["WAYLAND_DISPLAY", "DISPLAY"]
       .into_iter()
       .find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
