@@ -1540,6 +1540,7 @@ fn node_core_modules() {
         const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
         const sealed=Buffer.concat([cipher.update('secret','utf8'),cipher.final()]),decipher=crypto.createDecipheriv('aes-256-gcm',key,iv);decipher.setAuthTag(cipher.getAuthTag());
         assert.strictEqual(Buffer.concat([decipher.update(sealed),decipher.final()]).toString(),'secret');
+        const text=crypto.createCipheriv('aes-256-cbc',Buffer.alloc(32),Buffer.alloc(16));text.update('test','utf8','utf-8');assert.throws(()=>text.update('66','hex','hex'),{name:'TypeError',code:'ERR_INVALID_ARG_VALUE',message:"The argument 'outputEncoding' cannot be changed from 'utf8'. Received 'hex'"});assert.strictEqual(text.final('utf-8').length,16);assert.throws(()=>crypto.createCipheriv('aes-256-cbc',key,Buffer.alloc(16)).final('bad'),{code:'ERR_UNKNOWN_ENCODING',message:'Unknown encoding: bad'});
         assert.strictEqual((await util.promisify(crypto.pbkdf2)('pw','salt',1000,16,'sha256')).toString('hex'),crypto.pbkdf2Sync('pw','salt',1000,16,'sha256').toString('hex'));
         assert.strictEqual(zlib.gunzipSync(zlib.gzipSync('hello')).toString(),'hello');
         assert.strictEqual((await util.promisify(zlib.inflate)(zlib.deflateSync('async'))).toString(),'async');

@@ -317,7 +317,7 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   const invalidTag = length => Object.assign(new TypeError(`Invalid authentication tag length: ${length}`), { code: 'ERR_CRYPTO_INVALID_AUTH_TAG' });
   const invalidState = name => Object.assign(new Error(`Invalid state for operation ${name}`), { code: 'ERR_CRYPTO_INVALID_STATE' });
   class Cipher extends stream.Transform {
-    #decrypt; #key; #iv; #mode; #chunks = []; #aad = new Uint8Array(0); #tag = null; #tagLength = 16; #done = false; #size = 0; #decoder = null; #rest = Buffer.alloc(0); #padding = true; #counter; #pad = new Uint8Array(0);
+    #decrypt; #key; #iv; #mode; #chunks = []; #aad = new Uint8Array(0); #tag = null; #tagLength = 16; #done = false; #size = 0; #decoder = null; #encoding; #rest = Buffer.alloc(0); #padding = true; #counter; #pad = new Uint8Array(0);
     constructor(decrypt, algorithm, key, iv, options) {
       super();
       const match = /^(?:aes(128|192|256)|aes-(128|192|256)-(cbc|ctr)|aes-(128|256)-(gcm)|(chacha20-poly1305))$/i.exec(algorithm);
@@ -334,7 +334,17 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     }
     _transform(chunk, encoding, callback) { callback(null, this.update(chunk, encoding)); }
     _flush(callback) { try { callback(null, this.final()); } catch (error) { callback(error); } }
-    #text(data, encoding) { if (!encoding || encoding === 'buffer') return data; this.#decoder ??= new StringDecoder(encoding); return this.#decoder.write(data); }
+    // As in Node.js, the output encoding can't change once text came out.
+    #text(data, encoding) {
+      if (!encoding || encoding === 'buffer') return data;
+      if (encoding !== this.#encoding) {
+        const decoder = new StringDecoder(encoding);
+        this.#decoder ??= decoder;
+        if (decoder.encoding !== this.#decoder.encoding) fail('ERR_INVALID_ARG_VALUE', `The argument 'outputEncoding' cannot be changed from '${this.#decoder.encoding}'. Received ${inspect(encoding)}`, TypeError);
+        this.#encoding = encoding;
+      }
+      return this.#decoder.write(data);
+    }
     get #aead() { return this.#mode === 'gcm' || this.#mode === 'chacha20-poly1305'; }
     update(data, inputEncoding, outputEncoding) {
       if (this.#done) throw Object.assign(new Error('Unsupported state'), { code: 'ERR_CRYPTO_INVALID_STATE' });
