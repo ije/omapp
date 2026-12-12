@@ -114,6 +114,8 @@ struct Shelf {
   counted: usize,
   // The raster that `raster_bounds` made, which `rasterize` usually asks for next.
   last: Option<(GlyphRaster, Option<swash::scale::image::Image>)>,
+  // The hyphenation patterns of each language that was asked for, `None` when the system has none.
+  patterns: Vec<(Box<str>, Option<super::liang::Patterns>)>,
 }
 
 impl Default for TextSystem {
@@ -136,6 +138,7 @@ impl Default for TextSystem {
       digits: FxHashMap::default(),
       counted: 0,
       last: None,
+      patterns: Vec::new(),
     }))
   }
 }
@@ -1042,8 +1045,25 @@ impl TextSystem {
     Ok((canvas, pixels))
   }
 
-  pub fn hyphenate(&self, _: &str, _: &str) -> Vec<usize> {
-    Vec::new()
+  pub fn hyphenate(&self, word: &str, language: &str) -> Vec<usize> {
+    // As in Chrome, a word of fewer than five letters stays whole.
+    if word.chars().count() < 5 {
+      return Vec::new();
+    }
+    let shelf = &mut *self.0.borrow_mut();
+    let known = shelf
+      .patterns
+      .iter()
+      .position(|(known, _)| **known == *language);
+    let at = known.unwrap_or_else(|| {
+      let patterns = super::liang::Patterns::load(language);
+      shelf.patterns.push((language.into(), patterns));
+      shelf.patterns.len() - 1
+    });
+    let patterns = shelf.patterns[at].1.as_ref();
+    patterns
+      .map(|patterns| patterns.breaks(word))
+      .unwrap_or_default()
   }
 
   pub fn warm(_: Vec<Vec<String>>) {}
