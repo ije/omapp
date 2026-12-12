@@ -86,19 +86,18 @@ fn memory() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 fn memory() -> Option<u64> {
+  // The private pages and the shared memory of the process, which is the closest to the footprint of macOS.
   let status = std::fs::read_to_string("/proc/self/status").ok()?;
-  let line = status
-    .lines()
-    .find_map(|line| line.strip_prefix("RssAnon:"))?;
-  Some(
+  let pages = |name: &str| {
+    let line = status.lines().find_map(|line| line.strip_prefix(name))?;
     line
       .trim()
       .trim_end_matches("kB")
       .trim()
       .parse::<u64>()
-      .ok()?
-      * 1024,
-  )
+      .ok()
+  };
+  Some((pages("RssAnon:")? + pages("RssShmem:").unwrap_or(0)) * 1024)
 }
 
 #[cfg(windows)]
@@ -251,7 +250,13 @@ pub fn refresh_period(display: u32) -> Option<f32> {
   (rate > 0.).then(|| 1. / rate as f32)
 }
 
-#[cfg(not(target_os = "macos"))]
+// On Linux the runtime gives the refresh rate of the monitor in mHz in place of a display id.
+#[cfg(target_os = "linux")]
+pub fn refresh_period(rate: u32) -> Option<f32> {
+  (rate > 0).then(|| 1000. / rate as f32)
+}
+
+#[cfg(windows)]
 pub fn refresh_period(_: u32) -> Option<f32> {
   None
 }

@@ -4,12 +4,14 @@
 //
 //   omapp build examples/react
 //   node scripts/perf-check.mjs examples/react/dist/React.app/Contents/MacOS/react [runs] [margin]
+//   node scripts/perf-check.mjs examples/react/dist/react [runs] [margin]    (Linux)
 //
 // FCP is the median of `runs` starts (default 5) after one cold start. Memory is the footprint on macOS, as in Activity
 // Monitor, and the resident size on Linux, 3 s after the first paint. Idle CPU is the CPU time of the next 5 s, so it
 // also checks that an idle window draws no frames. The window must show: a hidden window draws no frames. The margin
 // is a fraction of the goal (default 0.2), and idle CPU may use 1% of one core.
 import { spawn, execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 
 const [exe, runs = '5', margin = '0.2'] = process.argv.slice(2)
 if (!exe || process.platform === 'win32') {
@@ -23,6 +25,11 @@ const usage = pid => {
   const parts = time.split(/[:-]/).map(Number)
   const seconds = parts.reduce((total, part) => total * 60 + part, 0)
   let memory = Number(rss) / 1024
+  // The same number as the HUD: private pages and shared memory, without the file pages of the libraries.
+  if (process.platform === 'linux') {
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+    memory = ['RssAnon', 'RssShmem'].reduce((total, name) => total + Number(new RegExp(name + ':\\s+(\\d+)').exec(status)?.[1] ?? 0), 0) / 1024
+  }
   if (process.platform === 'darwin') {
     const [, size, unit] = /Footprint: ([\d.]+) (\w+)/.exec(execFileSync('footprint', [String(pid)], { encoding: 'utf8' }))
     memory = Number(size) * { KB: 1 / 1024, MB: 1, GB: 1024 }[unit]
