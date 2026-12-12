@@ -285,7 +285,7 @@ const relayout = name => {
   )
     layout();
 };
-// CSS Typed OM: its globals make the classes of typed_om.js on first use.
+// CSS Typed OM: its globals make the classes of web/typed_om.js on first use.
 const typedOM = globalThis.__omappTypedOM;
 delete globalThis.__omappTypedOM;
 let typedMade = null;

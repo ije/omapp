@@ -26,7 +26,7 @@ The cost of this codebase is in its special cases. Start with these:
 | Build modes: JIT, `--aot`, the compiled module cache in `node_modules/.cache/omapp`, dev module factories and production export slots | Does each mode still have a user and a measured gain? |
 | Numbers without a source: 8 ms tick, 30 display link ticks, 3 ms drawable wait, 500 ms and 10 px wheel latch, 64 MB limits, the full GC after each 512 MB of native memory, 150% and half-view margins, pool sizes | A constant needs a measurement, or the value of Chrome or of the OS. Else it is a weak assumption |
 | Workarounds: hunks of `scripts/jsc-patches` (see `jsc-patch.md`), code for old wgpu, naga or OS versions, the `MallocSpaceEfficient` restart | Is the cause still there with the versions in `Cargo.lock`? |
-| Node and Electron shims in `crates/runtime/js/{node,web}` and `electron.js` | Two implementations of one thing, like a second URL, stream or event code |
+| Node and Electron shims in `crates/runtime/js/{electron,node,web}` | Two implementations of one thing, like a second URL, stream or event code |
 | Around the code: about 50 `OMAPP_*` switches, `scripts`, 17 `examples`, `benchmarks`, 22 test targets of `omapp-runtime`, the four runners of compatibility checks with their lists of known gaps, workspace dependencies and crate features | Switches with one mention, examples and fixtures that nothing names, tests that check the same thing twice, counts of `perf.rs` that no one reads |
 
 ## Proof

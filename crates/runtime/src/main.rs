@@ -61,7 +61,7 @@ fn main() {
         }
         None => omapp_runtime::bundle::read(&home)?,
       };
-      return omapp_runtime::script::run(bundle, argv);
+      return omapp_runtime::node::script::run(bundle, argv);
     }
     for os in std::env::args_os().skip(1).filter(|_| !packaged) {
       let arg = os.to_string_lossy();

@@ -59,17 +59,14 @@ fn inflate(bytes: &[u8]) -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-mod malloc;
-#[cfg(target_os = "macos")]
 #[global_allocator]
-static ALLOCATOR: malloc::Allocator = malloc::Allocator;
+static ALLOCATOR: native::malloc::Allocator = native::malloc::Allocator;
 // glibc malloc took a third of the CPU of a large first frame.
 #[cfg(target_os = "linux")]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod bundle;
-pub mod css;
 pub mod desktop;
 pub mod dom;
 pub mod host;
@@ -77,14 +74,15 @@ pub mod jsc;
 pub mod native;
 pub mod node;
 pub mod render;
-pub mod script;
 pub mod style;
 mod web;
 #[cfg(not(target_os = "linux"))]
 pub(crate) use OmaWebview as webview;
 #[cfg(target_os = "linux")]
 pub(crate) use native::webview;
+pub use node::script;
 pub use render::media::{gpu, player, terminal};
+pub use style::css;
 pub use web::download;
 // The DOM operations of page scripts, which tests drive directly.
 pub use web::dom::call as dom_call;

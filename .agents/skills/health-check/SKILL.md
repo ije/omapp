@@ -14,9 +14,9 @@ The project has about 290,000 lines of Rust and 35,000 lines of runtime JavaScri
 | Area | Paths |
 |---|---|
 | Renderer | `crates/renderer/src/app`, `gpu`, `text`, `platform/{macos,windows,linux}` |
-| Style and CSS | `crates/runtime/src/css`, `style` |
+| Style and CSS | `crates/runtime/src/style` (including `style/css`) |
 | DOM and page | `crates/runtime/src/dom`, `render`, `crates/runtime/js/dom` |
-| Host and APIs | `crates/runtime/src/{host,jsc,desktop,node,web,native}`, `crates/runtime/js/{node,web}`, `bootstrap.js`, `bridge.js`, `electron.js`, `electron_platform.rs` |
+| Host and APIs | `crates/runtime/src/{host,jsc,desktop,node,web,native}`, `crates/runtime/js/{electron,node,web}`, `bootstrap.js`, `crates/runtime/build/electron_platform.rs` |
 | CLI | `crates/cli` (bundler, AOT, packaging, `run`), `packages`, `scripts`, `.github` |
 | Plugins | `crates/{abi,media,terminal,webgpu,webview,devtools}`, `src` |
 | Outside the code | `docs`, `AGENTS.md`, `skills`, `.agents/skills`, `examples`, `benchmarks`, `Cargo.toml` |

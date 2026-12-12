@@ -1,5 +1,5 @@
 'use strict';
-// IndexedDB over the SQLite file of the app (src/web/indexeddb.rs). Rust schedules the transactions of all contexts
+// IndexedDB over the SQLite file of the app (src/web/storage/indexeddb.rs). Rust schedules the transactions of all contexts
 // that share the file, and sends the open, upgrade, versionchange and start events of this context.
 globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   const internal = globalThis.__omappInternal, codec = globalThis.__omappStorageClone, settle = internal.__omappSettle;

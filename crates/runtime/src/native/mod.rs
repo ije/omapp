@@ -8,6 +8,8 @@ mod instance;
 pub mod library;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod malloc;
 #[cfg(target_os = "linux")]
 pub mod webview;
 

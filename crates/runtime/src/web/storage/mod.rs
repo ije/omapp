@@ -1,3 +1,5 @@
+pub(super) mod indexeddb;
+
 use crate::node::sqlite::ffi as sql;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};

@@ -512,7 +512,7 @@ impl JsContext {
       if api.shrink_due() {
         api.shrink();
         #[cfg(target_os = "macos")]
-        crate::malloc::flush();
+        crate::native::malloc::flush();
       }
       jsc::idle(false);
       if !handle(got)? {

@@ -338,7 +338,7 @@ impl Desktop {
       }
     }
     #[cfg(target_os = "macos")]
-    let cached = crate::malloc::cached();
+    let cached = crate::native::malloc::cached();
     #[cfg(not(target_os = "macos"))]
     let cached = 0;
     Ok(json!({

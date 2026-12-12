@@ -1,10 +1,11 @@
-#[path = "../../electron_platform.rs"]
+#[path = "../../build/electron_platform.rs"]
 mod electron_platform;
 
 fn load_macos_shell(engine: &omapp_runtime::host::context::JsContext) {
   engine
     .eval(
-      &electron_platform::Platform::new("macos").javascript(include_str!("../../js/browser.js")),
+      &electron_platform::Platform::new("macos")
+        .javascript(include_str!("../../js/electron/browser.js")),
       "browser",
     )
     .unwrap();
@@ -1528,7 +1529,7 @@ fn platform_methods_use_the_target_dispatch() {
     ("linux", "linux"),
   ] {
     let platform = electron_platform::Platform::new(target);
-    let source = platform.javascript(include_str!("../../js/browser.js"));
+    let source = platform.javascript(include_str!("../../js/electron/browser.js"));
     engine.eval(&source, "browser").unwrap();
     engine
       .eval(&format!("globalThis.testPlatform = '{os}'"), "platform")

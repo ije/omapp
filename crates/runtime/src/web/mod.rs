@@ -1,20 +1,17 @@
 pub(crate) mod crypto;
 pub mod dom;
-pub(crate) mod hooks;
-pub(crate) mod indexeddb;
+pub(crate) mod net;
 pub(crate) mod platform;
-pub(crate) mod serve;
 pub(crate) mod storage;
-pub(crate) mod tcp;
 pub(crate) mod terminal;
 pub(crate) mod url_parser;
-pub(crate) mod websocket;
 pub(crate) mod worker;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http_body_util::BodyExt;
 use hyper_util::client::legacy::Client;
+use net::hooks;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -76,7 +73,7 @@ pub(crate) fn network() -> Result<&'static tokio::runtime::Runtime> {
   if NETWORK.get().is_none() {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     #[cfg(target_os = "macos")]
-    builder.on_thread_park(crate::malloc::flush);
+    builder.on_thread_park(crate::native::malloc::flush);
     let runtime = builder.enable_all().build()?;
     // A current-thread runtime runs its tasks and IO only while a thread waits in its `block_on`.
     if NETWORK.set(runtime).is_ok() {
@@ -832,13 +829,13 @@ pub struct State {
   role: crate::jsc::Role,
   // Set by other contexts when they queue a storage event or a channel message for this one.
   pub(crate) events: Arc<std::sync::atomic::AtomicBool>,
-  platform: crate::web::platform::State,
-  servers: crate::web::serve::State,
-  sockets: crate::web::websocket::State,
-  workers: crate::web::worker::State,
-  tcp: crate::web::tcp::State,
-  storage: crate::web::storage::State,
-  indexeddb: crate::web::indexeddb::State,
+  platform: platform::State,
+  servers: net::serve::State,
+  sockets: net::websocket::State,
+  workers: worker::State,
+  tcp: net::tcp::State,
+  storage: storage::State,
+  indexeddb: storage::indexeddb::State,
   next_id: u64,
   fetches: HashMap<u64, Fetch>,
   agent: Option<Agent>,
@@ -855,7 +852,7 @@ impl State {
   pub(crate) fn new(
     role: crate::jsc::Role,
     assets: std::sync::Arc<HashMap<String, std::path::PathBuf>>,
-    run_worker: crate::web::worker::Run,
+    run_worker: worker::Run,
   ) -> Self {
     let events = Arc::<std::sync::atomic::AtomicBool>::default();
     Self {
@@ -863,10 +860,10 @@ impl State {
       platform: Default::default(),
       servers: Default::default(),
       sockets: Default::default(),
-      workers: crate::web::worker::State::new(run_worker, !role.has_node_apis(), events.clone()),
+      workers: worker::State::new(run_worker, !role.has_node_apis(), events.clone()),
       tcp: Default::default(),
-      storage: crate::web::storage::State::new(events.clone()),
-      indexeddb: crate::web::indexeddb::State::new(events.clone()),
+      storage: storage::State::new(events.clone()),
+      indexeddb: storage::indexeddb::State::new(events.clone()),
       events,
       next_id: 0,
       fetches: HashMap::new(),
@@ -982,7 +979,7 @@ impl State {
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
         {
-          let window = crate::web::worker::window().unwrap_or(window);
+          let window = worker::window().unwrap_or(window);
           headers.push(("user-agent".into(), user_agent(Some(window)).to_string()));
         }
         let mut body = bytes::Bytes::from(bytes(&args[0]["body"])?);
@@ -1211,7 +1208,7 @@ impl State {
         let window = match self.role {
           crate::jsc::Role::Main => args[0].as_u64(),
           crate::jsc::Role::Preload(window) | crate::jsc::Role::Renderer(window) => {
-            Some(crate::web::worker::window().unwrap_or(window))
+            Some(worker::window().unwrap_or(window))
           }
         };
         if let (crate::jsc::Role::Main, Some(agent)) = (self.role, args[1].as_str()) {

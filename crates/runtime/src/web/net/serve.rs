@@ -98,8 +98,8 @@ impl State {
     &mut self,
     op: &str,
     args: &Value,
-    sockets: &mut crate::web::websocket::State,
-    tcp: &mut crate::web::tcp::State,
+    sockets: &mut super::websocket::State,
+    tcp: &mut super::tcp::State,
   ) -> Result<Value> {
     match op {
       "start" => {

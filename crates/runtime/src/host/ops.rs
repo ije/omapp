@@ -1570,11 +1570,11 @@ impl Host {
       "webRequest" => {
         ensure!(matches!(role, Role::Main), "Only main can watch requests");
         match args[0].as_str() {
-          Some("answer") => crate::web::hooks::answer(
+          Some("answer") => crate::web::net::hooks::answer(
             args[1].as_u64().context("Expected a request id")?,
             args[2].clone(),
           ),
-          _ => crate::web::hooks::set(
+          _ => crate::web::net::hooks::set(
             self.link.as_ref().context("Requests need windows")?,
             args[1].as_str().context("Expected an event name")?,
             Some(&args[2]).filter(|filter| !filter.is_null()),

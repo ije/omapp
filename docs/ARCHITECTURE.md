@@ -23,7 +23,10 @@
 
 The runtime separates JavaScript API objects from native state.
 
-- [js](../crates/runtime/js) contains the API implementations and the event loop.
+- [build](../crates/runtime/build) holds the Electron platform rules and the macOS linker order file.
+- [js](../crates/runtime/js) contains the event loop and scripts for DOM, Electron, Node, and Web APIs.
+- [src/style](../crates/runtime/src/style) computes styles. Its [css](../crates/runtime/src/style/css) module parses CSS.
+- [src/web](../crates/runtime/src/web) implements Web APIs, including [networking](../crates/runtime/src/web/net) and [storage](../crates/runtime/src/web/storage).
 - [src/jsc](../crates/runtime/src/jsc) binds JavaScriptCore.
 - [src/host](../crates/runtime/src/host) connects contexts to Rust and checks access by context role. It owns page documents, native resources, and commands.
 - [bundle.rs](../crates/runtime/src/bundle.rs) describes the app package.
@@ -72,7 +75,7 @@ The bundler follows the usual resolution rules:
 - A `.module.css` file is a CSS Module, as in Vite: its classes, ids and keyframes get a scope, `:global` and `composes` work, and the import gives the scoped names as the default export and as named exports.
 - `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. No other variable goes into a bundle. `omapp run` gives all variables of the `.env` files to the app process.
 
-[Electron platform rules](../crates/runtime/electron_platform.rs) select JavaScript overrides and native operations for the Cargo target at build time. The same rules generate the [platform matrix](COMPATIBILITY_ELECTRON.md#platform-support). Run `OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix` to update it.
+[Electron platform rules](../crates/runtime/build/electron_platform.rs) select JavaScript overrides and native operations for the Cargo target at build time. The same rules generate the [platform matrix](COMPATIBILITY_ELECTRON.md#platform-support). Run `OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix` to update it.
 
 ### Module execution
 
@@ -152,7 +155,7 @@ A frame does its work in this order, as in Chrome:
 
 ### Communication
 
-[bridge.js](../crates/runtime/js/bridge.js) implements IPC and `contextBridge`. Rust handlers accept JSON values. `AppHandle` lets Rust threads send events to pages or request app exit.
+[bridge.js](../crates/runtime/js/electron/bridge.js) implements IPC and `contextBridge`. Rust handlers accept JSON values. `AppHandle` lets Rust threads send events to pages or request app exit.
 
 IPC, `contextBridge`, workers, and `structuredClone()` use one structured clone, in [worker.js](../crates/runtime/js/web/worker.js).
 
@@ -165,7 +168,7 @@ A `BroadcastChannel` and the `storage` event use subscriber lists for the whole 
 
 Worker messages use the same flag: a context reads its workers only after a wake that brought their events.
 
-IndexedDB ([indexeddb.rs](../crates/runtime/src/web/indexeddb.rs)) keeps one scheduler for each storage file in the process. It holds the open connections, the transactions in their order, and the open and delete requests. A change moves them on and posts events, like `start`, `versionchange` and `blocked`, to the contexts that own them, with the same flag and wake. A transaction uses its own SQLite connection, and stores its values as the JSON text of the clone with the buffers as bytes.
+IndexedDB ([indexeddb.rs](../crates/runtime/src/web/storage/indexeddb.rs)) keeps one scheduler for each storage file in the process. It holds the open connections, the transactions in their order, and the open and delete requests. A change moves them on and posts events, like `start`, `versionchange` and `blocked`, to the contexts that own them, with the same flag and wake. A transaction uses its own SQLite connection, and stores its values as the JSON text of the clone with the buffers as bytes.
 
 Main and pages wait for each other in few places:
 
@@ -343,7 +346,7 @@ On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass
 
 A `<terminal>` element shows a terminal session: a terminal and the program that runs in it. [terminal.rs](../crates/runtime/src/render/media/terminal.rs) loads the optional `libGhostty` library of [crates/terminal](../crates/terminal). The library links [libghostty-vt](https://github.com/ghostty-org/ghostty), which reads the escape sequences and keeps the screen, the scrollback, and the selection.
 
-- **Sessions**: a preload script creates a session with `terminal.Session`, and the page sets it on an element. The [bridge](../crates/runtime/js/bridge.js) sends a session between them as its ID. The native side rejects a new session from page code.
+- **Sessions**: a preload script creates a session with `terminal.Session`, and the page sets it on an element. The [bridge](../crates/runtime/js/electron/bridge.js) sends a session between them as its ID. The native side rejects a new session from page code.
 - **Program**: the library starts the program in a PTY, or in a pseudoconsole (ConPTY) on Windows. A thread reads the output into the terminal, so a program with much output does not stop the page.
 - **Drawing**: the element draws through a [paint hook](../crates/runtime/src/render/paint/terminal.rs), like `<canvas>`, so new output needs no style or layout work. The hook reads only the rows that changed. A cell is `1ch` wide and `1lh` tall, so the CSS box sets the columns and rows.
 - **Input**: keys, pasted text, the pointer, and the wheel go to libghostty-vt, which encodes them for the program.
@@ -364,7 +367,7 @@ The runtime uses data again across frames and releases temporary resources when 
 - A CSS background gradient has no raster. Its stops become a ramp of texels in the atlas, and the shader mixes them.
 - A box takes about 1 KB in the box tree.
 
-The allocator belongs to `omapp-runtime`, so a Rust app cannot define another global allocator. Memory policy is in [malloc.rs](../crates/runtime/src/malloc.rs), [jsc/mod.rs](../crates/runtime/src/jsc/mod.rs), and the platform renderer.
+The allocator belongs to `omapp-runtime`, so a Rust app cannot define another global allocator. Memory policy is in [malloc.rs](../crates/runtime/src/native/malloc.rs), [jsc/mod.rs](../crates/runtime/src/jsc/mod.rs), and the platform renderer.
 
 ## Development and distribution
 
@@ -410,7 +413,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - `OMAPP_TRACE_FCP=1` prints the time of the first frame with text or images. [fcp.mjs](../scripts/fcp.mjs) prints the median over several starts. [perf-check.mjs](../scripts/perf-check.mjs) checks the first paint, idle memory and idle CPU of a built app against the goals in `AGENTS.md`.
 - `OMAPP_FORCE_DEVICE_SCALE_FACTOR=<scale>`, like Chrome's `--force-device-scale-factor`, replaces the scale of the screens on macOS, for windows and `screen`. The render tests set 2: their numbers come from a 2x display, and layout units and snapped lengths change with the scale.
 - [benchmarks/app](../benchmarks/app) is the bench app: a test for each part of the renderer, with the groups on the left, the numbers of each test in the middle, and the stage where a test renders on the right. Its main, preload and page code also run in Electron. [run.mjs](../benchmarks/run.mjs) builds it for both, runs them, and prints script and frame times, the latency of actions, long frames, CPU, GPU, memory and the first paint side by side.
-- `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with a JSON message channel. `ELECTRON_RUN_AS_NODE=1 omapp run script.js` runs the bundled script in this mode, as `electron script.js` does.
+- `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/node/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with a JSON message channel. `ELECTRON_RUN_AS_NODE=1 omapp run script.js` runs the bundled script in this mode, as `electron script.js` does.
 - `--devtools` opens the [developer tools](../crates/runtime/src/desktop/panel.rs): a panel with a tree of layers, a console with text and level filters, the styles of the selected element, and the network requests and IPC messages since it opened, in a system web view beside the page. The records of requests and messages are kept only while the server runs or a panel is open.
 - `--enable-devtools-mcp` starts the HTTP/MCP server for inspection, screenshots, input, and CPU profiles. It prints a URL with a random token, which each request must have. The URL stays the same after a `--watch` restart.
 

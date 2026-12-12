@@ -824,7 +824,7 @@ impl Main {
             drop(pool);
             job();
             #[cfg(target_os = "macos")]
-            crate::malloc::flush();
+            crate::native::malloc::flush();
             pool = lock.lock().unwrap_or_else(PoisonError::into_inner);
             continue;
           }
@@ -974,7 +974,7 @@ impl Main {
       if main.api.shrink_due() {
         main.api.shrink();
         #[cfg(target_os = "macos")]
-        crate::malloc::flush();
+        crate::native::malloc::flush();
       } else if let Some(next) = main.api.shrink_at() {
         main.shrink_when_quiet(next);
       }

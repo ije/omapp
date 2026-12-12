@@ -10,6 +10,7 @@ use std::collections::HashMap;
 pub(crate) mod animation;
 mod cascade;
 mod chunked;
+pub mod css;
 mod fonts;
 mod keyframes;
 mod page;

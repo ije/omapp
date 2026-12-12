@@ -18,7 +18,7 @@ An implicit state machine is state that the code keeps in parts and checks in ma
 - The same `if` chain on the same fields in more than one function.
 - State on two sides that must agree: main and render thread, Rust and JavaScript, the runtime and a plugin library.
 
-The model in this codebase is `SnapPhase` in `crates/renderer/src/app/window/scroll.rs` (`Free`, `Grabbed`, `Settling`). Other explicit ones are the animation `Phase` in `style/animation/timing.rs`, the IndexedDB open request `Phase` in `web/indexeddb.rs`, `WheelPhase` in `renderer/src/input.rs` and the parser `Mode` in `dom/html/mod.rs`. Most other state is flags.
+The model in this codebase is `SnapPhase` in `crates/renderer/src/app/window/scroll.rs` (`Free`, `Grabbed`, `Settling`). Other explicit ones are the animation `Phase` in `style/animation/timing.rs`, the IndexedDB open request `Phase` in `web/storage/indexeddb.rs`, `WheelPhase` in `renderer/src/input.rs` and the parser `Mode` in `dom/html/mod.rs`. Most other state is flags.
 
 Start here:
 
@@ -32,7 +32,7 @@ Start here:
 | Media player, `State` in `crates/runtime/src/render/media/player/mod.rs` | `playing`, `ready`, `closed`, `show`, `woken`, `looping`, `seek`, `speed`, `parked`, `generation` |
 | Page lifecycle | load, `will-navigate`, `dom-ready`, the navigation history, reload and close in `crates/runtime/src/{desktop,host,render/page}` |
 | JavaScript objects with a `readyState` or flags | `js/web/index.js` (`fetch`, `WebSocket`, `EventSource`, `XMLHttpRequest`), `js/node/http.js`, `js/node/net.js`, `js/node/stream.js`, `js/web/streams.js`, `js/web/indexeddb.js`, `js/dom/media.js`, `js/dom/audio.js`, `js/dom/animation.js`, `js/dom/view-transition.js` |
-| Sessions and children | terminal sessions (`crates/terminal`, `render/media/terminal.rs`), workers, `child_process`, the context bridge calls in `js/bridge.js` |
+| Sessions and children | terminal sessions (`crates/terminal`, `render/media/terminal.rs`), workers, `child_process`, the context bridge calls in `js/electron/bridge.js` |
 | Tools | the `--watch` loop and the exit code 75 restart in `crates/cli/src/commands`, the debugger pause (`paused` in `crates/devtools/src/mcp.rs`, the actions in `mcp/debug.rs`) and the running profile in `mcp/profile.rs` |
 
 ## Decide

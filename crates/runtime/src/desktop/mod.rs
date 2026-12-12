@@ -1535,7 +1535,7 @@ fn shrink_when_quiet(
         }
       }
       #[cfg(target_os = "macos")]
-      crate::malloc::flush();
+      crate::native::malloc::flush();
       // mimalloc purges only as it allocates, so an idle app would keep its freed pages.
       #[cfg(target_os = "linux")]
       {

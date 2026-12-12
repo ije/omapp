@@ -5,6 +5,7 @@ mod fs;
 mod fsevents;
 pub(crate) mod napi;
 pub(crate) mod pty;
+pub mod script;
 pub(crate) mod sqlite;
 pub(crate) mod system;
 
@@ -429,7 +430,7 @@ pub(crate) fn blocking(job: impl FnOnce() + Send + 'static) -> std::io::Result<(
               #[cfg(target_os = "macos")]
               {
                 drop(pool);
-                crate::malloc::flush();
+                crate::native::malloc::flush();
                 pool = POOL
                   .lock()
                   .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -937,7 +938,7 @@ impl State {
                       });
                       #[cfg(target_os = "macos")]
                       if i32::from(byte) == libc::SIGWINCH {
-                        crate::malloc::flush();
+                        crate::native::malloc::flush();
                       }
                     }
                     _ => {}

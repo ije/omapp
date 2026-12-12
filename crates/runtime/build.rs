@@ -6,6 +6,7 @@ mod napi_exports;
 #[path = "src/style/tailwind/text.rs"]
 mod tailwind;
 
+#[path = "build/electron_platform.rs"]
 mod electron_platform;
 
 use std::{env, fs, path::PathBuf};
@@ -62,7 +63,7 @@ fn main() {
       // The code of libffi and its trampoline page are 16 KB aligned. First in the section, they need no padding.
       println!(
         "cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-order_file,{}",
-        root.join("ffi.order").display()
+        root.join("build/ffi.order").display()
       );
     }
     ("windows", Ok("msvc")) => {
@@ -98,7 +99,7 @@ fn main() {
   };
   for file in [
     "js",
-    "electron_platform.rs",
+    "build",
     "src/dom/html/entities.rs",
     "src/style/tailwind/text.rs",
     "src/style/tailwind/theme.css",
@@ -131,7 +132,7 @@ fn main() {
       (hash ^ byte as u64).wrapping_mul(0x100000001b3)
     }));
   };
-  for dir in ["js", "js/node", "js/web"] {
+  for dir in ["js", "js/electron", "js/node", "js/web"] {
     fs::create_dir_all(out.join(dir)).unwrap();
     let files = fs::read_dir(root.join(dir))
       .unwrap()
