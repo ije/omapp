@@ -435,8 +435,8 @@ fn page_visibility_follows_the_window() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn user_agents_reach_the_page() {
   let _windows = window_lock();
   let main = r#"

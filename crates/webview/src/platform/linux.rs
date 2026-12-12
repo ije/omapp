@@ -3,8 +3,8 @@ use ::wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 use gtk::{gdk, gio, glib, prelude::*};
 use std::cell::Cell;
 use webkit2gtk::{
-  LoadEvent, SettingsExt, SnapshotOptions, SnapshotRegion, WebViewExt, WebsiteDataManagerExtManual,
-  WebsiteDataTypes,
+  LoadEvent, SettingsExt, SnapshotOptions, SnapshotRegion, UserContentManagerExt, WebViewExt,
+  WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 pub(crate) struct Window {
@@ -70,9 +70,27 @@ impl Window {
     Ok(result)
   }
 
-  pub fn build(&self, builder: WebViewBuilder<'_>, events: Arc<Events>) -> Result<WebView> {
+  pub fn build(
+    &self,
+    builder: WebViewBuilder<'_>,
+    events: Arc<Events>,
+    on_message: impl Fn(String, &str) + 'static,
+  ) -> Result<WebView> {
     let view = builder.build_gtk(&self.window)?;
     let webkit = view.webview();
+    // WARNING: not the message handler of wry: it drops the messages of a page whose URL the `http` crate can't
+    // read, like a `data:` URL with `<` in it.
+    let manager = webkit
+      .user_content_manager()
+      .context("Browser has no content manager")?;
+    let page = webkit.clone();
+    manager.connect_script_message_received(Some("omapp"), move |_, message| {
+      if let Some(body) = message.js_value() {
+        let url = page.uri().unwrap_or_default();
+        on_message(url.into(), &javascriptcore::ValueExt::to_str(&body));
+      }
+    });
+    manager.register_script_message_handler("omapp");
     let failed = Rc::new(Cell::new(false));
     let failure = failed.clone();
     let failures = events.clone();

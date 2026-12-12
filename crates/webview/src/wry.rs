@@ -174,6 +174,27 @@ impl Browser {
     let ipc_events = events.clone();
     let ipc_token = token.clone();
     let popup_events = events.clone();
+    // A message of the page, with the URL of the page.
+    let on_message = move |url: String, body: &str| {
+      if body.len() > 4 * 1024 * 1024 {
+        ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":url, "mainFrame":null}));
+        return;
+      }
+      let Ok(data) = serde_json::from_str::<Value>(body) else {
+        return;
+      };
+      if data["type"] == "evaluation" {
+        ipc_events.evaluation(&ipc_token, &ipc_waiting, data);
+      } else if data["message"]["kind"] == "dom-ready" {
+        if data["mainFrame"] == true {
+          ipc_events.push(json!({"type":"dom-ready"}));
+        }
+      } else if data["message"].is_object() {
+        // The page controls the body. Use the page URL and leave the frame unknown.
+        ipc_events
+          .push(json!({"type":"message", "data":data["message"], "url":url, "mainFrame":null}));
+      }
+    };
     let mut context = session.context.borrow_mut();
     let mut builder = WebViewBuilder::new_with_web_context(&mut context);
     if let Some(agent) = options["userAgent"].as_str() {
@@ -185,25 +206,10 @@ impl Browser {
                 concat!(
                     "(",
                     include_str!("../js/bridge.js"),
-                    ")(data=>window.ipc.postMessage(JSON.stringify({message:data,mainFrame:window===window.top})))"
+                    ")(data=>(window.ipc??window.webkit.messageHandlers.omapp).postMessage(JSON.stringify({message:data,mainFrame:window===window.top})))"
                 ),
                 false,
             )
-            .with_ipc_handler(move |request| {
-                if request.body().len() > 4 * 1024 * 1024 {
-                    ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":request.uri().to_string(), "mainFrame":null}));
-                    return;
-                }
-                let Ok(data) = serde_json::from_str::<Value>(request.body()) else { return; };
-                if data["type"] == "evaluation" { ipc_events.evaluation(&ipc_token, &ipc_waiting, data); }
-                else if data["message"]["kind"] == "dom-ready" {
-                    if data["mainFrame"] == true { ipc_events.push(json!({"type":"dom-ready"})); }
-                }
-                else if data["message"].is_object() {
-                    // The page controls the body. Use the request URL and leave the frame unknown.
-                    ipc_events.push(json!({"type":"message", "data":data["message"], "url":request.uri().to_string(), "mainFrame":null}));
-                }
-            })
             .with_new_window_req_handler(move |url, _| {
                 popup_events.push(json!({"type":"window-open", "url":url}));
                 ::wry::NewWindowResponse::Deny
@@ -211,7 +217,14 @@ impl Browser {
     if options["javascript"] == false {
       builder = builder.with_javascript_disabled();
     }
-    let view = window.build(builder, events.clone())?;
+    #[cfg(target_os = "windows")]
+    let view = window.build(
+      builder
+        .with_ipc_handler(move |request| on_message(request.uri().to_string(), request.body())),
+      events.clone(),
+    )?;
+    #[cfg(target_os = "linux")]
+    let view = window.build(builder, events.clone(), on_message)?;
     drop(context);
     Ok(Self {
       view,
@@ -244,7 +257,7 @@ impl Browser {
           self.waiting.borrow_mut().insert(id),
           "Evaluation ID is already pending"
         );
-        let result = self.view.evaluate_script(&format!(r#"(()=>{{const send=result=>{{let text;try{{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},...result}});if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('Browser result exceeds 4 MiB')}}catch(error){{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},error:String(error.message||error)}})}}window.ipc.postMessage(text)}};Promise.resolve().then(()=>(0,eval)({script})).then(value=>send(value===undefined?{{}}:{{value}}),error=>send({{error:String(error)}}))}})()"#, id=arguments["id"], token=json!(self.token), script=arguments["script"]));
+        let result = self.view.evaluate_script(&format!(r#"(()=>{{const send=result=>{{let text;try{{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},...result}});if(new TextEncoder().encode(text).length>4*1024*1024)throw Error('Browser result exceeds 4 MiB')}}catch(error){{text=JSON.stringify({{type:'evaluation',id:{id},token:{token},error:String(error.message||error)}})}}(window.ipc??window.webkit.messageHandlers.omapp).postMessage(text)}};Promise.resolve().then(()=>(0,eval)({script})).then(value=>send(value===undefined?{{}}:{{value}}),error=>send({{error:String(error)}}))}})()"#, id=arguments["id"], token=json!(self.token), script=arguments["script"]));
         if result.is_err() {
           self.waiting.borrow_mut().remove(&id);
         }
