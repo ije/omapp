@@ -1444,7 +1444,7 @@ fn platform_methods_use_the_target_dispatch() {
             shell.clipboard.writeText('x'); shell.clipboard.clear();
             if (shell.clipboard.readText() !== '' || shell.clipboard.has('text/plain') || shell.clipboard.availableFormats().length || !shell.clipboard.readImage().isEmpty()) throw Error('Clipboard');
           }
-          if (('setBadgeCount' in app) !== !windows || shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion) throw Error('Startup calls');
+          if (('setBadgeCount' in app) !== !windows || windows && shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion) throw Error('Startup calls');
           if (!windows) {
             if (app.setBadgeCount(2) || app.getBadgeCount() !== 0 || app.badgeCount !== 0 || app.isEmojiPanelSupported()) throw Error('Badge');
             const ready = { isReady: () => true };

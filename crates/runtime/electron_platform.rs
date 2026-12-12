@@ -163,10 +163,10 @@ const OPERATIONS: &[Group] = operations! {
     "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, Ignore;
   }
   "safeStorage" {
-    "isEncryptionAvailable" => "safeStorage.available", Native, False, False;
-    "encryptString" => "safeStorage.encrypt", Native, Throw, Throw;
-    "decryptString" => "safeStorage.decrypt", Native, Throw, Throw;
-    "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Reject;
+    "isEncryptionAvailable" => "safeStorage.available", Native, False, Native;
+    "encryptString" => "safeStorage.encrypt", Native, Throw, Native;
+    "decryptString" => "safeStorage.decrypt", Native, Throw, Native;
+    "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Native;
   }
   "globalShortcut" {
     "register" => "shortcut.register", Native, False, False;

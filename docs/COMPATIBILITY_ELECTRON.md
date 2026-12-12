@@ -104,9 +104,9 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `powerMonitor` | `isOnBatteryPower`, `onBatteryPower` | Supported | Throws | Supported |
 | `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState` | Supported | Throws | Throws |
 | `powerSaveBlocker` | `start`, `stop` | Supported | No effect | Supported |
-| `safeStorage` | `isAsyncEncryptionAvailable`, `encryptStringAsync`, `decryptStringAsync` | Supported | Rejects promise | Rejects promise |
-| `safeStorage` | `isEncryptionAvailable` | Supported | Returns false | Returns false |
-| `safeStorage` | `encryptString`, `decryptString` | Supported | Throws | Throws |
+| `safeStorage` | `isAsyncEncryptionAvailable`, `encryptStringAsync`, `decryptStringAsync` | Supported | Rejects promise | Supported |
+| `safeStorage` | `isEncryptionAvailable` | Supported | Returns false | Supported |
+| `safeStorage` | `encryptString`, `decryptString` | Supported | Throws | Supported |
 | `screen` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Supported |
 | `screen` | `getAllDisplays`, `getPrimaryDisplay`, `getDisplayNearestPoint`, `getDisplayMatching` | Supported | One 1920×1080 display | Supported |
 | `screen` | `getCursorScreenPoint` | Supported | Returns (0, 0) | Supported |

@@ -1,6 +1,6 @@
 // The desktop services of Linux: the clipboard of the display, and portals and the file manager on the session bus.
 use super::dbus::{Bus, Value};
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
 use serde_json::{Value as Json, json};
 use std::path::Path;
@@ -640,6 +640,162 @@ fn mime(kind: &str) -> &str {
     .map_or(kind, |(_, mime)| mime)
 }
 
+// The key of `safeStorage`: 32 random bytes that the Secret Service (GNOME Keyring, KWallet) keeps for the app, as
+// Chromium does. The app is the name of the executable.
+fn secret_key() -> Result<[u8; 32]> {
+  static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+  let mut key = KEY.lock().unwrap_or_else(PoisonError::into_inner);
+  if let Some(key) = *key {
+    return Ok(key);
+  }
+  const NAME: &str = "org.freedesktop.secrets";
+  const ROOT: &str = "/org/freedesktop/secrets";
+  const DEFAULT: &str = "/org/freedesktop/secrets/aliases/default";
+  let mut bus = Bus::session()?;
+  bus.watch("type='signal',interface='org.freedesktop.Secret.Prompt',member='Completed'")?;
+  let service = "org.freedesktop.Secret.Service";
+  let opened = bus.call(
+    NAME,
+    ROOT,
+    service,
+    "OpenSession",
+    &[
+      Value::str("plain"),
+      Value::Variant(Box::new(Value::str(""))),
+    ],
+  )?;
+  let session = Value::Path(
+    opened
+      .get(1)
+      .and_then(Value::as_str)
+      .context("No secret session")?
+      .into(),
+  );
+  let paths =
+    |paths: Vec<String>| Value::Array("o".into(), paths.into_iter().map(Value::Path).collect());
+  let listed = |value: Option<&Value>| -> Vec<String> {
+    let items = value.map(Value::items).unwrap_or_default();
+    items
+      .iter()
+      .filter_map(Value::as_str)
+      .map(str::to_owned)
+      .collect()
+  };
+  // The keyring asks the user for its password when it is locked.
+  let unlock = |bus: &mut Bus, locked: Vec<String>| -> Result<()> {
+    let reply = bus.call(NAME, ROOT, service, "Unlock", &[paths(locked)])?;
+    let prompt = reply
+      .get(1)
+      .and_then(Value::as_str)
+      .unwrap_or("/")
+      .to_owned();
+    if prompt == "/" {
+      return Ok(());
+    }
+    bus.call(
+      NAME,
+      &prompt,
+      "org.freedesktop.Secret.Prompt",
+      "Prompt",
+      &[Value::str("")],
+    )?;
+    loop {
+      let signal = bus.signal()?;
+      if signal.path == prompt && signal.member == "Completed" {
+        ensure!(
+          signal.body.first() != Some(&Value::Bool(true)),
+          "The keyring stays locked"
+        );
+        return Ok(());
+      }
+    }
+  };
+  let app = std::env::current_exe()?;
+  let app = app.file_stem().unwrap_or_default().to_string_lossy();
+  let entry =
+    |name: &str, value: &str| Value::Entry(Box::new(Value::str(name)), Box::new(Value::str(value)));
+  let attributes = Value::Array(
+    "{ss}".into(),
+    vec![
+      entry("application", &app),
+      entry("use", "omapp safeStorage"),
+    ],
+  );
+  let found = bus.call(
+    NAME,
+    ROOT,
+    service,
+    "SearchItems",
+    std::slice::from_ref(&attributes),
+  )?;
+  let (mut items, locked) = (listed(found.first()), listed(found.get(1)));
+  if items.is_empty() && !locked.is_empty() {
+    unlock(&mut bus, locked.clone())?;
+    items = locked;
+  }
+  let made = match items.first() {
+    Some(item) => {
+      let secret = bus.call(
+        NAME,
+        item,
+        "org.freedesktop.Secret.Item",
+        "GetSecret",
+        &[session],
+      )?;
+      let bytes = secret.first().map(Value::items).unwrap_or_default();
+      let bytes = bytes.get(2).map(Value::items).unwrap_or_default();
+      let text: Vec<u8> = bytes
+        .iter()
+        .filter_map(|byte| match byte {
+          Value::Byte(byte) => Some(*byte),
+          _ => None,
+        })
+        .collect();
+      base64
+        .decode(text)?
+        .try_into()
+        .ok()
+        .context("Invalid key in the keyring")?
+    }
+    None => {
+      unlock(&mut bus, vec![DEFAULT.into()])?;
+      let mut made = [0; 32];
+      getrandom::fill(&mut made)?;
+      let text = base64.encode(made).into_bytes();
+      let secret = Value::Struct(vec![
+        session,
+        Value::Array("y".into(), Vec::new()),
+        Value::Array("y".into(), text.into_iter().map(Value::Byte).collect()),
+        Value::str("text/plain"),
+      ]);
+      let properties = Value::dict(vec![
+        (
+          "org.freedesktop.Secret.Item.Label",
+          Value::str(format!("{app} Safe Storage")),
+        ),
+        ("org.freedesktop.Secret.Item.Attributes", attributes),
+      ]);
+      let reply = bus.call(
+        NAME,
+        DEFAULT,
+        "org.freedesktop.Secret.Collection",
+        "CreateItem",
+        &[properties, secret, Value::Bool(true)],
+      )?;
+      ensure!(
+        reply
+          .first()
+          .and_then(Value::as_str)
+          .is_some_and(|item| item != "/"),
+        "The keyring did not keep the key"
+      );
+      made
+    }
+  };
+  *key = Some(made);
+  Ok(made)
+}
+
 /// The operations of `native_call` that Linux has, or `None`.
 pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
   use renderer::clipboard;
@@ -688,6 +844,41 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       send.send(note).ok().context("No notification server")?;
       std::io::Write::write_all(&mut &*wake, &[0])?;
       Json::Null
+    }
+    "safeStorage.available" => secret_key().is_ok().into(),
+    // The bytes are `OMAPP`, a 12 byte nonce, and the AES-256-GCM text with its tag.
+    "safeStorage.encrypt" => {
+      use ring::aead;
+      let key = aead::UnboundKey::new(&aead::AES_256_GCM, &secret_key()?);
+      let key = aead::LessSafeKey::new(key.ok().context("Invalid key")?);
+      let mut nonce = [0; 12];
+      getrandom::fill(&mut nonce)?;
+      let mut data = text().as_bytes().to_vec();
+      let nonce_of = aead::Nonce::assume_unique_for_key;
+      let sealed =
+        key.seal_in_place_append_tag(nonce_of(nonce), aead::Aad::from(b"OMAPP"), &mut data);
+      sealed.ok().context("Encryption failed")?;
+      base64.encode([b"OMAPP", &nonce[..], &data].concat()).into()
+    }
+    "safeStorage.decrypt" => {
+      use ring::aead;
+      let mut data = base64.decode(text())?;
+      ensure!(
+        data.len() >= 33 && data.starts_with(b"OMAPP"),
+        "Invalid encrypted data"
+      );
+      let key = aead::UnboundKey::new(&aead::AES_256_GCM, &secret_key()?);
+      let key = aead::LessSafeKey::new(key.ok().context("Invalid key")?);
+      let nonce = aead::Nonce::try_assume_unique_for_key(&data[5..17]);
+      let nonce = nonce.ok().context("Invalid encrypted data")?;
+      let plain = key
+        .open_in_place(nonce, aead::Aad::from(b"OMAPP"), &mut data[17..])
+        .ok()
+        .context("Encrypted data authentication failed")?;
+      String::from_utf8(plain.to_vec())
+        .ok()
+        .context("Decrypted data is not UTF-8")?
+        .into()
     }
     "shell.trash" => {
       trash(text())?;
