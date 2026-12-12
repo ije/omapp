@@ -116,7 +116,7 @@ impl Toplevel {
     };
     let colormap = own_colormap.unwrap_or(screen.default_colormap);
     let (visual, depth) = argb.unwrap_or((screen.root_visual, screen.root_depth));
-    let scale = client.scale;
+    let scale = client.scale.get();
     let mut pixels = options.bounds.to_device(scale);
     if pixels.size.width <= 0 || pixels.size.height <= 0 {
       pixels.size = size(800, 600);
@@ -411,8 +411,12 @@ impl Toplevel {
   }
 
   // A configure in device pixels.
+  pub fn bounds(&self) -> Rect {
+    self.shape.borrow().bounds
+  }
+
   pub fn configure(&self, x: i32, y: i32, width: i32, height: i32) {
-    let Some(scale) = self.client.upgrade().map(|client| client.scale) else {
+    let Some(scale) = self.client.upgrade().map(|client| client.scale.get()) else {
       return;
     };
     let extent = size(px(width as f32 / scale), px(height as f32 / scale));
@@ -481,7 +485,10 @@ fn tick(calls: Callbacks, round: Arc<AtomicU64>, number: u64, at: Instant, refre
 
 impl Native for Toplevel {
   fn scale(&self) -> f32 {
-    self.client.upgrade().map_or(1., |client| client.scale)
+    self
+      .client
+      .upgrade()
+      .map_or(1., |client| client.scale.get())
   }
 
   fn extent(&self) -> Size<Pixels> {
@@ -533,7 +540,8 @@ impl Native for Toplevel {
     let Some((im, link)) = &mut live.ime else {
       return;
     };
-    let corner = (caret.origin + point(caret.size.width, caret.size.height)).scale(client.scale);
+    let corner =
+      (caret.origin + point(caret.size.width, caret.size.height)).scale(client.scale.get());
     let spot = xim::Point {
       x: corner.x as i16,
       y: corner.y as i16,
@@ -596,7 +604,7 @@ impl Native for Toplevel {
         client.ask_manager(id, atoms.ActiveWindow, [1, x11rb::CURRENT_TIME, 0, 0, 0]);
       }
       Action::Resize(extent) => {
-        let pixels = extent.to_device(client.scale);
+        let pixels = extent.to_device(client.scale.get());
         let [width, height] = [pixels.width, pixels.height].map(|side| side.max(1) as u32);
         // A window that the user can't resize has its size as both limits, so they move first.
         if !self.limits.borrow().resizable {
@@ -611,7 +619,7 @@ impl Native for Toplevel {
         );
       }
       Action::Place(frame) => {
-        let pixels = frame.to_device(client.scale);
+        let pixels = frame.to_device(client.scale.get());
         let [width, height] =
           [pixels.size.width, pixels.size.height].map(|side| side.max(1) as u32);
         self.limits.borrow_mut().at = Some([pixels.origin.x, pixels.origin.y]);
@@ -679,7 +687,7 @@ impl Native for Toplevel {
       }
       Action::Limits(min, max) => {
         let device = |extent: Size<Pixels>| {
-          let pixels = extent.to_device(client.scale);
+          let pixels = extent.to_device(client.scale.get());
           [pixels.width.max(0), pixels.height.max(0)]
         };
         {

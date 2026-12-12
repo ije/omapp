@@ -8,7 +8,7 @@ use crate::{platform::Callbacks, point, px, size};
 use anyhow::{Context as _, Result, ensure};
 use rustc_hash::FxHashMap;
 use std::os::fd::{AsRawFd as _, RawFd};
-use std::{cell::RefCell, rc::Rc, rc::Weak, time::Duration};
+use std::{cell::Cell, cell::RefCell, rc::Rc, rc::Weak, time::Duration};
 use window::Toplevel;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -237,7 +237,8 @@ pub(super) struct Client {
   atoms: Atoms,
   screen: usize,
   root: xproto::Window,
-  scale: f32,
+  // One scale for all monitors, which follows `Xft.dpi`.
+  scale: Cell<f32>,
   // In points, the primary monitor first.
   monitors: RefCell<Vec<Screen>>,
   // The global keys: id, key code and held modifiers.
@@ -515,7 +516,7 @@ impl Client {
       atoms,
       screen,
       root,
-      scale,
+      scale: Cell::new(scale),
       monitors,
       shortcuts: RefCell::default(),
       startup: RefCell::new(
@@ -527,7 +528,8 @@ impl Client {
   }
 
   fn read_monitors(&self) {
-    *self.monitors.borrow_mut() = monitors_of(&self.xcb, self.screen, self.scale, &self.atoms);
+    *self.monitors.borrow_mut() =
+      monitors_of(&self.xcb, self.screen, self.scale.get(), &self.atoms);
     super::screen::changed();
   }
 
@@ -550,7 +552,7 @@ impl Client {
   }
 
   fn at(&self, x: xinput::Fp1616, y: xinput::Fp1616) -> Point<Pixels> {
-    let unit = 65536. * self.scale;
+    let unit = 65536. * self.scale.get();
     point(px(x as f32 / unit), px(y as f32 / unit))
   }
 
@@ -1036,6 +1038,30 @@ impl Client {
         super::send(self.window(leave.event)?.calls, Event::PointerLeave { at });
       }
       XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => self.read_monitors(),
+      // The desktop writes a new `Xft.dpi` here when the user changes the scale.
+      XEvent::PropertyNotify(change)
+        if change.window == self.root
+          && change.atom == u32::from(xproto::AtomEnum::RESOURCE_MANAGER) =>
+      {
+        let scale = scale_of(&self.xcb, self.root);
+        let old = self.scale.replace(scale);
+        if scale != old {
+          self.read_monitors();
+          let windows = self
+            .live
+            .borrow()
+            .windows
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+          for window in windows.iter().filter_map(Weak::upgrade) {
+            // A window keeps its pixels, so its size in points changes.
+            let pixels = window.bounds().to_device(old);
+            let (at, extent) = (pixels.origin, pixels.size);
+            window.configure(at.x, at.y, extent.width, extent.height);
+          }
+        }
+      }
       XEvent::PropertyNotify(change)
         if change.window == self.root
           && [self.atoms.WorkArea, self.atoms.CurrentDesktop].contains(&change.atom) =>
@@ -1119,7 +1145,7 @@ impl Client {
       let place = place.and_then(|cookie| cookie.reply().ok());
       let mut live = self.live.borrow_mut();
       if let Some(place) = place {
-        live.drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale;
+        live.drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale.get();
       }
       if live.drag.files && !live.drag.read {
         let (into, list) = (atoms.DropData, atoms.UriList);
@@ -1446,7 +1472,7 @@ impl Display for Client {
 
   fn pointer(&self) -> Option<Point<Pixels>> {
     let at = self.xcb.query_pointer(self.root).ok()?.reply().ok()?;
-    let [x, y] = [at.root_x, at.root_y].map(|side| px(f32::from(side) / self.scale));
+    let [x, y] = [at.root_x, at.root_y].map(|side| px(f32::from(side) / self.scale.get()));
     Some(point(x, y))
   }
 
