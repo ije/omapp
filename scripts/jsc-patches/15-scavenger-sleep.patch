@@ -1,0 +1,19 @@
+diff --git a/Source/bmalloc/libpas/src/libpas/pas_thread_local_cache.c b/Source/bmalloc/libpas/src/libpas/pas_thread_local_cache.c
+--- a/Source/bmalloc/libpas/src/libpas/pas_thread_local_cache.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_thread_local_cache.c
+@@ -709,6 +709,15 @@ void pas_thread_local_cache_stop_local_allocators_if_necessary(
+     if (!thread_local_cache->should_stop_some)
+         return;
+ 
++    /* omapp: a thread that the embedder did not know when the cache was made, like one that Rust started,
++       gets its handle here. Without it the scavenger can't stop the allocators of the thread when it is idle,
++       and polls for as long as the process runs. */
++    if (!thread_local_cache->embedder_thread_handle && pas_thread_suspender_instance) {
++        void* handle = pas_thread_suspender_instance->current_thread();
++        pas_store_store_fence();
++        thread_local_cache->embedder_thread_handle = handle;
++    }
++
+     data.thread_local_cache = thread_local_cache;
+     data.requesting_allocator = requesting_allocator;
+     data.heap_lock_hold_mode = heap_lock_hold_mode;
