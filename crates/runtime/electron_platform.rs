@@ -11,9 +11,6 @@ enum Behavior {
   Absent,
   Ignore,
   MenuCheck,
-  Opacity,
-  One,
-  ResizeOnly,
   EmptyImage,
   EmptySession,
   NoInstance,
@@ -23,6 +20,8 @@ enum Behavior {
   Cancel,
   Stderr,
   OneDisplay,
+  Zero,
+  Animations,
   Origin,
   Empty,
   NotAtLogin,
@@ -47,24 +46,26 @@ macro_rules! operations {
 
 const OPERATIONS: &[Group] = operations! {
   "BrowserWindow" {
-    "center hide setMinimumSize setResizable" => "", Native, Native, Ignore;
-    "unmaximize showInactive moveTop blur setMaximumSize setMovable setMinimizable setMaximizable setClosable setAlwaysOnTop" => "", Native, Native, Throw;
+    "center hide setMinimumSize setResizable unmaximize showInactive moveTop setMaximumSize setAlwaysOnTop" => "", Native, Native, Native;
+    "blur" => "", Native, Native, Ignore;
+    "setMovable setMinimizable setMaximizable setClosable" => "", Native, Native, Ignore;
     "setSkipTaskbar setIcon removeMenu" => "", Ignore, Ignore, Ignore;
     "setMenu" => "", MenuCheck, MenuCheck, MenuCheck;
     "setEnabled setFullScreenable setHiddenInMissionControl" => "", Native, Ignore, Ignore;
     "setBackgroundMaterial setShape setTouchBar previewFile closeFilePreview addTabbedWindow selectNextTab selectPreviousTab showAllTabs mergeAllWindows moveTabToNewWindow toggleTabBar blurWebView showDefinitionForSelection" => "", Ignore, Ignore, Ignore;
     "setThumbarButtons isTabletMode" => "", False, False, False;
-    "setHasShadow setIgnoreMouseEvents setFocusable setAspectRatio" => "", Native, Throw, Throw;
+    "setHasShadow" => "", Native, Throw, Ignore;
+    "setIgnoreMouseEvents setAspectRatio setFocusable" => "", Native, Throw, Native;
     "flashFrame" => "", Native, Ignore, Ignore;
     "setProgressBar" => "app.progress", Native, Ignore, Ignore;
-    "setVisibleOnAllWorkspaces" => "", Native, Ignore, Throw;
+    "setVisibleOnAllWorkspaces" => "", Native, Ignore, Native;
     "isVisibleOnAllWorkspaces" => "", Native, False, Native;
     "setVibrancy" => "", Native, Ignore, Ignore;
-    "setOpacity" => "", Native, Throw, Opacity;
-    "getOpacity" => "", Native, Native, One;
+    "setOpacity" => "", Native, Throw, Native;
+    "getOpacity" => "", Native, Native, Native;
     "setContentProtection" => "", Native, Native, Ignore;
     "isContentProtected" => "", Native, Native, False;
-    "setBounds setContentBounds setPosition" => "", Native, Native, ResizeOnly;
+    "setBounds setContentBounds setPosition" => "", Native, Native, Native;
   }
   "app" {
     "requestSingleInstanceLock" => "app.singleInstance", Native, Native, Native;
@@ -74,11 +75,13 @@ const OPERATIONS: &[Group] = operations! {
     "showAboutPanel setAboutPanelOptions" => "app.about", Native, Ignore, Ignore;
     "getLoginItemSettings" => "app.loginItem", Native, NotAtLogin, NotAtLogin;
     "setLoginItemSettings" => "app.loginItem", Native, Ignore, Ignore;
-    "dock getBadgeCount badgeCount isEmojiPanelSupported" => "", Native, Absent, Absent;
+    "dock" => "", Native, Absent, Absent;
+    "getBadgeCount badgeCount" => "", Native, Absent, Zero;
+    "isEmojiPanelSupported" => "", Native, Absent, False;
     "hide show" => "app.hidden", Native, Absent, Absent;
     "isHidden isActive" => "app.state", Native, Absent, Absent;
     "setActivationPolicy" => "app.activationPolicy", Native, Absent, Absent;
-    "setBadgeCount" => "app.badge", Native, Absent, Absent;
+    "setBadgeCount" => "app.badge", Native, Absent, False;
     "showEmojiPanel" => "app.emojiPanel", Native, Absent, Absent;
     "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Absent, Absent;
     "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, HostLocale, HostLocale;
@@ -117,7 +120,7 @@ const OPERATIONS: &[Group] = operations! {
     "openExternal" => "shell.openExternal", Native, Ignore, Native;
     "openPath" => "shell.openPath", Native, Reject, Native;
     "showItemInFolder" => "shell.showItemInFolder", Native, Throw, Native;
-    "trashItem" => "shell.trash", Native, Reject, Reject;
+    "trashItem" => "shell.trash", Native, Reject, Native;
     "beep" => "shell.beep", Native, Ignore, Ignore;
   }
   "dialog" {
@@ -129,9 +132,9 @@ const OPERATIONS: &[Group] = operations! {
     "showErrorBox" => "dialog.message", Native, Stderr, Stderr;
   }
   "Notification" {
-    "isSupported" => "", Native, False, False;
-    "show" => "notification.show", Native, FailedEvent, FailedEvent;
-    "close" => "notification.close", Native, Guarded, Guarded;
+    "isSupported" => "", Native, False, Native;
+    "show" => "notification.show", Native, FailedEvent, Native;
+    "close" => "notification.close", Native, Guarded, Native;
   }
   "nativeTheme" {
     "themeSource" => "theme.set", Native, Native, Native;
@@ -143,24 +146,24 @@ const OPERATIONS: &[Group] = operations! {
     "sendActionToFirstResponder" => "menu.action", Native, Ignore, Ignore;
   }
   "Tray" {
-    "constructor" => "tray.create", Native, Throw, Throw;
-    "destroy" => "tray.destroy", Native, NoInstance, NoInstance;
-    "setImage" => "tray.image", Native, NoInstance, NoInstance;
-    "setPressedImage" => "tray.pressedImage", Native, NoInstance, NoInstance;
-    "setToolTip" => "tray.toolTip", Native, NoInstance, NoInstance;
-    "setTitle" => "tray.title", Native, NoInstance, NoInstance;
-    "getTitle" => "tray.getTitle", Native, NoInstance, NoInstance;
-    "getGUID" => "tray.guid", Native, NoInstance, NoInstance;
-    "getBounds" => "tray.bounds", Native, NoInstance, NoInstance;
-    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, NoInstance, NoInstance;
-    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, NoInstance, NoInstance;
-    "setContextMenu" => "tray.menu", Native, NoInstance, NoInstance;
-    "popUpContextMenu" => "tray.popup", Native, NoInstance, NoInstance;
-    "closeContextMenu" => "tray.close", Native, NoInstance, NoInstance;
-    "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, NoInstance;
+    "constructor" => "tray.create", Native, Throw, Ignore;
+    "destroy" => "tray.destroy", Native, NoInstance, Ignore;
+    "setImage" => "tray.image", Native, NoInstance, Ignore;
+    "setPressedImage" => "tray.pressedImage", Native, NoInstance, Ignore;
+    "setToolTip" => "tray.toolTip", Native, NoInstance, Ignore;
+    "setTitle" => "tray.title", Native, NoInstance, Ignore;
+    "getTitle" => "tray.getTitle", Native, NoInstance, Ignore;
+    "getGUID" => "tray.guid", Native, NoInstance, Ignore;
+    "getBounds" => "tray.bounds", Native, NoInstance, Ignore;
+    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, NoInstance, Ignore;
+    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, NoInstance, Ignore;
+    "setContextMenu" => "tray.menu", Native, NoInstance, Ignore;
+    "popUpContextMenu" => "tray.popup", Native, NoInstance, Ignore;
+    "closeContextMenu" => "tray.close", Native, NoInstance, Ignore;
+    "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, Ignore;
   }
   "safeStorage" {
-    "isEncryptionAvailable" => "safeStorage.available", Native, Throw, Throw;
+    "isEncryptionAvailable" => "safeStorage.available", Native, False, False;
     "encryptString" => "safeStorage.encrypt", Native, Throw, Throw;
     "decryptString" => "safeStorage.decrypt", Native, Throw, Throw;
     "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Reject;
@@ -193,7 +196,7 @@ const OPERATIONS: &[Group] = operations! {
     "removeUserDefault" => "prefs.removeDefault", Native, Throw, Throw;
     "registerDefaults" => "prefs.registerDefaults", Native, Throw, Throw;
     "isSwipeTrackingFromScrollEventsEnabled" => "prefs.swipe", Native, Throw, Throw;
-    "getAnimationSettings" => "prefs.animation", Native, Throw, Throw;
+    "getAnimationSettings" => "prefs.animation", Native, Animations, Animations;
     "subscribeNotification subscribeLocalNotification subscribeWorkspaceNotification" => "prefs.subscribe", Native, Throw, Throw;
     "postNotification postLocalNotification postWorkspaceNotification" => "prefs.post", Native, Throw, Throw;
   }
@@ -270,8 +273,6 @@ impl Platform {
               continue;
             }
             Ignore => "() { state(this); }",
-            Opacity => "(value) { state(this); num(value, 'opacity'); }",
-            One => "() { state(this); return 1; }",
             False => "() { state(this); return false; }",
             _ => continue,
           };
@@ -322,6 +323,8 @@ impl Platform {
           .unwrap_or_else(|| panic!("Unknown Electron member {public}"));
         match kind {
           "Available" => output.push_str(if *behavior == Native { "true" } else { "false" }),
+          "Present" => output.push_str(if *behavior == Absent { "false" } else { "true" }),
+          "Silent" => output.push_str(if *behavior == Ignore { "true" } else { "false" }),
           "Operation" if !wire.is_empty() => write!(output, "'{wire}'").unwrap(),
           _ => panic!("Invalid Electron platform expression {kind} for {public}"),
         }
@@ -371,9 +374,6 @@ mod tests {
         Absent => "Absent",
         Ignore => "No effect",
         MenuCheck => "Validates menu only",
-        Opacity => "Validates opacity only",
-        One => "Returns 1",
-        ResizeOnly => "Same position only",
         EmptyImage => "Empty image",
         EmptySession => "Empty until first view¹",
         NoInstance => "No tray instance",
@@ -383,6 +383,8 @@ mod tests {
         Cancel => "Answers as canceled",
         Stderr => "Prints to stderr",
         OneDisplay => "One 1920×1080 display",
+        Zero => "Returns 0",
+        Animations => "Animations on",
         Origin => "Returns (0, 0)",
         Empty => "Returns empty",
         NotAtLogin => "Returns `openAtLogin: false`",

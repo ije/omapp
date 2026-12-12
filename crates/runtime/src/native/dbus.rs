@@ -422,6 +422,15 @@ impl Bus {
     }
   }
 
+  pub(crate) fn fd(&self) -> std::os::fd::RawFd {
+    std::os::fd::AsRawFd::as_raw_fd(&self.stream)
+  }
+
+  /// A signal that came while a call waited for its reply.
+  pub(crate) fn queued(&mut self) -> Option<Message> {
+    (!self.signals.is_empty()).then(|| self.signals.remove(0))
+  }
+
   /// Waits for the next signal of a match rule that `AddMatch` added.
   pub(crate) fn signal(&mut self) -> Result<Message> {
     if !self.signals.is_empty() {

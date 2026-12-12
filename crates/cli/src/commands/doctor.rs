@@ -102,6 +102,40 @@ pub fn run() -> Result<i32> {
   }
 
   if os == "linux" {
+    // The loader of the system names the first library that the runtime links to and the system lacks.
+    let started = std::process::Command::new(&runtime)
+      .args(["--check", "/omapp-doctor"])
+      .output();
+    if let Ok(output) = started {
+      let error = String::from_utf8_lossy(&output.stderr);
+      let line = error.lines().find(|line| line.contains("shared libraries"));
+      match line {
+        Some(line) => report(Some(false), "runtime start", line.to_owned()),
+        None => report(
+          Some(true),
+          "runtime start",
+          "all linked libraries load".into(),
+        ),
+      }
+    }
+    let display = ["WAYLAND_DISPLAY", "DISPLAY"]
+      .into_iter()
+      .find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    match display {
+      Some(name) => report(Some(true), "display", name.into()),
+      None => report(
+        None,
+        "display",
+        "no WAYLAND_DISPLAY and no DISPLAY, apps need one to start".into(),
+      ),
+    }
+    if crate::supports_aot(host) {
+      let found = std::process::Command::new("cc").arg("--version").output();
+      match found.is_ok_and(|output| output.status.success()) {
+        true => report(Some(true), "cc", "for omapp build --aot".into()),
+        false => report(None, "cc", "missing, needed for omapp build --aot".into()),
+      }
+    }
     for (name, user, required) in [
       ("libxkbcommon.so.0", "keyboard input", true),
       ("libvulkan.so.1", "the GPU with Vulkan", false),

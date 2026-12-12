@@ -97,7 +97,7 @@ fn main() {
     }
   })();
   match result {
-    Ok(code) => std::process::exit(code),
+    Ok(code) => omapp_runtime::desktop::exit(code),
     Err(error) => {
       eprintln!("omapp: {error:#}");
       std::process::exit(1);

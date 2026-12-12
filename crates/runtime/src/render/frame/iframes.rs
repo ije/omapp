@@ -35,6 +35,9 @@ pub(super) fn sync(
     let frame = match frames.entry(node) {
       std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
       std::collections::hash_map::Entry::Vacant(entry) => {
+        if cx.view.failed_frames.borrow().get(&node) == Some(&revision) {
+          continue;
+        }
         match crate::webview::Browser::new(
           window,
           window.scale_factor() as f64,
@@ -48,7 +51,11 @@ pub(super) fn sync(
             shown: true,
           }),
           Err(error) => {
-            eprintln!("omapp: iframe: {error}");
+            // The same error for each iframe of a page is noise.
+            if cx.view.failed_frames.borrow().is_empty() {
+              eprintln!("omapp: iframe: {error}");
+            }
+            cx.view.failed_frames.borrow_mut().insert(node, revision);
             continue;
           }
         }

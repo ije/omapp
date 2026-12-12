@@ -1100,6 +1100,37 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       #[cfg(windows)]
       return Ok(json!(unsafe { win::GetTickCount64() } / 1000));
     }
+    // For each CPU: the user, nice, system, idle and irq times in ms, and the speed in MHz.
+    "os.cpus" => {
+      #[cfg(target_os = "linux")]
+      {
+        let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let ticks = 1000 / unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        let cpus = stat.lines().filter_map(|line| {
+          let (name, times) = line.split_once(' ')?;
+          let index = name.strip_prefix("cpu")?.parse::<u32>().ok()?;
+          let mut times = times
+            .split(' ')
+            .map(|time| time.parse().unwrap_or(0) * ticks);
+          let [user, nice, system, idle, _, irq] =
+            std::array::from_fn(|_| times.next().unwrap_or(0));
+          let speed = format!("/sys/devices/system/cpu/cpu{index}/cpufreq/scaling_cur_freq");
+          let speed = std::fs::read_to_string(speed).ok();
+          let speed = speed.and_then(|speed| speed.trim().parse::<u64>().ok());
+          Some(json!([
+            user,
+            nice,
+            system,
+            idle,
+            irq,
+            speed.unwrap_or(0) / 1000
+          ]))
+        });
+        Ok(cpus.collect())
+      }
+      #[cfg(not(target_os = "linux"))]
+      Ok(json!([]))
+    }
     "os.loadavg" => {
       #[cfg(windows)]
       return Ok(json!([0, 0, 0]));
@@ -1261,7 +1292,7 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           return Ok(json!({"user":user,"system":system}));
         }
         Ok(
-          json!({"userCPUTime":user,"systemCPUTime":system,"maxRSS":usage.ru_maxrss / 1024,"sharedMemorySize":usage.ru_ixrss,"unsharedDataSize":usage.ru_idrss,"unsharedStackSize":usage.ru_isrss,"minorPageFault":usage.ru_minflt,"majorPageFault":usage.ru_majflt,"swappedOut":usage.ru_nswap,"fsRead":usage.ru_inblock,"fsWrite":usage.ru_oublock,"ipcSent":usage.ru_msgsnd,"ipcReceived":usage.ru_msgrcv,"signalsCount":usage.ru_nsignals,"voluntaryContextSwitches":usage.ru_nvcsw,"involuntaryContextSwitches":usage.ru_nivcsw}),
+          json!({"userCPUTime":user,"systemCPUTime":system,"maxRSS":usage.ru_maxrss / if cfg!(target_os = "macos") { 1024 } else { 1 },"sharedMemorySize":usage.ru_ixrss,"unsharedDataSize":usage.ru_idrss,"unsharedStackSize":usage.ru_isrss,"minorPageFault":usage.ru_minflt,"majorPageFault":usage.ru_majflt,"swappedOut":usage.ru_nswap,"fsRead":usage.ru_inblock,"fsWrite":usage.ru_oublock,"ipcSent":usage.ru_msgsnd,"ipcReceived":usage.ru_msgrcv,"signalsCount":usage.ru_nsignals,"voluntaryContextSwitches":usage.ru_nvcsw,"involuntaryContextSwitches":usage.ru_nivcsw}),
         )
       }
       #[cfg(windows)]

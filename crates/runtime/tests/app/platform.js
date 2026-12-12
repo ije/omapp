@@ -10,7 +10,7 @@
   __omappEvent('ready');
   const win = new BrowserWindow({ show: false });
   check(('dock' in app) === (os === 'darwin'), 'app.dock');
-  check(Notification.isSupported() === (os === 'darwin'), 'Notification.isSupported');
+  check(Notification.isSupported() === (os !== 'win32'), 'Notification.isSupported');
   // Only a native message box checks its options. The other platforms answer as canceled.
   if (os === 'darwin') throws(() => dialog.showMessageBoxSync({ title: 42 }), 'Expected text option: title');
   check(('isInApplicationsFolder' in app) === (os === 'darwin') && ('setSecureKeyboardEntryEnabled' in app) === (os === 'darwin'), 'macOS app methods');
@@ -31,11 +31,13 @@
   check(promise instanceof Promise && (await promise).response === 2, 'Canceled async message box');
   win.setProgressBar(0.5);
   win.flashFrame(true);
-  const notification = new Notification({ title: 'test' });
-  let failed = false;
-  const failure = new Promise(resolve => notification.once('failed', (_, error) => { failed = true; resolve(error); }));
-  notification.show();
-  check(!failed && await failure === message('Notification.show'), 'Notification failure event');
+  if (os === 'win32') {
+    const notification = new Notification({ title: 'test' });
+    let failed = false;
+    const failure = new Promise(resolve => notification.once('failed', (_, error) => { failed = true; resolve(error); }));
+    notification.show();
+    check(!failed && await failure === message('Notification.show'), 'Notification failure event');
+  }
   let conversions = 0;
   check((await app.getFileIcon({ toString() { ++conversions; return 'missing'; } })).isEmpty() && conversions === 1, 'File icon fallback');
   if (os === 'win32') {
@@ -49,15 +51,12 @@
     check(__omapp.clipboard.readRTF() === '', 'Empty clipboard');
   } else {
     win.setOpacity(0.5);
-    check(win.getOpacity() === 1, 'Linux opacity');
+    check(win.getOpacity() === 0.5, 'Linux opacity');
     const bounds = win.getBounds();
-    win.setBounds({ ...bounds, width: bounds.width + 8 });
-    const resized = win.getBounds();
-    check(resized.width === bounds.width + 8, 'Resize at the same position');
-    throws(() => win.setBounds({ x: resized.x + 10 }), message('BrowserWindow.setBounds'));
-    throws(() => win.setPosition(resized.x + 10, resized.y), message('BrowserWindow.setPosition'));
-    const content = win.getContentBounds();
-    throws(() => win.setContentBounds({ y: content.y + 10 }), message('BrowserWindow.setContentBounds'));
-    check(JSON.stringify(win.getBounds()) === JSON.stringify(resized), 'Failed move changed bounds');
+    win.setBounds({ x: bounds.x + 10, width: bounds.width + 8 });
+    const moved = win.getBounds();
+    check(moved.width === bounds.width + 8 && moved.x === bounds.x + 10, 'Move and resize');
+    win.setFocusable(false); win.setMovable(false); win.setAlwaysOnTop(true); win.blur(); win.hide();
+    check(!win.isVisible() && win.isAlwaysOnTop(), 'Window state');
   }
 })().then(() => globalThis.platformResult = 'ok', error => globalThis.platformResult = String(error) + '\n' + error.stack);

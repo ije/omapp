@@ -5,7 +5,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
 use serde_json::{Value as Json, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::sync::{Condvar, Mutex, Once, OnceLock, PoisonError};
+use std::sync::{Condvar, Mutex, Once, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -82,27 +82,26 @@ fn watch_theme() -> Result<()> {
   bus.watch("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'")?;
   let mut read = |key: &str| {
     let args = [Value::str("org.freedesktop.appearance"), Value::str(key)];
-    let value = bus.call(
-      PORTAL,
-      DESKTOP,
-      "org.freedesktop.portal.Settings",
-      "ReadOne",
-      &args,
-    );
-    value
-      .ok()
-      .and_then(|value| value.first()?.as_u32())
-      .unwrap_or(0)
+    // Old portals have only `Read`, which wraps the value in one more variant.
+    let value = ["ReadOne", "Read"].into_iter().find_map(|method| {
+      let settings = "org.freedesktop.portal.Settings";
+      bus.call(PORTAL, DESKTOP, settings, method, &args).ok()
+    });
+    value.and_then(|value| value.first()?.as_u32()).unwrap_or(0)
   };
-  // `color-scheme` is 1 for dark, `contrast` is 1 for high.
+  // `color-scheme` is 1 for dark, `contrast` is 1 for high, `reduced-motion` is 1 for less motion.
   let (mut scheme, mut contrast) = (read("color-scheme"), read("contrast"));
+  let mut motion = read("reduced-motion");
   loop {
-    set_system(u32::from(scheme == 1) | u32::from(contrast == 1) << 1);
+    let state =
+      u32::from(scheme == 1) | u32::from(contrast == 1) << 1 | u32::from(motion == 1) << 5;
+    set_system(state);
     let signal = bus.signal()?;
     let value = signal.body.get(2).and_then(Value::as_u32).unwrap_or(0);
     match signal.body.get(1).and_then(Value::as_str) {
       Some("color-scheme") => scheme = value,
       Some("contrast") => contrast = value,
+      Some("reduced-motion") => motion = value,
       _ => {}
     }
   }
@@ -126,6 +125,223 @@ fn xdg_open(target: &str) -> bool {
       std::thread::spawn(move || child.wait());
       true
     })
+}
+
+// The freedesktop trash: the file moves into `files`, and a `.trashinfo` file keeps its old path and the time.
+fn trash(path: &str) -> Result<()> {
+  use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+  let path = std::path::absolute(path)?;
+  let device = std::fs::symlink_metadata(&path)?.dev();
+  let data = std::env::var_os("XDG_DATA_HOME")
+    .filter(|folder| Path::new(folder).is_absolute())
+    .map(std::path::PathBuf::from)
+    .or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".local/share")))
+    .context("No home folder")?;
+  let mut private = std::fs::DirBuilder::new();
+  private.recursive(true).mode(0o700);
+  let home = data.join("Trash");
+  private.create(&home)?;
+  // A file of another disk goes to the trash of that disk, since a move between disks is a copy.
+  let (bin, kept) = if std::fs::metadata(&home)?.dev() == device {
+    (home, path.clone())
+  } else {
+    let mut top = path.parent().context("Expected a file path")?;
+    while let Some(parent) = top
+      .parent()
+      .filter(|parent| std::fs::metadata(parent).is_ok_and(|parent| parent.dev() == device))
+    {
+      top = parent;
+    }
+    let bin = top.join(format!(".Trash-{}", unsafe { libc::getuid() }));
+    (bin, path.strip_prefix(top)?.to_owned())
+  };
+  let (files, info) = (bin.join("files"), bin.join("info"));
+  private.create(&files)?;
+  private.create(&info)?;
+  let name = path.file_name().context("Expected a file path")?;
+  let mut stamp = [0u8; 20];
+  // SAFETY: `strftime` writes at most the size of the buffer, and the time values are local.
+  let length = unsafe {
+    let now = libc::time(std::ptr::null_mut());
+    let mut local = std::mem::zeroed();
+    libc::localtime_r(&now, &mut local);
+    let format = c"%Y-%m-%dT%H:%M:%S";
+    libc::strftime(
+      stamp.as_mut_ptr().cast(),
+      stamp.len(),
+      format.as_ptr(),
+      &local,
+    )
+  };
+  const SET: percent_encoding::AsciiSet = percent_encoding::NON_ALPHANUMERIC
+    .remove(b'/')
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+  let record = format!(
+    "[Trash Info]\nPath={}\nDeletionDate={}\n",
+    percent_encoding::percent_encode(kept.as_os_str().as_encoded_bytes(), &SET),
+    String::from_utf8_lossy(&stamp[..length])
+  );
+  // The info file takes the name first, so two deletes of one name can't share it.
+  for count in 0.. {
+    let mut unique = name.to_owned();
+    if count > 0 {
+      unique.push(format!(".{count}"));
+    }
+    let mut note = unique.clone();
+    note.push(".trashinfo");
+    let note = info.join(note);
+    let made = std::fs::File::create_new(&note);
+    match made {
+      Ok(mut file) => {
+        let moved = std::io::Write::write_all(&mut file, record.as_bytes())
+          .and_then(|()| std::fs::rename(&path, files.join(unique)));
+        return moved
+          .inspect_err(|_| drop(std::fs::remove_file(&note)))
+          .map_err(Into::into);
+      }
+      Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+      Err(error) => return Err(error.into()),
+    }
+  }
+  unreachable!()
+}
+
+enum Note {
+  Show(Json),
+  Close(String),
+}
+
+// The notification server sends the signals of a notification to the connection that made it, so one thread
+// keeps one connection for the calls and the signals. A byte on the pipe wakes it for a command.
+fn notes() -> Option<&'static (mpsc::Sender<Note>, std::io::PipeWriter)> {
+  static NOTES: OnceLock<Option<(mpsc::Sender<Note>, std::io::PipeWriter)>> = OnceLock::new();
+  let started = NOTES.get_or_init(|| {
+    let (send, commands) = mpsc::channel();
+    let (wake, writer) = std::io::pipe().ok()?;
+    let thread = std::thread::Builder::new()
+      .name("omapp-notify".into())
+      .stack_size(128 << 10);
+    let run = move || {
+      if let Err(error) = notify(&commands, wake) {
+        eprintln!("omapp: notifications: {error:#}");
+      }
+      // Without a bus the notifications that wait fail, and later ones fail at `show`.
+      for note in commands.try_iter() {
+        if let Note::Show(options) = note {
+          emit(json!({"type": "notification", "id": options["id"], "event": "failed", "error": "No notification server"}));
+        }
+      }
+    };
+    thread.spawn(run).ok()?;
+    Some((send, writer))
+  });
+  started.as_ref()
+}
+
+fn notify(commands: &mpsc::Receiver<Note>, mut wake: std::io::PipeReader) -> Result<()> {
+  const NAME: &str = "org.freedesktop.Notifications";
+  const PATH: &str = "/org/freedesktop/Notifications";
+  let mut bus = Bus::session()?;
+  bus.watch("type='signal',interface='org.freedesktop.Notifications'")?;
+  // The server number and the Electron id of each shown notification.
+  let mut shown: Vec<(u32, String)> = Vec::new();
+  let app = std::env::current_exe().ok();
+  let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
+  let app = app.unwrap_or_default();
+  loop {
+    let mut ready = [bus.fd(), std::os::fd::AsRawFd::as_raw_fd(&wake)].map(|fd| libc::pollfd {
+      fd,
+      events: libc::POLLIN,
+      revents: 0,
+    });
+    // SAFETY: the array lives for the call and has two entries.
+    if unsafe { libc::poll(ready.as_mut_ptr(), 2, -1) } < 0 {
+      continue;
+    }
+    let mut signals = Vec::new();
+    if ready[0].revents != 0 {
+      signals.push(bus.signal()?);
+    }
+    if ready[1].revents != 0 {
+      std::io::Read::read(&mut wake, &mut [0; 64])?;
+      for note in commands.try_iter() {
+        match note {
+          Note::Show(options) => {
+            let text = |key: &str| Value::str(options[key].as_str().unwrap_or_default());
+            let id = options["id"].as_str().unwrap_or_default().to_owned();
+            let mut hints = Vec::new();
+            if options["silent"] == true {
+              hints.push(("suppress-sound", Value::Bool(true)));
+            }
+            let urgency = ["low", "normal", "critical"]
+              .iter()
+              .position(|name| options["urgency"] == *name);
+            if let Some(urgency) = urgency {
+              hints.push(("urgency", Value::Byte(urgency as u8)));
+            }
+            let icon = options["icon"]
+              .as_str()
+              .filter(|icon| !icon.starts_with("data:"));
+            let args = [
+              Value::str(&app),
+              Value::U32(0),
+              Value::str(icon.unwrap_or_default()),
+              text("title"),
+              text("body"),
+              // The `default` action is the click on the notification.
+              Value::Array("s".into(), vec![Value::str("default"), Value::str("")]),
+              Value::dict(hints),
+              Value::I32(if options["timeoutType"] == "never" {
+                0
+              } else {
+                -1
+              }),
+            ];
+            let number = bus.call(NAME, PATH, NAME, "Notify", &args);
+            let number = number.map(|reply| reply.first().and_then(Value::as_u32));
+            let event = match number {
+              Ok(Some(number)) => {
+                shown.push((number, id.clone()));
+                json!({"type": "notification", "id": id, "event": "show"})
+              }
+              Ok(None) => {
+                json!({"type": "notification", "id": id, "event": "failed", "error": "No notification id"})
+              }
+              Err(error) => {
+                json!({"type": "notification", "id": id, "event": "failed", "error": error.to_string()})
+              }
+            };
+            emit(event);
+          }
+          Note::Close(id) => {
+            if let Some(index) = shown.iter().position(|(_, kept)| *kept == id) {
+              let (number, _) = shown.swap_remove(index);
+              let _ = bus.call(NAME, PATH, NAME, "CloseNotification", &[Value::U32(number)]);
+            }
+          }
+        }
+      }
+    }
+    signals.extend(std::iter::from_fn(|| bus.queued()));
+    for signal in signals {
+      let number = signal.body.first().and_then(Value::as_u32);
+      let Some(index) = shown.iter().position(|(kept, _)| Some(*kept) == number) else {
+        continue;
+      };
+      let event = match &*signal.member {
+        "ActionInvoked" => "click",
+        "NotificationClosed" => "close",
+        _ => continue,
+      };
+      emit(json!({"type": "notification", "id": shown[index].1, "event": event}));
+      if event == "close" {
+        shown.swap_remove(index);
+      }
+    }
+  }
 }
 
 // The portal opens only web and mail links for apps outside a sandbox, and desktops without it still have xdg-open.
@@ -326,6 +542,20 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       Json::Null
     }
     "shell.openExternal" => open_uri(text()).into(),
+    "notification.show" | "notification.close" => {
+      let note = match operation {
+        "notification.show" => Note::Show(args.clone()),
+        _ => Note::Close(text().to_owned()),
+      };
+      let (send, wake) = notes().context("No notification server")?;
+      send.send(note).ok().context("No notification server")?;
+      std::io::Write::write_all(&mut &*wake, &[0])?;
+      Json::Null
+    }
+    "shell.trash" => {
+      trash(text())?;
+      Json::Null
+    }
     "shell.openPath" => (Path::new(text()).exists() && xdg_open(text())).into(),
     "shell.showItemInFolder" => {
       let uri = file_uri(text())?;
@@ -377,6 +607,41 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn trash_keeps_the_file_and_its_old_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a b.txt");
+    for _ in 0..2 {
+      std::fs::write(&file, "x").unwrap();
+      super::trash(file.to_str().unwrap()).unwrap();
+      assert!(!file.exists());
+    }
+    // The trash is the one of the home folder or of the disk of the file.
+    let uid = unsafe { libc::getuid() };
+    let mut top = dir.path();
+    let bins = std::iter::from_fn(|| {
+      top = top.parent()?;
+      Some(top.join(format!(".Trash-{uid}")))
+    });
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let data = std::env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), Into::into);
+    let found = bins.chain([data.join("Trash")]).any(|bin| {
+      let mut found = true;
+      for name in ["a b.txt", "a b.txt.1"] {
+        let info = bin.join("info").join(format!("{name}.trashinfo"));
+        let Ok(text) = std::fs::read_to_string(&info) else {
+          return false;
+        };
+        found &=
+          text.starts_with("[Trash Info]\nPath=") && text.contains("a%20b.txt\nDeletionDate=");
+        found &= std::fs::remove_file(bin.join("files").join(name)).is_ok();
+        std::fs::remove_file(info).unwrap();
+      }
+      found
+    });
+    assert!(found);
+  }
+
   #[test]
   fn paths_become_file_uris() {
     assert_eq!(

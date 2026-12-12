@@ -774,7 +774,7 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
     mcp,
   )?;
   if code != 0 {
-    std::process::exit(code)
+    super::exit(code)
   }
   Ok(())
 }

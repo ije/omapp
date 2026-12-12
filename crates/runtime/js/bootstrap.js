@@ -1113,7 +1113,6 @@
     const windowState = state(win), { bounds, content: inner } = windowState, base = content ? inner : bounds, target = { ...base };
     for (const key of ['x', 'y', 'width', 'height']) if (next?.[key] !== undefined) target[key] = int(next[key], key);
     const moved = target.x !== base.x || target.y !== base.y;
-    if (!__platformAvailable('BrowserWindow.setBounds') && moved) throw Error('BrowserWindow.' + method + __platformErrorSuffix);
     const [dx, dy, dw, dh] = [inner.x - bounds.x, inner.y - bounds.y, bounds.width - inner.width, bounds.height - inner.height];
     if (content) Object.assign(target, { x: target.x - dx, y: target.y - dy, width: target.width + dw, height: target.height + dh });
     target.width = Math.min(Math.max(target.width, windowState.min[0], 1), windowState.max[0] || 16384);
@@ -1266,7 +1265,7 @@
     setIgnoreMouseEvents(ignore, { forward = false } = {}) { state(this); call('window', 'ignoreMouse', this.id, !!ignore, !!forward); }
     setVisibleOnAllWorkspaces(visible, { visibleOnFullScreen = false, skipTransformProcessType = false } = {}) {
       const windowState = state(this);
-      if (!skipTransformProcessType) call('native.app.activationPolicy', visibleOnFullScreen ? 'accessory' : 'regular');
+      if (__platformAvailable('app.setActivationPolicy') && !skipTransformProcessType) call('native.app.activationPolicy', visibleOnFullScreen ? 'accessory' : 'regular');
       call('window', 'workspaces', this.id, !!visible, !!visibleOnFullScreen);
       windowState.workspaces = !!visible;
     }

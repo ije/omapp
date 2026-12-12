@@ -487,6 +487,18 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     app.getLoginItemSettings = () => __platformAvailable('app.getLoginItemSettings') ? native('app.loginItem') : { openAtLogin: false };
     app.setLoginItemSettings = settings => { if (__platformAvailable('app.setLoginItemSettings')) native('app.loginItem', !!settings?.openAtLogin); };
     Object.defineProperty(app, 'applicationMenu', { enumerable: true, get: () => Menu.getApplicationMenu(), set: menu => Menu.setApplicationMenu(menu) });
+    if (__platformPresent('app.setBadgeCount')) {
+      app.setBadgeCount = count => {
+        if (count !== undefined && (!Number.isInteger(count) || count < 0)) throw new TypeError('Expected a nonnegative badge count');
+        if (!__platformAvailable('app.setBadgeCount')) return false;
+        native('app.badge', badge = String(count === undefined ? '•' : count || ''));
+        badgeCount = count ?? 0;
+        return true;
+      };
+      app.getBadgeCount = () => badgeCount;
+      app.isEmojiPanelSupported = () => __platformAvailable('app.isEmojiPanelSupported');
+      Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
+    }
     if (!__platformAvailable('app.dock')) return;
     const setBadge = text => { native('app.badge', badge = String(text)); };
     const bundle = () => /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath ?? '')?.[1];
@@ -504,14 +516,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       isHidden: () => native('app.state').hidden,
       isActive: () => native('app.state').active,
       setActivationPolicy: policy => native('app.activationPolicy', policy),
-      setBadgeCount(count) {
-        if (count !== undefined && (!Number.isInteger(count) || count < 0)) throw new TypeError('Expected a nonnegative badge count');
-        setBadge(count === undefined ? '•' : count || '');
-        badgeCount = count ?? 0;
-        return true;
-      },
-      getBadgeCount: () => badgeCount,
-      isEmojiPanelSupported: () => true,
       showEmojiPanel: () => { native('app.emojiPanel'); },
       addRecentDocument: path => { native('app.recentDocument', String(path)); },
       clearRecentDocuments: () => { native('app.recentDocument'); },
@@ -529,7 +533,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         getMenu: () => dockMenu,
       }),
     });
-    Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
   };
   const pasteboard = { text: 'public.utf8-plain-text', html: 'public.html', rtf: 'public.rtf', image: 'public.png' };
   const formats = { 'public.utf8-plain-text': 'text/plain', 'public.html': 'text/html', 'public.rtf': 'text/rtf', 'public.png': 'image/png', 'public.tiff': 'image/png', 'public.file-url': 'text/uri-list' };
@@ -601,7 +604,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
   });
   const safeStorage = Object.freeze({
-    isEncryptionAvailable: () => native('safeStorage.available'),
+    isEncryptionAvailable: () => __platformAvailable('safeStorage.isEncryptionAvailable') && native('safeStorage.available'),
     isAsyncEncryptionAvailable: async () => safeStorage.isEncryptionAvailable(),
     encryptStringAsync: async value => safeStorage.encryptString(value),
     decryptStringAsync: async bytes => ({ shouldReEncrypt: false, result: safeStorage.decryptString(bytes) }),
@@ -772,13 +775,15 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     #id;
     #call(op, options = {}) {
       if (this.isDestroyed()) throw Error('Tray is destroyed');
+      // Without a tray host the instance lives but shows nothing.
+      if (__platformSilent('Tray.constructor')) return;
       return native('tray.' + op, { id: this.#id, ...options });
     }
     constructor(image, guid) {
       super();
       if (!nativeApp?.isReady()) throw Error('Call app.whenReady() before creating a tray');
       this.#id = ++nextNativeID;
-      native('tray.create', { id: this.#id, image: icon(image), guid });
+      if (!__platformSilent('Tray.constructor')) native('tray.create', { id: this.#id, image: icon(image), guid });
       trays.set(this.#id, { tray: this, menus: new Map() });
     }
     destroy() {
@@ -874,7 +879,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     removeUserDefault: key => native('prefs.removeDefault', String(key)),
     registerDefaults: values => native('prefs.registerDefaults', values),
     isSwipeTrackingFromScrollEventsEnabled: () => native('prefs.swipe'),
-    getAnimationSettings: () => native('prefs.animation'),
+    getAnimationSettings: () => __platformAvailable('systemPreferences.getAnimationSettings') ? native('prefs.animation') : { shouldRenderRichAnimation: true, scrollAnimationsEnabledBySystem: true, prefersReducedMotion: false },
     canPromptTouchID: () => native('prefs.touchID'),
     promptTouchID: async reason => { const value = await later('prefs.promptTouchID', { reason: String(reason) }); if (value !== true) throw new Error(value); },
   });

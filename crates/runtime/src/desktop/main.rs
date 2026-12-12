@@ -631,18 +631,16 @@ impl Main {
       "title" => return window.set_title(args[2].as_str().unwrap_or("")),
       // On Windows a size change keeps the position, which can be newer than the cached one of the script.
       // A Rust app sends null for the part of the bounds that stays.
-      "bounds" if cfg!(target_os = "macos") || cfg!(windows) && args[7] == true => {
-        WindowChange::Frame(Rect::new(
-          match args[2].is_null() {
-            true => state().frame.origin,
-            false => point(number(2), number(3)),
-          },
-          match args[4].is_null() {
-            true => state().frame.size,
-            false => size(number(4), number(5)),
-          },
-        ))
-      }
+      "bounds" if cfg!(target_os = "macos") || args[7] == true => WindowChange::Frame(Rect::new(
+        match args[2].is_null() {
+          true => state().frame.origin,
+          false => point(number(2), number(3)),
+        },
+        match args[4].is_null() {
+          true => state().frame.size,
+          false => size(number(4), number(5)),
+        },
+      )),
       "bounds" if args[4].is_null() => return,
       "bounds" => {
         let state = state();
@@ -669,7 +667,7 @@ impl Main {
         }
         return;
       }
-      "restore" if cfg!(target_os = "macos") => WindowChange::Restore,
+      "restore" if !cfg!(windows) => WindowChange::Restore,
       "show" | "focus" | "restore" => return window.activate(),
       "opacity" => WindowChange::Opacity(number(2).0),
       "shadow" => WindowChange::Shadow(on),

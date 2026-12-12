@@ -812,7 +812,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     type: () => ({ darwin: 'Darwin', win32: 'Windows_NT', linux: 'Linux' })[info.platform],
     homedir: () => info.homedir, tmpdir: () => String(info.tmpdir).replace(/(.)[\\/]+$/, '$1'), hostname: () => info.hostname, endianness: () => 'LE',
     availableParallelism: () => info.parallelism,
-    cpus: () => Array.from({ length: info.parallelism }, () => ({ model: details().model, speed: details().speed, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } })),
+    cpus: () => { const live = sync('os.cpus'); return Array.from({ length: live.length || info.parallelism }, (_, index) => { const [user = 0, nice = 0, sys = 0, idle = 0, irq = 0, speed = 0] = live[index] ?? []; return { model: details().model, speed: speed || details().speed, times: { user, nice, sys, idle, irq } }; }); },
     totalmem: () => details().totalmem, freemem: () => sync('os.freemem'), uptime: () => sync('os.uptime'), loadavg: () => sync('os.loadavg'),
     networkInterfaces: () => sync('os.interfaces'),
     userInfo: () => ({ ...details().user }),

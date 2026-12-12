@@ -50,6 +50,8 @@ pub(crate) struct ViewState {
   pub(crate) store: Rc<RefCell<Store>>,
   images: RefCell<HashMap<usize, Arc<renderer::RenderImage>>>,
   pub(crate) frames: RefCell<HashMap<usize, Frame>>,
+  // The iframes that got no web view, with their revision: a retry waits for a change of the node.
+  pub(crate) failed_frames: RefCell<HashMap<usize, u64>>,
   controls: RefCell<native::Controls>,
   ids: RefCell<(u64, Rc<effects::Ids>)>,
   svgs: RefCell<rustc_hash::FxHashMap<usize, element::svg::Svg>>,
@@ -320,6 +322,7 @@ impl ViewState {
       store,
       images: RefCell::default(),
       frames: RefCell::default(),
+      failed_frames: RefCell::default(),
       controls: RefCell::default(),
       ids: RefCell::default(),
       svgs: RefCell::default(),

@@ -1464,7 +1464,7 @@ fn node_core_modules() {
         assert.throws(()=>url.fileURLToPath({}),{code:'ERR_INVALID_ARG_TYPE'});
         assert.throws(()=>url.fileURLToPath('file:///a%2F'),e=>e.code==='ERR_INVALID_FILE_URL_PATH'&&e.input.href==='file:///a%2F');
         assert.deepStrictEqual([url.urlToHttpOptions(new URL('http://[::1]:21/a?b')).hostname,url.urlToHttpOptions({}).path],['::1','']);
-        assert.ok(os.totalmem()>0&&os.cpus().length>0&&!os.tmpdir().endsWith('/')&&typeof os.userInfo().username==='string');
+        assert.ok(os.totalmem()>0&&os.cpus().length>0&&(process.platform!=='linux'||os.cpus()[0].times.idle>0)&&!os.tmpdir().endsWith('/')&&typeof os.userInfo().username==='string');
         assert.deepStrictEqual(querystring.parse('a=1&a=2&b=x+y'),Object.assign(Object.create(null),{a:['1','2'],b:'x y'}));
         const decoder=new StringDecoder('utf8'),euro=Buffer.from('€');assert.strictEqual(decoder.write(euro.subarray(0,1))+decoder.end(euro.subarray(1)),'€');
         const emitter=new events.EventEmitter();let added;emitter.on('newListener',name=>added=name);emitter.on('x',()=>{});assert.strictEqual(added,'x');
@@ -1695,8 +1695,14 @@ fn node_fs_watchers_share_one_thread_and_route_events() {
     await until(()=>seen.deep.includes(path.join('sub','x.txt'))&&seen.flat.includes('y.txt'));
     assert.ok(!seen.flat.includes(path.join('sub','x.txt'))&&!seen.closed.length,JSON.stringify(seen));
     deep.close();await sleep(300);fs.writeFileSync(path.join(folder,'z.txt'),'1');await until(()=>seen.flat.includes('z.txt'));
+    if({linux}){{
+      const kinds=[],typed=fs.watch(folder,(kind,name)=>name==='y.txt'&&kinds.push(kind));await sleep(300);
+      fs.readFileSync(path.join(folder,'y.txt'));await sleep(300);assert.deepStrictEqual(kinds,[]);
+      fs.appendFileSync(path.join(folder,'y.txt'),'2');await until(()=>kinds.length);await sleep(100);
+      assert.ok(kinds.every(kind=>kind==='change'),String(kinds));typed.close();
+    }}
     flat.close();for(const watcher of folders)watcher.close();
-  }})().then(()=>result='ok',e=>result=String(e)+'\n'+e.stack);"#), "route").unwrap();
+  }})().then(()=>result='ok',e=>result=String(e)+'\n'+e.stack);"#, linux = cfg!(target_os = "linux")), "route").unwrap();
   let deadline = Instant::now() + Duration::from_secs(60);
   while engine.eval("result", "test").unwrap() == "pending" {
     engine.tick().unwrap();

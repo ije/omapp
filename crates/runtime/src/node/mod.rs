@@ -604,6 +604,8 @@ impl State {
           self.watcher = Some(notify::recommended_watcher(
             move |event: notify::Result<notify::Event>| {
               let (paths, error) = match &event {
+                // inotify also reports each open and close of a file.
+                Ok(event) if event.kind.is_access() => return,
                 Ok(event) => (&event.paths, None),
                 Err(error) => (&error.paths, Some(error.to_string())),
               };
@@ -649,7 +651,7 @@ impl State {
                 }
                 let value = match (&event, &error) {
                   (Ok(event), _) => {
-                    json!({"id":id,"watch":true,"event":if event.kind.is_modify(){"change"}else{"rename"},"paths":names})
+                    json!({"id":id,"watch":true,"event":if matches!(event.kind, notify::EventKind::Modify(kind) if !matches!(kind, notify::event::ModifyKind::Name(_))){"change"}else{"rename"},"paths":names})
                   }
                   (_, error) => json!({"id":id,"watch":true,"error":error}),
                 };

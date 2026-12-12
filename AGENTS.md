@@ -37,3 +37,4 @@ Read the file for the area before you change its behavior, and update it when th
 - Electron API: `docs/COMPATIBILITY_ELECTRON.md`
 - Node.js: `docs/COMPATIBILITY_NODEJS.md`
 - Windows: `docs/COMPATIBILITY_WINDOWS.md`
+- Linux: `docs/COMPATIBILITY_LINUX.md`
