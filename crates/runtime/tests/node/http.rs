@@ -581,10 +581,10 @@ fn brotli_streams_give_output_in_chunk_size_pieces() {
 }
 
 #[test]
-fn zstd_decodes_in_zlib_as_in_node() {
+fn zstd_decodes_in_zlib_and_fetch_as_in_node() {
   run(
     r#"
-        const {assert,zlib}=__omapp,C=zlib.constants;
+        const {assert,http,zlib}=__omapp,C=zlib.constants;
         const hello=Buffer.from('28b52ffd20176500003068656c6c6f200100994b11','hex'),world=Buffer.from('28b52ffd2405290000776f726c64ef51ee66','hex');
         const large=Buffer.from('28b52ffd00505400001061610100fbff39c00202001061020010610200106102001061020010610200106103001061','hex');
         assert.deepStrictEqual([C.ZSTD_e_end,C.ZSTD_d_windowLogMax,C.ZSTD_error_checksum_wrong,C.ZSTD_DECOMPRESS],[2,100,22,11]);
@@ -609,6 +609,12 @@ fn zstd_decodes_in_zlib_as_in_node() {
         assert.ok(sizes.length===256&&sizes.every(size=>size===4096),String(sizes.length));
         const cut=await new Promise(resolve=>{const stream=zlib.createZstdDecompress();stream.on('error',resolve).resume();stream.end(hello.subarray(0,-3));});
         assert.strictEqual(cut.code,'Z_BUF_ERROR');
+        let encoding;
+        const server=http.createServer((req,res)=>{encoding=req.headers['accept-encoding'];res.setHeader('Content-Encoding','zstd');res.end(Buffer.concat([hello,world]));});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const response=await fetch(`http://127.0.0.1:${server.address().port}/`);
+        assert.deepStrictEqual([await response.text(),response.headers.get('content-encoding'),encoding],['hello hello hello helloworld',null,'gzip, zstd']);
+        server.close();
     "#,
   );
 }

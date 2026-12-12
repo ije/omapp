@@ -1026,7 +1026,7 @@ impl State {
                             let mut sent = headers.clone();
                             let has = |name: &str| headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name));
                             if !has("accept") { sent.push(("accept".into(), "*/*".into())); }
-                            if !has("accept-encoding") && !has("range") { sent.push(("accept-encoding".into(), "gzip".into())); }
+                            if !has("accept-encoding") && !has("range") { sent.push(("accept-encoding".into(), "gzip, zstd".into())); }
                             if let Some(window) = page && let Some(next) = hooks::before(&mut hook, &url, "xhr", &method, Some(window), &mut sent).await? {
                                 ensure!(redirects < 20 && matches!(next.scheme(), "http" | "https"), "Invalid redirect {next}");
                                 url = next;
@@ -1084,8 +1084,11 @@ impl State {
                             redirects += 1;
                         };
                         let (parts, mut response) = response.into_parts();
-                        let mut gzip = parts.headers.get_all("content-encoding").iter().any(|value| value == "gzip").then(|| flate2::write::GzDecoder::new(Vec::new()));
-                        let headers: Vec<_> = parts.headers.iter().filter(|(name, _)| gzip.is_none() || !matches!(name.as_str(), "content-encoding" | "content-length")).map(|(name, value)| {
+                        let encoded = |name: &str| parts.headers.get_all("content-encoding").iter().any(|value| value == name);
+                        let mut gzip = encoded("gzip").then(|| flate2::write::GzDecoder::new(Vec::new()));
+                        // The codec, whether its stream ended, whether it has more output, and whether it got input. As Chrome, the window is at most 8 MB.
+                        let mut zstd = if encoded("zstd") { Some((crate::node::system::Codec::new("zstd", true, None, Some(23), None)?, false, false, false)) } else { None };
+                        let headers: Vec<_> = parts.headers.iter().filter(|(name, _)| gzip.is_none() && zstd.is_none() || !matches!(name.as_str(), "content-encoding" | "content-length")).map(|(name, value)| {
                             (name.as_str(), value.as_bytes().iter().map(|&b| char::from(b)).collect::<String>())
                         }).collect();
                         crate::native::devtools::update(record, |request| {
@@ -1102,15 +1105,23 @@ impl State {
                             // Limit read-ahead before the first pull: unread bodies retain buffers until GC.
                             let limit = if pulled { 1 << 20 } else { 64 << 10 };
                             // Gzip data can inflate 1000 times, so inflate it in small steps.
-                            while !input.is_empty() && buffer.len() < limit {
-                                match &mut gzip {
-                                    Some(decoder) => { decoder.write_all(&input.split_to(input.len().min(4096)))?; buffer.append(decoder.get_mut()); }
-                                    None => buffer.extend_from_slice(&std::mem::take(&mut input)),
+                            while (!input.is_empty() || zstd.as_ref().is_some_and(|zstd| zstd.2)) && buffer.len() < limit {
+                                match (&mut gzip, &mut zstd) {
+                                    (Some(decoder), _) => { decoder.write_all(&input.split_to(input.len().min(4096)))?; buffer.append(decoder.get_mut()); }
+                                    (_, Some((codec, done, more, got))) => {
+                                        let (output, read) = codec.write(&input, 0, done, limit - buffer.len())?;
+                                        (*more, *got) = (output.len() == limit - buffer.len(), *got || !input.is_empty());
+                                        buffer.extend_from_slice(&output);
+                                        // Data after the end of the stream is dropped, as in Node.js.
+                                        input = if read < input.len() { bytes::Bytes::new() } else { input.split_off(read) };
+                                    }
+                                    _ => buffer.extend_from_slice(&std::mem::take(&mut input)),
                                 }
                             }
                             if wanted && (ended || !buffer.is_empty()) {
                                 wanted = false;
                                 let done = buffer.is_empty();
+                                ensure!(!done || zstd.as_ref().is_none_or(|zstd| zstd.1 || !zstd.3), "Incomplete Zstd data");
                                 crate::native::devtools::update(record, |request| if done { request.end(None) } else { request.received(&buffer) });
                                 let event = if done { json!({"kind": "done"}).into() } else { crate::jsc::payload::Payload::with_bytes(json!({"kind":"chunk"}), "bytes", std::mem::take(&mut buffer)) };
                                 if events_tx.send(event).await.is_err() { break; }
