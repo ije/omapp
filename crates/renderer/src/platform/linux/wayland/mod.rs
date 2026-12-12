@@ -1008,6 +1008,22 @@ impl Client {
         .map(|shapes| shapes.get_pointer(&made, qh, ()));
       live.mouse.pointer = Some(made);
     }
+    // The objects of a device kind that left the seat are dead, like after the only mouse was unplugged.
+    // A new one comes with the next device.
+    if !has.contains(wl_seat::Capability::Pointer)
+      && let Some(pointer) = live.mouse.pointer.take()
+    {
+      live.mouse.shaper.take().iter().for_each(Shaper::destroy);
+      pointer.release();
+      later(live.hovered(), Event::PointerLeave { at: live.mouse.at });
+      (live.mouse.focus, live.mouse.held) = (None, None);
+    }
+    if !has.contains(wl_seat::Capability::Keyboard)
+      && let Some(keyboard) = live.keyboard.take()
+    {
+      keyboard.release();
+      live.keys.repeat += 1;
+    }
   }
 
   fn on_keyboard(&self, _: &wl_keyboard::WlKeyboard, message: wl_keyboard::Event, _: &()) {
