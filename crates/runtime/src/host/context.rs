@@ -276,6 +276,9 @@ impl JsContext {
       },
       devtools,
     )?;
+    if matches!(role, Role::Renderer(_)) && !worker {
+      engine.add_window_names();
+    }
     #[cfg(debug_assertions)]
     let exposed = HOOKS_EXPOSED.get() || std::env::var_os("OMAPP_EXPOSE_HOOKS").is_some();
     #[cfg(not(debug_assertions))]

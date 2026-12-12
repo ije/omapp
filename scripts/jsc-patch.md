@@ -147,3 +147,11 @@ Bun formats V8 stacks in its own code, through the `VM::onComputeErrorInfo` hook
 | `runtime/ErrorInstance.h`, `runtime/ErrorInstance.cpp` | `formatV8ErrorStack`, `computeErrorInfo`, `materializeErrorInfoIfNeeded` | Make the frame lines for such a global, and add the `name: message` line, or call `Error.prepareStackTrace` through the context's function when it is a function. The error is marked as materialized first, so `Error.prepareStackTrace` reads no stack, as in V8. |
 | `runtime/ErrorConstructor.cpp` | `errorConstructorCaptureStackTrace` | Make the V8 stack at once, with `Error.prepareStackTrace` if set. |
 | `runtime/Error.cpp` | `addErrorInfo` | Drop an exception of `Error.prepareStackTrace` when a parse error gets its stack, as for a host formatter. |
+
+## 16-global-prototype
+
+A page global object must have the named properties of the window on its prototype chain, as in browsers. JavaScriptCore makes the prototype of a global object immutable, and `JSGlobalObject::resetPrototype` is not exported.
+
+| File | Place | Reason |
+|---|---|---|
+| `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSGlobalContextSetGlobalPrototype` | Set the prototype of the global object before a script keeps `globalThis`. The function also makes a new `globalThis` proxy. |

@@ -98,6 +98,11 @@ fi
 source_dir=$root/target/bun-jsc/source
 output=$root/target/bun-jsc/$system-$arch
 build=$output/build
+# A build folder copied from another checkout, like a git-cow worktree, has a CMake cache with that source path.
+for folder in "$output"/build*; do
+  [[ -f $folder/CMakeCache.txt ]] &&
+    ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$source_dir" "$folder/CMakeCache.txt" && rm -rf "$folder"
+done
 
 # A restored build cache can hold an older checkout. Fetch the pinned commit; its autobuild branch is not kept.
 if [[ -d $source_dir ]] && [[ $(git -C "$source_dir" rev-parse HEAD 2>/dev/null || true) != "$revision" ]]; then

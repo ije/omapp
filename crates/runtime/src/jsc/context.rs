@@ -27,6 +27,7 @@ pub(crate) struct Context {
   ctx: Ptr,
   scope: Ptr,
   internal: Ptr,
+  window_names: Ptr,
 }
 
 impl Context {
@@ -44,7 +45,33 @@ impl Context {
       ctx,
       scope: ptr::null_mut(),
       internal: ptr::null_mut(),
+      window_names: ptr::null_mut(),
     })
+  }
+
+  // Gives the global object an empty prototype, above a proxy for the named properties of the window. The internal
+  // object gets the handler of the proxy as `windowNames`, and dom/window.js adds its traps.
+  // WARNING: the proxy must be in the chain before the prototype is set. A proxy that a prototype gets later makes
+  // JavaScriptCore "have a bad time", and all arrays of the realm become slow.
+  pub(crate) fn add_window_names(&mut self) {
+    let api = &self.api;
+    unsafe {
+      let source = api.string("(handler => [Object.create(new Proxy({}, handler)), handler])({})");
+      let pair = (api.evaluate)(
+        self.ctx,
+        source,
+        ptr::null_mut(),
+        ptr::null_mut(),
+        1,
+        ptr::null_mut(),
+      );
+      (api.string_release)(source);
+      self.window_names = (api.get_index)(self.ctx, pair, 1, ptr::null_mut());
+      (api.global_prototype)(
+        self.ctx,
+        (api.get_index)(self.ctx, pair, 0, ptr::null_mut()),
+      );
+    }
   }
 
   pub(crate) fn api(&self) -> &Rc<JavaScriptCore> {
@@ -93,6 +120,18 @@ impl Context {
       let name = api.string("__omappInternal");
       (api.set)(self.ctx, global, name, self.internal, 0, ptr::null_mut());
       (api.string_release)(name);
+      if !self.window_names.is_null() {
+        let name = api.string("windowNames");
+        (api.set)(
+          self.ctx,
+          self.internal,
+          name,
+          self.window_names,
+          0,
+          ptr::null_mut(),
+        );
+        (api.string_release)(name);
+      }
     }
   }
 

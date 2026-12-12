@@ -1,0 +1,33 @@
+diff --git a/Source/JavaScriptCore/API/JSContextRef.cpp b/Source/JavaScriptCore/API/JSContextRef.cpp
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -673,4 +673,12 @@ void JSGlobalContextSetErrorStackPrepare(JSContextRef ctx, JSObjectRef prepare)
+     JSLockHolder locker(vm);
+     globalObject->m_errorStackPrepare.setMayBeNull(vm, globalObject, toJS(prepare));
+ }
++
++void JSGlobalContextSetGlobalPrototype(JSGlobalContextRef ctx, JSObjectRef prototype)
++{
++    JSGlobalObject* globalObject = toJS(ctx);
++    VM& vm = globalObject->vm();
++    JSLockHolder locker(vm);
++    globalObject->resetPrototype(vm, toJS(prototype));
++}
+ #endif
+diff --git a/Source/JavaScriptCore/API/JSContextRefPrivate.h b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+--- a/Source/JavaScriptCore/API/JSContextRefPrivate.h
++++ b/Source/JavaScriptCore/API/JSContextRefPrivate.h
+@@ -239,6 +239,13 @@ JS_EXPORT void JSGlobalContextSetAsyncContext(JSContextRef ctx, JSValueRef value
+ */
+ JS_EXPORT void JSGlobalContextSetErrorStackPrepare(JSContextRef ctx, JSObjectRef prepare);
+ 
++/*!
++@function
++@abstract Sets the prototype of a global object, which scripts can't change. Call it before a script keeps globalThis: it also makes a new globalThis proxy.
++@param prototype The new prototype. resetPrototype puts Object.prototype at the end of its chain.
++*/
++JS_EXPORT void JSGlobalContextSetGlobalPrototype(JSGlobalContextRef ctx, JSObjectRef prototype);
++
+ /*!
+ @function
+ @abstract Sets the script execution time limit.
