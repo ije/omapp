@@ -475,6 +475,12 @@ impl Platform {
         };
         let prefer_x11 = PREFER_X11.load(Ordering::Relaxed);
         let display = connect(prefer_x11).or_else(|| connect(!prefer_x11));
+        if let (Some(_), Some(reason)) = (&display, reasons.first()) {
+          eprintln!(
+            "omapp: {reason}, so the app uses {}",
+            if prefer_x11 { "Wayland" } else { "X11" }
+          );
+        }
         let display = display.unwrap_or_else(|| {
           if reasons.is_empty() {
             reasons.push("no WAYLAND_DISPLAY and no DISPLAY".to_owned());
