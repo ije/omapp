@@ -2,7 +2,7 @@ mod clipboard;
 mod window;
 
 use super::input::{self, Clicks, Composer, Ime, NOTCH_LINES};
-use super::{Display, Opened, Read};
+use super::{Display, Opened, Read, Screen};
 use crate::{Button, Cursor, Event, Modifiers, Pixels, Point, Rect, WindowOptions};
 use crate::{platform::Callbacks, point, px, size};
 use anyhow::{Context as _, Result, ensure};
@@ -37,6 +37,7 @@ x11rb::atom_manager! {
         Modal: b"_NET_WM_STATE_MODAL",
         Desktop: b"_NET_WM_DESKTOP",
         CurrentDesktop: b"_NET_CURRENT_DESKTOP",
+        WorkArea: b"_NET_WORKAREA",
         Opacity: b"_NET_WM_WINDOW_OPACITY",
         UserTime: b"_NET_WM_USER_TIME",
         Focused: b"_NET_WM_STATE_FOCUSED",
@@ -233,8 +234,8 @@ pub(super) struct Client {
   screen: usize,
   root: xproto::Window,
   scale: f32,
-  // In points with their refresh times, the primary monitor first.
-  monitors: RefCell<Vec<(Rect, Duration)>>,
+  // In points, the primary monitor first.
+  monitors: RefCell<Vec<Screen>>,
   live: RefCell<Live>,
   clipboard: clipboard::Selection,
 }
@@ -289,9 +290,33 @@ fn scrollers(
     .collect()
 }
 
-// The RandR monitors and their refresh times, primary first, or else the whole screen.
-fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Duration)> {
+// The RandR monitors, primary first, or else the whole screen.
+fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32, atoms: &Atoms) -> Vec<Screen> {
   let root = &xcb.setup().roots[screen];
+  let cards = |atom| {
+    let any = xproto::AtomEnum::CARDINAL;
+    let reply = xcb.get_property(false, root.root, atom, any, 0, 4096);
+    let reply = reply.ok()?.reply().ok()?;
+    Some(reply.value32()?.collect::<Vec<u32>>())
+  };
+  // The part of the root that panels leave free, on the current desktop.
+  let free = cards(atoms.WorkArea).and_then(|areas| {
+    let desktop = cards(atoms.CurrentDesktop)?.first().copied().unwrap_or(0);
+    let area = areas.as_chunks::<4>().0.get(desktop as usize)?;
+    let [x, y, width, height] = area.map(|side| px(side as f32 / scale));
+    Some(Rect::new(point(x, y), size(width, height)))
+  });
+  let screen_of = |id, bounds: Rect, refresh: Duration| {
+    let work_area = free.map(|free| bounds.intersect(free));
+    let work_area = work_area.filter(|area| area.size.width.0 > 0. && area.size.height.0 > 0.);
+    Screen {
+      id,
+      bounds,
+      work_area: work_area.unwrap_or(bounds),
+      scale,
+      refresh: 1. / refresh.as_secs_f32(),
+    }
+  };
   let reply = xcb
     .randr_get_monitors(root.root, true)
     .ok()
@@ -316,7 +341,7 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
     (mode.dot_clock > 0 && pixels > 0)
       .then(|| Duration::from_nanos(pixels * 1_000_000_000 / u64::from(mode.dot_clock)))
   };
-  let mut found: Vec<(Rect, Duration)> = monitors
+  let mut found: Vec<Screen> = monitors
     .iter()
     .map(|monitor| {
       let [x, y] = [monitor.x, monitor.y].map(f32::from);
@@ -328,7 +353,8 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
         .iter()
         .filter_map(|&output| refresh(output))
         .min();
-      (
+      screen_of(
+        monitor.name,
         bounds.map(|side| side / scale),
         fastest.unwrap_or(DEFAULT_REFRESH),
       )
@@ -337,10 +363,8 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
   if found.is_empty() {
     let [width, height] =
       [root.width_in_pixels, root.height_in_pixels].map(|side| px(f32::from(side) / scale));
-    found.push((
-      Rect::new(point(px(0.), px(0.)), size(width, height)),
-      DEFAULT_REFRESH,
-    ));
+    let whole = Rect::new(point(px(0.), px(0.)), size(width, height));
+    found.push(screen_of(1, whole, DEFAULT_REFRESH));
   }
   found
 }
@@ -434,7 +458,11 @@ impl Client {
     let database = x11rb::resource_manager::new_from_default(&xcb)?;
     let themes = x11rb::cursor::Handle::new(&xcb, screen, &database)?.reply()?;
     let scale = scale_of(&xcb, root);
-    let monitors = RefCell::new(monitors_of(&xcb, screen, scale));
+    let monitors = RefCell::new(monitors_of(&xcb, screen, scale, &atoms));
+    // The work area changes with the panels and the desktop.
+    let watch =
+      xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::PROPERTY_CHANGE);
+    let _ = xcb.change_window_attributes(root, &watch);
     let changes = randr::NotifyMask::SCREEN_CHANGE
       | randr::NotifyMask::CRTC_CHANGE
       | randr::NotifyMask::OUTPUT_CHANGE;
@@ -478,18 +506,23 @@ impl Client {
     }))
   }
 
-  // The monitor with most of the window, or else the primary one, and its refresh time.
-  fn monitor(&self, window: Rect) -> (Rect, Duration) {
+  fn read_monitors(&self) {
+    *self.monitors.borrow_mut() = monitors_of(&self.xcb, self.screen, self.scale, &self.atoms);
+    super::screen::changed();
+  }
+
+  // The monitor with most of the window, or else the primary one.
+  fn monitor(&self, window: Rect) -> Option<Screen> {
     let monitors = self.monitors.borrow();
-    let area = |(monitor, _): &(Rect, Duration)| {
-      let shared = monitor.intersect(window).size;
+    let area = |monitor: &Screen| {
+      let shared = monitor.bounds.intersect(window).size;
       shared.width.0 * shared.height.0
     };
     let best = monitors.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
     let best = best
       .filter(|monitor| area(monitor) > 0.)
       .or(monitors.first());
-    best.copied().unwrap_or((Rect::default(), DEFAULT_REFRESH))
+    best.copied()
   }
 
   fn window(&self, id: xproto::Window) -> Option<Rc<Toplevel>> {
@@ -968,8 +1001,12 @@ impl Client {
         let at = self.at(leave.event_x, leave.event_y);
         super::send(self.window(leave.event)?.calls, Event::PointerLeave { at });
       }
-      XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => {
-        *self.monitors.borrow_mut() = monitors_of(&self.xcb, self.screen, self.scale);
+      XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => self.read_monitors(),
+      XEvent::PropertyNotify(change)
+        if change.window == self.root
+          && [self.atoms.WorkArea, self.atoms.CurrentDesktop].contains(&change.atom) =>
+      {
+        self.read_monitors()
       }
       XEvent::XinputHierarchy(_) => {
         let old = std::mem::take(&mut self.live.borrow_mut().scrollers);
@@ -1242,8 +1279,14 @@ impl Display for Client {
     self.clipboard.copy(items);
   }
 
-  fn display_bounds(&self) -> Option<Rect> {
-    self.monitors.borrow().first().map(|(bounds, _)| *bounds)
+  fn screens(&self) -> Vec<Screen> {
+    self.monitors.borrow().clone()
+  }
+
+  fn pointer(&self) -> Option<Point<Pixels>> {
+    let at = self.xcb.query_pointer(self.root).ok()?.reply().ok()?;
+    let [x, y] = [at.root_x, at.root_y].map(|side| px(f32::from(side) / self.scale));
+    Some(point(x, y))
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {

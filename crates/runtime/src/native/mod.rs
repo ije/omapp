@@ -357,9 +357,13 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       "Unsupported external URL scheme"
     ),
     "shell.beep" => {}
+    "shell.openPath" if cfg!(target_os = "linux") => ensure!(
+      arguments["path"].is_string() && arguments["async"].is_u64(),
+      "Expected a path"
+    ),
+    "shell.openPath" => ensure!(arguments.is_string(), "Expected text argument"),
     "clipboard.read"
     | "shell.trash"
-    | "shell.openPath"
     | "shell.showItemInFolder"
     | "safeStorage.encrypt"
     | "safeStorage.decrypt"

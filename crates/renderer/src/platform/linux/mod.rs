@@ -71,6 +71,43 @@ pub mod clipboard {
   }
 }
 
+/// A monitor, in logical pixels.
+#[derive(Clone, Copy)]
+pub struct Screen {
+  /// Stays the same while the monitor is connected.
+  pub id: u32,
+  pub bounds: Rect,
+  pub work_area: Rect,
+  pub scale: f32,
+  /// In Hz.
+  pub refresh: f32,
+}
+
+pub mod screen {
+  use super::{Screen, display_call, with_display};
+  use crate::{Pixels, Point};
+
+  /// The monitors, primary first.
+  pub fn all() -> Vec<Screen> {
+    display_call(|| with_display(|display| display.screens())).unwrap_or_default()
+  }
+  static WATCH: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+  /// `call` runs on the display thread after a monitor came, left or changed. Only the first call is kept.
+  pub fn watch(call: impl Fn() + Send + Sync + 'static) {
+    let _ = WATCH.set(Box::new(call));
+  }
+  pub(super) fn changed() {
+    if let Some(call) = WATCH.get() {
+      call();
+    }
+  }
+  /// The place of the pointer on the screen. Wayland does not tell it.
+  pub fn pointer() -> Option<Point<Pixels>> {
+    display_call(|| with_display(|display| display.pointer()))?
+  }
+}
+
 fn with_display<R>(read: impl FnOnce(&Rc<dyn Display>) -> R) -> R {
   let display = DISPLAY.take().expect("the display thread has a connection");
   DISPLAY.set(Some(display.clone()));
@@ -223,7 +260,10 @@ trait Display {
   fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>);
   /// Gives the clipboard to the clipboard manager, so it lives on after the app.
   fn save_clipboard(&self) {}
-  fn display_bounds(&self) -> Option<Rect>;
+  fn screens(&self) -> Vec<Screen>;
+  fn pointer(&self) -> Option<Point<Pixels>> {
+    None
+  }
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened>;
 }
 
@@ -500,7 +540,7 @@ impl Platform {
     clipboard::write(items);
   }
   pub fn primary_display_bounds(&self) -> Option<Rect> {
-    display_call(|| with_display(|display| display.display_bounds())).flatten()
+    screen::all().first().map(|screen| screen.bounds)
   }
 
   pub fn open_window(&self, options: &WindowOptions, calls: Callbacks) -> Result<Window> {

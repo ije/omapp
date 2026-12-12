@@ -164,6 +164,22 @@ struct Screen {
   refresh: i32,
 }
 
+impl Screen {
+  fn bounds(&self) -> Option<Rect> {
+    if let (Some(at), Some(extent)) = (self.logical_at, self.logical) {
+      let extent = size(px(extent.width as f32), px(extent.height as f32));
+      return Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent));
+    }
+    let (at, pixels) = (self.at?, self.pixels?);
+    let scale = self.scale.max(1) as f32;
+    let extent = size(
+      px(pixels.width as f32 / scale),
+      px(pixels.height as f32 / scale),
+    );
+    Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent))
+  }
+}
+
 struct Keys {
   xkb: Option<xkb::State>,
   composer: Option<Composer>,
@@ -874,6 +890,7 @@ impl Client {
           if output.version() >= 3 {
             output.release();
           }
+          super::screen::changed();
         }
       }
       _ => {}
@@ -904,6 +921,8 @@ impl Client {
         screen.pixels = Some(size(width, height));
         screen.refresh = refresh;
       }
+      // Also ends the changes of the xdg output.
+      Out::Done => super::screen::changed(),
       _ => {}
     }
   }
@@ -1530,19 +1549,7 @@ impl Client {
   pub(super) fn screen(&self, on: &[ObjectId]) -> Option<Rect> {
     // Window states ask for this inside other calls, so it gives up instead of panicking on a borrow.
     let live = self.live.try_borrow().ok()?;
-    let bounds = |screen: &Screen| {
-      if let (Some(at), Some(extent)) = (screen.logical_at, screen.logical) {
-        let extent = size(px(extent.width as f32), px(extent.height as f32));
-        return Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent));
-      }
-      let (at, pixels) = (screen.at?, screen.pixels?);
-      let scale = screen.scale.max(1) as f32;
-      let extent = size(
-        px(pixels.width as f32 / scale),
-        px(pixels.height as f32 / scale),
-      );
-      Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent))
-    };
+    let bounds = Screen::bounds;
     let entered = on.iter().find_map(|id| {
       let (_, screen) = live
         .screens
@@ -1702,8 +1709,39 @@ impl Display for Client {
     live.copied = items;
   }
 
-  fn display_bounds(&self) -> Option<Rect> {
-    self.screen(&[])
+  // Wayland has no primary output: the one at the origin is first.
+  fn screens(&self) -> Vec<super::Screen> {
+    let live = self.live.borrow();
+    let mut found: Vec<_> = live.screens.iter().collect();
+    found.sort_by_key(|(name, (_, screen))| {
+      (
+        screen
+          .bounds()
+          .is_none_or(|rect| rect.origin != Point::default()),
+        **name,
+      )
+    });
+    let found = found.into_iter().filter_map(|(name, (_, screen))| {
+      let bounds = screen.bounds()?;
+      // The pixels over the logical size, so a fractional scale is right too.
+      let scale = screen.pixels.map(|pixels| {
+        pixels.width.max(pixels.height) as f32 / bounds.size.width.0.max(bounds.size.height.0)
+      });
+      Some(super::Screen {
+        id: *name,
+        bounds,
+        work_area: bounds,
+        scale: scale
+          .filter(|scale| *scale > 0.)
+          .unwrap_or(screen.scale.max(1) as f32),
+        refresh: if screen.refresh > 0 {
+          screen.refresh as f32 / 1000.
+        } else {
+          60.
+        },
+      })
+    });
+    found.collect()
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {

@@ -72,7 +72,7 @@ const omapp = {}
 let index = 0
 while (index < pages.length) {
   const rest = pages.slice(index)
-  const main = `const { app, BrowserWindow } = __omapp; app.setActivationPolicy('prohibited');
+  const main = `const { app, BrowserWindow } = __omapp; app.setActivationPolicy?.('prohibited');
     const fs = __omapp.module.createRequire()('fs');
     app.whenReady().then(async () => {
       const win = new BrowserWindow({ width: 400, height: 300, show: false, focusable: false });

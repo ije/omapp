@@ -556,7 +556,51 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       trash(text())?;
       Json::Null
     }
-    "shell.openPath" => (Path::new(text()).exists() && xdg_open(text())).into(),
+    "shell.openPath" => {
+      let (path, id) = (
+        args["path"].as_str().unwrap_or_default().to_owned(),
+        args["async"].clone(),
+      );
+      // xdg-open ends when the app took the file, so its exit code is the answer.
+      std::thread::spawn(move || {
+        let opened = Path::new(&path).exists()
+          && std::process::Command::new("xdg-open")
+            .arg(&path)
+            .status()
+            .is_ok_and(|status| status.success());
+        emit(json!({"type": "reply", "id": id, "value": opened}));
+      });
+      Json::Null
+    }
+    "screen.displays" => {
+      renderer::screen::watch(|| emit(json!({"type": "screen"})));
+      let rect = |rect: renderer::Rect| {
+        let [x, y, width, height] = [
+          rect.origin.x,
+          rect.origin.y,
+          rect.size.width,
+          rect.size.height,
+        ]
+        .map(|side| side.0.round());
+        json!({"x": x, "y": y, "width": width, "height": height})
+      };
+      let screens = renderer::screen::all().into_iter().map(|screen| {
+        let (bounds, work) = (rect(screen.bounds), rect(screen.work_area));
+        json!({
+          "id": screen.id, "label": "", "bounds": bounds, "workArea": work,
+          "size": {"width": bounds["width"], "height": bounds["height"]},
+          "workAreaSize": {"width": work["width"], "height": work["height"]},
+          "scaleFactor": screen.scale, "rotation": 0, "internal": false, "monochrome": false,
+          "touchSupport": "unknown", "accelerometerSupport": "unknown", "colorDepth": 24,
+          "depthPerComponent": 8, "displayFrequency": screen.refresh.round(), "detected": true,
+        })
+      });
+      screens.collect::<Vec<_>>().into()
+    }
+    "screen.cursor" => {
+      let at = renderer::screen::pointer().unwrap_or_default();
+      json!({"x": at.x.0.round(), "y": at.y.0.round()})
+    }
     "shell.showItemInFolder" => {
       let uri = file_uri(text())?;
       let shown = Bus::session().and_then(|mut bus| {

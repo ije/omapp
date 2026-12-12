@@ -1397,8 +1397,9 @@ fn platform_methods_use_the_target_dispatch() {
         if (calls.join() !== expected || (!mac && response !== 1)) throw Error(calls);
         if (!mac) {
           calls.length = 0;
-          if (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0) throw Error('Shortcut or screen');
-          shell.screen.on('display-added', () => {}); shell.powerMonitor.on('resume', () => {});
+          if (shell.globalShortcut.register('A', () => {}) || (windows && (shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0))) throw Error('Shortcut or screen');
+          if (windows) shell.screen.on('display-added', () => {});
+          shell.powerMonitor.on('resume', () => {});
           if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
           shell.Menu.buildFromTemplate([{ label: 'A' }]).popup();
           app.showAboutPanel(); app.setLoginItemSettings({ openAtLogin: true });

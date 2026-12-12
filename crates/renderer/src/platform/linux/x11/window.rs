@@ -339,7 +339,10 @@ impl Toplevel {
     let Some(client) = self.client.upgrade() else {
       return;
     };
-    let refresh = client.monitor(self.shape.borrow().bounds).1;
+    let screen = client.monitor(self.shape.borrow().bounds);
+    let refresh = screen.map_or(super::DEFAULT_REFRESH, |screen| {
+      Duration::from_secs_f32(1. / screen.refresh)
+    });
     let round = self.round.clone();
     let number = round.load(Ordering::Acquire);
     let calls = self.calls;
@@ -469,10 +472,10 @@ impl Native for Toplevel {
 
   fn state(&self) -> WindowState {
     let shape = self.shape.borrow();
-    let display = self
-      .client
-      .upgrade()
-      .map_or_else(Rect::default, |client| client.monitor(shape.bounds).0);
+    let client = self.client.upgrade();
+    let screen = client.and_then(|client| client.monitor(shape.bounds));
+    let (display, work_area) =
+      screen.map_or_else(Default::default, |screen| (screen.bounds, screen.work_area));
     WindowState {
       frame: shape.bounds,
       content: shape.bounds,
@@ -483,7 +486,7 @@ impl Native for Toplevel {
       occluded: self.obscured.get(),
       resizing: false,
       display,
-      work_area: display,
+      work_area,
     }
   }
 
@@ -609,7 +612,9 @@ impl Native for Toplevel {
       }
       Action::Center => {
         let bounds = self.shape.borrow().bounds;
-        let screen = client.monitor(bounds).0;
+        let screen = client
+          .monitor(bounds)
+          .map_or_else(Rect::default, |screen| screen.work_area);
         let at = screen.origin
           + point(
             (screen.size.width - bounds.size.width) / 2.,

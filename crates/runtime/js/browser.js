@@ -552,14 +552,15 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     writeImage: image => write('clipboard.write', { image }),
     readBuffer: format => read('clipboard.read', String(format)),
     writeBuffer: (format, buffer) => { if (clip) native('clipboard.write', { [format]: Buffer.from(buffer).toString('base64') }); },
-    availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type]).filter(Boolean))] : [],
+    // Linux lists every MIME type, as Electron does there.
+    availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type] ?? (process.platform === 'linux' && type.includes('/') && type)).filter(Boolean))] : [],
     has: format => clip && (native('clipboard.formats').includes(format) || clipboard.availableFormats().includes(format)),
     clear: () => { if (clip) native('clipboard.clear'); }, write: data => write('clipboard.write', data),
     read: format => read('clipboard.read', String(format)).toString(),
   });
   const shell = Object.freeze({
     async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
-    async openPath(path) { return native('shell.openPath', String(path)) ? '' : 'Could not open path'; },
+    async openPath(path) { return (process.platform === 'linux' ? await later('shell.openPath', { path: String(path) }) : native('shell.openPath', String(path))) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
     async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },
     beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
@@ -911,7 +912,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   let displays = null;
   const screen = new EventEmitter();
   const distance = (display, x, y) => { const { x: left, y: top, width, height } = display.bounds; return Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height)); };
-  const all = () => __platformAvailable('screen.getAllDisplays') ? native('screen.displays') : [{ id: 1, label: '', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, rotation: 0, internal: false, monochrome: false, touchSupport: 'unknown', accelerometerSupport: 'unknown', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, detected: true }];
+  // Also the answer when the system tells no display.
+  const one = [{ id: 1, label: '', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, rotation: 0, internal: false, monochrome: false, touchSupport: 'unknown', accelerometerSupport: 'unknown', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, detected: true }];
+  const all = () => { const found = __platformAvailable('screen.getAllDisplays') ? native('screen.displays') : one; return found.length ? found : one; };
   const nearest = (x, y) => all().reduce((best, display) => distance(display, x, y) < distance(best, x, y) ? display : best);
   Object.assign(screen, {
     getAllDisplays: all,

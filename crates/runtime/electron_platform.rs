@@ -201,9 +201,9 @@ const OPERATIONS: &[Group] = operations! {
     "postNotification postLocalNotification postWorkspaceNotification" => "prefs.post", Native, Throw, Throw;
   }
   "screen" {
-    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, OneDisplay, OneDisplay;
-    "on addListener prependListener" => "screen.displays", Native, NoEvent, NoEvent;
-    "getCursorScreenPoint" => "screen.cursor", Native, Origin, Origin;
+    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, OneDisplay, Native;
+    "on addListener prependListener" => "screen.displays", Native, NoEvent, Native;
+    "getCursorScreenPoint" => "screen.cursor", Native, Origin, Native;
   }
   "net" {
     "isOnline online" => "", Native, True, Native;

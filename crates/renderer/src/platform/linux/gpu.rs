@@ -239,15 +239,36 @@ impl Gpu {
       if software == Some(false) {
         options.flags |= HARDWARE;
       }
+      // WARNING: wgpu gives GL only blocking presents, and a present holds the one GL context of all windows. A
+      // Wayland window that is hidden or covered gets no frame callback, so its present would block all windows
+      // for ever. Mesa reads this variable when the display starts; frames are paced by the frame callbacks.
+      let free = backends == wgpu::Backends::GL
+        && matches!(display, RawDisplayHandle::Wayland(_))
+        && ["vblank_mode", "MESA_DEBUG"]
+          .iter()
+          .all(|name| std::env::var_os(name).is_none());
+      if free {
+        // SAFETY: the variables are new, so no other thread holds a pointer to their values.
+        unsafe { std::env::set_var("vblank_mode", "0") };
+        // Without it Mesa prints that the option was changed.
+        unsafe { std::env::set_var("MESA_DEBUG", "silent") };
+      }
       let api = wgpu::Instance::new(options);
-      let surface = match make_surface(&api) {
+      let surface = make_surface(&api);
+      let listed = pollster::block_on(api.enumerate_adapters(backends));
+      if free {
+        // SAFETY: Mesa copied the values. Removed so that child processes keep their vertical sync.
+        unsafe { std::env::remove_var("vblank_mode") };
+        unsafe { std::env::remove_var("MESA_DEBUG") };
+      }
+      let surface = match surface {
         Ok(surface) => surface,
         Err(error) => {
           refusals.push(format!("{error:#}"));
           continue;
         }
       };
-      let mut found = pollster::block_on(api.enumerate_adapters(backends));
+      let mut found = listed;
       found.sort_by_cached_key(|candidate| rank(candidate.get_info()));
       for adapter in found {
         let info = adapter.get_info();
