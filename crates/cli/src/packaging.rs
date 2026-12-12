@@ -330,6 +330,45 @@ pub fn package_app(
       stage.path().join(&executable_name),
     )?;
   }
+  // The folder can be moved, so `Exec` and `Icon` are names. An installer makes them paths.
+  if target.platform == "linux" {
+    let linux = &package["linux"];
+    let mut entry = format!(
+      "[Desktop Entry]\nType=Application\nName={product_name}\nExec={name} %U\nStartupWMClass={name}\nCategories={};\n",
+      linux["category"].as_str().unwrap_or("Utility"),
+    );
+    if let Some(icon) = linux.get("icon") {
+      let icon = base.join(
+        icon
+          .as_str()
+          .context("package.json linux.icon must be a string")?,
+      );
+      let extension = icon.extension().and_then(|extension| extension.to_str());
+      anyhow::ensure!(
+        matches!(extension, Some("png" | "svg")),
+        "package.json linux.icon must be a .png or .svg file: {}",
+        icon.display()
+      );
+      bytes += fs::copy(&icon, assets.join(format!("{name}.{}", extension.unwrap())))
+        .with_context(|| format!("Cannot copy {}", icon.display()))? as usize;
+      entry += &format!("Icon={name}\n");
+    }
+    let schemes = list_of(&package["protocols"]);
+    let schemes = schemes
+      .iter()
+      .flat_map(|protocol| list_of(&protocol["schemes"]))
+      .filter_map(|scheme| Some(format!("x-scheme-handler/{}", scheme.as_str()?)));
+    let types = list_of(&package["fileAssociations"]);
+    let types = types
+      .iter()
+      .filter_map(|association| Some(association["mimeType"].as_str()?.to_owned()));
+    let types: Vec<_> = schemes.chain(types).collect();
+    if !types.is_empty() {
+      entry += &format!("MimeType={};\n", types.join(";"));
+    }
+    bytes += entry.len();
+    fs::write(assets.join(format!("{name}.desktop")), entry)?;
+  }
   bytes += fs::copy(app_binary.unwrap_or(runtime), &executable).context(
     "Cannot copy the runtime. Build the workspace first with cargo build --workspace --release.",
   )? as usize;
@@ -865,6 +904,48 @@ mod tests {
         assert!(!resources.join("package.json").exists());
       }
     }
+  }
+
+  #[test]
+  fn linux_builds_write_a_desktop_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("runtime");
+    fs::write(&runtime, b"runtime").unwrap();
+    fs::write(dir.path().join("tea.png"), b"icon").unwrap();
+    fs::write(
+      dir.path().join("package.json"),
+      serde_json::json!({
+        "name": "tea",
+        "productName": "Tea",
+        "linux": {"icon": "tea.png", "category": "Development"},
+        "protocols": {"schemes": ["tea", "tea-dev"]},
+        "fileAssociations": [{"ext": "tea", "mimeType": "text/x-tea"}, {"ext": "md"}],
+      })
+      .to_string(),
+    )
+    .unwrap();
+    let out = dir.path().join("dist");
+    package_app(
+      &out,
+      &BBTreeMap::from([
+        ("app.js".into(), String::new()),
+        (
+          "package.json".into(),
+          r#"{"name":"tea","productName":"Tea"}"#.into(),
+        ),
+      ]),
+      &runtime,
+      dir.path(),
+      BuildTarget::new("linux", std::env::consts::ARCH).unwrap(),
+      None,
+      None,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("tea.png")).unwrap(), b"icon");
+    assert_eq!(
+      fs::read_to_string(out.join("tea.desktop")).unwrap(),
+      "[Desktop Entry]\nType=Application\nName=Tea\nExec=tea %U\nStartupWMClass=tea\nCategories=Development;\nIcon=tea\nMimeType=x-scheme-handler/tea;x-scheme-handler/tea-dev;text/x-tea;\n"
+    );
   }
 
   #[cfg(target_os = "macos")]
