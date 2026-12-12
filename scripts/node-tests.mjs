@@ -28,8 +28,8 @@ const MODULES = {
   fs: /^test-fs-/,
   timers: /^test-timers/,
   http: /^test-http[-.]/,
-  // No crypto: test/common skips each crypto test when process.versions.openssl is missing, and omapp has no OpenSSL.
-  net: /^test-net[-.]/
+  net: /^test-net[-.]/,
+  crypto: /^test-crypto[-.]/
 }
 const RULES = [
   ['internals', /--expose[-_]internals|internalBinding|process\.binding\(|require\('internal\//],
