@@ -469,7 +469,7 @@ fn proxy_rules(config: &serde_json::Map<String, Value>) -> Result<Option<[Option
 }
 
 // The proxy of a host: from `app.setProxy()`, or `HTTPS_PROXY` or `HTTP_PROXY`, then `ALL_PROXY`, with the hosts of
-// `NO_PROXY` that skip it. Without these variables, the proxies of the system settings on macOS. Each new connection
+// `NO_PROXY` that skip it. Without these variables, the proxies of the system settings on macOS and of the desktop portal on Linux. Each new connection
 // reads them, as the settings can change. As in Chrome, loopback hosts never go through a proxy.
 pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
   let variable = |names: &[&str]| {
@@ -493,9 +493,10 @@ pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
     .lock()
     .unwrap_or_else(std::sync::PoisonError::into_inner)
     .clone();
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
   let fixed = rules.is_some();
-  #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
+  #[cfg_attr(target_os = "linux", expect(unused_mut))]
+  #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), expect(unused_mut))]
   let (mut value, mut bypass) = match rules {
     Some([http, https, bypass]) => (if secure { https } else { http }, bypass),
     None => (variable(&names), variable(&["NO_PROXY", "no_proxy"])),
@@ -525,6 +526,13 @@ pub(crate) fn proxy(secure: bool, host: &str) -> Option<Proxy> {
         _ => {}
       }
     }
+  }
+  #[cfg(target_os = "linux")]
+  if !fixed
+    && value.is_none()
+    && variable(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]).is_none()
+  {
+    value = crate::native::linux::system_proxy(secure, &host);
   }
   let skipped = bypass.unwrap_or_default().split([',', ' ']).any(|entry| {
     let entry = entry

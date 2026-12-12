@@ -118,7 +118,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `shell` | `showItemInFolder` | Supported | Throws | Supported |
 | `systemPreferences` | `getAnimationSettings` | Supported | Animations on | Animations on |
 | `systemPreferences` | `askForMediaAccess`, `promptTouchID` | Supported | Rejects promise | Rejects promise |
-| `systemPreferences` | `getAccentColor`, `getColor`, `getSystemColor`, `getEffectiveAppearance`, `effectiveAppearance`, `getMediaAccessStatus`, `canPromptTouchID`, `isTrustedAccessibilityClient`, `getUserDefault`, `setUserDefault`, `removeUserDefault`, `registerDefaults`, `isSwipeTrackingFromScrollEventsEnabled`, `subscribeNotification`, `subscribeLocalNotification`, `subscribeWorkspaceNotification`, `postNotification`, `postLocalNotification`, `postWorkspaceNotification` | Supported | Throws | Throws |
+| `systemPreferences` | `getAccentColor` | Supported | Throws | Supported |
+| `systemPreferences` | `getColor`, `getSystemColor`, `getEffectiveAppearance`, `effectiveAppearance`, `getMediaAccessStatus`, `canPromptTouchID`, `isTrustedAccessibilityClient`, `getUserDefault`, `setUserDefault`, `removeUserDefault`, `registerDefaults`, `isSwipeTrackingFromScrollEventsEnabled`, `subscribeNotification`, `subscribeLocalNotification`, `subscribeWorkspaceNotification`, `postNotification`, `postLocalNotification`, `postWorkspaceNotification` | Supported | Throws | Throws |
 | `utilityProcess` | `fork` | Supported | Throws | Supported |
 <!-- /electron-platform -->
 

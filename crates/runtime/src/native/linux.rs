@@ -19,6 +19,41 @@ static SYSTEM: (Mutex<Option<u32>>, Condvar) = (Mutex::new(None), Condvar::new()
 static SOURCE: AtomicU8 = AtomicU8::new(0);
 const SOURCES: [&str; 3] = ["system", "light", "dark"];
 
+/// The HTTP proxy that the desktop settings give for a host, from the portal. PAC rules run in the portal.
+pub(crate) fn system_proxy(secure: bool, host: &str) -> Option<String> {
+  type Known = Vec<(bool, String, std::time::Instant, Option<String>)>;
+  // WARNING: each new connection asks, so an answer is kept for a minute.
+  static KNOWN: Mutex<Known> = Mutex::new(Vec::new());
+  let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+  known.retain(|(.., at, _)| at.elapsed().as_secs() < 60);
+  let found = known.iter().find(|(s, h, ..)| *s == secure && h == host);
+  if let Some((.., proxy)) = found {
+    return proxy.clone();
+  }
+  let scheme = if secure { "https" } else { "http" };
+  let proxies = Bus::session().and_then(|mut bus| {
+    bus.call(
+      "org.freedesktop.portal.Desktop",
+      "/org/freedesktop/portal/desktop",
+      "org.freedesktop.portal.ProxyResolver",
+      "Lookup",
+      &[Value::str(format!("{scheme}://{host}/"))],
+    )
+  });
+  // The first entry is the one to use; `direct://` and SOCKS give no HTTP proxy.
+  let first = proxies.ok().and_then(|body| {
+    let first = body.first()?.items().first()?.as_str()?;
+    first.starts_with("http://").then(|| first.to_owned())
+  });
+  known.push((
+    secure,
+    host.to_owned(),
+    std::time::Instant::now(),
+    first.clone(),
+  ));
+  first
+}
+
 pub(super) fn emit(event: Json) {
   EVENTS
     .lock()
@@ -41,6 +76,8 @@ pub(crate) fn parent(id: u64, window: Option<u32>) {
 pub(crate) fn observe() {
   let _ = WAKER.set(crate::jsc::Waker::current());
 }
+
+static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn theme_state() -> u32 {
   static WATCH: Once = Once::new();
@@ -89,18 +126,34 @@ fn set_system(state: u32) {
 fn watch_theme() -> Result<()> {
   let mut bus = Bus::session()?;
   bus.watch("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'")?;
-  let mut read = |key: &str| {
+  let mut value = |key: &str| {
     let args = [Value::str("org.freedesktop.appearance"), Value::str(key)];
     // Old portals have only `Read`, which wraps the value in one more variant.
     let value = ["ReadOne", "Read"].into_iter().find_map(|method| {
       let settings = "org.freedesktop.portal.Settings";
       bus.call(PORTAL, DESKTOP, settings, method, &args).ok()
     });
-    value.and_then(|value| value.first()?.as_u32()).unwrap_or(0)
+    value.and_then(|value| value.into_iter().next())
   };
+  // Red, green and blue from 0 to 1. Numbers out of this range mean no accent color.
+  let accent = |value: Option<&Value>| {
+    let mut color = 1u32;
+    for part in value.map(Value::items).unwrap_or_default() {
+      match part {
+        Value::F64(part) if (0. ..=1.).contains(part) => {
+          color = color << 8 | (part * 255.).round() as u32;
+        }
+        _ => return 0,
+      }
+    }
+    // The bit above the color says that the desktop has one.
+    if color >> 24 == 1 { color } else { 0 }
+  };
+  let mut read = |key: &str| value(key).and_then(|value| value.as_u32()).unwrap_or(0);
   // `color-scheme` is 1 for dark, `contrast` is 1 for high, `reduced-motion` is 1 for less motion.
   let (mut scheme, mut contrast) = (read("color-scheme"), read("contrast"));
   let mut motion = read("reduced-motion");
+  ACCENT.store(accent(value("accent-color").as_ref()), Ordering::Relaxed);
   loop {
     let state =
       u32::from(scheme == 1) | u32::from(contrast == 1) << 1 | u32::from(motion == 1) << 5;
@@ -111,6 +164,17 @@ fn watch_theme() -> Result<()> {
       Some("color-scheme") => scheme = value,
       Some("contrast") => contrast = value,
       Some("reduced-motion") => motion = value,
+      Some("accent-color") => {
+        let color = accent(signal.body.get(2));
+        if ACCENT.swap(color, Ordering::Relaxed) != color {
+          let color = if color == 0 {
+            0x0075ff
+          } else {
+            color & 0xff_ffff
+          };
+          emit(json!({"type": "accent", "color": format!("{color:06x}ff")}));
+        }
+      }
       _ => {}
     }
   }
@@ -1051,6 +1115,15 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         xdg_open(&parent.to_string_lossy());
       }
       Json::Null
+    }
+    // The accent color of the desktop, or the one that pages draw with.
+    "prefs.color" => {
+      theme_state();
+      let color = match ACCENT.load(Ordering::Relaxed) {
+        0 => 0x0075ff,
+        color => color & 0xff_ffff,
+      };
+      format!("#{color:06x}ff").into()
     }
     "theme.get" => {
       let state = theme_state();

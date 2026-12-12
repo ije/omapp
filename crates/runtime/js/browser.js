@@ -907,6 +907,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     canPromptTouchID: () => native('prefs.touchID'),
     promptTouchID: async reason => { const value = await later('prefs.promptTouchID', { reason: String(reason) }); if (value !== true) throw new Error(value); },
   });
+  // The accent color changes come with the theme events.
+  if (__platformAvailable('systemPreferences.getAccentColor')) for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener']) systemPreferences[method] = function (...args) { if (args[0] === 'accent-color-changed') { theme(); observeTheme = true; } return EventEmitter.prototype[method].apply(this, args); };
   Object.defineProperty(systemPreferences, 'effectiveAppearance', { enumerable: true, get: () => native(__platformOperation('systemPreferences.effectiveAppearance')) });
   const notices = new Map();
   for (const [kind, center, subscribe, post] of [['', 'distributed', __platformOperation('systemPreferences.subscribeNotification'), __platformOperation('systemPreferences.postNotification')], ['Local', 'local', __platformOperation('systemPreferences.subscribeLocalNotification'), __platformOperation('systemPreferences.postLocalNotification')], ['Workspace', 'workspace', __platformOperation('systemPreferences.subscribeWorkspaceNotification'), __platformOperation('systemPreferences.postWorkspaceNotification')]]) Object.assign(systemPreferences, {
@@ -985,6 +987,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         }
       }
       else if (event.type === 'theme') nativeTheme.emit('updated');
+      else if (event.type === 'accent') systemPreferences.emit('accent-color-changed', eventOf(), event.color);
       else if (event.type === 'notice') notices.get(event.id)?.(event.name, event.userInfo, event.object);
       else if (event.type === 'power') powerMonitor.emit(event.event, event.event === 'thermal-state-change' ? { state: native('power.thermal') } : undefined);
       else if (event.type === 'screen' && displays) {

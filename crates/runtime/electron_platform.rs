@@ -185,7 +185,8 @@ const OPERATIONS: &[Group] = operations! {
     "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Native;
   }
   "systemPreferences" {
-    "getAccentColor getColor getSystemColor" => "prefs.color", Native, Throw, Throw;
+    "getAccentColor" => "prefs.color", Native, Throw, Native;
+    "getColor getSystemColor" => "prefs.color", Native, Throw, Throw;
     "getEffectiveAppearance effectiveAppearance" => "prefs.appearance", Native, Throw, Throw;
     "getMediaAccessStatus" => "prefs.media", Native, Throw, Throw;
     "askForMediaAccess" => "prefs.askMedia", Native, Reject, Reject;
@@ -253,7 +254,14 @@ impl Platform {
       for member in group.members.split_whitespace() {
         let public = format!("{}.{member}", group.owner);
         let mut wire = group.wire.to_owned();
-        if !wire.is_empty() && behavior != Native {
+        // WARNING: a wire that another member uses natively on this target can't stand for the unsupported ones.
+        let shared = OPERATIONS
+          .iter()
+          .any(|other| other.wire == group.wire && other.behavior(target) == Native);
+        if !wire.is_empty() && behavior != Native && shared {
+          wire.clone_from(&public);
+          unavailable.insert(wire.clone(), (group.wire, public.clone()));
+        } else if !wire.is_empty() && behavior != Native {
           let (_, first) = unavailable
             .entry(wire.clone())
             .or_insert_with(|| (group.wire, public.clone()));
