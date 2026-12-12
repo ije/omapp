@@ -258,6 +258,119 @@ const all = (root, test) => {
   });
   return found;
 };
+// Named access on `document`, as in Chrome: forms, embeds and iframes by name, objects by name and id, and images by
+// name, and by id when they have a name. Each name of such an element in the document tree is an own accessor of
+// `document`, so other reads of `document` stay plain reads. Tree changes look for these elements only after the page
+// had one (`namedSeen`).
+// WARNING: a name must not hide an internal field of the document, so names of its first own properties and names that
+// start with `_` are skipped.
+let namedSeen = 0,
+  namedDoc = null,
+  namedSkip = null,
+  namedPending = null;
+const namedTags = new Set(['form', 'img', 'embed', 'object', 'iframe']),
+  docNames = new Map();
+const namedKeys = (tag, name, id) => {
+  name ||= '';
+  id = tag === 'object' || (tag === 'img' && name) ? id || '' : '';
+  return id && id !== name ? (name ? [id, name] : [id]) : name ? [name] : [];
+};
+const recNames = rec =>
+  rec.attrs !== noAttrs && (rec.ref?.deref()?.namespaceURI ?? XHTML) === XHTML
+    ? namedKeys(rec.tag, rec.attrs.get('name'), rec.attrs.get('id'))
+    : [];
+const inDocument = rec => {
+  while (rec.up) if ((rec = rec.up).tag === 'template') return false;
+  return rec === records[0];
+};
+const namedRead = key => {
+  const at = docNames.get(key);
+  if (!Array.isArray(at)) return at ? [of(at)] : [];
+  const paths = new Map();
+  for (const rec of at) {
+    const path = [];
+    for (let up = rec; up.up; up = up.up) path.push(index(up));
+    paths.set(rec, path.reverse());
+  }
+  return at
+    .slice()
+    .sort((a, b) => {
+      const x = paths.get(a),
+        y = paths.get(b);
+      for (let i = 0; ; i++) if (x[i] !== y[i]) return (x[i] ?? -1) - (y[i] ?? -1);
+    })
+    .map(of);
+};
+const nameShow = (rec, key) => {
+  if ((key[0] === '_' && key !== '__proto__') || namedSkip.has(key)) return;
+  const at = docNames.get(key);
+  if (Array.isArray(at)) at.includes(rec) || at.push(rec);
+  else if (at) at !== rec && docNames.set(key, [at, rec]);
+  else if (
+    Reflect.defineProperty(namedDoc, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const at = docNames.get(key);
+        if (Array.isArray(at)) return live(namedDoc, '\0named ' + key, HTMLCollection, () => namedRead(key));
+        return at && (at.tag === 'iframe' ? (of(at).contentWindow ?? of(at)) : of(at));
+      },
+      set(value) {
+        Object.defineProperty(namedDoc, key, { value, writable: true, enumerable: true, configurable: true });
+      }
+    })
+  )
+    docNames.set(key, rec);
+};
+const nameHide = (rec, key) => {
+  const at = docNames.get(key);
+  if (at === rec) {
+    docNames.delete(key);
+    Reflect.deleteProperty(namedDoc, key);
+  } else if (Array.isArray(at) && at.includes(rec)) {
+    at.splice(at.indexOf(rec), 1);
+    if (at.length === 1) docNames.set(key, at[0]);
+  }
+};
+// Elements that the parser made, in tree order.
+const namedLoaded = list => {
+  if (!namedDoc) return void (namedPending = (namedPending ?? []).concat(list));
+  for (const rec of list) {
+    const keys = recNames(rec);
+    if (!keys.length) continue;
+    namedSeen++;
+    if (inDocument(rec)) for (const key of keys) nameShow(rec, key);
+  }
+};
+// `kid` moves under `parent`, or leaves its parent.
+const namedMove = (kid, parent, leaves) => {
+  if (kid.tag[0] === '#') return;
+  const now = !leaves && parent.tag !== 'template' && inDocument(parent);
+  if (now === (kid.up !== null && inDocument(kid))) return;
+  const stack = [kid];
+  while (stack.length) {
+    const rec = stack.pop(),
+      kids = rec.kids;
+    if (namedTags.has(rec.tag)) for (const key of recNames(rec)) (now ? nameShow : nameHide)(rec, key);
+    if (rec.tag !== 'template')
+      for (let i = kids.length - 1; i >= 0; i--) if (kids[i].tag[0] !== '#') stack.push(kids[i]);
+  }
+};
+const namedAttr = (element, name, oldValue) => {
+  const rec = element._m,
+    attrs = rec.attrs;
+  if (element.namespaceURI !== XHTML) return;
+  const after = namedKeys(rec.tag, attrs.get('name'), attrs.get('id'));
+  if (after.length) namedSeen++;
+  if (!namedSeen || !inDocument(rec)) return;
+  const before = namedKeys(
+    rec.tag,
+    name === 'name' ? oldValue : attrs.get('name'),
+    name === 'id' ? oldValue : attrs.get('id')
+  );
+  for (const key of before) if (!after.includes(key)) nameHide(rec, key);
+  for (const key of after) if (!before.includes(key)) nameShow(rec, key);
+};
 class NamedNodeMap extends List {
   getNamedItem(name) {
     return this.find(attr => attr.name === name) ?? null;

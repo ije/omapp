@@ -187,7 +187,14 @@ class FontFaceSet extends EventTarget {
   }
 }
 Object.assign(globalThis, { FontFace, FontFaceSet });
-document.fonts = new FontFaceSet();
+const documentFonts = new FontFaceSet();
+Object.defineProperty(Document.prototype, 'fonts', {
+  configurable: true,
+  enumerable: true,
+  get() {
+    return this === document ? documentFonts : undefined;
+  }
+});
 globalThis.NodeFilter = {
   SHOW_ALL: 0xffffffff,
   SHOW_ELEMENT: 1,

@@ -210,6 +210,7 @@ const op = (code, a, b = 0, c = 0) => {
       if (code !== 3 && kid.up) noteTree(kid, kid.up);
       noteTree(kid, records[a], code === 3);
     }
+    if (namedSeen) namedMove(records[b], records[a], code === 3);
   }
   codes[size] = code;
   codes[size + 1] = a;

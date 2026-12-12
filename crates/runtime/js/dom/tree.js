@@ -81,7 +81,8 @@ const load = list => {
   let media = false,
     radios = null,
     controls = null,
-    details = null;
+    details = null,
+    named = null;
   for (let i = 0; i < list.length;) {
     const rec = (records[list[i]] = new Record(list[i], list[i + 2], list[i + 3])),
       up = records[list[i + 1]],
@@ -104,12 +105,14 @@ const load = list => {
     }
     if ((tag === 'input' || tag === 'select' || tag === 'textarea') && end > i + 5 && limited(rec.attrs))
       (controls ??= []).push(rec);
+    if (end > i + 5 && namedTags.has(tag)) (named ??= []).push(rec);
     i = end;
     if (up) {
       rec.up = up;
       rec.i = up.kids.push(rec) - 1;
     }
   }
+  if (named) namedLoaded(named);
   if (radios)
     for (const rec of radios) {
       const node = of(rec);
@@ -253,6 +256,7 @@ const detach = rec => {
   version++;
   shape++;
   if (rec.kids.length) {
+    if (namedSeen && inDocument(rec)) for (const kid of rec.kids) namedMove(kid, null, true);
     if (shadows) dropSlots(rec);
     if (readers) for (const kid of rec.kids) noteTree(kid, rec);
     for (const kid of rec.kids) kid.up = null;

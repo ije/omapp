@@ -947,6 +947,37 @@ fn live_collections_form_controls_and_custom_states() {
 }
 
 #[test]
+fn document_named_access_like_chrome() {
+  checked_page(
+    "<html><body><form name=f></form><img name=pic id=picid><img id=bare><embed name=e><object id=o></object><iframe name=fr></iframe><div name=d></div><a name=a></a><img name=title><form name=two></form><form name=two></form><img name=nodeType><template><form name=t></form></template><div id=box></div></body></html>",
+    r#"
+        const $ = id => document.getElementById(id), box = $('box'), make = (tag, name) => { const element = document.createElement(tag); element.setAttribute('name', name); return element; };
+        const q = selector => document.querySelector(selector);
+        check('tags', () => document.f === q('form') && document.pic === q('img') && document.picid === q('img') && document.e === q('embed') && document.o === q('object') && document.fr === q('iframe'));
+        check('not exposed', () => document.bare === undefined && !('d' in document) && !('a' in document) && !('t' in document));
+        check('builtins hidden', () => document.title === q('img[name=title]') && typeof document.body === 'object');
+        check('internal fields', () => document.nodeType === 9);
+        const two = document.two;
+        check('collection', () => two instanceof HTMLCollection && two.length === 2 && two === document.two && two[0] === document.forms[1]);
+        box.append(document.forms[2]); check('tree order', () => two[1] === box.firstChild);
+        box.firstChild.remove(); check('one left', () => document.two === document.forms[1] && two.length === 1);
+        check('own', () => Object.hasOwn(document, 'f') && Object.keys(document).includes('pic') && Object.getOwnPropertyNames(document).indexOf('picid') < Object.getOwnPropertyNames(document).indexOf('pic'));
+        document.late = 1; const late = make('form', 'late'); box.append(late);
+        check('expando', () => document.late === late); late.remove(); check('removed', () => !('late' in document) && document.late === undefined);
+        const img = q('img[name=pic]'); img.removeAttribute('name'); check('img id needs a name', () => document.pic === undefined && document.picid === undefined);
+        img.name = 'pic2'; check('renamed', () => document.pic2 === img && document.picid === img);
+        box.innerHTML = '<p><object name=deep></object></p>'; check('html', () => document.deep === box.querySelector('object'));
+        box.textContent = ''; check('text', () => document.deep === undefined);
+        const shadow = box.attachShadow({ mode: 'open' }), inner = make('form', 'inner'); shadow.append(inner); check('shadow', () => document.inner === undefined);
+        const fragment = document.createDocumentFragment(); fragment.append(make('img', 'frag')); check('fragment', () => document.frag === undefined);
+        document.body.append(fragment, q('form').cloneNode()); check('inserted', () => document.frag instanceof HTMLImageElement && document.f instanceof HTMLCollection);
+        check('delete', () => delete document.e && document.e === undefined);
+        document.fr = 5; check('write', () => document.fr === 5);
+        "#,
+  );
+}
+
+#[test]
 fn xml_documents_attribute_nodes_and_highlights() {
   checked_page(
     "<html><body><div id=d a=1>some text</div></body></html>",

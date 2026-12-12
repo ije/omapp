@@ -145,6 +145,7 @@ const exclusive = (element, self, skip) => {
 const validated =
   /^(required|pattern|min|max|step|maxlength|minlength|type|multiple|size|value|name|selected|form)$/;
 const attributeChanged = (element, name, oldValue, value) => {
+  if ((name === 'name' || name === 'id') && namedTags.has(element._m.tag)) namedAttr(element, name, oldValue);
   if (name === 'class') {
     if (readers && classReaders.size) noteClasses(element._m, oldValue, value);
     return;

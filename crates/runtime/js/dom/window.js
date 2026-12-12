@@ -707,6 +707,12 @@ for (const tag of ['a', 'area', 'link'])
 }
 load(json(call('dom.tree', 0)));
 const document = (globalThis.document = wrap(0));
+namedDoc = document;
+namedSkip = new Set(Object.getOwnPropertyNames(document));
+if (namedPending) {
+  namedLoaded(namedPending);
+  namedPending = null;
+}
 globalThis.window = globalThis.self = globalThis.top = globalThis.parent = globalThis.frames = globalThis;
 // A shared worker runs this script after it sets its own `name` and `close()`.
 let windowName = '';
