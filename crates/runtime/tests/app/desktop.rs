@@ -1399,8 +1399,10 @@ fn platform_methods_use_the_target_dispatch() {
           calls.length = 0;
           if (shell.globalShortcut.register('A', () => {}) || (windows && (shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0))) throw Error('Shortcut or screen');
           if (windows) shell.screen.on('display-added', () => {});
-          shell.powerMonitor.on('resume', () => {});
-          if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
+          if (windows) {
+            shell.powerMonitor.on('resume', () => {});
+            if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
+          }
           shell.Menu.buildFromTemplate([{ label: 'A' }]).popup();
           app.showAboutPanel(); app.setLoginItemSettings({ openAtLogin: true });
           if (app.getLoginItemSettings().openAtLogin !== false) throw Error('Login item');

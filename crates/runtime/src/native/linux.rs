@@ -214,6 +214,143 @@ enum Note {
   Close(String),
 }
 
+// A sleep blocker lives as long as the connection that made it, so one thread keeps the connection.
+// `Some(display)` starts the blocker of that id, `None` ends it.
+fn blockers() -> &'static mpsc::Sender<(u32, Option<bool>)> {
+  static BLOCKERS: OnceLock<mpsc::Sender<(u32, Option<bool>)>> = OnceLock::new();
+  BLOCKERS.get_or_init(|| {
+    let (send, commands) = mpsc::channel::<(u32, Option<bool>)>();
+    let run = move || {
+      let mut bus = Bus::session().ok();
+      // The service and the cookie of each blocker.
+      let mut held: Vec<(u32, &str, u32)> = Vec::new();
+      const GNOME: &str = "org.gnome.SessionManager";
+      let path = |service: &str| format!("/{}", service.replace('.', "/"));
+      let app = std::env::current_exe().ok();
+      let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
+      let app = Value::str(app.unwrap_or_default());
+      let why = Value::str("Electron power save blocker");
+      for (id, start) in commands {
+        let Some(bus) = bus.as_mut() else { continue };
+        match start {
+          Some(display) => {
+            // The screen saver service keeps the display on, the power service of KDE only keeps the system awake.
+            // GNOME has its own service for both, with flags for suspend (4) and idle (8).
+            let service = match display {
+              true => "org.freedesktop.ScreenSaver",
+              false => "org.freedesktop.PowerManagement.Inhibit",
+            };
+            let flags = Value::U32(if display { 8 } else { 4 });
+            let own = [app.clone(), Value::U32(0), why.clone(), flags];
+            let tries = [
+              (service, &[app.clone(), why.clone()][..]),
+              (GNOME, &own[..]),
+            ];
+            let cookie = tries.into_iter().find_map(|(service, args)| {
+              let cookie = bus
+                .call(service, &path(service), service, "Inhibit", args)
+                .ok()?;
+              Some((service, cookie.first()?.as_u32()?))
+            });
+            match cookie {
+              Some((service, cookie)) => held.push((id, service, cookie)),
+              None => eprintln!("omapp: powerSaveBlocker: the desktop has no service for it"),
+            }
+          }
+          None => {
+            if let Some(at) = held.iter().position(|(held, ..)| *held == id) {
+              let (_, service, cookie) = held.swap_remove(at);
+              let end = if service == GNOME {
+                "Uninhibit"
+              } else {
+                "UnInhibit"
+              };
+              let _ = bus.call(service, &path(service), service, end, &[Value::U32(cookie)]);
+            }
+          }
+        }
+      }
+    };
+    let thread = std::thread::Builder::new()
+      .name("omapp-power".into())
+      .stack_size(128 << 10);
+    let _ = thread.spawn(run);
+    send
+  })
+}
+
+// Whether the system runs on its battery. False without the UPower service.
+fn on_battery() -> bool {
+  let read = || {
+    let args = [
+      Value::str("org.freedesktop.UPower"),
+      Value::str("OnBattery"),
+    ];
+    let reply = Bus::system()?.call(
+      "org.freedesktop.UPower",
+      "/org/freedesktop/UPower",
+      "org.freedesktop.DBus.Properties",
+      "Get",
+      &args,
+    )?;
+    anyhow::Ok(reply.first().map(Value::plain) == Some(&Value::Bool(true)))
+  };
+  read().unwrap_or(false)
+}
+
+// Sends the power events of the login service and of UPower.
+fn watch_power() {
+  static STARTED: Once = Once::new();
+  STARTED.call_once(|| {
+    let run = || -> Result<()> {
+      let mut bus = Bus::system()?;
+      bus.watch(
+        "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+      )?;
+      bus.watch(
+        "type='signal',interface='org.freedesktop.login1.Manager',member='PrepareForShutdown'",
+      )?;
+      bus.watch(
+        "type='signal',interface='org.freedesktop.DBus.Properties',path='/org/freedesktop/UPower'",
+      )?;
+      let mut battery = on_battery();
+      loop {
+        let signal = bus.signal()?;
+        let starts = signal.body.first() == Some(&Value::Bool(true));
+        let event = match &*signal.member {
+          "PrepareForSleep" if starts => "suspend",
+          "PrepareForSleep" => "resume",
+          "PrepareForShutdown" if starts => "shutdown",
+          "PropertiesChanged" => {
+            let now = signal
+              .body
+              .get(1)
+              .and_then(|changed| changed.get("OnBattery"));
+            let Some(now) = now
+              .map(|now| *now == Value::Bool(true))
+              .filter(|now| *now != battery)
+            else {
+              continue;
+            };
+            battery = now;
+            if now { "on-battery" } else { "on-ac" }
+          }
+          _ => continue,
+        };
+        emit(json!({"type": "power", "event": event}));
+      }
+    };
+    let thread = std::thread::Builder::new()
+      .name("omapp-power-events".into())
+      .stack_size(128 << 10);
+    let _ = thread.spawn(move || {
+      if let Err(error) = run() {
+        eprintln!("omapp: powerMonitor: {error:#}");
+      }
+    });
+  });
+}
+
 // The notification server sends the signals of a notification to the connection that made it, so one thread
 // keeps one connection for the calls and the signals. A byte on the pipe wakes it for a command.
 fn notes() -> Option<&'static (mpsc::Sender<Note>, std::io::PipeWriter)> {
@@ -570,6 +707,21 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
             .is_ok_and(|status| status.success());
         emit(json!({"type": "reply", "id": id, "value": opened}));
       });
+      Json::Null
+    }
+    "power.init" => {
+      watch_power();
+      Json::Null
+    }
+    "power.battery" => on_battery().into(),
+    "power.block" => {
+      static NEXT: AtomicU32 = AtomicU32::new(1);
+      let id = NEXT.fetch_add(1, Ordering::Relaxed);
+      let _ = blockers().send((id, Some(args == true)));
+      id.into()
+    }
+    "power.unblock" => {
+      let _ = blockers().send((args.as_u64().unwrap_or(0) as u32, None));
       Json::Null
     }
     "screen.displays" => {

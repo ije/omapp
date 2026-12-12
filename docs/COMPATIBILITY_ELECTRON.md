@@ -22,7 +22,7 @@ These parts differ from Electron:
 | `shell`, `clipboard` | `openExternal()` gives URLs of any scheme to the system, except `file:`, `javascript:`, `vbscript:`, `data:`, `blob:` and `about:` URLs, which it rejects: use `openPath()` for files. It ignores its options. The clipboard reads and writes text, HTML, RTF, PNG images, and raw pasteboard types with `readBuffer()` and `writeBuffer()`, which are MIME types on Linux. On macOS `readImage()` also reads TIFF. `has()` takes a MIME type or a pasteboard type like `public.png`. On Linux `availableFormats()` lists every MIME type on the clipboard. Bookmarks, find text and the `selection` clipboard are not supported. `read()` gives the data of a raw type as text |
 | `Notification` | Needs an app bundle identifier, so in `omapp run` `show()` emits `failed`. Only `title`, `subtitle`, `body`, `silent` and `sound` apply: `icon`, `actions`, `hasReply` and the group options are ignored, and `action` and `reply` don't fire. `getHistory()`, `remove()`, `removeAll()` and `removeGroup()` know only the notifications that this run of the app shows |
 | `dialog` | Open dialogs take the `openFile`, `openDirectory`, `multiSelections` and `createDirectory` properties and ignore the others, like `showHiddenFiles`. On macOS open and save dialogs are separate panels, not sheets of the window, and an async message box is a sheet of the focused window. `icon`, `signal` and `securityScopedBookmarks` are ignored |
-| `powerMonitor` | Emits `suspend`, `resume`, `shutdown` and `thermal-state-change` only, not `on-ac`, `on-battery`, `lock-screen`, `unlock-screen` or `speed-limit-change` |
+| `powerMonitor` | Emits `suspend`, `resume`, `shutdown` and `thermal-state-change` only, not `on-ac`, `on-battery`, `lock-screen`, `unlock-screen` or `speed-limit-change`. Linux emits `suspend`, `resume`, `shutdown`, `on-ac` and `on-battery` |
 | `systemPreferences` | In `subscribeNotification()` and its local and workspace forms, user info that isn't JSON, like dates and data, arrives as an empty object. `askForMediaAccess()` needs `NSCameraUsageDescription` or `NSMicrophoneUsageDescription` in the app's Info.plist (`mac.extendInfo` in `package.json`), and rejects without it |
 | `net` | `request()` follows redirects, or fails on them with `redirect: 'error'`. Its network errors are Node.js errors with a `code` like `ECONNREFUSED` or `ENOTFOUND`, not Chromium's `net::ERR_` messages. `redirect: 'manual'`, the `redirect` and `login` events and the `session`, `partition`, `credentials` and `useSessionCookies` options are not supported. `resolveHost()` uses the system resolver and takes only `queryType`. `isOnline()` checks for a network interface with a routable address and is always `true` on Windows |
 | `webUtils` | `getPathForFile()` knows only files dropped on a page or picked with `<input type=file>` |
@@ -100,9 +100,10 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `globalShortcut` | `register` | Supported | Returns false | Returns false |
 | `nativeTheme` | `themeSource`, `shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldUseDarkColorsForSystemIntegratedUI`, `shouldUseInvertedColorScheme`, `inForcedColorsMode`, `prefersReducedTransparency`, `shouldDifferentiateWithoutColor` | Supported | Supported | Supported |
 | `net` | `isOnline`, `online` | Supported | Returns true | Supported |
-| `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Event does not fire |
-| `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState`, `isOnBatteryPower`, `onBatteryPower` | Supported | Throws | Throws |
-| `powerSaveBlocker` | `start`, `stop` | Supported | No effect | No effect |
+| `powerMonitor` | `on`, `addListener`, `prependListener` | Supported | Event does not fire | Supported |
+| `powerMonitor` | `isOnBatteryPower`, `onBatteryPower` | Supported | Throws | Supported |
+| `powerMonitor` | `getSystemIdleTime`, `getSystemIdleState`, `getCurrentThermalState` | Supported | Throws | Throws |
+| `powerSaveBlocker` | `start`, `stop` | Supported | No effect | Supported |
 | `safeStorage` | `isAsyncEncryptionAvailable`, `encryptStringAsync`, `decryptStringAsync` | Supported | Rejects promise | Rejects promise |
 | `safeStorage` | `isEncryptionAvailable` | Supported | Returns false | Returns false |
 | `safeStorage` | `encryptString`, `decryptString` | Supported | Throws | Throws |

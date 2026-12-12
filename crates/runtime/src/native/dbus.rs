@@ -320,7 +320,19 @@ impl Bus {
       let dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
       Some(format!("unix:path={dir}/bus"))
     });
-    let address = address.context("No D-Bus session bus")?;
+    Self::open(&address.context("No D-Bus session bus")?)
+  }
+
+  pub(crate) fn system() -> Result<Self> {
+    let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS");
+    Self::open(
+      address
+        .as_deref()
+        .unwrap_or("unix:path=/run/dbus/system_bus_socket"),
+    )
+  }
+
+  fn open(address: &str) -> Result<Self> {
     let stream = address
       .split(';')
       .filter_map(|address| address.strip_prefix("unix:"))
@@ -335,7 +347,7 @@ impl Bus {
           _ => None,
         })
       })
-      .context("Cannot connect to the D-Bus session bus")?;
+      .context("Cannot connect to the D-Bus bus")?;
     stream.set_read_timeout(Some(Duration::from_secs(25)))?;
     // SAFETY: getuid has no failure.
     let uid = unsafe { libc::getuid() }.to_string();

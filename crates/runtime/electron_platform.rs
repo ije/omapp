@@ -174,14 +174,14 @@ const OPERATIONS: &[Group] = operations! {
     "unregister unregisterAll" => "shortcut.unregister", Native, Guarded, Guarded;
   }
   "powerSaveBlocker" {
-    "start" => "power.block", Native, Ignore, Ignore;
-    "stop" => "power.unblock", Native, Ignore, Ignore;
+    "start" => "power.block", Native, Ignore, Native;
+    "stop" => "power.unblock", Native, Ignore, Native;
   }
   "powerMonitor" {
-    "on addListener prependListener" => "power.init", Native, NoEvent, NoEvent;
+    "on addListener prependListener" => "power.init", Native, NoEvent, Native;
     "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Throw;
     "getCurrentThermalState" => "power.thermal", Native, Throw, Throw;
-    "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Throw;
+    "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Native;
   }
   "systemPreferences" {
     "getAccentColor getColor getSystemColor" => "prefs.color", Native, Throw, Throw;
