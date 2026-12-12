@@ -1427,8 +1427,9 @@ fn platform_methods_use_the_target_dispatch() {
         try { shell.dialog.showErrorBox('x', 'y'); } catch (error) { if (error.message !== 'Backend failure') throw error; }
         let response;
         try { response = shell.dialog.showMessageBoxSync({ buttons: ['Delete', 'Cancel'] }); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        const expected = mac ? 'native.dialog.message,native.dialog.message' : '';
-        if (calls.join() !== expected || (!mac && response !== 1)) throw Error(calls);
+        const expected = windows ? '' : 'native.dialog.message,native.dialog.message';
+        if (calls.join() !== expected || (windows && response !== 1)) throw Error(calls);
+        if (!mac) calls.length = 0;
         if (!mac) {
           calls.length = 0;
           if (windows && (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0)) throw Error('Shortcut or screen');

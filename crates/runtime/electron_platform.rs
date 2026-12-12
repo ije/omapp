@@ -130,8 +130,8 @@ const OPERATIONS: &[Group] = operations! {
     "showOpenDialogSync" => "dialog.open", Native, Throw, Native;
     "showSaveDialog" => "dialog.save", Native, Reject, Native;
     "showSaveDialogSync" => "dialog.save", Native, Throw, Native;
-    "showMessageBox showMessageBoxSync" => "dialog.message", Native, Cancel, Cancel;
-    "showErrorBox" => "dialog.message", Native, Stderr, Stderr;
+    "showMessageBox showMessageBoxSync" => "dialog.message", Native, Cancel, Native;
+    "showErrorBox" => "dialog.message", Native, Stderr, Native;
   }
   "Notification" {
     "isSupported" => "", Native, False, Native;

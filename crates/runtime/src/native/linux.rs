@@ -725,6 +725,119 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
   Ok(Json::Null)
 }
 
+// A message box is a `zenity` or `kdialog` process, as the portal has none. Without these tools the box counts as
+// dismissed, and the text goes to stderr.
+fn message(args: &Json) -> Result<Json> {
+  let text = |name: &str| args[name].as_str().unwrap_or_default().to_owned();
+  let mut buttons: Vec<String> = args["buttons"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(|label| Some(label.as_str()?.replace('&', "")))
+    .collect();
+  if buttons.is_empty() {
+    buttons.push("OK".into());
+  }
+  let cancel = args["cancelId"].as_u64().map_or_else(
+    || {
+      let dismiss = |label: &String| matches!(label.to_lowercase().as_str(), "cancel" | "no");
+      buttons.iter().position(dismiss).unwrap_or(0)
+    },
+    |id| id as usize,
+  );
+  let (title, kind) = (text("title"), text("type"));
+  let body = [text("message"), text("detail")];
+  let body = body.iter().filter(|part| !part.is_empty());
+  let body = body.cloned().collect::<Vec<_>>().join("\n\n");
+  let input = args["input"].as_str().map(str::to_owned);
+  let checked = args["checkboxChecked"] == true;
+  let wait = move || -> Json {
+    let run = |tool: &str, options: &[&str]| {
+      let mut command = std::process::Command::new(tool);
+      command.args(["--title", &title]).args(options);
+      command.stdin(std::process::Stdio::null());
+      command.stderr(std::process::Stdio::null());
+      let done = command.output().ok()?;
+      let out = String::from_utf8_lossy(&done.stdout);
+      Some((
+        done.status.code().unwrap_or(1),
+        out.trim_end_matches('\n').to_owned(),
+      ))
+    };
+    let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
+    let zenity = || {
+      if let Some(value) = &input {
+        return run(
+          "zenity",
+          &["--entry", "--text", &body, "--entry-text", value],
+        );
+      }
+      if let [only] = labels[..] {
+        let kind = match kind.as_str() {
+          "error" => "--error",
+          "warning" => "--warning",
+          _ => "--info",
+        };
+        let shown = run(
+          "zenity",
+          &[kind, "--no-markup", "--text", &body, "--ok-label", only],
+        );
+        return shown.map(|_| (0, String::new()));
+      }
+      // `--switch` leaves only the extra buttons, and the pressed one prints its label.
+      let mut options = vec!["--question", "--switch", "--no-markup", "--text", &body];
+      for label in &labels {
+        options.extend(["--extra-button", label]);
+      }
+      let (_, pressed) = run("zenity", &options)?;
+      let at = labels.iter().position(|label| *label == pressed);
+      Some((at.unwrap_or(cancel) as i32, String::new()))
+    };
+    // `kdialog` has at most three buttons.
+    let kdialog = || {
+      if let Some(value) = &input {
+        return run("kdialog", &["--inputbox", &body, value]);
+      }
+      let shown = match labels[..] {
+        [_] => {
+          let kind = match kind.as_str() {
+            "error" => "--error",
+            "warning" => "--sorry",
+            _ => "--msgbox",
+          };
+          run("kdialog", &[kind, &body]).map(|_| 0)
+        }
+        [yes, no] => run(
+          "kdialog",
+          &["--yesno", &body, "--yes-label", yes, "--no-label", no],
+        )
+        .map(|(code, _)| if code > 1 { cancel as i32 } else { code }),
+        [yes, no, last] => {
+          let labels = ["--yes-label", yes, "--no-label", no, "--cancel-label", last];
+          let options = [&["--yesnocancel", &body][..], &labels].concat();
+          run("kdialog", &options).map(|(code, _)| code.min(2))
+        }
+        _ => None,
+      };
+      Some((shown?, String::new()))
+    };
+    let Some((response, text)) = zenity().or_else(kdialog) else {
+      eprintln!("omapp: a message box needs zenity or kdialog: {body}");
+      return json!({"response": cancel, "checkboxChecked": checked, "input": null});
+    };
+    // An input box answers 0 for OK and 1 for a cancel.
+    match input {
+      Some(_) => json!({"response": response.min(1), "checkboxChecked": checked, "input": text}),
+      None => json!({"response": response, "checkboxChecked": checked}),
+    }
+  };
+  let Some(id) = args["async"].as_u64() else {
+    return Ok(wait());
+  };
+  std::thread::spawn(move || emit(json!({"type": "reply", "id": id, "value": wait()})));
+  Ok(Json::Null)
+}
+
 // The clipboard API names the formats of macOS, and Linux names them by MIME type.
 const TYPES: [(&str, &str); 5] = [
   ("public.utf8-plain-text", "text/plain"),
@@ -1223,6 +1336,7 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       Json::Null
     }
     "dialog.open" | "dialog.save" => dialog(operation == "dialog.open", args)?,
+    "dialog.message" => message(args)?,
     _ => return Ok(None),
   }))
 }

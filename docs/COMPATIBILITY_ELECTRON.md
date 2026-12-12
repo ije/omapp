@@ -93,8 +93,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `clipboard` | `write`, `writeText`, `writeHTML`, `writeRTF`, `writeImage`, `writeBuffer`, `clear` | Supported | No effect | Supported |
 | `clipboard` | `readText`, `readHTML`, `readRTF`, `readImage`, `readBuffer`, `availableFormats` | Supported | Returns empty | Supported |
 | `clipboard` | `has` | Supported | Returns false | Supported |
-| `dialog` | `showMessageBox`, `showMessageBoxSync` | Supported | Answers as canceled | Answers as canceled |
-| `dialog` | `showErrorBox` | Supported | Prints to stderr | Prints to stderr |
+| `dialog` | `showMessageBox`, `showMessageBoxSync` | Supported | Answers as canceled | Supported |
+| `dialog` | `showErrorBox` | Supported | Prints to stderr | Supported |
 | `dialog` | `showOpenDialog`, `showSaveDialog` | Supported | Rejects promise | Supported |
 | `dialog` | `showOpenDialogSync`, `showSaveDialogSync` | Supported | Throws | Supported |
 | `globalShortcut` | `unregister`, `unregisterAll` | Supported | No active registration | Supported |
