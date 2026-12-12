@@ -113,6 +113,11 @@ pub fn window_icon(window: u32, words: Vec<u32>) {
   display_call(move || with_display(|display| display.set_icon(window, &words)));
 }
 
+/// Asks the window manager for a dark or light title bar on an X11 window. `None` follows the desktop.
+pub fn window_theme(window: u32, dark: Option<bool>) {
+  display_call(move || with_display(|display| display.set_theme(window, dark)));
+}
+
 /// Keys that the app gets while another app has the focus. Only X11 has them.
 pub mod shortcut {
   use super::{display_call, with_display};
@@ -297,6 +302,7 @@ trait Display {
     None
   }
   fn set_icon(&self, _window: u32, _words: &[u32]) {}
+  fn set_theme(&self, _window: u32, _dark: Option<bool>) {}
   /// Takes a global key for `id`, or gives it back with `None`.
   fn grab_key(&self, _id: u32, _key: Option<(&str, [bool; 4])>) -> bool {
     false

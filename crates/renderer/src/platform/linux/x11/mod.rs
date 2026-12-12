@@ -42,6 +42,7 @@ x11rb::atom_manager! {
         WorkArea: b"_NET_WORKAREA",
         Opacity: b"_NET_WM_WINDOW_OPACITY",
         Icon: b"_NET_WM_ICON",
+        ThemeVariant: b"_GTK_THEME_VARIANT",
         UserTime: b"_NET_WM_USER_TIME",
         Focused: b"_NET_WM_STATE_FOCUSED",
         ActiveWindow: b"_NET_ACTIVE_WINDOW",
@@ -1311,6 +1312,22 @@ impl Display for Client {
 
   fn screens(&self) -> Vec<Screen> {
     self.monitors.borrow().clone()
+  }
+
+  // Mutter and other GTK based window managers read this hint.
+  fn set_theme(&self, window: u32, dark: Option<bool>) {
+    let _ = match dark {
+      Some(dark) => x11rb::wrapper::ConnectionExt::change_property8(
+        &self.xcb,
+        xproto::PropMode::REPLACE,
+        window,
+        self.atoms.ThemeVariant,
+        self.atoms.UTF8_STRING,
+        if dark { b"dark" } else { b"light" },
+      ),
+      None => self.xcb.delete_property(window, self.atoms.ThemeVariant),
+    };
+    let _ = self.xcb.flush();
   }
 
   fn set_icon(&self, window: u32, words: &[u32]) {

@@ -78,6 +78,10 @@ pub(crate) fn parent(id: u64, window: Option<u32>) {
   match window {
     // An icon that was set before the window came.
     Some(window) => {
+      let source = SOURCE.load(Ordering::Relaxed);
+      if source != 0 {
+        renderer::window_theme(window, Some(source == 2));
+      }
       if let Some((_, icon)) = icons.iter().find(|(known, _)| *known == id) {
         renderer::window_icon(window, icon.clone());
       }
@@ -1180,6 +1184,12 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         .context("Invalid theme source")?;
       let old = theme_state();
       SOURCE.store(source as u8, Ordering::Relaxed);
+      // The title bars that the window manager draws follow the source too.
+      let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
+      for (_, window) in parents.iter() {
+        renderer::window_theme(*window, (source != 0).then_some(source == 2));
+      }
+      drop(parents);
       if theme_state() != old {
         emit(json!({"type": "theme"}));
       }
