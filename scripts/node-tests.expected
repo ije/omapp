@@ -97,7 +97,6 @@ fail test-crypto-provider-cache-snapshot.js
 fail test-crypto-publicDecrypt-fails-first-time.js
 fail test-crypto-random-cache-snapshot.js
 fail test-crypto-randomfill-properties.js
-fail test-crypto-randomuuid.js
 fail test-crypto-randomuuidv7.js
 fail test-crypto-raw-key-type-validation.js
 fail test-crypto-rsa-dsa.js

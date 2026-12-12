@@ -759,6 +759,11 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
       asyncCall('pbkdf2', ...args).then(result => callback(null, output(result)), callback);
     },
+    randomUUID(o) {
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw typeError('options', 'of type object', o);
+      if (o?.disableEntropyCache !== undefined && typeof o.disableEntropyCache !== 'boolean') throw typeError('options.disableEntropyCache', 'of type boolean', o.disableEntropyCache);
+      return webcrypto.randomUUID();
+    },
     randomFillSync: fill,
     randomFill(target, offset, size, callback) { callback = [offset, size, callback].find(value => typeof value === 'function'); fill(target, typeof offset === 'number' ? offset : 0, typeof size === 'number' ? size : undefined); queueMicrotask(() => callback(null, target)); },
     randomInt(min, max, callback) {
