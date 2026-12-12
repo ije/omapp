@@ -1,5 +1,5 @@
 use std::process::Command;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
 use std::{
   fs,
   path::Path,
@@ -7,7 +7,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
 fn run(path: &Path) -> Output {
   let mut child = Command::new(path)
     .env_remove("OMAPP_JSC_LIBRARY")
@@ -41,6 +41,69 @@ fn rejects_unsupported_aot_targets() {
     String::from_utf8_lossy(&output.stderr)
       .contains("--aot currently requires a native macOS arm64, Linux x64, or Linux arm64 build")
   );
+}
+
+// The macOS tests below read Mach-O files. This one covers the ELF image, the flat folder and a run.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires the AOT engine of scripts/build-jsc.sh --aot, a C compiler and omapp-runtime"]
+fn packages_and_runs_a_linux_image() {
+  let directory = tempfile::tempdir().unwrap();
+  let root = directory.path();
+  fs::write(
+    root.join("package.json"),
+    r#"{"name":"AotTest","features":[]}"#,
+  )
+  .unwrap();
+  fs::write(
+    root.join("helper.js"),
+    "export const sum = values => values.reduce((total, value) => total + value, 918273645);",
+  )
+  .unwrap();
+  fs::write(
+    root.join("main.js"),
+    "import { sum } from './helper.js';
+    import { Worker } from 'node:worker_threads';
+    const worker = new Worker(import.meta.resolve('./worker.js'));
+    worker.once('message', value => { console.log('aot-ok', sum([1, 2]), value, String(sum).includes('918273645')); process.exit(0); });",
+  )
+  .unwrap();
+  fs::write(
+    root.join("worker.js"),
+    "import { parentPort } from 'node:worker_threads'; parentPort.postMessage('worker-aot-sentinel'.length);",
+  )
+  .unwrap();
+  let mut build = Command::new(env!("CARGO_BIN_EXE_omapp"));
+  build.current_dir(root).args(["build", "main.js", "--aot"]);
+  let output = build.output().unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  let out = root.join("dist");
+  let image = out.join("app.so");
+  let native = fs::read(&image).unwrap();
+  assert_eq!(&native[..4], b"\x7fELF");
+  assert!(native.windows(8).any(|bytes| bytes == b"BUNAOT01"));
+  // The engine that ships is the one that runs the image.
+  let engine = fs::read(out.join("libJavaScriptCore.so")).unwrap();
+  assert!(engine.windows(9).any(|bytes| bytes == b"JSLoadAOT"));
+  assert!(
+    !String::from_utf8_lossy(&fs::read(out.join("app.bundle")).unwrap())
+      .contains("worker-aot-sentinel")
+  );
+  let output = run(&out.join("AotTest"));
+  let text = String::from_utf8_lossy(&output.stdout);
+  assert!(
+    output.status.success() && text.contains("aot-ok 918273648 19 true"),
+    "{text}{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  // An image that is gone fails the start: the bundle has no source to fall back to.
+  fs::remove_file(&image).unwrap();
+  let output = run(&out.join("AotTest"));
+  assert!(!output.status.success());
 }
 
 #[test]
