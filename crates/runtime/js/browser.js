@@ -736,7 +736,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
           if (!item.visible) return;
           if (item.type === 'separator') return rows.push(null);
           const mark = item.type === 'checkbox' || item.type === 'radio' ? item.checked ? '✓ ' : '    ' : '';
-          rows.push([indent + mark + item.label, item.enabled && !item.submenu, item.click]);
+          rows.push([indent + mark + item.label, item.enabled && !item.submenu, item.click, String(item.accelerator ?? '').replace(/\b(CommandOrControl|CmdOrCtrl|Control)\b/gi, 'Ctrl')]);
           if (item.submenu) add(item.submenu, indent + '    ');
         });
         add(template, '');

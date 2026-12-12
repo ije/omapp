@@ -509,25 +509,33 @@ impl Pages for Input {
           _ => row,
         };
         let input = self.clone();
-        row
-          .child(renderer::text(label.clone(), None))
-          .on_pointer(move |event, window, cx| match event {
-            Event::PointerMove { .. } if !disabled => {
-              let mut select = input.select.borrow_mut();
-              if select
-                .as_mut()
-                .is_some_and(|select| select.current.replace(index) != Some(index))
-              {
-                drop(select);
-                input.repaint(Some(window));
-              }
+        let keys = select.menu.as_ref().map(|menu| &menu.1[index].1);
+        let row = row.child(renderer::text(label.clone(), None));
+        let row = match keys.filter(|keys| !keys.is_empty()) {
+          Some(keys) => row.child(renderer::node().flex_1().min_w(px(32.))).child(
+            renderer::node()
+              .opacity(0.6)
+              .child(renderer::text(keys.clone(), None)),
+          ),
+          None => row,
+        };
+        row.on_pointer(move |event, window, cx| match event {
+          Event::PointerMove { .. } if !disabled => {
+            let mut select = input.select.borrow_mut();
+            if select
+              .as_mut()
+              .is_some_and(|select| select.current.replace(index) != Some(index))
+            {
+              drop(select);
+              input.repaint(Some(window));
             }
-            Event::PointerUp { .. } if !disabled => {
-              cx.stop_event();
-              input.close_select(Some(index), window, cx);
-            }
-            _ => {}
-          })
+          }
+          Event::PointerUp { .. } if !disabled => {
+            cx.stop_event();
+            input.close_select(Some(index), window, cx);
+          }
+          _ => {}
+        })
       });
     let input = self.clone();
     let list = renderer::node()
@@ -1394,8 +1402,8 @@ struct Select {
   top: usize,
   rows: usize,
   wheel: f32,
-  // For a `Menu.popup` of the app: its request and the click number of each row.
-  menu: Option<(u64, Vec<u64>)>,
+  // For a `Menu.popup` of the app: its request, and the click number and the key text of each row.
+  menu: Option<(u64, Vec<(u64, String)>)>,
 }
 
 impl Select {
@@ -1450,7 +1458,8 @@ pub(crate) fn open_select(page: u64, popup: &serde_json::Value) {
   input.repaint(None);
 }
 
-// A `Menu.popup` of the app, as the same list. Its rows are `[label, enabled, click]`, or `null` for a separator.
+// A `Menu.popup` of the app, as the same list. Its rows are `[label, enabled, click, keys]`, or `null` for a
+// separator.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn open_menu(page: u64, menu: &serde_json::Value) {
   let Some(input) = VIEWS.with_borrow(|views| views.get(&page)?.1.upgrade()) else {
@@ -1477,7 +1486,14 @@ pub(crate) fn open_menu(page: u64, menu: &serde_json::Value) {
     wheel: 0.,
     menu: Some((
       menu["request"].as_u64().unwrap_or(0),
-      rows.map(|row| row[2].as_u64().unwrap_or(0)).collect(),
+      rows
+        .map(|row| {
+          (
+            row[2].as_u64().unwrap_or(0),
+            row[3].as_str().unwrap_or_default().to_owned(),
+          )
+        })
+        .collect(),
     )),
   }));
   input.repaint(None);
@@ -1567,7 +1583,7 @@ impl Input {
       if let Ok(host) = self.host.try_borrow()
         && let Some(link) = &host.link
       {
-        let click = picked.map(|index| clicks[index]);
+        let click = picked.map(|index| clicks[index].0);
         link.event(
           "menu-closed",
           self.id,
