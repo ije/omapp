@@ -56,7 +56,7 @@ struct Cx<'a> {
 impl Cx<'_> {
   #[inline]
   fn shown(&self, id: usize) -> bool {
-    self.visible.get(id) == Some(&true)
+    visibility::shown(self.doc, self.visible, id)
   }
 
   #[inline]

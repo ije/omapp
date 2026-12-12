@@ -56,8 +56,8 @@ pub(crate) struct ViewState {
   fields: RefCell<rustc_hash::FxHashMap<usize, field::Caret>>,
   decoding: RefCell<HashMap<String, (usize, background::Decoding)>>,
   // The border box place of each element with a `::before` or `::after` box, which `PseudoBox` reads.
-  pseudo_origins:
-    RefCell<rustc_hash::FxHashMap<usize, Rc<Cell<renderer::Point<renderer::Pixels>>>>>,
+  // The second field is the size that prunes the map next.
+  pseudo_origins: RefCell<(rustc_hash::FxHashMap<usize, Origin>, usize)>,
   // The animations of image files, which `bitmaps` holds the frames of.
   animations: RefCell<HashMap<String, Rc<raster::image::Animation>>>,
   // The natural sizes of image files that size boxes, like `content: url()`.
@@ -147,6 +147,7 @@ pub(crate) struct Frame {
 }
 
 type Clips = Vec<(usize, [bool; 2])>;
+type Origin = Rc<Cell<renderer::Point<renderer::Pixels>>>;
 type Mismatches = rustc_hash::FxHashSet<(usize, [u32; 4])>;
 type CompositedTransform = (renderer::Rect<renderer::Pixels>, Option<(f32, [f32; 2])>);
 type LargestScale = (
@@ -161,9 +162,10 @@ static LAYOUT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 
 impl ViewState {
   pub(crate) fn pseudo_origin(&self, id: usize) -> Rc<Cell<renderer::Point<renderer::Pixels>>> {
-    let mut origins = self.pseudo_origins.borrow_mut();
-    if origins.len() > 4096 {
+    let (origins, limit) = &mut *self.pseudo_origins.borrow_mut();
+    if origins.len() > (*limit).max(4096) {
       origins.retain(|_, origin| Rc::strong_count(origin) > 1);
+      *limit = origins.len() * 2;
     }
     origins.entry(id).or_default().clone()
   }

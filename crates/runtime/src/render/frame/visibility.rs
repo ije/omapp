@@ -191,17 +191,18 @@ fn visibility(
       }
     }
   }
-  pseudos(doc, &mut visible);
   visible
 }
 
-// The hidden nodes of pseudo-elements are visible with their elements.
-fn pseudos(doc: &crate::dom::Document, visible: &mut [bool]) {
-  for (&id, slots) in &doc.pseudos {
-    for &pseudo in slots.iter().filter(|&&pseudo| pseudo != 0) {
-      if let Some(shown) = visible.get(id).copied() {
-        visible[pseudo] = shown;
-      }
+// Whether a node shows. The hidden node of a `::before` or `::after` shows with its element.
+pub(super) fn shown(doc: &Document, visible: &[bool], id: usize) -> bool {
+  match visible.get(id) {
+    Some(true) => true,
+    _ => {
+      doc.pseudo_index(id) != 0
+        && doc.nodes[id]
+          .parent
+          .is_some_and(|parent| visible.get(parent) == Some(&true))
     }
   }
 }
@@ -213,15 +214,16 @@ pub(super) fn drop_hidden_images(
   styles: &style::ComputedStyles,
   mut release: impl FnMut(Arc<renderer::RenderImage>),
 ) {
+  let visible = |id: usize| shown(doc, visible, id);
   dom.rasters.svgs.retain(|id, (_, image)| {
-    visible.get(*id) == Some(&true) || {
+    visible(*id) || {
       if Arc::strong_count(image) == 1 {
         release(image.clone());
       }
       false
     }
   });
-  (dom.rasters.svg_trees).retain(|id, _| visible.get(*id) == Some(&true));
+  (dom.rasters.svg_trees).retain(|id, _| visible(*id));
   dom.rasters.masks.retain(|&(id, slot), (_, image)| {
     let masked = |style: &css::properties::Style, props: &[Prop]| {
       props
@@ -230,7 +232,7 @@ pub(super) fn drop_hidden_images(
         .is_some_and(|value| !value.is_empty() && value != "none")
     };
     let images = [Prop::MASK_IMAGE, Prop::WEBKIT_MASK_IMAGE];
-    visible.get(id) == Some(&true)
+    visible(id)
       && match slot {
         // A clip path shape also makes a mask of the box.
         0 => styles.values.get(id).is_some_and(|style| {
@@ -252,14 +254,14 @@ pub(super) fn drop_hidden_images(
       }
   });
   for (id, canvas) in &dom.media.canvases {
-    if canvas.present && visible.get(*id) != Some(&true) {
+    if canvas.present && !visible(*id) {
       release(canvas.image.clone());
     }
   }
   // Control rasters use layer usize::MAX minus control kind.
   dom.rasters.backgrounds.retain(|&(id, layer), (_, image)| {
     let keep = if layer > usize::MAX - 64 {
-      visible.get(id) == Some(&true)
+      visible(id)
         && match layer.checked_sub(background::BORDER_IMAGE) {
           Some(slot) if slot < 8 => match slot {
             0 => styles.values.get(id).map(|style| &**style),
@@ -277,7 +279,7 @@ pub(super) fn drop_hidden_images(
           .and_then(|style| style.get(prop))
           .is_some_and(crate::css::value::image::holds_image)
       };
-      visible.get(id) == Some(&true)
+      visible(id)
         && match layer / 64 {
           slot @ background::CONTENT_SLOT.. => match (slot - background::CONTENT_SLOT) / 16 {
             2 => {
@@ -502,9 +504,6 @@ pub(super) fn update(
     );
     for &id in &flips {
       dom.geometry.mirror.show(id, visible[id]);
-    }
-    if !same {
-      pseudos(doc, &mut visible);
     }
   } else {
     renderer::count!(FullVisibility);

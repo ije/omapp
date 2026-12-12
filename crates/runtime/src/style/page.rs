@@ -720,45 +720,40 @@ impl Styles {
     scale: Option<f32>,
     walked: u64,
   ) {
-    let mut elements: Vec<usize> = doc.pseudos.keys().copied().collect();
-    // The nodes that joined the tree, when the walk was patched.
-    let joined: Option<Vec<usize>> = (self.walk.serial == walked)
+    // The nodes that joined or left the tree, when the walk was patched.
+    let touched = (self.walk.serial == walked)
       .then_some(&[][..])
-      .or_else(|| self.walk.since(walked))
-      .map(|touched| touched.iter().map(|&id| id as usize).collect());
-    match previous {
-      Some(previous) => elements.extend(
-        (result.values.differing(&previous.values).flatten())
-          .filter(|&id| result.extras(id).generated.is_some() && !doc.pseudos.contains_key(&id)),
-      ),
-      None => {
-        elements.extend((result.extras.generated_ids()).filter(|id| !doc.pseudos.contains_key(id)))
+      .or_else(|| self.walk.since(walked));
+    // A pass from the last synced one keeps the nodes of elements whose style stayed. Others visit all.
+    let elements: Vec<usize> = match (previous, touched) {
+      (Some(previous), Some(touched)) if previous.pass == self.pseudo_pass => {
+        let mut elements: Vec<usize> = (result.values.differing(&previous.values).flatten())
+          .filter(|&id| {
+            (previous.values.get(id).zip(result.values.get(id)))
+              .is_none_or(|(old, new)| !Rc::ptr_eq(old, new))
+          })
+          .chain(touched.iter().map(|&id| id as usize))
+          .filter_map(|id| match doc.pseudo_index(id) {
+            0 => {
+              (result.extras(id).generated.is_some() || doc.pseudos.contains_key(&id)).then_some(id)
+            }
+            _ => doc.nodes[id].parent,
+          })
+          .collect();
+        elements.sort_unstable();
+        elements.dedup();
+        elements
       }
-    }
-    // Only new styles and nodes that left the tree change the nodes of a pass that came from the last synced one.
-    let base = previous.filter(|previous| previous.pass == self.pseudo_pass && joined.is_some());
-    if base.is_some() {
-      elements.extend(
-        (joined.iter().flatten().copied())
-          .filter(|&id| result.extras(id).generated.is_some() && !doc.pseudos.contains_key(&id)),
-      );
-    }
+      _ => {
+        let mut elements: Vec<usize> = (doc.pseudos.keys().copied())
+          .chain(result.extras.generated_ids())
+          .collect();
+        elements.sort_unstable();
+        elements.dedup();
+        elements
+      }
+    };
     self.pseudo_pass = result.pass;
-    let joined: FxHashSet<usize> = joined.into_iter().flatten().collect();
-    elements.sort_unstable();
-    elements.dedup();
-    elements.retain(|&el| {
-      base.is_none_or(|base| {
-        !self.walk.contains(el)
-          || joined.contains(&el)
-          || (std::iter::once(el).chain(doc.pseudos.get(&el).into_iter().flatten().copied())).any(
-            |id| {
-              (base.values.get(id).zip(result.values.get(id)))
-                .is_none_or(|(old, new)| !Rc::ptr_eq(old, new))
-            },
-          )
-      })
-    });
     if elements.is_empty() {
       return;
     }

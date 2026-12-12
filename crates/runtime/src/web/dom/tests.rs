@@ -89,11 +89,11 @@ fn drawn_pseudo_elements_get_hidden_nodes_that_the_dom_api_never_shows() {
   assert_eq!(
     engine
       .eval(
-        "globalThis.d=document.getElementById('d');globalThis.o=new MutationObserver(()=>{});o.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});getComputedStyle(d).color;const w=document.createTreeWalker(document);let n=0;while(w.nextNode())n++;const r=document.createRange();r.selectNodeContents(d);JSON.stringify([d.childNodes.length,d.children.length,document.querySelectorAll('*').length,d.innerHTML,d.firstChild.nodeName,d.lastChild.nodeName,n,r.toString(),d.textContent,o.takeRecords().length,getComputedStyle(d,'::before').content])",
+        "const named=window.d===document.getElementById('d')&&!('::before' in window);globalThis.d=document.getElementById('d');globalThis.o=new MutationObserver(()=>{});o.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});getComputedStyle(d).color;const w=document.createTreeWalker(document);let n=0;while(w.nextNode())n++;const r=document.createRange();r.selectNodeContents(d);JSON.stringify([d.childNodes.length,d.children.length,document.querySelectorAll('*').length,d.innerHTML,d.firstChild.nodeName,d.lastChild.nodeName,n,r.toString(),d.textContent,o.takeRecords().length,getComputedStyle(d,'::before').content,named])",
         "test",
       )
       .unwrap(),
-    r#"[1,1,6,"<i>x</i>","I","I",8,"x","x",0,"\"a\""]"#
+    r#"[1,1,6,"<i>x</i>","I","I",8,"x","x",0,"\"a\"",true]"#
   );
   let pseudos = |host: &Rc<RefCell<Host>>| {
     let host = host.borrow();
