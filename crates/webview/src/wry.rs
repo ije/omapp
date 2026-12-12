@@ -334,8 +334,6 @@ impl Browser {
   }
 
   pub fn poll(&self) -> Vec<Value> {
-    #[cfg(target_os = "linux")]
-    linux::pump();
     self.events.0.lock().unwrap().drain(..).collect()
   }
 }
@@ -357,6 +355,10 @@ mod tests {
           let _ = TranslateMessage(&message);
           DispatchMessageW(&message);
         }
+      }
+      #[cfg(target_os = "linux")]
+      while gtk::events_pending() {
+        gtk::main_iteration();
       }
       for event in browser.poll() {
         if matches(&event) {

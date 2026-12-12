@@ -314,7 +314,7 @@ The backend implementations are in [renderer/src/platform](../crates/renderer/sr
 
 System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<iframe>` bounds.
 
-On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
+On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. GTK may be used from one thread only, so the library has one GTK thread (`omapp-gtk`) that runs the GLib main loop and every call of the runtime; the runtime calls from its main thread and from the render threads, and reads the events of a view on its own thread. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 
 On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass uses `NSGlassEffectView`. The render thread sends bounds and state to main.
 
