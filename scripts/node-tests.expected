@@ -84,7 +84,6 @@ fail test-crypto-mac-errors.js
 fail test-crypto-negative-zero.js
 fail test-crypto-no-algorithm.js
 fail test-crypto-oneshot-hash-xof.js
-fail test-crypto-oneshot-hash.js
 fail test-crypto-openssl-error-queue.js
 fail test-crypto-padding.js
 fail test-crypto-pkcs12.js
