@@ -85,7 +85,7 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 | `app` | `getApplicationInfoForProtocol` | Supported | Rejects promise | Rejects promise |
 | `app` | `getLoginItemSettings` | Supported | Returns `openAtLogin: false` | Returns `openAtLogin: false` |
 | `app` | `getGPUInfo`, `getApplicationNameForProtocol` | Supported | Returns empty | Returns empty |
-| `app` | `setAsDefaultProtocolClient`, `isDefaultProtocolClient` | Supported | Returns false | Returns false |
+| `app` | `setAsDefaultProtocolClient`, `isDefaultProtocolClient` | Supported | Returns false | Supported |
 | `app` | `requestSingleInstanceLock`, `releaseSingleInstanceLock`, `hasSingleInstanceLock`, `second-instance` | Supported | Supported | Supported |
 | `app` | `moveToApplicationsFolder` | Throws | Absent | Absent |
 | `app.dock` | `setMenu` | No effect | Absent | Absent |

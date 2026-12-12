@@ -234,6 +234,14 @@ fn file_uri(path: &str) -> Result<String> {
   )
 }
 
+// The name of the program, which is also the name of its desktop file.
+fn program() -> String {
+  let path = std::env::current_exe().ok();
+  path
+    .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
+    .unwrap_or_default()
+}
+
 fn xdg_open(target: &str) -> bool {
   std::process::Command::new("xdg-open")
     .arg(target)
@@ -343,9 +351,7 @@ fn blockers() -> &'static mpsc::Sender<(u32, Option<bool>)> {
       let mut held: Vec<(u32, &str, u32)> = Vec::new();
       const GNOME: &str = "org.gnome.SessionManager";
       let path = |service: &str| format!("/{}", service.replace('.', "/"));
-      let app = std::env::current_exe().ok();
-      let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
-      let app = Value::str(app.unwrap_or_default());
+      let app = Value::str(program());
       let why = Value::str("Electron power save blocker");
       for (id, start) in commands {
         let Some(bus) = bus.as_mut() else { continue };
@@ -502,9 +508,7 @@ fn notify(commands: &mpsc::Receiver<Note>, mut wake: std::io::PipeReader) -> Res
   bus.watch("type='signal',interface='org.freedesktop.Notifications'")?;
   // The server number and the Electron id of each shown notification.
   let mut shown: Vec<(u32, String)> = Vec::new();
-  let app = std::env::current_exe().ok();
-  let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
-  let app = app.unwrap_or_default();
+  let app = program();
   loop {
     let mut ready = [bus.fd(), std::os::fd::AsRawFd::as_raw_fd(&wake)].map(|fd| libc::pollfd {
       fd,
@@ -1106,8 +1110,7 @@ fn secret_key() -> Result<[u8; 32]> {
       }
     }
   };
-  let app = std::env::current_exe()?;
-  let app = app.file_stem().unwrap_or_default().to_string_lossy();
+  let app = program();
   let entry =
     |name: &str, value: &str| Value::Entry(Box::new(Value::str(name)), Box::new(Value::str(value)));
   let attributes = Value::Array(
@@ -1447,10 +1450,8 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         }
       }
       let (progress, count) = *shown;
-      let app = std::env::current_exe().ok();
-      let app = app.and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
       let update = [
-        Value::str(format!("application://{}.desktop", app.unwrap_or_default())),
+        Value::str(format!("application://{}.desktop", program())),
         Value::dict(vec![
           ("progress", Value::F64(progress.clamp(0., 1.))),
           (
@@ -1566,6 +1567,21 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         color => color & 0xff_ffff,
       };
       format!("#{color:06x}ff").into()
+    }
+    // As in Electron, the desktop file of the app handles the scheme.
+    "app.protocolClient" => {
+      let (file, scheme) = (format!("{}.desktop", program()), args["scheme"].as_str());
+      let scheme = scheme.unwrap_or_default().trim_end_matches("://");
+      let mut settings = std::process::Command::new("xdg-settings");
+      match args["action"].as_str() {
+        Some("set") => (settings.args(["set", "default-url-scheme-handler", scheme, &file]))
+          .status()
+          .is_ok_and(|status| status.success()),
+        _ => (settings.args(["get", "default-url-scheme-handler", scheme]))
+          .output()
+          .is_ok_and(|output| output.stdout.trim_ascii() == file.as_bytes()),
+      }
+      .into()
     }
     "prefs.animation" => {
       let still = theme_state() & 32 != 0;
