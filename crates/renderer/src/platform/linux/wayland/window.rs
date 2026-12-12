@@ -18,6 +18,7 @@ use wayland_client::{Proxy as _, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1 as decoration;
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel};
 
 // A frame that drew nothing gets no frame callback, so the next one waits this long instead.
@@ -30,6 +31,7 @@ route! {
     xdg_toplevel::XdgToplevel, ObjectId => on_toplevel;
     decoration::ZxdgToplevelDecorationV1, ObjectId => on_decoration;
     wp_fractional_scale_v1::WpFractionalScaleV1, ObjectId => on_fraction;
+    zxdg_exported_v2::ZxdgExportedV2, ObjectId => on_exported;
 }
 
 // What a toplevel configure asks for, applied when its surface configure comes.
@@ -83,10 +85,15 @@ struct Roles {
   frame: Option<decoration::ZxdgToplevelDecorationV1>,
   viewport: Option<WpViewport>,
   fraction: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+  exported: Option<zxdg_exported_v2::ZxdgExportedV2>,
 }
 
 impl Drop for Roles {
   fn drop(&mut self) {
+    self
+      .exported
+      .iter()
+      .for_each(zxdg_exported_v2::ZxdgExportedV2::destroy);
     self
       .frame
       .iter()
@@ -113,6 +120,8 @@ pub(super) struct Surface {
   // The smallest and largest size and the resizable flag. A hide drops them and the title in the compositor.
   limits: Cell<(Size<Pixels>, Size<Pixels>, bool)>,
   title: RefCell<String>,
+  // The name that another app, like the portal, uses to put a dialog over this window.
+  exported: RefCell<Option<String>>,
   hide_waiting: Cell<bool>,
   pub cursor: Cell<crate::Cursor>,
   configure_waiting: Cell<Option<(u32, Option<Asked>)>>,
@@ -158,6 +167,10 @@ impl Surface {
       .viewporter
       .as_ref()
       .map(|maker| maker.get_viewport(&surface, qh, ()));
+    let exported = globals
+      .exporter
+      .as_ref()
+      .map(|maker| maker.export_toplevel(&surface, qh, id.clone()));
     let roles = Roles {
       surface,
       xdg,
@@ -165,6 +178,7 @@ impl Surface {
       frame,
       viewport,
       fraction,
+      exported,
     };
     let extent = options.bounds.size;
     let display = NonNull::new(client.conn.backend().display_ptr().cast())
@@ -195,6 +209,7 @@ impl Surface {
       max_side: Cell::default(),
       limits: Cell::new((Size::default(), Size::default(), options.resizable)),
       title: RefCell::new(options.title.clone()),
+      exported: RefCell::new(None),
       hide_waiting: Cell::default(),
       cursor: Cell::default(),
       configure_waiting: Cell::default(),
@@ -631,6 +646,11 @@ impl Native for Surface {
   fn handle(&self) -> RawWindowHandle {
     handle(&self.roles.surface)
   }
+
+  fn parent_handle(&self) -> Option<String> {
+    let exported = self.exported.borrow();
+    Some(format!("wayland:{}", exported.as_ref()?))
+  }
 }
 
 impl Drop for Surface {
@@ -761,6 +781,19 @@ impl Client {
     {
       let calls = window.calls;
       soon(move || events().appearance_changed(calls));
+    }
+  }
+
+  fn on_exported(
+    &self,
+    _: &zxdg_exported_v2::ZxdgExportedV2,
+    message: zxdg_exported_v2::Event,
+    surface: &ObjectId,
+  ) {
+    if let zxdg_exported_v2::Event::Handle { handle } = message
+      && let Some(window) = self.window_of(surface)
+    {
+      window.exported.replace(Some(handle));
     }
   }
 

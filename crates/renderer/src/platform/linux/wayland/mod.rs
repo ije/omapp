@@ -32,6 +32,7 @@ use wayland_protocols::wp::text_input::zv3::client as texts;
 use wayland_protocols::wp::viewporter::client as views;
 use wayland_protocols::xdg::activation::v1::client as activation;
 use wayland_protocols::xdg::decoration::zv1::client as decorations;
+use wayland_protocols::xdg::foreign::zv2::client as foreign;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
 use wayland_protocols::xdg::xdg_output::zv1::client as outputs;
 use window::Surface;
@@ -129,6 +130,7 @@ delegate_noop!(Hub: ignore Shaper);
 delegate_noop!(Hub: ignore views::wp_viewporter::WpViewporter);
 delegate_noop!(Hub: ignore views::wp_viewport::WpViewport);
 delegate_noop!(Hub: ignore fractions::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(Hub: ignore foreign::zxdg_exporter_v2::ZxdgExporterV2);
 delegate_noop!(Hub: ignore decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(Hub: ignore texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(Hub: ignore activation::xdg_activation_v1::XdgActivationV1);
@@ -159,6 +161,7 @@ struct Globals {
   fractions: Option<fractions::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
   decorations: Option<decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
   activation: Option<activation::xdg_activation_v1::XdgActivationV1>,
+  exporter: Option<foreign::zxdg_exporter_v2::ZxdgExporterV2>,
   typing: Option<texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
   outputs: Option<outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1>,
 }
@@ -509,6 +512,7 @@ impl Client {
       viewporter,
       decorations: maybe(&list, &qh),
       activation: maybe(&list, &qh),
+      exporter: maybe(&list, &qh),
       typing: maybe(&list, &qh),
       outputs,
     };

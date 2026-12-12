@@ -301,8 +301,12 @@ impl Main {
           // A window that closed on its way here must not stay retained.
           if let Some(entry) = self.windows.borrow_mut().get_mut(&id) {
             #[cfg(target_os = "linux")]
-            if let Ok(RawWindowHandle::Xcb(handle)) = control.raw_window_handle() {
-              crate::native::linux::parent(id, Some(handle.window.get()));
+            {
+              let x11 = match control.raw_window_handle() {
+                Ok(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
+                _ => None,
+              };
+              crate::native::linux::parent(id, Some((x11, control.clone())));
             }
             entry.native = Some((window, control));
             let mut changed = self.changed.borrow_mut();

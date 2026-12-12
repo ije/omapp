@@ -64,20 +64,22 @@ pub(super) fn emit(event: Json) {
   }
 }
 
-// The X11 window of each app window, which the portal takes as the parent of a dialog.
-static PARENTS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+// Each app window: its X11 window, and its control, which names the parent of a dialog for the portal.
+static PARENTS: Mutex<Vec<(u64, Option<u32>, renderer::WindowControl)>> = Mutex::new(Vec::new());
 
 // The `_NET_WM_ICON` words of each window that has an icon: width, height, then ARGB pixels.
 static ICONS: Mutex<Vec<(u64, Vec<u32>)>> = Mutex::new(Vec::new());
 
-pub(crate) fn parent(id: u64, window: Option<u32>) {
+pub(crate) fn parent(id: u64, window: Option<(Option<u32>, renderer::WindowControl)>) {
   let mut parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
-  parents.retain(|(known, _)| *known != id);
-  parents.extend(window.map(|window| (id, window)));
+  parents.retain(|(known, ..)| *known != id);
+  let x11 = window.as_ref().map(|(x11, _)| *x11);
+  parents.extend(window.map(|(x11, control)| (id, x11, control)));
+  drop(parents);
   let mut icons = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
-  match window {
+  match x11 {
     // An icon that was set before the window came.
-    Some(window) => {
+    Some(Some(window)) => {
       let source = SOURCE.load(Ordering::Relaxed);
       if source != 0 {
         renderer::window_theme(window, Some(source == 2));
@@ -86,6 +88,7 @@ pub(crate) fn parent(id: u64, window: Option<u32>) {
         renderer::window_icon(window, icon.clone());
       }
     }
+    Some(None) => {}
     None => icons.retain(|(known, _)| *known != id),
   }
 }
@@ -716,13 +719,13 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
     .as_str()
     .unwrap_or(if open { "Open" } else { "Save" });
   let method = if open { "OpenFile" } else { "SaveFile" };
-  // Wayland needs an exported handle of the surface, which is not made yet.
   let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
   let parent = parents
     .iter()
-    .find(|(id, _)| Some(*id) == args["window"].as_u64())
-    .map(|(_, window)| format!("x11:{window:x}"));
+    .find(|(id, ..)| Some(*id) == args["window"].as_u64())
+    .map(|(.., control)| control.clone());
   drop(parents);
+  let parent = parent.and_then(|control| control.parent_handle());
   let call = [
     Value::Str(parent.unwrap_or_default()),
     Value::str(title),
@@ -1368,7 +1371,7 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         );
       }
       let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
-      if let Some((_, window)) = parents.iter().find(|(known, _)| *known == id) {
+      if let Some((_, Some(window), _)) = parents.iter().find(|(known, ..)| *known == id) {
         renderer::window_icon(*window, words.clone());
       }
       let mut icons = ICONS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1609,8 +1612,8 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       SOURCE.store(source as u8, Ordering::Relaxed);
       // The title bars that the window manager draws follow the source too.
       let parents = PARENTS.lock().unwrap_or_else(PoisonError::into_inner);
-      for (_, window) in parents.iter() {
-        renderer::window_theme(*window, (source != 0).then_some(source == 2));
+      for window in parents.iter().filter_map(|(_, window, _)| *window) {
+        renderer::window_theme(window, (source != 0).then_some(source == 2));
       }
       drop(parents);
       if theme_state() != old {

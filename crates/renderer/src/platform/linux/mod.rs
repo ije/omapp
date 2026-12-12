@@ -429,6 +429,8 @@ trait Native {
 
   fn act(&self, action: Action);
   fn handle(&self) -> RawWindowHandle;
+  /// The name of the window for the portal, which puts its dialogs over it.
+  fn parent_handle(&self) -> Option<String>;
 }
 
 /// Connects to X11 before Wayland, when both are available.
@@ -920,6 +922,11 @@ impl WindowControl {
 
   pub fn scale_factor(&self) -> f32 {
     self.query(|native| native.scale()).unwrap_or(1.)
+  }
+
+  /// The `parent_window` of portal calls: `x11:<id>`, or `wayland:<handle>` when the compositor exports windows.
+  pub fn parent_handle(&self) -> Option<String> {
+    self.query(|native| native.parent_handle()).flatten()
   }
 
   pub fn raw_window_handle(&self) -> Result<RawWindowHandle> {

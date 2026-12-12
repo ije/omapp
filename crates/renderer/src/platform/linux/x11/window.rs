@@ -796,6 +796,10 @@ impl Native for Toplevel {
   fn handle(&self) -> RawWindowHandle {
     handle(self.id, self.visual)
   }
+
+  fn parent_handle(&self) -> Option<String> {
+    Some(format!("x11:{:x}", self.id))
+  }
 }
 
 impl Drop for Toplevel {
