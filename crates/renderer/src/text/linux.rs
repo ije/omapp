@@ -186,6 +186,8 @@ impl Shelf {
     font: &Font,
     synthetic: [bool; 2],
   ) -> Option<FontId> {
+    // The `wght` axis takes whole numbers, so the key does too: else a weight animation makes two faces per step.
+    let weight = weight.round();
     let system = self.library.get();
     let data = system.get_font(id, fontdb::Weight(weight as u16))?;
     let mut axes = Vec::new();
