@@ -1,0 +1,14 @@
+diff --git a/Source/WTF/wtf/RedBlackTree.h b/Source/WTF/wtf/RedBlackTree.h
+--- a/Source/WTF/wtf/RedBlackTree.h
++++ b/Source/WTF/wtf/RedBlackTree.h
+@@ -286,6 +286,10 @@ public:
+         } else if (y->color() == Black)
+             removeFixup(x, xParent);
+ 
++        // omapp: the links are checked pointers. With them, a node that is deleted before this one is a leak, and
++        // the delete of this one then ends the process. That happens to a timer of the run loop that another
++        // thread deletes after it fired.
++        z->reset();
+         return z;
+     }
+     
