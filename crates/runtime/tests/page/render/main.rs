@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 fn run_hidden(main: &str, pages: &[(&str, &str)]) -> String {
   run_app(main, pages, false)
@@ -23,12 +23,12 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
       .port()
   });
   let main = format!(
-        "const {{ app, BrowserWindow }} = __omapp; app.setActivationPolicy('prohibited');
+        "const {{ app, BrowserWindow }} = __omapp; app.setActivationPolicy?.('prohibited');
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
             setTimeout(() => fail('timeout'), 10000);
-            const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
+            const win = new BrowserWindow({{ width: 400, height: {height}, show: false, focusable: false }});
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
@@ -42,7 +42,9 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             {main}
             console.log('RENDER_OK'); app.quit();
         }});",
-        port.unwrap_or(0)
+        port.unwrap_or(0),
+        // The tests expect the page height of a 300 px window on macOS, whose title bar takes 32 px.
+        height = if cfg!(target_os = "macos") { 300 } else { 268 },
     );
   let mut files = vec![serde_json::json!([
     "app.js",
