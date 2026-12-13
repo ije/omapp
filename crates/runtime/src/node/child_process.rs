@@ -477,6 +477,11 @@ impl Process {
         );
       }
     }
+    for token in super::LAUNCH_TOKENS {
+      if options["env"][token].is_null() {
+        builder.env_remove(token);
+      }
+    }
     // Without the setting, a child of this executable starts once more to set it.
     #[cfg(target_os = "macos")]
     if std::env::current_exe().is_ok_and(|exe| exe.as_os_str() == command) {

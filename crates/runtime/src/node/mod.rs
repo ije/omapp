@@ -17,6 +17,9 @@ use std::{
 };
 use system::{Codec, Hasher};
 
+// What the launcher gave this process to end its busy state and to take the focus.
+pub(crate) const LAUNCH_TOKENS: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
+
 pub(crate) fn bytes(value: &Value) -> Result<&[u8]> {
   if let Some(bytes) = crate::jsc::payload::slice(value) {
     return bytes;
