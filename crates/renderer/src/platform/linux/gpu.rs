@@ -626,6 +626,24 @@ impl Renderer {
     }
   }
 
+  // The bytes of the atlas pages, of the layer textures, and of the saved frame with the frames of the window.
+  // The driver picks the count of the window frames: three in most.
+  pub fn gpu_bytes(&self) -> [u64; 3] {
+    let bytes = |texture: &Texture| {
+      let size = u64::from(texture.width()) * u64::from(texture.height());
+      match texture.format() {
+        TextureFormat::R8Unorm => size,
+        _ => size * 4,
+      }
+    };
+    let pages = self.atlas.pages.borrow();
+    let lists = pages.pages.iter().flat_map(|list| list.pages());
+    let atlas = lists.map(|(page, _)| bytes(page)).sum();
+    let window = u64::from(self.config.width) * u64::from(self.config.height) * 4;
+    let frames = self.last.as_ref().map_or(0, bytes) + window * 3;
+    [atlas, self.pool.pixels() * 4, frames]
+  }
+
   // The atlas stays, since the last frame still reads it.
   pub fn release(&mut self) {
     self.frame.clear_pool(&mut self.pool);

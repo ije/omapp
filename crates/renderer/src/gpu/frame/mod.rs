@@ -248,7 +248,7 @@ impl<T> Default for Pool<T> {
 }
 
 impl<T> Pool<T> {
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
   pub(crate) fn pixels(&self) -> u64 {
     self
       .textures

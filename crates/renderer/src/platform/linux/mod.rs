@@ -800,6 +800,11 @@ impl Window {
     (image, snapshots)
   }
 
+  pub fn gpu_bytes(&self) -> [u64; 3] {
+    let renderer = self.renderer.borrow();
+    renderer.as_ref().map_or([0; 3], Renderer::gpu_bytes)
+  }
+
   pub fn release(&self, scene: &Scene) {
     if !self.quiet.release(self.calls) {
       return;

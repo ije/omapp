@@ -1290,7 +1290,7 @@ impl Window {
   }
 
   // Gives back the GPU memory that the window does not need while it is idle.
-  /// The parts of the window memory: a name, a count and bytes. GPU parts are measured on macOS only.
+  /// The parts of the window memory: a name, a count and bytes. GPU parts are not measured on Windows.
   pub fn memory(&self) -> Vec<(&'static str, u64, u64)> {
     let [boxes, tree] = self.tree.as_ref().map_or([0; 2], Tree::bytes);
     let [entries, text] = self.text_system.cache_bytes();
@@ -1301,7 +1301,7 @@ impl Window {
       ("text cache", entries, text),
       ("scene instances", instances, scene),
     ];
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
       let [atlas, layers, drawables] = self.platform.gpu_bytes();
       parts.extend([
