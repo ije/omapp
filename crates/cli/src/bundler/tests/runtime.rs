@@ -287,6 +287,109 @@ fn builtin_web_contents_view_exports() {
 }
 
 #[test]
+fn builtin_glob_matches_and_scans() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("files");
+  for name in [
+    "index.ts",
+    ".env.ts",
+    ".cache/x.ts",
+    "src/a.ts",
+    "src/sub/🍎.tsx",
+    "src/sub/b.js",
+  ] {
+    let file = root.join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, "").unwrap();
+  }
+  for i in 1..=6 {
+    let dir = root.join(format!("dir{i}"));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("data.json"), "").unwrap();
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::symlink;
+    symlink("src", root.join("link")).unwrap();
+    symlink("index.ts", root.join("alias")).unwrap();
+    symlink("..", root.join("src/cycle")).unwrap();
+    symlink("missing", root.join("broken")).unwrap();
+  }
+  let entry = dir.path().join("app.ts");
+  fs::write(&entry, r#"
+    import omapp, { Glob } from 'omapp';
+    import assert from 'node:assert/strict';
+    import { join, sep } from 'node:path';
+    const cwd = globalThis.root;
+    assert.equal(omapp.Glob, Glob);
+    const glob = new Glob('**/*.ts');
+    assert(glob.match('index.ts') && glob.match('src/a.ts') && !glob.match('src/a.tsx'));
+    assert(!new Glob('*.ts').match('src/a.ts'));
+    assert(new Glob('src/**/?.{ts,{js,tsx}}').match('src/sub/🍎.tsx'));
+    assert(new Glob('[a-c][!0-9][^4-9]').match('bc2'));
+    assert(new Glob('v{01..10..2}.{a..c}').match('v03.b'));
+    assert(!new Glob('v{01..10..2}').match('v04'));
+    assert(new Glob('+(ab|c)@(x|y)?(z)*(d)').match('abccxzdd'));
+    assert(!new Glob('!(*.test).ts').match('x.test.ts'));
+    assert(new Glob('!*.ts').match('foo.js'));
+    assert(new Glob('\\!file\\*').match('!file*'));
+    assert(new Glob('**/*.{ts,tsx}').match('a/b.tsx'));
+    assert.throws(() => new Glob(0), TypeError);
+    assert.throws(() => glob.match(null), TypeError);
+    assert.throws(() => glob.scanSync({ cwd: 0 }), TypeError);
+    assert.throws(() => glob.scanSync('x\0y'), TypeError);
+    const expected = ['index.ts', join('src', 'a.ts')];
+    assert.deepEqual([...glob.scanSync(cwd)].sort(), expected);
+    assert.deepEqual([...new Glob('**/*.{ts,tsx}').scanSync(cwd)].sort(), [...expected, join('src','sub','🍎.tsx')]);
+    assert.deepEqual([...new Glob('./*.ts').scanSync(cwd)], ['.' + sep + 'index.ts']);
+    assert.deepEqual([...glob.scanSync({ cwd, dot: true })].sort(), [join('.cache','x.ts'), '.env.ts', ...expected]);
+    assert.deepEqual([...new Glob('**/.*.ts').scanSync(cwd)], ['.env.ts']);
+    assert.deepEqual([...new Glob('src/*/').scanSync({ cwd, onlyFiles: false })], [join('src', 'sub')]);
+    assert.deepEqual([...new Glob('src/**/**/?.{tsx,js}').scanSync(cwd)].sort(), [join('src','sub','b.js'), join('src','sub','🍎.tsx')]);
+    assert.deepEqual([...new Glob('src/**/*.ts').scanSync({ cwd, absolute: true })], [join(cwd, 'src', 'a.ts')]);
+    assert.deepEqual([...new Glob(join(cwd, '*.ts')).scanSync()], [join(cwd, 'index.ts')]);
+    if (process.platform !== 'win32') {
+      assert.deepEqual([...new Glob('alias').scanSync(cwd)], ['alias']);
+      assert.deepEqual([...new Glob('**/alias').scanSync(cwd)], []);
+      assert.deepEqual([...new Glob('**/link/*.ts').scanSync(cwd)], []);
+      assert.deepEqual([...new Glob('link/*.ts').scanSync(cwd)], ['link/a.ts']);
+      assert.deepEqual([...glob.scanSync({ cwd, followSymlinks: true })].sort(), ['index.ts','link/a.ts','src/a.ts']);
+      assert.throws(() => glob.scanSync({ cwd, followSymlinks: true, throwErrorOnBrokenSymlink: true }), { code: 'ENOENT' });
+    }
+    const found = [];
+    for await (const file of glob.scan(cwd)) found.push(file);
+    assert.deepEqual(found.sort(), expected);
+    const json = new Glob('dir{1..6}/**/data.json');
+    const paths = Array.from({ length: 6 }, (_, i) => join('dir' + (i + 1), 'data.json'));
+    assert.deepEqual([...json.scanSync(cwd)].sort(), paths);
+    const scans = await Promise.all(Array.from({ length: 8 }, () => Array.fromAsync(json.scan({ cwd }))));
+    for (const files of scans) assert.deepEqual(files.sort(), paths);
+    assert.deepEqual(await Array.fromAsync(new Glob('**/*.missing').scan({ cwd })), []);
+    await assert.rejects(Array.fromAsync(glob.scan(join(cwd,'missing'))), { code: 'ENOENT' });
+    globalThis.done = true;
+  "#).unwrap();
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    let engine = omapp_runtime::host::context::JsContext::new(
+      omapp_runtime::jsc::JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      omapp_runtime::jsc::Role::Main,
+    )
+    .unwrap();
+    engine
+      .eval(&format!("globalThis.root = {}", json!(root)), "test")
+      .unwrap();
+    engine.load_bundle(&files, "glob-test").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while engine.eval("globalThis.done", "test").unwrap() != "true" {
+      engine.tick().unwrap();
+      assert!(std::time::Instant::now() < deadline);
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+  }
+}
+
+#[test]
 fn builtin_serve_export() {
   let dir = tempfile::tempdir().unwrap();
   let entry = dir.path().join("app.ts");

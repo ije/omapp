@@ -411,6 +411,8 @@ impl Files {
         builder.create(&path)?;
         Ok(json!(first))
       }
+      "glob.scan" => super::glob::scan(args),
+      "glob.match" => super::glob::matches(args),
       "readdir" => {
         let root = path()?;
         let recursive = args[1]["recursive"] == true;

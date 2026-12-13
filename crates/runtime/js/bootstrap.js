@@ -1864,7 +1864,7 @@
     TouchBar: electron.TouchBar, ShareMenu: electron.ShareMenu, pushNotifications: electron.pushNotifications, inAppPurchase: electron.inAppPurchase, ServiceWorkerMain: electron.ServiceWorkerMain, sharedTexture: electron.sharedTexture,
     // It shows no image.
     ImageView: class ImageView extends browsers.View { setImage() {} } } : {};
-  const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
+  const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve, Glob: node.Glob }, Object.getOwnPropertyDescriptors(modules));
   for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', 'menuClosed', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
   omapp.module = builtins.module;

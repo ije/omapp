@@ -217,6 +217,25 @@ export interface AppModule<WebSocketData = undefined> extends Partial<ServeOptio
   windowClose?(app: App): unknown
 }
 
+export interface GlobScanOptions {
+  /** Defaults to the current working directory. */
+  cwd?: string
+  /** Include hidden files and directories. */
+  dot?: boolean
+  absolute?: boolean
+  followSymlinks?: boolean
+  throwErrorOnBrokenSymlink?: boolean
+  /** Defaults to true. */
+  onlyFiles?: boolean
+}
+
+export declare class Glob {
+  constructor(pattern: string)
+  match(path: string): boolean
+  scan(root?: string | GlobScanOptions): AsyncIterableIterator<string>
+  scanSync(root?: string | GlobScanOptions): IterableIterator<string>
+}
+
 // Server
 
 export interface ServerWebSocket<Data = undefined> extends WebSocket {
@@ -1880,6 +1899,7 @@ declare const omapp: {
   WebContentsView: typeof WebContentsView
   webContents: typeof webContents
   serve: typeof serve
+  Glob: typeof Glob
   contextBridge: typeof contextBridge
   ipcMain: typeof ipcMain
   ipcRenderer: typeof ipcRenderer

@@ -168,6 +168,7 @@ pub(super) const ELECTRON: &[&str] = &[
   "WebContentsView",
   "webContents",
   "serve",
+  "Glob",
   "contextBridge",
   "ipcMain",
   "ipcRenderer",

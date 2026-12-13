@@ -3,6 +3,7 @@ pub(crate) mod ffi;
 mod fs;
 #[cfg(target_os = "macos")]
 mod fsevents;
+mod glob;
 pub(crate) mod napi;
 pub(crate) mod pty;
 pub mod script;

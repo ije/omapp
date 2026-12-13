@@ -735,6 +735,63 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   files.writevSync = (fd, buffers, position) => { const data = Buffer.concat(vectors(buffers)); try { return sync('write', fd, data, offsetOrNull(position)); } catch (error) { throw failure(error, 'write', [fd]); } };
   files.readv = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; const list = vectors(buffers); asyncCall('read', fd, list.reduce((n, b) => n + b.length, 0), offsetOrNull(position)).then(data => callback(null, scatter(list, bytes(data)), buffers), error => callback(failure(error, 'read', [fd]))); };
   files.writev = (fd, buffers, position, callback) => { if (typeof position === 'function') [position, callback] = [null, position]; asyncCall('write', fd, Buffer.concat(vectors(buffers)), offsetOrNull(position)).then(written => callback(null, written, buffers), error => callback(failure(error, 'write', [fd]))); };
+  class Glob {
+    #pattern;
+    #test;
+    constructor(pattern) {
+      if (typeof pattern !== 'string') throw typeError('pattern', 'of type string', pattern);
+      this.#pattern = pattern;
+      const magic = pattern.search(/[\\*?[{!]|[@+]\(/);
+      if (magic < 0) { this.#test = text => text === pattern; return; }
+      if (pattern[magic] !== '*') return;
+      const prefix = pattern.slice(0, magic);
+      const recursive = (!prefix || prefix.endsWith('/')) && pattern.startsWith('**/', magic);
+      const name = pattern.slice(magic + (recursive ? 3 : 0));
+      if (name === '**' && (!prefix || prefix.endsWith('/'))) this.#test = text => text.startsWith(prefix);
+      else if (recursive && !prefix && !/[\\*?[{!]|[@+]\(/.test(name)) {
+        const tail = '/' + name;
+        this.#test = text => text === name || text.endsWith(tail);
+      } else if (/^\*[^\\/*?[{(]*$/.test(name)) {
+        const tail = name.slice(1);
+        if (recursive && !tail) this.#test = text => !!text && !text.endsWith('/') && text.startsWith(prefix);
+        else if (recursive && !prefix) this.#test = text => text.endsWith(tail);
+        else this.#test = text => text.length >= prefix.length + tail.length && text.startsWith(prefix) && text.endsWith(tail) && (recursive || !text.includes('/', prefix.length));
+      } else if (!prefix && /^\*\.\{[\w-]+(?:,[\w-]+)+\}$/.test(name)) {
+        const tails = name.slice(3, -1).split(',').map(ext => '.' + ext);
+        this.#test = text => {
+          for (let i = 0; i < tails.length; i++) if (text.endsWith(tails[i])) return recursive || !text.includes('/');
+          return false;
+        };
+      }
+    }
+    match(text) {
+      if (typeof text !== 'string') throw typeError('path', 'of type string', text);
+      if (windows) text = text.replaceAll('\\', '/');
+      return this.#test ? this.#test(text) : sync('glob.match', this.#pattern, text);
+    }
+    #scan(root, async) {
+      if (typeof root === 'string') root = { cwd: root };
+      else if (root != null && typeof root !== 'object') throw typeError('options', 'an object', root);
+      const { cwd, dot, absolute, followSymlinks, throwErrorOnBrokenSymlink, onlyFiles } = root ?? {};
+      if (cwd != null && typeof cwd !== 'string') throw typeError('options.cwd', 'of type string', cwd);
+      if (this.#pattern.includes('\0') || cwd?.includes('\0')) throw error(TypeError, 'ERR_INVALID_ARG_VALUE', 'The pattern and cwd must not contain null bytes');
+      const pattern = windows ? this.#pattern.replaceAll('\\', '/') : this.#pattern;
+      const base = path.parse(pattern).root;
+      const options = { dot: !!dot, absolute: !!base || !!absolute, followSymlinks: !!followSymlinks, throwErrorOnBrokenSymlink: !!throwErrorOnBrokenSymlink, onlyFiles: !!(onlyFiles ?? true) };
+      return (async ? asyncCall : sync)('glob.scan', base ? pattern.slice(base.length) || '.' : pattern, base || path.resolve(cwd ?? ''), options, async);
+    }
+    scanSync(root) {
+      const names = this.#scan(root, false);
+      return (names ? names.split('\0') : []).values();
+    }
+    scan(root) {
+      const pending = this.#scan(root, true);
+      return (async function* () {
+        const names = codec.decode(await pending, 0);
+        if (names) for (const name of names.split('\0')) yield name;
+      })();
+    }
+  }
   const fold = windows || info.platform === 'darwin', split = text => text.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
   const expand = text => { const brace = /\{([^{}]*,[^{}]*)\}/.exec(text); return brace ? brace[1].split(',').flatMap(part => expand(text.slice(0, brace.index) + part + text.slice(brace.index + brace[0].length))) : [text]; };
   const segment = (text, ci = fold) => {
@@ -1578,5 +1635,5 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
   const signals = process => { signaled = true; signalTarget = process.on('newListener', name => { if (Object.hasOwn(constants.signals, name) && !process.listenerCount(name)) sync('signal.watch', name, true); }).on('removeListener', name => { if (Object.hasOwn(constants.signals, name) && name !== 'SIGWINCH' && !process.listenerCount(name)) sync('signal.watch', name, false); }); };
   let streams;
   const terminal = (stream, modules) => { streams = modules; return resizable(Object.setPrototypeOf(stream, tty.WriteStream.prototype)); };
-  return { Buffer, buffer, fs: files, path, os, util, url, string_decoder: { StringDecoder }, assert, querystring, get dns() { return dnsModule(); }, tty, details, sync, asyncCall, bytes, codes, poll, terminal, signals, typeError, rangeError };
+  return { Buffer, buffer, fs: files, Glob, path, os, util, url, string_decoder: { StringDecoder }, assert, querystring, get dns() { return dnsModule(); }, tty, details, sync, asyncCall, bytes, codes, poll, terminal, signals, typeError, rangeError };
 };
