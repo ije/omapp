@@ -245,7 +245,7 @@ static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
     let mut family = answer.trim().trim_matches('\'');
     let installed =
       |family: &str| (db.faces()).any(|face| face.families.iter().any(|(name, _)| *name == family));
-    while generic == "system-ui" && !installed(family) {
+    while generic == "system-ui" && !family.is_empty() && !installed(family) {
       family = family
         .rsplit_once(' ')
         .map_or("", |(family, _)| family)

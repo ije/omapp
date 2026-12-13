@@ -483,11 +483,14 @@ fn target_fetches_the_runtime_package_of_the_platform_from_the_registry() {
     String::from_utf8_lossy(&result.stderr)
   );
   let out = root.join(format!("dist/{platform}-x64"));
-  assert_eq!(fs::read(out.join(app)).unwrap(), binary(platform, "x64"));
-  assert_eq!(
-    fs::read(out.join(library)).unwrap(),
-    binary(platform, "x64")
-  );
+  // The build writes the version info into the resources of a Windows executable.
+  let (built, native) = (fs::read(out.join(app)).unwrap(), binary(platform, "x64"));
+  assert!(if platform == "windows" {
+    built.starts_with(&native[..132])
+  } else {
+    built == native
+  });
+  assert_eq!(fs::read(out.join(library)).unwrap(), native);
   let result = build("arm64");
   assert!(!result.status.success());
   assert!(
