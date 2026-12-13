@@ -43,19 +43,23 @@ fn closing_dialogs_stay_in_the_top_layer_until_their_overlay_ends() {
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
         const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await win.webContents.capturePage(); };
         await load('dialog.html');
+        // A slow machine draws the first frame of a transition late, so the end of one is a state and not a time.
+        const settle = async (step, ok) => {
+            for (const end = Date.now() + 5000; ;) {
+                const colors = [await pixel(200, 150), await pixel(20, 20)];
+                if (ok(...colors)) return;
+                if (Date.now() > end) fail(step + ': ' + colors.join(' '));
+            }
+        };
         await run("document.getElementById('d').showModal()");
-        await frames(1300);
-        let [dialog, backdrop] = [await pixel(200, 150), await pixel(20, 20)];
-        if (!(dialog[2] > 200 && dialog[1] < 60 && backdrop[0] > 200 && backdrop[1] < 60)) fail('open: ' + dialog + ' ' + backdrop);
+        await settle('open', (dialog, backdrop) => dialog[2] > 200 && dialog[1] < 60 && backdrop[0] > 200 && backdrop[1] < 60);
         await run("document.getElementById('d').close()");
         await frames(300);
-        [dialog, backdrop] = [await pixel(200, 150), await pixel(20, 20)];
+        const [dialog, backdrop] = [await pixel(200, 150), await pixel(20, 20)];
         const state = await run("(d => [d.open, d.matches(':modal'), getComputedStyle(d).overlay, document.elementFromPoint(200, 150).id].join())(document.getElementById('d'))");
         if (!(dialog[2] > 100 && backdrop[0] > 200 && backdrop[1] < 230)) fail('closing: ' + dialog + ' ' + backdrop);
         if (state !== 'false,false,auto,later') fail('closing state: ' + state);
-        await frames(1000);
-        [dialog, backdrop] = [await pixel(200, 150), await pixel(20, 20)];
-        if (!(dialog[1] > 200 && dialog[2] < 60 && backdrop.every(value => value > 240))) fail('closed: ' + dialog + ' ' + backdrop);
+        await settle('closed', (dialog, backdrop) => dialog[1] > 200 && dialog[2] < 60 && backdrop.every(value => value > 240));
         "#,
     &[(
       "dialog.html",

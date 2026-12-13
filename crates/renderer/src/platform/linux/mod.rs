@@ -29,6 +29,7 @@ type Watcher = Box<dyn FnMut() -> bool>;
 
 static INBOX: Mutex<Option<Vec<Task>>> = Mutex::new(Some(vec![]));
 static BELL: OnceLock<OwnedFd> = OnceLock::new();
+static RUNS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct Turn {
@@ -172,7 +173,8 @@ pub(super) fn on_display() -> bool {
 }
 
 pub(crate) fn on_main() -> bool {
-  TURN.with(|turn| turn.main.get())
+  // Before an app runs there is no main thread to wait for, so each thread does its own work.
+  !RUNS.load(Ordering::Acquire) || TURN.with(|turn| turn.main.get())
 }
 
 /// Runs `f` in the next turn of the loop, outside the event being handled.
@@ -457,6 +459,7 @@ impl Platform {
 
   pub fn run(&self, on_launch: Box<dyn FnOnce()>) {
     TURN.with(|turn| turn.main.set(true));
+    RUNS.store(true, Ordering::Release);
     let (ready, wait) = mpsc::sync_channel(0);
     std::thread::Builder::new()
       .name("omapp-display".into())
