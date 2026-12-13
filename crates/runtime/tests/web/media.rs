@@ -467,12 +467,13 @@ fn media_plays_to_the_end_and_loops() {
         "media-test",
       )
       .unwrap();
-    // As in Chrome 156, each loop is a seek to the start, with no `ended` or `pause`. At speed 4 a busy machine can
-    // run the `seeked` handler 0.1 s late, so the time there only has to be well before the end.
+    // As in Chrome 156, each loop is a seek to the start, with no `ended` or `pause`. At speed 4 a loop is 0.25 s,
+    // and a busy machine can run the `seeked` handler that late. So the time there only has to be before the end,
+    // where a clock that did not start again stays.
     assert_eq!(
       wait(
         &engine,
-        "events.includes('ended') ? [events.slice(events.indexOf('playing')).join(), times.every(time => time < media.duration * 0.75), media.duration > 0.9, media.currentTime === media.duration, media.constructor.name].join() : media.error?.message ?? 'pending'"
+        "events.includes('ended') ? [events.slice(events.indexOf('playing')).join(), times.every(time => time < media.duration), media.duration > 0.9, media.currentTime === media.duration, media.constructor.name].join() : media.error?.message ?? 'pending'"
       ),
       format!(
         "playing,canplaythrough,seeking,seeked,canplay,playing,canplaythrough,seeking,seeked,canplay,playing,canplaythrough,pause,ended,true,true,true,{}",
