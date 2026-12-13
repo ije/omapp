@@ -1,5 +1,6 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/cpu.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/time.h>
@@ -109,7 +110,10 @@ static int open_track(OmappMedia *m, Track *track, enum AVMediaType type) {
     return 0;
   }
   codec->pkt_timebase = stream->time_base;
-  codec->thread_count = 0;
+  // A frame thread holds back one frame, so a small video must not get a thread for each core. As in Chrome:
+  // 3 threads for 1080p, more with the pixel count, and 2 to 16.
+  int threads = (int64_t)codec->width * codec->height * 3 / (1920 * 1088);
+  codec->thread_count = FFMAX(2, FFMIN(threads, FFMIN(av_cpu_count(), 16)));
   codec->opaque = m;
   if (type == AVMEDIA_TYPE_VIDEO && !m->software_only) {
 #if defined(__APPLE__)
