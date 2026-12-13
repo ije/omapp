@@ -175,7 +175,7 @@ impl Transport for TcpStream {
   fn address(&self) -> Value {
     let local = self.local_addr().ok();
     let peer = self.peer_addr().ok();
-    json!({"localAddress":local.map(|a|a.ip().to_string()),"localPort":local.map(|a|a.port()),"remoteAddress":peer.map(|a|a.ip().to_string()),"remotePort":peer.map(|a|a.port()),"remoteFamily":peer.map(|a|if a.is_ipv4(){"IPv4"}else{"IPv6"})})
+    json!({"localAddress":local.map(|a|a.ip().to_string()),"localPort":local.map(|a|a.port()),"localFamily":local.map(|a|if a.is_ipv4(){"IPv4"}else{"IPv6"}),"remoteAddress":peer.map(|a|a.ip().to_string()),"remotePort":peer.map(|a|a.port()),"remoteFamily":peer.map(|a|if a.is_ipv4(){"IPv4"}else{"IPv6"})})
   }
 }
 impl Transport for tokio_rustls::client::TlsStream<Accepted> {
@@ -521,6 +521,8 @@ struct Server {
   events: mpsc::Receiver<Accepted>,
   // A TLS server starts TLS on each connection that it accepts.
   tls: Option<Arc<rustls::ServerConfig>>,
+  // `pauseOnConnect`: a socket reads nothing before JavaScript resumes it.
+  paused: bool,
   listener: Arc<Mutex<Option<Listener>>>,
   task: JoinHandle<()>,
   _port: Option<crate::web::Listening>,
@@ -552,15 +554,16 @@ impl State {
   ) -> Result<u64> {
     // Boxed, so the task below is compiled once for all kinds of sockets.
     let future: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>> = Box::pin(future);
-    self.spawn(future, None)
+    self.spawn(future, None, false)
   }
   fn spawn(
     &mut self,
     future: std::pin::Pin<Box<dyn std::future::Future<Output = Result<Accepted, Failure>> + Send>>,
     pending: Option<Box<Upgrade>>,
+    paused: bool,
   ) -> Result<u64> {
     let (commands, incoming) = mpsc::unbounded_channel();
-    let (paused, pausing) = watch::channel(false);
+    let (paused, pausing) = watch::channel(paused);
     let unread = Arc::new(Unread::default());
     let reading = unread.clone();
     let (output, events) = mpsc::channel(64);
@@ -839,6 +842,7 @@ impl State {
           Server {
             events,
             tls,
+            paused: options["pauseOnConnect"] == true,
             listener,
             task,
             _port: bound,
@@ -949,14 +953,15 @@ impl State {
             let Ok(stream) = server.events.try_recv() else {
               break;
             };
-            accepted.push((id, stream, server.tls.clone()));
+            accepted.push((id, stream, server.tls.clone(), server.paused));
           }
         }
-        for (server, stream, tls) in accepted {
+        for (server, stream, tls, paused) in accepted {
           let address = stream.address();
           let socket = self.spawn(
             Box::pin(async { Ok(stream) }),
             tls.map(|config| Box::new(Upgrade::Accept(config))),
+            paused,
           )?;
           events.push(json!({"server":server,"id":socket,"kind":"connection","address":address}));
         }
