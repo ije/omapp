@@ -26,11 +26,16 @@ pub(crate) struct TextSystem(RefCell<Shelf>);
 
 // The locale, the fonts, and the families that fontconfig picks for the generic names, as Chrome asks it.
 // Without `fc-match`, the families of cosmic-text and the lists of the style stay.
+// `system-ui` is the interface font of the desktop, like "Adwaita Sans 11", when the desktop has the setting.
 type Installed = (String, fontdb::Database, Vec<(&'static str, String)>);
 static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
-  let asked = ["sans-serif", "serif", "monospace"].map(|generic| {
+  let asked = ["sans-serif", "serif", "monospace", "system-ui"].map(|generic| {
     let mut ask = std::process::Command::new("fc-match");
     ask.args(["-f", "%{family[0]}", generic]);
+    if generic == "system-ui" {
+      ask = std::process::Command::new("gsettings");
+      ask.args(["get", "org.gnome.desktop.interface", "font-name"]);
+    }
     ask.stdin(std::process::Stdio::null());
     ask.stderr(std::process::Stdio::null());
     (generic, ask.stdout(std::process::Stdio::piped()).spawn())
@@ -39,20 +44,30 @@ static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
   let mut generics = Vec::new();
   for (generic, asked) in asked {
     let answer = asked.and_then(|asked| asked.wait_with_output());
-    let Ok(family) = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
+    let Ok(answer) = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
     else {
       continue;
     };
-    let installed = |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| *name == family);
-    if !db.faces().any(installed) {
+    // The setting has style words and a size after the family, so words leave its end until a family is left.
+    let mut family = answer.trim().trim_matches('\'');
+    let installed =
+      |family: &str| (db.faces()).any(|face| face.families.iter().any(|(name, _)| *name == family));
+    while generic == "system-ui" && !installed(family) {
+      family = family
+        .rsplit_once(' ')
+        .map_or("", |(family, _)| family)
+        .trim_end_matches(',');
+    }
+    if family.is_empty() || !installed(family) {
       continue;
     }
     match generic {
-      "sans-serif" => db.set_sans_serif_family(&family),
-      "serif" => db.set_serif_family(&family),
-      _ => db.set_monospace_family(&family),
+      "sans-serif" => db.set_sans_serif_family(family),
+      "serif" => db.set_serif_family(family),
+      "monospace" => db.set_monospace_family(family),
+      _ => {}
     }
-    generics.push((generic, family));
+    generics.push((generic, family.to_owned()));
   }
   (locale, db, generics)
 });
@@ -256,7 +271,16 @@ impl Shelf {
     let shelf = self;
     let db = shelf.library.get().db();
     let family = match family {
-      ".SystemUIFont" => db.family_name(&Family::SansSerif).to_owned(),
+      ".SystemUIFont" => {
+        let desktop = INSTALLED
+          .2
+          .iter()
+          .find(|(generic, _)| *generic == "system-ui");
+        desktop.map_or_else(
+          || db.family_name(&Family::SansSerif).to_owned(),
+          |(_, family)| family.clone(),
+        )
+      }
       name => name.to_owned(),
     };
     let mut faces: Vec<_> = db
