@@ -196,7 +196,6 @@ fail test-http-outgoing-buffer.js
 fail test-http-outgoing-chunked-drain-multibyte.js
 fail test-http-outgoing-destroyed.js
 fail test-http-outgoing-message-capture-rejection.js
-fail test-http-outgoing-message-inheritance.js
 fail test-http-outgoing-properties.js
 fail test-http-outgoing-proto.js
 fail test-http-outgoing-settimeout.js
