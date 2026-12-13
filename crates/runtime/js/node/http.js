@@ -152,8 +152,9 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     _final(done){
       if(!this.socket){this._waiting=()=>this._final(done);return;}
       const tail=this._hasBody&&this.chunkedEncoding&&!this._tailed?`0\r\n${this._trailer??''}\r\n`:'';
-      // As in Node.js, 'finish' waits for the last write, which is empty when the body went out before.
-      const head=this._sent?'':this._header;this._sent=true;this.socket.write(head+tail,'latin1',error=>{if(!error)done();});
+      // As in Node.js, a message with no head of its own ends with an empty write.
+      if(tail||!this._sent||!this._header){const head=this._sent?'':this._header;this._sent=true;this.socket.write(head+tail,'latin1');}
+      done();
     }
   }
   const linkValue=/^(?:<[^>]*>)(?:\s*;\s*[^;"\s]+(?:=(")?[^;"\s]*\1)?)*$/;
@@ -278,7 +279,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     }
     close(callback){clearInterval(this._check);this._check=null;super.close(callback);this.closeIdleConnections();return this;}
     closeAllConnections(){for(const connection of this._active)connection.socket.destroy();}
-    closeIdleConnections(){for(const connection of this._active)if(connection._state==='status'&&!connection._buffer&&!connection._res)connection.socket.destroy();}
+    // A finished response can still be in the socket, so that socket ends after its writes.
+    closeIdleConnections(){for(const{_state,_buffer,_res,socket}of this._active)if(_state==='status'&&!_buffer&&!_res)if(socket.writableLength)socket.end();else socket.destroy();}
     setTimeout(ms,callback){this.timeout=ms;if(callback)this.on('timeout',callback);return this;}
   };
   const Server=serverOf(net.api.Server),SecureServer=serverOf(net.tls.Server);
