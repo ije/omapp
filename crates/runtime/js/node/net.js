@@ -317,13 +317,13 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
         else if (event.kind === 'end') {
           socket.push(null); socket.read(0);
-          // As in Node.js, a socket at EOF with unread data does not keep the process alive.
-          if (socket.readableLength && !socket.readableFlowing) socket.unref();
+          // As in Node.js, a socket at EOF with unread data keeps the process alive only while it writes.
+          if (socket.readableLength && !socket.readableFlowing) socket._idle = true;
         }
         else if (event.kind === 'error') socket.destroy(failure(event));
-        else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded) { socket.unref(); socket.once('end', () => socket.destroy()); } else socket.destroy(); }
+        else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded) { socket._idle = true; socket.once('end', () => socket.destroy()); } else socket.destroy(); }
       }, event => (event.server !== undefined ? servers.get(event.server) : sockets.get(event.id))?._context);
     },
-    pending: () => { for (const value of sockets.values()) if (value._referenced) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
+    pending: () => { for (const value of sockets.values()) if (value._referenced && (!value._idle || value._written || value._finished || value.writableLength)) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },
   };
 };
