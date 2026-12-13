@@ -110,7 +110,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     }
     flushHeaders(){if(!this._header)this._implicitHeader();if(this.socket)this._send();}
     // Writes raw bytes, after the head if it has not gone out yet.
-    _send(data='',encoding='latin1',callback){const head=this._sent?'':this._head();this._sent=true;return head||data.length?this.socket.write(head+data,encoding,callback):true;}
+    _send(data='',encoding='latin1',callback){const head=this._sent?'':this._header;this._sent=true;return head||data.length?this.socket.write(head+data,encoding,callback):true;}
     write(chunk,encoding,callback){
       if(typeof encoding==='function'){callback=encoding;encoding=undefined;}
       // As in Node.js, a write after end fails only in its callback.
@@ -139,8 +139,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       const socket=this.socket;
       if(!socket){this._waiting=()=>this._write(chunk,encoding,done);return;}
       if(!this._hasBody)chunk='';
-      const chunked=this.chunkedEncoding&&chunk.length>0;let head=this._sent?'':this._head(),ready=true;this._sent=true;
-      if(chunked)head+=(typeof chunk==='string'?Buffer.byteLength(chunk,encoding):chunk.length).toString(16)+'\r\n';
+      const size=typeof chunk==='string'?Buffer.byteLength(chunk,encoding):chunk.length,chunked=this.chunkedEncoding&&size>0;let head=this._sent?'':this._header,ready=true;this._sent=true;
+      if(chunked)head+=size.toString(16)+'\r\n';
       // The last chunk of end() goes out with the end of the body, as in Node.js.
       const tail=chunked?this._ending&&this.writableLength===chunk.length?(this._tailed=true,`\r\n0\r\n${this._trailer??''}\r\n`):'\r\n':'';
       socket.cork();
@@ -152,8 +152,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     _final(done){
       if(!this.socket){this._waiting=()=>this._final(done);return;}
       const tail=this._hasBody&&this.chunkedEncoding&&!this._tailed?`0\r\n${this._trailer??''}\r\n`:'';
-      // As in Node.js, 'finish' does not wait for the socket to flush.
-      if(!this._sent||tail)this._send(tail,'latin1');done();
+      // As in Node.js, 'finish' waits for the last write, which is empty when the body went out before.
+      const head=this._sent?'':this._header;this._sent=true;this.socket.write(head+tail,'latin1',error=>{if(!error)done();});
     }
   }
   const linkValue=/^(?:<[^>]*>)(?:\s*;\s*[^;"\s]+(?:=(")?[^;"\s]*\1)?)*$/;
