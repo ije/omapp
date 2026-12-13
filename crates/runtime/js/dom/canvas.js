@@ -390,9 +390,10 @@ class OffscreenCanvas extends EventTarget {
     this._frameAt = performance.now();
     if (this._pumping) return;
     this._pumping = true;
+    // A frame can take long to reach the CPU on a busy machine, so the pump waits up to 10 s for it.
     const pump = () => {
-      if (this._node) call('dom.canvasCommit', this._id);
-      if (this._node && performance.now() - this._frameAt < 100) setTimeout(pump, 4);
+      const late = this._node && call('dom.canvasCommit', this._id);
+      if (this._node && performance.now() - this._frameAt < (late ? 10000 : 100)) setTimeout(pump, 4);
       else this._pumping = false;
     };
     setTimeout(pump, 4);

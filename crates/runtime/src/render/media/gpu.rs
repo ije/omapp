@@ -161,6 +161,8 @@ pub struct Gpu {
   old: HashMap<usize, Arc<renderer::RenderImage>>,
   // The stream id of the frames of each canvas and the number of the last one.
   streams: HashMap<usize, [u64; 2]>,
+  /// The last `image()` call left a frame on its way to the CPU.
+  pub late: bool,
 }
 
 impl Gpu {
@@ -238,7 +240,8 @@ impl Gpu {
         wait,
       )
     };
-    match status {
+    self.late = status >= 4;
+    match status & !4 {
       0 => {
         self.images.remove(&node);
         self.old.remove(&node);

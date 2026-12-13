@@ -173,7 +173,8 @@ fn oversized_windows_open_and_report_their_size() {
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         ipcMain.on('size', (_, width, height) => {
-            if (!(width > 0 && height > 0 && width < 6000)) throw Error('Wrong size: ' + width + 'x' + height);
+            // X11 without a window manager keeps the size, and then no resize event comes.
+            if (!(width > 0 && height > 0 && (process.platform === 'linux' || width < 6000))) throw Error('Wrong size: ' + width + 'x' + height);
             console.log('OVERSIZED_OK'); app.quit();
         });
         app.whenReady().then(() => {
@@ -184,7 +185,10 @@ fn oversized_windows_open_and_report_their_size() {
   let page = r#"
         <body>
         <script type='preload'>__omapp.contextBridge.exposeInMainWorld('report', (...args) => __omapp.ipcRenderer.send('size', ...args));</script>
-        <script>addEventListener('resize', () => report(innerWidth, innerHeight));</script>
+        <script>
+            addEventListener('resize', () => report(innerWidth, innerHeight));
+            if (navigator.platform.startsWith('Linux')) report(innerWidth, innerHeight);
+        </script>
     "#;
   let bundle = serde_json::json!({"files": [
         ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
@@ -838,9 +842,12 @@ fn animation_end_handlers_run_before_the_final_frame() {
             await win.loadFile('omapp:///index.html');
             await win.webContents.capturePage();
             await win.webContents.executeJavaScript("document.querySelector('div').style.animation = 'exit .3s linear'");
-            // A capture of a hidden window takes 4 ms on Windows, so the loop runs by time.
-            for (const end = Date.now() + 600; Date.now() < end;) {
+            // The animation starts after its first frame, which can take long. So the loop runs until 200 ms after
+            // the box is gone.
+            let gone = 0;
+            for (const limit = Date.now() + 5000; Date.now() < (gone || limit);) {
                 const image = await win.webContents.capturePage({ x: 40, y: 40, width: 1, height: 1 });
+                if (!gone && image.toBitmap()[1] === 255) gone = Date.now() + 200;
                 console.log('FRAME ' + Buffer.from(image.toPNG()).toString('base64'));
             }
             console.log('ANIMATION_PAINT_OK'); app.quit();

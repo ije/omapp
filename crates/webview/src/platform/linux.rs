@@ -362,8 +362,18 @@ impl Window {
 
 impl Drop for Window {
   fn drop(&mut self) {
+    // The X server destroys this window together with a parent that closed first. GTK ends the app on that error.
+    let display = (self.window.display())
+      .downcast::<gdkx11::X11Display>()
+      .ok();
+    if let Some(display) = &display {
+      display.error_trap_push();
+    }
     unsafe {
       self.window.destroy();
+    }
+    if let Some(display) = &display {
+      display.error_trap_pop_ignored();
     }
   }
 }

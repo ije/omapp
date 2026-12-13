@@ -1219,6 +1219,7 @@ impl Host {
       }
       if op == "dom.canvasCommit" {
         let node = args[0].as_u64().context("Expected node id")? as usize;
+        let mut late = false;
         let image = if let Some(canvas) = state.media.canvases.get(&node) {
           state
             .media
@@ -1227,7 +1228,9 @@ impl Host {
             .then(|| crate::render::raster::render_image(&canvas.pixels, Vec::new()))
         } else if let Some(gpu) = store.graphics.get_mut(&id) {
           let wait = if args[1] == true { 100 } else { 0 };
-          gpu.image(node, wait)?.filter(|image| {
+          let image = gpu.image(node, wait)?;
+          late = gpu.late;
+          image.filter(|image| {
             let old = state.media.images.insert(node, image.clone());
             old.is_none_or(|old| !std::sync::Arc::ptr_eq(&old, image))
           })
@@ -1237,7 +1240,7 @@ impl Host {
         if let (Some(image), Some(placeholder)) = (image, state.media.placeholders.get(&node)) {
           placeholder.show(image);
         }
-        return Ok(Value::Null);
+        return Ok(late.into());
       }
       if op == "dom.screen" {
         let (display, work, frame) = (

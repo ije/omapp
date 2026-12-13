@@ -116,7 +116,8 @@ pub unsafe extern "C" fn omapp_webgpu_call(
 
 /// Returns 0 when the canvas has no image, 1 when its last image is current, 2 after writing a new
 /// BGRA frame of `size`, and -1 after writing an error message. While a frame is on its way to the CPU,
-/// it waits up to `wait` ms for it, and an error ends a wait that times out.
+/// it waits up to `wait` ms for it, and an error ends a wait that times out. The result has 4 more when a
+/// frame is still on its way.
 ///
 /// # Safety
 /// `gpu` comes from `omapp_webgpu_new`, and `size` is writable.
@@ -131,15 +132,16 @@ pub unsafe extern "C" fn omapp_webgpu_image(
 ) -> i32 {
   let gpu = unsafe { &mut *gpu.cast::<Gpu>() };
   let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait.into());
-  let result = loop {
+  let (result, reading) = loop {
     let done = gpu.done.clone();
     let seen = *done.readbacks.0.lock().unwrap();
     let result = gpu.image(node, unsafe { &mut *size }, out, alloc);
+    // A frame can get ready after the read above, so a frame in any state but idle is on its way.
     let reading = gpu.canvases.get(&node).is_some_and(|canvas| {
-      (canvas.readbacks.iter()).any(|(_, state, _)| state.load(Ordering::Acquire) == PENDING)
+      (canvas.readbacks.iter()).any(|(_, state, _)| state.load(Ordering::Acquire) != IDLE)
     });
     if wait == 0 || !matches!(result, Ok(None | Some(false))) || !reading {
-      break result;
+      break (result, reading);
     }
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     let timeout = (done.readbacks.1)
@@ -149,15 +151,16 @@ pub unsafe extern "C" fn omapp_webgpu_image(
       .unwrap()
       .1;
     if timeout.timed_out() {
-      break Err(anyhow::anyhow!(
-        "The WebGPU canvas frame did not reach the CPU in {wait} ms"
-      ));
+      break (
+        Err(anyhow::anyhow!(
+          "The WebGPU canvas frame did not reach the CPU in {wait} ms"
+        )),
+        true,
+      );
     }
   };
   match result {
-    Ok(None) => 0,
-    Ok(Some(false)) => 1,
-    Ok(Some(true)) => 2,
+    Ok(image) => image.map_or(0, |fresh| 1 + i32::from(fresh)) + 4 * i32::from(reading),
     Err(error) => {
       output(out, alloc, error.to_string().as_bytes());
       -1

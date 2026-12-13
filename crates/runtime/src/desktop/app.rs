@@ -746,8 +746,8 @@ pub mod shell {
   }
 }
 
-/// An icon in the menu bar of macOS or the notification area of Windows. Linux has no support yet, and [`Tray::new`]
-/// returns an error there. The icon stays when this value drops: call [`Tray::destroy`] to remove it.
+/// An icon in the menu bar of macOS, the notification area of Windows or the tray host of a Linux desktop.
+/// The icon stays when this value drops: call [`Tray::destroy`] to remove it.
 #[derive(Clone)]
 pub struct Tray {
   app: App,
@@ -1501,7 +1501,8 @@ mod tests {
     let desktop = Desktop::rust(Bundle::default(), |app| {
       let tray = Tray::new(app, b"png", true);
       if cfg!(not(target_os = "macos")) {
-        assert!(tray.is_err());
+        // A Windows tray needs the host window of a running app. A Linux tray lives on its own thread.
+        assert_eq!(tray.is_err(), cfg!(windows));
         return Ok(());
       }
       let tray = tray?;
