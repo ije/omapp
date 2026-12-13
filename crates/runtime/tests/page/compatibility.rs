@@ -1259,7 +1259,7 @@ fn node_http_classes_ports_and_errors() {
         assert.ok(http.createServer() instanceof net.Server&&http.maxHeaderSize===16384&&http.STATUS_CODES[418]==="I'm a Teapot"&&Object.keys(http.STATUS_CODES).length===63&&http.METHODS.length===35);
         assert.throws(()=>http.validateHeaderName('a b'),{code:'ERR_INVALID_HTTP_TOKEN',message:'Header name must be a valid HTTP token ["a b"]'});
         assert.throws(()=>http.validateHeaderValue('a','x\ny'),{code:'ERR_INVALID_CHAR'});assert.throws(()=>http.validateHeaderValue('a',undefined),{code:'ERR_HTTP_INVALID_HEADER_VALUE'});
-        assert.ok(https.createServer() instanceof http.Server&&https.createServer() instanceof https.Server);
+        assert.ok(!(https.createServer() instanceof http.Server)&&https.createServer() instanceof https.Server);
         assert.ok(http.Server() instanceof http.Server&&https.Server() instanceof https.Server&&http.Agent() instanceof http.Agent&&https.Agent() instanceof https.Agent&&net.Server() instanceof net.Server&&net.Socket() instanceof net.Socket&&new (class extends net.Server{})() instanceof net.Server);
         assert.throws(()=>http.createServer().listen(70000),{code:'ERR_SOCKET_BAD_PORT',message:'options.port should be >= 0 and < 65536. Received type number (70000).'});
         assert.ok(typeof http.ClientRequest.prototype._implicitHeader==='function'&&typeof http.ServerResponse.prototype._implicitHeader==='function'&&typeof http.ClientRequest.prototype.clearTimeout==='function');
@@ -1286,7 +1286,7 @@ fn node_http_classes_ports_and_errors() {
         assert.strictEqual((await fetch({path:'/patched'})).data,'patched:yes');
         assert.deepStrictEqual(await fetch({path:'/204'}).then(r=>[r.status,r.data]),[204,'']);
         const tunnel=text=>new Promise(resolve=>{let data='';const socket=net.connect(port,'127.0.0.1',()=>socket.write('CONNECT a.test:443 HTTP/1.1\r\nHost: a.test:443\r\n\r\n'));socket.setEncoding('latin1');socket.on('data',chunk=>{if(!data&&text)socket.write(text);data+=chunk;});socket.on('close',()=>resolve(data.replace(/date:[^\r]*\r\n/,'')));});
-        assert.strictEqual(await tunnel(),'HTTP/1.1 405 Method Not Allowed\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        assert.strictEqual(await tunnel(),'');
         server.on('connect',(req,socket)=>{socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');socket.on('data',chunk=>socket.end(req.url+':'+chunk));});
         assert.strictEqual(await tunnel('ping'),'HTTP/1.1 200 Connection Established\r\n\r\na.test:443:ping');
         const busy=http.createServer().listen({port:String(port),host:'127.0.0.1'}),inUse=await new Promise(resolve=>busy.on('error',resolve));
