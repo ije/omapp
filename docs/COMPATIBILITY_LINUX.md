@@ -19,6 +19,7 @@ These parts of the Linux backend differ from Chrome and Electron on Linux:
 | OpenGL | Used only when no Vulkan GPU can draw. On Wayland the presents then do not wait for the display (`vblank_mode=0` for Mesa), because a waiting present of a hidden window would stop all windows. OpenGL cannot read the window, so `capturePage()` draws one more frame into a texture, as it does for a window that is not on screen |
 | Cursor | `url()` cursors show their fallback keyword |
 | Touch, pen, pinch | Not read |
+| Input method | On while the focus of the page is an editable field, a `contenteditable` element or a terminal, and off elsewhere, so page shortcuts get their keys. A password field tells the input method that its text is hidden (Wayland) |
 | Launcher tokens | `DESKTOP_STARTUP_ID` and `XDG_ACTIVATION_TOKEN` are not in `process.env` and do not reach child processes, unless the `env` option of the call names them |
 | File drop | A drop from another app carries files only |
 | Clipboard | A Wayland write needs a window of the app with the keyboard focus. The primary selection works on X11 and on Wayland compositors with `zwp_primary_selection_v1`: text selected with the mouse in a page sets it (never from a password field), a middle click in an editable field pastes it at the caret of the field, and `clipboard.readText('selection')` and `writeText(text, 'selection')` read and set it. A selection made with the keyboard does not set it. On X11 the clipboard goes to the clipboard manager at quit |

@@ -639,6 +639,14 @@ impl Client {
       }
       return;
     }
+    if let XEvent::KeyPress(key) | XEvent::KeyRelease(key) = &event
+      && self
+        .window(key.event)
+        .is_some_and(|window| window.typing.get() == 0)
+    {
+      self.handle(event);
+      return;
+    }
     let Some((mut im, mut link)) = self.live.borrow_mut().ime.take() else {
       self.handle(event);
       return;

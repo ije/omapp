@@ -128,6 +128,8 @@ pub(super) struct Surface {
   exported: RefCell<Option<String>>,
   hide_waiting: Cell<bool>,
   pub cursor: Cell<crate::Cursor>,
+  // 0 while the focus of the page takes no text, 2 for a password.
+  pub typing: Cell<u8>,
   configure_waiting: Cell<Option<(u32, Option<Asked>)>>,
   drawing: Cell<bool>,
   roles: Roles,
@@ -218,6 +220,7 @@ impl Surface {
       exported: RefCell::new(None),
       hide_waiting: Cell::default(),
       cursor: Cell::default(),
+      typing: Cell::new(1),
       configure_waiting: Cell::default(),
       drawing: Cell::default(),
       roles,
@@ -668,6 +671,13 @@ impl Native for Surface {
       Action::CancelComposition => {
         if let Some(client) = client {
           client.cancel_composition();
+        }
+      }
+      Action::TextInput(kind) => {
+        if self.typing.replace(kind) != kind
+          && let Some(client) = client
+        {
+          client.enable_ime();
         }
       }
     }

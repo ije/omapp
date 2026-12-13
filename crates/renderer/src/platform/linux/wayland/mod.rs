@@ -647,18 +647,39 @@ impl Client {
 
   // It asks the app, so no dispatch may run it.
   fn enable_ime(&self) {
-    let live = self.live.borrow();
-    let (Some(ime), Some(session)) = (live.typing.ime.clone(), &live.typing.session) else {
+    let live = &mut *self.live.borrow_mut();
+    let Some(ime) = live
+      .typing
+      .ime
+      .clone()
+      .filter(|_| live.typing.session.is_some())
+    else {
       return;
     };
-    let session = std::sync::Arc::downgrade(session);
+    // A new session, so an answer about an older state of the focus does nothing.
+    let session = std::sync::Arc::new(());
+    let kind = (live.window(live.focus.as_ref())).map_or(1, |window| window.typing.get());
+    if kind == 0 {
+      live.typing.session = Some(session);
+      live.typing.shown = None;
+      ime.disable();
+      ime.commit();
+      return;
+    }
+    let session = std::sync::Arc::downgrade(live.typing.session.insert(session));
     let enable = move |caret| {
       if session.upgrade().is_none() {
         return;
       }
       ime.enable();
       use texts::zwp_text_input_v3::{ContentHint, ContentPurpose};
-      ime.set_content_type(ContentHint::None, ContentPurpose::Normal);
+      match kind {
+        2 => ime.set_content_type(
+          ContentHint::HiddenText | ContentHint::SensitiveData,
+          ContentPurpose::Password,
+        ),
+        _ => ime.set_content_type(ContentHint::None, ContentPurpose::Normal),
+      }
       if let Some(caret) = caret {
         place(&ime, caret);
       }

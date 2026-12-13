@@ -718,6 +718,14 @@ pub(super) fn dispatch(
       serde_json::json!({"op":"window","args":["composition",id]}),
     );
     Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.textInput") = (role, op) {
+    if cfg!(target_os = "linux") {
+      host.try_borrow_mut().context("Host is busy")?.command(
+        crate::host::link::Target::Main,
+        serde_json::json!({"op":"window","args":["textInput",id,values[0]]}),
+      );
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.readFile") = (role, op) {
     use std::io::{Read, Seek};
     let (index, start, end) = (values[0].as_u64(), values[1].as_u64(), values[2].as_u64());

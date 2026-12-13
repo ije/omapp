@@ -390,6 +390,7 @@ enum Action {
   // The X11 window or the `wl_surface` pointer of the parent, and the modal flag.
   Parent(Option<usize>, bool),
   CancelComposition,
+  TextInput(u8),
   Show,
   Hide,
   Restore,
@@ -876,6 +877,7 @@ impl WindowControl {
         self.act(Action::Parent(parent, modal));
       }
       WindowChange::CancelComposition => self.act(Action::CancelComposition),
+      WindowChange::TextInput(kind) => self.act(Action::TextInput(kind)),
       WindowChange::Hide => self.act(Action::Hide),
       WindowChange::Restore => self.act(Action::Restore),
       WindowChange::SizeLimits(min, max) => self.act(Action::Limits(min, max)),

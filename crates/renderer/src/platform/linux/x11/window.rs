@@ -59,6 +59,8 @@ pub(super) struct Toplevel {
   bare: bool,
   // The cursor of the app, and the resize edge under the pointer, whose cursor shows in its place.
   cursor: Cell<crate::Cursor>,
+  // 0 while the focus of the page takes no text: then no key goes to the input method.
+  pub(super) typing: Cell<u8>,
   edge: Cell<Option<(i8, i8)>>,
   id: xproto::Window,
   visual: xproto::Visualid,
@@ -234,6 +236,7 @@ impl Toplevel {
     let made = Rc::new(Self {
       bare: options.titlebar_hidden || options.frameless,
       cursor: Cell::default(),
+      typing: Cell::new(1),
       edge: Cell::new(None),
       id: window,
       visual,
@@ -829,6 +832,7 @@ impl Native for Toplevel {
         self.set_state(&client, atoms.Modal, modal && parent.is_some());
       }
       Action::CancelComposition => client.reset_ime(),
+      Action::TextInput(kind) => self.typing.set(kind),
       Action::Cursor(cursor) => {
         self.cursor.set(cursor);
         if self.edge.get().is_none() {

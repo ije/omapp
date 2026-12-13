@@ -721,6 +721,8 @@ impl Main {
       "movable" => WindowChange::Movable(on),
       "alwaysOnTop" => WindowChange::AlwaysOnTop(args[2].as_i64().unwrap_or(0) as isize),
       "composition" => WindowChange::CancelComposition,
+      #[cfg(target_os = "linux")]
+      "textInput" => WindowChange::TextInput(args[2].as_u64().unwrap_or(1) as u8),
       _ => return,
     };
     window.change(change);

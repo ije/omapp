@@ -352,6 +352,7 @@ const nativeEvent = (name, ids, data) => {
     if (windowFocused === focused) return true;
     windowFocused = focused;
     if (!focused) finishComposition();
+    else syncTyping(true);
     if (target)
       call(
         'dom.focus',

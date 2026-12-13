@@ -318,6 +318,9 @@ pub enum WindowChange {
   HiddenInMissionControl(bool),
   ExcludedFromWindowsMenu(bool),
   CancelComposition,
+  /// Whether the focus of the page takes text: 0 is no, 1 is text, 2 is a password.
+  #[cfg(target_os = "linux")]
+  TextInput(u8),
 }
 
 pub const CARET_BLINK: Duration = Duration::from_millis(500);
