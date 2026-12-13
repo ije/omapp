@@ -219,7 +219,8 @@ impl Readback {
       }),
     }
     for pixel in pixels.as_chunks_mut::<4>().0 {
-      pixel.swap(0, 2);
+      let [blue, green, red, alpha] = *pixel;
+      *pixel = [red, green, blue, alpha];
     }
     pixels
   }

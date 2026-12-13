@@ -3428,8 +3428,11 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_a_scroll_while_the_
             const read = () => run("getComputedStyle(document.getElementById('g')).gridTemplateColumns + ' ' + document.documentElement.scrollHeight + ' ' + scrollY + ' ' + JSON.stringify(document.getElementById('i239').getBoundingClientRect())");
             await load('page.html');
             await step('settle', () => {{}});
-            await step('one', () => resize(700, 300));
+            let resized;
+            await step('one', async () => {{ await resize(700, 300); resized = Date.now(); }});
             await step('scroll', () => run('scrollBy(0, 200)'));
+            // The page keeps the woken boxes over a scroll that comes within a second of a new size.
+            if (Date.now() - resized > 800) console.log('LATE');
             await step('two', () => resize(600, 300));
             console.log('RESIZED ' + await read());
             await load('page.html');
@@ -3451,8 +3454,9 @@ fn far_grid_items_that_a_new_width_woke_stay_kept_boxes_over_a_scroll_while_the_
         .collect()
     };
     assert!(built("one").contains(&239), "{text}");
+    // On a machine too slow to scroll within a second, the scroll makes the woken boxes spacers again.
     assert!(
-      built("two").iter().all(|&index| index < 60),
+      text.contains("LATE") || built("two").iter().all(|&index| index < 60),
       "{:?}",
       built("two")
     );

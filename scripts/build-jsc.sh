@@ -302,7 +302,9 @@ if ((aot)); then
     exit 1
   fi
   bun_source=$root/target/bun-aot/source
-  if [[ ! -d $bun_source ]]; then
+  # A restored build cache can hold the folder without its repository. Git would then use the repository of omapp.
+  if [[ ! -e $bun_source/.git ]]; then
+    rm -rf "$bun_source"
     git init "$bun_source"
     git -C "$bun_source" remote add origin https://github.com/oven-sh/bun.git
   fi

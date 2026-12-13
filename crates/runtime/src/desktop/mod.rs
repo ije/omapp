@@ -631,28 +631,35 @@ impl Desktop {
               (view.handle, cx.as_deref_mut(), runtime)
             {
               let (runtime, link, data) = (runtime.clone(), self.link.clone(), view.data.clone());
-              cx.update_window(handle, |window, _| {
-                let scale = window.scale_factor() / window.zoom();
-                window.capture(move |frame, cx| {
-                  let answer = move |frame: Result<Frame>| match frame.and_then(|frame| png(frame, scale, &rect, false)) {
-                    Ok(([width, height], bytes)) => serde_json::json!({"id":request,"width":width,"height":height,"png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)}),
-                    Err(error) => serde_json::json!({"id":request,"error":error.to_string()}),
-                  };
-                  let (later, late) = (link.clone(), answer.clone());
-                  let views = data.upgrade();
-                  let Some(frame) = with_views(views.as_deref(), f64::from(scale), frame, move |frame| {
-                    later.event("captured", id, Some(late(frame)), "omapp:capture");
-                  }) else {
-                    return;
-                  };
-                  let data = answer(frame);
-                  // The window is busy drawing here, so a capture requested by the reply must wait for the next drive.
-                  cx.defer(move |cx| {
-                    link.event("captured", id, Some(data), "omapp:capture");
-                    Desktop::drive(runtime, cx);
+              let start = move |cx: &mut App| {
+                cx.update_window(handle, |window, _| {
+                  let scale = window.scale_factor() / window.zoom();
+                  window.capture(move |frame, cx| {
+                    let answer = move |frame: Result<Frame>| match frame.and_then(|frame| png(frame, scale, &rect, false)) {
+                      Ok(([width, height], bytes)) => serde_json::json!({"id":request,"width":width,"height":height,"png":base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)}),
+                      Err(error) => serde_json::json!({"id":request,"error":error.to_string()}),
+                    };
+                    let (later, late) = (link.clone(), answer.clone());
+                    let views = data.upgrade();
+                    let Some(frame) = with_views(views.as_deref(), f64::from(scale), frame, move |frame| {
+                      later.event("captured", id, Some(late(frame)), "omapp:capture");
+                    }) else {
+                      return;
+                    };
+                    let data = answer(frame);
+                    // The window is busy drawing here, so a capture requested by the reply must wait for the next drive.
+                    cx.defer(move |cx| {
+                      link.event("captured", id, Some(data), "omapp:capture");
+                      Desktop::drive(runtime, cx);
+                    });
                   });
                 });
-              });
+              };
+              // A page task that runs inside an update of the window has it lent out, so the capture starts after it.
+              match cx.update_window(handle, |_, _| ()) {
+                Some(()) => start(cx),
+                None => cx.defer(start),
+              }
             }
           }
           "execute" | "executed" => {
@@ -815,15 +822,24 @@ impl Desktop {
               "char" => {
                 let text = text.unwrap_or_else(|| input["keyCode"].as_str().unwrap_or("").into());
                 cx.defer(move |cx| {
-                  cx.update_window(handle, |window, cx| window.insert_text(&text, cx));
+                  cx.update_window(handle, |window, cx| {
+                    if !window.key_to_control(Some(&text)) {
+                      window.insert_text(&text, cx)
+                    }
+                  });
                 });
                 continue;
               }
               _ => continue,
             };
+            let key = matches!(event, Event::KeyDown { .. } | Event::KeyUp { .. });
             // Input handlers borrow the desktop, which the caller holds now.
             cx.defer(move |cx| {
-              cx.update_window(handle, |window, cx| window.dispatch_event(event, cx));
+              cx.update_window(handle, |window, cx| {
+                if !(key && window.key_to_control(None)) {
+                  window.dispatch_event(event, cx);
+                }
+              });
             });
           }
           "zoom" => {
@@ -1149,7 +1165,6 @@ impl Desktop {
             tools.closed.set(true);
           }
         }
-        crate::native::devtools::logs(&logs);
       }
       app.titles(Some(cx))?;
       let host = app.host.borrow();
@@ -1366,6 +1381,7 @@ impl Desktop {
       let relaunch = main.clone();
       let exit = link.clone();
       renderer::native::on_quit(move || {
+        crate::webview::flush();
         relaunch.relaunch();
         // AppKit exits with 0 after this hook, so a failure code must exit here.
         if exit.exit_code() != 0 {

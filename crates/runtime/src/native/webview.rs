@@ -85,6 +85,8 @@ fn x11(window: &impl HasWindowHandle) -> Result<c_ulong> {
 
 pub fn on_main_thread(_: fn(&mut (dyn FnMut() + Send)), _: fn(Box<dyn FnOnce() + Send>)) {}
 
+pub fn flush() {}
+
 pub fn on_event(wake: impl Fn() + Send + Sync + 'static) {
   let _ = WAKE.set(Box::new(wake));
 }

@@ -302,17 +302,18 @@ fn animated_images_play_in_masks_border_images_markers_and_content() {
   // marker and a `content` image. Each must show more than one frame.
   let text = run_hidden(
     r#"await load('animated.html');
-        const look = async y => {
-          const bitmap = (await win.webContents.capturePage({ x: 0, y, width: 50, height: 50 })).toBitmap();
-          const colors = new Set();
-          for (let at = 0; at < bitmap.length; at += 4) colors.add(bitmap[at + 2] + ',' + bitmap[at + 1] + ',' + bitmap[at]);
-          colors.delete('255,255,255');
-          return [...colors].sort().join(' ');
+        // The colors of each row, from one capture: the file plays only 1.2 s, so a slow machine must not miss frames.
+        const look = async () => {
+          const image = await win.webContents.capturePage({ x: 0, y: 0, width: 50, height: 200 });
+          const bitmap = image.toBitmap(), row = image.getSize().width * image.getSize().height;
+          const colors = [new Set(), new Set(), new Set(), new Set()];
+          for (let at = 0; at < bitmap.length; at += 4) colors[Math.floor(at / row)].add(bitmap[at + 2] + ',' + bitmap[at + 1] + ',' + bitmap[at]);
+          return colors.map(set => (set.delete('255,255,255'), [...set].sort().join(' ')));
         };
-        await appears(() => look(150), value => value !== '', 'the content image');
+        await appears(async () => (await look())[3], value => value !== '', 'the content image');
         const seen = [new Set(), new Set(), new Set(), new Set()];
         for (const start = Date.now(); Date.now() - start < 1200;) {
-          for (const [row, set] of seen.entries()) set.add(await look(row * 50));
+          for (const [row, colors] of (await look()).entries()) seen[row].add(colors);
         }
         console.log('SEEN ' + JSON.stringify(seen.map(set => set.size)));"#,
     &[(

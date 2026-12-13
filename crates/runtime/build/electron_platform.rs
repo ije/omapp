@@ -275,7 +275,13 @@ impl Platform {
           }
         }
         assert!(members.insert(public, (behavior, wire)).is_none());
-        if group.owner == "BrowserWindow" && behavior != group.mac {
+        // bootstrap.js has the native form when a system has one, and the macOS form when none has.
+        let written = if [group.mac, group.windows, group.linux].contains(&Native) {
+          Native
+        } else {
+          group.mac
+        };
+        if group.owner == "BrowserWindow" && behavior != written {
           let body = match behavior {
             Throw => {
               stubs.push(format!("'{member}'"));

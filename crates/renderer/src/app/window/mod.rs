@@ -1984,6 +1984,18 @@ impl Window {
     handled
   }
 
+  /// True when a native control has the keyboard, so a key made by a test or a tool goes to it, with its `text`,
+  /// and not to the page, as a real key does.
+  pub fn key_to_control(&self, text: Option<&str>) -> bool {
+    #[cfg(target_os = "macos")]
+    return self.platform.key_to_control(text.map(str::to_owned));
+    #[cfg(not(target_os = "macos"))]
+    {
+      let _ = text;
+      false
+    }
+  }
+
   /// Types text into the focused view, as the text of a key press does.
   pub fn insert_text(&mut self, text: &str, app: &mut App) {
     self.with_view(app, |view, window, app| {

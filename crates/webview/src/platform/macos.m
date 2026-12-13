@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonCrypto.h>
+#import <objc/message.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,9 +43,27 @@ static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     owner.callback(owner.context, [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }
 
+static NSMutableDictionary<NSString *, WKWebsiteDataStore *> *stores;
+
+// WebKit writes cookies to disk some seconds after a change, and not when the app ends. The call is private API,
+// and without it a change waits for WebKit.
+static void OmappFlushCookies(WKWebsiteDataStore *store, void (^done)(void)) {
+    SEL flush = NSSelectorFromString(@"_flushCookiesToDiskWithCompletionHandler:");
+    WKHTTPCookieStore *cookies = store.httpCookieStore;
+    if (store.persistent && [cookies respondsToSelector:flush]) ((void (*)(id, SEL, void (^)(void)))objc_msgSend)(cookies, flush, done);
+    else done();
+}
+
+// Main thread. Writes the cookies of all stores before the app ends, and waits for it for a second at most.
+void omapp_browser_flush(void) {
+    __block NSUInteger pending = stores.count;
+    for (WKWebsiteDataStore *store in stores.allValues) OmappFlushCookies(store, ^{ pending--; });
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:1];
+    while (pending && limit.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+}
+
 static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     if (!partition.length) return [WKWebsiteDataStore nonPersistentDataStore];
-    static NSMutableDictionary *stores;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ stores = [NSMutableDictionary new]; });
     WKWebsiteDataStore *store = stores[partition];
@@ -273,7 +292,9 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
     } else if ([op hasPrefix:@"cookies."]) {
         NSNumber *request = args[@"id"];
         WKHTTPCookieStore *store = owner.store.httpCookieStore;
-        if ([op isEqualToString:@"cookies.set"]) {
+        if ([op isEqualToString:@"cookies.flush"]) {
+            OmappFlushCookies(owner.store, ^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); });
+        } else if ([op isEqualToString:@"cookies.set"]) {
             NSDictionary *details = args[@"details"];
             NSURL *url = [NSURL URLWithString:details[@"url"]];
             NSMutableDictionary *properties = [@{ NSHTTPCookieName: details[@"name"], NSHTTPCookieValue: details[@"value"], NSHTTPCookieDomain: details[@"domain"] ?: url.host ?: @"", NSHTTPCookiePath: details[@"path"] ?: @"/", NSHTTPCookieOriginURL: url ?: [NSURL URLWithString:@"about:blank"] } mutableCopy];

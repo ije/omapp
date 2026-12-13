@@ -390,6 +390,31 @@ impl Window {
   }
 }
 
+impl Window {
+  /// Real keys go to the AppKit control that has the keyboard and not to the page. Keys made by tests and tools
+  /// follow them: when a control has the keyboard this gives true, and the control gets `text`.
+  pub fn key_to_control(&self, text: Option<String>) -> bool {
+    if !self.controls_sent.iter().any(|control| control.focused) {
+      return false;
+    }
+    if let Some(text) = text {
+      let native = self.control.native.clone();
+      native_post(Box::new(move || {
+        native.with(|window| {
+          use objc2_foundation::NSObjectProtocol;
+          let editor = (window.firstResponder())
+            .filter(|responder| responder.isKindOfClass(objc2::class!(NSText)));
+          if let Some(editor) = editor {
+            let text = objc2_foundation::NSString::from_str(&text);
+            let () = unsafe { objc2::msg_send![&*editor, insertText: &*text] };
+          }
+        })
+      }));
+    }
+    true
+  }
+}
+
 fn show_controls(native: Arc<Native>, latest: Arc<Latest<Controls>>) {
   native.with(|window| {
     // Code up the stack can be using the controls: try again in the next pass.

@@ -778,7 +778,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
       const pattern = windows ? this.#pattern.replaceAll('\\', '/') : this.#pattern;
       const base = path.parse(pattern).root;
       const options = { dot: !!dot, absolute: !!base || !!absolute, followSymlinks: !!followSymlinks, throwErrorOnBrokenSymlink: !!throwErrorOnBrokenSymlink, onlyFiles: !!(onlyFiles ?? true) };
-      return (async ? asyncCall : sync)('glob.scan', base ? pattern.slice(base.length) || '.' : pattern, base || path.resolve(cwd ?? ''), options, async);
+      return (async ? asyncCall : sync)('glob.scan', base ? pattern.slice(base.length) || '.' : pattern, path.resolve(base || cwd || ''), options, async);
     }
     scanSync(root) {
       const names = this.#scan(root, false);

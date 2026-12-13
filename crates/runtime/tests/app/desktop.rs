@@ -668,7 +668,8 @@ fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
-            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            // A hidden window draws no frames, so its controls would not follow the focus of the page.
+            const win = new BrowserWindow({ width: 300, height: 200 });
             await win.loadFile('omapp:///index.html');
             await sleep(200);
             const run = code => win.webContents.executeJavaScript(code);
@@ -1310,7 +1311,7 @@ fn native_browser_window_extras_and_child_windows() {
             await once(glass, 'closed');
             parent.close();
             await once(parent, 'closed');
-            expect(!child.isDestroyed() && child.getParentWindow() === null, 'closing a parent keeps its children');
+            expect(child.isDestroyed(), 'closing a parent closes its children');
             console.log('BROWSER_WINDOW_EXTRAS_OK');
             app.quit();
         });
@@ -1509,6 +1510,7 @@ fn session_data_works_without_a_web_view_and_stays_on_disk() {
     "#;
   let second = r#"
             check(await names() === 'kept', 'second run ' + await names());
+            await cookies.flushStore();
             await session.defaultSession.clearStorageData();
             check(await names() === '', 'cleared ' + await names());
             console.log('SESSION_OK'); app.quit();

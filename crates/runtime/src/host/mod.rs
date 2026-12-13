@@ -137,6 +137,8 @@ impl Host {
   }
 
   pub(crate) fn log(&mut self, entry: Value) {
+    // At once, so the tools read a log of a script before the reply of the script.
+    crate::native::devtools::logs(std::slice::from_ref(&entry));
     if self.logs.len() == 500 {
       self.logs.pop_front();
     }

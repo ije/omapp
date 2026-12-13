@@ -955,13 +955,10 @@ impl Main {
         eprintln!("omapp: developer tools: {error:#}");
         tools.closed.set(true);
       }
-      if !logs.is_empty() {
-        crate::native::devtools::logs(&logs);
-        if super::panel::pages_open() {
-          self
-            .link
-            .page(ToPage::All(json!({"op":"logs","args":logs})));
-        }
+      if !logs.is_empty() && super::panel::pages_open() {
+        self
+          .link
+          .page(ToPage::All(json!({"op":"logs","args":logs})));
       }
     }
     if self.engine.is_none() {

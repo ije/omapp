@@ -206,3 +206,13 @@ x25519-dalek.opt-level = "s"
 # avif-parse asserts on truncated input before returning its decoding error.
 [profile.dev.package.avif-parse]
 debug-assertions = false
+
+# Each `capturePage()` encodes a whole frame as PNG. Without optimization the render tests spend most of their time here.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3

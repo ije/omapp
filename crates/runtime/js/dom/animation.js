@@ -616,13 +616,15 @@ const cssSettle = (animation, done) => {
     cssAnimations.delete(data.serial);
   return true;
 };
+// The runtime gives the time of this moment. As in Chrome, a script sees the time at the timeline time of its task.
+const cssLag = (state, scroll) => (state === 'running' && !scroll ? performance.now() - timelineNow() : 0);
 const cssState = animation => {
   const data = cssData.get(animation),
     target = data.effect.target;
   if (data.state !== 'idle') {
     const entry =
       target && call('dom.cssAnimations', data.node, false, true).find(entry => entry[0] === data.serial);
-    if (entry) Object.assign(data, { time: entry[4], state: entry[5] });
+    if (entry) Object.assign(data, { time: entry[4] - cssLag(entry[5], data.scroll), state: entry[5] });
     else
       Object.assign(
         data,
@@ -635,6 +637,7 @@ const cssState = animation => {
 };
 const cssControl = (animation, action, time = 0) => {
   const data = cssData.get(animation);
+  if (action === 'seek') time += cssLag(cssState(animation).state, data.scroll);
   if (call('dom.cssControl', data.serial, action, time)) cssState(animation);
   return data;
 };
@@ -883,7 +886,7 @@ const cssOf = (node, subtree) => {
         cssData.set(animation, data);
         cssAnimations.set(serial, animation);
       }
-      Object.assign(cssData.get(animation), { time, state });
+      Object.assign(cssData.get(animation), { time: time - cssLag(state, scroll), state });
       return animation;
     }
   );

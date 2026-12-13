@@ -361,7 +361,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
         get: (filter = {}) => this.#data('cookies.get', { filter }, []),
         set: details => this.#contents()._request('cookies.set', { details }),
         remove: (url, name) => this.#data('cookies.remove', { filter: { url: String(url), name: String(name) } }),
-        flushStore: async () => {},
+        flushStore: () => __platformName === 'darwin' ? this.#data('cookies.flush', {}) : Promise.resolve(),
       });
       // Only the default session reaches the requests of BrowserWindow pages, and only these three events change them.
       const watch = name => (...args) => {

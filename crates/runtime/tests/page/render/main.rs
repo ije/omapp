@@ -13,6 +13,11 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
     process::{Command, Stdio},
     time::{Duration, Instant},
   };
+  // OMAPP_TEST_TIME_SCALE=<factor> gives slow machines, like CI runners, longer time limits.
+  let slow: f64 = std::env::var("OMAPP_TEST_TIME_SCALE")
+    .ok()
+    .and_then(|scale| scale.parse().ok())
+    .unwrap_or(1.);
   let port = main.contains("MCP").then(|| {
     std::net::TcpListener::bind("127.0.0.1:0")
       .unwrap()
@@ -25,15 +30,19 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
-            let limit = setTimeout(() => fail('timeout'), 10000);
-            // For a test that waits for a slow process, like Chrome.
-            const allow = ms => {{ clearTimeout(limit); limit = setTimeout(() => fail('timeout'), ms); }};
             const win = new BrowserWindow({{ width: 400, height: {height}, show: false, focusable: false }});
+            // A timeout names a capture that never came, to tell it from a slow machine.
+            let waiting = 0, since = 0;
+            win.webContents.capturePage = (capture => rect => {{ if (!waiting++) since = Date.now(); return capture(rect).finally(() => waiting--); }})(win.webContents.capturePage.bind(win.webContents));
+            const timeout = () => fail('timeout' + (waiting ? ', a capture waits for ' + (Date.now() - since) + ' ms' : ''));
+            let limit = setTimeout(timeout, 10000 * {slow});
+            // For a test that waits for a slow process, like Chrome.
+            const allow = ms => {{ clearTimeout(limit); limit = setTimeout(timeout, ms * {slow}); }};
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
             const appears = async (look, done, what) => {{
-                for (const end = Date.now() + 8000; ; await win.webContents.capturePage()) {{
+                for (const end = Date.now() + 8000 * {slow}; ; await win.webContents.capturePage()) {{
                     const value = await look();
                     if (done(value)) return value;
                     if (Date.now() > end) fail(what + ' did not draw: ' + value);
@@ -112,7 +121,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         .as_bytes(),
     )
     .unwrap();
-  let deadline = Instant::now() + Duration::from_secs(60);
+  let deadline = Instant::now() + Duration::from_secs_f64(60. * slow);
   while child.try_wait().unwrap().is_none() {
     if Instant::now() >= deadline {
       child.kill().unwrap();

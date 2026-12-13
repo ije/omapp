@@ -14,7 +14,7 @@ use std::{
   collections::VecDeque,
   ffi::{CStr, CString, c_char, c_void},
   ptr::NonNull,
-  sync::{Mutex, OnceLock, PoisonError},
+  sync::{Mutex, PoisonError},
 };
 
 #[cfg(target_os = "macos")]
@@ -36,6 +36,7 @@ unsafe extern "C" {
     arguments: *const c_char,
   ) -> *mut c_char;
   fn omapp_browser_free(text: *mut c_char);
+  fn omapp_browser_flush();
   fn omapp_browser_snapshot(
     handle: *mut c_void,
     done: unsafe extern "C" fn(*mut c_void, *const u8, usize, usize),
@@ -112,6 +113,14 @@ impl Native {
 }
 
 static WAKE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Writes the cookies of the sessions to disk. Call it on the main thread before the app ends.
+pub fn flush() {
+  #[cfg(target_os = "macos")]
+  unsafe {
+    omapp_browser_flush()
+  }
+}
 
 pub fn on_event(wake: impl Fn() + Send + Sync + 'static) {
   let _ = WAKE.set(Box::new(wake));
@@ -452,7 +461,7 @@ impl Browser {
           "Invalid cookie expiration"
         );
       }
-      "clearStorage" => {
+      "clearStorage" | "cookies.flush" => {
         ensure!(arguments["id"].is_u64(), "Expected storage request id");
       }
       "capture" => {
