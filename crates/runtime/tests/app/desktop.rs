@@ -420,7 +420,9 @@ fn pages_see_the_window_frame_and_levels_apply() {
             const moved = new Promise(resolve => win.once('move', resolve));
             win.setBounds({ x: 120, y: 130, width: 420 });
             await moved;
-            const second = await frame();
+            // The page takes the new frame on its own thread, which can be after the event of main.
+            let second = await frame();
+            for (let i = 0; i < 100 && second !== '[120,130,120,130,420,300]'; i++) { await new Promise(resolve => setTimeout(resolve, 20)); second = await frame(); }
             if (first !== '[80,90,80,90,400,300]' || second !== '[120,130,120,130,420,300]') throw Error('Frame ' + first + ' ' + second);
             win.setAlwaysOnTop(true, 'status');
             win.setDocumentEdited(true);
