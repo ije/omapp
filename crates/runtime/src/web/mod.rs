@@ -1270,12 +1270,22 @@ impl State {
       ),
       _ => match op.split_once('.') {
         Some(("platform", op)) => self.platform.call(op, args),
-        Some(("serve", op)) => self
-          .servers
-          .call(op, args, &mut self.sockets, &mut self.tcp),
+        Some(("serve", op)) => self.servers.call(op, args, &mut self.sockets),
         Some(("socket", op)) => self.sockets.call(op, args, self.role),
         Some(("crypto", op)) => crate::web::crypto::call(op, args),
         Some(("worker", op)) => self.workers.call(op, args),
+        // An HTTP server of `node:http` gives the connection of an upgrade request to a WebSocket.
+        Some(("tcp", "websocket")) => {
+          let stream = self
+            .tcp
+            .take(args[0].as_u64().context("Expected socket ID")?)?;
+          let key = args[1].as_str().context("Expected WebSocket key")?;
+          Ok(json!(self.sockets.upgrade(
+            stream,
+            key,
+            args[2].as_str().unwrap_or("")
+          )?))
+        }
         Some(("tcp", op)) => self.tcp.call(op, args),
         Some(("storage", op)) => self.storage.call(op, args),
         Some(("indexeddb", op)) => self.indexeddb.call(op, args),

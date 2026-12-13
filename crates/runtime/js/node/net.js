@@ -28,6 +28,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
   class Socket extends streams.Duplex {
     constructor(options = {}) {
       super({ ...options, emitClose: false, signal: undefined }); this._context = each.context(); if (options.signal) this._abortOn(options.signal); this.connecting = false; this.pending = true; this.bytesRead = 0; this._accepted = 0; this._referenced = true; this.allowHalfOpen = !!options.allowHalfOpen;
+      // After the peer ends, the stream ends the writable side, and a later write fails with EPIPE as in Node.js.
+      if (!this.allowHalfOpen) this.on('end', () => { this._fin = true; });
       this._read = () => { if (this._paused && !this.destroyed) { this._paused = false; call('web.tcp.pause', this._socket, false); } };
       this._write = (chunk, _encoding, callback) => {
         if (this._socket === undefined) { if (this.connecting) this._pending = () => this._write(chunk, _encoding, callback); else callback(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error)); return; }
@@ -59,6 +61,11 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     // As in Node.js, this counts the bytes that wait to be sent too.
     get bytesWritten() { return this._accepted; }
     write(chunk, encoding, callback) {
+      if (this._fin && this.writableEnded) {
+        const error = fail('EPIPE', 'This socket has been ended by the other party', Error);
+        if (typeof (callback ?? encoding) === 'function') process.nextTick(callback ?? encoding, error);
+        this.destroy(error); return false;
+      }
       if (!this.writableEnded && !this.destroyed) this._accepted += typeof chunk === 'string' ? Buffer.byteLength(chunk, typeof encoding === 'string' ? encoding : 'utf8') : chunk?.byteLength ?? 0;
       return super.write(chunk, encoding, callback);
     }
@@ -69,6 +76,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     connect(...args) {
       if (this._socket !== undefined) throw fail('ERR_SOCKET_CONNECTION', 'Socket is already connected', Error);
       const [options, listener] = normalize(args);
+      if (options.path === undefined && options.port === undefined) throw fail('ERR_MISSING_ARGS', 'The "options" or "port" or "path" argument must be specified');
       if (options.path === undefined) options.port = port(options.port, 'Port');
       if (listener) this.once('connect', listener);
       this.connecting = true; this.pending = true; this._lookup = options.path === undefined && !call('web.tcp.ip', options.host ??= 'localhost') ? options.host : undefined;
@@ -101,13 +109,19 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       callback(error);
       process.nextTick(() => this.emit('close', !!error));
     }
+    resetAndDestroy() {
+      if (this.connecting) this.once('connect', () => this.resetAndDestroy());
+      else if (this._socket === undefined) this.destroy(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error));
+      else { call('web.tcp.reset', this._socket); sockets.delete(this._socket); this._socket = undefined; this.destroy(); }
+      return this;
+    }
     setNoDelay(value = true) { if (this._socket !== undefined) call('web.tcp.noDelay', this._socket, !!value); else this.once('connect', () => this.setNoDelay(value)); return this; }
     setKeepAlive(value = false, delay = 0) { if (this._socket !== undefined) call('web.tcp.keepAlive', this._socket, !!value, delay); else this.once('connect', () => this.setKeepAlive(value, delay)); return this; }
     setTimeout(delay, listener) { this._timeout = delay; if (listener) this.once('timeout', listener); this._touch(); return this; }
-    _touch() { clearTimeout(this._timer); if (this._timeout > 0) { this._timer = setTimeout(() => this.emit('timeout'), this._timeout); if (!this._referenced) this._timer.unref(); } }
+    _touch() { clearTimeout(this._timer); if (this._timeout > 0) { this._timer = setTimeout(() => this.emit('timeout'), this._timeout).unref(); } }
     address() { return this.localAddress ? { address: this.localAddress, family: this.localAddress.includes(':') ? 'IPv6' : 'IPv4', port: this.localPort } : {}; }
-    ref() { this._referenced = true; this._timer?.ref(); return this; }
-    unref() { this._referenced = false; this._timer?.unref(); return this; }
+    ref() { this._referenced = true; return this; }
+    unref() { this._referenced = false; return this; }
     get readyState() { return this.destroyed ? 'closed' : this.connecting ? 'opening' : this.readable && this.writable ? 'open' : this.readable ? 'readOnly' : this.writable ? 'writeOnly' : 'closed'; }
   }
   class Server extends EventEmitter {
@@ -125,11 +139,12 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     }
     address() { return this.listening ? this._address : null; }
     close(callback) {
-      if (typeof callback === 'function') this.once('close', callback);
+      if (typeof callback === 'function') this.once('close', this.listening ? callback : () => callback(fail('ERR_SERVER_NOT_RUNNING', 'Server is not running.', Error)));
       if (this.listening) { call('web.tcp.stop', this._server); servers.delete(this._server); this.listening = false; }
       this._closing = true; this._finishClose(); return this;
     }
     _finishClose() { if (this._closing && !this._connections.size) { this._closing = false; queueMicrotask(() => this.emit('close')); } }
+    async [Symbol.asyncDispose]() { if (this.listening) await new Promise((resolve, reject) => this.close(error => error ? reject(error) : resolve())); }
     getConnections(callback) { queueMicrotask(() => callback(null, this._connections.size)); return this; }
     ref() { this._referenced = true; return this; }
     unref() { this._referenced = false; return this; }
@@ -263,7 +278,14 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
     getDefaultAutoSelectFamily: () => autoSelect, setDefaultAutoSelectFamily: value => { autoSelect = !!value; },
     getDefaultAutoSelectFamilyAttemptTimeout: () => autoSelectTimeout, setDefaultAutoSelectFamilyAttemptTimeout: value => { autoSelectTimeout = Math.max(10, Number(value)); },
     isIP: value => call('web.tcp.ip', String(value)), isIPv4: value => call('web.tcp.ip', String(value)) === 4, isIPv6: value => call('web.tcp.ip', String(value)) === 6 };
-  return { api, tls, callable, normalize, port, failure, adopt(socket, id) { socket._socket = id; sockets.set(id, socket); },
+  return { api, tls, callable, normalize, port, failure,
+    // The connection goes to a WebSocket, which answers the upgrade request.
+    websocket(socket, key, protocol) {
+      const id = socket._socket;
+      if (id === undefined) throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);
+      sockets.delete(id); socket._socket = undefined; socket.destroy();
+      return __omappAcceptSocket(call('web.tcp.websocket', id, key, protocol));
+    },
     poll() {
       if (!sockets.size && !servers.size) return;
       each(call('web.tcp.poll'), event => {
@@ -283,9 +305,9 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
           socket._verified = true; const held = socket._held; socket._held = null; held?.();
           if (socket._tlsServer) { socket.emit('secure'); socket._tlsServer.emit('secureConnection', socket); } else socket.emit('secureConnect'); }
         else if (event.kind === 'finish') { const callback = socket._finished; socket._finished = null; callback?.(); }
-        else if (event.kind === 'end') { socket.push(null); socket.read(0); if (!socket.allowHalfOpen && socket.writable) socket.end(); }
+        else if (event.kind === 'end') { socket.push(null); socket.read(0); }
         else if (event.kind === 'error') socket.destroy(failure(event));
-        else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded && socket.readableFlowing) socket.once('end', () => socket.destroy()); else socket.destroy(); }
+        else if (event.kind === 'close') { if (socket._readableState.ended && !socket.readableEnded) socket.once('end', () => socket.destroy()); else socket.destroy(); }
       }, event => (event.server !== undefined ? servers.get(event.server) : sockets.get(event.id))?._context);
     },
     pending: () => { for (const value of sockets.values()) if (value._referenced) return true; for (const value of servers.values()) if (value._referenced) return true; return false; },

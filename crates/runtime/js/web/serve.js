@@ -10,7 +10,7 @@ globalThis.__omappServe = (call, each) => {
       const pem = value => value == null ? undefined : [].concat(value).map(part => typeof part === 'string' ? part : new TextDecoder().decode(part)).join('\n');
       const address = call('web.serve.start', { port, hostname, tls: tls ? { cert: pem(tls.cert), key: pem(tls.key), alpn: ['http/1.1'] } : null });
       let close;
-      const state = { handler, close: () => close(), connect: options.connect, referenced: true, context: each.context() };
+      const state = { handler, close: () => close(), referenced: true, context: each.context() };
       const closed = new Promise(resolve => close = resolve);
       const server = Object.freeze({
         port: address.port, hostname,
@@ -53,11 +53,6 @@ globalThis.__omappServe = (call, each) => {
           else if(event.done){upload.controller.close();uploads.delete(key);}
           else upload.controller.enqueue(decode(event.bytes));
           upload.resolve?.();upload.resolve=null;return;
-        }
-        if (event.method === 'CONNECT') {
-          const tunnel = (head, address) => call('web.serve.tunnel', event.server, event.id, head, address);
-          if (state.connect) state.connect({ authority: event.url.slice(event.url.indexOf('//') + 2, -1), headers: event.headers, peer: event.peer }, tunnel); else tunnel({ status: 405, headers: [['connection', 'close']], body: [] });
-          return;
         }
         (async () => {
           let response, upload;

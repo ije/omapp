@@ -27,11 +27,15 @@ enum Command {
   End,
   NoDelay(bool),
   KeepAlive(bool, u64),
+  // Closes with a TCP RST.
+  Reset,
   Tls(Box<Upgrade>),
 }
 enum Upgrade {
   Connect(Arc<ClientConfig>, ServerName<'static>, Arc<Checked>),
   Accept(Arc<rustls::ServerConfig>),
+  // Gives the stream to a WebSocket.
+  Take(tokio::sync::oneshot::Sender<Accepted>),
 }
 struct Checked {
   verifier: Arc<dyn ServerCertVerifier>,
@@ -218,47 +222,6 @@ impl Transport for tokio::net::windows::named_pipe::NamedPipeServer {
   }
 }
 
-// The connection of an HTTP CONNECT request, after its response.
-struct Tunnel(hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>, Value);
-impl AsyncRead for Tunnel {
-  fn poll_read(
-    mut self: std::pin::Pin<&mut Self>,
-    cx: &mut std::task::Context<'_>,
-    buf: &mut tokio::io::ReadBuf<'_>,
-  ) -> std::task::Poll<std::io::Result<()>> {
-    std::pin::Pin::new(&mut self.0).poll_read(cx, buf)
-  }
-}
-impl AsyncWrite for Tunnel {
-  fn poll_write(
-    mut self: std::pin::Pin<&mut Self>,
-    cx: &mut std::task::Context<'_>,
-    buf: &[u8],
-  ) -> std::task::Poll<std::io::Result<usize>> {
-    std::pin::Pin::new(&mut self.0).poll_write(cx, buf)
-  }
-  fn poll_flush(
-    mut self: std::pin::Pin<&mut Self>,
-    cx: &mut std::task::Context<'_>,
-  ) -> std::task::Poll<std::io::Result<()>> {
-    std::pin::Pin::new(&mut self.0).poll_flush(cx)
-  }
-  fn poll_shutdown(
-    mut self: std::pin::Pin<&mut Self>,
-    cx: &mut std::task::Context<'_>,
-  ) -> std::task::Poll<std::io::Result<()>> {
-    std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
-  }
-}
-impl Transport for Tunnel {
-  fn control(&self) -> std::io::Result<socket2::Socket> {
-    Err(std::io::ErrorKind::Unsupported.into())
-  }
-  fn address(&self) -> Value {
-    self.1.clone()
-  }
-}
-
 type Failure = (std::io::Error, &'static str, Value);
 
 fn failure((error, syscall, mut details): Failure) -> Value {
@@ -312,6 +275,10 @@ async fn run(
       let plain = stream;
       let (config, name, checked) = match *upgrade {
         Upgrade::Connect(config, name, checked) => (config, name, checked),
+        Upgrade::Take(sender) => {
+          let _ = sender.send(plain);
+          return Ok(());
+        }
         Upgrade::Accept(config) => {
           if !events(json!({"kind":"tls","address":plain.address()}).into()).await {
             return Ok(());
@@ -474,6 +441,13 @@ async fn run(
               );
             }
           }
+          Command::Reset => {
+            let _ = control
+              .as_ref()
+              .map(|control| control.set_linger(Some(Duration::ZERO)));
+            upgrading.notify_one();
+            return Ok(None);
+          }
           Command::Tls(upgrade) => {
             upgrading.notify_one();
             return Ok(Some(upgrade));
@@ -627,20 +601,21 @@ impl State {
     );
     Ok(self.next_id)
   }
-  /// Makes the connection of an answered CONNECT request a socket. `address` is what its `connect` event reports.
-  pub(crate) fn adopt(
-    &mut self,
-    upgrade: hyper::upgrade::OnUpgrade,
-    address: Value,
-  ) -> Result<u64> {
-    self.start(async move {
-      match upgrade.await {
-        Ok(stream) => {
-          Ok(Box::new(Tunnel(hyper_util::rt::TokioIo::new(stream), address)) as Accepted)
-        }
-        Err(error) => Err((std::io::Error::other(error), "connect", json!({}))),
-      }
-    })
+  /// Takes the stream of a socket after the writes before it. The socket closes there.
+  pub(crate) fn take(
+    &self,
+    id: u64,
+  ) -> Result<
+    impl Future<Output = Result<impl AsyncRead + AsyncWrite + Unpin + Send + 'static>> + Send + 'static,
+  > {
+    let socket = self.connections.get(&id).context("Socket is closed")?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    socket
+      .commands
+      .send(Command::Tls(Box::new(Upgrade::Take(sender))))
+      .ok()
+      .context("Socket is closed")?;
+    Ok(async move { receiver.await.context("Socket is closed") })
   }
   pub(crate) fn call(&mut self, op: &str, args: &Value) -> Result<Value> {
     match op {
@@ -888,7 +863,7 @@ impl State {
         }
         Ok(Value::Null)
       }
-      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "tls" => {
+      "write" | "end" | "pause" | "noDelay" | "keepAlive" | "reset" | "tls" => {
         let socket = self
           .connections
           .get(&args[0].as_u64().context("Expected socket ID")?)
@@ -896,6 +871,7 @@ impl State {
         let command = match op {
           "write" => Command::Write(crate::web::bytes(&args[1])?),
           "end" => Command::End,
+          "reset" => Command::Reset,
           "pause" => {
             socket.paused.send_replace(args[1] == true);
             if args[1] != true {
