@@ -40,7 +40,7 @@ pub type InstalledFace = (
 // Without `fc-match`, the families of cosmic-text and the lists of the style stay.
 // `system-ui` is the interface font of the desktop, like "Adwaita Sans 11", when the desktop has the setting.
 // The last part is the order of fontconfig for characters that no family of a style has: each family with a
-// face of it.
+// face of it. It is the sorted list of the locale, without a family, as Chrome asks it.
 type Installed = (
   String,
   fontdb::Database,
@@ -48,11 +48,19 @@ type Installed = (
   Vec<(String, fontdb::ID)>,
 );
 static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
+  let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|name| {
+    let value = std::env::var(name).ok()?;
+    let tag = value.split(['.', '@']).next()?.replace('_', "-");
+    (!matches!(tag.as_str(), "" | "C" | "POSIX")).then_some(tag)
+  });
+  let locale = locale.unwrap_or_else(|| "en-US".into());
   let asked = ["sans-serif", "serif", "monospace", "system-ui", "order"].map(|generic| {
     let mut ask = std::process::Command::new("fc-match");
-    ask.args(["-f", "%{family[0]}", generic]);
     if generic == "order" {
-      ask.args(["-s", "-f", "%{family[0]}\n", "sans-serif"]);
+      ask.args(["-s", "-f", "%{family[0]}\n"]);
+      ask.arg(format!(":lang={locale}:scalable=true"));
+    } else {
+      ask.args(["-f", "%{family[0]}", generic]);
     }
     if generic == "system-ui" {
       ask = std::process::Command::new("gsettings");
@@ -62,12 +70,6 @@ static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
     ask.stderr(std::process::Stdio::null());
     (generic, ask.stdout(std::process::Stdio::piped()).spawn())
   });
-  let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|name| {
-    let value = std::env::var(name).ok()?;
-    let tag = value.split(['.', '@']).next()?.replace('_', "-");
-    (!matches!(tag.as_str(), "" | "C" | "POSIX")).then_some(tag)
-  });
-  let locale = locale.unwrap_or_else(|| "en-US".into());
   // Reading the names of all installed faces takes about 400 ms when the files are not in memory, so a file
   // keeps them. Each line is a folder or a font file with its change time and size, or a face of the file before
   // it. Warning: a font folder that `fonts.conf` adds outside the usual ones shows only after another change.
@@ -851,14 +853,22 @@ impl Shelf {
           .copied()
           .find(|id| !lacks(&self.faces[*id as usize], ch))
       };
-      let mut missing: Vec<char> = text[from..to]
+      let missing: Vec<char> = text[from..to]
         .chars()
         .filter(|&ch| lacks(face, ch) && listed(ch).is_none())
         .collect();
-      missing.sort_unstable();
-      missing.dedup();
-      let mut last = Vec::new();
+      // Like Chrome, a fallback face also draws the later characters of the span that it has.
+      let mut last = FxHashMap::<char, FontId>::default();
+      let mut used = Vec::<FontId>::new();
       for ch in missing {
+        if last.contains_key(&ch) {
+          continue;
+        }
+        let has = |id: &&FontId| !lacks(&self.faces[**id as usize], ch);
+        if let Some(face) = used.iter().find(has) {
+          last.insert(ch, *face);
+          continue;
+        }
         let db = self.library.get().db();
         let has = |(_, id): &(String, fontdb::ID)| {
           let found = db.with_face_data(*id, |data, index| {
@@ -885,7 +895,10 @@ impl Shelf {
             face
           }
         };
-        last.extend(face.map(|face| (ch, face)));
+        if let Some(face) = face {
+          last.insert(ch, face);
+          used.push(face);
+        }
       }
       let face = &self.faces[span.font as usize];
       let size = span.size.0;
@@ -900,8 +913,7 @@ impl Shelf {
             let found = rest
               .copied()
               .find(|id| !lacks(&self.faces[*id as usize], ch));
-            let found =
-              found.or_else(|| last.iter().find(|(kept, _)| *kept == ch).map(|(_, id)| *id));
+            let found = found.or_else(|| last.get(&ch).copied());
             if joins {
               run.1
             } else {

@@ -61,6 +61,10 @@ case "$(uname -s)" in
     ;;
   Linux)
     system=linux
+    # GCC does not build this WebKit. Use Clang when no compiler is given.
+    if [[ " $* " != *' -DCMAKE_CXX_COMPILER='* ]] && command -v clang++ >/dev/null; then
+      set -- "$@" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+    fi
     ;;
   MINGW* | MSYS* | CYGWIN*)
     system=windows
