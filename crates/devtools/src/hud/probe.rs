@@ -217,7 +217,42 @@ fn gpu_time() -> Option<Duration> {
   total.map(Duration::from_nanos)
 }
 
-#[cfg(not(target_os = "macos"))]
+// A DRM driver counts the engine time of each of its clients in the `fdinfo` of the files of the client.
+#[cfg(target_os = "linux")]
+fn gpu_time() -> Option<Duration> {
+  let mut clients = Vec::new();
+  let mut total = None;
+  for file in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
+    let info = std::fs::read_to_string(file.path()).unwrap_or_default();
+    if let Some((client, time)) = drm_time(&info)
+      && !clients.contains(&client)
+    {
+      clients.push(client);
+      total = Some(total.unwrap_or(0) + time);
+    }
+  }
+  total.map(Duration::from_nanos)
+}
+
+// The client id and the nanoseconds of all engines, from lines like "drm-engine-render:\t1234 ns".
+#[cfg(target_os = "linux")]
+fn drm_time(info: &str) -> Option<(u64, u64)> {
+  let number = |value: &str| value.split_whitespace().next()?.parse::<u64>().ok();
+  let (mut client, mut time) = (None, None);
+  for line in info.lines() {
+    let Some((key, value)) = line.split_once(':') else {
+      continue;
+    };
+    if key == "drm-client-id" {
+      client = number(value);
+    } else if key.starts_with("drm-engine-") && !key.starts_with("drm-engine-capacity-") {
+      time = Some(time.unwrap_or(0) + number(value)?);
+    }
+  }
+  Some((client?, time?))
+}
+
+#[cfg(windows)]
 fn gpu_time() -> Option<Duration> {
   None
 }
@@ -259,4 +294,19 @@ pub fn refresh_period(rate: u32) -> Option<f32> {
 #[cfg(windows)]
 pub fn refresh_period(_: u32) -> Option<f32> {
   None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+  #[test]
+  fn drm_time_adds_the_engines_of_a_client() {
+    let info = "pos:\t0\nflags:\t02100002\ndrm-driver:\ti915\ndrm-client-id:\t42\n\
+      drm-engine-render:\t1500 ns\ndrm-engine-capacity-video:\t2\ndrm-engine-video:\t500 ns\n";
+    assert_eq!(super::drm_time(info), Some((42, 2000)));
+    assert_eq!(super::drm_time("pos:\t0\nflags:\t02\n"), None);
+    assert_eq!(
+      super::drm_time("drm-client-id:\t7\ndrm-total-memory:\t4 KiB\n"),
+      None
+    );
+  }
 }
