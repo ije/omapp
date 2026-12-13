@@ -43,9 +43,7 @@ jobs:
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test -p omapp-runtime --locked --test browser -- --ignored
       # The render and desktop tests need the window server. The runner is about 3 times slower than a developer Mac.
-      # Remove continue-on-error after the first green run.
       - if: ${{ !cancelled() && runner.os == 'macOS' }}
-        continue-on-error: true
         env:
           OMAPP_TEST_TIME_SCALE: 3
         run: cargo test -p omapp-runtime --locked --no-fail-fast --test render --test desktop -- --ignored
