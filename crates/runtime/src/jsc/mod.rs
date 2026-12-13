@@ -420,40 +420,40 @@ impl JavaScriptCore {
   pub fn load() -> Result<Rc<Self>> {
     // One library for all engines, never unloaded, so tables of its functions stay valid.
     static LIBRARY: std::sync::OnceLock<(Library, PathBuf)> = std::sync::OnceLock::new();
+    // The options are in the environment from the load of the library to its first group. Threads that load
+    // at the same time, as tests do, must not read the environment while another one changes it.
+    static FIRST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let first = FIRST
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Set JSC options before the first group and before other threads start. Only then is set_var
     // sound.
     // On Windows JSC has its own C runtime, which copies the environment of the process when the library
     // loads, so the options are set before that.
-    let set_option = |name: &std::ffi::CStr, value: &std::ffi::CStr| unsafe {
-      #[cfg(windows)]
-      match (name.to_str().unwrap(), value.to_str().unwrap()) {
-        (name, "") => std::env::remove_var(name),
-        (name, value) => std::env::set_var(name, value),
-      }
-      #[cfg(unix)]
-      if value.is_empty() {
-        libc::unsetenv(name.as_ptr());
-      } else {
-        libc::setenv(name.as_ptr(), value.as_ptr(), 1);
+    // The calls of std take its lock of the environment, so a thread that starts a process waits.
+    let set_option = |name: &str, value: &str| unsafe {
+      match value {
+        "" => std::env::remove_var(name),
+        value => std::env::set_var(name, value),
       }
     };
     let options = [
-      (c"JSC_alwaysUseSharedArrayBuffer", c"1"),
+      ("JSC_alwaysUseSharedArrayBuffer", "1"),
       // Limit heap growth to about 2x live size instead of 4x on machines with at least 16 GB.
-      (c"JSC_heapGrowthMaxIncrease", c"1"),
+      ("JSC_heapGrowthMaxIncrease", "1"),
       // Sweep after each collection: JSC's timer never fires on the generic event loop, leaving
       // dead cells resident.
-      (c"JSC_sweepSynchronously", c"1"),
+      ("JSC_sweepSynchronously", "1"),
       // In JSC's cell cage every block the heap holds stays resident. AOT images use wide
       // references, which need no cage.
-      (c"JSC_markedBlockCageSizeInMB", c"0"),
+      ("JSC_markedBlockCageSizeInMB", "0"),
       // Start the baseline JIT 4x later, so code that runs only at startup keeps no machine code.
       // This saves about 4 MB.
-      (c"JSC_thresholdForJITAfterWarmUp", c"2000"),
-      (c"JSC_thresholdForJITSoon", c"400"),
+      ("JSC_thresholdForJITAfterWarmUp", "2000"),
+      ("JSC_thresholdForJITSoon", "400"),
       // Start the FTL JIT 10x later, so warm UI code stays in the DFG JIT. FTL compiles of such code
       // took about 2% CPU and 17 MB while a React page scrolled. Hot loops still reach FTL.
-      (c"JSC_thresholdForFTLOptimizeAfterWarmUp", c"1000000"),
+      ("JSC_thresholdForFTLOptimizeAfterWarmUp", "1000000"),
     ];
     let (library, path) = match LIBRARY.get() {
       Some(loaded) => loaded,
@@ -498,9 +498,10 @@ impl JavaScriptCore {
         let _ = aot::load(library, &image);
         group = Some(group_create());
         for (name, _) in options {
-          set_option(name, c"");
+          set_option(name, "");
         }
       });
+      drop(first);
       Ok(Rc::new(Self {
         aot: aot::load(library, &image)?,
         group: group.unwrap_or_else(|| group_create()),
