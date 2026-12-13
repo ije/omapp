@@ -232,7 +232,7 @@ fn exit_transitions_take_no_focus_but_leaving_shown_boxes_do() {
         await run("$('kept').close(); $('out').focus()");
         await frames(100);
         await expect('leaving but shown', "[($('k1').focus(), document.activeElement.id), document.elementFromPoint(25, 155).id, document.elementFromPoint(300, 240).id].join()", 'k1,k1,kept');
-        await frames(1200);
+        await until("document.elementFromPoint(300, 240).localName === 'html'");
         await expect('left', "[document.elementFromPoint(25, 155).id, document.elementFromPoint(300, 240).localName].join()", 'cover,html');
         await run("$('box').animate({{ display: ['block', 'block'] }}, 3000)");
         await frames(100);
