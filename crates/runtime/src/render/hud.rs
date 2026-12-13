@@ -44,6 +44,9 @@ pub(crate) struct Hud {
   // The start of the frame that painted last. A frame can paint in its first pass, its settle pass, or both.
   painted: Cell<Option<Instant>>,
   timer: RefCell<Timer>,
+  // The display id of macOS. On Linux, the refresh rate of the first monitor in mHz, read when the HUD opens.
+  #[cfg(target_os = "linux")]
+  rate: u32,
 }
 
 impl Hud {
@@ -58,6 +61,9 @@ impl Hud {
             started: Cell::new(Instant::now()),
             painted: Cell::new(None),
             timer: RefCell::new(tick(Rc::downgrade(view), window)),
+            #[cfg(target_os = "linux")]
+            rate: (renderer::screen::all().first())
+              .map_or(0, |screen| (screen.refresh * 1000.) as u32),
           });
           view.hud.replace(hud);
         }
@@ -76,6 +82,9 @@ impl Hud {
         self.raw.as_ptr(),
         started.elapsed().as_nanos() as u64,
         again,
+        #[cfg(target_os = "linux")]
+        self.rate,
+        #[cfg(not(target_os = "linux"))]
         window.display().unwrap_or(0),
         size.width.into(),
         size.height.into(),

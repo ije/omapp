@@ -3,8 +3,10 @@ use ::wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 use gtk::{gdk, gio, glib, prelude::*};
 use std::cell::Cell;
 use webkit2gtk::{
-  LoadEvent, SettingsExt, SnapshotOptions, SnapshotRegion, WebViewExt, WebsiteDataManagerExtManual,
-  WebsiteDataTypes,
+  LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision,
+  PolicyDecisionExt, PolicyDecisionType, SettingsExt, SnapshotOptions, SnapshotRegion,
+  URIRequestExt, UserContentInjectedFrames, UserContentManagerExt, UserScript,
+  UserScriptInjectionTime, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 pub(crate) struct Window {
@@ -16,6 +18,11 @@ pub(crate) struct Window {
   shown: Cell<bool>,
   bounds: Cell<Option<[f64; 4]>>,
   closed: Rc<Cell<bool>>,
+  // Whether `will-navigate` is sent, and the navigations that wait for their answer.
+  navigation: bool,
+  decisions: Rc<RefCell<HashMap<u64, PolicyDecision>>>,
+  // Set by a load that the app asked for, which sends no `will-navigate`.
+  own_load: Rc<Cell<bool>>,
 }
 
 impl Window {
@@ -33,6 +40,8 @@ impl Window {
     }
     if !gtk::is_initialized() {
       gdk::set_allowed_backends("x11");
+      // WARNING: GTK must not change the locale, other threads format numbers with C code.
+      gtk::disable_setlocale();
     }
     gtk::init().context("WebKitGTK requires an X11 display and GTK on the main thread")?;
     ensure!(
@@ -59,6 +68,9 @@ impl Window {
       shown: Cell::new(true),
       bounds: Cell::new(None),
       closed,
+      navigation: options["navigation"] == true,
+      decisions: Rc::default(),
+      own_load: Rc::default(),
     };
     if let Some(parent) = parent {
       result.attach(parent, scale)?;
@@ -68,9 +80,80 @@ impl Window {
     Ok(result)
   }
 
-  pub fn build(&self, builder: WebViewBuilder<'_>, events: Arc<Events>) -> Result<WebView> {
+  pub fn build(
+    &self,
+    builder: WebViewBuilder<'_>,
+    events: Arc<Events>,
+    on_message: impl Fn(String, &str, Option<bool>) + 'static,
+  ) -> Result<WebView> {
+    let on_message = Rc::new(on_message);
     let view = builder.build_gtk(&self.window)?;
     let webkit = view.webview();
+    // WARNING: not the message handler of wry: it drops the messages of a page whose URL the `http` crate can't
+    // read, like a `data:` URL with `<` in it.
+    let manager = webkit
+      .user_content_manager()
+      .context("Browser has no content manager")?;
+    let (page, plain) = (webkit.clone(), on_message.clone());
+    manager.connect_script_message_received(Some("omapp"), move |_, message| {
+      if let Some(body) = message.js_value() {
+        let url = page.uri().unwrap_or_default();
+        plain(url.into(), &javascriptcore::ValueExt::to_str(&body), None);
+      }
+    });
+    manager.register_script_message_handler("omapp");
+    // WARNING: page code must not reach this handler. WebKitGTK messages carry no frame, so a script in a world
+    // of its own, which page code can't change, says if the message comes from the main frame. The page gives
+    // its messages to that script through an event on the document, which both worlds see.
+    let page = webkit.clone();
+    manager.connect_script_message_received(Some("omappFrame"), move |_, message| {
+      let body = message
+        .js_value()
+        .map(|body| javascriptcore::ValueExt::to_str(&body));
+      let body = body.and_then(|body| serde_json::from_str::<Value>(&body).ok());
+      if let Some(body) = body
+        && let (Some(text), Some(main)) = (body["body"].as_str(), body["mainFrame"].as_bool())
+      {
+        on_message(page.uri().unwrap_or_default().into(), text, Some(main));
+      }
+    });
+    manager.register_script_message_handler_in_world("omappFrame", "omapp");
+    manager.add_script(&UserScript::for_world(
+      "document.addEventListener('omapp-frame',event=>webkit.messageHandlers.omappFrame.postMessage(JSON.stringify({body:String(event.detail),mainFrame:window===window.top})))",
+      UserContentInjectedFrames::AllFrames,
+      UserScriptInjectionTime::Start,
+      "omapp",
+      &[],
+      &[],
+    ));
+    if self.navigation {
+      let (decisions, own_load, asks) = (
+        self.decisions.clone(),
+        self.own_load.clone(),
+        events.clone(),
+      );
+      let next = Cell::new(0u64);
+      // The page waits for the answer of the app, which comes with the `decide` command.
+      webkit.connect_decide_policy(move |_, decision, kind| {
+        let action = decision
+          .downcast_ref::<NavigationPolicyDecision>()
+          .filter(|_| kind == PolicyDecisionType::NavigationAction)
+          .and_then(|decision| decision.navigation_action());
+        let Some(mut action) = action else {
+          return false;
+        };
+        if own_load.take() || action.is_redirect() {
+          return false;
+        }
+        let url = action.request().and_then(|request| request.uri());
+        next.set(next.get() + 1);
+        decisions.borrow_mut().insert(next.get(), decision.clone());
+        asks.push(
+          json!({"type":"will-navigate", "id":next.get(), "url":url.unwrap_or_default().as_str()}),
+        );
+        true
+      });
+    }
     let failed = Rc::new(Cell::new(false));
     let failure = failed.clone();
     let failures = events.clone();
@@ -144,6 +227,10 @@ impl Window {
     self.set_bounds(bounds)
   }
 
+  pub fn own_load(&self) {
+    self.own_load.set(true);
+  }
+
   pub fn detach(&self) -> Result<()> {
     self.window.hide();
     let native = self
@@ -204,7 +291,21 @@ impl Window {
     events: &Arc<Events>,
   ) -> Result<()> {
     let webkit = view.webview();
+    if matches!(operation, "loadHTML" | "back" | "forward" | "reload") {
+      self.own_load.set(true);
+    }
     match operation {
+      "decide" => {
+        let id = arguments["id"]
+          .as_u64()
+          .context("Expected a navigation id")?;
+        if let Some(decision) = self.decisions.borrow_mut().remove(&id) {
+          match arguments["allow"] == true {
+            true => decision.use_(),
+            false => decision.ignore(),
+          }
+        }
+      }
       "loadHTML" => webkit.load_html(
         arguments["html"].as_str().unwrap(),
         arguments["baseURL"].as_str(),
@@ -280,128 +381,5 @@ impl raw_window_handle::HasWindowHandle for Window {
       .map_err(|_| raw_window_handle::HandleError::Unavailable)?;
     let handle = raw_window_handle::XlibWindowHandle::new(native.xid());
     Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(RawWindowHandle::Xlib(handle)) })
-  }
-}
-
-// GTK runs only while the runtime polls its views. After each turn, a thread waits on the descriptors and the timeout
-// of GLib's main context, and wakes the runtime when GTK has work, so an idle view costs no CPU.
-pub(crate) fn pump() {
-  use glib::ffi;
-  unsafe {
-    let context = ffi::g_main_context_default();
-    if ffi::g_main_context_acquire(context) == 0 {
-      return crate::wake();
-    }
-    let mut fds: Vec<ffi::GPollFD> = Vec::new();
-    let mut idle = false;
-    for _ in 0..64 {
-      let mut priority = 0;
-      ffi::g_main_context_prepare(context, &mut priority);
-      let mut timeout = 0;
-      loop {
-        let count = ffi::g_main_context_query(
-          context,
-          priority,
-          &mut timeout,
-          fds.as_mut_ptr(),
-          fds.capacity() as i32,
-        ) as usize;
-        if count <= fds.capacity() {
-          fds.set_len(count);
-          break;
-        }
-        fds.reserve(count);
-      }
-      ffi::g_poll(fds.as_mut_ptr(), fds.len() as u32, 0);
-      if ffi::g_main_context_check(context, priority, fds.as_mut_ptr(), fds.len() as i32) != 0 {
-        ffi::g_main_context_dispatch(context);
-        continue;
-      }
-      idle = timeout != 0;
-      for fd in &mut fds {
-        fd.revents = 0;
-      }
-      if idle {
-        watch(fds, timeout);
-      }
-      break;
-    }
-    ffi::g_main_context_release(context);
-    if !idle {
-      crate::wake();
-    }
-  }
-}
-
-struct Watch {
-  fds: Vec<glib::ffi::GPollFD>,
-  timeout: i32,
-  turn: u64,
-}
-
-struct Watcher {
-  watch: Mutex<Watch>,
-  changed: std::sync::Condvar,
-  cancel: std::os::unix::net::UnixStream,
-}
-
-fn watch(fds: Vec<glib::ffi::GPollFD>, timeout: i32) {
-  use std::io::Write as _;
-  static WATCHER: std::sync::OnceLock<Watcher> = std::sync::OnceLock::new();
-  let watcher = WATCHER.get_or_init(|| {
-    let (cancel, cancelled) =
-      std::os::unix::net::UnixStream::pair().expect("cannot make the GLib watch socket");
-    cancelled
-      .set_nonblocking(true)
-      .expect("cannot make the GLib watch socket");
-    std::thread::Builder::new()
-      .name("omapp-glib-watch".into())
-      .spawn(move || run(WATCHER.wait(), cancelled))
-      .expect("cannot start the GLib watch thread");
-    Watcher {
-      watch: Mutex::new(Watch {
-        fds: Vec::new(),
-        timeout: -1,
-        turn: 0,
-      }),
-      changed: std::sync::Condvar::new(),
-      cancel,
-    }
-  });
-  let mut current = watcher.watch.lock().unwrap();
-  *current = Watch {
-    fds,
-    timeout,
-    turn: current.turn + 1,
-  };
-  drop(current);
-  watcher.changed.notify_one();
-  let _ = (&watcher.cancel).write(&[0]);
-}
-
-fn run(watcher: &Watcher, cancelled: std::os::unix::net::UnixStream) {
-  use std::io::Read as _;
-  use std::os::fd::AsRawFd as _;
-  let mut seen = 0;
-  loop {
-    let mut current = watcher.watch.lock().unwrap();
-    while current.turn == seen {
-      current = watcher.changed.wait(current).unwrap();
-    }
-    seen = current.turn;
-    let mut fds = current.fds.clone();
-    let timeout = current.timeout;
-    drop(current);
-    while (&cancelled).read(&mut [0; 64]).is_ok_and(|count| count > 0) {}
-    fds.push(glib::ffi::GPollFD {
-      fd: cancelled.as_raw_fd(),
-      events: glib::ffi::G_IO_IN as u16,
-      revents: 0,
-    });
-    unsafe { glib::ffi::g_poll(fds.as_mut_ptr(), fds.len() as u32, timeout) };
-    // A newer turn replaces this one, and GTK has no work for the old descriptors.
-    if watcher.watch.lock().unwrap().turn == seen {
-      crate::wake();
-    }
   }
 }

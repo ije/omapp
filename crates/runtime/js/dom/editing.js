@@ -373,6 +373,17 @@ const remember = (target, at, removed, inserted, typed) => {
   if (typed && last?.typed && last.at + last.inserted.length === at) last.inserted += inserted;
   else if (history.undo.push({ at, removed, inserted, typed }) > 100) history.undo.shift();
 };
+// Tells the window whether the focus takes text (1) or a password (2), so the input method is off for page shortcuts.
+let textInputKind = -1;
+const syncTyping = force => {
+  const takes =
+    active &&
+    (terminalOf(active) ||
+      active.isContentEditable ||
+      (editable(active) && !active.readOnly && !disabled(active)));
+  const now = !takes ? 0 : active.type === 'password' ? 2 : 1;
+  if (force || now !== textInputKind) call('dom.textInput', (textInputKind = now));
+};
 // Call before active changes. End composition with its text intact and only a compositionend event.
 const finishComposition = () => {
   if (composition === null) return;

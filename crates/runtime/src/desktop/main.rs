@@ -329,6 +329,14 @@ impl Main {
         (ToMain::Window(id, window, control), _) => {
           // A window that closed on its way here must not stay retained.
           if let Some(entry) = self.windows.borrow_mut().get_mut(&id) {
+            #[cfg(target_os = "linux")]
+            {
+              let x11 = match control.raw_window_handle() {
+                Ok(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
+                _ => None,
+              };
+              crate::native::linux::parent(id, Some((x11, control.clone())));
+            }
             entry.native = Some((window, control));
             let mut changed = self.changed.borrow_mut();
             if !changed.contains(&id) {
@@ -565,6 +573,10 @@ impl Main {
     let Some(id) = args[1].as_u64() else {
       return;
     };
+    // A capture that waited here for the window changes before it.
+    if action == "capture" {
+      return self.link.page(ToPage::Window(id, command));
+    }
     if action == "sized" {
       if let Some(window) = self.windows.borrow_mut().get_mut(&id) {
         window.sized = args[2].as_u64().unwrap_or(0);
@@ -595,6 +607,8 @@ impl Main {
       if let Some((_, control)) = removed {
         control.change(WindowChange::Hide);
       }
+      #[cfg(target_os = "linux")]
+      crate::native::linux::parent(id, None);
       self
         .waiting
         .borrow_mut()
@@ -660,18 +674,16 @@ impl Main {
       "title" => return window.set_title(args[2].as_str().unwrap_or("")),
       // On Windows a size change keeps the position, which can be newer than the cached one of the script.
       // A Rust app sends null for the part of the bounds that stays.
-      "bounds" if cfg!(target_os = "macos") || cfg!(windows) && args[7] == true => {
-        WindowChange::Frame(Rect::new(
-          match args[2].is_null() {
-            true => state().frame.origin,
-            false => point(number(2), number(3)),
-          },
-          match args[4].is_null() {
-            true => state().frame.size,
-            false => size(number(4), number(5)),
-          },
-        ))
-      }
+      "bounds" if cfg!(target_os = "macos") || args[7] == true => WindowChange::Frame(Rect::new(
+        match args[2].is_null() {
+          true => state().frame.origin,
+          false => point(number(2), number(3)),
+        },
+        match args[4].is_null() {
+          true => state().frame.size,
+          false => size(number(4), number(5)),
+        },
+      )),
       "bounds" if args[4].is_null() => return,
       "bounds" => {
         let state = state();
@@ -698,7 +710,7 @@ impl Main {
         }
         return;
       }
-      "restore" if cfg!(target_os = "macos") => WindowChange::Restore,
+      "restore" if !cfg!(windows) => WindowChange::Restore,
       "show" | "focus" | "restore" => return window.activate(),
       "opacity" => WindowChange::Opacity(number(2).0),
       "shadow" => WindowChange::Shadow(on),
@@ -742,6 +754,8 @@ impl Main {
       "movable" => WindowChange::Movable(on),
       "alwaysOnTop" => WindowChange::AlwaysOnTop(args[2].as_i64().unwrap_or(0) as isize),
       "composition" => WindowChange::CancelComposition,
+      #[cfg(target_os = "linux")]
+      "textInput" => WindowChange::TextInput(args[2].as_u64().unwrap_or(1) as u8),
       _ => return,
     };
     window.change(change);

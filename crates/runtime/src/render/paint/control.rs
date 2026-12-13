@@ -404,20 +404,21 @@ fn svg(look: &Look, w: f32, h: f32) -> Option<String> {
       .ok()?;
     }
     Control::Resizer => {
-      for (color, drop) in [("#000", 0.), ("#fff", 0.5)] {
+      // Chrome draws two dark lines without antialiasing, and a light line one pixel below each.
+      for (color, drop) in [("#000", 0.), ("#fff", 1.)] {
         write!(
-                    body,
-                    r#"<path d="M{} {}L{} {}M{} {}L{} {}" stroke="{color}" stroke-opacity=".6" stroke-width="1"/>"#,
-                    w - 1.25,
-                    h - 8.25 + drop,
-                    w - 7.75,
-                    h - 1.75 + drop,
-                    w - 1.25,
-                    h - 4.25 + drop,
-                    w - 3.75,
-                    h - 1.75 + drop,
-                )
-                .ok()?;
+          body,
+          r#"<path d="M{} {}L{} {}M{} {}L{} {}" stroke="{color}" stroke-opacity=".6" stroke-width="1" shape-rendering="crispEdges"/>"#,
+          w - 2.25,
+          h - 8.75 + drop,
+          w - 8.75,
+          h - 2.25 + drop,
+          w - 2.25,
+          h - 4.75 + drop,
+          w - 4.75,
+          h - 2.25 + drop,
+        )
+        .ok()?;
       }
     }
     Control::Button | Control::Field => return None,

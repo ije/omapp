@@ -161,8 +161,8 @@ fn power_save_blocker_and_system_preferences() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn oversized_windows_open_and_report_their_size() {
   let _windows = window_lock();
   use std::{
@@ -221,8 +221,8 @@ fn oversized_windows_open_and_report_their_size() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
   let _windows = window_lock();
   use std::{
@@ -401,8 +401,8 @@ fn native_window_handles_are_the_system_handles() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn pages_see_the_window_frame_and_levels_apply() {
   let _windows = window_lock();
   let main = r#"
@@ -446,8 +446,10 @@ fn page_visibility_follows_the_window() {
             const wait = async expected => { for (let i = 0; i < 100 && await state() !== expected; i++) await sleep(20); return state(); };
             const steps = [await state()];
             win.show(); steps.push(await wait('visible,false,visible'));
-            win.minimize(); steps.push(await wait('hidden,true,visible,hidden'));
-            win.restore(); steps.push(await wait('visible,false,visible,hidden,visible'));
+            // A Linux desktop can have no minimize.
+            const mac = process.platform === 'darwin';
+            mac ? win.minimize() : win.hide(); steps.push(await wait('hidden,true,visible,hidden'));
+            mac ? win.restore() : win.show(); steps.push(await wait('visible,false,visible,hidden,visible'));
             if (steps.join('|') !== 'hidden,true,|visible,false,visible|hidden,true,visible,hidden|visible,false,visible,hidden,visible') throw Error('Visibility ' + steps.join('|'));
             console.log('VISIBILITY_OK'); app.quit();
         });
@@ -463,16 +465,50 @@ fn page_visibility_follows_the_window() {
   );
 }
 
+// GTK allows one thread, and each window has its own render thread.
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(target_os = "linux")]
+#[ignore = "requires an X11 window server"]
+fn iframes_of_two_windows_and_a_view_share_the_gtk_thread() {
+  let _windows = window_lock();
+  let main = r#"
+        const { app, BrowserWindow, WebContentsView } = __omapp;
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        app.whenReady().then(async () => {
+            setTimeout(() => process.exit(3), 10000);
+            const first = new BrowserWindow({ width: 300, height: 200 }), second = new BrowserWindow({ width: 300, height: 200 });
+            await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
+            await sleep(500);
+            const view = new WebContentsView();
+            second.contentView.addChildView(view);
+            await view.webContents.loadURL('data:text/html,<p>guest</p>');
+            if (await view.webContents.executeJavaScript('document.body.textContent') !== 'guest') throw Error('Guest');
+            first.close();
+            await sleep(300);
+            console.log('GTK_THREAD_OK'); app.quit();
+        });
+    "#;
+  let output = run_window_test(
+    main,
+    "<body><iframe src='data:text/html,<p>frame</p>' style='width:200px;height:100px'></iframe></body>",
+  );
+  let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+  assert!(
+    output.status.success() && text.contains("GTK_THREAD_OK"),
+    "{text}"
+  );
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn user_agents_reach_the_page() {
   let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, session } = __omapp;
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
-            const chrome = /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/;
+            const chrome = /^Mozilla\/5\.0 \((Macintosh; Intel Mac OS X 10_15_7|X11; Linux x86_64)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) omapp\/[\d.]+ Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/;
             const first = new BrowserWindow({ show: false }), second = new BrowserWindow({ show: false });
             if (!chrome.test(app.userAgentFallback) || first.webContents.getUserAgent() !== app.userAgentFallback || session.defaultSession.getUserAgent() !== app.userAgentFallback) throw Error('Default ' + first.webContents.getUserAgent());
             app.userAgentFallback = 'App/1';
@@ -663,8 +699,8 @@ fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
   let main = r#"
         const { app, BrowserWindow, clipboard } = __omapp;
@@ -711,8 +747,8 @@ fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn native_captures_repeat_and_timer_errors_keep_the_app() {
   let _windows = window_lock();
   let capture = r#"
@@ -951,8 +987,8 @@ fn layout_callbacks_can_request_the_next_frame() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn native_theme_updates_hidden_renderers_and_cached_styles() {
   let _windows = window_lock();
   use std::{
@@ -1313,8 +1349,8 @@ fn native_browser_window_extras_and_child_windows() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
   let _windows = window_lock();
   use std::{
@@ -1449,8 +1485,8 @@ fn late_window_states_keep_the_size_of_set_size() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn session_data_works_without_a_web_view_and_stays_on_disk() {
   let _windows = window_lock();
   let common = r#"
@@ -1545,13 +1581,17 @@ fn platform_methods_use_the_target_dispatch() {
         try { shell.dialog.showErrorBox('x', 'y'); } catch (error) { if (error.message !== 'Backend failure') throw error; }
         let response;
         try { response = shell.dialog.showMessageBoxSync({ buttons: ['Delete', 'Cancel'] }); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        const expected = mac ? 'native.dialog.message,native.dialog.message' : '';
-        if (calls.join() !== expected || (!mac && response !== 1)) throw Error(calls);
+        const expected = windows ? '' : 'native.dialog.message,native.dialog.message';
+        if (calls.join() !== expected || (windows && response !== 1)) throw Error(calls);
+        if (!mac) calls.length = 0;
         if (!mac) {
           calls.length = 0;
-          if (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0) throw Error('Shortcut or screen');
-          shell.screen.on('display-added', () => {}); shell.powerMonitor.on('resume', () => {});
-          if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
+          if (windows && (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0)) throw Error('Shortcut or screen');
+          if (windows) shell.screen.on('display-added', () => {});
+          if (windows) {
+            shell.powerMonitor.on('resume', () => {});
+            if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
+          }
           shell.Menu.buildFromTemplate([{ label: 'A' }]).popup();
           app.showAboutPanel(); app.setLoginItemSettings({ openAtLogin: true });
           if (app.getLoginItemSettings().openAtLogin !== false) throw Error('Login item');
@@ -1559,9 +1599,15 @@ fn platform_methods_use_the_target_dispatch() {
             shell.clipboard.writeText('x'); shell.clipboard.clear();
             if (shell.clipboard.readText() !== '' || shell.clipboard.has('text/plain') || shell.clipboard.availableFormats().length || !shell.clipboard.readImage().isEmpty()) throw Error('Clipboard');
           }
+          if (('setBadgeCount' in app) !== !windows || windows && (shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion)) throw Error('Startup calls');
+          if (!windows) {
+            try { app.setBadgeCount(2); } catch (error) { if (error.message !== 'Backend failure') throw error; }
+            if (calls.join() !== 'native.app.badge' || app.getBadgeCount() !== 0 || app.isEmojiPanelSupported()) throw Error('Badge ' + calls);
+            calls.length = 0;
+          }
           if (calls.length) throw Error(calls);
         }
-        if (shell.Notification.isSupported() !== mac) throw Error('Notification support');
+        if (shell.Notification.isSupported() !== !windows) throw Error('Notification support');
         calls.length = 0;
         app.getPath = name => '/data/' + name;
         try { app.requestSingleInstanceLock(); } catch (error) { if (error.message !== 'Backend failure') throw error; }
@@ -1588,7 +1634,7 @@ fn platform_methods_use_the_target_dispatch() {
     assert_eq!(
       dispatch
         .contains("\"powerMonitor.getSystemIdleState\" => (\"power.idle\", Some(\"powerMonitor.getSystemIdleState\"))"),
-      target != "macos"
+      target == "windows"
     );
     let window = platform.javascript(include_str!("../../js/bootstrap.js"));
     assert!(!window.contains("__platform"));

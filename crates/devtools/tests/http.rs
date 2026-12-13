@@ -256,10 +256,10 @@ fn each_tool_answers_over_http_without_windows() {
       "sample",
       r#"{"thread":"no-such-thread","duration":1000}"#,
       400,
-      if cfg!(target_os = "macos") {
-        "No thread has no-such-thread in its name"
+      if cfg!(windows) {
+        "The sample tool works on"
       } else {
-        "The sample tool needs"
+        "No thread has no-such-thread in its name"
       },
     ),
     (
@@ -296,7 +296,7 @@ fn busy_probe(stop: &std::sync::atomic::AtomicBool) {
   }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn sample_gives_demangled_rust_names() {
   let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

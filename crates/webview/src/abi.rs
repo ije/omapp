@@ -1,6 +1,7 @@
 // The C ABI of libOmaWebview.so. The Linux runtime loads it on the first system web view, so apps without
 // web views never load GTK and WebKitGTK.
 use crate::{Browser, wry};
+use gtk::glib;
 use raw_window_handle::{RawWindowHandle, XlibWindowHandle};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_ulong};
@@ -16,6 +17,39 @@ pub extern "C" fn omapp_webview_abi() -> u32 {
 pub extern "C" fn omapp_webview_on_event(wake: extern "C" fn()) {
   crate::on_event(move || wake());
 }
+
+// WARNING: GTK may be used from one thread only, and the runtime calls from its main thread and from the render
+// thread of each window. So one thread of this library owns GTK: it runs every call and the GLib main loop.
+fn on_gtk<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> R {
+  use std::sync::{OnceLock, mpsc};
+  static CONTEXT: OnceLock<glib::MainContext> = OnceLock::new();
+  let context = CONTEXT.get_or_init(|| {
+    let (ready, wait) = mpsc::sync_channel(0);
+    let run = move || {
+      let context = glib::MainContext::default();
+      // The thread must own the context before a call comes, or GLib runs the call on the thread of the caller.
+      let _own = context
+        .acquire()
+        .expect("the GTK thread owns the GLib context");
+      let _ = ready.send(context.clone());
+      glib::MainLoop::new(Some(&context), false).run();
+    };
+    let thread = std::thread::Builder::new().name("omapp-gtk".into());
+    thread.spawn(run).expect("cannot start the GTK thread");
+    wait.recv().expect("the GTK thread started")
+  });
+  let (sent, answer) = mpsc::sync_channel(1);
+  context.invoke(move || {
+    let _ = sent.send(job());
+  });
+  answer.recv().expect("the GTK thread runs")
+}
+
+// A browser lives on the GTK thread, and its address travels there.
+#[derive(Clone, Copy)]
+struct At(*const Browser);
+// SAFETY: only the GTK thread reads the browser behind the address.
+unsafe impl Send for At {}
 
 fn text(text: String) -> *mut c_char {
   CString::new(text.replace('\0', " ")).unwrap().into_raw()
@@ -42,14 +76,15 @@ pub unsafe extern "C" fn omapp_webview_new(
   options: *const c_char,
   error: *mut *mut c_char,
 ) -> *mut Browser {
-  let made = (|| -> anyhow::Result<Browser> {
-    let options: Value = serde_json::from_slice(unsafe { CStr::from_ptr(options) }.to_bytes())?;
-    Ok(Browser {
-      backend: wry::Browser::new(parent(window), scale, &options)?,
+  let options = serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(options) }.to_bytes());
+  let made = options.map_err(Into::into).and_then(|options| {
+    on_gtk(move || {
+      let backend = wry::Browser::new(parent(window), scale, &options)?;
+      anyhow::Ok(At(Box::into_raw(Box::new(Browser { backend }))))
     })
-  })();
+  });
   match made {
-    Ok(browser) => Box::into_raw(Box::new(browser)),
+    Ok(browser) => browser.0.cast_mut(),
     Err(failure) => {
       unsafe { *error = text(format!("{failure:#}")) };
       std::ptr::null_mut()
@@ -65,11 +100,15 @@ pub unsafe extern "C" fn omapp_webview_attach(
   window: c_ulong,
   scale: f64,
 ) -> *mut c_char {
-  let browser = unsafe { &*browser };
-  result(match parent(window) {
-    Some(parent) => browser.backend.window.attach(parent, scale),
-    None => browser.backend.window.detach(),
-  })
+  let browser = At(browser);
+  result(on_gtk(move || {
+    // SAFETY: the caller keeps the browser alive for the call.
+    let window_of = &unsafe { &*{ browser }.0 }.backend.window;
+    match parent(window) {
+      Some(parent) => window_of.attach(parent, scale),
+      None => window_of.detach(),
+    }
+  }))
 }
 
 /// # Safety
@@ -82,7 +121,11 @@ pub unsafe extern "C" fn omapp_webview_set_bounds(
   width: f64,
   height: f64,
 ) -> *mut c_char {
-  result(unsafe { &*browser }.set_bounds([x, y, width, height]))
+  let browser = At(browser);
+  // SAFETY: the caller keeps the browser alive for the call.
+  result(on_gtk(move || {
+    unsafe { &*{ browser }.0 }.set_bounds([x, y, width, height])
+  }))
 }
 
 /// # Safety
@@ -93,10 +136,12 @@ pub unsafe extern "C" fn omapp_webview_command(
   operation: *const c_char,
   arguments: *const c_char,
 ) -> *mut c_char {
+  let browser = At(browser);
   result((|| {
-    let operation = unsafe { CStr::from_ptr(operation) }.to_str()?;
+    let operation = unsafe { CStr::from_ptr(operation) }.to_str()?.to_owned();
     let arguments: Value = serde_json::from_slice(unsafe { CStr::from_ptr(arguments) }.to_bytes())?;
-    unsafe { &*browser }.command(operation, &arguments)
+    // SAFETY: the caller keeps the browser alive for the call.
+    on_gtk(move || unsafe { &*{ browser }.0 }.command(&operation, &arguments))
   })())
 }
 
@@ -106,6 +151,7 @@ pub unsafe extern "C" fn omapp_webview_command(
 /// As in `omapp_webview_attach`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_webview_poll(browser: *const Browser) -> *mut c_char {
+  // The event list has a lock, so the caller reads it on its own thread.
   let events = unsafe { &*browser }.poll();
   if events.is_empty() {
     return std::ptr::null_mut();
@@ -126,5 +172,7 @@ pub unsafe extern "C" fn omapp_webview_free(text: *mut c_char) {
 /// `browser` comes from `omapp_webview_new` and is destroyed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_webview_destroy(browser: *mut Browser) {
-  drop(unsafe { Box::from_raw(browser) });
+  let browser = At(browser);
+  // SAFETY: the caller gives the browser away.
+  on_gtk(move || drop(unsafe { Box::from_raw({ browser }.0.cast_mut()) }));
 }

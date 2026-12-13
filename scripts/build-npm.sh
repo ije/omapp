@@ -74,6 +74,10 @@ jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 rm -rf "$bin"
 mkdir -p "$bin"
 for file in "${files[@]}"; do cp "target/release/$file" "$bin/"; done
-for file in "${jscs[@]}"; do cp "$jsc/$file" "$bin/"; done
+for file in "${jscs[@]}"; do
+  # The AOT libraries are optional: only build-jsc.sh --aot writes them.
+  [[ $file == *AOT* && ! -e $jsc/$file ]] && continue
+  cp "$jsc/$file" "$bin/"
+done
 cp README.md packages/omapp/README.md
 du -sh "$bin"

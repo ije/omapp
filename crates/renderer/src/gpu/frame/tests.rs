@@ -19,10 +19,10 @@ fn record(window: [u32; 2], quad: [f32; 4], scale: f32) -> RenderFrame {
   scene.push(Instance::new(BOX, bounds(quad), mask));
   scene.pop_effect();
   let mut frame = RenderFrame::default();
-  frame.record(&scene, window, 16384, true);
+  frame.record(&scene, window, 16384);
   assert!(scene.patch(7, 0.25, None, [None; 2]) && !scene.patch(8, 0.25, None, [None; 2]));
   let mut patched = RenderFrame::default();
-  patched.record(&scene, window, 16384, true);
+  patched.record(&scene, window, 16384);
   assert!(
     patched
       .composites
@@ -41,11 +41,11 @@ fn snapshot_layers_draw_into_their_own_target_when_they_are_read() {
   scene.push(Instance::new(BOX, bounds([20., 20., 30., 10.]), mask));
   scene.pop_offscreen(Some((7, bounds([20., 20., 30., 10.]))));
   let mut frame = RenderFrame::default();
-  frame.record(&scene, [100, 100], 4096, true);
+  frame.record(&scene, [100, 100], 4096);
   assert!(frame.shots.is_empty());
   assert_eq!(frame.instances.len(), 1, "the window draws the layer");
   scene.shots[0].read = true;
-  frame.record(&scene, [100, 100], 4096, true);
+  frame.record(&scene, [100, 100], 4096);
   let [(7, target, [20, 20, 30, 10])] = frame.shots[..] else {
     panic!("the layer is not read");
   };
@@ -67,7 +67,7 @@ fn shown_snapshots_leave_out_the_snapshots_inside() {
   scene.pop_effect();
   scene.shots.iter_mut().for_each(|shot| shot.read = true);
   let mut frame = RenderFrame::default();
-  frame.record(&scene, [100, 100], 4096, true);
+  frame.record(&scene, [100, 100], 4096);
   // The window draws both boxes, the outer snapshot only its own and the inner one its own.
   assert_eq!(frame.shots.len(), 2);
   assert_eq!(frame.instances.len(), 4);
@@ -92,7 +92,7 @@ fn text_masks_composite_through_their_own_layer() {
       scene.push_into(text, Instance::new(BOX, bounds([12., 12., 10., 10.]), mask));
     }
     let mut frame = RenderFrame::default();
-    frame.record(&scene, [100, 100], 16384, true);
+    frame.record(&scene, [100, 100], 16384);
     let masks: Vec<_> = frame
       .commands
       .iter()
@@ -124,7 +124,7 @@ fn opaque_boxes_hide_what_they_cover() {
       scene.push(instance);
     }
     let mut frame = RenderFrame::default();
-    frame.record(&scene, [100, 100], 16384, true);
+    frame.record(&scene, [100, 100], 16384);
     frame
       .instances
       .iter()
@@ -175,7 +175,7 @@ fn opaque_boxes_hide_only_what_backdrops_read_before_them() {
   page(&mut scene, 0.3);
   page(&mut scene, 0.4);
   let mut frame = RenderFrame::default();
-  frame.record(&scene, [100, 100], 16384, true);
+  frame.record(&scene, [100, 100], 16384);
   let reds: Vec<_> = (frame.instances.iter())
     .map(|instance| instance.color[0])
     .collect();
@@ -218,7 +218,7 @@ fn glass_foregrounds_keep_the_border_box_and_draw_once() {
       content: vec![1],
       ..Default::default()
     };
-    frame.record(&scene, [800, 600], 16384, true);
+    frame.record(&scene, [800, 600], 16384);
     let [(layer, target, region)] = frame.promoted[..] else {
       panic!("one glass foreground")
     };
@@ -267,7 +267,7 @@ fn patched_transforms_draw_like_new_frames() {
   };
   let draw = |scene: &Scene| {
     let mut frame = RenderFrame::default();
-    frame.record(scene, [800, 600], 16384, true);
+    frame.record(scene, [800, 600], 16384);
     let order: Vec<_> = frame
       .commands
       .iter()
@@ -307,7 +307,7 @@ fn transformed_layers_draw_content_that_moves_into_view() {
     scene.push(Instance::new(BOX, quad, inside));
     scene.pop_effect();
     let mut frame = RenderFrame::default();
-    frame.record(&scene, [800, 600], 16384, true);
+    frame.record(&scene, [800, 600], 16384);
     let source = frame.commands.iter().find_map(|command| match command {
       Command::Composite { index, .. } => Some(frame.composites[*index as usize].bounds),
       _ => None,
@@ -353,7 +353,7 @@ fn patched_blurs_draw_like_new_frames() {
   };
   let draw = |scene: &Scene| {
     let mut frame = RenderFrame::default();
-    frame.record(scene, [800, 600], 16384, true);
+    frame.record(scene, [800, 600], 16384);
     let order: Vec<_> = frame
       .commands
       .iter()
@@ -409,7 +409,7 @@ fn wide_blurs_draw_at_a_fraction_of_the_pixels() {
     scene.push(Instance::new(BOX, bounds([100., 100., 200., 100.]), mask));
     scene.pop_effect();
     let mut frame = RenderFrame::default();
-    frame.record(&scene, [800, 600], 16384, true);
+    frame.record(&scene, [800, 600], 16384);
     frame
   };
   let narrow = blurred(4.);
@@ -499,7 +499,7 @@ fn batches_keep_overlapping_instances_in_order() {
   scene.push(Instance::new(GLYPH, bounds([10., 35., 10., 10.]), mask));
   scene.push(Instance::new(GLYPH, bounds([200., 5., 10., 10.]), mask));
   let mut frame = RenderFrame::default();
-  frame.record(&scene, [400, 400], 16384, true);
+  frame.record(&scene, [400, 400], 16384);
   let draws: Vec<_> = (frame.commands.iter())
     .filter_map(|command| match command {
       Command::Draw { instances, .. } => Some(instances.clone()),
@@ -540,7 +540,7 @@ fn draws_follow_paint_order_and_split_on_atlas_pages() {
   scene.pop_effect();
   scene.push(sprite(IMAGE, 50., 3));
   let mut frame = RenderFrame::default();
-  frame.record(&scene, [400, 400], 16384, true);
+  frame.record(&scene, [400, 400], 16384);
   let draws: Vec<_> = frame
     .commands
     .iter()
@@ -616,7 +616,7 @@ fn layers_that_draw_as_before_keep_their_pixels() {
   };
   let (mut frame, mut pool, mut made) = (RenderFrame::default(), super::Pool::default(), 0);
   let mut draw = |frame: &mut RenderFrame, scene: &Scene| {
-    frame.record(scene, [400, 300], 16384, true);
+    frame.record(scene, [400, 300], 16384);
     frame
       .fill_pool(&mut pool, |_| {
         made += 1;
@@ -675,7 +675,7 @@ fn layers_that_draw_as_before_keep_their_blurs() {
   };
   let mut frame = RenderFrame::default();
   let mut blurs = |scene: &Scene| {
-    frame.record(scene, [800, 600], 16384, true);
+    frame.record(scene, [800, 600], 16384);
     let blurs = frame.commands.iter();
     blurs
       .filter(|command| matches!(command, Command::Blur { .. }))
@@ -722,7 +722,7 @@ fn blurred_layers_that_scroll_across_the_window_edge_keep_their_pixels() {
   let mut frame = RenderFrame::default();
   let blurs = (0..12)
     .map(|step| {
-      frame.record(&scene(500. - 6. * step as f32), [800, 600], 16384, true);
+      frame.record(&scene(500. - 6. * step as f32), [800, 600], 16384);
       let commands = frame.commands.iter();
       commands
         .filter(|command| matches!(command, Command::Blur { .. }))
@@ -786,7 +786,7 @@ fn scissor_regions_draw_into_the_window() {
     damage: vec![[10, 10, 50, 50]],
     ..Default::default()
   };
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   assert!(matches!(
     frame.commands[0],
     Command::Scissor(Some([10, 10, 50, 50]))
@@ -820,11 +820,11 @@ fn a_frame_recorded_again_without_damage_draws_each_layer_it_composites() {
   let mut frame = RenderFrame {
     ..Default::default()
   };
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   frame.damage = vec![[0, 0, 100, 100]];
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   frame.clear_damage();
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   let drawn = |texture: usize| {
     (frame.commands.iter()).any(|command| {
             matches!(command, Command::Pass(super::Target::Layer(layer), _) if frame.layers[*layer].texture == texture)
@@ -862,13 +862,13 @@ fn a_frame_recorded_again_without_damage_keeps_the_layers_of_earlier_frames() {
   let mut frame = RenderFrame {
     ..Default::default()
   };
-  frame.record(&scene, [400, 300], 16384, true);
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
+  frame.record(&scene, [400, 300], 16384);
   assert_eq!(frame.cache.len(), 1, "the second frame keeps the layer");
   frame.damage = vec![[0, 0, 100, 100]];
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   frame.clear_damage();
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   assert_eq!(frame.cache.len(), 1);
   let passes = (frame.commands.iter())
     .filter(|command| matches!(command, Command::Pass(super::Target::Layer(_), _)))
@@ -903,10 +903,10 @@ fn a_frame_recorded_again_without_damage_turns_the_kept_window_once() {
     for offset in [0., 10., 20., 30.] {
       paint(&mut scene, offset);
       frame.damage = scene.damage_regions([200, 120], &[]).unwrap_or_default();
-      frame.record(&scene, [200, 120], 16384, true);
+      frame.record(&scene, [200, 120], 16384);
       if again && offset == 20. {
         frame.clear_damage();
-        frame.record(&scene, [200, 120], 16384, true);
+        frame.record(&scene, [200, 120], 16384);
       }
       scene.drawn();
     }
@@ -968,7 +968,7 @@ fn drawn_by_region(scene: &Scene, damage: Vec<[i32; 4]>) -> Vec<(Vec<u8>, usize)
     damage,
     ..Default::default()
   };
-  frame.record(scene, [400, 300], 16384, true);
+  frame.record(scene, [400, 300], 16384);
   let mut out: Vec<(Vec<u8>, usize)> = Vec::new();
   let mut target = Target::Frame;
   for command in &frame.commands {
@@ -1050,7 +1050,7 @@ fn a_changed_layer_draws_only_the_instances_in_its_texture() {
     damage: vec![[0, 0, 50, 50]],
     ..Default::default()
   };
-  frame.record(&scene, [400, 300], 16384, true);
+  frame.record(&scene, [400, 300], 16384);
   let mut target = Target::Frame;
   let mut drawn = 0;
   for command in &frame.commands {

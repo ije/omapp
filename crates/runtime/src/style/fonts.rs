@@ -51,6 +51,20 @@ pub(crate) fn font_lists(doc: &Document) -> Vec<Vec<String>> {
   lists
 }
 
+// Like Chrome on Linux, a family that is not installed draws with an installed font of the same metrics, and
+// Arial, Times and Courier stand in for Helvetica, Times New Roman and Courier New and the reverse.
+#[cfg(target_os = "linux")]
+const SAME_METRICS: [&[&str]; 8] = [
+  &["arial", "Arimo", "Liberation Sans", "Helvetica"],
+  &["helvetica", "Arial", "Arimo", "Liberation Sans"],
+  &["times new roman", "Tinos", "Liberation Serif", "Times"],
+  &["times", "Times New Roman", "Tinos", "Liberation Serif"],
+  &["courier new", "Cousine", "Liberation Mono", "Courier"],
+  &["courier", "Courier New", "Cousine", "Liberation Mono"],
+  &["calibri", "Carlito"],
+  &["cambria", "Caladea"],
+];
+
 pub(crate) fn font_names(system: &renderer::TextSystem, aliases: &HashMap<String, String>) {
   FONT_NAMES.with(|names| {
     let mut names = names.borrow_mut();
@@ -66,6 +80,19 @@ pub(crate) fn font_names(system: &renderer::TextSystem, aliases: &HashMap<String
             .map(|(alias, name)| (alias.to_ascii_lowercase(), name.clone())),
         )
         .collect();
+      #[cfg(target_os = "linux")]
+      for (generic, family) in renderer::TextSystem::generics() {
+        names.0.insert((*generic).to_owned(), family.clone());
+      }
+      #[cfg(target_os = "linux")]
+      for (name, others) in SAME_METRICS.iter().filter_map(|names| names.split_first()) {
+        let found = |other: &&str| names.0.get(&other.to_ascii_lowercase()).cloned();
+        if !names.0.contains_key(*name)
+          && let Some(family) = others.iter().find_map(found)
+        {
+          names.0.insert((*name).to_owned(), family);
+        }
+      }
     }
   });
 }

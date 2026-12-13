@@ -22,11 +22,19 @@ use wayland_client::{Connection, EventQueue, Proxy, QueueHandle, WEnum, delegate
 use wayland_cursor::CursorTheme;
 use wayland_protocols::wp::cursor_shape::v1::client as shapes;
 use wayland_protocols::wp::fractional_scale::v1::client as fractions;
+use wayland_protocols::wp::primary_selection::zv1::client::{
+  zwp_primary_selection_device_manager_v1 as primary_manager,
+  zwp_primary_selection_device_v1 as primary_device,
+  zwp_primary_selection_offer_v1 as primary_offer,
+  zwp_primary_selection_source_v1 as primary_source,
+};
 use wayland_protocols::wp::text_input::zv3::client as texts;
 use wayland_protocols::wp::viewporter::client as views;
 use wayland_protocols::xdg::activation::v1::client as activation;
 use wayland_protocols::xdg::decoration::zv1::client as decorations;
+use wayland_protocols::xdg::foreign::zv2::client as foreign;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols::xdg::xdg_output::zv1::client as outputs;
 use window::Surface;
 use xkbcommon::xkb;
 
@@ -96,6 +104,7 @@ route! {
     wl_registry::WlRegistry, GlobalListContents => on_registry;
     XdgWmBase, () => on_base;
     wl_output::WlOutput, () => on_output;
+    XdgOutput, () => on_xdg_output;
     wl_seat::WlSeat, () => on_seat;
     wl_keyboard::WlKeyboard, () => on_keyboard;
     ZwpTextInputV3, () => on_text_input;
@@ -103,6 +112,9 @@ route! {
     wl_data_device::WlDataDevice, () => on_device + wl_data_device::EVT_DATA_OFFER_OPCODE => WlDataOffer;
     WlDataOffer, () => on_offer;
     wl_data_source::WlDataSource, () => on_source;
+    primary_device::ZwpPrimarySelectionDeviceV1, () => on_primary_device + primary_device::EVT_DATA_OFFER_OPCODE => PrimaryOffer;
+    PrimaryOffer, () => on_primary_offer;
+    primary_source::ZwpPrimarySelectionSourceV1, () => on_primary_source;
     Token, ObjectId => on_token;
 }
 
@@ -112,18 +124,23 @@ delegate_noop!(Hub: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Hub: ignore wl_buffer::WlBuffer);
 delegate_noop!(Hub: ignore wl_region::WlRegion);
 delegate_noop!(Hub: ignore wl_data_device_manager::WlDataDeviceManager);
+delegate_noop!(Hub: ignore primary_manager::ZwpPrimarySelectionDeviceManagerV1);
 delegate_noop!(Hub: ignore shapes::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
 delegate_noop!(Hub: ignore Shaper);
 delegate_noop!(Hub: ignore views::wp_viewporter::WpViewporter);
 delegate_noop!(Hub: ignore views::wp_viewport::WpViewport);
 delegate_noop!(Hub: ignore fractions::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(Hub: ignore foreign::zxdg_exporter_v2::ZxdgExporterV2);
 delegate_noop!(Hub: ignore decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(Hub: ignore texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 delegate_noop!(Hub: ignore activation::xdg_activation_v1::XdgActivationV1);
+delegate_noop!(Hub: ignore outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1);
 
+type XdgOutput = outputs::zxdg_output_v1::ZxdgOutputV1;
 type Shaper = shapes::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 type ZwpTextInputV3 = texts::zwp_text_input_v3::ZwpTextInputV3;
 type WlDataOffer = wl_data_offer::WlDataOffer;
+type PrimaryOffer = primary_offer::ZwpPrimarySelectionOfferV1;
 type WlSurface = wl_surface::WlSurface;
 type Token = activation::xdg_activation_token_v1::XdgActivationTokenV1;
 
@@ -138,12 +155,15 @@ struct Globals {
   compositor: wl_compositor::WlCompositor,
   wm_base: XdgWmBase,
   devices: Option<wl_data_device_manager::WlDataDeviceManager>,
+  primary: Option<primary_manager::ZwpPrimarySelectionDeviceManagerV1>,
   shapes: Option<shapes::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
   viewporter: Option<views::wp_viewporter::WpViewporter>,
   fractions: Option<fractions::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
   decorations: Option<decorations::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
   activation: Option<activation::xdg_activation_v1::XdgActivationV1>,
+  exporter: Option<foreign::zxdg_exporter_v2::ZxdgExporterV2>,
   typing: Option<texts::zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+  outputs: Option<outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1>,
 }
 
 #[derive(Default)]
@@ -151,8 +171,28 @@ struct Screen {
   at: Option<Point<i32>>,
   pixels: Option<crate::Size<i32>>,
   scale: i32,
+  // The place and size in logical pixels: right also for a fractional scale and a rotated output.
+  xdg: Option<XdgOutput>,
+  logical_at: Option<Point<i32>>,
+  logical: Option<crate::Size<i32>>,
   // In mHz, 0 when unknown.
   refresh: i32,
+}
+
+impl Screen {
+  fn bounds(&self) -> Option<Rect> {
+    if let (Some(at), Some(extent)) = (self.logical_at, self.logical) {
+      let extent = size(px(extent.width as f32), px(extent.height as f32));
+      return Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent));
+    }
+    let (at, pixels) = (self.at?, self.pixels?);
+    let scale = self.scale.max(1) as f32;
+    let extent = size(
+      px(pixels.width as f32 / scale),
+      px(pixels.height as f32 / scale),
+    );
+    Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent))
+  }
 }
 
 struct Keys {
@@ -198,7 +238,6 @@ struct Mouse {
   // A device time and its time here, which place the later device times.
   clock: Option<(u32, Instant)>,
   entered: u32,
-  cursor: Cursor,
   // For compositors without cursor shapes: a theme at a scale, and the surface that shows it.
   theme: Option<(CursorTheme, i32)>,
   theme_size: u32,
@@ -212,12 +251,27 @@ struct Offer {
   action: bool,
 }
 
+// The primary selection: the last selected text, which a middle click pastes.
+#[derive(Default)]
+struct Primary {
+  device: Option<primary_device::ZwpPrimarySelectionDeviceV1>,
+  // The newest offer with its types, which waits for its selection event.
+  coming: Option<(PrimaryOffer, Vec<String>)>,
+  selection: Option<(PrimaryOffer, Vec<String>)>,
+  // The source and the text that this app gave.
+  copied: Option<(primary_source::ZwpPrimarySelectionSourceV1, String)>,
+  // A text that came without the keyboard focus. It goes out at the next focus.
+  waiting: Option<String>,
+}
+
 #[derive(Default)]
 struct Drag {
   offer: Option<WlDataOffer>,
   reading: Option<WlDataOffer>,
   window: Option<ObjectId>,
   at: Point<Pixels>,
+  // The drag holds files, so its drop reads no other type.
+  files: bool,
   // Bumped by every enter and leave, so a late read of an old drag is dropped.
   round: u64,
 }
@@ -242,6 +296,9 @@ struct Live {
   // The text of a selection, which a read off the display thread keeps.
   pasted: Arc<Mutex<Option<(ObjectId, String)>>>,
   drag: Drag,
+  primary: Primary,
+  // A clipboard write that came without the keyboard focus. It goes out at the next focus.
+  waiting: Option<Vec<(String, Vec<u8>)>>,
   startup: Option<String>,
 }
 
@@ -256,6 +313,21 @@ impl Live {
 
   fn hovered(&self) -> Option<Callbacks> {
     Some(self.window(self.mouse.focus.as_ref())?.calls)
+  }
+
+  // The page types of a drag that holds no file, each with the type that the source names it by.
+  fn kinds(&self, offer: &WlDataOffer) -> Vec<(&'static str, String)> {
+    let types = self.types(offer);
+    let find = |names: &[&'static str]| {
+      (names.iter().copied()).find(|name| types.iter().any(|kind| kind == name))
+    };
+    let kinds = [
+      ("text/uri-list", find(&[URI_LIST])),
+      ("text/plain", find(&TEXT_TYPES)),
+      ("text/html", find(&["text/html"])),
+    ];
+    let named = |(kind, name): (_, Option<&str>)| Some((kind, name?.to_owned()));
+    kinds.into_iter().filter_map(named).collect()
   }
 
   fn types(&self, offer: &WlDataOffer) -> &[String] {
@@ -427,7 +499,7 @@ impl Client {
         match (global.interface.as_str(), version) {
           ("wl_seat", 5..) => seat = Some(registry.bind(name, version.min(9), &qh, ())),
           ("wl_output", 2..) => {
-            let output = registry.bind(name, version.min(4), &qh, ());
+            let output: wl_output::WlOutput = registry.bind(name, version.min(4), &qh, ());
             screens.insert(name, (output, Screen::default()));
           }
           _ => {}
@@ -435,6 +507,12 @@ impl Client {
       }
     });
     let seat: wl_seat::WlSeat = seat.context("the Wayland compositor has no seat")?;
+    let outputs: Option<outputs::zxdg_output_manager_v1::ZxdgOutputManagerV1> = maybe(&list, &qh);
+    if let Some(manager) = &outputs {
+      for (output, screen) in screens.values_mut() {
+        screen.xdg = Some(manager.get_xdg_output(output, &qh, ()));
+      }
+    }
     let viewporter = maybe(&list, &qh);
     let globals = Globals {
       compositor: list
@@ -444,13 +522,16 @@ impl Client {
         .bind(&qh, 1..=6, ())
         .context("the compositor has no xdg_wm_base")?,
       devices: list.bind(&qh, 3..=3, ()).ok(),
+      primary: maybe(&list, &qh),
       shapes: maybe(&list, &qh),
       // A fractional scale sizes the buffer through a viewport.
       fractions: viewporter.as_ref().and_then(|_| maybe(&list, &qh)),
       viewporter,
       decorations: maybe(&list, &qh),
       activation: maybe(&list, &qh),
+      exporter: maybe(&list, &qh),
       typing: maybe(&list, &qh),
+      outputs,
     };
     anyhow::ensure!(
       !needs_decorations || globals.decorations.is_some(),
@@ -461,6 +542,10 @@ impl Client {
       .context("the compositor has no wl_shm")?;
     let devices = globals.devices.as_ref();
     let device = devices.map(|manager| manager.get_data_device(&seat, &qh, ()));
+    let primary = Primary {
+      device: (globals.primary.as_ref()).map(|manager| manager.get_device(&seat, &qh, ())),
+      ..Primary::default()
+    };
     let image = globals.compositor.create_surface(&qh, ());
     let theme_size = std::env::var("XCURSOR_SIZE")
       .ok()
@@ -492,7 +577,6 @@ impl Client {
       gliding: false,
       clock: None,
       entered: 0,
-      cursor: Cursor::Default,
       theme: None,
       theme_size: theme_size.unwrap_or(24),
       image,
@@ -517,6 +601,8 @@ impl Client {
       copied: Vec::new(),
       pasted: Arc::default(),
       drag: Drag::default(),
+      primary,
+      waiting: None,
       startup,
     };
     let client = Rc::new_cyclic(|me| Self {
@@ -578,18 +664,39 @@ impl Client {
 
   // It asks the app, so no dispatch may run it.
   fn enable_ime(&self) {
-    let live = self.live.borrow();
-    let (Some(ime), Some(session)) = (live.typing.ime.clone(), &live.typing.session) else {
+    let live = &mut *self.live.borrow_mut();
+    let Some(ime) = live
+      .typing
+      .ime
+      .clone()
+      .filter(|_| live.typing.session.is_some())
+    else {
       return;
     };
-    let session = std::sync::Arc::downgrade(session);
+    // A new session, so an answer about an older state of the focus does nothing.
+    let session = std::sync::Arc::new(());
+    let kind = (live.window(live.focus.as_ref())).map_or(1, |window| window.typing.get());
+    if kind == 0 {
+      live.typing.session = Some(session);
+      live.typing.shown = None;
+      ime.disable();
+      ime.commit();
+      return;
+    }
+    let session = std::sync::Arc::downgrade(live.typing.session.insert(session));
     let enable = move |caret| {
       if session.upgrade().is_none() {
         return;
       }
       ime.enable();
       use texts::zwp_text_input_v3::{ContentHint, ContentPurpose};
-      ime.set_content_type(ContentHint::None, ContentPurpose::Normal);
+      match kind {
+        2 => ime.set_content_type(
+          ContentHint::HiddenText | ContentHint::SensitiveData,
+          ContentPurpose::Password,
+        ),
+        _ => ime.set_content_type(ContentHint::None, ContentPurpose::Normal),
+      }
       if let Some(caret) = caret {
         place(&ime, caret);
       }
@@ -641,17 +748,21 @@ impl Client {
   fn show_cursor(&self) {
     let live = &mut *self.live.borrow_mut();
     let serial = live.mouse.entered;
-    let hovered = live.window(live.mouse.focus.as_ref());
-    let window_scale = hovered.map_or(1, |window| window.scale().ceil() as i32);
+    // The pointer shows the cursor of the window that it is over.
+    let Some(hovered) = live.window(live.mouse.focus.as_ref()) else {
+      return;
+    };
+    let cursor = (hovered.edge.get()).map_or(hovered.cursor.get(), super::edge_cursor);
+    let window_scale = hovered.scale().ceil() as i32;
     let mouse = &mut live.mouse;
     let Some(pointer) = &mouse.pointer else {
       return;
     };
-    if mouse.cursor == Cursor::None {
+    if cursor == Cursor::None {
       pointer.set_cursor(serial, None, 0, 0);
       return;
     }
-    let names = input::cursor_names(mouse.cursor);
+    let names = input::cursor_names(cursor);
     if let Some(shaper) = &mouse.shaper {
       let css = names.split(' ').next().unwrap_or("default");
       let index = SHAPES.iter().position(|name| *name == css).unwrap_or(0);
@@ -720,24 +831,26 @@ impl Client {
       let paths = input::uri_paths(&String::from_utf8_lossy(&list));
       let mut live = client.live.borrow_mut();
       live.drag.reading = None;
-      if live.drag.round != round || paths.is_empty() {
+      // As in Chrome, a drag of files shows only the files.
+      let types: Vec<_> = match paths.is_empty() {
+        true => (live.kinds(&offer).into_iter())
+          .filter(|(kind, _)| *kind != URI_LIST || !list.is_empty())
+          .map(|(kind, _)| kind.to_owned())
+          .collect(),
+        false => Vec::new(),
+      };
+      if live.drag.round != round || (paths.is_empty() && types.is_empty()) {
         offer.destroy();
         live.offers.retain(|kept| kept.offer != offer);
         return false;
       }
       live.drag.offer = Some(offer.clone());
       live.drag.window = Some(window.clone());
+      live.drag.files = !paths.is_empty();
       let calls = live.window(Some(&window)).map(|target| target.calls);
       drop(live);
       if let Some(calls) = calls {
-        super::send(
-          calls,
-          Event::FileEnter {
-            at,
-            paths,
-            types: Vec::new(),
-          },
-        );
+        super::send(calls, Event::FileEnter { at, paths, types });
       }
       false
     });
@@ -840,14 +953,24 @@ impl Client {
         interface,
         version,
       } if interface == "wl_output" && version >= 2 => {
-        let output = registry.bind(name, version.min(4), &self.qh, ());
-        live.screens.insert(name, (output, Screen::default()));
+        let output: wl_output::WlOutput = registry.bind(name, version.min(4), &self.qh, ());
+        let xdg = self.globals.outputs.as_ref();
+        let xdg = xdg.map(|manager| manager.get_xdg_output(&output, &self.qh, ()));
+        let screen = Screen {
+          xdg,
+          ..Screen::default()
+        };
+        live.screens.insert(name, (output, screen));
       }
       wl_registry::Event::GlobalRemove { name } => {
-        if let Some((output, _)) = live.screens.remove(&name)
-          && output.version() >= 3
-        {
-          output.release();
+        if let Some((output, screen)) = live.screens.remove(&name) {
+          if let Some(xdg) = screen.xdg {
+            xdg.destroy();
+          }
+          if output.version() >= 3 {
+            output.release();
+          }
+          super::screen::changed();
         }
       }
       _ => {}
@@ -878,6 +1001,25 @@ impl Client {
         screen.pixels = Some(size(width, height));
         screen.refresh = refresh;
       }
+      // Also ends the changes of the xdg output.
+      Out::Done => super::screen::changed(),
+      _ => {}
+    }
+  }
+
+  fn on_xdg_output(&self, output: &XdgOutput, message: outputs::zxdg_output_v1::Event, _: &()) {
+    use outputs::zxdg_output_v1::Event as Out;
+    let mut live = self.live.borrow_mut();
+    let screens = &mut live.screens;
+    let Some((_, screen)) = screens
+      .values_mut()
+      .find(|(_, screen)| screen.xdg.as_ref() == Some(output))
+    else {
+      return;
+    };
+    match message {
+      Out::LogicalPosition { x, y } => screen.logical_at = Some(point(x, y)),
+      Out::LogicalSize { width, height } => screen.logical = Some(size(width, height)),
       _ => {}
     }
   }
@@ -905,6 +1047,22 @@ impl Client {
         .as_ref()
         .map(|shapes| shapes.get_pointer(&made, qh, ()));
       live.mouse.pointer = Some(made);
+    }
+    // The objects of a device kind that left the seat are dead, like after the only mouse was unplugged.
+    // A new one comes with the next device.
+    if !has.contains(wl_seat::Capability::Pointer)
+      && let Some(pointer) = live.mouse.pointer.take()
+    {
+      live.mouse.shaper.take().iter().for_each(Shaper::destroy);
+      pointer.release();
+      later(live.hovered(), Event::PointerLeave { at: live.mouse.at });
+      (live.mouse.focus, live.mouse.held) = (None, None);
+    }
+    if !has.contains(wl_seat::Capability::Keyboard)
+      && let Some(keyboard) = live.keyboard.take()
+    {
+      keyboard.release();
+      live.keys.repeat += 1;
     }
   }
 
@@ -945,6 +1103,20 @@ impl Client {
         live.focused = Some(serial);
         if let Some(window) = live.window(live.focus.as_ref()) {
           window.focus(true);
+        }
+        // The writes that waited for the focus go out after this event, when `live` is free again.
+        let (items, text) = (live.waiting.take(), live.primary.waiting.take());
+        if items.is_some() || text.is_some() {
+          super::display_post(Box::new(move || {
+            super::with_display(|display| {
+              if let Some(items) = items {
+                display.write_clipboard(items);
+              }
+              if let Some(text) = text {
+                display.write_primary(text);
+              }
+            });
+          }));
         }
       }
       Kb::Leave { surface, .. } => {
@@ -1176,6 +1348,11 @@ impl Client {
             pen: None,
           },
         );
+        let window = live.window(live.mouse.focus.as_ref());
+        drop(live);
+        if window.is_some_and(|window| window.find_edge(at, held.is_some())) {
+          self.show_cursor();
+        }
       }
       Ptr::Button {
         serial,
@@ -1210,6 +1387,12 @@ impl Client {
             },
           );
           return;
+        }
+        if button == Button::Left {
+          window.find_edge(at, false);
+          if let Some(edge) = window.edge.get() {
+            return window.resize(&live.seat, serial, edge);
+          }
         }
         // Only press serials count: compositors decline requests with release serials.
         live.press = Some((serial, window.surface().clone()));
@@ -1373,17 +1556,30 @@ impl Client {
       } => {
         live.drag.round += 1;
         live.prune();
-        let files = live.types(&offer).iter().any(|kind| kind == URI_LIST);
-        if !files || !live.windows.contains_key(&surface.id()) {
+        let kinds = live.kinds(&offer);
+        let Some((first, name)) =
+          (kinds.first()).filter(|_| live.windows.contains_key(&surface.id()))
+        else {
           offer.accept(serial, None);
           return;
-        }
-        offer.accept(serial, Some(URI_LIST.to_owned()));
+        };
+        offer.accept(serial, Some(name.clone()));
         let copy = wl_data_device_manager::DndAction::Copy;
         offer.set_actions(copy, copy);
-        let round = live.drag.round;
-        drop(live);
-        self.read_drop(offer, surface.id(), place(x, y), round);
+        let (round, at) = (live.drag.round, place(x, y));
+        live.drag.at = at;
+        // A list of URIs can hold files, so it is read before the page hears of the drag.
+        if *first == URI_LIST {
+          drop(live);
+          self.read_drop(offer, surface.id(), at, round);
+          return;
+        }
+        let calls = live.window(Some(&surface.id())).map(|window| window.calls);
+        let types = kinds.iter().map(|(kind, _)| (*kind).to_owned()).collect();
+        (live.drag.offer, live.drag.window, live.drag.files) =
+          (Some(offer), Some(surface.id()), false);
+        let paths = Vec::new();
+        later(calls, Event::FileEnter { at, paths, types });
       }
       Dev::Motion { x, y, .. } => {
         live.drag.at = place(x, y);
@@ -1402,6 +1598,10 @@ impl Client {
           let kept = live.offers.iter().find(|kept| kept.offer == *offer);
           kept.is_some_and(|kept| kept.action)
         });
+        let kinds = match (&offer, dropped && !live.drag.files) {
+          (Some(offer), true) => live.kinds(offer),
+          _ => Vec::new(),
+        };
         // The offer leaves the list first, so the prune doesn't destroy it a second time.
         live
           .offers
@@ -1410,21 +1610,33 @@ impl Client {
         let (Some(calls), Some(offer)) = (calls, offer) else {
           return;
         };
-        if dropped && action {
-          offer.finish();
+        if !dropped {
+          offer.destroy();
+          later(Some(calls), Event::FileLeave);
+          return;
         }
-        offer.destroy();
-        later(
-          Some(calls),
-          if dropped {
-            Event::FileDrop {
-              at,
-              items: Vec::new(),
-            }
-          } else {
-            Event::FileLeave
-          },
-        );
+        // The source writes its data only while the offer lives, so the offer ends after the reads.
+        let reads: Vec<_> = (kinds.into_iter())
+          .map(|(kind, name)| (kind, self.receive(&offer, &name)))
+          .collect();
+        let end = move |items| {
+          if action {
+            offer.finish();
+          }
+          offer.destroy();
+          super::send(calls, Event::FileDrop { at, items });
+        };
+        if reads.is_empty() {
+          soon(move || end(Vec::new()));
+          return;
+        }
+        std::thread::spawn(move || {
+          let read = |(kind, read): (&str, Read<Option<Vec<u8>>>)| {
+            Some((kind.to_owned(), input::utf8(read()?)))
+          };
+          let items = reads.into_iter().filter_map(read).collect();
+          super::display_post(Box::new(move || end(items)));
+        });
       }
       _ => {}
     }
@@ -1466,6 +1678,62 @@ impl Client {
     }
   }
 
+  fn on_primary_device(
+    &self,
+    _: &primary_device::ZwpPrimarySelectionDeviceV1,
+    message: primary_device::Event,
+    _: &(),
+  ) {
+    let primary = &mut self.live.borrow_mut().primary;
+    match message {
+      primary_device::Event::DataOffer { offer } => {
+        if let Some((old, _)) = primary.coming.replace((offer, Vec::new())) {
+          old.destroy();
+        }
+      }
+      primary_device::Event::Selection { id } => {
+        let coming = primary.coming.take();
+        let chosen = coming.filter(|(offer, _)| Some(offer) == id.as_ref());
+        if let Some((old, _)) = std::mem::replace(&mut primary.selection, chosen) {
+          old.destroy();
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn on_primary_offer(&self, offer: &PrimaryOffer, message: primary_offer::Event, _: &()) {
+    let primary = &mut self.live.borrow_mut().primary;
+    let kept = [&mut primary.coming, &mut primary.selection];
+    let kept = kept.into_iter().flatten().find(|(kept, _)| kept == offer);
+    if let (Some((_, types)), primary_offer::Event::Offer { mime_type }) = (kept, message) {
+      types.push(mime_type);
+    }
+  }
+
+  fn on_primary_source(
+    &self,
+    source: &primary_source::ZwpPrimarySelectionSourceV1,
+    message: primary_source::Event,
+    _: &(),
+  ) {
+    match message {
+      primary_source::Event::Send { fd, .. } => {
+        if let Some((_, text)) = &self.live.borrow().primary.copied {
+          send(fd, text.clone().into_bytes());
+        }
+      }
+      primary_source::Event::Cancelled => {
+        source.destroy();
+        let copied = &mut self.live.borrow_mut().primary.copied;
+        if copied.as_ref().is_some_and(|(own, _)| own == source) {
+          *copied = None;
+        }
+      }
+      _ => {}
+    }
+  }
+
   fn on_token(
     &self,
     token: &Token,
@@ -1487,15 +1755,7 @@ impl Client {
   pub(super) fn screen(&self, on: &[ObjectId]) -> Option<Rect> {
     // Window states ask for this inside other calls, so it gives up instead of panicking on a borrow.
     let live = self.live.try_borrow().ok()?;
-    let bounds = |screen: &Screen| {
-      let (at, pixels) = (screen.at?, screen.pixels?);
-      let scale = screen.scale.max(1) as f32;
-      let extent = size(
-        px(pixels.width as f32 / scale),
-        px(pixels.height as f32 / scale),
-      );
-      Some(Rect::new(point(px(at.x as f32), px(at.y as f32)), extent))
-    };
+    let bounds = Screen::bounds;
     let entered = on.iter().find_map(|id| {
       let (_, screen) = live
         .screens
@@ -1588,6 +1848,57 @@ impl Display for Client {
     })
   }
 
+  fn read_primary(&self) -> Read<Option<String>> {
+    let live = self.live.borrow();
+    let Some((offer, types)) = &live.primary.selection else {
+      return Box::new(|| None);
+    };
+    // The selection of this app comes from its own text, not through a pipe.
+    if types.contains(&self.own_type) {
+      let text = live.primary.copied.as_ref().map(|(_, text)| text.clone());
+      return Box::new(move || text);
+    }
+    let Some(kind) = TEXT_TYPES
+      .iter()
+      .find(|kind| types.iter().any(|offered| offered == *kind))
+    else {
+      return Box::new(|| None);
+    };
+    let Ok((pipe, writer)) = std::io::pipe() else {
+      return Box::new(|| None);
+    };
+    offer.receive((*kind).to_owned(), writer.as_fd());
+    drop(writer);
+    let _ = self.conn.flush();
+    Box::new(move || {
+      let text = input::read_pipe(pipe).ok()?;
+      Some(String::from_utf8(text).ok()?.replace("\r\n", "\n"))
+    })
+  }
+
+  fn write_primary(&self, text: String) {
+    let mut live = self.live.borrow_mut();
+    let serial = live
+      .press
+      .as_ref()
+      .map(|(serial, _)| *serial)
+      .max(live.focused);
+    let (Some(manager), Some(device)) = (&self.globals.primary, &live.primary.device) else {
+      return;
+    };
+    let Some(serial) = serial else {
+      live.primary.waiting = Some(text);
+      return;
+    };
+    let source = manager.create_source(&self.qh, ());
+    for kind in TEXT_TYPES {
+      source.offer((*kind).into());
+    }
+    source.offer(self.own_type.clone());
+    device.set_selection(Some(&source), serial);
+    live.primary.copied = Some((source, text));
+  }
+
   fn clipboard_types(&self) -> Read<Vec<String>> {
     let live = self.live.borrow();
     let Some(types) = live.offered(&self.own_type) else {
@@ -1637,8 +1948,13 @@ impl Display for Client {
       .as_ref()
       .map(|(serial, _)| *serial)
       .max(live.focused);
-    let (Some(manager), Some(device), Some(serial)) = (&self.globals.devices, &live.device, serial)
-    else {
+    let (Some(manager), Some(device)) = (&self.globals.devices, &live.device) else {
+      return;
+    };
+    // The app reads its own data back at once, and the compositor gets it with the next focus.
+    let Some(serial) = serial else {
+      live.copied.clone_from(&items);
+      live.waiting = Some(items);
       return;
     };
     let source = manager.create_data_source(&self.qh, ());
@@ -1655,15 +1971,39 @@ impl Display for Client {
     live.copied = items;
   }
 
-  fn set_cursor(&self, cursor: Cursor) {
-    let old = std::mem::replace(&mut self.live.borrow_mut().mouse.cursor, cursor);
-    if old != cursor {
-      self.show_cursor();
-    }
-  }
-
-  fn display_bounds(&self) -> Option<Rect> {
-    self.screen(&[])
+  // Wayland has no primary output: the one at the origin is first.
+  fn screens(&self) -> Vec<super::Screen> {
+    let live = self.live.borrow();
+    let mut found: Vec<_> = live.screens.iter().collect();
+    found.sort_by_key(|(name, (_, screen))| {
+      (
+        screen
+          .bounds()
+          .is_none_or(|rect| rect.origin != Point::default()),
+        **name,
+      )
+    });
+    let found = found.into_iter().filter_map(|(name, (_, screen))| {
+      let bounds = screen.bounds()?;
+      // The pixels over the logical size, so a fractional scale is right too.
+      let scale = screen.pixels.map(|pixels| {
+        pixels.width.max(pixels.height) as f32 / bounds.size.width.0.max(bounds.size.height.0)
+      });
+      Some(super::Screen {
+        id: *name,
+        bounds,
+        work_area: bounds,
+        scale: scale
+          .filter(|scale| *scale > 0.)
+          .unwrap_or(screen.scale.max(1) as f32),
+        refresh: if screen.refresh > 0 {
+          screen.refresh as f32 / 1000.
+        } else {
+          60.
+        },
+      })
+    });
+    found.collect()
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {

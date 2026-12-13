@@ -28,7 +28,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             let limit = setTimeout(() => fail('timeout'), 10000);
             // For a test that waits for a slow process, like Chrome.
             const allow = ms => {{ clearTimeout(limit); limit = setTimeout(() => fail('timeout'), ms); }};
-            const win = new BrowserWindow({{ width: 400, height: 300, show: false, focusable: false }});
+            const win = new BrowserWindow({{ width: 400, height: {height}, show: false, focusable: false }});
             const run = code => win.webContents.executeJavaScript(code);
             const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
@@ -42,7 +42,9 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             {main}
             console.log('RENDER_OK'); app.quit();
         }});",
-        port.unwrap_or(0)
+        port.unwrap_or(0),
+        // The tests expect the page height of a 300 px window on macOS, whose title bar takes 32 px.
+        height = if cfg!(target_os = "macos") { 300 } else { 268 },
     );
   let mut files = vec![serde_json::json!([
     "app.js",

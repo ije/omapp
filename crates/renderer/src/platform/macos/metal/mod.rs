@@ -888,7 +888,7 @@ impl Renderer {
       .chain(self.glass.iter().map(|glass| (glass.index, true)));
     frame.prepare(native, damage, srgb.is_some(), true);
     frame.take_spare(&self.pool);
-    frame.record(scene, window, MAX_TEXTURE_SIZE, true);
+    frame.record(scene, window, MAX_TEXTURE_SIZE);
     let device = &self.device;
     frame.fill_pool(&mut self.pool, |size| {
       new_texture(

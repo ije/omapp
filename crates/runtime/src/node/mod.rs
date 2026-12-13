@@ -21,6 +21,9 @@ use std::{
 };
 use system::{Codec, Hasher};
 
+// What the launcher gave this process to end its busy state and to take the focus.
+pub(crate) const LAUNCH_TOKENS: [&str; 2] = ["DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN"];
+
 pub(crate) fn bytes(value: &Value) -> Result<&[u8]> {
   if let Some(bytes) = crate::jsc::payload::slice(value) {
     return bytes;
@@ -685,14 +688,13 @@ impl State {
           if self.watcher.is_none() {
             self.watcher = Some(notify::recommended_watcher(
               move |event: notify::Result<notify::Event>| match &event {
-                Ok(event) => send(
-                  &event.paths,
-                  Ok(if event.kind.is_modify() {
-                    "change"
-                  } else {
-                    "rename"
-                  }),
-                ),
+                // inotify also reports each open and close of a file.
+                Ok(event) if event.kind.is_access() => {}
+                Ok(event) => {
+                  use notify::{EventKind::Modify, event::ModifyKind::Name};
+                  let change = matches!(event.kind, Modify(kind) if !matches!(kind, Name(_)));
+                  send(&event.paths, Ok(if change { "change" } else { "rename" }));
+                }
                 Err(error) => send(&error.paths, Err(&error.to_string())),
               },
             )?);

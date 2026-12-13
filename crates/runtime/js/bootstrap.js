@@ -1143,7 +1143,6 @@
     const windowState = state(win), { bounds, content: inner } = windowState, base = content ? inner : bounds, target = { ...base };
     for (const key of ['x', 'y', 'width', 'height']) if (next?.[key] !== undefined) target[key] = int(next[key], key);
     const moved = target.x !== base.x || target.y !== base.y;
-    if (!__platformAvailable('BrowserWindow.setBounds') && moved) throw Error('BrowserWindow.' + method + __platformErrorSuffix);
     const [dx, dy, dw, dh] = [inner.x - bounds.x, inner.y - bounds.y, bounds.width - inner.width, bounds.height - inner.height];
     if (content) Object.assign(target, { x: target.x - dx, y: target.y - dy, width: target.width + dw, height: target.height + dh });
     target.width = Math.min(Math.max(target.width, windowState.min[0], 1), windowState.max[0] || 16384);
@@ -1160,7 +1159,7 @@
       super();
       if (!ready) throw Error('Call app.whenReady() before creating a window');
       const page = this instanceof BrowserWindow;
-      const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier } = options;
+      const { fullscreenable, kiosk, hiddenInMissionControl, tabbingIdentifier, icon } = options;
       options = { ...options, title: String(options.title ?? name) };
       const { preload, ...preferences } = page && options.webPreferences || {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
@@ -1194,6 +1193,7 @@
         preferences: { ...browsers.safe, javascript: true, ...preferences }, enabled: true, fullScreenable: true, missionControl: false, windowsMenu: false, kiosk: false, simple: false, tabbing: tabbingIdentifier, view: browsers.contentView(this, options) });
       windows.set(this.id, this);
       Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });
+      if (icon != null) this.setIcon(icon);
       if (fullscreenable === false) this.setFullScreenable(false);
       if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
       if (kiosk) this.setKiosk(true);
@@ -1209,7 +1209,7 @@
     setAutoHideCursor() { state(this); }
     setTitleBarOverlay() { state(this); }
     setOverlayIcon() { state(this); }
-    setIcon() { state(this); }
+    setIcon(image) { state(this); if (__platformAvailable('BrowserWindow.setIcon')) call('native.window.icon', { window: this.id, image: typeof image === 'string' ? image : image?.isEmpty?.() === false ? image.toDataURL() : '' }); }
     setAutoHideMenuBar() { state(this); }
     isMenuBarAutoHide() { state(this); return false; }
     setMenuBarVisibility() { state(this); }
@@ -1295,7 +1295,7 @@
     setIgnoreMouseEvents(ignore, { forward = false } = {}) { state(this); call('window', 'ignoreMouse', this.id, !!ignore, !!forward); }
     setVisibleOnAllWorkspaces(visible, { visibleOnFullScreen = false, skipTransformProcessType = false } = {}) {
       const windowState = state(this);
-      if (!skipTransformProcessType) call('native.app.activationPolicy', visibleOnFullScreen ? 'accessory' : 'regular');
+      if (__platformAvailable('app.setActivationPolicy') && !skipTransformProcessType) call('native.app.activationPolicy', visibleOnFullScreen ? 'accessory' : 'regular');
       call('window', 'workspaces', this.id, !!visible, !!visibleOnFullScreen);
       windowState.workspaces = !!visible;
     }
@@ -1581,6 +1581,7 @@
       globalThis.__omapp.Menu.buildFromTemplate(data.items.map((item, index) => item ? { label: item[0], type: 'checkbox', checked: index === data.selected, enabled: !item[1], click() { picked = index; } } : { type: 'separator' }))
         .popup({ x: data.x * zoom, y: data.y * zoom, minWidth: data.width * zoom, positioningItem: data.selected, callback: () => deliver(win, 'selectPicked', data.id, picked) });
     }
+    else if (name === 'menu-closed') nativeShell.menuClosed?.(data);
     else if (name === 'activate') app.emit('activate', event(), !!data);
     else if (name === 'open-url' || name === 'open-file') app.emit(name, event(), data);
     else if (name === 'before-quit') quit();
@@ -1856,7 +1857,7 @@
     // It shows no image.
     ImageView: class ImageView extends browsers.View { setImage() {} } } : {};
   const omapp = Object.defineProperties({ ...main, nativeImage: electron.nativeImage, ClipboardItem: electron.ClipboardItem, webFrame, ...nativeShell, ...bridge, ipcMain: role === 'main' ? bridge.ipcMain : undefined, ipcRenderer: role === 'main' ? undefined : bridge.ipcRenderer, terminal: typeof role === 'object' && 'preload' in role ? Object.freeze({ Session }) : undefined, serve: servers.serve }, Object.getOwnPropertyDescriptors(modules));
-  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
+  for (const name of ['bindApp', 'poll', 'rpc', 'send', 'post', 'accelerate', 'menuKeys', 'menuClosed', ...role === 'main' ? [] : ['MessageChannelMain', 'MessagePortMain']]) delete omapp[name];
   Object.defineProperty(omapp, 'net', { value: electronNet, enumerable: true, writable: true, configurable: true });
   omapp.module = builtins.module;
   lazy(omapp, 'pty', () => ptyModule().api);

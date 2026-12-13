@@ -2,7 +2,7 @@
 
 `omapp` is a Rust desktop runtime with Electron-compatible APIs. It ships JavaScriptCore and implements its own DOM, CSS, layout, and GPU renderer. Rust and JavaScript modules provide the Web and Node APIs.
 
-`BrowserWindow` uses this custom renderer. `WebContentsView` and `<iframe>` use the system web view. These are separate paths with different capabilities. The compatibility files describe the supported APIs and their limits: [DOM](COMPATIBILITY_DOM.md), [CSS](COMPATIBILITY_CSS.md), [Electron](COMPATIBILITY_ELECTRON.md), [Node.js](COMPATIBILITY_NODEJS.md), and [Windows](COMPATIBILITY_WINDOWS.md).
+`BrowserWindow` uses this custom renderer. `WebContentsView` and `<iframe>` use the system web view. These are separate paths with different capabilities. The compatibility files describe the supported APIs and their limits: [DOM](COMPATIBILITY_DOM.md), [CSS](COMPATIBILITY_CSS.md), [Electron](COMPATIBILITY_ELECTRON.md), [Node.js](COMPATIBILITY_NODEJS.md), [Windows](COMPATIBILITY_WINDOWS.md), and [Linux](COMPATIBILITY_LINUX.md).
 
 ## Source layout
 
@@ -329,7 +329,7 @@ The backend implementations are in [renderer/src/platform](../crates/renderer/sr
 
 System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows, and WebKitGTK on Linux. CSS effects of the custom renderer cannot clip or blend them. The runtime tracks `<iframe>` bounds.
 
-On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
+On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. GTK may be used from one thread only, so the library has one GTK thread (`omapp-gtk`) that runs the GLib main loop and every call of the runtime; the runtime calls from its main thread and from the render threads, and reads the events of a view on its own thread. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 
 On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass uses `NSGlassEffectView`. The render thread sends bounds and state to main.
 
@@ -393,6 +393,7 @@ With `--watch`:
 - `identifier` is the bundle identifier. It defaults to `com.omapp.<executable name>`.
 - `files` lists app files that ship beside the bundle, with the meaning that npm gives it: globs, folders with all their contents, and `!` to exclude. The last item that matches a path wins. `node_modules`, `.git` and the output folder never ship.
 - `mac` sets the macOS app, with the names of electron-builder: `icon` is an `.icns` file, or a `.png` file that a build on a Mac makes into an `.icns` file with `sips` and `iconutil`, in the sizes up to the size of the PNG, `minimumSystemVersion` is `LSMinimumSystemVersion` (default `13.0`), and `extendInfo` adds keys to `Info.plist`, like `LSUIElement` or `NSCameraUsageDescription`. `identity` is the signing identity, `hardenedRuntime` (default `true`) and `entitlements`, a `.plist` file, apply to a real identity.
+- `linux` sets the Linux app: `icon` is a `.png` or `.svg` file, copied as `<executable name>.png`, and `category` is the `Categories` of the desktop entry (default `Utility`). The build writes `<executable name>.desktop` with `Exec` and `Icon` as names, not paths, so an installer sets them. Its `MimeType` has `x-scheme-handler/<scheme>` for each scheme of `protocols` and each `mimeType` of `fileAssociations`.
 - `protocols`, like `{"name": "My App", "schemes": ["myapp"]}`, are the URL schemes of the app. `fileAssociations`, like `{"ext": ["md"], "name": "Markdown", "role": "Editor"}`, are its file types. Each takes one object or an array.
 
 `omapp build --target <platform>-<arch>`, like `linux-x64`, builds for another platform. Without `OMAPP_RUNTIME`, the build fetches the npm package of the target, like `@omapp/linux-x64`, at the version of the CLI, from the registry of `OMAPP_NPM_REGISTRY` or `npm_config_registry`, else npmjs.org. It checks the sha512 integrity of the package from the registry, and keeps the package in `omapp/runtimes` of the system cache folder, so the next build needs no network.

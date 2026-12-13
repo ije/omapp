@@ -35,11 +35,21 @@ pub(super) fn sync(
     let frame = match frames.entry(node) {
       std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
       std::collections::hash_map::Entry::Vacant(entry) => {
-        match crate::webview::Browser::new(
-          window,
-          window.scale_factor() as f64,
-          &serde_json::json!({"javascript":attrs.get("sandbox").is_none_or(|s|s.split_whitespace().any(|s|s=="allow-scripts")),"inspectable":inspectable}),
-        ) {
+        if cx.view.failed_frames.borrow().get(&node) == Some(&revision) {
+          continue;
+        }
+        let scripts = attrs
+          .get("sandbox")
+          .is_none_or(|s| s.split_whitespace().any(|s| s == "allow-scripts"));
+        #[allow(unused_mut)]
+        let mut options = serde_json::json!({"javascript": scripts, "inspectable": inspectable});
+        // Without a name each iframe gets its own temporary store and network process there. One name gives the
+        // iframes of the app one temporary store, so frames of one origin share their cookies.
+        #[cfg(not(target_os = "macos"))]
+        {
+          options["partition"] = "iframes".into();
+        }
+        match crate::webview::Browser::new(window, window.scale_factor() as f64, &options) {
           Ok(browser) => entry.insert(Frame {
             browser,
             loaded: String::new(),
@@ -48,7 +58,11 @@ pub(super) fn sync(
             shown: true,
           }),
           Err(error) => {
-            eprintln!("omapp: iframe: {error}");
+            // The same error for each iframe of a page is noise.
+            if cx.view.failed_frames.borrow().is_empty() {
+              eprintln!("omapp: iframe: {error}");
+            }
+            cx.view.failed_frames.borrow_mut().insert(node, revision);
             continue;
           }
         }

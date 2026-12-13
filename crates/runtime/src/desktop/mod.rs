@@ -74,6 +74,19 @@ type Reloaded = (
 
 static RELOADED: std::sync::Mutex<Option<Reloaded>> = std::sync::Mutex::new(None);
 
+/// Ends the process after the app ran.
+pub fn exit(code: i32) -> ! {
+  // WARNING: on Linux the exit handlers of Mesa close the EGL display while render threads still draw, and
+  // they panic. So Linux flushes the C streams and ends without exit handlers.
+  #[cfg(target_os = "linux")]
+  unsafe {
+    libc::fflush(std::ptr::null_mut());
+    libc::_exit(code)
+  }
+  #[cfg(not(target_os = "linux"))]
+  std::process::exit(code)
+}
+
 pub struct Desktop {
   api: Rc<JavaScriptCore>,
   host: Rc<RefCell<Host>>,
@@ -544,6 +557,8 @@ impl Desktop {
               ));
             }
           }
+          #[cfg(not(target_os = "macos"))]
+          "menu" => view::open_menu(id, &args[2]),
           "edit" => {
             if let Some(renderer) = self.views[&id].renderer.clone() {
               let command = args[2].as_str().unwrap_or_default();
@@ -1354,7 +1369,7 @@ impl Desktop {
         relaunch.relaunch();
         // AppKit exits with 0 after this hook, so a failure code must exit here.
         if exit.exit_code() != 0 {
-          std::process::exit(exit.exit_code());
+          self::exit(exit.exit_code());
         }
       });
       crate::host::context::BEFORE_EXIT.set(Some(renderer::before_exit));

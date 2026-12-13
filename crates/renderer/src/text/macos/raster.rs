@@ -36,16 +36,7 @@ pub(super) fn mask_gamma() -> &'static [[u8; 256]; 8] {
   })
 }
 
-/// Skia's skew for a synthetic slant.
-pub(super) const SKEW: f32 = 0.25;
-
-/// The width of the line that Skia strokes around outlines for a synthetic bold, in CSS pixels: 1/24 of the size
-/// up to 9px, 1/32 from 36px. Like Chromium, the size is in device pixels, so the line is thinner at 2x.
-pub(super) fn embolden(size: f32, scale: f32) -> f32 {
-  let device = size * scale;
-  let t = ((device - 9.) / 27.).clamp(0., 1.);
-  size * (1. / 24. + t * (1. / 32. - 1. / 24.))
-}
+pub(super) use super::super::{SKEW, embolden};
 
 impl TextSystem {
   pub fn raster_bounds(&self, glyph: &GlyphRaster) -> Result<Rect<i32>> {

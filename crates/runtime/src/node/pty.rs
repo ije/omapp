@@ -121,6 +121,11 @@ impl State {
             command.env(k, v.as_str().context("Expected environment value")?);
           }
         }
+        for token in super::LAUNCH_TOKENS {
+          if options["env"][token].is_null() {
+            command.env_remove(token);
+          }
+        }
         command.env("TERM", options["name"].as_str().unwrap_or("xterm-256color"));
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);

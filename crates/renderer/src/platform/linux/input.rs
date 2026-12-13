@@ -227,6 +227,41 @@ pub(super) fn key(state: &xkb::State, code: Keycode, mut modifiers: Modifiers) -
     125 => "MetaLeft",
     126 => "MetaRight",
     127 => "ContextMenu",
+    89 => "IntlRo",
+    90 => "Lang3",
+    91 => "Lang4",
+    92 => "Convert",
+    93 => "KanaMode",
+    94 => "NonConvert",
+    113 => "AudioVolumeMute",
+    114 => "AudioVolumeDown",
+    115 => "AudioVolumeUp",
+    116 => "Power",
+    122 => "Lang1",
+    123 => "Lang2",
+    124 => "IntlYen",
+    138 => "Help",
+    140 => "LaunchApp2",
+    142 => "Sleep",
+    143 => "WakeUp",
+    155 => "LaunchMail",
+    156 => "BrowserFavorites",
+    158 => "BrowserBack",
+    159 => "BrowserForward",
+    161 => "Eject",
+    163 => "MediaTrackNext",
+    164 => "MediaPlayPause",
+    165 => "MediaTrackPrevious",
+    166 => "MediaStop",
+    172 => "BrowserHome",
+    173 => "BrowserRefresh",
+    217 => "BrowserSearch",
+    evdev @ 183..=194 => {
+      const KEYS: [&str; 12] = [
+        "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+      ];
+      KEYS[evdev as usize - 183]
+    }
     evdev => crate::input::scan_code(evdev),
   };
   (Key { name, text, code }, modifiers)
@@ -338,6 +373,20 @@ pub(super) fn cursor_names(cursor: Cursor) -> &'static str {
     Cursor::Move => "move fleur",
     Cursor::AllScroll => "all-scroll fleur",
   }
+}
+
+// Some apps give HTML as UTF-16 with a byte order mark.
+pub(super) fn utf8(data: Vec<u8>) -> Vec<u8> {
+  let read: fn([u8; 2]) -> u16 = match data.get(..2) {
+    Some([0xff, 0xfe]) => u16::from_le_bytes,
+    Some([0xfe, 0xff]) => u16::from_be_bytes,
+    _ => return data,
+  };
+  let units = data[2..].as_chunks::<2>().0.iter().map(|pair| read(*pair));
+  char::decode_utf16(units)
+    .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+    .collect::<String>()
+    .into_bytes()
 }
 
 pub(super) fn uri_paths(list: &str) -> Vec<PathBuf> {

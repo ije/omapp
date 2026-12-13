@@ -61,6 +61,10 @@ impl Host {
       Target::Main => link.main(ToMain::Native(command)),
       Target::All => link.page(ToPage::All(command)),
       Target::Window(id) if command["args"][0] == "create" => link.create_window(id, command),
+      // A capture draws after the window changes before it. Main sends it on after those that still wait.
+      Target::Window(id) if command["args"][0] == "capture" && link.native_pending(id) => {
+        link.main(ToMain::Native(command))
+      }
       Target::Window(id) => link.page(ToPage::Window(id, command)),
     }
   }

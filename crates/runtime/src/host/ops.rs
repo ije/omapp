@@ -762,6 +762,14 @@ pub(super) fn dispatch(
       serde_json::json!({"op":"window","args":["composition",id]}),
     );
     Ok(serde_json::Value::Null)
+  } else if let (Role::Renderer(id), "dom.textInput") = (role, op) {
+    if cfg!(target_os = "linux") {
+      host.try_borrow_mut().context("Host is busy")?.command(
+        crate::host::link::Target::Main,
+        serde_json::json!({"op":"window","args":["textInput",id,values[0]]}),
+      );
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.readFile") = (role, op) {
     use std::io::{Read, Seek};
     let (index, start, end) = (values[0].as_u64(), values[1].as_u64(), values[2].as_u64());
@@ -885,6 +893,19 @@ pub(super) fn dispatch(
         .ask(|answer| crate::host::link::ToMain::Open(id, args.clone(), answer))?
         .into_value(),
     )
+  } else if let (Role::Renderer(_), "dom.primary") = (role, op) {
+    // The primary selection of Linux: a text sets it, and null reads it.
+    #[cfg(target_os = "linux")]
+    if CLIPBOARD.get().is_some() {
+      return Ok(match values[0].as_str() {
+        Some(text) => {
+          renderer::clipboard::write_primary(text.to_owned());
+          serde_json::Value::Null
+        }
+        None => renderer::clipboard::primary().into(),
+      });
+    }
+    Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(_), "dom.clipboard") = (role, op) {
     // `execCommand` and `navigator.clipboard` check for user input before they call this.
     Ok(
@@ -1541,8 +1562,10 @@ impl Host {
         {
           argv.drain(1..=end);
         }
+        // The launcher made its tokens for this process: a child that gets one shows as this app.
         let env: HashMap<_, _> = std::env::vars_os()
           .map(|(name, value)| (lossy(name), lossy(value)))
+          .filter(|(name, _)| !crate::node::LAUNCH_TOKENS.contains(&&**name))
           .collect();
         Ok(
           json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"sqlite":unsafe{std::ffi::CStr::from_ptr(crate::node::sqlite::ffi::sqlite3_libversion())}.to_str().unwrap_or_default(),"javascriptcore":if std::env::var_os("OMAPP_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),

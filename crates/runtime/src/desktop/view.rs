@@ -51,6 +51,8 @@ pub(crate) struct Input {
   origin: Cell<Option<Point<Pixels>>>,
   dropped: RefCell<Vec<PathBuf>>,
   select: RefCell<Option<Select>>,
+  // Where the pointer was last, for a menu that opens with no place.
+  pointer: Cell<[f32; 2]>,
   bubble: RefCell<Option<Bubble>>,
   // The page script whose paint timing the window watches, and whether its first contentful paint was told.
   paints: Cell<(usize, bool)>,
@@ -85,6 +87,7 @@ impl PageView {
       origin: Cell::new(None),
       dropped: RefCell::default(),
       select: RefCell::default(),
+      pointer: Cell::default(),
       bubble: RefCell::default(),
       paints: Cell::new((0, true)),
       wheel_target: Cell::new(None),
@@ -483,6 +486,7 @@ impl Pages for Input {
     };
     let [back, text, muted] = colors.map(renderer::Color::hex);
     let line = renderer::Color::hex(0x767676ff);
+    let side = if select.menu.is_some() { 12. } else { 4. };
     let rows = select
       .items
       .iter()
@@ -494,8 +498,8 @@ impl Pages for Input {
           .h(px(ROW))
           .flex()
           .items_center()
-          .pl(px(4.))
-          .pr(px(4.));
+          .pl(px(side))
+          .pr(px(side));
         let Some((label, disabled)) = item else {
           return row.child(renderer::node().h(px(1.)).flex_1().bg(line));
         };
@@ -508,25 +512,33 @@ impl Pages for Input {
           _ => row,
         };
         let input = self.clone();
-        row
-          .child(renderer::text(label.clone(), None))
-          .on_pointer(move |event, window, cx| match event {
-            Event::PointerMove { .. } if !disabled => {
-              let mut select = input.select.borrow_mut();
-              if select
-                .as_mut()
-                .is_some_and(|select| select.current.replace(index) != Some(index))
-              {
-                drop(select);
-                input.repaint(Some(window));
-              }
+        let keys = select.menu.as_ref().map(|menu| &menu.1[index].1);
+        let row = row.child(renderer::text(label.clone(), None));
+        let row = match keys.filter(|keys| !keys.is_empty()) {
+          Some(keys) => row.child(renderer::node().flex_1().min_w(px(32.))).child(
+            renderer::node()
+              .opacity(0.6)
+              .child(renderer::text(keys.clone(), None)),
+          ),
+          None => row,
+        };
+        row.on_pointer(move |event, window, cx| match event {
+          Event::PointerMove { .. } if !disabled => {
+            let mut select = input.select.borrow_mut();
+            if select
+              .as_mut()
+              .is_some_and(|select| select.current.replace(index) != Some(index))
+            {
+              drop(select);
+              input.repaint(Some(window));
             }
-            Event::PointerUp { .. } if !disabled => {
-              cx.stop_event();
-              input.close_select(Some(index), window, cx);
-            }
-            _ => {}
-          })
+          }
+          Event::PointerUp { .. } if !disabled => {
+            cx.stop_event();
+            input.close_select(Some(index), window, cx);
+          }
+          _ => {}
+        })
       });
     let input = self.clone();
     let list = renderer::node()
@@ -1247,6 +1259,7 @@ fn events(data: PageView) -> renderer::Node {
             let (Event::PointerLeave { at: position } | Event::PointerMove { at: position, .. } | Event::PointerUp { at: position, .. }) = *event else {
                 return;
             };
+            view.pointer.set([position.x.into(), position.y.into()]);
             if view.select.borrow().is_some() {
                 return;
             }
@@ -1405,6 +1418,8 @@ struct Select {
   top: usize,
   rows: usize,
   wheel: f32,
+  // For a `Menu.popup` of the app: its request, and the click number and the key text of each row.
+  menu: Option<(u64, Vec<(u64, String)>)>,
 }
 
 impl Select {
@@ -1450,11 +1465,53 @@ pub(crate) fn open_select(page: u64, popup: &serde_json::Value) {
     top: 0,
     rows: ROWS,
     wheel: 0.,
+    menu: None,
   };
   if let Some(index) = popup["selected"].as_u64() {
     select.go(index as isize, 1);
   }
   input.select.replace(Some(select));
+  input.repaint(None);
+}
+
+// A `Menu.popup` of the app, as the same list. Its rows are `[label, enabled, click, keys]`, or `null` for a
+// separator.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn open_menu(page: u64, menu: &serde_json::Value) {
+  let Some(input) = VIEWS.with_borrow(|views| views.get(&page)?.1.upgrade()) else {
+    return;
+  };
+  let rows = menu["items"].as_array().into_iter().flatten();
+  let [x, y] = input.pointer.get();
+  input.select.replace(Some(Select {
+    id: 0,
+    items: rows
+      .clone()
+      .map(|row| Some((row[0].as_str()?.to_owned(), row[1] != true)))
+      .collect(),
+    at: [
+      menu["x"].as_f64().map_or(x, |x| x as f32),
+      menu["y"].as_f64().map_or(y, |y| y as f32),
+      0.,
+      0.,
+    ],
+    dark: menu["dark"] == true,
+    current: None,
+    top: 0,
+    rows: ROWS,
+    wheel: 0.,
+    menu: Some((
+      menu["request"].as_u64().unwrap_or(0),
+      rows
+        .map(|row| {
+          (
+            row[2].as_u64().unwrap_or(0),
+            row[3].as_str().unwrap_or_default().to_owned(),
+          )
+        })
+        .collect(),
+    )),
+  }));
   input.repaint(None);
 }
 
@@ -1544,9 +1601,22 @@ impl Input {
       return;
     };
     self.repaint(None);
-    let index = picked
-      .filter(|index| select.enabled(*index))
-      .map_or(-1, |index| index as i64);
+    let picked = picked.filter(|index| select.enabled(*index));
+    if let Some((request, clicks)) = &select.menu {
+      if let Ok(host) = self.host.try_borrow()
+        && let Some(link) = &host.link
+      {
+        let click = picked.map(|index| clicks[index].0);
+        link.event(
+          "menu-closed",
+          self.id,
+          Some(serde_json::json!({"request": request, "click": click})),
+          "omapp:menu",
+        );
+      }
+      return window.refresh();
+    }
+    let index = picked.map_or(-1, |index| index as i64);
     self.run(
       "__omappSelectPicked",
       &[&select.id.to_string(), &index.to_string()],

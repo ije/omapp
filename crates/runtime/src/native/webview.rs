@@ -133,6 +133,11 @@ impl Browser {
     bail!("Docked browsers require macOS");
   }
 
+  // No snapshot of a WebKitGTK view yet.
+  pub fn snapshot(&self, done: impl FnOnce(Option<([u32; 2], Vec<u8>)>) + Send + 'static) {
+    done(None);
+  }
+
   pub fn detach(&self) -> Result<()> {
     checked(self.library, unsafe {
       (self.library.attach)(self.handle, 0, 1.)

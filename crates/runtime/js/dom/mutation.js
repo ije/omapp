@@ -343,6 +343,7 @@ const forgetRemoved = (parent, next) => {
   const previous = active,
     ancestors = () => (parent?.isConnected ? [...path(previous), ...path(parent)] : undefined);
   active = null;
+  syncTyping();
   navStart = parent ? [parent, next && of(next)] : null;
   call('dom.focus', []);
   if (windowFocused) {

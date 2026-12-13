@@ -13,11 +13,12 @@ use raw_window_handle::{RawWindowHandle, WaylandDisplayHandle, WaylandWindowHand
 use std::time::{Duration, Instant};
 use std::{cell::Cell, cell::RefCell, ptr::NonNull, rc::Rc, rc::Weak};
 use wayland_backend::client::ObjectId;
-use wayland_client::protocol::{wl_callback, wl_surface, wl_surface::WlSurface};
+use wayland_client::protocol::{wl_callback, wl_region, wl_surface, wl_surface::WlSurface};
 use wayland_client::{Proxy as _, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1 as decoration;
+use wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel};
 
 // A frame that drew nothing gets no frame callback, so the next one waits this long instead.
@@ -30,6 +31,7 @@ route! {
     xdg_toplevel::XdgToplevel, ObjectId => on_toplevel;
     decoration::ZxdgToplevelDecorationV1, ObjectId => on_decoration;
     wp_fractional_scale_v1::WpFractionalScaleV1, ObjectId => on_fraction;
+    zxdg_exported_v2::ZxdgExportedV2, ObjectId => on_exported;
 }
 
 // What a toplevel configure asks for, applied when its surface configure comes.
@@ -83,10 +85,15 @@ struct Roles {
   frame: Option<decoration::ZxdgToplevelDecorationV1>,
   viewport: Option<WpViewport>,
   fraction: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+  exported: Option<zxdg_exported_v2::ZxdgExportedV2>,
 }
 
 impl Drop for Roles {
   fn drop(&mut self) {
+    self
+      .exported
+      .iter()
+      .for_each(zxdg_exported_v2::ZxdgExportedV2::destroy);
     self
       .frame
       .iter()
@@ -108,6 +115,21 @@ pub(super) struct Surface {
   client: Weak<Client>,
   transparent: bool,
   draw_scale: Cell<Option<i32>>,
+  // The largest side in device pixels, 0 when the window has no limit.
+  max_side: Cell<i32>,
+  // The smallest and largest size and the resizable flag. A hide drops them and the title in the compositor.
+  limits: Cell<(Size<Pixels>, Size<Pixels>, bool)>,
+  title: RefCell<String>,
+  // No frame of the compositor, so the window finds its own resize edges.
+  bare: bool,
+  // The resize edge under the pointer, whose cursor shows in place of the one of the app.
+  pub edge: Cell<Option<(i8, i8)>>,
+  // The name that another app, like the portal, uses to put a dialog over this window.
+  exported: RefCell<Option<String>>,
+  hide_waiting: Cell<bool>,
+  pub cursor: Cell<crate::Cursor>,
+  // 0 while the focus of the page takes no text, 2 for a password.
+  pub typing: Cell<u8>,
   configure_waiting: Cell<Option<(u32, Option<Asked>)>>,
   drawing: Cell<bool>,
   roles: Roles,
@@ -151,6 +173,10 @@ impl Surface {
       .viewporter
       .as_ref()
       .map(|maker| maker.get_viewport(&surface, qh, ()));
+    let exported = globals
+      .exporter
+      .as_ref()
+      .map(|maker| maker.export_toplevel(&surface, qh, id.clone()));
     let roles = Roles {
       surface,
       xdg,
@@ -158,21 +184,15 @@ impl Surface {
       frame,
       viewport,
       fraction,
+      exported,
     };
     let extent = options.bounds.size;
-    let pixels = [extent.width, extent.height].map(|side| side.0.round().max(1.) as u32);
     let display = NonNull::new(client.conn.backend().display_ptr().cast())
       .map(|display| {
         raw_window_handle::RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display))
       })
       .ok_or_else(|| anyhow::anyhow!("no Wayland display"));
     let handles = Handles(display?, handle(&roles.surface));
-    let role = &roles.role;
-    if !options.resizable {
-      let [width, height] = pixels.map(|side| side as i32);
-      role.set_min_size(width, height);
-      role.set_max_size(width, height);
-    }
     let shape = Shape {
       extent,
       windowed: extent,
@@ -192,6 +212,15 @@ impl Surface {
       calls,
       client: Rc::downgrade(client),
       draw_scale: Cell::default(),
+      max_side: Cell::default(),
+      limits: Cell::new((Size::default(), Size::default(), options.resizable)),
+      title: RefCell::new(options.title.clone()),
+      bare: options.titlebar_hidden || options.frameless,
+      edge: Cell::new(None),
+      exported: RefCell::new(None),
+      hide_waiting: Cell::default(),
+      cursor: Cell::default(),
+      typing: Cell::new(1),
       configure_waiting: Cell::default(),
       drawing: Cell::default(),
       roles,
@@ -200,6 +229,7 @@ impl Surface {
       pace: Pace::default(),
     });
     window.pace.shown.set(options.show);
+    window.limit();
     client
       .live
       .borrow_mut()
@@ -212,6 +242,30 @@ impl Surface {
 
   pub fn surface(&self) -> &WlSurface {
     &self.roles.surface
+  }
+
+  /// Finds the resize edge under the pointer. True when it changed, so the cursor must change too.
+  pub fn find_edge(&self, at: crate::Point<Pixels>, held: bool) -> bool {
+    let shape = self.shape.borrow();
+    let (.., resizable) = self.limits.get();
+    let free = self.bare && !held && resizable && !shape.fullscreen && !shape.maximized;
+    let edge = free.then(|| super::super::resize_edge(at, shape.extent));
+    let edge = edge.flatten();
+    self.edge.replace(edge) != edge
+  }
+
+  /// Lets the compositor resize the window from the edge under the pointer.
+  pub fn resize(
+    &self,
+    seat: &wayland_client::protocol::wl_seat::WlSeat,
+    serial: u32,
+    (across, down): (i8, i8),
+  ) {
+    // Top is 1, bottom 2, left 4 and right 8.
+    let bits = [1, 0, 2][(down + 1) as usize] | [4, 0, 8][(across + 1) as usize];
+    if let Ok(edge) = xdg_toplevel::ResizeEdge::try_from(bits) {
+      self.roles.role.resize(seat, serial, edge);
+    }
   }
 
   pub fn focus(&self, active: bool) {
@@ -304,6 +358,9 @@ impl Surface {
       }
     }
     drop(shape);
+    if changed {
+      self.limit();
+    }
     self.roles.xdg.set_window_geometry(0, 0, width, height);
     if !self.transparent {
       let region = client.globals.compositor.create_region(&client.qh, ());
@@ -313,7 +370,13 @@ impl Surface {
     }
     if changed {
       let calls = self.calls;
-      soon(move || events().resized(calls, extent, scale));
+      let hidden = !self.pace.shown.get();
+      soon(move || {
+        events().resized(calls, extent, scale);
+        if hidden {
+          super::super::frame(calls);
+        }
+      });
     }
   }
 
@@ -356,6 +419,48 @@ impl Surface {
     if first {
       self.kick();
     }
+  }
+
+  fn limit(&self) {
+    let (min, max, resizable) = self.limits.get();
+    let shape = self.shape.borrow();
+    let whole =
+      |extent: Size<Pixels>| [extent.width, extent.height].map(|side| side.0.round() as i32);
+    let (min, max) = match resizable {
+      true => {
+        let side = (self.max_side.get() as f32 / shape.scale) as i32;
+        let most = |max: i32| match (max, side) {
+          (0, side) => side,
+          (max, 0) => max,
+          (max, side) => max.min(side),
+        };
+        (whole(min), whole(max).map(most))
+      }
+      // A window that the user can't resize has its size as both limits.
+      false => (whole(shape.extent), whole(shape.extent)),
+    };
+    self.roles.role.set_min_size(min[0], min[1]);
+    self.roles.role.set_max_size(max[0], max[1]);
+  }
+
+  // Takes the buffer off the surface. The compositor then forgets the state of the toplevel, so it is sent
+  // again, and the commit without a buffer asks for the configure that a later show waits for.
+  fn hide(&self) {
+    let pace = &self.pace;
+    pace.shown.set(false);
+    pace.configured.set(false);
+    pace.presented.set(false);
+    pace.waiting.set(0);
+    pace.drew.set(false);
+    let (surface, role) = (&self.roles.surface, &self.roles.role);
+    surface.attach(None, 0, 0);
+    surface.commit();
+    role.set_title(self.title.borrow().clone());
+    role.set_app_id(super::super::app_name());
+    self.limit();
+    surface.commit();
+    let calls = self.calls;
+    soon(move || events().changed(calls));
   }
 
   fn integer_scale(&self, scale: i32) {
@@ -417,16 +522,22 @@ impl Native for Surface {
   }
 
   fn limit_size(&self, max: i32) {
-    self.roles.role.set_max_size(max, max);
+    self.max_side.set(max);
+    self.limit();
   }
 
   fn before_draw(&self) -> Drawable {
+    let size = || {
+      let shape = self.shape.borrow();
+      let size = shape.extent.to_device(shape.scale);
+      [size.width.max(1) as u32, size.height.max(1) as u32]
+    };
     let Some(client) = self.client.upgrade() else {
-      return Drawable::Hidden;
+      return Drawable::Hidden(size());
     };
     let pace = &self.pace;
     if !pace.shown.get() {
-      return Drawable::Hidden;
+      return Drawable::Hidden(size());
     }
     if !pace.configured.get() {
       return Drawable::Waiting;
@@ -444,9 +555,7 @@ impl Native for Surface {
       self.roles.surface.set_buffer_scale(scale);
     }
     self.draw_scale.set(scale);
-    let shape = self.shape.borrow();
-    let size = shape.extent.to_device(shape.scale);
-    Drawable::Ready([size.width.max(1) as u32, size.height.max(1) as u32])
+    Drawable::Ready(size())
   }
 
   fn after_draw(&self, drawn: Drawn) {
@@ -473,6 +582,9 @@ impl Native for Surface {
       }
     }
     self.drawing.set(false);
+    if self.hide_waiting.take() {
+      self.hide();
+    }
     if let Some((serial, asked)) = self.configure_waiting.take() {
       self.configure(serial, asked);
     }
@@ -482,20 +594,64 @@ impl Native for Surface {
     let client = self.client.upgrade();
     let role = &self.roles.role;
     match action {
-      Action::Title(title) => role.set_title(title),
+      Action::Title(title) => {
+        role.set_title(title.clone());
+        *self.title.borrow_mut() = title;
+      }
       Action::Minimize => role.set_minimized(),
       Action::Zoom if self.shape.borrow().maximized => role.unset_maximized(),
       Action::Zoom => role.set_maximized(),
       Action::Fullscreen if self.shape.borrow().fullscreen => role.unset_fullscreen(),
       Action::Fullscreen => role.set_fullscreen(None),
-      Action::Raise => {
+      Action::Raise | Action::Restore | Action::Show => {
+        self.hide_waiting.set(false);
         if !self.pace.shown.replace(true) {
           self.want_frames();
+          let calls = self.calls;
+          soon(move || events().changed(calls));
         }
-        if let Some(client) = client {
+        if let Some(client) = client
+          && !matches!(action, Action::Show)
+        {
           client.activate(&self.roles.surface);
         }
       }
+      // The buffer of a frame that draws now would show the window again.
+      Action::Hide if self.drawing.get() => self.hide_waiting.set(true),
+      Action::Hide => {
+        if self.pace.shown.get() {
+          self.hide();
+        }
+      }
+      Action::Limits(min, max) => {
+        let (.., resizable) = self.limits.get();
+        self.limits.set((min, max, resizable));
+        self.limit();
+      }
+      Action::Resizable(on) => {
+        let (min, max, _) = self.limits.get();
+        self.limits.set((min, max, on));
+        self.limit();
+      }
+      // A client can't place a Wayland window.
+      Action::Place(frame) => self.set_size(Some(frame.size), None),
+      Action::IgnoreMouse(on) => {
+        if let Some(client) = client {
+          // An empty input region lets the pointer through. It applies with the next frame.
+          let region = on.then(|| client.globals.compositor.create_region(&client.qh, ()));
+          self.roles.surface.set_input_region(region.as_ref());
+          region.iter().for_each(wl_region::WlRegion::destroy);
+          let calls = self.calls;
+          soon(move || events().appearance_changed(calls));
+        }
+      }
+      // Wayland has no protocol for these.
+      Action::Center
+      | Action::Above(_)
+      | Action::Sticky(_)
+      | Action::Opacity(_)
+      | Action::Focusable(_)
+      | Action::Aspect(_) => {}
       Action::Resize(extent) => self.set_size(Some(extent), None),
       Action::Move => {
         if let Some(client) = client
@@ -505,11 +661,31 @@ impl Native for Surface {
           role._move(&live.seat, *serial);
         }
       }
-      // A Wayland toplevel gets no parent here.
-      Action::Parent(_) => {}
+      Action::Parent(parent, _) => {
+        let parent = parent.zip(client).and_then(|(parent, client)| {
+          let live = client.live.borrow();
+          let mut windows = live.windows.values().filter_map(Weak::upgrade);
+          windows.find(|window| window.roles.surface.id().as_ptr() as usize == parent)
+        });
+        role.set_parent(parent.as_ref().map(|parent| &parent.roles.role));
+      }
+      Action::Cursor(cursor) => {
+        if self.cursor.replace(cursor) != cursor
+          && let Some(client) = client
+        {
+          client.show_cursor();
+        }
+      }
       Action::CancelComposition => {
         if let Some(client) = client {
           client.cancel_composition();
+        }
+      }
+      Action::TextInput(kind) => {
+        if self.typing.replace(kind) != kind
+          && let Some(client) = client
+        {
+          client.enable_ime();
         }
       }
     }
@@ -517,6 +693,11 @@ impl Native for Surface {
 
   fn handle(&self) -> RawWindowHandle {
     handle(&self.roles.surface)
+  }
+
+  fn parent_handle(&self) -> Option<String> {
+    let exported = self.exported.borrow();
+    Some(format!("wayland:{}", exported.as_ref()?))
   }
 }
 
@@ -648,6 +829,19 @@ impl Client {
     {
       let calls = window.calls;
       soon(move || events().appearance_changed(calls));
+    }
+  }
+
+  fn on_exported(
+    &self,
+    _: &zxdg_exported_v2::ZxdgExportedV2,
+    message: zxdg_exported_v2::Event,
+    surface: &ObjectId,
+  ) {
+    if let zxdg_exported_v2::Event::Handle { handle } = message
+      && let Some(window) = self.window_of(surface)
+    {
+      window.exported.replace(Some(handle));
     }
   }
 

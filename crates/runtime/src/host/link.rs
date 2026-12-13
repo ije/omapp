@@ -253,6 +253,14 @@ impl Link {
     }
   }
 
+  // A native command of window `id` waits for main.
+  pub(crate) fn native_pending(&self, id: u64) -> bool {
+    let main = self.0.main.lock().unwrap_or_else(PoisonError::into_inner);
+    main
+      .iter()
+      .any(|message| matches!(message, ToMain::Native(command) if command["args"][1] == id))
+  }
+
   pub(crate) fn main_pending(&self) -> bool {
     !self
       .0

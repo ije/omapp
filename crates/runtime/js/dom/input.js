@@ -206,6 +206,8 @@ const hover = (target, data, between, pointerOnly = false) => {
     if (kind === 'pointer') between?.();
   }
 };
+const primary = navigator.platform.includes('Linux');
+let primaryText = '';
 let press = null,
   last = null,
   sliding = null,
@@ -361,6 +363,7 @@ const nativeEvent = (name, ids, data) => {
     if (windowFocused === focused) return true;
     windowFocused = focused;
     if (!focused) finishComposition();
+    else syncTyping(true);
     if (target)
       call(
         'dom.focus',
@@ -1280,7 +1283,23 @@ const nativeEvent = (name, ids, data) => {
           node => /^(a|area)$/.test(node.localName) && node.hasAttribute('href')
         );
         if (link) openWindow(link.href, '', '', 'background-tab');
+        // On Linux a middle click pastes the primary selection at the caret of the pressed field.
+        else if (primary && internal.__omappEditing()) {
+          const text = call('dom.primary', null);
+          if (text) internal.__omappInput(text, undefined, undefined, false, null, 'insertFromPaste');
+        }
       }
+    }
+    // On Linux the selected text is the primary selection. A password stays out of it.
+    if (primary && button === 0) {
+      const state = internal.__omappEditing(),
+        field = state && !active?.isContentEditable,
+        text = field
+          ? active.type === 'password'
+            ? ''
+            : state.text.slice(Math.min(state.start, state.end), Math.max(state.start, state.end))
+          : String(getSelection());
+      if (text && text !== primaryText) call('dom.primary', (primaryText = text));
     }
   }
   if (ended) {

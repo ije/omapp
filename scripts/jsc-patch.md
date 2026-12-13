@@ -155,3 +155,11 @@ A page global object must have the named properties of the window on its prototy
 | File | Place | Reason |
 |---|---|---|
 | `API/JSContextRef.cpp`, `API/JSContextRefPrivate.h` | `JSGlobalContextSetGlobalPrototype` | Set the prototype of the global object before a script keeps `globalThis`. The function also makes a new `globalThis` proxy. |
+
+## 17-scavenger-sleep
+
+Off macOS, the libpas scavenger stops the allocators of an idle thread only if the cache of that thread has a thread handle of WTF. The cache takes the handle when it is made. The JavaScript thread of omapp is a Rust thread: its cache is made by its first allocation, before WTF knows the thread, so the handle stays empty. Then the scavenger never ends its work and wakes 10 times a second for as long as the app runs.
+
+| File | Place | Reason |
+|---|---|---|
+| `../bmalloc/libpas/src/libpas/pas_thread_local_cache.c` | `pas_thread_local_cache_stop_local_allocators_if_necessary` | The thread that owns the cache takes its handle here when it has none. After that the scavenger can stop the allocators, sleep and end its thread, so an idle app has no wakeups. |

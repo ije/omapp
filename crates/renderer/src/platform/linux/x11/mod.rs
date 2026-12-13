@@ -2,13 +2,13 @@ mod clipboard;
 mod window;
 
 use super::input::{self, Clicks, Composer, Ime, NOTCH_LINES};
-use super::{Display, Opened, Read};
+use super::{Display, Opened, Read, Screen};
 use crate::{Button, Cursor, Event, Modifiers, Pixels, Point, Rect, WindowOptions};
 use crate::{platform::Callbacks, point, px, size};
 use anyhow::{Context as _, Result, ensure};
 use rustc_hash::FxHashMap;
 use std::os::fd::{AsRawFd as _, RawFd};
-use std::{cell::RefCell, rc::Rc, rc::Weak, time::Duration};
+use std::{cell::Cell, cell::RefCell, rc::Rc, rc::Weak, time::Duration};
 use window::Toplevel;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -26,12 +26,24 @@ x11rb::atom_manager! {
         DeleteWindow: b"WM_DELETE_WINDOW",
         ChangeState: b"WM_CHANGE_STATE",
         Pid: b"_NET_WM_PID",
+        StartupBegin: b"_NET_STARTUP_INFO_BEGIN",
+        StartupInfo: b"_NET_STARTUP_INFO",
         Name: b"_NET_WM_NAME",
         State: b"_NET_WM_STATE",
         Tall: b"_NET_WM_STATE_MAXIMIZED_VERT",
         Wide: b"_NET_WM_STATE_MAXIMIZED_HORZ",
         Fullscreen: b"_NET_WM_STATE_FULLSCREEN",
         Hidden: b"_NET_WM_STATE_HIDDEN",
+        Above: b"_NET_WM_STATE_ABOVE",
+        Sticky: b"_NET_WM_STATE_STICKY",
+        Modal: b"_NET_WM_STATE_MODAL",
+        Desktop: b"_NET_WM_DESKTOP",
+        CurrentDesktop: b"_NET_CURRENT_DESKTOP",
+        WorkArea: b"_NET_WORKAREA",
+        Opacity: b"_NET_WM_WINDOW_OPACITY",
+        Icon: b"_NET_WM_ICON",
+        ThemeVariant: b"_GTK_THEME_VARIANT",
+        UserTime: b"_NET_WM_USER_TIME",
         Focused: b"_NET_WM_STATE_FOCUSED",
         ActiveWindow: b"_NET_ACTIVE_WINDOW",
         SyncRequest: b"_NET_WM_SYNC_REQUEST",
@@ -49,6 +61,9 @@ x11rb::atom_manager! {
         DndTypes: b"XdndTypeList",
         DndCopy: b"XdndActionCopy",
         UriList: b"text/uri-list",
+        PlainUtf8: b"text/plain;charset=utf-8",
+        Plain: b"text/plain",
+        Html: b"text/html",
         DropData: b"XDND_DATA",
     }
 }
@@ -194,14 +209,22 @@ struct Scroller {
 struct Drag {
   source: xproto::Window,
   files: bool,
+  // The page got the enter event.
   read: bool,
   at: Point<Pixels>,
+  // The page types that the source offers, each with its X11 target.
+  kinds: Vec<(&'static str, xproto::Atom)>,
+  // A URI list without files, which the drop gives as an item.
+  uris: Vec<u8>,
+  paths: bool,
+  // After the drop: its time, and the items read so far.
+  dropped: Option<u32>,
+  items: Vec<(String, Vec<u8>)>,
 }
 
 struct Live {
   windows: FxHashMap<xproto::Window, Weak<Toplevel>>,
   focus: Option<xproto::Window>,
-  hover: Option<xproto::Window>,
   context: xkbc::Context,
   device: i32,
   xkb: xkbc::State,
@@ -212,7 +235,6 @@ struct Live {
   composing: bool,
   // A press that went to the input method, sent with the change it makes.
   waiting_press: Option<xproto::KeyPressEvent>,
-  cursor: Cursor,
   cursors: FxHashMap<Cursor, Option<xproto::Cursor>>,
   themes: x11rb::cursor::Handle,
   scrollers: FxHashMap<xinput::DeviceId, Scroller>,
@@ -227,12 +249,22 @@ pub(super) struct Client {
   atoms: Atoms,
   screen: usize,
   root: xproto::Window,
-  scale: f32,
-  // In points with their refresh times, the primary monitor first.
-  monitors: RefCell<Vec<(Rect, Duration)>>,
+  // One scale for all monitors, which follows `Xft.dpi`.
+  scale: Cell<f32>,
+  // In points, the primary monitor first.
+  monitors: RefCell<Vec<Screen>>,
+  // The global keys: id, key code and held modifiers.
+  shortcuts: RefCell<Vec<(u32, u8, u16)>>,
+  // The `DESKTOP_STARTUP_ID` of the launcher, until the first window ends its busy state.
+  startup: RefCell<Option<String>>,
   live: RefCell<Live>,
   clipboard: clipboard::Selection,
+  // The primary selection, with its own connection, from its first use.
+  primary: std::cell::OnceCell<Option<clipboard::Selection>>,
 }
+
+// The modifiers that a shortcut names: shift, control, alt and super.
+const HELD: u16 = 1 | 4 | 8 | 64;
 
 fn fixed(value: xinput::Fp3232) -> f32 {
   (f64::from(value.integral) + f64::from(value.frac) / 4_294_967_296.) as f32
@@ -284,9 +316,33 @@ fn scrollers(
     .collect()
 }
 
-// The RandR monitors and their refresh times, primary first, or else the whole screen.
-fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Duration)> {
+// The RandR monitors, primary first, or else the whole screen.
+fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32, atoms: &Atoms) -> Vec<Screen> {
   let root = &xcb.setup().roots[screen];
+  let cards = |atom| {
+    let any = xproto::AtomEnum::CARDINAL;
+    let reply = xcb.get_property(false, root.root, atom, any, 0, 4096);
+    let reply = reply.ok()?.reply().ok()?;
+    Some(reply.value32()?.collect::<Vec<u32>>())
+  };
+  // The part of the root that panels leave free, on the current desktop.
+  let free = cards(atoms.WorkArea).and_then(|areas| {
+    let desktop = cards(atoms.CurrentDesktop)?.first().copied().unwrap_or(0);
+    let area = areas.as_chunks::<4>().0.get(desktop as usize)?;
+    let [x, y, width, height] = area.map(|side| px(side as f32 / scale));
+    Some(Rect::new(point(x, y), size(width, height)))
+  });
+  let screen_of = |id, bounds: Rect, refresh: Duration| {
+    let work_area = free.map(|free| bounds.intersect(free));
+    let work_area = work_area.filter(|area| area.size.width.0 > 0. && area.size.height.0 > 0.);
+    Screen {
+      id,
+      bounds,
+      work_area: work_area.unwrap_or(bounds),
+      scale,
+      refresh: 1. / refresh.as_secs_f32(),
+    }
+  };
   let reply = xcb
     .randr_get_monitors(root.root, true)
     .ok()
@@ -311,7 +367,7 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
     (mode.dot_clock > 0 && pixels > 0)
       .then(|| Duration::from_nanos(pixels * 1_000_000_000 / u64::from(mode.dot_clock)))
   };
-  let mut found: Vec<(Rect, Duration)> = monitors
+  let mut found: Vec<Screen> = monitors
     .iter()
     .map(|monitor| {
       let [x, y] = [monitor.x, monitor.y].map(f32::from);
@@ -323,7 +379,8 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
         .iter()
         .filter_map(|&output| refresh(output))
         .min();
-      (
+      screen_of(
+        monitor.name,
         bounds.map(|side| side / scale),
         fastest.unwrap_or(DEFAULT_REFRESH),
       )
@@ -332,10 +389,8 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32) -> Vec<(Rect, Dur
   if found.is_empty() {
     let [width, height] =
       [root.width_in_pixels, root.height_in_pixels].map(|side| px(f32::from(side) / scale));
-    found.push((
-      Rect::new(point(px(0.), px(0.)), size(width, height)),
-      DEFAULT_REFRESH,
-    ));
+    let whole = Rect::new(point(px(0.), px(0.)), size(width, height));
+    found.push(screen_of(1, whole, DEFAULT_REFRESH));
   }
   found
 }
@@ -429,7 +484,11 @@ impl Client {
     let database = x11rb::resource_manager::new_from_default(&xcb)?;
     let themes = x11rb::cursor::Handle::new(&xcb, screen, &database)?.reply()?;
     let scale = scale_of(&xcb, root);
-    let monitors = RefCell::new(monitors_of(&xcb, screen, scale));
+    let monitors = RefCell::new(monitors_of(&xcb, screen, scale, &atoms));
+    // The work area changes with the panels and the desktop.
+    let watch =
+      xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::PROPERTY_CHANGE);
+    let _ = xcb.change_window_attributes(root, &watch);
     let changes = randr::NotifyMask::SCREEN_CHANGE
       | randr::NotifyMask::CRTC_CHANGE
       | randr::NotifyMask::OUTPUT_CHANGE;
@@ -437,14 +496,13 @@ impl Client {
     let _ = xcb.randr_select_input(root, changes);
     let found = scrollers(&xcb, &FxHashMap::default());
     let xcb = Rc::new(xcb);
-    let clipboard = clipboard::Selection::open()?;
+    let clipboard = clipboard::Selection::open(false)?;
     let ime = X11rbClient::init(xcb.clone(), screen, None)
       .ok()
       .map(|client| (client, ImeLink::default()));
     let live = Live {
       windows: FxHashMap::default(),
       focus: None,
-      hover: None,
       composer: Composer::new(&context),
       context,
       device,
@@ -454,7 +512,6 @@ impl Client {
       ime,
       composing: false,
       waiting_press: None,
-      cursor: Cursor::Default,
       cursors: FxHashMap::default(),
       themes,
       scrollers: found,
@@ -465,28 +522,41 @@ impl Client {
     xcb.flush()?;
     Ok(Rc::new(Self {
       clipboard,
+      primary: std::cell::OnceCell::new(),
       live: RefCell::new(live),
       xcb,
       atoms,
       screen,
       root,
-      scale,
+      scale: Cell::new(scale),
       monitors,
+      shortcuts: RefCell::default(),
+      startup: RefCell::new(
+        std::env::var("DESKTOP_STARTUP_ID")
+          .ok()
+          .filter(|id| !id.is_empty()),
+      ),
     }))
   }
 
-  // The monitor with most of the window, or else the primary one, and its refresh time.
-  fn monitor(&self, window: Rect) -> (Rect, Duration) {
+  fn read_monitors(&self) {
+    *self.monitors.borrow_mut() =
+      monitors_of(&self.xcb, self.screen, self.scale.get(), &self.atoms);
+    super::screen::changed();
+  }
+
+  // The monitor with most of the window, or else the primary one.
+  fn monitor(&self, window: Rect) -> Option<Screen> {
     let monitors = self.monitors.borrow();
-    let area = |(monitor, _): &(Rect, Duration)| {
-      let shared = monitor.intersect(window).size;
+    let area = |monitor: &Screen| {
+      let shared = monitor.bounds.intersect(window).size;
       shared.width.0 * shared.height.0
     };
     let best = monitors.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
     let best = best
       .filter(|monitor| area(monitor) > 0.)
       .or(monitors.first());
-    best.copied().unwrap_or((Rect::default(), DEFAULT_REFRESH))
+    best.copied()
   }
 
   fn window(&self, id: xproto::Window) -> Option<Rc<Toplevel>> {
@@ -494,7 +564,7 @@ impl Client {
   }
 
   fn at(&self, x: xinput::Fp1616, y: xinput::Fp1616) -> Point<Pixels> {
-    let unit = 65536. * self.scale;
+    let unit = 65536. * self.scale.get();
     point(px(x as f32 / unit), px(y as f32 / unit))
   }
 
@@ -567,6 +637,28 @@ impl Client {
   }
 
   fn route(&self, event: XEvent) {
+    // A key that is grabbed on the root is a global shortcut, which no input method sees.
+    if let XEvent::KeyPress(key) | XEvent::KeyRelease(key) = &event
+      && key.event == self.root
+    {
+      let held = u16::from(key.state) & HELD;
+      let shortcuts = self.shortcuts.borrow();
+      let found = shortcuts.iter().find(|(_, code, mods)| {
+        matches!(event, XEvent::KeyPress(_)) && *code == key.detail && *mods == held
+      });
+      if let Some((id, ..)) = found {
+        super::shortcut::pressed(*id);
+      }
+      return;
+    }
+    if let XEvent::KeyPress(key) | XEvent::KeyRelease(key) = &event
+      && self
+        .window(key.event)
+        .is_some_and(|window| window.typing.get() == 0)
+    {
+      self.handle(event);
+      return;
+    }
     let Some((mut im, mut link)) = self.live.borrow_mut().ime.take() else {
       self.handle(event);
       return;
@@ -752,32 +844,42 @@ impl Client {
         self.window(change.window)?.read_wm_state();
       }
       XEvent::ClientMessage(message) => self.message(message)?,
-      XEvent::SelectionNotify(answer) if answer.property == self.atoms.DropData => {
+      XEvent::SelectionNotify(answer) if answer.selection == self.atoms.DndSelection => {
         let window = self.window(answer.requestor)?;
-        let any = xproto::AtomEnum::ANY;
         let asked = self.xcb.get_property(
-          false,
+          true,
           answer.requestor,
           self.atoms.DropData,
-          any,
+          xproto::AtomEnum::ANY,
           0,
           1 << 20,
         );
-        let data = asked.ok()?.reply().ok()?;
-        let paths = input::uri_paths(std::str::from_utf8(&data.value).ok()?);
-        let at = {
-          let mut live = self.live.borrow_mut();
-          live.drag.read = true;
-          live.drag.at
-        };
-        super::send(
-          window.calls,
-          Event::FileEnter {
-            at,
-            paths,
-            types: Vec::new(),
-          },
-        );
+        // A source that refused the target gives no property.
+        let data = asked.ok()?.reply().ok()?.value;
+        let data = (answer.property != 0).then_some(data);
+        let mut live = self.live.borrow_mut();
+        let drag = &mut live.drag;
+        if drag.dropped.is_some() {
+          let next = drag.items.len() - usize::from(!drag.uris.is_empty());
+          let (kind, _) = *drag.kinds.get(next)?;
+          let data = data.map(input::utf8).unwrap_or_default();
+          drag.items.push((kind.to_owned(), data));
+          drop(live);
+          self.read_drop(answer.requestor, window.calls);
+          return Some(());
+        }
+        let paths = input::uri_paths(std::str::from_utf8(data.as_deref()?).ok()?);
+        (drag.read, drag.paths) = (true, !paths.is_empty());
+        // As in Chrome, a drag of files shows only the files.
+        let mut types = Vec::new();
+        if paths.is_empty() {
+          drag.uris = data.filter(|uris| !uris.is_empty())?;
+          types.push("text/uri-list".to_owned());
+          types.extend(drag.kinds.iter().map(|(kind, _)| (*kind).to_owned()));
+        }
+        let at = drag.at;
+        drop(live);
+        super::send(window.calls, Event::FileEnter { at, paths, types });
       }
       XEvent::FocusIn(focus) => {
         let window = self.window(focus.event)?;
@@ -885,6 +987,14 @@ impl Client {
           6 => point(NOTCH_LINES, 0.),
           7 => point(-NOTCH_LINES, 0.),
           detail => {
+            if detail == 1
+              && let Some((across, down)) = window.edge(at, false)
+            {
+              // The directions go around the window from the top left corner.
+              let direction = [[0, 1, 2], [7, 8, 3], [6, 5, 4]];
+              window.move_resize(direction[(down + 1) as usize][(across + 1) as usize]);
+              return Some(());
+            }
             let button = button(detail)?;
             let clicks = self.live.borrow_mut().clicks.press(button, at);
             super::send(
@@ -946,6 +1056,7 @@ impl Client {
           let held = pressed
             .into_iter()
             .find_map(|(bit, button)| (buttons & bit != 0).then_some(button));
+          window.edge(at, held.is_some());
           super::send(
             window.calls,
             Event::PointerMove {
@@ -960,18 +1071,41 @@ impl Client {
           super::send(window.calls, wheel_event(at, scroll, modifiers));
         }
       }
-      XEvent::XinputEnter(enter) if enter.mode == xinput::NotifyMode::NORMAL => {
-        self.live.borrow_mut().hover = Some(enter.event);
-        self.show_cursor();
-      }
       XEvent::XinputLeave(leave) if leave.mode == xinput::NotifyMode::NORMAL => {
         self.forget_scrolls();
-        self.live.borrow_mut().hover = None;
         let at = self.at(leave.event_x, leave.event_y);
         super::send(self.window(leave.event)?.calls, Event::PointerLeave { at });
       }
-      XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => {
-        *self.monitors.borrow_mut() = monitors_of(&self.xcb, self.screen, self.scale);
+      XEvent::RandrScreenChangeNotify(_) | XEvent::RandrNotify(_) => self.read_monitors(),
+      // The desktop writes a new `Xft.dpi` here when the user changes the scale.
+      XEvent::PropertyNotify(change)
+        if change.window == self.root
+          && change.atom == u32::from(xproto::AtomEnum::RESOURCE_MANAGER) =>
+      {
+        let scale = scale_of(&self.xcb, self.root);
+        let old = self.scale.replace(scale);
+        if scale != old {
+          self.read_monitors();
+          let windows = self
+            .live
+            .borrow()
+            .windows
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+          for window in windows.iter().filter_map(Weak::upgrade) {
+            // A window keeps its pixels, so its size in points changes.
+            let pixels = window.bounds().to_device(old);
+            let (at, extent) = (pixels.origin, pixels.size);
+            window.configure(at.x, at.y, extent.width, extent.height);
+          }
+        }
+      }
+      XEvent::PropertyNotify(change)
+        if change.window == self.root
+          && [self.atoms.WorkArea, self.atoms.CurrentDesktop].contains(&change.atom) =>
+      {
+        self.read_monitors()
       }
       XEvent::XinputHierarchy(_) => {
         let old = std::mem::take(&mut self.live.borrow_mut().scrollers);
@@ -1014,28 +1148,33 @@ impl Client {
       });
     } else if kind == atoms.DndEnter {
       // More than three types are in a property of the source.
-      let files = match flags & 1 {
+      let offered: Vec<xproto::Atom> = match flags & 1 {
         1 => {
           let any = xproto::AtomEnum::ANY;
           let asked = self
             .xcb
             .get_property(false, first, atoms.DndTypes, any, 0, 1024);
           let list = asked.ok().and_then(|cookie| cookie.reply().ok());
-          let has = |list: xproto::GetPropertyReply| {
-            list
-              .value32()?
-              .any(|kind| kind == atoms.UriList)
-              .then_some(())
-          };
-          list.and_then(has).is_some()
+          list
+            .as_ref()
+            .and_then(|list| Some(list.value32()?.collect()))
+            .unwrap_or_default()
         }
-        _ => [third, fourth, fifth].contains(&atoms.UriList),
+        _ => vec![third, fourth, fifth],
       };
+      let target = |targets: &[xproto::Atom]| {
+        (targets.iter().copied()).find(|target| offered.contains(target))
+      };
+      let plain = target(&[atoms.PlainUtf8, atoms.UTF8_STRING, atoms.Plain]);
+      let kinds = [("text/plain", plain), ("text/html", target(&[atoms.Html]))];
       let mut live = self.live.borrow_mut();
       (live.drag, live.dropper) = (
         Drag {
           source: first,
-          files,
+          files: offered.contains(&atoms.UriList),
+          kinds: (kinds.into_iter())
+            .filter_map(|(kind, target)| Some((kind, target?)))
+            .collect(),
           ..Drag::default()
         },
         first,
@@ -1049,48 +1188,91 @@ impl Client {
         .ok();
       let place = place.and_then(|cookie| cookie.reply().ok());
       let mut live = self.live.borrow_mut();
+      let drag = &mut live.drag;
       if let Some(place) = place {
-        live.drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale;
+        drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale.get();
       }
-      if live.drag.files && !live.drag.read {
+      let (source, at) = (drag.source, drag.at);
+      let takes = drag.files || !drag.kinds.is_empty();
+      let mut enter = None;
+      if drag.files && !drag.read {
         let (into, list) = (atoms.DropData, atoms.UriList);
         let _ = self
           .xcb
           .convert_selection(message.window, atoms.DndSelection, list, into, fourth);
+      } else if takes && !drag.read {
+        drag.read = true;
+        enter = Some(
+          drag
+            .kinds
+            .iter()
+            .map(|(kind, _)| (*kind).to_owned())
+            .collect(),
+        );
       }
-      let (source, files, at) = (live.drag.source, live.drag.files, live.drag.at);
       drop(live);
-      let action = if files { atoms.DndCopy } else { 0 };
+      let action = if takes { atoms.DndCopy } else { 0 };
       self.tell(
         source,
         atoms.DndStatus,
-        [message.window, u32::from(files), 0, 0, action],
+        [message.window, u32::from(takes), 0, 0, action],
       );
+      if let Some(types) = enter {
+        let paths = Vec::new();
+        super::send(window.calls, Event::FileEnter { at, paths, types });
+      }
       super::send(window.calls, Event::FileOver { at });
     } else if kind == atoms.DndLeave {
       let at = std::mem::take(&mut self.live.borrow_mut().drag).at;
       super::send(window.calls, Event::FileOver { at });
       super::send(window.calls, Event::FileLeave);
     } else if kind == atoms.DndDrop {
-      let drag = std::mem::take(&mut self.live.borrow_mut().drag);
-      self.tell(
-        drag.source,
-        atoms.DndFinished,
-        [message.window, u32::from(drag.read), atoms.DndCopy, 0, 0],
-      );
-      super::send(
-        window.calls,
-        if drag.read {
-          Event::FileDrop {
-            at: drag.at,
-            items: Vec::new(),
-          }
-        } else {
-          Event::FileLeave
-        },
-      );
+      let mut live = self.live.borrow_mut();
+      let drag = &mut live.drag;
+      if !drag.uris.is_empty() {
+        drag
+          .items
+          .push(("text/uri-list".to_owned(), drag.uris.clone()));
+      }
+      drag.dropped = Some(third);
+      drop(live);
+      self.read_drop(message.window, window.calls);
     }
     Some(())
+  }
+
+  // Asks the source for the next type of a drop, or ends the drop when the page has all of them.
+  fn read_drop(&self, window: xproto::Window, calls: Callbacks) {
+    let atoms = &self.atoms;
+    let mut live = self.live.borrow_mut();
+    let drag = &mut live.drag;
+    let Some(time) = drag.dropped else {
+      return;
+    };
+    let next = drag.items.len() - usize::from(!drag.uris.is_empty());
+    if let Some((_, target)) = drag.kinds.get(next).filter(|_| drag.read && !drag.paths) {
+      let (selection, into) = (atoms.DndSelection, atoms.DropData);
+      let _ = self
+        .xcb
+        .convert_selection(window, selection, *target, into, time);
+      let _ = self.xcb.flush();
+      return;
+    }
+    let drag = std::mem::take(drag);
+    drop(live);
+    self.tell(
+      drag.source,
+      atoms.DndFinished,
+      [window, u32::from(drag.read), atoms.DndCopy, 0, 0],
+    );
+    let event = match drag.read {
+      true => Event::FileDrop {
+        at: drag.at,
+        items: drag.items,
+      },
+      false => Event::FileLeave,
+    };
+    super::send(calls, event);
   }
 
   fn tell(&self, target: xproto::Window, kind: xproto::Atom, data: [u32; 5]) {
@@ -1108,12 +1290,10 @@ impl Client {
     let _ = self.xcb.flush();
   }
 
-  fn show_cursor(&self) {
+  // An X11 window keeps its cursor, so the server shows it while the pointer is over the window.
+  fn show_cursor(&self, window: xproto::Window, cursor: Cursor) {
     let live = &mut *self.live.borrow_mut();
-    let Some(window) = live.hover else {
-      return;
-    };
-    let (xcb, themes, cursor) = (&*self.xcb, &live.themes, live.cursor);
+    let (xcb, themes) = (&*self.xcb, &live.themes);
     let loaded = *live.cursors.entry(cursor).or_insert_with(|| {
       if cursor == Cursor::None {
         return blank_cursor(xcb, self.root).ok();
@@ -1217,6 +1397,10 @@ impl Display for Client {
     self.xcb.as_raw_fd()
   }
 
+  fn save_clipboard(&self) {
+    self.clipboard.save();
+  }
+
   // Replies to requests can read events into the queue of xcb, which doesn't wake `poll`, so each turn drains it.
   fn prepare(&self) -> bool {
     self.drain() && self.xcb.flush().is_ok()
@@ -1228,6 +1412,24 @@ impl Display for Client {
 
   fn read_clipboard(&self) -> Read<Option<String>> {
     self.clipboard.paste()
+  }
+
+  fn read_primary(&self) -> Read<Option<String>> {
+    let primary = self
+      .primary
+      .get_or_init(|| clipboard::Selection::open(true).ok());
+    primary
+      .as_ref()
+      .map_or_else(|| Box::new(|| None) as Read<_>, clipboard::Selection::paste)
+  }
+
+  fn write_primary(&self, text: String) {
+    let primary = self
+      .primary
+      .get_or_init(|| clipboard::Selection::open(true).ok());
+    if let Some(primary) = primary {
+      primary.copy(vec![("text/plain".into(), text.into_bytes())]);
+    }
   }
 
   fn clipboard_types(&self) -> Read<Vec<String>> {
@@ -1242,15 +1444,123 @@ impl Display for Client {
     self.clipboard.copy(items);
   }
 
-  fn set_cursor(&self, cursor: Cursor) {
-    let old = std::mem::replace(&mut self.live.borrow_mut().cursor, cursor);
-    if old != cursor {
-      self.show_cursor();
-    }
+  fn screens(&self) -> Vec<Screen> {
+    self.monitors.borrow().clone()
   }
 
-  fn display_bounds(&self) -> Option<Rect> {
-    self.monitors.borrow().first().map(|(bounds, _)| *bounds)
+  fn idle(&self) -> Option<u32> {
+    use x11rb::protocol::screensaver::ConnectionExt as _;
+    let info = self
+      .xcb
+      .screensaver_query_info(self.root)
+      .ok()?
+      .reply()
+      .ok()?;
+    Some(info.ms_since_user_input)
+  }
+
+  // Mutter and other GTK based window managers read this hint.
+  fn set_theme(&self, window: u32, dark: Option<bool>) {
+    let _ = match dark {
+      Some(dark) => x11rb::wrapper::ConnectionExt::change_property8(
+        &self.xcb,
+        xproto::PropMode::REPLACE,
+        window,
+        self.atoms.ThemeVariant,
+        self.atoms.UTF8_STRING,
+        if dark { b"dark" } else { b"light" },
+      ),
+      None => self.xcb.delete_property(window, self.atoms.ThemeVariant),
+    };
+    let _ = self.xcb.flush();
+  }
+
+  fn set_icon(&self, window: u32, words: &[u32]) {
+    let _ = match words.is_empty() {
+      true => self.xcb.delete_property(window, self.atoms.Icon),
+      false => x11rb::wrapper::ConnectionExt::change_property32(
+        &self.xcb,
+        xproto::PropMode::REPLACE,
+        window,
+        self.atoms.Icon,
+        xproto::AtomEnum::CARDINAL,
+        words,
+      ),
+    };
+    let _ = self.xcb.flush();
+  }
+
+  fn grabs_keys(&self) -> bool {
+    true
+  }
+
+  fn grab_key(&self, id: u32, key: Option<(&str, [bool; 4])>) -> bool {
+    // The lock keys are part of the state, so each key is taken with and without them.
+    let locks = [0u16, 2, 16, 18];
+    let mut shortcuts = self.shortcuts.borrow_mut();
+    let release = |code: u8, mods: u16| {
+      for lock in locks {
+        let _ = self
+          .xcb
+          .ungrab_key(code, self.root, xproto::ModMask::from(mods | lock));
+      }
+      let _ = self.xcb.flush();
+    };
+    shortcuts.retain(|(known, code, mods)| {
+      if *known == id {
+        release(*code, *mods);
+      }
+      *known != id
+    });
+    let Some((name, held)) = key else {
+      return true;
+    };
+    let mut letters = name.chars();
+    let symbol = match (letters.next(), letters.next()) {
+      (Some(letter), None) => xkbc::utf32_to_keysym(letter.to_ascii_lowercase() as u32),
+      _ => xkbc::keysym_from_name(name, xkbc::KEYSYM_CASE_INSENSITIVE),
+    };
+    // The second level has keys like plus, which Electron names without shift.
+    let keymap = self.live.borrow().xkb.get_keymap();
+    let has = |code: u32, level| {
+      keymap
+        .key_get_syms_by_level(code.into(), 0, level)
+        .contains(&symbol)
+    };
+    let codes = keymap.min_keycode().raw()..=keymap.max_keycode().raw();
+    let code = [0, 1]
+      .into_iter()
+      .find_map(|level| codes.clone().find(|code| has(*code, level)))
+      .filter(|_| symbol.raw() != 0);
+    let Some(code) = code.and_then(|code| u8::try_from(code).ok()) else {
+      return false;
+    };
+    // Shift, control, alt and super, as the bits of the key state.
+    let mods = [1u16, 4, 8, 64]
+      .into_iter()
+      .zip(held)
+      .filter_map(|(mask, held)| held.then_some(mask))
+      .sum::<u16>();
+    let mode = xproto::GrabMode::ASYNC;
+    let taken = locks.map(|lock| {
+      let mods = xproto::ModMask::from(mods | lock);
+      self.xcb.grab_key(false, self.root, mods, code, mode, mode)
+    });
+    // Another app that has the key makes the request fail.
+    let free = taken
+      .into_iter()
+      .all(|request| request.is_ok_and(|request| request.check().is_ok()));
+    match free {
+      true => shortcuts.push((id, code, mods)),
+      false => release(code, mods),
+    }
+    free
+  }
+
+  fn pointer(&self) -> Option<Point<Pixels>> {
+    let at = self.xcb.query_pointer(self.root).ok()?.reply().ok()?;
+    let [x, y] = [at.root_x, at.root_y].map(|side| px(f32::from(side) / self.scale.get()));
+    Some(point(x, y))
   }
 
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened> {

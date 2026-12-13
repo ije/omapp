@@ -503,6 +503,18 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     app.getLoginItemSettings = () => __platformAvailable('app.getLoginItemSettings') ? native('app.loginItem') : { openAtLogin: false };
     app.setLoginItemSettings = settings => { if (__platformAvailable('app.setLoginItemSettings')) native('app.loginItem', !!settings?.openAtLogin); };
     Object.defineProperty(app, 'applicationMenu', { enumerable: true, get: () => Menu.getApplicationMenu(), set: menu => Menu.setApplicationMenu(menu) });
+    if (__platformPresent('app.setBadgeCount')) {
+      app.setBadgeCount = count => {
+        if (count !== undefined && (!Number.isInteger(count) || count < 0)) throw new TypeError('Expected a nonnegative badge count');
+        if (!__platformAvailable('app.setBadgeCount')) return false;
+        native('app.badge', badge = String(count === undefined ? '•' : count || ''));
+        badgeCount = count ?? 0;
+        return true;
+      };
+      app.getBadgeCount = () => badgeCount;
+      app.isEmojiPanelSupported = () => __platformAvailable('app.isEmojiPanelSupported');
+      Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
+    }
     if (!__platformAvailable('app.dock')) return;
     const setBadge = text => { native('app.badge', badge = String(text)); };
     const bundle = () => /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath ?? '')?.[1];
@@ -520,14 +532,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       isHidden: () => native('app.state').hidden,
       isActive: () => native('app.state').active,
       setActivationPolicy: policy => native('app.activationPolicy', policy),
-      setBadgeCount(count) {
-        if (count !== undefined && (!Number.isInteger(count) || count < 0)) throw new TypeError('Expected a nonnegative badge count');
-        setBadge(count === undefined ? '•' : count || '');
-        badgeCount = count ?? 0;
-        return true;
-      },
-      getBadgeCount: () => badgeCount,
-      isEmojiPanelSupported: () => true,
       showEmojiPanel: () => { native('app.emojiPanel'); },
       addRecentDocument: path => { native('app.recentDocument', String(path)); },
       clearRecentDocuments: () => { native('app.recentDocument'); },
@@ -544,7 +548,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         getMenu: () => dockMenu,
       }),
     });
-    Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
   };
   const pasteboard = { text: 'public.utf8-plain-text', html: 'public.html', rtf: 'public.rtf', image: 'public.png' };
   const formats = { 'public.utf8-plain-text': 'text/plain', 'public.html': 'text/html', 'public.rtf': 'text/rtf', 'public.png': 'image/png', 'public.tiff': 'image/png', 'public.file-url': 'text/uri-list' };
@@ -557,27 +560,31 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     native(operation, items);
   };
   const clipboard = Object.freeze({
-    readText: () => clip ? native('clipboard.readText') : '', writeText: text => write('clipboard.write', { text }),
+    // `selection` is the primary selection of Linux: the last selected text, which a middle click pastes.
+    readText: type => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary') : clip ? native('clipboard.readText') : '',
+    writeText: (text, type) => type === 'selection' && __platformAvailable('clipboard.selection') ? native('clipboard.primary', String(text)) : write('clipboard.write', { text }),
     readHTML: () => clip ? native('clipboard.readHTML') : '', writeHTML: html => write('clipboard.write', { html }),
     readRTF: () => read('clipboard.read', 'public.rtf').toString(), writeRTF: rtf => write('clipboard.write', { rtf }),
     readImage() { const png = read('clipboard.read', 'public.png'); return nativeImage.createFromBuffer(png.length ? png : read('clipboard.read', 'public.tiff')); },
     writeImage: image => write('clipboard.write', { image }),
     readBuffer: format => read('clipboard.read', String(format)),
     writeBuffer: (format, buffer) => { if (clip) native('clipboard.write', { [format]: Buffer.from(buffer).toString('base64') }); },
-    availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type]).filter(Boolean))] : [],
+    // Linux lists every MIME type, as Electron does there.
+    availableFormats: () => clip ? [...new Set(native('clipboard.formats').map(type => formats[type] ?? (process.platform === 'linux' && type.includes('/') && type)).filter(Boolean))] : [],
     has: format => clip && (native('clipboard.formats').includes(format) || clipboard.availableFormats().includes(format)),
     clear: () => { if (clip) native('clipboard.clear'); }, write: data => write('clipboard.write', data),
     read: format => read('clipboard.read', String(format)).toString(),
   });
   const shell = Object.freeze({
-    async openExternal(url) { if (__platformAvailable('shell.openExternal') && !native('shell.openExternal', String(url))) throw new Error('Could not open URL'); },
-    async openPath(path) { return native('shell.openPath', String(path)) ? '' : 'Could not open path'; },
+    async openExternal(url) { if (__platformAvailable('shell.openExternal') && !(process.platform === 'linux' ? await later('shell.openExternal', { url: String(url) }) : native('shell.openExternal', String(url)))) throw new Error('Could not open URL'); },
+    async openPath(path) { return (process.platform === 'linux' ? await later('shell.openPath', { path: String(path) }) : native('shell.openPath', String(path))) ? '' : 'Could not open path'; },
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
     async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },
     beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
   });
   if (preload) return { clipboard, shell };
-  const options = args => args.length > 1 ? args[1] : args[0] ?? {};
+  // Linux gives the window to the portal, which keeps the dialog above it.
+  const options = args => args.length > 1 ? process.platform === 'linux' && args[0]?.id ? { ...args[1], window: args[0].id } : args[1] : args[0] ?? {};
   const replies = new Map();
   let nextReply = 0;
   const later = (op, value) => new Promise(resolve => {
@@ -616,7 +623,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
   });
   const safeStorage = Object.freeze({
-    isEncryptionAvailable: () => native('safeStorage.available'),
+    isEncryptionAvailable: () => __platformAvailable('safeStorage.isEncryptionAvailable') && native('safeStorage.available'),
     isAsyncEncryptionAvailable: async () => safeStorage.isEncryptionAvailable(),
     encryptStringAsync: async value => safeStorage.encryptString(value),
     decryptStringAsync: async bytes => ({ shouldReEncrypt: false, result: safeStorage.decryptString(bytes) }),
@@ -736,8 +743,25 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     insert(position, item) { if (!(item instanceof MenuItem)) throw new TypeError('Expected a MenuItem'); item.menu = this; this.items.splice(position, 0, item); }
     getMenuItemById(id) { for (const item of this.items) { const found = item.id === id ? item : item.submenu?.getMenuItemById(id); if (found) return found; } return null; }
     popup(options = {}) {
-      if (!__platformAvailable('Menu.popup')) return;
+      if (__platformSilent('Menu.popup')) return;
       const items = new Map(), template = serialize(this, items), request = ++nextNativeID;
+      // Without a system menu, the window draws one list. A submenu shows as a title with its items below it.
+      if (!__platformAvailable('Menu.popup')) {
+        const win = options.window ?? focused(), rows = [];
+        if (!win || win.isDestroyed()) return;
+        const add = (list, indent) => list.forEach(item => {
+          if (!item.visible) return;
+          if (item.type === 'separator') return rows.push(null);
+          const mark = item.type === 'checkbox' || item.type === 'radio' ? item.checked ? '✓ ' : '    ' : '';
+          rows.push([indent + mark + item.label, item.enabled && !item.submenu, item.click, String(item.accelerator ?? '').replace(/\b(CommandOrControl|CmdOrCtrl|Control)\b/gi, 'Ctrl')]);
+          if (item.submenu) add(item.submenu, indent + '    ');
+        });
+        add(template, '');
+        this.emit('menu-will-show', eventOf());
+        popups.set(request, { menu: this, items, callback: options.callback, win });
+        call('window', 'menu', win.id, { items: rows, request, dark: !!nativeTheme.shouldUseDarkColors, ...(options.x === undefined ? {} : { x: Number(options.x), y: Number(options.y) }) });
+        return;
+      }
       this.emit('menu-will-show', eventOf());
       native('menu.popup', { template, request, ...Object.fromEntries(['x', 'y', 'positioningItem', 'minWidth'].flatMap(key => options[key] === undefined ? [] : [[key, options[key]]])) });
       popups.set(request, { menu: this, items, callback: options.callback });
@@ -763,6 +787,17 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     return (keyNames[key] ?? key) === String(input.code).toLowerCase() && Object.keys(held).every(name => held[name] === !!input[name]);
   };
   const menuKeys = menu => menu?.items.some(item => item.enabled && (item.submenu ? menuKeys(item.submenu) : item.accelerator && item.registerAccelerator !== false)) ?? false;
+  // Runs a menu item where the system has no menu to run it: its role, or else its click.
+  const activate = (item, window, event) => {
+    const role = item.role?.toLowerCase(), contents = window?.webContents;
+    if (editRoles[role]) contents?.[editRoles[role]]();
+    else if (role === 'toggledevtools') contents?.toggleDevTools();
+    else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
+    else if (role === 'minimize') window?.minimize();
+    else if (role === 'close') window?.close();
+    else if (role === 'quit') nativeApp?.quit();
+    else item.click(event, window, contents);
+  };
   const accelerate = (input, window) => {
     if (__platformAvailable('Menu.setApplicationMenu') || input.type !== 'keyDown' || !applicationMenu) return false;
     const find = menu => {
@@ -772,28 +807,24 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         if (found) return found;
       }
     };
-    const item = find(applicationMenu), role = item?.role?.toLowerCase(), contents = window?.webContents;
+    const item = find(applicationMenu);
     if (!item) return false;
-    if (editRoles[role]) contents?.[editRoles[role]]();
-    else if (role === 'toggledevtools') contents?.toggleDevTools();
-    else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
-    else if (role === 'minimize') window?.minimize();
-    else if (role === 'close') window?.close();
-    else if (role === 'quit') nativeApp?.quit();
-    else item.click({ shiftKey: !!input.shift, ctrlKey: !!input.control, altKey: !!input.alt, metaKey: !!input.meta, triggeredByAccelerator: true }, window, contents);
+    activate(item, window, { shiftKey: !!input.shift, ctrlKey: !!input.control, altKey: !!input.alt, metaKey: !!input.meta, triggeredByAccelerator: true });
     return true;
   };
   class Tray extends EventEmitter {
     #id;
     #call(op, options = {}) {
       if (this.isDestroyed()) throw Error('Tray is destroyed');
+      // Without a tray host the instance lives but shows nothing.
+      if (__platformSilent('Tray.constructor')) return;
       return native('tray.' + op, { id: this.#id, ...options });
     }
     constructor(image, guid) {
       super();
       if (!nativeApp?.isReady()) throw Error('Call app.whenReady() before creating a tray');
       this.#id = ++nextNativeID;
-      native('tray.create', { id: this.#id, image: icon(image), guid });
+      if (!__platformSilent('Tray.constructor')) native('tray.create', { id: this.#id, image: icon(image), guid });
       trays.set(this.#id, { tray: this, menus: new Map() });
     }
     destroy() {
@@ -889,10 +920,12 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     removeUserDefault: key => native('prefs.removeDefault', String(key)),
     registerDefaults: values => native('prefs.registerDefaults', values),
     isSwipeTrackingFromScrollEventsEnabled: () => native('prefs.swipe'),
-    getAnimationSettings: () => native('prefs.animation'),
+    getAnimationSettings: () => __platformAvailable('systemPreferences.getAnimationSettings') ? native('prefs.animation') : { shouldRenderRichAnimation: true, scrollAnimationsEnabledBySystem: true, prefersReducedMotion: false },
     canPromptTouchID: () => native('prefs.touchID'),
     promptTouchID: async reason => { const value = await later('prefs.promptTouchID', { reason: String(reason) }); if (value !== true) throw new Error(value); },
   });
+  // The accent color changes come with the theme events.
+  if (__platformAvailable('systemPreferences.getAccentColor')) for (const method of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener']) systemPreferences[method] = function (...args) { if (args[0] === 'accent-color-changed') { theme(); observeTheme = true; } return EventEmitter.prototype[method].apply(this, args); };
   Object.defineProperty(systemPreferences, 'effectiveAppearance', { enumerable: true, get: () => native(__platformOperation('systemPreferences.effectiveAppearance')) });
   const notices = new Map();
   for (const [kind, center, subscribe, post] of [['', 'distributed', __platformOperation('systemPreferences.subscribeNotification'), __platformOperation('systemPreferences.postNotification')], ['Local', 'local', __platformOperation('systemPreferences.subscribeLocalNotification'), __platformOperation('systemPreferences.postLocalNotification')], ['Workspace', 'workspace', __platformOperation('systemPreferences.subscribeWorkspaceNotification'), __platformOperation('systemPreferences.postWorkspaceNotification')]]) Object.assign(systemPreferences, {
@@ -921,7 +954,9 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   let displays = null;
   const screen = new EventEmitter();
   const distance = (display, x, y) => { const { x: left, y: top, width, height } = display.bounds; return Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height)); };
-  const all = () => __platformAvailable('screen.getAllDisplays') ? native('screen.displays') : [{ id: 1, label: '', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, rotation: 0, internal: false, monochrome: false, touchSupport: 'unknown', accelerometerSupport: 'unknown', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, detected: true }];
+  // Also the answer when the system tells no display.
+  const one = [{ id: 1, label: '', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, workAreaSize: { width: 1920, height: 1080 }, scaleFactor: 1, rotation: 0, internal: false, monochrome: false, touchSupport: 'unknown', accelerometerSupport: 'unknown', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, detected: true }];
+  const all = () => { const found = __platformAvailable('screen.getAllDisplays') ? native('screen.displays') : one; return found.length ? found : one; };
   const nearest = (x, y) => all().reduce((best, display) => distance(display, x, y) < distance(best, x, y) ? display : best);
   Object.assign(screen, {
     getAllDisplays: all,
@@ -969,6 +1004,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         }
       }
       else if (event.type === 'theme') nativeTheme.emit('updated');
+      else if (event.type === 'accent') systemPreferences.emit('accent-color-changed', eventOf(), event.color);
       else if (event.type === 'notice') notices.get(event.id)?.(event.name, event.userInfo, event.object);
       else if (event.type === 'power') powerMonitor.emit(event.event, event.event === 'thermal-state-change' ? { state: native('power.thermal') } : undefined);
       else if (event.type === 'screen' && displays) {
@@ -994,5 +1030,14 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       }
     });
   };
-  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
+  // The drawn menu of a window closed, with the click number of the picked item.
+  const menuClosed = ({ request, click }) => {
+    const popup = popups.get(request);
+    popups.delete(request);
+    const item = click == null ? null : popup?.items.get(click);
+    if (item) activate(item, popup.win, { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, triggeredByAccelerator: false });
+    popup?.menu.emit('menu-will-close', eventOf());
+    popup?.callback?.();
+  };
+  return { clipboard, shell, dialog, nativeTheme, safeStorage, Notification, Menu, MenuItem, Tray, globalShortcut, powerMonitor, screen, powerSaveBlocker, systemPreferences, bindApp, poll, accelerate, menuClosed, menuKeys: () => !__platformAvailable('Menu.setApplicationMenu') && menuKeys(applicationMenu) };
 };

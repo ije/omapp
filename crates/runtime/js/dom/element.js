@@ -558,9 +558,10 @@ class Element extends Node {
         previous,
         new FocusEvent('focusout', { view: window, bubbles: true, composed: true, relatedTarget: this })
       );
-      if (active || !this.isConnected) return;
+      if (active || !this.isConnected) return syncTyping();
     }
     active = this;
+    syncTyping();
     navStart = [this];
     call(
       'dom.focus',
@@ -588,6 +589,7 @@ class Element extends Node {
     if (active !== this) return;
     finishComposition();
     active = null;
+    syncTyping();
     call('dom.focus', []);
     if (!windowFocused) return;
     commit(this);

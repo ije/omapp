@@ -35,7 +35,7 @@ pub use platform::{
   sync_main, work_waiting,
 };
 #[cfg(target_os = "linux")]
-pub use platform::{PREFER_X11, clipboard};
+pub use platform::{PREFER_X11, Screen, clipboard, screen, shortcut, window_icon, window_theme};
 pub use style::*;
 pub use taffy::CollapsibleMarginSet;
 pub use text::{

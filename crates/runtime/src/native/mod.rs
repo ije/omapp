@@ -7,9 +7,11 @@ pub(crate) mod devtools;
 mod instance;
 pub mod library;
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod malloc;
+#[cfg(target_os = "linux")]
+pub(crate) mod tray;
 #[cfg(target_os = "linux")]
 pub mod webview;
 
@@ -315,6 +317,10 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "tray.guid"
     | "tray.bounds"
     | "tray.getIgnoreDoubleClick" => {}
+    "window.icon" => ensure!(
+      arguments["window"].is_u64() && arguments["image"].is_string(),
+      "Expected a window and an image"
+    ),
     "menu.popup" => {
       validate_menu(&arguments["template"])?;
       ensure!(
@@ -344,6 +350,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     }
 
     "clipboard.readText"
+    | "clipboard.primary"
     | "clipboard.readHTML"
     | "clipboard.formats"
     | "clipboard.clear"
@@ -357,8 +364,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     ),
     // As in Electron, any scheme goes to the system, but not local files or script URLs.
     "shell.openExternal" => ensure!(
-      arguments
-        .as_str()
+      (arguments.as_str().or_else(|| arguments["url"].as_str()))
         .and_then(|url| url::Url::parse(url).ok())
         .is_some_and(|url| !matches!(
           url.scheme(),
@@ -367,9 +373,13 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       "Unsupported external URL scheme"
     ),
     "shell.beep" => {}
+    "shell.openPath" if cfg!(target_os = "linux") => ensure!(
+      arguments["path"].is_string() && arguments["async"].is_u64(),
+      "Expected a path"
+    ),
+    "shell.openPath" => ensure!(arguments.is_string(), "Expected text argument"),
     "clipboard.read"
     | "shell.trash"
-    | "shell.openPath"
     | "shell.showItemInFolder"
     | "safeStorage.encrypt"
     | "safeStorage.decrypt"

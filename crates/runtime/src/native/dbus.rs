@@ -11,6 +11,7 @@ pub(crate) enum Value {
   U32(u32),
   I32(i32),
   U64(u64),
+  I64(i64),
   F64(f64),
   Str(String),
   Path(String),
@@ -45,6 +46,7 @@ impl Value {
       Self::U32(_) => "u".into(),
       Self::I32(_) => "i".into(),
       Self::U64(_) => "t".into(),
+      Self::I64(_) => "x".into(),
       Self::F64(_) => "d".into(),
       Self::Str(_) => "s".into(),
       Self::Path(_) => "o".into(),
@@ -126,6 +128,7 @@ fn put(out: &mut Vec<u8>, value: &Value) {
     Value::U32(number) => word(out, &number.to_le_bytes()),
     Value::I32(number) => word(out, &number.to_le_bytes()),
     Value::U64(number) => word(out, &number.to_le_bytes()),
+    Value::I64(number) => word(out, &number.to_le_bytes()),
     Value::F64(number) => word(out, &number.to_le_bytes()),
     Value::Str(text) | Value::Path(text) => {
       word(out, &(text.len() as u32).to_le_bytes());
@@ -300,6 +303,11 @@ impl Reader<'_> {
 
 pub(crate) struct Message {
   pub(crate) signal: bool,
+  /// A method call of another program, which waits for `Bus::reply`.
+  pub(crate) call: bool,
+  serial: u32,
+  sender: String,
+  pub(crate) interface: String,
   reply: Option<u32>,
   error: Option<String>,
   pub(crate) path: String,
@@ -320,7 +328,19 @@ impl Bus {
       let dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
       Some(format!("unix:path={dir}/bus"))
     });
-    let address = address.context("No D-Bus session bus")?;
+    Self::open(&address.context("No D-Bus session bus")?)
+  }
+
+  pub(crate) fn system() -> Result<Self> {
+    let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS");
+    Self::open(
+      address
+        .as_deref()
+        .unwrap_or("unix:path=/run/dbus/system_bus_socket"),
+    )
+  }
+
+  fn open(address: &str) -> Result<Self> {
     let stream = address
       .split(';')
       .filter_map(|address| address.strip_prefix("unix:"))
@@ -335,7 +355,7 @@ impl Bus {
           _ => None,
         })
       })
-      .context("Cannot connect to the D-Bus session bus")?;
+      .context("Cannot connect to the D-Bus bus")?;
     stream.set_read_timeout(Some(Duration::from_secs(25)))?;
     // SAFETY: getuid has no failure.
     let uid = unsafe { libc::getuid() }.to_string();
@@ -381,32 +401,16 @@ impl Bus {
     member: &str,
     args: &[Value],
   ) -> Result<Vec<Value>> {
-    self.serial += 1;
-    let serial = self.serial;
-    let mut body = Vec::new();
-    args.iter().for_each(|arg| put(&mut body, arg));
-    let mut fields = vec![
+    let fields = vec![
       (1, Value::Path(path.into())),
       (2, Value::str(interface)),
       (3, Value::str(member)),
       (6, Value::str(to)),
     ];
-    if !args.is_empty() {
-      fields.push((8, Value::Sig(args.iter().map(Value::signature).collect())));
-    }
-    let fields = fields
-      .into_iter()
-      .map(|(code, value)| Value::Struct(vec![Value::Byte(code), Value::Variant(Box::new(value))]));
-    let mut out = vec![b'l', 1, 0, 1];
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(&serial.to_le_bytes());
-    put(&mut out, &Value::Array("(yv)".into(), fields.collect()));
-    pad(&mut out, 8);
-    out.extend_from_slice(&body);
-    self.stream.write_all(&out)?;
+    let serial = self.send(1, fields, args)?;
     loop {
       let message = self.receive()?;
-      if message.signal {
+      if message.signal || message.call {
         self.signals.push(message);
       } else if message.reply == Some(serial) {
         if let Some(error) = message.error {
@@ -422,7 +426,68 @@ impl Bus {
     }
   }
 
-  /// Waits for the next signal of a match rule that `AddMatch` added.
+  // Kinds: 1 method call, 2 reply, 3 error, 4 signal. Returns the serial.
+  fn send(&mut self, kind: u8, mut fields: Vec<(u8, Value)>, args: &[Value]) -> Result<u32> {
+    self.serial += 1;
+    let mut body = Vec::new();
+    args.iter().for_each(|arg| put(&mut body, arg));
+    if !args.is_empty() {
+      fields.push((8, Value::Sig(args.iter().map(Value::signature).collect())));
+    }
+    let fields = fields
+      .into_iter()
+      .map(|(code, value)| Value::Struct(vec![Value::Byte(code), Value::Variant(Box::new(value))]));
+    let mut out = vec![b'l', kind, 0, 1];
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&self.serial.to_le_bytes());
+    put(&mut out, &Value::Array("(yv)".into(), fields.collect()));
+    pad(&mut out, 8);
+    out.extend_from_slice(&body);
+    self.stream.write_all(&out)?;
+    Ok(self.serial)
+  }
+
+  /// Answers a method call. `None` says that the object has no such method.
+  pub(crate) fn reply(&mut self, call: &Message, answer: Option<&[Value]>) -> Result<()> {
+    let mut fields = vec![
+      (5, Value::U32(call.serial)),
+      (6, Value::str(call.sender.as_str())),
+    ];
+    if answer.is_none() {
+      fields.push((4, Value::str("org.freedesktop.DBus.Error.UnknownMethod")));
+    }
+    let kind = if answer.is_some() { 2 } else { 3 };
+    self.send(kind, fields, answer.unwrap_or_default())?;
+    Ok(())
+  }
+
+  /// Sends a signal of an own object.
+  pub(crate) fn emit(
+    &mut self,
+    path: &str,
+    interface: &str,
+    member: &str,
+    args: &[Value],
+  ) -> Result<()> {
+    let fields = vec![
+      (1, Value::Path(path.into())),
+      (2, Value::str(interface)),
+      (3, Value::str(member)),
+    ];
+    self.send(4, fields, args)?;
+    Ok(())
+  }
+
+  pub(crate) fn fd(&self) -> std::os::fd::RawFd {
+    std::os::fd::AsRawFd::as_raw_fd(&self.stream)
+  }
+
+  /// A signal that came while a call waited for its reply.
+  pub(crate) fn queued(&mut self) -> Option<Message> {
+    (!self.signals.is_empty()).then(|| self.signals.remove(0))
+  }
+
+  /// Waits for the next signal of a match rule that `AddMatch` added, or the next method call to this program.
   pub(crate) fn signal(&mut self) -> Result<Message> {
     if !self.signals.is_empty() {
       return Ok(self.signals.remove(0));
@@ -430,7 +495,7 @@ impl Bus {
     self.stream.set_read_timeout(None)?;
     loop {
       let message = self.receive()?;
-      if message.signal {
+      if message.signal || message.call {
         return Ok(message);
       }
     }
@@ -471,6 +536,10 @@ impl Bus {
     };
     let mut message = Message {
       signal: head[1] == 4,
+      call: head[1] == 1,
+      serial: word(8),
+      sender: String::new(),
+      interface: String::new(),
       reply: None,
       error: None,
       path: String::new(),
@@ -484,7 +553,9 @@ impl Bus {
       };
       match (code, value.plain()) {
         (1, Value::Path(path)) => message.path = path.clone(),
+        (2, Value::Str(interface)) => message.interface = interface.clone(),
         (3, Value::Str(member)) => message.member = member.clone(),
+        (7, Value::Str(sender)) => message.sender = sender.clone(),
         (4, Value::Str(error)) => message.error = Some(error.clone()),
         (5, Value::U32(serial)) => message.reply = Some(*serial),
         (8, Value::Sig(text)) => sig = text.clone(),

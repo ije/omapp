@@ -605,7 +605,7 @@ impl<T> Default for PageList<T> {
 }
 
 impl<T> PageList<T> {
-  #[cfg(target_os = "macos")]
+  #[cfg(any(target_os = "macos", target_os = "linux"))]
   pub(crate) fn pages(&self) -> impl Iterator<Item = &T> {
     self.pages.iter().flatten().map(|(_, page)| page)
   }

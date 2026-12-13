@@ -69,6 +69,96 @@ pub mod clipboard {
   pub fn write(items: Vec<(String, Vec<u8>)>) {
     display_call(move || with_display(|display| display.write_clipboard(items)));
   }
+  /// The primary selection: the last selected text, which a middle click pastes.
+  pub fn primary() -> Option<String> {
+    display_call(|| with_display(|display| display.read_primary()))?()
+  }
+  pub fn write_primary(text: String) {
+    display_call(move || with_display(|display| display.write_primary(text)));
+  }
+}
+
+/// A monitor, in logical pixels.
+#[derive(Clone, Copy)]
+pub struct Screen {
+  /// Stays the same while the monitor is connected.
+  pub id: u32,
+  pub bounds: Rect,
+  pub work_area: Rect,
+  pub scale: f32,
+  /// In Hz.
+  pub refresh: f32,
+}
+
+pub mod screen {
+  use super::{Screen, display_call, with_display};
+  use crate::{Pixels, Point};
+
+  /// The monitors, primary first.
+  pub fn all() -> Vec<Screen> {
+    display_call(|| with_display(|display| display.screens())).unwrap_or_default()
+  }
+  static WATCH: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+  /// `call` runs on the display thread after a monitor came, left or changed. Only the first call is kept.
+  pub fn watch(call: impl Fn() + Send + Sync + 'static) {
+    let _ = WATCH.set(Box::new(call));
+  }
+  pub(super) fn changed() {
+    if let Some(call) = WATCH.get() {
+      call();
+    }
+  }
+  /// The place of the pointer on the screen. Wayland does not tell it.
+  pub fn pointer() -> Option<Point<Pixels>> {
+    display_call(|| with_display(|display| display.pointer()))?
+  }
+  /// The milliseconds since the last input of the user. Only X11 tells it.
+  pub fn idle() -> Option<u32> {
+    display_call(|| with_display(|display| display.idle()))?
+  }
+}
+
+/// Sets `_NET_WM_ICON` of an X11 window: width, height, then ARGB pixels. No words take the icon away.
+pub fn window_icon(window: u32, words: Vec<u32>) {
+  display_call(move || with_display(|display| display.set_icon(window, &words)));
+}
+
+/// Asks the window manager for a dark or light title bar on an X11 window. `None` follows the desktop.
+pub fn window_theme(window: u32, dark: Option<bool>) {
+  display_call(move || with_display(|display| display.set_theme(window, dark)));
+}
+
+/// Keys that the app gets while another app has the focus. Only X11 has them.
+pub mod shortcut {
+  use super::{display_call, with_display};
+
+  /// Takes the key named `key`, an XKB key name or one character, with `held` (shift, control, alt, super).
+  /// False when the key is unknown or another app has it.
+  pub fn register(id: u32, key: String, held: [bool; 4]) -> bool {
+    display_call(move || with_display(|display| display.grab_key(id, Some((&key, held)))))
+      .unwrap_or(false)
+  }
+
+  pub fn unregister(id: u32) {
+    display_call(move || with_display(|display| display.grab_key(id, None)));
+  }
+
+  /// Whether the display can take keys. Wayland can't: there the portal binds shortcuts.
+  pub fn grabs() -> bool {
+    display_call(|| with_display(|display| display.grabs_keys())).unwrap_or(false)
+  }
+  static WATCH: std::sync::OnceLock<Box<dyn Fn(u32) + Send + Sync>> = std::sync::OnceLock::new();
+
+  /// `call` runs on the display thread with the id of a pressed shortcut. Only the first call is kept.
+  pub fn watch(call: impl Fn(u32) + Send + Sync + 'static) {
+    let _ = WATCH.set(Box::new(call));
+  }
+  pub(super) fn pressed(id: u32) {
+    if let Some(call) = WATCH.get() {
+      call(id);
+    }
+  }
 }
 
 fn with_display<R>(read: impl FnOnce(&Rc<dyn Display>) -> R) -> R {
@@ -88,6 +178,17 @@ pub(crate) fn on_main() -> bool {
 /// Runs `f` in the next turn of the loop, outside the event being handled.
 pub(super) fn soon(f: impl FnOnce() + 'static) {
   TURN.with(|turn| turn.soon.borrow_mut().push_back(Box::new(f)));
+}
+
+/// Runs a frame of the window on its thread, also while it is hidden. A hidden window draws no frames of its
+/// own, and its page takes a new size in a frame.
+pub(super) fn frame(calls: Callbacks) {
+  post(
+    calls.thread,
+    Box::new(move || {
+      events().frame(calls);
+    }),
+  );
 }
 
 /// Sends input to the window. Pointer moves and wheel steps merge until its page takes them or other input comes.
@@ -221,9 +322,63 @@ trait Display {
   fn read_clipboard_data(&self, kind: &str) -> Read<Option<Vec<u8>>>;
   /// Each item is a MIME type and its data. `text/plain` is also offered under the other text types.
   fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>);
-  fn set_cursor(&self, cursor: Cursor);
-  fn display_bounds(&self) -> Option<Rect>;
+  /// The text of the primary selection: the last selected text, which a middle click pastes.
+  fn read_primary(&self) -> Read<Option<String>> {
+    Box::new(|| None)
+  }
+  fn write_primary(&self, _text: String) {}
+  /// Gives the clipboard to the clipboard manager, so it lives on after the app.
+  fn save_clipboard(&self) {}
+  fn screens(&self) -> Vec<Screen>;
+  fn pointer(&self) -> Option<Point<Pixels>> {
+    None
+  }
+  /// The milliseconds since the last input of the user, where the display knows it.
+  fn idle(&self) -> Option<u32> {
+    None
+  }
+  fn set_icon(&self, _window: u32, _words: &[u32]) {}
+  fn set_theme(&self, _window: u32, _dark: Option<bool>) {}
+  fn grabs_keys(&self) -> bool {
+    false
+  }
+  /// Takes a global key for `id`, or gives it back with `None`.
+  fn grab_key(&self, _id: u32, _key: Option<(&str, [bool; 4])>) -> bool {
+    false
+  }
   fn open(self: Rc<Self>, options: &WindowOptions, calls: Callbacks) -> Result<Opened>;
+}
+
+// Stands in when no display can be reached, so that an app without windows still runs.
+struct NoDisplay(String);
+
+impl Display for NoDisplay {
+  fn fd(&self) -> RawFd {
+    -1
+  }
+  fn prepare(&self) -> bool {
+    true
+  }
+  fn finish(&self, _: bool) -> bool {
+    true
+  }
+  fn read_clipboard(&self) -> Read<Option<String>> {
+    Box::new(|| None)
+  }
+  fn clipboard_types(&self) -> Read<Vec<String>> {
+    Box::new(Vec::new)
+  }
+  fn read_clipboard_data(&self, _: &str) -> Read<Option<Vec<u8>>> {
+    Box::new(|| None)
+  }
+  fn write_clipboard(&self, _: Vec<(String, Vec<u8>)>) {}
+  fn screens(&self) -> Vec<Screen> {
+    Vec::new()
+  }
+  fn open(self: Rc<Self>, _: &WindowOptions, _: Callbacks) -> Result<Opened> {
+    eprintln!("omapp: no display: {}", self.0);
+    std::process::exit(1);
+  }
 }
 
 type Opened = (Rc<dyn Native>, Handles);
@@ -243,14 +398,32 @@ enum Action {
   Raise,
   Resize(Size<Pixels>),
   Move,
-  Parent(Option<u32>),
+  // The X11 window or the `wl_surface` pointer of the parent, and the modal flag.
+  Parent(Option<usize>, bool),
   CancelComposition,
+  TextInput(u8),
+  Show,
+  Hide,
+  Restore,
+  // The smallest and largest content size, where 0 is no limit.
+  Limits(Size<Pixels>, Size<Pixels>),
+  Resizable(bool),
+  Place(Rect),
+  Center,
+  Above(bool),
+  Sticky(bool),
+  Opacity(f32),
+  IgnoreMouse(bool),
+  Focusable(bool),
+  Aspect(f32),
+  Cursor(Cursor),
 }
 
 enum Drawable {
   Ready([u32; 2]),
   Waiting,
-  Hidden,
+  // With the size that a capture draws.
+  Hidden([u32; 2]),
 }
 
 /// `scale` is device pixels per point, `extent` the content in points.
@@ -268,6 +441,8 @@ trait Native {
 
   fn act(&self, action: Action);
   fn handle(&self) -> RawWindowHandle;
+  /// The name of the window for the portal, which puts its dialogs over it.
+  fn parent_handle(&self) -> Option<String>;
 }
 
 /// Connects to X11 before Wayland, when both are available.
@@ -312,10 +487,18 @@ impl Platform {
         };
         let prefer_x11 = PREFER_X11.load(Ordering::Relaxed);
         let display = connect(prefer_x11).or_else(|| connect(!prefer_x11));
-        let Some(display) = display else {
-          eprintln!("omapp: no display: {}", reasons.join("; "));
-          std::process::exit(1);
-        };
+        if let (Some(_), Some(reason)) = (&display, reasons.first()) {
+          eprintln!(
+            "omapp: {reason}, so the app uses {}",
+            if prefer_x11 { "Wayland" } else { "X11" }
+          );
+        }
+        let display = display.unwrap_or_else(|| {
+          if reasons.is_empty() {
+            reasons.push("no WAYLAND_DISPLAY and no DISPLAY".to_owned());
+          }
+          Rc::new(NoDisplay(reasons.join("; ")))
+        });
         DISPLAY.set(Some(display.clone()));
         let _ = ready.send(());
         let bell = BELL.get().map_or(-1, |bell| bell.as_raw_fd());
@@ -440,7 +623,11 @@ impl Platform {
   pub fn quit() {
     native_post(Box::new(|| {
       if crate::native::should_quit() {
-        display_post(Box::new(|| TURN.with(|turn| turn.done.set(true))));
+        // WARNING: the process can end right after this, so the clipboard handover runs first and is waited for.
+        display_call(|| {
+          with_display(|display| display.save_clipboard());
+          TURN.with(|turn| turn.done.set(true));
+        });
         threads::end_thread();
       }
     }));
@@ -479,7 +666,7 @@ impl Platform {
     clipboard::write(items);
   }
   pub fn primary_display_bounds(&self) -> Option<Rect> {
-    display_call(|| with_display(|display| display.display_bounds())).flatten()
+    screen::all().first().map(|screen| screen.bounds)
   }
 
   pub fn open_window(&self, options: &WindowOptions, calls: Callbacks) -> Result<Window> {
@@ -543,17 +730,9 @@ impl std::ops::Deref for Window {
 }
 
 impl Window {
-  // Warning: the cursor is one for the process, so only the active window sets it. A window that becomes active
-  // again keeps the cursor of the last window until the pointer moves to another cursor.
+  // Each window keeps its own cursor, also while it is not active.
   pub fn set_cursor(&self, cursor: Cursor) -> bool {
-    if !self.is_active() {
-      return false;
-    }
-    // Image cursors show their keyword here.
-    let cursor = cursor.keyword();
-    display_post(Box::new(move || {
-      with_display(|display| display.set_cursor(cursor))
-    }));
+    self.act(Action::Cursor(cursor));
     true
   }
 
@@ -584,12 +763,8 @@ impl Window {
   // Draws once even while the window is hidden, like for a capture.
   pub fn force_frame(&self) {
     let calls = self.calls;
-    post(
-      calls.thread,
-      Box::new(move || {
-        events().frame(calls);
-      }),
-    );
+    // Through the display thread, so the frame comes after the new size of a resize before it.
+    display_post(Box::new(move || soon(move || frame(calls))));
   }
 
   // Draws `scene`, and returns the capture and the snapshot layers that it read. The window keeps its own size.
@@ -606,18 +781,26 @@ impl Window {
     let renderer = renderer
       .as_mut()
       .expect("the render thread owns the window");
-    let Some(Drawable::Ready(pixels)) = drawable else {
-      renderer.flush();
-      renderer.forget_frame();
-      let hidden = !matches!(drawable, Some(Drawable::Waiting));
-      return (
-        (capture && hidden).then(|| Err(anyhow::anyhow!("the window is not on screen"))),
-        snapshots,
-      );
+    let (pixels, hidden) = match drawable {
+      Some(Drawable::Ready(pixels)) => (pixels, false),
+      Some(Drawable::Hidden(pixels)) if capture => (pixels, true),
+      _ => {
+        renderer.flush();
+        renderer.forget_frame();
+        let closed = capture && drawable.is_none();
+        return (
+          closed.then(|| Err(anyhow::anyhow!("the window is closed"))),
+          snapshots,
+        );
+      }
     };
     renderer.resize(pixels);
-    let (drawn, image) = renderer.draw(scene, capture, &mut snapshots);
+    let (drawn, image) = renderer.draw(scene, capture, hidden, &mut snapshots);
     renderer.flush();
+    if hidden {
+      renderer.forget_frame();
+      return (image, snapshots);
+    }
     self.control.post(move |native| native.after_draw(drawn));
     match drawn {
       Drawn::Again => events().appearance_changed(self.calls),
@@ -628,6 +811,11 @@ impl Window {
       _ => {}
     }
     (image, snapshots)
+  }
+
+  pub fn gpu_bytes(&self) -> [u64; 3] {
+    let renderer = self.renderer.borrow();
+    renderer.as_ref().map_or([0; 3], Renderer::gpu_bytes)
   }
 
   pub fn release(&self, scene: &Scene) {
@@ -696,12 +884,31 @@ impl WindowControl {
 
   pub fn change(&self, change: WindowChange) {
     match change {
-      WindowChange::Show(_) => self.act(Action::Raise),
-      WindowChange::Parent(parent, _) => self.act(Action::Parent(match parent {
-        Some(RawWindowHandle::Xcb(handle)) => Some(handle.window.get()),
-        _ => None,
-      })),
+      WindowChange::Show(true) => self.act(Action::Raise),
+      WindowChange::Show(false) => self.act(Action::Show),
+      WindowChange::Parent(parent, modal) => {
+        let parent = match parent {
+          Some(RawWindowHandle::Xcb(handle)) => Some(handle.window.get() as usize),
+          Some(RawWindowHandle::Wayland(handle)) => Some(handle.surface.as_ptr() as usize),
+          _ => None,
+        };
+        self.act(Action::Parent(parent, modal));
+      }
       WindowChange::CancelComposition => self.act(Action::CancelComposition),
+      WindowChange::TextInput(kind) => self.act(Action::TextInput(kind)),
+      WindowChange::Hide => self.act(Action::Hide),
+      WindowChange::Restore => self.act(Action::Restore),
+      WindowChange::SizeLimits(min, max) => self.act(Action::Limits(min, max)),
+      WindowChange::Resizable(on) => self.act(Action::Resizable(on)),
+      WindowChange::Frame(frame) => self.act(Action::Place(frame)),
+      WindowChange::Center => self.act(Action::Center),
+      WindowChange::AlwaysOnTop(level) => self.act(Action::Above(level > 0)),
+      WindowChange::AllWorkspaces(on, _) => self.act(Action::Sticky(on)),
+      WindowChange::Opacity(opacity) => self.act(Action::Opacity(opacity)),
+      WindowChange::IgnoreMouse(on, _) => self.act(Action::IgnoreMouse(on)),
+      WindowChange::Focusable(on) => self.act(Action::Focusable(on)),
+      WindowChange::AspectRatio(ratio, _) => self.act(Action::Aspect(ratio)),
+      // The window manager owns these on Linux.
       _ => {}
     }
   }
@@ -739,6 +946,11 @@ impl WindowControl {
     self.query(|native| native.scale()).unwrap_or(1.)
   }
 
+  /// The `parent_window` of portal calls: `x11:<id>`, or `wayland:<handle>` when the compositor exports windows.
+  pub fn parent_handle(&self) -> Option<String> {
+    self.query(|native| native.parent_handle()).flatten()
+  }
+
   pub fn raw_window_handle(&self) -> Result<RawWindowHandle> {
     struct Handle(RawWindowHandle);
     // SAFETY: callers use the handle only for its documented lifetime.
@@ -747,6 +959,31 @@ impl WindowControl {
       .query(|native| Handle(native.handle()))
       .map(|handle| handle.0)
       .ok_or_else(|| anyhow::anyhow!("The window is closed"))
+  }
+}
+
+// The edge of a window without a frame that `at` is on: -1, 0 or 1 across and down. A corner reaches further
+// along its edges.
+fn resize_edge(at: Point<Pixels>, extent: Size<Pixels>) -> Option<(i8, i8)> {
+  let side = |at: Pixels, end: Pixels, reach: f32| {
+    let (at, end) = (f32::from(at), f32::from(end));
+    i8::from(at >= end - reach) - i8::from(at < reach)
+  };
+  let near = (side(at.x, extent.width, 5.), side(at.y, extent.height, 5.));
+  (near != (0, 0)).then(|| {
+    (
+      side(at.x, extent.width, 16.),
+      side(at.y, extent.height, 16.),
+    )
+  })
+}
+
+fn edge_cursor(edge: (i8, i8)) -> Cursor {
+  match edge {
+    (0, _) => Cursor::NsResize,
+    (_, 0) => Cursor::EwResize,
+    (across, down) if across == down => Cursor::NwseResize,
+    _ => Cursor::NeswResize,
   }
 }
 

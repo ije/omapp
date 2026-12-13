@@ -14,6 +14,12 @@ try {
   )
   process.exit(1)
 }
+// The runtime uses packed relocations, which the loader knows from glibc 2.36.
+const glibc = process.platform === 'linux' && process.report.getReport().header.glibcVersionRuntime
+if (glibc && glibc.split('.').reduce((major, minor) => major * 1000 + Number(minor), 0) < 2036) {
+  console.error(`omapp: glibc ${glibc} is too old. omapp needs glibc 2.36 or later.`)
+  process.exit(1)
+}
 // omapp stops the app on Ctrl+C, so Node must outlive it.
 process.on('SIGINT', () => {})
 const { status, signal, error } = spawnSync(binary, process.argv.slice(2), { stdio: 'inherit' })

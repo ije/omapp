@@ -13,6 +13,8 @@ mod style;
 mod web;
 
 #[cfg(target_os = "linux")]
+mod liang;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -20,6 +22,8 @@ mod macos;
 pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 use linux as sys;
+#[cfg(target_os = "linux")]
+pub use linux::InstalledFace;
 #[cfg(target_os = "macos")]
 use macos as sys;
 #[cfg(target_os = "windows")]
@@ -77,7 +81,7 @@ pub type Variations = Rc<[([u8; 4], f32)]>;
 
 #[derive(Clone, PartialEq)]
 pub struct Font {
-  /// The family, then the families for glyphs it lacks, one per line. Only macOS uses the others yet.
+  /// The family, then the families for glyphs it lacks, one per line. Windows uses only the first.
   pub family: Rc<str>,
   pub features: Features,
   pub variations: Variations,
@@ -223,6 +227,19 @@ pub struct FaceMetrics {
   pub bounds: Rect<f32>,
   pub em_ascent: f32,
   pub tall: bool,
+}
+
+/// Skia's skew for a synthetic slant.
+#[cfg(not(target_os = "windows"))]
+pub(crate) const SKEW: f32 = 0.25;
+
+/// The width of the line that Skia strokes around outlines for a synthetic bold, in CSS pixels: 1/24 of the size
+/// up to 9px, 1/32 from 36px. Like Chromium, the size is in device pixels, so the line is thinner at 2x.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn embolden(size: f32, scale: f32) -> f32 {
+  let device = size * scale;
+  let t = ((device - 9.) / 27.).clamp(0., 1.);
+  size * (1. / 24. + t * (1. / 32. - 1. / 24.))
 }
 
 const STAND_INS: [&str; 6] = [
@@ -555,6 +572,16 @@ impl std::ops::Deref for TextSystem {
 impl TextSystem {
   pub fn new() -> Self {
     Self::default()
+  }
+
+  #[cfg(target_os = "linux")]
+  pub fn generics() -> &'static [(&'static str, String)] {
+    linux::TextSystem::generics()
+  }
+
+  #[cfg(target_os = "linux")]
+  pub fn installed() -> impl Iterator<Item = InstalledFace> {
+    linux::TextSystem::installed()
   }
 
   pub(crate) fn for_window(&self) -> Self {
@@ -1035,6 +1062,36 @@ mod tests {
       resolved <= 1024 && last - start <= 1200,
       "{resolved} {}",
       last - start
+    );
+  }
+
+  #[test]
+  #[cfg(target_os = "linux")]
+  fn direction_marks_come_before_the_glyph_at_their_place() {
+    let text = TextSystem::new();
+    let font = text.face(&Font::default());
+    let marked = "\u{202e}\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}\u{202c}";
+    let span = Span {
+      len: marked.len(),
+      font,
+      size: px(40.),
+      letter_spacing: px(0.),
+      word_spacing: px(0.),
+      inset: [px(0.); 2],
+      nowrap: false,
+    };
+    let line = text.shape(marked, px(40.), &[span]);
+    let letters = (line.glyphs.iter()).filter(|glyph| (3..13).contains(&glyph.index));
+    let places: Vec<f32> = letters.map(|glyph| glyph.x.0).collect();
+    assert!(
+      places.len() == 5 && places.is_sorted_by(|a, b| a < b),
+      "{places:?}"
+    );
+    let last = line.glyphs.iter().position(|glyph| glyph.index == 11);
+    assert_eq!(
+      last,
+      Some(1),
+      "the mark at the end is before the last letter"
     );
   }
 

@@ -1098,7 +1098,7 @@ const TOOLS: &str = r#"[
     "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
     "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
   }}},
-  {"name": "sample", "description": "Samples the native code of the app with the macOS `sample` command and gives the functions with the most self time in the render threads, or in the threads with `thread` in their name. Names need symbols: a release build without debug info shows addresses only.", "inputSchema": {"type": "object", "properties": {
+  {"name": "sample", "description": "Samples the native code of the app (macOS: the `sample` command, Linux: a signal each millisecond) and gives the functions with the most self time in the render threads, or in the threads with `thread` in their name. Names need symbols: a release build without debug info shows addresses only. On Linux the names come from `llvm-addr2line` or `addr2line`.", "inputSchema": {"type": "object", "properties": {
     "duration": {"type": "integer", "description": "Milliseconds, 1000 to 30000. Default 3000."},
     "thread": {"type": "string", "description": "Part of the thread names. Default omapp-render."},
     "top": {"type": "integer", "description": "The number of functions. Default 30."}
