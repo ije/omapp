@@ -628,7 +628,7 @@ impl Renderer {
     let mut frame = mem::take(&mut self.frame);
     frame.prepare_scissors(damage.unwrap_or_default(), false);
     frame.take_spare(&self.pool);
-    frame.record(scene, self.size, self.gpu.max_side as u32, true);
+    frame.record(scene, self.size, self.gpu.max_side as u32);
     let encoded = self.encode(&frame);
     // The CPU reads the copies after the present, so the GPU has the frame first.
     let mut spare = mem::take(&mut self.staging);

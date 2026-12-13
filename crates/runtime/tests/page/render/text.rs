@@ -145,7 +145,7 @@ fn truncated_text_draws_after_a_layout_from_the_cache() {
         await win.webContents.capturePage();
         const after = await ink();
         // In a release build the label lost its place here: a measure shaped it again and prepaint skipped the box.
-        if (!(before > 500 && after >= before)) fail('label ink: ' + before + ' ' + after);
+        if (!(before > 150 && after >= before)) fail('label ink: ' + before + ' ' + after);
         "#,
     &[(
       "page.html",

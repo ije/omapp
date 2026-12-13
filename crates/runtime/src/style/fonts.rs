@@ -81,7 +81,7 @@ pub(crate) fn font_names(system: &renderer::TextSystem, aliases: &HashMap<String
         )
         .collect();
       #[cfg(target_os = "linux")]
-      for (generic, family) in system.generics() {
+      for (generic, family) in renderer::TextSystem::generics() {
         names.0.insert((*generic).to_owned(), family.clone());
       }
       #[cfg(target_os = "linux")]

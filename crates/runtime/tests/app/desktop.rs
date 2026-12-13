@@ -371,8 +371,8 @@ fn native_glass_appearance_preserves_focus() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server, which is X11 on Linux"]
 fn pages_see_the_window_frame_and_levels_apply() {
   let _windows = window_lock();
   let main = r#"
@@ -402,8 +402,8 @@ fn pages_see_the_window_frame_and_levels_apply() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-#[ignore = "requires the macOS window server"]
+#[cfg(unix)]
+#[ignore = "requires a window server"]
 fn page_visibility_follows_the_window() {
   let _windows = window_lock();
   let main = r#"
@@ -417,8 +417,10 @@ fn page_visibility_follows_the_window() {
             const wait = async expected => { for (let i = 0; i < 100 && await state() !== expected; i++) await sleep(20); return state(); };
             const steps = [await state()];
             win.show(); steps.push(await wait('visible,false,visible'));
-            win.minimize(); steps.push(await wait('hidden,true,visible,hidden'));
-            win.restore(); steps.push(await wait('visible,false,visible,hidden,visible'));
+            // A Linux desktop can have no minimize.
+            const mac = process.platform === 'darwin';
+            mac ? win.minimize() : win.hide(); steps.push(await wait('hidden,true,visible,hidden'));
+            mac ? win.restore() : win.show(); steps.push(await wait('visible,false,visible,hidden,visible'));
             if (steps.join('|') !== 'hidden,true,|visible,false,visible|hidden,true,visible,hidden|visible,false,visible,hidden,visible') throw Error('Visibility ' + steps.join('|'));
             console.log('VISIBILITY_OK'); app.quit();
         });

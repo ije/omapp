@@ -180,6 +180,17 @@ pub(super) fn soon(f: impl FnOnce() + 'static) {
   TURN.with(|turn| turn.soon.borrow_mut().push_back(Box::new(f)));
 }
 
+/// Runs a frame of the window on its thread, also while it is hidden. A hidden window draws no frames of its
+/// own, and its page takes a new size in a frame.
+pub(super) fn frame(calls: Callbacks) {
+  post(
+    calls.thread,
+    Box::new(move || {
+      events().frame(calls);
+    }),
+  );
+}
+
 /// Sends input to the window. Pointer moves and wheel steps merge until its page takes them or other input comes.
 pub(super) fn send(calls: Callbacks, event: Event) {
   send_at(calls, event, None)
@@ -746,12 +757,8 @@ impl Window {
   // Draws once even while the window is hidden, like for a capture.
   pub fn force_frame(&self) {
     let calls = self.calls;
-    post(
-      calls.thread,
-      Box::new(move || {
-        events().frame(calls);
-      }),
-    );
+    // Through the display thread, so the frame comes after the new size of a resize before it.
+    display_post(Box::new(move || soon(move || frame(calls))));
   }
 
   // Draws `scene`, and returns the capture and the snapshot layers that it read. The window keeps its own size.

@@ -229,12 +229,11 @@ impl RenderFrame {
     };
     let (base, _, [_, visible]) = self.effect_base(nested, effect, target);
     // A copy reads the target, so the composites before it go first.
-    if self.copy && (effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal) {
+    if effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal {
       self.flush(target, depth);
     }
     // A backdrop with no blur and no color change draws its backdrop again as it is.
     if let Some(backdrop) = &effect.backdrop
-      && self.copy
       && (backdrop.blur > 0.25 || backdrop.color_matrix.is_some())
       && let Some(region) = self.region(backdrop.bounds, visible)
     {
@@ -280,7 +279,7 @@ impl RenderFrame {
     for texture in held {
       self.hold(depth, texture);
     }
-    let backdrop = (effect.blend_mode != BlendMode::Normal && self.copy)
+    let backdrop = (effect.blend_mode != BlendMode::Normal)
       .then(|| self.region(nested.bounds, visible))
       .flatten();
     let Some(region) = backdrop else {
@@ -312,7 +311,7 @@ impl RenderFrame {
     let effect = layer.effect.as_ref()?;
     let mask = nested.clip.bounds;
     let (base, spread, [full, visible]) = self.effect_base(nested, effect, target);
-    let copies = self.copy && (effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal);
+    let copies = effect.backdrop.is_some() || effect.blend_mode != BlendMode::Normal;
     let blurs = effect.blur > 0.25 || effect.shadow.is_some_and(|(_, sigma, _)| sigma > 0.25);
     let content = layer.bounds?;
     // Without text, a text mask hides all.

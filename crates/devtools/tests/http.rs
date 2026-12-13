@@ -258,10 +258,10 @@ fn each_tool_answers_over_http_without_windows() {
       "sample",
       r#"{"thread":"no-such-thread","duration":1000}"#,
       400,
-      if cfg!(target_os = "macos") {
-        "No thread has no-such-thread in its name"
+      if cfg!(windows) {
+        "The sample tool works on"
       } else {
-        "The sample tool needs"
+        "No thread has no-such-thread in its name"
       },
     ),
     (

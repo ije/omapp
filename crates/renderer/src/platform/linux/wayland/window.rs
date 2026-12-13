@@ -370,7 +370,13 @@ impl Surface {
     }
     if changed {
       let calls = self.calls;
-      soon(move || events().resized(calls, extent, scale));
+      let hidden = !self.pace.shown.get();
+      soon(move || {
+        events().resized(calls, extent, scale);
+        if hidden {
+          super::super::frame(calls);
+        }
+      });
     }
   }
 
@@ -601,6 +607,8 @@ impl Native for Surface {
         self.hide_waiting.set(false);
         if !self.pace.shown.replace(true) {
           self.want_frames();
+          let calls = self.calls;
+          soon(move || events().changed(calls));
         }
         if let Some(client) = client
           && !matches!(action, Action::Show)

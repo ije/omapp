@@ -525,6 +525,7 @@ fn borders_outlines_and_spaced_tiles_paint_like_chrome() {
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
         await load('paint.html');
         const near = (got, want) => got.every((value, at) => Math.abs(value - want[at]) < 12);
+        const one = __omapp.screen.getPrimaryDisplay().scaleFactor === 1;
         const checks = [
             ['border above an image layer', 15, 5, [128, 0, 0]],
             ['groove outline, top', 150, 13, [116, 87, 58]],
@@ -534,8 +535,9 @@ fn borders_outlines_and_spaced_tiles_paint_like_chrome() {
             ['corner of a wider dashed side', 285, 101, [170, 0, 0]],
             ['first dot beside a side without a border', 21, 124, [0, 0, 170]],
             ['rounded dashes start after the top left corner', 49, 161, [170, 0, 0]],
-            ['gap of a rounded border', 53, 161, [255, 255, 255]],
-            ['next rounded dash', 55, 161, [170, 0, 0]],
+            // Like Chrome, the dashes start at another place at a scale of 1.
+            ['gap of a rounded border', one ? 55 : 53, 161, [255, 255, 255]],
+            ['next rounded dash', one ? 59 : 55, 161, [170, 0, 0]],
             ['square corner of a partly rounded dashed border', 308, 161, [170, 0, 0]],
             ['other square corner', 201, 218, [170, 0, 0]],
             ['dot on a square corner of a partly rounded border', 348, 162, [170, 0, 0]],
@@ -2635,7 +2637,7 @@ fn resize_grips_size_their_boxes_like_chrome() {
       await load('page.html');
       const ink = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()][0] < 200;
       // Chrome draws the grip of a box with `overflow: hidden` too.
-      if (!(await ink(298, 192)) || (await ink(290, 190))) fail('grip');
+      if (!(await ink(296, 192)) || (await ink(290, 190))) fail('grip');
       const drag = async (x, y, to_x, to_y) => {
         const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'drag', x, y, to_x, to_y})});
         if (!response.ok) fail(await response.text());

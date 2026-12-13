@@ -147,7 +147,6 @@ pub struct RenderFrame {
   held: Vec<Vec<Target>>,
   window: [u32; 2],
   max_texture: f32,
-  copy: bool,
   skip: Vec<usize>,
   content: Vec<usize>,
   // With regions, only the window content that reaches each is drawn, then copied over the last frame.
@@ -456,7 +455,7 @@ impl RenderFrame {
     &self.damage
   }
 
-  pub fn record(&mut self, scene: &Scene, window: [u32; 2], max_texture: u32, copy: bool) {
+  pub fn record(&mut self, scene: &Scene, window: [u32; 2], max_texture: u32) {
     self.instances.clear();
     self.composites.clear();
     self.blurs.clear();
@@ -467,7 +466,6 @@ impl RenderFrame {
     self.shelves.clear();
     self.window = window;
     self.max_texture = max_texture as f32;
-    self.copy = copy;
     self.kept.clear();
     self.bases.clear();
     self.before = (self.ids, self.under);

@@ -773,15 +773,23 @@ fn dialog(open: bool, args: &Json) -> Result<Json> {
   Ok(Json::Null)
 }
 
-type Shortcut = (u32, Option<(String, String)>);
+// The id of a shortcut, with its trigger, its description and where the answer of the portal goes, or `None`
+// to give the shortcut back.
+type Shortcut = (u32, Option<(String, String, mpsc::Sender<bool>)>);
 
 // Binds a global shortcut through the portal, or gives it back with `None`. False when the portal has no global
-// shortcuts. The bind goes on after the answer: the desktop can ask the user about the key first.
+// shortcuts or refuses the app. The bind goes on after the answer: the desktop can ask the user about the key
+// first.
 fn portal_shortcut(id: u32, bind: Option<(String, String)>) -> bool {
   static SHORTCUTS: OnceLock<Option<(mpsc::Sender<Shortcut>, std::io::PipeWriter)>> =
     OnceLock::new();
   let started = SHORTCUTS.get_or_init(|| {
     let mut bus = Bus::session().ok()?;
+    // The portal takes global shortcuts only from an app that it knows: one that the desktop started in a
+    // systemd scope of its own, or one that names its desktop file here, before its other calls.
+    let app = [Value::str(program()), Value::dict(Vec::new())];
+    let registry = "org.freedesktop.host.portal.Registry";
+    let _ = bus.call(PORTAL, DESKTOP, registry, "Register", &app);
     let version = [
       Value::str("org.freedesktop.portal.GlobalShortcuts"),
       Value::str("version"),
@@ -806,7 +814,12 @@ fn portal_shortcut(id: u32, bind: Option<(String, String)>) -> bool {
   let Some((send, wake)) = started else {
     return false;
   };
-  send.send((id, bind)).is_ok() && std::io::Write::write_all(&mut &*wake, &[0]).is_ok()
+  let (done, answer) = mpsc::channel();
+  let binds = bind.is_some();
+  let bind = bind.map(|(trigger, description)| (trigger, description, done));
+  send.send((id, bind)).is_ok()
+    && std::io::Write::write_all(&mut &*wake, &[0]).is_ok()
+    && (!binds || answer.recv() == Ok(true))
 }
 
 // Each shortcut has its own portal session, as a session binds its shortcuts one time.
@@ -841,7 +854,7 @@ fn portal_shortcuts(
     if ready[1].revents != 0 {
       std::io::Read::read(&mut wake, &mut [0; 64])?;
       for (id, bind) in commands.try_iter() {
-        let Some((trigger, description)) = bind else {
+        let Some((trigger, description, done)) = bind else {
           asked.retain(|(_, known, ..)| *known != id);
           if let Some(at) = sessions.iter().position(|(known, _)| *known == id) {
             let (_, session) = sessions.remove(at);
@@ -860,7 +873,12 @@ fn portal_shortcuts(
           ("handle_token", Value::str(token.as_str())),
           ("session_handle_token", Value::str(token.as_str())),
         ]);
-        bus.call(PORTAL, DESKTOP, SHORTCUTS, "CreateSession", &[options])?;
+        let made = bus.call(PORTAL, DESKTOP, SHORTCUTS, "CreateSession", &[options]);
+        let _ = done.send(made.is_ok());
+        if let Err(error) = made {
+          eprintln!("omapp: global shortcuts: {error:#}");
+          continue;
+        }
         let request = format!("{DESKTOP}/request/{sender}/{token}");
         asked.push((request, id, trigger, description));
       }
@@ -908,8 +926,10 @@ fn portal_shortcuts(
         Value::str(""),
         Value::dict(vec![("handle_token", Value::str(format!("omapp{id}b")))]),
       ];
-      bus.call(PORTAL, DESKTOP, SHORTCUTS, "BindShortcuts", &bind)?;
-      sessions.push((id, session.to_owned()));
+      match bus.call(PORTAL, DESKTOP, SHORTCUTS, "BindShortcuts", &bind) {
+        Ok(_) => sessions.push((id, session.to_owned())),
+        Err(error) => eprintln!("omapp: global shortcuts: {error:#}"),
+      }
     }
   }
 }

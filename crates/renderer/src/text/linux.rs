@@ -13,6 +13,7 @@ use cosmic_text::{
 use rustc_hash::FxHashMap;
 use std::{
   cell::RefCell,
+  path::{Path, PathBuf},
   rc::Rc,
   sync::{Arc, LazyLock, Once},
 };
@@ -24,14 +25,35 @@ use swash::{
 
 pub(crate) struct TextSystem(RefCell<Shelf>);
 
+/// An installed face: its file and index in it, its family names and PostScript name, its style (0 normal,
+/// 1 italic, 2 oblique), weight and stretch (1 to 9), and whether it is monospaced.
+pub type InstalledFace = (
+  &'static Path,
+  u32,
+  Vec<&'static str>,
+  &'static str,
+  [u16; 3],
+  bool,
+);
+
 // The locale, the fonts, and the families that fontconfig picks for the generic names, as Chrome asks it.
 // Without `fc-match`, the families of cosmic-text and the lists of the style stay.
 // `system-ui` is the interface font of the desktop, like "Adwaita Sans 11", when the desktop has the setting.
-type Installed = (String, fontdb::Database, Vec<(&'static str, String)>);
+// The last part is the order of fontconfig for characters that no family of a style has: each family with a
+// face of it.
+type Installed = (
+  String,
+  fontdb::Database,
+  Vec<(&'static str, String)>,
+  Vec<(String, fontdb::ID)>,
+);
 static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
-  let asked = ["sans-serif", "serif", "monospace", "system-ui"].map(|generic| {
+  let asked = ["sans-serif", "serif", "monospace", "system-ui", "order"].map(|generic| {
     let mut ask = std::process::Command::new("fc-match");
     ask.args(["-f", "%{family[0]}", generic]);
+    if generic == "order" {
+      ask.args(["-s", "-f", "%{family[0]}\n", "sans-serif"]);
+    }
     if generic == "system-ui" {
       ask = std::process::Command::new("gsettings");
       ask.args(["get", "org.gnome.desktop.interface", "font-name"]);
@@ -40,14 +62,183 @@ static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
     ask.stderr(std::process::Stdio::null());
     (generic, ask.stdout(std::process::Stdio::piped()).spawn())
   });
-  let (locale, mut db) = FontSystem::new().into_locale_and_db();
-  let mut generics = Vec::new();
+  let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|name| {
+    let value = std::env::var(name).ok()?;
+    let tag = value.split(['.', '@']).next()?.replace('_', "-");
+    (!matches!(tag.as_str(), "" | "C" | "POSIX")).then_some(tag)
+  });
+  let locale = locale.unwrap_or_else(|| "en-US".into());
+  // Reading the names of all installed faces takes about 400 ms when the files are not in memory, so a file
+  // keeps them. Each line is a folder or a font file with its change time and size, or a face of the file before
+  // it. Warning: a font folder that `fonts.conf` adds outside the usual ones shows only after another change.
+  let stamp = |path: &Path| {
+    std::fs::metadata(path).map_or((0, 0), |file| {
+      let changed = file.modified().ok();
+      let since = changed.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+      (since.map_or(0, |since| since.as_nanos()), file.len())
+    })
+  };
+  let home = std::env::var_os("HOME").map(PathBuf::from);
+  let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+  let cache = cache.or_else(|| Some(home.as_ref()?.join(".cache")));
+  let cache = cache.map(|folder| folder.join("omapp/fonts-1"));
+  let kept = cache
+    .as_ref()
+    .and_then(|file| std::fs::read_to_string(file).ok());
+  let styles = [
+    fontdb::Style::Normal,
+    fontdb::Style::Italic,
+    fontdb::Style::Oblique,
+  ];
+  let stretches = {
+    use fontdb::Stretch::*;
+    [
+      UltraCondensed,
+      ExtraCondensed,
+      Condensed,
+      SemiCondensed,
+      Normal,
+      SemiExpanded,
+      Expanded,
+      ExtraExpanded,
+      UltraExpanded,
+    ]
+  };
+  let mut db = fontdb::Database::new();
+  let fresh = kept.is_some_and(|kept| {
+    let mut file = PathBuf::new();
+    kept.lines().all(|line| {
+      let mut fields = line.split('\t');
+      let number = |fields: &mut std::str::Split<'_, char>| {
+        fields.next().and_then(|field| field.parse::<u128>().ok())
+      };
+      match line.as_bytes().first() {
+        Some(b'/') => {
+          file = PathBuf::from(fields.next().unwrap_or_default());
+          let (changed, size) = stamp(&file);
+          number(&mut fields).zip(number(&mut fields)) == Some((changed, size.into()))
+        }
+        _ => {
+          let [
+            Some(index),
+            Some(style),
+            Some(weight),
+            Some(stretch),
+            Some(mono),
+          ] = [(); 5].map(|()| number(&mut fields))
+          else {
+            return false;
+          };
+          let stretch = stretches[(stretch as usize).clamp(1, 9) - 1];
+          let post_script_name = fields.next().unwrap_or_default().to_owned();
+          let english = fontdb::Language::English_UnitedStates;
+          db.push_face_info(fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::File(file.clone()),
+            index: index as u32,
+            families: fields.map(|name| (name.to_owned(), english)).collect(),
+            post_script_name,
+            style: styles[(style as usize).min(2)],
+            weight: fontdb::Weight(weight as u16),
+            stretch,
+            monospaced: mono == 1,
+          });
+          true
+        }
+      }
+    })
+  });
+  if !fresh {
+    db = fontdb::Database::new();
+    db.load_system_fonts();
+    let roots = ["/usr/share/fonts", "/usr/local/share/fonts"].map(PathBuf::from);
+    let own = home
+      .iter()
+      .flat_map(|home| [home.join(".fonts"), home.join(".local/share/fonts")]);
+    let mut folders: std::collections::BTreeSet<PathBuf> = roots.into_iter().chain(own).collect();
+    let mut lines = String::new();
+    let mut last = None;
+    for face in db.faces() {
+      let fontdb::Source::File(file) = &face.source else {
+        continue;
+      };
+      if last != Some(file) {
+        // A new folder changes the folder around it, up to the one of all fonts.
+        let mut around = file.parent();
+        while let Some(folder) = around.filter(|folder| folders.insert(folder.to_path_buf())) {
+          let top = folder
+            .file_name()
+            .is_some_and(|name| name == "fonts" || name == ".fonts");
+          around = folder.parent().filter(|_| !top);
+        }
+        let (changed, size) = stamp(file);
+        lines += &format!("{}\t{changed}\t{size}\n", file.display());
+        last = Some(file);
+      }
+      let style = styles
+        .iter()
+        .position(|style| *style == face.style)
+        .unwrap_or(0);
+      let (weight, stretch, mono) = (
+        face.weight.0,
+        face.stretch.to_number(),
+        u8::from(face.monospaced),
+      );
+      lines += &format!(
+        "{}\t{style}\t{weight}\t{stretch}\t{mono}\t{}",
+        face.index, face.post_script_name
+      );
+      for (name, _) in &face.families {
+        lines += "\t";
+        lines += name;
+      }
+      lines += "\n";
+    }
+    let mut text = String::new();
+    for folder in &folders {
+      let (changed, size) = stamp(folder);
+      text += &format!("{}\t{changed}\t{size}\n", folder.display());
+    }
+    text += &lines;
+    // A name with a tab or a line end, or a path that is not text, can't be kept.
+    let plain = text.lines().count() == folders.len() + lines.lines().count()
+      && !text.contains('\u{fffd}')
+      && db.faces().all(|face| {
+        let names = face.families.iter().map(|(name, _)| name);
+        !names
+          .chain([&face.post_script_name])
+          .any(|name| name.contains('\t'))
+      });
+    if let Some(cache) = cache.filter(|_| plain) {
+      let part = cache.with_extension(std::process::id().to_string());
+      let _ = std::fs::create_dir_all(cache.parent().unwrap_or(&cache));
+      if std::fs::write(&part, text).is_ok() {
+        let _ = std::fs::rename(&part, &cache);
+      }
+    }
+  }
+  // The families of cosmic-text, for a system without `fc-match`.
+  db.set_monospace_family("Noto Sans Mono");
+  db.set_sans_serif_family("Open Sans");
+  db.set_serif_family("DejaVu Serif");
+  let (mut generics, mut order) = (Vec::new(), Vec::<(String, fontdb::ID)>::new());
   for (generic, asked) in asked {
     let answer = asked.and_then(|asked| asked.wait_with_output());
     let Ok(answer) = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
     else {
       continue;
     };
+    if generic == "order" {
+      for family in answer.lines() {
+        let named = |face: &&fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == family);
+        if !order.iter().any(|(kept, _)| kept == family)
+          && let Some(face) = db.faces().find(named)
+        {
+          order.push((family.to_owned(), face.id));
+        }
+      }
+      continue;
+    }
     // The setting has style words and a size after the family, so words leave its end until a family is left.
     let mut family = answer.trim().trim_matches('\'');
     let installed =
@@ -69,7 +260,7 @@ static INSTALLED: LazyLock<Installed> = LazyLock::new(|| {
     }
     generics.push((generic, family.to_owned()));
   }
-  (locale, db, generics)
+  (locale, db, generics, order)
 });
 
 #[derive(Default)]
@@ -78,7 +269,7 @@ struct Library(Option<Box<FontSystem>>);
 impl Library {
   fn get(&mut self) -> &mut FontSystem {
     self.0.get_or_insert_with(|| {
-      let (locale, db, _) = &*INSTALLED;
+      let (locale, db, ..) = &*INSTALLED;
       Box::new(FontSystem::new_with_locale_and_db(
         locale.clone(),
         db.clone(),
@@ -126,6 +317,10 @@ struct Shelf {
   // The glyphs of the words of plain text by font and size, which other text with these words copies.
   words: FxHashMap<(FontId, u32, u32), FxHashMap<Box<str>, Word>>,
   digits: FxHashMap<(FontId, u32, u32), DigitTable>,
+  // The place in the order of fontconfig of the first family with a character.
+  fallbacks: FxHashMap<char, Option<usize>>,
+  // The faces of these families for a face that lacks characters.
+  fallback_faces: FxHashMap<(FontId, usize), Option<FontId>>,
   counted: usize,
   // The raster that `raster_bounds` made, which `rasterize` usually asks for next.
   last: Option<(GlyphRaster, Option<swash::scale::image::Image>)>,
@@ -151,6 +346,8 @@ impl Default for TextSystem {
       lines: Vec::new(),
       words: FxHashMap::default(),
       digits: FxHashMap::default(),
+      fallbacks: FxHashMap::default(),
+      fallback_faces: FxHashMap::default(),
       counted: 0,
       last: None,
       patterns: Vec::new(),
@@ -623,8 +820,9 @@ impl Shelf {
       let Some(face) = self.faces.get(span.font as usize) else {
         continue;
       };
-      // A glyph that the face lacks comes from the next family of the CSS list that has it. Marks and joiners
-      // stay with the character before them. What no family of the list has is left to the fallback by script.
+      // A glyph that the face lacks comes from the next family of the CSS list that has it, then from the first
+      // family in the order of fontconfig that has it. Marks and joiners stay with the character before them.
+      // What no such family has is left to the fallback by script.
       let lacks = |face: &Face, ch: char| ch >= ' ' && face.font.as_swash().charmap().map(ch) == 0;
       let listed = face.request.family.contains('\n');
       if listed && face.rest.is_none() && text[from..to].chars().any(|ch| lacks(face, ch)) {
@@ -640,6 +838,49 @@ impl Shelf {
         self.faces[span.font as usize].rest = Some(rest);
       }
       let face = &self.faces[span.font as usize];
+      let listed = |ch: char| {
+        let rest = face.rest.iter().flatten();
+        rest
+          .copied()
+          .find(|id| !lacks(&self.faces[*id as usize], ch))
+      };
+      let mut missing: Vec<char> = text[from..to]
+        .chars()
+        .filter(|&ch| lacks(face, ch) && listed(ch).is_none())
+        .collect();
+      missing.sort_unstable();
+      missing.dedup();
+      let mut last = Vec::new();
+      for ch in missing {
+        let db = self.library.get().db();
+        let has = |(_, id): &(String, fontdb::ID)| {
+          let found = db.with_face_data(*id, |data, index| {
+            let face = swash::FontRef::from_index(data, index as usize);
+            face.is_some_and(|face| face.charmap().map(ch) != 0)
+          });
+          found == Some(true)
+        };
+        let order = &INSTALLED.3;
+        let found = self.fallbacks.entry(ch);
+        let Some(at) = *found.or_insert_with(|| order.iter().position(has)) else {
+          continue;
+        };
+        let face = match self.fallback_faces.get(&(span.font, at)) {
+          Some(face) => *face,
+          None => {
+            let family = &order[at].0;
+            let font = Font {
+              family: family.as_str().into(),
+              ..self.faces[span.font as usize].request.clone()
+            };
+            let face = self.pick(family, &font);
+            self.fallback_faces.insert((span.font, at), face);
+            face
+          }
+        };
+        last.extend(face.map(|face| (ch, face)));
+      }
+      let face = &self.faces[span.font as usize];
       let size = span.size.0;
       let mut run = (from, span.font);
       let mut chars = text[from..to].char_indices();
@@ -652,6 +893,8 @@ impl Shelf {
             let found = rest
               .copied()
               .find(|id| !lacks(&self.faces[*id as usize], ch));
+            let found =
+              found.or_else(|| last.iter().find(|(kept, _)| *kept == ch).map(|(_, id)| *id));
             if joins {
               run.1
             } else {
@@ -753,7 +996,7 @@ impl Shelf {
         };
         let emoji =
           face.color && (layers() || swash.color_strikes().any(|strike| strike.contains(id)));
-        places.push(glyph.x);
+        places.push((glyph.x, glyph.w > 0.));
         line.glyphs.push(Glyph {
           x: pen + px(glyph.x + glyph.font_size * glyph.x_offset),
           y: px(glyph.y - glyph.font_size * glyph.y_offset),
@@ -765,10 +1008,12 @@ impl Shelf {
         });
       }
       // cosmic-text gives right-to-left runs in text order. Lines keep glyphs in visual order, as CoreText
-      // does, because wrapping and hit testing walk them by x.
-      if !places.is_sorted() {
+      // does, because wrapping and hit testing walk them by x. A glyph without a width, like a direction mark,
+      // comes before the glyph at its place, whose advance is the way to the next glyph.
+      let before = |a: &(f32, bool), b: &(f32, bool)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+      if !places.is_sorted_by(|a, b| before(a, b).is_le()) {
         let mut order: Vec<usize> = (0..places.len()).collect();
-        order.sort_by(|&a, &b| places[a].total_cmp(&places[b]));
+        order.sort_by(|&a, &b| before(&places[a], &places[b]));
         let shaped = line.glyphs.split_off(first);
         line.glyphs.extend(order.into_iter().map(|at| shaped[at]));
       }
@@ -785,6 +1030,7 @@ impl TextSystem {
     // The family gets a face, which can give its words other glyphs.
     shelf.words.clear();
     shelf.digits.clear();
+    shelf.fallback_faces.clear();
     let db = shelf.library.get().db_mut();
     let ids = db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
     let (&first, rest) = ids
@@ -804,8 +1050,26 @@ impl TextSystem {
     Ok(family.to_owned())
   }
 
+  // The installed faces, which SVG text draws with, so nothing reads the font files again.
+  pub fn installed() -> impl Iterator<Item = InstalledFace> {
+    INSTALLED.1.faces().filter_map(|face| {
+      let fontdb::Source::File(file) = &face.source else {
+        return None;
+      };
+      let families = face.families.iter().map(|(name, _)| name.as_str());
+      Some((
+        file.as_path(),
+        face.index,
+        families.collect(),
+        face.post_script_name.as_str(),
+        [face.style as u16, face.weight.0, face.stretch.to_number()],
+        face.monospaced,
+      ))
+    })
+  }
+
   // The family of each generic name that fontconfig answered for.
-  pub fn generics(&self) -> &'static [(&'static str, String)] {
+  pub fn generics() -> &'static [(&'static str, String)] {
     &INSTALLED.2
   }
 

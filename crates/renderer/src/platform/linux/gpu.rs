@@ -56,6 +56,8 @@ struct Pipelines {
   draw: RenderPipeline,
   composite: RenderPipeline,
   blur: RenderPipeline,
+  // Draws the stage texture to the window.
+  show: RenderPipeline,
   // Clear a region of an opaque window, or of a transparent one.
   clear: [RenderPipeline; 2],
 }
@@ -75,6 +77,8 @@ pub(super) struct Gpu {
   pub(super) sampler: wgpu::Sampler,
   pub(super) video: OnceLock<RenderPipeline>,
   groups: [BindGroupLayout; 3],
+  // The layout and the group of the copy stage, with no offset.
+  copy: (BindGroupLayout, BindGroup),
   blank: TextureView,
   pipelines: Mutex<Vec<(TextureFormat, Arc<Pipelines>)>>,
 }
@@ -349,6 +353,30 @@ impl Gpu {
         slot(1, Some(size_of::<Blur>())),
       ]),
     ];
+    let copy = layout(&[BindGroupLayoutEntry {
+      binding: 2,
+      visibility,
+      ty: BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+      },
+      count: None,
+    }]);
+    let offset = device.create_buffer(&wgpu::BufferDescriptor {
+      label: None,
+      size: 16,
+      usage: BufferUsages::UNIFORM,
+      mapped_at_creation: false,
+    });
+    let none = device.create_bind_group(&wgpu::BindGroupDescriptor {
+      label: None,
+      layout: &copy,
+      entries: &[wgpu::BindGroupEntry {
+        binding: 2,
+        resource: offset.as_entire_binding(),
+      }],
+    });
     let blank = texture(
       &device,
       [1, 1],
@@ -380,6 +408,7 @@ impl Gpu {
       lost,
       video: OnceLock::new(),
       groups,
+      copy: (copy, none),
       pipelines: Mutex::default(),
     }
   }
@@ -404,9 +433,11 @@ impl Gpu {
       attributes: &attributes,
     })];
     let groups = self.groups.each_ref().map(Some);
+    let copy = [groups[0], groups[1], Some(&self.copy.0)];
     let make = |stage: &str, blend| {
       let (groups, buffers) = match stage {
         "draw" => (&groups[..2], &steps[..]),
+        "copy" => (&copy[..], &[][..]),
         "clear" | "erase" => (&groups[..1], &[][..]),
         _ => (&groups[..], &[][..]),
       };
@@ -458,6 +489,7 @@ impl Gpu {
       draw,
       composite,
       blur: make("blur", None),
+      show: make("copy", None),
       clear: [make("clear", None), make("erase", None)],
     });
     pipelines.push((format, made.clone()));
@@ -558,6 +590,8 @@ pub(super) struct Renderer {
   frame: RenderFrame,
   // A copy of the last frame, which a frame with damage regions starts from.
   last: Option<Texture>,
+  // Where a frame that reads the window draws first, when the window can't be read (OpenGL).
+  stage: Option<Texture>,
   // The layers of the last frame that drew the whole window.
   whole_layers: usize,
   // Failed frames in a row, and when the next frame may try.
@@ -597,6 +631,7 @@ impl Renderer {
       staging: Vec::new(),
       frame: RenderFrame::default(),
       last: None,
+      stage: None,
       whole_layers: 0,
       failures: (0, Instant::now()),
     })
@@ -612,6 +647,7 @@ impl Renderer {
 
   pub(super) fn forget_frame(&mut self) {
     self.last = None;
+    self.stage = None;
   }
 
   pub fn resize(&mut self, size: [u32; 2]) {
@@ -640,7 +676,8 @@ impl Renderer {
     let lists = pages.pages.iter().flat_map(|list| list.pages());
     let atlas = lists.map(|(page, _)| bytes(page)).sum();
     let window = u64::from(self.config.width) * u64::from(self.config.height) * 4;
-    let frames = self.last.as_ref().map_or(0, bytes) + window * 3;
+    let kept = [&self.last, &self.stage].into_iter().flatten();
+    let frames = kept.map(bytes).sum::<u64>() + window * 3;
     [atlas, self.pool.pixels() * 4, frames]
   }
 
@@ -938,18 +975,16 @@ impl Renderer {
     prelude: &Prelude,
     capture: bool,
   ) -> Result<Reads> {
-    // Copies read the frame, which needs a surface that allows them.
-    let copies = self.config.usage.contains(TextureUsages::COPY_SRC);
     let mut frame = std::mem::take(&mut self.frame);
     frame.take_spare(&self.pool);
     let window = [output.width(), output.height()];
-    frame.record(scene, window, self.max_side(), copies);
+    frame.record(scene, window, self.max_side());
     // Each damage region draws the layers that reach it again, which can cost more than the whole window.
     let none = Prelude::new();
     let prelude = match frame.damaged() && frame.layers.len() > 2 * self.whole_layers + 8 {
       true => {
         frame.clear_damage();
-        frame.record(scene, window, self.max_side(), copies);
+        frame.record(scene, window, self.max_side());
         &none
       }
       false => prelude,
@@ -957,17 +992,41 @@ impl Renderer {
     if !frame.damaged() {
       self.whole_layers = frame.layers.len();
     }
+    // A backdrop or a blend mode copies from the frame. Such a frame draws into a texture when the window
+    // can't be read, and the texture draws to the window.
+    let reads = |command: &Command| {
+      matches!(
+        command,
+        Command::Copy {
+          src: Target::Frame,
+          ..
+        }
+      )
+    };
+    let staged =
+      !output.usage().contains(TextureUsages::COPY_SRC) && frame.commands.iter().any(reads);
+    let fits = |stage: &Texture| staged && [stage.width(), stage.height()] == window;
+    let stage = self.stage.take().filter(fits).or_else(|| {
+      let usage =
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
+      staged.then(|| texture(&self.gpu.device, window, self.config.format, usage))
+    });
+    let (target, show) = match &stage {
+      Some(stage) => (stage, Some(output)),
+      None => (output, None),
+    };
     let strides = self.prepare(&frame);
-    let result =
-      strides.and_then(|strides| self.commands(&frame, output, last, prelude, strides, capture));
+    let result = strides
+      .and_then(|strides| self.commands(&frame, (target, show), last, prelude, strides, capture));
     self.frame = frame;
+    self.stage = stage;
     result
   }
 
   fn commands(
     &mut self,
     frame: &RenderFrame,
-    output: &Texture,
+    (output, show): (&Texture, Option<&Texture>),
     last: Option<&Texture>,
     prelude: &Prelude,
     strides: [u64; 3],
@@ -1172,6 +1231,25 @@ impl Renderer {
       }
     }
     drop(pass);
+    if let Some(window) = show {
+      let window = window.create_view(&Default::default());
+      let attachment = wgpu::RenderPassColorAttachment {
+        view: &window,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Default::default(),
+      };
+      let described = wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(attachment)],
+        ..Default::default()
+      };
+      let mut pass = encoder.begin_render_pass(&described);
+      pass.set_pipeline(&pipelines.show);
+      pass.set_bind_group(0, shared, &[0]);
+      pass.set_bind_group(1, &bind([&frame_view; 3]), &[]);
+      pass.set_bind_group(2, &gpu.copy.1, &[]);
+      pass.draw(0..4, 0..1);
+    }
     if let Some(last) = last {
       let whole = [0, 0, output.width() as i32, output.height() as i32];
       // A scroll moves pixels outside the damage. The saved texture needs those pixels too.

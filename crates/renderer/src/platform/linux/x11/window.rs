@@ -481,6 +481,28 @@ impl Toplevel {
     }
   }
 
+  // A new size from the app applies at once where no `ConfigureNotify` tells it later: no window manager sizes
+  // a window that is not mapped, and a window that the user can't resize has its size as both limits, which
+  // move first.
+  fn sized(&self, xcb: &x11rb::xcb_ffi::XCBConnection, width: u32, height: u32) {
+    let fixed = !self.limits.borrow().resizable;
+    if !fixed && self.mapped.get() {
+      return;
+    }
+    let scale = self.scale();
+    let extent = size(px(width as f32 / scale), px(height as f32 / scale));
+    let changed = std::mem::replace(&mut self.shape.borrow_mut().bounds.size, extent) != extent;
+    if fixed {
+      self.hint(xcb);
+    }
+    if changed {
+      events().resized(self.calls, extent, scale);
+      if !self.mapped.get() {
+        super::super::frame(self.calls);
+      }
+    }
+  }
+
   pub fn read_wm_state(&self) {
     let Some(client) = self.client.upgrade() else {
       return;
@@ -655,11 +677,7 @@ impl Native for Toplevel {
       Action::Resize(extent) => {
         let pixels = extent.to_device(client.scale.get());
         let [width, height] = [pixels.width, pixels.height].map(|side| side.max(1) as u32);
-        // A window that the user can't resize has its size as both limits, so they move first.
-        if !self.limits.borrow().resizable {
-          self.shape.borrow_mut().bounds.size = extent;
-          self.hint(xcb);
-        }
+        self.sized(xcb, width, height);
         let _ = xcb.configure_window(
           id,
           &xproto::ConfigureWindowAux::new()
@@ -672,9 +690,7 @@ impl Native for Toplevel {
         let [width, height] =
           [pixels.size.width, pixels.size.height].map(|side| side.max(1) as u32);
         self.limits.borrow_mut().at = Some([pixels.origin.x, pixels.origin.y]);
-        if !self.limits.borrow().resizable {
-          self.shape.borrow_mut().bounds.size = frame.size;
-        }
+        self.sized(xcb, width, height);
         self.hint(xcb);
         let _ = xcb.configure_window(
           id,

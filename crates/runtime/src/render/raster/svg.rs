@@ -129,6 +129,49 @@ pub fn svg_options(text: bool, faces: &WebFaces) -> usvg::Options<'static> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+      // Linux has the faces that the text system found, and the families that fontconfig picks.
+      #[cfg(target_os = "linux")]
+      let installed = installed("", |db| {
+        use usvg::fontdb::{FaceInfo, ID, Language, Source, Stretch::*, Style, Weight};
+        let stretches = [
+          UltraCondensed,
+          ExtraCondensed,
+          Condensed,
+          SemiCondensed,
+          Normal,
+          SemiExpanded,
+          Expanded,
+          ExtraExpanded,
+          UltraExpanded,
+        ];
+        for (file, index, families, name, [style, weight, stretch], monospaced) in
+          renderer::TextSystem::installed()
+        {
+          let english = Language::English_UnitedStates;
+          db.push_face_info(FaceInfo {
+            id: ID::dummy(),
+            source: Source::File(file.to_owned()),
+            index,
+            families: (families.into_iter())
+              .map(|family| (family.to_owned(), english))
+              .collect(),
+            post_script_name: name.to_owned(),
+            style: [Style::Normal, Style::Italic, Style::Oblique][usize::from(style.min(2))],
+            weight: Weight(weight),
+            stretch: stretches[usize::from(stretch.clamp(1, 9)) - 1],
+            monospaced,
+          });
+        }
+        for (generic, family) in renderer::TextSystem::generics() {
+          match *generic {
+            "sans-serif" => db.set_sans_serif_family(family),
+            "serif" => db.set_serif_family(family),
+            "monospace" => db.set_monospace_family(family),
+            _ => {}
+          }
+        }
+      });
+      #[cfg(not(target_os = "linux"))]
       let installed = installed("", usvg::fontdb::Database::load_system_fonts);
       options.fontdb = with_faces(installed, faces);
     }

@@ -544,6 +544,10 @@ impl Main {
     let Some(id) = args[1].as_u64() else {
       return;
     };
+    // A capture that waited here for the window changes before it.
+    if action == "capture" {
+      return self.link.page(ToPage::Window(id, command));
+    }
     if action == "sized" {
       if let Some(window) = self.windows.borrow_mut().get_mut(&id) {
         window.sized = args[2].as_u64().unwrap_or(0);

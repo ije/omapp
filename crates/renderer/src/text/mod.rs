@@ -22,6 +22,8 @@ mod macos;
 pub(crate) mod windows;
 #[cfg(target_os = "linux")]
 use linux as sys;
+#[cfg(target_os = "linux")]
+pub use linux::InstalledFace;
 #[cfg(target_os = "macos")]
 use macos as sys;
 #[cfg(target_os = "windows")]
@@ -275,11 +277,6 @@ impl Fonts {
 
   pub(crate) fn shape(&self, text: &str, font_size: Pixels, spans: &[Span]) -> Line {
     self.backend.shape(text, font_size, spans)
-  }
-
-  #[cfg(target_os = "linux")]
-  pub fn generics(&self) -> &'static [(&'static str, String)] {
-    self.backend.generics()
   }
 
   pub fn families(&self) -> Vec<String> {
@@ -555,6 +552,16 @@ impl std::ops::Deref for TextSystem {
 impl TextSystem {
   pub fn new() -> Self {
     Self::default()
+  }
+
+  #[cfg(target_os = "linux")]
+  pub fn generics() -> &'static [(&'static str, String)] {
+    linux::TextSystem::generics()
+  }
+
+  #[cfg(target_os = "linux")]
+  pub fn installed() -> impl Iterator<Item = InstalledFace> {
+    linux::TextSystem::installed()
   }
 
   pub(crate) fn for_window(&self) -> Self {
@@ -1036,6 +1043,36 @@ mod tests {
       resolved <= 1024 && last - start <= 1200,
       "{resolved} {}",
       last - start
+    );
+  }
+
+  #[test]
+  #[cfg(target_os = "linux")]
+  fn direction_marks_come_before_the_glyph_at_their_place() {
+    let text = TextSystem::new();
+    let font = text.face(&Font::default());
+    let marked = "\u{202e}\u{5e2}\u{5d1}\u{5e8}\u{5d9}\u{5ea}\u{202c}";
+    let span = Span {
+      len: marked.len(),
+      font,
+      size: px(40.),
+      letter_spacing: px(0.),
+      word_spacing: px(0.),
+      inset: [px(0.); 2],
+      nowrap: false,
+    };
+    let line = text.shape(marked, px(40.), &[span]);
+    let letters = (line.glyphs.iter()).filter(|glyph| (3..13).contains(&glyph.index));
+    let places: Vec<f32> = letters.map(|glyph| glyph.x.0).collect();
+    assert!(
+      places.len() == 5 && places.is_sorted_by(|a, b| a < b),
+      "{places:?}"
+    );
+    let last = line.glyphs.iter().position(|glyph| glyph.index == 11);
+    assert_eq!(
+      last,
+      Some(1),
+      "the mark at the end is before the last letter"
     );
   }
 

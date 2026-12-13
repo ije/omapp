@@ -213,7 +213,9 @@ fn right_to_left_and_reversed_boxes_scroll_from_their_end() {
         await set('t', 'scrollLeft', -9999);
         await win.webContents.capturePage();
         const end = (await read('t')).split(',').map(Number);
-        if (!(text[0] > 300 && Math.abs(end[1] + text[0] - 200) <= 0.5 && Math.abs(end[3] + end[1]) <= 0.5)) fail('text that overflows to the left: ' + text + ' ' + end);
+        // Chrome floors the overflow on the start side, and rounds the scroll width.
+        const short = end[1] + text[0] - 200;
+        if (!(text[0] > 300 && short >= 0 && short <= 1 && Math.abs(end[3] + end[1]) <= 0.5)) fail('text that overflows to the left: ' + text + ' ' + end);
         "#,
     &[(
       "page.html",

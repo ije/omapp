@@ -54,6 +54,8 @@ impl PageState {
       self.fonts.faces = cache;
       return false;
     }
+    // A face that leaves counts as a change too.
+    let loads = self.fonts.loads;
     if !same || kept != cache.sheets.len() || cache.media != media {
       cache.sheets.clear();
       for sheet in sheets {
@@ -81,7 +83,6 @@ impl PageState {
       }
     }
     cache.revision = revision;
-    let loads = self.fonts.loads;
     let faces = &mut cache.list;
     let pending: Vec<_> = faces
       .iter()
