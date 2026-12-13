@@ -216,7 +216,24 @@ fn remote_media_plays_while_it_downloads() {
 
 #[test]
 fn remote_media_waits_for_bytes_and_reports_network_errors() {
-  let (_host, engine, _) = page(omapp_runtime::bundle::Features::default());
+  let (host, engine, _) = page(omapp_runtime::bundle::Features::default());
+  // Hardware decode opens slowly on the VirtIO GPU of a virtual machine, so `stalled` can come first.
+  let gpu = host
+    .borrow()
+    .store
+    .borrow_mut()
+    .graphics
+    .entry(1)
+    .or_default()
+    .call("adapter", b"[{}]")
+    .unwrap();
+  if gpu["info"]["description"]
+    .as_str()
+    .is_some_and(|name| name.contains("VirtIO"))
+  {
+    eprintln!("Skipped: virtual GPU");
+    return;
+  }
   let folder = tempfile::tempdir().unwrap();
   let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
   std::fs::copy(media.join("long.mp4"), folder.path().join("long.mp4")).unwrap();

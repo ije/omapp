@@ -837,7 +837,8 @@ fn animation_end_handlers_run_before_the_final_frame() {
             await win.loadFile('omapp:///index.html');
             await win.webContents.capturePage();
             await win.webContents.executeJavaScript("document.querySelector('div').style.animation = 'exit .3s linear'");
-            for (let i = 0; i < 40; i++) {
+            // A capture of a hidden window takes 4 ms on Windows, so the loop runs by time.
+            for (const end = Date.now() + 600; Date.now() < end;) {
                 const image = await win.webContents.capturePage({ x: 40, y: 40, width: 1, height: 1 });
                 console.log('FRAME ' + Buffer.from(image.toPNG()).toString('base64'));
             }
@@ -875,7 +876,7 @@ fn animation_end_handlers_run_before_the_final_frame() {
         .get_pixel(0, 0)[0]
     })
     .collect();
-  assert_eq!(red.len(), 40, "{text}");
+  assert!(red.len() >= 10, "{text}");
   assert!(red.iter().any(|&value| value > 0 && value < 250), "{red:?}");
   assert_eq!(red.last(), Some(&0), "{red:?}");
   assert!(

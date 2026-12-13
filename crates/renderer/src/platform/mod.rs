@@ -327,7 +327,7 @@ pub enum WindowChange {
   ExcludedFromWindowsMenu(bool),
   CancelComposition,
   /// Whether the focus of the page takes text: 0 is no, 1 is text, 2 is a password.
-  #[cfg(target_os = "linux")]
+  #[cfg(not(target_os = "macos"))]
   TextInput(u8),
   /// Windows only: the taskbar button and its state.
   SkipTaskbar(bool),

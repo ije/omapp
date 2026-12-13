@@ -41,6 +41,14 @@ fn binary(platform: &str, arch: &str) -> Vec<u8> {
       bytes[148..150].copy_from_slice(&240u16.to_le_bytes());
       bytes[150..152].copy_from_slice(&2u16.to_le_bytes());
       bytes[152..154].copy_from_slice(&0x20bu16.to_le_bytes());
+      // One section, the alignments and the header size, so the build can add the resources.
+      bytes[134..136].copy_from_slice(&1u16.to_le_bytes());
+      bytes[184..188].copy_from_slice(&0x1000u32.to_le_bytes());
+      bytes[188..192].copy_from_slice(&512u32.to_le_bytes());
+      bytes[212..216].copy_from_slice(&512u32.to_le_bytes());
+      bytes[392..397].copy_from_slice(b".text");
+      bytes[400..404].copy_from_slice(&16u32.to_le_bytes());
+      bytes[404..408].copy_from_slice(&0x1000u32.to_le_bytes());
       bytes
     }
     _ => unreachable!(),
@@ -187,7 +195,18 @@ fn packages_every_platform_and_arch_with_matching_jsc() {
       } else {
         ""
       };
-      assert_eq!(fs::read(out.join(executable)).unwrap(), native);
+      let built = fs::read(out.join(executable)).unwrap();
+      if platform == "windows" {
+        // The build writes the version info into the resources of the executable.
+        let name: Vec<u8> = "Tea App"
+          .encode_utf16()
+          .flat_map(u16::to_le_bytes)
+          .collect();
+        assert!(built.starts_with(&native[..132]));
+        assert!(built.windows(name.len()).any(|part| part == name));
+      } else {
+        assert_eq!(built, native);
+      }
       let library = match platform {
         "macos" => "Tea App.app/Contents/Frameworks/libJavaScriptCore.dylib",
         "windows" => "JavaScriptCore.dll",

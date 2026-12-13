@@ -6,6 +6,7 @@ mod commands;
 #[allow(dead_code)]
 mod napi_exports;
 mod packaging;
+mod pe;
 mod rust;
 
 use anyhow::{Context, Result, bail, ensure};

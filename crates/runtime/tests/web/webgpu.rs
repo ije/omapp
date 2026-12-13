@@ -52,6 +52,10 @@ fn canvas_identity_and_webgl_errors() {
 }
 
 fn page(html: &str) -> Option<(Rc<RefCell<Host>>, JsContext)> {
+  page_on(html, true)
+}
+
+fn page_on(html: &str, virtual_gpu: bool) -> Option<(Rc<RefCell<Host>>, JsContext)> {
   let host = Rc::new(RefCell::new(Host::default()));
   host.borrow().store.borrow_mut().pages.insert(
     1,
@@ -76,8 +80,18 @@ fn page(html: &str) -> Option<(Rc<RefCell<Host>>, JsContext)> {
     .entry(1)
     .or_default()
     .call("adapter", b"[{}]");
-  if gpu.unwrap().is_null() {
+  let gpu = gpu.unwrap();
+  if gpu.is_null() {
     eprintln!("Skipped: no GPU adapter");
+    return None;
+  }
+  // The VirtIO GPU of a virtual machine reads back wrong pixels. Chrome gives no adapter on it.
+  if !virtual_gpu
+    && gpu["info"]["description"]
+      .as_str()
+      .is_some_and(|name| name.contains("VirtIO"))
+  {
+    eprintln!("Skipped: virtual GPU");
     return None;
   }
   Some((host, engine))
@@ -120,9 +134,10 @@ fn bitmaps_upload_and_offscreen_canvases_draw() {
   omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
-  let Some((host, engine)) =
-    page("<html><body><canvas id='shown' width='4' height='4'></canvas></body></html>")
-  else {
+  let Some((host, engine)) = page_on(
+    "<html><body><canvas id='shown' width='4' height='4'></canvas></body></html>",
+    false,
+  ) else {
     return;
   };
   engine.eval(r#"
@@ -262,7 +277,7 @@ fn renders_pixels_and_runs_compute() {
 
 #[test]
 fn map_async_and_work_done_resolve_without_blocking_the_tick() {
-  let Some((_host, engine)) = page("<body></body>") else {
+  let Some((_host, engine)) = page_on("<body></body>", false) else {
     return;
   };
   engine.eval(r#"(async () => {
@@ -340,7 +355,7 @@ fn map_async_and_work_done_resolve_without_blocking_the_tick() {
 
 #[test]
 fn bundles_offsets_viewport_and_scissor_reach_the_gpu() {
-  let Some((_host, engine)) = page("<body></body>") else {
+  let Some((_host, engine)) = page_on("<body></body>", false) else {
     return;
   };
   engine.eval(r#"(async () => {
@@ -434,9 +449,10 @@ fn static_canvas_stops_presenting_when_idle() {
 
 #[test]
 fn float_canvases_occlusion_queries_and_video_textures() {
-  let Some((host, engine)) =
-    page("<body><canvas id='canvas' width='4' height='4'></canvas></body>")
-  else {
+  let Some((host, engine)) = page_on(
+    "<body><canvas id='canvas' width='4' height='4'></canvas></body>",
+    false,
+  ) else {
     return;
   };
   let media = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/");

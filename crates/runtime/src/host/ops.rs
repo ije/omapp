@@ -762,7 +762,7 @@ pub(super) fn dispatch(
     );
     Ok(serde_json::Value::Null)
   } else if let (Role::Renderer(id), "dom.textInput") = (role, op) {
-    if cfg!(target_os = "linux") {
+    if cfg!(not(target_os = "macos")) {
       host.try_borrow_mut().context("Host is busy")?.command(
         crate::host::link::Target::Main,
         serde_json::json!({"op":"window","args":["textInput",id,values[0]]}),

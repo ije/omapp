@@ -755,7 +755,7 @@ impl Main {
       "movable" => WindowChange::Movable(on),
       "alwaysOnTop" => WindowChange::AlwaysOnTop(args[2].as_i64().unwrap_or(0) as isize),
       "composition" => WindowChange::CancelComposition,
-      #[cfg(target_os = "linux")]
+      #[cfg(not(target_os = "macos"))]
       "textInput" => WindowChange::TextInput(args[2].as_u64().unwrap_or(1) as u8),
       "skipTaskbar" => WindowChange::SkipTaskbar(on),
       "flash" => WindowChange::Flash(on),

@@ -4,7 +4,7 @@ These parts of the Windows backend differ from Chrome and Electron on Windows:
 
 | Feature | Support |
 |---|---|
-| System | Windows 11, x64 or arm64. `<iframe>` and browser views need the WebView2 Runtime, which Windows 11 has. `omapp doctor` checks both |
+| System | Windows 11, x64 or arm64. `<iframe>` and browser views need the WebView2 Runtime, which Windows 11 has. `omapp doctor` checks both. The C runtime is linked statically, so an app needs no Visual C++ runtime |
 | `Intl` and text | JavaScriptCore uses the ICU of Windows (`icu.dll`), so results follow the Windows version, and the app does not start on Windows 10, whose ICU is too old. `Intl.PluralRules.selectRange()` returns the category of the end value. `formatRange()` of dates before 1582 uses the Julian calendar. Time zone names are not mapped to their IANA primary name |
 | Console | A release app is a GUI program: it opens no console, writes to the console of the shell that started it, and shows a start error in a message box when it has no console |
 | Mouse wheel | With the "one screen at a time" wheel setting, one notch scrolls 87.5% of the window, where Chrome scrolls 87.5% of the box |

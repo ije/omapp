@@ -43,6 +43,9 @@ for (const pattern of [/(\[workspace\.package\]\nversion = )"[^"]*"/, /(omapp-ru
 }
 fs.writeFileSync("Cargo.toml", cargo)' "$version"
 
+# The static C runtime, so an app ships no Visual C++ runtime DLLs. build-jsc.sh does the same.
+[[ $os == win32 ]] && export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
+
 # Panic messages keep source paths. Make the paths of dependencies and std relative to save about 36 KB.
 # Cargo passes them as absolute paths, so read them from cargo metadata to get the form of this machine.
 flags=$(cargo metadata --format-version 1 --locked | node -e '

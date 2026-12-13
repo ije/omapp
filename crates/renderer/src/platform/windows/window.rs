@@ -499,11 +499,6 @@ impl WindowControl {
     });
   }
 
-  /// Turns the input method on while the focus of the page takes text. It is on until the first call.
-  pub fn set_text_input(&self, on: bool) {
-    self.act(move |shared| shared.sync_ime(on));
-  }
-
   pub fn set_button_visibility(&self, _: bool) {}
 
   pub fn set_button_position(&self, _: Option<Point<Pixels>>) {}
@@ -1210,6 +1205,11 @@ impl Shared {
             let _ = ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
           }
           let _ = ImmReleaseContext(hwnd, context);
+          return;
+        }
+        // As in Chrome, a password field takes no input method.
+        WindowChange::TextInput(kind) => {
+          self.sync_ime(kind == 1);
           return;
         }
         // macOS only.

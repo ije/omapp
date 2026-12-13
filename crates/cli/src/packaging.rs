@@ -431,6 +431,44 @@ pub fn package_app(
   bytes += fs::copy(app_binary.unwrap_or(runtime), &executable).context(
     "Cannot copy the runtime. Build the workspace first with cargo build --workspace --release.",
   )? as usize;
+  // Explorer and the taskbar show the icon and the version info of the executable.
+  if target.platform == "windows" {
+    let icon = match package["win"].get("icon") {
+      Some(icon) => {
+        let icon = base.join(
+          icon
+            .as_str()
+            .context("package.json win.icon must be a string")?,
+        );
+        ensure!(
+          (icon.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("ico")),
+          "package.json win.icon must be an .ico file: {}",
+          icon.display()
+        );
+        Some(fs::read(&icon).with_context(|| format!("Cannot read {}", icon.display()))?)
+      }
+      None => None,
+    };
+    let mut exe = fs::read(&executable)?;
+    let size = exe.len();
+    let mut strings = vec![
+      ("FileDescription", product_name.as_str()),
+      ("FileVersion", version.as_str()),
+      ("InternalName", name.as_str()),
+      ("OriginalFilename", executable_name.as_str()),
+      ("ProductName", product_name.as_str()),
+      ("ProductVersion", version.as_str()),
+    ];
+    if let Some(copyright) = package["copyright"].as_str() {
+      strings.push(("LegalCopyright", copyright));
+    }
+    // `OMAPP_RUNTIME` can name a launcher that is not an executable.
+    if exe.starts_with(b"MZ") {
+      crate::pe::set_resources(&mut exe, icon.as_deref(), &version, &strings)?;
+      bytes += exe.len() - size;
+      fs::write(&executable, exe)?;
+    }
+  }
   #[cfg(unix)]
   if target.platform != "windows" {
     use std::os::unix::fs::PermissionsExt;
@@ -965,6 +1003,8 @@ mod tests {
     }
   }
 
+  // The build needs the JavaScriptCore of the target.
+  #[cfg(target_os = "linux")]
   #[test]
   fn linux_builds_write_a_desktop_entry() {
     let dir = tempfile::tempdir().unwrap();

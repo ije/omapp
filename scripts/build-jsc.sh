@@ -189,6 +189,8 @@ case "$system" in
       '-DCMAKE_C_FLAGS_RELEASE=/clang:-Os /DNDEBUG'
       '-DCMAKE_CXX_FLAGS_RELEASE=/clang:-Os /DNDEBUG'
       -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+      # The static C and C++ runtime, so an app ships no Visual C++ runtime DLLs.
+      -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       "-DCMAKE_C_COMPILER_LAUNCHER=$launcher"
       "-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher"
       "-DICU_INCLUDE_DIR=$(cygpath -m "$source_dir")/Source/WTF/icu"

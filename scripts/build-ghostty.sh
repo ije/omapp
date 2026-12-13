@@ -51,6 +51,16 @@ if ! grep -q DST_PIXEL_FORMAT "$wuffs"; then
   grep -q DST_PIXEL_FORMAT "$wuffs" || { printf 'Cannot patch %s\n' "$wuffs" >&2; exit 1; }
 fi
 
+# Zig finds the Windows SDK in the registry only. For an SDK that is not there, set ZIG_LIBC to a libc paths
+# file. translate-c does not get the --libc option of the build, so it reads the variable.
+if [[ -n ${ZIG_LIBC-} ]]; then
+  translate=$(printf '%s' "$sources/libghostty-vt-$version-deps"/translate_c-*/src/main.zig)
+  if ! grep -q ZIG_LIBC "$translate"; then
+    perl -pi -e 's/if \(libc_paths_file\) \|libc_file\|/if (libc_paths_file orelse environ_map.get("ZIG_LIBC")) |libc_file|/' "$translate"
+    grep -q ZIG_LIBC "$translate" || { printf 'Cannot patch %s\n' "$translate" >&2; exit 1; }
+  fi
+fi
+
 # Zig reads no MSYS paths.
 native() { if [[ $system == windows ]]; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 
@@ -67,6 +77,7 @@ options=(
 [[ $system == macos ]] && options+=("-Dtarget=$arch-macos.13.0")
 # Rust links with the MSVC linker.
 [[ $system == windows ]] && options+=("-Dtarget=$arch-windows-msvc")
+[[ -n ${ZIG_LIBC-} ]] && options+=(--libc "$ZIG_LIBC")
 options+=("$@")
 
 # Zig 0.17 can crash on a cache that holds a package archive, so the build gets a new cache.
