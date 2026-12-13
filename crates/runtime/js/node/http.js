@@ -41,15 +41,15 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     if(at<data.length)this._buffer=data.subarray(at);
   }
   class IncomingMessage extends stream.Readable {
-    constructor(socket){super({highWaterMark:socket?.readableHighWaterMark});Object.assign(this,{socket,httpVersionMajor:1,httpVersionMinor:1,httpVersion:'1.1',complete:false,aborted:false,headers:{},rawHeaders:[],trailers:{},rawTrailers:[],upgrade:false,url:'',method:null,statusCode:null,statusMessage:null,_body:null,_reader:null});}
+    constructor(socket){super({highWaterMark:socket?.readableHighWaterMark});Object.assign(this,{socket,httpVersionMajor:1,httpVersionMinor:1,httpVersion:'1.1',complete:false,aborted:false,headers:{},rawHeaders:[],trailers:{},rawTrailers:[],upgrade:false,url:'',method:null,statusCode:null,statusMessage:null,_body:null,_reader:null,_consuming:false,_dumped:false});}
     get connection(){return this.socket;}set connection(socket){this.socket=socket;}
-    setTimeout(ms,callback){this.socket?.setTimeout(ms,callback);return this;}
+    setTimeout(ms,callback){if(callback)this.on('timeout',callback);this.socket?.setTimeout(ms);return this;}
     get client(){return this.socket;}
     get headersDistinct(){const headers={__proto__:null};for(let i=0;i<this.rawHeaders.length;i+=2)(headers[this.rawHeaders[i].toLowerCase()]??=[]).push(this.rawHeaders[i+1]);return headers;}
     read(size){if(size!==0)this._consuming=true;return super.read(size);}
     _read(){if(this._resume)return this._resume();if(!this._body){this.complete=true;this.push(null);return;}this._reader??=this._body.getReader();this._reader.read().then(({value,done})=>{if(done){this.complete=true;this.push(null);}else this.push(value);},error=>this.destroy(error?.message==='Request ended'?undefined:error));}
-    // As in Node.js, the error reaches only `error` listeners that exist.
-    _destroy(error,callback){this._reader?.cancel(error).catch(()=>{});if(!this.readableEnded||!this.complete){this.aborted=true;this.emit('aborted');}this._abort?.();callback(this.listenerCount('error')?error:undefined);}
+    // As in Node.js, the error reaches only `error` listeners that exist on the next tick.
+    _destroy(error,callback){this._reader?.cancel(error).catch(()=>{});if(!this.readableEnded||!this.complete){this.aborted=true;this.emit('aborted');}this._abort?.();if(error==null&&!this.aborted)callback();else process.nextTick(()=>callback(this.listenerCount('error')?error:undefined));}
   }
   class OutgoingMessage extends stream.Writable {
     constructor(options){super({decodeStrings:false,...options});Object.assign(this,{[kHeaders]:null,headersSent:false,sendDate:false,socket:null,shouldKeepAlive:true,useChunkedEncodingByDefault:true,chunkedEncoding:false,_hasBody:true,_header:'',_last:false});}
@@ -194,7 +194,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
         data:data=>{this._since||=Date.now();this._data=data;if(this._error)this.destroy(parseError(this._error.code,this._error.message.slice(13)));else this._parse(data);this._data=null;},
         end:()=>{if(!this._error&&(this._state!=='status'||this._buffer))return this.destroy(parseError('HPE_INVALID_EOF_STATE','Invalid EOF state'));if(socket.writable)socket.end();},
         error:error=>this.destroy(error),
-        close:()=>{server._active.delete(this);this._state='done';const req=this._incoming;if(req&&!req.complete)req.destroy(fail(Error,'ECONNRESET','aborted'));for(const res of [this._res,...this._queue])if(res&&!res.writableFinished)res.destroy();},
+        close:()=>{server._active.delete(this);this._state='done';const req=this._incoming;if(req&&(!req.complete||this._res))req.destroy(fail(Error,'ECONNRESET','aborted'));for(const res of [this._res,...this._queue])if(res&&!res.writableFinished)res.destroy();},
         timeout:()=>{const req=this._incoming,res=this._res,read=req&&!req.complete&&req.emit('timeout',socket),wrote=res?.emit('timeout',socket);if(!server.emit('timeout',socket)&&!read&&!wrote)socket.destroy();},
       };
       for(const name in this._listeners)socket.on(name,this._listeners[name]);
@@ -227,7 +227,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(server.maxRequestsPerSocket>0)res.maxRequestsOnConnectionReached=server.maxRequestsPerSocket<=++this._requests;
       // Responses to pipelined requests wait for a socket, in order.
       if(this._res)this._queue.push(res);else{this._res=res;res.assignSocket(socket);}
-      req._resume=()=>socket.resume();req._abort=()=>{if(!req.complete)socket.destroy();};
+      req._resume=()=>socket.resume();req._abort=()=>{if(!req.complete)req.socket?.destroy();};
       res.once('finish',()=>{
         if(!req._consuming&&!req._dumped){req._dumped=true;req.removeAllListeners('data');req.resume();}
         res.detachSocket(socket);this._res=this._queue.shift()??null;
@@ -362,7 +362,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(this.destroyed){if(this.agent)socket.emit('free');else socket.destroy();return;}
       if(socket.destroyed)return this.destroy(socket.errored??fail(Error,'ECONNRESET','socket hang up'));
       this.socket=socket;socket._httpMessage=this;
-      this._listeners={data:data=>this._parse(data),close:()=>this._closed(),error:error=>this.destroy(error),timeout:()=>this.emit('timeout')};
+      this._listeners={data:data=>this._parse(data),close:()=>this._closed(),error:error=>this.destroy(error),timeout:()=>{this.emit('timeout');this.res?.emit('timeout');}};
       for(const name in this._listeners)socket.on(name,this._listeners[name]);
       // As in Node.js, the `timeout` option applies now, and setTimeout() before the socket applies on connect.
       if(this._option!==undefined)socket.setTimeout(this._option);
