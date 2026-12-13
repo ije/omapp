@@ -113,6 +113,9 @@ fn video_frames_keep_the_boxes_around_them() {
                 await win.webContents.capturePage();
                 await wait(10);
             }}
+            // The clock can pass 0.2 s during one slow capture, before the first frame reaches the page.
+            await win.webContents.capturePage();
+            await win.webContents.capturePage();
             const start = await run('v.currentTime');
             await step('video', async () => {{
                 for (let frame = 0; frame < 10; frame++) {{
