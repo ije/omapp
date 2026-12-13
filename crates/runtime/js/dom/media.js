@@ -229,7 +229,7 @@ const released = new FinalizationRegistry(id => {
   }
 });
 delete globalThis.__omappMedia;
-const [PLAY, PAUSE, SEEK, VOLUME, MUTED, SPEED, LOOP, PITCH] = [0, 1, 2, 3, 4, 5, 6, 7];
+const [PLAY, PAUSE, SEEK, VOLUME, MUTED, SPEED, LOOP, PITCH, START] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 const control = (el, op, value = 0) => {
   if (el._open) call('media.control', el._id, op, +value);
 };
@@ -687,6 +687,7 @@ class HTMLMediaElement extends HTMLElement {
         if (this.playbackRate !== 1) control(this, SPEED, this.playbackRate);
         if (!this.preservesPitch) control(this, PITCH, 0);
         if (this.loop) control(this, LOOP, 1);
+        if (this._due !== undefined) control(this, START, (this._due - performance.now()) / 1000);
         if (this.autoplay && this.paused) this.play().catch(() => {});
         else if (!this.paused) control(this, PLAY);
       })

@@ -680,10 +680,7 @@ class AudioContext extends EventTarget {
       audio._close();
       source._ended();
     });
-    setTimeout(
-      () => source._audio === audio && audio.play().catch(() => {}),
-      Math.max(0, source._start - this.currentTime) * 1000
-    );
+    this._play(audio, source._start, () => source._audio === audio && audio.play().catch(() => {}));
   }
   // Renders the sources that started in this task into one sound.
   _render() {
@@ -714,7 +711,13 @@ class AudioContext extends EventTarget {
       URL.revokeObjectURL(url);
     };
     audio.addEventListener('ended', done);
-    setTimeout(() => audio.play().catch(done), Math.max(0, begin - this.currentTime) * 1000);
+    this._play(audio, begin, () => audio.play().catch(done));
+  }
+  // The player opens the sound early and the mixer starts it on the sample of `time`, one latency later. Without
+  // this, each sound would start when its player is ready, and sounds a few milliseconds apart would start together.
+  _play(audio, time, play) {
+    audio._due = this._start + (time + this.baseLatency + this.outputLatency) * 1000;
+    setTimeout(play, (time - this.currentTime) * 1000 - 100);
   }
   // Adds each source along its paths to the destination, into channels of `length` frames from `begin`.
   _mix(sources, ends, begin, length, count) {

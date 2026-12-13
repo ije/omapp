@@ -13,8 +13,11 @@ use std::{
 static PLAYING: [AtomicPtr<Sound>; 64] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 64];
 // Odd while the audio callback reads `PLAYING`. Do not free removed sounds until that read ends.
 static MIXING: AtomicU64 = AtomicU64::new(0);
+// How far the device is behind the scheduled starts, in nanoseconds. A sound that is late starts in full, and the
+// sounds after it move by the same time, so they keep their places to each other.
+static LATE: AtomicU64 = AtomicU64::new(0);
 
-fn ticks(at: Instant) -> u64 {
+pub(super) fn ticks(at: Instant) -> u64 {
   static BASE: OnceLock<Instant> = OnceLock::new();
   at.saturating_duration_since(*BASE.get_or_init(Instant::now))
     .as_nanos() as u64
@@ -29,6 +32,8 @@ pub(super) struct Sound {
   // can advance `read`.
   skip: AtomicUsize,
   pub gain: AtomicU32,
+  // The ticks when the device must play the first sample, or 0 to play as soon as possible.
+  pub start: AtomicU64,
   // Sequence, read position, callback ticks, and the ticks when the device plays that position.
   played: [AtomicU64; 4],
   // Set for good when the mixer had no slot. The sound's player then reads the ring in place of the output.
@@ -52,6 +57,7 @@ impl Sound {
       read: AtomicUsize::new(0),
       skip: AtomicUsize::new(0),
       gain: AtomicU32::new(1f32.to_bits()),
+      start: AtomicU64::new(0),
       played: Default::default(),
       unmixed: AtomicBool::new(false),
       clock: Mutex::new(Clock {
@@ -81,10 +87,25 @@ impl Sound {
   }
 
   // Runs on the audio callback: no locks, allocations or frees.
-  fn mix(&self, out: &mut [f32], now: u64, playback: u64) {
-    let Some((ring, _)) = self.ring.get() else {
+  fn mix(&self, mut out: &mut [f32], now: u64, mut playback: u64, rate: u32) {
+    let Some((ring, channels)) = self.ring.get() else {
       return;
     };
+    let start = self.start.load(Relaxed);
+    if start != 0 {
+      let frame = 1e9 / rate as f64;
+      let wait = ((start + LATE.load(Relaxed)) as f64 - playback as f64) / frame;
+      if wait >= (out.len() / channels) as f64 {
+        return;
+      }
+      if wait < 0. {
+        LATE.fetch_add((-wait * frame) as u64, Relaxed);
+      }
+      let wait = wait.max(0.).round() as usize;
+      out = &mut out[wait * channels..];
+      playback += (wait as f64 * frame) as u64;
+      self.start.store(0, Relaxed);
+    }
     let read = self.read.load(Relaxed).max(self.skip.load(Acquire));
     let count = (self.write.load(Acquire) - read).min(out.len());
     if count > 0 {
@@ -367,7 +388,10 @@ pub(super) fn mixer() -> Option<&'static Mixer> {
               .map_err(|error| error.to_string())?;
             let (rate, channels) = (config.sample_rate(), config.channels() as usize);
             let format = config.sample_format();
-            let mix = move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+            // The level comes back in about a quarter of a second.
+            let release = 1. - (-4. / rate as f32).exp();
+            let mut level = 1.;
+            let mut mix = move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
               out.fill(0.);
               let now = ticks(Instant::now());
               let stamp = info.timestamp();
@@ -380,10 +404,11 @@ pub(super) fn mixer() -> Option<&'static Mixer> {
               for slot in &PLAYING {
                 let sound = slot.load(SeqCst);
                 if !sound.is_null() {
-                  unsafe { &*sound }.mix(out, now, playback);
+                  unsafe { &*sound }.mix(out, now, playback, rate);
                 }
               }
               MIXING.fetch_add(1, SeqCst);
+              limit(out, channels, &mut level, release);
             };
             if format.is_dsd() {
               return Err(format!("Unsupported sample format {format}"));
@@ -433,6 +458,7 @@ pub(super) fn mixer() -> Option<&'static Mixer> {
                   match commands.recv_timeout(Duration::from_secs(2)) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                       let _ = stream.pause();
+                      LATE.store(0, Relaxed);
                       stopping = false;
                       continue;
                     }
@@ -466,6 +492,26 @@ pub(super) fn mixer() -> Option<&'static Mixer> {
       })
     })
     .as_ref()
+}
+
+// Turns the level down at once when the sum of the sounds is over full scale, and slowly up again, so the device
+// does not clip the sum.
+fn limit(out: &mut [f32], channels: usize, level: &mut f32, release: f32) {
+  if *level == 1. && out.iter().all(|sample| sample.abs() <= 1.) {
+    return;
+  }
+  for frame in out.chunks_exact_mut(channels) {
+    let peak = frame
+      .iter()
+      .fold(1f32, |peak, sample| peak.max(sample.abs()));
+    *level = (*level + (1. - *level) * release).min(1. / peak);
+    for sample in frame {
+      *sample *= *level;
+    }
+  }
+  if *level > 0.999 {
+    *level = 1.;
+  }
 }
 
 fn convert<T: cpal::SizedSample + cpal::FromSample<f32>>(data: &mut cpal::Data, mixed: &[f32]) {
@@ -514,7 +560,12 @@ mod tests {
     assert_eq!(sound.queued(), 8);
     sound.set(None, Some(true), None);
     let mut out = [0.; 4];
-    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
+    sound.mix(
+      &mut out,
+      ticks(Instant::now()),
+      ticks(Instant::now()),
+      48000,
+    );
     assert_eq!(out, [1.; 4]);
     let (now, running) = sound.time();
     assert!(running && (1. ..1.25).contains(&now), "{now}");
@@ -522,13 +573,81 @@ mod tests {
     sound.flush();
     assert_eq!(sound.queued(), 0);
     let mut out = [0.; 4];
-    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
+    sound.mix(
+      &mut out,
+      ticks(Instant::now()),
+      ticks(Instant::now()),
+      48000,
+    );
     assert_eq!(out, [0.; 4]);
     assert_eq!(sound.push(&[4.; 2], 7., 0.5), 2);
     sound.set(Some(7.), None, None);
-    sound.mix(&mut out, ticks(Instant::now()), ticks(Instant::now()));
+    sound.mix(
+      &mut out,
+      ticks(Instant::now()),
+      ticks(Instant::now()),
+      48000,
+    );
     assert_eq!(out, [4., 4., 0., 0.]);
     assert!((7. ..7.25).contains(&sound.time().0));
+  }
+
+  #[test]
+  fn scheduled_sounds_start_on_their_sample_and_late_ones_move_the_rest() {
+    // At 1000 frames per second a frame is a millisecond.
+    let sound = |start: u64| {
+      let sound = Sound::new();
+      sound
+        .ring
+        .get_or_init(|| ((0..8).map(|_| AtomicU32::new(0)).collect(), 1));
+      sound.push(&[1.; 4], 0., 1e-3);
+      sound.start.store(start, Relaxed);
+      sound
+    };
+    let mix = |sound: &Sound, playback: u64| {
+      let mut out = [0.; 4];
+      sound.mix(&mut out, 0, playback, 1000);
+      out
+    };
+    LATE.store(0, Relaxed);
+    let early = sound(5_000_000);
+    assert_eq!(mix(&early, 0), [0.; 4]);
+    assert_eq!(mix(&early, 3_000_000), [0., 0., 1., 1.]);
+    assert_eq!(mix(&early, 7_000_000), [1., 1., 0., 0.]);
+    // A sound that is 2 ms late plays in full, and the next one keeps its 3 ms after it.
+    let (late, next) = (sound(1_000_000), sound(4_000_000));
+    assert_eq!(mix(&late, 3_000_000), [1.; 4]);
+    assert_eq!(mix(&next, 3_000_000), [0., 0., 0., 1.]);
+    LATE.store(0, Relaxed);
+  }
+
+  #[test]
+  fn sums_over_full_scale_play_lower_and_not_clipped() {
+    let (rate, release) = (48000., 1. - (-4f32 / 48000.).exp());
+    let tone = |from: usize, scale: f32| -> Vec<f32> {
+      (from..from + 4800)
+        .flat_map(|at| [scale * (std::f32::consts::TAU * 440. * at as f32 / rate).sin(); 2])
+        .collect()
+    };
+    let mut level = 1.;
+    let mut quiet = tone(0, 0.9);
+    limit(&mut quiet, 2, &mut level, release);
+    assert_eq!((quiet, level), (tone(0, 0.9), 1.));
+    let mut loud = tone(0, 4.);
+    limit(&mut loud, 2, &mut level, release);
+    assert!(loud.iter().all(|sample| sample.abs() <= 1.));
+    // After the first peak the tone keeps its shape: it is the input at a quarter of its level.
+    let error = (loud.iter().zip(tone(0, 1.)).skip(2400))
+      .fold(0f32, |error, (out, wanted)| error.max((out - wanted).abs()));
+    assert!(
+      error < 0.02 && (0.25..0.26).contains(&level),
+      "{error} {level}"
+    );
+    // The level is back after two seconds of sound under full scale.
+    for part in 1..21 {
+      limit(&mut tone(part * 4800, 0.5), 2, &mut level, release);
+    }
+    assert_eq!(level, 1.);
   }
 
   #[test]
@@ -554,7 +673,7 @@ mod tests {
     sound.push(&[1.; 8], 1., 0.5);
     sound.set(None, Some(true), None);
     let now = ticks(Instant::now());
-    sound.mix(&mut [0.; 4], now, now + 200_000_000);
+    sound.mix(&mut [0.; 4], now, now + 200_000_000, 48000);
     let time = sound.time().0;
     assert!((0.75..0.85).contains(&time), "{time}");
   }

@@ -30,6 +30,7 @@ const MUTED: u32 = 4;
 const SPEED: u32 = 5;
 const LOOP: u32 = 6;
 const PITCH: u32 = 7;
+const START: u32 = 8;
 
 const AHEAD: f64 = 0.3;
 const FRAMES: usize = 3;
@@ -752,6 +753,10 @@ impl Player {
       }
       // Keep speed within 1/16 to 16 so the integer resampler rate stays valid.
       LOOP => state.looping = value != 0.,
+      START => {
+        let at = Instant::now() + Duration::from_secs_f64(value.clamp(0., 60.));
+        shared.sound.start.store(sound::ticks(at).max(1), Relaxed);
+      }
       PITCH => state.pitch = Some(value != 0.),
       SPEED if value > 0. && value.is_finite() => {
         let value = value.clamp(1. / 16., 16.);
