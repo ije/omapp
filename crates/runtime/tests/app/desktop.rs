@@ -1499,24 +1499,32 @@ fn session_data_works_without_a_web_view_and_stays_on_disk() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
     "#;
+  // The first run writes with `flushStore()`, and the second run writes at quit.
   let first = r#"
+            await session.defaultSession.clearStorageData();
             await cookies.set({ url, name: 'kept', value: '1', expirationDate: Date.now() / 1000 + 600 });
             await cookies.set({ url, name: 'gone', value: '2', expirationDate: Date.now() / 1000 + 600 });
             await cookies.remove(url, 'gone');
             check(await names() === 'kept', 'first run ' + await names());
             check(webContents.getAllWebContents().length === 0, 'web contents');
+            await cookies.flushStore();
             console.log('SESSION_OK'); app.quit();
         });
     "#;
   let second = r#"
-            check(await names() === 'kept', 'second run ' + await names());
-            await cookies.flushStore();
+            check(await names() === 'kept', 'after flushStore() ' + await names());
+            await cookies.set({ url, name: 'late', value: '3', expirationDate: Date.now() / 1000 + 600 });
+            console.log('SESSION_OK'); app.quit();
+        });
+    "#;
+  let third = r#"
+            check(await names() === 'kept,late', 'after quit ' + await names());
             await session.defaultSession.clearStorageData();
             check(await names() === '', 'cleared ' + await names());
             console.log('SESSION_OK'); app.quit();
         });
     "#;
-  for main in [first, second] {
+  for main in [first, second, third] {
     let output = run_window_test(&format!("{common}{main}"), "<body></body>");
     let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
     assert!(
