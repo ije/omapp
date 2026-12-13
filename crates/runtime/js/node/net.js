@@ -94,6 +94,8 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       return this;
     }
     _open(options) {
+      const ip = options.path === undefined && call('web.tcp.ip', options.host);
+      if (ip && options.blockList?.check(options.host, ip === 6 ? 'ipv6' : 'ipv4')) { process.nextTick(() => this.destroy(fail('ERR_IP_BLOCKED', `IP(${options.host}) is blocked by net.BlockList`, Error))); return; }
       this._socket = call('web.tcp.connect', { host: options.host, port: options.port, path: options.path }); sockets.set(this._socket, this);
       this._opened?.();
       const pending = this._pending; this._pending = null; pending?.();
@@ -297,6 +299,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       each(call('web.tcp.poll'), event => {
         if (event.server !== undefined) {
           const server = servers.get(event.server); if (!server) return;
+          if (server._options.blockList?.check(event.address.remoteAddress, event.address.remoteFamily === 'IPv6' ? 'ipv6' : 'ipv4')) return call('web.tcp.destroy', event.id);
           if (server._connections.size >= server.maxConnections) { call('web.tcp.destroy', event.id); server.emit('drop', { ...event.address }); return; }
           const socket = new Socket(server._options); Object.assign(socket, event.address); socket._socket = event.id; socket._server = server; socket.pending = false;
           sockets.set(event.id, socket); server._connections.add(socket); if (server._options.pauseOnConnect) { socket._paused = true; socket.pause(); } server.emit('connection', socket); return;
