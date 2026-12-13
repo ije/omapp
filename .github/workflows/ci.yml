@@ -49,14 +49,6 @@ jobs:
         env:
           OMAPP_TEST_TIME_SCALE: 3
         run: cargo test -p omapp-runtime --locked --no-fail-fast --test render --test desktop -- --ignored
-      # Temporary: shows why the session test loses its cookies on this runner.
-      - if: ${{ !cancelled() && runner.os == 'macOS' }}
-        continue-on-error: true
-        run: |
-          sw_vers
-          cargo test -p omapp-runtime --locked --test desktop -- --ignored session_data || true
-          ls -la ~/Library/HTTPStorages ~/Library/Cookies ~/Library/WebKit/omapp-runtime || true
-          log show --last 2m --style compact --predicate 'process == "com.apple.WebKit.Networking" OR process == "omapp-runtime" OR eventMessage CONTAINS[c] "binarycookies" OR eventMessage CONTAINS "deny("' | grep -i 'cookie\|deny\|HTTPStorages\|sandbox\|error' | tail -120
       # The frame pacing test of all systems needs a feature that the other steps do not build.
       # A Windows runner has no real vsync, so a pass there proves only the thread logic.
       - if: ${{ !cancelled() }}

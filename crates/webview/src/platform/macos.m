@@ -62,6 +62,16 @@ void omapp_browser_flush(void) {
     while (pending && limit.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
 }
 
+// Before macOS 26, a store without a network process gives no cookies to a read. A fetch of its records starts
+// the process.
+static void OmappStartStore(WKWebsiteDataStore *store, void (^then)(void)) {
+    static NSHashTable<WKWebsiteDataStore *> *started;
+    if (!started) started = [NSHashTable weakObjectsHashTable];
+    if ([started containsObject:store]) { then(); return; }
+    [started addObject:store];
+    [store fetchDataRecordsOfTypes:[NSSet setWithObject:WKWebsiteDataTypeCookies] completionHandler:^(__unused NSArray<WKWebsiteDataRecord *> *records) { then(); }];
+}
+
 static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
     if (!partition.length) return [WKWebsiteDataStore nonPersistentDataStore];
     static dispatch_once_t once;
@@ -304,7 +314,7 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
             NSHTTPCookie *cookie = [NSHTTPCookie cookieWithProperties:properties];
             if (!cookie) return strdup("Invalid cookie properties");
             [store setCookie:cookie completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
-        } else {
+        } else OmappStartStore(owner.store, ^{
             [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
                 NSMutableArray *matches = [NSMutableArray new];
                 NSDictionary *filter = args[@"filter"] ?: @{};
@@ -326,7 +336,7 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
                 }
                 dispatch_group_notify(group, dispatch_get_main_queue(), ^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [op isEqualToString:@"cookies.remove"] ? [NSNull null] : matches }); });
             }];
-        }
+        });
     } else if ([op isEqualToString:@"clearStorage"]) {
         NSNumber *request = args[@"id"];
         [owner.store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes modifiedSince:NSDate.distantPast completionHandler:^{ OmappEmit(owner, @{ @"type": @"evaluation", @"id": request, @"value": [NSNull null] }); }];
