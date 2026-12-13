@@ -24,7 +24,8 @@ esac
 # The web view and window tests need an X11 display: Xvfb where it is installed, else the current one.
 xvfb=()
 if command -v xvfb-run >/dev/null; then
-  xvfb=(xvfb-run -a)
+  # Without -noreset the server starts again when its last client leaves, and the next app can fail to connect.
+  xvfb=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset')
 elif [[ -z ${DISPLAY-} ]]; then
   echo 'Skip the web view and window tests: no xvfb-run and no DISPLAY' >&2
   exit $code
