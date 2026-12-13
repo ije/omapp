@@ -61,6 +61,9 @@ x11rb::atom_manager! {
         DndTypes: b"XdndTypeList",
         DndCopy: b"XdndActionCopy",
         UriList: b"text/uri-list",
+        PlainUtf8: b"text/plain;charset=utf-8",
+        Plain: b"text/plain",
+        Html: b"text/html",
         DropData: b"XDND_DATA",
     }
 }
@@ -206,8 +209,17 @@ struct Scroller {
 struct Drag {
   source: xproto::Window,
   files: bool,
+  // The page got the enter event.
   read: bool,
   at: Point<Pixels>,
+  // The page types that the source offers, each with its X11 target.
+  kinds: Vec<(&'static str, xproto::Atom)>,
+  // A URI list without files, which the drop gives as an item.
+  uris: Vec<u8>,
+  paths: bool,
+  // After the drop: its time, and the items read so far.
+  dropped: Option<u32>,
+  items: Vec<(String, Vec<u8>)>,
 }
 
 struct Live {
@@ -832,32 +844,42 @@ impl Client {
         self.window(change.window)?.read_wm_state();
       }
       XEvent::ClientMessage(message) => self.message(message)?,
-      XEvent::SelectionNotify(answer) if answer.property == self.atoms.DropData => {
+      XEvent::SelectionNotify(answer) if answer.selection == self.atoms.DndSelection => {
         let window = self.window(answer.requestor)?;
-        let any = xproto::AtomEnum::ANY;
         let asked = self.xcb.get_property(
-          false,
+          true,
           answer.requestor,
           self.atoms.DropData,
-          any,
+          xproto::AtomEnum::ANY,
           0,
           1 << 20,
         );
-        let data = asked.ok()?.reply().ok()?;
-        let paths = input::uri_paths(std::str::from_utf8(&data.value).ok()?);
-        let at = {
-          let mut live = self.live.borrow_mut();
-          live.drag.read = true;
-          live.drag.at
-        };
-        super::send(
-          window.calls,
-          Event::FileEnter {
-            at,
-            paths,
-            types: Vec::new(),
-          },
-        );
+        // A source that refused the target gives no property.
+        let data = asked.ok()?.reply().ok()?.value;
+        let data = (answer.property != 0).then_some(data);
+        let mut live = self.live.borrow_mut();
+        let drag = &mut live.drag;
+        if drag.dropped.is_some() {
+          let next = drag.items.len() - usize::from(!drag.uris.is_empty());
+          let (kind, _) = *drag.kinds.get(next)?;
+          let data = data.map(input::utf8).unwrap_or_default();
+          drag.items.push((kind.to_owned(), data));
+          drop(live);
+          self.read_drop(answer.requestor, window.calls);
+          return Some(());
+        }
+        let paths = input::uri_paths(std::str::from_utf8(data.as_deref()?).ok()?);
+        (drag.read, drag.paths) = (true, !paths.is_empty());
+        // As in Chrome, a drag of files shows only the files.
+        let mut types = Vec::new();
+        if paths.is_empty() {
+          drag.uris = data.filter(|uris| !uris.is_empty())?;
+          types.push("text/uri-list".to_owned());
+          types.extend(drag.kinds.iter().map(|(kind, _)| (*kind).to_owned()));
+        }
+        let at = drag.at;
+        drop(live);
+        super::send(window.calls, Event::FileEnter { at, paths, types });
       }
       XEvent::FocusIn(focus) => {
         let window = self.window(focus.event)?;
@@ -1126,28 +1148,33 @@ impl Client {
       });
     } else if kind == atoms.DndEnter {
       // More than three types are in a property of the source.
-      let files = match flags & 1 {
+      let offered: Vec<xproto::Atom> = match flags & 1 {
         1 => {
           let any = xproto::AtomEnum::ANY;
           let asked = self
             .xcb
             .get_property(false, first, atoms.DndTypes, any, 0, 1024);
           let list = asked.ok().and_then(|cookie| cookie.reply().ok());
-          let has = |list: xproto::GetPropertyReply| {
-            list
-              .value32()?
-              .any(|kind| kind == atoms.UriList)
-              .then_some(())
-          };
-          list.and_then(has).is_some()
+          list
+            .as_ref()
+            .and_then(|list| Some(list.value32()?.collect()))
+            .unwrap_or_default()
         }
-        _ => [third, fourth, fifth].contains(&atoms.UriList),
+        _ => vec![third, fourth, fifth],
       };
+      let target = |targets: &[xproto::Atom]| {
+        (targets.iter().copied()).find(|target| offered.contains(target))
+      };
+      let plain = target(&[atoms.PlainUtf8, atoms.UTF8_STRING, atoms.Plain]);
+      let kinds = [("text/plain", plain), ("text/html", target(&[atoms.Html]))];
       let mut live = self.live.borrow_mut();
       (live.drag, live.dropper) = (
         Drag {
           source: first,
-          files,
+          files: offered.contains(&atoms.UriList),
+          kinds: (kinds.into_iter())
+            .filter_map(|(kind, target)| Some((kind, target?)))
+            .collect(),
           ..Drag::default()
         },
         first,
@@ -1161,48 +1188,91 @@ impl Client {
         .ok();
       let place = place.and_then(|cookie| cookie.reply().ok());
       let mut live = self.live.borrow_mut();
+      let drag = &mut live.drag;
       if let Some(place) = place {
-        live.drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale.get();
+        drag.at = point(px(place.dst_x as f32), px(place.dst_y as f32)) / self.scale.get();
       }
-      if live.drag.files && !live.drag.read {
+      let (source, at) = (drag.source, drag.at);
+      let takes = drag.files || !drag.kinds.is_empty();
+      let mut enter = None;
+      if drag.files && !drag.read {
         let (into, list) = (atoms.DropData, atoms.UriList);
         let _ = self
           .xcb
           .convert_selection(message.window, atoms.DndSelection, list, into, fourth);
+      } else if takes && !drag.read {
+        drag.read = true;
+        enter = Some(
+          drag
+            .kinds
+            .iter()
+            .map(|(kind, _)| (*kind).to_owned())
+            .collect(),
+        );
       }
-      let (source, files, at) = (live.drag.source, live.drag.files, live.drag.at);
       drop(live);
-      let action = if files { atoms.DndCopy } else { 0 };
+      let action = if takes { atoms.DndCopy } else { 0 };
       self.tell(
         source,
         atoms.DndStatus,
-        [message.window, u32::from(files), 0, 0, action],
+        [message.window, u32::from(takes), 0, 0, action],
       );
+      if let Some(types) = enter {
+        let paths = Vec::new();
+        super::send(window.calls, Event::FileEnter { at, paths, types });
+      }
       super::send(window.calls, Event::FileOver { at });
     } else if kind == atoms.DndLeave {
       let at = std::mem::take(&mut self.live.borrow_mut().drag).at;
       super::send(window.calls, Event::FileOver { at });
       super::send(window.calls, Event::FileLeave);
     } else if kind == atoms.DndDrop {
-      let drag = std::mem::take(&mut self.live.borrow_mut().drag);
-      self.tell(
-        drag.source,
-        atoms.DndFinished,
-        [message.window, u32::from(drag.read), atoms.DndCopy, 0, 0],
-      );
-      super::send(
-        window.calls,
-        if drag.read {
-          Event::FileDrop {
-            at: drag.at,
-            items: Vec::new(),
-          }
-        } else {
-          Event::FileLeave
-        },
-      );
+      let mut live = self.live.borrow_mut();
+      let drag = &mut live.drag;
+      if !drag.uris.is_empty() {
+        drag
+          .items
+          .push(("text/uri-list".to_owned(), drag.uris.clone()));
+      }
+      drag.dropped = Some(third);
+      drop(live);
+      self.read_drop(message.window, window.calls);
     }
     Some(())
+  }
+
+  // Asks the source for the next type of a drop, or ends the drop when the page has all of them.
+  fn read_drop(&self, window: xproto::Window, calls: Callbacks) {
+    let atoms = &self.atoms;
+    let mut live = self.live.borrow_mut();
+    let drag = &mut live.drag;
+    let Some(time) = drag.dropped else {
+      return;
+    };
+    let next = drag.items.len() - usize::from(!drag.uris.is_empty());
+    if let Some((_, target)) = drag.kinds.get(next).filter(|_| drag.read && !drag.paths) {
+      let (selection, into) = (atoms.DndSelection, atoms.DropData);
+      let _ = self
+        .xcb
+        .convert_selection(window, selection, *target, into, time);
+      let _ = self.xcb.flush();
+      return;
+    }
+    let drag = std::mem::take(drag);
+    drop(live);
+    self.tell(
+      drag.source,
+      atoms.DndFinished,
+      [window, u32::from(drag.read), atoms.DndCopy, 0, 0],
+    );
+    let event = match drag.read {
+      true => Event::FileDrop {
+        at: drag.at,
+        items: drag.items,
+      },
+      false => Event::FileLeave,
+    };
+    super::send(calls, event);
   }
 
   fn tell(&self, target: xproto::Window, kind: xproto::Atom, data: [u32; 5]) {

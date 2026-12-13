@@ -375,6 +375,20 @@ pub(super) fn cursor_names(cursor: Cursor) -> &'static str {
   }
 }
 
+// Some apps give HTML as UTF-16 with a byte order mark.
+pub(super) fn utf8(data: Vec<u8>) -> Vec<u8> {
+  let read: fn([u8; 2]) -> u16 = match data.get(..2) {
+    Some([0xff, 0xfe]) => u16::from_le_bytes,
+    Some([0xfe, 0xff]) => u16::from_be_bytes,
+    _ => return data,
+  };
+  let units = data[2..].as_chunks::<2>().0.iter().map(|pair| read(*pair));
+  char::decode_utf16(units)
+    .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+    .collect::<String>()
+    .into_bytes()
+}
+
 pub(super) fn uri_paths(list: &str) -> Vec<PathBuf> {
   list
     .lines()

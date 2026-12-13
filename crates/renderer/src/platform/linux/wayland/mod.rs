@@ -270,6 +270,8 @@ struct Drag {
   reading: Option<WlDataOffer>,
   window: Option<ObjectId>,
   at: Point<Pixels>,
+  // The drag holds files, so its drop reads no other type.
+  files: bool,
   // Bumped by every enter and leave, so a late read of an old drag is dropped.
   round: u64,
 }
@@ -311,6 +313,21 @@ impl Live {
 
   fn hovered(&self) -> Option<Callbacks> {
     Some(self.window(self.mouse.focus.as_ref())?.calls)
+  }
+
+  // The page types of a drag that holds no file, each with the type that the source names it by.
+  fn kinds(&self, offer: &WlDataOffer) -> Vec<(&'static str, String)> {
+    let types = self.types(offer);
+    let find = |names: &[&'static str]| {
+      (names.iter().copied()).find(|name| types.iter().any(|kind| kind == name))
+    };
+    let kinds = [
+      ("text/uri-list", find(&[URI_LIST])),
+      ("text/plain", find(&TEXT_TYPES)),
+      ("text/html", find(&["text/html"])),
+    ];
+    let named = |(kind, name): (_, Option<&str>)| Some((kind, name?.to_owned()));
+    kinds.into_iter().filter_map(named).collect()
   }
 
   fn types(&self, offer: &WlDataOffer) -> &[String] {
@@ -814,24 +831,26 @@ impl Client {
       let paths = input::uri_paths(&String::from_utf8_lossy(&list));
       let mut live = client.live.borrow_mut();
       live.drag.reading = None;
-      if live.drag.round != round || paths.is_empty() {
+      // As in Chrome, a drag of files shows only the files.
+      let types: Vec<_> = match paths.is_empty() {
+        true => (live.kinds(&offer).into_iter())
+          .filter(|(kind, _)| *kind != URI_LIST || !list.is_empty())
+          .map(|(kind, _)| kind.to_owned())
+          .collect(),
+        false => Vec::new(),
+      };
+      if live.drag.round != round || (paths.is_empty() && types.is_empty()) {
         offer.destroy();
         live.offers.retain(|kept| kept.offer != offer);
         return false;
       }
       live.drag.offer = Some(offer.clone());
       live.drag.window = Some(window.clone());
+      live.drag.files = !paths.is_empty();
       let calls = live.window(Some(&window)).map(|target| target.calls);
       drop(live);
       if let Some(calls) = calls {
-        super::send(
-          calls,
-          Event::FileEnter {
-            at,
-            paths,
-            types: Vec::new(),
-          },
-        );
+        super::send(calls, Event::FileEnter { at, paths, types });
       }
       false
     });
@@ -1537,17 +1556,30 @@ impl Client {
       } => {
         live.drag.round += 1;
         live.prune();
-        let files = live.types(&offer).iter().any(|kind| kind == URI_LIST);
-        if !files || !live.windows.contains_key(&surface.id()) {
+        let kinds = live.kinds(&offer);
+        let Some((first, name)) =
+          (kinds.first()).filter(|_| live.windows.contains_key(&surface.id()))
+        else {
           offer.accept(serial, None);
           return;
-        }
-        offer.accept(serial, Some(URI_LIST.to_owned()));
+        };
+        offer.accept(serial, Some(name.clone()));
         let copy = wl_data_device_manager::DndAction::Copy;
         offer.set_actions(copy, copy);
-        let round = live.drag.round;
-        drop(live);
-        self.read_drop(offer, surface.id(), place(x, y), round);
+        let (round, at) = (live.drag.round, place(x, y));
+        live.drag.at = at;
+        // A list of URIs can hold files, so it is read before the page hears of the drag.
+        if *first == URI_LIST {
+          drop(live);
+          self.read_drop(offer, surface.id(), at, round);
+          return;
+        }
+        let calls = live.window(Some(&surface.id())).map(|window| window.calls);
+        let types = kinds.iter().map(|(kind, _)| (*kind).to_owned()).collect();
+        (live.drag.offer, live.drag.window, live.drag.files) =
+          (Some(offer), Some(surface.id()), false);
+        let paths = Vec::new();
+        later(calls, Event::FileEnter { at, paths, types });
       }
       Dev::Motion { x, y, .. } => {
         live.drag.at = place(x, y);
@@ -1566,6 +1598,10 @@ impl Client {
           let kept = live.offers.iter().find(|kept| kept.offer == *offer);
           kept.is_some_and(|kept| kept.action)
         });
+        let kinds = match (&offer, dropped && !live.drag.files) {
+          (Some(offer), true) => live.kinds(offer),
+          _ => Vec::new(),
+        };
         // The offer leaves the list first, so the prune doesn't destroy it a second time.
         live
           .offers
@@ -1574,21 +1610,33 @@ impl Client {
         let (Some(calls), Some(offer)) = (calls, offer) else {
           return;
         };
-        if dropped && action {
-          offer.finish();
+        if !dropped {
+          offer.destroy();
+          later(Some(calls), Event::FileLeave);
+          return;
         }
-        offer.destroy();
-        later(
-          Some(calls),
-          if dropped {
-            Event::FileDrop {
-              at,
-              items: Vec::new(),
-            }
-          } else {
-            Event::FileLeave
-          },
-        );
+        // The source writes its data only while the offer lives, so the offer ends after the reads.
+        let reads: Vec<_> = (kinds.into_iter())
+          .map(|(kind, name)| (kind, self.receive(&offer, &name)))
+          .collect();
+        let end = move |items| {
+          if action {
+            offer.finish();
+          }
+          offer.destroy();
+          super::send(calls, Event::FileDrop { at, items });
+        };
+        if reads.is_empty() {
+          soon(move || end(Vec::new()));
+          return;
+        }
+        std::thread::spawn(move || {
+          let read = |(kind, read): (&str, Read<Option<Vec<u8>>>)| {
+            Some((kind.to_owned(), input::utf8(read()?)))
+          };
+          let items = reads.into_iter().filter_map(read).collect();
+          super::display_post(Box::new(move || end(items)));
+        });
       }
       _ => {}
     }
