@@ -142,10 +142,10 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
 const INPUT: &str = r#"
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await win.webContents.capturePage(); };
-    const input = async body => {
+    const input = async (body, ms = 50) => {
         const sent = await fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
         if (!sent.startsWith('Sent')) fail('input: ' + sent);
-        await frames(50);
+        await frames(ms);
     };
     const expect = async (step, code, value) => { const got = await run(code); if (got !== value) fail(step + ': ' + got + ' instead of ' + value); };
     // Draws frames until the page code is true, for work that a frame does.

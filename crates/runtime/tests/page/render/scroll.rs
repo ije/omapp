@@ -1294,14 +1294,15 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
         await step('and then ends', 'end340');
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'changed' }});
-        await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }});
+        // The page waits 100 ms for the momentum, so no frames come between the two.
+        await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'momentum' }});
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'momentum_ended' }});
         await frames(200);
         const fling = (await take()).split(',');
         if (fling.at(-1) !== 'end' + fling.at(-2).slice(1) || fling.filter(event => event.startsWith('end')).length !== 1) fail('a gesture ends after its momentum: ' + fling);
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
-        await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }});
+        await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
         const held = await take();
         await frames(200);
         const ended = await take();
