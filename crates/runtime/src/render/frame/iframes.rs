@@ -54,6 +54,7 @@ pub(super) fn sync(
             browser,
             loaded: String::new(),
             bounds: [f64::NAN; 4],
+            scale: 0.,
             revision: 0,
             shown: true,
           }),

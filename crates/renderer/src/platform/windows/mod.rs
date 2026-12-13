@@ -14,12 +14,14 @@ pub(super) use threads::run_after;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::System::{DataExchange::*, Memory::*, Ole::*, Threading::*};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::*};
 use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
 
 pub(crate) use d3d::Atlas;
+pub(crate) use d3d::prewarm;
 pub(crate) use window::Window;
-pub use window::{WindowControl, system_theme};
+pub use window::{WindowControl, accent_color, caret_blink, system_theme};
 
 const WM_WAKE: u32 = WM_APP + 1;
 
@@ -43,8 +45,10 @@ fn host() -> HWND {
 }
 
 pub(crate) fn on_main() -> bool {
+  // Before an app runs there is no main thread to wait for, so each thread does its own work.
+  let main = MAIN.load(Acquire);
   // SAFETY: a plain thread query.
-  unsafe { GetCurrentThreadId() == MAIN.load(Acquire) }
+  main == 0 || unsafe { GetCurrentThreadId() } == main
 }
 
 // Another program can hold the clipboard for a short time. Try again like Chrome: 5 times, 5 ms apart.
@@ -256,74 +260,183 @@ impl Platform {
   pub fn activate(_: bool) {}
 
   pub fn read_clipboard(&self) -> Vec<(String, Vec<u8>)> {
-    let mut items = Vec::new();
-    // SAFETY: each handle stays locked while its bytes are copied, and the copy stays in the allocation.
-    unsafe {
-      if !open_clipboard() {
-        return items;
-      }
-      let mut format = 0;
-      loop {
-        format = EnumClipboardFormats(format);
-        if format == 0 {
-          break;
-        }
-        let mut name = [0u16; 128];
-        let name = match GetClipboardFormatNameW(format, &mut name) {
-          0 if format == u32::from(CF_UNICODETEXT.0) => "text/plain".to_owned(),
-          0 => continue,
-          length => String::from_utf16_lossy(&name[..length as usize]),
-        };
-        let mime = match name.as_str() {
-          "HTML Format" => "text/html",
-          "PNG" => "image/png",
-          "UniformResourceLocatorW" => "text/uri-list",
-          name if name.contains('/') => name,
-          _ => continue,
-        }
-        .to_owned();
-        let Ok(handle) = GetClipboardData(format) else {
-          continue;
-        };
-        let memory = HGLOBAL(handle.0);
-        let locked = GlobalLock(memory).cast::<u8>();
-        if locked.is_null() {
-          continue;
-        }
-        let all = std::slice::from_raw_parts(locked, GlobalSize(memory));
-        let data = match name.as_str() {
-          "text/plain" | "UniformResourceLocatorW" => {
-            let wide = std::slice::from_raw_parts(locked.cast::<u16>(), all.len() / 2);
-            let wide = wide.split(|&unit| unit == 0).next().unwrap_or(wide);
-            String::from_utf16_lossy(wide).into_bytes()
-          }
-          // CF_HTML: a header with the byte offsets of the fragment in the HTML that follows.
-          "HTML Format" => {
-            let text = String::from_utf8_lossy(all);
-            let offset = |key: &str| {
-              let at = text.find(key)? + key.len();
-              text[at..].lines().next()?.trim().parse::<usize>().ok()
-            };
-            match (offset("StartFragment:"), offset("EndFragment:")) {
-              (Some(start), Some(end)) if start <= end && end <= all.len() => {
-                all[start..end].to_vec()
-              }
-              _ => Vec::new(),
-            }
-          }
-          _ => all.to_vec(),
-        };
-        let _ = GlobalUnlock(memory);
-        if !items.iter().any(|(seen, _)| *seen == mime) {
-          items.push((mime, data));
-        }
-      }
-      let _ = CloseClipboard();
-    }
-    items
+    read_clipboard(None, true)
   }
 
   pub fn write_clipboard(&self, items: Vec<(String, Vec<u8>)>) {
+    clipboard::write(items);
+  }
+
+  pub fn primary_display_bounds(&self) -> Option<Rect> {
+    // SAFETY: a plain monitor query.
+    let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    Some(points(
+      monitor_info(primary)?.rcWork,
+      monitor_scale(primary),
+    ))
+  }
+
+  pub fn open_window(&self, options: &WindowOptions, callbacks: Callbacks) -> Result<Window> {
+    Window::open(options, callbacks)
+  }
+}
+
+// Reads the clipboard by page types, only `only` when set, and without the bytes when `data` is false. The text
+// formats become UTF-8, `CF_HDROP` the `file:` URLs of `text/uri-list`, and `CF_DIB` or `CF_DIBV5` a BMP file.
+fn read_clipboard(only: Option<&str>, data: bool) -> Vec<(String, Vec<u8>)> {
+  let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+  // SAFETY: each handle stays locked while its bytes are copied, and the copy stays in the allocation.
+  unsafe {
+    if !open_clipboard() {
+      return items;
+    }
+    let mut format = 0;
+    loop {
+      format = EnumClipboardFormats(format);
+      if format == 0 {
+        break;
+      }
+      let mut name = [0u16; 128];
+      let name = match GetClipboardFormatNameW(format, &mut name) {
+        0 if format == u32::from(CF_UNICODETEXT.0) => "text/plain".to_owned(),
+        0 if format == u32::from(CF_HDROP.0) => "CF_HDROP".to_owned(),
+        0 if format == u32::from(CF_DIB.0) || format == u32::from(CF_DIBV5.0) => {
+          "CF_DIB".to_owned()
+        }
+        0 => continue,
+        length => String::from_utf16_lossy(&name[..length as usize]),
+      };
+      let mime = match name.as_str() {
+        "HTML Format" => "text/html",
+        "PNG" => "image/png",
+        "CF_DIB" => "image/bmp",
+        "Rich Text Format" => "text/rtf",
+        "UniformResourceLocatorW" | "CF_HDROP" => "text/uri-list",
+        name if name.contains('/') => name,
+        _ => continue,
+      }
+      .to_owned();
+      if only.is_some_and(|only| only != mime) || items.iter().any(|(seen, _)| *seen == mime) {
+        continue;
+      }
+      if !data {
+        items.push((mime, Vec::new()));
+        continue;
+      }
+      let Ok(handle) = GetClipboardData(format) else {
+        continue;
+      };
+      if name == "CF_HDROP" {
+        let drop = HDROP(handle.0);
+        let mut urls = Vec::new();
+        for index in 0..DragQueryFileW(drop, u32::MAX, None) {
+          let mut path = vec![0; DragQueryFileW(drop, index, None) as usize + 1];
+          let length = DragQueryFileW(drop, index, Some(&mut path)) as usize;
+          let path = String::from_utf16_lossy(&path[..length]).replace('\\', "/");
+          // `C:/a` becomes `file:///C:/a`, and a share `//host/a` becomes `file://host/a`.
+          let path = path
+            .strip_prefix("//")
+            .map_or_else(|| format!("/{path}"), str::to_owned);
+          let mut url = String::from("file://");
+          for byte in path.bytes() {
+            match byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
+              true => url.push(char::from(byte)),
+              false => url.push_str(&format!("%{byte:02X}")),
+            }
+          }
+          urls.push(url);
+        }
+        items.push((mime, urls.join("\r\n").into_bytes()));
+        continue;
+      }
+      let memory = HGLOBAL(handle.0);
+      let locked = GlobalLock(memory).cast::<u8>();
+      if locked.is_null() {
+        continue;
+      }
+      // A run showed that GlobalSize gives the size that the writer asked for, also in another process.
+      let all = std::slice::from_raw_parts(locked, GlobalSize(memory));
+      let data = match name.as_str() {
+        "text/plain" | "UniformResourceLocatorW" => {
+          let wide = std::slice::from_raw_parts(locked.cast::<u16>(), all.len() / 2);
+          let wide = wide.split(|&unit| unit == 0).next().unwrap_or(wide);
+          String::from_utf16_lossy(wide).into_bytes()
+        }
+        // CF_HTML: a header with the byte offsets of the fragment in the HTML that follows.
+        "HTML Format" => {
+          let text = String::from_utf8_lossy(all);
+          let offset = |key: &str| {
+            let at = text.find(key)? + key.len();
+            text[at..].lines().next()?.trim().parse::<usize>().ok()
+          };
+          match (offset("StartFragment:"), offset("EndFragment:")) {
+            (Some(start), Some(end)) if start <= end && end <= all.len() => {
+              all[start..end].to_vec()
+            }
+            _ => Vec::new(),
+          }
+        }
+        // RTF ends at its NUL.
+        "Rich Text Format" => all.split(|&byte| byte == 0).next().unwrap_or(all).to_vec(),
+        // A BMP file is the bitmap after a header with the offset of its pixels, which follow the color masks of
+        // `BI_BITFIELDS` and the palette.
+        "CF_DIB" if all.len() >= 40 => {
+          let number =
+            |at: usize| u32::from_le_bytes([all[at], all[at + 1], all[at + 2], all[at + 3]]);
+          let (header, bits, compression, used) = (
+            number(0),
+            u16::from_le_bytes([all[14], all[15]]),
+            number(16),
+            number(32),
+          );
+          let masks = match (header, compression) {
+            (40, 3) => 12,
+            (40, 6) => 16,
+            _ => 0,
+          };
+          let colors = match used {
+            0 if bits <= 8 => 1 << bits,
+            used => used,
+          };
+          let mut file = Vec::with_capacity(14 + all.len());
+          file.extend_from_slice(b"BM");
+          file.extend_from_slice(&(14 + all.len() as u32).to_le_bytes());
+          file.extend_from_slice(&[0; 4]);
+          file.extend_from_slice(&(14 + header + masks + colors * 4).to_le_bytes());
+          file.extend_from_slice(all);
+          file
+        }
+        "CF_DIB" => Vec::new(),
+        _ => all.to_vec(),
+      };
+      let _ = GlobalUnlock(memory);
+      items.push((mime, data));
+    }
+    let _ = CloseClipboard();
+  }
+  items
+}
+
+/// The system clipboard by page types, like `text/plain`. A bitmap of another program reads as an `image/bmp`
+/// file, and `image/bmp` writes a bitmap.
+pub mod clipboard {
+  use super::*;
+
+  pub fn text() -> Option<String> {
+    let (_, text) = read_clipboard(Some("text/plain"), true).pop()?;
+    String::from_utf8(text).ok()
+  }
+
+  pub fn types() -> Vec<String> {
+    let types = read_clipboard(None, false).into_iter();
+    types.map(|(kind, _)| kind).collect()
+  }
+
+  pub fn read(kind: &str) -> Option<Vec<u8>> {
+    Some(read_clipboard(Some(kind), true).pop()?.1)
+  }
+
+  pub fn write(items: Vec<(String, Vec<u8>)>) {
     // SAFETY: each allocation holds its bytes, and the clipboard owns it once it takes it.
     unsafe {
       if !open_clipboard() {
@@ -347,7 +460,14 @@ impl Platform {
         let (format, data) = match mime.as_str() {
           "text/plain" => (u32::from(CF_UNICODETEXT.0), wide(&data)),
           "text/uri-list" => (register("UniformResourceLocatorW"), wide(&data)),
+          "text/rtf" => (register("Rich Text Format"), data),
           "image/png" => (register("PNG"), data),
+          // The bitmap of a BMP file is after its 14-byte header.
+          "image/bmp" if data.len() > 18 => {
+            let header = u32::from_le_bytes([data[14], data[15], data[16], data[17]]);
+            let format = if header >= 124 { CF_DIBV5 } else { CF_DIB };
+            (u32::from(format.0), data[14..].to_vec())
+          }
           "text/html" => {
             let head = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n";
             let start = head.len() + "<html><body>\r\n<!--StartFragment-->".len();
@@ -383,19 +503,6 @@ impl Platform {
       let _ = CloseClipboard();
     }
   }
-
-  pub fn primary_display_bounds(&self) -> Option<Rect> {
-    // SAFETY: a plain monitor query.
-    let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
-    Some(points(
-      monitor_info(primary)?.rcWork,
-      monitor_scale(primary),
-    ))
-  }
-
-  pub fn open_window(&self, options: &WindowOptions, callbacks: Callbacks) -> Result<Window> {
-    Window::open(options, callbacks)
-  }
 }
 
 fn dispatch(message: &MSG) {
@@ -427,6 +534,10 @@ unsafe extern "system" fn host_proc(
     WM_WAKE => drain(),
     // Agrees to end the session, then quits when it ends.
     WM_QUERYENDSESSION => return LRESULT(1),
+    WM_SETTINGCHANGE => window::settings_changed(
+      wparam.0 as u32,
+      windows::core::PCWSTR(lparam.0 as *const u16),
+    ),
     WM_ENDSESSION if wparam.0 != 0 => {
       crate::native::quit_handler();
       std::process::exit(0);
@@ -443,6 +554,20 @@ fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
   // SAFETY: the struct has its size set.
   let found = unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool();
   found.then_some(info)
+}
+
+fn cloaked(hwnd: HWND) -> bool {
+  let mut cloak = 0u32;
+  // SAFETY: the attribute is a DWORD read into a local. It fails harmlessly for closed windows.
+  let read = unsafe {
+    DwmGetWindowAttribute(
+      hwnd,
+      DWMWA_CLOAKED,
+      (&raw mut cloak).cast(),
+      size_of::<u32>() as u32,
+    )
+  };
+  read.is_ok() && cloak != 0
 }
 
 fn monitor_scale(monitor: HMONITOR) -> f32 {
@@ -513,7 +638,14 @@ fn pace() {
         let (shown, minimized) = unsafe { (IsWindowVisible(hwnd), IsIconic(hwnd)) };
         shown.as_bool() && !minimized.as_bool()
       });
-      due.clone_from(&windows);
+      // Cloaked windows (another virtual desktop, a suspended app) keep their place but get no frames, since
+      // nothing tells when they uncloak.
+      due.extend(
+        windows
+          .iter()
+          .filter(|frames| !cloaked(HWND(frames.hwnd as _)))
+          .cloned(),
+      );
     }
     let asked = Instant::now();
     // Without composition DwmFlush returns at once, so a sleep keeps the rate.

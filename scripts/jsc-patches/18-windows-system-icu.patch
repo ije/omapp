@@ -1,0 +1,80 @@
+diff --git a/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp b/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
+index f619b6e1..d6312a06 100644
+--- a/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
++++ b/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
+@@ -1803,6 +1803,12 @@ static std::unique_ptr<UFormattedDateInterval, UFormattedDateIntervalDeleter> fo
+     // calendar change date does not affect on the formatted string.
+     //
+     // https://unicode-org.atlassian.net/browse/ICU-20705
++#if OS(WINDOWS)
++    // The ICU of Windows has no udtitvfmt_formatCalendarToResult. A range before 1582 is formatted in the Julian calendar.
++    UNUSED_PARAM(dateFormat);
++    UNUSED_VARIABLE(definitelyAfterGregorianCalendarChangeDate);
++    udtitvfmt_formatToResult(&dateIntervalFormat, startDate, endDate, result.get(), &status);
++#else
+     if (definitelyAfterGregorianCalendarChangeDate(startDate))
+         udtitvfmt_formatToResult(&dateIntervalFormat, startDate, endDate, result.get(), &status);
+     else {
+@@ -1828,6 +1834,7 @@ static std::unique_ptr<UFormattedDateInterval, UFormattedDateIntervalDeleter> fo
+ 
+         udtitvfmt_formatCalendarToResult(&dateIntervalFormat, startCalendar.get(), endCalendar.get(), result.get(), &status);
+     }
++#endif
+ #else
+     UNUSED_PARAM(dateFormat);
+     udtitvfmt_formatToResult(&dateIntervalFormat, result.get(), startDate, endDate, &status);
+diff --git a/Source/JavaScriptCore/runtime/IntlObject.cpp b/Source/JavaScriptCore/runtime/IntlObject.cpp
+index 5dd861dd..431ba15c 100644
+--- a/Source/JavaScriptCore/runtime/IntlObject.cpp
++++ b/Source/JavaScriptCore/runtime/IntlObject.cpp
+@@ -2022,7 +2022,8 @@ String toPrimaryIanaTimeZoneIdentifier(std::span<const char16_t> timeZone)
+     Vector<char16_t, 32> buffer;
+     // Bun on macOS links against system libicucore.A.dylib whose version is
+     // determined by the macOS deployment target, not the bundled ICU 74 headers.
+-#if U_ICU_VERSION_MAJOR_NUM >= 74 && !(OS(DARWIN) && USE(BUN_JSC_ADDITIONS))
++    // The ICU of Windows is older than the headers too.
++#if U_ICU_VERSION_MAJOR_NUM >= 74 && !(OS(DARWIN) && USE(BUN_JSC_ADDITIONS)) && !OS(WINDOWS)
+     if (U_SUCCESS(callBufferProducingFunction(ucal_getIanaTimeZoneID, timeZone.data(), static_cast<int32_t>(timeZone.size()), buffer))) {
+         if (isUTCEquivalent(StringView(buffer.span())))
+             return "UTC"_s;
+diff --git a/Source/JavaScriptCore/runtime/IntlPluralRules.cpp b/Source/JavaScriptCore/runtime/IntlPluralRules.cpp
+index 1d9ed493..4b3882f9 100644
+--- a/Source/JavaScriptCore/runtime/IntlPluralRules.cpp
++++ b/Source/JavaScriptCore/runtime/IntlPluralRules.cpp
+@@ -317,6 +317,10 @@ JSValue IntlPluralRules::selectRange(JSGlobalObject* globalObject, double start,
+     if (std::isnan(start) || std::isnan(end))
+         return throwRangeError(globalObject, scope, "Passed numbers are out of range"_s);
+ 
++#if OS(WINDOWS)
++    // The ICU of Windows has no uplrules_selectForRange. A range takes the category of its end in most languages.
++    RELEASE_AND_RETURN(scope, select(globalObject, end));
++#else
+     UErrorCode status = U_ZERO_ERROR;
+     auto range = std::unique_ptr<UFormattedNumberRange, ICUDeleter<unumrf_closeResult>>(unumrf_openResult(&status));
+     if (U_FAILURE(status))
+@@ -331,6 +335,7 @@ JSValue IntlPluralRules::selectRange(JSGlobalObject* globalObject, double start,
+     if (U_FAILURE(status))
+         return throwTypeError(globalObject, scope, "failed to select plural value"_s);
+     return jsString(vm, String(WTF::move(buffer)));
++#endif
+ }
+ 
+ JSValue IntlPluralRules::selectRange(JSGlobalObject* globalObject, IntlMathematicalValue&& start, IntlMathematicalValue&& end) const
+@@ -343,6 +348,9 @@ JSValue IntlPluralRules::selectRange(JSGlobalObject* globalObject, IntlMathemati
+     if (start.numberType() == IntlMathematicalValue::NumberType::NaN || end.numberType() == IntlMathematicalValue::NumberType::NaN)
+         return throwRangeError(globalObject, scope, "Passed numbers are out of range"_s);
+ 
++#if OS(WINDOWS)
++    RELEASE_AND_RETURN(scope, select(globalObject, WTF::move(end)));
++#else
+     start.ensureNonDouble();
+     end.ensureNonDouble();
+ 
+@@ -363,6 +371,7 @@ JSValue IntlPluralRules::selectRange(JSGlobalObject* globalObject, IntlMathemati
+     if (U_FAILURE(status))
+         return throwTypeError(globalObject, scope, "failed to select plural value"_s);
+     return jsString(vm, String(WTF::move(buffer)));
++#endif
+ }
+ 
+ } // namespace JSC

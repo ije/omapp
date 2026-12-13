@@ -144,6 +144,8 @@ pub(crate) struct Frame {
   pub(crate) browser: crate::webview::Browser,
   loaded: String,
   pub(crate) bounds: [f64; 4],
+  // The scale that the bounds were set at. The same bounds are other pixels on a monitor with another scale.
+  pub(crate) scale: f32,
   revision: u64,
   pub(crate) shown: bool,
 }

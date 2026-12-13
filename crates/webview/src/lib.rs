@@ -47,17 +47,23 @@ unsafe extern "C" {
 type MainSync = fn(&mut (dyn FnMut() + Send));
 type MainPost = fn(Box<dyn FnOnce() + Send>);
 
-#[cfg(target_os = "macos")]
-static MAIN_THREAD: OnceLock<(MainSync, MainPost)> = OnceLock::new();
+#[cfg(not(target_os = "linux"))]
+static MAIN_THREAD: std::sync::OnceLock<(MainSync, MainPost)> = std::sync::OnceLock::new();
+// WebView2 calls its handlers through the messages of the thread that made the view, and only main has a loop.
+#[cfg(target_os = "windows")]
+static MAIN_ID: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
 
+/// Call it on the main thread.
 pub fn on_main_thread(sync: MainSync, post: MainPost) {
-  #[cfg(target_os = "macos")]
+  #[cfg(not(target_os = "linux"))]
   let _ = MAIN_THREAD.set((sync, post));
-  #[cfg(not(target_os = "macos"))]
+  #[cfg(target_os = "windows")]
+  let _ = MAIN_ID.set(std::thread::current().id());
+  #[cfg(target_os = "linux")]
   let _ = (sync, post);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn sync_main<R: Send>(f: impl FnOnce() -> R + Send) -> R {
   let Some((sync, _)) = MAIN_THREAD.get() else {
     return f();
@@ -74,6 +80,23 @@ fn off_main() -> Option<MainPost> {
     .filter(|_| unsafe { pthread_main_np() } == 0)
     .map(|&(_, post)| post)
 }
+
+#[cfg(target_os = "windows")]
+fn off_main() -> Option<MainPost> {
+  MAIN_THREAD
+    .get()
+    .filter(|_| MAIN_ID.get() != Some(&std::thread::current().id()))
+    .map(|&(_, post)| post)
+}
+
+// A value that only the main thread reads or drops.
+#[cfg(target_os = "windows")]
+struct Main<T>(T);
+// SAFETY: see above.
+#[cfg(target_os = "windows")]
+unsafe impl<T> Send for Main<T> {}
+#[cfg(target_os = "windows")]
+unsafe impl<T> Sync for Main<T> {}
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy)]
@@ -123,8 +146,13 @@ unsafe extern "C" fn receive(context: *mut c_void, message: *const c_char) {
 pub type Snapshot = ([u32; 2], Vec<u8>);
 
 pub struct Browser {
-  #[cfg(any(target_os = "windows", target_os = "linux"))]
+  #[cfg(target_os = "linux")]
   backend: wry::Browser,
+  // None only while it drops.
+  #[cfg(target_os = "windows")]
+  backend: Option<std::sync::Arc<Main<wry::Browser>>>,
+  #[cfg(target_os = "windows")]
+  events: std::sync::Arc<wry::Events>,
   #[cfg(target_os = "macos")]
   handle: NonNull<c_void>,
   #[cfg(target_os = "macos")]
@@ -144,12 +172,51 @@ impl Browser {
       };
       Self::create(handle.ns_view.as_ptr(), options)
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
       Ok(Self {
         backend: wry::Browser::new(Some(window.window_handle()?.as_raw()), scale, options)?,
       })
     }
+    #[cfg(target_os = "windows")]
+    {
+      Self::create(Some(window.window_handle()?.as_raw()), scale, options)
+    }
+  }
+
+  #[cfg(target_os = "windows")]
+  fn create(
+    parent: Option<raw_window_handle::RawWindowHandle>,
+    scale: f64,
+    options: &Value,
+  ) -> Result<Self> {
+    let parent = Main(parent);
+    let (backend, events) = sync_main(move || {
+      let parent = parent;
+      wry::Browser::new(parent.0, scale, options).map(|backend| {
+        let events = backend.events.clone();
+        (std::sync::Arc::new(Main(backend)), events)
+      })
+    })?;
+    Ok(Self {
+      backend: Some(backend),
+      events,
+    })
+  }
+
+  // Runs `f` with the view on the main thread: now on main, else later.
+  #[cfg(target_os = "windows")]
+  fn later(&self, f: impl FnOnce(&wry::Browser) -> Result<()> + Send + 'static) -> Result<()> {
+    let backend = self.backend.clone().expect("a live browser");
+    match off_main() {
+      Some(post) => post(Box::new(move || {
+        if let Err(error) = f(&backend.0) {
+          eprintln!("omapp: iframe: {error}");
+        }
+      })),
+      None => f(&backend.0)?,
+    }
+    Ok(())
   }
 
   pub fn detached(options: &Value) -> Result<Self> {
@@ -157,11 +224,15 @@ impl Browser {
     {
       Self::create(std::ptr::null_mut(), options)
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
       Ok(Self {
         backend: wry::Browser::new(None, 1., options)?,
       })
+    }
+    #[cfg(target_os = "windows")]
+    {
+      Self::create(None, 1., options)
     }
   }
 
@@ -213,12 +284,23 @@ impl Browser {
       sync_main(move || unsafe { omapp_browser_attach(browser.get(), parent.get()) });
       Ok(())
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
       self
         .backend
         .window
         .attach(window.window_handle()?.as_raw(), scale)
+    }
+    #[cfg(target_os = "windows")]
+    {
+      let (backend, parent) = (
+        self.backend.as_ref().expect("a live browser"),
+        Main(window.window_handle()?.as_raw()),
+      );
+      sync_main(move || {
+        let parent = parent;
+        backend.0.window.attach(parent.0, scale)
+      })
     }
   }
 
@@ -238,8 +320,10 @@ impl Browser {
         None => set(),
       }
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     self.backend.window.set_bounds(bounds)?;
+    #[cfg(target_os = "windows")]
+    self.later(move |backend| backend.window.set_bounds(bounds))?;
     Ok(())
   }
 
@@ -296,8 +380,13 @@ impl Browser {
       let browser = Native(self.handle.as_ptr());
       sync_main(move || unsafe { omapp_browser_attach(browser.get(), std::ptr::null_mut()) });
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     self.backend.window.detach()?;
+    #[cfg(target_os = "windows")]
+    {
+      let backend = self.backend.as_ref().expect("a live browser");
+      sync_main(move || backend.0.window.detach())?;
+    }
     Ok(())
   }
 
@@ -424,8 +513,13 @@ impl Browser {
         }
       }
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     self.backend.command(operation, arguments)?;
+    #[cfg(target_os = "windows")]
+    {
+      let (operation, arguments) = (operation.to_owned(), arguments.clone());
+      self.later(move |backend| backend.command(&operation, &arguments))?;
+    }
     Ok(())
   }
 
@@ -451,9 +545,13 @@ impl Browser {
         .drain(..)
         .collect()
     }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     {
       self.backend.poll()
+    }
+    #[cfg(target_os = "windows")]
+    {
+      self.events.take()
     }
   }
 }
@@ -472,6 +570,11 @@ impl Drop for Browser {
         Some(post) => post(Box::new(destroy)),
         None => destroy(),
       }
+    }
+    // The posted calls before this one hold the view too, and main drops them first.
+    #[cfg(target_os = "windows")]
+    if let (Some(backend), Some(post)) = (self.backend.take(), off_main()) {
+      post(Box::new(move || drop(backend)));
     }
   }
 }

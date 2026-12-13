@@ -494,9 +494,11 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     };
     app.hasSingleInstanceLock = () => ownsInstance;
     app.releaseSingleInstanceLock = () => { if (__platformAvailable('app.releaseSingleInstanceLock')) native('app.releaseInstance'); ownsInstance = false; };
-    app.setAsDefaultProtocolClient = scheme => __platformAvailable('app.setAsDefaultProtocolClient') && native('app.protocolClient', { action: 'set', scheme: String(scheme) });
-    app.isDefaultProtocolClient = scheme => __platformAvailable('app.isDefaultProtocolClient') && native('app.protocolClient', { action: 'is', scheme: String(scheme) });
-    app.removeAsDefaultProtocolClient = () => false;
+    // On Windows, only a built app registers itself, not the runtime of `omapp run`.
+    const protocol = (available, action, scheme) => available && (__platformName !== 'win32' || app.isPackaged) && native('app.protocolClient', { action, scheme: String(scheme) });
+    app.setAsDefaultProtocolClient = scheme => protocol(__platformAvailable('app.setAsDefaultProtocolClient'), 'set', scheme);
+    app.isDefaultProtocolClient = scheme => protocol(__platformAvailable('app.isDefaultProtocolClient'), 'is', scheme);
+    app.removeAsDefaultProtocolClient = scheme => protocol(__platformAvailable('app.removeAsDefaultProtocolClient'), 'remove', scheme);
     Object.defineProperty(app, 'userAgentFallback', { enumerable: true, configurable: true, get: () => call('web.userAgent'), set: agent => { call('web.userAgent', null, String(agent)); } });
     app.showAboutPanel = () => { if (__platformAvailable('app.showAboutPanel')) native('app.about'); };
     app.setAboutPanelOptions = options => { if (__platformAvailable('app.setAboutPanelOptions')) native('app.about', { ...options }); };
@@ -515,6 +517,10 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       app.isEmojiPanelSupported = () => __platformAvailable('app.isEmojiPanelSupported');
       Object.defineProperty(app, 'badgeCount', { enumerable: true, get: app.getBadgeCount, set: app.setBadgeCount });
     }
+    if (__platformAvailable('app.showEmojiPanel')) Object.assign(app, { isEmojiPanelSupported: () => true, showEmojiPanel: () => { native('app.emojiPanel'); } });
+    if (__platformAvailable('app.addRecentDocument')) Object.assign(app, { addRecentDocument: path => { native('app.recentDocument', String(path)); }, clearRecentDocuments: () => { native('app.recentDocument'); } });
+    // Jump lists and shortcut links need COM objects that omapp leaves out.
+    if (__platformName === 'win32') Object.assign(app, { setUserTasks: () => false, setJumpList: () => 'error', getJumpListSettings: () => ({ minItems: 0, removedItems: [] }) });
     if (!__platformAvailable('app.dock')) return;
     const setBadge = text => { native('app.badge', badge = String(text)); };
     const bundle = () => /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath ?? '')?.[1];
@@ -532,9 +538,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       isHidden: () => native('app.state').hidden,
       isActive: () => native('app.state').active,
       setActivationPolicy: policy => native('app.activationPolicy', policy),
-      showEmojiPanel: () => { native('app.emojiPanel'); },
-      addRecentDocument: path => { native('app.recentDocument', String(path)); },
-      clearRecentDocuments: () => { native('app.recentDocument'); },
       dock: Object.freeze({
         bounce: (type = 'informational') => native('app.attention', type),
         cancelBounce: id => native('app.cancelAttention', id),
@@ -581,6 +584,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     showItemInFolder: path => native('shell.showItemInFolder', String(path)),
     async trashItem(path) { native(__platformOperation('shell.trashItem'), String(path)); },
     beep() { if (__platformAvailable('shell.beep')) native('shell.beep'); },
+    ...__platformName === 'win32' && { writeShortcutLink: () => false, readShortcutLink() { throw new Error('shell.readShortcutLink() is not supported'); } },
   });
   if (preload) return { clipboard, shell };
   // Linux gives the window to the portal, which keeps the dialog above it.
@@ -660,6 +664,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     window: ['Window'], minimize: ['Minimize', 'CommandOrControl+M'], close: ['Close Window', 'CommandOrControl+W'], help: ['Help'], about: [name => 'About ' + name], services: ['Services'], hide: [name => 'Hide ' + name, 'Command+H'], hideothers: ['Hide Others', 'Command+Alt+H'], unhide: ['Show All'], quit: [name => 'Quit ' + name, 'Command+Q'],
     startspeaking: ['Start Speaking'], stopspeaking: ['Stop Speaking'], zoom: ['Zoom'], front: ['Bring All to Front'], appmenu: [name => name], filemenu: ['File'], editmenu: ['Edit'], viewmenu: ['View'], windowmenu: ['Window'], sharemenu: ['Share'], recentdocuments: ['Open Recent'], clearrecentdocuments: ['Clear Menu'],
     toggletabbar: ['Show Tab Bar'], selectnexttab: ['Select Next Tab'], selectprevioustab: ['Select Previous Tab'], showalltabs: ['Show All Tabs'], mergeallwindows: ['Merge All Windows'], movetabtonewwindow: ['Move Tab to New Window'], showsubstitutions: ['Show Substitutions'], togglesmartquotes: ['Smart Quotes'], togglesmartdashes: ['Smart Dashes'], toggletextreplacement: ['Text Replacement'] };
+  // The keys of Electron on Windows and Linux.
+  if (__platformName !== 'darwin') Object.assign(roles, { redo: ['Redo', __platformName === 'win32' ? 'Control+Y' : 'Shift+CommandOrControl+Z'], pasteandmatchstyle: ['Paste and Match Style', 'Shift+CommandOrControl+V'], toggledevtools: ['Toggle Developer Tools', 'Control+Shift+I'], togglefullscreen: ['Toggle Full Screen', 'F11'], hide: [roles.hide[0]], hideothers: ['Hide Others'], quit: __platformName === 'win32' ? ['Exit'] : ['Quit', 'CommandOrControl+Q'] });
   const separator = { type: 'separator' };
   const submenus = {
     appmenu: () => [{ role: 'about' }, separator, { role: 'services' }, separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }],
@@ -687,6 +693,15 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         }
         if (key === 'reload' || key === 'forcereload') return contents?.reload();
         if (key === 'resetzoom' || key === 'zoomin' || key === 'zoomout') { if (contents) contents.zoomLevel = key === 'resetzoom' ? 0 : contents.zoomLevel + (key === 'zoomin' ? 0.5 : -0.5); return; }
+        // macOS runs the other roles natively. Elsewhere, as in Electron, they act on the focused window.
+        if (__platformName !== 'darwin' && key) {
+          if (editRoles[key]) return contents?.[editRoles[key]]();
+          if (key === 'toggledevtools') return contents?.toggleDevTools();
+          if (key === 'togglefullscreen') return window?.setFullScreen(!window.isFullScreen());
+          if (key === 'minimize') return window?.minimize();
+          if (key === 'close') return window?.close();
+          if (key === 'quit') return nativeApp?.quit();
+        }
         if (!key && typeof action === 'function') action(this, window, event);
       };
     }
@@ -793,6 +808,11 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     if (editRoles[role]) contents?.[editRoles[role]]();
     else if (role === 'toggledevtools') contents?.toggleDevTools();
     else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
+    else if (role === 'reload') contents?.reload();
+    else if (role === 'forcereload') contents?.reloadIgnoringCache();
+    else if (role === 'resetzoom') contents?.setZoomLevel(0);
+    else if (role === 'zoomin') contents?.setZoomLevel(contents.getZoomLevel() + 0.5);
+    else if (role === 'zoomout') contents?.setZoomLevel(contents.getZoomLevel() - 0.5);
     else if (role === 'minimize') window?.minimize();
     else if (role === 'close') window?.close();
     else if (role === 'quit') nativeApp?.quit();
@@ -852,14 +872,19 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     setContextMenu(menu) { this.#menu('menu', menu, 0); }
     popUpContextMenu(menu) { this.#menu('popup', menu, ++nextNativeID); }
     closeContextMenu() { this.#call('close'); }
-    // Balloons are for Windows, and a tray takes no focus.
-    displayBalloon() {} removeBalloon() {} focus() {}
+    displayBalloon(options = {}) {
+      if (!__platformAvailable('Tray.displayBalloon')) return;
+      const { title, content, iconType, largeIcon, noSound, respectQuietTime } = options;
+      this.#call('balloon', { title: String(title ?? ''), content: String(content ?? ''), icon: icon(options.icon), ...(iconType == null ? {} : { iconType: String(iconType) }), ...Object.fromEntries(Object.entries({ largeIcon, noSound, respectQuietTime }).filter(([, value]) => value != null).map(([key, value]) => [key, !!value])) });
+    }
+    removeBalloon() { if (__platformAvailable('Tray.removeBalloon')) this.#call('balloon', {}); }
+    focus() { if (__platformAvailable('Tray.focus')) this.#call('focus'); }
   }
   globalThis.__omappInitMenu = () => {
     if (menuReady) return;
     if (applicationMenu === undefined) {
       applicationMenu = Menu.buildFromTemplate([
-        { role: 'appMenu' },
+        ...(__platformName === 'darwin' ? [{ role: 'appMenu' }] : []),
         { role: 'fileMenu' },
         { role: 'editMenu' },
         { label: 'View', submenu: [...(nativeApp.isPackaged ? [] : [{ role: 'toggleDevTools' }, separator]), { role: 'togglefullscreen' }] },
@@ -908,7 +933,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const camel = name => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
   const color = (operation, name, kind, selector) => { name = String(name); const value = /^[a-z]+(-[a-z]+)*$/.test(name) ? native(operation, selector(camel(name))) : null; if (value === null) throw new Error(`Unknown ${kind}: ${name}`); return value; };
   const systemPreferences = Object.assign(new EventEmitter(), {
-    getAccentColor: () => native(__platformOperation('systemPreferences.getAccentColor'), 'controlAccentColor').slice(1),
+    getAccentColor: () => (__platformName === 'win32' ? native('prefs.accent') : native(__platformOperation('systemPreferences.getAccentColor'), 'controlAccentColor')).slice(1),
     getColor: name => color(__platformOperation('systemPreferences.getColor'), name, 'color', name => name + 'Color'),
     getSystemColor: name => color(__platformOperation('systemPreferences.getSystemColor'), name, 'system color', name => 'system' + name[0].toUpperCase() + name.slice(1) + 'Color'),
     getEffectiveAppearance: () => native(__platformOperation('systemPreferences.getEffectiveAppearance')),
@@ -973,7 +998,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
       return area(best) > 0 ? best : nearest(rect.x + rect.width / 2, rect.y + rect.height / 2);
     },
   });
-  for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays'); return EventEmitter.prototype[method].apply(this, args); };
+  for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays', { watch: true }); return EventEmitter.prototype[method].apply(this, args); };
   const poll = () => {
     if (!menuActive && !dockItems.size && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !notices.size && !observeTheme && !observePower && !observeApp && !displays) return;
     each(native('poll'), event => {

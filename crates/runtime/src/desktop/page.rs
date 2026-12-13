@@ -115,6 +115,10 @@ impl Desktop {
           ),
           (options["hasShadow"] == false, WindowChange::Shadow(false)),
           (
+            options["skipTaskbar"] == true,
+            WindowChange::SkipTaskbar(true),
+          ),
+          (
             options["focusable"] == false,
             WindowChange::Focusable(false),
           ),

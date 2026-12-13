@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
   #[repr(C)]
   pub struct Memory {
     pub length: u32,
@@ -48,10 +48,29 @@ mod win {
       kernel: *mut u64,
       user: *mut u64,
     ) -> i32;
+    // The read, write and other operation counts, then their byte counts.
+    pub fn GetProcessIoCounters(process: isize, counters: *mut [u64; 6]) -> i32;
+  }
+  // PROCESS_BASIC_INFORMATION.
+  #[repr(C)]
+  pub struct Basic {
+    pub exit: i32,
+    pub peb: usize,
+    pub affinity: usize,
+    pub priority: i32,
+    pub id: usize,
+    pub parent: usize,
   }
   #[link(name = "ntdll")]
   unsafe extern "system" {
     pub fn RtlGetVersion(version: *mut Version) -> i32;
+    pub fn NtQueryInformationProcess(
+      process: isize,
+      class: u32,
+      info: *mut Basic,
+      size: u32,
+      returned: *mut u32,
+    ) -> i32;
   }
   pub fn memory() -> Memory {
     let mut memory: Memory = unsafe { std::mem::zeroed() };
@@ -1246,8 +1265,55 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         let mut version: win::Version = unsafe { std::mem::zeroed() };
         version.size = size_of::<win::Version>() as u32;
         if unsafe { win::RtlGetVersion(&mut version) } == 0 {
+          use windows::{Win32::System::Registry::*, core::w};
           info["release"] = format!("{}.{}.{}", version.major, version.minor, version.build).into();
-          info["version"] = "Windows".into();
+          // As libuv: the product name, with the service pack.
+          let mut name = [0u16; 256];
+          let mut size = size_of_val(&name) as u32;
+          let mut product = if unsafe {
+            RegGetValueW(
+              HKEY_LOCAL_MACHINE,
+              w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+              w!("ProductName"),
+              RRF_RT_REG_SZ,
+              None,
+              Some(name.as_mut_ptr().cast()),
+              Some(&mut size),
+            )
+          }
+          .is_ok()
+          {
+            String::from_utf16_lossy(&name[..(size as usize / 2).saturating_sub(1)])
+          } else {
+            "Windows".into()
+          };
+          // The registry says Windows 10 on Windows 11 too.
+          if version.build >= 22000
+            && let Some(rest) = product.strip_prefix("Windows 10")
+          {
+            product = format!("Windows 11{rest}");
+          }
+          let pack = &version.service_pack;
+          let pack = String::from_utf16_lossy(
+            &pack[..pack.iter().position(|&c| c == 0).unwrap_or(pack.len())],
+          );
+          if !pack.is_empty() {
+            product = format!("{product} {pack}");
+          }
+          info["version"] = product.into();
+        }
+        let mut basic: win::Basic = unsafe { std::mem::zeroed() };
+        if unsafe {
+          win::NtQueryInformationProcess(
+            win::GetCurrentProcess(),
+            0,
+            &mut basic,
+            size_of::<win::Basic>() as u32,
+            std::ptr::null_mut(),
+          )
+        } == 0
+        {
+          info["ppid"] = basic.parent.into();
         }
       }
       Ok(info)
@@ -1325,8 +1391,88 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
       }
     }
     "os.interfaces" => {
+      // As libuv: the unicast addresses of the adapters that are up, by their friendly names.
       #[cfg(windows)]
-      return Ok(json!({}));
+      unsafe {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        use windows::Win32::{
+          NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
+          Networking::WinSock::*,
+        };
+        let mut size = 16384u32;
+        let mut buffer = Vec::<u64>::new();
+        loop {
+          buffer.resize(size.div_ceil(8) as usize, 0);
+          match GetAdaptersAddresses(
+            u32::from(AF_UNSPEC.0),
+            GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            &mut size,
+          ) {
+            0 => break,
+            // ERROR_BUFFER_OVERFLOW gives the size, and the list can grow before the next call.
+            111 => {}
+            // ERROR_NO_DATA: no adapters.
+            232 => return Ok(json!({})),
+            code => return Err(std::io::Error::from_raw_os_error(code as i32).into()),
+          }
+        }
+        let mut result = serde_json::Map::new();
+        let mut adapter = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        while let Some(item) = adapter.as_ref() {
+          adapter = item.Next;
+          if item.OperStatus != IfOperStatusUp {
+            continue;
+          }
+          let name = item.FriendlyName.to_string().unwrap_or_default();
+          let mac = if item.PhysicalAddressLength == 6 {
+            &item.PhysicalAddress[..6]
+          } else {
+            &[0; 6]
+          }
+          .iter()
+          .map(|byte| format!("{byte:02x}"))
+          .collect::<Vec<_>>()
+          .join(":");
+          let mut unicast = item.FirstUnicastAddress;
+          while let Some(entry) = unicast.as_ref() {
+            unicast = entry.Next;
+            let socket = entry.Address.lpSockaddr;
+            let prefix = u32::from(entry.OnLinkPrefixLength);
+            let (address, netmask, scope) = match (*socket).sa_family {
+              AF_INET => (
+                IpAddr::from(Ipv4Addr::from(u32::from_be(
+                  (*socket.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr,
+                ))),
+                IpAddr::from(Ipv4Addr::from(
+                  u32::MAX.checked_shl(32 - prefix.min(32)).unwrap_or(0),
+                )),
+                None,
+              ),
+              AF_INET6 => {
+                let socket = &*socket.cast::<SOCKADDR_IN6>();
+                (
+                  IpAddr::from(Ipv6Addr::from(socket.sin6_addr.u.Byte)),
+                  IpAddr::from(Ipv6Addr::from(
+                    u128::MAX.checked_shl(128 - prefix.min(128)).unwrap_or(0),
+                  )),
+                  Some(socket.Anonymous.sin6_scope_id),
+                )
+              }
+              _ => continue,
+            };
+            let mut entry = json!({"address":address.to_string(),"netmask":netmask.to_string(),"family":if address.is_ipv4() { "IPv4" } else { "IPv6" },"mac":mac,"internal":item.IfType == IF_TYPE_SOFTWARE_LOOPBACK,"cidr":format!("{address}/{prefix}")});
+            if let Some(scope) = scope {
+              entry["scopeid"] = scope.into();
+            }
+            if let Value::Array(list) = result.entry(&name).or_insert_with(|| json!([])) {
+              list.push(entry);
+            }
+          }
+        }
+        Ok(Value::Object(result))
+      }
       #[cfg(unix)]
       unsafe {
         let mut result = serde_json::Map::new();
@@ -1479,23 +1625,23 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         )
       }
       #[cfg(windows)]
-      {
-        if op == "process.resourceUsage" {
-          return Ok(
-            json!({"userCPUTime":0,"systemCPUTime":0,"maxRSS":0,"sharedMemorySize":0,"unsharedDataSize":0,"unsharedStackSize":0,"minorPageFault":0,"majorPageFault":0,"swappedOut":0,"fsRead":0,"fsWrite":0,"ipcSent":0,"ipcReceived":0,"signalsCount":0,"voluntaryContextSwitches":0,"involuntaryContextSwitches":0}),
-          );
-        }
+      unsafe {
         let (mut creation, mut exit, mut kernel, mut user) = (0, 0, 0, 0);
-        unsafe {
-          win::GetProcessTimes(
-            win::GetCurrentProcess(),
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-          )
-        };
-        Ok(json!({"user":user / 10,"system":kernel / 10}))
+        let process = win::GetCurrentProcess();
+        win::GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user);
+        let (user, system) = (user / 10, kernel / 10);
+        if op == "process.cpu" {
+          return Ok(json!({"user":user,"system":system}));
+        }
+        // As libuv: all page faults are major, and the I/O counts are operations.
+        let mut counters: win::Counters = std::mem::zeroed();
+        counters.size = size_of::<win::Counters>() as u32;
+        win::K32GetProcessMemoryInfo(process, &mut counters, counters.size);
+        let mut io = [0u64; 6];
+        win::GetProcessIoCounters(process, &mut io);
+        Ok(
+          json!({"userCPUTime":user,"systemCPUTime":system,"maxRSS":counters.peak / 1024,"sharedMemorySize":0,"unsharedDataSize":0,"unsharedStackSize":0,"minorPageFault":0,"majorPageFault":counters.faults,"swappedOut":0,"fsRead":io[0],"fsWrite":io[1],"ipcSent":0,"ipcReceived":0,"signalsCount":0,"voluntaryContextSwitches":0,"involuntaryContextSwitches":0}),
+        )
       }
     }
     "umask" => {
@@ -1537,8 +1683,57 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
         }
         Ok(json!(priority))
       }
+      // The priority classes, mapped as libuv does.
       #[cfg(windows)]
-      bail!("Process priority is unavailable on this platform");
+      unsafe {
+        use windows::Win32::{Foundation::*, System::Threading::*};
+        let pid = args[0].as_i64().unwrap_or(0) as u32;
+        let priority = args[1].as_i64();
+        let process = if pid == 0 {
+          GetCurrentProcess()
+        } else {
+          let access = if priority.is_some() {
+            PROCESS_SET_INFORMATION
+          } else {
+            PROCESS_QUERY_LIMITED_INFORMATION
+          };
+          OpenProcess(access, false, pid).map_err(|error| {
+            if error.code() == ERROR_INVALID_PARAMETER.to_hresult() {
+              std::io::Error::from_raw_os_error(super::NO_PROCESS)
+            } else {
+              error.into()
+            }
+          })?
+        };
+        let result = match priority {
+          Some(priority) => SetPriorityClass(
+            process,
+            match priority {
+              ..-14 => REALTIME_PRIORITY_CLASS,
+              -14..-7 => HIGH_PRIORITY_CLASS,
+              -7..0 => ABOVE_NORMAL_PRIORITY_CLASS,
+              0..10 => NORMAL_PRIORITY_CLASS,
+              10..19 => BELOW_NORMAL_PRIORITY_CLASS,
+              _ => IDLE_PRIORITY_CLASS,
+            },
+          )
+          .map(|()| Value::Null)
+          .map_err(std::io::Error::from),
+          None => match PROCESS_CREATION_FLAGS(GetPriorityClass(process)) {
+            PROCESS_CREATION_FLAGS(0) => Err(std::io::Error::last_os_error()),
+            REALTIME_PRIORITY_CLASS => Ok(json!(-20)),
+            HIGH_PRIORITY_CLASS => Ok(json!(-14)),
+            ABOVE_NORMAL_PRIORITY_CLASS => Ok(json!(-7)),
+            NORMAL_PRIORITY_CLASS => Ok(json!(0)),
+            BELOW_NORMAL_PRIORITY_CLASS => Ok(json!(10)),
+            _ => Ok(json!(19)),
+          },
+        };
+        if pid != 0 {
+          let _ = CloseHandle(process);
+        }
+        Ok(result?)
+      }
     }
     "tty.size" => {
       #[cfg(unix)]
@@ -1554,16 +1749,53 @@ pub(crate) fn call(op: &str, args: &Value) -> Result<Value> {
           return Ok(json!([size.ws_col, size.ws_row]));
         }
       }
+      #[cfg(windows)]
+      unsafe {
+        use windows::Win32::System::Console::*;
+        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+        if let Ok(handle) = GetStdHandle(if args[0] == 2 {
+          STD_ERROR_HANDLE
+        } else {
+          STD_OUTPUT_HANDLE
+        }) && GetConsoleScreenBufferInfo(handle, &mut info).is_ok()
+        {
+          let window = info.srWindow;
+          return Ok(json!([
+            window.Right - window.Left + 1,
+            window.Bottom - window.Top + 1
+          ]));
+        }
+      }
       Ok(Value::Null)
     }
     "isatty" => {
       use std::io::IsTerminal;
-      Ok(json!(match args[0].as_u64() {
+      let fd = args[0].as_u64();
+      let terminal = match fd {
         Some(0) => std::io::stdin().is_terminal(),
         Some(1) => std::io::stdout().is_terminal(),
         Some(2) => std::io::stderr().is_terminal(),
         _ => false,
-      }))
+      };
+      // The classic console shows ANSI escape codes only in this mode. Windows Terminal turns it on itself.
+      #[cfg(windows)]
+      if terminal && fd != Some(0) {
+        use windows::Win32::System::Console::*;
+        unsafe {
+          let output = if fd == Some(2) {
+            STD_ERROR_HANDLE
+          } else {
+            STD_OUTPUT_HANDLE
+          };
+          let mut mode = CONSOLE_MODE::default();
+          if let Ok(handle) = GetStdHandle(output)
+            && GetConsoleMode(handle, &mut mode).is_ok()
+          {
+            let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+          }
+        }
+      }
+      Ok(json!(terminal))
     }
     _ => bail!("Unsupported Node operation: {op}"),
   }

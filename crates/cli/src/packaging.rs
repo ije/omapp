@@ -502,7 +502,7 @@ pub fn package_app(
       source.display()
     );
     ensure!(
-      !files.contains_key(relative.to_string_lossy().as_ref())
+      !files.contains_key(relative.to_string_lossy().replace('\\', "/").as_str())
         && !(target.platform == "windows"
           && relative.to_str().is_some_and(|name| {
             name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
@@ -1324,8 +1324,6 @@ mod tests {
     }
   }
 
-  // Windows has no terminal library yet.
-  #[cfg(unix)]
   #[test]
   fn terminal_library_ships_only_with_the_feature() {
     let target = BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH).unwrap();

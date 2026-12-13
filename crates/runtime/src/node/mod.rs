@@ -261,6 +261,10 @@ pub(crate) const SIGNALS: &[(&str, i32)] = &[
   ("SIGWINCH", 28),
 ];
 
+// Win32 has no error for a missing process. This application code (bit 29) stands for ESRCH.
+#[cfg(windows)]
+pub(crate) const NO_PROCESS: i32 = 0x2000_0003;
+
 pub(crate) fn code(error: &std::io::Error) -> &'static str {
   use std::io::ErrorKind::*;
   #[cfg(unix)]
@@ -269,20 +273,46 @@ pub(crate) fn code(error: &std::io::Error) -> &'static str {
   {
     return name;
   }
+  // As libuv's `uv_translate_sys_error`. Errors of the `windows` crate carry the Win32 code in an HRESULT.
   #[cfg(windows)]
-  match error.raw_os_error() {
-    Some(6) => return "EBADF",
-    Some(10013) => return "EACCES",
-    Some(10024) => return "EMFILE",
-    Some(10048) => return "EADDRINUSE",
+  match error.raw_os_error().map(|code| {
+    if code as u32 & 0xFFFF_0000 == 0x8007_0000 {
+      code & 0xFFFF
+    } else {
+      code
+    }
+  }) {
+    Some(1) => return "EISDIR",
+    Some(2 | 3 | 15 | 123 | 126 | 161 | 203 | 4392) => return "ENOENT",
+    Some(4 | 10024) => return "EMFILE",
+    Some(5 | 1314) => return "EPERM",
+    Some(6 | 1004) => return "EBADF",
+    Some(8 | 14) => return "ENOMEM",
+    Some(13 | 87 | 122 | 1464 | 10022) => return "EINVAL",
+    Some(17) => return "EXDEV",
+    Some(19) => return "EROFS",
+    Some(32 | 33 | 231) => return "EBUSY",
+    Some(39 | 82 | 112 | 277 | 1100) => return "ENOSPC",
+    Some(50 | 10045) => return "ENOTSUP",
+    Some(64 | 10054) => return "ECONNRESET",
+    Some(80 | 183) => return "EEXIST",
+    Some(121 | 10060) => return "ETIMEDOUT",
+    Some(145) => return "ENOTEMPTY",
+    Some(206) => return "ENAMETOOLONG",
+    Some(208) => return "E2BIG",
+    Some(230 | 232 | 233 | 10058) => return "EPIPE",
+    Some(267) => return "ENOTDIR",
+    Some(740 | 998 | 1920 | 10013) => return "EACCES",
+    Some(1225 | 10061) => return "ECONNREFUSED",
+    Some(1227 | 10048) => return "EADDRINUSE",
+    Some(1231 | 10051) => return "ENETUNREACH",
+    Some(1232 | 10065) => return "EHOSTUNREACH",
+    Some(1236 | 10053) => return "ECONNABORTED",
+    Some(1921) => return "ELOOP",
+    Some(2250 | 10057) => return "ENOTCONN",
+    Some(10035) => return "EAGAIN",
     Some(10049) => return "EADDRNOTAVAIL",
-    Some(10051) => return "ENETUNREACH",
-    Some(10053) => return "ECONNABORTED",
-    Some(10054) => return "ECONNRESET",
-    Some(10057) => return "ENOTCONN",
-    Some(10060) => return "ETIMEDOUT",
-    Some(10061) => return "ECONNREFUSED",
-    Some(10065) => return "EHOSTUNREACH",
+    Some(NO_PROCESS) => return "ESRCH",
     _ => {}
   }
   match error.kind() {
@@ -479,7 +509,6 @@ pub(crate) struct State {
   pub(crate) children: child_process::State,
   pub(crate) pty: pty::State,
   // Whether this context gets the signals of the process.
-  #[cfg(unix)]
   signals: bool,
 }
 impl Default for State {
@@ -497,7 +526,6 @@ impl Default for State {
       codecs: HashMap::new(),
       children: child_process::State::default(),
       pty: pty::State::default(),
-      #[cfg(unix)]
       signals: false,
     }
   }
@@ -962,6 +990,66 @@ impl State {
             watch
               .subscribers
               .push((self.sender.clone(), crate::jsc::Waker::current()));
+          }
+        }
+        // Ctrl+C, Ctrl+Break and closing the console, by their control event numbers.
+        #[cfg(windows)]
+        {
+          use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+          use windows::{Win32::System::Console::*, core::BOOL};
+          type Subscriber = (
+            mpsc::Sender<crate::jsc::payload::Payload>,
+            crate::jsc::Waker,
+          );
+          const EVENTS: [(&str, u8); 3] = [("SIGINT", 2), ("SIGBREAK", 21), ("SIGHUP", 1)];
+          static SUBSCRIBERS: Mutex<Vec<Subscriber>> = Mutex::new(Vec::new());
+          // A bit for each event with a listener.
+          static LISTENED: AtomicU8 = AtomicU8::new(0);
+          static INSTALLED: std::sync::Once = std::sync::Once::new();
+          // Runs on a thread of its own. FALSE passes the event to the default handler, which ends the process.
+          unsafe extern "system" fn handler(event: u32) -> BOOL {
+            let Some((name, number)) = EVENTS
+              .get(event as usize)
+              .filter(|_| LISTENED.load(Relaxed) & 1 << event != 0)
+            else {
+              return false.into();
+            };
+            SUBSCRIBERS
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner)
+              .retain(|(sender, wake)| {
+                let open = sender
+                  .send(json!({"signal":name,"number":number}).into())
+                  .is_ok();
+                wake.wake();
+                open
+              });
+            // Windows ends the process when the handler of a close returns, so this waits for the listeners, as
+            // libuv does. Windows ends it anyway after some seconds.
+            if event == CTRL_CLOSE_EVENT {
+              loop {
+                std::thread::park();
+              }
+            }
+            true.into()
+          }
+          let name = args[0].as_str().context("Expected signal name")?;
+          if let Some(index) = EVENTS.iter().position(|(known, _)| *known == name) {
+            if args[1] == false {
+              LISTENED.fetch_and(!(1 << index), Relaxed);
+              return Ok(Value::Null);
+            }
+            let mut installed = Ok(());
+            INSTALLED
+              .call_once(|| installed = unsafe { SetConsoleCtrlHandler(Some(handler), true) });
+            installed.map_err(std::io::Error::from)?;
+            LISTENED.fetch_or(1 << index, Relaxed);
+            if !std::mem::replace(&mut self.signals, true) {
+              SUBSCRIBERS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((self.sender.clone(), crate::jsc::Waker::current()));
+            }
           }
         }
         Ok(Value::Null)

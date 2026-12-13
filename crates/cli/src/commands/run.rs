@@ -552,7 +552,8 @@ impl App {
     })
   }
 
-  // Sends SIGTERM to the group, and SIGKILL to what is left of it after 1 second.
+  // Sends SIGTERM to the group, and SIGKILL to what is left of it after 1 second. On Windows it closes the windows
+  // of the app, and the job ends what is left.
   fn end(mut self) {
     #[cfg(unix)]
     unsafe {
@@ -579,7 +580,23 @@ impl App {
     }
     #[cfg(windows)]
     unsafe {
-      let _ = windows::Win32::Foundation::CloseHandle(self.job);
+      use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+      unsafe extern "system" fn close(window: HWND, app: LPARAM) -> windows::core::BOOL {
+        let mut process = 0;
+        unsafe {
+          GetWindowThreadProcessId(window, Some(&mut process));
+          if process as isize == app.0 && IsWindowVisible(window).as_bool() {
+            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+          }
+        }
+        true.into()
+      }
+      let _ = EnumWindows(Some(close), LPARAM(self.process.id() as isize));
+      let deadline = Instant::now() + Duration::from_secs(1);
+      while matches!(self.process.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+      }
+      let _ = CloseHandle(self.job);
     }
     let _ = self.process.kill();
     let _ = self.process.wait();

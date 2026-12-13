@@ -13,15 +13,10 @@ enum Behavior {
   MenuCheck,
   EmptyImage,
   EmptySession,
-  NoInstance,
   NoEvent,
   HostLocale,
   Guarded,
-  Cancel,
-  Stderr,
-  OneDisplay,
   Animations,
-  Origin,
   Empty,
   NotAtLogin,
   Keys,
@@ -49,20 +44,22 @@ const OPERATIONS: &[Group] = operations! {
     "center hide setMinimumSize setResizable unmaximize showInactive moveTop setMaximumSize setAlwaysOnTop" => "", Native, Native, Native;
     "blur" => "", Native, Native, Ignore;
     "setMovable setMinimizable setMaximizable setClosable" => "", Native, Native, Ignore;
-    "setSkipTaskbar removeMenu" => "", Ignore, Ignore, Ignore;
-    "setIcon" => "window.icon", Ignore, Ignore, Native;
+    "setSkipTaskbar" => "", Ignore, Native, Ignore;
+    "removeMenu" => "", Ignore, Ignore, Ignore;
+    "setIcon" => "window.icon", Ignore, Native, Native;
     "setMenu" => "", MenuCheck, MenuCheck, MenuCheck;
-    "setEnabled setFullScreenable setHiddenInMissionControl" => "", Native, Ignore, Ignore;
+    "setEnabled setFullScreenable" => "", Native, Native, Ignore;
+    "setHiddenInMissionControl" => "", Native, Ignore, Ignore;
     "setBackgroundMaterial setShape setTouchBar previewFile closeFilePreview addTabbedWindow selectNextTab selectPreviousTab showAllTabs mergeAllWindows moveTabToNewWindow toggleTabBar blurWebView showDefinitionForSelection" => "", Ignore, Ignore, Ignore;
     "setThumbarButtons isTabletMode" => "", False, False, False;
-    "setHasShadow" => "", Native, Throw, Ignore;
-    "setIgnoreMouseEvents setAspectRatio setFocusable" => "", Native, Throw, Native;
-    "flashFrame" => "", Native, Ignore, Ignore;
-    "setProgressBar" => "app.progress", Native, Ignore, Native;
+    "setHasShadow" => "", Native, Native, Ignore;
+    "setIgnoreMouseEvents setAspectRatio setFocusable" => "", Native, Native, Native;
+    "flashFrame" => "", Native, Native, Ignore;
+    "setProgressBar" => "app.progress", Native, Native, Native;
     "setVisibleOnAllWorkspaces" => "", Native, Ignore, Native;
     "isVisibleOnAllWorkspaces" => "", Native, False, Native;
     "setVibrancy" => "", Native, Ignore, Ignore;
-    "setOpacity" => "", Native, Throw, Native;
+    "setOpacity" => "", Native, Native, Native;
     "getOpacity" => "", Native, Native, Native;
     "setContentProtection" => "", Native, Native, Ignore;
     "isContentProtected" => "", Native, Native, False;
@@ -74,18 +71,19 @@ const OPERATIONS: &[Group] = operations! {
     "hasSingleInstanceLock" => "", Native, Native, Native;
     "setAsDefaultProtocolClient isDefaultProtocolClient" => "app.protocolClient", Native, False, Native;
     "showAboutPanel setAboutPanelOptions" => "app.about", Native, Ignore, Ignore;
-    "getLoginItemSettings" => "app.loginItem", Native, NotAtLogin, NotAtLogin;
-    "setLoginItemSettings" => "app.loginItem", Native, Ignore, Ignore;
+    "getLoginItemSettings" => "app.loginItem", Native, Native, NotAtLogin;
+    "setLoginItemSettings" => "app.loginItem", Native, Native, Ignore;
     "dock" => "", Native, Absent, Absent;
     "getBadgeCount badgeCount" => "", Native, Absent, Native;
-    "isEmojiPanelSupported" => "", Native, Absent, False;
+    "isEmojiPanelSupported" => "", Native, Native, False;
     "hide show" => "app.hidden", Native, Absent, Absent;
     "isHidden isActive" => "app.state", Native, Absent, Absent;
     "setActivationPolicy" => "app.activationPolicy", Native, Absent, Absent;
     "setBadgeCount" => "app.badge", Native, Absent, Native;
-    "showEmojiPanel" => "app.emojiPanel", Native, Absent, Absent;
-    "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Absent, Absent;
-    "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, HostLocale, HostLocale;
+    "showEmojiPanel" => "app.emojiPanel", Native, Native, Absent;
+    "addRecentDocument clearRecentDocuments" => "app.recentDocument", Native, Native, Absent;
+    "getLocale getSystemLocale getPreferredSystemLanguages getLocaleCountryCode" => "app.locale", Native, Native, HostLocale;
+    "removeAsDefaultProtocolClient" => "", False, Native, False;
     "getFileIcon" => "image.fileIcon", Native, EmptyImage, EmptyImage;
     "getGPUInfo" => "app.gpu", Native, Empty, Empty;
     "getApplicationNameForProtocol" => "app.protocolApp", Native, Empty, Empty;
@@ -109,29 +107,29 @@ const OPERATIONS: &[Group] = operations! {
     "setBackgroundColor setBorderRadius setBackgroundBlur setLayout" => "", Ignore, Ignore, Ignore;
   }
   "clipboard" {
-    "readText" => "clipboard.readText", Native, Empty, Native;
-    "readHTML" => "clipboard.readHTML", Native, Empty, Native;
-    "readRTF readImage readBuffer" => "clipboard.read", Native, Empty, Native;
-    "write writeText writeHTML writeRTF writeImage writeBuffer" => "clipboard.write", Native, Ignore, Native;
-    "availableFormats" => "clipboard.formats", Native, Empty, Native;
-    "has" => "clipboard.formats", Native, False, Native;
-    "clear" => "clipboard.clear", Native, Ignore, Native;
+    "readText" => "clipboard.readText", Native, Native, Native;
+    "readHTML" => "clipboard.readHTML", Native, Native, Native;
+    "readRTF readImage readBuffer" => "clipboard.read", Native, Native, Native;
+    "write writeText writeHTML writeRTF writeImage writeBuffer" => "clipboard.write", Native, Native, Native;
+    "availableFormats" => "clipboard.formats", Native, Native, Native;
+    "has" => "clipboard.formats", Native, Native, Native;
+    "clear" => "clipboard.clear", Native, Native, Native;
     "selection" => "clipboard.primary", Ignore, Ignore, Native;
   }
   "shell" {
-    "openExternal" => "shell.openExternal", Native, Ignore, Native;
-    "openPath" => "shell.openPath", Native, Reject, Native;
-    "showItemInFolder" => "shell.showItemInFolder", Native, Throw, Native;
-    "trashItem" => "shell.trash", Native, Reject, Native;
-    "beep" => "shell.beep", Native, Ignore, Ignore;
+    "openExternal" => "shell.openExternal", Native, Native, Native;
+    "openPath" => "shell.openPath", Native, Native, Native;
+    "showItemInFolder" => "shell.showItemInFolder", Native, Native, Native;
+    "trashItem" => "shell.trash", Native, Native, Native;
+    "beep" => "shell.beep", Native, Native, Ignore;
   }
   "dialog" {
-    "showOpenDialog" => "dialog.open", Native, Reject, Native;
-    "showOpenDialogSync" => "dialog.open", Native, Throw, Native;
-    "showSaveDialog" => "dialog.save", Native, Reject, Native;
-    "showSaveDialogSync" => "dialog.save", Native, Throw, Native;
-    "showMessageBox showMessageBoxSync" => "dialog.message", Native, Cancel, Native;
-    "showErrorBox" => "dialog.message", Native, Stderr, Native;
+    "showOpenDialog" => "dialog.open", Native, Native, Native;
+    "showOpenDialogSync" => "dialog.open", Native, Native, Native;
+    "showSaveDialog" => "dialog.save", Native, Native, Native;
+    "showSaveDialogSync" => "dialog.save", Native, Native, Native;
+    "showMessageBox showMessageBoxSync" => "dialog.message", Native, Native, Native;
+    "showErrorBox" => "dialog.message", Native, Native, Native;
   }
   "Notification" {
     "isSupported" => "", Native, False, Native;
@@ -144,49 +142,50 @@ const OPERATIONS: &[Group] = operations! {
   }
   "Menu" {
     "setApplicationMenu" => "menu.set", Native, Keys, Keys;
-    "popup" => "menu.popup", Native, Ignore, Drawn;
+    "popup" => "menu.popup", Native, Native, Drawn;
     "sendActionToFirstResponder" => "menu.action", Native, Ignore, Ignore;
   }
   "Tray" {
-    "constructor" => "tray.create", Native, Throw, Native;
-    "destroy" => "tray.destroy", Native, NoInstance, Native;
-    "setImage" => "tray.image", Native, NoInstance, Native;
-    "setPressedImage" => "tray.pressedImage", Native, NoInstance, Native;
-    "setToolTip" => "tray.toolTip", Native, NoInstance, Native;
-    "setTitle" => "tray.title", Native, NoInstance, Native;
-    "getTitle" => "tray.getTitle", Native, NoInstance, Native;
-    "getGUID" => "tray.guid", Native, NoInstance, Native;
-    "getBounds" => "tray.bounds", Native, NoInstance, Native;
-    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, NoInstance, Native;
-    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, NoInstance, Native;
-    "setContextMenu" => "tray.menu", Native, NoInstance, Native;
-    "popUpContextMenu" => "tray.popup", Native, NoInstance, Native;
-    "closeContextMenu" => "tray.close", Native, NoInstance, Native;
-    "displayBalloon removeBalloon focus" => "", Ignore, NoInstance, Ignore;
+    "constructor" => "tray.create", Native, Native, Native;
+    "destroy" => "tray.destroy", Native, Native, Native;
+    "setImage" => "tray.image", Native, Native, Native;
+    "setPressedImage" => "tray.pressedImage", Native, Native, Native;
+    "setToolTip" => "tray.toolTip", Native, Native, Native;
+    "setTitle" => "tray.title", Native, Native, Native;
+    "getTitle" => "tray.getTitle", Native, Native, Native;
+    "getGUID" => "tray.guid", Native, Native, Native;
+    "getBounds" => "tray.bounds", Native, Native, Native;
+    "setIgnoreDoubleClickEvents" => "tray.ignoreDoubleClick", Native, Native, Native;
+    "getIgnoreDoubleClickEvents" => "tray.getIgnoreDoubleClick", Native, Native, Native;
+    "setContextMenu" => "tray.menu", Native, Native, Native;
+    "popUpContextMenu" => "tray.popup", Native, Native, Native;
+    "closeContextMenu" => "tray.close", Native, Native, Native;
+    "displayBalloon removeBalloon" => "tray.balloon", Ignore, Native, Ignore;
+    "focus" => "tray.focus", Ignore, Native, Ignore;
   }
   "safeStorage" {
-    "isEncryptionAvailable" => "safeStorage.available", Native, False, Native;
-    "encryptString" => "safeStorage.encrypt", Native, Throw, Native;
-    "decryptString" => "safeStorage.decrypt", Native, Throw, Native;
-    "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Reject, Native;
+    "isEncryptionAvailable" => "safeStorage.available", Native, Native, Native;
+    "encryptString" => "safeStorage.encrypt", Native, Native, Native;
+    "decryptString" => "safeStorage.decrypt", Native, Native, Native;
+    "isAsyncEncryptionAvailable encryptStringAsync decryptStringAsync" => "", Native, Native, Native;
   }
   "globalShortcut" {
-    "register" => "shortcut.register", Native, False, Native;
-    "registerAll" => "shortcut.register", Native, Ignore, Native;
-    "unregister unregisterAll" => "shortcut.unregister", Native, Guarded, Native;
+    "register" => "shortcut.register", Native, Native, Native;
+    "registerAll" => "shortcut.register", Native, Native, Native;
+    "unregister unregisterAll" => "shortcut.unregister", Native, Native, Native;
   }
   "powerSaveBlocker" {
-    "start" => "power.block", Native, Ignore, Native;
-    "stop" => "power.unblock", Native, Ignore, Native;
+    "start" => "power.block", Native, Native, Native;
+    "stop" => "power.unblock", Native, Native, Native;
   }
   "powerMonitor" {
-    "on addListener prependListener" => "power.init", Native, NoEvent, Native;
-    "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Throw, Native;
-    "getCurrentThermalState" => "power.thermal", Native, Throw, Throw;
-    "isOnBatteryPower onBatteryPower" => "power.battery", Native, Throw, Native;
+    "on addListener prependListener" => "power.init", Native, Native, Native;
+    "getSystemIdleTime getSystemIdleState" => "power.idle", Native, Native, Native;
+    "getCurrentThermalState" => "power.thermal", Native, Native, Throw;
+    "isOnBatteryPower onBatteryPower" => "power.battery", Native, Native, Native;
   }
   "systemPreferences" {
-    "getAccentColor" => "prefs.color", Native, Throw, Native;
+    "getAccentColor" => "prefs.color", Native, Native, Native;
     "getColor getSystemColor" => "prefs.color", Native, Throw, Throw;
     "getEffectiveAppearance effectiveAppearance" => "prefs.appearance", Native, Throw, Throw;
     "getMediaAccessStatus" => "prefs.media", Native, Throw, Throw;
@@ -204,9 +203,9 @@ const OPERATIONS: &[Group] = operations! {
     "postNotification postLocalNotification postWorkspaceNotification" => "prefs.post", Native, Throw, Throw;
   }
   "screen" {
-    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, OneDisplay, Native;
-    "on addListener prependListener" => "screen.displays", Native, NoEvent, Native;
-    "getCursorScreenPoint" => "screen.cursor", Native, Origin, Native;
+    "getAllDisplays getPrimaryDisplay getDisplayNearestPoint getDisplayMatching" => "screen.displays", Native, Native, Native;
+    "on addListener prependListener" => "screen.displays", Native, Native, Native;
+    "getCursorScreenPoint" => "screen.cursor", Native, Native, Native;
   }
   "net" {
     "isOnline online" => "", Native, True, Native;
@@ -320,6 +319,10 @@ impl Platform {
       } else if let Some(rest) = marker.strip_prefix("ErrorSuffix") {
         write!(output, "{:?}", self.suffix).unwrap();
         source = rest;
+      } else if let Some(rest) = marker.strip_prefix("Name") {
+        // `process.platform` of the target, for code that runs before `process` is there.
+        write!(output, "'{}'", self.suffix.rsplit(' ').next().unwrap()).unwrap();
+        source = rest;
       } else {
         let (kind, args) = marker
           .split_once("('")
@@ -386,15 +389,10 @@ mod tests {
         MenuCheck => "Validates menu only",
         EmptyImage => "Empty image",
         EmptySession => "Empty until first view¹",
-        NoInstance => "No tray instance",
         NoEvent => "Event does not fire",
         HostLocale => "Host locale",
         Guarded => "No active registration",
-        Cancel => "Answers as canceled",
-        Stderr => "Prints to stderr",
-        OneDisplay => "One 1920×1080 display",
         Animations => "Animations on",
-        Origin => "Returns (0, 0)",
         Empty => "Returns empty",
         NotAtLogin => "Returns `openAtLogin: false`",
         Keys => "No menu bar, accelerators work",

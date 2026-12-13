@@ -289,6 +289,7 @@ fn each_tool_answers_over_http_without_windows() {
   }
 }
 
+#[cfg(target_os = "macos")]
 #[inline(never)]
 fn busy_probe(stop: &std::sync::atomic::AtomicBool) {
   while !stop.load(std::sync::atomic::Ordering::Relaxed) {

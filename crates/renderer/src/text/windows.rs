@@ -172,6 +172,7 @@ impl Library {
       dwrite.GetSystemFontCollection(false, &mut system, false)?;
       (dwrite, loader, added_faces, added, system)
     };
+    crate::trace("fonts");
     let mut locale = vec![0u16; LOCALE_NAME_MAX_LENGTH as usize];
     // SAFETY: fills the local buffer and returns its length with the terminator.
     let written = unsafe { GetUserDefaultLocaleName(&mut locale) };

@@ -11,8 +11,10 @@ import { inflateSync } from 'node:zlib'
 //   npx @puppeteer/browsers install chrome-headless-shell@156.0.8078.80 --path ~/.cache/puppeteer
 export const chromeVersion = '156.0.8078.80'
 export const findChrome = () => {
-  const base = join(homedir(), `.cache/puppeteer/chrome-headless-shell/mac_arm-${chromeVersion}`)
-  return existsSync(base) && join(base, 'chrome-headless-shell-mac-arm64/chrome-headless-shell')
+  // Chrome has no Windows arm64 headless shell: the x64 one runs there.
+  const [folder, file] = process.platform === 'win32' ? ['win64', 'chrome-headless-shell-win64/chrome-headless-shell.exe'] : ['mac_arm', 'chrome-headless-shell-mac-arm64/chrome-headless-shell']
+  const base = join(homedir(), `.cache/puppeteer/chrome-headless-shell/${folder}-${chromeVersion}`)
+  return existsSync(base) && join(base, file)
 }
 
 // An expression that gives the rects of the elements in body, or in the element of `selector` and that element,
@@ -124,9 +126,9 @@ export const openChrome = async (chrome, timeout = 60000, scale = 1) => {
 }
 
 // The viewport of omapp, and the generic families of Chrome on macOS with the system font as the default font, as
-// in omapp. Chrome for Testing has no default font settings.
+// in omapp. Chrome for Testing has no default font settings. Windows has neither face, and keeps Chrome's families.
 export const setup = async (page, [width, height, scale]) => {
-  await page('Page.setFontFamilies', { fontFamilies: { standard: 'system-ui', serif: 'Times', sansSerif: 'Helvetica' } })
+  if (process.platform !== 'win32') await page('Page.setFontFamilies', { fontFamilies: { standard: 'system-ui', serif: 'Times', sansSerif: 'Helvetica' } })
   await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
 }
 

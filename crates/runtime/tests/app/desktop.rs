@@ -1578,34 +1578,20 @@ fn platform_methods_use_the_target_dispatch() {
         shell.bindApp(app, 'platform');
         if (('dock' in app) !== (testPlatform === 'darwin')) throw Error('Dock presence');
         const mac = testPlatform === 'darwin', windows = testPlatform === 'win32';
-        try { shell.dialog.showErrorBox('x', 'y'); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        let response;
-        try { response = shell.dialog.showMessageBoxSync({ buttons: ['Delete', 'Cancel'] }); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-        const expected = windows ? '' : 'native.dialog.message,native.dialog.message';
-        if (calls.join() !== expected || (windows && response !== 1)) throw Error(calls);
-        if (!mac) calls.length = 0;
-        if (!mac) {
+        const failing = run => { try { return run(); } catch (error) { if (error.message !== 'Backend failure') throw error; } };
+        failing(() => shell.dialog.showErrorBox('x', 'y'));
+        const response = failing(() => shell.dialog.showMessageBoxSync({ buttons: ['Delete', 'Cancel'] }));
+        if (calls.join() !== 'native.dialog.message,native.dialog.message' || response !== undefined) throw Error(calls);
+        if (windows) {
           calls.length = 0;
-          if (windows && (shell.globalShortcut.register('A', () => {}) || shell.screen.getPrimaryDisplay().size.width !== 1920 || shell.screen.getCursorScreenPoint().x !== 0)) throw Error('Shortcut or screen');
-          if (windows) shell.screen.on('display-added', () => {});
-          if (windows) {
-            shell.powerMonitor.on('resume', () => {});
-            if (!shell.powerSaveBlocker.isStarted(shell.powerSaveBlocker.start('prevent-display-sleep'))) throw Error('Power save blocker');
-          }
-          shell.Menu.buildFromTemplate([{ label: 'A' }]).popup();
-          app.showAboutPanel(); app.setLoginItemSettings({ openAtLogin: true });
-          if (app.getLoginItemSettings().openAtLogin !== false) throw Error('Login item');
-          if (windows) {
-            shell.clipboard.writeText('x'); shell.clipboard.clear();
-            if (shell.clipboard.readText() !== '' || shell.clipboard.has('text/plain') || shell.clipboard.availableFormats().length || !shell.clipboard.readImage().isEmpty()) throw Error('Clipboard');
-          }
-          if (('setBadgeCount' in app) !== !windows || windows && (shell.safeStorage.isEncryptionAvailable() || shell.systemPreferences.getAnimationSettings().prefersReducedMotion)) throw Error('Startup calls');
-          if (!windows) {
-            try { app.setBadgeCount(2); } catch (error) { if (error.message !== 'Backend failure') throw error; }
-            if (calls.join() !== 'native.app.badge' || app.getBadgeCount() !== 0 || app.isEmojiPanelSupported()) throw Error('Badge ' + calls);
-            calls.length = 0;
-          }
-          if (calls.length) throw Error(calls);
+          for (const run of [() => shell.globalShortcut.register('A', () => {}), () => shell.screen.getCursorScreenPoint(), () => shell.screen.on('display-added', () => {}), () => shell.powerMonitor.on('resume', () => {}), () => shell.powerSaveBlocker.start('prevent-display-sleep'), () => shell.Menu.buildFromTemplate([{ label: 'A' }]).popup(), () => app.getLoginItemSettings(), () => shell.clipboard.readText(), () => shell.safeStorage.encryptString('x'), () => shell.shell.beep()]) failing(run);
+          if (calls.join() !== 'native.shortcut.register,native.screen.cursor,native.screen.displays,native.power.init,native.power.block,native.menu.popup,native.app.loginItem,native.clipboard.readText,native.safeStorage.encrypt,native.shell.beep') throw Error('Windows ' + calls);
+        }
+        if (('setBadgeCount' in app) !== !windows) throw Error('Badge presence');
+        if (!mac && !windows) {
+          calls.length = 0;
+          failing(() => app.setBadgeCount(2));
+          if (calls.join() !== 'native.app.badge' || app.getBadgeCount() !== 0 || app.isEmojiPanelSupported()) throw Error('Badge ' + calls);
         }
         if (shell.Notification.isSupported() !== !windows) throw Error('Notification support');
         calls.length = 0;
@@ -1632,9 +1618,10 @@ fn platform_methods_use_the_target_dispatch() {
     assert_eq!(result, "ok");
     let dispatch = platform.native_dispatch();
     assert_eq!(
-      dispatch
-        .contains("\"powerMonitor.getSystemIdleState\" => (\"power.idle\", Some(\"powerMonitor.getSystemIdleState\"))"),
-      target == "windows"
+      dispatch.contains(
+        "\"power.thermal\" => (\"power.thermal\", Some(\"powerMonitor.getCurrentThermalState\"))"
+      ),
+      target == "linux"
     );
     let window = platform.javascript(include_str!("../../js/bootstrap.js"));
     assert!(!window.contains("__platform"));

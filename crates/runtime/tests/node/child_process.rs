@@ -673,6 +673,182 @@ fn removed_signal_listener_keeps_sigpipe_ignored() {
   assert_eq!(read(), before, "SIGUSR2 handler and flags");
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_children_get_output_input_exit_codes_and_cmd_quoting() {
+  run(
+    r#"
+        const { spawn, spawnSync, exec, execSync } = __omapp.child_process, { once } = __omapp.events;
+        const assert = (condition, message) => { if (!condition) throw Error(message); };
+        const child = spawn('cmd.exe', ['/d', '/s', '/c', '"echo output& echo error>&2& exit 7"'], { windowsVerbatimArguments: true });
+        let out = '', err = '';
+        child.stdout.on('data', data => { out += data; });
+        child.stderr.on('data', data => { err += data; });
+        const [code, signal] = await once(child, 'close');
+        assert(code === 7 && signal === null && out === 'output\r\n' && err === 'error\r\n', 'Output and exit code: ' + JSON.stringify([code, out, err]));
+        const echo = spawn('findstr', ['^']);
+        let echoed = '';
+        echo.stdout.on('data', data => { echoed += data; });
+        echo.stdin.end('hello');
+        assert((await once(echo, 'close'))[0] === 0 && echoed === 'hello\r\n', 'Stdin: ' + JSON.stringify(echoed));
+        const text = await new Promise((resolve, reject) => exec('echo "a b" & echo %OS%', (error, stdout) => error ? reject(error) : resolve(stdout)));
+        assert(text === '"a b" \r\nWindows_NT\r\n', 'exec quoting: ' + JSON.stringify(text));
+        assert(String(execSync('echo "C:\\Program Files"')) === '"C:\\Program Files"\r\n', 'execSync quoting');
+        const shell = spawnSync('echo', ['"x y"'], { shell: true, encoding: 'utf8' });
+        assert(shell.stdout === '"x y"\r\n', 'shell: true quoting: ' + JSON.stringify(shell.stdout));
+        const failed = await new Promise(resolve => exec('exit 3', error => resolve(error)));
+        assert(failed?.code === 3, 'exec exit code');
+        assert(/cmd\.exe/i.test(spawnSync('where', ['cmd'], { encoding: 'utf8', windowsHide: true }).stdout), 'where finds cmd');
+        const missing = spawn('omapp-missing-command');
+        const error = await once(missing, 'close').then(() => null, error => error);
+        assert(error?.code === 'ENOENT', 'Spawn error');
+        const sleeper = spawn('ping', ['-n', '30', '127.0.0.1'], { stdio: 'ignore' });
+        await once(sleeper, 'spawn');
+        assert(sleeper.kill() && sleeper.killed, 'Kill');
+        const killed = await once(sleeper, 'close');
+        assert(killed[0] === null && killed[1] === 'SIGTERM', 'Kill signal: ' + killed);
+    "#,
+  );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_file_handles_reach_stdio_and_process_kill_checks_processes() {
+  run(
+    r#"
+        const { spawn, spawnSync } = __omapp.child_process, { once } = __omapp.events, fs = __omapp.fs, path = __omapp.path;
+        const assert = (condition, message) => { if (!condition) throw Error(message); };
+        const dir = fs.mkdtempSync(path.join(__omapp.os.tmpdir(), 'omapp-stdio-')), file = path.join(dir, 'out.txt'), fd = fs.openSync(file, 'w');
+        const result = spawnSync('cmd.exe', ['/d', '/c', 'echo one'], { stdio: ['ignore', fd, 'inherit'] });
+        fs.closeSync(fd);
+        assert(result.status === 0 && fs.readFileSync(file, 'utf8') === 'one\r\n', 'fd at 1: ' + fs.readFileSync(file, 'utf8'));
+        fs.rmSync(dir, { recursive: true });
+        const child = spawn('ping', ['-n', '30', '127.0.0.1'], { detached: true, stdio: 'ignore' });
+        await once(child, 'spawn');
+        assert(process.kill(child.pid, 0) === true, 'Signal 0 finds the child');
+        process.kill(child.pid, 'SIGKILL');
+        await once(child, 'exit');
+        let code;
+        try { process.kill(child.pid, 0); } catch (error) { code = error.code; }
+        assert(code === 'ESRCH', 'Signal 0 after the exit: ' + code);
+    "#,
+  );
+}
+
+#[cfg(windows)]
+#[test]
+fn net_servers_and_clients_use_named_pipes() {
+  run(
+    r#"
+        const net = __omapp.module.createRequire()('net'), { once } = __omapp.events, path = '\\\\.\\pipe\\omapp-test-' + Date.now();
+        const server = net.createServer(socket => socket.pipe(socket));
+        await new Promise((resolve, reject) => { server.on('error', reject); server.listen(path, resolve); });
+        const [inUse] = await once(net.createServer().listen(path), 'error');
+        if (inUse.code !== 'EADDRINUSE') throw Error('A second server: ' + inUse.code);
+        for (const text of ['one', 'two']) {
+          const client = net.connect(path);
+          client.setEncoding('utf8');
+          await once(client, 'connect');
+          client.write(text);
+          const [value] = await once(client, 'data');
+          client.destroy();
+          if (value !== text) throw Error('Echo: ' + value);
+        }
+        await new Promise(resolve => server.close(resolve));
+        const [missing] = await once(net.connect(path), 'error');
+        if (missing.code !== 'ENOENT') throw Error('A closed pipe: ' + missing.code);
+    "#,
+  );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_detached_children_outlive_their_context() {
+  use windows::Win32::{Foundation::*, System::Threading::*};
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  let pids: Vec<u32> = engine
+    .eval(
+      "[{ detached: true }, {}].map(options => { const child = __omapp.child_process.spawn('ping', ['-n', '30', '127.0.0.1'], { ...options, stdio: 'ignore' }); child.unref(); return child.pid; }).join()",
+      "detached",
+    )
+    .unwrap()
+    .split(',')
+    .map(|pid| pid.parse().unwrap())
+    .collect();
+  drop(engine);
+  let running = |pid: u32| unsafe {
+    let Ok(process) = OpenProcess(
+      PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+      false,
+      pid,
+    ) else {
+      return false;
+    };
+    let mut status = 0;
+    GetExitCodeProcess(process, &mut status).unwrap();
+    let running = status == STILL_ACTIVE.0 as u32;
+    let _ = TerminateProcess(process, 1);
+    let _ = CloseHandle(process);
+    running
+  };
+  assert!(
+    running(pids[0]),
+    "The detached child ended with its context"
+  );
+  assert!(!running(pids[1]), "The attached child outlived its context");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_files_links_errors_and_os_values_match_node() {
+  run(
+    r#"
+        const fs = __omapp.fs, path = __omapp.path, os = __omapp.os;
+        const assert = (condition, message) => { if (!condition) throw Error(message); };
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omapp-fs-')), file = path.join(dir, 'f');
+        fs.writeFileSync(file, 'x');
+        fs.chmodSync(file, 0o444);
+        assert((fs.statSync(file).mode & 0o777) === 0o444, 'chmod sets read-only');
+        let code;
+        try { fs.accessSync(file, fs.constants.W_OK); } catch (error) { code = error.code; }
+        assert(code === 'EPERM', 'W_OK on a read-only file: ' + code);
+        fs.chmodSync(file, '666');
+        fs.accessSync(file, fs.constants.W_OK);
+        const stats = fs.statSync(file);
+        assert(stats.dev > 0 && stats.ino > 0 && stats.nlink === 1, 'stat IDs');
+        fs.linkSync(file, path.join(dir, 'h'));
+        const fd = fs.openSync(file, 'r');
+        assert(fs.statSync(file).nlink === 2 && fs.lstatSync(path.join(dir, 'h')).ino === stats.ino && fs.fstatSync(fd).ino === stats.ino, 'Hard links');
+        fs.closeSync(fd);
+        fs.mkdirSync(path.join(dir, 'd'));
+        fs.writeFileSync(path.join(dir, 'd', 'inner'), 'y');
+        fs.symlinkSync('d', path.join(dir, 'j'), 'junction');
+        assert(fs.readlinkSync(path.join(dir, 'j')) === path.join(dir, 'd'), 'Junction target: ' + fs.readlinkSync(path.join(dir, 'j')));
+        assert(fs.lstatSync(path.join(dir, 'j')).isSymbolicLink() && fs.readFileSync(path.join(dir, 'j', 'inner'), 'utf8') === 'y', 'Junction');
+        try { fs.symlinkSync('d', path.join(dir, 's')); assert(fs.statSync(path.join(dir, 's')).isDirectory(), 'A link to a folder'); }
+        catch (error) { assert(error.code === 'EPERM', 'symlink without the privilege: ' + error.code); }
+        code = undefined;
+        try { fs.rmdirSync(path.join(dir, 'd')); } catch (error) { code = error.code; }
+        assert(code === 'ENOTEMPTY', 'rmdir of a full folder: ' + code);
+        const space = fs.statfsSync(dir);
+        assert(space.bsize > 0 && space.blocks > 0 && space.bavail <= space.blocks, 'statfs');
+        fs.rmSync(dir, { recursive: true });
+        assert(/^Windows /.test(os.version()) && process.ppid > 0, 'os.version and ppid: ' + os.version());
+        assert(Object.values(os.networkInterfaces()).flat().some(entry => entry.internal && entry.address === '127.0.0.1' && entry.cidr === '127.0.0.1/8'), 'Loopback interface');
+        os.setPriority(10);
+        assert(os.getPriority() === 10 && os.getPriority(process.pid) === 10, 'Priority');
+        os.setPriority(0);
+        const usage = process.resourceUsage();
+        assert(usage.maxRSS > 0 && usage.majorPageFault > 0, 'resourceUsage');
+    "#,
+  );
+}
+
 #[cfg(unix)]
 #[test]
 fn synchronous_timeout_sends_a_numeric_kill_signal() {

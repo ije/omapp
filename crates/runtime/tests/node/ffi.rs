@@ -1,3 +1,22 @@
+#[cfg(windows)]
+#[test]
+fn the_current_process_opens_as_a_library() {
+  use omapp_runtime::{host::Host, host::context::JsContext, jsc::JavaScriptCore, jsc::Role};
+  use std::{cell::RefCell, rc::Rc};
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Main,
+  )
+  .unwrap();
+  engine
+    .eval(
+      "const current = new __omapp.ffi.DynamicLibrary(null); if (current.path !== null) throw Error('path'); current.close();",
+      "ffi-current",
+    )
+    .unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn native_calls_callbacks_memory_and_lifecycle() {

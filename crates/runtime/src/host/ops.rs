@@ -508,7 +508,6 @@ pub(super) fn dispatch(
       "pty" => node.pty.call(op, values),
       "child" => {
         // Descriptors of `fs` are handles of this context. The child gets the files behind them.
-        #[cfg(unix)]
         if matches!(op, "spawn" | "sync")
           && let Some(stdio) = args[2]["stdio"].as_array_mut()
         {
@@ -967,6 +966,10 @@ impl Host {
   fn app_dir(&self, name: &str) -> Result<PathBuf> {
     if let Some(path) = self.paths.get(name) {
       return Ok(path.clone());
+    }
+    #[cfg(windows)]
+    if let Some(path) = crate::native::known_folder(name) {
+      return Ok(path);
     }
     let home = crate::bundle::home_folder();
     Ok(match name {
@@ -1469,31 +1472,62 @@ impl Host {
         std::process::exit(code)
       }
       "process.kill" => {
-        #[cfg(unix)]
-        {
-          let pid = args[0].as_i64().context("Expected PID")?;
-          ensure!(
-            pid != 0 && pid >= i32::MIN as i64 && pid <= i32::MAX as i64,
-            "Invalid PID"
-          );
-          let signal = match (args[1].as_i64(), args[1].as_str()) {
-            (Some(signal), _) => i32::try_from(signal)?,
-            (_, Some(name)) => {
-              crate::node::SIGNALS
-                .iter()
-                .find(|(signal, _)| *signal == name)
-                .context("Unknown signal")?
-                .1
-            }
-            _ => bail!("Unknown signal"),
-          };
-          if unsafe { libc::kill(pid as i32, signal) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
+        let pid = args[0].as_i64().context("Expected PID")?;
+        ensure!(
+          pid != 0 && pid >= i32::MIN as i64 && pid <= i32::MAX as i64,
+          "Invalid PID"
+        );
+        let signal = match (args[1].as_i64(), args[1].as_str()) {
+          (Some(signal), _) => i32::try_from(signal)?,
+          (_, Some(name)) => {
+            crate::node::SIGNALS
+              .iter()
+              .find(|(signal, _)| *signal == name)
+              .context("Unknown signal")?
+              .1
           }
-          Ok(json!(true))
+          _ => bail!("Unknown signal"),
+        };
+        #[cfg(unix)]
+        if unsafe { libc::kill(pid as i32, signal) } != 0 {
+          return Err(std::io::Error::last_os_error().into());
         }
-        #[cfg(not(unix))]
-        bail!("process.kill is unavailable on this platform")
+        // As libuv: SIGTERM, SIGKILL, SIGINT and SIGQUIT end the process, and 0 checks that it runs.
+        #[cfg(windows)]
+        unsafe {
+          use windows::Win32::{Foundation::*, System::Threading::*};
+          let missing = || {
+            anyhow::Error::from(std::io::Error::from_raw_os_error(crate::node::NO_PROCESS))
+              .context("kill ESRCH")
+          };
+          let process = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            pid as u32,
+          )
+          .map_err(|error| {
+            if error.code() == ERROR_INVALID_PARAMETER.to_hresult() {
+              missing()
+            } else {
+              std::io::Error::from(error).into()
+            }
+          })?;
+          let mut status = 0;
+          let running =
+            GetExitCodeProcess(process, &mut status).is_ok() && status == STILL_ACTIVE.0 as u32;
+          let result = match signal {
+            0 if running => Ok(()),
+            0 => Err(missing()),
+            2 | 3 | 9 | 15 if running => {
+              TerminateProcess(process, 1).map_err(|error| std::io::Error::from(error).into())
+            }
+            2 | 3 | 9 | 15 => Err(missing()),
+            _ => Err(std::io::Error::from_raw_os_error(50).into()),
+          };
+          let _ = CloseHandle(process);
+          result?;
+        }
+        Ok(json!(true))
       }
       "app.path" => {
         let name = args[0].as_str().context("Expected path name")?;

@@ -24,6 +24,8 @@ pub(crate) struct Window {
   handle: HWND,
   state: Box<WindowState>,
   bounds: Cell<Option<[f64; 4]>>,
+  // The DPI that the bounds were set with. The same CSS bounds are other pixels after a DPI change.
+  dpi: Cell<u32>,
   attached: Cell<bool>,
   visible: bool,
   shown: Cell<bool>,
@@ -136,6 +138,7 @@ impl Window {
       handle,
       state,
       bounds: Cell::new(None),
+      dpi: Cell::new(0),
       attached: Cell::new(parent.is_some()),
       visible: options["show"] != false,
       shown: Cell::new(true),
@@ -258,12 +261,13 @@ impl Window {
   }
 
   pub fn set_bounds(&self, bounds: [f64; 4]) -> anyhow::Result<()> {
-    if self.bounds.get() == Some(bounds) {
+    let dpi = unsafe { GetDpiForWindow(self.handle) }.max(96);
+    if self.bounds.get() == Some(bounds) && self.dpi.get() == dpi {
       return Ok(());
     }
     let [x, y, width, height] = bounds;
     unsafe {
-      let scale = GetDpiForWindow(self.handle).max(96) as f64 / 96.;
+      let scale = dpi as f64 / 96.;
       SetWindowPos(
         self.handle,
         None,
@@ -288,6 +292,7 @@ impl Window {
       );
     }
     self.bounds.set(Some(bounds));
+    self.dpi.set(dpi);
     Ok(())
   }
 

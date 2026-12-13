@@ -86,7 +86,6 @@ pub(crate) fn paint_caret(
   look: CaretLook,
   window: &mut Window,
 ) {
-  const BLINK: Duration = renderer::CARET_BLINK;
   let color = look.color;
   if color.a == 0. || !window.is_active() {
     return;
@@ -116,11 +115,12 @@ pub(crate) fn paint_caret(
       size(width.abs(), height),
     )
   };
-  if !look.blinks {
+  // The user can turn blinking off in the system.
+  let Some(blink) = renderer::caret_blink().filter(|_| look.blinks) else {
     *view.caret.borrow_mut() = None;
     window.draw_rect(bounds, color);
     return;
-  }
+  };
   let now = Instant::now();
   let mut caret = view.caret.borrow_mut();
   if caret.as_ref().is_some_and(|(old, ..)| *old != key) {
@@ -128,7 +128,7 @@ pub(crate) fn paint_caret(
   }
   let (_, since, wake) = caret.get_or_insert((key, now, None));
   // A timer can fire just before its time, so the phase rounds up within 8 ms.
-  let phase = ((now - *since + Duration::from_millis(8)).as_millis() / BLINK.as_millis()) as u32;
+  let phase = ((now - *since + Duration::from_millis(8)).as_millis() / blink.as_millis()) as u32;
   // The first phase draws, so typing and scrolling move the caret in the same frame as the text.
   // The overlay is above the text, and a block is behind it.
   if phase > 0
@@ -139,7 +139,7 @@ pub(crate) fn paint_caret(
     return;
   }
   if wake.as_ref().is_none_or(|(old, _)| *old != phase) {
-    let due = *since + BLINK * (phase + 1);
+    let due = *since + blink * (phase + 1);
     *wake = Some((phase, window.timer(due - now, |window, _| window.refresh())));
   }
   if phase.is_multiple_of(2) {

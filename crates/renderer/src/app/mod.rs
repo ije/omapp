@@ -406,6 +406,7 @@ impl WindowEvents for Events {
     })
   }
 
+  #[cfg(not(windows))]
   fn accepts_text_input(&self, at: Callbacks) -> bool {
     with(at, |window, app| {
       window.with_view(app, |_, _, _| ()).is_some()

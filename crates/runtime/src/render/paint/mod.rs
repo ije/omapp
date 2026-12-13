@@ -1513,8 +1513,9 @@ impl Hooks for DomBox {
             window_bounds.size.height,
           ]
           .map(|value| (f32::from(value) * zoom) as f64);
-          frame.bounds != bounds && {
-            frame.bounds = bounds;
+          let scale = window.scale_factor();
+          (frame.bounds != bounds || frame.scale != scale) && {
+            (frame.bounds, frame.scale) = (bounds, scale);
             true
           }
         });

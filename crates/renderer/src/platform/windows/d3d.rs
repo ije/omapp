@@ -62,6 +62,11 @@ thread_local! {
     static GPU: RefCell<Weak<Gpu>> = const { RefCell::new(Weak::new()) };
 }
 
+// Loads the driver and compiles the shaders. The device itself belongs to the thread that draws.
+pub(crate) fn prewarm() {
+  let _ = gpu();
+}
+
 // Made again after the device was lost.
 fn gpu() -> Result<Rc<Gpu>> {
   GPU.with(|slot| {
@@ -73,6 +78,7 @@ fn gpu() -> Result<Rc<Gpu>> {
       return Ok(gpu);
     }
     let gpu = Rc::new(Gpu::new()?);
+    crate::trace("gpu device");
     *slot = Rc::downgrade(&gpu);
     Ok(gpu)
   })

@@ -11,12 +11,39 @@ fn down(key: VIRTUAL_KEY) -> bool {
   unsafe { GetKeyState(i32::from(key.0)) < 0 }
 }
 
+// AltGr arrives as left Ctrl and right Alt. On a layout with AltGr it types, so it is neither Ctrl nor Alt.
 pub(super) fn held() -> Modifiers {
+  let alt_graph = down(VK_RMENU) && down(VK_LCONTROL) && alt_graph_layout();
   Modifiers::NONE
-    .with(Modifiers::CTRL, down(VK_CONTROL))
-    .with(Modifiers::ALT, down(VK_MENU))
+    .with(
+      Modifiers::CTRL,
+      down(VK_RCONTROL) || (down(VK_LCONTROL) && !alt_graph),
+    )
+    .with(
+      Modifiers::ALT,
+      down(VK_LMENU) || (down(VK_RMENU) && !alt_graph),
+    )
     .with(Modifiers::SHIFT, down(VK_SHIFT))
     .with(Modifiers::COMMAND, down(VK_LWIN) || down(VK_RWIN))
+}
+
+// Whether a character of the layout needs Ctrl and Alt, as `VkKeyScanExW` tells. One answer for each layout.
+fn alt_graph_layout() -> bool {
+  thread_local! { static LAYOUT: Cell<(isize, bool)> = const { Cell::new((0, false)) }; }
+  // SAFETY: plain keyboard layout queries.
+  unsafe {
+    let layout = GetKeyboardLayout(0);
+    let (known, uses) = LAYOUT.get();
+    if known == layout.0 as isize {
+      return uses;
+    }
+    let uses = "€@\\|{}[]~".encode_utf16().any(|unit| {
+      let shift = VkKeyScanExW(unit, layout) as u16 >> 8;
+      shift != 0xFF && shift & 6 == 6
+    });
+    LAYOUT.set((layout.0 as isize, uses));
+    uses
+  }
 }
 
 pub(super) fn caps_lock() -> bool {
@@ -93,8 +120,50 @@ pub(super) fn key(seen: &Seen, wparam: WPARAM, lparam: LPARAM, pressed: bool) ->
     (true, 0x5B) => "MetaLeft",
     (true, 0x5C) => "MetaRight",
     (true, 0x5D) => "ContextMenu",
+    (true, 0x10) => "MediaTrackPrevious",
+    (true, 0x19) => "MediaTrackNext",
+    (true, 0x20) => "AudioVolumeMute",
+    (true, 0x21) => "LaunchApp2",
+    (true, 0x22) => "MediaPlayPause",
+    (true, 0x24) => "MediaStop",
+    (true, 0x2E) => "AudioVolumeDown",
+    (true, 0x30) => "AudioVolumeUp",
+    (true, 0x32) => "BrowserHome",
+    (true, 0x5E) => "Power",
+    (true, 0x5F) => "Sleep",
+    (true, 0x63) => "WakeUp",
+    (true, 0x65) => "BrowserSearch",
+    (true, 0x66) => "BrowserFavorites",
+    (true, 0x67) => "BrowserRefresh",
+    (true, 0x68) => "BrowserStop",
+    (true, 0x69) => "BrowserForward",
+    (true, 0x6A) => "BrowserBack",
+    (true, 0x6B) => "LaunchApp1",
+    (true, 0x6C) => "LaunchMail",
+    (true, 0x6D) => "MediaSelect",
     (true, _) => "",
     (false, 0x45) => "Pause",
+    (false, 0x59) => "NumpadEqual",
+    (false, 0x64) => "F13",
+    (false, 0x65) => "F14",
+    (false, 0x66) => "F15",
+    (false, 0x67) => "F16",
+    (false, 0x68) => "F17",
+    (false, 0x69) => "F18",
+    (false, 0x6A) => "F19",
+    (false, 0x6B) => "F20",
+    (false, 0x6C) => "F21",
+    (false, 0x6D) => "F22",
+    (false, 0x6E) => "F23",
+    (false, 0x76) => "F24",
+    (false, 0x70) => "KanaMode",
+    (false, 0x73) => "IntlRo",
+    (false, 0x79) => "Convert",
+    (false, 0x7B) => "NonConvert",
+    (false, 0x7D) => "IntlYen",
+    (false, 0x7E) => "NumpadComma",
+    (false, 0xF1) => "Lang2",
+    (false, 0xF2) => "Lang1",
     (false, scan) => crate::input::scan_code(scan),
   };
   let key = Key {
@@ -137,7 +206,7 @@ const MODIFIER_KEYS: [VIRTUAL_KEY; 12] = [
   VK_CAPITAL,
 ];
 
-const NAMES: [(VIRTUAL_KEY, &str); 18] = [
+const NAMES: [(VIRTUAL_KEY, &str); 47] = [
   (VK_SPACE, "space"),
   (VK_BACK, "backspace"),
   (VK_RETURN, "enter"),
@@ -156,6 +225,35 @@ const NAMES: [(VIRTUAL_KEY, &str); 18] = [
   (VK_APPS, "menu"),
   (VK_BROWSER_BACK, "back"),
   (VK_BROWSER_FORWARD, "forward"),
+  (VK_PAUSE, "pause"),
+  (VK_NUMLOCK, "numlock"),
+  (VK_SCROLL, "scrolllock"),
+  (VK_SNAPSHOT, "printscreen"),
+  (VK_CLEAR, "clear"),
+  (VK_HELP, "help"),
+  (VK_VOLUME_MUTE, "audiovolumemute"),
+  (VK_VOLUME_DOWN, "audiovolumedown"),
+  (VK_VOLUME_UP, "audiovolumeup"),
+  (VK_MEDIA_NEXT_TRACK, "mediatracknext"),
+  (VK_MEDIA_PREV_TRACK, "mediatrackprevious"),
+  (VK_MEDIA_STOP, "mediastop"),
+  (VK_MEDIA_PLAY_PAUSE, "mediaplaypause"),
+  (VK_BROWSER_REFRESH, "browserrefresh"),
+  (VK_BROWSER_STOP, "browserstop"),
+  (VK_BROWSER_SEARCH, "browsersearch"),
+  (VK_BROWSER_FAVORITES, "browserfavorites"),
+  (VK_BROWSER_HOME, "browserhome"),
+  (VK_LAUNCH_MAIL, "launchmail"),
+  (VK_LAUNCH_MEDIA_SELECT, "launchmediaplayer"),
+  (VK_LAUNCH_APP1, "launchapplication1"),
+  (VK_LAUNCH_APP2, "launchapplication2"),
+  (VK_SLEEP, "standby"),
+  (VK_KANA, "kanamode"),
+  (VK_KANJI, "kanjimode"),
+  (VK_CONVERT, "convert"),
+  (VK_NONCONVERT, "nonconvert"),
+  (VK_ZOOM, "zoomtoggle"),
+  (VK_PLAY, "play"),
 ];
 
 fn symbol(code: VIRTUAL_KEY) -> bool {

@@ -536,19 +536,21 @@ impl Grid {
     let (kind, x, y, blinks) = drawn.cursor;
     let at = cell(x, y, 1 + u16::from(drawn.cursor_wide));
     drawn.caret = [at.origin.x, at.origin.y, at.size.width, at.size.height].map(f32::from);
+    let rate = renderer::caret_blink();
+    let blinks = blinks && rate.is_some();
     let shown = kind != 0
       && (!blinks || !focused || {
         let now = Instant::now();
-        const BLINK: Duration = renderer::CARET_BLINK;
+        let rate = rate.unwrap_or(renderer::CARET_BLINK);
         if drawn.blink.as_ref().is_none_or(|blink| blink.0 != [x, y]) {
           drawn.blink = None;
         }
         let since = drawn.blink.as_ref().map_or(now, |blink| blink.1);
         // A timer can fire just before its time, so the phase rounds up within 8 ms.
         let phase =
-          ((now - since + Duration::from_millis(8)).as_millis() / BLINK.as_millis()) as u32;
+          ((now - since + Duration::from_millis(8)).as_millis() / rate.as_millis()) as u32;
         if drawn.blink.as_ref().is_none_or(|blink| blink.2 != phase) {
-          let timer = window.timer(since + BLINK * (phase + 1) - now, |window, _| {
+          let timer = window.timer(since + rate * (phase + 1) - now, |window, _| {
             window.refresh()
           });
           drawn.blink = Some(([x, y], since, phase, timer));

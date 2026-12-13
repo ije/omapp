@@ -27,15 +27,15 @@ pub(crate) use gpu::scene::Scene;
 pub use gpu::scene::{Backdrop, BlendMode, ColorMatrix, Glass, PaintEffect, Space};
 pub use gpu::scene::{Planes, RenderImage, Stream, Surface};
 pub use input::*;
-#[cfg(windows)]
-pub use platform::system_theme;
 pub use platform::{
   CARET_BLINK, Timer, WindowChange, WindowControl, WindowId, WindowOptions, WindowState, activate,
-  before_exit, control_size, native, post_main, post_main_after, prewarm, quit, run_main_task,
-  sync_main, work_waiting,
+  before_exit, caret_blink, control_size, native, post_main, post_main_after, prewarm, quit,
+  run_main_task, sync_main, work_waiting,
 };
 #[cfg(target_os = "linux")]
 pub use platform::{PREFER_X11, Screen, clipboard, screen, shortcut, window_icon, window_theme};
+#[cfg(windows)]
+pub use platform::{accent_color, clipboard, system_theme};
 pub use style::*;
 pub use taffy::CollapsibleMarginSet;
 pub use text::{

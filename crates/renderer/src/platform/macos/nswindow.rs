@@ -895,6 +895,7 @@ impl OmappWindow {
         }
         return;
       }
+      WindowChange::SkipTaskbar(_) | WindowChange::Flash(_) | WindowChange::Progress(_) => return,
       WindowChange::AspectRatio(ratio, extra) => {
         // Resize increments clear the aspect ratio.
         match ratio > 0. {

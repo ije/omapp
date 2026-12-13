@@ -18,7 +18,7 @@
   check(app.getApplicationNameForProtocol('https://') === '' && (await app.getGPUInfo('basic')).gpuDevice.length === 0, 'Protocol app and GPU');
   check(await app.getApplicationInfoForProtocol('https://').then(() => false, error => error.message === 'Unable to retrieve installation path to app'), 'Protocol app info');
   win.setEnabled(false);
-  check(win.isEnabled() && win.isFullScreenable(), 'Window flags do nothing');
+  check(win.isEnabled() === (os === 'linux') && win.isFullScreenable(), 'Window flags');
   const menu = new Menu();
   Menu.setApplicationMenu(menu);
   check(Menu.getApplicationMenu() === menu, 'Menu state');
@@ -26,9 +26,12 @@
   app.releaseSingleInstanceLock();
   check(!app.hasSingleInstanceLock() && !app.setAsDefaultProtocolClient('item9'), 'Release and protocol client');
   throws(() => safeStorage.decryptString(1), 'Expected encrypted bytes');
-  check(dialog.showMessageBoxSync({ buttons: ['OK', 'No'] }) === 1, 'Canceled message box');
-  const promise = dialog.showMessageBox({ cancelId: 2 });
-  check(promise instanceof Promise && (await promise).response === 2, 'Canceled async message box');
+  // Windows shows a real message box, which waits for the user.
+  if (os !== 'win32') {
+    check(dialog.showMessageBoxSync({ buttons: ['OK', 'No'] }) === 1, 'Canceled message box');
+    const promise = dialog.showMessageBox({ cancelId: 2 });
+    check(promise instanceof Promise && (await promise).response === 2, 'Canceled async message box');
+  }
   win.setProgressBar(0.5);
   win.flashFrame(true);
   if (os === 'win32') {
@@ -46,7 +49,8 @@
     let failure;
     try { __omapp.utilityProcess.fork('probe.js'); } catch (error) { failure = error; }
     check(failure?.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' && failure.message === message('utilityProcess.fork'), 'Utility process error');
-    throws(() => win.setOpacity(0.5), message('BrowserWindow.setOpacity'));
+    win.setOpacity(0.5);
+    check(win.getOpacity() === 0.5, 'Windows opacity');
     __omapp.clipboard.writeText('test');
     check(__omapp.clipboard.readRTF() === '', 'Empty clipboard');
   } else {

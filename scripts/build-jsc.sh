@@ -174,7 +174,28 @@ case "$system" in
     )
     ;;
   windows)
-    options+=('-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 -DU_STATIC_IMPLEMENTATION')
+    # Windows has its own ICU with the C API only (icu.dll). Use it with the ICU headers of WebKit, as on macOS.
+    [[ $arch == aarch64 ]] && sdk_arch=arm64 || sdk_arch=x64
+    icu=$(cygpath -m "${WindowsSdkDir%[\\/]}")/Lib/${WindowsSDKLibVersion%[\\/]}/um/$sdk_arch/icu.lib
+    if [[ ! -f $icu ]]; then
+      printf 'No icu.lib in the Windows SDK. Run this from a Visual Studio developer prompt.\n' >&2
+      exit 1
+    fi
+    # A bare "bash" can be the one of WSL.
+    launcher="$(cygpath -m "$BASH");$(cygpath -m "$root/scripts/jsc-cc.sh")"
+    options+=(
+      '-DCMAKE_C_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 -DU_DISABLE_RENAMING=1'
+      '-DCMAKE_CXX_FLAGS=-DENABLE_AOT=0 -DOMAPP_JSC_AOT_RUNTIME=0 -DU_DISABLE_RENAMING=1'
+      '-DCMAKE_C_FLAGS_RELEASE=/clang:-Os /DNDEBUG'
+      '-DCMAKE_CXX_FLAGS_RELEASE=/clang:-Os /DNDEBUG'
+      -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+      "-DCMAKE_C_COMPILER_LAUNCHER=$launcher"
+      "-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher"
+      "-DICU_INCLUDE_DIR=$(cygpath -m "$source_dir")/Source/WTF/icu"
+      "-DICU_DATA_LIBRARY_RELEASE=$icu"
+      "-DICU_I18N_LIBRARY_RELEASE=$icu"
+      "-DICU_UC_LIBRARY_RELEASE=$icu"
+    )
     ;;
   linux)
     # Keep only the JS* C API exported, so --gc-sections can drop the JS_EXPORT_PRIVATE code.
@@ -250,6 +271,21 @@ elif [[ $system == linux ]]; then
     exit 1
   fi
   printf '%s: %s bytes, %s exported symbols\n' "$name" "$(stat -c %s "$output/.$name")" "$(wc -l <<<"$dynamic")"
+elif [[ $system == windows ]]; then
+  # A missing export fails only when an app starts. The LLVM that builds the DLL lists its exports.
+  cxx=$(sed -n 's/^CMAKE_CXX_COMPILER:[A-Z]*=//p' "$build/CMakeCache.txt")
+  dynamic=$("$(dirname "$cxx")/llvm-readobj" --coff-exports "$output/.$name" | tr -d '\r' | sed -n 's/^ *Name: //p' |
+    LC_ALL=C sort -u)
+  required=$(grep -oE 'b"JS[A-Za-z0-9_]+\\0"' "$root/crates/runtime/src/jsc/mod.rs" | sed 's/^b"//; s/\\0"$//' |
+    LC_ALL=C sort -u)
+  missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$required") <(printf '%s\n' "$dynamic"))
+  if [[ -n $missing ]]; then
+    rm -f "$output/.$name"
+    printf '%s does not export:\n%s\n' "$name" "$missing" >&2
+    exit 1
+  fi
+  printf '%s: %s bytes, %s exported symbols, %s outside the JS C API\n' "$name" "$(stat -c %s "$output/.$name")" \
+    "$(wc -l <<<"$dynamic")" "$(grep -cvE '^JS' <<<"$dynamic" || true)"
 fi
 mv -f "$output/.$name" "$output/$name"
 

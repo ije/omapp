@@ -1657,7 +1657,7 @@ fn node_fs_remove_keeps_files_and_directories_like_node() {
         assert.ok(fs.existsSync(empty));
         assert.throws(()=>fs.rmSync(path.join(root,'nope')),{{code:'ENOENT',syscall:'lstat'}});
         fs.rmSync(path.join(root,'nope'),{{force:true}});
-        fs.symlinkSync(empty,path.join(root,'link'));fs.rmSync(path.join(root,'link'));assert.ok(fs.existsSync(empty));
+        fs.symlinkSync(empty,path.join(root,'link'),'junction');fs.rmSync(path.join(root,'link'));assert.ok(fs.existsSync(empty));
         fs.rmSync(empty,{{recursive:true}});fs.rmSync(file);assert.deepStrictEqual(fs.readdirSync(root),[]);
     "#
   ));

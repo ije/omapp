@@ -27,6 +27,10 @@ use windows::Window;
 pub(crate) struct Events(Mutex<VecDeque<Value>>);
 
 impl Events {
+  pub(crate) fn take(&self) -> Vec<Value> {
+    self.0.lock().unwrap().drain(..).collect()
+  }
+
   fn push(&self, mut event: Value) {
     // A snapshot has the size of the view.
     if event["value"]["png"].is_null() && event.to_string().len() > 4 * 1024 * 1024 {
@@ -103,7 +107,7 @@ pub(super) struct Browser {
   view: WebView,
   pub(crate) window: Window,
   _session: Rc<Session>,
-  events: Arc<Events>,
+  pub(crate) events: Arc<Events>,
   token: String,
   waiting: Rc<RefCell<HashSet<u64>>>,
 }
@@ -361,8 +365,9 @@ impl Browser {
     Ok(())
   }
 
+  #[cfg(any(target_os = "linux", test))]
   pub fn poll(&self) -> Vec<Value> {
-    self.events.0.lock().unwrap().drain(..).collect()
+    self.events.take()
   }
 }
 

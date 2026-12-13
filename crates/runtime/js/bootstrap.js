@@ -1195,6 +1195,7 @@
       Object.defineProperty(this, 'contentView', { get: () => states.get(this).view, enumerable: true });
       if (icon != null) this.setIcon(icon);
       if (fullscreenable === false) this.setFullScreenable(false);
+      if (icon != null && info.platform === 'win32') this.setIcon(icon);
       if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
       if (kiosk) this.setKiosk(true);
       if (!page) return;
@@ -1209,7 +1210,7 @@
     setAutoHideCursor() { state(this); }
     setTitleBarOverlay() { state(this); }
     setOverlayIcon() { state(this); }
-    setIcon(image) { state(this); if (__platformAvailable('BrowserWindow.setIcon')) call('native.window.icon', { window: this.id, image: typeof image === 'string' ? image : image?.isEmpty?.() === false ? image.toDataURL() : '' }); }
+    setIcon(image) { state(this); if (__platformName === 'win32') call('window', 'icon', this.id, typeof image === 'string' ? image : image?.isEmpty?.() === false ? image.toDataURL() : ''); else if (__platformAvailable('BrowserWindow.setIcon')) call('native.window.icon', { window: this.id, image: typeof image === 'string' ? image : image?.isEmpty?.() === false ? image.toDataURL() : '' }); }
     setAutoHideMenuBar() { state(this); }
     isMenuBarAutoHide() { state(this); return false; }
     setMenuBarVisibility() { state(this); }
@@ -1305,13 +1306,19 @@
     setFocusable(focusable) { this.#flag('focusable', focusable); }
     isFocusable() { return state(this).focusable; }
     setAspectRatio(aspectRatio, extraSize = {}) { state(this); call('window', 'aspectRatio', this.id, Math.max(num(aspectRatio, 'aspectRatio'), 0), int(extraSize.width ?? 0, 'width'), int(extraSize.height ?? 0, 'height')); }
-    setProgressBar(progress) { state(this); call('native.app.progress', num(progress, 'progress')); }
+    setProgressBar(progress, { mode } = {}) {
+      state(this);
+      const value = num(progress, 'progress');
+      if (info.platform !== 'win32') return call('native.app.progress', value);
+      call('window', 'progress', this.id, mode === 'none' ? -1 : mode === 'indeterminate' ? 2 : value);
+    }
     flashFrame(flag) {
       const windowState = state(this);
-      if (flag) windowState.attention = call('native.app.attention', 'critical');
+      if (info.platform === 'win32') call('window', 'flash', this.id, !!flag);
+      else if (flag) windowState.attention = call('native.app.attention', 'critical');
       else if (windowState.attention >= 0) { call('native.app.cancelAttention', windowState.attention); windowState.attention = -1; }
     }
-    setSkipTaskbar() { state(this); }
+    setSkipTaskbar(skip) { this.#flag('skipTaskbar', skip); }
     setMenu(menu) { state(this); if (menu !== null && !(menu instanceof nativeShell.Menu)) throw new TypeError('Invalid Menu'); }
     removeMenu() { state(this); }
     setVibrancy(type) {
@@ -1457,10 +1464,9 @@
     disableHardwareAcceleration: () => {},
     isHardwareAccelerationEnabled: () => true,
     getFileIcon: electron.fileIcon,
-    setAppUserModelId() {},
+    setAppUserModelId: id => { if (info.platform === 'win32') call('native.app.userModelId', String(id)); },
     setDesktopName() {},
     getAppMetrics: () => [{ pid: info.pid, type: 'Browser', creationTime: 0, cpu: { percentCPUUsage: 0, cumulativeCPUUsage: 0, idleWakeupsPerSecond: 0 }, memory: { workingSetSize: process.memoryUsage.rss() >> 10, peakWorkingSetSize: 0 } }],
-    runningUnderARM64Translation: false,
     isPackaged: info.isPackaged, platform: info.platform,
     setAppPath: path => { info.appPath = String(path); },
     setVersion: version => { info.appVersion = String(version); },
@@ -1487,6 +1493,8 @@
     // These do nothing: they tune Chromium.
     setAccessibilitySupportEnabled() {}, setAccessibilitySupportFeatures() {}, configureHostResolver() {}, disableDomainBlockingFor3DAPIs() {}, setClientCertRequestPasswordHandler() {}, configureWebAuthn() {}, startAppShimServer() {}, stopAppShimServer() {},
   });
+  // An x64 build on Windows on Arm runs under emulation.
+  Object.defineProperty(app, 'runningUnderARM64Translation', { get: () => info.platform === 'win32' && call('native.app.translated', null), enumerable: true });
   Object.defineProperty(app, 'accessibilitySupportEnabled', { get: () => false, set() {}, enumerable: true });
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });

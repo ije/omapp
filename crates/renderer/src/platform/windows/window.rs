@@ -1,7 +1,7 @@
 use super::super::native_sync;
 use super::d3d::{Atlas, Renderer};
 use super::{MAIN, keys, monitor_info, monitor_scale, native_post, on_main, points};
-use super::{current_cursor, extent, setting, want_frames};
+use super::{cloaked, current_cursor, extent, setting, want_frames};
 use crate::app::window::DragShape;
 use crate::platform::{Callbacks, Quiet, events};
 use crate::platform::{lock, post};
@@ -20,11 +20,14 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemServices::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::*;
@@ -43,11 +46,23 @@ struct Shared {
   frames: Arc<Frames>,
   movable: Cell<bool>,
   closable: Cell<bool>,
+  maximizable: Cell<bool>,
+  fullscreenable: Cell<bool>,
+  // The owner is disabled while this window shows.
+  modal: Cell<bool>,
+  skip_taskbar: Cell<bool>,
+  opacity: Cell<u8>,
+  aspect: Cell<Option<(f32, Size<Pixels>)>>,
+  // Below 0 is no progress, above 1 is a progress of unknown length.
+  progress: Cell<f32>,
+  icons: Cell<[HICON; 2]>,
   limits: Cell<(Size<Pixels>, Size<Pixels>)>,
-  windowed: Cell<Option<(isize, RECT)>>,
+  // The style, the frame and the maximized state before fullscreen.
+  windowed: Cell<Option<(isize, RECT, bool)>>,
   sizing_loop: Cell<bool>,
   resizing: Cell<bool>,
-  tracking: Cell<bool>,
+  // The leave tracking that the system has for the window: client, non-client, or none.
+  tracking: Cell<TRACKMOUSEEVENT_FLAGS>,
   pointer: Cell<Point<Pixels>>,
   button_down: Cell<Option<u32>>,
   // The buttons that the page got a press of and no release, by `Button` bit.
@@ -187,6 +202,7 @@ impl Window {
     options: &WindowOptions,
     callbacks: Callbacks,
   ) -> Result<(WindowControl, Arc<Frames>, (Size<Pixels>, f32))> {
+    crate::trace("window open");
     let instance = register_class()?;
     let mut style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     if options.resizable {
@@ -233,11 +249,19 @@ impl Window {
         frames: frames.clone(),
         movable: Cell::new(options.movable),
         closable: Cell::new(true),
+        maximizable: Cell::new(true),
+        fullscreenable: Cell::new(true),
+        modal: Cell::new(false),
+        skip_taskbar: Cell::new(false),
+        opacity: Cell::new(255),
+        aspect: Cell::new(None),
+        progress: Cell::new(-1.),
+        icons: Cell::default(),
         limits: Cell::default(),
         windowed: Cell::new(None),
         sizing_loop: Cell::new(false),
         resizing: Cell::new(false),
-        tracking: Cell::new(false),
+        tracking: Cell::default(),
         pointer: Cell::default(),
         button_down: Cell::new(None),
         held: Cell::new(0),
@@ -253,13 +277,26 @@ impl Window {
       polite(hwnd, true);
       DragAcceptFiles(hwnd, true);
       follow_theme(hwnd, system_theme());
+      // The place is in points of the primary monitor. The window goes there first, so it takes the scale of
+      // the monitor at that place before its size and its frame are read.
       let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-      let bounds = options.bounds.scale(monitor_scale(primary));
+      let [x, y, ..] = options
+        .bounds
+        .scale(monitor_scale(primary))
+        .to_array()
+        .map(|value| value.round() as i32);
+      reposition(hwnd, [x, y, 0, 0], SWP_NOSIZE);
+      let scale = GetDpiForWindow(hwnd) as f32 / USER_DEFAULT_SCREEN_DPI as f32;
+      shared.scale.set(scale);
       let [left, top, right, bottom] = match options.outer_size {
         true => [0; 4],
         false => insets(hwnd),
       };
-      let [x, y, width, height] = bounds.to_array().map(|value| value.round() as i32);
+      let [.., width, height] = options
+        .bounds
+        .scale(scale)
+        .to_array()
+        .map(|value| value.round() as i32);
       let outer = [x, y, width + left + right, height + top + bottom];
       reposition(hwnd, outer, SET_WINDOW_POS_FLAGS::default());
       if options.show {
@@ -410,6 +447,61 @@ impl WindowControl {
     self.act(move |shared| unsafe {
       let _ = SetWindowTextW(shared.hwnd, &title);
     });
+  }
+
+  /// Sets the icon of the title bar and the taskbar from a PNG or ICO file. Empty bytes bring back the app icon.
+  pub fn set_icon(&self, image: Vec<u8>) {
+    self.act(move |shared| {
+      // SAFETY: plain icon calls on bytes that live for the call. Each icon is freed once replaced.
+      unsafe {
+        let made = [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)].map(|(kind, metric)| {
+          let side = GetSystemMetricsForDpi(metric, GetDpiForWindow(shared.hwnd));
+          let field = |at: usize, len: usize| {
+            (image.get(at..at + len)?.iter().rev())
+              .try_fold(0usize, |sum, byte| Some(sum << 8 | *byte as usize))
+          };
+          // An ICO file holds images of several sizes: the smallest one that is big enough, else the biggest.
+          let bits = match image.starts_with(&[0, 0, 1, 0]) {
+            false => Some(&image[..]),
+            true => (0..field(4, 2).unwrap_or(0))
+              .filter_map(|index| {
+                let entry = 6 + index * 16;
+                let width = match field(entry, 1)? {
+                  0 => 256,
+                  width => width as i32,
+                };
+                let (len, at) = (field(entry + 8, 4)?, field(entry + 12, 4)?);
+                Some((width, image.get(at..at + len)?))
+              })
+              .min_by_key(|(width, _)| (*width < side, (width - side).abs()))
+              .map(|(_, bits)| bits),
+          };
+          let icon = bits
+            .filter(|bits| !bits.is_empty())
+            .and_then(|bits| {
+              CreateIconFromResourceEx(bits, true, 0x30000, side, side, LR_DEFAULTCOLOR).ok()
+            })
+            .unwrap_or_default();
+          SendMessageW(
+            shared.hwnd,
+            WM_SETICON,
+            Some(WPARAM(kind as usize)),
+            Some(LPARAM(icon.0 as isize)),
+          );
+          icon
+        });
+        for old in shared.icons.replace(made) {
+          if !old.is_invalid() {
+            let _ = DestroyIcon(old);
+          }
+        }
+      }
+    });
+  }
+
+  /// Turns the input method on while the focus of the page takes text. It is on until the first call.
+  pub fn set_text_input(&self, on: bool) {
+    self.act(move |shared| shared.sync_ime(on));
   }
 
   pub fn set_button_visibility(&self, _: bool) {}
@@ -572,7 +664,42 @@ fn polite(hwnd: HWND, on: bool) {
   }
 }
 
-// The system theme, as `theme_state` of the runtime: 1 is dark. `u32::MAX` until it is read.
+thread_local! {
+  static TASKBAR: std::cell::OnceCell<Option<ITaskbarList3>> = const { std::cell::OnceCell::new() };
+}
+
+// The shell's list of taskbar buttons, made once on main.
+fn taskbar_list() -> Option<ITaskbarList3> {
+  TASKBAR.with(|list| {
+    list
+      .get_or_init(|| {
+        // SAFETY: main has initialized COM, and the list lives as long as the thread.
+        unsafe {
+          let list: ITaskbarList3 =
+            CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).ok()?;
+          list.HrInit().ok().map(|()| list)
+        }
+      })
+      .clone()
+  })
+}
+
+// The shell sends this message when it adds the taskbar button of a window.
+fn button_created() -> u32 {
+  static MESSAGE: AtomicU32 = AtomicU32::new(0);
+  match MESSAGE.load(Ordering::Relaxed) {
+    0 => {
+      // SAFETY: registers a message name.
+      let message = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) };
+      MESSAGE.store(message, Ordering::Relaxed);
+      message
+    }
+    message => message,
+  }
+}
+
+// The system theme, as `theme_state` of the runtime: 1 is dark, 2 high contrast, 8 reduced transparency, 32
+// reduced motion. `u32::MAX` until it is read.
 static THEME: AtomicU32 = AtomicU32::new(u32::MAX);
 
 pub fn system_theme() -> u32 {
@@ -583,34 +710,97 @@ pub fn system_theme() -> u32 {
 }
 
 fn read_theme() -> u32 {
-  let (mut light, mut size) = (1u32, 4u32);
-  // SAFETY: the value is a DWORD read into a local.
-  let read = unsafe {
-    RegGetValueW(
-      HKEY_CURRENT_USER,
-      w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-      w!("AppsUseLightTheme"),
-      RRF_RT_REG_DWORD,
-      None,
-      Some((&raw mut light).cast()),
-      Some(&mut size),
-    )
+  let personal = |name: PCWSTR| {
+    let (mut value, mut size) = (0u32, 4u32);
+    // SAFETY: the value is a DWORD read into a local.
+    let read = unsafe {
+      RegGetValueW(
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        name,
+        RRF_RT_REG_DWORD,
+        None,
+        Some((&raw mut value).cast()),
+        Some(&mut size),
+      )
+    };
+    (read == ERROR_SUCCESS).then_some(value)
   };
-  let theme = u32::from(read == ERROR_SUCCESS && light == 0);
+  let mut contrast = HIGHCONTRASTW {
+    cbSize: size_of::<HIGHCONTRASTW>() as u32,
+    ..Default::default()
+  };
+  let high =
+    setting(SPI_GETHIGHCONTRAST, &mut contrast) && contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
+  let mut animation = BOOL(1);
+  setting(SPI_GETCLIENTAREAANIMATION, &mut animation);
+  let theme = u32::from(personal(w!("AppsUseLightTheme")) == Some(0))
+    | u32::from(high) << 1
+    | u32::from(personal(w!("EnableTransparency")) == Some(0)) << 3
+    | u32::from(!animation.as_bool()) << 5;
   THEME.store(theme, Ordering::Relaxed);
   theme
 }
 
+/// The accent color of the system as 0xAARRGGBB, as Electron reads it.
+pub fn accent_color() -> Option<u32> {
+  let (mut color, mut opaque) = (0u32, BOOL(0));
+  // SAFETY: plain DWM query into locals.
+  unsafe { DwmGetColorizationColor(&mut color, &mut opaque) }
+    .ok()
+    .map(|()| color)
+}
+
+/// The time between caret blinks, `None` when the user turned blinking off.
+pub fn caret_blink() -> Option<Duration> {
+  // SAFETY: a plain system query.
+  match unsafe { GetCaretBlinkTime() } {
+    u32::MAX => None,
+    0 => Some(crate::CARET_BLINK),
+    time => Some(Duration::from_millis(u64::from(time))),
+  }
+}
+
+// The host window gets setting changes also when no window is open. Each window follows the new theme.
+pub(super) fn settings_changed(action: u32, area: PCWSTR) {
+  // SAFETY: the area is a string that the sender keeps for the message.
+  let colors = !area.is_null() && unsafe { area.as_wide() == w!("ImmersiveColorSet").as_wide() };
+  if !colors && action != SPI_SETHIGHCONTRAST.0 && action != SPI_SETCLIENTAREAANIMATION.0 {
+    return;
+  }
+  read_theme();
+  unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+    if let Some(shared) = shared_of(hwnd.0 as isize) {
+      follow_theme(hwnd, system_theme());
+      events().appearance_changed(shared.callbacks);
+      // Wakes main, which sends the new theme to pages and to `nativeTheme`.
+      crate::platform::native::window_event(
+        shared.callbacks.id,
+        crate::platform::native::WindowEvent::Changed,
+      );
+    }
+    BOOL(1)
+  }
+  // SAFETY: walks the windows of this thread, which is main.
+  let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
+}
+
+// Windows 10 before 20H1 knows the dark title bar as attribute 19.
 fn follow_theme(hwnd: HWND, theme: u32) {
   let dark = BOOL::from(theme & 1 != 0);
   // SAFETY: the attribute is a BOOL.
   unsafe {
-    let _ = DwmSetWindowAttribute(
-      hwnd,
-      DWMWA_USE_IMMERSIVE_DARK_MODE,
-      (&raw const dark).cast(),
-      size_of::<BOOL>() as u32,
-    );
+    for attribute in [DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE(19)] {
+      let set = DwmSetWindowAttribute(
+        hwnd,
+        attribute,
+        (&raw const dark).cast(),
+        size_of::<BOOL>() as u32,
+      );
+      if set.is_ok() {
+        break;
+      }
+    }
   }
 }
 
@@ -670,6 +860,140 @@ impl Shared {
     frame_changed(self.hwnd);
   }
 
+  fn ex_style(&self) -> WINDOW_EX_STYLE {
+    // SAFETY: a plain window query.
+    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) } as u32)
+  }
+
+  fn set_ex_style(&self, flag: WINDOW_EX_STYLE, on: bool) {
+    let style = match on {
+      true => self.ex_style() | flag,
+      false => self.ex_style() & !flag,
+    };
+    // SAFETY: a plain window call.
+    unsafe { SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style.0 as isize) };
+  }
+
+  fn owner(&self) -> HWND {
+    // SAFETY: a plain window query.
+    HWND(unsafe { GetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT) } as _)
+  }
+
+  // Owned, unfocusable and skipped windows have no taskbar button, as in Electron.
+  fn taskbar(&self, add: bool) {
+    let shown = !self.skip_taskbar.get()
+      && !self.ex_style().contains(WS_EX_NOACTIVATE)
+      && self.owner().is_invalid();
+    self.set_ex_style(WS_EX_APPWINDOW, shown);
+    // SAFETY: plain shell calls. A hidden window gets its button when it shows.
+    unsafe {
+      if let Some(list) = taskbar_list()
+        && IsWindowVisible(self.hwnd).as_bool()
+      {
+        let _ = match shown {
+          true if add => list.AddTab(self.hwnd),
+          true => Ok(()),
+          false => list.DeleteTab(self.hwnd),
+        };
+      }
+    }
+  }
+
+  fn show_progress(&self) {
+    let Some(list) = taskbar_list() else {
+      return;
+    };
+    let progress = self.progress.get();
+    // SAFETY: plain shell calls.
+    unsafe {
+      let _ = if progress < 0. {
+        list.SetProgressState(self.hwnd, TBPF_NOPROGRESS)
+      } else if progress > 1. {
+        list.SetProgressState(self.hwnd, TBPF_INDETERMINATE)
+      } else {
+        list.SetProgressValue(self.hwnd, (progress * 10000.) as u64, 10000)
+      };
+    }
+  }
+
+  // The owner of a modal window takes no input while the window shows.
+  fn block_owner(&self, on: bool) {
+    let owner = self.owner();
+    if self.modal.get() && !owner.is_invalid() {
+      // SAFETY: a plain window call.
+      let _ = unsafe { EnableWindow(owner, !on) };
+    }
+  }
+
+  // Keeps the content size inside the limits, as the system does only for a drag.
+  fn fit_limits(&self) {
+    let (min, max) = self.limits.get();
+    let (mut frame, mut client) = (RECT::default(), RECT::default());
+    // SAFETY: plain window queries into locals.
+    unsafe {
+      if IsIconic(self.hwnd).as_bool()
+        || self.zoomed()
+        || self.windowed.get().is_some()
+        || GetWindowRect(self.hwnd, &mut frame).is_err()
+        || GetClientRect(self.hwnd, &mut client).is_err()
+      {
+        return;
+      }
+    }
+    let scale = self.scale.get();
+    let fit = |length: i32, min: Pixels, max: Pixels| {
+      let mut length = length;
+      if max.0 > 0. {
+        length = length.min((max.0 * scale).round() as i32);
+      }
+      length.max((min.0 * scale).round() as i32)
+    };
+    let width = fit(client.right, min.width, max.width);
+    let height = fit(client.bottom, min.height, max.height);
+    if [width, height] != [client.right, client.bottom] {
+      let outer = [
+        0,
+        0,
+        frame.right - frame.left + width - client.right,
+        frame.bottom - frame.top + height - client.bottom,
+      ];
+      reposition(self.hwnd, outer, SWP_NOMOVE);
+    }
+  }
+
+  // Keeps the content, less the extra size, at the aspect ratio while the user drags `edge`.
+  fn keep_aspect(&self, edge: u32, rect: &mut RECT) {
+    let Some((ratio, extra)) = self.aspect.get().filter(|(ratio, _)| *ratio > 0.) else {
+      return;
+    };
+    let scale = self.scale.get();
+    let [left, top, right, bottom] = insets(self.hwnd);
+    let extra = [
+      extra.width.0 * scale + (left + right) as f32,
+      extra.height.0 * scale + (top + bottom) as f32,
+    ];
+    let width = (rect.right - rect.left) as f32 - extra[0];
+    let height = (rect.bottom - rect.top) as f32 - extra[1];
+    let by_width = match edge {
+      WMSZ_LEFT | WMSZ_RIGHT => true,
+      WMSZ_TOP | WMSZ_BOTTOM => false,
+      _ => width / ratio >= height,
+    };
+    let (width, height) = match by_width {
+      true => (width, width / ratio),
+      false => (height * ratio, height),
+    };
+    let [width, height] = [width + extra[0], height + extra[1]].map(|value| value.round() as i32);
+    match edge {
+      WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT => rect.top = rect.bottom - height,
+      _ => rect.bottom = rect.top + height,
+    }
+    match edge {
+      WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT => rect.left = rect.right - width,
+      _ => rect.right = rect.left + width,
+    }
+  }
+
   fn zoomed(&self) -> bool {
     // SAFETY: a plain window query.
     unsafe { IsZoomed(self.hwnd) }.as_bool()
@@ -697,7 +1021,7 @@ impl Shared {
         maximized: self.zoomed() && !fullscreen,
         fullscreen,
         visible: IsWindowVisible(hwnd).as_bool(),
-        occluded: false,
+        occluded: cloaked(hwnd),
         resizing: self.resizing.get(),
         display: points(monitor.rcMonitor, scale),
         work_area: points(monitor.rcWork, scale),
@@ -765,15 +1089,25 @@ impl Shared {
         WindowChange::Restore => {
           let _ = ShowWindow(hwnd, SW_RESTORE);
         }
-        WindowChange::SizeLimits(min, max) => self.limits.set((min, max)),
+        WindowChange::SizeLimits(min, max) => {
+          self.limits.set((min, max));
+          self.fit_limits();
+        }
         WindowChange::AlwaysOnTop(level) => place(if level != 0 {
           HWND_TOPMOST
         } else {
           HWND_NOTOPMOST
         }),
-        WindowChange::Resizable(on) => self.set_style(WS_THICKFRAME, on),
+        // As in Chromium, only a resizable window has the maximize box.
+        WindowChange::Resizable(on) => {
+          self.set_style(WS_THICKFRAME, on);
+          self.set_style(WS_MAXIMIZEBOX, on && self.maximizable.get());
+        }
         WindowChange::Minimizable(on) => self.set_style(WS_MINIMIZEBOX, on),
-        WindowChange::Maximizable(on) => self.set_style(WS_MAXIMIZEBOX, on),
+        WindowChange::Maximizable(on) => {
+          self.maximizable.set(on);
+          self.set_style(WS_MAXIMIZEBOX, on && self.has(WS_THICKFRAME));
+        }
         WindowChange::Closable(on) => {
           self.closable.set(on);
           let state = if on { MF_ENABLED } else { MF_GRAYED };
@@ -783,16 +1117,92 @@ impl Shared {
         WindowChange::Background(color) => {
           *lock(&self.frames.background) = Some(color);
         }
-        WindowChange::ContentProtection(on) => {
-          let _ =
-            SetWindowDisplayAffinity(hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        // Before Windows 10 2004 the capture can only show black, as in Electron.
+        WindowChange::ContentProtection(true) => {
+          if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_err() {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+          }
         }
-        WindowChange::Parent(parent, _) => {
+        WindowChange::ContentProtection(false) => {
+          let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
+        }
+        WindowChange::Parent(parent, modal) => {
           let owner = match parent {
             Some(rwh::RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
             _ => 0,
           };
+          let shown = IsWindowVisible(hwnd).as_bool();
+          if shown {
+            self.block_owner(false);
+          }
           SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
+          self.modal.set(modal);
+          if shown {
+            self.block_owner(true);
+          }
+          self.taskbar(true);
+        }
+        WindowChange::Opacity(_) | WindowChange::IgnoreMouse(..) => {
+          match change {
+            WindowChange::Opacity(value) => {
+              self.opacity.set((value.clamp(0., 1.) * 255.).round() as u8);
+            }
+            WindowChange::IgnoreMouse(ignore, _) => self.set_ex_style(WS_EX_TRANSPARENT, ignore),
+            _ => {}
+          }
+          // A click goes through only a layered window. A layered window shows only after its alpha is set.
+          let layered = self.opacity.get() < 255 || self.ex_style().contains(WS_EX_TRANSPARENT);
+          self.set_ex_style(WS_EX_LAYERED, layered);
+          if layered {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), self.opacity.get(), LWA_ALPHA);
+          }
+        }
+        // Without the system frame there is no shadow. Framed windows keep it, so their title bar stays.
+        WindowChange::Shadow(on) if self.chromeless => {
+          let policy = if on {
+            DWMNCRP_ENABLED
+          } else {
+            DWMNCRP_DISABLED
+          };
+          let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            (&raw const policy).cast(),
+            size_of_val(&policy) as u32,
+          );
+        }
+        WindowChange::Shadow(_) => {}
+        WindowChange::Focusable(on) => {
+          self.set_ex_style(WS_EX_NOACTIVATE, !on);
+          self.taskbar(true);
+        }
+        WindowChange::AspectRatio(ratio, extra) => self.aspect.set(Some((ratio, extra))),
+        WindowChange::Enabled(on) => {
+          let _ = EnableWindow(hwnd, on);
+        }
+        WindowChange::FullScreenable(on) => self.fullscreenable.set(on),
+        WindowChange::SkipTaskbar(on) => {
+          self.skip_taskbar.set(on);
+          self.taskbar(true);
+        }
+        WindowChange::Flash(on) => {
+          let flags = if on {
+            FLASHW_ALL | FLASHW_TIMERNOFG
+          } else {
+            FLASHW_STOP
+          };
+          let _ = FlashWindowEx(&FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: flags,
+            ..Default::default()
+          });
+          return;
+        }
+        WindowChange::Progress(progress) => {
+          self.progress.set(progress);
+          self.show_progress();
+          return;
         }
         WindowChange::CancelComposition => {
           let context = ImmGetContext(hwnd);
@@ -802,19 +1212,12 @@ impl Shared {
           let _ = ImmReleaseContext(hwnd, context);
           return;
         }
-        // Not supported on Windows; the runtime rejects them.
-        WindowChange::Opacity(_)
-        | WindowChange::Shadow(_)
-        | WindowChange::IgnoreMouse(..)
-        | WindowChange::AllWorkspaces(..)
-        | WindowChange::Focusable(_)
-        | WindowChange::AspectRatio(..)
+        // macOS only.
+        WindowChange::AllWorkspaces(..)
         | WindowChange::Vibrancy(..)
         | WindowChange::Edited(_)
-        | WindowChange::Enabled(_)
-        | WindowChange::FullScreenable(_)
         | WindowChange::HiddenInMissionControl(_)
-        | WindowChange::ExcludedFromWindowsMenu(_) => {}
+        | WindowChange::ExcludedFromWindowsMenu(_) => return,
       }
     }
     events().changed(self.callbacks);
@@ -830,31 +1233,44 @@ impl Shared {
     let _ = unsafe { ShowWindowAsync(self.hwnd, show) };
   }
 
+  // As in Chromium, a maximized window is restored first and maximized again after, so the system never
+  // fits a fullscreen window to the work area.
   fn switch_fullscreen(&self) {
     let hwnd = self.hwnd;
     // `windowed` changes before the frame does, since WM_NCCALCSIZE reads it.
-    let (style, rect) = match self.windowed.take() {
-      Some(windowed) => windowed,
+    let (style, rect, maximize) = match self.windowed.take() {
+      Some((style, rect, maximized)) => (style, rect, maximized),
+      None if !self.fullscreenable.get() => return,
       None => {
+        let maximized = self.zoomed();
         let mut frame = RECT::default();
-        // SAFETY: a plain window query into a local.
-        let _ = unsafe { GetWindowRect(hwnd, &mut frame) };
-        // SAFETY: a plain monitor query.
-        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        // SAFETY: plain window and monitor calls.
+        let monitor = unsafe {
+          if maximized {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+          }
+          let _ = GetWindowRect(hwnd, &mut frame);
+          MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        };
         let Some(info) = monitor_info(monitor) else {
           return;
         };
         let kept = self.style();
-        self.windowed.set(Some((kept, frame)));
+        self.windowed.set(Some((kept, frame, maximized)));
         let chrome = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
-        (kept & !(chrome.0 as isize), info.rcMonitor)
+        (kept & !(chrome.0 as isize), info.rcMonitor, false)
       }
     };
     // A fullscreen window is rude, so the taskbar goes behind it.
     polite(hwnd, self.windowed.get().is_none());
-    // SAFETY: a plain window call. The frame change below applies the style.
-    unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, style) };
-    reposition(hwnd, extent(rect), SWP_FRAMECHANGED);
+    // SAFETY: plain window calls. The frame change below applies the style.
+    unsafe {
+      SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+      reposition(hwnd, extent(rect), SWP_FRAMECHANGED);
+      if maximize {
+        let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+      }
+    }
     events().changed(self.callbacks);
   }
 
@@ -862,6 +1278,10 @@ impl Shared {
     let hwnd = self.hwnd;
     // SAFETY: plain window and input calls.
     unsafe {
+      if self.ex_style().contains(WS_EX_NOACTIVATE) {
+        let _ = ShowWindow(hwnd, SW_SHOWNA);
+        return;
+      }
       let show = match (IsIconic(hwnd).as_bool(), IsWindowVisible(hwnd).as_bool()) {
         (true, _) => Some(SW_RESTORE),
         (false, false) => Some(SW_SHOW),
@@ -906,32 +1326,58 @@ impl Shared {
     count
   }
 
+  // A window has one leave tracking, so a move between the client and the frame swaps it, as in Chromium.
   fn track(&self, flags: TRACKMOUSEEVENT_FLAGS) {
-    if self.tracking.replace(true) {
+    let active = self.tracking.replace(flags);
+    if active == flags {
       return;
     }
-    let mut request = TRACKMOUSEEVENT {
-      cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-      dwFlags: flags,
-      hwndTrack: self.hwnd,
-      dwHoverTime: 0,
-    };
-    // SAFETY: a sized request for this window.
-    let _ = unsafe { TrackMouseEvent(&mut request) };
+    for flags in [active | TME_CANCEL, flags] {
+      if flags == TME_CANCEL {
+        continue;
+      }
+      let mut request = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: flags,
+        hwndTrack: self.hwnd,
+        dwHoverTime: 0,
+      };
+      // SAFETY: a sized request for this window.
+      let _ = unsafe { TrackMouseEvent(&mut request) };
+    }
   }
 
-  fn place_ime(&self) {
+  // The caret, or the character at `offset` from the composition start, in client pixels.
+  fn text_rect(&self, offset: Option<usize>) -> Option<RECT> {
     let callbacks = self.callbacks;
-    let Some(caret) = events()
-      .selection(callbacks)
-      .and_then(|selection| events().rect_of(callbacks, selection.range))
-    else {
+    let range = match offset {
+      None => events().selection(callbacks)?.range,
+      Some(offset) => {
+        let start = match events().composition(callbacks) {
+          Some(composition) => composition.start,
+          None => events().selection(callbacks)?.range.start,
+        } + offset;
+        start..start + 1
+      }
+    };
+    let rect = events().rect_of(callbacks, range)?.scale(self.scale.get());
+    let [left, top, width, height] = rect.to_array().map(|value| value.round() as i32);
+    Some(RECT {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+    })
+  }
+
+  // As in Chromium: the composition at the caret, and the candidates beside the caret line, not over it.
+  fn place_ime(&self) {
+    let Some(caret) = self.text_rect(None) else {
       return;
     };
-    let scale = self.scale.get();
     let at = POINT {
-      x: (caret.origin.x.0 * scale) as i32,
-      y: ((caret.origin.y.0 + caret.size.height.0 / 2.) * scale) as i32,
+      x: caret.left,
+      y: caret.top,
     };
     // SAFETY: the context is released after use, and the forms are locals.
     unsafe {
@@ -947,21 +1393,32 @@ impl Shared {
           ..Default::default()
         },
       );
-      let _ = ImmSetCandidateWindow(
-        context,
-        &CANDIDATEFORM {
+      let language = GetKeyboardLayout(0).0 as u32 & 0x3FF;
+      // Chinese IMEs take only a candidate position, and can hang with an excluded rect.
+      let candidate = match language {
+        LANG_CHINESE => CANDIDATEFORM {
           dwStyle: CFS_CANDIDATEPOS,
           ptCurrentPos: at,
           ..Default::default()
         },
-      );
+        // Korean IMEs place the candidates below the point they get.
+        _ => CANDIDATEFORM {
+          dwStyle: CFS_EXCLUDE,
+          ptCurrentPos: POINT {
+            x: at.x,
+            y: at.y + i32::from(language == LANG_KOREAN),
+          },
+          rcArea: caret,
+          ..Default::default()
+        },
+      };
+      let _ = ImmSetCandidateWindow(context, &candidate);
       let _ = ImmReleaseContext(self.hwnd, context);
     }
   }
 
   // The input method works only while the page has an editable focus.
-  fn sync_ime(&self) {
-    let enabled = events().accepts_text_input(self.callbacks);
+  fn sync_ime(&self, enabled: bool) {
     if enabled == self.ime.replace(enabled) {
       return;
     }
@@ -1047,9 +1504,21 @@ impl Shared {
       SPI_GETWHEELSCROLLLINES
     };
     setting(action, &mut per_notch);
-    let notches = f32::from((wparam.0 >> 16) as i16) / WHEEL_DELTA as f32;
+    let delta = (wparam.0 >> 16) as i16;
+    let notches = f32::from(delta) / WHEEL_DELTA as f32;
+    // "One screen at a time" is WHEEL_PAGESCROLL: a notch moves most of the content size, in pixels, as in Chrome.
+    let page = per_notch == u32::MAX;
+    // Precision touchpads send parts of a notch. Those scroll in pixels, 100/3 for a line as in Chrome.
+    let precise = !page && delta % WHEEL_DELTA as i16 != 0;
+    let size = self.client().size;
+    let step = match (page, sideways) {
+      (false, _) if precise => per_notch as f32 * 100. / 3.,
+      (false, _) => per_notch as f32,
+      (true, true) => f32::from(size.width) * 0.875,
+      (true, false) => f32::from(size.height) * 0.875,
+    };
     // A tilt to the right scrolls right, which is the opposite sign of a wheel turn.
-    let lines = notches * per_notch as f32 * if msg == WM_MOUSEHWHEEL { -1. } else { 1. };
+    let lines = notches * step * if msg == WM_MOUSEHWHEEL { -1. } else { 1. };
     events().input(
       self.callbacks,
       Event::Wheel {
@@ -1059,7 +1528,7 @@ impl Shared {
         } else {
           point(0., lines)
         },
-        lines: true,
+        lines: !page && !precise,
         phase: WheelPhase::None,
         modifiers,
       },
@@ -1112,7 +1581,10 @@ impl Shared {
     // window call.
     unsafe {
       match msg {
-        WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
+        WM_MOUSEACTIVATE => Some(match self.ex_style().contains(WS_EX_NOACTIVATE) {
+          true => MA_NOACTIVATE,
+          false => MA_ACTIVATE,
+        } as isize),
         WM_ACTIVATE => {
           self
             .frames
@@ -1145,7 +1617,8 @@ impl Shared {
         }
         WM_SIZING => {
           self.resizing.set(true);
-          None
+          self.keep_aspect(wparam.0 as u32, &mut *(lparam.0 as *mut RECT));
+          Some(1)
         }
         WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => {
           events().changed(callbacks);
@@ -1166,9 +1639,22 @@ impl Shared {
           self.frames.tick(true);
           Some(0)
         }
+        // The owner takes input again before the hide, so the system activates it.
+        WM_WINDOWPOSCHANGING => {
+          if (*(lparam.0 as *const WINDOWPOS))
+            .flags
+            .contains(SWP_HIDEWINDOW)
+          {
+            self.block_owner(false);
+          }
+          None
+        }
         WM_WINDOWPOSCHANGED => {
           let flags = (*(lparam.0 as *const WINDOWPOS)).flags;
           let shown = flags.contains(SWP_SHOWWINDOW);
+          if shown {
+            self.block_owner(true);
+          }
           if shown && self.frames.wanted.load(Ordering::Acquire) {
             want_frames(&self.frames, true);
           }
@@ -1238,11 +1724,12 @@ impl Shared {
           if !self.has(WS_THICKFRAME) || self.zoomed() || !(0..=top).contains(&at.y) {
             return drag;
           }
-          let mut frame = RECT::default();
-          let _ = GetWindowRect(hwnd, &mut frame);
-          let edge = if at.x <= 0 {
+          // The corners are as wide as the side border.
+          let mut client = RECT::default();
+          let _ = GetClientRect(hwnd, &mut client);
+          let edge = if at.x < side {
             HTTOPLEFT
-          } else if at.x >= frame.right - frame.left - 1 - 2 * side {
+          } else if at.x >= client.right - side {
             HTTOPRIGHT
           } else {
             HTTOP
@@ -1251,7 +1738,6 @@ impl Shared {
         }
         WM_PAINT => {
           self.frames.tick(true);
-          self.sync_ime();
           let _ = ValidateRect(Some(hwnd), None);
           Some(0)
         }
@@ -1265,6 +1751,11 @@ impl Shared {
         }
         WM_DESTROY => {
           want_frames(&self.frames, false);
+          for icon in self.icons.take() {
+            if !icon.is_invalid() {
+              let _ = DestroyIcon(icon);
+            }
+          }
           Some(0)
         }
         WM_SYSCOMMAND => {
@@ -1314,7 +1805,17 @@ impl Shared {
           taken.then_some(0)
         }
         WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
-          self.tracking.set(false);
+          self.tracking.set(TRACKMOUSEEVENT_FLAGS::default());
+          // A move between the page and its drag areas is no leave: the next move tracks again.
+          let (mut cursor, mut client) = (POINT::default(), RECT::default());
+          if GetCursorPos(&mut cursor).is_ok()
+            && WindowFromPoint(cursor) == hwnd
+            && ScreenToClient(hwnd, &mut cursor).as_bool()
+            && GetClientRect(hwnd, &mut client).is_ok()
+            && PtInRect(&client, cursor).as_bool()
+          {
+            return Some(0);
+          }
           events().input(
             callbacks,
             Event::PointerLeave {
@@ -1445,9 +1946,39 @@ impl Shared {
           self.typed(wparam.0 as u16);
           Some(0)
         }
+        // The page had Alt and the key already. The default handling beeps, as the window has no menu.
+        // Alt+Space still opens the window menu.
+        WM_SYSCHAR if wparam.0 != usize::from(b' ') => Some(0),
         WM_IME_STARTCOMPOSITION => {
           self.place_ime();
           Some(0)
+        }
+        // The page draws the composition, so the input method shows no window of its own for it.
+        WM_IME_SETCONTEXT => {
+          let flags = LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize));
+          Some(DefWindowProcW(hwnd, msg, wparam, flags).0)
+        }
+        // Input methods built on TSF place their candidates by this answer.
+        WM_IME_REQUEST if wparam.0 as u32 == IMR_QUERYCHARPOSITION => {
+          let position = &mut *(lparam.0 as *mut IMECHARPOSITION);
+          let Some(rect) = self.text_rect(Some(position.dwCharPos as usize)) else {
+            return Some(0);
+          };
+          let (mut origin, mut client) = (POINT::default(), RECT::default());
+          let _ = ClientToScreen(hwnd, &mut origin);
+          let _ = GetClientRect(hwnd, &mut client);
+          position.pt = POINT {
+            x: origin.x + rect.left,
+            y: origin.y + rect.top,
+          };
+          position.cLineHeight = (rect.bottom - rect.top) as u32;
+          position.rcDocument = RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + client.right,
+            bottom: origin.y + client.bottom,
+          };
+          Some(1)
         }
         WM_IME_COMPOSITION => self.composition(lparam.0 as u32),
         WM_IME_ENDCOMPOSITION => {
@@ -1458,21 +1989,14 @@ impl Shared {
           SetCursor(current_cursor());
           Some(1)
         }
-        WM_SETTINGCHANGE => {
-          let area = PCWSTR(lparam.0 as *const u16);
-          if !area.is_null() && area.as_wide() == w!("ImmersiveColorSet").as_wide() {
-            follow_theme(hwnd, read_theme());
-            events().appearance_changed(callbacks);
-            // Wakes main, which sends the new theme to pages and to `nativeTheme`.
-            crate::platform::native::window_event(
-              callbacks.id,
-              crate::platform::native::WindowEvent::Changed,
-            );
-          }
-          None
-        }
         WM_DROPFILES => {
           self.files(HDROP(wparam.0 as _));
+          Some(0)
+        }
+        // The shell adds the button of each shown window again, so the button state follows.
+        _ if msg == button_created() => {
+          self.taskbar(false);
+          self.show_progress();
           Some(0)
         }
         _ => None,

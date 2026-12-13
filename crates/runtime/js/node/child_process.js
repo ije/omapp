@@ -129,7 +129,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
   };
   const utilityFork = __platformAvailable('utilityProcess.fork') ? null : Symbol();
   const config = (options, sync) => {
-    const result = { detached: !!options.detached, windowsHide: !!options.windowsHide };
+    const result = { detached: !!options.detached, windowsHide: !!options.windowsHide, windowsVerbatimArguments: !!options.windowsVerbatimArguments };
     if (options.cwd != null) {
       const cwd = options.cwd instanceof URL ? globalThis.__omapp.url.fileURLToPath(options.cwd) : options.cwd;
       if (typeof cwd !== 'string' || cwd.includes('\0')) throw Object.assign(new TypeError('The "options.cwd" property must be of type string or an instance of URL'), { code: 'ERR_INVALID_ARG_TYPE' });
@@ -172,7 +172,10 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     if (args.some(value => value.includes('\0'))) throw Object.assign(new TypeError('The "args" argument must not contain null bytes'), { code: 'ERR_INVALID_ARG_VALUE' });
     if (options.shell) {
       const text=[file,...args].join(' ');
-      file=typeof options.shell==='string'?options.shell:shell();args=shellArgs(file,text);
+      file=typeof options.shell==='string'?options.shell:shell();
+      // As in Node.js, cmd.exe gets `/d /s /c "<command>"` as written.
+      if(process.platform==='win32'&&/(?:^|[\\/])cmd(?:\.exe)?$/i.test(file)){args=['/d','/s','/c',`"${text}"`];options={...options,windowsVerbatimArguments:true};}
+      else args=['-c',text];
     }
     return [file, args, options];
   };
@@ -255,10 +258,9 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     });
     return child;
   };
-  const shellArgs=(shell,command)=>/(?:^|[\\/])cmd(?:\.exe)?$/i.test(shell)?['/d','/s','/c',command]:['-c',command];
   const shell=()=>process.platform==='win32'?process.env.ComSpec??'cmd.exe':'/bin/sh';
-  const exec=(command,options,callback)=>{if(typeof options==='function'){callback=options;options={};}const{shell:custom,...rest}=options??{},program=typeof custom==='string'?custom:shell();return execFile(program,shellArgs(program,command),rest,callback,command);};
-  const execSync=(command,options={})=>{const{shell:custom,...rest}=options,program=typeof custom==='string'?custom:shell();return execFileSync(program,shellArgs(program,command),rest,command);};
+  const exec=(command,options,callback)=>{if(typeof options==='function'){callback=options;options={};}return execFile(command,[],{...options,shell:typeof options?.shell==='string'?options.shell:true},callback,command);};
+  const execSync=(command,options={})=>execFileSync(command,[],{...options,shell:typeof options.shell==='string'?options.shell:true},command);
   const custom=Symbol.for('nodejs.util.promisify.custom');
   for(const run of [exec,execFile])run[custom]=(...args)=>{let child;const promise=new Promise((resolve,reject)=>{child=run(...args,(error,stdout,stderr)=>error?reject(Object.assign(error,{stdout,stderr})):resolve({stdout,stderr}));});promise.child=child;return promise;};
   const fork = (modulePath, args, options) => {

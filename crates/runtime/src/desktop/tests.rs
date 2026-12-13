@@ -1518,24 +1518,24 @@ fn browser_window_properties_and_flags_follow_electron() {
   let eval = |desktop: &Desktop, script: &str| desktop.js().eval(script, "test").unwrap();
   // Windows and Linux ignore some of these setters: see electron_platform.rs.
   let mac = cfg!(target_os = "macos");
+  let linux = cfg!(target_os = "linux");
   assert_eq!(
     eval(
       &desktop,
       "win.title = 'Next'; win.resizable = false; win.documentEdited = true; win.setEnabled(false); win.excludedFromShownWindowsMenu = true; win.setHiddenInMissionControl(true); win.fullScreenable = true; win.accessibleTitle = 'Reader'; JSON.stringify([win.getTitle(), win.title, win.isResizable(), win.resizable, win.fullScreenable, win.isEnabled(), win.isHiddenInMissionControl(), win.excludedFromShownWindowsMenu, win.accessibleTitle, win.tabbingIdentifier, win.getBackgroundColor(), win.getContentView() === win.contentView, win.getBrowserViews(), win.getBrowserView(), win.kiosk, win.shadow, win.isTabletMode()])"
     ),
     format!(
-      r##"["Next","Next",false,false,true,{},{mac},true,"Reader","tabs","#112233",true,[],null,false,true,false]"##,
-      !mac
+      r##"["Next","Next",false,false,true,{linux},{mac},true,"Reader","tabs","#112233",true,[],null,false,true,false]"##
     )
   );
   let commands: Vec<_> = [
     (true, serde_json::json!(["title", 1, "Next"])),
     (true, serde_json::json!(["resizable", 1, false])),
     (true, serde_json::json!(["edited", 1, true])),
-    (mac, serde_json::json!(["enabled", 1, false])),
+    (!linux, serde_json::json!(["enabled", 1, false])),
     (true, serde_json::json!(["windowsMenu", 1, true])),
     (mac, serde_json::json!(["missionControl", 1, true])),
-    (mac, serde_json::json!(["fullScreenable", 1, true])),
+    (!linux, serde_json::json!(["fullScreenable", 1, true])),
   ]
   .into_iter()
   .filter_map(|(sent, command)| sent.then_some(command))

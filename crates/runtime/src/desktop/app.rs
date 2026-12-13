@@ -709,7 +709,7 @@ pub mod dialog {
   }
 }
 
-/// The text of the system clipboard. Windows has no support yet.
+/// The text of the system clipboard.
 pub mod clipboard {
   use super::*;
   use base64::Engine;
@@ -746,8 +746,8 @@ pub mod shell {
   }
 }
 
-/// An icon in the menu bar of macOS. Windows and Linux have no support yet, and [`Tray::new`] returns an error
-/// there. The icon stays when this value drops: call [`Tray::destroy`] to remove it.
+/// An icon in the menu bar of macOS or the notification area of Windows. Linux has no support yet, and [`Tray::new`]
+/// returns an error there. The icon stays when this value drops: call [`Tray::destroy`] to remove it.
 #[derive(Clone)]
 pub struct Tray {
   app: App,
@@ -961,7 +961,7 @@ pub enum NotificationEvent {
   Failed(String),
 }
 
-/// Keyboard shortcuts that work when the app does not have the focus. Windows and Linux have no support yet, and
+/// Keyboard shortcuts that work when the app does not have the focus. Linux has no support yet, and
 /// [`register`](global_shortcut::register) returns an error there.
 pub mod global_shortcut {
   use super::*;

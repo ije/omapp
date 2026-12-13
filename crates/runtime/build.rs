@@ -66,11 +66,15 @@ fn main() {
         root.join("build/ffi.order").display()
       );
     }
-    ("windows", Ok("msvc")) => {
-      println!("cargo:rustc-link-arg-bin=omapp-runtime=/STACK:67108864")
-    }
+    // Only MSVC is supported on Windows. The manifest gives Common Controls 6 for task dialogs, the DPI awareness
+    // before the first window, and long paths.
     ("windows", _) => {
-      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,--stack,67108864")
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=/STACK:67108864");
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=/MANIFEST:EMBED");
+      println!(
+        "cargo:rustc-link-arg-bin=omapp-runtime=/MANIFESTINPUT:{}",
+        root.join("build/app.manifest").display()
+      );
     }
     // Packed relative relocations (glibc 2.36) save about 850 KB.
     ("linux", Ok("gnu")) => {

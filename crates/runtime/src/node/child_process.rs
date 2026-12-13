@@ -436,6 +436,16 @@ impl Process {
     let mut builder = Command::new(command);
     #[cfg(unix)]
     let mut builder_ends = Vec::new();
+    // `cmd.exe /s /c` takes its command line as written, without the quoting of the C runtime.
+    #[cfg(windows)]
+    if options["windowsVerbatimArguments"] == true {
+      for argument in &arguments {
+        std::os::windows::process::CommandExt::raw_arg(&mut builder, argument);
+      }
+    } else {
+      builder.args(&arguments);
+    }
+    #[cfg(unix)]
     builder.args(&arguments);
     // As in Node.js: a new session on Unix, and no console and a new process group on Windows.
     #[cfg(unix)]
@@ -530,6 +540,24 @@ impl Process {
         fd if fd == 1 => Stdio::from(io::stdout()),
         #[cfg(windows)]
         fd if fd == 2 => Stdio::from(io::stderr()),
+        // The OS handle of an `fs` file handle.
+        #[cfg(windows)]
+        Value::Number(handle) if handle.as_i64().is_some_and(|handle| handle > 2) => {
+          use std::os::windows::io::BorrowedHandle;
+          let handle = handle.as_i64().unwrap_or(-1) as std::os::windows::io::RawHandle;
+          match unsafe { BorrowedHandle::borrow_raw(handle) }.try_clone_to_owned() {
+            Ok(handle) => Stdio::from(handle),
+            Err(error) => {
+              wake.wake();
+              return Ok(Err(error));
+            }
+          }
+        }
+        #[cfg(windows)]
+        Value::Number(_) => {
+          wake.wake();
+          return Ok(Err(crate::node::bad_file()));
+        }
         _ => bail!("Unsupported stdio option"),
       };
       match index {

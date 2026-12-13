@@ -1,0 +1,31 @@
+diff --git a/Source/cmake/WebKitMacros.cmake b/Source/cmake/WebKitMacros.cmake
+--- a/Source/cmake/WebKitMacros.cmake
++++ b/Source/cmake/WebKitMacros.cmake
+@@ -1183,7 +1183,26 @@ function(WEBKIT_SYMLINK_FILES target_name)
+         elseif (CMAKE_HOST_UNIX)
+             set(command ln -sfn)
+         else ()
+-            set(command ${CMAKE_COMMAND} -E create_symlink)
++            # A symlink on Windows needs an administrator or the developer mode. Without it, a header that includes
++            # the real one takes its place: a copy or a hard link is a second file for `#pragma once`.
++            if (NOT DEFINED WEBKIT_CAN_SYMLINK)
++                execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_BINARY_DIR}/CMakeCache.txt ${CMAKE_BINARY_DIR}/symlink-test
++                    RESULT_VARIABLE symlink_result OUTPUT_QUIET ERROR_QUIET)
++                file(REMOVE ${CMAKE_BINARY_DIR}/symlink-test)
++                if (symlink_result EQUAL 0)
++                    set(WEBKIT_CAN_SYMLINK ON CACHE INTERNAL "")
++                else ()
++                    set(WEBKIT_CAN_SYMLINK OFF CACHE INTERNAL "")
++                endif ()
++            endif ()
++            file(WRITE ${CMAKE_BINARY_DIR}/forward-header.cmake "file(WRITE \"\${DST}\" \"#include \\\"\${SRC}\\\"\\n\")\n")
++            if (WEBKIT_CAN_SYMLINK)
++                set(command ${CMAKE_COMMAND} -E create_symlink)
++            elseif (src_file MATCHES "\\.h$")
++                set(command ${CMAKE_COMMAND} -DSRC=${src_file} -DDST=${dst_file} -P ${CMAKE_BINARY_DIR}/forward-header.cmake --)
++            else ()
++                set(command ${CMAKE_COMMAND} -E copy_if_different)
++            endif ()
+         endif ()
+         add_custom_command(OUTPUT ${dst_file}
+             COMMAND ${command} ${src_file} ${dst_file}

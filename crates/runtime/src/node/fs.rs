@@ -38,8 +38,8 @@ fn kind(ty: fs::FileType) -> u32 {
   }
 }
 
-// Match the positional Stats fields in node/index.js.
-fn stat(meta: &fs::Metadata) -> Value {
+// Match the positional Stats fields in node/index.js. Windows reads the device, inode and link count from `file`.
+fn stat(meta: &fs::Metadata, file: Option<&File>) -> Value {
   let ms = |time: std::io::Result<SystemTime>| {
     time.ok().map(|time| match time.duration_since(UNIX_EPOCH) {
       Ok(duration) => duration.as_secs_f64() * 1000.,
@@ -49,6 +49,7 @@ fn stat(meta: &fs::Metadata) -> Value {
   #[cfg(unix)]
   {
     use std::os::unix::fs::MetadataExt;
+    let _ = file;
     let time = |seconds: i64, nanos: i64| seconds as f64 * 1000. + nanos as f64 / 1e6;
     json!([
       meta.dev(),
@@ -67,19 +68,35 @@ fn stat(meta: &fs::Metadata) -> Value {
       ms(meta.created())
     ])
   }
-  #[cfg(not(unix))]
+  #[cfg(windows)]
   {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::*};
     let mode = kind(meta.file_type())
       | if meta.permissions().readonly() {
         0o444
       } else {
         0o666
       };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let (dev, ino, nlink) = match file {
+      Some(file)
+        if unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+          .is_ok() =>
+      {
+        (
+          info.dwVolumeSerialNumber,
+          u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+          info.nNumberOfLinks,
+        )
+      }
+      _ => (0, 0, 1),
+    };
     json!([
-      0,
-      0,
+      dev,
+      ino,
       mode,
-      1,
+      nlink,
       0,
       0,
       0,
@@ -215,6 +232,17 @@ impl Files {
     }
   }
 
+  // The OS handle of a file handle, the index for 0 to 2, or -1.
+  #[cfg(windows)]
+  pub(crate) fn raw(&self, id: u64) -> i64 {
+    use std::os::windows::io::AsRawHandle;
+    match self.0.lock().unwrap().get(&id) {
+      Some(file) => file.as_raw_handle() as i64,
+      None if id <= 2 => id as i64,
+      None => -1,
+    }
+  }
+
   pub(crate) fn read_into(
     &self,
     id: &Value,
@@ -250,6 +278,7 @@ impl Files {
         let dlopen = json!({"RTLD_LAZY":libc::RTLD_LAZY,"RTLD_NOW":libc::RTLD_NOW,"RTLD_GLOBAL":libc::RTLD_GLOBAL,"RTLD_LOCAL":libc::RTLD_LOCAL});
         #[cfg(not(unix))]
         let dlopen = json!({});
+        #[cfg_attr(not(unix), expect(unused_mut))]
         let mut fs = vec![
           ("UV_FS_SYMLINK_DIR", 1),
           ("UV_FS_SYMLINK_JUNCTION", 2),
@@ -443,11 +472,75 @@ impl Files {
             info.f_ffree
           ]))
         }
-        #[cfg(not(unix))]
-        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+        // As libuv, with the counts of the volume in its clusters. The byte counts of the `Ex` call don't overflow.
+        #[cfg(windows)]
+        {
+          use std::os::windows::ffi::OsStrExt;
+          use windows::{Win32::Storage::FileSystem::*, core::PCWSTR};
+          let path = std::path::absolute(path()?)?;
+          fs::metadata(&path)?;
+          let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+          let mut root = vec![0u16; wide.len() + 1];
+          let (mut sectors, mut size) = (0u32, 0u32);
+          let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+          unsafe {
+            GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut root)
+              .and_then(|()| {
+                GetDiskFreeSpaceW(
+                  PCWSTR(root.as_ptr()),
+                  Some(&mut sectors),
+                  Some(&mut size),
+                  None,
+                  None,
+                )
+              })
+              .and_then(|()| {
+                GetDiskFreeSpaceExW(
+                  PCWSTR(root.as_ptr()),
+                  Some(&mut available),
+                  Some(&mut total),
+                  Some(&mut free),
+                )
+              })
+              .map_err(std::io::Error::from)?;
+          }
+          let block = u64::from(sectors * size).max(1);
+          Ok(json!([
+            0,
+            block,
+            block,
+            total / block,
+            free / block,
+            available / block,
+            0,
+            0
+          ]))
+        }
       }
-      "stat" => Ok(stat(&fs::metadata(path()?)?)),
-      "lstat" => Ok(stat(&fs::symlink_metadata(path()?)?)),
+      "stat" | "lstat" => {
+        let path = path()?;
+        // Windows gives file IDs only for a handle. FILE_FLAG_BACKUP_SEMANTICS opens folders, and
+        // FILE_FLAG_OPEN_REPARSE_POINT the link itself.
+        #[cfg(windows)]
+        {
+          use std::os::windows::fs::OpenOptionsExt;
+          if let Ok(file) = OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(0x0200_0000 | if op == "lstat" { 0x0020_0000 } else { 0 })
+            .open(&path)
+          {
+            return Ok(stat(&file.metadata()?, Some(&file)));
+          }
+        }
+        Ok(stat(
+          &if op == "stat" {
+            fs::metadata(path)?
+          } else {
+            fs::symlink_metadata(path)?
+          },
+          None,
+        ))
+      }
       "rename" => {
         fs::rename(path()?, args[1].as_str().context("Expected destination")?)?;
         Ok(Value::Null)
@@ -538,8 +631,14 @@ impl Files {
         }
         Ok(Value::Null)
       }
-      "realpath" => {
-        let path = fs::canonicalize(path()?)?.to_string_lossy().into_owned();
+      "realpath" | "readlink" => {
+        let path = if op == "realpath" {
+          fs::canonicalize(path()?)?
+        } else {
+          fs::read_link(path()?)?
+        };
+        // Node.js gives Windows paths without the `\\?\` prefix.
+        let path = path.to_string_lossy();
         Ok(json!(if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
           format!(r"\\{share}")
         } else if let Some(rest) = path.strip_prefix(r"\\?\")
@@ -547,33 +646,94 @@ impl Files {
         {
           rest.to_owned()
         } else {
-          path
+          path.into_owned()
         }))
       }
-      "readlink" => Ok(json!(fs::read_link(path()?)?.to_string_lossy())),
       "symlink" => {
+        let link = args[1].as_str().context("Expected link")?;
         #[cfg(unix)]
-        std::os::unix::fs::symlink(path()?, args[1].as_str().context("Expected link")?)?;
+        std::os::unix::fs::symlink(path()?, link)?;
         #[cfg(windows)]
-        if args[2] == "dir" {
-          std::os::windows::fs::symlink_dir(path()?, args[1].as_str().context("Expected link")?)?;
-        } else {
-          std::os::windows::fs::symlink_file(path()?, args[1].as_str().context("Expected link")?)?;
+        {
+          use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+          // Windows links don't take `/`. A relative target is relative to the folder of the link, as in Node.js.
+          let target = PathBuf::from(
+            args[0]
+              .as_str()
+              .context("Expected path")?
+              .replace('/', "\\"),
+          );
+          let link = PathBuf::from(link);
+          let absolute = std::path::absolute(
+            link
+              .parent()
+              .map_or(target.clone(), |dir| dir.join(&target)),
+          )?;
+          match args[2].as_str() {
+            Some("junction") => {
+              let wide: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+              let wide = wide.strip_prefix(&[92, 92, 63, 92][..]).unwrap_or(&wide);
+              let substitute: Vec<u16> =
+                r"\??\".encode_utf16().chain(wide.iter().copied()).collect();
+              let (sub, print) = (substitute.len() * 2, wide.len() * 2);
+              // REPARSE_DATA_BUFFER of a mount point: tag, size, reserved, then the offsets and sizes of both names.
+              let mut data = Vec::with_capacity(20 + sub + print);
+              data.extend(0xA000_0003u32.to_le_bytes());
+              for value in [12 + sub + print, 0, 0, sub, sub + 2, print] {
+                data.extend((value as u16).to_le_bytes());
+              }
+              for unit in substitute.iter().chain([&0]).chain(wide).chain([&0]) {
+                data.extend(unit.to_le_bytes());
+              }
+              fs::create_dir(&link)?;
+              let result = OpenOptions::new()
+                .write(true)
+                .custom_flags(0x0200_0000 | 0x0020_0000)
+                .open(&link)
+                .and_then(|folder| unsafe {
+                  windows::Win32::System::IO::DeviceIoControl(
+                    windows::Win32::Foundation::HANDLE(folder.as_raw_handle()),
+                    windows::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT,
+                    Some(data.as_ptr().cast()),
+                    data.len() as u32,
+                    None,
+                    0,
+                    None,
+                    None,
+                  )
+                  .map_err(std::io::Error::from)
+                });
+              if let Err(error) = result {
+                let _ = fs::remove_dir(&link);
+                return Err(error.into());
+              }
+            }
+            Some("dir") => std::os::windows::fs::symlink_dir(target, link)?,
+            Some(_) => std::os::windows::fs::symlink_file(target, link)?,
+            None if fs::metadata(&absolute).is_ok_and(|meta| meta.is_dir()) => {
+              std::os::windows::fs::symlink_dir(target, link)?
+            }
+            None => std::os::windows::fs::symlink_file(target, link)?,
+          }
         }
         Ok(Value::Null)
       }
       "chmod" => {
+        let mode = args[1].as_u64().context("Expected mode")? as u32;
         #[cfg(unix)]
         {
           use std::os::unix::fs::PermissionsExt;
-          fs::set_permissions(
-            path()?,
-            fs::Permissions::from_mode(args[1].as_u64().context("Expected mode")? as u32),
-          )?;
-          Ok(Value::Null)
+          fs::set_permissions(path()?, fs::Permissions::from_mode(mode))?;
         }
-        #[cfg(not(unix))]
-        bail!("chmod is unavailable on this platform")
+        // As libuv, Windows sets only the read-only flag, from the owner write bit.
+        #[cfg(windows)]
+        {
+          let path = path()?;
+          let mut permissions = fs::metadata(&path)?.permissions();
+          permissions.set_readonly(mode & 0o200 == 0);
+          fs::set_permissions(path, permissions)?;
+        }
+        Ok(Value::Null)
       }
       "exists" => {
         // Like Node, this asks access() rather than stat(), which costs a third more.
@@ -588,27 +748,33 @@ impl Files {
         Ok(Value::Bool(path()?.exists()))
       }
       "access" => {
+        let mode = args[1].as_i64().unwrap_or(0) as i32;
+        ensure!(mode & !7 == 0, "Invalid access mode");
         #[cfg(unix)]
         {
           let p = cpath()?;
-          let mode = args[1].as_i64().unwrap_or(0) as i32;
-          ensure!(mode & !7 == 0, "Invalid access mode");
           if unsafe { libc::access(p.as_ptr(), mode) } != 0 {
             return Err(std::io::Error::last_os_error().into());
           }
         }
-        #[cfg(not(unix))]
+        // As libuv: `W_OK` fails with EPERM (ERROR_ACCESS_DENIED) on a read-only file, not on a folder.
+        #[cfg(windows)]
         {
-          let metadata = fs::metadata(path()?)?;
-          ensure!(
-            args[1].as_i64().unwrap_or(0) & 2 == 0 || !metadata.permissions().readonly(),
-            "File is readonly"
-          );
+          let meta = fs::metadata(path()?)?;
+          if mode & 2 != 0 && meta.permissions().readonly() && !meta.is_dir() {
+            return Err(std::io::Error::from_raw_os_error(5).into());
+          }
         }
         Ok(Value::Null)
       }
       "unlink" => {
-        fs::remove_file(path()?)?;
+        let p = path()?;
+        #[cfg(windows)]
+        if dir_link(&fs::symlink_metadata(&p)?) {
+          fs::remove_dir(p)?;
+          return Ok(Value::Null);
+        }
+        fs::remove_file(p)?;
         Ok(Value::Null)
       }
       "rmdir" => {
@@ -623,6 +789,10 @@ impl Files {
       "rm" => {
         let p = path()?;
         let result = fs::symlink_metadata(&p).and_then(|meta| {
+          #[cfg(windows)]
+          if dir_link(&meta) {
+            return fs::remove_dir(&p);
+          }
           if !meta.is_dir() {
             fs::remove_file(&p)
           } else if args[1]["recursive"] == true {
@@ -756,7 +926,7 @@ impl Files {
             )?;
             Ok(Value::Null)
           }
-          "fstat" => Ok(stat(&file.metadata()?)),
+          "fstat" => Ok(stat(&file.metadata()?, Some(&file))),
           _ => {
             file.set_len(args[1].as_u64().context("Expected length")?)?;
             Ok(Value::Null)
@@ -766,6 +936,13 @@ impl Files {
       _ => system::call(op, args),
     }
   }
+}
+
+// A junction or a symlink to a folder, which Windows removes as a folder. FILE_ATTRIBUTE_DIRECTORY and
+// FILE_ATTRIBUTE_REPARSE_POINT.
+#[cfg(windows)]
+fn dir_link(meta: &fs::Metadata) -> bool {
+  std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x410 == 0x410
 }
 
 #[cfg(all(test, unix))]

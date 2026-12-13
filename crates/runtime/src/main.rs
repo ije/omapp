@@ -3,19 +3,8 @@
 use anyhow::Context;
 
 fn main() {
-  // A GUI program gets no console. Without redirected output, use the console of the terminal that started it.
   #[cfg(windows)]
-  unsafe {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-      fn GetStdHandle(id: u32) -> isize;
-      fn AttachConsole(process: u32) -> i32;
-    }
-    // STD_OUTPUT_HANDLE and ATTACH_PARENT_PROCESS.
-    if matches!(GetStdHandle(-11i32 as u32), 0 | -1) {
-      AttachConsole(u32::MAX);
-    }
-  }
+  omapp_runtime::attach_console();
   // Release builds abort on a panic. Debug builds do the same after the message, or a panic on the render thread
   // leaves a page that does not answer, and a test sees only its timeout.
   #[cfg(debug_assertions)]
@@ -110,6 +99,8 @@ fn main() {
     Ok(code) => omapp_runtime::desktop::exit(code),
     Err(error) => {
       eprintln!("omapp: {error:#}");
+      #[cfg(windows)]
+      omapp_runtime::error_box(&format!("{error:#}"));
       std::process::exit(1);
     }
   }

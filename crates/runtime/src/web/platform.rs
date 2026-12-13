@@ -37,7 +37,8 @@ impl State {
       "time" => Ok(
         json!({"version": crate::VERSION, "chrome": crate::web::CHROME, "arch": if cfg!(target_arch = "aarch64") { "arm" } else { "x86" }, "platform": if cfg!(target_os = "macos") { "MacIntel".to_owned() } else if cfg!(target_os = "windows") { "Win32".to_owned() } else { format!("Linux {}", std::env::consts::ARCH) }, "origin": self.epoch, "now": self.origin.elapsed().as_secs_f64() * 1000.}),
       ),
-      // As in Chrome: the macOS product version, or the Linux kernel version, with three parts.
+      // As in Chrome: the macOS product version, or the Linux kernel version, with three parts. On Windows it is
+      // the version of the API contract: Chrome reports 13 and later on Windows 11, and at most 10 before it.
       "version" => {
         #[cfg(target_os = "macos")]
         let text = {
@@ -73,7 +74,21 @@ impl State {
             String::new()
           }
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        let text = {
+          use crate::node::system::win;
+          // SAFETY: the struct has its size in the first field.
+          let mut info: win::Version = unsafe { std::mem::zeroed() };
+          info.size = size_of::<win::Version>() as u32;
+          unsafe { win::RtlGetVersion(&mut info) };
+          if info.build >= 22000 {
+            "15.0.0"
+          } else {
+            "10.0.0"
+          }
+          .to_owned()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let text = String::new();
         let parts: Vec<_> = text
           .split(|c: char| !c.is_ascii_digit())

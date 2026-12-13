@@ -399,9 +399,9 @@ impl State {
           {
             libloading::os::unix::Library::this().into()
           }
-          #[cfg(not(unix))]
+          #[cfg(windows)]
           {
-            bail!("Loading the current process is unsupported on this platform");
+            libloading::os::windows::Library::this()?.into()
           }
         } else {
           unsafe { Library::new(args[0].as_str().context("Expected library path")?)? }

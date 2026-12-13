@@ -25,17 +25,45 @@ runs:
         path: ~/apt/*.deb
         key: ${{ steps.apt.outputs.cache-primary-key }}
 
+    # A cold and a warm run link with the same tools: without this, rustc finds MSVC by itself on a cache hit.
+    - if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      with:
+        arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+    # msvc-dev-cmd makes rustc take link.exe from PATH, where bash steps find the one of Git first.
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: rm -f /usr/bin/link.exe
+
     # Each cache is saved right after its build, so a later failure of the job doesn't lose it.
     # The caches hold only the build results. The source and build folders stay out.
+    # libghostty-vt comes first: it is fast, so a long JavaScriptCore build cannot hide its errors.
+    # libghostty-vt builds with Zig.
+    - uses: actions/cache/restore@v6
+      id: ghostty
+      with:
+        path: target/ghostty/*-*
+        key: ghostty-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ghostty.sh') }}
+    - if: steps.ghostty.outputs.cache-hit != 'true'
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+      with:
+        version: 0.17.0
+        # build-ghostty.sh uses a new Zig cache for each build.
+        use-cache: false
+    - if: steps.ghostty.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash scripts/build-ghostty.sh
+    - if: steps.ghostty.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: target/ghostty/*-*
+        key: ${{ steps.ghostty.outputs.cache-primary-key }}
+
     - uses: actions/cache/restore@v6
       id: jsc
       with:
         path: target/bun-jsc/*-*/*.*
         key: jsc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.aot == 'true' && format('aot-{0}', hashFiles('scripts/build-jsc.sh', 'scripts/jsc*', 'scripts/jsc-patches/**', 'scripts/aot-front-end/**')) || hashFiles('scripts/build-jsc.sh', 'scripts/jsc-patches/**', 'scripts/jsc.exports', 'scripts/jsc-cc.sh') }}
-    - if: steps.jsc.outputs.cache-hit != 'true' && runner.os == 'Windows'
-      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-      with:
-        arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
     - if: steps.jsc.outputs.cache-hit != 'true'
       shell: bash
       run: |
@@ -51,10 +79,6 @@ runs:
             options='-DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19'
             ;;
           Windows)
-            # msvc-dev-cmd makes rustc take link.exe from PATH, where bash steps find the one of Git first.
-            rm -f /usr/bin/link.exe
-            triplet=${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}-windows-static-md
-            vcpkg install icu:$triplet
             # The C++ library of MSVC 14.52 needs Clang 22. The image has Clang 20.
             case $RUNNER_ARCH in
               ARM64) llvm=woa64 sha256=76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396 ;;
@@ -66,7 +90,7 @@ runs:
             7z x -y -bso0 -bsp0 "-o$temp/llvm" "$temp/llvm.exe"
             clang=$temp/llvm/bin/clang-cl.exe
             "$clang" --version
-            options="-DCMAKE_C_COMPILER=$clang -DCMAKE_CXX_COMPILER=$clang -DICU_ROOT=$VCPKG_INSTALLATION_ROOT/installed/$triplet"
+            options="-DCMAKE_C_COMPILER=$clang -DCMAKE_CXX_COMPILER=$clang"
             ;;
         esac
         if [[ '${{ inputs.aot }}' == true ]]; then
@@ -115,24 +139,3 @@ runs:
       with:
         path: target/ffmpeg/*-*
         key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
-
-    # libghostty-vt builds with Zig.
-    - uses: actions/cache/restore@v6
-      id: ghostty
-      with:
-        path: target/ghostty/*-*
-        key: ghostty-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ghostty.sh') }}
-    - if: steps.ghostty.outputs.cache-hit != 'true'
-      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-      with:
-        version: 0.17.0
-        # build-ghostty.sh uses a new Zig cache for each build.
-        use-cache: false
-    - if: steps.ghostty.outputs.cache-hit != 'true'
-      shell: bash
-      run: bash scripts/build-ghostty.sh
-    - if: steps.ghostty.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: target/ghostty/*-*
-        key: ${{ steps.ghostty.outputs.cache-primary-key }}

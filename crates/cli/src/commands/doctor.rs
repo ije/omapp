@@ -64,6 +64,57 @@ pub fn run() -> Result<i32> {
     }
   }
 
+  if os == "windows" {
+    let run = |program: &str, args: &[&str]| {
+      std::process::Command::new(program)
+        .args(args)
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+    };
+    // `ver` prints `Microsoft Windows [Version 10.0.19045.1234]`.
+    let ver = run("cmd", &["/c", "ver"]);
+    let version = ver
+      .split_once("Version ")
+      .map_or("", |(_, rest)| rest.trim().trim_end_matches(']'));
+    let build: u32 = version
+      .split('.')
+      .nth(2)
+      .and_then(|build| build.parse().ok())
+      .unwrap_or(0);
+    // JavaScriptCore links the ICU of Windows, and the one of Windows 10 is too old.
+    if build >= 22000 {
+      report(Some(true), "Windows", version.into());
+    } else {
+      report(
+        Some(false),
+        "Windows",
+        format!("{version}; omapp needs Windows 11"),
+      );
+    }
+    // The key of the Evergreen runtime, for the machine and for the user.
+    let client = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    let found = [
+      r"HKLM\SOFTWARE\WOW6432Node",
+      r"HKLM\SOFTWARE",
+      r"HKCU\Software",
+    ]
+    .iter()
+    .find_map(|root| {
+      let text = run("reg", &["query", &format!(r"{root}\{client}"), "/v", "pv"]);
+      let version = text.split_whitespace().last()?.to_owned();
+      (version != "0.0.0.0" && version.contains('.')).then_some(version)
+    });
+    match found {
+      Some(version) => report(Some(true), "WebView2", version),
+      None => report(
+        None,
+        "WebView2",
+        "missing, needed for <iframe> and browser views. Install the WebView2 Runtime".into(),
+      ),
+    }
+  }
+
   let devtools = libloading::library_filename("OmaDevtools");
   let mut libraries = vec![
     ("the developer tools", devtools.to_str()),

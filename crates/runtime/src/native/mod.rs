@@ -14,6 +14,8 @@ pub(crate) mod malloc;
 pub(crate) mod tray;
 #[cfg(target_os = "linux")]
 pub mod webview;
+#[cfg(windows)]
+mod windows;
 
 // Linux loads the system web view from this library, next to the runtime.
 pub fn webview_library(platform: &str) -> Option<&'static str> {
@@ -49,21 +51,10 @@ pub(crate) fn theme_state() -> u32 {
   #[cfg(target_os = "linux")]
   let state = linux::theme_state();
   #[cfg(windows)]
-  let state = {
-    let system = renderer::system_theme();
-    match THEME_SOURCE.load(std::sync::atomic::Ordering::Relaxed) {
-      1 => system & !1,
-      2 => system | 1,
-      _ => system,
-    }
-  };
+  let state = windows::theme_state();
   let emulated = devtools::EMULATED.load(std::sync::atomic::Ordering::Relaxed);
   state & !(emulated >> 32) as u32 | emulated as u32
 }
-
-// `system`, `light` or `dark`.
-#[cfg(windows)]
-static THEME_SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// The patterns of dates, times and months, the names of the halves of the day and of the months, one on each line.
 pub(crate) fn date_patterns() -> String {
@@ -74,7 +65,9 @@ pub(crate) fn date_patterns() -> String {
     omapp_native_free(text);
     lines
   }
-  #[cfg(not(target_os = "macos"))]
+  #[cfg(windows)]
+  return windows::date_patterns();
+  #[cfg(target_os = "linux")]
   {
     let locale = ["LC_ALL", "LC_TIME", "LANG"]
       .iter()
@@ -93,6 +86,8 @@ pub(crate) fn date_patterns() -> String {
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::observe;
+#[cfg(windows)]
+pub(crate) use windows::{known_folder, observe};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn observe() {
@@ -175,7 +170,9 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "prefs.appearance"
     | "prefs.animation"
     | "prefs.swipe"
-    | "prefs.touchID" => {}
+    | "prefs.touchID"
+    | "prefs.accent"
+    | "app.translated" => {}
     "power.block" | "prefs.trusted" => {
       ensure!(arguments.is_boolean(), "Expected boolean argument")
     }
@@ -311,7 +308,22 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       );
     }
     "tray.ignoreDoubleClick" => ensure!(arguments["ignore"].is_boolean(), "Expected boolean"),
+    "tray.balloon" => {
+      for name in ["title", "content", "icon", "iconType"] {
+        ensure!(
+          arguments.get(name).is_none_or(Value::is_string),
+          "Expected balloon text: {name}"
+        );
+      }
+      for name in ["largeIcon", "noSound", "respectQuietTime"] {
+        ensure!(
+          arguments.get(name).is_none_or(Value::is_boolean),
+          "Expected balloon boolean: {name}"
+        );
+      }
+    }
     "tray.destroy"
+    | "tray.focus"
     | "tray.close"
     | "tray.getTitle"
     | "tray.guid"
@@ -388,6 +400,7 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     | "app.icon"
     | "app.downloadFinished"
     | "app.protocolApp"
+    | "app.userModelId"
     | "menu.action"
     | "prefs.removeDefault" => {
       ensure!(arguments.is_string(), "Expected text argument");
@@ -480,54 +493,124 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
         instance::release();
         return Ok(Value::Null);
       }
-      #[cfg(windows)]
-      "poll" => return Ok(instance::take().into()),
       _ => {}
     }
+    #[cfg(windows)]
+    if let Some(value) = clipboard(operation, arguments)? {
+      return Ok(value);
+    }
     #[cfg(target_os = "linux")]
-    if let Some(mut value) = linux::call(operation, arguments)? {
+    let value = linux::call(operation, arguments)?;
+    #[cfg(windows)]
+    let value = windows::call(operation, arguments)?;
+    if let Some(mut value) = value {
       if let Some(events) = value.as_array_mut().filter(|_| operation == "poll") {
         events.extend(instance::take());
       }
       return Ok(value);
     }
-    #[cfg(windows)]
-    {
-      use std::sync::atomic::{AtomicU32, Ordering};
-      const SOURCES: [&str; 3] = ["system", "light", "dark"];
-      // The theme that `poll` reported last. An event comes for each change after the first poll.
-      static SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
-      match operation {
-        "poll" => {
-          let state = theme_state();
-          let seen = SEEN.swap(state, Ordering::Relaxed);
-          return Ok(match seen != u32::MAX && seen != state {
-            true => serde_json::json!([{"type": "theme"}]),
-            false => serde_json::json!([]),
-          });
-        }
-        "theme.get" => {
-          let state = theme_state();
-          let dark = state & 1 != 0;
-          return Ok(serde_json::json!({
-            "themeSource": SOURCES[usize::from(THEME_SOURCE.load(Ordering::Relaxed))],
-            "shouldUseDarkColors": dark, "shouldUseHighContrastColors": false,
-            "shouldUseDarkColorsForSystemIntegratedUI": dark, "shouldUseInvertedColorScheme": false,
-            "inForcedColorsMode": false, "prefersReducedTransparency": false, "shouldDifferentiateWithoutColor": false,
-          }));
-        }
-        "theme.set" => {
-          let source = SOURCES
-            .iter()
-            .position(|source| Some(*source) == arguments.as_str());
-          THEME_SOURCE.store(source.unwrap_or(0) as u8, Ordering::Relaxed);
-          return Ok(Value::Null);
-        }
-        _ => {}
-      }
-    }
     bail!("Unknown native operation: {operation}");
   }
+}
+
+// The clipboard API names the formats of macOS, and the renderer names them by MIME type. Programs that write
+// only a bitmap give `image/bmp`, which reads as PNG.
+#[cfg(windows)]
+const TYPES: [(&str, &str); 6] = [
+  ("public.utf8-plain-text", "text/plain"),
+  ("public.html", "text/html"),
+  ("public.rtf", "text/rtf"),
+  ("public.png", "image/png"),
+  ("public.png", "image/bmp"),
+  ("public.file-url", "text/uri-list"),
+];
+
+#[cfg(windows)]
+fn clipboard(operation: &str, args: &Value) -> Result<Option<Value>> {
+  use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
+  use renderer::clipboard;
+  let mime = |kind: &str| {
+    TYPES
+      .iter()
+      .find(|(name, _)| *name == kind)
+      .map_or(kind, |(_, mime)| mime)
+      .to_owned()
+  };
+  Ok(Some(match operation {
+    "clipboard.readText" => clipboard::text().unwrap_or_default().into(),
+    "clipboard.readHTML" => {
+      String::from_utf8_lossy(&clipboard::read("text/html").unwrap_or_default()).into()
+    }
+    "clipboard.read" => {
+      let kind = mime(args.as_str().unwrap_or_default());
+      let mut data = clipboard::read(&kind);
+      if data.is_none() && kind == "image/png" {
+        data = clipboard::read("image/bmp").and_then(|bitmap| {
+          let image = image::load_from_memory_with_format(&bitmap, image::ImageFormat::Bmp).ok()?;
+          let mut png = std::io::Cursor::new(Vec::new());
+          image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+          Some(png.into_inner())
+        });
+      }
+      base64.encode(data.unwrap_or_default()).into()
+    }
+    "clipboard.formats" => {
+      let named = |kind: String| {
+        TYPES
+          .iter()
+          .find(|(_, mime)| *mime == kind)
+          .map_or(kind, |(name, _)| (*name).to_owned())
+      };
+      let types = clipboard::types().into_iter();
+      types.map(named).collect::<Vec<_>>().into()
+    }
+    "clipboard.clear" => {
+      clipboard::write(Vec::new());
+      Value::Null
+    }
+    "clipboard.write" => {
+      let items = args.as_object().into_iter().flatten();
+      let items = items.map(|(kind, data)| {
+        Ok((
+          mime(kind),
+          base64.decode(data.as_str().unwrap_or_default())?,
+        ))
+      });
+      let mut items = items.collect::<Result<Vec<_>>>()?;
+      // Older programs like Paint read only bitmaps: a BITMAPV5HEADER with straight alpha in sRGB, bottom row first.
+      #[cfg(windows)]
+      if let Some((_, png)) = items.iter().find(|(kind, _)| kind == "image/png")
+        && let Ok(image) = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+      {
+        let image = image.into_rgba8();
+        let (width, height) = image.dimensions();
+        let size = width * height * 4;
+        let mut bitmap = Vec::with_capacity(138 + size as usize);
+        bitmap.extend_from_slice(b"BM");
+        for value in [138 + size, 0, 138, 124, width, height] {
+          bitmap.extend_from_slice(&value.to_le_bytes());
+        }
+        bitmap.extend_from_slice(&[1, 0, 32, 0]);
+        for value in [
+          3, size, 0, 0, 0, 0, 0xff0000, 0xff00, 0xff, 0xff000000, 0x73524742,
+        ] {
+          bitmap.extend_from_slice(&u32::to_le_bytes(value));
+        }
+        bitmap.extend_from_slice(&[0; 48]);
+        bitmap.extend_from_slice(&[4, 0, 0, 0]);
+        bitmap.extend_from_slice(&[0; 12]);
+        for row in image.as_raw().chunks_exact(width as usize * 4).rev() {
+          for pixel in row.as_chunks::<4>().0 {
+            bitmap.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+          }
+        }
+        items.push(("image/bmp".into(), bitmap));
+      }
+      clipboard::write(items);
+      Value::Null
+    }
+    _ => return Ok(None),
+  }))
 }
 
 // The image operations of nativeImage: PNG or JPEG bytes and their size, or the premultiplied BGRA pixels of

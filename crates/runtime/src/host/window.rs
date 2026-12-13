@@ -64,9 +64,11 @@ fn validate(args: &Value) -> Result<()> {
     ),
     "fullscreen" | "resizable" | "minimizable" | "maximizable" | "closable" | "movable"
     | "shadow" | "contentProtection" | "focusable" | "edited" | "enabled" | "fullScreenable"
-    | "missionControl" | "windowsMenu" => {
+    | "missionControl" | "windowsMenu" | "skipTaskbar" | "flash" => {
       ensure!(args[2].is_boolean(), "Expected a boolean")
     }
+    "progress" => ensure!(args[2].is_number(), "Expected a number"),
+    "icon" => ensure!(args[2].is_string(), "Expected an image"),
     "alwaysOnTop" => ensure!(
       args[2]
         .as_i64()
@@ -191,6 +193,10 @@ fn native_action(action: &str) -> bool {
       | "fullScreenable"
       | "missionControl"
       | "windowsMenu"
+      | "skipTaskbar"
+      | "flash"
+      | "progress"
+      | "icon"
       | "aspectRatio"
       | "parent"
       | "input"

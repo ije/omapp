@@ -93,3 +93,50 @@ pub use desktop::app::{
   NotificationOptions, Rectangle, TitleBarStyle, Tray, TrayEvent, WindowEvent, WindowOptions,
 };
 pub use serde_json::Value;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+  fn GetStdHandle(id: u32) -> isize;
+  fn AttachConsole(process: u32) -> i32;
+  fn GetConsoleMode(handle: isize, mode: *mut u32) -> i32;
+  fn SetConsoleMode(handle: isize, mode: u32) -> i32;
+}
+
+/// A GUI program gets no console. Without redirected output, this takes the console of the terminal that started
+/// it, which also sets the three standard handles. A console then reads the escape codes of colors.
+#[cfg(windows)]
+pub fn attach_console() {
+  // SAFETY: plain console calls. STD_OUTPUT_HANDLE and ATTACH_PARENT_PROCESS.
+  unsafe {
+    if matches!(GetStdHandle(-11i32 as u32), 0 | -1) {
+      AttachConsole(u32::MAX);
+    }
+    // STD_OUTPUT_HANDLE, STD_ERROR_HANDLE and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+    for id in [-11i32, -12] {
+      let (handle, mut mode) = (GetStdHandle(id as u32), 0);
+      if GetConsoleMode(handle, &mut mode) != 0 {
+        SetConsoleMode(handle, mode | 4);
+      }
+    }
+  }
+}
+
+/// Shows an error of an app that has no standard error, like one that Explorer started.
+#[cfg(windows)]
+pub fn error_box(text: &str) {
+  use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+  // SAFETY: plain calls with local strings. STD_ERROR_HANDLE.
+  unsafe {
+    if matches!(GetStdHandle(-12i32 as u32), 0 | -1) {
+      let name = std::env::current_exe().ok();
+      let name = name.as_deref().and_then(std::path::Path::file_stem);
+      let name = name.map_or("omapp".into(), |name| name.to_string_lossy());
+      let (text, name) = (
+        windows::core::HSTRING::from(text),
+        windows::core::HSTRING::from(&*name),
+      );
+      MessageBoxW(None, &text, &name, MB_OK | MB_ICONERROR);
+    }
+  }
+}

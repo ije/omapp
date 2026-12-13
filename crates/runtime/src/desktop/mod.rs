@@ -327,7 +327,7 @@ impl Desktop {
           text.face(&Font::new("Helvetica"));
         });
     }
-    // Make the Vulkan device and pipelines while the main script starts.
+    // Make the GPU device and pipelines while the main script starts.
     #[cfg(target_os = "linux")]
     if windows {
       let _ = std::thread::Builder::new()
@@ -1373,7 +1373,6 @@ impl Desktop {
         }
       });
       crate::host::context::BEFORE_EXIT.set(Some(renderer::before_exit));
-      #[cfg(not(windows))]
       crate::native::observe();
       let opened = main.clone();
       if let Err(error) = main.ready(|| {
@@ -1408,7 +1407,6 @@ impl Desktop {
         }
       }
       // The first main menu costs AppKit 20-30 ms, so the default menu waits for the first frame.
-      #[cfg(target_os = "macos")]
       match first {
         Some(id) => link.page(ToPage::Window(
           id,

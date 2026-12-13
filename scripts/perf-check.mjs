@@ -7,20 +7,26 @@
 //   node scripts/perf-check.mjs examples/react/dist/react [runs] [margin]    (Linux)
 //
 // FCP is the median of `runs` starts (default 5) after one cold start. Memory is the footprint on macOS, as in Activity
-// Monitor, and the resident size on Linux, 3 s after the first paint. Idle CPU is the CPU time of the next 5 s, so it
+// Monitor, the resident size on Linux, and the private working set on Windows, as in Task Manager, 3 s after the
+// first paint. Idle CPU is the CPU time of the next 5 s, so it
 // also checks that an idle window draws no frames. The window must show: a hidden window draws no frames. The margin
 // is a fraction of the goal (default 0.2), and idle CPU may use 1% of one core.
 import { spawn, execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
 const [exe, runs = '5', margin = '0.2'] = process.argv.slice(2)
-if (!exe || process.platform === 'win32') {
-  console.error('Usage: node scripts/perf-check.mjs <app executable> [runs] [margin] (macOS and Linux)')
+if (!exe) {
+  console.error('Usage: node scripts/perf-check.mjs <app executable> [runs] [margin]')
   process.exit(1)
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 // The CPU time in ms and the memory in MB.
 const usage = pid => {
+  if (process.platform === 'win32') {
+    const script = `$p = Get-Process -Id ${pid}; $m = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}').WorkingSetPrivate; "$($p.TotalProcessorTime.TotalMilliseconds) $m"`
+    const [cpu, bytes] = execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim().split(/\s+/).map(Number)
+    return { cpu, memory: bytes / 1048576 }
+  }
   const [rss, time] = execFileSync('ps', ['-o', 'rss=,time=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/)
   const parts = time.split(/[:-]/).map(Number)
   const seconds = parts.reduce((total, part) => total * 60 + part, 0)

@@ -67,7 +67,8 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
       .filter(|pkg| {
         pkg["manifest_path"]
           .as_str()
-          .is_some_and(|p| Path::new(p) == manifest)
+          // The entry is canonical, which on Windows is a `\\?\` path that Cargo does not print.
+          .is_some_and(|p| Path::new(p).canonicalize().is_ok_and(|p| p == manifest))
       })
       .flat_map(|pkg| pkg["targets"].as_array().into_iter().flatten())
       .find(|t| {
@@ -143,10 +144,20 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
   );
   match target.platform {
     "macos" => flags.push("-Wl,-stack_size,0x4000000".into()),
-    "windows" if cfg!(target_env = "gnu") && target == host => {
-      flags.push("-Wl,--stack,67108864".into())
+    // Only MSVC is supported on Windows. A built app is a GUI program, and `omapp run` keeps the console.
+    "windows" => {
+      flags.push("/STACK:67108864".into());
+      if let Some(sdk) = sdk() {
+        let manifest = sdk.join("crates/runtime/build/app.manifest");
+        flags.extend([
+          "/MANIFEST:EMBED".into(),
+          format!("/MANIFESTINPUT:{}", manifest.display()),
+        ]);
+      }
+      if release {
+        flags.extend(["/SUBSYSTEM:WINDOWS".into(), "/ENTRY:mainCRTStartup".into()]);
+      }
     }
-    "windows" => flags.push("/STACK:67108864".into()),
     _ => {}
   }
   let output = cmd

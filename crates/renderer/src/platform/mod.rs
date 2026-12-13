@@ -10,7 +10,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
 #[cfg(target_os = "windows")]
-pub use windows::{WindowControl, system_theme};
+pub use windows::{WindowControl, accent_color, clipboard, system_theme};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -155,6 +155,7 @@ pub(crate) trait WindowEvents: Sync {
   /// The GPU device is gone, so all windows draw again.
   #[cfg(windows)]
   fn device_lost(&self);
+  #[cfg(not(windows))]
   fn accepts_text_input(&self, at: Callbacks) -> bool;
   fn selection(&self, at: Callbacks) -> Option<crate::Utf16Selection>;
   fn composition(&self, at: Callbacks) -> Option<std::ops::Range<usize>>;
@@ -224,6 +225,8 @@ pub fn prewarm() {
   macos::prewarm();
   #[cfg(target_os = "linux")]
   linux::prewarm();
+  #[cfg(target_os = "windows")]
+  windows::prewarm();
 }
 
 pub fn before_exit() {
@@ -326,9 +329,22 @@ pub enum WindowChange {
   /// Whether the focus of the page takes text: 0 is no, 1 is text, 2 is a password.
   #[cfg(target_os = "linux")]
   TextInput(u8),
+  /// Windows only: the taskbar button and its state.
+  SkipTaskbar(bool),
+  Flash(bool),
+  /// Below 0 removes the bar, above 1 shows a bar of unknown length.
+  Progress(f32),
 }
 
 pub const CARET_BLINK: Duration = Duration::from_millis(500);
+
+/// The time between caret blinks, `None` when the user turned blinking off.
+pub fn caret_blink() -> Option<Duration> {
+  #[cfg(target_os = "windows")]
+  return windows::caret_blink();
+  #[cfg(not(target_os = "windows"))]
+  Some(CARET_BLINK)
+}
 
 // After this long without frames, a window gives back its spare GPU resources.
 pub(crate) const QUIET: Duration = Duration::from_secs(1);

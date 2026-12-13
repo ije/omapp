@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the checks of the Linux CI job: format, clippy, tests and the system web view tests.
+# Runs the checks of the Linux and Windows CI jobs: format, clippy, tests and the system web view tests.
 # Every step runs, and the exit code is the one of the first step that failed.
 # With the argument "webview" or "window" it runs only the web view tests or only the window tests.
 # Needs the native libraries of .github/actions/native in target/.
@@ -12,6 +12,14 @@ if [[ -z ${1-} ]]; then
   cargo clippy --workspace --all-targets --locked -- -D warnings || code=$((code ? code : $?))
   cargo test --workspace --locked --no-fail-fast || code=$((code ? code : $?))
 fi
+
+# Windows needs no display server.
+case "$(uname -s)" in
+  MINGW* | MSYS*)
+    cargo test -p omapp-webview --lib wry::tests::system_webview --locked -- --ignored --test-threads=1 || code=$((code ? code : $?))
+    exit $code
+    ;;
+esac
 
 # The web view and window tests need an X11 display: Xvfb where it is installed, else the current one.
 xvfb=()

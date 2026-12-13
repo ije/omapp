@@ -30,7 +30,7 @@ if (!dir || !existsSync(dir) || !chrome || !existsSync(chrome)) {
   process.exit(2)
 }
 mkdirSync(out, { recursive: true })
-const runtime = process.env.OMAPP_RUNTIME ?? join(root, 'target/debug/omapp-runtime')
+const runtime = process.env.OMAPP_RUNTIME ?? join(root, `target/debug/omapp-runtime${process.platform === 'win32' ? '.exe' : ''}`)
 
 const files = []
 const walk = folder => {

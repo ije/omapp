@@ -199,6 +199,24 @@ impl Transport for tokio::net::UnixStream {
     json!({})
   }
 }
+#[cfg(windows)]
+impl Transport for tokio::net::windows::named_pipe::NamedPipeClient {
+  fn control(&self) -> std::io::Result<socket2::Socket> {
+    Err(std::io::ErrorKind::Unsupported.into())
+  }
+  fn address(&self) -> Value {
+    json!({})
+  }
+}
+#[cfg(windows)]
+impl Transport for tokio::net::windows::named_pipe::NamedPipeServer {
+  fn control(&self) -> std::io::Result<socket2::Socket> {
+    Err(std::io::ErrorKind::Unsupported.into())
+  }
+  fn address(&self) -> Value {
+    json!({})
+  }
+}
 
 // The connection of an HTTP CONNECT request, after its response.
 struct Tunnel(hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>, Value);
@@ -518,6 +536,12 @@ enum Listener {
   Tcp(tokio::net::TcpListener),
   #[cfg(unix)]
   Unix(tokio::net::UnixListener, String),
+  // The instance that waits for the next client, and the pipe name.
+  #[cfg(windows)]
+  Pipe(
+    Arc<tokio::net::windows::named_pipe::NamedPipeServer>,
+    String,
+  ),
 }
 struct Server {
   events: mpsc::Receiver<Accepted>,
@@ -671,12 +695,23 @@ impl State {
               .await
               .map(|stream| Box::new(stream) as Accepted)
               .map_err(|error| (error, "connect", json!({"address":path})));
-            #[cfg(not(unix))]
-            return Err((
-              std::io::Error::from(std::io::ErrorKind::Unsupported),
-              "connect",
-              json!({"address":path}),
-            ));
+            // While all instances are busy (ERROR_PIPE_BUSY), the server makes the next one. libuv waits 30 s too.
+            #[cfg(windows)]
+            {
+              let deadline = std::time::Instant::now() + Duration::from_secs(30);
+              loop {
+                match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
+                  Ok(pipe) => return Ok(Box::new(pipe) as Accepted),
+                  Err(error)
+                    if error.raw_os_error() == Some(231)
+                      && std::time::Instant::now() < deadline =>
+                  {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                  }
+                  Err(error) => return Err((error, "connect", json!({"address":path}))),
+                }
+              }
+            }
           }
           let host = options["host"].as_str().unwrap_or("localhost");
           let port = options["port"]
@@ -731,10 +766,26 @@ impl State {
               }
             }
           }
-          #[cfg(not(unix))]
+          #[cfg(windows)]
           {
-            let _ = path;
-            bail!("Unix sockets are unavailable");
+            match tokio::net::windows::named_pipe::ServerOptions::new()
+              .first_pipe_instance(true)
+              .create(path)
+            {
+              Ok(pipe) => (
+                Listener::Pipe(Arc::new(pipe), path.into()),
+                json!({"path":path}),
+                None,
+              ),
+              Err(error) => {
+                // A name in use fails with ERROR_ACCESS_DENIED, and libuv gives EADDRINUSE.
+                let error = match error.raw_os_error() {
+                  Some(5) => std::io::Error::from_raw_os_error(10048),
+                  _ => error,
+                };
+                return Ok(json!({"error":failure((error, "listen", json!({"address":path})))}));
+              }
+            }
           }
         } else {
           let host = options["host"].as_str().unwrap_or("0.0.0.0");
@@ -761,7 +812,12 @@ impl State {
         let wake = crate::jsc::Waker::current();
         let task = runtime.spawn(crate::web::boxed(async move {
           loop {
-            let accepted = std::future::poll_fn(|cx| match accepting.lock().as_deref() {
+            #[cfg(windows)]
+            let pipe = match accepting.lock().as_deref() {
+              Ok(Some(Listener::Pipe(pipe, name))) => Some((pipe.clone(), name.clone())),
+              _ => None,
+            };
+            let accept = std::future::poll_fn(|cx| match accepting.lock().as_deref() {
               Ok(Some(Listener::Tcp(listener))) => listener
                 .poll_accept(cx)
                 .map_ok(|(stream, _)| Box::new(stream) as Accepted),
@@ -770,7 +826,26 @@ impl State {
                 .poll_accept(cx)
                 .map_ok(|(stream, _)| Box::new(stream) as Accepted),
               _ => Poll::Pending,
-            })
+            });
+            #[cfg(unix)]
+            let accepted = accept.await;
+            #[cfg(windows)]
+            let accepted = async {
+              // A client takes the waiting instance, and a new one waits for the next client.
+              if let Some((pipe, name)) = pipe {
+                let connected = pipe.connect().await;
+                let next =
+                  Arc::new(tokio::net::windows::named_pipe::ServerOptions::new().create(&name)?);
+                if let Ok(Some(Listener::Pipe(waiting, _))) = accepting.lock().as_deref_mut() {
+                  *waiting = next;
+                }
+                connected?;
+                return Arc::try_unwrap(pipe)
+                  .map(|pipe| Box::new(pipe) as Accepted)
+                  .map_err(|_| std::io::ErrorKind::BrokenPipe.into());
+              }
+              accept.await
+            }
             .await;
             match accepted {
               Ok(stream) => {

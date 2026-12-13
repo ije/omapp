@@ -67,6 +67,7 @@ pub(crate) fn window_handle(id: u64) -> Result<String> {
         RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr() as u64,
         RawWindowHandle::Win32(handle) => handle.hwnd.get() as u64,
         RawWindowHandle::Xcb(handle) => handle.window.get() as u64,
+        #[cfg(target_os = "linux")]
         RawWindowHandle::Xlib(handle) => handle.window,
         RawWindowHandle::Wayland(handle) => handle.surface.as_ptr() as u64,
         _ => 0,
@@ -756,6 +757,20 @@ impl Main {
       "composition" => WindowChange::CancelComposition,
       #[cfg(target_os = "linux")]
       "textInput" => WindowChange::TextInput(args[2].as_u64().unwrap_or(1) as u8),
+      "skipTaskbar" => WindowChange::SkipTaskbar(on),
+      "flash" => WindowChange::Flash(on),
+      "progress" => WindowChange::Progress(number(2).0),
+      #[cfg(windows)]
+      "icon" => {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let icon = args[2].as_str().unwrap_or_default();
+        let image = match icon.split_once(";base64,") {
+          Some((kind, data)) if kind.starts_with("data:") => STANDARD.decode(data).ok(),
+          _ if icon.is_empty() => Some(Vec::new()),
+          _ => std::fs::read(icon).ok(),
+        };
+        return window.set_icon(image.unwrap_or_default());
+      }
       _ => return,
     };
     window.change(change);
