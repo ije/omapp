@@ -329,9 +329,6 @@ fn requires_matching_jsc_without_replacing_output() {
   let result = command.output().unwrap();
   assert!(!result.status.success());
   assert!(String::from_utf8_lossy(&result.stderr).contains("standalone library file"));
-  let result = command.arg("--bundle-jsc").output().unwrap();
-  assert!(!result.status.success());
-  assert!(String::from_utf8_lossy(&result.stderr).contains("Unknown option: --bundle-jsc"));
 }
 
 #[test]

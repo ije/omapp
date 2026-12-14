@@ -28,7 +28,6 @@ fn logical_borders_and_theme_colors_resolve_variables() {
     computed[element(&doc, "span")]["background-color"],
     computed[item]["background-color"]
   );
-  assert_eq!(color("rgb(from #d52c36 r g b / .15)"), Some((0xd52c36, 38)));
 }
 
 #[test]

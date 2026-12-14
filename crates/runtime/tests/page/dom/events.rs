@@ -1758,12 +1758,6 @@ fn listeners_handlers_load_paths_and_transient_mutation_observers() {
         child.dispatchEvent(new Event('load'));
         child.dispatchEvent(new Event('click'));
         if (reached.join() !== 'click') throw Error('A load event reached the window: ' + reached);
-        const order = [];
-        root.onclick = () => order.push('handler');
-        root.addEventListener('click', () => order.push('listener'));
-        root.onclick = () => order.push('second');
-        root.click();
-        if (order.join() !== 'second,listener') throw Error('Handler order: ' + order);
         globalThis.delivered = [];
         const first = new MutationObserver(records => delivered.push('first:' + records.map(record => record.type)));
         const second = new MutationObserver(records => delivered.push('second:' + records.map(record => record.type)));

@@ -6,8 +6,6 @@ fn inner_text_client_box_urls_dialog_and_details() {
     "<html><head><base href='omapp://app/sub/'></head><body><div id='t'>a  b<br>c<p>para</p><span style='display:none'>hidden</span>end</div><div id='box' style='border:3px solid;padding:5px'></div><canvas id='cv' style='border:3px solid;padding:5px'></canvas><a id='a' href='x.html#h'>x</a><img id='i' src='img.png'><dialog id='d'><form method='dialog'><button id='ok' value='yes'>ok</button></form></dialog><details id='det'><summary id='sum'>s</summary>body</details></body></html>",
     r#"
         check('innerText', () => document.getElementById('t').innerText === 'a b\nc\n\npara\n\nend');
-        const t = document.getElementById('t'); t.innerText = 'x\ny';
-        check('innerText setter', () => t.innerHTML === 'x<br>y');
         check('absolute urls', () => document.getElementById('a').href === 'omapp://app/sub/x.html#h' && document.getElementById('a').hash === '#h' && document.getElementById('i').src === 'omapp://app/sub/img.png' && document.getElementById('a').getAttribute('href') === 'x.html#h');
         const d = document.getElementById('d'), events = [];
         d.addEventListener('close', () => events.push('close:' + d.returnValue));

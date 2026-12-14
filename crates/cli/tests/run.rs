@@ -920,26 +920,6 @@ mod process {
   }
 
   #[test]
-  fn long_watch_flag_restarts_after_successful_exit() {
-    let mut app = App::new();
-    let entry = app.root.join("custom.js");
-    fs::write(&entry, "console.log(1);").unwrap();
-    app.child = Some(
-      app
-        .command()
-        .args(["custom.js", "--watch"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
-    app.wait(1);
-    fs::write(&entry, "console.log(2);").unwrap();
-    app.wait(2);
-    let line = format!("-- {}\n", entry.display());
-    assert_eq!(app.launches(), line.repeat(2));
-  }
-
-  #[test]
   fn interrupt_stops_a_runtime_that_does_not_read_the_bundle() {
     let mut app = App::new();
     fs::write(

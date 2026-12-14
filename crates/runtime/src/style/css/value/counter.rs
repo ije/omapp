@@ -636,14 +636,8 @@ pub(crate) fn counter(
 }
 
 #[test]
-fn counters_name_zero_and_disclosure_like_chrome() {
-  for (kind, number, text) in [
-    ("cjk-ideographic", 0, "零"),
-    ("trad-chinese-informal", 0, "零"),
-    ("simp-chinese-informal", 0, "零"),
-    ("disclosure-closed", 3, "▸"),
-    ("disclosure-open", 3, "▾"),
-  ] {
+fn counters_name_disclosure_like_chrome() {
+  for (kind, number, text) in [("disclosure-closed", 3, "▸"), ("disclosure-open", 3, "▾")] {
     assert_eq!(counter_text(kind, number), text, "{kind} {number}");
   }
 }

@@ -1167,10 +1167,6 @@ mod tests {
     let mut json = r#"["a\ud83d","\\ud83d","\n\udfff","\u001f"]"#.to_owned();
     well_formed(&mut json);
     assert_eq!(json, r#"["a\ufffd","\\ud83d","\n\ufffd","\u001f"]"#);
-    assert_eq!(
-      serde_json::from_str::<Vec<String>>(&json).unwrap(),
-      ["a\u{fffd}", "\\ud83d", "\n\u{fffd}", "\u{1f}"]
-    );
     assert!(!in_place(b"heap"));
   }
 

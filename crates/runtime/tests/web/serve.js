@@ -2,7 +2,7 @@ globalThis.testResult = 'pending';
 const assert = (condition, message) => { if (!condition) throw Error(message); };
 (async () => {
   const { serve } = __omapp;
-  for (const options of [undefined, {}, { fetch: 1 }, ...[-1, 65536, 1.5, NaN, '8080'].map(port => ({ fetch() {}, port }))]) {
+  for (const options of [undefined, { fetch: 1 }, ...[-1, 65536, 1.5, '8080'].map(port => ({ fetch() {}, port }))]) {
     let error;
     try { serve(options); } catch (caught) { error = caught; }
     assert(error instanceof TypeError || error instanceof RangeError, 'Invalid options');

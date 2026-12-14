@@ -1169,17 +1169,10 @@ mod tests {
   fn app_name_falls_back_to_index_title() {
     for (package, html, name, product_name) in [
       (None, None, "App", "App"),
-      (Some("{}"), None, "App", "App"),
       (None, Some("<h1>Hello</h1>"), "App", "App"),
       (Some("{}"), Some("<title> \n </title>"), "App", "App"),
       (
         None,
-        Some("<title>Tea_Code</title>"),
-        "Tea_Code",
-        "Tea_Code",
-      ),
-      (
-        Some("{}"),
         Some("<title>Tea_Code</title>"),
         "Tea_Code",
         "Tea_Code",

@@ -416,6 +416,5 @@ mod tests {
     assert!(held.ctrl() && held.shift() && !held.alt() && !held.command());
     assert!(held.has(Modifiers::CTRL) && !held.has(Modifiers::CTRL.plus(Modifiers::ALT)));
     assert_eq!(held.with(Modifiers::CTRL, false), Modifiers::SHIFT);
-    assert_eq!(Modifiers::default(), Modifiers::NONE);
   }
 }

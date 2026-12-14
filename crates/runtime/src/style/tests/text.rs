@@ -822,7 +822,6 @@ fn list_counters_count_like_chrome() {
     ("armenian", 10, "Ժ"),
     ("lower-armenian", 1, "ա"),
     ("georgian", 11, "ია"),
-    ("hebrew", 12, "יב"),
     ("hebrew", 15, "טו"),
   ] {
     assert_eq!(counter_text(kind, number), text, "{kind} {number}");

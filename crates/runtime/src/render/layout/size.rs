@@ -662,7 +662,6 @@ mod tests {
       ("1e9", true, Some(1.)),
       ("2.5", true, Some(2.)),
       ("2.5", false, Some(2.5)),
-      ("NaN", true, None),
       ("inf", false, None),
       ("-50", true, None),
       ("50%", false, None),

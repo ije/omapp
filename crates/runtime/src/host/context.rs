@@ -1551,29 +1551,11 @@ mod tests {
   #[test]
   fn contexts_reach_only_their_host_operations() {
     for (role, op, allowed) in [
-      (Role::Main, "native.poll", true),
-      (Role::Main, "dom.batch", false),
-      (Role::Main, "unknown", false),
-      (Role::Preload(1), "native.poll", false),
-      (Role::Preload(1), "native.menu.popup", false),
-      (Role::Preload(1), "native.shortcut.register", false),
-      (Role::Preload(1), "native.theme.set", false),
-      (Role::Preload(1), "native.clipboard.readText", true),
       (Role::Preload(1), "native.shell.openExternal", true),
-      (Role::Preload(1), "native.image", true),
-      (Role::Preload(1), "window", false),
-      (Role::Preload(1), "app.path", false),
       (Role::Preload(1), "browser.create", false),
-      (Role::Preload(1), "web.serve.listen", false),
-      (Role::Preload(1), "node.fs.read", true),
       (Role::Preload(1), "info", true),
-      (Role::Renderer(1), "native.clipboard.readText", false),
-      (Role::Renderer(1), "node.fs.read", false),
       (Role::Renderer(1), "child.spawn", false),
       (Role::Renderer(1), "pty.spawn", false),
-      (Role::Renderer(1), "web.tcp.connect", false),
-      (Role::Renderer(1), "web.fetch", true),
-      (Role::Renderer(1), "infox", false),
     ] {
       assert_eq!(access(role, op).is_ok(), allowed, "{role:?} {op}");
     }

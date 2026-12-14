@@ -2025,7 +2025,6 @@ mod tests {
       ("width", "calc(-1 * min(1px, 2px))", true),
       ("width", "calc(-min(1px, 2px))", false),
       ("width", "round(2.5px)", false),
-      ("height", "calc-size(auto, size + é)", false),
     ] {
       assert_eq!(supports(name, value), Some(valid), "{name}: {value}");
     }

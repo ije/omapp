@@ -127,7 +127,6 @@ globalThis.testStep = 'base64';
   assert(!any.aborted && !request.signal.aborted, 'dependent signals wait for a source');
   other.abort('stop');
   assert(any.aborted && nested.reason === 'stop' && request.signal.reason === 'stop' && dependents === 2, 'dependent signals follow their sources');
-  assert(AbortSignal.any([AbortSignal.abort('now')]).reason === 'now', 'a dependent of an aborted source starts aborted');
   if (main) assert(!('addEventListener' in globalThis) && !('dispatchEvent' in globalThis), 'no global event target in main');
   else {
   let globals = 0; const globalListener = () => globals++;

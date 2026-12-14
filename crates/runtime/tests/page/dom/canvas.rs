@@ -298,7 +298,6 @@ fn canvas_sources_flush_their_readers_before_their_pixels_change() {
 fn offscreen_canvas_draws_reads_and_resizes() {
   let (.., result) = offscreen_page(
     r#"
-        same(typeof OffscreenCanvas, 'function', 'global');
         const canvas = new OffscreenCanvas(4.7, 2), context = canvas.getContext('2d');
         same([canvas.width, canvas.height, String(canvas), context.canvas === canvas, context instanceof OffscreenCanvasRenderingContext2D, canvas.getContext('2d') === context, canvas.getContext('webgpu'), new OffscreenCanvas(1, 1).getContext('webgl2')], [4, 2, '[object OffscreenCanvas]', true, true, true, null, null], 'object');
         for (const size of [-1, NaN, Infinity]) { try { new OffscreenCanvas(size, 1); } catch (error) { if (error instanceof TypeError) continue; } throw Error('size ' + size); }

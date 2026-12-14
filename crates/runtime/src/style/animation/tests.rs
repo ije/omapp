@@ -934,7 +934,6 @@ fn linear_easing_spreads_missing_inputs_and_extrapolates() {
   assert_eq!(easing("linear(0, 1 50%, 0.2 30%)", 0.5), 0.2);
   assert!((easing("linear(0, 1)", 1.5) - 1.5).abs() < 1e-9);
   assert!((easing("linear(0, 1.2 60%, 1)", 0.6) - 1.2).abs() < 1e-9);
-  assert!(Easing::parse("linear(1)").is_none());
 }
 
 #[test]

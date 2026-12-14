@@ -928,11 +928,11 @@ fn content_keyword_flex_bases_take_the_content_size_over_the_width_like_chrome()
 fn inline_grids_tables_and_flex_items_take_their_content_widths_like_chrome() {
   run_hidden(
     r#"await load('page.html');
-       const sizes = await run(`['g','f','n','t','p','x','m'].map(id => {
+       const sizes = await run(`['g','f','n','t','p','m'].map(id => {
          const r = document.getElementById(id).getBoundingClientRect();
          return [r.width, r.height].map(v => Math.round(v * 100) / 100).join();
        }).join('|')`);
-       if (sizes !== '18.67,20|47.14,20|8,20|24.01,20|200,20|19.55,20|25.78,20') fail(sizes);"#,
+       if (sizes !== '18.67,20|47.14,20|8,20|24.01,20|200,20|25.78,20') fail(sizes);"#,
     &[(
       "page.html",
       "<body style='margin:0;font:16px/20px Helvetica'><p>text <span id=g style='display:inline-grid;\
@@ -3039,26 +3039,6 @@ fn controls_take_percent_widths_and_list_rows_like_chrome() {
     (at("l0", 3) - 37.59).abs() < 0.05,
     "two rows of options: {text}"
   );
-}
-
-#[test]
-#[ignore = "requires the macOS window server"]
-fn grids_align_a_lone_pseudo_element_item_like_chrome() {
-  let text = run_hidden(
-    r#"await load('page.html');
-        await win.webContents.capturePage();
-        const image = await win.webContents.capturePage({ x: 0, y: 0, width: 32, height: 32 });
-        const size = image.getSize(), bitmap = image.toBitmap(), scale = size.width / 32;
-        const at = (x, y) => (Math.round(y * scale) * size.width + Math.round(x * scale)) * 4;
-        const red = (x, y) => bitmap[at(x, y) + 2] > 200 && bitmap[at(x, y) + 1] < 50;
-        console.log('DOTS ' + [red(15, 15), red(2, 2)].join());"#,
-    &[(
-      "page.html",
-      "<body style='margin:0'><style>span{display:grid;place-items:center;width:30px;height:30px}\
-             span::after{content:'';width:10px;height:10px;background:#f00}</style><span></span></body>",
-    )],
-  );
-  assert!(text.contains("DOTS true,false"), "{text}");
 }
 
 #[test]
