@@ -105,11 +105,37 @@ fn iframe_delivers_load_after_native_layout() {
     time::{Duration, Instant},
   };
   let output = tempfile::tempdir().unwrap();
-  let app = serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"commonjs":false,"code":"__omapp.app.whenReady().then(()=>{const w=new __omapp.BrowserWindow({width:800,height:600});w.loadFile('omapp:///index.html');setTimeout(()=>__omapp.app.quit(),5000)});"});
+  let main = r#"
+    const { app, BrowserWindow, ipcMain } = __omapp;
+    app.whenReady().then(() => {
+      ipcMain.once('loaded', (_, width, height) => {
+        console.log('IFRAME_NATIVE_LOAD', width, height);
+        app.quit();
+      });
+      new BrowserWindow({ width: 800, height: 600 }).loadFile('omapp:///index.html');
+    });
+  "#;
+  let page = r#"<body>
+    <script type="preload">
+      __omapp.contextBridge.exposeInMainWorld('probe', { loaded: (w, h) => __omapp.ipcRenderer.send('loaded', w, h) });
+    </script>
+    <script type="module">
+      const frame = document.createElement('iframe');
+      frame.setAttribute('srcdoc', '<h1>Native iframe</h1>');
+      frame.style.width = '600px';
+      frame.style.height = '150px';
+      frame.addEventListener('load', () => {
+        const { width, height } = frame.getBoundingClientRect();
+        probe.loaded(width, height);
+      });
+      document.body.append(frame);
+    </script>"#;
+  let app =
+    serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"commonjs":false,"code":main});
   let files = bbtree::unsync::BBTreeMap::from_iter([
-        ("app.js".to_owned(), format!("$omappDefine({app});")),
-        ("index.html".to_owned(), "<html><body><script type='module'>const frame=document.createElement('iframe');frame.setAttribute('srcdoc','<h1>Native iframe</h1>');frame.style.width='600px';frame.style.height='150px';frame.addEventListener('load',()=>console.log('IFRAME_NATIVE_LOAD',frame.getBoundingClientRect().width,frame.getBoundingClientRect().height));document.body.append(frame);</script></body></html>".to_owned()),
-    ]);
+    ("app.js".to_owned(), format!("$omappDefine({app});")),
+    ("index.html".to_owned(), page.to_owned()),
+  ]);
   omapp_runtime::bundle::write(&output.path().join("app.bundle"), &files).unwrap();
   let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
     .arg(output.path())
@@ -126,16 +152,13 @@ fn iframe_delivers_load_after_native_layout() {
     std::thread::sleep(Duration::from_millis(50));
   }
   let result = child.wait_with_output().unwrap();
-  assert!(
-    result.status.success(),
-    "{}",
-    String::from_utf8_lossy(&result.stderr)
-  );
   // The size includes the default 2px border of an iframe.
+  let stdout = String::from_utf8_lossy(&result.stdout);
   assert!(
-    String::from_utf8_lossy(&result.stdout).contains("IFRAME_NATIVE_LOAD 604 154"),
-    "{}",
-    String::from_utf8_lossy(&result.stdout)
+    result.status.success() && stdout.contains("IFRAME_NATIVE_LOAD 604 154"),
+    "iframe load ({}) {stdout} {}",
+    result.status,
+    String::from_utf8_lossy(&result.stderr)
   );
 }
 

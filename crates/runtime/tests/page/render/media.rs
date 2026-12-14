@@ -108,14 +108,9 @@ fn video_frames_keep_the_boxes_around_them() {
     &format!(
       r#"{STEPS}
             await win.loadFile({page:?});
-            await run("globalThis.v = document.getElementById('v'); v.play().catch(error => console.error(String(error))); 1");
-            for (let tries = 0; tries < 200 && !(await run('v.currentTime') > 0.2); tries++) {{
-                await draw();
-                await wait(10);
-            }}
-            // The clock can pass 0.2 s during one slow capture, before the first frame reaches the page.
-            await draw(2);
-            const start = await run('v.currentTime');
+            await run("globalThis.v = document.getElementById('v'); v.requestVideoFrameCallback(() => globalThis.playedFrame = true); v.play().catch(error => console.error(String(error))); 1");
+            // Keep the sample that passed the check. The clip can loop before another read.
+            const start = await appears(() => run('globalThis.playedFrame ? v.currentTime : 0'), t => t > 0.2, 'video playback');
             await step('video', async () => {{
                 for (let frame = 0; frame < 10; frame++) {{
                     await draw();

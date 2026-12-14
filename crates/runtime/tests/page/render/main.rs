@@ -30,7 +30,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.whenReady().then(async () => {{
-            const win = new BrowserWindow({{ width: 400, height: {height}, show: false, focusable: false }});
+            const win = new BrowserWindow({{ width: 400, height: 268, useContentSize: true, show: false, focusable: false }});
             // A timeout names a capture that never came, to tell it from a slow machine.
             let waiting = 0, since = 0;
             win.webContents.capturePage = (capture => rect => {{ if (!waiting++) since = Date.now(); return capture(rect).finally(() => waiting--); }})(win.webContents.capturePage.bind(win.webContents));
@@ -56,8 +56,6 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             console.log('RENDER_OK'); app.quit();
         }});",
         port.unwrap_or(0),
-        // The tests expect the page height of a 300 px window on macOS, whose title bar takes 32 px.
-        height = if cfg!(target_os = "macos") { 300 } else { 268 },
     );
   let mut files = vec![serde_json::json!([
     "app.js",

@@ -13,9 +13,15 @@ const build = spawnSync('cargo', [...cargo, '--no-run', '--message-format=json-r
 if (build.error) throw build.error
 if (build.status !== 0) process.exit(build.status ?? 1)
 
-const suites = build.stdout.trim().split('\n').map(line => JSON.parse(line))
-  .filter(item => item.executable && item.profile.test)
+const binaries = build.stdout.trim().split('\n').map(line => JSON.parse(line)).filter(item => item.executable)
+const suites = binaries.filter(item => item.profile.test)
 if (!suites.length) throw Error('Cargo built no tests')
+
+// Cargo adds these directories to PATH when it runs tests. OmaMedia.dll loads FFmpeg.dll from there.
+if (process.platform === 'win32') {
+  const dir = dirname(binaries.find(item => item.target.name === 'omapp-runtime' && !item.profile.test).executable)
+  process.env.PATH = [dir, join(dir, 'deps'), process.env.PATH].join(';')
+}
 
 const exec = promisify(execFile)
 const run = async (name, cwd, file, args) => {

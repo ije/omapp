@@ -370,20 +370,25 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
         await load('rows.html');
         await run(`globalThis.steps = [];
             const at = id => document.getElementById(id).getBoundingClientRect().y;
+            // A slow frame can finish a smooth scroll in one step. Stop halfway to read that offset too.
+            let target = 900;
             const step = () => {
                 const top = s.scrollTop;
                 // Layout offsets snap to device pixels, and scrollTop doesn't.
                 steps.push([top, ...[at('r1') + top, at('r2') + top, at('f') + top, at('out'), at('pop')].map(Math.round)]);
-                if (top < 1800) requestAnimationFrame(step);
+                if (top === target && target === 900) {
+                    target = 1800;
+                    s.scrollTo({ top: target, behavior: 'smooth' });
+                }
+                if (top < target) requestAnimationFrame(step);
             };
-            // A long scroll takes the longest time, 0.7 s, so a loaded machine also draws steps in it.
-            s.scrollTo({ top: 1800, behavior: 'smooth' });
+            s.scrollTo({ top: target, behavior: 'smooth' });
             requestAnimationFrame(step)`);
         while (await run('s.scrollTop') < 1800) await draw();
         await draw();
         const got = await run('JSON.stringify(steps)');
         const steps = JSON.parse(got);
-        if (steps.length < 3) fail('too few steps: ' + got);
+        if (steps.length < 3 || !steps.some(([top]) => top === 900) || steps.at(-1)[0] !== 1800) fail('missing steps: ' + got);
         for (const [top, ...ys] of steps)
             if (ys.join() !== '70,110,40,300,5') fail('at ' + top + ': ' + ys.join());
         "#,
@@ -1268,6 +1273,7 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
       r#"{INPUT}
         await load('page.html');
         const take = () => run('log.splice(0).join()');
+        const untilEnd = () => until("log.some(event => event.startsWith('end'))");
         const step = async (name, want) => {{ const got = await take(); if (got !== want) fail(name + ': ' + got + ' instead of ' + want); }};
         const at = {{ x: 60, y: 60 }};
         await run('s.scrollTop = 100; s.scrollTop = 100');
@@ -1280,27 +1286,29 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
         await until('log.length > 1');
         await step('a layout that clamps the offset', 's80,end80');
         await run("c.style.height = '2000px'; s.scrollHeight; s.scrollTo({{ top: 300, behavior: 'smooth' }})");
-        await frames(900);
+        await untilEnd();
         const smooth = (await take()).split(',');
         if (smooth.slice(-2).join() !== 's300,end300' || smooth.filter(event => event.startsWith('end')).length !== 1) fail('a smooth scroll ends with its last step: ' + smooth);
-        await input({{ action: 'scroll', ...at, delta_y: 40 }});
-        await frames(150);
-        await step('a wheel without phases waits for more ticks', 's340');
-        await frames(500);
-        await step('and then ends', 'end340');
+        // On a slow runner the next capture may already include both events.
+        const sent = await run('performance.now()');
+        await input({{ action: 'scroll', ...at, delta_y: 40 }}, 0);
+        await untilEnd();
+        await step('a wheel without phases waits for more ticks', 's340,end340');
+        const elapsed = await run('endAt') - sent;
+        if (elapsed < 500) fail('wheel ended early after ' + elapsed + ' ms');
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'changed' }});
         // The page waits 100 ms for the momentum, so no frames come between the two.
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'momentum' }});
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'momentum_ended' }});
-        await frames(200);
+        await untilEnd();
         const fling = (await take()).split(',');
         if (fling.at(-1) !== 'end' + fling.at(-2).slice(1) || fling.filter(event => event.startsWith('end')).length !== 1) fail('a gesture ends after its momentum: ' + fling);
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
         const held = await take();
-        await until('log.length');
+        await untilEnd();
         const ended = await take();
         if (held.includes('end') || !/^end\d+$/.test(ended)) fail('a gesture without momentum ends after a wait for it: ' + held + ' then ' + ended);
         await run('s.scrollTop = 0');
@@ -1317,7 +1325,8 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
       "page.html",
       "<body style='margin:0'><div id=s style='width:200px;height:120px;overflow:auto'><div id=c style='height:2000px'></div></div>\
              <script>globalThis.s = document.getElementById('s'); globalThis.c = document.getElementById('c'); globalThis.log = [];\
-             s.addEventListener('scroll', () => log.push('s' + s.scrollTop)); s.addEventListener('scrollend', () => log.push('end' + s.scrollTop));</script></body>",
+             s.addEventListener('scroll', () => log.push('s' + s.scrollTop));\
+             s.addEventListener('scrollend', () => { globalThis.endAt = performance.now(); log.push('end' + s.scrollTop); });</script></body>",
     )],
   );
 }

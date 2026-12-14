@@ -774,16 +774,19 @@ impl JavaScriptCore {
   // When `shrink_due` can be true next, if no script runs before. A busy rate first needs a sample 1 s after the
   // last, and a lower rate can't change what the sample decides.
   pub(crate) fn shrink_at(&self) -> Option<std::time::Instant> {
-    use std::time::{Duration, Instant};
-    if !self.shrink_pending() {
-      return None;
-    }
+    self
+      .shrink_pending()
+      .then(|| self.next_shrink(std::time::Instant::now()))
+  }
+
+  fn next_shrink(&self, now: std::time::Instant) -> std::time::Instant {
+    use std::time::Duration;
     let next = self.busy_mark.get().0 + Duration::from_secs(1);
-    if self.busy_rate(Instant::now()) >= Duration::from_millis(20) {
-      return Some(next);
+    if self.busy_rate(now) >= Duration::from_millis(20) {
+      return next;
     }
     let late = self.shrunk.get() + Duration::from_secs(300);
-    Some(next.max(late.min(self.quiet_deadline())))
+    next.max(late.min(self.quiet_deadline()))
   }
 
   // How long a loop without frames waits for its next timer, `delay` ms away or -1, and for a shrink sample.
@@ -802,8 +805,11 @@ impl JavaScriptCore {
   // JSC's GC timers never fire here. Ignore idle polls and timers when scheduling costly collections that
   // discard compiled code.
   pub(crate) fn shrink_due(&self) -> bool {
+    self.sample_shrink(std::time::Instant::now())
+  }
+
+  fn sample_shrink(&self, now: std::time::Instant) -> bool {
     use std::time::Duration;
-    let now = std::time::Instant::now();
     if !self.shrink_pending()
       || now.duration_since(self.busy_mark.get().0) < Duration::from_millis(900)
     {
@@ -1138,11 +1144,11 @@ impl JavaScriptCore {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::time::Duration;
 
-  // Runs for `ms` of CPU time, like a script. A sleep can last much longer under load.
+  // Account for script time without counting time the OS spends running other tests.
   fn run(api: &JavaScriptCore, ms: u64) {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-    api.timed(|| while std::time::Instant::now() < end {});
+    api.busy.set(api.busy.get() + Duration::from_millis(ms));
   }
 
   #[test]
@@ -1172,69 +1178,52 @@ mod tests {
 
   #[test]
   fn a_small_periodic_task_after_a_burst_lets_the_engine_shrink() {
-    use std::time::{Duration, Instant};
     let api = JavaScriptCore::load().unwrap();
-    let start = Instant::now();
+    let start = api.busy_mark.get().0;
     run(&api, 150);
-    // Like the main thread: the task wakes it each second, and only the shrink timer samples.
-    let mut task = start + Duration::from_secs(1);
-    let mut armed = api.shrink_at().unwrap();
-    while start.elapsed() < Duration::from_secs(9) {
-      std::thread::sleep(armed.min(task).saturating_duration_since(Instant::now()));
-      if Instant::now() >= task {
-        run(&api, 15);
-        task += Duration::from_secs(1);
-      }
-      if Instant::now() >= armed {
-        if api.shrink_due() {
-          return;
-        }
-        armed = api.shrink_at().unwrap();
-      }
-      armed = armed.min(api.shrink_at().unwrap());
+    let first = api.next_shrink(start);
+    assert_eq!(first, start + Duration::from_secs(1));
+    run(&api, 15);
+    assert!(!api.sample_shrink(first));
+    let deadline = first + Duration::from_secs(5);
+    for second in 1..=5 {
+      let now = first + Duration::from_secs(second);
+      run(&api, 15);
+      assert_eq!(api.next_shrink(now), deadline);
     }
-    panic!("No shrink in 9 s");
+    assert!(api.sample_shrink(deadline));
   }
 
   #[test]
   fn small_runs_of_an_idle_loop_do_not_wake_it_each_second() {
-    use std::time::{Duration, Instant};
     let api = JavaScriptCore::load().unwrap();
+    let start = api.busy_mark.get().0;
     run(&api, 30);
-    let (end, mut wakes) = (Instant::now() + Duration::from_millis(3500), 0);
-    loop {
-      api.timed(|| ());
-      let at = api.shrink_at().unwrap();
-      if at >= end {
-        break;
-      }
-      std::thread::sleep(at.saturating_duration_since(Instant::now()));
-      wakes += 1;
-      assert!(!api.shrink_due());
+    let first = api.next_shrink(start);
+    assert_eq!(first, start + Duration::from_secs(1));
+    assert!(!api.sample_shrink(first));
+    for second in 1..=3 {
+      run(&api, 1);
+      assert_eq!(
+        api.next_shrink(first + Duration::from_secs(second)),
+        first + Duration::from_secs(30)
+      );
     }
-    assert_eq!(wakes, 1);
   }
 
   #[test]
   fn an_idle_engine_sleeps_until_its_shrink_can_be_due() {
-    use std::time::{Duration, Instant};
     let api = JavaScriptCore::load().unwrap();
-    let sleep = |at: Instant| std::thread::sleep(at.saturating_duration_since(Instant::now()));
+    let start = api.busy_mark.get().0;
     assert_eq!(api.shrink_at(), None);
     run(&api, 30);
-    sleep(api.shrink_at().unwrap());
-    assert!(!api.shrink_due());
-    assert_eq!(
-      api.shrink_at().unwrap(),
-      api.quiet.get() + Duration::from_secs(30)
-    );
+    let first = api.next_shrink(start);
+    assert!(!api.sample_shrink(first));
+    assert_eq!(api.next_shrink(first), first + Duration::from_secs(30));
     run(&api, 120);
-    sleep(api.shrink_at().unwrap());
-    assert!(!api.shrink_due());
-    let at = api.shrink_at().unwrap().duration_since(Instant::now());
-    assert!(
-      at > Duration::from_millis(4800) && at <= Duration::from_secs(5),
-      "{at:?}"
-    );
+    let second = api.next_shrink(first);
+    assert_eq!(second, first + Duration::from_secs(1));
+    assert!(!api.sample_shrink(second));
+    assert_eq!(api.next_shrink(second), second + Duration::from_secs(5));
   }
 }
