@@ -69,6 +69,8 @@ native() { if [[ $system == windows ]]; then cygpath -m "$1"; else printf '%s' "
 options=(
   --prefix "$(native "$output")"
   --system "$(native "$sources/libghostty-vt-$version-deps")"
+  # Otherwise Ghostty reads omapp's Git tag as its own version.
+  "-Dversion-string=$version"
   -Doptimize=ReleaseFast
   -Dstrip=true
   -Dcpu=baseline
