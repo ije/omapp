@@ -115,9 +115,13 @@ impl Wave {
       .input
       .seek(SeekFrom::Start(self.start + from * block as u64))?;
     self.input.read_exact(&mut self.bytes)?;
-    let (bytes, float) = (&self.bytes, self.float);
+    let (bytes, float, frames) = (&self.bytes, self.float, self.frames as i64);
+    // Silence follows the last frame, so the sound ends without a step.
     let sample = |frame: i64, channel: usize| {
-      let frame = (frame.max(from as i64) as u64).min(to - 1) - from;
+      if frame >= frames {
+        return 0.;
+      }
+      let frame = frame.max(from as i64) as u64 - from;
       let bytes = &bytes[frame as usize * block + channel * width..][..width];
       match (float, width) {
         (true, 4) => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),

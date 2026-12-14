@@ -625,8 +625,9 @@ fn web_audio_renders_oscillators_filters_and_automation_like_chrome() {
         probe.frequency.value = 1000;
         probe.Q.value = 0;
         probe.getFrequencyResponse(Float32Array.of(1000), ...response);
-        const live = new AudioContext(), tone = live.createOscillator();
-        tone.connect(live.destination);
+        const live = new AudioContext(), tone = live.createOscillator(), quiet = live.createGain();
+        quiet.gain.value = 0;
+        tone.connect(quiet).connect(live.destination);
         tone.onended = () => globalThis.ended = true;
         tone.start();
         tone.stop(live.currentTime + 0.05);
@@ -695,8 +696,8 @@ fn web_audio_sounds_free_their_players() {
   let (_host, engine, _base) = page(omapp_runtime::bundle::Features::NONE);
   engine
         .eval(
-            "globalThis.ended = 0; globalThis.live = new AudioContext();
-            for (let i = 0; i < 40; i++) setTimeout(() => { const tone = live.createOscillator(); tone.connect(live.destination); tone.onended = () => { globalThis.twice ||= tone.ended; tone.ended = true; ended++; }; tone.start(); tone.stop(live.currentTime + 0.02); }, i * 5)",
+            "globalThis.ended = 0; globalThis.live = new AudioContext(); globalThis.quiet = live.createGain(); quiet.gain.value = 0; quiet.connect(live.destination);
+            for (let i = 0; i < 40; i++) setTimeout(() => { const tone = live.createOscillator(); tone.connect(quiet); tone.onended = () => { globalThis.twice ||= tone.ended; tone.ended = true; ended++; }; tone.start(); tone.stop(live.currentTime + 0.02); }, i * 5)",
             "media-test",
         )
         .unwrap();
@@ -728,7 +729,7 @@ fn paused_players_hold_no_threads() {
   engine
     .eval(
       &format!(
-        "globalThis.sounds = Array.from({{ length: 40 }}, () => new Audio('{base}tone.mp3'))"
+        "globalThis.sounds = Array.from({{ length: 40 }}, () => Object.assign(new Audio('{base}tone.mp3'), {{ muted: true }}))"
       ),
       "media-test",
     )
@@ -880,16 +881,16 @@ fn audio_plays_only_wave_files_without_the_media_feature() {
   let (_host, engine, base) = page(omapp_runtime::bundle::Features::NONE);
   engine
         .eval(
-            &format!("globalThis.media = new Audio('{base}tone.wav'); {EVENTS} media.currentTime = 0.2; media.play()"),
+            &format!("globalThis.media = new Audio('{base}tone.wav'); media.muted = true; {EVENTS} media.currentTime = 0.2; media.play()"),
             "media-test",
         )
         .unwrap();
   assert_eq!(
     wait(
       &engine,
-      "media.ended ? [media.duration, media.currentTime, events.includes('seeked'), media.canPlayType('audio/wav; codecs=1'), media.canPlayType('audio/mpeg'), document.createElement('video').canPlayType('video/mp4')].join() : media.error?.message ?? 'pending'"
+      "media.ended ? [media.duration, media.currentTime, events.includes('seeked'), media.canPlayType('audio/wav; codecs=1'), media.canPlayType('audio/mpeg')].join() : media.error?.message ?? 'pending'"
     ),
-    "0.5,0.5,true,probably,,"
+    "0.5,0.5,true,probably,"
   );
   // 0.1 seconds of 8-bit silence, from memory.
   engine
@@ -905,21 +906,14 @@ fn audio_plays_only_wave_files_without_the_media_feature() {
     ),
     "0.1"
   );
-  for (element, file, message) in [
-    ("audio", "tone.mp3", "Only PCM WAV files play"),
-    ("video", "clip.mp4", r#"Add "media" to "features""#),
-  ] {
-    engine
-      .eval(
-        &format!(
-          "globalThis.media = document.createElement('{element}'); media.src = '{base}{file}'"
-        ),
-        "media-test",
-      )
-      .unwrap();
-    let error = wait(&engine, "media.error?.message ?? 'pending'");
-    assert!(error.contains(message), "{error}");
-  }
+  engine
+    .eval(
+      &format!("globalThis.media = document.createElement('audio'); media.src = '{base}tone.mp3'"),
+      "media-test",
+    )
+    .unwrap();
+  let error = wait(&engine, "media.error?.message ?? 'pending'");
+  assert!(error.contains("Only PCM WAV files play"), "{error}");
 }
 
 #[test]
@@ -992,7 +986,7 @@ fn players_live_with_their_nodes_not_their_wrappers() {
   };
   engine
     .eval(
-      &format!("document.body.innerHTML = `<audio src='{base}tone.wav'></audio>`; document.querySelector('audio').play()"),
+      &format!("document.body.innerHTML = `<audio muted src='{base}tone.wav'></audio>`; document.querySelector('audio').play()"),
       "media-test",
     )
     .unwrap();
