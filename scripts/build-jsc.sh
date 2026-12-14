@@ -375,8 +375,9 @@ if ((aot)); then
     cp -p "$output/build-aot/lib/libJavaScriptCore.so" "$output/.$name"
     strip --strip-unneeded "$output/.$name"
     mv -f "$output/.$name" "$output/$name"
+    compiler_symbols=$(nm -D --defined-only "$output/libJavaScriptCoreAOTCompiler.so" | awk '{ print $NF }')
     for symbol in JSCompileAOT JSGetAOTCompilerRevision; do
-      nm -D --defined-only "$output/libJavaScriptCoreAOTCompiler.so" | awk '{ print $NF }' | grep -qx "$symbol" || {
+      grep -qx "$symbol" <<<"$compiler_symbols" || {
         printf '%s\n' "libJavaScriptCoreAOTCompiler.so does not export $symbol" >&2
         exit 1
       }
