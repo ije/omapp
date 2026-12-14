@@ -1,7 +1,7 @@
 {
   "name": "@omapp/win32-arm64",
   "version": "0.0.0",
-  "description": "The Windows arm64 binaries of omapp",
+  "description": "The Windows arm64 binaries of omapp.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

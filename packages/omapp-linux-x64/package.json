@@ -1,7 +1,7 @@
 {
   "name": "@omapp/linux-x64",
   "version": "0.0.0",
-  "description": "The Linux x64 binaries of omapp",
+  "description": "The Linux x64 binaries of omapp.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

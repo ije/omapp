@@ -1,7 +1,7 @@
 {
   "name": "@omapp/darwin-arm64",
   "version": "0.0.0",
-  "description": "The macOS arm64 binaries of omapp",
+  "description": "The macOS arm64 binaries of omapp.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
