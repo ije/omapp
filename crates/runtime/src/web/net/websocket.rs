@@ -38,7 +38,7 @@ impl Drop for Socket {
   }
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 type Stream = WebSocketStream<Box<dyn Io>>;
 
@@ -191,15 +191,15 @@ impl State {
     }
   }
 
-  pub(crate) fn accept(
+  pub(crate) fn accept<T: Io + 'static>(
     &mut self,
-    upgrade: hyper::upgrade::OnUpgrade,
+    stream: impl Future<Output = Result<T>> + Send + 'static,
     protocol: String,
   ) -> Result<u64> {
     ensure!(self.sockets.len() < 1024, "Too many WebSockets");
     self.start(
       async move {
-        let transport: Box<dyn Io> = Box::new(hyper_util::rt::TokioIo::new(upgrade.await?));
+        let transport: Box<dyn Io> = Box::new(stream.await?);
         let socket = WebSocketStream::from_raw_socket(
           transport,
           tokio_tungstenite::tungstenite::protocol::Role::Server,
@@ -209,6 +209,35 @@ impl State {
         Ok((socket, protocol))
       },
       None,
+    )
+  }
+
+  /// Answers the upgrade request that came on `stream` and makes it a WebSocket.
+  pub(crate) fn upgrade<T: Io + 'static>(
+    &mut self,
+    stream: impl Future<Output = Result<T>> + Send + 'static,
+    key: &str,
+    protocol: &str,
+  ) -> Result<u64> {
+    ensure!(
+      base64::Engine::decode(&base64::engine::general_purpose::STANDARD, key)?.len() == 16,
+      "Invalid WebSocket key"
+    );
+    let mut head = format!(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n",
+      tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes())
+    );
+    if !protocol.is_empty() {
+      head += &format!("Sec-WebSocket-Protocol: {protocol}\r\n");
+    }
+    head += "\r\n";
+    self.accept(
+      async move {
+        let mut stream = stream.await?;
+        tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes()).await?;
+        Ok(stream)
+      },
+      protocol.to_owned(),
     )
   }
 
