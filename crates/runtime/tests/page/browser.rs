@@ -107,12 +107,15 @@ fn iframe_delivers_load_after_native_layout() {
   let output = tempfile::tempdir().unwrap();
   let main = r#"
     const { app, BrowserWindow, ipcMain } = __omapp;
-    app.whenReady().then(() => {
+    app.setActivationPolicy?.('prohibited');
+    app.whenReady().then(async () => {
       ipcMain.once('loaded', (_, width, height) => {
         console.log('IFRAME_NATIVE_LOAD', width, height);
         app.quit();
       });
-      new BrowserWindow({ width: 800, height: 600 }).loadFile('omapp:///index.html');
+      const win = new BrowserWindow({ width: 800, height: 600, show: false, focusable: false });
+      await win.loadFile('omapp:///index.html');
+      await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
     });
   "#;
   let page = r#"<body>
@@ -170,7 +173,20 @@ fn page_error_survives_and_native_window_runs_finalizers() {
     time::{Duration, Instant},
   };
   let output = tempfile::tempdir().unwrap();
-  let main = "__omapp.app.whenReady().then(()=>{const w=new __omapp.BrowserWindow();__omapp.ipcMain.on('probe',(_,native)=>{if(w.isDestroyed()||native<1000)throw Error('GUI cleanup failed');console.log('GUI_PROBE',native);__omapp.app.quit()});w.loadFile('omapp:///index.html');setTimeout(()=>__omapp.app.quit(),5000)})";
+  let main = r#"
+    const { app, BrowserWindow, ipcMain } = __omapp;
+    app.setActivationPolicy?.('prohibited');
+    app.whenReady().then(() => {
+      const win = new BrowserWindow({ show: false, focusable: false });
+      ipcMain.on('probe', (_, native) => {
+        if (win.isDestroyed() || native < 1000) throw Error('GUI cleanup failed');
+        console.log('GUI_PROBE', native);
+        app.quit();
+      });
+      win.loadFile('omapp:///index.html');
+      setTimeout(() => app.quit(), 5000);
+    });
+  "#;
   let page = r#"<script type='preload'>__omapp.contextBridge.exposeInMainWorld('probe',{done:a=>__omapp.ipcRenderer.send('probe',a)})</script><script>throw Error('page failure')</script><script>let native=0,turns=0;const registry=new FinalizationRegistry(()=>native++);const timer=setInterval(()=>{for(let i=0;i<10000;i++){const object={data:'x'.repeat(100)};registry.register(object,i)}if(++turns===40){clearInterval(timer);setTimeout(()=>probe.done(native),100)}},10)</script>"#;
   let files = bbtree::unsync::BBTreeMap::from_iter([
     (

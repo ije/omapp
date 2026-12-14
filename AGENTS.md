@@ -13,8 +13,13 @@ A tiny, high performance, and low memory usage electron alternative with compati
 
 - Redesign bad architecture/algorithm/api without asking, the project is under development.
 - Use the `omapp-devtools` skill (`skills/omapp-devtools/SKILL.md`) for profile/debugger.
-- When working on renderer(dom,css,tailwind), compare with chrome rendering.
-- Don't use workaround/trick in testings/examples to make falsely the rendering look same as chrome.
+
+## Testing
+
+- Run `node scripts/test.mjs` or `bash scripts/check.sh` by default. The `--headless` option on the test runner skips the render suite.
+- Use `run_hidden` for render tests. Send input to the page and use `draw()` for frames. Keep keyboard focus in the user's app unless the test needs native focus.
+- Prefix tests that need visible windows, native focus, the Dock, or the system clipboard with `interactive_`. Run only the ones you need with `node scripts/test.mjs --interactive <test-name>`. CI runs the full set.
+- Compare DOM, CSS, and Tailwind rendering with Chrome. Never change tests or examples to hide rendering differences.
 
 ## Code Style
 

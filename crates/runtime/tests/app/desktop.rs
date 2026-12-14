@@ -37,7 +37,7 @@ fn window_lock() -> std::sync::MutexGuard<'static, ()> {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn native_desktop_dispatches_application_events() {
+fn interactive_native_desktop_dispatches_application_events() {
   let _windows = window_lock();
   use std::{path::Path, process::Command};
   let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -163,13 +163,8 @@ fn power_save_blocker_and_system_preferences() {
 #[test]
 #[cfg(unix)]
 #[ignore = "requires a window server"]
-fn oversized_windows_open_and_report_their_size() {
+fn interactive_oversized_windows_open_and_report_their_size() {
   let _windows = window_lock();
-  use std::{
-    io::Write,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-  };
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         ipcMain.on('size', (_, width, height) => {
@@ -178,7 +173,7 @@ fn oversized_windows_open_and_report_their_size() {
             console.log('OVERSIZED_OK'); app.quit();
         });
         app.whenReady().then(() => {
-            new BrowserWindow({ width: 6000, height: 5000 }).loadFile('omapp:///index.html');
+            new BrowserWindow({ width: 6000, height: 5000, focusable: false }).loadFile('omapp:///index.html');
             setTimeout(() => process.exit(1), 5000);
         });
     "#;
@@ -190,32 +185,7 @@ fn oversized_windows_open_and_report_their_size() {
             if (navigator.platform.startsWith('Linux')) report(innerWidth, innerHeight);
         </script>
     "#;
-  let bundle = serde_json::json!({"files": [
-        ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
-        ["index.html", page],
-    ], "pages": []});
-  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
-    .arg("--bundle-fd=0")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-  child
-    .stdin
-    .take()
-    .unwrap()
-    .write_all(bundle.to_string().as_bytes())
-    .unwrap();
-  let deadline = Instant::now() + Duration::from_secs(12);
-  while child.try_wait().unwrap().is_none() {
-    if Instant::now() >= deadline {
-      child.kill().unwrap();
-      break;
-    }
-    std::thread::sleep(Duration::from_millis(50));
-  }
-  let output = child.wait_with_output().unwrap();
+  let output = run_window_test(main, page);
   let stdout = String::from_utf8_lossy(&output.stdout);
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(
@@ -229,11 +199,6 @@ fn oversized_windows_open_and_report_their_size() {
 #[ignore = "requires a window server"]
 fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
   let _windows = window_lock();
-  use std::{
-    io::Write,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-  };
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         let win, stage = 0, base;
@@ -251,7 +216,7 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
         });
         app.whenReady().then(() => {
             setTimeout(() => process.exit(3), 8000);
-            win = new BrowserWindow({ width: 400, height: 300, useContentSize: true });
+            win = new BrowserWindow({ width: 400, height: 300, useContentSize: true, show: false, focusable: false });
             win.loadFile('omapp:///index.html');
         });
     "#;
@@ -260,32 +225,7 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
         <script type='preload'>__omapp.contextBridge.exposeInMainWorld('report', (...args) => __omapp.ipcRenderer.send('size', ...args));</script>
         <script>const send = () => report(innerWidth, innerHeight, devicePixelRatio); send(); addEventListener('resize', send);</script>
     "#;
-  let bundle = serde_json::json!({"files": [
-        ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
-        ["index.html", page],
-    ], "pages": []});
-  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
-    .arg("--bundle-fd=0")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-  child
-    .stdin
-    .take()
-    .unwrap()
-    .write_all(bundle.to_string().as_bytes())
-    .unwrap();
-  let deadline = Instant::now() + Duration::from_secs(12);
-  while child.try_wait().unwrap().is_none() {
-    if Instant::now() >= deadline {
-      child.kill().unwrap();
-      break;
-    }
-    std::thread::sleep(Duration::from_millis(50));
-  }
-  let output = child.wait_with_output().unwrap();
+  let output = run_window_test(main, page);
   let stdout = String::from_utf8_lossy(&output.stdout);
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(
@@ -295,21 +235,44 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
 }
 
 fn run_window_test(main: &str, page: &str) -> std::process::Output {
-  run_window_bundle(main, page, "{}")
+  run_window_bundle(main, page, "{}", false)
 }
 
-fn run_window_bundle(main: &str, page: &str, package: &str) -> std::process::Output {
+#[cfg(target_os = "macos")]
+fn run_foreground(main: &str, page: &str) -> std::process::Output {
+  run_window_bundle(main, page, "{}", true)
+}
+
+fn run_window_bundle(
+  main: &str,
+  page: &str,
+  package: &str,
+  foreground: bool,
+) -> std::process::Output {
   use std::{
     io::Write,
     process::{Command, Stdio},
     time::{Duration, Instant},
+  };
+  let main = if foreground {
+    main.to_owned()
+  } else {
+    format!("__omapp.app.setActivationPolicy?.('prohibited');\n{main}")
   };
   let bundle = serde_json::json!({"files": [
         ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
         ["index.html", page],
         ["package.json", package],
     ], "pages": []});
-  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
+  let mut command = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"));
+  let _token = (cfg!(target_os = "macos") && main.contains("OMAPP_DEVTOOLS_MCP_FILE")).then(|| {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    command
+      .arg("--devtools-mcp=0")
+      .env("OMAPP_DEVTOOLS_MCP_FILE", file.path());
+    file
+  });
+  let mut child = command
     .arg("--bundle-fd=0")
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -336,7 +299,7 @@ fn run_window_bundle(main: &str, page: &str, package: &str) -> std::process::Out
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn dock_visibility_survives_launch() {
+fn interactive_dock_visibility_survives_launch() {
   let _windows = window_lock();
   for (setup, visible) in [
     ("", true),
@@ -353,7 +316,7 @@ fn dock_visibility_survives_launch() {
          app.quit();
        }});"
     );
-    let output = run_window_test(&main, "<body></body>");
+    let output = run_foreground(&main, "<body></body>");
     let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
     assert!(
       output.status.success() && text.contains(&format!("DOCK {visible} {visible}")),
@@ -365,7 +328,7 @@ fn dock_visibility_survives_launch() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn native_glass_appearance_preserves_focus() {
+fn interactive_native_glass_appearance_preserves_focus() {
   let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
@@ -395,7 +358,7 @@ fn native_glass_appearance_preserves_focus() {
             console.log('GLASS_FOCUS_OK'); app.quit();
         });
     "#;
-  let output = run_window_test(
+  let output = run_foreground(
     main,
     r#"<body style="margin:0;background:transparent"><div style="-macos-glass:clear;width:236px;height:52px;border-radius:26px">Glass</div></body>"#,
   );
@@ -467,14 +430,14 @@ fn pages_see_the_window_frame_and_levels_apply() {
 
 #[test]
 #[ignore = "requires a window server"]
-fn page_visibility_follows_the_window() {
+fn interactive_page_visibility_follows_the_window() {
   let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
-            const win = new BrowserWindow({ width: 300, height: 200, show: false });
+            const win = new BrowserWindow({ width: 300, height: 200, show: false, focusable: false });
             await win.loadFile('omapp:///index.html');
             const state = () => win.webContents.executeJavaScript('[document.visibilityState, document.hidden, changes.join()].join()');
             const wait = async expected => { for (let i = 0; i < 100 && await state() !== expected; i++) await sleep(20); return state(); };
@@ -649,7 +612,12 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
         });
     "#
   .replace("PORT", &port.to_string());
-  let output = run_window_bundle(&main, "<body></body>", r#"{"features":["localNetwork"]}"#);
+  let output = run_window_bundle(
+    &main,
+    "<body></body>",
+    r#"{"features":["localNetwork"]}"#,
+    false,
+  );
   let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
   assert!(
     output.status.success() && text.contains("WEB_REQUEST_OK"),
@@ -695,7 +663,7 @@ fn send_input_event_reaches_the_page_as_real_input() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
+fn interactive_focus_moves_the_keyboard_to_a_native_text_field_and_back() {
   let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow } = __omapp;
@@ -722,7 +690,7 @@ fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
             console.log('NATIVE_FOCUS_OK'); app.quit();
         });
     "#;
-  let output = run_window_test(
+  let output = run_foreground(
     main,
     "<body style='margin:0'><input style='appearance:system;width:200px;height:24px'><script>globalThis.keys = []; addEventListener('keydown', event => keys.push(event.key));</script></body>",
   );
@@ -736,7 +704,8 @@ fn focus_moves_the_keyboard_to_a_native_text_field_and_back() {
 #[test]
 #[cfg(unix)]
 #[ignore = "requires a window server, which is X11 on Linux"]
-fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
+fn interactive_pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
+  let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, clipboard } = __omapp;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -763,6 +732,15 @@ fn pages_copy_and_paste_html_and_custom_types_through_the_system_clipboard() {
                 await sleep(100);
                 const custom = await win.webContents.executeJavaScript('JSON.stringify(log.slice(2))');
                 if (custom !== '["application/x-app","custom"]') throw Error('Custom paste ' + custom);
+                if (process.platform === 'darwin') {
+                    const [port, token] = __omapp.fs.readFileSync(process.env.OMAPP_DEVTOOLS_MCP_FILE, 'utf8').split(' ');
+                    const tool = async args => {
+                        const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'clipboard', arguments: args } });
+                        const { result } = await fetch(`http://127.0.0.1:${port}/${token}/mcp`, { method: 'POST', body }).then(r => r.json());
+                        return result.content[0].text;
+                    };
+                    if (await tool({ text: 'devtools clip' }) !== 'Written' || await tool({}) !== 'devtools clip') throw Error('Devtools clipboard');
+                }
                 console.log('CLIPBOARD_OK');
             } finally {
                 clipboard.writeText(old);
@@ -934,9 +912,9 @@ fn textarea_content_sizing_follows_text_and_constraints() {
         let finished = false;
         ipcMain.on('done', () => { finished = true; console.log('FIELD_SIZING_OK'); app.quit(); });
         app.whenReady().then(async () => {
-            const win = new BrowserWindow({ width: 600, height: 500 });
+            const win = new BrowserWindow({ width: 600, height: 500, show: false, focusable: false });
             await win.loadFile('omapp:///index.html');
-            while (!finished) await win.webContents.capturePage();
+            while (!finished) await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
         });
     "#;
   let page = r#"
@@ -994,13 +972,13 @@ three</textarea></main>
 
 #[test]
 #[ignore = "requires a window server"]
-fn layout_callbacks_can_request_the_next_frame() {
+fn interactive_layout_callbacks_can_request_the_next_frame() {
   let _windows = window_lock();
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
         ipcMain.on('done', () => { console.log('FRAME_OK'); app.quit(); });
         app.whenReady().then(() => {
-            new BrowserWindow({ width: 280, height: 120 }).loadFile('omapp:///index.html');
+            new BrowserWindow({ width: 280, height: 120, focusable: false }).loadFile('omapp:///index.html');
         });
     "#;
   let page = r#"
@@ -1030,11 +1008,6 @@ fn layout_callbacks_can_request_the_next_frame() {
 #[ignore = "requires a window server"]
 fn native_theme_updates_hidden_renderers_and_cached_styles() {
   let _windows = window_lock();
-  use std::{
-    io::Write,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
-  };
   let main = r#"
         const { app, BrowserWindow, ipcMain, nativeTheme } = __omapp;
         nativeTheme.themeSource = 'dark';
@@ -1073,32 +1046,7 @@ fn native_theme_updates_hidden_renderers_and_cached_styles() {
             report(dark.matches, light.matches, getComputedStyle(document.body).color, changes);
         </script>
     "#;
-  let bundle = serde_json::json!({"files": [
-        ["app.js", format!("$omappDefine({});", serde_json::json!({"id":0,"imports":[],"exports":[],"stars":[],"code":main}))],
-        ["index.html", page],
-    ], "pages": []});
-  let mut child = Command::new(env!("CARGO_BIN_EXE_omapp-runtime"))
-    .arg("--bundle-fd=0")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-  child
-    .stdin
-    .take()
-    .unwrap()
-    .write_all(bundle.to_string().as_bytes())
-    .unwrap();
-  let deadline = Instant::now() + Duration::from_secs(12);
-  while child.try_wait().unwrap().is_none() {
-    if Instant::now() >= deadline {
-      child.kill().unwrap();
-      break;
-    }
-    std::thread::sleep(Duration::from_millis(50));
-  }
-  let output = child.wait_with_output().unwrap();
+  let output = run_window_test(main, page);
   let stdout = String::from_utf8_lossy(&output.stdout);
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(
@@ -1110,7 +1058,7 @@ fn native_theme_updates_hidden_renderers_and_cached_styles() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn native_browser_window_geometry_state_and_close() {
+fn interactive_native_browser_window_geometry_state_and_close() {
   let _windows = window_lock();
   use std::{
     io::Write,
@@ -1208,7 +1156,7 @@ fn native_browser_window_geometry_state_and_close() {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
-fn native_browser_window_extras_and_child_windows() {
+fn interactive_native_browser_window_extras_and_child_windows() {
   let _windows = window_lock();
   use std::{
     io::Write,
@@ -1399,6 +1347,7 @@ fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
   };
   let main = r#"
         const { app, BrowserWindow, ipcMain } = __omapp;
+        app.setActivationPolicy?.('prohibited');
         ipcMain.on('report', (_, ...values) => console.log('REPORT ' + JSON.stringify(values)));
         app.whenReady().then(() => {
             new BrowserWindow({ show: false }).loadFile('omapp:///index.html');

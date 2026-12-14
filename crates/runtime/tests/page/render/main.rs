@@ -29,6 +29,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
         "const {{ app, BrowserWindow }} = __omapp; if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
         const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
+        app.on('browser-window-focus', () => fail('render window took keyboard focus'));
         app.whenReady().then(async () => {{
             const win = new BrowserWindow({{ width: 400, height: 268, useContentSize: true, show: false, focusable: false }});
             // A timeout names a capture that never came, to tell it from a slow machine.
@@ -53,6 +54,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
                 }}
             }};
             {main}
+            if (app.isActive?.() || app.dock?.isVisible() || BrowserWindow.getAllWindows().some(w => w.isVisible())) fail('render app did not stay hidden');
             console.log('RENDER_OK'); app.quit();
         }});",
         port.unwrap_or(0),

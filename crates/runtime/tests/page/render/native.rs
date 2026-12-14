@@ -401,7 +401,7 @@ fn devtools_storage_reads_and_writes_the_areas_of_a_page() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
-fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
+fn devtools_stubs_dialogs_and_dumps_text() {
   run_hidden(
     r#"
         await load('page.html');
@@ -419,9 +419,6 @@ fn devtools_stubs_dialogs_dumps_text_and_uses_the_clipboard() {
         if (dialog.showOpenDialog === undefined || dialog[Symbol.for('omapp.devtools.dialog')]) fail('off');
         const [, text] = await tool('text', { window: win.id });
         if (!/^\[8,\d+\] Hello world\n\[50,100\] Below$/.test(text)) fail('text: ' + text);
-        await tool('clipboard', { text: 'devtools clip' });
-        const [, clip] = await tool('clipboard', {});
-        if (clip !== 'devtools clip') fail('clipboard: ' + clip);
         "#,
     &[(
       "page.html",

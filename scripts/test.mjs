@@ -39,11 +39,12 @@ const run = async (name, cwd, file, args) => {
 const cpus = availableParallelism()
 const jobs = Math.min(4, Math.ceil(cpus / 2))
 const threads = process.env.RUST_TEST_THREADS ?? Math.ceil(cpus / jobs)
-const flags = process.argv.slice(2)
-const headless = flags[0] === '--headless'
-if (headless) flags.shift()
+const args = process.argv.slice(2)
+const headless = args.includes('--headless')
+const flags = args.filter(arg => arg !== '--headless' && arg !== '--interactive')
+if (!args.includes('--interactive')) flags.push('--skip', 'interactive_')
 
-// Start the longest suites first. Window tests share focus and the clipboard.
+// Start the longest suites first. Only interactive tests may show windows or use the clipboard.
 const first = ['omapp_runtime', 'runtime', 'omapp_renderer']
 suites.sort((a, b) => first.includes(b.target.name) - first.includes(a.target.name))
 const windows = []

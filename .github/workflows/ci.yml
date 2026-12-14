@@ -34,7 +34,7 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
-      - run: node scripts/test.mjs
+      - run: node scripts/test.mjs --interactive
         env:
           OMAPP_TEST_TIME_SCALE: 3
       - if: ${{ !cancelled() }}

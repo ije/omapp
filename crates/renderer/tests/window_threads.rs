@@ -130,8 +130,9 @@ fn main() {
   let samples = Arc::<Mutex<Samples>>::default();
   let running = Arc::new(AtomicBool::new(true));
   let capture = Arc::new(AtomicBool::new(true));
+  #[cfg(target_os = "macos")]
+  renderer::native::activation_policy(Some("accessory")).unwrap();
   renderer::run(move || {
-    renderer::activate(true);
     let (ready, pages) = mpsc::channel();
     let (start, starts) = mpsc::channel();
     for index in 0..2 {
@@ -155,10 +156,13 @@ fn main() {
             size(px(190.), px(140.)),
           ),
           title: format!("Window thread test {index}"),
+          show: false,
           ..WindowOptions::default()
         };
         app
-          .open_window(options, move |_, _| {
+          .open_window(options, move |window, _| {
+            window.change_window(renderer::WindowChange::Focusable(false));
+            window.change_window(renderer::WindowChange::Show(false));
             Box::new(Page {
               animated: index == 1,
               running,

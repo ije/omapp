@@ -150,7 +150,7 @@ jobs:
         with:
           cache-on-failure: true
       - uses: ./.github/actions/native
-      - run: node scripts/test.mjs --headless
+      - run: node scripts/test.mjs --headless --interactive
       - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() }}

@@ -221,8 +221,11 @@ impl Platform {
 
   pub fn activate(ignoring_other_apps: bool) {
     native_post(Box::new(move || {
-      #[allow(deprecated)]
-      NSApp(MainThreadMarker::new().unwrap()).activateIgnoringOtherApps(ignoring_other_apps);
+      let app = NSApp(MainThreadMarker::new().unwrap());
+      if app.activationPolicy() != NSApplicationActivationPolicy::Prohibited {
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(ignoring_other_apps);
+      }
     }));
   }
 

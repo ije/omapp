@@ -427,11 +427,11 @@ The devtools panel, the server, and the FPS HUD are in the devtools library, whi
 
 ### Running tests
 
-Run `node scripts/test.mjs` for the workspace tests, including the macOS render and desktop tests or the Windows browser tests. Use `--headless` to run just the tests that `cargo test --workspace` runs. [The runner](../scripts/test.mjs) builds the test binaries once, runs independent suites in parallel and runs window suites separately. Cargo runs the documentation tests.
+Run `node scripts/test.mjs` for the workspace tests. The macOS render and desktop tests and the Windows browser tests use hidden windows by default. Use `--headless` to skip the extra window suites. [The runner](../scripts/test.mjs) builds the test binaries once, runs independent suites in parallel and runs window suites separately. Cargo runs the documentation tests.
 
-The macOS desktop tests need keyboard focus. Use `node scripts/test.mjs --skip clipboard` to leave the system clipboard alone.
+Use `node scripts/test.mjs --interactive` to include tests that show windows, take keyboard focus, use the Dock or change the system clipboard. CI includes these tests. Give such tests the prefix `interactive_`. A page can take input in a hidden window without taking keyboard focus from another app.
 
-`bash scripts/check.sh` also runs formatting, Clippy and the extra system web view and X11 checks on the platforms that need them.
+`bash scripts/check.sh` also runs formatting and Clippy. On Linux it runs the window and web view tests under Xvfb when available. Use `bash scripts/check.sh --interactive` to allow the current X11 display or include the Windows system web view test.
 
 Most runtime integration tests share [one binary](../crates/runtime/tests/runtime.rs). Filter by module or test name, for example `cargo test -p omapp-runtime --test runtime page::dom::`. To run one group of render tests, use `cargo test -p omapp-runtime --test render -- --ignored layout::`.
 

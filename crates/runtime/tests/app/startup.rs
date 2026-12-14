@@ -165,11 +165,12 @@ fn process_exit_argv_and_non_utf8_environment() {
 
 #[test]
 #[cfg_attr(unix, ignore = "requires a window server")]
-fn a_busy_window_keeps_timers_captures_and_the_exit_code() {
+fn interactive_a_busy_window_keeps_timers_captures_and_the_exit_code() {
   let code = r#"
         const {app, BrowserWindow} = globalThis.__omapp;
+        app.setActivationPolicy?.('prohibited');
         app.whenReady().then(async () => {
-            const win = new BrowserWindow({width: 900, height: 640});
+            const win = new BrowserWindow({width: 900, height: 640, focusable: false, skipTaskbar: true});
             await win.loadFile('omapp:///page.html');
             const start = performance.now();
             await new Promise(resolve => setTimeout(resolve, 1000));
