@@ -277,7 +277,7 @@ fn devtools_profile_writes_call_trees() {
         await load('page.html');
         const tool = (name, body) => fetch(MCP + '/' + name, {{ method: 'POST', body: JSON.stringify(body) }}).then(response => response.text());
         await tool('profile', {{ action: 'start' }});
-        await run('(function spin() {{ const end = Date.now() + 200; while (Date.now() < end); }})()');
+        await run('(function spin() {{ const end = Date.now() + 600; while (Date.now() < end); }})()');
         const report = await tool('profile', {{ action: 'stop', cpuprofile: {folder:?} }});
         if (!report.includes('Wrote the call tree of ')) fail('profile: ' + report);
         "#
@@ -304,16 +304,16 @@ fn devtools_profile_writes_call_trees() {
     page["samples"].as_array().unwrap(),
   );
   assert_eq!(samples.len(), page["timeDeltas"].as_array().unwrap().len());
-  // A CI runner takes about one sample in 8 ms.
+  // A busy Mac can take more than 30 ms per sample.
   assert!(samples.len() > 10, "{}", samples.len());
-  // Microseconds: the page spun for 200 ms.
+  // The time between the first and last samples is in microseconds.
   let time: i64 = page["timeDeltas"]
     .as_array()
     .unwrap()
     .iter()
     .map(|delta| delta.as_i64().unwrap())
     .sum();
-  assert!((150_000..1_000_000).contains(&time), "{time}");
+  assert!((500_000..1_000_000).contains(&time), "{time}");
   assert!(
     samples
       .iter()
