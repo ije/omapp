@@ -336,6 +336,35 @@ fn run_window_bundle(main: &str, page: &str, package: &str) -> std::process::Out
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "requires the macOS window server"]
+fn dock_visibility_survives_launch() {
+  let _windows = window_lock();
+  for (setup, visible) in [
+    ("", true),
+    ("app.dock.hide()", false),
+    ("app.setActivationPolicy('prohibited')", false),
+  ] {
+    let main = format!(
+      "const {{ app, BrowserWindow }} = __omapp;
+       {setup};
+       const before = app.dock.isVisible();
+       app.whenReady().then(() => {{
+         new BrowserWindow({{ show: false, focusable: false }});
+         console.log('DOCK', before, app.dock.isVisible());
+         app.quit();
+       }});"
+    );
+    let output = run_window_test(&main, "<body></body>");
+    let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(
+      output.status.success() && text.contains(&format!("DOCK {visible} {visible}")),
+      "{setup}: {text}"
+    );
+  }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
 fn native_glass_appearance_preserves_focus() {
   let _windows = window_lock();
   let main = r#"
@@ -345,8 +374,7 @@ fn native_glass_appearance_preserves_focus() {
             setTimeout(() => process.exit(3), 8000);
             const owner = new BrowserWindow({ width: 300, height: 200 });
             await owner.loadFile('omapp:///index.html');
-            await sleep(100);
-            if (!owner.isFocused()) throw Error('Owner did not get focus');
+            if (!owner.isFocused()) await new Promise(resolve => owner.once('focus', resolve));
             for (const visualEffectState of ['followWindow', 'active', 'inactive']) {
                 const float = new BrowserWindow({ width: 260, height: 76, frame: false, transparent: true, focusable: false, show: false, visualEffectState });
                 let focused = false;

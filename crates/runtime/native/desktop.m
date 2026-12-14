@@ -990,11 +990,7 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     }
     else if ([op isEqualToString:@"app.cancelAttention"]) [NSApp cancelUserAttentionRequest:[args integerValue]];
     else if ([op isEqualToString:@"app.downloadFinished"]) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"com.apple.DownloadFileFinished" object:[args stringByResolvingSymlinksInPath]];
-    else if ([op isEqualToString:@"app.activationPolicy"]) {
-        NSArray *policies = @[@"regular", @"accessory", @"prohibited"];
-        if (args != [NSNull null]) [NSApp setActivationPolicy:[policies indexOfObject:args]];
-        result = policies[MIN(2, NSApp.activationPolicy)];
-    } else if ([op isEqualToString:@"app.icon"]) {
+    else if ([op isEqualToString:@"app.icon"]) {
         NSImage *image = OmappIcon(args, CGFLOAT_MAX);
         if ([args length] && !image) return strdup("{\"error\":\"Cannot load the icon image\"}");
         NSApp.applicationIconImage = image;

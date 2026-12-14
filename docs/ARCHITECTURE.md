@@ -425,6 +425,16 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 
 The devtools panel, the server, and the FPS HUD are in the devtools library, which the runtime loads on first use. Production packages omit the library and reject developer tools.
 
+### Running tests
+
+Run `node scripts/test.mjs` for the workspace tests, including the macOS render and desktop tests or the Windows browser tests. Use `--headless` to run just the tests that `cargo test --workspace` runs. [The runner](../scripts/test.mjs) builds the test binaries once, runs independent suites in parallel and runs window suites separately. Cargo runs the documentation tests.
+
+The macOS desktop tests need keyboard focus. Use `node scripts/test.mjs --skip clipboard` to leave the system clipboard alone.
+
+`bash scripts/check.sh` also runs formatting, Clippy and the extra system web view and X11 checks on the platforms that need them.
+
+Most runtime integration tests share [one binary](../crates/runtime/tests/runtime.rs). Filter by module or test name, for example `cargo test -p omapp-runtime --test runtime page::dom::`. To run one group of render tests, use `cargo test -p omapp-runtime --test render -- --ignored layout::`.
+
 ### Compatibility checks
 
 These tools compare omapp with the real Electron, Node.js and Chrome and find the next gaps. Each one has a checked-in list of known gaps. It fails on a new gap and on a listed gap that is fixed, so update the list in the same commit as the fix.

@@ -1789,8 +1789,10 @@ fn node_fs_watch_changes_apply_once_per_task_and_nested_watches_keep_working() {
         assert.ok(add<1000&&close<1000,`2000 watches: add ${{add}} ms, close ${{close}} ms`);
         const seen={{deep:[],child:[],plain:[]}},until=async test=>{{for(let i=0;i<300&&!test();i++)await sleep(10);assert.ok(test(),JSON.stringify(seen));}};
         const x=path.join(root,'x'),y=path.join(x,'y');fs.mkdirSync(y,{{recursive:true}});
+        // One rename gives each watcher one event. A create and a write can land in separate batches.
+        const file=path.join(root,'one.txt');fs.writeFileSync(file,'1');
         const deep=fs.watch(x,{{recursive:true}},(_,name)=>seen.deep.push(name)),child=fs.watch(y,(_,name)=>seen.child.push(name));await sleep(300);
-        fs.writeFileSync(path.join(y,'one.txt'),'1');await until(()=>seen.deep.includes(path.join('y','one.txt'))&&seen.child.includes('one.txt'));await sleep(300);
+        fs.renameSync(file,path.join(y,'one.txt'));await until(()=>seen.deep.includes(path.join('y','one.txt'))&&seen.child.includes('one.txt'));await sleep(300);
         if(process.platform==='darwin')assert.deepStrictEqual([seen.deep.filter(name=>name===path.join('y','one.txt')).length,seen.child.filter(name=>name==='one.txt').length],[1,1]);
         child.close();await sleep(300);seen.deep=[];fs.writeFileSync(path.join(y,'two.txt'),'1');await until(()=>seen.deep.includes(path.join('y','two.txt')));
         deep.close();

@@ -13,7 +13,7 @@ mod window;
 
 use crate::platform::lock;
 use crate::{Rect, WindowOptions, platform::Callbacks};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use objc2::{
   DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
   rc::{Retained, autoreleasepool},
@@ -24,7 +24,7 @@ use objc2_app_kit::{
   NSPasteboard, NSScreen,
 };
 use objc2_foundation::{NSArray, NSData, NSString, NSURL, NSUserDefaults};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use super::{native_sync, park_render};
 pub use controls::control_size;
@@ -38,6 +38,33 @@ pub use window::WindowControl;
 
 pub(super) fn on_main() -> bool {
   MainThreadMarker::new().is_some()
+}
+
+// The main script can set the policy before NSApp exists. After launch, AppKit owns it.
+thread_local! {
+  static LAUNCH_POLICY: Cell<Option<NSApplicationActivationPolicy>> =
+    const { Cell::new(Some(NSApplicationActivationPolicy::Regular)) };
+}
+
+pub fn activation_policy(policy: Option<&str>) -> Result<&'static str> {
+  const POLICIES: [&str; 3] = ["regular", "accessory", "prohibited"];
+  let mtm = MainThreadMarker::new().context("Native desktop APIs require the main thread")?;
+  if let Some(name) = policy {
+    let index = POLICIES
+      .iter()
+      .position(|&p| p == name)
+      .context("Invalid activation policy")?;
+    let policy = NSApplicationActivationPolicy(index as isize);
+    if LAUNCH_POLICY.get().is_some() {
+      LAUNCH_POLICY.set(Some(policy));
+    } else {
+      NSApp(mtm).setActivationPolicy(policy);
+    }
+  }
+  let current = LAUNCH_POLICY
+    .get()
+    .unwrap_or_else(|| NSApp(mtm).activationPolicy());
+  Ok(POLICIES[current.0 as usize])
 }
 
 /// Moves a value to another thread whole, or carries it to the one thread that may use it.
@@ -80,7 +107,9 @@ define_class!(
         fn launched(&self, _: &AnyObject) {
             // Only after the run loop started: an unbundled app set up earlier can get a menu bar that takes no clicks.
             crate::trace("launched");
-            NSApp(self.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Regular);
+            if let Some(policy) = LAUNCH_POLICY.take() {
+                NSApp(self.mtm()).setActivationPolicy(policy);
+            }
             screen::measure_screens();
             let launch = self.ivars().take();
             if let Some(launch) = launch {

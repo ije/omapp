@@ -39,10 +39,14 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             // For a test that waits for a slow process, like Chrome.
             const allow = ms => {{ clearTimeout(limit); limit = setTimeout(timeout, ms * {slow}); }};
             const run = code => win.webContents.executeJavaScript(code);
-            const load = async name => {{ await win.loadFile('omapp:///' + name); await win.webContents.capturePage(); }};
+            // A hidden window draws on capture. Encode only one pixel when the test needs a frame.
+            const draw = async (count = 1) => {{
+                while (count-- > 0) await win.webContents.capturePage({{ x: 0, y: 0, width: 1, height: 1 }});
+            }};
+            const load = async name => {{ await win.loadFile('omapp:///' + name); await draw(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
             const appears = async (look, done, what) => {{
-                for (const end = Date.now() + 8000 * {slow}; ; await win.webContents.capturePage()) {{
+                for (const end = Date.now() + 8000 * {slow}; ; await draw()) {{
                     const value = await look();
                     if (done(value)) return value;
                     if (Date.now() > end) fail(what + ' did not draw: ' + value);
@@ -141,7 +145,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
 
 const INPUT: &str = r#"
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await win.webContents.capturePage(); };
+    const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await draw(); };
     const input = async (body, ms = 50) => {
         const sent = await fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
         if (!sent.startsWith('Sent')) fail('input: ' + sent);
@@ -149,7 +153,7 @@ const INPUT: &str = r#"
     };
     const expect = async (step, code, value) => { const got = await run(code); if (got !== value) fail(step + ': ' + got + ' instead of ' + value); };
     // Draws frames until the page code is true, for work that a frame does.
-    const until = async code => { while (!await run(code)) await win.webContents.capturePage(); };
+    const until = async code => { while (!await run(code)) await draw(); };
 "#;
 
 fn built<'a>(text: &'a str, step: &str) -> Vec<&'a str> {
@@ -178,8 +182,7 @@ const STEPS: &str = r#"
     const step = async (name, code) => {
         console.error('STEP ' + name);
         const value = await code();
-        await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        await draw(2);
         console.error('DONE ' + name);
         return value;
     };
@@ -286,7 +289,7 @@ fn picture_rects(name: &str, page: &str) -> (String, std::collections::HashMap<S
             "{RECTS} await load('{name}');
             await run(`Promise.all([...document.querySelectorAll('img')].map(image => image.decode().catch(() => {{}})))`);
             await new Promise(resolve => setTimeout(resolve, 100));
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());"
         ),
         &[(name, &page.replace("PICTURE", PICTURE))],

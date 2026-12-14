@@ -32,7 +32,7 @@ fn scroll_anchors_keep_the_content_in_view() {
   run_hidden(
     r#"
         await load('page.html');
-        const step = async code => { const out = await run(code); await win.webContents.capturePage(); return out; };
+        const step = async code => { const out = await run(code); await draw(); return out; };
         const read = () => run(`[...'abcde'].map(id => document.getElementById(id).scrollTop).join()`);
         await step(`for (const id of 'abcd') document.getElementById(id).scrollTop = 60`);
         const sync = await step(`for (const id of 'abcde') document.getElementById(id + '1').style.height = '30px';
@@ -76,7 +76,7 @@ fn a_layout_that_clamps_the_offset_keeps_the_scroll_anchor_where_it_shows_like_c
   run_hidden(
     r#"
         await load('page.html');
-        const step = async code => { const out = await run(code); for (let i = 0; i < 4; i++) await win.webContents.capturePage(); return out; };
+        const step = async code => { const out = await run(code); await draw(4); return out; };
         await step(`document.getElementById('s').scrollTop = 100; scrollTo(0, 1000)`);
         await step(`document.getElementById('c').style.height = '200px'; document.getElementById('p').style.height = '600px'`);
         const clamped = await run(`[document.getElementById('s').scrollTop, scrollY].join()`);
@@ -140,7 +140,7 @@ fn pages_scroll_sideways_from_their_start() {
     r#"
         await load('wide.html');
         const read = () => run(`[scrollX, document.scrollingElement.scrollWidth - innerWidth, document.body.scrollWidth].join()`);
-        const step = async code => { await run(code); await win.webContents.capturePage(); return read(); };
+        const step = async code => { await run(code); await draw(); return read(); };
         const ltr = [await read(), await step('scrollTo(9999, 0)'), await step('scrollTo(-9999, 0)')].join(' ');
         const m = 1500 - (await run('innerWidth'));
         if (ltr !== `0,${m},1500 ${m},${m},1500 0,${m},1500`) fail('ltr: ' + ltr);
@@ -170,7 +170,7 @@ fn blocks_far_from_the_view_move_with_a_sideways_scroll() {
         for (const [key, value] of [['scrollLeft', 100], ['scrollLeft', 30], ['scrollTop', 300]]) {
             await run(`document.getElementById('b')['${key}'] = ${value}`);
             got.push(await read());
-            await win.webContents.capturePage();
+            await draw();
             got.push(await read());
         }
         const want = '9,9,9,9 -91,-91,-91,-91 -91,-91,-91,-91 -21,-21,-21,-21 -21,-21,-21,-21 -21,-21,-21,-21 -21,-21,-21,-21';
@@ -204,14 +204,14 @@ fn right_to_left_and_reversed_boxes_scroll_from_their_end() {
             const got = [await read(id)];
             for (const value of [-9999, -50, 9999]) {
                 await set(id, key, value);
-                await win.webContents.capturePage();
+                await draw();
                 got.push(await read(id));
             }
             if (got.join(' ') !== want.join(' ')) fail(id + ': ' + got.join(' '));
         }
         const text = (await read('t')).split(',').map(Number);
         await set('t', 'scrollLeft', -9999);
-        await win.webContents.capturePage();
+        await draw();
         const end = (await read('t')).split(',').map(Number);
         // Chrome floors the overflow on the start side, and rounds the scroll width.
         const short = end[1] + text[0] - 200;
@@ -258,26 +258,26 @@ fn positioned_boxes_follow_their_containing_block_and_scroller() {
         await expect('clipped by its block', hit(160, 130), 'html');
         await expect('fixed in a transform', "s.style.transform = 'translateX(0px)';" + hit(250, 220), 'html');
         await run("s.style.transform = ''; document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = `<i style='position:absolute;left:250px;top:0;width:20px;height:20px'></i>`");
-        await win.webContents.capturePage();
+        await draw();
         await expect('shadow host', hit(260, 10), 'host');
         await expect('shadow hits', "const root = document.getElementById('host').shadowRoot; [root.elementFromPoint(260, 10).localName, document.elementsFromPoint(260, 10).filter(e => e.id === 'host').length, root.elementsFromPoint(260, 10)[0].localName].join()", 'i,1,i');
         await load('nested-escape.html');
         await expect('fixed in absolute', hit(305, 5), 'f');
         await load('outer-block.html');
         await expect('outer scroll', "A.scrollTop = 30;" + rect('abs'), '152,2,50');
-        await win.webContents.capturePage();
+        await draw();
         await expect('outer scroll hit', hit(170, 25), 'abs');
         await expect('inner scroll', "B.scrollTop = 20;" + rect('abs'), '152,2,50');
-        await win.webContents.capturePage();
+        await draw();
         await expect('inner scroll hit', hit(170, 25), 'abs');
         await load('chain.html');
         const chain = "['x3', 'x4', 'x6', 'st6'].map(id => (r => [r.x, r.y].map(Math.round).join())(document.getElementById(id).getBoundingClientRect())).join(' ')";
         await expect('chain', chain, '112,22 266,12 112,166 112,166');
         await run("for (const id of ['A3', 'A4', 'A6']) document.getElementById(id).scrollTop = 30");
-        await win.webContents.capturePage();
+        await draw();
         await expect('chain outer scroll', chain, '112,-8 266,-18 112,136 112,156');
         await run("for (const id of ['B3', 'B4', 'B6', 'C3']) document.getElementById(id).scrollTop = 15");
-        await win.webContents.capturePage();
+        await draw();
         await expect('chain inner scroll', chain, '112,-8 266,-18 112,136 112,156');
         await expect('sticky hit', hit(120, 160), 'st6');
         const sticky = (await win.webContents.capturePage({ x: 120, y: 160, width: 1, height: 1 })).toBitmap();
@@ -292,7 +292,7 @@ fn positioned_boxes_follow_their_containing_block_and_scroller() {
             ['scroll root', "document.scrollingElement.scrollTop = 200", '-78,0'],
         ]) {
             await run(code);
-            await win.webContents.capturePage();
+            await draw();
             await expect(step, stuck, value);
         }
         "#,
@@ -379,8 +379,8 @@ fn geometry_reads_between_scroll_steps_see_the_new_offset() {
             // A long scroll takes the longest time, 0.7 s, so a loaded machine also draws steps in it.
             s.scrollTo({ top: 1800, behavior: 'smooth' });
             requestAnimationFrame(step)`);
-        while (await run('s.scrollTop') < 1800) await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        while (await run('s.scrollTop') < 1800) await draw();
+        await draw();
         const got = await run('JSON.stringify(steps)');
         const steps = JSON.parse(got);
         if (steps.length < 3) fail('too few steps: ' + got);
@@ -410,7 +410,7 @@ fn drawable_elements_nest_scroll_and_go_to_workers_and_textures() {
     r#"
         await load('page.html');
         const frames = async (done, what) => {
-            for (let n = 0; n < 60; n++) { await win.webContents.capturePage(); if (await run(done)) return; }
+            for (let n = 0; n < 60; n++) { await draw(); if (await run(done)) return; }
             fail(what + ': ' + JSON.stringify(await run('state()')));
         };
         // A drawable element inside another one draws by itself, and the outer one draws without it.
@@ -420,7 +420,7 @@ fn drawable_elements_nest_scroll_and_go_to_workers_and_textures() {
         const paints = (await run('state()')).paints;
         await run('scrollTo(0, 40)');
         await frames('at(20, 20) === "outer" && at(110, 15) === "inner"', 'the pointer after a scroll');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         if ((await run('state()')).paints !== paints) fail('a scroll painted the canvas');
         await run('scrollTo(0, 0)');
         // An OffscreenCanvas of the page places its elements in a microtask and tells the canvas.
@@ -515,8 +515,7 @@ fn boxes_that_stop_scrolling_report_their_content_extent() {
         const heights = () => run("['a','b'].map(id => document.getElementById(id).scrollHeight).join()");
         const first = await heights();
         await run("document.getElementById('a').scrollTop = 0; document.getElementById('b').style.overflow = 'visible'");
-        await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        await draw(2);
         const second = await heights();
         if (first !== '500,500' || second !== '500,500') fail('scroll extents: ' + first + ' then ' + second);
         "#,
@@ -537,8 +536,7 @@ fn nested_scrolls_copy_their_content_when_an_outer_scroll_moves_them() {
         await load('scroll.html');
         for (const code of ["o.scrollTop = 10", "i.scrollTop = 30", "o.scrollBy(0, 10)", "scrollTo(0, 50)", "o.scrollTop = 0", "scrollTo(0, 120)", "i.scrollTop = 0", "p.scrollTop = 20"]) {
             await run("(() => { const [o, i, p] = ['o', 'i', 'p'].map(id => document.getElementById(id)); " + code + " })()");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
         }
         "#,
     &[(
@@ -562,7 +560,7 @@ fn long_lists_keep_their_rows_while_they_scroll() {
       r#"{STEPS}{LIST}
             await load('list.html');
             await run("globalThis.s = document.getElementById('s'); globalThis.o = document.getElementById('o'); 1");
-            await win.webContents.capturePage();
+            await draw();
             await step('idle', () => run("o.textContent = 'y'"));
             await look('idle');
             for (let index = 1; index <= 30; index++) {{
@@ -571,7 +569,7 @@ fn long_lists_keep_their_rows_while_they_scroll() {
             }}
             await step('fast', () => run("s.scrollTop = 30000"));
             await look('fast');
-            await step('still', () => win.webContents.capturePage());
+            await step('still', draw);
             await step('back', () => run("s.scrollTop = 0"));
             await look('back');
             await step('focus', () => run("document.getElementById('r1500').focus({{ preventScroll: true }})"));
@@ -648,12 +646,12 @@ fn scroll_anchors_hold_when_spacers_in_view_build_again() {
                 await resize(800, 300);
                 await load(name);
                 await run("document.getElementById('r250').scrollIntoView()");
-                for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+                await draw(3);
                 const tops = [await top()];
                 for (const width of [500, 800]) {{
                     win.setContentSize(width, 300);
                     await wait(100);
-                    for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+                    await draw(3);
                     tops.push(await top());
                 }}
                 console.log('TOPS ' + name + ' ' + tops.join());
@@ -682,7 +680,7 @@ fn long_pages_keep_their_rows_while_they_scroll() {
       r#"{STEPS}{LIST}
             await load('page.html');
             await run("globalThis.o = document.getElementById('o'); 1");
-            await win.webContents.capturePage();
+            await draw();
             await step('idle', () => run("o.textContent = 'y'"));
             await look('idle');
             for (let index = 1; index <= 12; index++) {{
@@ -691,7 +689,7 @@ fn long_pages_keep_their_rows_while_they_scroll() {
             }}
             await step('fast', () => run("scrollTo(0, 20000)"));
             await look('fast');
-            await step('still', () => win.webContents.capturePage());
+            await step('still', draw);
             "#
     ),
     &[("page.html", &long_list(false))],
@@ -737,7 +735,7 @@ fn inline_pseudos_empty_boxes_grid_offsets_and_scroll_transforms_lay_out_like_ch
   let text = run_hidden(
     &format!(
       "{RECTS} await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             console.log('SCROLL ' + await run(\"document.getElementById('scroll').scrollWidth\"));"
     ),
@@ -794,11 +792,10 @@ fn scroll_boxes_reach_content_below_fixed_height_boxes_like_chrome() {
         const sizes = () => run("(box => [document.documentElement.scrollHeight, scrollY, box.scrollHeight, box.scrollTop].join())(document.getElementById('box'))");
         console.log('START ' + await sizes());
         await run("scrollTo(0, 700); document.getElementById('box').scrollTop = 200");
-        for (let n = 0; n < 6; n++) await win.webContents.capturePage();
+        await draw(6);
         console.log('MOVED ' + await sizes());
         await run("document.getElementById('deep').style.height = '80px'");
-        await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        await draw(2);
         console.log('SHORT ' + await sizes());"#,
     &[(
       "page.html",
@@ -822,9 +819,9 @@ fn far_boxes_keep_the_overflow_of_their_content_in_the_page_range() {
   let text = run_hidden(
     r#"await load('page.html');
         await run("scrollTo(0, 3000)");
-        for (let n = 0; n < 6; n++) await win.webContents.capturePage();
+        await draw(6);
         await run("scrollTo(0, 3000)");
-        await win.webContents.capturePage();
+        await draw();
         console.log('SIZES ' + await run("[document.documentElement.scrollHeight, scrollY].join()"));"#,
     &[(
       "page.html",
@@ -995,10 +992,9 @@ fn kept_boxes_follow_their_containing_blocks_scrollers_and_transforms() {
         ];
         for (const code of steps) {
             await run("(() => { " + code + " })()");
-            await win.webContents.capturePage();
+            await draw();
             await check(code);
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             await check(code + ', later');
             const now = await turned();
             if (now !== start) fail(code + ': the box in the turned box moved: ' + start + ' ' + now);
@@ -1037,9 +1033,9 @@ fn absolute_boxes_in_kept_boxes_stay_with_their_block_outside_the_scroller() {
         for (let top = 10; top <= 120; top += 10) {
             // A change beside the box around it prepaints their parent while that box skips.
             await run(`document.getElementById('q').style.color = 'rgb(${top}, 0, 0)'`);
-            for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+            await draw(3);
             await run(`document.getElementById('s').scrollTop = ${top}`);
-            for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+            await draw(3);
             const now = await read();
             if (now !== start) fail('scrolled to ' + top + ': ' + now);
         }
@@ -1059,7 +1055,7 @@ fn scroll_timelines_follow_the_offset_in_the_same_frame() {
   run_hidden(
     r#"
         await load('page.html');
-        const step = async code => { await run(code); await win.webContents.capturePage(); };
+        const step = async code => { await run(code); await draw(); };
         const read = () => run(`['a', 'b', 'c'].map(id => getComputedStyle(document.getElementById(id)).opacity).join()`);
         await step(`document.getElementById('s').scrollTop = 100; document.getElementById('v').scrollTop = 300`);
         const half = await read();
@@ -1093,7 +1089,7 @@ fn keyframes_in_timeline_ranges_follow_the_view_timeline_like_chrome() {
         await load('page.html');
         const read = async top => {
           await run(`document.getElementById('s').scrollTop = ${top}`);
-          await win.webContents.capturePage();
+          await draw();
           return run(`['t', 'u', 'x', 'w'].map(id => (+getComputedStyle(document.getElementById(id)).opacity).toFixed(3)).join()`);
         };
         // The values of Chrome 156.
@@ -1132,7 +1128,7 @@ fn scripts_read_and_animate_keyframes_in_timeline_ranges_like_chrome() {
         const out = [];
         for (const top of [150, 250, 300, 450]) {
           await run(`document.getElementById('s').scrollTop = ${top}`);
-          await win.webContents.capturePage();
+          await draw();
           out.push(await run(`getComputedStyle(document.getElementById('u')).opacity`));
         }
         const got = [out.join(), await run(`[document.getElementById('t').getAnimations()[0].effect.getKeyframes().map(show).join(' | '), a.effect.getKeyframes().map(show).join(' | ')].join(' ; ')`)].join(' ; ');
@@ -1163,7 +1159,7 @@ fn vertical_scroll_boxes_scroll_on_their_block_axis_like_chrome() {
         if (rl !== '160,100,-30,0,-60,0') fail('vertical-rl scrolls to its left with negative offsets: ' + rl);
         if (lr !== '160,100,0,30,0,60') fail('vertical-lr scrolls to its right: ' + lr);
         await run(`document.getElementById('rl').scrollLeft = -40`);
-        await win.webContents.capturePage();
+        await draw();
         const last = await run(`Math.round(document.getElementById('end').getBoundingClientRect().left)`);
         if (last !== -20) fail('the last line moves with the offset: ' + last);
         "#,
@@ -1304,7 +1300,7 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
         const held = await take();
-        await frames(200);
+        await until('log.length');
         const ended = await take();
         if (held.includes('end') || !/^end\d+$/.test(ended)) fail('a gesture without momentum ends after a wait for it: ' + held + ' then ' + ended);
         await run('s.scrollTop = 0');
@@ -1347,9 +1343,9 @@ fn a_scroll_and_a_new_width_of_the_page_in_one_task_move_no_scroll_anchor() {
             await resize(800, 300);
             await load('rows.html');
             await run("scrollTo(0, document.getElementById('r250').offsetTop)");
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             await run("{{scrollTo(0, document.getElementById('r250').offsetTop); document.documentElement.style.width = '400px'; requestAnimationFrame(() => {{ globalThis.read = scrollY + ' ' + document.getElementById('r250').getBoundingClientRect().top; }})}}");
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             console.log('READ ' + await run('globalThis.read'));
             "#
     ),
@@ -1392,7 +1388,7 @@ fn a_scroll_and_a_change_above_in_one_task_keep_the_scroll_anchor_where_spacers_
                 const ys = [];
                 for (const code of codes) {{
                     ys.push(await run(`{{${{code}}; Math.round(scrollY)}}`));
-                    for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+                    await draw(2);
                     ys.push(await run('Math.round(scrollY)'));
                 }}
                 console.log('READ ' + name + ' ' + ys.join());

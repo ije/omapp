@@ -133,9 +133,9 @@ fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
         const frame = async () => JSON.parse(await tool('windows', {})).find(item => item.id === win.id).state.overlay;
         if (await frame()) fail('a frame without overlays');
         await tool('emulate', { window: win.id, overlay: true });
-        await win.webContents.capturePage();
+        await draw();
         await run("document.getElementById('b').innerHTML = '<i>x</i>'; 1");
-        await win.webContents.capturePage();
+        await draw();
         const { damage, built } = await frame();
         // Only the new text draws again, inside the box at 20, 40 to 80, 120 device pixels.
         const near = ([x, y, w, h]) => x < 80 && y < 120 && x + w > 20 && y + h > 40 && w < 80 && h < 100;
@@ -512,11 +512,11 @@ fn iframes_keep_their_document_under_display_none_like_chrome() {
         await load('page.html');
         const wait = async test => { for (let n = 0; n < 100 && !test(); n++) await new Promise(resolve => setTimeout(resolve, 30)); };
         await run(`document.getElementById('tab').innerHTML = '<iframe src="http://127.0.0.1:${server.address().port}/frame"></iframe>'; 1`);
-        await win.webContents.capturePage();
+        await draw();
         await wait(() => loads === 1);
         for (const display of ['none', 'block', 'none', 'block']) {
           await run(`document.getElementById('tab').style.display = '${display}'; 1`);
-          await win.webContents.capturePage();
+          await draw();
         }
         await new Promise(resolve => setTimeout(resolve, 500));
         if (loads !== 1) fail('loads after a tab switch: ' + loads);
@@ -689,7 +689,7 @@ fn native_content_keeps_the_boxes_around_it() {
       r#"{STEPS}
             await load('native.html');
             await run("f.focus(); c.getContext('2d').fillRect(0, 0, 40, 20)");
-            await win.webContents.capturePage();
+            await draw();
             await step('canvas', () => run("c.getContext('2d').fillStyle = 'rgb(0, 255, 0)'; c.getContext('2d').fillRect(0, 0, 40, 20)"));
             console.log('CANVAS ' + await inside('c'));
             const plain = await inside('f');
@@ -702,7 +702,7 @@ fn native_content_keeps_the_boxes_around_it() {
             await step('value', () => run("f.value = 'W'.repeat(40)"));
             console.log('SCROLL ' + await run('f.scrollWidth'));
             await run('f.setSelectionRange(40, 40)');
-            await win.webContents.capturePage();
+            await draw();
             await step('typing', async () => {{
                 await fetch(MCP + '/input', {{ method: 'POST', body: JSON.stringify({{ window: win.id, action: 'type', text: 'xy' }}) }});
                 for (let tries = 0; tries < 100 && await run('f.value.length') < 42; tries++) await wait(10);
@@ -1054,7 +1054,7 @@ fn terminals_draw_their_grid_and_take_input() {
         // The first frame gave the terminal its size.
         if (await run('events.splice(0).join()') !== 'resize') fail('first size');
         await run("el.style.width = '30ch'; el.style.height = '6lh'");
-        await win.webContents.capturePage();
+        await draw();
         await wait(50);
         const resized = await run('[t.cols, t.rows, events.join()].join()');
         if (resized !== '30,6,resize') fail('resized ' + resized);
@@ -1121,7 +1121,7 @@ fn terminals_draw_their_grid_and_take_input() {
         if ((await colors(0))[2] > cell / 4) fail('deleted image');
         // A reloaded page draws its new sessions with their own theme, not with the drawings of the old ones.
         await run("el.removeAttribute('style')");
-        await win.webContents.capturePage();
+        await draw();
         await load('term.html');
         await run(String.raw`t.output('\x1b[41m    \x1b[0m')`);
         const reloaded = await colors(0);
@@ -1154,7 +1154,7 @@ fn bounds_keep_their_width_after_a_zoom_change() {
         const width = () => run("document.getElementById('t').getBoundingClientRect().width");
         for (const zoom of [1, 1.25, 1]) {
             win.webContents.setZoomFactor(zoom);
-            await win.webContents.capturePage();
+            await draw();
             await run("{ const t = document.getElementById('t'); for (let i = 0; i < 200; i++) { t.style.width = `min(50%, ${300 + i}px)`; t.getBoundingClientRect(); } } void 0");
             const got = await width();
             if (Math.abs(got - 250) > 0.5) fail('width at zoom ' + zoom + ': ' + got);

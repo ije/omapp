@@ -614,7 +614,7 @@ fn removed_signal_listener_keeps_sigpipe_ignored() {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
       .args([
         "--exact",
-        "removed_signal_listener_keeps_sigpipe_ignored",
+        std::thread::current().name().unwrap(),
         "--test-threads=1",
       ])
       .env("OMAPP_SIGPIPE_TEST", "1")

@@ -33,14 +33,14 @@ fn boxes_follow_their_anchors_like_chrome() {
         await step('fits', "a.style.top = '130px'; at(flip)");
         await step('back', "a.style.top = '50px'; flip.style.display = 'none'; at(fn); flip.style.display = ''; at(flip)");
         await step('width', "const wide = [s.scrollWidth, s.scrollHeight].join(); s.scrollTo(20, 30); wide");
-        await win.webContents.capturePage();
+        await draw();
         await step('scrolled', "[at(fn), at(area), [s.scrollWidth, s.scrollHeight]].join()");
         await step('layout', "getComputedStyle(fn).left");
         await run("s.scrollTo(0, 90)");
-        await win.webContents.capturePage();
+        await draw();
         await step('hidden', "const r = fn.getBoundingClientRect(); [document.elementFromPoint(r.x + 1, r.y + 1) === fn, getComputedStyle(fn).opacity].join()");
         await run("s.scrollTo(0, 0)");
-        await win.webContents.capturePage();
+        await draw();
         await step('shown', "const q = fn.getBoundingClientRect(); document.elementFromPoint(q.x + 1, q.y + 1) === fn");
         await step('popover', "open.style.cssText = 'position:absolute;left:100px;top:60px;width:50px;height:24px'; pop.showPopover({ source: open }); at(pop)");
         await step('none', "pop.hidePopover(); pop.showPopover(); at(pop)");
@@ -157,7 +157,7 @@ fn late_boxes_and_new_scrollers_follow_chrome() {
   let text = run_hidden(
     r#"
         await load('late.html');
-        const step = async (name, code) => { await run(code); await win.webContents.capturePage(); console.log('LATE ' + name + ' ' + await run("[at(late), at(box)].join()")); };
+        const step = async (name, code) => { await run(code); await draw(); console.log('LATE ' + name + ' ' + await run("[at(late), at(box)].join()")); };
         await step('hidden', "0");
         await step('shown', "wrap.style.display = 'block'");
         await step('block', "wrap.style.position = 'relative'");

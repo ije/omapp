@@ -71,16 +71,16 @@ fn text_rects_follow_scrolls_and_leave_with_their_boxes() {
     r#"
         await load('page.html');
         const rect = id => run(`(r => (r.selectNodeContents(document.getElementById('${id}').firstChild), [...r.getClientRects()].map(r => Math.round(r.top)).join()))(document.createRange())`);
-        await win.webContents.capturePage();
+        await draw();
         const [a, b] = [await rect('a'), await rect('b')];
         await run('scrollTo(0, 300); 0');
-        await win.webContents.capturePage();
+        await draw();
         const [c, d] = [await rect('a'), await rect('b')];
         if (c !== String(a - 300) || d !== String(b - 300)) fail('after a scroll: ' + [a, b, c, d]);
         const top = () => run("document.getElementById('b').getBoundingClientRect().top");
         const was = d - await top();
         await run("document.getElementById('a').style.display = 'none'; document.getElementById('b').firstChild.data = 'new'; 0");
-        await win.webContents.capturePage();
+        await draw();
         const [e, f] = [await rect('a'), await rect('b')];
         if (e !== '' || f - await top() !== was || f === d) fail('after a change: ' + [e, f, d, was]);
         "#,
@@ -140,9 +140,9 @@ fn truncated_text_draws_after_a_layout_from_the_cache() {
         const ink = async () => (await win.webContents.capturePage({ x: 30, y: 0, width: 100, height: 24 })).toBitmap().filter((value, index) => index % 4 === 0 && value < 128).length;
         const before = await ink();
         await input({ action: 'click', selector: '#one' });
-        await win.webContents.capturePage();
+        await draw();
         await input({ action: 'key', key: 'tab' });
-        await win.webContents.capturePage();
+        await draw();
         const after = await ink();
         // In a release build the label lost its place here: a measure shaped it again and prepaint skipped the box.
         if (!(before > 150 && after >= before)) fail('label ink: ' + before + ' ' + after);
@@ -224,7 +224,7 @@ fn inline_flex_and_grid_boxes_measure_on_their_first_row_baseline() {
       r#"{RECTS}
             await load('grid.html');
             // Inline boxes take their size from the last frame.
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -257,15 +257,15 @@ fn positioned_boxes_that_leave_a_paragraph_give_back_its_height() {
         const before = await height();
         // Like Chrome, a placed out-of-flow child leaves the lines of the paragraph as they are.
         await run("for (const id of ['m', 'n']) { const f = document.createElement('i'); f.className = 'f'; f.style.cssText = 'position:fixed;width:10px;height:10px'; document.getElementById(id).after(f) }");
-        await win.webContents.capturePage();
+        await draw();
         await run("for (const f of document.querySelectorAll('.f')) f.style.left = f.style.top = '0px'");
-        await win.webContents.capturePage();
+        await draw();
         const during = await height();
         const box = await run("JSON.stringify(document.querySelector('.f').getBoundingClientRect())");
         if (box !== JSON.stringify({ x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 })) fail('placed box: ' + box);
         if (during !== before) fail('during: ' + before + ' ' + during);
         await run("const p = document.createElement('div'); p.popover = 'manual'; p.id = 'pop'; p.style.cssText = 'position:fixed;inset:10px auto auto 10px;margin:0;padding:0;border:0'; p.innerHTML = '<div style=\\'height:40px\\'></div>'; document.getElementById('m').after(p); p.showPopover()");
-        await win.webContents.capturePage();
+        await draw();
         const pop = await run("document.getElementById('pop').getBoundingClientRect().height");
         if (pop !== 40 || await height() !== before) fail('popover: ' + pop);
         await run("document.getElementById('pop').remove()");
@@ -273,7 +273,7 @@ fn positioned_boxes_that_leave_a_paragraph_give_back_its_height() {
         const top = await run("(p => { const r = p.getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.y + 5).id })(document.getElementById('z'))");
         if (top !== 'zr') fail('paint order: ' + top);
         await run("for (const f of document.querySelectorAll('.f')) f.remove()");
-        await win.webContents.capturePage();
+        await draw();
         console.log('HEIGHTS ' + before + ' ' + await height());
         "#,
     &[(
@@ -326,7 +326,7 @@ fn normal_line_heights_round_in_device_pixels_like_chrome() {
       &format!(
         r#"{RECTS} {scale}
             await load('normal.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
       ),
@@ -387,7 +387,7 @@ fn inline_atoms_sit_on_baselines_of_device_pixels_like_chrome() {
       &format!(
         r#"{RECTS} {scale}
             await load('atoms.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
       ),
@@ -1111,7 +1111,7 @@ fn font_size_animations_resize_em_boxes_like_chrome() {
   run_hidden(
     r#"
         await load('grow.html');
-        await win.webContents.capturePage();
+        await draw();
         const sizes = JSON.parse(await run(`JSON.stringify(['a', 'b'].map(id => document.getElementById(id).getBoundingClientRect().height))`));
         if (sizes[0] !== 30 || sizes[1] !== 17.5) fail('sizes: ' + sizes);
         "#,
@@ -1147,7 +1147,7 @@ fn running_font_size_animations_resize_em_boxes_in_each_frame() {
         await load('grow.html');
         const seen = new Set(), bad = [];
         for (let i = 0; i < 12; i++) {
-            await win.webContents.capturePage();
+            await draw();
             const [size, height] = JSON.parse(await run(`JSON.stringify([parseFloat(getComputedStyle(document.getElementById('a')).fontSize), document.getElementById('a').getBoundingClientRect().height])`));
             seen.add(size);
             if (Math.abs(height - 2 * size) > 0.01) bad.push(size + ':' + height);
@@ -1380,8 +1380,7 @@ fn lines_beside_a_float_follow_its_new_height_like_chrome() {
             await load('grow.html');
             console.log('RECTS ' + await rects());
             await run(`document.getElementById('f').style.height = '60px'`);
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('GROWN ' + await rects());"#
     ),
     &[(
@@ -1473,7 +1472,7 @@ fn nested_and_anonymous_runs_keep_their_float_source_order_like_chrome() {
       }))`);
       console.log('FIRST ' + await rows());
       await run("document.getElementById('p').firstChild.textContent = 'one '");
-      await win.webContents.capturePage();
+      await draw();
       console.log('EDIT ' + await rows());"#,
     &[(
       "nested.html",
@@ -1507,7 +1506,7 @@ fn shaped_floats_keep_their_source_row_like_chrome() {
       }))`);
       console.log('SHAPES ' + await places());
       await run("document.querySelector('#p b').style.shapeOutside = 'none'");
-      await win.webContents.capturePage();
+      await draw();
       console.log('SQUARE ' + await places());"#,
     &[(
       "shapes.html",
@@ -1653,7 +1652,7 @@ fn inline_boxes_go_back_into_their_lines_without_opacity() {
             await load('back.html');
             for (const value of ['0.5', '']) {{
               await run(`for (const id of ['a', 'c']) document.getElementById(id).style.opacity = '${{value}}'`);
-              await win.webContents.capturePage();
+              await draw();
             }}
             console.log('RECTS ' + await rects());
             "#
@@ -1686,9 +1685,9 @@ fn inline_boxes_split_around_their_blocks_like_chrome() {
             await load('split.html');
             console.log('PARTS ' + await parts());
             await run("document.getElementById('a').style.opacity = '0.5'");
-            await win.webContents.capturePage();
+            await draw();
             await run("document.getElementById('a').style.opacity = ''");
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1746,10 +1745,10 @@ fn inline_pseudo_elements_of_inline_boxes_stay_in_their_lines_like_chrome() {
         const measure = () => run(`[...document.querySelectorAll('.w [id]')].map(el => { const w = el.closest('.w').getBoundingClientRect(), r = el.getBoundingClientRect(); return el.id + ':' + (el.tagName == 'SPAN' ? [...el.getClientRects()] : [r]).map(r => [r.x - w.x, r.y - w.y, r.width].map(Math.round).join(',')).join(' ') }).join(';')`);
         await load('icons.html');
         await new Promise(resolve => setTimeout(resolve, 100));
-        await win.webContents.capturePage();
+        await draw();
         console.log('BEFORE ' + await measure());
         await run(`document.getElementById('m').className = 'i'`);
-        await win.webContents.capturePage();
+        await draw();
         console.log('AFTER ' + await measure());
         "#,
     &[(
@@ -2003,7 +2002,7 @@ fn markers_follow_changed_and_shadow_counter_styles_like_chrome() {
       })()`);
       const before = await gaps();
       await run(`document.getElementById('k').textContent = "@counter-style k{system:cyclic;symbols:'wwww';suffix:''}"`);
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const after = await gaps();
       if (before !== '4,4,11,19,12 4,46,19' || after !== '46,46,11,19,12 4,46,19') fail(before + ' / ' + after);
     "#,
@@ -2025,9 +2024,9 @@ fn font_faces_in_media_blocks_apply_only_while_the_block_matches() {
     r#"
       await load('page.html');
       const width = async () => {
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         await new Promise(resolve => setTimeout(resolve, 100));
-        await win.webContents.capturePage();
+        await draw();
         return run(`['s', 'l'].map(id => Math.round(document.getElementById(id).getBoundingClientRect().width)).join()`);
       };
       const plain = await run(`Math.round(document.getElementById('r').getBoundingClientRect().width)`);

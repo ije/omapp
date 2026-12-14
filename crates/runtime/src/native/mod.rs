@@ -258,14 +258,14 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
     ),
     "app.cancelAttention" => ensure!(arguments.is_u64(), "Expected attention request id"),
     "app.progress" => ensure!(arguments.is_number(), "Expected a progress number"),
-    "app.activationPolicy" => ensure!(
-      arguments.is_null()
-        || matches!(
-          arguments.as_str(),
-          Some("regular" | "accessory" | "prohibited")
-        ),
-      "Invalid activation policy"
-    ),
+    "app.activationPolicy" => {
+      ensure!(
+        arguments.is_null() || arguments.is_string(),
+        "Invalid activation policy"
+      );
+      #[cfg(target_os = "macos")]
+      return Ok(renderer::native::activation_policy(arguments.as_str())?.into());
+    }
     "app.recentDocument" => ensure!(
       arguments.is_null() || arguments.is_string(),
       "Expected a document path"

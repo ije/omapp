@@ -243,7 +243,7 @@ fn script_animations_show_boxes_that_the_cascade_hides() {
     r#"
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
-        const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await win.webContents.capturePage(); };
+        const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await draw(); };
         await load('hidden.html');
         const width = () => run("document.getElementById('h').getBoundingClientRect().width");
         await run("globalThis.shown = document.getElementById('h').animate([{ display: 'block', opacity: 1 }, { display: 'block', opacity: 1 }], 100000)");
@@ -305,7 +305,7 @@ fn columns_and_column_groups_of_tables_span_the_rows_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -418,7 +418,7 @@ fn computed_grid_templates_give_used_tracks_like_chrome() {
         const expected = '264px 32px / 10px|100px 100px 100px / 20px 10px|50px 50px 50px 50px 50px 50px / 10px|[a] 100px [b c] 200px [d] / 10px|300px / 10px 10px|1fr 2fr / none';
         if (first !== expected) fail('tracks: ' + first);
         await run("document.getElementById('a').style.width = '200px'");
-        await win.webContents.capturePage();
+        await draw();
         const second = await read();
         if (!second.startsWith('164px 32px / 10px|')) fail('resized: ' + second);
         "#,
@@ -450,7 +450,7 @@ fn grid_templates_lines_and_spans_go_past_65535_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -612,8 +612,7 @@ fn grid_items_take_percentages_from_their_grid_area() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('PADDING ' + await run("['a', 'd', 'e'].map(id => getComputedStyle(document.getElementById(id)).paddingLeft).join()"));
             console.log('RECTS ' + await rects());
             "#
@@ -698,8 +697,7 @@ fn grids_of_the_renderer_resolve_percentages_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('TRACKS ' + await run("['p', 'q'].map(id => getComputedStyle(document.getElementById(id)).gridTemplateRows).join('|')"));
             console.log('PADDING ' + await run("getComputedStyle(document.getElementById('d')).paddingLeft"));
             console.log('RECTS ' + await rects());
@@ -750,12 +748,12 @@ fn subgrids_size_the_tracks_of_their_parent_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
+            await draw();
             const tracks = "['s', 'p', 'q'].map(id => {{ const s = getComputedStyle(document.getElementById(id)); return id == 'q' ? s.gridTemplateRows : s.gridTemplateColumns; }}).join('|')";
             console.log('TRACKS ' + await run(tracks));
             console.log('RECTS ' + await rects());
             await run("document.getElementById('p').style.width = '500px'; document.getElementById('a').style.width = '60px'");
-            await win.webContents.capturePage();
+            await draw();
             console.log('MOVED ' + await run(tracks));
             console.log('RECTS ' + await rects());
             "#
@@ -819,7 +817,7 @@ fn content_keyword_widths_take_the_content_sizes_of_layout_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('keywords.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -860,7 +858,7 @@ fn content_keyword_widths_beside_floats_take_the_room_only_for_fit_content_like_
     &format!(
       r#"{RECTS}
             await load('floats.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -902,7 +900,7 @@ fn content_keyword_flex_bases_take_the_content_size_over_the_width_like_chrome()
     &format!(
       r#"{RECTS}
             await load('bases.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1006,7 +1004,7 @@ fn content_widths_of_columns_read_the_heights_that_their_items_resolve_against_l
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1046,7 +1044,7 @@ fn content_widths_of_columns_measure_items_whose_columns_come_from_their_height_
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1127,7 +1125,7 @@ fn flex_items_in_content_keyword_widths_take_percent_edges_of_their_row_like_chr
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1169,7 +1167,7 @@ fn boxes_in_flex_items_and_items_of_rows_that_fit_their_content_take_percent_edg
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1215,7 +1213,7 @@ fn content_keyword_widths_keep_their_min_content_contributions_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1257,7 +1255,7 @@ fn content_keyword_widths_keep_columns_ratios_flex_bases_and_percent_padding_lik
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1305,7 +1303,7 @@ fn floats_in_content_keyword_widths_add_only_to_lines_and_formatting_contexts_li
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1359,7 +1357,7 @@ fn replaced_boxes_and_controls_avoid_floats_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1401,7 +1399,7 @@ fn progress_and_meter_are_plain_blocks_beside_floats_and_output_avoids_them_like
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1440,7 +1438,7 @@ fn boxes_beside_floats_take_their_auto_margins_and_alignment_in_the_room_beside_
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1471,7 +1469,7 @@ fn svg_boxes_keep_their_sizes_from_zero_to_past_the_raster_limit_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -1508,7 +1506,7 @@ fn content_keyword_widths_keep_their_flex_controls_and_percentages_like_chrome()
     &format!(
       r#"{RECTS}
             await load('keywords.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             console.log('HEIGHT ' + await run(`getComputedStyle(document.getElementById('g')).height`));
             "#
@@ -1573,7 +1571,7 @@ fn fieldsets_put_their_first_legend_on_the_border_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('fieldset.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('TRACKS ' + await run("['f', 's'].map(id => getComputedStyle(document.getElementById(id)).gridTemplateColumns).join('|')"));
             console.log('RECTS ' + await rects());
             "#
@@ -1624,7 +1622,7 @@ fn fieldsets_hold_their_content_in_a_box_below_the_legend_like_chrome() {
     &format!(
       r#"
             await load('fieldset.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('FIELDSETS ' + await win.webContents.executeJavaScript({probe:?}));
             const [x, y, inner] = JSON.parse(await run("(r => JSON.stringify([r.x, r.y, innerWidth]))(document.getElementById('p').getBoundingClientRect())"));
             const image = await win.webContents.capturePage(), scale = image.getSize().width / inner, bitmap = image.toBitmap();
@@ -1668,8 +1666,7 @@ fn sticky_boxes_in_scrolled_fieldsets_stick_below_the_legend_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('fieldset.html');
             await run("for (const id of ['b', 'c', 'e']) document.getElementById(id).scrollTop = 50");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STICKY ' + await run("['b', 'c', 'd', 'e'].map(id => document.getElementById(id + '1').getBoundingClientRect().y - document.getElementById(id).getBoundingClientRect().y).join()"));
             "#,
     &[(
@@ -1702,12 +1699,10 @@ fn scroll_state_queries_follow_stuck_and_scrollable_states_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('state.html');
             const widths = "['#h i', '#q b', '#q u'].map(s => getComputedStyle(document.querySelector(s)).width).join()";
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             const first = await run(widths);
             await run("document.getElementById('s').scrollTop = 350; document.getElementById('q').scrollTop = 1000");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STATE ' + first + ' ' + await run(widths));
             "#,
     &[(
@@ -1735,12 +1730,10 @@ fn scroll_state_queries_follow_snapped_areas_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('snap.html');
             const widths = "[...document.querySelectorAll('#s>div *, #x>div *')].map(e => e.parentNode.id + e.tagName[0] + getComputedStyle(e).width).join(' ')";
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             const first = await run(widths);
             await run("document.getElementById('s').scrollTop = 100; document.getElementById('x').scrollLeft = 100");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('SNAP ' + first + ' / ' + await run(widths));
             "#,
     &[(
@@ -1786,11 +1779,10 @@ fn sticky_legends_stay_in_their_fieldset_when_the_page_scrolls_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('fieldset.html');
             const place = "['a', 'c'].map(id => document.getElementById(id + 'l').getBoundingClientRect().top - document.getElementById(id).getBoundingClientRect().top).join()";
-            await win.webContents.capturePage();
+            await draw();
             const first = await run(place);
             await run('window.scrollTo(0, 400)');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STICKY ' + first + ' ' + await run(place));
             "#,
     &[(
@@ -1818,8 +1810,7 @@ fn sticky_boxes_stick_inside_the_padding_of_their_scroller_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('sticky.html');
             await run("for (const id of ['a', 'b', 'c', 'd']) document.getElementById(id).scrollTop = 40");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STICKY ' + await run("['a', 'b', 'c', 'd'].map(id => Math.round(document.getElementById(id + '1').getBoundingClientRect().top - document.getElementById(id).getBoundingClientRect().top)).join()"));
             "#,
     &[(
@@ -1848,8 +1839,7 @@ fn sticky_boxes_take_the_percent_padding_of_their_scroller_from_its_containing_b
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('sticky.html');
             await run("document.getElementById('s').scrollTop = 100");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STICKY ' + await run("['a', 'b'].map(id => (document.getElementById(id).getBoundingClientRect().top - document.getElementById('s').getBoundingClientRect().top).toFixed(1)).join()"));
             "#,
     &[(
@@ -1873,8 +1863,7 @@ fn sticky_boxes_in_padded_scrollers_at_fractional_places_stay_where_chrome_puts_
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('sticky.html');
             await run("for (const box of document.querySelectorAll('.sc')) box.scrollTop = 30");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('STICKY ' + await run("(a => a.top.toFixed(3) + ',' + a.left.toFixed(3))(document.getElementById('b').getBoundingClientRect()) + ',' + document.getElementById('c').getBoundingClientRect().left.toFixed(3)"));
             "#,
     &[(
@@ -1898,7 +1887,7 @@ fn focus_and_scroll_into_view_keep_the_scroll_of_a_fieldset_for_its_legend_like_
     r#"
             await load('fieldset.html');
             await run("for (const id of ['a', 'b']) document.getElementById(id).scrollTop = 50");
-            await win.webContents.capturePage();
+            await draw();
             console.log('SCROLL ' + await run("document.getElementById('a1').focus(); document.getElementById('b1').scrollIntoView(); document.getElementById('a').scrollTop + ',' + document.getElementById('b').scrollTop"));
             "#,
     &[(
@@ -1922,7 +1911,7 @@ fn turned_fieldsets_keep_the_band_of_the_legend_in_their_scroll_height_like_chro
   let text = run_hidden(
     r#"
             await load('fieldset.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('SIZES ' + await run("['a', 'b'].map(id => { const el = document.getElementById(id); return el.scrollHeight + ',' + el.clientHeight; }).join(' ')"));
             "#,
     &[(
@@ -1961,8 +1950,7 @@ fn absolute_boxes_in_fieldsets_take_the_box_below_the_legend_like_chrome() {
             await new Promise(resolve => setTimeout(resolve, 100));
             await load('fieldset.html');
             await run("document.getElementById('g').scrollTop = 20");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('BOXES ' + await win.webContents.executeJavaScript({probe:?}));
             "#
     ),
@@ -2006,8 +1994,7 @@ fn subgrids_share_tracks_with_nested_tables_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('TRACKS ' + await run("getComputedStyle(document.getElementById('k')).gridTemplateColumns"));
             console.log('RECTS ' + await rects());
             "#
@@ -2065,7 +2052,7 @@ fn boxes_in_grid_items_take_the_area_for_tables_flex_items_and_far_items_like_ch
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2104,8 +2091,7 @@ fn an_early_forced_layout_leaves_empty_padded_inline_boxes_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('p.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2128,7 +2114,7 @@ fn line_breaks_join_the_text_item_around_them_in_grid_and_flex_boxes_like_chrome
     &format!(
       r#"{RECTS}
             await load('br.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2169,7 +2155,7 @@ fn replaced_boxes_with_percent_widths_give_no_min_content_width_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('pct.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2212,7 +2198,7 @@ fn runs_of_line_breaks_are_one_item_of_grid_and_flex_boxes_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('br.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2244,7 +2230,7 @@ fn stretched_grid_items_in_auto_rows_give_percent_heights_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -2286,11 +2272,10 @@ fn boxes_in_grid_items_take_percentages_of_the_laid_out_area_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             await run("for (const grid of document.querySelectorAll('.w')) grid.style.width = '500px'");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('NARROW ' + await rects());
             "#
     ),
@@ -2535,16 +2520,16 @@ fn fixed_floats_lay_out_their_content_alone() {
         };
         const rect = id => `(r => [r.x, r.y, r.width, r.height].map(Math.round).join())(document.getElementById('${id}').getBoundingClientRect())`;
         await load('floats.html');
-        await win.webContents.capturePage();
+        await draw();
         await expect('first', rect('i') + " + ' ' + " + rect('x'), '0,0,20,10 135,0,20,20');
         await run("document.getElementById('i').style.width = '60px'");
-        await win.webContents.capturePage();
+        await draw();
         await expect('inside', rect('i') + " + ' ' + " + rect('x'), '0,0,60,10 135,0,20,20');
         await run("document.getElementById('t').textContent = 'a much longer text'");
-        await win.webContents.capturePage();
+        await draw();
         await expect('text', rect('x'), '135,0,20,20');
         await run("document.getElementById('f').style.width = '200px'");
-        await win.webContents.capturePage();
+        await draw();
         await expect('outside', rect('x'), '235,0,20,20');
         "#,
     &[(
@@ -2601,8 +2586,8 @@ fn calc_size_image_widths_follow_their_units_on_resize() {
       await load('images.html');
       for (const [width, height] of [[800, 600], [400, 300]]) {
         win.setContentSize(width, height);
-        while (await run('innerWidth') !== width) await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        while (await run('innerWidth') !== width) await draw();
+        await draw();
         console.log('WIDTHS ' + width + ' ' + await run("Array.from(document.images, image => image.getBoundingClientRect().width).join()"));
       }
     "#,
@@ -2721,7 +2706,7 @@ fn margins_follow_contents_slots_and_overflow_like_chrome() {
       await load('parents.html');
       const check = async (change, read, expected) => {
         const immediate = await run(change + ';' + read);
-        await win.webContents.capturePage();
+        await draw();
         const painted = await run(read);
         if (immediate !== expected || painted !== expected) fail(change + ' gave ' + [immediate, painted]);
       };
@@ -2855,7 +2840,7 @@ fn a_bounded_end_that_moves_a_scroll_bar_settles_like_chrome() {
         const expected = '40,' + await run('innerHeight') + ',300';
         const state = "[document.getElementById('x').getBoundingClientRect().height, document.documentElement.scrollHeight, document.documentElement.clientWidth].join()";
         for (let i = 0; i < 6; i++) {
-          await win.webContents.capturePage();
+          await draw();
           const actual = await run(state);
           if (actual !== expected) fail('capture ' + i + ': ' + actual + ' instead of ' + expected);
         }
@@ -2895,11 +2880,11 @@ fn empty_border_boxes_leave_the_scroll_range_unchanged_like_chrome() {
 fn hidden_table_rows_and_cells_leave_the_width_of_their_rows() {
   let text = run_hidden(
     r#"await load('rows.html');
-        await win.webContents.capturePage();
+        await draw();
         const widths = "[...document.querySelectorAll('tbody, tr')].map(e => e.getBoundingClientRect().width).join()";
         const now = await run("document.getElementById('w').hidden = true; document.getElementById('c').style.display = 'none';\
           document.querySelector('tbody').append(document.querySelector('tr').cloneNode(true)); " + widths);
-        await win.webContents.capturePage();
+        await draw();
         console.log('WIDTHS ' + now + ' ' + await run(widths));
         "#,
     &[(
@@ -2961,11 +2946,11 @@ fn root_percent_heights_take_the_viewport_like_chrome() {
         console.log('SHELL ' + await sizes());
         const before = await run('innerHeight');
         win.setContentSize(400, 200);
-        while (await run('innerHeight') === before) await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        while (await run('innerHeight') === before) await draw();
+        await draw();
         console.log('SMALL ' + await sizes());
         await run("document.documentElement.style.height = 'calc(50% + 20px)'");
-        await win.webContents.capturePage();
+        await draw();
         console.log('CALC ' + await run("document.body.getBoundingClientRect().height - innerHeight / 2"));"#,
     &[(
       "page.html",
@@ -3076,7 +3061,7 @@ fn style_queries_follow_custom_properties_like_chrome() {
         const first = await read();
         if (first !== '["rgba(0, 0, 0, 0)","rgb(0, 128, 0)"]') fail('first: ' + first);
         await run(`document.getElementById('pl').style.setProperty('--late', 'on'); document.getElementById('p').style.setProperty('--p', '2')`);
-        await win.webContents.capturePage(); await win.webContents.capturePage();
+        await draw(2);
         const after = await read();
         if (after !== '["rgb(255, 0, 0)","rgb(0, 0, 0)"]') fail('after: ' + after);
         "#,
@@ -3468,7 +3453,7 @@ fn flex_items_behind_contents_boxes_size_like_chrome() {
         const out = [await run(boxes)];
         for (const change of ["w.insertAdjacentHTML('beforeend', '<div id=e class=g><i></i></div>')", "w.style.display = 'block'", "w.style.display = ''"]) {
             await run("{ const w = document.getElementById('w'); " + change + " }");
-            await win.webContents.capturePage();
+            await draw();
             out.push(await run(boxes));
         }
         console.log('BOXES ' + out.join(' | '));
@@ -3536,7 +3521,7 @@ fn grids_with_content_sized_heights_fit_their_rows_like_chrome() {
         const boxes = "[...document.querySelectorAll('[id]')].map(e => { const r = e.getBoundingClientRect(); return e.id + ':' + [r.y, r.width, r.height].join(',') }).join(' ')";
         const out = [await run(boxes)];
         await run("document.getElementById('a').append(document.createElement('i'))");
-        await win.webContents.capturePage();
+        await draw();
         out.push(await run(boxes));
         console.log('BOXES ' + out.join(' | '));
         "#,
@@ -3692,7 +3677,7 @@ fn pseudo_elements_are_grid_and_flex_items_like_chrome() {
         const toggled = [];
         for (const change of ["remove('n')", "add('n')"]) {
             await run("document.getElementById('t').classList." + change);
-            await win.webContents.capturePage();
+            await draw();
             toggled.push(await colors([[70, 55], [70, 85]]));
         }
         console.log('COLORS ' + before + ' | ' + toggled.join(' | '));
@@ -3785,7 +3770,7 @@ fn observing_a_target_again_reports_nothing_new_like_chrome() {
             const resize = new ResizeObserver(() => { counts[0]++; resize.observe(el); });
             const seen = new IntersectionObserver(() => { counts[1]++; seen.observe(el); });
             resize.observe(el); seen.observe(el); 1`);
-        for (let n = 0; n < 8; n++) await win.webContents.capturePage();
+        await draw(8);
         console.log('COUNTS ' + await run("counts.join(',')"));
         "#,
     &[(
@@ -3807,8 +3792,7 @@ fn observers_run_after_the_layout_of_their_frame_like_chrome() {
   run_hidden(
     r#"
         await load('t.html');
-        const frames = async n => { for (let i = 0; i < n; i++) await win.webContents.capturePage(); };
-        await frames(3);
+        await draw(3);
         // Chrome's orders: each entry has the animation frames since the change, so the scroll events of the next frame,
         // which run before its callbacks, count 0.
         for (const [step, want] of [
@@ -3821,7 +3805,7 @@ fn observers_run_after_the_layout_of_their_frame_like_chrome() {
             ["go('', () => { $('t').style.padding = '1px'; Object.assign($('a').style, { boxSizing: 'border-box', padding: '0 10px' }); })", '0:raf,0:ro a 130,0:new 130'],
         ]) {
             await run('log.length = 0; ' + step);
-            await frames(4);
+            await draw(4);
             const got = await run('log.join()');
             if (got !== want) fail(step + ': ' + got + ' instead of ' + want);
         }
@@ -3851,7 +3835,7 @@ fn resize_observers_measure_only_targets_whose_inputs_changed() {
         await load('t.html');
         const step = async (name, code, want) => {
             await run('seen.length = 0; ' + code + '; 1');
-            for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+            await draw(3);
             const got = await run('seen.join()');
             if (typeof want === 'string' ? got !== want : !want(got)) fail(name + ': ' + got);
             return got;
@@ -3887,7 +3871,7 @@ fn transform_animations_draw_content_that_moves_far_into_view() {
   run_hidden(
     r#"
         await load('t.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         for (const [id, y] of [['run', 30], ['stop', 130]]) {
             const shade = async x => (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()[1];
             const [box, beside] = [await shade(100), await shade(250)];
@@ -3927,7 +3911,7 @@ fn size_containment_sizes_the_box_as_if_empty_and_lays_out_its_contents_in_it_li
     &format!(
       r#"{RECTS}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -3970,12 +3954,11 @@ fn content_visibility_skips_contents_like_chrome() {
   // Captures draw frames in the hidden window.
   let text = run_hidden(
         "await load('cv.html');
-        const frames = async () => { for (let n = 0; n < 3; n++) await win.webContents.capturePage(); };
         await run(`globalThis.out = {}; globalThis.states = [];
             globalThis.height = id => document.getElementById(id).getBoundingClientRect().height;
             document.addEventListener('contentvisibilityautostatechange', e => states.push(e.target.id + ':' + e.skipped));
             for (let n = 0; n < 8; n++) document.getElementById('list').insertAdjacentHTML('beforeend', '<div class=item id=s' + n + '><div></div></div>');`);
-        await frames();
+        await draw(3);
         await run(`out.sizes = ['a', 'b', 'c', 'h'].map(height).join();
             out.width = document.getElementById('c').getBoundingClientRect().width;
             out.inner = Object.values(document.getElementById('a1').getBoundingClientRect().toJSON()).slice(0, 4).join();
@@ -3986,9 +3969,9 @@ fn content_visibility_skips_contents_like_chrome() {
             out.visible = document.getElementById('a1').checkVisibility();
             out.items = [0, 1, 2, 3, 4, 5, 6, 7].map(n => height('s' + n)).join();
             document.getElementById('d').classList.remove('cv');`);
-        await frames();
+        await draw(3);
         await run(`document.getElementById('d').classList.add('cv'); location.hash = '#t';`);
-        await frames();
+        await draw(3);
         await new Promise(resolve => setTimeout(resolve, 50));
         const result = await run(`out.states = states.join(' ');
             out.remembered = height('d');
@@ -4160,13 +4143,13 @@ fn static_places_of_out_of_flow_boxes_follow_chrome() {
         const step = async (name, code) => console.log('STATIC ' + name + ' ' + await run(code));
         await step('end', "const d = document.documentElement; [d.scrollHeight, at(line), at(end)].join()");
         await step('scrolled', "scrollTo(0, 100); list.scrollTop = 30; [at(fixed), at(inline), at(menu), at(after), list.scrollHeight].join()");
-        await win.webContents.capturePage();
+        await draw();
         await step('frame', "[at(fixed), at(inline), at(menu)].join()");
         await step('moved', "first.style.height = '70px'; [at(fixed), at(inline), at(menu), d.scrollHeight].join()");
         await step('placed', "fixed.style.top = '5px'; const top = at(fixed); fixed.style.top = ''; [top, at(fixed)].join()");
         await load('lines.html');
         await step('line', "x() >= 0 && x() < 10");
-        await win.webContents.capturePage();
+        await draw();
         await step('row', "document.body.append(document.createElement('pre')); x() >= 0 && x() < 10");
         "#,
     &[
@@ -4210,7 +4193,7 @@ fn static_places_in_lines_follow_chrome() {
         for (const id of ['end', 'br', 'block', 'center', 'wrap', 'mixed', 'tall', 'odd', 'lead', 'even']) await step(id, `at('${id}')`);
         for (const position of ['static', 'absolute', 'static', 'absolute']) {
             await step('table', `cell.style.position = '${position}'; first.offsetHeight`);
-            await win.webContents.capturePage();
+            await draw();
         }
         await step('range', "[auto.scrollHeight, deep.scrollHeight, deep.scrollWidth, out.scrollHeight].join()");
         "#,
@@ -4412,9 +4395,9 @@ fn floats_give_their_block_no_baseline_after_new_content() {
   run_hidden(
     r#"
         await load('float.html');
-        await win.webContents.capturePage();
+        await draw();
         await run("document.getElementById('f').insertAdjacentHTML('afterbegin', '<ul><li>a<li>b</ul>')");
-        await win.webContents.capturePage();
+        await draw();
         // Like Chrome, an inline-block with only a float sits on its bottom edge.
         const y = await run("document.getElementById('x').getBoundingClientRect().y");
         if (y !== 51.5) fail('the text after the inline-block is at ' + y + ' instead of 51.5');
@@ -4434,9 +4417,9 @@ fn floats_follow_an_earlier_float_outside_their_block() {
   run_hidden(
     r#"
         await load('float.html');
-        await win.webContents.capturePage();
+        await draw();
         await run("document.getElementById('a').style.height = '26px'");
-        await win.webContents.capturePage();
+        await draw();
         // A float is never higher than the top of an earlier float, also in another block.
         const y = await run("document.getElementById('r').getBoundingClientRect().y");
         if (y !== 26) fail('the right float is at ' + y + ' instead of 26');
@@ -4456,9 +4439,9 @@ fn lines_beside_a_float_move_when_it_changes_sides() {
   run_hidden(
     r#"
         await load('float.html');
-        await win.webContents.capturePage();
+        await draw();
         await run("document.getElementById('f').style.float = 'right'");
-        await win.webContents.capturePage();
+        await draw();
         const x = await run("document.getElementById('i').getBoundingClientRect().x");
         if (x !== 0) fail('the image is at ' + x + ' instead of 0');
         "#,
@@ -4476,9 +4459,9 @@ fn nested_column_boxes_lay_out_the_same_each_time() {
   run_hidden(
     r#"
         await load('cols.html');
-        await win.webContents.capturePage();
+        await draw();
         await run("const h = document.getElementById('h'); let s = 'word word'; for (let i = 0; i < 6; i++) s = '<div style=\"border:1px solid;columns:2;height:calc-size(auto, size)\">' + s + '</div>'; h.innerHTML = s; h.offsetHeight; 0");
-        await win.webContents.capturePage();
+        await draw();
         "#,
     &[("cols.html", "<div id=h></div>")],
   );
@@ -4541,7 +4524,7 @@ fn animations_follow_first_frames_seeks_shorthands_and_shadow_trees() {
           s.animationDuration = '5s'; s.animation = 'z 7s'; s.transition = 'width 3s linear';
           return [...one, s.animationDuration, s.animationName, s.transitionProperty, s.transitionDuration, s.transitionDelay].join(); })()`);
         if (longhands !== 'k,2s,1s,3,auto,7s,z,width,3s,0s') fail('shorthands give their longhands: ' + longhands);
-        for (const top of [40, 80, 20, 0]) { await run(`document.getElementById('s').scrollTop = ${top}`); await win.webContents.capturePage(); }
+        for (const top of [40, 80, 20, 0]) { await run(`document.getElementById('s').scrollTop = ${top}`); await draw(); }
         "#,
     &[(
       "page.html",
@@ -4563,18 +4546,18 @@ fn move_before_keeps_and_insert_before_restarts_transitions_and_animations_like_
     r#"
         await load('page.html');
         await run(`document.getElementById('t').style.width = '120px'`);
-        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        await draw(3);
         const read = () => run(`JSON.stringify(['t', 'a'].map(id => { const node = document.getElementById(id), animation = node.getAnimations()[0];
           const same = animation === (globalThis['kept ' + id] ??= animation);
           return [node.parentNode.id, node.getAnimations().length, Math.round(animation?.startTime), Math.round(node.getBoundingClientRect().width), same]; }))`).then(JSON.parse);
         const [t, a] = await read();
         if (t[0] !== 'from' || t[1] !== 1 || a[1] !== 1 || t[3] < 60 || t[3] > 80 || a[3] < 50 || a[3] > 70) fail('before: ' + JSON.stringify([t, a]));
         await run(`for (const id of ['t', 'a']) document.getElementById('to').moveBefore(document.getElementById(id), null); 0`);
-        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        await draw(3);
         const [t2, a2] = await read();
         if (t2[0] !== 'to' || t2[1] !== 1 || Math.abs(t2[2] - t[2]) > 1 || !t2[4] || a2[1] !== 1 || Math.abs(a2[2] - a[2]) > 1 || !a2[4] || t2[3] < 60 || a2[3] < 50) fail('moveBefore: ' + JSON.stringify([t, a, t2, a2]));
         await run(`for (const id of ['t', 'a']) document.getElementById('from').insertBefore(document.getElementById(id), null); 0`);
-        for (let i = 0; i < 3; i++) await win.webContents.capturePage();
+        await draw(3);
         const [t3, a3] = await read();
         if (t3[0] !== 'from' || t3[1] !== 0 || t3[3] !== 120 || a3[1] !== 1 || a3[4] || a3[2] === a[2] || a3[3] < 50 || a3[3] > 70) fail('insertBefore: ' + JSON.stringify([t3, a3]));
         "#,
@@ -4597,7 +4580,7 @@ fn column_items_clamped_by_max_height_keep_the_column_and_line_heights_like_chro
         const read = () => run(`['b', 'n', 'c'].map(id => document.getElementById(id).getBoundingClientRect().height).concat(document.body.getBoundingClientRect().height).join()`);
         const before = await read();
         await run("document.getElementById('n').style.height = '20px'");
-        await win.webContents.capturePage();
+        await draw();
         const after = await read();
         if (before !== '0,0,0,36.390625' || after !== before) fail('heights: ' + before + ' ' + after);
         "#,
@@ -4742,7 +4725,7 @@ fn tables_lay_out_in_the_renderer_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4789,7 +4772,7 @@ fn tables_beside_floats_with_heights_and_insets_lay_out_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4830,7 +4813,7 @@ fn table_cells_on_a_baseline_move_their_content_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4875,7 +4858,7 @@ fn tables_that_fill_a_shrink_to_fit_box_keep_its_width() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4899,7 +4882,7 @@ fn tables_and_grids_with_calc_size_widths_apply_the_function_once() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4934,7 +4917,7 @@ fn cells_ignore_min_and_max_heights_and_spanning_cell_heights_leave_the_free_hei
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4971,7 +4954,7 @@ fn tables_without_columns_have_no_border_spacing() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -4999,7 +4982,7 @@ fn inline_blocks_take_no_last_line_from_a_table() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5029,7 +5012,7 @@ fn the_free_height_of_a_table_skips_rows_with_a_height_of_a_cell() {
     &format!(
       r#"{RECTS}
             await load('table.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5074,8 +5057,7 @@ fn ratios_of_content_boxes_add_padding_and_borders_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('ratio.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5110,8 +5092,7 @@ fn grid_items_add_percent_padding_to_sizes_of_their_content_box_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('grid.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5145,8 +5126,7 @@ fn turned_items_of_grids_and_tables_size_their_tracks_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('turned.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5182,8 +5162,7 @@ fn ratios_of_content_boxes_take_sizes_from_stretched_and_own_heights_like_chrome
     &format!(
       r#"{RECTS}
             await load('ratio.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             console.log('TRACKS ' + await run("['gridTemplateColumns', 'gridTemplateRows'].map(name => getComputedStyle(document.getElementById('g'))[name]).join(' / ')"));
             "#
@@ -5218,11 +5197,9 @@ fn a_box_with_a_ratio_takes_its_new_content_height_after_a_padding_change() {
     &format!(
       r#"{RECTS}
             await load('ratio.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             await run("for (const el of document.querySelectorAll('.r')) el.style.padding = '4px 20px'");
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5271,7 +5248,7 @@ fn text_inputs_take_their_width_from_the_average_and_widest_characters_like_chro
       &format!(
         r#"{RECTS} {scale}
             await load('inputs.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             "#
       ),
@@ -5296,8 +5273,7 @@ fn turned_grid_items_cells_controls_and_absolute_boxes_take_their_sizes_like_chr
     &format!(
       r#"{RECTS}
             await load('boxes.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5333,8 +5309,7 @@ fn border_boxes_with_a_ratio_grow_to_their_content_and_collapsed_cells_share_bor
     &format!(
       r#"{RECTS}
             await load('ratio.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5370,8 +5345,7 @@ fn turned_boxes_take_the_sizes_that_layout_gives_their_frame_like_chrome() {
     &format!(
       r#"{RECTS}
             await load('turned.html');
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             console.log('RECTS ' + await rects());
             "#
     ),
@@ -5519,7 +5493,7 @@ fn boxes_too_deep_to_draw_log_one_console_error() {
     r#"
       await load('page.html');
       await run("document.body.style.color = 'red'");
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const seen = await fetch(MCP + '/console', { method: 'POST', body: '{}' }).then(response => response.text());
       if (seen.split('256 levels').length !== 2) fail(seen);
     "#,

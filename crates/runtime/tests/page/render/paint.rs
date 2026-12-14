@@ -51,7 +51,7 @@ fn shadow_tree_tops_do_not_share_styles_with_light_boxes() {
   run_hidden(
     r#"
         await load('page.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const width = await run("document.getElementById('outer').shadowRoot.getElementById('mid').getBoundingClientRect().width === innerWidth");
         if (!width) fail('nested host is not as wide as the page');
         "#,
@@ -116,7 +116,7 @@ fn shadow_hosts_take_pseudo_elements_and_container_rules() {
         const state = "(r => [r.width, r.height, getComputedStyle(card).color, empty.getBoundingClientRect().height].join())(card.getBoundingClientRect())";
         const expect = async (step, code, value) => {
             await run(code);
-            for (let frame = 0; frame < 3; frame++) await win.webContents.capturePage();
+            await draw(3);
             const got = await run(state);
             if (got !== value) fail(step + ': ' + got + ' instead of ' + value);
         };
@@ -156,7 +156,7 @@ fn slotted_and_part_pseudo_elements_paint_and_query_inner_containers() {
         const state = "['s', 'p', 'q'].map(id => (id == 's' ? slotted : shadow.getElementById(id)).getBoundingClientRect().height).join()";
         const expect = async (step, code, value) => {
             await run(code);
-            for (let frame = 0; frame < 3; frame++) await win.webContents.capturePage();
+            await draw(3);
             const got = await run(state);
             if (got !== value) fail(step + ': ' + got + ' instead of ' + value);
         };
@@ -197,7 +197,7 @@ fn transformed_boxes_far_from_the_window_draw_where_their_transforms_move_them()
         };
         for (const top of [0, 2600, 5000, 0]) {
             await run(`scrollTo(0, ${top}); 0`);
-            await win.webContents.capturePage();
+            await draw();
             const want = top ? [] : [[40, 40], [230, 40]];
             for (const [x, y] of [[40, 40], [230, 40]]) {
                 if (await green(x, y) !== want.some(([a, b]) => a === x && b === y)) fail(`at ${top}: ${x},${y} `);
@@ -223,11 +223,10 @@ fn borders_that_the_interest_area_cut_draw_after_a_scroll_jump() {
     r#"
         win.setContentSize(800, 600);
         await load('rows.html');
-        await win.webContents.capturePage();
+        await draw();
         for (const top of [510, 37, 1500, 1499]) {
             await run(`document.getElementById('s').scrollTop = ${top}`);
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
         }
         "#,
     &[(
@@ -256,7 +255,7 @@ fn scrolled_copies_follow_offsets_outlines_and_moving_interest_areas() {
         await load('copies.html');
         for (let index = 0; index < 120; index++) {
             await run('scrollBy(0, 7)');
-            await win.webContents.capturePage();
+            await draw();
         }
         "#,
     &[(
@@ -291,14 +290,14 @@ fn scrolls_outside_the_interest_area_shift_their_boxes() {
     r#"
         console.log('LAYOUT_COUNTS');
         await load('rows.html');
-        await win.webContents.capturePage();
+        await draw();
         for (let step = 1; step <= 12; step++) {
             const top = await run(`(() => { document.getElementById('s').scrollTop = ${step * 30}; return document.getElementById('r5').getBoundingClientRect().top })()`);
             if (top !== 1700 - step * 30) fail('row at ' + top + ' after step ' + step);
-            await win.webContents.capturePage();
+            await draw();
         }
         await run('scrollTo(0, 1400)');
-        await win.webContents.capturePage();
+        await draw();
         // Bitmaps are BGRA. Row 11, a blue one, is at 205px.
         const pixel = (await win.webContents.capturePage({x: 20, y: 205, width: 1, height: 1})).toBitmap();
         if (pixel[0] < 200 || pixel[2] > 60) fail('row 11 is not drawn: ' + Array.from(pixel.slice(0, 4)));
@@ -335,7 +334,7 @@ fn shifted_boxes_keep_the_viewports_of_the_scrolls_in_them() {
         await load('rows.html');
         for (let step = 0; step < 30; step++) {
             await run('step()');
-            await win.webContents.capturePage();
+            await draw();
         }
         "#,
     &[(
@@ -410,7 +409,7 @@ fn svgs_far_outside_the_window_draw_as_copies_of_their_paint() {
         await load('rows.html');
         for (let step = 0; step < 60; step++) {
             await run('scrollBy(0, 53)');
-            await win.webContents.capturePage();
+            await draw();
         }
         "#,
     &[(
@@ -440,7 +439,7 @@ fn gradients_that_scroll_into_view_draw_while_the_rest_copies() {
         const seen = [];
         for (let step = 0; step < 12; step++) {
             await run('scrollBy(0, 53)');
-            await win.webContents.capturePage();
+            await draw();
             const want = await run("(i => [255 - i * 6, 0, i * 6].join())(Math.floor((scrollY + 250) / 60))");
             const got = await pixel(20, 250);
             if (got !== want) seen.push(step + ':' + got + '!=' + want);
@@ -468,15 +467,15 @@ fn z_indexed_boxes_keep_the_cuts_of_scrolls_between_them_and_their_context() {
         const seen = [];
         for (let step = 0; step < 12; step++) {
             await run('scrollBy(0, 7)');
-            await win.webContents.capturePage();
+            await draw();
             const [, bottom] = await edge('a');
             seen.push(await pixel(50, bottom - 3) + '/' + await pixel(50, bottom + 3));
         }
         await run('scrollTo(0, 0)');
-        await win.webContents.capturePage();
+        await draw();
         for (let step = 0; step < 12; step++) {
             await run("document.getElementById('b').scrollTop += 5");
-            await win.webContents.capturePage();
+            await draw();
             const [top] = await edge('b');
             seen.push(await pixel(250, top + 3) + '/' + await pixel(250, top - 3));
         }
@@ -569,7 +568,7 @@ fn text_strokes_draw_hollow_glyphs_like_chrome() {
   run_hidden(
     r#"
         await load('stroke.html');
-        await win.webContents.capturePage();
+        await draw();
         // One row through the middle of the `I`, as [red, green, blue] per pixel.
         const row = async y => {
             const bytes = (await win.webContents.capturePage({ x: 0, y, width: 100, height: 1 })).toBitmap();
@@ -601,7 +600,7 @@ fn emphasis_marks_draw_over_letters_and_grow_the_line_like_chrome() {
   run_hidden(
     r#"
         await load('marks.html');
-        await win.webContents.capturePage();
+        await draw();
         const bytes = (await win.webContents.capturePage({ x: 0, y: 0, width: 200, height: 200 })).toBitmap();
         // The capture has device pixels.
         const scale = Math.round(Math.sqrt(bytes.length / 160000));
@@ -662,7 +661,7 @@ fn emphasis_marks_grow_lines_only_on_their_side_like_chrome() {
       &format!(
         r#"{scale}
             await load('page.html');
-            await win.webContents.capturePage();
+            await draw();
             console.log('HEIGHTS ' + await win.webContents.executeJavaScript(`[...document.querySelectorAll('section>div')].map(e => e.getBoundingClientRect().height).join(',')`));
             "#
       ),
@@ -693,7 +692,7 @@ fn focus_rings_paint_like_chrome() {
     r#"
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
         await load('ring.html');
-        await win.webContents.capturePage();
+        await draw();
         const near = (got, want) => got.every((value, at) => Math.abs(value - want[at]) < 12);
         const checks = [
             ['ring on the border edge', 20, 40, [0, 0, 255]],
@@ -875,7 +874,7 @@ fn faded_inline_boxes_with_backgrounds_draw_as_groups_in_their_lines() {
   run_hidden(
     r#"
         await load('group.html');
-        await win.webContents.capturePage();
+        await draw();
         const rect = await run("(r => [r.x, r.y].map(Math.round).join())(document.getElementById('g').getBoundingClientRect())");
         if (rect !== '18,4') fail('the box left its line: ' + rect);
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
@@ -896,7 +895,7 @@ fn lines_pushed_down_by_tall_rows_paint_below_the_clip_top() {
   run_hidden(
     r#"
         await load('page.html');
-        await win.webContents.capturePage();
+        await draw();
         // Counts the dark device pixels of the text. Each hard line holds a 100 px inline-block, so the
         // lines in the window are far below where their line height alone would put them. The last line is
         // below the window, so only lines in the middle can paint.
@@ -1125,7 +1124,7 @@ fn outlines_stay_outside_the_overflow_clip_of_their_box_like_chrome() {
   let text = run_hidden(
     r#"await load('outline.html');
         await run(`document.getElementById('s').scrollTop = 40`);
-        await win.webContents.capturePage();
+        await draw();
         for (const [x, y] of [[8, 30], [40, 8], [40, 69]]) {
             const image = await win.webContents.capturePage({ x, y, width: 1, height: 1 });
             console.log('PIXEL ' + [...image.toBitmap()].slice(0, 3).join(','));
@@ -1153,7 +1152,7 @@ fn root_backgrounds_paint_the_whole_canvas_like_chrome() {
         await load('root.html');
         const shot = async step => {
             await new Promise(done => setTimeout(done, 200));
-            await win.webContents.capturePage();
+            await draw();
             for (const [x, y] of [[5, 5], [5, 95], [5, 250], [30, 30]]) {
                 const [b, g, r] = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
                 console.log(`PIXEL ${step} ${x} ${y} ${r} ${g} ${b}`);
@@ -1163,7 +1162,7 @@ fn root_backgrounds_paint_the_whole_canvas_like_chrome() {
         await run("document.documentElement.style.background = 'lime'");
         await shot(1);
         await run("document.documentElement.style.cssText = 'height: 100%'; document.body.style.height = '100%'; document.body.innerHTML = '<div style=\"height: 2000px\"></div>'");
-        await win.webContents.capturePage();
+        await draw();
         await run('scrollTo(0, 700)');
         await shot(2);
         "#,
@@ -1206,7 +1205,7 @@ fn svg_backgrounds_keep_the_ratio_of_their_view_box_like_chrome() {
     r#"
         await load('svg.html');
         await new Promise(done => setTimeout(done, 300));
-        await win.webContents.capturePage();
+        await draw();
         for (const x of [5, 20, 35]) {
             const [b, g, r] = (await win.webContents.capturePage({ x, y: 10, width: 1, height: 1 })).toBitmap();
             console.log(`PIXEL ${x} ${r} ${g} ${b}`);
@@ -1271,7 +1270,7 @@ fn long_inline_svgs_keep_their_device_pixels_like_chrome() {
   run_hidden(
     r#"
       await load('page.html');
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const out = [];
       for (const [x, y] of [[10, 10], [11, 10], [301, 10], [8, 50], [12, 50], [300, 50], [304, 50], [10, 85], [11, 85], [301, 85]]) {
         const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -1429,7 +1428,7 @@ fn svg_foreign_objects_follow_turned_groups_and_nested_svgs_like_chrome() {
 fn plain_ranges_progress_bars_and_clipped_fields_paint_like_chrome() {
   let text = run_hidden(
     r#"await load('parts.html');
-        await win.webContents.capturePage();
+        await draw();
         for (const [x, y] of [[10, 10], [60, 10], [25, 45], [75, 45], [12, 80]]) {
             const image = await win.webContents.capturePage({ x, y, width: 1, height: 1 });
             console.log('PIXEL ' + [...image.toBitmap()].slice(0, 3).join(','));
@@ -1474,7 +1473,7 @@ fn background_clip_text_shows_the_background_through_the_text_like_chrome() {
         await load('clip.html');
         const shot = async step => {
             await new Promise(done => setTimeout(done, 200));
-            await win.webContents.capturePage();
+            await draw();
             for (const [x, y] of [[5, 22], [120, 22], [160, 22], [190, 22], [5, 5], [5, 68], [190, 68]]) {
                 const [b, g, r] = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
                 console.log(`PIXEL ${step} ${x} ${y} ${r} ${g} ${b}`);
@@ -1524,7 +1523,7 @@ fn replaced_content_paints_above_gradient_backgrounds_like_chrome() {
     r#"
         await load('t.html');
         await run('redraw()');
-        await win.webContents.capturePage();
+        await draw();
         const out = [];
         for (const [x, y] of [[20, 20], [50, 5], [20, 60], [50, 75], [28, 108], [5, 92], [1, 100], [20, 156], [50, 140], [20, 196], [50, 180]]) {
             const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -1660,7 +1659,7 @@ fn masks_use_svg_mask_elements_like_chrome() {
     r#"
         await load('page.html');
         const look = async points => {
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             const out = [];
             for (const [x, y] of points) {
                 const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -1695,7 +1694,7 @@ fn svg_masks_and_filters_take_stylesheet_rules_like_chrome() {
     r#"
         await load('page.html');
         const look = async points => {
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             const out = [];
             for (const [x, y] of points) {
                 const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -1766,7 +1765,7 @@ fn bitmap_masks_draw_again_at_new_sizes() {
     r#"
         await load('page.html');
         const look = async (...xs) => {
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             const out = [];
             for (const x of xs) {
                 const bytes = (await win.webContents.capturePage({ x, y: 5, width: 1, height: 1 })).toBitmap();
@@ -1802,7 +1801,7 @@ fn border_images_replace_the_border_and_follow_changes_like_chrome() {
             return [bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join('');
         };
         const look = async () => {
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             return [await color(4, 30), await color(30, 30), await color(84, 4), await color(110, 4), await color(84, 30)].join(' ');
         };
         const first = await appears(look, value => value === 'f00 fff 00f 0f0 f00', 'the border images');
@@ -1830,7 +1829,7 @@ fn inset_shadows_stay_out_of_the_scroll_range_like_chrome() {
     r#"
         await load('t.html');
         await run("document.getElementById('p').showPopover(); document.getElementById('s').scrollTop = 100");
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const sizes = await run("[...document.querySelectorAll('.c')].map(c => [c.scrollWidth, c.clientWidth, c.scrollHeight, c.clientHeight].join(',')).join(' ')");
         const bytes = (await win.webContents.capturePage({ x: 205, y: 205, width: 1, height: 1 })).toBitmap();
         console.log('SIZES ' + sizes + ' EDGE ' + [bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
@@ -1858,7 +1857,7 @@ fn backgrounds_stay_out_of_the_scroll_range_like_chrome() {
     r#"
         await load('t.html');
         await run("document.getElementById('s').scrollTop = 100");
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const sizes = await run("[...document.querySelectorAll('.c')].map(c => [c.scrollWidth, c.clientWidth, c.scrollHeight, c.clientHeight].join(',')).join(' ')");
         const bytes = (await win.webContents.capturePage({ x: 205, y: 205, width: 1, height: 1 })).toBitmap();
         console.log('SIZES ' + sizes + ' EDGE ' + [bytes[2], bytes[1], bytes[0]].map(value => value > 200 ? 'f' : value < 60 ? '0' : '?').join(''));
@@ -1913,7 +1912,7 @@ fn fading_pseudo_elements_draw_at_their_animated_opacity_like_chrome() {
     r#"
         await load('t.html');
         const color = async () => {
-            for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+            await draw(3);
             const bytes = (await win.webContents.capturePage({ x: 20, y: 20, width: 1, height: 1 })).toBitmap();
             return [bytes[2], bytes[1], bytes[0]].map(value => Math.round(value / 32)).join('.');
         };
@@ -1945,7 +1944,7 @@ fn transitions_start_in_the_frame_that_a_slow_observer_makes_long() {
         await load('t.html');
         const green = async () => Math.round((await win.webContents.capturePage({ x: 20, y: 20, width: 1, height: 1 })).toBitmap()[1] / 32);
         await run("new ResizeObserver(() => { const end = performance.now() + 120; while (performance.now() < end); document.getElementById('c').textContent += 'x' }).observe(document.getElementById('b')); 1");
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         await run("document.getElementById('a').className = 'on'; document.getElementById('b').style.width = '20px'; 1");
         console.log('LOOK ' + await green() + ' ' + await green());
         "#,
@@ -1969,7 +1968,7 @@ fn faded_leaves_with_overlapping_paints_fade_as_a_group() {
   let text = run_hidden(
     r#"
         await load('t.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const red = async (x, y) => (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()[2];
         console.log('LOOK ' + [await red(17, 40), await red(122, 40), await red(140, 140)].map(value => Math.round(value / 32)).join());
         "#,
@@ -1995,7 +1994,7 @@ fn blur_animations_draw_their_animated_blur_like_chrome() {
   let text = run_hidden(
     r#"
         await load('t.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const shades = [];
         for (const [x, y] of [[10, 40], [16, 40], [20, 40], [24, 40], [30, 40], [140, 50], [146, 50], [150, 50], [154, 50], [160, 50], [146, 90]]) {
             const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -2150,7 +2149,7 @@ fn scroll_snaps_fire_events_and_reach_into_shadow_trees() {
         await load('snap.html');
         const step = async (name, code) => {
             await run(code + ';0');
-            for (let i = 0; i < 4; i++) { await win.webContents.capturePage(); await run('new Promise(done => setTimeout(done, 20))'); }
+            for (let i = 0; i < 4; i++) { await draw(); await run('new Promise(done => setTimeout(done, 20))'); }
             console.log('SNAP ' + name + ' ' + await run("log.splice(0).join(' ')"));
         };
         await step('load', '');
@@ -2202,12 +2201,12 @@ fn scroll_snaps_follow_chrome_in_events_focus_and_bars() {
         // `ends` scrolls come to rest in the step, and then its snap events come.
         const step = async (name, code, ends = 0) => {
             await run(code + ';0');
-            while (await run("log.filter(event => String(event).endsWith('scrollend')).length") < ends) await win.webContents.capturePage();
-            for (let i = 0; i < 4; i++) { await win.webContents.capturePage(); await run('new Promise(done => setTimeout(done, 20))'); }
+            while (await run("log.filter(event => String(event).endsWith('scrollend')).length") < ends) await draw();
+            for (let i = 0; i < 4; i++) { await draw(); await run('new Promise(done => setTimeout(done, 20))'); }
             console.log('SNAP ' + name + ' ' + await run("log.splice(0).join(' ')"));
         };
         // The first snap of each box comes in a frame at rest after the load.
-        while (await run("log.filter(event => event.endsWith(':change0')).length") < 2) await win.webContents.capturePage();
+        while (await run("log.filter(event => event.endsWith(':change0')).length") < 2) await draw();
         await step('load', 'log.length = 0; log.push(gap.scrollLeft, gutter.scrollLeft, gutter.clientWidth)');
         await step('order', 'b.scrollTop = 85; a.scrollTop = 85; b.scrollTop = 170', 2);
         await step('anchor', "a.children[0].style.height = '120px'", 1);
@@ -2249,7 +2248,7 @@ fn page_bars_follow_chrome() {
     r#"
         const step = async (page, name, code) => {
             await load(page);
-            for (let i = 0; i < 2; i++) await win.webContents.capturePage();
+            await draw(2);
             console.log('BARS ' + name + ' ' + await run(`(() => { const d = document.documentElement, at = id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom].map(Math.round); }; const size = () => [d.clientWidth - innerWidth, d.clientHeight - innerHeight, d.scrollWidth - innerWidth, d.scrollHeight - innerHeight]; return [${code}].flat().join(); })()`));
         };
         // The fixed box stops at the bars, also one that its right and bottom insets place.
@@ -2329,7 +2328,7 @@ fn boxes_in_3d_rendering_contexts_draw_and_hit_by_depth_like_chrome() {
         await look('right', 330, 50, green);
         // `opacity` flattens the children, which then paint in tree order.
         await run("near.style.transform = 'translateZ(30px)', near.parentNode.style.opacity = 0.99");
-        for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+        await draw(2);
         const hit = await run('document.elementFromPoint(170, 50).id');
         if (hit !== 'far') fail('flat: ' + hit);
         const rect = JSON.parse(await run("card.className = 'edge', JSON.stringify(back.getBoundingClientRect())"));
@@ -2374,13 +2373,13 @@ fn boxes_take_the_pointer_where_3d_transforms_put_them_like_chrome() {
         await run("turned.parentNode.id = 'line'");
         await hit('turned', 60, 220, 'line');
         await run("turned.style.cssText = ''");
-        for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+        await draw(2);
         const [x, y] = JSON.parse(await run("(r => JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]))(turned.getBoundingClientRect())"));
         await hit('inline', x, y, 'turned');
         await run("document.querySelectorAll('.s, #boxes').forEach(node => node.remove())");
-        for (let n = 0; n < 10; n++) await win.webContents.capturePage();
+        await draw(10);
         await run("words.innerHTML = Array.from({ length: 60 }, (_, at) => '<span id=w' + at + '>word</span> ').join('')");
-        for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+        await draw(2);
         const missed = await run("[...words.children].filter(word => { const r = word.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== word }).length");
         if (missed) fail('new words missed: ' + missed);
         "#,
@@ -2409,9 +2408,9 @@ fn positioned_boxes_paint_in_their_new_order() {
   run_hidden(
     r#"
         await load('page.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         await run("const box = document.getElementById('box'); box.append(box.firstChild)");
-        await win.webContents.capturePage();
+        await draw();
         const seen = [...(await win.webContents.capturePage({ x: 10, y: 10, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
         if (seen !== '255,0,0') fail(seen);
         "#,
@@ -2432,7 +2431,7 @@ fn turning_3d_contexts_draw_their_last_frame() {
         // BGRA to RGB.
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
         await run("document.body.className = 'on'");
-        for (let n = 0; n < 30; n++) await win.webContents.capturePage();
+        await draw(30);
         await new Promise(resolve => setTimeout(resolve, 300));
         const seen = await pixel(50, 50);
         if (seen !== '0,128,0') fail(seen);
@@ -2453,7 +2452,7 @@ fn pseudo_element_borders_draw_their_style_like_boxes() {
   run_hidden(
     r#"
         await load('page.html');
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const rect = async (x, y) => (await win.webContents.capturePage({ x, y, width: 80, height: 30 })).toBitmap();
         for (const [name, y] of [['dashed', 0], ['ridge', 40], ['mixed', 80], ['dotted', 120], ['double', 160]]) {
             const [pseudo, box] = [await rect(0, y), await rect(200, y)];
@@ -2484,7 +2483,7 @@ fn broken_background_images_load_once() {
         // A selection change paints the page again without a new box.
         for (let n = 0; n < 6; n++) {
             await run(`getSelection().selectAllChildren(document.getElementById(${n % 2 ? "'a'" : "'b'"}))`);
-            await win.webContents.capturePage();
+            await draw();
             await new Promise(resolve => setTimeout(resolve, 30));
         }
         "#,
@@ -2737,7 +2736,7 @@ fn url_clip_paths_clip_hit_tests_like_chrome() {
       // Chrome's hits: a `<clipPath>` in user space, and one in the bounding box with a width from a rule.
       if (hits !== 'BODY,k,k,BODY,o,o') fail(hits);
       // Chrome's colors, also of a clip path with a mask.
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const out = [];
       for (const [x, y] of [[5, 5], [15, 50], [120, 50], [160, 50], [205, 5], [250, 50]]) {
         const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -2762,7 +2761,7 @@ fn svg_color_matrices_work_in_linear_rgb_like_chrome() {
   run_hidden(
     r#"
       await load('page.html');
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const grays = [];
       for (let index = 0; index < 5; index++) {
         const bytes = (await win.webContents.capturePage({ x: 25 + 50 * index, y: 25, width: 1, height: 1 })).toBitmap();
@@ -2791,7 +2790,7 @@ fn border_images_with_very_many_tiles_draw_like_chrome() {
   run_hidden(
     r#"
       await load('page.html');
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const colors = [];
       for (const [x, y] of [[200, 1], [1, 100], [200, 100]]) {
         const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -2815,7 +2814,7 @@ fn fixed_backgrounds_of_boxes_take_the_viewport_like_chrome() {
     r#"
       await load('page.html');
       const look = async () => {
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const out = [];
         for (const y of [60, 90, 120, 160, 210, 240]) {
           const bytes = (await win.webContents.capturePage({ x: 50, y, width: 1, height: 1 })).toBitmap();
@@ -2846,7 +2845,7 @@ fn fixed_backgrounds_follow_background_clip_like_chrome() {
     r#"
       await load('page.html');
       const look = async () => {
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const out = [];
         for (const [x, y] of [[10, 50], [30, 50], [50, 50], [50, 30], [25, 165], [30, 190], [50, 230], [50, 265]]) {
           const bytes = (await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap();
@@ -2884,15 +2883,15 @@ fn fixed_backgrounds_take_the_viewport_again_when_a_transform_animation_ends() {
         }
         return out.join();
       };
-      for (let n = 0; n < 4; n++) await win.webContents.capturePage();
+      await draw(4);
       await run('scrollTo(0, 30)');
       await new Promise(resolve => setTimeout(resolve, 400));
       await run('scrollTo(0, 0)');
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const first = await look();
       if (first !== 'f00,f00,00f,00f') fail('first: ' + first);
       await run('scrollTo(0, 60)');
-      for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+      await draw(3);
       const scrolled = await look();
       if (scrolled !== 'f00,f00,00f,fff') fail('scrolled: ' + scrolled);
     "#,
@@ -3005,7 +3004,7 @@ fn resize_grips_size_their_boxes_like_chrome() {
       };
       const cursor = async (x, y) => {
         await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'move', x, y})});
-        for (let n = 0; n < 2; n++) await win.webContents.capturePage();
+        await draw(2);
         const list = await (await fetch(MCP + '/windows', {method:'POST', body:'{}'})).json();
         return list.find(item => item.id === win.id).state.cursor;
       };

@@ -1,6 +1,9 @@
 use crate::{Event, Rect, WindowId};
 use std::cell::RefCell;
 
+#[cfg(target_os = "macos")]
+pub use super::macos::activation_policy;
+
 #[derive(Clone, Copy)]
 pub enum WindowEvent {
   Changed,

@@ -12,15 +12,15 @@ fn exit_transitions_keep_their_boxes_until_they_end() {
         if (got !== '200,200,') fail('before: ' + got);
         await run("document.getElementById('d').className = 'off'");
         for (let step = 0; step < 3; step++) {
-            await win.webContents.capturePage();
+            await draw();
             got = await run(state);
             if (got !== '200,200,') fail('exiting ' + step + ': ' + got);
             await wait(100);
         }
         await wait(1000);
-        await win.webContents.capturePage();
+        await draw();
         await wait(50);
-        await win.webContents.capturePage();
+        await draw();
         got = await run(state);
         if (got !== '0,0,1') fail('after: ' + got);
         "#,
@@ -41,7 +41,7 @@ fn closing_dialogs_stay_in_the_top_layer_until_their_overlay_ends() {
     r#"
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
-        const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await win.webContents.capturePage(); };
+        const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await draw(); };
         await load('dialog.html');
         // A slow machine draws the first frame of a transition late, so the end of one is a state and not a time.
         const settle = async (step, ok) => {
@@ -81,10 +81,9 @@ fn text_draws_its_selection_in_the_frame_a_popover_leaves() {
     r#"
         await load('popover.html');
         await run("document.getElementById('p').showPopover()");
-        await win.webContents.capturePage();
+        await draw();
         await run("document.getElementById('p').hidePopover(); getSelection().selectAllChildren(document.getElementById('t'))");
-        await win.webContents.capturePage();
-        await win.webContents.capturePage();
+        await draw(2);
         const pixel = [...(await win.webContents.capturePage({ x: 10, y: 110, width: 1, height: 1 })).toBitmap().subarray(0, 3)];
         if (pixel.every(value => value > 240)) fail('no selection: ' + pixel);
         "#,
@@ -311,17 +310,17 @@ fn view_transitions_cross_fade_captures_and_end() {
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap().subarray(0, 3)].reverse();
         await load('vt.html');
         await run(`globalThis.t = document.startViewTransition(() => document.body.className = 'on'); t.ready.then(() => globalThis.ready = 1); 0`);
-        for (let n = 0; n < 20 && !await run('globalThis.ready'); n++) await win.webContents.capturePage();
+        for (let n = 0; n < 20 && !await run('globalThis.ready'); n++) await draw();
         if (!await run('globalThis.ready')) fail('not ready: ' + await run('document.activeViewTransition?._phase'));
         const state = await run(`[document.activeViewTransition === t, document.documentElement.matches(':active-view-transition'), document.elementFromPoint(30, 30).localName, document.getAnimations().length, getComputedStyle(document.documentElement, '::view-transition-group(box)').width].join()`);
         if (state !== 'true,true,html,10,40px') fail('during: ' + state);
         // Halfway, the old red box and the new blue one blend on the way.
         await run(`for (const a of document.getAnimations()) { a.pause(); a.currentTime = 125; }`);
-        for (let n = 0; n < 3; n++) await win.webContents.capturePage();
+        await draw(3);
         const [r, g, b] = await pixel(190, 30);
         if (!(r > 40 && b > 40 && g < 60)) fail('halfway: ' + [r, g, b]);
         await run(`for (const a of document.getAnimations()) a.finish(); t.finished.then(() => globalThis.done = 1); 0`);
-        for (let n = 0; n < 60 && !await run('globalThis.done'); n++) await win.webContents.capturePage();
+        for (let n = 0; n < 60 && !await run('globalThis.done'); n++) await draw();
         const after = await run(`[document.activeViewTransition, document.documentElement.matches(':active-view-transition'), document.getAnimations().length].join()`);
         if (after !== ',false,0') fail('after: ' + after);
         const blue = await pixel(230, 30);

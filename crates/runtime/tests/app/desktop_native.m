@@ -230,7 +230,7 @@ int main(int argc, const char *argv[]) {
         native("app.badge","\"3\"");
         if (![NSApp.dockTile.badgeLabel isEqual:@"3"]) return 10;
         native("app.badge","\"\"");
-        if (NSApp.dockTile.badgeLabel || ![native("app.activationPolicy","null") isEqual:@"accessory"]) return 10;
+        if (NSApp.dockTile.badgeLabel) return 10;
         native("app.progress","0.5");
         native("app.progress","2");
         NSView *bar = NSApp.dockTile.contentView.subviews.lastObject;

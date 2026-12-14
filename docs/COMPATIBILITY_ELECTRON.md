@@ -49,6 +49,8 @@ These parts differ from Electron:
 
 The runtime uses these rules when an Electron operation depends on the desktop platform.
 
+On macOS, `app.setActivationPolicy()`, `app.dock.hide()` and `app.dock.show()` can run before `ready`. The last call sets the launch policy. The default is `regular`.
+
 <!-- electron-platform -->
 | API | Members | macOS | Windows | Linux |
 |---|---|---|---|---|

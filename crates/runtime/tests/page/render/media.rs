@@ -7,7 +7,7 @@ fn canvases_draw_their_drawable_elements() {
     r#"
         await load('page.html');
         const frames = async (done, what) => {
-            for (let n = 0; n < 60; n++) { await win.webContents.capturePage(); if (await run(done)) return; }
+            for (let n = 0; n < 60; n++) { await draw(); if (await run(done)) return; }
             fail(what + ': ' + JSON.stringify(await run('state()')));
         };
         const shot = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
@@ -24,7 +24,7 @@ fn canvases_draw_their_drawable_elements() {
         const paints = drawn.paints;
         await run('box.style.background = "rgb(0,128,0)"');
         await frames('pixel(110, 50) === "0,128,0,255"', 'the change did not draw');
-        for (let n = 0; n < 5; n++) await win.webContents.capturePage();
+        await draw(5);
         const settled = await run('state()');
         if (settled.paints !== paints + 1 || settled.changed !== 'box') fail('paints after a change: ' + (settled.paints - paints) + ' ' + settled.changed);
         await run('c.requestPaint()');
@@ -69,7 +69,7 @@ fn svg_text_takes_its_decoration_from_css() {
   run_hidden(
     r#"
         await load('page.html');
-        await win.webContents.capturePage();
+        await draw();
         // Counts the dark device pixels of each 60 px row: plain text, an attribute, CSS, and text in a link,
         // whose underline stops at the edge of the image as in browsers.
         const ink = async top => (await win.webContents.capturePage({ x: 0, y: top, width: 300, height: 60 })).toBitmap().filter((value, index) => index % 4 === 0 && value < 128).length;
@@ -110,16 +110,15 @@ fn video_frames_keep_the_boxes_around_them() {
             await win.loadFile({page:?});
             await run("globalThis.v = document.getElementById('v'); v.play().catch(error => console.error(String(error))); 1");
             for (let tries = 0; tries < 200 && !(await run('v.currentTime') > 0.2); tries++) {{
-                await win.webContents.capturePage();
+                await draw();
                 await wait(10);
             }}
             // The clock can pass 0.2 s during one slow capture, before the first frame reaches the page.
-            await win.webContents.capturePage();
-            await win.webContents.capturePage();
+            await draw(2);
             const start = await run('v.currentTime');
             await step('video', async () => {{
                 for (let frame = 0; frame < 10; frame++) {{
-                    await win.webContents.capturePage();
+                    await draw();
                     await wait(30);
                 }}
             }});
@@ -283,8 +282,8 @@ fn images_far_from_the_view_draw_again_after_a_scroll_back() {
     r#"await load('page.html');
         const look = async () => [...(await win.webContents.capturePage({ x: 20, y: 20, width: 1, height: 1 })).toBitmap()].slice(0, 3).reverse().join();
         await appears(look, value => value === '32,128,224', 'the image');
-        for (const y of [1000, 3000, 6000]) { await run(`scrollTo(0, ${y})`); await win.webContents.capturePage(); }
-        for (const y of [2000, 600, 0]) { await run(`scrollTo(0, ${y})`); await win.webContents.capturePage(); }
+        for (const y of [1000, 3000, 6000]) { await run(`scrollTo(0, ${y})`); await draw(); }
+        for (const y of [2000, 600, 0]) { await run(`scrollTo(0, ${y})`); await draw(); }
         await appears(look, value => value === '32,128,224', 'the image after the scroll back');"#,
     &[(
       "page.html",
@@ -351,7 +350,7 @@ fn canvas_frames_that_change_a_small_area_show_all_changes() {
           globalThis.step = () => { c.fillStyle = 'blue'; c.fillRect(x, 10, 10, 10); x += 10; c.fillStyle = 'red'; c.fillRect(x, 10, 10, 10); }; 0`);
         for (let frame = 0; frame < 15; frame++) {
           await run('step()');
-          await win.webContents.capturePage();
+          await draw();
         }
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).join();
         console.log('PIXELS ' + [await pixel(5, 15), await pixel(135, 15), await pixel(145, 15), await pixel(155, 15), await pixel(155, 25)].join(' '));"#,
@@ -383,7 +382,7 @@ fn canvases_keep_the_ratio_of_their_attributes() {
             await run("const x = document.getElementById('p').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 40, 20);\
                 createImageBitmap(new OffscreenCanvas(50, 40)).then(bitmap => document.getElementById('b').getContext('bitmaprenderer').transferFromImageBitmap(bitmap))");
             await new Promise(resolve => setTimeout(resolve, 100));
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             const pixel = async (x, y) => [...(await win.webContents.capturePage({{ x, y, width: 1, height: 1 }})).toBitmap()].slice(0, 3).join();
             const [x, y] = JSON.parse(await run("(r => JSON.stringify([r.x, r.y]))(document.getElementById('p').getBoundingClientRect())"));
@@ -525,16 +524,16 @@ fn images_that_fail_after_a_frame_show_their_alt_text() {
             await load('late.html');
             await run(`Promise.all([...document.querySelectorAll('img')].map(image => image.decode().catch(() => {{}})))`);
             await new Promise(resolve => setTimeout(resolve, 100));
-            await win.webContents.capturePage();
+            await draw();
             await run(`document.getElementById('a2').setAttribute('src', '${{slow}}')`);
-            await win.webContents.capturePage();
+            await draw();
             await run(`Promise.all(['a0', 'a2', 'g0'].map(id => {{
                 const image = document.getElementById(id);
                 if (id !== 'a2') image.setAttribute('src', 'missing.png');
                 return image.decode().catch(() => {{}});
             }}))`);
             await new Promise(resolve => setTimeout(resolve, 100));
-            await win.webContents.capturePage();
+            await draw();
             console.log('RECTS ' + await rects());
             await step('other', () => run(`document.getElementById('s1').value = 'Go'`));"
         ),
@@ -715,7 +714,7 @@ fn changing_the_density_of_a_decoded_image_updates_its_sibling_immediately() {
       })()`);
       if (sizes !== '25,25,25 12,12.5,12.5 50,50,50 12,12.5,12.5') fail(sizes);
       await run("document.querySelector('img').decode()");
-      await win.webContents.capturePage();
+      await draw();
     "#,
     &[(
       "density.html",
@@ -849,12 +848,12 @@ fn canvas_images_drop_their_pixels_and_draw_again_after_their_tile_goes() {
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         await appears(() => at(50, 50), value => value === red, 'the canvas');
         // The image drops its pixels in the timer frame, so a later draw changes only its part of the tile.
-        await wait(700); await win.webContents.capturePage(); await wait(100);
+        await wait(700); await draw(); await wait(100);
         await run(`document.querySelector('canvas').getContext('2d').fillRect(0, 0, 10, 10)`);
         await appears(async () => [await at(5, 5), await at(50, 50)].join(' '), value => value === green + ' ' + red, 'the change');
         // Out of view the tile goes, and back in view the image comes again from the canvas.
-        await wait(700); await win.webContents.capturePage();
-        await run('scrollTo(0, 1500)'); await win.webContents.capturePage(); await wait(1500);
+        await wait(700); await draw();
+        await run('scrollTo(0, 1500)'); await draw(); await wait(1500);
         await run('scrollTo(0, 0)');
         await appears(async () => [await at(5, 5), await at(50, 50)].join(' '), value => value === green + ' ' + red, 'the canvas again');
         "#,

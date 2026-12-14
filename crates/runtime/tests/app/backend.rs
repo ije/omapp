@@ -21,25 +21,21 @@ fn run_as(role: Role, source: &str) {
 }
 
 // Runs the test again in a child process with its own data folder, and tells if this is that child.
-fn in_own_data_folder(name: &str) -> bool {
-  if std::env::var_os("OMAPP_STORAGE_TEST_CHILD").is_some() {
+fn in_own_process() -> bool {
+  if std::env::var_os("OMAPP_BACKEND_TEST_CHILD").is_some() {
     return true;
   }
-  let root = std::env::temp_dir().join(format!(
-    "omapp-{name}-{}-{}",
-    std::process::id(),
-    std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .unwrap()
-      .as_nanos()
-  ));
+  let root = tempfile::tempdir().unwrap();
   let output = std::process::Command::new(std::env::current_exe().unwrap())
-    .args(["--exact", name, "--nocapture"])
-    .env("OMAPP_STORAGE_TEST_CHILD", "1")
-    .env("OMAPP_DATA_DIR", &root)
+    .args([
+      "--exact",
+      std::thread::current().name().unwrap(),
+      "--nocapture",
+    ])
+    .env("OMAPP_BACKEND_TEST_CHILD", "1")
+    .env("OMAPP_DATA_DIR", root.path())
     .output()
     .unwrap();
-  let _ = std::fs::remove_dir_all(root);
   assert!(
     output.status.success(),
     "{}\n{}",
@@ -248,7 +244,7 @@ fn tcp_half_close_and_peer_addresses() {
 
 #[test]
 fn durable_browser_storage_crypto_keys_and_transactions() {
-  if !in_own_data_folder("durable_browser_storage_crypto_keys_and_transactions") {
+  if !in_own_process() {
     return;
   }
   run_as(
@@ -380,6 +376,10 @@ fn workers_never_block_on_post_and_own_no_process_state() {
 
 #[test]
 fn page_workers_get_the_user_agent_of_their_window() {
+  // The user agent is shared by all contexts with the same window ID.
+  if !in_own_process() {
+    return;
+  }
   run_together(&[
     (
       Role::Main,
@@ -403,7 +403,7 @@ fn page_workers_get_the_user_agent_of_their_window() {
 // stored in the first tables, with hex text keys, which the runtime moves to its tables when it opens the file.
 #[test]
 fn indexeddb_migrates_the_tables_and_values_of_old_formats() {
-  if !in_own_data_folder("indexeddb_migrates_the_tables_and_values_of_old_formats") {
+  if !in_own_process() {
     return;
   }
   run_as(
@@ -463,7 +463,7 @@ const IDB_HELPERS: &str = r#"
 
 #[test]
 fn indexeddb_keys_indexes_cursors_and_transactions() {
-  if !in_own_data_folder("indexeddb_keys_indexes_cursors_and_transactions") {
+  if !in_own_process() {
     return;
   }
   run_as(
@@ -595,7 +595,7 @@ fn indexeddb_keys_indexes_cursors_and_transactions() {
 
 #[test]
 fn indexeddb_connections_and_transactions_of_two_contexts() {
-  if !in_own_data_folder("indexeddb_connections_and_transactions_of_two_contexts") {
+  if !in_own_process() {
     return;
   }
   let first = IDB_HELPERS.to_owned()
@@ -629,7 +629,7 @@ fn indexeddb_connections_and_transactions_of_two_contexts() {
 
 #[test]
 fn indexeddb_works_with_dexie_idb_and_localforage() {
-  if !in_own_data_folder("indexeddb_works_with_dexie_idb_and_localforage") {
+  if !in_own_process() {
     return;
   }
   // Dexie 4.4.7, idb 8.0.4 and localforage 1.10.0, as npm gives them.
@@ -677,7 +677,7 @@ fn indexeddb_works_with_dexie_idb_and_localforage() {
 
 #[test]
 fn indexeddb_upgrade_from_a_worker_closes_the_page_connection() {
-  if !in_own_data_folder("indexeddb_upgrade_from_a_worker_closes_the_page_connection") {
+  if !in_own_process() {
     return;
   }
   run_as(

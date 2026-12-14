@@ -32,7 +32,7 @@ jobs:
       # Each step runs alone, so one red step does not hide the others. scripts/check.sh runs the same steps.
       - run: cargo fmt --all --check
       - if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked --no-fail-fast
+        run: node scripts/test.mjs
       - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() }}
