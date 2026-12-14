@@ -148,11 +148,13 @@ class AudioNode extends EventTarget {
   // Connections to an AudioParam do nothing.
   connect(target) {
     if (target instanceof AudioNode) this._outputs.add(target);
+    this.context._wire();
     return target;
   }
   disconnect(target) {
     if (target === undefined) this._outputs.clear();
     else this._outputs.delete(target);
+    this.context._wire();
   }
   _process(channels) {
     return channels;
@@ -245,14 +247,13 @@ class BiquadFilterNode extends AudioNode {
     }[this._type];
     return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
   }
-  _process(channels, start, rate) {
+  _process(channels, start, rate, live) {
     const length = channels[0].length,
-      params = [this.frequency, this.detune, this.Q, this.gain].map(param => param._run(start, rate, length));
-    for (const data of channels) {
-      let x1 = 0,
-        x2 = 0,
-        y1 = 0,
-        y2 = 0,
+      params = [this.frequency, this.detune, this.Q, this.gain].map(param => param._run(start, rate, length)),
+      // A live source comes in blocks, so the filter keeps its state between them.
+      memory = live ? (this._memory ??= []) : [];
+    channels.forEach((data, at) => {
+      let [x1, x2, y1, y2] = memory[at] ?? [0, 0, 0, 0],
         c;
       for (let i = 0; i < length; i++) {
         // New coefficients for each block of 128 frames, as browsers compute them.
@@ -266,7 +267,8 @@ class BiquadFilterNode extends AudioNode {
         y1 = Math.abs(y) < 1e-30 ? 0 : y;
         data[i] = y1;
       }
-    }
+      memory[at] = [x1, x2, y1, y2];
+    });
     return channels;
   }
   getFrequencyResponse(frequencies, magnitudes, phases) {
@@ -361,6 +363,37 @@ class AudioScheduledSourceNode extends AudioNode {
     this.dispatchEvent(event);
   }
 }
+// An FFT in place, of a size that is a power of two, with the sign of the inverse transform.
+const fft = (re, im) => {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      let t = re[i];
+      re[i] = re[j];
+      re[j] = t;
+      t = im[i];
+      im[i] = im[j];
+      im[j] = t;
+    }
+  }
+  for (let size = 2; size <= n; size <<= 1)
+    for (let k = 0, half = size / 2; k < half; k++) {
+      const c = Math.cos((2 * Math.PI * k) / size),
+        s = Math.sin((2 * Math.PI * k) / size);
+      for (let a = k; a < n; a += size) {
+        const b = a + half,
+          tr = re[b] * c - im[b] * s,
+          ti = re[b] * s + im[b] * c;
+        re[b] = re[a] - tr;
+        im[b] = im[a] - ti;
+        re[a] += tr;
+        im[a] += ti;
+      }
+    }
+};
 const waveTypes = ['sine', 'square', 'sawtooth', 'triangle'];
 class PeriodicWave {
   constructor(context, { real, imag, disableNormalization = false } = {}) {
@@ -411,33 +444,7 @@ class PeriodicWave {
         re[k] = ar[k];
         im[k] = -ai[k];
       }
-      for (let i = 1, j = 0; i < n; i++) {
-        let bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) {
-          let t = re[i];
-          re[i] = re[j];
-          re[j] = t;
-          t = im[i];
-          im[i] = im[j];
-          im[j] = t;
-        }
-      }
-      for (let size = 2; size <= n; size <<= 1)
-        for (let k = 0, half = size / 2; k < half; k++) {
-          const c = Math.cos((2 * Math.PI * k) / size),
-            s = Math.sin((2 * Math.PI * k) / size);
-          for (let a = k; a < n; a += size) {
-            const b = a + half,
-              tr = re[b] * c - im[b] * s,
-              ti = re[b] * s + im[b] * c;
-            re[b] = re[a] - tr;
-            im[b] = im[a] - ti;
-            re[a] += tr;
-            im[a] += ti;
-          }
-        }
+      fft(re, im);
       for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(re[i]));
     }
     if (peak) this._scale = 1 / peak;
@@ -554,6 +561,179 @@ class AudioBufferSourceNode extends AudioScheduledSourceNode {
       : (buffer.duration - this._offset) / Math.max(1e-3, this.playbackRate.value);
   }
 }
+// The samples of a live track, at the sample rate of the context. Each read sends a block along the paths of the node.
+class MediaStreamAudioSourceNode extends AudioNode {
+  constructor(context, options) {
+    super(context);
+    const stream = options?.mediaStream,
+      track = stream instanceof MediaStream && stream.getTracks()[0];
+    if (!track) throw new DOMException('The stream has no audio track', 'InvalidStateError');
+    this.mediaStream = stream;
+    this._track = track;
+  }
+  get numberOfInputs() {
+    return 0;
+  }
+  connect(target) {
+    const context = this.context;
+    // An ended track has no samples, so its node stops the timer of the context.
+    this._tap ??= this._track._tap(context.sampleRate, () => {
+      context._lives.delete(this);
+      context._wire();
+    });
+    if (this._track.readyState === 'live') context._lives.add(this);
+    return super.connect(target);
+  }
+  disconnect(target) {
+    super.disconnect(target);
+    if (this._outputs.size) return;
+    this._tap?.close();
+    this._tap = null;
+    this.context._lives.delete(this);
+  }
+  _pull() {
+    const context = this.context,
+      count = this._track._source.channels,
+      all = this._tap.read(),
+      // When nothing read the node for a time, only the last second goes on.
+      samples = all.subarray(Math.max(0, all.length - Math.round(context.sampleRate) * count)),
+      frames = samples.length / count;
+    if (context.state !== 'running' || !frames) return;
+    context._flow(
+      this,
+      Array.from({ length: count }, (_, channel) => {
+        const data = new Float32Array(frames);
+        for (let i = 0, at = channel; i < frames; i++, at += count) data[i] = samples[at];
+        return data;
+      }),
+      context.currentTime
+    );
+  }
+}
+// Keeps the last frames that came, with the channels as one.
+class AnalyserNode extends AudioNode {
+  minDecibels = -100;
+  maxDecibels = -30;
+  smoothingTimeConstant = 0.8;
+  _size = 2048;
+  _ring = new Float32Array(32768);
+  _at = 0;
+  constructor(context, options) {
+    super(context);
+    audioOptions(this, options);
+  }
+  get fftSize() {
+    return this._size;
+  }
+  set fftSize(value) {
+    if (!(value >= 32 && value <= 32768 && !(value & (value - 1))))
+      throw new DOMException('The FFT size must be a power of two from 32 to 32768', 'IndexSizeError');
+    this._size = value;
+    this._levels = null;
+  }
+  get frequencyBinCount() {
+    return this._size / 2;
+  }
+  _process(channels) {
+    const ring = this._ring,
+      count = channels.length;
+    for (let i = 0; i < channels[0].length; i++) {
+      let sum = 0;
+      for (let c = 0; c < count; c++) sum += channels[c][i];
+      ring[this._at++ & 32767] = sum / count;
+    }
+    return channels;
+  }
+  // The last `fftSize` frames, after a read of the live sources.
+  _frames() {
+    this.context._pump();
+    const size = this._size,
+      out = new Float32Array(size);
+    for (let i = 0; i < size; i++) out[i] = this._ring[(this._at - size + i) & 32767];
+    return out;
+  }
+  // The levels of the frequencies, as the spec gives them: a Blackman window, an FFT, and a mean over time. They
+  // change only when new frames came.
+  _spectrum() {
+    const frames = this._frames(),
+      size = this._size,
+      tau = this.smoothingTimeConstant,
+      levels = (this._levels ??= new Float64Array(size / 2));
+    if (this._seen === this._at) return levels;
+    this._seen = this._at;
+    const re = new Float64Array(size),
+      im = new Float64Array(size);
+    for (let i = 0; i < size; i++) {
+      const turn = (2 * Math.PI * i) / size;
+      re[i] = frames[i] * (0.42 - 0.5 * Math.cos(turn) + 0.08 * Math.cos(2 * turn));
+    }
+    fft(re, im);
+    for (let k = 0; k < size / 2; k++)
+      levels[k] = tau * levels[k] + ((1 - tau) * Math.sqrt(re[k] * re[k] + im[k] * im[k])) / size;
+    return levels;
+  }
+  getFloatTimeDomainData(array) {
+    array.set(this._frames().subarray(0, array.length));
+  }
+  getByteTimeDomainData(array) {
+    const frames = this._frames();
+    for (let i = 0; i < Math.min(array.length, frames.length); i++)
+      array[i] = Math.max(0, Math.min(255, 128 * (1 + frames[i])));
+  }
+  getFloatFrequencyData(array) {
+    const levels = this._spectrum();
+    for (let i = 0; i < Math.min(array.length, levels.length); i++) array[i] = 20 * Math.log10(levels[i]);
+  }
+  getByteFrequencyData(array) {
+    const levels = this._spectrum(),
+      min = this.minDecibels,
+      scale = 255 / (this.maxDecibels - min);
+    for (let i = 0; i < Math.min(array.length, levels.length); i++)
+      array[i] = Math.max(0, Math.min(255, (20 * Math.log10(levels[i]) - min) * scale));
+  }
+}
+// Gives a live source to the page in buffers of `bufferSize` frames. What the page writes to the output buffers goes
+// on along the paths of the node.
+class ScriptProcessorNode extends AudioNode {
+  _fill = 0;
+  constructor(context, bufferSize, inputs = 2, outputs = 2) {
+    super(context);
+    bufferSize ||= 4096;
+    if (!(bufferSize >= 256 && bufferSize <= 16384 && !(bufferSize & (bufferSize - 1))))
+      throw new DOMException('The buffer size must be a power of two from 256 to 16384', 'IndexSizeError');
+    this.bufferSize = bufferSize;
+    this.channelCount = inputs || 1;
+    this._outs = outputs || 1;
+    this._held = Array.from({ length: this.channelCount }, () => new Float32Array(bufferSize));
+  }
+  _process(channels, start, rate) {
+    const size = this.bufferSize,
+      held = this._held,
+      frames = channels[0].length,
+      done = [];
+    for (let at = 0; at < frames; ) {
+      const count = Math.min(size - this._fill, frames - at);
+      held.forEach((data, c) =>
+        data.set(channels[Math.min(c, channels.length - 1)].subarray(at, at + count), this._fill)
+      );
+      at += count;
+      if ((this._fill += count) < size) break;
+      this._fill = 0;
+      const inputBuffer = new AudioBuffer({ numberOfChannels: held.length, length: size, sampleRate: rate }),
+        outputBuffer = new AudioBuffer({ numberOfChannels: this._outs, length: size, sampleRate: rate });
+      held.forEach((data, c) => inputBuffer._data[c].set(data));
+      this.dispatchEvent(
+        Object.assign(new Event('audioprocess'), { playbackTime: start + at / rate, inputBuffer, outputBuffer })
+      );
+      done.push(outputBuffer._data);
+    }
+    return Array.from({ length: this._outs }, (_, c) => {
+      const out = new Float32Array(done.length * size);
+      done.forEach((data, i) => out.set(data[c], i * size));
+      return out;
+    });
+  }
+}
 // A 32-bit float WAV file of interleaved channels.
 const wav = (channels, rate) => {
   const frames = channels[0].length,
@@ -587,6 +767,8 @@ class AudioContext extends EventTarget {
   outputLatency = 0.02;
   _start = performance.now();
   _pending = [];
+  _lives = new Set();
+  _pace = Infinity;
   constructor(options) {
     super();
     if (options?.sampleRate) this.sampleRate = +options.sampleRate;
@@ -599,7 +781,11 @@ class AudioContext extends EventTarget {
   _set(state) {
     if (this.state === 'closed')
       return Promise.reject(new DOMException('The context is closed', 'InvalidStateError'));
+    // The samples that came while the context was suspended are dropped.
+    if (state === 'running') this._pump();
     this.state = state;
+    if (state === 'closed') for (const node of [...this._lives]) node.disconnect();
+    this._wire();
     const event = new Event('statechange');
     this.dispatchEvent(event);
     return Promise.resolve();
@@ -627,6 +813,69 @@ class AudioContext extends EventTarget {
   }
   createBiquadFilter() {
     return new BiquadFilterNode(this);
+  }
+  createMediaStreamSource(mediaStream) {
+    return new MediaStreamAudioSourceNode(this, { mediaStream });
+  }
+  createAnalyser() {
+    return new AnalyserNode(this);
+  }
+  createScriptProcessor(bufferSize, inputs, outputs) {
+    return new ScriptProcessorNode(this, bufferSize, inputs, outputs);
+  }
+  // Reads the live sources. An analyser does this when the page reads it. A timer does it while a script processor
+  // is on a path of a live source, at the pace of the smallest buffer.
+  _pump() {
+    for (const node of this._lives) node._pull();
+  }
+  _wire() {
+    let size = Infinity;
+    const reach = new Set(this._lives);
+    for (const node of reach) {
+      if (node instanceof ScriptProcessorNode) size = Math.min(size, node.bufferSize);
+      for (const next of node._outputs) reach.add(next);
+    }
+    const pace = this.state === 'running' ? (size / this.sampleRate) * 1000 : Infinity;
+    if (pace === this._pace) return;
+    clearInterval(this._timer);
+    this._pace = pace;
+    this._timer = pace < Infinity ? setInterval(() => this._pump(), pace) : undefined;
+  }
+  // Sends a block of a live source to the nodes after it. A node gets the sum of its inputs one time, after the
+  // nodes before it. The block does not play: the destination drops it.
+  _flow(source, channels, start) {
+    const waits = new Map(),
+      sums = new Map([[source, channels]]),
+      ready = new Set([source]);
+    for (const node of ready)
+      for (const next of node._outputs)
+        if (next !== source && !(next instanceof AudioDestinationNode)) {
+          ready.add(next);
+          waits.set(next, (waits.get(next) ?? 0) + 1);
+        }
+    ready.clear();
+    ready.add(source);
+    for (const node of ready) {
+      const input = sums.get(node),
+        out = node === source || !input ? input : node._process(input, start, this.sampleRate, true);
+      for (const next of node._outputs) {
+        if (!waits.has(next)) continue;
+        const sum = sums.get(next);
+        if (!out?.[0]?.length);
+        else if (!sum)
+          sums.set(
+            next,
+            out.map(data => data.slice())
+          );
+        else
+          sum.forEach((data, c) => {
+            const more = out[Math.min(c, out.length - 1)];
+            for (let i = 0; i < Math.min(data.length, more.length); i++) data[i] += more[i];
+          });
+        waits.set(next, waits.get(next) - 1);
+        if (!waits.get(next)) ready.add(next);
+      }
+    }
   }
   createBuffer(numberOfChannels, length, sampleRate) {
     return new AudioBuffer({ numberOfChannels, length, sampleRate });
@@ -793,5 +1042,6 @@ class OfflineAudioContext extends AudioContext {
   }
 }
 internal.__omappHandlers(AudioScheduledSourceNode.prototype, ['ended']);
+internal.__omappHandlers(ScriptProcessorNode.prototype, ['audioprocess']);
 internal.__omappHandlers(AudioContext.prototype, ['statechange']);
 internal.__omappHandlers(OfflineAudioContext.prototype, ['complete']);

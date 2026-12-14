@@ -743,9 +743,16 @@ pub fn sign_mac(out: &Path, root: &Path, dmg: bool, notarize: Option<&str>) -> R
       ),
       None if !adhoc => {
         let path = out.join(".omapp-entitlements.plist");
+        // The hardened runtime gives the microphone only with its entitlement.
+        let microphone = match mac["extendInfo"]["NSMicrophoneUsageDescription"].is_null() {
+          true => "",
+          false => "<key>com.apple.security.device.audio-input</key><true/>",
+        };
         fs::write(
           &path,
-          r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>"#,
+          format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.disable-library-validation</key><true/>{microphone}</dict></plist>"#
+          ),
         )?;
         Some(path)
       }

@@ -36,6 +36,7 @@ const DOM_PARTS: &[&str] = &[
   "observers.js",
   "matrix.js",
   "canvas-2d.js",
+  "media-stream.js",
   "audio.js",
   "canvas.js",
   "window.js",

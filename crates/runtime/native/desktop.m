@@ -1106,6 +1106,22 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     return strdup(OmappJSON(@{ @"value": result }).UTF8String);
 }
 
+// The microphone access of the app, as an AVAuthorizationStatus: 0 before the user answered, 3 when they granted it.
+// With `ask`, it asks the user first and waits for the answer. It gives -1 and does not ask for a bundled app without
+// a usage description, because macOS kills an app that asks without it.
+int omapp_microphone_access(bool ask) {
+    dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+    Class device = NSClassFromString(@"AVCaptureDevice");
+    __block int status = (int)[device authorizationStatusForMediaType:@"soun"];
+    if (status != 0 || !ask) return status;
+    NSBundle *bundle = NSBundle.mainBundle;
+    if ([bundle.bundlePath.pathExtension isEqual:@"app"] && !bundle.infoDictionary[@"NSMicrophoneUsageDescription"]) return -1;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [device requestAccessForMediaType:@"soun" completionHandler:^(BOOL granted) { status = granted ? 3 : 2; dispatch_semaphore_signal(done); }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return status;
+}
+
 char *omapp_date_patterns(void) {
     @autoreleasepool {
         NSLocale *locale = NSLocale.currentLocale;

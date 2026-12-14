@@ -1043,3 +1043,128 @@ fn players_live_with_their_nodes_not_their_wrappers() {
   collect();
   assert_eq!(time(id), 0., "A dropped element keeps its player");
 }
+
+// A page whose audio input is a tone of 440 Hz at 48 kHz in one channel.
+fn microphone() -> JsContext {
+  omapp_runtime::player::TONE.store(440, std::sync::atomic::Ordering::Relaxed);
+  let (_host, engine, _) = page(omapp_runtime::bundle::Features::NONE);
+  // The frequency of samples, from the first and the last time that they go up through zero.
+  engine
+    .eval(
+      "globalThis.hertz = (samples, rate) => { const ups = []; for (let i = 1; i < samples.length; i++) if (samples[i - 1] < 0 && samples[i] >= 0) ups.push(i); return Math.round((ups.length - 1) * rate / (ups.at(-1) - ups[0])); };
+      globalThis.peak = samples => Math.round(samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0) * 10) / 10;
+      globalThis.sleep = time => new Promise(resolve => setTimeout(resolve, time));
+      globalThis.run = work => work().then(value => globalThis.result = JSON.stringify(value), error => globalThis.result = 'failed: ' + error.stack);",
+      "media-test",
+    )
+    .unwrap();
+  engine
+}
+
+#[test]
+fn the_microphone_records_to_wave_files() {
+  let engine = microphone();
+  engine
+    .eval(
+      "run(async () => {
+        const devices = await navigator.mediaDevices.enumerateDevices(), stream = await navigator.mediaDevices.getUserMedia({ audio: true }), [track] = stream.getAudioTracks();
+        const recorder = new MediaRecorder(stream), events = [];
+        for (const name of ['start', 'dataavailable', 'pause', 'resume', 'stop']) recorder.addEventListener(name, event => events.push(name));
+        // The time of the pause is not in the file. A busy computer makes the times longer, so the page measures them.
+        let recorded = -performance.now();
+        recorder.start();
+        await sleep(200);
+        recorder.pause();
+        recorded += performance.now();
+        await sleep(200);
+        recorder.resume();
+        recorded -= performance.now();
+        await sleep(100);
+        const file = await new Promise(resolve => { recorder.ondataavailable = event => resolve(event.data); recorder.stop(); });
+        recorded += performance.now();
+        await sleep(0);
+        const view = new DataView(await file.arrayBuffer()), samples = new Int16Array(view.buffer, 44), seconds = samples.length / 48000;
+        const audio = new Audio(URL.createObjectURL(file));
+        await new Promise((resolve, reject) => { audio.onloadedmetadata = resolve; audio.onerror = () => reject(new Error(audio.error.message)); });
+        // A file in parts, at 16 kHz in the track, and silence while the track is off.
+        const slow = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } }), parts = [], second = new MediaRecorder(slow, { mimeType: 'audio/wav' });
+        second.ondataavailable = event => parts.push(event.data);
+        second.start(40);
+        await sleep(150);
+        slow.getTracks()[0].enabled = false;
+        second.requestData();
+        await sleep(100);
+        slow.getTracks()[0].stop();
+        await new Promise(resolve => second.onstop = resolve);
+        const joined = new Blob(parts), bytes = new DataView(await joined.arrayBuffer()), words = new Int16Array(bytes.buffer, 44), tail = words.subarray(words.length - 800);
+        const played = new Audio(URL.createObjectURL(joined));
+        await new Promise((resolve, reject) => { played.onloadedmetadata = resolve; played.onerror = () => reject(new Error(played.error.message)); });
+        return [devices.map(device => [device.kind, device.deviceId, device.label]), [track.kind, track.label, track.readyState, stream.active], track.getSettings(),
+          [file.type, file.size - 44 === view.getUint32(40, true), view.getUint16(22, true), view.getUint32(24, true), view.getUint16(34, true)],
+          [Math.abs(seconds - recorded / 1000) < 0.1 || [seconds, recorded], Math.abs(audio.duration - seconds) < 0.001, hertz(samples.subarray(0, 4800), 48000), peak(samples) / 32768], events,
+          [parts.length > 3, bytes.getUint32(24, true), bytes.getUint32(40, true), hertz(words.subarray(0, 1600), 16000), peak(words.subarray(0, 1600)) / 32768, peak(tail), played.duration > 0.1 || played.duration],
+          [second.state, slow.active, slow.getTracks()[0].readyState]];
+      })",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(&engine, "globalThis.result ?? 'pending'"),
+    r#"[[["audioinput","tone","Test tone"]],["audio","Test tone","live",true],{"deviceId":"tone","groupId":"","sampleRate":48000,"channelCount":1,"echoCancellation":false,"noiseSuppression":false,"autoGainControl":false},["audio/wav",true,1,48000,16],[true,true,440,0.5],["start","pause","resume","dataavailable","stop"],[true,16000,4294967259,440,0.5,0,true],["inactive",false,"ended"]]"#
+  );
+}
+
+#[test]
+fn web_audio_reads_the_microphone() {
+  let engine = microphone();
+  engine
+    .eval(
+      "run(async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 2 } }), context = new AudioContext({ sampleRate: 16000 });
+        const source = context.createMediaStreamSource(stream), analyser = context.createAnalyser(), low = context.createBiquadFilter(), quiet = context.createAnalyser(), processor = context.createScriptProcessor(1024, 1, 1), half = context.createGain(), both = context.createAnalyser();
+        low.frequency.value = 40;
+        analyser.smoothingTimeConstant = 0;
+        source.connect(analyser);
+        source.connect(low).connect(quiet);
+        // A node after two paths gets their sum.
+        half.gain.value = 0.5;
+        source.connect(both);
+        source.connect(half).connect(both);
+        source.connect(processor).connect(context.destination);
+        const buffers = [], started = performance.now(), due = since => (performance.now() - since) * 16 / 1024;
+        processor.onaudioprocess = event => buffers.push([event.inputBuffer.sampleRate, event.inputBuffer.length, event.inputBuffer.numberOfChannels, hertz(event.inputBuffer.getChannelData(0), 16000), peak(event.inputBuffer.getChannelData(0))]);
+        await sleep(400);
+        const steady = Math.abs(buffers.length - due(started)) < 2.5 || [buffers.length, due(started)];
+        const wave = new Float32Array(analyser.fftSize), bytes = new Uint8Array(analyser.fftSize), levels = new Float32Array(analyser.frequencyBinCount), bars = new Uint8Array(analyser.frequencyBinCount), filtered = new Float32Array(2048);
+        analyser.getFloatTimeDomainData(wave);
+        analyser.getByteTimeDomainData(bytes);
+        analyser.getFloatFrequencyData(levels);
+        analyser.getByteFrequencyData(bars);
+        quiet.getFloatTimeDomainData(filtered);
+        const sum = new Float32Array(2048);
+        both.getFloatTimeDomainData(sum);
+        const top = levels.indexOf(Math.max(...levels)), count = buffers.length;
+        // A suspended context, a source without outputs and an ended track give no more buffers.
+        // The sound of the time that a context was suspended does not come when it resumes.
+        await context.suspend();
+        await sleep(400);
+        const suspended = buffers.length - count;
+        const again = performance.now();
+        await context.resume();
+        await sleep(100);
+        const resumed = buffers.length > count && buffers.length - count < due(again) + 2.5 || [buffers.length - count, due(again)];
+        stream.getTracks()[0].stop();
+        const ended = buffers.length;
+        await sleep(150);
+        return [buffers[2], steady, hertz(wave, 16000), peak(wave), Math.round(Math.max(...bytes) / 4), Math.round(Math.min(...bytes) / 4), top * 16000 / analyser.fftSize, Math.round(levels[top]), bars[top], bars[top + 200], peak(filtered.subarray(1024)) < 0.1, hertz(sum, 16000), peak(sum),
+          suspended, resumed, buffers.length - ended, MediaRecorder.isTypeSupported('audio/webm'), (() => { try { new MediaRecorder(stream, { mimeType: 'audio/webm' }); } catch (error) { return error.name; } })(),
+          await navigator.mediaDevices.getUserMedia({ video: true }).catch(error => error.name), await navigator.mediaDevices.getUserMedia({}).catch(error => error.name), (await navigator.permissions.query({ name: 'microphone' })).state];
+      })",
+      "media-test",
+    )
+    .unwrap();
+  assert_eq!(
+    wait(&engine, "globalThis.result ?? 'pending'"),
+    r#"[[16000,1024,1,440,0.5],true,440,0.5,48,16,437.5,-20,255,0,true,440,0.8,0,true,0,false,"NotSupportedError","NotFoundError","TypeError","granted"]"#
+  );
+}

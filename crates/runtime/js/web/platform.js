@@ -284,12 +284,14 @@ globalThis.__omappPlatform = (call, node, codec, soon, page) => {
     Object.defineProperty(navigator, 'userAgentData', { value: data, enumerable: true });
     globalThis.NavigatorUAData = NavigatorUAData;
     Object.defineProperty(globalThis, 'crossOriginIsolated', { value: false, enumerable: true, configurable: true });
-    // The page has the clipboard without a prompt, and no API for the other names.
+    // The page has the clipboard without a prompt, the microphone as the system says, and no API for the other names.
     const granted = new Set(['clipboard-read', 'clipboard-write', 'storage-access']);
     const known = new Set([...granted, 'accelerometer', 'ambient-light-sensor', 'background-fetch', 'background-sync', 'bluetooth', 'camera', 'captured-surface-control', 'display-capture', 'geolocation', 'gyroscope', 'idle-detection', 'keyboard-lock', 'local-fonts', 'magnetometer', 'microphone', 'midi', 'nfc', 'notifications', 'payment-handler', 'periodic-background-sync', 'persistent-storage', 'pointer-lock', 'push', 'screen-wake-lock', 'speaker-selection', 'system-wake-lock', 'window-management']);
+    // Only a page has the microphone.
+    const microphone = () => { try { return call('media.input.access'); } catch { return 'denied'; } };
     class PermissionStatus extends EventTarget {
       #name; #state; onchange = null;
-      constructor(key, name) { if (key !== illegal) throw new TypeError('Illegal constructor'); super(); this.#name = name; this.#state = granted.has(name) ? 'granted' : 'denied'; }
+      constructor(key, name) { if (key !== illegal) throw new TypeError('Illegal constructor'); super(); this.#name = name; this.#state = granted.has(name) ? 'granted' : name === 'microphone' ? microphone() : 'denied'; }
       get name() { return this.#name; }
       get state() { return this.#state; }
     }

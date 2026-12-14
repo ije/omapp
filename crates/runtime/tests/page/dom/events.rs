@@ -1983,8 +1983,8 @@ fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
           'push /pushed true true false', 'change push', 'error AbortError', 'push /cancel true true false', 'error AbortError',
           'push /route/2 true false false', 'change push', 'handler /route/2', 'success', 'push /cancel2 true false false', 'error AbortError',
           'traverse /pushed true true false', 'change traverse', 'success'], 'events');
-        same(await navigator.mediaDevices.enumerateDevices(), [], 'no media devices');
-        await rejected(() => navigator.mediaDevices.getUserMedia({ video: true }), 'NotSupportedError');
+        await rejected(() => navigator.mediaDevices.getUserMedia({ video: true }), 'NotFoundError');
+        await rejected(() => navigator.mediaDevices.getDisplayMedia(), 'NotSupportedError');
         same([navigator.mediaDevices instanceof MediaDevices, navigator.mediaDevices instanceof EventTarget, 'ondevicechange' in navigator.mediaDevices], [true, true, true], 'media devices');
         "#,
   );

@@ -1048,6 +1048,9 @@ impl Host {
       page.dirty |= std::mem::take(&mut state.dirty);
       return Ok(Value::Array(events));
     }
+    if let Some(op) = op.strip_prefix("input.") {
+      return media.input(op, args);
+    }
     let node = args[0].as_u64().context("Invalid node")?;
     ensure!((node as usize) < page.doc.nodes.len(), "Invalid node id");
     match op {

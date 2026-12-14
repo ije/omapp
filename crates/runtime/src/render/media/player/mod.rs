@@ -1,3 +1,4 @@
+mod capture;
 mod codec;
 mod download;
 mod sound;
@@ -5,6 +6,7 @@ mod wave;
 
 use crate::jsc::Waker;
 use anyhow::{Context, Result};
+pub use capture::{TONE, access};
 use codec::{Codec, Held, Input, Step};
 use download::Download;
 pub use download::WAITS;
@@ -656,6 +658,10 @@ pub struct Player {
   elements: FxHashMap<u64, Element>,
   // The stream id of the frames of each element and the number of the last one.
   streams: FxHashMap<u64, [u64; 2]>,
+  // The audio inputs that the page opened, their events, and the last id of an input, a tap or a device list.
+  inputs: FxHashMap<u64, capture::Input>,
+  input_events: capture::Events,
+  input_id: u64,
 }
 
 impl Player {
@@ -823,7 +829,7 @@ impl Player {
   /// The events since the last poll, as `[id, kind, ...values]`. Kind `frame` means that `frame` has a new
   /// frame for the element.
   pub fn poll(&mut self) -> Vec<Value> {
-    let mut events = Vec::new();
+    let mut events = std::mem::take(&mut *lock(&self.input_events));
     for (&id, element) in &self.elements {
       let mut state = lock(&element.shared.state);
       for mut event in state.events.drain(..) {
@@ -882,6 +888,54 @@ impl Player {
       }),
       time,
     ))
+  }
+
+  /// Does an `input.` operation of the page. The answers of `devices` and `open` come with `poll`, as
+  /// `["input", id, kind, ...values]`.
+  pub fn input(&mut self, op: &str, args: &Value) -> Result<Value> {
+    let input = || {
+      (args[0].as_u64())
+        .and_then(|id| self.inputs.get(&id))
+        .context("Unknown audio input")
+    };
+    let tap = args[1].as_u64().unwrap_or(0);
+    match op {
+      "access" => return Ok(json!(capture::access())),
+      "devices" | "open" | "tap" => {
+        self.input_id += 1;
+        let (id, events, waker) = (self.input_id, self.input_events.clone(), Waker::current());
+        match op {
+          "devices" => capture::devices(id, events, waker),
+          "open" => {
+            let (device, exact, stereo) = (
+              args[0].as_str().map(str::to_owned),
+              args[1] == true,
+              args[2] == true,
+            );
+            let input = capture::open(id, device, exact, stereo, events, waker);
+            self.inputs.insert(id, input);
+          }
+          _ => input()?.tap(
+            id,
+            args[1].as_u64().context("Expected a sample rate")? as u32,
+          ),
+        }
+        return Ok(json!(id));
+      }
+      "read" => {
+        let samples = input()?.read(tap);
+        // SAFETY: the bytes of the samples, which the copy below reads only.
+        let bytes =
+          unsafe { std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), samples.len() * 4) };
+        return Ok(crate::jsc::payload::write(bytes::Bytes::copy_from_slice(
+          bytes,
+        )));
+      }
+      "untap" => input()?.untap(tap),
+      "close" => drop(self.inputs.remove(&args[0].as_u64().unwrap_or(0))),
+      _ => anyhow::bail!("Unknown media operation: input.{op}"),
+    }
+    Ok(Value::Null)
   }
 
   /// Gives the pixels of a frame back to element `id`, so its next frames reuse them.

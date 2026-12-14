@@ -241,9 +241,13 @@ const mediaTypes = mediaFeature
     ? /^(avc[13]|hvc1|hev1|vp8|vp9|vp09|av01|mp4a|mp3|opus|vorbis|flac|alac|1)(\.|$)/
     : /^1$/;
 internal.__omappMediaPoll = () => {
-  if (!players.size) return;
+  if (!players.size && !inputs.size) return;
   for (const el of playing) if (el._connected && !el.isConnected) el.pause();
   for (const [id, kind, ...values] of call('media.poll')) {
+    if (id === 'input') {
+      inputs.get(kind)?.(...values);
+      continue;
+    }
     const el = players.get(id)?.deref();
     if (el?._open) el._event(kind, values);
     else players.delete(id);
