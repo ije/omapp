@@ -200,30 +200,36 @@ fn interactive_oversized_windows_open_and_report_their_size() {
 fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
   let _windows = window_lock();
   let main = r#"
-        const { app, BrowserWindow, ipcMain } = __omapp;
-        let win, stage = 0, base;
-        const expect = (ok, what) => { if (!ok) { console.error('ZOOM_FAIL ' + what); process.exit(2); } };
-        ipcMain.on('size', async (_, width, height, ratio) => {
-            if (stage === 0 && width === 400) { base = ratio; stage = 1; win.webContents.zoomFactor = 2; }
-            else if (stage === 1 && width !== 400) { expect(width === 200 && height === 150 && ratio === base * 2, 'zoomed ' + [width, height, ratio]); stage = 2; win.webContents.reload(); }
-            else if (stage === 2) {
-                expect(width === 200 && ratio === base * 2 && win.webContents.getZoomFactor() === 2, 'reloaded ' + [width, height, ratio]);
-                stage = 3;
-                const size = (await win.webContents.capturePage({ x: 0, y: 0, width: 100, height: 100 })).getSize();
-                expect(size.width === 100 * base && size.height === 100 * base, 'capture ' + JSON.stringify(size));
-                console.log('ZOOM_OK'); app.quit();
-            }
-        });
-        app.whenReady().then(() => {
-            setTimeout(() => process.exit(3), 8000);
-            win = new BrowserWindow({ width: 400, height: 300, useContentSize: true, show: false, focusable: false });
-            win.loadFile('omapp:///index.html');
-        });
+        const { app, BrowserWindow } = __omapp;
+        app.whenReady().then(async () => {
+            const win = new BrowserWindow({ width: 400, height: 300, useContentSize: true, show: false, focusable: false });
+            await win.loadFile('omapp:///index.html');
+            const page = win.webContents;
+            const base = await page.executeJavaScript('devicePixelRatio');
+            const initial = await page.executeJavaScript('viewport()');
+            if (initial !== '400,300,' + base) throw Error('Initial ' + initial);
+
+            page.zoomFactor = 2;
+            // A hidden window processes the resize when it draws.
+            await page.capturePage({ x: 0, y: 0, width: 1, height: 1 });
+            const zoomed = await page.executeJavaScript('globalThis.resized');
+            if (zoomed !== '200,150,' + base * 2) throw Error('Zoomed ' + zoomed);
+
+            const loaded = new Promise(resolve => page.once('did-finish-load', resolve));
+            page.reload();
+            await loaded;
+            const reloaded = await page.executeJavaScript('viewport()');
+            if (reloaded !== zoomed || page.getZoomFactor() !== 2) throw Error('Reloaded ' + reloaded);
+            const size = (await page.capturePage({ x: 0, y: 0, width: 100, height: 100 })).getSize();
+            if (size.width !== 100 * base || size.height !== 100 * base) throw Error('Capture ' + JSON.stringify(size));
+            console.log('ZOOM_OK'); app.quit();
+        }).catch(error => { console.error(error); process.exit(2); });
     "#;
   let page = r#"
-        <body>
-        <script type='preload'>__omapp.contextBridge.exposeInMainWorld('report', (...args) => __omapp.ipcRenderer.send('size', ...args));</script>
-        <script>const send = () => report(innerWidth, innerHeight, devicePixelRatio); send(); addEventListener('resize', send);</script>
+        <body><script>
+            globalThis.viewport = () => [innerWidth, innerHeight, devicePixelRatio].join();
+            addEventListener('resize', () => globalThis.resized = viewport());
+        </script>
     "#;
   let output = run_window_test(main, page);
   let stdout = String::from_utf8_lossy(&output.stdout);
