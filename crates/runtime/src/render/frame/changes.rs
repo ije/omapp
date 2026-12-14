@@ -10,6 +10,10 @@ use std::hash::Hash;
 use std::rc::Rc;
 use std::sync::Arc;
 
+// A change of more boxes than this builds them with the boxes around them: many boxes built in place cost more
+// than that one build, which culls.
+const MANY: usize = 256;
+
 // The boxes whose style, children or content changed since the last frame. It gives the flags of each visited
 // node, the nodes with a new layout, the nodes that changed when the tree and the focus didn't, and whether a box
 // built in place that others read without a record, like a row for its cells.
@@ -130,8 +134,7 @@ pub(super) fn detect(
     for &id in &list {
       info[id] = cull::Info::default();
     }
-    // Warning: many boxes built in place cost more than one build of the boxes around them, which culls.
-    placing = list.len() <= 256;
+    placing = list.len() <= MANY;
     fresh.get_or_insert_default().extend(&list);
   } else {
     renderer::count!(FullChanges);
@@ -505,7 +508,7 @@ pub(super) fn detect(
         // A positioned box that builds in place leaves its parent as it was, when only the
         // boxes in it changed.
         let inside = child_info.flags & cull::HIDDEN == 0
-          && cx.view.outs.borrow().contains_key(&child)
+          && cx.view.outs.borrow().contains(&child)
           && cx.view.kept.borrow().contains_key(&child)
           && !culled(child);
         // Positioned boxes paint in their order.
@@ -553,7 +556,7 @@ pub(super) fn detect(
       && flags & (cull::OUT_OF_FLOW | cull::HIDDEN) == 0
       && cx.tree.contains(id)
       && cx.view.kept.borrow().get(&id).is_some_and(|record| {
-        record.call.grid_parent
+        record.call.place.grid_parent
           && record
             .in_place()
             .is_some_and(|path| path.last() == node.parent)
@@ -578,7 +581,7 @@ pub(super) fn detect(
     // A box that only paints otherwise and can't take it in place builds in place, also in a change of many boxes.
     let colored = restyled
       && !placing
-      && painted < 256
+      && painted < MANY
       && !resized
       && !text_item
       && !recolors
@@ -1008,7 +1011,6 @@ pub(super) fn remeasure(
     {
       let mut node = Some(id);
       while let Some(id) = node.filter(|&id| around.insert(id)) {
-        info[id].flags |= cull::GEOMETRY_CHANGED;
         fresh.iter_mut().for_each(|fresh| fresh.push(id));
         node = dom.tree.flat_parent(cx.doc, &styles.children, id);
       }

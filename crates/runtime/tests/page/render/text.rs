@@ -2089,3 +2089,24 @@ fn web_fonts_of_a_page_stay_out_of_the_svg_text_of_others() {
     ],
   );
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn a_br_in_an_inline_box_built_alone_breaks_the_line_like_chrome() {
+  // An animated child keeps the inline box out of the text of its block, so the box lays out its children itself.
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('page.html');
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Helvetica'><style>@keyframes k{from{color:red}to{color:blue}}</style>\
+           <div class=w><span>a<br><b id=b style='animation:k 1s infinite'>b</b> c</span></div></body>",
+    )],
+  );
+  // Chrome's numbers.
+  assert_eq!(rects(&text)["b"], "0,20.5,9.77,18.5", "{text}");
+}

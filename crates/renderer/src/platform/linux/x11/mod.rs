@@ -382,7 +382,7 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32, atoms: &Atoms) ->
       screen_of(
         monitor.name,
         bounds.map(|side| side / scale),
-        fastest.unwrap_or(DEFAULT_REFRESH),
+        fastest.unwrap_or(crate::platform::DEFAULT_REFRESH),
       )
     })
     .collect();
@@ -390,12 +390,10 @@ fn monitors_of(xcb: &XCBConnection, screen: usize, scale: f32, atoms: &Atoms) ->
     let [width, height] =
       [root.width_in_pixels, root.height_in_pixels].map(|side| px(f32::from(side) / scale));
     let whole = Rect::new(point(px(0.), px(0.)), size(width, height));
-    found.push(screen_of(1, whole, DEFAULT_REFRESH));
+    found.push(screen_of(1, whole, crate::platform::DEFAULT_REFRESH));
   }
   found
 }
-
-const DEFAULT_REFRESH: Duration = Duration::from_micros(16_667);
 
 // Xft.dpi when set, else the density of the primary monitor in twelfths, from 1 to 20.
 fn scale_of(xcb: &XCBConnection, root: xproto::Window) -> f32 {

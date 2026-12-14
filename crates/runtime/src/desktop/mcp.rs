@@ -451,20 +451,7 @@ fn input(args: &Value, desktop: &Desktop, cx: &mut App, reply: &Reply) -> Result
         .filter_map(|path| path.as_str().map(std::path::PathBuf::from))
         .collect();
       // `data` is an object of types and text, with the bytes of `image/png` in base64, as the page gets them.
-      let data: Vec<(String, Vec<u8>)> = args["data"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(kind, value)| {
-          use base64::{Engine as _, engine::general_purpose::STANDARD};
-          let value = value.as_str()?;
-          let data = match kind.as_str() {
-            "image/png" => STANDARD.decode(value).ok()?,
-            _ => value.as_bytes().to_vec(),
-          };
-          Some((kind.clone(), data))
-        })
-        .collect();
+      let data = super::view::system_items(&args["data"]);
       let types = data.iter().map(|(kind, _)| kind.clone()).collect();
       events.push(Event::FileEnter { at, paths, types });
       let end = point(

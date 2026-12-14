@@ -3500,3 +3500,80 @@ fn boxes_in_view_build_in_place_in_the_frame_after_a_scroll() {
     );
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn far_lines_of_a_wrapped_flex_box_are_spacers_that_keep_the_items_in_place() {
+  // A near change builds the flex box again, and its far lines become spacers. Four 90 px items fit in a line of
+  // 400 px, so item 600 starts line 150, and item 899 is the last of line 224.
+  let items: String = (0..900)
+    .map(|index| format!("<div>item {index}</div>"))
+    .collect();
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}
+            await load('page.html');
+            await step('settle', () => {{}});
+            console.log('LAYOUT_COUNTS');
+            await step('near', () => run("document.getElementById('w').firstChild.textContent = 'near'"));
+            console.log('ITEMS ' + await run(`[600, 899].map(i => {{ const b = document.getElementById('w').children[i].getBoundingClientRect(); return [b.x, b.y, b.width, b.height].join(); }}).join(' ') + ' ' + document.documentElement.scrollHeight`));
+            "#
+    ),
+    &[(
+      "page.html",
+      &format!(
+        "<body style='margin:0;font:12px/20px Helvetica'><style>#w>div{{width:90px;height:20px}}</style>\
+         <div id=w style='display:flex;flex-wrap:wrap;width:400px'>{items}</div></body>"
+      ),
+    )],
+  );
+  let line = |prefix: &str| (text.lines()).find_map(|line| line.strip_prefix(prefix));
+  assert_eq!(
+    line("ITEMS "),
+    Some("0,3000,90,20 270,4480,90,20 4500"),
+    "{text}"
+  );
+  if cfg!(debug_assertions) {
+    let spacers: u32 = (text.lines())
+      .skip_while(|line| *line != "STEP near")
+      .filter_map(|line| {
+        line
+          .split(" Spacers=")
+          .nth(1)?
+          .split(" ")
+          .next()?
+          .parse::<u32>()
+          .ok()
+      })
+      .sum();
+    assert!(spacers > 0, "{text}");
+  }
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn table_rows_show_again_with_their_cells_like_chrome() {
+  // A box around a table hides and shows again, and the rows show with the cells in them.
+  let text = run_hidden(
+    &format!(
+      r#"{STEPS}{RECTS}
+            await load('page.html');
+            await step('hide', () => run("document.getElementById('o').style.display = 'none'"));
+            await step('show', () => run("document.getElementById('o').style.display = ''"));
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Helvetica'><div id=o><div class=w><table style='border-spacing:2px'>\
+       <tr id=r><td>a</td><td>bb</td></tr><tr id=r2><td>c</td></tr></table></div></div></body>",
+    )],
+  );
+  let rects = rects(&text);
+  // Chrome's numbers.
+  assert_eq!(
+    [&rects["r"], &rects["r2"]],
+    ["2,2,32.7,22", "2,26,32.7,22"],
+    "{text}"
+  );
+}

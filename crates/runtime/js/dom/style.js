@@ -1,4 +1,3 @@
-const cssName = name => String(name).replace(/[A-Z]/g, c => '-' + c.toLowerCase());
 const styleNames = new Map();
 const styleName = name => {
   name = String(name);

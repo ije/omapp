@@ -269,8 +269,8 @@ pub(super) fn natural_measure(
   [width, height]: [f32; 2],
 ) -> renderer::Node {
   let style = cx.style;
-  if !cx.reader.grid_parent
-    && !cx.reader.flex_parent
+  if !cx.reader.place.grid_parent
+    && !cx.reader.place.flex_parent
     && ![Prop::WIDTH, Prop::MIN_WIDTH, Prop::MAX_WIDTH]
       .into_iter()
       .any(|prop| {

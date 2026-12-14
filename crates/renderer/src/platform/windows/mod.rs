@@ -620,7 +620,7 @@ fn pace() {
     .map(|()| timing.rateRefresh)
     .ok()
     .filter(|rate| rate.uiNumerator > 0);
-  let refresh = rate.map_or(Duration::from_micros(16_667), |rate| {
+  let refresh = rate.map_or(crate::platform::DEFAULT_REFRESH, |rate| {
     Duration::from_secs_f64(f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator))
   });
   let mut due = Vec::new();

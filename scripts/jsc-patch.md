@@ -163,3 +163,29 @@ Off macOS, the libpas scavenger stops the allocators of an idle thread only if t
 | File | Place | Reason |
 |---|---|---|
 | `../bmalloc/libpas/src/libpas/pas_thread_local_cache.c` | `pas_thread_local_cache_stop_local_allocators_if_necessary` | The thread that owns the cache takes its handle here when it has none. After that the scavenger can stop the allocators, sleep and end its thread, so an idle app has no wakeups. |
+
+## 17-windows-forward-headers
+
+The build makes the forwarding headers as symlinks. A symlink on Windows needs an administrator or the developer mode.
+
+| File | Place | Reason |
+|---|---|---|
+| `../cmake/WebKitMacros.cmake` | `WEBKIT_SYMLINK_FILES` | Test one time if the build can make a symlink. If it cannot, write a header that includes the real one. A copy or a hard link is a second file for `#pragma once`. Other files are copied. |
+
+## 18-windows-system-icu
+
+On Windows the library uses the ICU of Windows 11, which is older than the ICU headers of the build.
+
+| File | Place | Reason |
+|---|---|---|
+| `runtime/IntlDateTimeFormat.cpp` | `formattedValueFromDateRange` | The ICU of Windows has no `udtitvfmt_formatCalendarToResult`. Use `udtitvfmt_formatToResult`, so a range before 1582 is in the Julian calendar. |
+| `runtime/IntlObject.cpp` | `toPrimaryIanaTimeZoneIdentifier` | No `ucal_getIanaTimeZoneID` on Windows, as on macOS. |
+| `runtime/IntlPluralRules.cpp` | `selectRange` | The ICU of Windows has no `uplrules_selectForRange`. A range takes the category of its end, as in most languages. |
+
+## 19-red-black-tree-links
+
+The links of a tree node are checked pointers. A watchdog timer of the run loop that another thread deletes after it fired, and after its neighbor in the tree was deleted, ended the process.
+
+| File | Place | Reason |
+|---|---|---|
+| `../WTF/wtf/RedBlackTree.h` | `RedBlackTree::remove` | Reset the links of the node that leaves the tree. |

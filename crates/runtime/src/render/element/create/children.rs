@@ -1,6 +1,6 @@
 use super::super::STACK_LIMIT;
 use super::super::columns::{column_set, columns};
-use super::super::kept::hashed;
+use super::super::kept::{Place, hashed};
 use super::super::margin::{clear_bits, in_flow, inline_fade, run_cuts};
 use super::super::{Build, element};
 use super::cx::{Carry, Cx, Frame, spread};
@@ -60,7 +60,7 @@ pub(super) fn children(
     text: _,
     top_layer,
     view,
-    flex_parent,
+    place: Place { flex_parent, .. },
     ..
   } = *reader;
   let Carry {
@@ -85,9 +85,9 @@ pub(super) fn children(
     children.clear();
     super::super::LOST.set(super::super::LOST.get() | super::super::LOST_STACK);
   }
-  if build.grid_parent && table {
+  if build.place.grid_parent && table {
     el = super::grid::table_children(cx, fr, el, &mut children);
-  } else if flexbox || build.grid_parent {
+  } else if flexbox || build.place.grid_parent {
     let order = |child: &usize| {
       styles.values[*child]
         .get(Prop::ORDER)
@@ -109,7 +109,7 @@ pub(super) fn children(
     style,
     &units,
     content[0],
-    [build.sized_area, build.sized_parent],
+    [build.place.sized_area, build.place.sized_parent],
   )
   .filter(|_| multicol);
   let mut line_strut = false;
@@ -148,7 +148,7 @@ pub(super) fn children(
       return false;
     }
     let child = &doc.nodes[children[index]];
-    if (flexbox || build.grid_parent) && matches!(child.tag.as_str(), "#text" | "br") {
+    if (flexbox || build.place.grid_parent) && matches!(child.tag.as_str(), "#text" | "br") {
       return measured.borrow().text_item(doc, children[index], preserve);
     }
     // A plain block is an element, and its flags are closer than its node.
@@ -382,7 +382,7 @@ pub(super) fn children(
       }
     }
   }
-  if build.grid_parent {
+  if build.place.grid_parent {
     if table {
       spacers.table(cx, &el, &children, shown);
     } else if let Some(zone) = stable_zone {
@@ -448,7 +448,7 @@ pub(super) fn children(
     if let Some((slots, runs, _, zone)) = plan.as_mut() {
       // Warning: a grid or shrink-to-fit box can need the widths of a fully clipped subtree.
       // A spacer without those widths would wake and force another layout in the same frame.
-      let needs_widths = build.area && zone.top >= zone.bottom;
+      let needs_widths = build.place.area && zone.top >= zone.bottom;
       for run in &mut *runs {
         let cell = run
           .as_ref()
@@ -691,7 +691,7 @@ pub(super) fn children(
         let mut paragraph = renderer::Node::from(InlineText {
           data: data.clone(),
           mixed: data.mixed(build.text),
-          columned: build.columned || multicol.is_some(),
+          columned: build.place.columned || multicol.is_some(),
           atoms: atom_slots.clone(),
           marks: Rc::clone(&marks),
           view: view.clone(),
@@ -794,7 +794,7 @@ pub(super) fn children(
     }
     // Flex places a pseudo-element before the children of a higher order, and `::before` also before
     // those of its own.
-    if (flexbox || build.grid_parent) && items.iter().any(Option::is_some) {
+    if (flexbox || build.place.grid_parent) && items.iter().any(Option::is_some) {
       let order = styles.values[child]
         .get(Prop::ORDER)
         .and_then(|v| v.parse::<i32>().ok())
@@ -818,15 +818,18 @@ pub(super) fn children(
     if index != joined && shown(index) {
       // Consecutive boxes in a row without a cell form the normal flow of one anonymous cell.
       if table
-        && build.grid_parent
+        && build.place.grid_parent
         && !matches!(style::role(styles, child), style::CELL | style::CAPTION)
         && info[child].flags & cull::OUT_OF_FLOW == 0
       {
         let keys = super::grid::table_cell(doc, styles, child).0;
         let flow = Build {
           ancestors: build.ancestors.clone(),
-          flex_parent: false,
-          grid_parent: false,
+          place: Place {
+            flex_parent: false,
+            grid_parent: false,
+            ..build.place
+          },
           perspective: build.perspective.clone(),
           zone: build.zone.clone(),
           #[cfg(debug_assertions)]
@@ -968,7 +971,7 @@ pub(super) fn children(
           content[0] + padding[1] + padding[3],
           content[1] + padding[0] + padding[2],
         ]
-      } else if (build.grid_parent || build.sized_parent)
+      } else if (build.place.grid_parent || build.place.sized_parent)
         && info[child].flags & cull::READS_BLOCK != 0
       {
         // Layout gives the area of an item, and the width of a box with a content keyword width, so a child that

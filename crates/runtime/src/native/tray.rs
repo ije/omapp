@@ -1,6 +1,6 @@
 // Tray icons of Linux: StatusNotifierItem objects with a `com.canonical.dbusmenu` menu, on one bus connection.
 use super::dbus::{Bus, Message, Value};
-use super::linux::emit;
+use super::emit;
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
 use serde_json::{Value as Json, json};

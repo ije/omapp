@@ -74,20 +74,9 @@ impl State {
             String::new()
           }
         };
+        // A Windows 11 version, the only Windows that omapp runs on.
         #[cfg(windows)]
-        let text = {
-          use crate::node::system::win;
-          // SAFETY: the struct has its size in the first field.
-          let mut info: win::Version = unsafe { std::mem::zeroed() };
-          info.size = size_of::<win::Version>() as u32;
-          unsafe { win::RtlGetVersion(&mut info) };
-          if info.build >= 22000 {
-            "15.0.0"
-          } else {
-            "10.0.0"
-          }
-          .to_owned()
-        };
+        let text = "15.0.0".to_owned();
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let text = String::new();
         let parts: Vec<_> = text

@@ -1,4 +1,4 @@
-// CVDisplayLink, not CADisplayLink: the build targets macOS 10.15, and the NSScreen and NSView display links
+// CVDisplayLink, not CADisplayLink: the build targets macOS 13, and the NSScreen and NSView display links
 // need macOS 14 and fire on the main run loop, which a busy main script would block.
 
 // CVDisplayLink is deprecated since macOS 15, for the display links above.

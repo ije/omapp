@@ -34,7 +34,7 @@ use self::svg::svg_box;
 use self::turn::{turn, turn_corners, turn_style};
 use super::border::{bands, border_canvas, inset_shadows, shade_border};
 use super::columns::columns;
-use super::kept::{Read, hashed};
+use super::kept::{Place, Read, hashed};
 use super::margin::{in_flow, overscroll, viewport_overflow};
 use super::query::box_parent;
 use super::{Build, element};
@@ -67,16 +67,19 @@ pub(super) fn create(
     pixel_ratio,
     view,
     ref ancestors,
-    flex_parent,
-    grid_parent,
+    place: Place {
+      flex_parent,
+      grid_parent,
+      columned,
+      space,
+      ..
+    },
     measured,
     perspective: ref parent_perspective,
     siblings: _,
     ids: _,
     info,
     ref zone,
-    columned,
-    space,
     top_layer,
     reads,
     ..
@@ -165,8 +168,6 @@ pub(super) fn create(
       || style.position().is_some_and(Position::is_absolute)
       || style.get(Prop::FLOAT).is_some_and(|value| value != "none"));
   let child_build = Build {
-    columned: columned || multicol,
-    space: made.preserves,
     #[cfg(debug_assertions)]
     extra: Default::default(),
     #[cfg(debug_assertions)]
@@ -217,13 +218,17 @@ pub(super) fn create(
         }))
       }),
     ancestors: chain.clone(),
-    flex_parent: display.is_flex(),
-    grid_parent: plain,
-    // Layout gives a content keyword width or the width of a flex item, so the boxes in it take their percent edges
-    // from layout too.
-    area: reader.area || reader.grid_parent || reader.flex_parent || sized || fits,
-    sized_parent: sized,
-    sized_area: (reader.sized_area || sized || fits) && !plain,
+    place: Place {
+      flex_parent: display.is_flex(),
+      grid_parent: plain,
+      // Layout gives a content keyword width or the width of a flex item, so the boxes in it take their percent
+      // edges from layout too.
+      area: reader.place.area || grid_parent || flex_parent || sized || fits,
+      sized_parent: sized,
+      sized_area: (reader.place.sized_area || sized || fits) && !plain,
+      columned: columned || multicol,
+      space: made.preserves,
+    },
     perspective: style
       .get(Prop::PERSPECTIVE)
       .filter(|value| *value != "none")
@@ -669,7 +674,7 @@ pub(super) fn create(
       (flex_parent, grid_parent, plain),
       columned,
       space,
-      info[id].flags & !(cull::CHANGED | cull::CHILDREN_CHANGED | cull::GEOMETRY_CHANGED),
+      info[id].flags & !(cull::CHANGED | cull::CHILDREN_CHANGED),
       (
         all_inline,
         node.children.is_empty(),
@@ -1045,8 +1050,8 @@ pub(super) fn create(
   }
   if hit.is_none()
     && (grid_parent
-      || reader.area
-        && (!flex_parent || reader.sized_area)
+      || reader.place.area
+        && (!flex_parent || reader.place.sized_area)
         && cull::relative_edges(style)
         && cull::plain_tag(&node.tag)
         && styles.generated(id).is_none())
@@ -2450,7 +2455,6 @@ pub(super) fn create(
       None
     } else {
       cx.inline_text()
-        .filter(|data| !data.text.is_empty() || reader.inputs().editable(id))
     };
   let hit_test = inline.is_some();
   let drag = style

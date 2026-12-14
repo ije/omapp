@@ -121,29 +121,6 @@ fn structural_selectors() {
 
 #[test]
 #[ignore = "release performance measurement"]
-fn table_columns() {
-  let html = format!(
-    "<table>{}</table>",
-    format!("<tr>{}</tr>", "<td>x</td>".repeat(6)).repeat(1000)
-  );
-  println!(
-    "table_1000x6_first_append_ms={}",
-    page(
-      &html,
-      r#"
-        const table = document.querySelector('table');
-        let t = performance.now(); getComputedStyle(table).gridTemplateColumns; const first = performance.now() - t;
-        t = performance.now();
-        for (let i = 0; i < 20; i++) { const row = document.createElement('tr'); for (let j = 0; j < 6; j++) row.append(document.createElement('td')); table.append(row); getComputedStyle(row.lastChild).color; }
-        if (getComputedStyle(table).gridTemplateColumns !== 'repeat(6,auto)') throw Error(getComputedStyle(table).gridTemplateColumns);
-        [first.toFixed(1), ((performance.now() - t) / 20).toFixed(1)].join()
-    "#
-    )
-  );
-}
-
-#[test]
-#[ignore = "release performance measurement"]
 fn child_access() {
   let html = format!("<div id='box'>{}</div>", "<p>x</p>".repeat(5000));
   println!(

@@ -702,7 +702,7 @@ pub struct Tree {
   checked: bool,
   // The boxes whose hooks skip also inside a skipped box, in this pass and the last one.
   touched: Vec<u32>,
-  last_touched: (u32, Vec<u32>),
+  last_touched: Vec<u32>,
   // The paint pass, and the last one whose chunks this pass can copy.
   paints: (u32, Option<u32>),
   // The scroll containers of the last prepaint, which can choose a scroll anchor.
@@ -2542,62 +2542,6 @@ impl LayoutTree<'_> {
     }
     let slot = &self.slots[usize::from(node)];
     let style = slot.taffy();
-    if !self.exact
-      && inputs.run_mode == RunMode::ComputeSize
-      && inputs.sizing_mode == taffy::SizingMode::ContentSize
-      && slot.parent != NONE
-      && style.position != taffy::Position::Absolute
-    {
-      let parent = self.slots[slot.parent as usize].taffy();
-      let row = matches!(
-        parent.flex_direction,
-        FlexDirection::Row | FlexDirection::RowReverse
-      );
-      let (axis, main, cross, size, line) = match row {
-        true => (
-          taffy::RequestedAxis::Vertical,
-          inputs.known_dimensions.width,
-          inputs.known_dimensions.height,
-          style.size.height,
-          inputs.parent_size.height,
-        ),
-        false => (
-          taffy::RequestedAxis::Horizontal,
-          inputs.known_dimensions.height,
-          inputs.known_dimensions.width,
-          style.size.width,
-          inputs.parent_size.width,
-        ),
-      };
-      let margins = match row {
-        true => [style.margin.top, style.margin.bottom],
-        false => [style.margin.left, style.margin.right],
-      };
-      if self.slots[slot.parent as usize].style.display == Display::Flex
-        && parent.flex_wrap == taffy::FlexWrap::NoWrap
-        && inputs.axis == axis
-        && cross.is_none()
-        && size.is_auto()
-        && margins.iter().all(|margin| !margin.is_auto())
-        && matches!(
-          style.align_self.unwrap_or(parent.align_items).keyword,
-          AlignItemsKeyword::Normal | AlignItemsKeyword::Stretch
-        )
-        && let (Some(main), Some(line)) = (main, line)
-      {
-        let size = match row {
-          true => taffy::Size {
-            width: main,
-            height: line,
-          },
-          false => taffy::Size {
-            width: line,
-            height: main,
-          },
-        };
-        return LayoutOutput::from_outer_size(size);
-      }
-    }
     // Taffy gives a known size of a box with a ratio the other size of the ratio of its border box, also over the
     // size of its style, and before its min and max sizes. Like Chrome, the ratio of the box of `box-sizing` gives
     // it from the limited size, and only where the style size is `auto`.

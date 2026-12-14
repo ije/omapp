@@ -284,14 +284,14 @@ impl Library {
     ];
     let style = styles[font.style as usize];
     // Added fonts come before installed ones. A missing family reads the installed fonts again when they
-    // changed, in case it was installed since. Windows before 10 1809 can't tell, so it reads them each time.
+    // changed, in case it was installed since.
     for fresh in [false, true] {
       if fresh {
         // SAFETY: the event belongs to the collection, which lives until after the wait.
         let changed = self
           .system
           .cast::<IDWriteFontCollection3>()
-          .map_or(true, |system| unsafe {
+          .is_ok_and(|system| unsafe {
             let event = system.GetExpirationEvent();
             !event.is_invalid() && WaitForSingleObject(event, 0) == WAIT_OBJECT_0
           });

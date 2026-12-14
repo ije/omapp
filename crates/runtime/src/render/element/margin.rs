@@ -230,25 +230,6 @@ pub(super) fn definite_height(
   }
 }
 
-// Whether a box around this one shrinks to its content before a box of a fixed width does.
-pub(super) fn shrinks_around(doc: &Document, styles: &ComputedStyles, id: usize) -> bool {
-  std::iter::successors(doc.nodes[id].parent, |&node| doc.nodes[node].parent)
-    .take_while(|&node| node != 0)
-    .find_map(|node| {
-      let style = &styles.values[node];
-      let width = style.get(Prop::WIDTH).unwrap_or("auto");
-      if styles.lengths[node].resolve(width, 0.).is_some() {
-        return Some(false);
-      }
-      (float_side(style).is_some()
-        || style.display().is_some_and(Display::is_inline_box)
-        || style.position().is_some_and(Position::is_absolute)
-        || matches!(width, "max-content" | "min-content" | "fit-content"))
-      .then_some(true)
-    })
-    .unwrap_or(false)
-}
-
 pub(super) fn percent_calc(units: &css::value::units::Lengths, value: &str) -> Option<(f32, f32)> {
   // Bounds can look linear at the samples, so `percent_bound` takes them.
   if !value.starts_with("calc(")

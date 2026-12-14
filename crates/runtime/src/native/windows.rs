@@ -1,13 +1,14 @@
 // The desktop services of Windows: the shell, dialogs, menus, the tray, global shortcuts, power, the screen and
 // settings. A hidden window of the main thread gets their messages. It opens on first use.
+use super::{EVENTS, SOURCE, SOURCES, emit};
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
 use serde_json::{Value as Json, json};
 use std::cell::{Cell, RefCell};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
@@ -37,11 +38,6 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, s, w};
 
-static EVENTS: Mutex<Vec<Json>> = Mutex::new(Vec::new());
-static WAKER: OnceLock<crate::jsc::Waker> = OnceLock::new();
-// `system`, `light` or `dark`.
-static SOURCE: AtomicU8 = AtomicU8::new(0);
-const SOURCES: [&str; 3] = ["system", "light", "dark"];
 const WM_TRAY: u32 = WM_APP + 1;
 
 #[derive(Default)]
@@ -79,20 +75,6 @@ thread_local! {
 #[link(name = "user32")]
 unsafe extern "system" {
   fn MessageBeep(kind: u32) -> BOOL;
-}
-
-fn emit(event: Json) {
-  EVENTS
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .push(event);
-  if let Some(waker) = WAKER.get() {
-    waker.wake();
-  }
-}
-
-pub(crate) fn observe() {
-  let _ = WAKER.set(crate::jsc::Waker::current());
 }
 
 pub(crate) fn theme_state() -> u32 {
@@ -1519,11 +1501,6 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       // SAFETY: the callback fills the local list before this returns.
       let _ =
         unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut monitors as isize)) };
-      // The renderer reads the same switch, like Chrome's `--force-device-scale-factor`.
-      let forced = std::env::var("OMAPP_FORCE_DEVICE_SCALE_FACTOR")
-        .ok()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|scale| *scale > 0.);
       let mut displays: Vec<(bool, Json)> = (monitors.into_iter())
         .filter_map(|monitor| {
           let mut info = MONITORINFOEXW::default();
@@ -1540,7 +1517,7 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
             let _ = EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode);
             mode.Anonymous1.Anonymous2.dmDisplayOrientation.0 * 90
           };
-          let scale = forced.unwrap_or(f64::from(x) / f64::from(USER_DEFAULT_SCREEN_DPI));
+          let scale = f64::from(x) / f64::from(USER_DEFAULT_SCREEN_DPI);
           let length = info.szDevice.iter().position(|&unit| unit == 0).unwrap_or(32);
           let device = String::from_utf16_lossy(&info.szDevice[..length]);
           // `\\.\DISPLAY1` has the id 1.

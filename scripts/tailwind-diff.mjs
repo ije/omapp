@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Compares the Tailwind output of omapp with the real Tailwind on the same classes and CSS.
 //
-//   node scripts/tailwind-diff.mjs classes.txt app.css [path/to/node_modules/tailwindcss]
+//   node scripts/tailwind-diff.mjs classes.txt app.css path/to/node_modules/tailwindcss
 //
 // `classes.txt` has one class on each line. Imports of other packages in `app.css`, like `tw-animate-css`, are
 // put inline first. omapp's side comes from the ignored `dump` test of `style/tailwind/tests.rs`. The script
@@ -14,9 +14,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dirname, '..')
-const [listFile, cssFile, twDir = path.join(root, 'benchmarks/electron/node_modules/tailwindcss')] = process.argv.slice(2)
-if (!cssFile) {
-  console.error('Usage: node scripts/tailwind-diff.mjs <classes.txt> <app.css> [tailwindcss dir]')
+const [listFile, cssFile, twDir] = process.argv.slice(2)
+if (!twDir) {
+  console.error('Usage: node scripts/tailwind-diff.mjs <classes.txt> <app.css> <tailwindcss dir>')
   process.exit(1)
 }
 const require = createRequire(path.join(path.dirname(twDir), 'index.js'))

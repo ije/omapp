@@ -1,6 +1,6 @@
 use super::super::columns::{column_set, columns};
 use super::super::query::static_mark;
-use super::super::{Build, element};
+use super::super::{Build, element, kept::Place};
 use super::cx::{Carry, Cx, Frame};
 use crate::css::properties::{Display, Position, Prop};
 use crate::render::paint::text::{AtomSlot, InlineText, MarkBox};
@@ -39,7 +39,7 @@ pub(super) fn paragraph(
     doc,
     styles,
     top_layer,
-    flex_parent,
+    place: Place { flex_parent, .. },
     ..
   } = *reader;
   let Carry { after, .. } = carry;
@@ -124,7 +124,7 @@ pub(super) fn paragraph(
     build,
     id,
     data.clone(),
-    build.columned || multicol,
+    build.place.columned || multicol,
     atom_slots.clone(),
     marks.clone(),
     cx.margin_room(&data, id),
@@ -142,7 +142,7 @@ pub(super) fn paragraph(
     && after.is_empty()
     && !stacking
     // A cell aligns its lines in its row.
-    && !(reader.grid_parent && crate::style::role(styles, id) == crate::style::CELL)
+    && !(reader.place.grid_parent && crate::style::role(styles, id) == crate::style::CELL)
     && (flex_parent || display != Display::Inline)
     && !rtl
     && line_justify.is_none()
@@ -176,7 +176,7 @@ pub(super) fn paragraph(
         style,
         &units,
         content[0],
-        [build.sized_area, build.sized_parent],
+        [build.place.sized_area, build.place.sized_parent],
       )
       .map(|set| (set, content))
     })
@@ -354,8 +354,11 @@ fn lifted<'a>(build: &Build<'a>, id: usize, node: usize) -> Build<'a> {
   .collect();
   Build {
     ancestors: (path.into_iter().rev()).fold(build.ancestors.clone(), |path, up| path.push(up)),
-    flex_parent: false,
-    grid_parent: false,
+    place: Place {
+      flex_parent: false,
+      grid_parent: false,
+      ..build.place
+    },
     perspective: None,
     zone: None,
     #[cfg(debug_assertions)]

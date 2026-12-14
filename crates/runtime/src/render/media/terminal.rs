@@ -33,7 +33,7 @@ extern "C" fn decode_png(
     return false;
   };
   let (width, height) = reader.info().size();
-  if width > 16384 || height > 16384 || width as usize * height as usize > 64 << 20 {
+  if !crate::render::raster::image::fits(width as usize, height as usize) {
     return false;
   }
   let channels = reader.output_color_type().0.samples();

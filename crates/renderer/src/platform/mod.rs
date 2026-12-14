@@ -346,6 +346,10 @@ pub fn caret_blink() -> Option<Duration> {
   Some(CARET_BLINK)
 }
 
+// The refresh period when the display gives none: 60 Hz.
+#[cfg(not(target_os = "macos"))]
+pub(crate) const DEFAULT_REFRESH: Duration = Duration::from_micros(16_667);
+
 // After this long without frames, a window gives back its spare GPU resources.
 pub(crate) const QUIET: Duration = Duration::from_secs(1);
 

@@ -941,8 +941,8 @@ impl DomBox {
         (Some(tracks), _) => (tracks.rows.iter())
           .map(|&[x, y, width, height]| [left + x, top + y, width, height])
           .collect(),
-        // A table that laid out at build time: a row ends where its first cell that spans no rows below ends, and
-        // all rows span the columns.
+        // A fieldset table lays out in the box below its legend, so it has no tracks: a row ends where its first
+        // cell that spans no rows below ends, and all rows span the columns.
         (None, Some(doc)) => {
           let mut boxes: Vec<[f32; 4]> = parts
             .map(|&[row, _]| {

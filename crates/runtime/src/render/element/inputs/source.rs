@@ -154,11 +154,6 @@ pub(super) fn boxless(doc: &Document, id: usize) -> Option<(usize, bool)> {
     })
 }
 
-pub(super) fn content_editable(doc: &Document, id: usize) -> Option<usize> {
-  std::iter::successors(Some(id), |&node| doc.nodes[node].parent)
-    .find(|&node| doc.nodes[node].attrs.contains_key("contenteditable"))
-}
-
 pub(super) fn svg(
   build: &Build,
   id: usize,

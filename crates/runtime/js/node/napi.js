@@ -67,5 +67,5 @@
   date: value => new Date(value),
   is_date: value => value instanceof Date,
   date_value: value => Date.prototype.getTime.call(value),
-  promise: () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return {promise, resolve, reject}; },
+  promise: () => Promise.withResolvers(),
 })

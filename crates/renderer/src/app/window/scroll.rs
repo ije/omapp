@@ -302,7 +302,7 @@ impl Spring {
 const WHEEL: Duration = Duration::from_millis(150);
 // As in Chrome, the scroll of a wheel without phases ends this long after its last event, and a gesture waits this
 // long after its end for its momentum.
-pub(crate) const WHEEL_END: Duration = Duration::from_millis(500);
+pub const WHEEL_END: Duration = Duration::from_millis(500);
 pub(crate) const MOMENTUM_WAIT: Duration = Duration::from_millis(100);
 
 struct Animation {

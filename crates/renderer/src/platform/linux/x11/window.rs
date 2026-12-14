@@ -369,7 +369,7 @@ impl Toplevel {
       return;
     };
     let screen = client.monitor(self.shape.borrow().bounds);
-    let refresh = screen.map_or(super::DEFAULT_REFRESH, |screen| {
+    let refresh = screen.map_or(crate::platform::DEFAULT_REFRESH, |screen| {
       Duration::from_secs_f32(1. / screen.refresh)
     });
     let round = self.round.clone();

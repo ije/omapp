@@ -14,12 +14,6 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeKey(pub u64);
 
-impl From<u64> for NodeKey {
-  fn from(key: u64) -> Self {
-    Self(key)
-  }
-}
-
 impl From<usize> for NodeKey {
   fn from(key: usize) -> Self {
     Self(key as u64)

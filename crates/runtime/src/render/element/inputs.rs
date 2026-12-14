@@ -1,10 +1,8 @@
 mod source;
 
-use self::source::{
-  LOOK, backdrop, boxless, content_editable, padding_start, parent_style, row_fill, starts_line,
-};
+use self::source::{LOOK, backdrop, boxless, padding_start, parent_style, row_fill, starts_line};
 use super::kept::{Query, Read, hashed};
-use super::margin::{definite_height, definite_line, shrinks_around};
+use super::margin::{definite_height, definite_line};
 use super::query::{box_parent, insets, positioner, scroller};
 use super::{Build, create, margin};
 use crate::css::properties::{Display, Position, Prop};
@@ -246,16 +244,6 @@ impl<'a, M: Observe> Inputs<'_, 'a, M> {
     )
   }
 
-  pub(super) fn editable(&self, id: usize) -> M::Output<bool> {
-    let node = content_editable(self.build.doc, id);
-    self.mode.read(
-      Query::Editable,
-      || node.map_or(1, |node| self.build.scope_of(id, node)),
-      hashed(node.is_some()),
-      node.is_some(),
-    )
-  }
-
   pub(super) fn svg(
     &self,
     id: usize,
@@ -458,13 +446,6 @@ impl<'a, M: Observe> Inputs<'_, 'a, M> {
       .read(Query::Definite(id as u32), || 0, hashed(value), value)
   }
 
-  pub(super) fn shrinks(&self, id: usize) -> M::Output<bool> {
-    let value = shrinks_around(self.build.doc, self.build.styles, id);
-    self
-      .mode
-      .read(Query::Shrinks(id as u32), || 0, hashed(value), value)
-  }
-
   pub(super) fn margin_room(&self, id: usize) -> M::Output<f32> {
     let value = crate::render::inline::margin_room(self.build.doc, self.build.styles, id);
     self
@@ -577,7 +558,6 @@ impl<'a> Build<'a> {
       ),
       Query::Turned => input.turned(id),
       Query::Rtl(node) => input.rtl(id, node as usize),
-      Query::Editable => input.editable(id),
       Query::Uses(node) => match input.svg(node as usize, |_, _| ()) {
         Some(key) => key,
         None => return false,
@@ -601,7 +581,6 @@ impl<'a> Build<'a> {
       Query::Naturals => input.naturals(),
       Query::LineBase(node) => input.line_base(node as usize),
       Query::Definite(node) => input.definite(node as usize, parent(node as usize)),
-      Query::Shrinks(node) => input.shrinks(node as usize),
       Query::Spliced(node) => input.spliced(node as usize),
       Query::Room(node) => input.margin_room(node as usize),
     };

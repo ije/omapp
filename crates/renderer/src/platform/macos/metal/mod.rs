@@ -6,7 +6,7 @@ use crate::{
   gpu::atlas::{self, PageKind, PageList, PageStore, Tile},
   gpu::frame::{Command, FrameHistory, Mask, Pool, RenderFrame, Target},
   gpu::scene::{Scene, shift_copies},
-  gpu::{ATTRIBUTES, Globals, Instance, bytes},
+  gpu::{ATTRIBUTES, Globals, Instance, MAX_INSTANCE_BYTES, bytes},
 };
 use anyhow::{Context as _, Result, ensure};
 use block2::RcBlock;
@@ -44,7 +44,6 @@ use textures::{new_texture, page_texture, upload};
 const FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
 const MAX_TEXTURE_SIZE: u32 = 16384;
 const MIN_INSTANCE_BUFFER: usize = 2 << 20;
-const MAX_INSTANCE_BUFFER: usize = 256 << 20;
 const SHRINK_FRAMES: u32 = 120;
 
 pub(crate) type Atlas = atlas::Atlas<Pages>;
@@ -84,8 +83,8 @@ impl Buffers {
     data: &[u8],
   ) -> Result<Buffer> {
     ensure!(
-      data.len() <= MAX_INSTANCE_BUFFER,
-      "a frame has more than {MAX_INSTANCE_BUFFER} bytes of instances"
+      data.len() <= MAX_INSTANCE_BYTES,
+      "a frame has more than {MAX_INSTANCE_BYTES} bytes of instances"
     );
     if data.len() > self.size {
       self.reset(data.len().next_power_of_two());

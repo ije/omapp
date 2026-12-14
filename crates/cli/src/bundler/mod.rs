@@ -1200,7 +1200,8 @@ fn app_relative(root: &Path, path: &Path) -> PathBuf {
   relative
 }
 
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
+// A glob of `import.meta.glob()` and of npm `files`: `*` and `?` stay in one path segment, and `**/` spans segments.
+pub(crate) fn glob(pattern: &[u8], text: &[u8]) -> bool {
   match pattern {
     [] => text.is_empty(),
     [b'*', b'*', b'/', rest @ ..] => {

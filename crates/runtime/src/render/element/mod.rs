@@ -11,7 +11,7 @@ pub(crate) mod query;
 pub(crate) mod svg;
 
 use self::create::create;
-use self::kept::{Call, Kept, Patch, Query, Read, hashed};
+use self::kept::{Call, Kept, Patch, Place, Query, Read, hashed};
 use self::margin::float_side;
 #[cfg(debug_assertions)]
 use self::oracle::{TRACE, check, print};
@@ -66,15 +66,7 @@ pub(crate) struct Build<'a> {
   pub(super) pixel_ratio: f32,
   pub(super) view: &'a Rc<ViewState>,
   pub(super) ancestors: Path,
-  pub(super) flex_parent: bool,
-  // The parent is a grid that the renderer lays out.
-  pub(super) grid_parent: bool,
-  // The box is in an item of such a grid.
-  pub(super) area: bool,
-  // The parent takes its width from layout, as a function of its content sizes.
-  pub(super) sized_parent: bool,
-  // A box around it takes its width so, and no grid item is between them.
-  pub(super) sized_area: bool,
+  pub(super) place: Place,
   pub(super) measured: &'a RefCell<super::layout::measure::Measurements>,
   pub(super) perspective: Option<(f32, String)>,
   pub(super) siblings: &'a RefCell<HashMap<usize, Rc<Siblings>>>,
@@ -84,10 +76,6 @@ pub(crate) struct Build<'a> {
   pub(super) ids: &'a Rc<super::effects::Ids>,
   pub(super) info: &'a [cull::Info],
   pub(super) zone: Option<Rc<cull::Zone>>,
-  // Inside a multi-column box, where boxes take break flags.
-  pub(super) columned: bool,
-  // The box around it extends its 3D rendering context to its children.
-  pub(super) space: bool,
   pub(super) top_layer: &'a [usize],
   pub(super) tree: &'a renderer::Tree,
   pub(super) culls: &'a std::cell::Cell<[usize; 2]>,
@@ -173,7 +161,7 @@ pub(crate) fn element(
   let printed = build.prints.borrow().len();
   let text = id != 0 && build.doc.nodes[id].tag.starts_with('#');
   let turned =
-    build.grid_parent && super::layout::size::turned(build.doc, build.styles, id).is_some();
+    build.place.grid_parent && super::layout::size::turned(build.doc, build.styles, id).is_some();
   let storable = !text
     && build.perspective.is_none()
     && depth < 256
@@ -184,7 +172,7 @@ pub(crate) fn element(
     containing: {
       let [block, outside] = [
         info.flags & cull::READS_BLOCK != 0,
-        !(build.grid_parent || build.area),
+        !(build.place.grid_parent || build.place.area),
       ];
       let reads = [
         id == 0 || turned || block || outside && info.flags & cull::READS_EDGES != 0,
@@ -196,13 +184,7 @@ pub(crate) fn element(
       0 => [0.; 2],
       _ => container,
     },
-    flex_parent: build.flex_parent,
-    grid_parent: build.grid_parent,
-    area: build.area,
-    sized_parent: build.sized_parent,
-    sized_area: build.sized_area,
-    columned: build.columned,
-    space: build.space,
+    place: build.place,
   };
   // Debug checks must not remove repaint entries, or the real build can skip the box.
   #[cfg(debug_assertions)]
@@ -255,7 +237,7 @@ pub(crate) fn element(
     }
     // A float is never culled, so it stays kept far from the view, and so is an item of a grid of the renderer.
     if record.culled == [false; 2]
-      && !build.grid_parent
+      && !build.place.grid_parent
       && float_side(&build.styles.values[id]).is_none()
       && let Some(zone) = build
         .zone
@@ -274,7 +256,7 @@ pub(crate) fn element(
     #[cfg(debug_assertions)]
     let inside = build.checking
       && info.flags & cull::OUT_OF_FLOW != 0
-      && build.view.outs.borrow().contains_key(&id)
+      && build.view.outs.borrow().contains(&id)
       && Call {
         subtree: record.call.subtree,
         ..call
@@ -385,17 +367,11 @@ pub(crate) fn element(
   // A pseudo-element builds with its element, which its changes restyle.
   let positioned =
     storable && info.flags & cull::OUT_OF_FLOW != 0 && build.doc.pseudo_index(id) == 0;
-  let patch = (field || positioned).then(|| Patch {
+  let patch = field.then(|| Patch {
     ancestors: build.ancestors.clone(),
     containing,
     container,
-    flex_parent: build.flex_parent,
-    grid_parent: build.grid_parent,
-    area: build.area,
-    sized_parent: build.sized_parent,
-    sized_area: build.sized_area,
-    columned: build.columned,
-    space: build.space,
+    place: build.place,
     perspective: build.perspective.clone(),
     value: hashed(&build.doc.nodes[id].value),
   });
@@ -479,11 +455,12 @@ pub(crate) fn element(
   };
   #[cfg(debug_assertions)]
   let print = print(build, printed, key, field, &child);
-  if let Some(patch) = patch.filter(|_| !checking) {
-    match field {
-      true => build.view.patches.borrow_mut().insert(id, patch),
-      false => build.view.outs.borrow_mut().insert(id, patch),
-    };
+  if !checking {
+    if let Some(patch) = patch {
+      build.view.patches.borrow_mut().insert(id, patch);
+    } else if positioned {
+      build.view.outs.borrow_mut().insert(id);
+    }
   }
   #[cfg(debug_assertions)]
   let recolored = recolored.map(|(recolor, key, old)| {
@@ -534,21 +511,11 @@ pub(crate) fn element(
 
 pub(crate) fn repaint(build: &Build<'_>, id: usize) -> Option<renderer::Node> {
   let old = build.view.kept.borrow_mut().remove(&id)?;
-  let (ancestors, [containing, container], flex_parent) = (
-    old.ancestors.clone(),
-    old.containing.get(),
-    old.call.flex_parent,
-  );
+  let (ancestors, [containing, container]) = (old.ancestors.clone(), old.containing.get());
   let mark = build.reads.borrow().len();
   let place = Build {
     ancestors: ancestors.clone(),
-    flex_parent,
-    grid_parent: old.call.grid_parent,
-    area: old.call.area,
-    sized_parent: old.call.sized_parent,
-    sized_area: old.call.sized_area,
-    columned: old.call.columned,
-    space: old.call.space,
+    place: old.call.place,
     perspective: None,
     zone: None,
     #[cfg(debug_assertions)]
@@ -564,6 +531,7 @@ pub(crate) fn repaint(build: &Build<'_>, id: usize) -> Option<renderer::Node> {
   place.prints.borrow_mut().truncate(printed);
   build.reads.borrow_mut().truncate(mark);
   let mut kept = build.view.kept.borrow_mut();
+  // The records of the boxes around hold the reads of the boxes in this one, so other reads build them again.
   if kept.get(&id).is_none_or(|record| record.reads != old.reads) {
     for ancestor in ancestors.iter() {
       kept.remove(&ancestor);

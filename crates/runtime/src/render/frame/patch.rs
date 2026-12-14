@@ -8,33 +8,6 @@ use std::{cell::Cell, rc::Rc};
 #[inline(never)]
 pub(super) fn patch(build: &Build, window: &mut Window) {
   let view = build.view;
-  let rebuild = |id: usize, patch: element::kept::Patch| {
-    let mark = build.reads.borrow().len();
-    let field = Build {
-      ancestors: patch.ancestors,
-      flex_parent: patch.flex_parent,
-      grid_parent: patch.grid_parent,
-      area: patch.area,
-      sized_parent: patch.sized_parent,
-      sized_area: patch.sized_area,
-      columned: patch.columned,
-      space: patch.space,
-      perspective: patch.perspective,
-      zone: None,
-      #[cfg(debug_assertions)]
-      extra: Default::default(),
-      #[cfg(debug_assertions)]
-      plan: Default::default(),
-      ..*build
-    };
-    #[cfg(debug_assertions)]
-    let printed = field.prints.borrow().len();
-    let child = element(&field, id, patch.containing, patch.container);
-    #[cfg(debug_assertions)]
-    field.prints.borrow_mut().truncate(printed);
-    build.reads.borrow_mut().truncate(mark);
-    child
-  };
   let changed: Vec<usize> = view
     .patches
     .borrow()
@@ -49,7 +22,24 @@ pub(super) fn patch(build: &Build, window: &mut Window) {
       continue;
     };
     let old = view.kept.borrow_mut().remove(&id);
-    let child = rebuild(id, patch);
+    let mark = build.reads.borrow().len();
+    let field = Build {
+      ancestors: patch.ancestors,
+      place: patch.place,
+      perspective: patch.perspective,
+      zone: None,
+      #[cfg(debug_assertions)]
+      extra: Default::default(),
+      #[cfg(debug_assertions)]
+      plan: Default::default(),
+      ..*build
+    };
+    #[cfg(debug_assertions)]
+    let printed = field.prints.borrow().len();
+    let child = element(&field, id, patch.containing, patch.container);
+    #[cfg(debug_assertions)]
+    field.prints.borrow_mut().truncate(printed);
+    build.reads.borrow_mut().truncate(mark);
     #[cfg(debug_assertions)]
     if let (Some(old), Some(new)) = (&old, view.kept.borrow().get(&id)) {
       assert!(
@@ -68,54 +58,32 @@ pub(super) fn patch(build: &Build, window: &mut Window) {
   let mut stale: Vec<(usize, usize)> = {
     let (outs, kept) = (view.outs.borrow(), view.kept.borrow());
     (outs.iter())
-      .filter(|&(&id, _)| {
-        build.tree.contains(id)
+      .filter_map(|&id| {
+        let record = kept.get(&id)?;
+        (build.tree.contains(id)
           && build.info[id].flags & (cull::OUT_OF_FLOW | cull::HIDDEN) == cull::OUT_OF_FLOW
-          && kept
-            .get(&id)
-            .is_some_and(|record| record.subtree() != build.info[id].subtree)
+          && record.subtree() != build.info[id].subtree)
+          .then_some((record.ancestors.len(), id))
       })
-      .map(|(&id, patch)| (patch.ancestors.len(), id))
       .collect()
   };
   stale.sort_unstable();
   for (_, id) in stale {
     // A positioned box around it built it already.
-    if view
-      .kept
-      .borrow()
-      .get(&id)
-      .is_none_or(|kept| kept.subtree() == build.info[id].subtree)
+    if (view.kept.borrow().get(&id)).is_none_or(|kept| kept.subtree() == build.info[id].subtree)
+      || !view.outs.borrow_mut().remove(&id)
     {
       continue;
     }
-    let (Some(patch), Some(old)) = (
-      view.outs.borrow_mut().remove(&id),
-      view.kept.borrow_mut().remove(&id),
-    ) else {
-      continue;
-    };
-    let ancestors = patch.ancestors.clone();
-    let child = rebuild(id, patch);
+    #[cfg(debug_assertions)]
+    let seen = view.kept.borrow()[&id].seen.get();
+    let node = element::repaint(build, id);
     #[cfg(debug_assertions)]
     if let Some(new) = view.kept.borrow().get(&id) {
-      new.seen.set(old.seen.get());
+      new.seen.set(seen);
     }
-    // The records of the boxes around hold the reads of the boxes in this one, so other reads build
-    // them again.
-    if view
-      .kept
-      .borrow()
-      .get(&id)
-      .is_none_or(|new| new.reads != old.reads)
-    {
-      let mut kept = view.kept.borrow_mut();
-      for ancestor in ancestors.iter() {
-        kept.remove(&ancestor);
-      }
-    }
-    if let renderer::Child::Node(node) = child {
-      window.patch(*node);
+    if let Some(node) = node {
+      window.patch(node);
     }
   }
 }

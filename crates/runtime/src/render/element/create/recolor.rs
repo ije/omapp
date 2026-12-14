@@ -87,9 +87,8 @@ pub(crate) fn fits_relaid(doc: &Document, styles: &ComputedStyles, id: usize) ->
   style::role(styles, id) == 0
     && fits(doc, styles, id)
     && match style.display() {
-      _ if style.list_item() => item,
       Some(Display::Block | Display::Flex | Display::Grid | Display::FlowRoot) => true,
-      Some(Display::None | Display::TableCell) => false,
+      Some(Display::None) => false,
       _ => item,
     }
 }
@@ -227,9 +226,11 @@ pub(crate) fn recolor(
     || build.top_layer.contains(&id)
     || !fits(doc, styles, id)
     || effects::establishes(style).layer
-    || record.call.columned
+    || record.call.place.columned
     || style.display().is_none_or(|value| value == Display::Inline)
-      && !(record.call.flex_parent || record.call.grid_parent || node.tag.starts_with("::"))
+      && !(record.call.place.flex_parent
+        || record.call.place.grid_parent
+        || node.tag.starts_with("::"))
   {
     return None;
   }
@@ -300,7 +301,7 @@ pub(crate) fn recolor(
         build,
         id,
         data.clone(),
-        record.call.columned,
+        record.call.place.columned,
         Rc::default(),
         Rc::default(),
         0.,

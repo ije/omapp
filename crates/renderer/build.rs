@@ -75,7 +75,7 @@ fn metal() {
     "-sdk",
     "macosx",
     "metal",
-    "-mmacosx-version-min=10.15.7",
+    "-mmacosx-version-min=13.0",
     "-c",
     &msl,
     "-o",

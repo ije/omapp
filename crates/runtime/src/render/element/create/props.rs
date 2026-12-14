@@ -38,13 +38,8 @@ pub(super) fn props(
     effect_layer,
     ..
   } = *cx;
-  let Build {
-    doc,
-    styles,
-    flex_parent,
-    grid_parent,
-    ..
-  } = *reader;
+  let Build { doc, styles, .. } = *reader;
+  let (flex_parent, grid_parent) = (reader.place.flex_parent, reader.place.grid_parent);
   let Frame {
     margin,
     extra,
@@ -182,7 +177,7 @@ pub(super) fn props(
         } else if prop == Prop::WIDTH
           && style::table_box(style::role(styles, id))
           && value == "fit-content"
-          && cx.build.grid_parent
+          && cx.build.place.grid_parent
         {
           (fit, content_sized) = (true, true);
           continue;
@@ -566,7 +561,7 @@ fn content_sizes(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node, fit: bool) -> 
     values[0] = Some("fit-content");
     width = Some((renderer::ContentWidth::Fit, Box::new(|found| found)));
     // A table in a grid area stretches, but not below its content.
-    loose = cx.fills() && !reader.grid_parent;
+    loose = cx.fills() && !reader.place.grid_parent;
   } else if let Some(value) = style
     .get(Prop::WIDTH)
     .filter(|_| sized_width(&cx.node.tag, style))
@@ -578,7 +573,7 @@ fn content_sizes(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node, fit: bool) -> 
       _ => renderer::ContentWidth::Fit,
     };
     // Like Chrome, the `auto` basis of a flex item in a row is its width.
-    if reader.flex_parent
+    if reader.place.flex_parent
       && style
         .get(Prop::FLEX_BASIS)
         .is_none_or(|basis| basis == "auto")
@@ -593,7 +588,7 @@ fn content_sizes(cx: &Cx<'_>, fr: &Frame, mut el: renderer::Node, fit: bool) -> 
   }
   let table = style::table_box(style::role(reader.styles, id));
   // A grid of the renderer reads a content keyword in the `min-height` of a stretched item from the cell flags.
-  let flagged = reader.grid_parent;
+  let flagged = reader.place.grid_parent;
   let [height, min, max] = [Prop::HEIGHT, Prop::MIN_HEIGHT, Prop::MAX_HEIGHT].map(|prop| {
     style
       .get(prop)
@@ -787,7 +782,7 @@ pub(super) fn natural_box(
     broken,
     ..
   } = *cx;
-  let Build { flex_parent, .. } = *reader;
+  let flex_parent = reader.place.flex_parent;
   let Frame {
     padding,
     borders,
@@ -979,11 +974,7 @@ pub(super) fn new_box(cx: &Cx<'_>) -> renderer::Node {
     position,
     ..
   } = *cx;
-  let Build {
-    flex_parent,
-    columned,
-    ..
-  } = *reader;
+  let (flex_parent, columned) = (reader.place.flex_parent, reader.place.columned);
   let (face, line_height, made) = (&parsed.face, parsed.line_height, parsed.made);
   let mut el = renderer::node()
     .id(id)

@@ -18,7 +18,6 @@ pub(crate) enum Query {
   Backdrop(u32),
   // The state of the scroller walk when it reaches the box that holds the read.
   Scroller(u8),
-  Editable,
   Rtl(u32),
   Uses(u32),
   Block(u32),
@@ -41,7 +40,6 @@ pub(crate) enum Query {
   LineBase(u32),
   // Whether the parent of the node has a definite height.
   Definite(u32),
-  Shrinks(u32),
   Spliced(u32),
   // The margins before the first line of the node, where its emphasis marks can reach.
   Room(u32),
@@ -64,7 +62,6 @@ impl Query {
       Query::Value(node) => Query::Value(at(node)?),
       Query::LineBase(node) => Query::LineBase(at(node)?),
       Query::Definite(node) => Query::Definite(at(node)?),
-      Query::Shrinks(node) => Query::Shrinks(at(node)?),
       Query::Spliced(node) => Query::Spliced(at(node)?),
       Query::Room(node) => Query::Room(at(node)?),
       query => query,
@@ -99,13 +96,7 @@ pub(crate) struct Patch {
   pub(crate) ancestors: super::Path,
   pub(crate) containing: [f32; 2],
   pub(crate) container: [f32; 2],
-  pub(crate) flex_parent: bool,
-  pub(crate) grid_parent: bool,
-  pub(crate) area: bool,
-  pub(crate) sized_parent: bool,
-  pub(crate) sized_area: bool,
-  pub(crate) columned: bool,
-  pub(crate) space: bool,
+  pub(crate) place: Place,
   pub(crate) perspective: Option<(f32, String)>,
   pub(crate) value: u64,
 }
@@ -119,7 +110,7 @@ pub(crate) struct Shared {
 pub(crate) struct Kept {
   pub(crate) call: Call,
   pub(crate) reads: Box<[Read]>,
-  pub(super) ancestors: super::Path,
+  pub(crate) ancestors: super::Path,
   pub(super) epoch: std::cell::Cell<u64>,
   // The last build that built or kept the box.
   pub(super) pass: std::cell::Cell<u64>,
@@ -154,13 +145,25 @@ pub(crate) struct Call {
   pub(super) subtree: u64,
   pub(super) containing: [f32; 2],
   pub(super) container: [f32; 2],
-  pub(super) flex_parent: bool,
+  pub(crate) place: Place,
+}
+
+// How the boxes around a box place it.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) struct Place {
+  pub(crate) flex_parent: bool,
+  // The parent is a grid that the renderer lays out.
   pub(crate) grid_parent: bool,
-  pub(super) area: bool,
-  pub(super) sized_parent: bool,
-  pub(super) sized_area: bool,
-  pub(super) columned: bool,
-  pub(super) space: bool,
+  // The box is in an item of such a grid.
+  pub(crate) area: bool,
+  // The parent takes its width from layout, as a function of its content sizes.
+  pub(crate) sized_parent: bool,
+  // A box around it takes its width so, and no grid item is between them.
+  pub(crate) sized_area: bool,
+  // Inside a multi-column box, where boxes take break flags.
+  pub(crate) columned: bool,
+  // The box around it extends its 3D rendering context to its children.
+  pub(crate) space: bool,
 }
 
 pub(crate) fn hashed(value: impl std::hash::Hash) -> u64 {

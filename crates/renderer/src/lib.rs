@@ -14,7 +14,7 @@ pub use app::window::node::{
   canvas_painting, canvas_watching, canvas_within, layers, node, shared, text,
 };
 pub use app::window::scroll::ScrollEvent;
-pub use app::window::scroll::{ScrollRef, scroll_moves};
+pub use app::window::scroll::{ScrollRef, WHEEL_END, scroll_moves};
 pub use app::window::snap::{ScrollSnaps, Snap, SnapAlign, SnapArea};
 pub use app::window::tree::{Slots, Tree};
 pub use app::window::*;

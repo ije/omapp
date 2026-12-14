@@ -64,8 +64,6 @@ jobs:
       - name: Chrome diff
         if: ${{ !cancelled() }}
         env:
-          # The render pages and the expected file come from a 2x display.
-          OMAPP_FORCE_DEVICE_SCALE_FACTOR: 2
           OMAPP_RUNTIME: target/release/omapp-runtime
         run: |
           npx --yes "@puppeteer/browsers@$PUPPETEER_BROWSERS_VERSION" install "chrome-headless-shell@$CHROME_VERSION" --path "$RUNNER_TEMP/chrome"

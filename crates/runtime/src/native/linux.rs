@@ -1,23 +1,19 @@
 // The desktop services of Linux: the clipboard of the display, and portals and the file manager on the session bus.
 use super::dbus::{Bus, Value};
+use super::{EVENTS, SOURCE, SOURCES, emit};
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
 use serde_json::{Value as Json, json};
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, Once, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const DESKTOP: &str = "/org/freedesktop/portal/desktop";
 
-static EVENTS: Mutex<Vec<Json>> = Mutex::new(Vec::new());
-static WAKER: OnceLock<crate::jsc::Waker> = OnceLock::new();
 // The theme of the system: 1 is dark and 2 high contrast. None until the portal answers.
 static SYSTEM: (Mutex<Option<u32>>, Condvar) = (Mutex::new(None), Condvar::new());
-// `system`, `light` or `dark`.
-static SOURCE: AtomicU8 = AtomicU8::new(0);
-const SOURCES: [&str; 3] = ["system", "light", "dark"];
 
 /// The HTTP proxy that the desktop settings give for a host, from the portal. PAC rules run in the portal.
 pub(crate) fn system_proxy(secure: bool, host: &str) -> Option<String> {
@@ -54,16 +50,6 @@ pub(crate) fn system_proxy(secure: bool, host: &str) -> Option<String> {
   first
 }
 
-pub(super) fn emit(event: Json) {
-  EVENTS
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .push(event);
-  if let Some(waker) = WAKER.get() {
-    waker.wake();
-  }
-}
-
 // Each app window: its X11 window, and its control, which names the parent of a dialog for the portal.
 static PARENTS: Mutex<Vec<(u64, Option<u32>, renderer::WindowControl)>> = Mutex::new(Vec::new());
 
@@ -91,10 +77,6 @@ pub(crate) fn parent(id: u64, window: Option<(Option<u32>, renderer::WindowContr
     Some(None) => {}
     None => icons.retain(|(known, _)| *known != id),
   }
-}
-
-pub(crate) fn observe() {
-  let _ = WAKER.set(crate::jsc::Waker::current());
 }
 
 static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1047,22 +1029,6 @@ fn message(args: &Json) -> Result<Json> {
   Ok(Json::Null)
 }
 
-// The clipboard API names the formats of macOS, and Linux names them by MIME type.
-const TYPES: [(&str, &str); 5] = [
-  ("public.utf8-plain-text", "text/plain"),
-  ("public.html", "text/html"),
-  ("public.rtf", "text/rtf"),
-  ("public.png", "image/png"),
-  ("public.file-url", "text/uri-list"),
-];
-
-fn mime(kind: &str) -> &str {
-  TYPES
-    .iter()
-    .find(|(name, _)| *name == kind)
-    .map_or(kind, |(_, mime)| mime)
-}
-
 // The key of `safeStorage`: 32 random bytes that the Secret Service (GNOME Keyring, KWallet) keeps for the app, as
 // Chromium does. The app is the name of the executable.
 fn secret_key() -> Result<[u8; 32]> {
@@ -1224,23 +1190,6 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
   let text = || args.as_str().unwrap_or_default();
   Ok(Some(match operation {
     "poll" => std::mem::take(&mut *EVENTS.lock().unwrap_or_else(PoisonError::into_inner)).into(),
-    "clipboard.readText" => clipboard::text().unwrap_or_default().into(),
-    "clipboard.readHTML" => {
-      String::from_utf8_lossy(&clipboard::read("text/html").unwrap_or_default()).into()
-    }
-    "clipboard.read" => base64
-      .encode(clipboard::read(mime(text())).unwrap_or_default())
-      .into(),
-    "clipboard.formats" => {
-      let types = clipboard::types().into_iter();
-      let named = |kind: String| {
-        TYPES
-          .iter()
-          .find(|(_, mime)| *mime == kind)
-          .map_or(kind, |(name, _)| (*name).to_owned())
-      };
-      types.map(named).collect::<Vec<_>>().into()
-    }
     // The primary selection: a text sets it, and no text reads it.
     "clipboard.primary" => match args.as_str() {
       Some(text) => {
@@ -1249,21 +1198,6 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       }
       None => clipboard::primary().unwrap_or_default().into(),
     },
-    "clipboard.clear" => {
-      clipboard::write(Vec::new());
-      Json::Null
-    }
-    "clipboard.write" => {
-      let items = args.as_object().into_iter().flatten();
-      let items = items.map(|(kind, data)| {
-        Ok((
-          mime(kind).to_owned(),
-          base64.decode(data.as_str().unwrap_or_default())?,
-        ))
-      });
-      clipboard::write(items.collect::<Result<_>>()?);
-      Json::Null
-    }
     "shell.openExternal" => {
       let (uri, id) = (
         args["url"].as_str().unwrap_or_default().to_owned(),

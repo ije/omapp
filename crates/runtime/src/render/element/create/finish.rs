@@ -67,11 +67,10 @@ pub(super) fn finish(
     info,
     reads,
     top_layer,
-    flex_parent,
-    grid_parent,
     perspective: ref parent_perspective,
     ..
   } = *reader;
+  let (flex_parent, grid_parent) = (reader.place.flex_parent, reader.place.grid_parent);
   let Frame {
     padding,
     borders,
@@ -287,8 +286,8 @@ pub(super) fn finish(
         .flex_shrink_0();
       // Layout lays out the box in the frame and gives the frame its size. In a block, the width of the block is no
       // size of the frame, which takes the height of the box in it as its width.
-      let fill = reader.flex_parent
-        || reader.grid_parent
+      let fill = flex_parent
+        || grid_parent
         || matches!(style.position(), Some(Position::Absolute | Position::Fixed));
       let own = outer.style();
       own.turn = Some(renderer::Turn {
@@ -390,7 +389,8 @@ pub(super) fn finish(
     offset: Default::default(),
     based: Default::default(),
     frame: node.tag == "iframe",
-    reads_area: (grid_parent || reader.sized_parent) && info[id].flags & cull::READS_BLOCK != 0,
+    reads_area: (grid_parent || reader.place.sized_parent)
+      && info[id].flags & cull::READS_BLOCK != 0,
     anchored: anchored.is_some_and(|used| used.scrolls),
     hidden: Default::default(),
     unplaced,

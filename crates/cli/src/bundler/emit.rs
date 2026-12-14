@@ -881,12 +881,9 @@ pub(super) fn bundle(
         }),
       )
     });
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut hash = DefaultHasher::new();
-    source.hash(&mut hash);
-    map.hash(&mut hash);
+    let hash = super::hash_of(&(&source, &map));
     let mut known = shared.module_chunks.borrow_mut();
-    let index = match known.get(&hash.finish()).copied() {
+    let index = match known.get(&hash).copied() {
       Some(index)
         if shared.scripts.borrow()[index] == source
           && shared.maps.borrow().get(&format!("script-{index}.js")) == map.as_ref() =>
@@ -895,7 +892,7 @@ pub(super) fn bundle(
       }
       _ => {
         let index = shared.script(source);
-        known.insert(hash.finish(), index);
+        known.insert(hash, index);
         if let Some(map) = map {
           shared
             .maps

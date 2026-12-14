@@ -3,7 +3,7 @@ use crate::{
   gpu::atlas::{self, PageKind, PageList, PageStore, Tile},
   gpu::frame::{Command, FrameHistory, Mask, Pool, RenderFrame, Target},
   gpu::scene::Scene,
-  gpu::{ATTRIBUTES, Blur, Composite, Globals, Instance, Plain, bytes},
+  gpu::{ATTRIBUTES, Blur, Composite, Globals, Instance, MAX_INSTANCE_BYTES, Plain, bytes},
 };
 use anyhow::{Context as _, Result, ensure};
 use std::{
@@ -28,7 +28,6 @@ use windows::{
 
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const SWAP_BUFFERS: u32 = 2;
-const MAX_INSTANCE_BYTES: usize = 256 << 20;
 // DirectWrite gives linear coverage, and the targets blend in sRGB, which makes dark text heavy and light
 // text thin. This moves coverage back toward the ink.
 const TEXT_CONTRAST: f32 = 0.3;
@@ -966,32 +965,19 @@ impl PageStore for Pages {
       PageKind::Mask => DXGI_FORMAT_R8_UNORM,
       PageKind::Color => FORMAT,
     };
-    let row = bytes.len() / size.height as usize;
-    let (device, context) = (&self.device, &self.context);
-    let (index, page, rect, id) = self.pages[kind as usize].allocate(size, |size| {
+    let device = &self.device;
+    let (index, _, rect, id) = self.pages[kind as usize].allocate(size, |size| {
       let side = [size.width as u32, size.height as u32];
       let bind = D3D11_BIND_SHADER_RESOURCE;
       Image::new(device, texture(device, side, format, bind)?, bind)
     })?;
-    let (x, y) = (rect.origin.x as u32, rect.origin.y as u32);
-    // SAFETY: the bytes cover the tile, which lies within the page.
-    unsafe {
-      context.UpdateSubresource(
-        &page.pixels,
-        0,
-        Some(&D3D11_BOX {
-          left: x,
-          top: y,
-          front: 0,
-          right: x + size.width as u32,
-          bottom: y + size.height as u32,
-          back: 1,
-        }),
-        bytes.as_ptr().cast(),
-        row as u32,
-        0,
-      );
-    }
+    let tile = Tile {
+      page: index as u32,
+      kind,
+      id,
+      rect,
+    };
+    self.write(tile, rect, bytes, bytes.len() / size.height as usize);
     Ok((index, rect, id))
   }
 

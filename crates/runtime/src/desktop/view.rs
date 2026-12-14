@@ -20,7 +20,7 @@ use std::{
   ops::Range,
   path::PathBuf,
   rc::{Rc, Weak},
-  time::{Duration, Instant},
+  time::Instant,
 };
 
 // The node under the pointer when a scroll began, its revision then, where the pointer was, and the time of the last
@@ -630,7 +630,7 @@ fn page_items(items: Vec<(String, Vec<u8>)>) -> serde_json::Value {
   serde_json::Value::Object(items.collect())
 }
 
-fn system_items(items: &serde_json::Value) -> Vec<(String, Vec<u8>)> {
+pub(super) fn system_items(items: &serde_json::Value) -> Vec<(String, Vec<u8>)> {
   use base64::{Engine as _, engine::general_purpose::STANDARD};
   let items = items.as_object().into_iter().flatten();
   items
@@ -1344,7 +1344,7 @@ fn events(data: PageView) -> renderer::Node {
                         renderer::WheelPhase::Began => false,
                         // Like Chrome, wheel steps without a gesture are one scroll while they come within 500 ms
                         // and the pointer stays within 10 px of the first one.
-                        renderer::WheelPhase::None => now - last < Duration::from_millis(500) && (at[0] - from[0]).hypot(at[1] - from[1]) <= 10.,
+                        renderer::WheelPhase::None => now - last < renderer::WHEEL_END && (at[0] - from[0]).hypot(at[1] - from[1]) <= 10.,
                         _ => true,
                     });
                     let up = |id: usize| nodes[id].parent.or_else(|| state.tree.hosts.get(&id).copied());

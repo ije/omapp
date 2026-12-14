@@ -780,23 +780,17 @@ pub(super) fn settings_changed(action: u32, area: PCWSTR) {
   let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
 }
 
-// Windows 10 before 20H1 knows the dark title bar as attribute 19.
 fn follow_theme(hwnd: HWND, theme: u32) {
   let dark = BOOL::from(theme & 1 != 0);
   // SAFETY: the attribute is a BOOL.
-  unsafe {
-    for attribute in [DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE(19)] {
-      let set = DwmSetWindowAttribute(
-        hwnd,
-        attribute,
-        (&raw const dark).cast(),
-        size_of::<BOOL>() as u32,
-      );
-      if set.is_ok() {
-        break;
-      }
-    }
-  }
+  let _ = unsafe {
+    DwmSetWindowAttribute(
+      hwnd,
+      DWMWA_USE_IMMERSIVE_DARK_MODE,
+      (&raw const dark).cast(),
+      size_of::<BOOL>() as u32,
+    )
+  };
 }
 
 fn word(value: isize) -> POINT {
@@ -1112,11 +1106,8 @@ impl Shared {
         WindowChange::Background(color) => {
           *lock(&self.frames.background) = Some(color);
         }
-        // Before Windows 10 2004 the capture can only show black, as in Electron.
         WindowChange::ContentProtection(true) => {
-          if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_err() {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
-          }
+          let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         }
         WindowChange::ContentProtection(false) => {
           let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);

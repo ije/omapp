@@ -936,7 +936,7 @@ impl Client {
     };
     match rate(true).or_else(|| rate(false)) {
       Some(rate @ 1_000..) => Duration::from_secs(1000) / rate as u32,
-      _ => Duration::from_micros(16_667),
+      _ => crate::platform::DEFAULT_REFRESH,
     }
   }
 

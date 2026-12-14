@@ -37,8 +37,7 @@ globalThis.__omappBridge = (call,role,EventEmitter,hooks={}) => {
   // A reloaded context counts from 1 again, so the prefix keeps a late reply for the old context unmatched.
   let lastCall=0;const callPrefix=random()+':';
   const rpc=(target,kind,extra,value)=>{
-    const id=callPrefix+ ++lastCall;let resolve,reject;
-    const promise=new Promise((a,b)=>{resolve=a;reject=b;});
+    const id=callPrefix+ ++lastCall,{promise,resolve,reject}=Promise.withResolvers();
     pending.set(id,{resolve,reject,recipient:target});
     let response;
     try{response=send(target,kind,id,extra,value);}catch(error){pending.delete(id);throw error;}

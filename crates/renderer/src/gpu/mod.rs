@@ -15,6 +15,9 @@ pub(crate) const IMAGE: u32 = 4;
 // 5 is the fill of the vertex stage.
 pub(crate) const GRADIENT: u32 = 6;
 
+// A frame with more bytes of instances than this fails.
+pub(crate) const MAX_INSTANCE_BYTES: usize = 256 << 20;
+
 // One box, shadow, line, glyph or image in device pixels. The shader reads it as 14 `vec4` vertex
 // attributes, one step per instance. Radii hold the x radius of the four corners, then the y radius,
 // in the order top left, top right, bottom right, bottom left. Colors have straight alpha.
@@ -272,13 +275,13 @@ mod tests {
       "shaders.wgsl changed: port the change to shaders.hlsl and write `{}` in its header",
       line.trim_end()
     );
-    // Direct3D copies and clears textures without shaders.
+    // Direct3D copies and clears textures without shaders. The plain shader is only for Apple GPUs.
     for name in wgsl
       .split("\nfn ")
       .skip(1)
       .filter_map(|rest| rest.split('(').next())
     {
-      if !["copy_", "clear_", "erase_"]
+      if !["copy_", "clear_", "erase_", "plain_"]
         .iter()
         .any(|skip| name.starts_with(skip))
       {

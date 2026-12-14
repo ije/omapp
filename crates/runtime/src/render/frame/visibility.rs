@@ -686,7 +686,7 @@ pub(super) fn forget(
     cx.view.svgs.borrow_mut().retain(|&id, _| cx.shown(id));
     cx.view.kept.borrow_mut().retain(|&id, _| cx.shown(id));
     cx.view.patches.borrow_mut().retain(|&id, _| cx.shown(id));
-    cx.view.outs.borrow_mut().retain(|&id, _| cx.shown(id));
+    cx.view.outs.borrow_mut().retain(|&id| cx.shown(id));
     cx.view.fields.borrow_mut().retain(|&id, _| cx.shown(id));
     cx.view
       .decoding

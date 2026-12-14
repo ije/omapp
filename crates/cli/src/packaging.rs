@@ -163,7 +163,7 @@ pub fn package_app(
       } else {
         path.rsplit('/').next().unwrap()
       };
-      glob(pattern.as_bytes(), name.as_bytes())
+      crate::bundler::glob(pattern.as_bytes(), name.as_bytes())
     };
     let mut directories = if rules.is_empty() && strict.is_empty() {
       Vec::new()
@@ -199,7 +199,7 @@ pub fn package_app(
                 && pattern.contains('/')
                 && path.split('/').try_for_each(|segment| match parts.next() {
                   Some("**") => Err(true),
-                  Some(part) if glob(part.as_bytes(), segment.as_bytes()) => Ok(()),
+                  Some(part) if crate::bundler::glob(part.as_bytes(), segment.as_bytes()) => Ok(()),
                   _ => Err(false),
                 }) != Err(false)
             })
@@ -863,37 +863,6 @@ fn plist(value: &serde_json::Value, out: &mut String) -> Result<()> {
     }
   }
   Ok(())
-}
-
-// A glob of npm `files`: `*` and `?` stay in one path segment, and `**/` spans segments.
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
-  match pattern {
-    [] => text.is_empty(),
-    [b'*', b'*', b'/', rest @ ..] => {
-      (0..=text.len()).any(|i| (i == 0 || text[i - 1] == b'/') && glob(rest, &text[i..]))
-    }
-    [b'*', b'*', rest @ ..] => (0..=text.len()).any(|i| glob(rest, &text[i..])),
-    [b'*', rest @ ..] => (0..=text.len())
-      .take_while(|&i| i == 0 || text[i - 1] != b'/')
-      .any(|i| glob(rest, &text[i..])),
-    [b'?', rest @ ..] => text.first().is_some_and(|&c| c != b'/') && glob(rest, &text[1..]),
-    [b'[', class @ ..] if class.iter().skip(1).any(|&c| c == b']') => {
-      let end = class.iter().skip(1).position(|&c| c == b']').unwrap() + 1;
-      let (negate, set) = match &class[..end] {
-        [b'!' | b'^', set @ ..] => (true, set),
-        set => (false, set),
-      };
-      text.first().is_some_and(|&c| {
-        c != b'/'
-          && (set.contains(&c)
-            || set
-              .windows(3)
-              .any(|range| range[1] == b'-' && (range[0]..=range[2]).contains(&c)))
-            != negate
-      }) && glob(&class[end + 1..], &text[1..])
-    }
-    [c, rest @ ..] => text.first() == Some(c) && glob(rest, &text[1..]),
-  }
 }
 
 #[cfg(test)]

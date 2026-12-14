@@ -125,7 +125,7 @@ impl Frame {
       containing,
       ..
     } = *cx;
-    let (flex_parent, extra) = (reader.flex_parent, self.extra);
+    let (flex_parent, extra) = (reader.place.flex_parent, self.extra);
     let [min, max] = [
       [Prop::MIN_WIDTH, Prop::MAX_WIDTH],
       [Prop::MIN_HEIGHT, Prop::MAX_HEIGHT],
@@ -624,7 +624,7 @@ impl Cx<'_> {
 
   /// Whether an `auto` width fills the containing block.
   pub(super) fn fills(&self) -> bool {
-    !self.reader.flex_parent
+    !self.reader.place.flex_parent
       && !self.position.is_absolute()
       && !self.display.is_inline()
       && (self.style.get(Prop::FLOAT)).is_none_or(|value| value == "none")
@@ -646,13 +646,13 @@ impl Cx<'_> {
       style,
       ..
     } = *self;
-    let flex_parent = reader.flex_parent;
+    let flex_parent = reader.place.flex_parent;
     let [start, end] = [
       [Prop::MARGIN_LEFT, Prop::MARGIN_RIGHT],
       [Prop::MARGIN_TOP, Prop::MARGIN_BOTTOM],
     ][axis];
     // A grid item stretches with `normal` alignment unless it is replaced.
-    if reader.grid_parent {
+    if reader.place.grid_parent {
       let [own, items] = [
         [Prop::JUSTIFY_SELF, Prop::JUSTIFY_ITEMS],
         [Prop::ALIGN_SELF, Prop::ALIGN_ITEMS],

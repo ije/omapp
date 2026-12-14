@@ -47,7 +47,7 @@ fetch() { # folder, URL, commit, sparse paths...
   git -C "$folder" checkout -q --force --detach "$commit"
   git -C "$folder" clean -q -fdx
 }
-fetch "$scratch/webkit" https://github.com/oven-sh/WebKit.git "$revision" Source/JavaScriptCore Source/cmake
+fetch "$scratch/webkit" https://github.com/oven-sh/WebKit.git "$revision" Source/JavaScriptCore Source/WTF Source/bmalloc Source/cmake
 fetch "$scratch/bun" https://github.com/oven-sh/bun.git "$bun_revision" scripts/build/ci-images
 
 # The npm release of Bun that Bun's CI uses for this commit. It runs Bun's codegen for the AOT front end.

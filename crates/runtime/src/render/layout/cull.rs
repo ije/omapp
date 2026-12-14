@@ -32,7 +32,6 @@ pub(crate) const OUT_OF_FLOW: u32 = 8;
 pub(crate) const HIDDEN: u32 = 16;
 pub(crate) const PLAIN_BLOCK: u32 = 32;
 pub(crate) const DEFINITE_SIZE: u32 = 64;
-pub(crate) const GEOMETRY_CHANGED: u32 = 128;
 pub(crate) const CHILDREN_CHANGED: u32 = 256;
 pub(crate) const READS_VIEWPORT: u32 = 512;
 pub(crate) const COMPOSITED: u32 = 1024;

@@ -30,10 +30,9 @@ pub(super) fn svg_box(
     styles,
     ids,
     view,
-    flex_parent,
-    grid_parent,
     ..
   } = *reader;
+  let (flex_parent, grid_parent) = (reader.place.flex_parent, reader.place.grid_parent);
   // Padding and borders, which the drawing doesn't fill.
   let frame = {
     let padding = units.edges(style, css::properties::PADDING, containing[0]);

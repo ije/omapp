@@ -83,8 +83,7 @@ impl Tree {
       self.unshift |= self.prepaints % 5 == 2 && !crate::perf::trace();
     }
     window.begin_prepaint(self.prepaints);
-    mem::swap(&mut self.touched, &mut self.last_touched.1);
-    self.last_touched.0 = self.prepaints.wrapping_sub(1);
+    mem::swap(&mut self.touched, &mut self.last_touched);
     self.touched.clear();
     self.stacks.clear();
     self.depths.clear();
@@ -1126,7 +1125,8 @@ impl Tree {
       };
     if reuse
       && let Some((pass, regions)) = slot.regions
-      && (first == last || pass == self.last_touched.0 && last <= self.last_touched.1.len())
+      && (first == last
+        || pass == self.prepaints.wrapping_sub(1) && last <= self.last_touched.len())
       && self.rests(index, first..last)
       && self.based(index, by)
       && slot
@@ -1159,10 +1159,10 @@ impl Tree {
         }
       }
       let touched = self.touched.len() as u32;
-      let copied = self.last_touched.1.get(first..last).unwrap_or_default();
+      let copied = self.last_touched.get(first..last).unwrap_or_default();
       self.touched.extend_from_slice(copied);
       for at in first..last {
-        let inside = self.last_touched.1[at];
+        let inside = self.last_touched[at];
         let slot = &self.slots[inside as usize];
         let Some(hooks) = slot.hooks.as_ref().filter(|hooks| hooks.skips_inside()) else {
           continue;
@@ -1335,7 +1335,7 @@ impl Tree {
     {
       return true;
     }
-    let inside = self.last_touched.1.get(touched).unwrap_or_default();
+    let inside = self.last_touched.get(touched).unwrap_or_default();
     scroll(slot)
       && inside.iter().all(|&inside| {
         let slot = &self.slots[inside as usize];
@@ -1359,7 +1359,7 @@ impl Tree {
     let slot = &self.slots[index as usize];
     let mut inner = Vec::new();
     if slot.reuse.nests {
-      for &inside in self.last_touched.1.get(touched)? {
+      for &inside in self.last_touched.get(touched)? {
         let slot = &self.slots[inside as usize];
         if inside == index || !scrolls(slot) {
           continue;
@@ -1400,8 +1400,8 @@ impl Tree {
     if !slot.reuse.nests {
       return;
     }
-    for at in touched.start..touched.end.min(self.last_touched.1.len()) {
-      let inside = self.last_touched.1[at];
+    for at in touched.start..touched.end.min(self.last_touched.len()) {
+      let inside = self.last_touched[at];
       let slot = &mut self.slots[inside as usize];
       if inside == index || (slot.events.as_ref()).is_none_or(|events| events.scroll.is_none()) {
         continue;
@@ -1437,8 +1437,8 @@ impl Tree {
     {
       return;
     }
-    for at in touched.start..touched.end.min(self.last_touched.1.len()) {
-      let slot = &mut self.slots[self.last_touched.1[at] as usize];
+    for at in touched.start..touched.end.min(self.last_touched.len()) {
+      let slot = &mut self.slots[self.last_touched[at] as usize];
       let Some(scroll) = (slot.events.as_ref()).and_then(|events| events.scroll.as_ref()) else {
         continue;
       };

@@ -118,7 +118,7 @@ pub(crate) struct ViewState {
   focused: Cell<Option<usize>>,
   patches: RefCell<rustc_hash::FxHashMap<usize, element::kept::Patch>>,
   // How each absolutely positioned box was last built, to build it again in place.
-  outs: RefCell<rustc_hash::FxHashMap<usize, element::kept::Patch>>,
+  outs: RefCell<rustc_hash::FxHashSet<usize>>,
   epoch: Cell<(u64, bool)>,
   // The number of the last build, and of the last build after which any node could have changed.
   pass: Cell<(u64, u64)>,

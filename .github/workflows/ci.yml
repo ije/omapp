@@ -53,7 +53,7 @@ jobs:
         continue-on-error: true
         run: cargo test -p omapp-renderer --locked --features test-frames --test window_threads -- --ignored
 
-  # The two ignored AOT tests. Bun's AOT sources need the Clang 21 of macos-26, as in release.yml.
+  # The ignored AOT tests. Bun's AOT sources need the Clang 21 of macos-26, as in release.yml.
   aot:
     runs-on: macos-26
     # The first run on a new JavaScriptCore key builds the AOT libraries.

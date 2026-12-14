@@ -84,10 +84,35 @@ pub(crate) fn date_patterns() -> String {
   }
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) use linux::observe;
 #[cfg(windows)]
-pub(crate) use windows::{known_folder, observe};
+pub(crate) use windows::known_folder;
+
+// The events for `poll`, and the waker of the main loop, which polls them.
+#[cfg(not(target_os = "macos"))]
+static EVENTS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
+#[cfg(not(target_os = "macos"))]
+static WAKER: std::sync::OnceLock<crate::jsc::Waker> = std::sync::OnceLock::new();
+// `system`, `light` or `dark`.
+#[cfg(not(target_os = "macos"))]
+static SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(not(target_os = "macos"))]
+const SOURCES: [&str; 3] = ["system", "light", "dark"];
+
+#[cfg(not(target_os = "macos"))]
+fn emit(event: Value) {
+  EVENTS
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner)
+    .push(event);
+  if let Some(waker) = WAKER.get() {
+    waker.wake();
+  }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn observe() {
+  let _ = WAKER.set(crate::jsc::Waker::current());
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn observe() {
@@ -495,7 +520,6 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
       }
       _ => {}
     }
-    #[cfg(windows)]
     if let Some(value) = clipboard(operation, arguments)? {
       return Ok(value);
     }
@@ -513,19 +537,20 @@ pub(crate) fn native_call(operation: &str, arguments: &Value) -> Result<Value> {
   }
 }
 
-// The clipboard API names the formats of macOS, and the renderer names them by MIME type. Programs that write
-// only a bitmap give `image/bmp`, which reads as PNG.
-#[cfg(windows)]
-const TYPES: [(&str, &str); 6] = [
+// The clipboard API names the formats of macOS, and the renderer names them by MIME type. Windows programs that
+// write only a bitmap give `image/bmp`, which reads as PNG.
+#[cfg(not(target_os = "macos"))]
+const TYPES: &[(&str, &str)] = &[
   ("public.utf8-plain-text", "text/plain"),
   ("public.html", "text/html"),
   ("public.rtf", "text/rtf"),
   ("public.png", "image/png"),
+  #[cfg(windows)]
   ("public.png", "image/bmp"),
   ("public.file-url", "text/uri-list"),
 ];
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn clipboard(operation: &str, args: &Value) -> Result<Option<Value>> {
   use base64::{Engine as _, engine::general_purpose::STANDARD as base64};
   use renderer::clipboard;
@@ -543,15 +568,15 @@ fn clipboard(operation: &str, args: &Value) -> Result<Option<Value>> {
     }
     "clipboard.read" => {
       let kind = mime(args.as_str().unwrap_or_default());
-      let mut data = clipboard::read(&kind);
-      if data.is_none() && kind == "image/png" {
-        data = clipboard::read("image/bmp").and_then(|bitmap| {
-          let image = image::load_from_memory_with_format(&bitmap, image::ImageFormat::Bmp).ok()?;
-          let mut png = std::io::Cursor::new(Vec::new());
-          image.write_to(&mut png, image::ImageFormat::Png).ok()?;
-          Some(png.into_inner())
-        });
-      }
+      let data = clipboard::read(&kind);
+      #[cfg(windows)]
+      let data = data.or_else(|| {
+        let bitmap = (kind == "image/png").then(|| clipboard::read("image/bmp"))??;
+        let image = image::load_from_memory_with_format(&bitmap, image::ImageFormat::Bmp).ok()?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(png.into_inner())
+      });
       base64.encode(data.unwrap_or_default()).into()
     }
     "clipboard.formats" => {
@@ -576,6 +601,7 @@ fn clipboard(operation: &str, args: &Value) -> Result<Option<Value>> {
           base64.decode(data.as_str().unwrap_or_default())?,
         ))
       });
+      #[cfg_attr(not(windows), expect(unused_mut))]
       let mut items = items.collect::<Result<Vec<_>>>()?;
       // Older programs like Paint read only bitmaps: a BITMAPV5HEADER with straight alpha in sRGB, bottom row first.
       #[cfg(windows)]

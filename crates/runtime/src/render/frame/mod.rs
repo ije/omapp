@@ -475,7 +475,6 @@ impl ViewState {
     let settled = unchanged && !dom.layout.container_pass;
     const PER_FRAME: u32 = cull::CHANGED
       | cull::CHILDREN_CHANGED
-      | cull::GEOMETRY_CHANGED
       | cull::COMPOSITED
       | cull::COMPOSITED_PSEUDO
       | cull::TRANSFORMED
@@ -690,11 +689,7 @@ impl ViewState {
       pixel_ratio: window.scale_factor(),
       view: self,
       ancestors: Default::default(),
-      flex_parent: false,
-      grid_parent: false,
-      area: false,
-      sized_parent: false,
-      sized_area: false,
+      place: Default::default(),
       measured: &measured,
       perspective: None,
       siblings: &RefCell::default(),
@@ -703,8 +698,6 @@ impl ViewState {
       ids: &ids,
       info: &info,
       zone,
-      columned: false,
-      space: false,
       top_layer: &top_layer,
       tree,
       culls: &Cell::new([0; 2]),

@@ -22,7 +22,6 @@ use wgpu::{Texture, TextureFormat, TextureUsages, TextureView};
 
 // Glyph masks blend in sRGB here, which makes dark text look too heavy. Needs a visual check on a real display.
 const TEXT_CONTRAST: f32 = 0.3;
-const MAX_INSTANCE_BYTES: u64 = 256 << 20;
 
 pub(crate) type Atlas = atlas::Atlas<Pages>;
 pub(super) type Capture = Option<Result<([u32; 2], Vec<u8>)>>;
@@ -895,7 +894,7 @@ impl Renderer {
         .is_none_or(|kept| kept.size() < length)
       {
         ensure!(
-          length <= MAX_INSTANCE_BYTES,
+          length <= crate::gpu::MAX_INSTANCE_BYTES as u64,
           "a frame has too many instances"
         );
         let grown = gpu.buffer(length.next_power_of_two(), BufferUsages::VERTEX);

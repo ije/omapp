@@ -100,17 +100,17 @@ pub(super) fn pseudo_elements(
         .into(),
       false => child,
     };
-    let grid_item = !absolute && display.is_grid() && !build.grid_parent;
+    let grid_item = !absolute && display.is_grid() && !build.place.grid_parent;
     // Children with an `order` are sorted, so an ordered pseudo-element only moves to the far end.
     let order = pseudo
       .get(Prop::ORDER)
-      .filter(|_| flexbox || build.grid_parent)
+      .filter(|_| flexbox || build.place.grid_parent)
       .and_then(|value| value.parse::<i32>().ok())
       .unwrap_or(0);
     // A float in a line comes before the line.
     let column = !all_inline && display != Display::Inline && !flexbox;
     let order = if floated && !column { i32::MIN } else { order };
-    if grid_item || (flexbox || build.grid_parent) && !absolute {
+    if grid_item || (flexbox || build.place.grid_parent) && !absolute {
       let base = content[0];
       let margin = styles.lengths[pseudo_id].edges(pseudo, css::properties::MARGIN, base);
       carry.items[index] = Some((order, child, margin));

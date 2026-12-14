@@ -5,7 +5,7 @@ use anyhow::Context;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 
-fn fits(width: usize, height: usize) -> bool {
+pub(crate) fn fits(width: usize, height: usize) -> bool {
   width <= 16384 && height <= 16384 && width * height <= 64 << 20
 }
 
@@ -1028,19 +1028,7 @@ pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
       payload.trim(),
     )?);
   }
-  let input = payload.as_bytes();
-  let mut bytes = Vec::with_capacity(input.len());
-  let mut index = 0;
-  while index < input.len() {
-    let hex = (input[index] == b'%')
-      .then(|| input.get(index + 1..index + 3))
-      .flatten()
-      .and_then(|hex| std::str::from_utf8(hex).ok())
-      .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-    bytes.push(hex.unwrap_or(input[index]));
-    index += if hex.is_some() { 3 } else { 1 };
-  }
-  Ok(bytes)
+  Ok(percent_encoding::percent_decode_str(payload).collect())
 }
 
 #[cfg(test)]

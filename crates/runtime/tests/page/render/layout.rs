@@ -5597,3 +5597,32 @@ fn content_images_replace_the_content_of_elements_like_chrome() {
   );
   assert!(text.contains("PIXEL 255,0,0"), "{text}");
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn rows_of_a_table_fieldset_span_their_cells() {
+  // A fieldset with a legend lays out its table in the box below the legend, so the rows take their places from the
+  // cells, and all rows span the columns.
+  let text = run_hidden(
+    r#"await load('page.html');
+            console.log('ROWS ' + await run(`['r1', 'c1', 'r2', 'c3'].map(id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(); }).join(' ')`));
+            "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;font:16px/20px Helvetica'><fieldset style='display:table;margin:0;padding:5px;border:2px solid;\
+           border-spacing:4px'><legend>L</legend><div id=r1 style='display:table-row'><div id=c1 style='display:table-cell;\
+           width:50px;height:30px'>a</div><div style='display:table-cell'>b</div></div><div id=r2 style='display:table-row'>\
+           <div id=c3 style='display:table-cell;height:20px'>c</div></div></fieldset></body>",
+    )],
+  );
+  let rects: Vec<Vec<f32>> = (text.lines())
+    .find_map(|line| line.strip_prefix("ROWS "))
+    .unwrap_or_else(|| panic!("{text}"))
+    .split(' ')
+    .map(|rect| rect.split(',').map(|v| v.parse().unwrap()).collect())
+    .collect();
+  // Like Chrome, each row starts at its first cell and is 62.9 px wide, as tall as its cells. The place and the
+  // width of the fieldset are not Chrome's yet, so the test compares the rows with the cells only.
+  assert_eq!(rects[0], [rects[1][0], rects[1][1], 62.9, 30.], "{text}");
+  assert_eq!(rects[2], [rects[3][0], rects[3][1], 62.9, 20.], "{text}");
+}
