@@ -79,7 +79,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
-    # npm signs the provenance of the packages with the OIDC token of this job.
+    # All seven npm packages trust this workflow through OIDC.
     permissions:
       contents: read
       id-token: write
@@ -96,10 +96,8 @@ jobs:
       - run: |
           tag=
           [[ $GITHUB_REF_NAME == *-* ]] && tag=--tag=next
-          for file in npm/omapp-{darwin,linux,win32}-*.tgz npm/omapp-[0-9]*.tgz; do
+          for file in ./npm/omapp-{darwin,linux,win32}-*.tgz ./npm/omapp-[0-9]*.tgz; do
             spec=$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
             if npm view "$spec" version >/dev/null 2>&1; then echo "$spec is already published"; continue; fi
             npm publish "$file" --access public --provenance $tag
           done
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

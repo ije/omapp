@@ -48,7 +48,8 @@ fs.writeFileSync("Cargo.toml", cargo)' "$version"
 
 # Panic messages keep source paths. Make the paths of dependencies and std relative to save about 36 KB.
 # Cargo passes them as absolute paths, so read them from cargo metadata to get the form of this machine.
-flags=$(cargo metadata --format-version 1 --locked | node -e '
+# Let Cargo record the new workspace version in Cargo.lock before the locked build.
+flags=$(cargo metadata --format-version 1 | node -e '
 const path = require("path"), meta = JSON.parse(require("fs").readFileSync(0, "utf8"))
 const flags = (process.env.RUSTFLAGS || "").split(/\s+/).filter(Boolean)
 const roots = new Set([path.join(process.argv[1], "lib", "rustlib", "src", "rust")])
@@ -61,7 +62,7 @@ for (const root of roots) flags.push(`--remap-path-prefix=${root}=`)
 process.stdout.write(flags.join("\x1f"))' "$(rustc --print sysroot)")
 # JavaScriptCore and FFmpeg need macOS 13, so the runtime says so too.
 [[ $os == darwin ]] && export MACOSX_DEPLOYMENT_TARGET=13.0
-CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace
+CARGO_ENCODED_RUSTFLAGS=$flags cargo build --release --workspace --locked
 
 bin=packages/omapp-$os-$cpu/bin
 files=("omapp$exe" "omapp-runtime$exe" "${lib}OmaMedia$ext" "${lib}FFmpeg$ext" FFmpeg.LICENSE "${lib}OmaDevtools$ext" "${lib}Ghostty$ext" Ghostty.LICENSE)
