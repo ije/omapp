@@ -202,16 +202,19 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
   let main = r#"
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
-            const win = new BrowserWindow({ width: 400, height: 300, useContentSize: true, show: false, focusable: false });
+            // Centering on a screen with an odd work area can give a half-point origin.
+            const win = new BrowserWindow({ x: 40.5, y: 40.5, width: 400, height: 300, useContentSize: true, show: false, focusable: false });
             await win.loadFile('omapp:///index.html');
             const page = win.webContents;
+            const draw = () => page.capturePage({ x: 0, y: 0, width: 1, height: 1 });
+            await draw();
             const base = await page.executeJavaScript('devicePixelRatio');
             const initial = await page.executeJavaScript('viewport()');
             if (initial !== '400,300,' + base) throw Error('Initial ' + initial);
 
             page.zoomFactor = 2;
             // A hidden window processes the resize when it draws.
-            await page.capturePage({ x: 0, y: 0, width: 1, height: 1 });
+            await draw();
             const zoomed = await page.executeJavaScript('globalThis.resized');
             if (zoomed !== '200,150,' + base * 2) throw Error('Zoomed ' + zoomed);
 

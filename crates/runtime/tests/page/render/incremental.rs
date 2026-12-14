@@ -3474,10 +3474,10 @@ fn boxes_in_view_build_in_place_in_the_frame_after_a_scroll() {
     &format!(
       r#"{STEPS}
             await load('rows.html');
+            // Let the first layout replace far rows with spacers before counting builds.
+            await draw();
             await step('paint', () => run(`window.scrollTo(0, 450);
                 requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('r23').style.background = 'rgb(0, 255, 0)'))`));
-            await wait(100);
-            await draw();
             console.log('PAINT ' + await pixel(100, 15));
             "#
     ),

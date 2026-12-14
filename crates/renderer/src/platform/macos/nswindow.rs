@@ -358,10 +358,10 @@ pub(crate) fn open(
       NSWindow::contentRectForFrameRect_styleMask(NSRect::new(CGPoint::ZERO, inner), style, mtm)
         .size;
   }
-  // The top left corner, in AppKit coordinates.
+  // AppKit rounds the edges outwards, so a half-point origin can grow the window.
   let corner = CGPoint::new(
-    area.origin.x + bounds.origin.x.0 as f64,
-    area.origin.y + area.size.height - bounds.origin.y.0 as f64,
+    area.origin.x + bounds.origin.x.0.round() as f64,
+    area.origin.y + area.size.height - bounds.origin.y.0.round() as f64,
   );
   let chrome = Chrome {
     callbacks,
