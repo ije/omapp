@@ -4,9 +4,9 @@ use gtk::{gdk, gio, glib, prelude::*};
 use std::cell::Cell;
 use webkit2gtk::{
   LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision,
-  PolicyDecisionExt, PolicyDecisionType, SettingsExt, SnapshotOptions, SnapshotRegion,
-  URIRequestExt, UserContentInjectedFrames, UserContentManagerExt, UserScript,
-  UserScriptInjectionTime, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
+  PolicyDecisionExt, PolicyDecisionType, SnapshotOptions, SnapshotRegion, URIRequestExt,
+  UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+  WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 pub(crate) struct Window {
@@ -310,12 +310,6 @@ impl Window {
         arguments["html"].as_str().unwrap(),
         arguments["baseURL"].as_str(),
       ),
-      "inspect" => {
-        WebViewExt::settings(&webkit)
-          .context("Browser settings are unavailable")?
-          .set_enable_developer_extras(true);
-        view.open_devtools();
-      }
       "back" => webkit.go_back(),
       "forward" => webkit.go_forward(),
       "reload" => webkit.reload(),

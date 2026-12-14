@@ -309,6 +309,7 @@ impl State {
     let app = crate::bundle::AppInfo {
       name: Some(self.app.name.as_deref().unwrap_or("omapp").into()),
       packaged: self.app.packaged,
+      production: self.app.production,
       features: self.app.features,
       scripts: self.app.scripts.clone(),
       assets: self.app.assets.clone(),

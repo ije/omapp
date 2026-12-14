@@ -33,6 +33,7 @@ pub fn run(
     sourcemap || analyze,
     (target != BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?).then_some(target),
   )?;
+  files.remove("processes.json");
   let mut maps: Vec<_> = files
     .iter()
     .filter(|(name, _)| name.ends_with(".js.map"))

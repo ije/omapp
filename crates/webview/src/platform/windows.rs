@@ -325,10 +325,6 @@ impl Window {
             view.load_html(html)?;
           }
         }
-        "inspect" => {
-          native.Settings()?.SetAreDevToolsEnabled(true)?;
-          native.OpenDevToolsWindow()?;
-        }
         "back" => native.GoBack()?,
         "forward" => native.GoForward()?,
         "reload" => native.Reload()?,

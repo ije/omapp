@@ -3,43 +3,11 @@ use serde_json::Value;
 use std::{
   collections::VecDeque,
   ffi::{CStr, c_char, c_void},
-  sync::{
-    Mutex, OnceLock, PoisonError,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
-  },
+  sync::{Mutex, OnceLock, PoisonError, atomic::AtomicU64},
   time::Instant,
 };
 
-const ABI: u32 = 5;
-
-// The developer tools library, with the panel page, the MCP server and the FPS HUD. Built apps ship without
-// it. It is never unloaded: its threads run and the panel uses its texts until the app quits.
-pub(crate) fn load() -> Result<&'static libloading::Library> {
-  static LOADED: OnceLock<&libloading::Library> = OnceLock::new();
-  if let Some(library) = LOADED.get() {
-    return Ok(library);
-  }
-  let name = libloading::library_filename("OmaDevtools");
-  let library = crate::native::library::load(
-    &name.to_string_lossy(),
-    "developer tools",
-    b"omapp_devtools_abi\0",
-    ABI,
-    ". Build the workspace with cargo build --workspace.",
-  )?;
-  Ok(LOADED.get_or_init(|| library))
-}
-
-// The page of the panel, or the script that inspects a context for it.
-pub(crate) fn text(agent: bool) -> Result<&'static str> {
-  let panel: libloading::Symbol<extern "C" fn(bool, &mut usize) -> *const u8> =
-    unsafe { load()?.get(b"omapp_devtools_panel\0")? };
-  let mut len = 0;
-  let text = panel(agent, &mut len);
-  Ok(std::str::from_utf8(unsafe {
-    std::slice::from_raw_parts(text, len)
-  })?)
-}
+const ABI: u32 = 6;
 
 // The reply, ok, JSON value or error text, and an optional PNG.
 pub(crate) type Done = extern "C" fn(*mut c_void, bool, *const u8, usize, *const u8, usize);
@@ -58,10 +26,11 @@ pub(crate) struct Host {
 }
 
 struct Library {
+  emulate_focus: bool,
   install: extern "C" fn(u64),
   uninstall: extern "C" fn(),
   poll: extern "C" fn(*mut c_void) -> bool,
-  logs: unsafe extern "C" fn(*const u8, usize),
+  log: unsafe extern "C" fn(*const u8, usize),
   frame: extern "C" fn(u64, bool, *const u8, usize, *const u64, usize),
 }
 
@@ -70,7 +39,22 @@ static LIBRARY: OnceLock<Library> = OnceLock::new();
 // the low half.
 pub(crate) static EMULATED: AtomicU64 = AtomicU64::new(0);
 
-// Starts the MCP server of the library with the functions of `host`, which the library calls.
+pub(crate) fn load() -> Result<&'static libloading::Library> {
+  static LOADED: OnceLock<&libloading::Library> = OnceLock::new();
+  if let Some(library) = LOADED.get() {
+    return Ok(library);
+  }
+  let name = libloading::library_filename("OmaDevtools");
+  let library = crate::native::library::load(
+    &name.to_string_lossy(),
+    "developer tools",
+    b"omapp_devtools_abi\0",
+    ABI,
+    ". Build the workspace with cargo build --workspace.",
+  )?;
+  Ok(LOADED.get_or_init(|| library))
+}
+
 pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
   let library = load()?;
   let (start, paused, functions) = unsafe {
@@ -79,10 +63,11 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
     let paused: unsafe extern "C" fn(usize, *mut bool) =
       *library.get(b"omapp_devtools_mcp_paused\0")?;
     let functions = Library {
+      emulate_focus: std::env::var_os("OMAPP_EMULATE_FOCUS").is_some_and(|s| s == "1"),
       install: *library.get(b"omapp_devtools_mcp_install\0")?,
       uninstall: *library.get(b"omapp_devtools_mcp_uninstall\0")?,
       poll: *library.get(b"omapp_devtools_mcp_poll\0")?,
-      logs: *library.get(b"omapp_devtools_mcp_logs\0")?,
+      log: *library.get(b"omapp_devtools_mcp_log\0")?,
       frame: *library.get(b"omapp_devtools_mcp_frame\0")?,
     };
     (start, paused, functions)
@@ -98,15 +83,12 @@ pub(crate) fn start(port: u16, host: &'static Host) -> Result<()> {
   Ok(())
 }
 
-pub(crate) fn enabled() -> bool {
-  LIBRARY.get().is_some()
+pub(crate) fn emulate_focus() -> bool {
+  LIBRARY.get().is_some_and(|library| library.emulate_focus)
 }
 
-// Open panels, whose network and IPC tabs read the records too.
-pub(crate) static PANELS: AtomicUsize = AtomicUsize::new(0);
-
-pub(crate) fn recording() -> bool {
-  enabled() || PANELS.load(Ordering::Relaxed) > 0
+pub(crate) fn enabled() -> bool {
+  LIBRARY.get().is_some()
 }
 
 pub(crate) fn install(key: u64) {
@@ -130,11 +112,11 @@ pub(crate) fn poll(app: *mut c_void) -> bool {
   LIBRARY.get().is_some_and(|library| (library.poll)(app))
 }
 
-pub(crate) fn logs(logs: &[Value]) {
-  if let Some(library) = LIBRARY.get()
-    && let Ok(logs) = serde_json::to_vec(logs)
-  {
-    unsafe { (library.logs)(logs.as_ptr(), logs.len()) };
+pub(crate) fn log(role: crate::jsc::Role, level: &str, text: &str) {
+  if let Some(library) = LIBRARY.get() {
+    let text = &text[..text.floor_char_boundary(16384)];
+    let line = format!("[{level}] {role}: {text}");
+    unsafe { (library.log)(line.as_ptr(), line.len()) };
   }
 }
 
@@ -195,8 +177,7 @@ struct Message {
   size: usize,
 }
 
-// The records of the last moments, by increasing number. Only the server and open panels fill them, so they cost
-// nothing without them.
+// The most recent requests and messages, in order.
 #[derive(Default)]
 struct Records {
   next: u64,
@@ -217,7 +198,7 @@ fn records() -> std::sync::MutexGuard<'static, Option<Records>> {
   RECORDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// Starts the record of a request while the server runs or a panel is open.
+// Starts the record of a request while the server runs.
 pub(crate) fn request(
   window: Option<u64>,
   kind: &'static str,
@@ -225,9 +206,19 @@ pub(crate) fn request(
   url: &str,
   sent: u64,
 ) -> Option<u64> {
-  if !recording() {
+  if !enabled() {
     return None;
   }
+  Some(record_request(window, kind, method, url, sent))
+}
+
+fn record_request(
+  window: Option<u64>,
+  kind: &'static str,
+  method: &str,
+  url: &str,
+  sent: u64,
+) -> u64 {
   let start = now();
   let mut records = records();
   let records = records.get_or_insert_default();
@@ -250,7 +241,7 @@ pub(crate) fn request(
     body: Vec::new(),
   };
   records.requests.push_back((records.next, request));
-  Some(records.next)
+  records.next
 }
 
 pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
@@ -264,7 +255,7 @@ pub(crate) fn update(id: Option<u64>, change: impl FnOnce(&mut Request)) {
   }
 }
 
-// Call it only while `recording()`.
+// Call it only while `enabled()`.
 pub(crate) fn message(
   from: crate::jsc::Role,
   to: &Value,
@@ -349,11 +340,10 @@ mod tests {
   use serde_json::json;
 
   #[test]
-  fn open_panels_keep_the_records_of_their_tabs() {
+  fn mcp_tracks_network_and_ipc_by_window() {
     assert!(!enabled() && request(Some(77), "fetch", "GET", "https://a.test/", 0).is_none());
-    PANELS.fetch_add(1, Ordering::Relaxed);
-    let id = request(Some(77), "fetch", "POST", "https://a.test/save", 3);
-    update(id, |request| {
+    let id = record_request(Some(77), "fetch", "POST", "https://a.test/save", 3);
+    update(Some(id), |request| {
       request.status = Some(201);
       request.received(b"ok");
       request.end(None);
@@ -365,7 +355,6 @@ mod tests {
       &json!("save"),
       5,
     );
-    PANELS.fetch_sub(1, Ordering::Relaxed);
     let list = report(b"network", &json!({"window": 77}));
     assert_eq!(
       (

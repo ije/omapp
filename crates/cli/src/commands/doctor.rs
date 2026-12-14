@@ -117,7 +117,7 @@ pub fn run() -> Result<i32> {
 
   let devtools = libloading::library_filename("OmaDevtools");
   let mut libraries = vec![
-    ("the developer tools", devtools.to_str()),
+    ("omapp dev", devtools.to_str()),
     ("the webgpu feature", omapp_runtime::gpu::library_name(os)),
     (
       "the media feature",

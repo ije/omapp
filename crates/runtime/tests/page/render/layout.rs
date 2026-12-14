@@ -5494,7 +5494,7 @@ fn boxes_too_deep_to_draw_log_one_console_error() {
       await load('page.html');
       await run("document.body.style.color = 'red'");
       await draw(3);
-      const seen = await fetch(MCP + '/console', { method: 'POST', body: '{}' }).then(response => response.text());
+      const seen = await MCP('console');
       if (seen.split('256 levels').length !== 2) fail(seen);
     "#,
     &[("page.html", &page)],
@@ -5517,8 +5517,7 @@ fn details_without_a_summary_show_the_default_one_like_chrome() {
       const ink = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()][0] < 128;
       if (!(await ink(1, 10)) || (await ink(1, 30)) || !(await ink(4, 30))) fail('markers');
       const click = async (x, y) => {
-        const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'click', x, y})});
-        if (!response.ok) fail(await response.text());
+        await MCP('input', {window:win.id, action:'click', x, y});
       };
       // A click on the default summary toggles its details, and a click on the content doesn't.
       await click(30, 60);

@@ -11,7 +11,6 @@ use std::{
   cell::{OnceCell, RefCell},
   collections::{BTreeMap, HashMap, VecDeque},
   ffi::{CString, c_char, c_void},
-  hash::BuildHasher,
   io::{BufRead, BufReader, IoSlice, Read, Write},
   net::{TcpListener, TcpStream},
   rc::Rc,
@@ -96,6 +95,7 @@ struct Profile {
   attached: Vec<usize>,
   // When the samples were last taken from JSC.
   taken: Instant,
+  error: Option<String>,
 }
 
 #[derive(Default)]
@@ -119,9 +119,6 @@ static PAUSE_SEQ: AtomicU64 = AtomicU64::new(0);
 // Main code and all pages share one thread, whose page key is 0.
 static ONE_THREAD: AtomicBool = AtomicBool::new(false);
 type Record = (u64, bool, Box<[u64]>);
-// The start, the process CPU time then, and the threads that profile.
-type Running = (Instant, f64, Vec<Option<u64>>);
-static PROFILE: Mutex<Option<Running>> = Mutex::new(None);
 // The last 1000 console messages, the number of the newest one, and the newest one that `console` without
 // `since` gave.
 static LOGS: Mutex<(VecDeque<String>, u64, u64)> = Mutex::new((VecDeque::new(), 0, 0));
@@ -145,7 +142,7 @@ const PAUSED: &str = "The app is paused in the debugger. Resume it with the debu
 // Pages can redefine globals, so this formatter uses only syntax and builtins it checks itself.
 const SHOW: &str = r#"function(){const seen=new WeakSet(),plain=(v,d)=>{if(typeof v==='bigint')return v+'n';if(typeof v==='symbol'||v===undefined)return String(v);if(typeof v==='function')return`[Function ${v.name||'(anonymous)'}]`;if(v===null||typeof v!=='object')return v;if(typeof Node==='function'&&v instanceof Node)return String(v.outerHTML??v.textContent??'').slice(0,4000);if(v instanceof Error)return`${v.name}: ${v.message}`+(v.stack?'\n'+v.stack:'');if(v instanceof Date)return v.toISOString();if(seen.has(v))return'[Circular]';if(d>4)return Array.isArray(v)?`[Array(${v.length})]`:`[${v.constructor?.name??'Object'}]`;seen.add(v);if(v instanceof Map||v instanceof Set||Array.isArray(v)||ArrayBuffer.isView(v))return Array.from(v).slice(0,100).map(e=>plain(e,d+1));const o={};for(const k of Object.keys(v).slice(0,100)){try{o[k]=plain(v[k],d+1)}catch{o[k]='[Thrown]'}}return o},show=v=>{const p=plain(v,0),s=typeof p==='string'?p:JSON.stringify(p)??String(p);return s.length>120&&typeof p==='object'?JSON.stringify(p,null,1):s};return this instanceof Promise?this.then(show,e=>{throw show(e)}):show(this)}"#;
 
-// A client must name this token as the first part of each path. `omapp run` keeps the port and the token in the
+// A client must name this token as the first part of each path. `omapp dev` keeps the port and the token in the
 // file of OMAPP_DEVTOOLS_MCP_FILE, so they stay the same when the app starts again.
 static TOKEN: OnceLock<String> = OnceLock::new();
 static URL: OnceLock<String> = OnceLock::new();
@@ -174,11 +171,15 @@ pub extern "C" fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *m
         .map_or(0, |time| time.as_millis() as u64)
     };
     let fresh = saved.is_none();
-    let (port, token, first) = saved.unwrap_or_else(|| {
-      let random = std::collections::hash_map::RandomState::new();
-      let token = format!("{:016x}{:016x}", random.hash_one(1), random.hash_one(2));
-      (port, token, now())
-    });
+    let (port, token, first) = match saved {
+      Some(saved) => saved,
+      None => {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes)
+          .map_err(|error| anyhow!("Cannot create an MCP token: {error}"))?;
+        (port, format!("{:032x}", u128::from_le_bytes(bytes)), now())
+      }
+    };
     // Console numbers count from 1000 for each millisecond since the first start, so the numbers of a new
     // start come after the old ones and `since` stays right.
     let base = now().saturating_sub(first) * 1000;
@@ -193,7 +194,7 @@ pub extern "C" fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *m
       let mut saved = options.write(true).create(true).truncate(true).open(file)?;
       saved.write_all(format!("{port} {token} {first}").as_bytes())?;
     }
-    let url = format!("http://127.0.0.1:{port}/{token}");
+    let url = format!("http://127.0.0.1:{port}/{token}/mcp");
     let _ = URL.set(url.clone());
     let _ = TOKEN.set(token);
     let (main, calls) = mpsc::channel();
@@ -218,7 +219,6 @@ pub extern "C" fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *m
               "text/plain",
               text,
               true,
-              false,
             );
             let _ = old.shutdown(std::net::Shutdown::Both);
           }
@@ -273,16 +273,14 @@ fn respond(
   kind: &str,
   body: &[u8],
   close: bool,
-  // `/mcp` takes only POST, the other paths GET and POST.
-  mcp: bool,
 ) -> Result<()> {
   let head = format!(
     "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{}{}\r\n",
     body.len(),
-    match (status.starts_with("405"), mcp) {
-      (true, true) => "Allow: POST\r\n",
-      (true, false) => "Allow: GET, POST\r\n",
-      _ => "",
+    if status.starts_with("405") {
+      "Allow: POST\r\n"
+    } else {
+      ""
     },
     if close { "Connection: close\r\n" } else { "" }
   );
@@ -353,6 +351,7 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (mut length, mut chunked, mut bad) = (0usize, false, false);
     let (mut allowed, mut close, mut expect) = (true, false, false);
+    let mut host = None;
     loop {
       let mut header = String::new();
       if reader.read_line(&mut header)? == 0 {
@@ -378,7 +377,7 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
         // Web pages can reach localhost, so the host must be local. A browser names the page's origin
         // with every POST, and tool clients send none, so a request with an origin is from a page:
         // also a page of another local server, which must not call tools either.
-        "host" => allowed &= local(value),
+        "host" => allowed &= host.replace(local(value)).is_none(),
         "origin" => allowed = false,
         "connection" => close = value.eq_ignore_ascii_case("close"),
         "expect" => expect = value.eq_ignore_ascii_case("100-continue"),
@@ -396,19 +395,13 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
           .zip(token.as_bytes())
           .fold(0, |diff, (a, b)| diff | (a ^ b)),
       ) == 0;
+    allowed &= host == Some(true);
     let path = match same.then(|| &path[1 + token.len()..]) {
       Some("") if allowed => "/",
       Some(path) if allowed && path.starts_with('/') => path,
       _ => {
         let text = b"Only local clients with the URL that the app printed may connect";
-        return respond(
-          &mut stream,
-          "403 Forbidden",
-          "text/plain",
-          text,
-          true,
-          false,
-        );
+        return respond(&mut stream, "403 Forbidden", "text/plain", text, true);
       }
     };
     if !*known {
@@ -421,7 +414,6 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
           "text/plain",
           text,
           true,
-          false,
         );
       }
       lock(&STRANGERS).retain(|(other, _)| *other != id);
@@ -437,14 +429,7 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
         ),
         false => ("413 Content Too Large", "Request is too large"),
       };
-      return respond(
-        &mut stream,
-        status,
-        "text/plain",
-        text.as_bytes(),
-        true,
-        false,
-      );
+      return respond(&mut stream, status, "text/plain", text.as_bytes(), true);
     }
     if expect {
       stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
@@ -485,22 +470,10 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
         "text/plain",
         format!("{error:#}").as_bytes(),
         true,
-        false,
       );
     }
-    let tool = path.strip_prefix('/').filter(|tool| {
-      tools()
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["name"] == *tool)
-    });
-    if body.iter().all(u8::is_ascii_whitespace) {
-      body = b"{}".to_vec();
-    }
-    let (status, kind, response) = match (method, path, tool) {
-      ("GET", "/", _) => ("200 OK", "text/plain; charset=utf-8", help().into_bytes()),
-      ("POST", "/mcp", _) => match serde_json::from_slice::<Value>(&body) {
+    let (status, kind, response) = match (method, path) {
+      ("POST", "/mcp") => match serde_json::from_slice::<Value>(&body) {
         Ok(request) => match rpc(&request) {
           Some(response) => (
             "200 OK",
@@ -518,33 +491,10 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
         ),
       },
       // No server-sent event stream: MCP clients expect 405 for GET.
-      (_, "/mcp", _) => ("405 Method Not Allowed", "text/plain", Vec::new()),
-      ("POST", _, Some(tool)) => match serde_json::from_slice::<Value>(&body)
-        .map_err(anyhow::Error::from)
-        .and_then(|args| call(tool, args))
-      {
-        Ok(Answer {
-          image: Some(image), ..
-        }) => ("200 OK", "image/png", image),
-        Ok(Answer {
-          value: Value::String(text),
-          ..
-        }) => ("200 OK", "text/plain; charset=utf-8", text.into_bytes()),
-        Ok(Answer { value, .. }) => ("200 OK", "application/json", value.to_string().into_bytes()),
-        Err(error) => (
-          "400 Bad Request",
-          "text/plain; charset=utf-8",
-          format!("{error:#}").into_bytes(),
-        ),
-      },
-      ("GET" | "POST", ..) => (
-        "404 Not Found",
-        "text/plain",
-        b"Not found. GET <URL>/ lists the tools".to_vec(),
-      ),
-      _ => ("405 Method Not Allowed", "text/plain", Vec::new()),
+      (_, "/mcp") => ("405 Method Not Allowed", "text/plain", Vec::new()),
+      _ => ("404 Not Found", "text/plain", b"Not found".to_vec()),
     };
-    respond(&mut stream, status, kind, &response, close, path == "/mcp")?;
+    respond(&mut stream, status, kind, &response, close)?;
     if close {
       return Ok(());
     }
@@ -554,46 +504,71 @@ fn serve(mut stream: TcpStream, id: u64, known: &mut bool) -> Result<()> {
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 fn rpc(request: &Value) -> Option<Value> {
-  // Responses and notifications from the client get no answer.
-  let method = request.get("method")?.as_str()?;
-  let id = request.get("id")?.clone();
+  let id = &request["id"];
+  let error = |code: i32, message: &str| {
+    Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
+  };
+  if request["jsonrpc"] != "2.0" || !(id.is_null() || id.is_string() || id.is_number()) {
+    return error(-32600, "Invalid request");
+  }
+  let Some(method) = request["method"].as_str() else {
+    if request.get("result").is_some() || request.get("error").is_some() {
+      return None;
+    }
+    return error(-32600, "Expected a method");
+  };
+  request.get("id")?;
   let params = &request["params"];
+  if !params.is_null() && !params.is_object() {
+    return error(-32602, "Expected an object for params");
+  }
   let result = match method {
     "initialize" => json!({
         "protocolVersion": VERSIONS.iter().find(|version| params["protocolVersion"] == **version).unwrap_or(&VERSIONS[0]),
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "omapp-devtools", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Debug the running app. Tools without `window` target the main process; pass a window id from `windows` for a page. Lines and columns are 1-based and refer to source files.",
+        "instructions": "Debug the running app. Use `windows` to find window ids. Without `window`, evaluate and debugger target main or follow a paused page. Profile covers main and all windows. Lines and columns are 1-based and refer to source files.",
     }),
     "ping" => json!({}),
     "tools/list" => json!({"tools": tools()}),
-    "tools/call" => match call(
-      params["name"].as_str().unwrap_or(""),
-      params["arguments"].clone(),
-    ) {
-      Ok(Answer {
-        value,
-        image: Some(image),
-      }) => json!({"content": [
-          {"type": "image", "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, image), "mimeType": "image/png"},
-          {"type": "text", "text": value},
-      ]}),
-      Ok(Answer {
-        value: Value::String(text),
-        ..
-      }) => json!({"content": [{"type": "text", "text": text}]}),
-      Ok(Answer { value, .. }) => {
-        json!({"content": [{"type": "text", "text": value.to_string()}]})
+    "tools/call" => {
+      let Some(name) = params["name"].as_str() else {
+        return error(-32602, "Expected a tool name");
+      };
+      if !tools()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == name)
+      {
+        return error(-32602, &format!("Unknown tool: {name}"));
       }
-      Err(error) => {
-        json!({"content": [{"type": "text", "text": format!("{error:#}")}], "isError": true})
+      let args = match params.get("arguments") {
+        None => json!({}),
+        Some(args) if args.is_object() => args.clone(),
+        _ => return error(-32602, "Expected an object for tool arguments"),
+      };
+      match call(name, args) {
+        Ok(Answer {
+          value,
+          image: Some(image),
+        }) => json!({"content": [
+            {"type": "image", "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, image), "mimeType": "image/png"},
+            {"type": "text", "text": value},
+        ]}),
+        Ok(Answer {
+          value: Value::String(text),
+          ..
+        }) => json!({"content": [{"type": "text", "text": text}]}),
+        Ok(Answer { value, .. }) => {
+          json!({"content": [{"type": "text", "text": value.to_string()}]})
+        }
+        Err(error) => {
+          json!({"content": [{"type": "text", "text": format!("{error:#}")}], "isError": true})
+        }
       }
-    },
-    method => {
-      return Some(
-        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("Unknown method: {method}")}}),
-      );
     }
+    method => return error(-32601, &format!("Unknown method: {method}")),
   };
   Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -754,6 +729,21 @@ fn call(tool: &str, args: Value) -> Result<Answer> {
 
 // Sends a call to the thread of its context.
 fn route(tool: &str, mut args: Value) -> Result<Answer> {
+  if matches!(tool, "debugger" | "evaluate") {
+    if let Some(preload) = args.get("preload") {
+      ensure!(preload.is_boolean(), "Expected a boolean for preload");
+      ensure!(
+        preload != true || args["window"].is_u64(),
+        "Pass a window for preload"
+      );
+    }
+    if let Some(frame) = args.get("frame") {
+      ensure!(
+        frame.as_u64().is_some_and(|index| index <= u32::MAX as u64),
+        "Expected a non-negative frame index"
+      );
+    }
+  }
   let main_wait = tool == "wait" && args["selector"].is_null();
   if (tool == "evaluate" || tool == "debugger" || main_wait) && args["window"].is_null() {
     // While only pages are paused, evaluate and the stepping actions follow the paused context.
@@ -996,7 +986,7 @@ const TOOLS: &str = r#"[
     "window": {"type": "integer", "description": "Window id from `windows`. Omit for the main process."},
     "preload": {"type": "boolean", "description": "Use the preload context of the window."},
     "expression": {"type": "string"},
-    "frame": {"type": "integer", "description": "Call frame index while paused. Default 0."}
+    "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Call frame index while paused. Default 0."}
   }, "required": ["expression"]}},
   {"name": "screenshot", "description": "Captures a window, or one element of it, as PNG.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},
@@ -1095,10 +1085,10 @@ const TOOLS: &str = r#"[
   {"name": "paint", "description": "First and largest contentful paint (fcp and lcp) in ms from page load, or null before paint. startup measures ms from app launch by the CLI to the window's first contentful paint. size is the visible area in square CSS pixels of the largest text block or image. type is text or image. LCP is final after input or scrolling.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."}
   }}},
-  {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), the frames of each window with the time of each stage and the counts of their work, the layouts that scripts force outside of frames, and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
+  {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), the frames of each window with the time of each stage and the counts of their work, the layouts that scripts force outside of frames, and process CPU. Pass `duration`, or `action` start and later stop. Use status to check a recording.", "inputSchema": {"type": "object", "properties": {
     "records": {"type": "string", "description": "A file. With stop or duration, write the stage times and counts of each frame and layout there as JSON."},
-    "action": {"type": "string", "enum": ["start", "stop"]},
-    "duration": {"type": "integer", "description": "Milliseconds to profile, at most 60000."},
+    "action": {"type": "string", "enum": ["start", "stop", "status"]},
+    "duration": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "Milliseconds to profile, at most 60000."},
     "cpuprofile": {"type": "string", "description": "A folder. With stop or duration, write the JavaScript samples of each thread there as a call tree, like main.cpuprofile, which Chrome DevTools and speedscope open."}
   }}},
   {"name": "sample", "description": "Samples the native code of the app (macOS: the `sample` command, Linux: a signal each millisecond) and gives the functions with the most self time in the render threads, or in the threads with `thread` in their name. Names need symbols: a release build shows addresses only, and `cargo build --profile profiling` keeps the names. On Linux the names come from `llvm-addr2line` or `addr2line`.", "inputSchema": {"type": "object", "properties": {
@@ -1119,13 +1109,13 @@ const TOOLS: &str = r#"[
     "preload": {"type": "boolean", "description": "Use the preload context of the window."},
     "action": {"type": "string", "enum": ["break", "clear", "watch", "unwatch", "pause", "resume", "step_over", "step_into", "step_out", "state", "exceptions"]},
     "url": {"type": "string", "description": "Source file path or script URL."},
-    "line": {"type": "integer"},
-    "column": {"type": "integer"},
+    "line": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "column": {"type": "integer", "minimum": 1, "maximum": 2147483647},
     "condition": {"type": "string", "description": "JavaScript condition for the breakpoint."},
     "log": {"type": "string", "description": "Makes a logpoint: the arguments of a console.log call, like `'x is', x`, which runs there without a pause."},
     "expression": {"type": "string", "description": "Expression for watch and unwatch."},
     "id": {"type": "string", "description": "Breakpoint id for clear."},
-    "frame": {"type": "integer", "description": "Call frame whose variables `state` lists. Default 0."},
+    "frame": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Call frame whose variables `state` lists. Default 0."},
     "state": {"type": "string", "enum": ["none", "uncaught", "all"]}
   }, "required": ["action"]}}
 ]"#;
@@ -1133,38 +1123,6 @@ const TOOLS: &str = r#"[
 fn tools() -> &'static Value {
   static PARSED: OnceLock<Value> = OnceLock::new();
   PARSED.get_or_init(|| serde_json::from_str(TOOLS).unwrap())
-}
-
-fn help() -> String {
-  let mut text = String::from(
-    "omapp devtools. POST <URL>/<tool> with JSON arguments, where <URL> is the one that the app printed. The answer is text, JSON or PNG.\nMCP clients use POST <URL>/mcp.\n",
-  );
-  for tool in tools().as_array().unwrap() {
-    text += &format!(
-      "\n{}: {}\n",
-      tool["name"].as_str().unwrap(),
-      tool["description"].as_str().unwrap()
-    );
-    for (name, schema) in tool["inputSchema"]["properties"].as_object().unwrap() {
-      let kind = schema["enum"].as_array().map(|values| {
-        values
-          .iter()
-          .map(|value| value.as_str().unwrap())
-          .collect::<Vec<_>>()
-          .join("|")
-      });
-      let kind =
-        kind.unwrap_or_else(|| schema["type"].as_str().unwrap_or("boolean|string[]").into());
-      text += &format!(
-        "  {name} ({kind}){}\n",
-        schema["description"]
-          .as_str()
-          .map(|text| format!(": {text}"))
-          .unwrap_or_default()
-      );
-    }
-  }
-  text
 }
 
 fn next(wait: bool) -> Option<Call> {
@@ -1212,12 +1170,22 @@ pub extern "C" fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool {
     )
   });
   for ctx in due.into_iter().flatten() {
-    let _ = request(ctx, "ScriptProfiler.stopTracking", json!({}));
-    let _ = request(
-      ctx,
-      "ScriptProfiler.startTracking",
-      json!({"includeSamples": true}),
-    );
+    let refresh = request(ctx, "ScriptProfiler.stopTracking", json!({})).and_then(|_| {
+      request(
+        ctx,
+        "ScriptProfiler.startTracking",
+        json!({"includeSamples": true}),
+      )
+    });
+    if let Err(error) = refresh {
+      STATE.with_borrow_mut(|state| {
+        if let Some(profile) = state.profile.as_mut() {
+          profile
+            .error
+            .get_or_insert_with(|| format!("JavaScript sampling interrupted: {error:#}"));
+        }
+      });
+    }
   }
   let mut ran = false;
   while let Some(call) = if app.is_null() {
@@ -1232,41 +1200,17 @@ pub extern "C" fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool {
 }
 
 /// # Safety
-/// `logs` is a JSON array of `len` bytes.
+/// `line` is a UTF-8 message of `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn omapp_devtools_mcp_logs(logs: *const u8, len: usize) {
-  let Ok(logs) =
-    serde_json::from_slice::<Vec<Value>>(unsafe { std::slice::from_raw_parts(logs, len) })
-  else {
-    return;
-  };
+pub unsafe extern "C" fn omapp_devtools_mcp_log(line: *const u8, len: usize) {
+  let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(line, len) });
   let mut state = lock(&LOGS);
-  for log in logs {
-    let text = if log["type"] == "error" {
-      format!("[error] {}", log["message"].as_str().unwrap_or(""))
-    } else {
-      let context = match &log["params"]["context"] {
-        Value::String(role) => role.clone(),
-        Value::Object(role) => role
-          .iter()
-          .map(|(role, id)| format!("{role} {id}"))
-          .collect::<Vec<_>>()
-          .join(", "),
-        _ => String::new(),
-      };
-      let level = log["params"]["type"].as_str().unwrap_or("log");
-      format!(
-        "[{level}] {context}: {}",
-        log["params"]["text"].as_str().unwrap_or("")
-      )
-    };
-    if state.0.len() == 1000 {
-      state.0.pop_front();
-    }
-    state.1 += 1;
-    let number = state.1;
-    state.0.push_back(format!("{number} {text}"));
+  if state.0.len() == 1000 {
+    state.0.pop_front();
   }
+  state.1 += 1;
+  let number = state.1;
+  state.0.push_back(format!("{number} {text}"));
 }
 
 // About 9 minutes at 120 frames per second, for a profile that nobody stops.
@@ -1634,27 +1578,32 @@ fn attach(ctx: usize) -> Result<()> {
     return Ok(());
   }
   STATE.with_borrow_mut(|state| state.sessions.insert(ctx, Session::default()));
-  request(ctx, "Debugger.enable", json!({}))?;
-  request(
-    ctx,
-    "Debugger.setBreakpointsActive",
-    json!({"active": true}),
-  )?;
+  if let Err(error) = request(ctx, "Debugger.enable", json!({})).and_then(|_| {
+    request(
+      ctx,
+      "Debugger.setBreakpointsActive",
+      json!({"active": true}),
+    )
+  }) {
+    let _ = request(ctx, "Debugger.disable", json!({}));
+    STATE.with_borrow_mut(|state| state.sessions.remove(&ctx));
+    return Err(error);
+  }
   Ok(())
 }
 
 fn debug(ctx: usize) -> Result<()> {
   attach(ctx)?;
-  STATE.with_borrow_mut(|state| {
-    if let Some(session) = state.sessions.get_mut(&ctx) {
-      session.debugging = true;
-    }
-  });
   request(
     ctx,
     "Debugger.setPauseOnDebuggerStatements",
     json!({"enabled": true}),
   )?;
+  STATE.with_borrow_mut(|state| {
+    if let Some(session) = state.sessions.get_mut(&ctx) {
+      session.debugging = true;
+    }
+  });
   Ok(())
 }
 
@@ -1705,12 +1654,18 @@ fn evaluate(args: &Value, reply: &Reply) -> Result<Option<Value>> {
     .as_str()
     .context("Expected an expression")?;
   let ctx = target(args)?;
-  let frame = STATE.with_borrow(|state| {
-    let (_, data) = state.paused.as_ref().filter(|(paused, _)| *paused == ctx)?;
-    data["callFrames"][args["frame"].as_u64().unwrap_or(0) as usize]["callFrameId"]
+  let frame = STATE.with_borrow(|state| -> Result<_> {
+    let Some((paused, data)) = &state.paused else {
+      ensure!(args.get("frame").is_none(), "The app is not paused");
+      return Ok(None);
+    };
+    ensure!(*paused == ctx, "A different context is paused");
+    let index = args["frame"].as_u64().unwrap_or(0) as usize;
+    let id = data["callFrames"][index]["callFrameId"]
       .as_str()
-      .map(str::to_owned)
-  });
+      .context("No such call frame")?;
+    Ok(Some(id.to_owned()))
+  })?;
   let response = match frame {
     Some(frame) => request(
       ctx,
@@ -2129,18 +2084,19 @@ mod tests {
     assert!(omapp_devtools_mcp_start(0, &FAKE).is_null());
 
     // The numbers of a later start come after the ones of the first start, and nothing writes the file again.
-    let logs = br#"[{"method":"Runtime.consoleAPICalled","params":{"type":"log","text":"after","context":"main"}}]"#;
-    unsafe { omapp_devtools_mcp_logs(logs.as_ptr(), logs.len()) };
+    let logs = b"[log] main: after";
+    unsafe { omapp_devtools_mcp_log(logs.as_ptr(), logs.len()) };
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
-    let body = r#"{"since":1000000}"#;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"console","arguments":{"since":1000000}}}"#;
     let (_, answer) = ask(
       port,
       &format!(
-        "POST /secret/console HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /secret/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
       ),
     );
-    let line = answer.lines().last().unwrap();
+    let response: Value = serde_json::from_str(answer.lines().last().unwrap()).unwrap();
+    let line = response["result"]["content"][0]["text"].as_str().unwrap();
     let number: u64 = line.split(' ').next().unwrap().parse().unwrap();
     assert!(
       (1_000_001..2_000_000).contains(&number) && line.ends_with("[log] main: after"),
@@ -2168,14 +2124,14 @@ mod tests {
     std::thread::sleep(Duration::from_millis(200));
     let mut tools = Vec::new();
     for _ in 0..16 {
-      let (stream, answer) = ask(port, "GET /secret/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-      assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+      let (stream, answer) = ask(port, "GET /secret/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+      assert!(answer.starts_with("HTTP/1.1 405"), "{answer}");
       tools.push(stream);
     }
     let mut pushed = String::new();
     strangers[0].read_to_string(&mut pushed).unwrap();
     assert!(pushed.starts_with("HTTP/1.1 503"), "{pushed}");
-    let (_, answer) = ask(port, "GET /secret/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    let (_, answer) = ask(port, "GET /secret/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     // A head that comes one byte at a time must still end 3 seconds after the accept.
     let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();

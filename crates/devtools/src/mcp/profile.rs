@@ -1,59 +1,161 @@
 use super::*;
 
-fn cpu_time() -> f64 {
-  let usage = desktop_now(std::ptr::null_mut(), "cpu", &Value::Null).unwrap_or_default();
-  (usage["user"].as_f64().unwrap_or(0.) + usage["system"].as_f64().unwrap_or(0.)) / 1000.
+struct Running {
+  started: Instant,
+  cpu: f64,
+  threads: Vec<Option<u64>>,
+  timed: bool,
+}
+
+static PROFILE: Mutex<Option<Running>> = Mutex::new(None);
+
+fn cpu_time() -> Result<f64> {
+  let usage = desktop_now(std::ptr::null_mut(), "cpu", &Value::Null)?;
+  Ok(
+    (usage["user"].as_f64().context("Missing user CPU time")?
+      + usage["system"]
+        .as_f64()
+        .context("Missing system CPU time")?)
+      / 1000.,
+  )
+}
+
+fn label(key: Option<u64>) -> String {
+  match key {
+    None => "Main".into(),
+    Some(0) => "Pages".into(),
+    Some(window) => format!("Window {window}"),
+  }
+}
+
+fn collect(threads: &[Option<u64>], args: Value) -> Vec<(Option<u64>, Result<Answer>)> {
+  let calls: Vec<_> = threads
+    .iter()
+    .map(|&key| (key, post("profile", args.clone(), key)))
+    .collect();
+  let start = Instant::now();
+  calls
+    .into_iter()
+    .map(|(key, call)| {
+      let timeout = Duration::from_secs(30).saturating_sub(start.elapsed());
+      (key, call.and_then(|call| wait(call, timeout)))
+    })
+    .collect()
 }
 
 pub(super) fn profile(args: &Value) -> Result<Answer> {
-  if args["action"].is_null()
-    && let Some(duration) = args["duration"].as_u64()
-  {
-    profile(&json!({"action": "start"}))?;
-    std::thread::sleep(Duration::from_millis(duration.min(60_000)));
-    return profile(&json!({"action": "stop", "cpuprofile": args["cpuprofile"]}));
+  let duration = args
+    .get("duration")
+    .map(|value| {
+      value
+        .as_u64()
+        .filter(|ms| (1..=60_000).contains(ms))
+        .context("Expected a duration of 1 to 60000 ms")
+    })
+    .transpose()?;
+  let action = match (args.get("action"), duration) {
+    (Some(value), None) => value.as_str().context("Expected a profile action")?,
+    (None, Some(_)) => "start",
+    _ => bail!("Pass action start, stop or status, or a duration"),
+  };
+  for field in ["records", "cpuprofile"] {
+    if let Some(value) = args.get(field) {
+      ensure!(
+        duration.is_some() || action == "stop",
+        "Pass {field} with stop or duration"
+      );
+      ensure!(
+        value.as_str().is_some_and(|path| !path.is_empty()),
+        "Expected a path for {field}"
+      );
+    }
   }
-  let action = args["action"].as_str();
-  ensure!(
-    matches!(action, Some("start" | "stop")),
-    "Pass action start or stop, or a duration"
-  );
   let mut running = lock(&PROFILE);
-  if action == Some("start") {
-    ensure!(running.is_none(), "A profile is already running");
-    let mut keys: Vec<_> = lock(&PAGES).keys().map(|key| Some(*key)).collect();
-    if !ONE_THREAD.load(Ordering::Acquire) {
-      keys.insert(0, None);
+  match action {
+    "status" => {
+      let status = match running.as_ref() {
+        Some(run) => {
+          json!({"running": true, "elapsed": run.started.elapsed().as_millis(), "timed": run.timed})
+        }
+        None => json!({"running": false}),
+      };
+      return Ok(status.into());
     }
-    let (cpu, mut threads) = (cpu_time(), Vec::new());
-    desktop_now(std::ptr::null_mut(), "perf", &json!({"on": true}))?;
-    for key in keys {
-      if dispatch("profile", json!({"action": "start"}), key).is_ok() {
-        threads.push(key);
+    "start" => {
+      ensure!(running.is_none(), "A profile is already running");
+      let mut threads: Vec<_> = lock(&PAGES).keys().map(|key| Some(*key)).collect();
+      if !ONE_THREAD.load(Ordering::Acquire) {
+        threads.insert(0, None);
       }
+      let start = collect(&threads, json!({"action": "start"}))
+        .into_iter()
+        .try_for_each(|(key, result)| {
+          result
+            .map(drop)
+            .with_context(|| format!("Cannot start profiling {}", label(key)))
+        })
+        .and_then(|()| desktop_now(std::ptr::null_mut(), "perf", &json!({"on": true})))
+        .and_then(|_| cpu_time());
+      let cpu = match start {
+        Ok(cpu) => cpu,
+        Err(error) => {
+          let _ = desktop_now(std::ptr::null_mut(), "perf", &json!({"on": false}));
+          collect(&threads, json!({"action": "stop"}));
+          return Err(error);
+        }
+      };
+      *running = Some(Running {
+        started: Instant::now(),
+        cpu,
+        threads,
+        timed: duration.is_some(),
+      });
+      let Some(ms) = duration else {
+        return Ok(
+          Value::from("Profiling. Call profile with action stop to get the report.").into(),
+        );
+      };
+      drop(running);
+      std::thread::sleep(Duration::from_millis(ms));
+      running = lock(&PROFILE);
     }
-    *running = Some((Instant::now(), cpu, threads));
-    return Ok(Value::from("Profiling. Call profile with action stop to get the report.").into());
+    "stop" => ensure!(
+      !running.as_ref().is_some_and(|run| run.timed),
+      "A timed profile is already running"
+    ),
+    _ => bail!("Unknown profile action: {action}"),
   }
-  let (started, cpu, threads) = running.take().context("No profile is running")?;
-  drop(running);
-  let _ = desktop_now(std::ptr::null_mut(), "perf", &json!({"on": false}));
+  let Running {
+    started,
+    cpu,
+    threads,
+    ..
+  } = running.take().context("No profile is running")?;
   let elapsed = started.elapsed().as_secs_f64() * 1000.;
+  let end_cpu = cpu_time();
+  let disabled = desktop_now(std::ptr::null_mut(), "perf", &json!({"on": false}));
   let folder = args["cpuprofile"].as_str().map(std::path::Path::new);
+  let reports = collect(
+    &threads,
+    json!({"action": "stop", "cpuprofile": folder.is_some()}),
+  );
+  drop(running);
+  disabled?;
+  let cpu = end_cpu? - cpu;
   let (mut records, mut names, mut maps) = (Vec::new(), Vec::new(), Vec::new());
   let (mut functions, mut samples) = (HashMap::new(), 0);
   let mut text = String::new();
-  for key in threads {
-    let stop = json!({"action": "stop", "cpuprofile": folder.is_some()});
-    let report = match dispatch("profile", stop, key) {
+  for (key, report) in reports {
+    let report = match report {
       Ok(report) => report.value,
       Err(error) => {
-        if let Some(key) = key.filter(|key| *key != 0) {
-          text += &format!("Window {key}: {error:#}\n");
-        }
+        text += &format!("{}: {error:#}\n", label(key));
         continue;
       }
     };
+    if let Some(error) = report["error"].as_str() {
+      text += &format!("{}: {error}\n", label(key));
+    }
     samples += report["samples"].as_u64().unwrap_or(0);
     for (label, tree) in report["cpuprofiles"].as_object().into_iter().flatten() {
       let Some(folder) = folder else { break };
@@ -97,7 +199,6 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
       entry.1 += function[2].as_u64().unwrap_or(0);
     }
   }
-  let cpu = cpu_time() - cpu;
   text.insert_str(
     0,
     &format!(
@@ -124,10 +225,10 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
     let total = |at: usize| ms(group[at].2.first().copied().unwrap_or(0));
     let average = group
       .iter()
-      .map(|(_, _, values)| ms(values[0]))
+      .map(|(_, _, values)| ms(values.first().copied().unwrap_or(0)))
       .sum::<f64>()
       / count as f64;
-    let (p95, max) = (total((count * 95 / 100).min(count - 1)), total(count - 1));
+    let (p95, max) = (total((count * 95).div_ceil(100) - 1), total(count - 1));
     text += &match reflow {
       false => format!(
         "Window {window}: {count} frames ({:.1} fps). Frame CPU time from the frame start to the GPU submit: avg {average:.2} ms, p95 {p95:.2} ms, max {max:.2} ms.\n",
@@ -164,7 +265,7 @@ pub(super) fn profile(args: &Value) -> Result<Answer> {
     text += &line;
   }
   if samples == 0 {
-    text += "No JavaScript ran.";
+    text += "No JavaScript samples.";
     return Ok(Value::from(text).into());
   }
   let mut functions: Vec<_> = functions.into_iter().collect();
@@ -417,6 +518,21 @@ pub(super) fn sample(args: &Value) -> Result<String> {
   }
 }
 
+fn detach(attached: Vec<usize>) {
+  // Only the debugger tool keeps the debugger on.
+  for ctx in attached {
+    if STATE.with_borrow(|state| {
+      state
+        .sessions
+        .get(&ctx)
+        .is_some_and(|session| !session.debugging)
+    }) {
+      let _ = request(ctx, "Debugger.disable", json!({}));
+      STATE.with_borrow_mut(|state| state.sessions.remove(&ctx));
+    }
+  }
+}
+
 pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
   if args["action"] == "start" {
     if STATE.with_borrow(|state| state.profile.is_some()) {
@@ -442,14 +558,23 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       .filter(|ctx| STATE.with_borrow(|state| !state.sessions.contains_key(ctx)))
       .collect();
     for (ctx, _) in &contexts {
-      attach(*ctx)?;
+      if let Err(error) = attach(*ctx) {
+        detach(attached);
+        return Err(error);
+      }
     }
-    for (ctx, _) in &tracked {
-      request(
+    for (index, (ctx, _)) in tracked.iter().enumerate() {
+      if let Err(error) = request(
         *ctx,
         "ScriptProfiler.startTracking",
         json!({"includeSamples": true}),
-      )?;
+      ) {
+        for (ctx, _) in &tracked[..index] {
+          let _ = request(*ctx, "ScriptProfiler.stopTracking", json!({}));
+        }
+        detach(attached);
+        return Err(error);
+      }
     }
     STATE.with_borrow_mut(|state| {
       state.samples.clear();
@@ -457,6 +582,7 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
         tracked,
         attached,
         taken: Instant::now(),
+        error: None,
       });
     });
     FRAMES.set(Some(Vec::new()));
@@ -474,8 +600,11 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
     true => Value::Null,
     false => desktop_now(app, "maps", &Value::Null).unwrap_or_default(),
   };
+  let mut error = profile.error;
   for (ctx, _) in &profile.tracked {
-    let _ = request(*ctx, "ScriptProfiler.stopTracking", json!({}));
+    if let Err(err) = request(*ctx, "ScriptProfiler.stopTracking", json!({})) {
+      error.get_or_insert_with(|| format!("Cannot stop JavaScript sampling: {err:#}"));
+    }
   }
   let traces = STATE.with_borrow_mut(|state| std::mem::take(&mut state.samples));
   let samples_full = (traces.iter())
@@ -562,19 +691,9 @@ pub(super) fn profile_thread(args: &Value, app: *mut c_void) -> Result<Value> {
       }
     }
   });
-  // Only the debugger tool keeps the debugger on.
-  for ctx in profile.attached {
-    if STATE.with_borrow(|state| {
-      state
-        .sessions
-        .get(&ctx)
-        .is_some_and(|session| !session.debugging)
-    }) {
-      let _ = request(ctx, "Debugger.disable", json!({}));
-      STATE.with_borrow_mut(|state| state.sessions.remove(&ctx));
-    }
-  }
+  detach(profile.attached);
   Ok(json!({
+      "error": error,
       "names": NAMES.take(),
       "records": records,
       "maps": maps,

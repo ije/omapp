@@ -1,7 +1,7 @@
 //! The Rust main of an omapp app.
 //!
 //! [`run`] starts the app and calls your setup function on the main thread. In it, register `invoke()` handlers,
-//! set the application menu and open windows. Pages and preload scripts come from the bundle that `omapp run` or
+//! set the application menu and open windows. Pages and preload scripts come from the bundle that `omapp dev`, `omapp run` or
 //! `omapp build` makes. See `docs/RUST_APPS.md`.
 
 use super::{Desktop, main::Main};
@@ -1184,7 +1184,7 @@ pub(crate) fn closed(main: &Main, id: u64) {
 
 /// Starts the app, calls `setup` on the main thread, and runs until the app quits.
 ///
-/// Start the app with `omapp run` or `omapp build`, which bundle its pages.
+/// Start the app with `omapp run`, `omapp dev` or `omapp build`, which bundle its pages.
 pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
   let exe = std::env::current_exe()?.canonicalize()?;
   let dir = exe.parent().context("Missing executable directory")?;
@@ -1193,26 +1193,26 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
   } else {
     dir.to_owned()
   };
-  let dev = std::env::var("OMAPP_RUST_DEV")
+  let descriptor = std::env::var("OMAPP_RUST_BUNDLE_FD")
     .ok()
     .filter(|_| !resources.join("app.bundle").is_file());
-  let (bundle, input) = if let Some(fd) = &dev {
+  let (bundle, input) = if let Some(fd) = &descriptor {
     if let Some(path) = std::env::var_os("OMAPP_RUST_LIBRARIES") {
       crate::native::library::set_dev_path(path.into());
     }
-    let (bundle, input) = crate::bundle::from_descriptor(fd.parse()?)
-      .context("Cannot read renderer bundle from omapp run")?;
-    (bundle, Some(input))
+    crate::bundle::from_descriptor(fd.parse()?)
+      .context("Cannot read renderer bundle from the CLI")?
   } else {
-    let bundle =
-      crate::bundle::read(&resources).context("Start this app with omapp run or omapp build")?;
+    let bundle = crate::bundle::read(&resources)
+      .context("Start this app with omapp run, omapp dev or omapp build")?;
     (bundle, None)
   };
+  let dev = input.is_some();
   let desktop = Desktop::rust(bundle, setup)?;
   if let Some(input) = input {
     desktop.reload_from(input);
   }
-  let mcp = if dev.is_some() {
+  let mcp = if dev {
     std::env::var("OMAPP_RUST_MCP_PORT")
       .ok()
       .map(|port| port.parse())
@@ -1220,10 +1220,8 @@ pub fn run(setup: impl FnOnce(&App) -> Result<()>) -> Result<()> {
   } else {
     None
   };
-  let code = desktop.run(
-    dev.is_some() && std::env::var_os("OMAPP_RUST_DEVTOOLS").is_some(),
-    mcp,
-  )?;
+  let perf_hub = dev && std::env::var_os("OMAPP_RUST_PERF_HUB").is_some();
+  let code = desktop.run(perf_hub, mcp)?;
   if code != 0 {
     super::exit(code)
   }

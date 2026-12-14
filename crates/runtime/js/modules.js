@@ -74,7 +74,7 @@ const loadAsync = (ids, visiting, seen = new Set()) => ids.flatMap(id => {
   return definition.async ? [load(id, visiting)] : loadAsync([...definition.deps, ...definition.defers ?? []], visiting, seen);
 });
 const $omappImport = (id, defer) => Promise.resolve().then(() => defer ? Promise.all(loadAsync([id])) : load(id)).then(() => defer ? $omappImport.defer(id) : namespaceOf(modules.get(id)));
-// Development CSS modules add their sheet with this. `omapp run` can swap its text.
+// Development CSS modules add their sheet with this. `omapp dev` can swap its text.
 $omappImport.style = internal.__omappStyle;
 $omappImport.defer = id => deferred.get(id) ?? deferred.set(id, new Proxy(Object.create(null), {
   get: (_, key) => exported(key) ? evaluated(id)[key] : key === Symbol.toStringTag ? 'Deferred Module' : undefined,

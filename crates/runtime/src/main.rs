@@ -18,7 +18,7 @@ fn main() {
   renderer::trace("start");
   let result = (|| -> anyhow::Result<i32> {
     let mut check = false;
-    let mut devtools = false;
+    let mut perf_hub = false;
     let mut mcp = None;
     let mut directory = None;
     let mut bundle_fd = None;
@@ -58,8 +58,8 @@ fn main() {
         break;
       } else if arg == "--check" {
         check = true;
-      } else if arg == "--devtools" {
-        devtools = true;
+      } else if arg == "--perf-hub" {
+        perf_hub = true;
       } else if let Some(port) = arg.strip_prefix("--devtools-mcp=") {
         mcp = Some(port.parse().context("Invalid devtools MCP port")?);
       } else if let Some(fd) = arg.strip_prefix("--bundle-fd=") {
@@ -67,7 +67,7 @@ fn main() {
       } else {
         anyhow::ensure!(
           directory.is_none() && !arg.starts_with('-'),
-          "Usage: omapp-runtime [directory | --bundle-fd=<descriptor>] [--check] [--devtools] [--devtools-mcp=<port>] [-- <arguments>]"
+          "Usage: omapp-runtime [directory | --bundle-fd=<descriptor>] [--check] [--perf-hub] [--devtools-mcp=<port>] [-- <arguments>]"
         );
         directory = Some(std::path::PathBuf::from(&os));
       }
@@ -80,7 +80,7 @@ fn main() {
       let (bundle, input) =
         omapp_runtime::bundle::from_descriptor(fd).context("Cannot read the app bundle")?;
       anyhow::ensure!(bundle.files.contains_key("app.js"), "Missing app.js");
-      (bundle, Some(input))
+      (bundle, input)
     } else {
       let directory = directory.unwrap_or(home);
       (omapp_runtime::bundle::read(&directory)?, None)
@@ -92,7 +92,7 @@ fn main() {
     if check {
       app.check()
     } else {
-      app.run(devtools, mcp)
+      app.run(perf_hub, mcp)
     }
   })();
   match result {

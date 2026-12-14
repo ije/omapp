@@ -1095,7 +1095,7 @@ fn dialogs_of_main_and_pages_show_a_message_box() {
 fn dialogs_without_a_message_box_warn_once_and_return_the_dismissed_value() {
   let dir = tempfile::tempdir().unwrap();
   std::fs::write(dir.path().join("index.html"), "<p>x</p>").unwrap();
-  let code = "globalThis.logged=[];globalThis.__omappLogged=args=>{logged.push(String(args[0]))};__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('index.html'));";
+  let code = "globalThis.logged=[];globalThis.console={...console,warn:text=>logged.push(text)};__omapp.app.whenReady().then(() => new __omapp.BrowserWindow().loadFile('index.html'));";
   let desktop = app(code, &[], dir.path().to_path_buf());
   crate::host::context::NATIVE.set(Some(|_, _| anyhow::bail!("no message box")));
   let script = "JSON.stringify([alert('hi'),confirm('yes'),prompt('name','x')])";

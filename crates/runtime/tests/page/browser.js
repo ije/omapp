@@ -15,7 +15,7 @@ globalThis.browserTestsDone = false;
   assert(view instanceof api.View && contents !== view, 'View and WebContents are separate');
   assert(!['attachTo', 'loadURL', 'loadHTML', 'executeJavaScript', 'destroy', 'session'].some(key => key in view), 'Page APIs belong on WebContents');
   assert(Object.getOwnPropertyDescriptor(view, 'webContents').writable === false, 'WebContents is read only');
-  assert(JSON.stringify(calls[0]) === JSON.stringify(['browser.create', { partition: 'persist:test', javascript: false, inspectable: false, navigation: true }]), 'Map webPreferences to the native browser');
+  assert(JSON.stringify(calls[0]) === JSON.stringify(['browser.create', { partition: 'persist:test', javascript: false, navigation: true }]), 'Map webPreferences to the native browser');
   for (const webPreferences of [{ preload: '/x.js' }, { nodeIntegration: true }, { contextIsolation: false }, { sandbox: false }, { unknown: 1 }, { partition: 1 }]) {
     let error;
     try { new api.WebContentsView({ webPreferences }); } catch (caught) { error = caught; }
@@ -132,7 +132,8 @@ globalThis.browserTestsDone = false;
   assert(thrown.name === 'TypeError' && thrown.message === 'inner', 'executeJavaScript rejects with the page error');
   calls.length = 0;
   contents.openDevTools();
-  assert(calls.length === 0, 'Respect webPreferences.devTools');
+  other.webContents.toggleDevTools();
+  assert(calls.length === 0 && !other.webContents.isDevToolsOpened(), 'DevTools methods do nothing');
   const adopted = new api.WebContentsView({ webContents: contents });
   assert(adopted.webContents === contents && !calls.some(args => args[0] === 'browser.create'), 'Adopt existing WebContents');
   calls.length = 0;

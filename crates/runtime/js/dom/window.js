@@ -1071,7 +1071,7 @@ Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
       : null;
   }
 });
-// `omapp run` swaps the text of changed sheets: page `<style>` and `<link>` elements that the parser made, by node,
+// `omapp dev` swaps the text of changed sheets: page `<style>` and `<link>` elements that the parser made, by node,
 // and CSS modules by file. The hook returns false when a sheet is gone, and the page reloads.
 if (internal.__omappDev) {
   const parsed = new Map(),

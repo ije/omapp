@@ -6,14 +6,13 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
-        const check = async (step, name, body, test) => { const [status, text] = await tool(name, body); if (status !== 200 || !test(text)) fail(step + ': ' + status + ' ' + text); return text; };
+        const check = async (step, name, body, test) => { const text = await MCP(name, body); if (!test(text)) fail(step + ': ' + text); return text; };
         await check('wait for a later element', 'wait', { window: win.id, selector: '#late' }, text => text === 'Done');
-        const [status, text] = await tool('wait', { window: win.id, selector: '#never', timeout: 200 });
-        if (status !== 400 || !text.includes('still false')) fail('wait timeout: ' + status + ' ' + text);
+        const text = await MCP('wait', { window: win.id, selector: '#never', timeout: 200 }, true);
+        if (!text.includes('still false')) fail('wait timeout: ' + text);
         await check('wait for an async condition', 'wait', { window: win.id, expression: 'new Promise(ok => setTimeout(() => ok(1), 30)) // soon' }, text => text === 'Done');
-        const [hidden, once] = await tool('wait', { window: win.id, expression: 'false', once: true, timeout: 100 });
-        if (hidden !== 400 || !once.includes('still false')) fail('wait has no hidden argument: ' + hidden + ' ' + once);
+        const once = await MCP('wait', { window: win.id, expression: 'false', once: true, timeout: 100 }, true);
+        if (!once.includes('still false')) fail('wait has no hidden argument: ' + once);
         const dom = JSON.parse(await check('rules', 'dom', { window: win.id, selector: '#box', rules: true }, () => true));
         const rules = dom.rules.map(rule => rule.selector + (rule.at ? ' ' + rule.at : '') + (rule.checked === false ? ' unchecked' : '')).join('|');
         if (rules !== '#box|.a @media (min-width: 1px)|.a|#box @supports (display: grid)|#box @container (min-width: 99999px) unchecked|#box|style attribute') fail('rules: ' + rules);
@@ -26,8 +25,8 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         await check('wait in a shadow root', 'wait', { window: win.id, selector: '#host >>> b' }, text => text === 'Done');
         await check('wait for a frame', 'wait', { window: win.id, until: 'frame' }, text => text === 'Done');
         await run("globalThis.spin = setInterval(() => document.body.style.background = `rgb(${Date.now() % 256}, 0, 0)`, 10)");
-        const [busy, busyText] = await tool('wait', { window: win.id, until: 'idle', timeout: 500 });
-        if (busy !== 400 || !busyText.includes('still false')) fail('idle while it animates: ' + busy + ' ' + busyText);
+        const busyText = await MCP('wait', { window: win.id, until: 'idle', timeout: 500 }, true);
+        if (!busyText.includes('still false')) fail('idle while it animates: ' + busyText);
         await run("clearInterval(spin); document.body.style.background = ''");
         await check('wait for idle', 'wait', { window: win.id, until: 'idle' }, text => text === 'Done');
         // CI runners turn on reduced motion in the system.
@@ -49,8 +48,8 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         await check('reload', 'navigate', { window: win.id }, text => text.endsWith('page.html'));
         await check('reload again', 'navigate', { window: win.id }, text => text.endsWith('page.html'));
         await check('reload leaves no listeners', 'evaluate', { expression: listeners }, text => text === before);
-        const [missing, error] = await tool('navigate', { window: 999 });
-        if (missing !== 400 || error !== 'Uncaught No window 999') fail('navigate error: ' + error);
+        const error = await MCP('navigate', { window: 999 }, true);
+        if (error !== 'Uncaught No window 999') fail('navigate error: ' + error);
         await check('reloaded', 'evaluate', { window: win.id, expression: 'document.body.dataset.old ?? "fresh"' }, text => text === 'fresh');
         await check('navigate', 'navigate', { window: win.id, url: 'omapp:///other.html' }, text => text.endsWith('other.html'));
         await check('navigated', 'evaluate', { window: win.id, expression: 'document.title' }, text => text === 'other');
@@ -74,7 +73,7 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const tool = (name, body) => MCP(name, { window: win.id, ...body });
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         let text = await tool('debugger', { action: 'break', url: 'omapp:page', line: 4, log: "'doubled', doubled" });
         if (!text.startsWith('Breakpoint')) fail('logpoint: ' + text);
@@ -88,15 +87,24 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
         const result = run('work(3)');
         for (let n = 0; n < 40 && !(text = await tool('debugger', { action: 'state' })).startsWith('Paused'); n++) await wait(50);
         if (!text.includes('\nWatch:\n  doubled * 10 = 60')) fail('state: ' + text);
+        if (await MCP('evaluate', { frame: 0, expression: 'doubled' }) !== '6') fail('paused frame');
+        for (const frame of [-1, 'bad', 999]) {
+          await MCP('evaluate', { frame, expression: 'globalThis.wrongFrame = 1' }, true);
+          await MCP('debugger', { action: 'state', frame }, true);
+        }
+        const step = await MCP('debugger', { action: 'step_over' });
+        if (!step.startsWith('Paused') || await MCP('evaluate', { frame: 0, expression: 'answer' }) !== '7') fail('step: ' + step);
         await tool('debugger', { action: 'unwatch' });
         if ((await tool('debugger', { action: 'state' })).includes('Watch:')) fail('unwatch');
         await tool('debugger', { action: 'clear' });
         await tool('debugger', { action: 'resume' });
+        await MCP('evaluate', { window: win.id, frame: 0, expression: 'globalThis.wrongFrame = 1' }, true);
+        if (await run('!!globalThis.wrongFrame')) fail('ran in the wrong frame');
         if (await result !== 7) fail('result: ' + await result);
         "#,
     &[(
       "page.html",
-      "<body><script>\nglobalThis.work = n => {\n  const doubled = n * 2;\n  return doubled + 1;\n};\n</script></body>",
+      "<body><script>\nglobalThis.work = n => {\n  const doubled = n * 2;\n  const answer = doubled + 1;\n  return answer;\n};\n</script></body>",
     )],
   );
 }
@@ -106,15 +114,9 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
 fn devtools_paint_tracks_visible_content_until_input_and_resets_on_navigation() {
   run_hidden(
     r#"
-        const call = async (name, args = {}) => {
-          const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
-          const { result, error } = await (await fetch(MCP + '/mcp', { method: 'POST', body })).json();
-          if (error || result.isError) fail(JSON.stringify(error || result));
-          return result.content[0].text;
-        };
-        const paint = async () => JSON.parse(await call('paint', { window: win.id }));
+        const paint = async () => JSON.parse(await MCP('paint', { window: win.id }));
         await load('page.html');
-        const first = JSON.parse(await call('paint'));
+        const first = JSON.parse(await MCP('paint'));
         if (first.window !== win.id || !(first.startup >= first.fcp && first.fcp > 0) || first.fcp !== first.lcp ||
             first.type !== 'text' || !(first.size > 0) || first.final) fail('first ' + JSON.stringify(first));
         await draw();
@@ -128,7 +130,7 @@ fn devtools_paint_tracks_visible_content_until_input_and_resets_on_navigation() 
         await run("document.querySelector('img').remove()");
         await draw();
         if ((await paint()).lcp !== image.lcp) fail('lost the largest paint');
-        await call('input', { window: win.id, action: 'click', x: 30, y: 15 });
+        await MCP('input', { window: win.id, action: 'click', x: 30, y: 15 });
         await run("document.body.innerHTML = '<h1 style=\"font-size:72px\">Larger</h1>'");
         await draw();
         const last = await paint();
@@ -166,14 +168,13 @@ fn devtools_profile_reports_stages_and_counts_and_memory_reports_native_parts() 
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        await tool('profile', { action: 'start' });
+        await MCP('profile', { action: 'start' });
         await run('for (let n = 0; n < 20; n++) { document.body.innerHTML = "<p>" + "x ".repeat(n) + "</p><div><b>a</b></div>"; document.body.offsetHeight; } 1');
-        const report = await tool('profile', { action: 'stop' });
+        const report = await MCP('profile', { action: 'stop' });
         for (const part of ['layouts for scripts outside of frames', 'Stages, avg/max ms: Script', ' Restyle ', ' Layout ', 'Counts, sum/avg/max:', ' Restyled ', ' Creates ', 'Node maps of window ', 'nodes ']) {
           if (!report.includes(part)) fail('profile has no ' + part + ': ' + report);
         }
-        const memory = JSON.parse(await tool('memory', {}));
+        const memory = JSON.parse(await MCP('memory', {}));
         const window = memory.windows[win.id];
         if (!(window.slots >= window.attached) || !window.maps['layout nodes'] || !(window.native['box tree'].bytes > 0)) fail('memory: ' + JSON.stringify(memory));
         if (!(memory.nativeTotal['text cache'] >= 0) || !memory.main || !(memory.main.heapUsed > 0)) fail('memory total: ' + JSON.stringify(memory));
@@ -188,10 +189,9 @@ fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        const frame = async () => JSON.parse(await tool('windows', {})).find(item => item.id === win.id).state.overlay;
+        const frame = async () => JSON.parse(await MCP('windows', {})).find(item => item.id === win.id).state.overlay;
         if (await frame()) fail('a frame without overlays');
-        await tool('emulate', { window: win.id, overlay: true });
+        await MCP('emulate', { window: win.id, overlay: true });
         await draw();
         await run("document.getElementById('b').innerHTML = '<i>x</i>'; 1");
         await draw();
@@ -200,7 +200,7 @@ fn devtools_overlays_give_the_damage_and_the_built_boxes_of_the_last_frame() {
         const near = ([x, y, w, h]) => x < 80 && y < 120 && x + w > 20 && y + h > 40 && w < 80 && h < 100;
         if (!damage.length || !damage.every(near)) fail('damage: ' + JSON.stringify(damage));
         if (!built.some(([x, y]) => x === 10 && y === 20)) fail('built: ' + JSON.stringify(built));
-        await tool('emulate', { window: win.id, overlay: false });
+        await MCP('emulate', { window: win.id, overlay: false });
         if (await frame()) fail('a frame after the overlays');
         "#,
     &[(
@@ -216,7 +216,6 @@ fn devtools_compare_reads_chrome_over_its_protocol_and_explains_failures() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
         const require = __omapp.module.createRequire(), fs = require('fs'), dir = fs.mkdtempSync(require('os').tmpdir() + '/omapp-fake-chrome-');
         // A Chrome that answers the DevTools protocol over a WebSocket with fixed rects and a 1x1 PNG.
         const chrome = () => {
@@ -256,14 +255,14 @@ fn devtools_compare_reads_chrome_over_its_protocol_and_explains_failures() {
         const script = (name, body) => { const path = dir + '/' + name; fs.writeFileSync(path, '#!/usr/bin/env node\n(' + body + ')()\n'); fs.chmodSync(path, 0o755); return path; };
         const fake = script('chrome', chrome), mute = script('mute', () => setInterval(() => {}, 1000)), shot = dir + '/chrome.png';
 
-        const [status, text] = await tool('compare', { window: win.id, selector: '#a', chrome: fake, save: shot });
+        const text = await MCP('compare', { window: win.id, selector: '#a', chrome: fake, save: shot });
         const lines = ['FakeChrome/1: 1 of 2 boxes differ by more than 1 px. The screenshots have other sizes: omapp [200,80], Chrome [1,1].', '#a>b:0  Chrome [8,8,30,20]  omapp [8,8,20,20]', 'Wrote the Chrome screenshot to ' + shot, ''];
-        if (status !== 200 || text !== lines.join('\n')) fail('compare: ' + status + ' ' + JSON.stringify(text));
+        if (text !== lines.join('\n')) fail('compare: ' + JSON.stringify(text));
         if (fs.statSync(shot).size < 50) fail('the saved screenshot');
-        const missing = await tool('compare', { window: win.id, chrome: dir + '/none' });
-        if (missing[0] !== 400 || !missing[1].startsWith('No Chrome at ' + dir + '/none. Install it with: npx')) fail('no Chrome: ' + missing);
-        const silent = await tool('compare', { window: win.id, chrome: mute, timeout: 1000 });
-        if (silent[0] !== 400 || !silent[1].includes('The start of Chrome took more than 1 s')) fail('a Chrome that does not start: ' + silent);
+        const missing = await MCP('compare', { window: win.id, chrome: dir + '/none' }, true);
+        if (!missing.startsWith('No Chrome at ' + dir + '/none. Install it with: npx')) fail('no Chrome: ' + missing);
+        const silent = await MCP('compare', { window: win.id, chrome: mute, timeout: 1000 }, true);
+        if (!silent.includes('The start of Chrome took more than 1 s')) fail('a Chrome that does not start: ' + silent);
         fs.rmSync(dir, { recursive: true, force: true });
         "#,
     &[(
@@ -287,12 +286,11 @@ fn devtools_compare_finds_no_differences_from_chrome_on_a_simple_page() {
   let main = r#"
         allow(50000);
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
-        const [status, same] = await tool('compare', { window: win.id, selector: '#a', chrome: CHROME, timeout: 20000 });
-        if (status !== 200 || !same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + status + ' ' + same);
+        const same = await MCP('compare', { window: win.id, selector: '#a', chrome: CHROME, timeout: 20000 });
+        if (!same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + same);
         // Chrome gets the page as it shows now, after a script changed it.
         await run("document.querySelector('#a b').style.width = '50px'; 1");
-        const [, other] = await tool('compare', { window: win.id, chrome: CHROME, timeout: 20000 });
+        const other = await MCP('compare', { window: win.id, chrome: CHROME, timeout: 20000 });
         if (!other.includes(': 0 of 3 boxes differ')) fail('compare after a change: ' + other);
         "#
   .replace("CHROME", &serde_json::json!(chrome.to_string_lossy()).to_string());
@@ -311,14 +309,13 @@ fn devtools_profile_lets_the_gc_free_removed_nodes_that_sampled_functions_held()
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        await tool('profile', { action: 'start' });
+        await MCP('profile', { action: 'start' });
         await run('(() => { const list = document.createElement("div"); list.innerHTML = "<p>x</p>".repeat(3000); document.body.append(list); globalThis.spin = () => { let n = 0; for (let i = 0; i < 1000; i++) n += list.childElementCount; return n }; for (const end = Date.now() + 200; Date.now() < end;) spin(); list.remove(); globalThis.spin = null; return 1 })()');
         for (const end = Date.now() + 1500; Date.now() < end;) await run('1');
-        await tool('memory', { gc: true });
+        await MCP('memory', { gc: true });
         await run('1');
-        const used = JSON.parse(await tool('memory', {})).windows[win.id];
-        await tool('profile', { action: 'stop' });
+        const used = JSON.parse(await MCP('memory', {})).windows[win.id];
+        await MCP('profile', { action: 'stop' });
         if (used.slots - used.free > 3000) fail('nodes kept: ' + JSON.stringify(used));
         "#,
     &[("page.html", "<body></body>")],
@@ -334,10 +331,9 @@ fn devtools_profile_writes_call_trees() {
     &format!(
       r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, {{ method: 'POST', body: JSON.stringify(body) }}).then(response => response.text());
-        await tool('profile', {{ action: 'start' }});
+        await MCP('profile', {{ action: 'start' }});
         await run('(function spin() {{ const end = Date.now() + 600; while (Date.now() < end); }})()');
-        const report = await tool('profile', {{ action: 'stop', cpuprofile: {folder:?} }});
+        const report = await MCP('profile', {{ action: 'stop', cpuprofile: {folder:?} }});
         if (!report.includes('Wrote the call tree of ')) fail('profile: ' + report);
         "#
     ),
@@ -401,13 +397,12 @@ fn devtools_network_lists_the_requests_of_pages() {
         await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
         const url = 'http://127.0.0.1:' + server.address().port + '/data';
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
         await run(`fetch('${url}', { method: 'POST', body: 'abc' }).then(r => r.text()).then(() => new Promise(done => { const x = new XMLHttpRequest(); x.open('GET', '${url}'); x.onload = () => done(1); x.send(); }))`);
-        const list = JSON.parse(await tool('network', { window: win.id, body: 5 }));
+        const list = JSON.parse(await MCP('network', { window: win.id, body: 5 }));
         const shown = list.map(item => [item.kind, item.method, item.status, item.type, item.sent, item.size, item.body, item.duration >= 0, item.window].join()).join('|');
         if (shown !== `fetch,POST,200,text/plain,3,10,hello,true,${win.id}|xhr,GET,200,text/plain,0,9,hello,true,${win.id}`) fail('network: ' + shown);
-        if (JSON.parse(await tool('network', { window: win.id, since: list[1].id, clear: true })).length) fail('since');
-        if (JSON.parse(await tool('network', { window: win.id })).length) fail('clear');
+        if (JSON.parse(await MCP('network', { window: win.id, since: list[1].id, clear: true })).length) fail('since');
+        if (JSON.parse(await MCP('network', { window: win.id })).length) fail('clear');
         server.close();
         "#,
     &[("page.html", "<body></body>")],
@@ -421,13 +416,12 @@ fn devtools_ipc_lists_the_messages_of_a_window() {
     r#"
         const got = new Promise(resolve => __omapp.ipcMain.once('hello', (event, text) => resolve(text)));
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
         await run("ping('abc'), 1");
         if (await got !== 'abc') fail('ipc message');
-        const list = JSON.parse(await tool('ipc', { window: win.id }));
+        const list = JSON.parse(await MCP('ipc', { window: win.id }));
         const shown = list.map(item => [item.from, item.to, item.kind, item.kind === 'event' ? item.channel : '', item.size > 0].join()).join('|');
         if (!shown.includes(`renderer:${win.id},preload:${win.id},call,,true|preload:${win.id},main,event,hello,true`)) fail('ipc: ' + shown);
-        if (JSON.parse(await tool('ipc', { window: win.id + 1 })).length) fail('other window');
+        if (JSON.parse(await MCP('ipc', { window: win.id + 1 })).length) fail('other window');
         "#,
     &[(
       "page.html",
@@ -442,15 +436,14 @@ fn devtools_storage_reads_and_writes_the_areas_of_a_page() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
         await run(`localStorage.clear(); localStorage.setItem('a', '1'); sessionStorage.setItem('s', 'x'); document.cookie = 'c=3';
           new Promise(done => { const open = indexedDB.open('devtools-test', 2); open.onupgradeneeded = () => { const store = open.result.createObjectStore('items'); store.put(1, 'one'); store.put(2, 'two'); }; open.onsuccess = () => { open.result.close(); done(1); }; })`);
-        const [status, text] = await tool('storage', { window: win.id, area: 'local', set: { b: 2 }, remove: ['a'] });
-        const value = status === 200 && JSON.parse(text);
+        const text = await MCP('storage', { window: win.id, area: 'local', set: { b: 2 }, remove: ['a'] });
+        const value = JSON.parse(text);
         const db = value && value.indexedDB.find(db => db.name === 'devtools-test');
-        if (!db || JSON.stringify(value.localStorage) !== '{"b":"2"}' || value.sessionStorage.s !== 'x' || value.cookies !== 'c=3' || db.version !== 2 || JSON.stringify(db.stores) !== '{"items":2}') fail('storage: ' + status + ' ' + text);
+        if (!db || JSON.stringify(value.localStorage) !== '{"b":"2"}' || value.sessionStorage.s !== 'x' || value.cookies !== 'c=3' || db.version !== 2 || JSON.stringify(db.stores) !== '{"items":2}') fail('storage: ' + text);
         if (await run("localStorage.getItem('b')") !== '2') fail('write');
-        const [, cleared] = await tool('storage', { area: 'cookie', clear: true });
+        const cleared = await MCP('storage', { area: 'cookie', clear: true });
         if (JSON.parse(cleared).cookies !== '') fail('cookies: ' + cleared);
         await run("indexedDB.deleteDatabase('devtools-test'), 1");
         "#,
@@ -464,19 +457,18 @@ fn devtools_stubs_dialogs_and_dumps_text() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(async response => [response.status, await response.text()]);
-        const [, queued] = await tool('dialog', { answers: [{ paths: ['/tmp/a.txt'] }, { response: 1 }] });
+        const queued = await MCP('dialog', { answers: [{ paths: ['/tmp/a.txt'] }, { response: 1 }] });
         if (JSON.parse(queued).queued !== 2) fail('queue: ' + queued);
         const { dialog } = __omapp;
         const open = await dialog.showOpenDialog(win, { title: 'Pick' });
         const box = dialog.showMessageBoxSync({ message: 'Sure?', buttons: ['Yes', 'No'] });
         const confirmed = await run("confirm('Really?')");
         if (open.filePaths.join() !== '/tmp/a.txt' || open.canceled || box !== 1 || confirmed !== false) fail('answers: ' + JSON.stringify([open, box, confirmed]));
-        const [, shown] = await tool('dialog', { off: true });
+        const shown = await MCP('dialog', { off: true });
         const names = JSON.parse(shown).shown.map(item => item.dialog + ' ' + (item.title ?? item.message)).join('|');
         if (names !== 'showOpenDialog Pick|showMessageBoxSync Sure?|confirm Really?') fail('shown: ' + shown);
         if (dialog.showOpenDialog === undefined || dialog[Symbol.for('omapp.devtools.dialog')]) fail('off');
-        const [, text] = await tool('text', { window: win.id });
+        const text = await MCP('text', { window: win.id });
         if (!/^\[8,\d+\] Hello world\n\[50,100\] Below$/.test(text)) fail('text: ' + text);
         "#,
     &[(
@@ -492,9 +484,8 @@ fn pen_input_has_its_type_pressure_and_tilt() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        await tool('input', { window: win.id, action: 'click', x: 20, y: 20, pressure: 0.25, tilt_x: 30, tilt_y: -15 });
-        await tool('input', { window: win.id, action: 'click', x: 20, y: 20 });
+        await MCP('input', { window: win.id, action: 'click', x: 20, y: 20, pressure: 0.25, tilt_x: 30, tilt_y: -15 });
+        await MCP('input', { window: win.id, action: 'click', x: 20, y: 20 });
         const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|")), 300))');
         if (seen !== 'pointerdown pen 0.25 30 -15|pointerup pen 0.25 30 -15|pointerdown mouse 0.5 0 0|pointerup mouse 0 0 0') fail('pen: ' + seen);
         "#,
@@ -511,8 +502,7 @@ fn pinches_are_wheels_with_ctrl_that_scroll_nothing() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        await tool('input', { window: win.id, action: 'pinch', x: 20, y: 20, scale: 1.1 });
+        await MCP('input', { window: win.id, action: 'pinch', x: 20, y: 20, scale: 1.1 });
         const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|") + " " + scrollY), 300))');
         if (seen !== 'true -9.53 0 0 0') fail('pinch: ' + seen);
         "#,
@@ -529,8 +519,7 @@ fn drops_from_other_apps_carry_text_and_html() {
   run_hidden(
     r#"
         await load('page.html');
-        const tool = (name, body) => fetch(MCP + '/' + name, { method: 'POST', body: JSON.stringify(body) }).then(response => response.text());
-        await tool('input', { window: win.id, action: 'drop', x: 20, y: 20, data: { 'text/plain': 'hi', 'text/html': '<b>hi</b>' } });
+        await MCP('input', { window: win.id, action: 'drop', x: 20, y: 20, data: { 'text/plain': 'hi', 'text/html': '<b>hi</b>' } });
         const seen = await run('new Promise(resolve => setTimeout(() => resolve(seen.join("|")), 300))');
         if (seen !== 'dragenter:text/plain,text/html:|dragover:text/plain,text/html:|dragover:text/plain,text/html:|drop:text/plain,text/html:hi <b>hi</b>') fail('drop: ' + seen);
         "#,
@@ -549,8 +538,8 @@ fn pages_reach_no_devtools() {
         await load('page.html');
         // A page in a browser always names its origin when it posts. Tool clients don't.
         // A page can post without an origin too, but it doesn't know the token.
-        const post = (headers, url = MCP) => fetch(url + '/input', { method: 'POST', headers, body: JSON.stringify({ window: win.id, action: 'move', x: 1, y: 1 }) }).then(response => response.status);
-        const statuses = [await post({}), await post({ Origin: 'http://localhost:3000' }), await post({ Origin: 'null' }), await post({}, BARE), await post({}, BARE + '/wrong-token'), await post({}, MCP + 'x')].join();
+        const post = (headers, url = BARE + '/test-token') => fetch(url + '/mcp', { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) }).then(response => response.status);
+        const statuses = [await post({}), await post({ Origin: 'http://localhost:3000' }), await post({ Origin: 'null' }), await post({}, BARE), await post({}, BARE + '/wrong-token'), await post({}, BARE + '/test-tokenx')].join();
         if (statuses !== '200,403,403,403,403,403') fail('devtools answered ' + statuses);
         "#,
     &[("page.html", "<body style='margin:0'><p>page</p></body>")],
@@ -592,8 +581,7 @@ fn captures_draw_iframe_views_at_their_place() {
         const pixel = async (x, y) => bgr((await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap());
         await appears(() => pixel(50, 50), value => value === '255,0,0', 'the iframe in a capture');
         if (await pixel(250, 50) !== '255,255,255') fail('the page beside the iframe: ' + await pixel(250, 50));
-        const response = await fetch(MCP + '/screenshot', { method: 'POST', body: JSON.stringify({ window: win.id }) });
-        const shot = __omapp.nativeImage.createFromBuffer(Buffer.from(await response.arrayBuffer()));
+        const shot = __omapp.nativeImage.createFromBuffer(await MCP('screenshot', { window: win.id }));
         const bitmap = shot.toBitmap(), at = (50 * shot.getSize().width + 50) * 4;
         if (bgr(bitmap.subarray(at, at + 4)) !== '255,0,0') fail('the iframe in a screenshot: ' + bgr(bitmap.subarray(at, at + 4)));
         "#,
@@ -721,8 +709,7 @@ fn main_filters_synthetic_keys_before_the_page() {
             if (input.code === 'x') event.preventDefault();
         });
         await new Promise(resolve => setTimeout(resolve, 50));
-        const body = JSON.stringify({ window: win.id, action: 'key', key: 'x shift-y' });
-        const sent = await fetch(MCP + '/input', { method: 'POST', body }).then(response => response.text());
+        const sent = await MCP('input', { window: win.id, action: 'key', key: 'x shift-y' });
         if (!sent.startsWith('Sent')) fail('input: ' + sent);
         const page = await run('keys.join()');
         if (seen.join() !== 'keyDown x false,keyUp x false,keyDown y true,keyUp y true') fail('main saw ' + seen.join());
@@ -753,14 +740,14 @@ fn native_content_keeps_the_boxes_around_it() {
             console.log('SELECTION ' + plain + ' ' + await inside('f'));
             const idle = await inside('b');
             const [x, y] = JSON.parse(await run("(r => JSON.stringify([r.x + 5, r.y + 5]))(document.getElementById('b').getBoundingClientRect())"));
-            await step('hover', () => fetch(MCP + '/input', {{ method: 'POST', body: JSON.stringify({{ window: win.id, action: 'move', x, y }}) }}));
+            await step('hover', () => MCP('input', {{ window: win.id, action: 'move', x, y }}));
             console.log('HOVER ' + idle + ' ' + await inside('b'));
             await step('value', () => run("f.value = 'W'.repeat(40)"));
             console.log('SCROLL ' + await run('f.scrollWidth'));
             await run('f.setSelectionRange(40, 40)');
             await draw();
             await step('typing', async () => {{
-                await fetch(MCP + '/input', {{ method: 'POST', body: JSON.stringify({{ window: win.id, action: 'type', text: 'xy' }}) }});
+                await MCP('input', {{ window: win.id, action: 'type', text: 'xy' }});
                 for (let tries = 0; tries < 100 && await run('f.value.length') < 42; tries++) await wait(10);
             }});
             console.log('TYPED ' + await run('f.value.slice(-3)'));
@@ -1066,7 +1053,7 @@ fn terminals_draw_their_grid_and_take_input() {
     r#"
         await load('term.html');
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         // Counts the pixels of a row of cells by color: [red, green, blue, dark].
         const colors = async row => {
             const bytes = (await win.webContents.capturePage({ x: 10, y: 10 + row * 20, width: 200, height: 20 })).toBitmap();

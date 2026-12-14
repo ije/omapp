@@ -18,7 +18,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
     .ok()
     .and_then(|scale| scale.parse().ok())
     .unwrap_or(1.);
-  let port = main.contains("MCP").then(|| {
+  let port = (main.contains("MCP") || main.contains("BARE")).then(|| {
     std::net::TcpListener::bind("127.0.0.1:0")
       .unwrap()
       .local_addr()
@@ -27,7 +27,15 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
   });
   let main = format!(
         "const {{ app, BrowserWindow }} = __omapp; if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
-        const MCP = 'http://127.0.0.1:{}/test-token', BARE = MCP.replace('/test-token', '');
+        const BARE = 'http://127.0.0.1:{}';
+        const MCP = async (name, args = {{}}, expectError = false) => {{
+            const body = JSON.stringify({{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {{ name, arguments: args }} }});
+            const response = await fetch(BARE + '/test-token/mcp', {{ method: 'POST', body }});
+            const {{ result, error }} = await response.json();
+            if (error || !!result.isError !== expectError) fail(name + ' ' + JSON.stringify(error || result));
+            const item = result.content[0];
+            return item.type === 'image' ? Buffer.from(item.data, 'base64') : item.text;
+        }};
         const fail = what => {{ console.error('RENDER_FAIL ' + what); process.exit(2); }};
         app.on('browser-window-focus', () => fail('render window took keyboard focus'));
         app.whenReady().then(async () => {{
@@ -113,6 +121,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
   }
   let mut child = command
     .arg("--bundle-fd=0")
+    .env("OMAPP_EMULATE_FOCUS", "1")
     .args(port.map(|port| format!("--devtools-mcp={port}")))
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -151,7 +160,7 @@ const INPUT: &str = r#"
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const frames = async ms => { for (const end = Date.now() + ms; Date.now() < end; await wait(16)) await draw(); };
     const input = async (body, ms = 50) => {
-        const sent = await fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const sent = await MCP('input', { window: win.id, ...body });
         if (!sent.startsWith('Sent')) fail('input: ' + sent);
         await frames(ms);
     };

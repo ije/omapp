@@ -85,6 +85,7 @@ impl Desktop {
       };
       let handle = cx.open_window(window_options, |window, _| {
         let view = PageView::new(runtime, host, id, window.id());
+        crate::render::Hud::install(&view.page, window);
         (data, input) = (Rc::downgrade(&view.page), Rc::downgrade(&view.input));
         Box::new(view)
       })?;
@@ -349,11 +350,10 @@ impl Desktop {
         let host = self.host.borrow();
         host.store.borrow_mut().state(id).attach_window(window);
         window.watch_paints(start, crate::native::devtools::enabled());
-        // Like Playwright, pages count as focused while the devtools MCP server runs, so tests in hidden windows get focus events.
-        view.focused = window.is_active() || crate::native::devtools::enabled();
+        let emulate = crate::native::devtools::emulate_focus();
+        view.focused = window.is_active() || emulate;
         let state = window.window_state();
-        view.hidden = (state.minimized || !state.visible || state.occluded)
-          && !crate::native::devtools::enabled();
+        view.hidden = (state.minimized || !state.visible || state.occluded) && !emulate;
       });
     }
     view.preload = None;

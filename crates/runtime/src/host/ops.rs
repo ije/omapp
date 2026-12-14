@@ -363,7 +363,7 @@ fn bridge_local(binding: &Binding, ctx: Ptr, values: &[Ptr]) -> Result<Option<Pt
     return Ok(None);
   };
   let primitive = |value| api.kind(ctx, value) <= 4;
-  if crate::native::devtools::recording()
+  if crate::native::devtools::enabled()
     || ![target, kind, id, extra, text].into_iter().all(primitive)
     || api.kind(ctx, target) != 4
   {
@@ -477,22 +477,6 @@ pub(super) fn dispatch(
       "Browser views can only be managed by main"
     );
     let mut host = host.try_borrow_mut().context("Host is busy")?;
-    if host.app.packaged {
-      if op == "command" && values[1] == "inspect" {
-        return Ok(serde_json::Value::Null);
-      }
-      if op == "create" {
-        let mut values = values.clone();
-        values[0]
-          .as_object_mut()
-          .context("Expected view options")?
-          .insert("inspectable".into(), false.into());
-        let host = &mut *host;
-        return host
-          .browsers
-          .call(op, &values, host.app.name.as_deref().unwrap_or_default());
-      }
-    }
     let host = &mut *host;
     return host
       .browsers
@@ -632,7 +616,7 @@ pub(super) fn dispatch(
       .as_str()
       .and_then(|target| target.parse::<Role>().ok());
     let kind = values[1].as_str().unwrap_or_default().to_owned();
-    if crate::native::devtools::recording() {
+    if crate::native::devtools::enabled() {
       let buffers: usize = (values[5].as_array().into_iter().flatten())
         .filter_map(|buffer| payload::slice(buffer)?.ok().map(<[u8]>::len))
         .sum();
@@ -1126,10 +1110,7 @@ impl Host {
       } else {
         writeln!(std::io::stdout(), "{text}")
       };
-      if !self.app.packaged {
-        let text: String = text.chars().take(16384).collect();
-        self.log(json!({"method":"Runtime.consoleAPICalled","params":{"type":args[1].as_str().unwrap_or("log"),"text":text,"context":role,"ref":args[2]}}));
-      }
+      crate::native::devtools::log(role, args[1].as_str().unwrap_or("log"), text);
       return Ok(Value::Null);
     }
     crate::css::sheet::parser::PAGE.set(match role {
@@ -1364,7 +1345,7 @@ impl Host {
         }
         return Ok(json!(found));
       }
-      // `omapp run` swaps the text of a link sheet: the page keeps it for its URL, and the links that show it take it.
+      // `omapp dev` swaps the text of a link sheet: the page keeps it for its URL, and the links that show it take it.
       if op == "dom.linkSwap" {
         let sheet = std::rc::Rc::new(crate::css::sheet::Stylesheet::parse(
           args[1].as_str().unwrap_or_default(),
@@ -1608,7 +1589,7 @@ impl Host {
           .filter(|(name, _)| !crate::node::LAUNCH_TOKENS.contains(&&**name))
           .collect();
         Ok(
-          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"sqlite":unsafe{std::ffi::CStr::from_ptr(crate::node::sqlite::ffi::sqlite3_libversion())}.to_str().unwrap_or_default(),"javascriptcore":if std::env::var_os("OMAPP_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
+          json!({"node":node,"rustMain":self.app.rust_main,"platform":if cfg!(target_os="macos"){"darwin"}else if cfg!(windows){"win32"}else{"linux"},"arch":if cfg!(target_arch="aarch64"){"arm64"}else if cfg!(target_arch="x86_64"){"x64"}else{std::env::consts::ARCH},"execPath":std::env::current_exe().ok(),"locale":locale,"appPath":self.app.path,"version":crate::VERSION,"sqlite":unsafe{std::ffi::CStr::from_ptr(crate::node::sqlite::ffi::sqlite3_libversion())}.to_str().unwrap_or_default(),"javascriptcore":if std::env::var_os("OMAPP_JSC_LIBRARY").is_some(){"custom"}else{"bun"},"isPackaged":self.app.packaged,"production":self.app.production,"appName":self.app.name.as_deref().unwrap_or("omapp"),"appVersion":self.app.version.as_deref().unwrap_or("0.0.0"),"pid":std::process::id(),"argv":argv,"env":env,"homedir":crate::bundle::home_folder().to_string_lossy(),"tmpdir":std::env::temp_dir(),"hostname":crate::node::hostname(),"parallelism":std::thread::available_parallelism().map_or(1,usize::from)}),
         )
       }
       // getcwd takes about 9 µs on macOS, so like Node the process keeps the path until `chdir`.
@@ -1650,9 +1631,6 @@ impl Host {
           matches!(role, Role::Main),
           "Only the main context can control windows"
         );
-        if self.app.packaged && op == "window" && args[0] == "devtools" {
-          return Ok(Value::Null);
-        }
         let target = match op {
           "quit" => {
             if let Some(link) = &self.link {

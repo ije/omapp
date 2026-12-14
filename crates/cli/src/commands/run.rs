@@ -20,15 +20,23 @@ use std::{
   time::{Duration, Instant},
 };
 
+#[derive(Default)]
+pub struct Dev {
+  pub perf_hub: bool,
+  pub mcp_port: u16,
+}
+
 pub fn run(
   entry: &Path,
   runtime: &Path,
   rust: Option<&Path>,
-  watch: bool,
-  devtools: bool,
-  mcp: Option<u16>,
+  dev: Option<Dev>,
   args: &[String],
 ) -> Result<i32> {
+  let watch = dev.is_some();
+  let production = !watch;
+  let perf_hub = dev.as_ref().is_some_and(|dev| dev.perf_hub);
+  let mcp = dev.map(|dev| dev.mcp_port);
   let root = rust
     .or_else(|| entry.parent())
     .context("Missing project directory")?;
@@ -53,12 +61,12 @@ pub fn run(
       bundler::Realm::Main,
       None,
       files,
-      false,
+      production,
       cache.clone(),
     )
   };
   let build = || match rust {
-    Some(root) => crate::rust::build(root, entry, false, target),
+    Some(root) => crate::rust::build(root, entry, production, target),
     None => Ok(runtime.clone()),
   };
   let mut binary = None;
@@ -102,7 +110,13 @@ pub fn run(
   let mut updated = false;
   // A private folder (0700), so no other user can read the bundle or the devtools token, or plant a link. Drop
   // removes it.
-  let dev_folder = (rust.is_none() || mcp.is_some())
+  let as_node = rust.is_none()
+    && std::env::var_os("ELECTRON_RUN_AS_NODE")
+      .is_some_and(|value| !value.is_empty() && value != "0");
+  let children = bundle
+    .as_ref()
+    .is_some_and(|files| files.contains_key("processes.json"));
+  let dev_folder = (watch || as_node || children)
     .then(|| {
       #[cfg(unix)]
       return tempfile::Builder::new()
@@ -116,10 +130,6 @@ pub fn run(
     .as_ref()
     .filter(|_| rust.is_none())
     .map(|folder| folder.path().join("bundle.json"));
-  // ELECTRON_RUN_AS_NODE runs the main chunk headless from the dev bundle file, as Electron runs a script.
-  let as_node = dev_bundle.is_some()
-    && std::env::var_os("ELECTRON_RUN_AS_NODE")
-      .is_some_and(|value| !value.is_empty() && value != "0");
   let result = (|| -> Result<i32> {
     let mut fresh = true;
     let mut failed = bundle.is_none();
@@ -195,29 +205,29 @@ pub fn run(
         };
         if rust.is_some() {
           cmd
-            .env("OMAPP_RUST_DEV", fd.to_string())
+            .env("OMAPP_RUST_BUNDLE_FD", fd.to_string())
             .env("OMAPP_RUST_LIBRARIES", &runtime)
-            .env_remove("OMAPP_RUST_DEVTOOLS")
+            .env_remove("OMAPP_RUST_PERF_HUB")
             .env_remove("OMAPP_RUST_MCP_PORT");
-          if devtools {
-            cmd.env("OMAPP_RUST_DEVTOOLS", "1");
+          if perf_hub {
+            cmd.env("OMAPP_RUST_PERF_HUB", "1");
           }
           if let Some(port) = mcp {
             cmd.env("OMAPP_RUST_MCP_PORT", port.to_string());
           }
         } else if as_node {
-          write_dev_bundle(dev_bundle.as_ref().unwrap(), &files, true)?;
+          write_dev_bundle(dev_bundle.as_ref().unwrap(), &files, true, production)?;
           cmd.arg("app.js");
         } else {
           cmd
             .arg(format!("--bundle-fd={fd}"))
-            .args(devtools.then_some("--devtools"))
+            .args(perf_hub.then_some("--perf-hub"))
             .args(mcp.map(|port| format!("--devtools-mcp={port}")))
             .arg("--")
             .arg(entry);
         }
         // The runtime keeps the port and the token of the devtools server here, for the next start.
-        if let Some(folder) = dev_folder.as_ref().filter(|_| mcp.is_some()) {
+        if let Some(folder) = dev_folder.as_ref().filter(|_| watch && !as_node) {
           cmd.env("OMAPP_DEVTOOLS_MCP_FILE", folder.path().join("devtools"));
         }
         // Set MallocSpaceEfficient before launch to avoid the runtime's 10 ms restart.
@@ -225,8 +235,10 @@ pub fn run(
         cmd.env("MallocSpaceEfficient", "1");
         if let Some(path) = &dev_bundle {
           cmd.env("OMAPP_DEV_BUNDLE", path);
+        } else {
+          cmd.env_remove("OMAPP_DEV_BUNDLE");
         }
-        env = bundler::env_files(root, false).0;
+        env = bundler::env_files(root, production).0;
         cmd.envs(
           env
             .iter()
@@ -254,9 +266,10 @@ pub fn run(
               .spawn(move || -> Result<PipeWriter> {
                 // ELECTRON_RUN_AS_NODE reads script chunks from this file.
                 if let Some(path) = &dev_bundle {
-                  write_dev_bundle(path, &files, false)?;
+                  write_dev_bundle(path, &files, false, production)?;
                 }
                 let bundle = Bundle {
+                  production,
                   files,
                   ..Default::default()
                 };
@@ -387,7 +400,7 @@ pub fn run(
           addon
             || child.is_none()
             || binary.is_none()
-            || bundler::env_files(root, false).0 != env
+            || bundler::env_files(root, production).0 != env
             || running.as_ref().is_none_or(|running| {
               let chunks: BTreeSet<_> = reach(running, "app.js")
                 .into_iter()
@@ -420,7 +433,7 @@ pub fn run(
               let chunks = headless(&next);
               if let Some(path) = &dev_bundle
                 && !main_files(old, &chunks).eq(main_files(&next, &chunks))
-                && let Err(error) = write_dev_bundle(path, &next, false)
+                && let Err(error) = write_dev_bundle(path, &next, false, production)
               {
                 eprintln!("omapp: {error:#}");
               }
@@ -618,12 +631,18 @@ fn headless(files: &BBTreeMap<String, String>) -> BTreeSet<String> {
 }
 
 // Children with ELECTRON_RUN_AS_NODE read their script chunks from this file, so replace it whole.
-fn write_dev_bundle(path: &Path, files: &BBTreeMap<String, String>, always: bool) -> Result<()> {
+fn write_dev_bundle(
+  path: &Path,
+  files: &BBTreeMap<String, String>,
+  always: bool,
+  production: bool,
+) -> Result<()> {
   let chunks = headless(files);
   if chunks.is_empty() && !always {
     return Ok(());
   }
   let bundle = Bundle {
+    production,
     files: main_files(files, &chunks)
       .map(|(name, source)| (name.clone(), source.clone()))
       .collect(),

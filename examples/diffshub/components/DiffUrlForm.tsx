@@ -68,7 +68,7 @@ export function DiffUrlForm({
   }, [onUrlChange, url]);
 
   // Keep the portal position in sync with the input whenever it's visible.
-  // Resize (including DevTools opening) and scroll both change the input's
+  // Resize and scroll both change the input's
   // viewport position, so we re-measure on those events.
   useEffect(() => {
     if (errorAnchor === null) return;

@@ -52,8 +52,8 @@
   // `output` gets the level and the text of each line. A console has its own groups, counts and timers.
   const makeConsole = output => {
     let group = '';
-    const write = (level, text, args) => output(level, group ? text.replace(/^/gm, group) : text, args);
-    const print = level => (...args) => write(level, formatWithOptions({}, ...args), args);
+    const write = (level, text) => output(level, group ? text.replace(/^/gm, group) : text);
+    const print = level => (...args) => write(level, formatWithOptions({}, ...args));
     const counts = new Map(), clocks = new Map();
     const elapsed = label => { const ms = performance.now() - clocks.get(label); return `${label}: ${ms >= 1000 ? (ms / 1000).toFixed(3) + 's' : ms.toFixed(3) + 'ms'}`; };
     const missing = (label, method) => { if (clocks.has(label)) return false; write('warn', `No such label '${label}' for console.${method}()`); return true; };
@@ -101,8 +101,7 @@
       Object.assign(this, makeConsole((level, text) => (level === 'warn' || level === 'error' ? stderr : stdout).write(text + '\n')));
     }
   }
-  // Open developer tools keep the logged values, to show their properties.
-  globalThis.console = Object.freeze(Object.assign(makeConsole((level, text, args) => call('log', text, level, args && globalThis.__omappLogged?.(args))), { Console }));
+  globalThis.console = Object.freeze(Object.assign(makeConsole((level, text) => call('log', text, level)), { Console }));
   // Keep timer deadlines immutable and monotonic. Refresh and intervals create new objects. Only the object
   // in timers is live. A fired Timeout keeps its data in spent, so refresh() starts it again, as in Node.
   // AsyncLocalStorage turns this on. Then timers, immediates and ticks run in the async context they were made in, as
@@ -979,8 +978,6 @@
     getZoomFactor() { return pages.get(this).zoom[0]; }
     setZoomLevel(level) { if (typeof level !== 'number' || !Number.isFinite(level)) throw new TypeError('Expected a number for zoomLevel'); this.#zoom(1.2 ** level, level); }
     getZoomLevel() { return pages.get(this).zoom[1]; }
-    openDevTools() { call('window', 'devtools', this.#page().win); }
-    inspectElement() { this.openDevTools(); }
     focus() { BrowserWindow.fromId(this.#page().win).focus(); }
     getURL() { return pages.get(this).url; }
     getTitle() { return pages.get(this).title; }
@@ -1163,7 +1160,7 @@
       options = { ...options, title: String(options.title ?? name) };
       const { preload, ...preferences } = page && options.webPreferences || {};
       // Preloads always have the Node.js APIs, so `sandbox: false` changes nothing.
-      const warn = (key, text) => { if (!info.isPackaged && !warned.has(key)) { warned.add(key); console.warn(text); } };
+      const warn = (key, text) => { if (!info.production && !warned.has(key)) { warned.add(key); console.warn(text); } };
       for (const key in preferences) if (key !== 'sandbox' && Object.hasOwn(browsers.safe, key) && preferences[key] !== undefined && preferences[key] !== browsers.safe[key]) warn(key, `omapp: webPreferences.${key}: ${preferences[key]} is ignored. Pages always run with ${key}: ${browsers.safe[key]}`);
       for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);

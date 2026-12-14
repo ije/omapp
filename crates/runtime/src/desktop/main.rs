@@ -1,4 +1,3 @@
-use crate::render::inspect::tool;
 use crate::{
   host::context::JsContext,
   host::{
@@ -117,7 +116,6 @@ pub(crate) struct Main {
   spawner: RefCell<Option<Spawner>>,
   waiting: RefCell<Vec<Value>>,
   changed: RefCell<Vec<u64>>,
-  tools: RefCell<Option<super::panel::DevTools>>,
   wake: Cell<Option<Instant>>,
   driving: Cell<bool>,
   ended: Cell<bool>,
@@ -143,7 +141,6 @@ impl Main {
       spawner: RefCell::default(),
       waiting: RefCell::default(),
       changed: RefCell::default(),
-      tools: RefCell::default(),
       wake: Cell::new(None),
       driving: Cell::new(false),
       ended: Cell::new(false),
@@ -350,17 +347,6 @@ impl Main {
           }
         }
         (ToMain::Native(command), _) => self.native(command),
-        (ToMain::OpenTools, Some(engine)) => {
-          let tools = super::panel::DevTools::new("Main", crate::jsc::Role::Main, None);
-          // The agent keeps the logged values from now on, so their rows can expand.
-          match tools.and_then(|tools| {
-            super::panel::agent(engine, "poll", &Value::Null)?;
-            Ok(tools)
-          }) {
-            Ok(tools) => *self.tools.borrow_mut() = Some(tools),
-            Err(error) => eprintln!("omapp: developer tools: {error:#}"),
-          }
-        }
         (ToMain::Navigate(id, data), Some(engine)) => {
           let args = [&id.to_string(), &data.to_string()];
           if let Err(error) = engine.call_logged(
@@ -372,7 +358,7 @@ impl Main {
           }
         }
         (ToMain::Event("__omappInitMenu", ..), None) => super::app::init_menu(self),
-        (ToMain::OpenTools | ToMain::Navigate(..), None) => {}
+        (ToMain::Navigate(..), None) => {}
         (ToMain::Event(..) | ToMain::Open(..), None) => {}
       }
     }
@@ -463,16 +449,13 @@ impl Main {
     let Some(engine) = &self.engine else {
       return false;
     };
-    let Ok(packaged) = self.host.try_borrow().map(|host| host.app.packaged) else {
-      return false;
-    };
     if !self
       .windows
       .borrow()
       .get(&id)
       .is_some_and(|window| window.input)
       || self.driving.get()
-      || !packaged && tool(&key.name, modifiers).is_some()
+      || self.host.try_borrow().is_err()
     {
       return false;
     }
@@ -944,22 +927,6 @@ impl Main {
         delay = next;
       }
       self.receive_with(true);
-      let logs: Vec<_> = self.host.borrow_mut().logs.drain(..).collect();
-      if let Some(tools) = &*self.tools.borrow()
-        && let Err(error) = tools
-          .commands()
-          .iter()
-          .try_for_each(|command| tools.answer(command, engine, &self.host, None))
-          .and_then(|()| tools.events(&logs))
-      {
-        eprintln!("omapp: developer tools: {error:#}");
-        tools.closed.set(true);
-      }
-      if !logs.is_empty() && super::panel::pages_open() {
-        self
-          .link
-          .page(ToPage::All(json!({"op":"logs","args":logs})));
-      }
     }
     if self.engine.is_none() {
       super::app::poll(self);
@@ -976,12 +943,6 @@ impl Main {
       {
         delay = delay.min(next.ceil() as i64);
       }
-    }
-    let closed = self.tools.borrow_mut().take_if(|tools| tools.is_closed());
-    if let (Some(_), Some(engine)) = (closed, &self.engine)
-      && let Err(error) = super::panel::release(engine)
-    {
-      eprintln!("omapp: developer tools: {error:#}");
     }
     if self.link.main_pending() {
       delay = delay.min(0);
@@ -1201,11 +1162,8 @@ mod tests {
       key("f", primary.plus(Modifiers::ALT)),
     ] {
       assert!(!main.before_input(5, &down(tool), &|| false));
+      assert!(keys().contains("keyDown"));
     }
-    assert_eq!(keys(), "");
-    host.borrow_mut().update_app(|app| app.packaged = true);
-    main.before_input(5, &down(key("f12", Modifiers::NONE)), &|| false);
-    assert!(keys().contains(r#""code":"f12""#));
     main.driving.set(true);
     assert!(!main.before_input(5, &p, &|| false));
     main.driving.set(false);

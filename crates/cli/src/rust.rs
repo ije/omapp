@@ -144,7 +144,7 @@ pub fn build(root: &Path, entry: &Path, release: bool, target: BuildTarget) -> R
   );
   match target.platform {
     "macos" => flags.push("-Wl,-stack_size,0x4000000".into()),
-    // Only MSVC is supported on Windows. A built app is a GUI program, and `omapp run` keeps the console.
+    // Only MSVC is supported on Windows. A built app is a GUI program, and `omapp dev` keeps the console.
     "windows" => {
       flags.push("/STACK:67108864".into());
       if let Some(sdk) = sdk() {

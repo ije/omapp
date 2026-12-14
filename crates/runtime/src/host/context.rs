@@ -264,7 +264,7 @@ impl JsContext {
     role: Role,
     interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
   ) -> Result<Self> {
-    let devtools = !host.borrow().app.packaged;
+    let devtools = !host.borrow().app.production;
     // Workers take the Node.js globals in `worker::run`, as only the ones of `node:worker_threads` get them.
     let worker = interrupt.is_some();
     let mut engine = Engine::new(
@@ -581,11 +581,8 @@ impl JsContext {
   }
 
   fn log(&self, url: &str, message: &str) {
-    if let Some(binding) = binding(self.engine.ptr())
-      && let Ok(mut host) = binding.host.try_borrow_mut()
-      && !host.app.packaged
-    {
-      host.log(serde_json::json!({"type":"error","message":format!("{url}: {message}")}));
+    if crate::native::devtools::enabled() {
+      crate::native::devtools::log(self.binding.role, "error", &format!("{url}: {message}"));
     }
   }
 
@@ -1324,7 +1321,7 @@ mod tests {
     let _dev = DEV
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Development pages of `omapp run` get more hooks, but no more globals.
+    // Development pages of `omapp dev` get more hooks, but no more globals.
     for dev in [false, true] {
       crate::bundle::DEV.store(dev, std::sync::atomic::Ordering::Relaxed);
       let api = JavaScriptCore::load().unwrap();
@@ -1332,7 +1329,7 @@ mod tests {
       crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
       assert_eq!(page.call("__omappSheets", &["[]"]).is_ok(), dev);
       page.call("__omappLoaded", &[]).unwrap();
-      let fake = "globalThis.seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__omapp')); document.addEventListener('paste', event => seen.push('paste')); document.addEventListener('DOMContentLoaded', () => seen.push('loaded')); for (const fake of [() => __omappClipboard('paste', 'x'), () => __omappLoaded(), () => __omappDispatch('keydown', [], { key: 'a' })]) try { fake(); } catch {} globalThis.__omappDispatch = () => seen.push('replaced'); for (const name of ['__omappGPUPoll', '__omappStart', '__omappNext', '__omappAgent']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); const probe = name => function probe() { if (probe.caller) seen.push(name + ' caller'); }; requestAnimationFrame(probe('frame')); setTimeout(probe('timer'), 0); document.body.addEventListener('click', probe('listener'));";
+      let fake = "globalThis.seen = Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__omapp')); document.addEventListener('paste', event => seen.push('paste')); document.addEventListener('DOMContentLoaded', () => seen.push('loaded')); for (const fake of [() => __omappClipboard('paste', 'x'), () => __omappLoaded(), () => __omappDispatch('keydown', [], { key: 'a' })]) try { fake(); } catch {} globalThis.__omappDispatch = () => seen.push('replaced'); for (const name of ['__omappGPUPoll', '__omappStart', '__omappNext']) Object.defineProperty(Object.prototype, name, { configurable: true, get() { if (this !== globalThis) seen.push(name + ' getter'); } }); const probe = name => function probe() { if (probe.caller) seen.push(name + ' caller'); }; requestAnimationFrame(probe('frame')); setTimeout(probe('timer'), 0); document.body.addEventListener('click', probe('listener'));";
       page.eval_page(fake, "page").unwrap();
       page
         .call("__omappDispatch", &["\"window:focus\"", "[]"])

@@ -45,25 +45,26 @@ fn run_cli() -> Result<i32> {
     .peekable();
   let command = args.next().unwrap_or_else(|| "--help".into());
   let help = match command.as_str() {
-    "run" => "Usage: omapp run [entry] [options] [--] [app arguments]
+    "run" => "Usage: omapp run [entry] [--] [app arguments]
 
-Run the app in development. The entry is a file or a folder. For a folder, or with no entry,
+Compile and run the app from source with production settings. No package is written.
+The entry is a file or a folder. For a folder, or with no entry, the entry is main in
+package.json, else index.ts, index.mts, index.mjs or index.js.
+Use omapp dev to watch files, reload pages and start MCP.",
+    "dev" => "Usage: omapp dev [entry] [options] [--] [app arguments]
+
+Run the app, watch files and start the local MCP server. Its URL stays the same across restarts.
+Changes to main code restart the app. Page changes reload the affected pages.
+Press Ctrl+C to stop watching.
+The entry is a file or a folder. For a folder, or with no entry,
 the entry is main in package.json, else index.ts, index.mts, index.mjs or index.js.
 Apps with type rust in package.json use Cargo for their main executable.
 Other arguments after the entry, and all arguments after --, go to the app in process.argv.
 
 Options:
-  -W, --watch                 Restart when main code changes, and reload pages when only page code changes.
-  -D, --devtools              Open Developer Tools.
-  --enable-devtools-mcp       Serve devtools to agents at the printed URL, http://127.0.0.1:<port>/<token>,
-                              over plain HTTP and MCP (<URL>/mcp).
-  --devtools-mcp-port <port>  Port of the devtools server. Default 19876, 0 picks a free port.
+  --perf-hub                  Show FPS, frame times and resource use in each window.
+  --devtools-mcp-port <port>  Port of the MCP server. Default 0 picks a free port.
   -h, --help                  Show this help.
-
-Keys:
-  Cmd+Alt+I, F12  Show or hide Developer Tools. Cmd+Alt+J opens the console and Cmd+Shift+C picks an element.
-                  Ctrl+Shift+I, J and C on Windows and Linux.
-  Cmd+Alt+F       Show or hide the FPS HUD of a window. Ctrl+Alt+F on Windows and Linux.
 
 Environment:
   OMAPP_RUNTIME      A runtime executable to use.
@@ -118,7 +119,8 @@ Print the agent skill that explains the devtools server.",
 Usage: omapp <command> [options]
 
 Commands:
-  run [entry]    Run an app in development.
+  run [entry]    Run from source with production settings.
+  dev [entry]    Run with file watching, hot reload and MCP.
   build [entry]  Build an app for distribution.
   init <dir>     Create an app from a template.
   doctor         Check the runtime, its libraries and the system.
@@ -190,10 +192,7 @@ The npm package also installs this command as oma.",
   let mut analyze = false;
   let mut dmg = false;
   let mut notarize = None;
-  let mut watch = false;
-  let mut devtools = false;
-  let mut mcp = false;
-  let mut mcp_port = 19876;
+  let mut dev = commands::run::Dev::default();
   let mut app_args = Vec::new();
   while let Some(arg) = args.next() {
     match arg.as_str() {
@@ -201,15 +200,13 @@ The npm package also installs this command as oma.",
         println!("{help}");
         return Ok(0);
       }
-      "--" if command == "run" => {
+      "--" if command != "build" => {
         app_args.extend(args.by_ref());
         break;
       }
-      "--watch" | "-W" if command == "run" => watch = true,
-      "--devtools" | "-D" if command == "run" => devtools = true,
-      "--enable-devtools-mcp" if command == "run" => mcp = true,
-      "--devtools-mcp-port" if command == "run" => {
-        mcp_port = args
+      "--perf-hub" | "---perf-hub" if command == "dev" => dev.perf_hub = true,
+      "--devtools-mcp-port" if command == "dev" => {
+        dev.mcp_port = args
           .next()
           .context("Expected devtools MCP port")?
           .parse()
@@ -246,7 +243,7 @@ The npm package also installs this command as oma.",
         )?;
         explicit_target = true;
       }
-      _ if command == "run" && entry.is_some() => app_args.push(arg),
+      _ if command != "build" && entry.is_some() => app_args.push(arg),
       _ if !arg.starts_with('-') => {
         ensure!(entry.is_none(), "Unexpected argument: {arg}");
         entry = Some(PathBuf::from(arg));
@@ -315,13 +312,11 @@ The npm package also installs this command as oma.",
       })
   };
   match command.as_str() {
-    "run" => commands::run::run(
+    "run" | "dev" => commands::run::run(
       &entry,
       &runtime,
       rust.as_deref(),
-      watch,
-      devtools,
-      mcp.then_some(mcp_port),
+      (command == "dev").then_some(dev),
       &app_args,
     ),
     "build" => {

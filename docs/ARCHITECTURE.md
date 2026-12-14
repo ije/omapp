@@ -16,7 +16,7 @@
 | [crates/webgpu](../crates/webgpu) | The optional WebGPU API through wgpu |
 | [crates/media](../crates/media) | The optional FFmpeg decoder for video and audio |
 | [crates/terminal](../crates/terminal) | The optional terminal for `<terminal>`: libghostty-vt and the PTY of the program |
-| [crates/devtools](../crates/devtools) | The devtools panel page, the devtools server, and the FPS HUD |
+| [crates/devtools](../crates/devtools) | The local MCP server and the optional performance display |
 | [crates/abi](../crates/abi) | The C ABI types and version constants that the runtime and the native plugins share |
 | [packages](../packages) | npm launcher, TypeScript declarations, and packages for each platform and architecture |
 | [scripts](../scripts) | JavaScriptCore, FFmpeg, libghostty-vt, and npm package builds |
@@ -54,7 +54,7 @@ The [bundler](../crates/cli/src/bundler/mod.rs) uses Oxc to parse, transform, an
 
 A bundle uses one thread for each core. While the main thread follows the imports from the entries and resolves them, build threads parse and transform the files that it finds. Then the main thread links the modules in import order, with the prepared modules. In a production build, the build threads also minify the modules: first by levels of the import order, so that each module compiles after the modules that import it, then the flat modules. The result is the same for any count of threads.
 
-`omapp run` and `omapp build` keep the compiled modules for the next build, in `node_modules/.cache/omapp` beside the app's `package.json`, or in `omapp/modules` of the system cache folder when the app has no `node_modules`. A file has one graph of modules for each realm and entry, with a hash of the CLI executable, the build mode and options, the features, `import.meta.env` and the loaders in the file name. A module is used again only when the hash of its file content and its compiler options are the same, and its imports resolve to the same modules. When the folder is larger than 512 MB, a build removes the graphs that builds used least recently. A cached module keeps the module numbers of the build that made it. So `omapp build` numbers the modules again in the order that the build reached them, and gives the same bytes as a build with no cache.
+`omapp dev`, `omapp run` and `omapp build` keep the compiled modules for the next build, in `node_modules/.cache/omapp` beside the app's `package.json`, or in `omapp/modules` of the system cache folder when the app has no `node_modules`. A file has one graph of modules for each realm and entry, with a hash of the CLI executable, the build mode and options, the features, `import.meta.env` and the loaders in the file name. A module is used again only when the hash of its file content and its compiler options are the same, and its imports resolve to the same modules. When the folder is larger than 512 MB, a build removes the graphs that builds used least recently. A cached module keeps the module numbers of the build that made it. So `omapp build` numbers the modules again in the order that the build reached them, and gives the same bytes as a build with no cache.
 
 The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the files of the app from literal values in the code:
 
@@ -63,17 +63,17 @@ The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the fi
 - `importScripts()` of an app file in a page worker makes a script chunk that runs as a classic script, not as a module.
 - `loadFile()` in main code includes the target HTML and its dependencies.
 - A CSS file that a page script or an alternate `<link>` names becomes a style sheet of the bundle.
-- As in Vite, the files of the `public` folder next to the app's `package.json` are at the root of `omapp:///` as they are, so a page can `fetch('/locales/en.json')` in `omapp run` and in built apps. A built app keeps them in `Resources/public`. A file with the name of a file of the build, like `index.html`, fails the build. Hidden files stay out.
+- As in Vite, the files of the `public` folder next to the app's `package.json` are at the root of `omapp:///` as they are, so a page can `fetch('/locales/en.json')` in `omapp dev`, `omapp run` and built apps. A built app keeps them in `Resources/public`. A file with the name of a file of the build, like `index.html`, fails the build. Hidden files stay out.
 
 The bundler follows the usual resolution rules:
 
 - Package `exports` and `imports` match the conditions of the realm (`browser`, or `node` and its related conditions), `import` or `require`, and the build mode. The order of the package decides.
 - In page code, the object form of the `browser` field replaces files and modules.
 - App code takes its compiler options from the nearest `tsconfig.json`, also through `extends`. Of the decorators, only `experimentalDecorators` works. Standard decorators fail the build.
-- `import.meta.glob()` works as in Vite: `**`, `!` patterns and arrays, and the options `eager`, `import`, `query`, `as`, `base` and `exhaustive`. The bundler adds the files that match at build time. With `eager` and `import`, a file without that export fails the build, as a static import does. In `omapp run --watch`, a new file in a folder of a glob doesn't rebuild yet.
+- `import.meta.glob()` works as in Vite: `**`, `!` patterns and arrays, and the options `eager`, `import`, `query`, `as`, `base` and `exhaustive`. The bundler adds the files that match at build time. With `eager` and `import`, a file without that export fails the build, as a static import does. In `omapp dev`, a new file in a folder of a glob doesn't rebuild yet.
 - As in Vite, `import()` of a template that starts with `./` or `../` and ends with a file extension, like ``import(`./locales/${name}.json`)``, imports one of the files that match it, with each `${}` as `*`. A `+` chain of strings, like `import('./locales/' + name + '.json')`, works the same. Another value rejects. Like esbuild, `require()` of such a name takes all the files of the folder, with no extension needed, and throws `MODULE_NOT_FOUND` for another value.
 - A `.module.css` file is a CSS Module, as in Vite: its classes, ids and keyframes get a scope, `:global` and `composes` work, and the import gives the scoped names as the default export and as named exports.
-- `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. No other variable goes into a bundle. `omapp run` gives all variables of the `.env` files to the app process.
+- `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. No other variable goes into a bundle. `omapp dev` and `omapp run` give all variables of the `.env` files to the app process.
 
 [Electron platform rules](../crates/runtime/build/electron_platform.rs) select JavaScript overrides and native operations for the Cargo target at build time. The same rules generate the [platform matrix](COMPATIBILITY_ELECTRON.md#platform-support). Run `OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix` to update it.
 
@@ -102,7 +102,7 @@ The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-
 
 | Mode | Execution |
 |---|---|
-| Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp run` uses this mode. |
+| Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp dev` and `omapp run` use this mode. |
 | `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS or `app.so` on Linux, paired with `libJavaScriptCoreAOT`. |
 
 AOT needs a native build (macOS arm64, Linux x64, or Linux arm64) and a JavaScript or TypeScript main entry. It also needs a C compiler on the build machine to link the image: `xcrun clang` from the Xcode command line tools on macOS, and `cc` on Linux. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.
@@ -375,11 +375,13 @@ The allocator belongs to `omapp-runtime`, so a Rust app cannot define another gl
 
 ## Development and distribution
 
-### `omapp run`
+### `omapp run` and `omapp dev`
 
-`omapp run` compiles a development bundle and sends it to the app as a JSON line on its own pipe. The app runs in a process group of its own, or a job object on Windows. So the processes that the app started end with it.
+The npm package also installs the command as `oma`. Both commands send the bundle to the app as a JSON line on a dedicated pipe. The app runs in its own process group, or a job object on Windows. Processes that the app starts end with it.
 
-With `--watch`:
+`oma run` compiles from source once with the production settings of `oma build`, including `.env.production` and a release build for a Rust main. It skips packaging, file watching, hot reload and devtools. The runtime closes the bundle pipe after reading the first line. Since the app runs from source, `app.isPackaged` stays false.
+
+`oma dev` watches files, applies updates and starts the MCP server automatically. The CLI keeps watching after the app exits. Press Ctrl+C to stop it. Add `--perf-hub` for the performance display.
 
 - A change to main code or shared chunks starts the app again. A change to Rust source also builds the executable again.
 - A change of page code sends one more line with only the changed parts. Only windows that show such a page update.
@@ -421,10 +423,10 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 - `OMAPP_FORCE_DEVICE_SCALE_FACTOR=<scale>`, like Chrome's `--force-device-scale-factor`, replaces the scale of the screens on macOS, for windows and `screen`. The render tests set 2: their numbers come from a 2x display, and layout units and snapped lengths change with the scale.
 - [benchmarks/app](../benchmarks/app) is the bench app: a test for each part of the renderer, with the groups on the left, the numbers of each test in the middle, and the stage where a test renders on the right. Its main, preload and page code also run in Electron. [run.mjs](../benchmarks/run.mjs) builds it for both, runs them, and prints script and frame times, the latency of actions, long frames, CPU, GPU, memory and the first paint side by side.
 - `ELECTRON_RUN_AS_NODE=1` selects the [headless script runner](../crates/runtime/src/node/script.rs): JavaScript with the supported Node APIs and no windows. `child_process.fork()` and `utilityProcess.fork()` start such a child with a JSON message channel. `ELECTRON_RUN_AS_NODE=1 omapp run script.js` runs the bundled script in this mode, as `electron script.js` does.
-- `--devtools` opens the [developer tools](../crates/runtime/src/desktop/panel.rs): a panel with a tree of layers, a console with text and level filters, the styles of the selected element, and the network requests and IPC messages since it opened, in a system web view beside the page. The records of requests and messages are kept only while the server runs or a panel is open.
-- `--enable-devtools-mcp` starts the HTTP/MCP server for inspection, screenshots, input, and CPU profiles. It prints a URL with a random token, which each request must have. The URL stays the same after a `--watch` restart.
+- `oma dev` prints a local MCP URL with a random token. Clients send JSON-RPC requests to that URL. The server listens on a free loopback port by default. Use `--devtools-mcp-port` for a fixed port. The URL stays the same across watch restarts. See the [devtools skill](../skills/omapp-devtools/SKILL.md) for profiling, debugging and inspection.
+- `oma dev --perf-hub` shows FPS, frame times and resource use in each window.
 
-The devtools panel, the server, and the FPS HUD are in the devtools library, which the runtime loads on first use. Production packages omit the library and reject developer tools.
+The runtime loads the devtools library for MCP and the optional display. Production packages omit the library.
 
 ### Running tests
 

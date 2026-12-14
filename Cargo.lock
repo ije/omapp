@@ -3182,6 +3182,7 @@ dependencies = [
  "anyhow",
  "base64",
  "core-foundation",
+ "getrandom 0.4.3",
  "libc",
  "rustc-demangle",
  "serde_json",

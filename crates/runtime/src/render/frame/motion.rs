@@ -109,7 +109,7 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
       && !dom.dirty
       && (*latest, *focus) == (doc.nodes.latest(), dom.interaction.focus)
       && state.viewports.get(&view.id) == Some(&viewport)
-      && view.hud.borrow().is_none()
+      && view.hud.get().is_none()
   }) else {
     return window.refresh();
   };

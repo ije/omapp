@@ -99,7 +99,7 @@ export interface App extends EventEmitter<AppEvents> {
   isReady(): boolean
   quit(): void
   exit(exitCode?: number): void
-  /** Works in built apps. `omapp run` ignores it. */
+  /** Works in built apps. `omapp run` and `omapp dev` ignore it. */
   relaunch(options?: { args?: string[]; execPath?: string }): void
   focus(options?: { steal: boolean }): void
   hide(): void
@@ -613,6 +613,7 @@ export declare class View extends EventEmitter<ViewEvents> {
 export interface WebPreferences {
   partition?: string
   javascript?: boolean
+  /** Accepted for compatibility. */
   devTools?: boolean
   nodeIntegration?: false
   contextIsolation?: true
@@ -846,6 +847,7 @@ export declare class WebContents extends EventEmitter<WebContentsEvents> {
   setAudioMuted(muted: boolean): void
   isAudioMuted(): boolean
   isCurrentlyAudible(): boolean
+  /** Does nothing. Use MCP with omapp dev. */
   openDevTools(options?: { mode?: 'left' | 'right' | 'bottom' | 'undocked' | 'detach'; activate?: boolean }): void
   closeDevTools(): void
   isDevToolsOpened(): boolean
@@ -1511,7 +1513,7 @@ export interface NotificationConstructorOptions {
   toastXml?: string
 }
 
-/** Needs an app bundle identifier, so in `omapp run` `show()` emits `failed`. Only `title`, `subtitle`, `body`, `silent` and `sound` apply. */
+/** Needs an app bundle identifier, so in `omapp run` and `omapp dev` `show()` emits `failed`. Only `title`, `subtitle`, `body`, `silent` and `sound` apply. */
 export declare class Notification extends EventEmitter<{
   show: [event: Event]
   click: [event: Event]

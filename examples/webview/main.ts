@@ -5,7 +5,7 @@ export default {
     const window = new BrowserWindow({ width: 1000, height: 720, title: 'WebKit browser' })
     window.loadFile(import.meta.resolve('./index.html'))
 
-    const view = new WebContentsView({ webPreferences: { devTools: true } })
+    const view = new WebContentsView()
     window.contentView.addChildView(view)
     view.setBounds({ x: 16, y: 90, width: 968, height: 590 })
     view.webContents.on('did-finish-load', () => console.log('Loaded:', view.webContents.getURL()))

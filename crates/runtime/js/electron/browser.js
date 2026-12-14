@@ -17,6 +17,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     isAudioMuted() { return false; }
     isCurrentlyAudible() { return false; }
     isDevToolsOpened() { return false; }
+    openDevTools() {}
     closeDevTools() {}
     isCrashed() { return false; }
     startDrag() {}
@@ -36,7 +37,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     setWebRTCUDPPortRange({ min = 0, max = 0 } = {}) { this.#kept.ports = { min: Number(min), max: Number(max) }; }
     getFrameRate() { return 120; }
     setFrameRate() {}
-    toggleDevTools() { this.openDevTools(); }
+    toggleDevTools() {}
     isDevToolsFocused() { return false; }
     isOffscreen() { return false; }
     isWaitingForResponse() { return false; }
@@ -75,15 +76,13 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     #zoom = 1;
     #back = false;
     #forward = false;
-    #devTools;
     #open = null;
     #popups = 0;
     constructor(options = {}) {
       super();
       // As in Electron, the user agent of the session applies to its new web contents.
       const agent = agents.get(options.partition || 'persist:default');
-      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, inspectable: options.devTools ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
-      this.#devTools = options.devTools !== false;
+      Object.defineProperty(this, 'id', { value: call('browser.create', { partition: options.partition || 'persist:default', javascript: options.javascript ?? true, navigation: true, ...(options.show ? { show: true } : {}), ...(options.store ? { store: true } : {}), ...(agent ? { userAgent: agent } : {}) }) });
       this.#agent = agent;
       this.#partition = options.partition;
       contents.set(this.id, this);
@@ -162,7 +161,6 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       if (!Number.isFinite(value) || value < 0.25 || value > 5) throw new RangeError('Zoom must be between 0.25 and 5');
       call('browser.command', this.id, 'zoom', value); this.#zoom = value;
     }
-    openDevTools() { if (this.#devTools) call('browser.command', this.id, 'inspect', null); }
     isDestroyed() { return this.#destroyed; }
     close() {
       if (this.#destroyed) return;
@@ -671,7 +669,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     appmenu: () => [{ role: 'about' }, separator, { role: 'services' }, separator, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }],
     filemenu: () => [{ role: 'close' }],
     editmenu: () => [{ role: 'undo' }, { role: 'redo' }, separator, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }, separator, { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }],
-    viewmenu: () => [{ role: 'reload' }, { role: 'forceReload' }, ...(nativeApp?.isPackaged ? [] : [{ role: 'toggleDevTools' }]), separator, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, separator, { role: 'togglefullscreen' }],
+    viewmenu: () => [{ role: 'reload' }, { role: 'forceReload' }, separator, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, separator, { role: 'togglefullscreen' }],
     windowmenu: () => [{ role: 'minimize' }, { role: 'zoom' }, separator, { role: 'front' }],
     recentdocuments: () => [{ role: 'clearRecentDocuments' }],
   };
@@ -696,7 +694,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         // macOS runs the other roles natively. Elsewhere, as in Electron, they act on the focused window.
         if (__platformName !== 'darwin' && key) {
           if (editRoles[key]) return contents?.[editRoles[key]]();
-          if (key === 'toggledevtools') return contents?.toggleDevTools();
           if (key === 'togglefullscreen') return window?.setFullScreen(!window.isFullScreen());
           if (key === 'minimize') return window?.minimize();
           if (key === 'close') return window?.close();
@@ -806,7 +803,6 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
   const activate = (item, window, event) => {
     const role = item.role?.toLowerCase(), contents = window?.webContents;
     if (editRoles[role]) contents?.[editRoles[role]]();
-    else if (role === 'toggledevtools') contents?.toggleDevTools();
     else if (role === 'togglefullscreen') window?.setFullScreen(!window.isFullScreen());
     else if (role === 'reload') contents?.reload();
     else if (role === 'forcereload') contents?.reloadIgnoringCache();
@@ -887,7 +883,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
         ...(__platformName === 'darwin' ? [{ role: 'appMenu' }] : []),
         { role: 'fileMenu' },
         { role: 'editMenu' },
-        { label: 'View', submenu: [...(nativeApp.isPackaged ? [] : [{ role: 'toggleDevTools' }, separator]), { role: 'togglefullscreen' }] },
+        { label: 'View', submenu: [{ role: 'togglefullscreen' }] },
         { role: 'windowMenu' },
         { role: 'help', submenu: [{ role: 'about' }] },
       ]);

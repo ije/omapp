@@ -2,7 +2,6 @@ pub mod app;
 pub(crate) mod main;
 pub(crate) mod mcp;
 mod page;
-pub(crate) mod panel;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -94,8 +93,6 @@ pub struct Desktop {
   link: Link,
   queue: Arc<PageQueue>,
   views: HashMap<u64, View>,
-  devtools: HashMap<u64, panel::DevTools>,
-  main_logs: Vec<serde_json::Value>,
   files: Arc<HashMap<String, String>>,
   template: Arc<Template>,
   owner: Option<u64>,
@@ -136,7 +133,7 @@ impl Desktop {
     Self::create(bundle, false)
   }
 
-  // Each line from `omapp run` holds the changed files, as `[kept start, kept end, new middle, old length]` or
+  // Each line from `omapp dev` holds the changed files, as `[kept start, kept end, new middle, old length]` or
   // `null` for a removed file, and what each changed page does: `"reload"`, or a list of sheets to swap.
   pub fn reload_from(&self, mut input: impl std::io::BufRead + Send + 'static) {
     let link = self.link.clone();
@@ -206,7 +203,7 @@ impl Desktop {
                 serde_json::json!({"op":"reload","pages":update["pages"]}),
               ));
             }
-            // `omapp run` starts the app again with the whole bundle.
+            // `omapp dev` starts the app again with the whole bundle.
             None => {
               eprintln!("omapp: the bundle update does not fit the app; restarting");
               std::process::exit(75);
@@ -387,8 +384,6 @@ impl Desktop {
       queue: link.shared_queue(),
       link,
       views: HashMap::new(),
-      devtools: HashMap::new(),
-      main_logs: Vec::new(),
       files: template.files.clone(),
       template,
       owner: None,
@@ -436,7 +431,7 @@ impl Desktop {
               None
                 if !view.dropped
                   && message.value[1] == "event"
-                  && !self.host.borrow().app.packaged =>
+                  && !self.host.borrow().app.production =>
               {
                 view.dropped = true;
                 eprintln!(
@@ -450,10 +445,6 @@ impl Desktop {
           ToPage::All(command) => {
             if command["op"] == "theme" {
               self.host.borrow_mut().sync_theme();
-            } else if command["op"] == "logs" && !self.devtools.is_empty() {
-              self
-                .main_logs
-                .extend(command["args"].as_array().into_iter().flatten().cloned());
             } else if command["op"] == "reload" {
               let host = self.host.borrow();
               for &id in self.views.keys() {
@@ -589,13 +580,7 @@ impl Desktop {
             state.styles.invalidate();
             page.dirty = true;
           }
-          "devtools" | "hud" | "inspect" | "overlay" => {
-            if let Err(error) = self.tools(action, id, args, cx.as_deref_mut()) {
-              eprintln!("omapp: developer tools: {error:#}");
-            }
-          }
           "close" => {
-            self.devtools.remove(&id);
             if let Some(view) = self.views.remove(&id) {
               if let Some(data) = view.data.upgrade() {
                 data.frames.borrow_mut().clear();
@@ -952,9 +937,10 @@ impl Desktop {
         let Some(view) = app.views.get_mut(&id) else {
           continue;
         };
-        let (fullscreen, devtools) = (state.fullscreen, crate::native::devtools::enabled());
-        let focused = focused || devtools;
-        let hidden = (state.minimized || !state.visible || state.occluded) && !devtools;
+        let fullscreen = state.fullscreen;
+        let emulate = crate::native::devtools::emulate_focus();
+        let focused = focused || emulate;
+        let hidden = (state.minimized || !state.visible || state.occluded) && !emulate;
         if view.hidden != hidden
           && let Some(renderer) = &view.renderer
         {
@@ -1119,53 +1105,6 @@ impl Desktop {
           }
         }
       }
-      // After the events above, so the panel and its logs see what their listeners changed.
-      for (&id, tools) in &app.devtools {
-        let Some(view) = app.views.get(&id) else {
-          continue;
-        };
-        let Some(engine) = view.renderer.as_deref() else {
-          continue;
-        };
-        let (commands, data) = (tools.commands(), view.data.upgrade());
-        let result = view::scripted(cx, None, || -> Result<()> {
-          for command in &commands {
-            tools.answer(command, engine, &app.host, data.as_deref())?;
-          }
-          let revision = data.as_deref().and_then(|data| {
-            let store = data.store.borrow();
-            store.pages.get(&id).map(|page| page.doc.nodes.latest())
-          });
-          tools.poll(engine, revision.unwrap_or(0))?;
-          Ok(())
-        });
-        if let Err(error) = result {
-          eprintln!("omapp: developer tools: {error:#}");
-          tools.closed.set(true);
-        }
-        if tools.is_closed()
-          && let Err(error) = view::scripted(cx, None, || panel::release(engine))
-        {
-          eprintln!("omapp: developer tools: {error:#}");
-        }
-        if let Some(handle) = view.handle.filter(|_| !commands.is_empty()) {
-          cx.refresh_window(handle);
-        }
-        if let Some(data) = data.filter(|_| tools.is_closed()) {
-          data.inspect.take();
-        }
-      }
-      app.devtools.retain(|_, tools| !tools.is_closed());
-      if !app.devtools.is_empty() || mcp {
-        let logs: Vec<_> = app.host.borrow_mut().logs.drain(..).collect();
-        let main_logs = std::mem::take(&mut app.main_logs);
-        for tools in app.devtools.values() {
-          if let Err(error) = tools.events(&logs).and_then(|()| tools.events(&main_logs)) {
-            eprintln!("omapp: developer tools: {error:#}");
-            tools.closed.set(true);
-          }
-        }
-      }
       app.titles(Some(cx))?;
       let host = app.host.borrow();
       if app.queue.pending()
@@ -1306,10 +1245,10 @@ impl Desktop {
     Ok(self.link.exit_code())
   }
 
-  pub fn run(self, devtools: bool, mcp: Option<u16>) -> Result<i32> {
+  pub fn run(self, perf_hub: bool, mcp: Option<u16>) -> Result<i32> {
     ensure!(
-      !(devtools || mcp.is_some()) || !self.host.borrow().app.packaged,
-      "Developer tools are unavailable in packaged apps"
+      (!perf_hub && mcp.is_none()) || !self.host.borrow().app.production,
+      "Developer tools require development mode"
     );
     let Self {
       api,
@@ -1322,6 +1261,9 @@ impl Desktop {
     drop((api, host));
     let main = main.context("Missing the main side")?;
     crate::webview::on_main_thread(|task| renderer::sync_main(task), renderer::post_main);
+    if perf_hub {
+      crate::render::Hud::enable()?;
+    }
     if let Some(port) = mcp {
       mcp::start(port, link.clone())?;
     }
@@ -1413,15 +1355,6 @@ impl Desktop {
       renderer::trace("ready");
       main.drive();
       let first = main.first_window();
-      if devtools {
-        match first {
-          Some(id) => link.page(ToPage::Window(
-            id,
-            serde_json::json!({"op":"window","args":["devtools",id]}),
-          )),
-          None => link.main(ToMain::OpenTools),
-        }
-      }
       // The first main menu costs AppKit 20-30 ms, so the default menu waits for the first frame.
       match first {
         Some(id) => link.page(ToPage::Window(
@@ -1473,8 +1406,6 @@ impl Desktop {
       link,
       queue,
       views: HashMap::new(),
-      devtools: HashMap::new(),
-      main_logs: Vec::new(),
       files: template.files.clone(),
       template,
       owner,

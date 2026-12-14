@@ -7,7 +7,6 @@ pub(crate) use frame::anchor::{Anchored, unplaced};
 pub(crate) mod hit;
 mod hud;
 pub(crate) mod inline;
-pub(crate) mod inspect;
 pub mod layout;
 pub mod media;
 mod page;
@@ -19,7 +18,6 @@ pub(crate) mod transition;
 use crate::css::properties::Display;
 use crate::style;
 pub(crate) use hud::Hud;
-pub(crate) use inspect::Inspect;
 pub use page::PageState;
 use paint::{background, field, native, terminal, text};
 use renderer::{App, Window};
@@ -85,9 +83,8 @@ pub(crate) struct ViewState {
   caret: RefCell<Option<text::Blink>>,
   /// The drawing of each terminal session, kept from frame to frame.
   terminals: RefCell<rustc_hash::FxHashMap<u32, terminal::Drawn>>,
-  pub(crate) hud: RefCell<Option<hud::Hud>>,
-  pub(crate) inspect: Cell<inspect::Inspect>,
   kept: RefCell<rustc_hash::FxHashMap<usize, element::kept::Kept>>,
+  pub(crate) hud: std::cell::OnceCell<Hud>,
   // Text layouts of released hooks that a busy store kept, which the next frame takes out of `text_layouts`.
   unlaid: RefCell<Vec<(usize, layout::TextLayout)>>,
   plans: RefCell<element::plan::Plans>,
@@ -401,9 +398,8 @@ impl ViewState {
       promote: Cell::new(None),
       caret: RefCell::default(),
       terminals: RefCell::default(),
-      hud: RefCell::default(),
-      inspect: Cell::default(),
       kept: RefCell::default(),
+      hud: Default::default(),
       unlaid: RefCell::default(),
       plans: RefCell::default(),
       flags: RefCell::default(),

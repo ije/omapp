@@ -537,18 +537,16 @@ impl Shared {
       };
       self.keep_map(format!("script-{index}.js"), map);
     }
-    // `omapp run` keeps the chunks of main code, like the scripts of `fork()`, in a file for children.
-    if !self.production {
-      let processes: Vec<_> = self
-        .workers
-        .borrow()
-        .iter()
-        .filter(|((_, realm), _)| *realm == Realm::Main)
-        .map(|(_, index)| format!("script-{index}.js"))
-        .collect();
-      if !processes.is_empty() {
-        files.insert("processes.json".into(), json!(processes).to_string());
-      }
+    // Source launches keep the scripts of fork(), including those of preloads, in a file for children.
+    let processes: Vec<_> = self
+      .workers
+      .borrow()
+      .iter()
+      .filter(|((_, realm), _)| *realm == Realm::Main)
+      .map(|(_, index)| format!("script-{index}.js"))
+      .collect();
+    if !processes.is_empty() {
+      files.insert("processes.json".into(), json!(processes).to_string());
     }
     for (_, (name, source)) in self.pages.take() {
       if !name.is_empty() {

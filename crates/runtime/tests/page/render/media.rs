@@ -31,7 +31,7 @@ fn canvases_draw_their_drawable_elements() {
         await frames('paints === ' + (paints + 2), 'requestPaint did not paint');
         if ((await run('state()')).changed !== '') fail('requestPaint listed a changed element');
         // The drawn field takes the pointer and the keyboard, and what the user types paints.
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         await input({ action: 'click', x: 110, y: 50 });
         await input({ action: 'click', x: 60, y: 85 });
         await frames('clicks === 1 && document.activeElement.id === "field"', 'the click missed the drawn field');

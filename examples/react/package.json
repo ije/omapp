@@ -5,7 +5,7 @@
   "main": "main.ts",
   "features": ["reactCompiler"],
   "scripts": {
-    "dev": "omapp run --watch",
+    "dev": "omapp dev",
     "build": "omapp build"
   },
   "dependencies": {

@@ -20,7 +20,7 @@
         assert(menu.items.map(item => item.label).join(',') === 'Menu Test,File,Edit,View,Window,Help', 'Default menu sections');
         const quit = menu.items[0].submenu.items.find(item => item.role === 'quit');
         assert(quit.label === 'Quit Menu Test' && quit.accelerator === 'Command+Q', 'Use the app name and standard quit shortcut');
-        assert(menu.items[3].submenu.items.some(item => item.role === 'toggleDevTools') === !packaged, 'Developer Tools are only available in development');
+        assert(menu.items[3].submenu.items.every(item => item.role !== 'toggleDevTools'), 'No Developer Tools in the default menu');
         if (!packaged) globalThis.menuTemplate = calls[0][1];
       }
       __omappInitMenu();
@@ -47,7 +47,7 @@
   const all = Menu.buildFromTemplate(roles.map(role => ({ role })));
   assert(all.items.every(item => item.label), 'Every Electron role has a default label');
   assert(['Reload', 'Actual Size', 'Zoom In', 'Roles', 'Edit', 'Window'].every(label => all.items.some(item => item.label === label)), 'Electron role labels');
-  assert(all.items.find(item => item.role === 'viewMenu').submenu.items.map(item => item.role).join() === 'reload,forceReload,toggleDevTools,,resetZoom,zoomIn,zoomOut,,togglefullscreen', 'viewMenu default submenu');
+  assert(all.items.find(item => item.role === 'viewMenu').submenu.items.map(item => item.role).join() === 'reload,forceReload,,resetZoom,zoomIn,zoomOut,,togglefullscreen', 'viewMenu default submenu');
   const sub = Menu.buildFromTemplate([{ label: 'New' }]);
   let clickArgs;
   const menu = Menu.buildFromTemplate([{ id: 'file', label: 'File', submenu: sub }, { id: 'run', label: 'Run', click: (...args) => { clickArgs = args; } }, { id: 'check', type: 'checkbox' }, { type: 'separator' }, { id: 'a', type: 'radio', checked: true }, { id: 'b', type: 'radio' }, { role: 'reload' }]);

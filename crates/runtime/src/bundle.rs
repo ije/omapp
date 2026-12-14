@@ -59,6 +59,8 @@ pub fn unpack_page(bytes: &[u8]) -> Result<Document> {
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct Bundle {
+  #[serde(default)]
+  pub production: bool,
   #[serde(skip)]
   pub packaged: bool,
   #[serde(skip)]
@@ -295,6 +297,7 @@ pub struct AppInfo {
   pub version: Option<String>,
   pub path: std::path::PathBuf,
   pub packaged: bool,
+  pub production: bool,
   pub rust_main: bool,
   pub features: Features,
   pub webview: bool,
@@ -322,6 +325,7 @@ impl AppInfo {
         bundle.root.clone()
       },
       packaged: bundle.packaged,
+      production: bundle.production || bundle.packaged,
       rust_main,
       features: package.features,
       webview: package.webview,
@@ -519,13 +523,14 @@ pub fn write(path: &Path, files: &BBTreeMap<String, String>) -> Result<usize> {
   Ok(bytes.len())
 }
 
-// Pages of `omapp run` get the hooks that swap sheets.
+// Pages of `omapp dev` get the hooks that swap sheets.
 pub(crate) static DEV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// `omapp run` sends the bundle and its updates on this descriptor, a Windows handle on Windows. Children of the
+// The CLI sends the bundle on this descriptor, a Windows handle on Windows. Children of the
 // app must not get it: they could read bundles or keep the pipe open.
-pub fn from_descriptor(fd: usize) -> Result<(Bundle, impl std::io::BufRead + Send + 'static)> {
-  DEV.store(true, std::sync::atomic::Ordering::Relaxed);
+pub fn from_descriptor(
+  fd: usize,
+) -> Result<(Bundle, Option<impl std::io::BufRead + Send + 'static>)> {
   #[cfg(unix)]
   let input = unsafe {
     use std::os::fd::FromRawFd;
@@ -554,7 +559,10 @@ pub fn from_descriptor(fd: usize) -> Result<(Bundle, impl std::io::BufRead + Sen
   let mut input = std::io::BufReader::new(input);
   let mut line = Vec::new();
   std::io::BufRead::read_until(&mut input, b'\n', &mut line)?;
-  Ok((serde_json::from_slice(&line)?, input))
+  let bundle: Bundle = serde_json::from_slice(&line)?;
+  let dev = !bundle.production;
+  DEV.store(dev, std::sync::atomic::Ordering::Relaxed);
+  Ok((bundle, dev.then_some(input)))
 }
 
 pub fn read(directory: &Path) -> Result<Bundle> {

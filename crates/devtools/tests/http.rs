@@ -23,7 +23,7 @@ struct Host {
 unsafe extern "C" {
   fn omapp_devtools_mcp_start(port: u16, host: &'static Host) -> *mut c_char;
   fn omapp_devtools_mcp_poll(app: *mut c_void) -> bool;
-  fn omapp_devtools_mcp_logs(logs: *const u8, len: usize);
+  fn omapp_devtools_mcp_log(line: *const u8, len: usize);
 }
 
 extern "C" fn connect(_: usize) -> i32 {
@@ -122,11 +122,30 @@ fn raw(request: &str) -> (u16, String) {
   (status, body.to_owned())
 }
 
-fn tool(name: &str, body: &str) -> (u16, String) {
+fn post(body: &str) -> (u16, String) {
   raw(&format!(
-    "POST /{TOKEN}/{name} HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+    "POST /{TOKEN}/mcp HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
     body.len()
   ))
+}
+
+fn rpc(body: &str) -> serde_json::Value {
+  let (status, text) = post(body);
+  assert_eq!(status, 200, "{text}");
+  serde_json::from_str(&text).unwrap()
+}
+
+fn tool(name: &str, body: &str) -> (bool, String) {
+  let args: serde_json::Value =
+    serde_json::from_str(if body.is_empty() { "{}" } else { body }).unwrap();
+  let call = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+  let result = rpc(&call.to_string());
+  assert!(result["error"].is_null(), "{result}");
+  let result = &result["result"];
+  (
+    result["isError"] != true,
+    result["content"][0]["text"].as_str().unwrap().to_owned(),
+  )
 }
 
 #[test]
@@ -137,8 +156,11 @@ fn only_local_clients_with_the_token_and_no_origin_reach_the_tools() {
     ))
     .0
   };
-  assert_eq!(get(&format!("/{TOKEN}/"), ""), 200);
-  assert_eq!(get(&format!("/{TOKEN}"), ""), 200);
+  assert_eq!(get(&format!("/{TOKEN}/"), ""), 404);
+  assert_eq!(get(&format!("/{TOKEN}"), ""), 404);
+  assert_eq!(get(&format!("/{TOKEN}/mcp"), ""), 405);
+  assert_eq!(raw(&format!("POST /{TOKEN}/windows HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}")).0, 404);
+  assert_eq!(post("{").0, 400);
   let wrong = format!("/{}0/", &TOKEN[..TOKEN.len() - 1]);
   assert_eq!(get(&wrong, ""), 403);
   assert_eq!(get(&format!("/{}/", &TOKEN[..8]), ""), 403);
@@ -158,7 +180,7 @@ fn only_local_clients_with_the_token_and_no_origin_reach_the_tools() {
 #[test]
 fn a_huge_chunk_size_is_refused() {
   let (status, body) = raw(&format!(
-    "POST /{TOKEN}/console HTTP/1.1\r\nHost: local\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\nffffffffffffffff\r\n"
+    "POST /{TOKEN}/mcp HTTP/1.1\r\nHost: local\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\nffffffffffffffff\r\n"
   ));
   assert_eq!((status, body.as_str()), (400, "Request is too large"));
 }
@@ -167,13 +189,11 @@ fn a_huge_chunk_size_is_refused() {
 fn big_answers_are_cut_with_a_note() {
   port();
   let line = "x".repeat(200);
-  let logs = format!(
-    "[{}]",
-    vec![format!(r#"{{"method":"Runtime.consoleAPICalled","params":{{"type":"log","text":"{line}","context":"main"}}}}"#); 1000].join(",")
-  );
-  unsafe { omapp_devtools_mcp_logs(logs.as_ptr(), logs.len()) };
-  let (status, text) = tool("console", r#"{"since":0}"#);
-  assert_eq!(status, 200);
+  for _ in 0..1000 {
+    unsafe { omapp_devtools_mcp_log(line.as_ptr(), line.len()) };
+  }
+  let (ok, text) = tool("console", r#"{"since":0}"#);
+  assert!(ok);
   assert!(text.len() < 100_200, "{}", text.len());
   assert!(
     text.ends_with("more bytes. Ask for less, for example with a selector or a slice."),
@@ -184,79 +204,72 @@ fn big_answers_are_cut_with_a_note() {
 
 #[test]
 fn each_tool_answers_over_http_without_windows() {
-  for (name, body, status, start) in [
-    ("windows", "", 200, "[]"),
-    ("paint", "", 400, "The app has no windows"),
+  for (name, body, ok, start) in [
+    ("windows", "", true, "[]"),
     (
       "console",
       r#"{"since":9999999999999999999}"#,
-      200,
+      true,
       "No console messages.",
     ),
-    (
-      "profile",
-      r#"{"action":"stop"}"#,
-      400,
-      "No profile is running",
-    ),
-    ("profile", r#"{"duration":10}"#, 200, "Profiled "),
+    ("paint", "", false, "The app has no windows"),
     (
       "emulate",
       r#"{"color_scheme":"dark"}"#,
-      200,
+      true,
       "Media features set for all windows.",
     ),
     (
       "emulate",
       "{}",
-      400,
+      false,
       "Pass width, height, color_scheme, reduced_motion or overlay",
     ),
     (
       "evaluate",
       r#"{"expression":"1"}"#,
-      400,
+      false,
       "No JavaScript context for Main",
     ),
     (
       "wait",
       r#"{"expression":"true"}"#,
-      400,
+      false,
       "No JavaScript context for Main",
     ),
     (
       "wait",
       r#"{"until":"never"}"#,
-      400,
+      false,
       "Pass until frame or idle",
     ),
-    ("navigate", r#"{"window":1}"#, 400, "No window 1"),
+    ("navigate", r#"{"window":1}"#, false, "No window 1"),
     (
       "debugger",
       r#"{"action":"state"}"#,
-      200,
+      true,
       "Running. Breakpoints: none",
     ),
     (
       "debugger",
       r#"{"action":"break","url":"a.js","line":1}"#,
-      400,
+      false,
       "No JavaScript context for Main",
     ),
-    ("dom", "", 400, "The app has no windows"),
-    ("screenshot", "", 400, "The app has no windows"),
+    ("dom", "", false, "The app has no windows"),
+    ("screenshot", "", false, "The app has no windows"),
     (
       "input",
       r#"{"action":"click","x":1,"y":1}"#,
-      400,
+      false,
       "The app has no windows",
     ),
-    ("memory", "", 400, "The app has no windows"),
-    ("compare", "", 400, "The app has no windows"),
+    ("memory", "", false, "The app has no windows"),
+    ("compare", "", false, "The app has no windows"),
     (
       "sample",
       r#"{"thread":"no-such-thread","duration":1000}"#,
-      400,
+      false,
       if cfg!(windows) {
         "The sample tool works on"
       } else {
@@ -266,25 +279,24 @@ fn each_tool_answers_over_http_without_windows() {
     (
       "network",
       r#"{"body":64}"#,
-      200,
+      true,
       r#"[{"id":1,"url":"https://example.com/"}]"#,
     ),
     (
       "ipc",
       r#"{"window":1}"#,
-      200,
+      true,
       r#"[{"id":2,"channel":"save"}]"#,
     ),
-    ("storage", "", 400, "The app has no windows"),
-    ("text", "", 400, "The app has no windows"),
+    ("storage", "", false, "The app has no windows"),
+    ("text", "", false, "The app has no windows"),
     // Without a main script, as in a Rust app, the native side answers them and `navigate`.
-    ("dialog", "", 200, r#"{"queued":0"#),
-    ("clipboard", "", 200, "copied"),
-    ("missing", "", 404, "Not found"),
+    ("dialog", "", true, r#"{"queued":0"#),
+    ("clipboard", "", true, "copied"),
   ] {
     let answer = tool(name, body);
     assert!(
-      answer.0 == status && answer.1.starts_with(start),
+      answer.0 == ok && answer.1.starts_with(start),
       "{name} {body}: {answer:?}"
     );
   }
@@ -310,7 +322,7 @@ fn sample_gives_demangled_rust_names() {
   let (status, report) = tool("sample", r#"{"thread":"demangle-probe","duration":1000}"#);
   stop.store(true, std::sync::atomic::Ordering::Relaxed);
   thread.join().unwrap();
-  assert_eq!(status, 200, "{report}");
+  assert!(status, "{report}");
   assert!(report.contains("http::busy_probe  (in "), "{report}");
   assert!(
     !report.contains("_ZN") && !report.contains("_R"),
@@ -320,11 +332,6 @@ fn sample_gives_demangled_rust_names() {
 
 #[test]
 fn mcp_clients_list_and_call_the_tools() {
-  let rpc = |body: &str| {
-    let (status, text) = tool("mcp", body);
-    assert_eq!(status, 200, "{text}");
-    serde_json::from_str::<serde_json::Value>(&text).unwrap()
-  };
   let init = rpc(
     r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
   );
@@ -336,14 +343,16 @@ fn mcp_clients_list_and_call_the_tools() {
     .iter()
     .map(|tool| tool["name"].as_str().unwrap().to_owned())
     .collect();
-  let help = raw(&format!(
-    "GET /{TOKEN}/ HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"
-  ))
-  .1;
-  for name in &names {
-    assert!(help.contains(&format!("\n{name}: ")), "{name}");
-  }
   assert_eq!(names.len(), 21, "{names:?}");
+  for params in [
+    r#"{"name":"missing"}"#,
+    r#"{"name":"windows","arguments":[]}"#,
+  ] {
+    let call = rpc(&format!(
+      r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{params}}}"#
+    ));
+    assert_eq!(call["error"]["code"], -32602);
+  }
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );
@@ -353,11 +362,46 @@ fn mcp_clients_list_and_call_the_tools() {
   );
   assert_eq!(call["result"]["content"][0]["text"], "[]");
   assert_eq!(
-    tool(
-      "mcp",
-      r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
-    )
-    .0,
+    post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0,
     202
   );
+}
+
+#[test]
+fn profiles_are_exclusive_and_timed_profiles_save_records() {
+  let status = || {
+    let (ok, text) = tool("profile", r#"{"action":"status"}"#);
+    assert!(ok, "{text}");
+    serde_json::from_str::<serde_json::Value>(&text).unwrap()
+  };
+  for args in [
+    r#"{"action":"stop"}"#,
+    r#"{"duration":0}"#,
+    r#"{"action":"start","duration":20}"#,
+    r#"{"duration":60001}"#,
+  ] {
+    assert!(!tool("profile", args).0);
+  }
+  assert!(tool("profile", r#"{"action":"start"}"#).0);
+  assert_eq!(status()["timed"], false);
+  assert!(!tool("profile", r#"{"duration":10}"#).0);
+  assert!(tool("profile", r#"{"action":"stop"}"#).0);
+
+  let path = std::env::temp_dir().join(format!("omapp-records-{}.json", std::process::id()));
+  let args = serde_json::json!({"duration":500, "records":path}).to_string();
+  let timed = std::thread::spawn(move || tool("profile", &args));
+  while status()["timed"] != true {
+    assert!(!timed.is_finished());
+    std::thread::sleep(Duration::from_millis(5));
+  }
+  assert!(!tool("profile", r#"{"action":"stop"}"#).0);
+  let (ok, report) = timed.join().unwrap();
+  assert!(
+    ok && report.starts_with("Profiled ") && report.contains("Wrote 0 records"),
+    "{report}"
+  );
+  assert_eq!(status()["running"], false);
+  let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+  std::fs::remove_file(path).unwrap();
+  assert_eq!(data["records"], serde_json::json!([]));
 }

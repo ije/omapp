@@ -707,7 +707,7 @@ fn streamed_responses_with_content_length_end_with_no_error() {
   run(
     r#"
         const {assert,http}=__omapp,errors=[];
-        globalThis.__omappLogged=args=>{errors.push(args.join(' '));};
+        globalThis.console={...console,error:(...args)=>errors.push(args.join(' '))};
         const server=http.createServer((req,res)=>{res.setHeader('content-length','6');res.write('abc');setTimeout(()=>res.end('def'),5);});
         await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
         for(let i=0;i<3;i++)assert.strictEqual(await(await fetch(`http://127.0.0.1:${server.address().port}/`)).text(),'abcdef');

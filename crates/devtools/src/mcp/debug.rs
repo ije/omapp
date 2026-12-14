@@ -3,6 +3,13 @@ use super::{source_map::SourceMap, *};
 pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
   let action = args["action"].as_str().context("Expected an action")?;
   let paused = STATE.with_borrow(|state| state.paused.as_ref().map(|(ctx, _)| *ctx));
+  if matches!(
+    action,
+    "state" | "resume" | "step_over" | "step_into" | "step_out"
+  ) && let Some(ctx) = paused
+  {
+    ensure!(target(args)? == ctx, "A different context is paused");
+  }
   let text = match action {
     "state" => return state(args).map(Some),
     "resume" | "step_over" | "step_into" | "step_out" => {
@@ -16,7 +23,10 @@ pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
       if action != "resume" {
         STATE.with_borrow_mut(|state| state.stepping = Some(reply.clone()));
       }
-      request(ctx, method, json!({}))?;
+      if let Err(error) = request(ctx, method, json!({})) {
+        STATE.with_borrow_mut(|state| state.stepping = None);
+        return Err(error);
+      }
       if action != "resume" {
         return Ok(None);
       }
@@ -30,29 +40,39 @@ pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
     }
     "exceptions" => {
       let ctx = target(args)?;
+      let mode = args
+        .get("state")
+        .map(|v| v.as_str().unwrap_or(""))
+        .unwrap_or("uncaught");
+      ensure!(
+        matches!(mode, "none" | "uncaught" | "all"),
+        "Expected none, uncaught or all for state"
+      );
       debug(ctx)?;
-      let mode = args["state"].as_str().unwrap_or("uncaught");
       request(ctx, "Debugger.setPauseOnExceptions", json!({"state": mode}))?;
       format!("Pause on exceptions: {mode}.")
     }
     "break" => {
       let ctx = target(args)?;
-      debug(ctx)?;
       breakpoint(ctx, args)?
     }
     "watch" | "unwatch" => {
       let ctx = target(args)?;
-      debug(ctx)?;
-      let expression = args["expression"].as_str();
+      let expression = args["expression"].as_str().filter(|s| !s.trim().is_empty());
       ensure!(
-        action == "unwatch" || expression.is_some(),
+        expression.is_some() || (action == "unwatch" && args.get("expression").is_none()),
         "Expected an expression"
       );
+      debug(ctx)?;
       STATE
         .with_borrow_mut(|state| {
           let watches = &mut state.sessions.get_mut(&ctx)?.watches;
           match expression {
-            Some(expression) if action == "watch" => watches.push(expression.into()),
+            Some(expression) if action == "watch" => {
+              if !watches.iter().any(|watch| watch == expression) {
+                watches.push(expression.into());
+              }
+            }
             _ => watches.retain(|watch| expression.is_some_and(|expression| expression != watch)),
           }
           Some(format!("Watching {} expression(s).", watches.len()))
@@ -61,24 +81,31 @@ pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
     }
     "clear" => {
       let ctx = target(args)?;
-      debug(ctx)?;
-      let id = args["id"].as_str();
-      let ids: Vec<String> = STATE
-        .with_borrow_mut(|state| {
-          let session = state.sessions.get_mut(&ctx)?;
-          let (removed, kept) = std::mem::take(&mut session.breakpoints)
-            .into_iter()
-            .partition(|(breakpoint, _)| id.is_none_or(|id| id == breakpoint));
-          session.breakpoints = kept;
-          Some(removed.into_iter().map(|(id, _)| id).collect::<Vec<_>>())
-        })
-        .unwrap_or_default();
+      let id = args
+        .get("id")
+        .map(|id| id.as_str().context("Expected a breakpoint id"))
+        .transpose()?;
+      let ids = STATE.with_borrow(|state| {
+        state
+          .sessions
+          .get(&ctx)
+          .into_iter()
+          .flat_map(|session| &session.breakpoints)
+          .filter(|(found, _)| id.is_none_or(|id| id == found))
+          .map(|(id, _)| id.clone())
+          .collect::<Vec<_>>()
+      });
       for id in &ids {
         request(
           ctx,
           "Debugger.removeBreakpoint",
           json!({"breakpointId": id}),
         )?;
+        STATE.with_borrow_mut(|state| {
+          if let Some(session) = state.sessions.get_mut(&ctx) {
+            session.breakpoints.retain(|(found, _)| found != id);
+          }
+        });
       }
       format!("Removed {} breakpoint(s).", ids.len())
     }
@@ -88,9 +115,28 @@ pub(super) fn debugger(args: &Value, reply: &Reply) -> Result<Option<Value>> {
 }
 
 fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
-  let url = args["url"].as_str().context("Expected a url")?;
-  let line = args["line"].as_u64().context("Expected a line")?.max(1) as u32 - 1;
-  let column = args["column"].as_u64().unwrap_or(1).max(1) as u32 - 1;
+  let url = args["url"]
+    .as_str()
+    .filter(|s| !s.trim().is_empty())
+    .context("Expected a url")?;
+  let position = |value: &Value| {
+    value
+      .as_u64()
+      .filter(|n| (1..=i32::MAX as u64).contains(n))
+      .map(|n| n as u32 - 1)
+  };
+  let line = position(&args["line"]).context("Expected a positive line number")?;
+  let column = match args.get("column") {
+    Some(value) => position(value).context("Expected a positive column number")?,
+    None => 0,
+  };
+  for field in ["log", "condition"] {
+    ensure!(
+      args.get(field).is_none_or(Value::is_string),
+      "Expected a string for {field}"
+    );
+  }
+  debug(ctx)?;
   // A logpoint is a condition that logs and is always false, as in Chrome.
   let condition = match (args["condition"].as_str(), args["log"].as_str()) {
     (condition, Some(log)) => format!(
@@ -183,10 +229,16 @@ fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
 pub(super) fn state(args: &Value) -> Result<Value> {
   pump();
   let Some((ctx, paused)) = STATE.with_borrow(|state| state.paused.clone()) else {
+    ensure!(args.get("frame").is_none(), "The app is not paused");
+    let ctx = if args["window"].is_null() {
+      context(Role::Main)
+    } else {
+      Some(target(args)?)
+    };
     let breakpoints = STATE.with_borrow(|state| {
-      state
-        .sessions
-        .values()
+      ctx
+        .and_then(|ctx| state.sessions.get(&ctx))
+        .into_iter()
         .flat_map(|session| &session.breakpoints)
         .map(|(id, at)| format!("\n  {id} at {at}"))
         .collect::<String>()
@@ -405,6 +457,19 @@ mod tests {
         .map(|message| message["params"].clone())
         .collect()
     })
+  }
+
+  #[test]
+  fn invalid_arguments_do_not_change_the_debugger() {
+    fake();
+    for value in [json!(0), json!(-1), json!(4294967296u64), json!("1")] {
+      assert!(call(json!({"action":"break","url":"a.js","line":value})).is_err());
+      assert!(call(json!({"action":"break","url":"a.js","line":1,"column":value})).is_err());
+    }
+    assert!(call(json!({"action":"exceptions","state":"invalid"})).is_err());
+    assert!(call(json!({"action":"clear","id":null})).is_err());
+    assert!(call(json!({"action":"unwatch","expression":false})).is_err());
+    assert!(SENT.with_borrow(Vec::is_empty));
   }
 
   #[test]

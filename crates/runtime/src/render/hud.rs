@@ -49,28 +49,36 @@ pub(crate) struct Hud {
   rate: u32,
 }
 
+static LIBRARY: OnceLock<Library> = OnceLock::new();
+
 impl Hud {
-  pub(crate) fn toggle(view: &Rc<ViewState>, window: &mut Window) {
-    if view.hud.take().is_none() {
-      static LIBRARY: OnceLock<Result<Library, String>> = OnceLock::new();
-      match LIBRARY.get_or_init(|| load().map_err(|error| format!("{error:#}"))) {
-        Ok(library) => {
-          let hud = NonNull::new((library.new)()).map(|raw| Hud {
-            raw,
-            library,
-            started: Cell::new(Instant::now()),
-            painted: Cell::new(None),
-            timer: RefCell::new(tick(Rc::downgrade(view), window)),
-            #[cfg(target_os = "linux")]
-            rate: (renderer::screen::all().first())
-              .map_or(0, |screen| (screen.refresh * 1000.) as u32),
-          });
-          view.hud.replace(hud);
-        }
-        Err(error) => eprintln!("omapp: {error}"),
-      }
+  pub(crate) fn enable() -> Result<()> {
+    let library = crate::native::devtools::load()?;
+    unsafe {
+      let _ = LIBRARY.set(Library {
+        new: *library.get(b"omapp_devtools_hud_new\0")?,
+        free: *library.get(b"omapp_devtools_hud_free\0")?,
+        tick: *library.get(b"omapp_devtools_hud_tick\0")?,
+        paint: *library.get(b"omapp_devtools_hud_paint\0")?,
+      });
     }
-    window.refresh();
+    Ok(())
+  }
+
+  pub(crate) fn install(view: &Rc<ViewState>, window: &Window) {
+    let Some(library) = LIBRARY.get() else { return };
+    let Some(raw) = NonNull::new((library.new)()) else {
+      return;
+    };
+    let _ = view.hud.set(Hud {
+      raw,
+      library,
+      started: Cell::new(Instant::now()),
+      painted: Cell::new(None),
+      timer: RefCell::new(tick(Rc::downgrade(view), window)),
+      #[cfg(target_os = "linux")]
+      rate: (renderer::screen::all().first()).map_or(0, |screen| (screen.refresh * 1000.) as u32),
+    });
   }
 
   pub(super) fn paint(&self, window: &mut Window) {
@@ -102,24 +110,12 @@ impl Drop for Hud {
   }
 }
 
-fn load() -> Result<Library> {
-  let library = crate::native::devtools::load()?;
-  unsafe {
-    Ok(Library {
-      new: *library.get(b"omapp_devtools_hud_new\0")?,
-      free: *library.get(b"omapp_devtools_hud_free\0")?,
-      tick: *library.get(b"omapp_devtools_hud_tick\0")?,
-      paint: *library.get(b"omapp_devtools_hud_paint\0")?,
-    })
-  }
-}
-
 fn tick(view: Weak<ViewState>, window: &Window) -> Timer {
   window.timer(Duration::from_millis(500), move |window, _| {
     let Some(data) = view.upgrade() else {
       return;
     };
-    if let Some(hud) = &*data.hud.borrow() {
+    if let Some(hud) = data.hud.get() {
       if unsafe { (hud.library.tick)(hud.raw.as_ptr()) } {
         window.refresh();
       }

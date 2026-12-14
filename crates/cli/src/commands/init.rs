@@ -46,7 +46,7 @@ pub fn run(directory: &Path, template: &str) -> Result<()> {
     }
   }
   println!(
-    "omapp: created {} from the {template} template\n\n  cd {}{}\n  omapp run --watch",
+    "omapp: created {} from the {template} template\n\n  cd {}{}\n  omapp dev",
     directory.display(),
     directory.display(),
     if install { "\n  npm install" } else { "" }

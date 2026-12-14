@@ -8,7 +8,7 @@
     "./build/Release"
   ],
   "scripts": {
-    "dev": "omapp run --watch",
+    "dev": "omapp dev",
     "build:app": "omapp build",
     "build:native": "node build.mjs"
   },

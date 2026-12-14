@@ -58,7 +58,7 @@ int main(int argc, const char *argv[]) {
         @autoreleasepool {
         // The first argument is the bridge script of the crate.
         NSString *bridge=argc>1?[NSString stringWithFormat:@"(%@)(data=>window.webkit.messageHandlers.omapp.postMessage(data))",[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil]]:nil;
-        browser=omapp_browser_create(NULL,"{\"show\":false,\"inspectable\":true}",bridge.UTF8String,event,NULL);
+        browser=omapp_browser_create(NULL,"{\"show\":false}",bridge.UTF8String,event,NULL);
         if (!browser) return 3;
         owner=(__bridge id)browser;
         NSWindow *parent=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1600,1200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];

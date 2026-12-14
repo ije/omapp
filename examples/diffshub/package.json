@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "omapp run --watch",
+    "dev": "omapp dev",
     "build": "omapp build"
   },
   "imports": {

@@ -4,11 +4,7 @@ use crate::host::{
   Host,
   context::{JsContext, UNPAINTED},
 };
-use crate::render::{
-  Pages, Store, ViewState,
-  inspect::{Tool, tool},
-  paint,
-};
+use crate::render::{Pages, Store, ViewState, paint};
 use crate::style;
 use anyhow::Context as _;
 use renderer::{
@@ -596,11 +592,8 @@ impl Pages for Input {
   }
 
   fn lint(&self, warnings: Vec<String>) {
-    let Ok(mut host) = self.host.try_borrow_mut() else {
-      return;
-    };
     for text in warnings {
-      host.log(serde_json::json!({"method":"Runtime.consoleAPICalled","params":{"type":"error","text":text,"context":crate::jsc::Role::Renderer(self.id)}}));
+      crate::native::devtools::log(crate::jsc::Role::Renderer(self.id), "error", &text);
     }
   }
 }
@@ -706,7 +699,7 @@ pub(super) fn reflow(id: u64, full: bool) {
     return;
   };
   // Reflow after composite frames even if the page is clean: boxes moved without layout. User scrolls move the
-  // mirror without one. The build logs its lint warnings to the host, so a busy host skips it too.
+  // mirror without one.
   let unpainted = full && UNPAINTED.with_borrow(|pages| pages.contains(&id));
   if view.input.host.try_borrow_mut().is_err()
     || view.page.store.try_borrow_mut().map_or(true, |mut store| {
@@ -791,7 +784,7 @@ impl renderer::View for PageView {
     cx: &mut App,
   ) -> renderer::Child {
     if !window.redrawing()
-      && let Some(hud) = &*self.page.hud.borrow()
+      && let Some(hud) = self.page.hud.get()
     {
       hud.started.set(std::time::Instant::now());
     }
@@ -915,29 +908,6 @@ impl renderer::View for PageView {
         let key = named.name.as_str();
         if input.select.borrow().is_some() {
           input.select_key(key, window, cx);
-          cx.stop_event();
-          return;
-        }
-        let pick = (key == "escape" && self.page.inspect.get().pick).then_some(Tool::Pick);
-        let tool =
-          pick.or_else(|| tool(key, *modifiers).filter(|_| !input.store.borrow().app.packaged));
-        let open = self.page.inspect.get().open;
-        let args = match tool {
-          Some(Tool::Hud) => serde_json::json!(["hud", id]),
-          Some(Tool::DevTools) => serde_json::json!(["devtools", id]),
-          Some(Tool::Console) => serde_json::json!(["devtools", id, "console"]),
-          Some(Tool::Pick) if open => {
-            serde_json::json!(["inspect", id, (key == "escape").then_some(false)])
-          }
-          Some(Tool::Pick) => serde_json::json!(["devtools", id, "pick"]),
-          None => serde_json::Value::Null,
-        };
-        if !args.is_null() {
-          input.host.borrow_mut().command(
-            crate::host::link::Target::Window(id),
-            serde_json::json!({"op":"window","args":args}),
-          );
-          input.defer_drive(cx);
           cx.stop_event();
           return;
         }
@@ -1228,24 +1198,6 @@ fn events(data: PageView) -> renderer::Node {
   renderer::canvas_painting(move |_, _, window| {
         window.paint_volatile();
         data.page.wake_parked(window);
-        if data.page.inspect.get().pick {
-            let view = data.input.clone();
-            // The picker of the developer tools takes the pointer from the page.
-            window.on_capture(move |event, _, cx| {
-                let (at, click) = match *event {
-                    Event::PointerMove { at, .. } => (at, false),
-                    Event::PointerDown { at, .. } => (at, true),
-                    Event::PointerUp { .. } => return cx.stop_event(),
-                    _ => return,
-                };
-                view.host.borrow_mut().command(
-                    crate::host::link::Target::Window(view.id),
-                    serde_json::json!({"op":"window","args":["inspect",view.id,f32::from(at.x),f32::from(at.y),click]}),
-                );
-                view.defer_drive(cx);
-                cx.stop_event();
-            });
-        }
         let view = data.input.clone();
         window.on_capture(move |event, window, cx| {
             let (Event::PointerLeave { at: position } | Event::PointerMove { at: position, .. } | Event::PointerUp { at: position, .. }) = *event else {

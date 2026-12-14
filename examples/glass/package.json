@@ -5,7 +5,7 @@
   "main": "main.js",
   "preload": "preload.js",
   "scripts": {
-    "dev": "omapp run --watch",
+    "dev": "omapp dev",
     "build": "omapp build"
   }
 }

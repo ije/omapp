@@ -278,15 +278,10 @@ static void OmappLater(dispatch_block_t block) {
 }
 - (void)keyAction:(NSMenuItem *)item {
     NSArray *command = item.representedObject;
-    if ([command[0] length] && [NSApp sendAction:NSSelectorFromString(command[0]) to:nil from:item]) return;
+    if ([NSApp sendAction:NSSelectorFromString(command[0]) to:nil from:item]) return;
     NSWindow *window = NSApp.keyWindow;
     Class page = NSClassFromString(@"OmappView");
     NSResponder *responder = window.firstResponder;
-    // The page view is a subview of the content view, next to vibrancy and web views.
-    if ([command[2] boolValue]) {
-        responder = nil;
-        for (NSView *view in window.contentView.subviews) if ([view isKindOfClass:page]) responder = view;
-    }
     if (![responder isKindOfClass:page]) return;
     NSArray *key = command[1];
     NSString *text = [key[2] intValue] == kVK_Delete ? @"\177" : key[0];
@@ -438,9 +433,9 @@ void *omapp_dock_menu(void) { return (__bridge void *)OmappDockMenu; }
 static NSMenu *OmappMenu(NSArray *template) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
     menu.autoenablesItems = NO;
-    NSDictionary *roles = @{ @"about": @"about:", @"hide": @"hide:", @"hideothers": @"hideOtherApplications:", @"unhide": @"unhideAllApplications:", @"delete": @"delete:", @"startspeaking": @"startSpeaking:", @"stopspeaking": @"stopSpeaking:", @"front": @"arrangeInFront:", @"quit": @"terminate:", @"copy": @"copy:", @"paste": @"paste:", @"pasteandmatchstyle": @"pasteAsPlainText:", @"cut": @"cut:", @"selectall": @"selectAll:", @"undo": @"undo:", @"redo": @"redo:", @"minimize": @"performMiniaturize:", @"zoom": @"performZoom:", @"close": @"performClose:", @"togglefullscreen": @"toggleFullScreen:", @"toggledevtools": @"",
+    NSDictionary *roles = @{ @"about": @"about:", @"hide": @"hide:", @"hideothers": @"hideOtherApplications:", @"unhide": @"unhideAllApplications:", @"delete": @"delete:", @"startspeaking": @"startSpeaking:", @"stopspeaking": @"stopSpeaking:", @"front": @"arrangeInFront:", @"quit": @"terminate:", @"copy": @"copy:", @"paste": @"paste:", @"pasteandmatchstyle": @"pasteAsPlainText:", @"cut": @"cut:", @"selectall": @"selectAll:", @"undo": @"undo:", @"redo": @"redo:", @"minimize": @"performMiniaturize:", @"zoom": @"performZoom:", @"close": @"performClose:", @"togglefullscreen": @"toggleFullScreen:",
         @"toggletabbar": @"toggleTabBar:", @"selectnexttab": @"selectNextTab:", @"selectprevioustab": @"selectPreviousTab:", @"showalltabs": @"toggleTabOverview:", @"mergeallwindows": @"mergeAllWindows:", @"movetabtonewwindow": @"moveTabToNewWindow:", @"showsubstitutions": @"orderFrontSubstitutionsPanel:", @"togglesmartquotes": @"toggleAutomaticQuoteSubstitution:", @"togglesmartdashes": @"toggleAutomaticDashSubstitution:", @"toggletextreplacement": @"toggleAutomaticTextReplacement:", @"togglespellchecker": @"toggleContinuousSpellChecking:", @"clearrecentdocuments": @"clearRecentDocuments:" };
-    NSDictionary *keys = @{ @"copy": @"Command+C", @"cut": @"Command+X", @"paste": @"Command+V", @"pasteandmatchstyle": @"Command+V", @"selectall": @"Command+A", @"undo": @"Command+Z", @"redo": @"Command+Shift+Z", @"delete": @"Backspace", @"toggledevtools": @"Command+Alt+I" };
+    NSDictionary *keys = @{ @"copy": @"Command+C", @"cut": @"Command+X", @"paste": @"Command+V", @"pasteandmatchstyle": @"Command+V", @"selectall": @"Command+A", @"undo": @"Command+Z", @"redo": @"Command+Shift+Z", @"delete": @"Backspace" };
     OmappNative *owner = OmappNativeOwner();
     for (NSDictionary *description in template) {
         if ([description[@"type"] isEqual:@"separator"]) { [menu addItem:[NSMenuItem separatorItem]]; continue; }
@@ -462,7 +457,7 @@ static NSMenu *OmappMenu(NSArray *template) {
         if (selector && keys[role]) {
             item.target = owner;
             item.action = @selector(keyAction:);
-            item.representedObject = @[selector, OmappAccelerator(keys[role]), @([role isEqual:@"toggledevtools"])];
+            item.representedObject = @[selector, OmappAccelerator(keys[role])];
         }
         if ([role isEqual:@"services"] && !description[@"submenu"]) { item.submenu = [[NSMenu alloc] initWithTitle:@"Services"]; NSApp.servicesMenu = item.submenu; }
         if (description[@"submenu"]) {

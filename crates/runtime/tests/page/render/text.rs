@@ -135,7 +135,7 @@ fn boxes_with_break_spaces_text_share_styles() {
 fn truncated_text_draws_after_a_layout_from_the_cache() {
   run_hidden(
     r#"
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         await load('page.html');
         const ink = async () => (await win.webContents.capturePage({ x: 30, y: 0, width: 100, height: 24 })).toBitmap().filter((value, index) => index % 4 === 0 && value < 128).length;
         const before = await ink();

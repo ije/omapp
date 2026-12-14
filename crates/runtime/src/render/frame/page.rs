@@ -4,7 +4,7 @@ use crate::css;
 use crate::css::properties::{Display, Overflow, Prop, Style};
 use crate::dom::Document;
 use crate::render::paint::{background, scrollbar, spacer};
-use crate::render::{PageState, ViewState, inspect};
+use crate::render::{PageState, ViewState};
 use crate::render::{effects, paint};
 use crate::style::ComputedStyles;
 use crate::style::STUCK;
@@ -239,27 +239,13 @@ pub(super) fn node(
       quiet: false,
       grip: None,
     }))
-    .children({
-      let inspect = view.inspect.get();
-      (inspect.hover.is_some() || inspect.selected.is_some()).then(|| {
-        let data = view.clone();
-        renderer::canvas(
-          |_, _| (),
-          move |_, _, window| {
-            window.paint_volatile();
-            inspect::paint(&data, window)
-          },
-        )
-        .absolute()
-      })
-    })
-    .children(view.hud.borrow().is_some().then(|| {
+    .children(view.hud.get().map(|_| {
       let data = view.clone();
       renderer::canvas(
         |_, _| (),
         move |_, _, window| {
           window.paint_volatile();
-          if let Some(hud) = &*data.hud.borrow() {
+          if let Some(hud) = data.hud.get() {
             hud.paint(window);
           }
         },

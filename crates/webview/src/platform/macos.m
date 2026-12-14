@@ -21,7 +21,6 @@ typedef void (*OmappCallback)(void *, const char *);
 @property(nonatomic, copy) NSString *committedURL;
 @property(nonatomic) NSInteger nextDecision;
 @property(nonatomic, strong) NSMutableDictionary *decisions;
-@property(nonatomic, weak) NSView *page;
 @end
 
 static NSString *OmappString(const char *text) { return text ? [NSString stringWithUTF8String:text] : @""; }
@@ -173,7 +172,6 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     owner.view.navigationDelegate = owner;
     for (NSString *path in @[ @"title", @"URL", @"canGoBack", @"canGoForward" ]) [owner.view addObserver:owner forKeyPath:path options:0 context:NULL];
     owner.view.UIDelegate = owner;
-    if (@available(macOS 13.3, *)) owner.view.inspectable = [options[@"inspectable"] boolValue];
     if ([options[@"userAgent"] isKindOfClass:[NSString class]]) owner.view.customUserAgent = options[@"userAgent"];
     if (parent) {
         [(__bridge NSView *)parent addSubview:owner.view];
@@ -189,30 +187,8 @@ void *omapp_browser_create(void *parent, const char *optionsJSON, const char *sc
     return (__bridge_retained void *)owner;
 }
 
-// Puts the view at the left side of the window and the page view in the space that is left. No width takes
-// it out.
-double omapp_browser_dock(void *handle, double width) {
-    OmappBrowser *owner = (__bridge OmappBrowser *)handle;
-    NSView *view = owner.view;
-    if (!view) return 0;
-    if (!owner.page) owner.page = view.superview;
-    NSView *page = owner.page, *content = page.superview;
-    if (!content) return 0;
-    NSSize size = content.bounds.size;
-    // The page keeps 240 points, or half of a small window.
-    if (width > 0) width = MIN(width, MAX(size.width / 2, size.width - 240));
-    if (width > 0) {
-        if (view.superview != content) [content addSubview:view];
-        view.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
-        view.frame = NSMakeRect(0, 0, width, size.height);
-    } else [view removeFromSuperview];
-    page.frame = NSMakeRect(width, 0, MAX(1, size.width - width), size.height);
-    return content.window ? size.height - content.window.contentLayoutRect.size.height : 0;
-}
-
 void omapp_browser_destroy(void *handle) {
     if (!handle) return;
-    if (((__bridge OmappBrowser *)handle).page) omapp_browser_dock(handle, 0);
     OmappBrowser *owner = (__bridge_transfer OmappBrowser *)handle;
     owner.callback = NULL;
     owner.context = NULL;
@@ -354,18 +330,6 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
             NSData *data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             OmappEmit(owner, data ? @{ @"type": @"evaluation", @"id": request, @"value": @{ @"png": [data base64EncodedStringWithOptions:0], @"width": @(bitmap.pixelsWide), @"height": @(bitmap.pixelsHigh) } } : @{ @"type": @"evaluation", @"id": request, @"error": @"Could not encode browser snapshot" });
         }];
-    } else if ([op isEqualToString:@"inspect"]) {
-        if (@available(macOS 13.3, *)) view.inspectable = YES;
-        // WebKit has no public API for opening its inspector window.
-        SEL inspectorSelector = NSSelectorFromString(@"_inspector");
-        if (![view respondsToSelector:inspectorSelector]) return strdup("Use Safari Develop to inspect this view");
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        id inspector = [view performSelector:inspectorSelector];
-        SEL show = NSSelectorFromString(@"show");
-        if (![inspector respondsToSelector:show]) return strdup("Use Safari Develop to inspect this view");
-        [inspector performSelector:show];
-#pragma clang diagnostic pop
     } else return strdup("Unknown browser operation");
     return NULL;
 }

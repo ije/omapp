@@ -1,42 +1,53 @@
 ---
 name: omapp-devtools
-description: Debug a running omapp app over local HTTP with curl. Screenshots, DOM, JavaScript evaluation, console, mouse and keyboard input, network and IPC logs, storage, memory, CPU and frame profiles, and a breakpoint debugger. Use it when you run, test, or debug an app with `omapp run`.
+description: Debug and profile a running omapp app with the local MCP server that oma dev starts. Inspect windows, pages, console, network, IPC, memory, CPU and frame times. Set breakpoints and evaluate expressions in paused JavaScript.
 ---
 
 # omapp devtools
 
-`omapp run` can serve devtools on a local port. Call the tools with `curl`. No MCP setup is necessary.
-
 ## Start the app
 
-Start the app in the background. Port `0` picks a free port:
+Start `oma dev` in the app folder. `omapp dev` works too. The CLI prints `omapp: devtools MCP server at http://127.0.0.1:<port>/<token>/mcp`. Give this full URL to your MCP client and keep the token private. Press Ctrl+C to stop the app and watcher when done.
 
-```sh
-omapp run --enable-devtools-mcp --devtools-mcp-port 0
-```
+- `oma dev` watches files automatically. Main code changes restart the app with the same MCP URL. Page changes reload the affected pages.
+- Add `--perf-hub` to show FPS, frame times and resource use in each window.
+- Add `--devtools-mcp-port <port>` to choose a port. The default is a free port.
+- For tests that need hidden pages to act focused and visible, set `OMAPP_EMULATE_FOCUS=1` before starting the app.
 
-Read the URL from the output line `omapp: devtools MCP server at http://127.0.0.1:<port>/<token>`. The token is random for each `omapp run`, and a request without it gets HTTP 403. MCP clients use `<URL>/mcp`.
-Add `--watch` to restart on main code changes and reload pages on page code changes. The URL stays the same after a restart.
-Stop the app when you are done.
+`oma run` runs from source with production settings. It skips MCP, watch mode and hot reload.
 
 ## Call a tool
 
-Send the JSON arguments as the POST body. The answer is text, JSON, or PNG. An error answers HTTP 400 with a message. An answer over 100000 bytes is cut, with a note at the end.
+Use `tools/list` for the schemas and `tools/call` for a tool. Text answers over 100000 bytes are cut with a note. Screenshots use MCP image content. Tool errors set `result.isError`. If you need to send MCP requests from a shell, use Node.js with the full URL in `MCP_URL`.
 
 ```sh
-D=http://127.0.0.1:<port>/<token>    # the URL that the app printed
-curl -s $D/                         # all tools and their arguments
-curl -s $D/windows -d '{}'
-curl -s $D/paint -d '{"window":1}'
-curl -s $D/evaluate -d '{"expression":"document.title","window":1}'
-curl -s $D/screenshot -d '{"window":1}' -o /tmp/shot.png    # then read the PNG
-curl -s $D/storage -d '{"window":1,"area":"local","set":{"theme":"dark"}}'
-curl -s $D/dialog -d '{"answers":[{"paths":["/tmp/in.txt"]}]}'    # the next file dialog picks /tmp/in.txt
+export MCP_URL='http://127.0.0.1:<port>/<token>/mcp'
+oma_tool() {
+  node --input-type=module -e '
+    const [, name, args = "{}"] = process.argv
+    const params = { name, arguments: JSON.parse(args) }
+    const response = await fetch(process.env.MCP_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params })
+    })
+    const { result, error } = await response.json()
+    if (error || result.isError) throw Error(error?.message ?? result.content[0].text)
+    const item = result.content[0]
+    if (item.type === "image") process.stdout.write(Buffer.from(item.data, "base64"))
+    else console.log(item.text)
+  ' "$@"
+}
+oma_tool windows
+oma_tool paint '{"window":1}'
+oma_tool evaluate '{"expression":"document.title","window":1}'
+oma_tool screenshot '{"window":1}' > shot.png
+oma_tool profile '{"duration":3000,"records":"frames.json","cpuprofile":"profiles"}'
 ```
 
 With a Rust main (`"type": "rust"`), there is no main-process JavaScript: `evaluate`, `wait` and `debugger` need a `window`, `navigate` loads the page from the page thread, and `dialog` and `clipboard` answer the native dialogs of the `omapp::dialog` module and the system clipboard.
 
-Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Like Playwright, pages count as focused while this server runs, so hidden windows get focus events and `:focus` styles, and pages get no `focus` or `blur` on `window`.
+Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wait` with an `expression` use the main process, and the other tools use the first window. While only a page is paused, `evaluate` and the debugger actions `state`, `resume` and the steps use that page. `windows` lists a busy or paused window with an `error` instead of its details. Lines and columns are 1-based and refer to your source files. Pass `"preload":true` with a window to target its preload context.
 
 | Tool | Use |
 |---|---|
@@ -56,7 +67,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | `network` | The last 1000 requests of `fetch`, XHR, `EventSource`, WebSocket and remote images and fonts: method, URL, status, type, bytes `sent` and received (`size`), `start` and `duration` in ms. Filter with `window` and `since` (the last `id` you read). `body` adds the first bytes of each response, `clear` empties the list. Only requests after the server started are there |
 | `ipc` | The last 1000 bridge messages: IPC between main and preload scripts, and `contextBridge` calls between a page and its preload, with `time`, `from`, `to`, `kind`, `channel` and `size`. Filter with `window` and `since`, empty with `clear` |
 | `memory` | Without `window`: process memory, the heap of the main process (`main`), and for each window its JavaScript heap, DOM arena `slots` (`attached`, `free`), `native` parts in bytes (box tree, text cache, scene, canvas pixels, GPU atlas, layer textures and drawables on macOS and Linux, view caches) and `maps`, the collections with node keys as `[length, capacity, bytes]`, and `nativeTotal`. With `window`: that window only. `gc`, `snapshot` (a heap snapshot file, which the next snapshot replaces and the app removes when it quits) |
-| `profile` | JavaScript samples of the main process and all windows, frames and the layouts that scripts force outside of frames, CPU. `{"duration":3000}`, or `action` `start` and `stop`. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open. `"records":"<file>"` writes the values of each frame and layout as JSON, to find the long frames |
+| `profile` | JavaScript samples of the main process and all windows, frames and the layouts that scripts force outside of frames, CPU. Use `duration` in ms (1 to 60000), or `action` `start` and `stop`. `status` reports whether a profile is running. Only one profile can run at a time. Timed profiles stop automatically. `"cpuprofile":"<folder>"` also writes a call tree for each thread, which Chrome DevTools and speedscope open. `"records":"<file>"` writes the values of each frame and layout as JSON, to find the long frames |
 | `sample` | macOS and Linux. Samples the app each millisecond for `duration` ms (default 3000), with the system `sample` command on macOS and a signal on Linux, and gives the native functions with the most self time in the render threads, or in the threads with `thread` in their name, with demangled Rust names. A release build shows addresses: build the runtime with `cargo build --profile profiling` for names. On Linux the names come from `llvm-addr2line` or `addr2line`. Do not time a run while it samples: it keeps the CPU busy |
 | `compare` | Compare a window, or one element with `selector`, with headless Chrome: the page as it shows now, without its scripts and with all its style rules, loads in Chrome at the same viewport. Gives the boxes whose rects differ by more than `tolerance` CSS pixels (default 1) and the percent of pixels that differ. `save` writes Chrome's screenshot to a PNG file. `chrome` is the path of another Chrome. Each step, like the start of Chrome, fails after `timeout` ms (default 60000). Needs Node.js and `npx @puppeteer/browsers install chrome-headless-shell@156.0.8078.80 --path ~/.cache/puppeteer`. Files of the app, like `omapp://` images and fonts, do not load in Chrome |
 | `storage` | `localStorage`, `sessionStorage`, `document.cookie` and the IndexedDB databases with the record count of each store. To change one `area` (`local`, `session`, `cookie`) first, pass `set` (an object), `remove` (a list of keys) or `clear` |
@@ -77,17 +88,17 @@ The `records` file has `names` and `records`. Each record is `[window, layout, v
 ## Read the network and IPC
 
 ```sh
-curl -s $D/network -d '{"window":1,"body":200}'    # JSON list, with the first 200 bytes of each body
-curl -s $D/ipc -d '{"window":1}'                   # IPC messages to and from window 1
+oma_tool network '{"window":1,"body":200}'    # JSON list, with the first 200 bytes of each body
+oma_tool ipc '{"window":1}'                   # IPC messages to and from window 1
 ```
 
 ## Debug with breakpoints
 
-1. Set a breakpoint: `curl -s $D/debugger -d '{"action":"break","url":"src/app.ts","line":12}'`. Add `"window":1` for page code.
-2. Make the code run, for example `curl -s $D/input -d '{"action":"click","selector":"#save","window":1}'`. A call that hits the breakpoint answers `The app paused in the debugger at ...`.
-3. Read the call stack and variables: `curl -s $D/debugger -d '{"action":"state"}'`. `evaluate` runs in the paused frame.
-4. Continue with `step_over`, `step_into`, `step_out` or `resume`.
+1. Set a breakpoint with `oma_tool debugger '{"action":"break","url":"src/app.ts","line":12,"window":1}'`. Omit `window` for main code.
+2. Trigger the code with `oma_tool input '{"action":"click","selector":"#save","window":1}'`. A call that hits a breakpoint can report the pause as a tool error.
+3. Read the stack and variables with `oma_tool debugger '{"action":"state"}'`. Use `oma_tool evaluate '{"frame":0,"expression":"items.length"}'` to inspect the top frame. Frame indices start at 0. An invalid frame returns an error.
+4. Continue with `step_over`, `step_into`, `step_out` or `resume`. Clear breakpoints with `oma_tool debugger '{"action":"clear","window":1}'`. Include `id` to clear only one.
 
-A logpoint logs without a pause: add `"log":"'x is', x"` to `break`, and read the messages with `console`. `{"action":"watch","expression":"items.length"}` adds an expression that `state` shows for the selected frame. `unwatch` removes one `expression`, or all.
+Add `"log":"'x is', x"` to `break` for a logpoint. Read its output with `console`. `{"action":"watch","expression":"items.length"}` adds an expression to `state`. `unwatch` removes one expression, or all if omitted.
 
-While the app is paused, its windows do not draw, and `windows`, `screenshot`, `input` and `memory` fail. Resume before you use them. Remove breakpoints with `{"action":"clear"}`.
+A paused thread cannot draw. Resume it before taking a screenshot or sending input.

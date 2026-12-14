@@ -29,7 +29,6 @@ unsafe extern "C" {
   fn omapp_browser_destroy(handle: *mut c_void);
   fn omapp_browser_attach(handle: *mut c_void, parent: *mut c_void);
   fn omapp_browser_bounds(handle: *mut c_void, x: f64, y: f64, width: f64, height: f64);
-  fn omapp_browser_dock(handle: *mut c_void, width: f64) -> f64;
   fn omapp_browser_command(
     handle: *mut c_void,
     operation: *const c_char,
@@ -336,21 +335,6 @@ impl Browser {
     Ok(())
   }
 
-  /// Moves a browser of a window to the left side of that window, beside the page. Returns the height of
-  /// the title bar that covers the top of the browser.
-  pub fn dock(&self, width: f64) -> Result<f64> {
-    ensure!(width.is_finite() && width > 0., "Invalid dock width");
-    #[cfg(target_os = "macos")]
-    {
-      let browser = Native(self.handle.as_ptr());
-      Ok(sync_main(move || unsafe {
-        omapp_browser_dock(browser.get(), width)
-      }))
-    }
-    #[cfg(not(target_os = "macos"))]
-    bail!("Docked browsers require macOS");
-  }
-
   /// Gives `done` the pixels of the shown view as premultiplied RGBA in device pixels, or `None`. It runs on the
   /// main thread, later.
   pub fn snapshot(&self, done: impl FnOnce(Option<Snapshot>) + Send + 'static) {
@@ -489,7 +473,7 @@ impl Browser {
         arguments["id"].is_u64() && arguments["allow"].is_boolean(),
         "Expected navigation decision"
       ),
-      "back" | "forward" | "reload" | "stop" | "focus" | "inspect" => {}
+      "back" | "forward" | "reload" | "stop" | "focus" => {}
       _ => bail!("Unknown browser command: {operation}"),
     }
     #[cfg(target_os = "macos")]

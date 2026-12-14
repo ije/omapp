@@ -5,7 +5,7 @@ use super::*;
 fn observers_rects_hits_and_reloads_like_chrome() {
   run_hidden(
     r#"
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         const errors = [], check = (ok, what) => ok || errors.push(what);
         await load('page.html');
         await run("document.getElementById('o').style.setProperty('--o', '1')");
@@ -170,7 +170,7 @@ fn stretched_images_keep_their_size_when_they_restyle_in_place() {
   run_hidden(
     r#"
         await load('page.html');
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         const look = async () => {
             await draw(3);
             return run("['i','j'].map(id => (r => [r.x, r.y, r.width, r.height].join())(document.getElementById(id).getBoundingClientRect())).join(' | ') + ' ' + getComputedStyle(document.getElementById('i')).opacity");
@@ -1339,7 +1339,7 @@ fn fields_that_a_scroll_moves_take_clicks_and_draw_their_selection() {
             await run("document.getElementById('f').blur(); scrollBy(0, 20)");
             await capture();
             const [x, y] = await place();
-            await fetch(MCP + '/input', {{ method: 'POST', body: JSON.stringify({{ window: win.id, action: 'click', x: x + 48, y }}) }});
+            await MCP('input', {{ window: win.id, action: 'click', x: x + 48, y }});
             seen.push(await run("[document.activeElement.id, document.getElementById('f').selectionStart].join()"));
             for (const [end, color] of [[11, 'blue'], [0, 'white']]) {{
                 await run(`document.getElementById('f').setSelectionRange(0, ${{end}})`);
@@ -3057,15 +3057,14 @@ fn links_in_mixed_text_that_moves_keep_their_hit_regions_on_the_text() {
   let text = run_hidden(
     &format!(
       r#"{STEPS}
-            const post = (tool, body) => fetch(MCP + '/' + tool, {{ method: 'POST', body: JSON.stringify(body) }});
             await load('text.html');
             for (const height of [70, 20, 45]) {{
               await step('move', () => run(`document.getElementById('top').style.height = '${{height}}px'`));
               await draw(4);
               const [x, y] = JSON.parse(await run("(r => JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]))(document.getElementById('l').getBoundingClientRect())"));
-              await post('input', {{ window: win.id, action: 'move', x, y }});
+              await MCP('input', {{ window: win.id, action: 'move', x, y }});
               await draw();
-              const list = await (await post('windows', {{}})).json();
+              const list = JSON.parse(await MCP('windows'));
               console.log('CURSOR ' + list.find(view => view.id === win.id).state.cursor);
             }}
             "#

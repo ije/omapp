@@ -157,9 +157,7 @@ int main(int argc, const char *argv[]) {
         [window.contentView addSubview:view];
         [window makeFirstResponder:view];
         if (![NSApp sendAction:copy.action to:copy.target from:copy] || view.key.keyCode != kVK_ANSI_C || view.key.modifierFlags != NSEventModifierFlagCommand) return 16;
-        NSMenuItem *devtools = [[menu itemWithTitle:@"View"].submenu itemWithTitle:@"Toggle Developer Tools"];
-        [window makeFirstResponder:nil];
-        if (![NSApp sendAction:devtools.action to:devtools.target from:devtools] || view.key.keyCode != kVK_ANSI_I || view.key.modifierFlags != (NSEventModifierFlagCommand | NSEventModifierFlagOption)) return 17;
+        if ([[menu itemWithTitle:@"View"].submenu itemWithTitle:@"Toggle Developer Tools"]) return 17;
         [window close];
         native("menu.set", "[{\"label\":\"Custom\",\"submenu\":[{\"label\":\"Copy\",\"role\":\"copy\"}]}]");
         if (NSApp.mainMenu.numberOfItems != 1 || ![[NSApp.mainMenu itemAtIndex:0].title isEqual:@"Custom"]) return 18;

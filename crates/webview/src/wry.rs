@@ -220,7 +220,7 @@ impl Browser {
       builder = builder.with_user_agent(agent);
     }
     builder = builder
-      .with_devtools(options["inspectable"] == true)
+      .with_devtools(false)
       .with_initialization_script_for_main_only(
         concat!("(", include_str!("../js/bridge.js"), send!()),
         false,

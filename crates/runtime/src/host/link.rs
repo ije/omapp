@@ -22,7 +22,6 @@ pub(crate) enum ToMain {
   Spawn(u64),
   Window(u64, WindowId, WindowControl),
   Native(Value),
-  OpenTools,
   Navigate(u64, Value),
 }
 

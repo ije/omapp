@@ -13,7 +13,6 @@ pub(super) fn sync(
   styles: &ComputedStyles,
   paint: &[(usize, Rc<Style>)],
   window: &mut renderer::Window,
-  inspectable: bool,
 ) {
   let frame_nodes = || iframes.iter().copied().filter(|&id| cx.visible[id]);
   let mut frames = cx.view.frames.borrow_mut();
@@ -42,7 +41,7 @@ pub(super) fn sync(
           .get("sandbox")
           .is_none_or(|s| s.split_whitespace().any(|s| s == "allow-scripts"));
         #[allow(unused_mut)]
-        let mut options = serde_json::json!({"javascript": scripts, "inspectable": inspectable});
+        let mut options = serde_json::json!({"javascript": scripts});
         // Without a name each iframe gets its own temporary store and network process there. One name gives the
         // iframes of the app one temporary store, so frames of one origin share their cookies.
         #[cfg(not(target_os = "macos"))]

@@ -7,7 +7,8 @@ A Rust app has its main process in Rust and its pages in HTML, CSS and JavaScrip
 ```sh
 omapp init my-app --template rust
 cd my-app
-omapp run      # build and start in development
+omapp dev      # watch files and start MCP
+omapp run      # run from source with production settings
 omapp build    # make the app in dist/
 ```
 
@@ -131,7 +132,7 @@ global_shortcut::register(app, "CmdOrCtrl+Shift+K", || println!("pressed"))?;
 ```
 
 - `Tray` has `set_image`, `set_title`, `set_tool_tip`, `set_context_menu`, `bounds` (to show a window next to the icon), `on_event` and `destroy`. The icon stays when the value drops.
-- macOS shows notifications only for an app with a bundle ID: in `omapp run`, a notification gets `NotificationEvent::Failed`.
+- macOS shows notifications only for an app with a bundle ID: in `omapp run` and `omapp dev`, a notification gets `NotificationEvent::Failed`.
 - `global_shortcut::register` returns an error when another app uses the shortcut. `unregister`, `unregister_all` and `is_registered` complete it.
 
 ## Reference

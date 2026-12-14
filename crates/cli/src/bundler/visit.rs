@@ -314,7 +314,7 @@ impl Builder {
         }
         "css" if self.realm == Realm::Renderer => {
           let text = json!(css(&path, None, &mut Vec::new(), &self.shared)?);
-          // `omapp run` finds the sheets of a page in this code, to swap their text.
+          // `omapp dev` finds the sheets of a page in this code, to swap their text.
           if !self.shared.production {
             self.requests = outer;
             self.define(
@@ -1415,7 +1415,7 @@ impl<'a> Linker<'a, '_> {
           let Ok(entries) = fs::read_dir(&folder) else {
             continue;
           };
-          // `omapp run` rebuilds when a file is added to a folder of this mark.
+          // `omapp dev` rebuilds when a file is added to a folder of this mark.
           self
             .builder
             .shared

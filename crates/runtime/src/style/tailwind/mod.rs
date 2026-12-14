@@ -1363,8 +1363,7 @@ pub fn errors(css: &str) -> Vec<String> {
     .collect()
 }
 
-// Compiles Tailwind for a page that a system web view shows, like the developer tools: `css`, and the
-// classes among the words of `text`.
+#[cfg(test)]
 pub(crate) fn page_css(css: &str, text: &str) -> String {
   let stop = |c: char| c.is_whitespace() || "\"'`<>=;,&".contains(c);
   let words: Vec<_> = text.split(stop).filter(|word| !word.is_empty()).collect();

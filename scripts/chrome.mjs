@@ -183,16 +183,19 @@ export const rectDiffs = (theirs, ours, tolerance) => {
 export const compare = async ({ server, window, selector, tolerance = 1, chrome, timeout = 60000 }) => {
   const found = chrome ?? findChrome()
   if (!found || !existsSync(found)) throw new Error(`${chrome ? `No Chrome at ${chrome}` : `No chrome-headless-shell ${chromeVersion} in ~/.cache/puppeteer`}. Install it with: npx @puppeteer/browsers install chrome-headless-shell@${chromeVersion} --path ~/.cache/puppeteer`)
-  const tool = async (name, body) => {
-    const response = await fetch(`${server}/${name}`, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
+  const tool = async (name, args) => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    const response = await fetch(server, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(timeout) })
     if (!response.ok) throw new Error(`${name}: ${await response.text()}`)
-    return response
+    const { result, error } = await response.json()
+    if (error || result.isError) throw new Error(`${name}: ${error?.message ?? result.content[0].text}`)
+    return result.content[0]
   }
-  const evaluate = async expression => (await tool('evaluate', { window, expression })).text()
+  const evaluate = async expression => (await tool('evaluate', { window, expression })).text
   const ours = JSON.parse(await evaluate(dump(false, selector)))
   if (ours.error) throw new Error(ours.error)
   const html = await evaluate(snapshot)
-  const mine = Buffer.from(await (await tool('screenshot', { window, selector, device_pixels: true })).arrayBuffer())
+  const mine = Buffer.from((await tool('screenshot', { window, selector, device_pixels: true })).data, 'base64')
   const folder = mkdtempSync(join(tmpdir(), 'omapp-compare-')), file = join(folder, 'page.html')
   writeFileSync(file, html)
   const { product, page, load, close } = await openChrome(found, timeout, ours.viewport[2])

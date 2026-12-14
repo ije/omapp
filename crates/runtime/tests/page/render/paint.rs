@@ -6,7 +6,7 @@ fn scrollbars_fade_after_a_drag_that_ends_outside_the_window() {
   run_hidden(
     r#"
         await load('page.html');
-        const input = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const input = body => MCP('input', { window: win.id, ...body });
         // Counts the device pixels of the bar's column that are not the white page.
         const knob = async () => (await win.webContents.capturePage({ x: 393, y: 0, width: 1, height: 200 })).toBitmap().filter((value, index) => index % 4 === 0 && value < 250).length;
         await input({ action: 'drag', x: 393, y: 15, to_x: 600, to_y: 60 });
@@ -362,8 +362,7 @@ fn listed_boxes_in_layers_keep_copies_of_their_paint_in_place() {
     r#"
         await load('rows.html');
         const click = async (x, y) => {
-          const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'click', x, y})});
-          if (!response.ok) fail(await response.text());
+          await MCP('input', {window:win.id, action:'click', x, y});
         };
         for (let step = 1; step <= 40; step++) {
           const offset = 53 * (step <= 20 ? step : 40 - step);
@@ -2999,13 +2998,12 @@ fn resize_grips_size_their_boxes_like_chrome() {
       // Chrome draws the grip of a box with `overflow: hidden` too.
       if (!(await ink(296, 192)) || (await ink(290, 190))) fail('grip');
       const drag = async (x, y, to_x, to_y) => {
-        const response = await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'drag', x, y, to_x, to_y})});
-        if (!response.ok) fail(await response.text());
+        await MCP('input', {window:win.id, action:'drag', x, y, to_x, to_y});
       };
       const cursor = async (x, y) => {
-        await fetch(MCP + '/input', {method:'POST', body:JSON.stringify({window:win.id, action:'move', x, y})});
+        await MCP('input', {window:win.id, action:'move', x, y});
         await draw(2);
-        const list = await (await fetch(MCP + '/windows', {method:'POST', body:'{}'})).json();
+        const list = JSON.parse(await MCP('windows'));
         return list.find(item => item.id === win.id).state.cursor;
       };
       // An arrow along the axes that the grip sizes.

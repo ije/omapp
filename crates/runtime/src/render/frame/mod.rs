@@ -105,7 +105,7 @@ impl ViewState {
       let runtime = self.runtime.clone();
       cx.defer(move |cx| runtime.drive(cx));
     }
-    let inspectable = !store.app.packaged;
+    let development = !store.app.production;
     crate::css::sheet::parser::PAGE.set(self.id);
     let state = &mut *store;
     let Some(page) = state.pages.get_mut(&self.id) else {
@@ -441,7 +441,6 @@ impl ViewState {
       &styles,
       &paint,
       window,
-      inspectable,
     );
     let (html, body, background) =
       page::canvas(&fcx, &styles, || state.backgrounds.get(&self.id).copied());
@@ -557,7 +556,7 @@ impl ViewState {
       &mut restore,
     );
     changes::remeasure(&fcx, dom, &styles, &changed, &mut info, &mut fresh);
-    let mut warnings = if inspectable && !dom.styles.linted {
+    let mut warnings = if development && !dom.styles.linted {
       lint::lint(&doc, dom, &styles, &changed, self.id)
     } else {
       Vec::new()

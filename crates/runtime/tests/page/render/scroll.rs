@@ -1186,7 +1186,7 @@ fn scroll_listeners_draw_in_the_frame_of_their_scroll() {
         await load('page.html');
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const pixel = async (x, y) => [...(await win.webContents.capturePage({ x, y, width: 1, height: 1 })).toBitmap()].slice(0, 3).join();
-        const send = body => fetch(MCP + '/input', { method: 'POST', body: JSON.stringify({ window: win.id, ...body }) }).then(response => response.text());
+        const send = body => MCP('input', { window: win.id, ...body });
         const red = await pixel(5, 1), blue = await pixel(155, 1), green = await pixel(35, 1);
         // As in Chrome, the scroll events of a frame run before its animation frames, and the frame draws what they change.
         const check = async (step, x, y, color) => {

@@ -5,14 +5,28 @@ fn reports_defaults_and_rejects_invalid_arguments() {
   let directory = tempfile::tempdir().unwrap();
   for (args, expected) in [
     (vec!["--help"], "Usage: omapp <command> [options]"),
-    (vec!["run", "--help"], "-W, --watch"),
-    (vec!["run", "index.js", "-h"], "--devtools-mcp-port <port>"),
+    (vec!["run", "--help"], "production settings"),
+    (
+      vec!["dev", "--help"],
+      "watch files and start the local MCP server",
+    ),
+    (vec!["dev", "--watch"], "Unknown option: --watch"),
+    (vec!["dev", "-W"], "Unknown option: -W"),
+    (vec!["dev", "index.js", "-h"], "--devtools-mcp-port <port>"),
     (vec!["build", "--help"], "--out-dir <directory>"),
     (vec!["build", "--aot", "--help"], "--sourcemap"),
     (vec!["skill", "--help"], "Usage: omapp skill"),
     (vec!["run"], "No entry found"),
     (vec!["build"], "No entry found"),
-    (vec!["dev"], "Unknown command: dev"),
+    (vec!["dev"], "No entry found"),
+    (vec!["run", "--watch"], "Unknown option: --watch"),
+    (vec!["run", "--perf-hub"], "Unknown option: --perf-hub"),
+    (
+      vec!["run", "--devtools-mcp-port"],
+      "Unknown option: --devtools-mcp-port",
+    ),
+    (vec!["run", "-D"], "Unknown option: -D"),
+    (vec!["run", "--devtools"], "Unknown option: --devtools"),
     (vec!["run", "--invalid"], "Unknown option: --invalid"),
     (
       vec!["run", "--out-dir", "output"],
@@ -166,10 +180,10 @@ mod process {
       }
     }
 
-    fn command(&self) -> Command {
+    fn launch(&self, mode: &str) -> Command {
       let mut command = Command::new(env!("CARGO_BIN_EXE_omapp"));
       command
-        .arg("run")
+        .arg(mode)
         .current_dir(&self.root)
         .env("OMAPP_RUNTIME", self.directory.path().join("runtime"))
         .env(
@@ -178,6 +192,17 @@ mod process {
         )
         .env("OMAPP_RUN_LOG", self.directory.path().join("launches"));
       command
+    }
+
+    fn dev(&mut self, args: &[&str]) {
+      self.child = Some(
+        self
+          .launch("dev")
+          .args(args)
+          .stdout(Stdio::null())
+          .spawn()
+          .unwrap(),
+      );
     }
 
     fn launches(&self) -> String {
@@ -242,7 +267,7 @@ mod process {
     .unwrap();
     let caller = app.directory.path().canonicalize().unwrap();
     let output = app
-      .command()
+      .launch("run")
       .arg("project/script.js")
       .current_dir(&caller)
       .env("ELECTRON_RUN_AS_NODE", "1")
@@ -260,55 +285,77 @@ mod process {
   }
 
   #[test]
-  fn resolves_default_entries_and_forwards_devtools_and_exit_status() {
+  fn run_uses_production_settings_without_packaging() {
     let app = App::new();
+    fs::write(
+      app.root.join("index.js"),
+      "console.log(import.meta.env.MODE);",
+    )
+    .unwrap();
+    let output = app
+      .launch("run")
+      .args(["index.js", "hello"])
+      .env("OMAPP_RUN_EXIT", "7")
+      .output()
+      .unwrap();
+    assert_eq!(
+      output.status.code(),
+      Some(7),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let bundle: omapp_runtime::bundle::Bundle =
+      serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
+    assert!(bundle.production && !bundle.packaged);
+    assert!(bundle.files["app.js"].contains("production"));
+    assert!(!bundle.files["app.js"].contains("\"map\":"));
+    assert_eq!(
+      app.launches(),
+      format!("-- {} hello\n", app.root.join("index.js").display())
+    );
+    assert!(!app.root.join("dist").exists());
+  }
+
+  #[test]
+  fn dev_resolves_default_entries_and_forwards_mcp_and_app_arguments() {
+    let mut app = App::new();
     fs::write(
       app.root.join("index.ts"),
       "const n: number = 42; console.log(n);",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "invalid javascript !!!").unwrap();
-    let output = app.command().output().unwrap();
-    assert!(
-      output.status.success(),
-      "{}",
-      String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("watching"));
+    app.dev(&[]);
+    app.wait(1);
+    assert_eq!(app.stop().unwrap().code(), Some(130));
     let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files["app.js"].contains("42"));
     assert!(bundle.files["app.js"].contains("\"map\":"));
-    assert!(!bundle.packaged);
+    assert!(!bundle.production && !bundle.packaged);
     assert!(!app.root.join(".apps").exists());
     assert!(!app.root.join("dist").exists());
     fs::remove_file(app.root.join("index.ts")).unwrap();
     fs::write(app.root.join("index.js"), "console.log(42);").unwrap();
-    for args in [
-      vec!["-D"],
-      vec!["--devtools", "index.js"],
-      vec!["index.js", "-D"],
-      vec!["index.js", "a", "--flag", "--", "-W"],
-    ] {
-      let output = app
-        .command()
-        .args(args)
-        .env("OMAPP_RUN_EXIT", "7")
-        .output()
-        .unwrap();
-      assert_eq!(
-        output.status.code(),
-        Some(7),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-      );
+    for (index, args) in [
+      vec!["---perf-hub"],
+      vec!["--devtools-mcp-port", "4321", "index.js"],
+      vec!["index.js", "--perf-hub"],
+      vec!["index.js", "a", "--flag", "--", "--perf-hub"],
+    ]
+    .iter()
+    .enumerate()
+    {
+      app.dev(args);
+      app.wait(index + 2);
+      assert_eq!(app.stop().unwrap().code(), Some(130));
     }
     let (ts, js) = (app.root.join("index.ts"), app.root.join("index.js"));
     let (ts, js) = (ts.display(), js.display());
     assert_eq!(
       app.launches(),
       format!(
-        "-- {ts}\n--devtools -- {js}\n--devtools -- {js}\n--devtools -- {js}\n-- {js} a --flag -W\n"
+        "--devtools-mcp=0 -- {ts}\n--perf-hub --devtools-mcp=0 -- {js}\n--devtools-mcp=4321 -- {js}\n--perf-hub --devtools-mcp=0 -- {js}\n--devtools-mcp=0 -- {js} a --flag --perf-hub\n"
       )
     );
   }
@@ -328,7 +375,7 @@ mod process {
       (vec!["."], "KILL", 128 + libc::SIGKILL),
     ] {
       let output = app
-        .command()
+        .launch("run")
         .args(&args)
         .env("OMAPP_RUN_SIGNAL", signal)
         .output()
@@ -362,14 +409,7 @@ mod process {
     .unwrap();
     let entry = app.root.join("index.js");
     fs::write(&entry, "console.log(1);").unwrap();
-    app.child = Some(
-      app
-        .command()
-        .args(["-W", "--enable-devtools-mcp", "--devtools-mcp-port", "0"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    app.dev(&[]);
     app.wait(1);
     fs::write(&entry, "console.log(2);").unwrap();
     app.wait(2);
@@ -393,7 +433,7 @@ mod process {
 
   #[test]
   fn starts_the_app_with_the_variables_of_env_files() {
-    let app = App::new();
+    let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
       "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$OMAPP_RUN_LOG\"\n",
@@ -407,12 +447,15 @@ mod process {
       "console.log(process.env.SECRET);",
     )
     .unwrap();
-    let output = app.command().env("KEEP", "real").output().unwrap();
-    assert!(
-      output.status.success(),
-      "{}",
-      String::from_utf8_lossy(&output.stderr)
+    app.child = Some(
+      app
+        .launch("dev")
+        .env("KEEP", "real")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap(),
     );
+    app.wait(1);
     assert_eq!(app.launches(), "hidden real b\n");
     let bundle = fs::read_to_string(app.directory.path().join("bundle.json")).unwrap();
     assert!(!bundle.contains("hidden"));
@@ -420,7 +463,7 @@ mod process {
 
   #[test]
   fn streams_large_bundles_from_read_only_projects() {
-    let app = App::new();
+    let mut app = App::new();
     let value = "large bundle 🫖".repeat(16384);
     fs::write(
       app.root.join("index.js"),
@@ -428,14 +471,16 @@ mod process {
     )
     .unwrap();
     fs::set_permissions(&app.root, fs::Permissions::from_mode(0o555)).unwrap();
-    let output = app.command().env("OMAPP_RUNTIME", "../runtime").output();
-    fs::set_permissions(&app.root, fs::Permissions::from_mode(0o755)).unwrap();
-    let output = output.unwrap();
-    assert!(
-      output.status.success(),
-      "{}",
-      String::from_utf8_lossy(&output.stderr)
+    app.child = Some(
+      app
+        .launch("dev")
+        .env("OMAPP_RUNTIME", "../runtime")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap(),
     );
+    app.wait(1);
+    fs::set_permissions(&app.root, fs::Permissions::from_mode(0o755)).unwrap();
     let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     let app_js = &bundle.files["app.js"];
@@ -474,14 +519,7 @@ mod process {
     let source =
       "import {value} from '../shared.ts'; import {other} from 'dep'; console.log(value, other);";
     fs::write(&entry, source).unwrap();
-    app.child = Some(
-      app
-        .command()
-        .args(["-W", "--devtools"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    app.dev(&[]);
     app.wait(1);
     fs::write(app.root.join("unused.ts"), "console.log('unused');").unwrap();
     std::thread::sleep(Duration::from_millis(600));
@@ -509,7 +547,7 @@ mod process {
       app
         .launches()
         .lines()
-        .all(|line| line.starts_with("--devtools -- "))
+        .all(|line| line.starts_with("--devtools-mcp=0 -- "))
     );
     assert!(!app.root.join(".apps").exists());
   }
@@ -546,8 +584,7 @@ mod process {
     fs::write(app.root.join("other.js"), "console.log('other 1');").unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
@@ -643,8 +680,7 @@ mod process {
     .unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
@@ -686,7 +722,7 @@ mod process {
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
     let inherited = app.directory.path().join("inherited");
     fs::write(&inherited, "inherited\n").unwrap();
-    let command = app.command();
+    let command = app.launch("run");
     let status = Command::new("sh")
       .args(["-c", "exec 3<\"$0\"; exec \"$@\""])
       .arg(&inherited)
@@ -733,10 +769,28 @@ mod process {
     )
     .unwrap();
     fs::write(app.root.join("child.js"), "console.log('child 1');").unwrap();
+    let output = app
+      .launch("run")
+      .env("OMAPP_RUN_RELOADS", &reloads)
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+    let bundle: omapp_runtime::bundle::Bundle =
+      serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
+    let scripts: Vec<String> = serde_json::from_str(&bundle.files["processes.json"]).unwrap();
+    assert!(
+      scripts
+        .iter()
+        .any(|name| bundle.files[name].contains("child 1"))
+    );
+    fs::remove_file(app.directory.path().join("launches")).unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
@@ -786,8 +840,7 @@ mod process {
     fs::write(app.root.join("page.js"), "console.log('page 1');").unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -829,8 +882,7 @@ mod process {
     .unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .env("OMAPP_RUN_RELOADS", &reloads)
         .stdout(Stdio::null())
         .spawn()
@@ -867,31 +919,30 @@ mod process {
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
-    app.child = Some(
-      app
-        .command()
-        .arg("--watch")
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    app.dev(&[]);
     app.wait(1);
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(app.launches().lines().count(), 1);
   }
 
   #[test]
-  fn dev_omapp_read_the_terminal_on_stdin() {
-    let app = App::new();
+  fn dev_reads_the_terminal_on_stdin() {
+    let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
       "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nread line\nprintf '%s\\n' \"$line\" >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("index.js"), "console.log(1);").unwrap();
-    let mut child = app.command().stdin(Stdio::piped()).spawn().unwrap();
+    let mut child = app
+      .launch("dev")
+      .stdin(Stdio::piped())
+      .stdout(Stdio::null())
+      .spawn()
+      .unwrap();
     child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
-    assert!(child.wait().unwrap().success());
+    app.child = Some(child);
+    app.wait(1);
     assert_eq!(app.launches(), "hello\n");
     let bundle: omapp_runtime::bundle::Bundle =
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
@@ -905,8 +956,7 @@ mod process {
     fs::write(&entry, "invalid javascript !!!").unwrap();
     app.child = Some(
       app
-        .command()
-        .arg("--watch")
+        .launch("dev")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -932,14 +982,14 @@ mod process {
       format!("console.log({:?});", "large bundle".repeat(16384)),
     )
     .unwrap();
-    app.child = Some(app.command().stdout(Stdio::null()).spawn().unwrap());
+    app.dev(&[]);
     app.wait(1);
     assert_eq!(app.stop().unwrap().code(), Some(130));
   }
 
   #[test]
-  fn only_watch_restarts_running_omapp_and_interrupt_stops_children() {
-    for watch in [false, true] {
+  fn only_dev_restarts_the_app_and_interrupt_stops_children() {
+    for mode in ["run", "dev"] {
       let mut app = App::new();
       fs::write(
                 app.directory.path().join("runtime"),
@@ -948,17 +998,10 @@ mod process {
             .unwrap();
       let entry = app.root.join("index.js");
       fs::write(&entry, "console.log(1);").unwrap();
-      app.child = Some(
-        app
-          .command()
-          .args(watch.then_some("--watch"))
-          .stdout(Stdio::null())
-          .spawn()
-          .unwrap(),
-      );
+      app.child = Some(app.launch(mode).stdout(Stdio::null()).spawn().unwrap());
       app.wait(1);
       fs::write(&entry, "console.log(2);").unwrap();
-      if watch {
+      if mode == "dev" {
         app.wait(2);
       } else {
         std::thread::sleep(Duration::from_millis(600));
@@ -989,14 +1032,7 @@ mod process {
     .unwrap();
     let entry = app.root.join("index.js");
     fs::write(&entry, "console.log(1);").unwrap();
-    app.child = Some(
-      app
-        .command()
-        .arg("--watch")
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap(),
-    );
+    app.dev(&[]);
     app.wait(1);
     let alive = |pid: &str| {
       Command::new("kill")
