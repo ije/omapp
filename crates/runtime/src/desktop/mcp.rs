@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 use std::{
   ffi::c_void,
   sync::{Arc, Mutex, OnceLock, PoisonError},
-  time::Instant,
+  time::{Duration, Instant, UNIX_EPOCH},
 };
 
 static LINK: OnceLock<Link> = OnceLock::new();
+static LAUNCH: OnceLock<Instant> = OnceLock::new();
 static HOST: Host = Host {
   connect,
   inspect,
@@ -25,6 +26,15 @@ static HOST: Host = Host {
 };
 
 pub(crate) fn start(port: u16, link: Link) -> Result<()> {
+  // Convert the CLI's launch time once. Frame timestamps use the monotonic clock.
+  if let Ok(start) = std::env::var("OMAPP_DEVTOOLS_START_US")
+    && let Ok(us) = start.parse()
+    && let Some(at) = UNIX_EPOCH.checked_add(Duration::from_micros(us))
+    && let Ok(elapsed) = at.elapsed()
+    && let Some(launch) = Instant::now().checked_sub(elapsed)
+  {
+    let _ = LAUNCH.set(launch);
+  }
   let _ = LINK.set(link);
   crate::native::devtools::start(port, &HOST)
 }
@@ -174,6 +184,25 @@ extern "C" fn call(
       Ok(Some(Value::Null))
     })(),
     (b"windows", Some((desktop, cx))) => Ok(Some(desktop.windows(cx))),
+    (b"paint", Some((desktop, cx))) => (|| {
+      let (id, handle) = desktop.window(args["window"].as_u64())?;
+      let timing = cx.update_window(handle, |window, _| {
+        let t = window.paint_timing().context("No page loaded")?;
+        let ms = |at: Instant, start| at.duration_since(start).as_micros() as f64 / 1000.;
+        let startup = t
+          .startup
+          .zip(LAUNCH.get())
+          .map(|(at, &start)| ms(at, start));
+        Ok(Some(json!({
+          "window": id, "startup": startup,
+          "fcp": t.fcp.map(|at| ms(at, t.start)),
+          "lcp": t.lcp.map(|at| ms(at, t.start)),
+          "size": t.size, "type": t.lcp.map(|_| if t.image { "image" } else { "text" }),
+          "final": t.stopped,
+        })))
+      });
+      timing.context("Window unavailable")?
+    })(),
     (b"navigate", Some((desktop, _))) => desktop.navigate(&args).map(Some),
     (b"overlay", Some((desktop, cx))) => {
       desktop.window(args["window"].as_u64()).map(|(_, handle)| {

@@ -176,6 +176,7 @@ impl Desktop {
     args: &serde_json::Value,
     mut cx: Option<&mut App>,
   ) -> Result<()> {
+    let start = std::time::Instant::now();
     renderer::trace("page load");
     crate::css::sheet::parser::PAGE.set(id);
     if let Some((files, scripts)) = RELOADED
@@ -347,6 +348,7 @@ impl Desktop {
       cx.update_window(handle, |window, _| {
         let host = self.host.borrow();
         host.store.borrow_mut().state(id).attach_window(window);
+        window.watch_paints(start, crate::native::devtools::enabled());
         // Like Playwright, pages count as focused while the devtools MCP server runs, so tests in hidden windows get focus events.
         view.focused = window.is_active() || crate::native::devtools::enabled();
         let state = window.window_state();

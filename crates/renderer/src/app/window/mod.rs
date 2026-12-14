@@ -29,7 +29,6 @@ use std::{
 };
 
 const REBARS: u8 = 4;
-// With `OMAPP_TRACE_FCP`, the first frame with text or images prints its Unix time in ms, for `scripts/fcp.mjs`.
 static TRACE_FCP: LazyLock<AtomicBool> =
   LazyLock::new(|| AtomicBool::new(std::env::var_os("OMAPP_TRACE_FCP").is_some()));
 
@@ -441,6 +440,19 @@ pub struct FrameDebug {
   pub built: Vec<Rect<Pixels>>,
 }
 
+pub struct PaintTiming {
+  pub start: Instant,
+  // The window's first contentful paint survives navigation.
+  pub startup: Option<Instant>,
+  pub first: Option<Instant>,
+  pub fcp: Option<Instant>,
+  pub lcp: Option<Instant>,
+  pub size: u64,
+  pub image: bool,
+  pub stopped: bool,
+  candidate: (u64, bool),
+}
+
 // Where a paint span starts: in the scene and in the paint records of the input.
 #[derive(Clone, Copy)]
 pub(crate) struct PaintMark {
@@ -750,8 +762,8 @@ pub struct Window {
   cursor: Option<Cursor>,
   drawn_at: Instant,
   frames_drawn: u64,
-  // While a page waits for its first frame with text or images: `Some(None)`, then the time of that frame.
-  contentful: Option<Option<Instant>>,
+  timing: Option<Box<PaintTiming>>,
+  watch_largest: bool,
   tracks: Vec<Track>,
   rails: ([f32; 2], Instant),
   // The time of a frame that a display tick started, and when its device sent the event in dispatch.
@@ -854,7 +866,8 @@ impl Window {
       cursor: None,
       drawn_at: Instant::now(),
       frames_drawn: 0,
-      contentful: None,
+      timing: None,
+      watch_largest: false,
       tracks: Vec::new(),
       rails: ([0.; 2], Instant::now()),
       frame_at: None,
@@ -1187,13 +1200,24 @@ impl Window {
     self.frame_gap
   }
 
-  /// Looks for the next frame with text or images, which `contentful_at` then gives.
-  pub fn watch_contentful(&mut self) {
-    self.contentful = Some(None);
+  /// Starts a new document. Only devtools measures the largest paint.
+  pub fn watch_paints(&mut self, start: Instant, largest: bool) {
+    self.watch_largest = largest;
+    self.timing = Some(Box::new(PaintTiming {
+      start,
+      startup: self.timing.as_ref().and_then(|timing| timing.startup),
+      first: None,
+      fcp: None,
+      lcp: None,
+      size: 0,
+      image: false,
+      stopped: false,
+      candidate: (0, false),
+    }));
   }
 
-  pub fn contentful_at(&self) -> Option<Instant> {
-    self.contentful.flatten()
+  pub fn paint_timing(&self) -> Option<&PaintTiming> {
+    self.timing.as_deref()
   }
 
   pub fn request_animation_frame(&mut self) {
@@ -1482,6 +1506,11 @@ impl Window {
       self.drawing = true;
       self.clear_pending();
       self.scene.clear();
+      if self.watch_largest
+        && let Some(timing) = &mut self.timing
+      {
+        timing.candidate = (0, false);
+      }
       #[cfg(target_os = "macos")]
       {
         self.caret = None;
@@ -1619,10 +1648,24 @@ impl Window {
     let (mut frame, snapshots) =
       (self.platform).draw(&self.scene, Some(self.native), !captures.is_empty());
     crate::perf::lap(&mut at, crate::perf::Stage::Gpu);
-    if self.contentful == Some(None) && self.scene.contentful() {
-      self.contentful = Some(Some(Instant::now()));
+    let tracing = TRACE_FCP.load(Relaxed);
+    let contentful = (tracing || self.timing.as_ref().is_some_and(|t| t.fcp.is_none()))
+      && self.scene.contentful(0);
+    if let Some(timing) = &mut self.timing
+      && (timing.first.is_none() || contentful || timing.candidate.0 > timing.size)
+    {
+      let now = Instant::now();
+      timing.first.get_or_insert(now);
+      if contentful {
+        timing.fcp.get_or_insert(now);
+        timing.startup.get_or_insert(now);
+      }
+      if timing.candidate.0 > timing.size {
+        (timing.size, timing.image) = timing.candidate;
+        timing.lcp = Some(now);
+      }
     }
-    if TRACE_FCP.load(Relaxed) && self.scene.contentful() {
+    if tracing && contentful {
       trace("first contentful paint");
       TRACE_FCP.store(false, Relaxed);
     }
@@ -1882,6 +1925,19 @@ impl Window {
   }
 
   pub fn dispatch_event(&mut self, event: Event, app: &mut App) -> bool {
+    if self.watch_largest
+      && matches!(
+        event,
+        Event::PointerDown { .. }
+          | Event::KeyDown { .. }
+          | Event::Wheel { .. }
+          | Event::Pinch { .. }
+      )
+      && let Some(timing) = &mut self.timing
+    {
+      self.watch_largest = false;
+      timing.stopped = true;
+    }
     if let Some(at) = event.at() {
       self.pointer = at;
     }

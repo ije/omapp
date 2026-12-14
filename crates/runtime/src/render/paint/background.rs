@@ -973,16 +973,13 @@ pub(crate) fn background_painters(
                 ];
                 let [left, top, right, bottom] = [left, top, left + width, top + height]
                   .map(|at| if grouped { snap(at) } else { at });
-                window.draw_image(
-                  clip,
-                  renderer::Rect::between(
-                    renderer::point(px(left), px(top)),
-                    renderer::point(px(right), px(bottom)),
-                  ),
-                  radii,
-                  image.clone(),
-                  pixelated,
+                let tile = renderer::Rect::between(
+                  renderer::point(px(left), px(top)),
+                  renderer::point(px(right), px(bottom)),
                 );
+                window.with_content(Some(natural), |window| {
+                  window.draw_image(clip, tile, radii, image.clone(), pixelated);
+                });
               }
             }
           }),

@@ -338,15 +338,17 @@ impl Hooks for Picture {
           return;
         }
       }
-      match self.cropped {
-        Some(corners) => cx
-          .window
-          .draw_image(bounds, fitted, corners, image, self.pixelated),
-        None => {
-          let radii = cx.style.corner_radii.resolve(bounds.size);
-          cx.window
-            .draw_image(fitted, fitted, radii, image, self.pixelated);
-        }
+      let natural = [image.size().width as f32, image.size().height as f32];
+      let draw = |window: &mut Window| {
+        let (clip, radii) = match self.cropped {
+          Some(corners) => (bounds, corners),
+          None => (fitted, cx.style.corner_radii.resolve(bounds.size)),
+        };
+        window.draw_image(clip, fitted, radii, image, self.pixelated);
+      };
+      match self.source {
+        Source::Element => cx.window.with_content(Some(natural), draw),
+        _ => draw(cx.window),
       }
     }
     inner(cx.window);

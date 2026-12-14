@@ -1221,7 +1221,11 @@ internal.__omappLoaded = () => {
     }, 0)
   );
 };
-internal.__omappPaintTiming = (name, ago) => internal.__omappTiming('paint', name, performance.now() - ago);
+internal.__omappPaintTiming = (first, contentful, ago) => {
+  const at = performance.now() - ago;
+  if (first) internal.__omappTiming('paint', 'first-paint', at);
+  if (contentful) internal.__omappTiming('paint', 'first-contentful-paint', at);
+};
 globalThis.event = undefined;
 globalThis.postMessage ??= (message, options, transfer) => {
   const data = structuredClone(message, {

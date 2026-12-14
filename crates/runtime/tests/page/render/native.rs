@@ -103,6 +103,65 @@ fn devtools_debugger_logs_at_logpoints_and_shows_watches() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn devtools_paint_tracks_visible_content_until_input_and_resets_on_navigation() {
+  run_hidden(
+    r#"
+        const call = async (name, args = {}) => {
+          const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+          const { result, error } = await (await fetch(MCP + '/mcp', { method: 'POST', body })).json();
+          if (error || result.isError) fail(JSON.stringify(error || result));
+          return result.content[0].text;
+        };
+        const paint = async () => JSON.parse(await call('paint', { window: win.id }));
+        await load('page.html');
+        const first = JSON.parse(await call('paint'));
+        if (first.window !== win.id || !(first.startup >= first.fcp && first.fcp > 0) || first.fcp !== first.lcp ||
+            first.type !== 'text' || !(first.size > 0) || first.final) fail('first ' + JSON.stringify(first));
+        await draw();
+        const entries = await run("performance.getEntriesByType('paint').map(p => [p.name, p.startTime])");
+        if (entries.map(p => p[0]).join() !== 'first-paint,first-contentful-paint' ||
+            entries[0][1] !== entries[1][1]) fail('paint entries ' + JSON.stringify(entries));
+        await run("document.querySelector('img').style.display = 'block'");
+        await appears(paint, p => p.type === 'image', 'image');
+        const image = await paint();
+        if (image.fcp !== first.fcp || !(image.lcp > first.lcp) || image.size !== 120 * 60) fail('image ' + JSON.stringify(image));
+        await run("document.querySelector('img').remove()");
+        await draw();
+        if ((await paint()).lcp !== image.lcp) fail('lost the largest paint');
+        await call('input', { window: win.id, action: 'click', x: 30, y: 15 });
+        await run("document.body.innerHTML = '<h1 style=\"font-size:72px\">Larger</h1>'");
+        await draw();
+        const last = await paint();
+        if (!last.final || last.lcp !== image.lcp || last.size !== image.size) fail('input ' + JSON.stringify(last));
+        await load('empty.html');
+        const empty = await paint();
+        if (empty.startup !== first.startup || empty.final || empty.fcp !== null ||
+            empty.lcp !== null || empty.size !== 0) fail('reset ' + JSON.stringify(empty));
+        await run("document.body.innerHTML += '<div style=\"position:absolute;top:300px\">Outside</div>'");
+        await draw();
+        const outside = await paint();
+        // Chrome can count text below the viewport for FCP. Here the renderer culls it before paint.
+        if (outside.fcp !== null || outside.lcp !== null) fail('outside ' + JSON.stringify(outside));
+        await run("document.body.append('Visible')");
+        await draw();
+        const next = await paint();
+        if (!(next.fcp > 0) || next.fcp !== next.lcp || next.type !== 'text') fail('later ' + JSON.stringify(next));
+        "#,
+    &[
+      (
+        "page.html",
+        r#"<body>Hi<div style="height:60px;overflow:hidden"><img style="display:none" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='100'%3E%3Crect width='120' height='100' fill='teal'/%3E%3C/svg%3E"></div><div style="position:absolute;top:500px;font-size:80px">Outside</div></body>"#,
+      ),
+      (
+        "empty.html",
+        "<body style='background:linear-gradient(teal,white)'><div style='opacity:0'>Hidden</div></body>",
+      ),
+    ],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_reports_stages_and_counts_and_memory_reports_native_parts() {
   run_hidden(
     r#"

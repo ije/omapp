@@ -838,6 +838,32 @@ impl Window {
     self.atlas.insert_image(image)
   }
 
+  /// A block of text, or an image with its natural size. Measure only what the draw put on screen.
+  pub fn with_content(&mut self, natural: Option<[f32; 2]>, draw: impl FnOnce(&mut Self)) {
+    if !self.watch_largest {
+      return draw(self);
+    }
+    let mark = self.scene.mark();
+    draw(self);
+    let Some(bounds) = self.scene.content_bounds(mark) else {
+      return;
+    };
+    let viewport = Rect::new(Point::default(), self.viewport_size).scale(self.scale_factor);
+    let visible = bounds
+      .intersect(self.viewport_bounds().scale(self.scale_factor))
+      .intersect(viewport);
+    if visible.is_empty() || visible == viewport {
+      return;
+    }
+    let area = visible.size.width * visible.size.height / self.scale_factor.powi(2);
+    let size = natural.map_or(area, |[w, h]| area.min(w * h)) as u64;
+    if let Some(timing) = &mut self.timing
+      && size > timing.size.max(timing.candidate.0)
+    {
+      timing.candidate = (size, natural.is_some());
+    }
+  }
+
   pub fn draw_image(
     &mut self,
     bounds: Rect<Pixels>,

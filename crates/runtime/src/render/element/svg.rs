@@ -493,15 +493,22 @@ pub(super) fn svg_layer(
       [area[2], area[3]].map(|extent| extent * scale * ratio),
     );
     let source = if inline {
-      state.media.svg_sources.get(&id).cloned()
+      state
+        .media
+        .svg_sources
+        .get(&id)
+        .map(|source| (source, None))
     } else {
       state
         .media
         .svg_images
         .get(&id)
-        .map(|(source, _)| source.clone())
+        .map(|(source, size)| (source, Some(*size)))
     };
-    let Some(source) = source else { return };
+    let Some((source, natural)) = source else {
+      return;
+    };
+    let source = source.clone();
     // An SVG image is a document of its own, without the web fonts of the page.
     let faces = match inline {
       true => state.fonts.svg.clone(),
@@ -634,7 +641,13 @@ pub(super) fn svg_layer(
     let image = state.rasters.svgs.get(&id).map(|(_, image)| image.clone());
     drop(store);
     if let Some(image) = image {
-      window.draw_image(target, target, renderer::Corners::default(), image, false);
+      let draw = |window: &mut renderer::Window| {
+        window.draw_image(target, target, renderer::Corners::default(), image, false);
+      };
+      match natural {
+        Some(_) => window.with_content(natural, draw),
+        None => draw(window),
+      }
     }
   };
   // Without a spill, the drawing stays in the box.

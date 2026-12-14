@@ -27,6 +27,7 @@ Send the JSON arguments as the POST body. The answer is text, JSON, or PNG. An e
 D=http://127.0.0.1:<port>/<token>    # the URL that the app printed
 curl -s $D/                         # all tools and their arguments
 curl -s $D/windows -d '{}'
+curl -s $D/paint -d '{"window":1}'
 curl -s $D/evaluate -d '{"expression":"document.title","window":1}'
 curl -s $D/screenshot -d '{"window":1}' -o /tmp/shot.png    # then read the PNG
 curl -s $D/storage -d '{"window":1,"area":"local","set":{"theme":"dark"}}'
@@ -40,6 +41,7 @@ Window ids come from `windows`. Without `window`, `evaluate`, `debugger` and `wa
 | Tool | Use |
 |---|---|
 | `windows` | Open windows: id, title, URL, bounds, cursor |
+| `paint` | Pass an optional `window`. `startup` measures ms from CLI launch to the window's first contentful paint. `fcp` and `lcp` measure ms from the current page load to first and largest contentful paint. Times are `null` before paint. `type` and `size` describe the largest visible text block or image in square CSS pixels. A click, key press or scroll sets `final` and stops LCP updates. Navigation resets the page measurements and keeps `startup` |
 | `evaluate` | Run JavaScript in the main process or a page. Promises are awaited |
 | `screenshot` | PNG of a window, or of one element with `selector` |
 | `dom` | HTML of the page or of an element, its box, computed `styles`, and with `"rules":true` the CSS rules that match it. `shadow` is the HTML of its shadow root. In the selectors of all tools, `>>>` goes into a shadow root: `my-app >>> button` |

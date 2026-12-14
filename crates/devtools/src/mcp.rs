@@ -1092,6 +1092,9 @@ const TOOLS: &str = r#"[
     "gc": {"type": "boolean", "description": "Run a full garbage collection first."},
     "snapshot": {"type": "boolean", "description": "Write a Web Inspector heap snapshot file and summarize it by class. The next snapshot replaces the file, and it is removed when the app quits."}
   }}},
+  {"name": "paint", "description": "First and largest contentful paint (fcp and lcp) in ms from page load, or null before paint. startup measures ms from app launch by the CLI to the window's first contentful paint. size is the visible area in square CSS pixels of the largest text block or image. type is text or image. LCP is final after input or scrolling.", "inputSchema": {"type": "object", "properties": {
+    "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."}
+  }}},
   {"name": "profile", "description": "Profiles JavaScript (sampling, all contexts), the frames of each window with the time of each stage and the counts of their work, the layouts that scripts force outside of frames, and process CPU. Pass `duration`, or `action` start and later stop.", "inputSchema": {"type": "object", "properties": {
     "records": {"type": "string", "description": "A file. With stop or duration, write the stage times and counts of each frame and layout there as JSON."},
     "action": {"type": "string", "enum": ["start", "stop"]},
@@ -1361,11 +1364,11 @@ pub unsafe extern "C" fn omapp_devtools_mcp_paused(ctx: usize, done: *mut bool) 
 
 fn run(Call { tool, args, reply }: Call, app: *mut c_void) {
   let result = match tool.as_str() {
-    "windows" | "screenshot" | "input" | "memory" | "overlay" if app.is_null() => {
+    "windows" | "screenshot" | "input" | "memory" | "overlay" | "paint" if app.is_null() => {
       Err(anyhow!(PAUSED))
     }
     "navigate" if app.is_null() => Err(anyhow!(PAUSED)),
-    "windows" | "overlay" | "navigate" => {
+    "windows" | "overlay" | "navigate" | "paint" => {
       desktop(app, &tool, &args, reply.clone());
       Ok(None)
     }

@@ -88,6 +88,10 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
   if let Some(port) = port {
     std::fs::write(&token_file, format!("{port} test-token 0")).unwrap();
     command.env("OMAPP_DEVTOOLS_MCP_FILE", &token_file);
+    let start = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap();
+    command.env("OMAPP_DEVTOOLS_START_US", start.as_micros().to_string());
   }
   // The typed numbers come from Chrome at device scale 2: snapped lengths and layout units change with the scale.
   // A script with `SCALE_ONE` runs at scale 1, to compare with Chrome at scale 1.

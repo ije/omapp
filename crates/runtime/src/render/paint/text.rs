@@ -3318,7 +3318,7 @@ impl renderer::Hooks for InlineText {
       } else if ink.is_some() {
         window.without_text_clip(paint);
       } else {
-        paint(window);
+        window.with_content(None, paint);
       }
     }
     for (group, (opacity, range)) in groups.iter().enumerate() {
@@ -3331,7 +3331,9 @@ impl renderer::Hooks for InlineText {
         for (_, fill) in grouped.iter().filter(|draw| draw.0 == group) {
           fill.draw(window);
         }
-        lines(window, &runs, point(px(0.), px(0.)), None, &highlights);
+        window.with_content(None, |window| {
+          lines(window, &runs, point(px(0.), px(0.)), None, &highlights);
+        });
       });
     }
     for (rect, corners, border) in outlines {

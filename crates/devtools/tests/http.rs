@@ -186,6 +186,7 @@ fn big_answers_are_cut_with_a_note() {
 fn each_tool_answers_over_http_without_windows() {
   for (name, body, status, start) in [
     ("windows", "", 200, "[]"),
+    ("paint", "", 400, "The app has no windows"),
     (
       "console",
       r#"{"since":9999999999999999999}"#,
@@ -342,7 +343,7 @@ fn mcp_clients_list_and_call_the_tools() {
   for name in &names {
     assert!(help.contains(&format!("\n{name}: ")), "{name}");
   }
-  assert_eq!(names.len(), 20, "{names:?}");
+  assert_eq!(names.len(), 21, "{names:?}");
   let call = rpc(
     r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"evaluate","arguments":{"expression":"1"}}}"#,
   );

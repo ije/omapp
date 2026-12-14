@@ -236,6 +236,10 @@ pub fn run(
         if !as_node {
           cmd.current_dir(root);
         }
+        if mcp.is_some() && !as_node {
+          let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+          cmd.env("OMAPP_DEVTOOLS_START_US", start.as_micros().to_string());
+        }
         child = Some(App::spawn(
           cmd.args(args).env("OMAPP_JSC_LIBRARY", &library),
         )?);

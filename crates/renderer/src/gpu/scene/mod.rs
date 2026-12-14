@@ -698,14 +698,58 @@ impl Scene {
     self.pass = None;
   }
 
-  // Text or images, as in the first contentful paint of browsers.
-  pub(crate) fn contentful(&self) -> bool {
-    (self.layers.iter()).any(|layer| {
-      layer
-        .instances
+  // Text and images in a drawn layer. Gradients also use atlas tiles.
+  pub(crate) fn contentful(&self, layer: usize) -> bool {
+    let layer = &self.layers[layer];
+    if layer
+      .effect
+      .as_ref()
+      .is_some_and(|effect| effect.opacity <= 0.)
+    {
+      return false;
+    }
+    layer
+      .instances
+      .iter()
+      .any(|i| Self::content(i) && !i.reach().is_empty())
+      || layer
+        .nested
         .iter()
-        .any(|instance| instance.page().is_some())
-    })
+        .any(|child| self.contentful(child.layer))
+  }
+
+  fn content(instance: &Instance) -> bool {
+    match instance.kind() {
+      crate::gpu::GLYPH => instance.color[3] > 0.,
+      crate::gpu::IMAGE => instance.info[2] > 0.,
+      _ => false,
+    }
+  }
+
+  // The visible ink of a paragraph or image in device pixels, through the enclosing layers.
+  pub(crate) fn content_bounds(&self, mark: Mark) -> Option<Rect<f32>> {
+    let mut bounds = self.layers[mark.layer as usize].instances[mark.instances as usize..]
+      .iter()
+      .filter(|i| Self::content(i))
+      .map(Instance::reach)
+      .reduce(|a, b| a.union(b))?;
+    for &layer in self.active.iter().rev() {
+      let effect = self.layers[layer].effect.as_ref()?;
+      if effect.opacity <= 0. {
+        return None;
+      }
+      if let Some((clip, _)) = effect.clip {
+        bounds = bounds.intersect(clip);
+      }
+      if let Some(matrix) = &effect.transform {
+        bounds = transform_bounds(matrix, bounds);
+      }
+      bounds = bounds.intersect(effect.content_mask.bounds);
+      if bounds.is_empty() {
+        return None;
+      }
+    }
+    Some(bounds)
   }
 
   // Spans of the last paint can't be copied anymore.
