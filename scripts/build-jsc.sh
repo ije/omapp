@@ -340,8 +340,8 @@ if ((aot)); then
     aot_compiler=()
     if [[ $system == linux ]] && command -v clang-21 >/dev/null && command -v clang++-21 >/dev/null; then
       aot_compiler=(-DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21)
-    elif [[ $system == macos && $arch == x86_64 && -x /usr/local/opt/llvm@21/bin/clang ]]; then
-      aot_compiler=(-DCMAKE_C_COMPILER=/usr/local/opt/llvm@21/bin/clang -DCMAKE_CXX_COMPILER=/usr/local/opt/llvm@21/bin/clang++)
+    elif [[ -n ${OMAPP_AOT_CLANG-} ]]; then
+      aot_compiler=("-DCMAKE_C_COMPILER=$OMAPP_AOT_CLANG" "-DCMAKE_CXX_COMPILER=$OMAPP_AOT_CLANG++")
     fi
     # A restored build cache can name the node of an older runner image, so CMake finds node again.
     cmake -U NODE_EXECUTABLE -S "$source_dir" -B "$build" -G Ninja "${aot_options[@]}" "$@" ${aot_compiler[@]+"${aot_compiler[@]}"}

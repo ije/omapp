@@ -3,7 +3,7 @@ on:
   push:
     branches: ['ije/aot-native-checks']
 concurrency:
-  group: native-pack-${{ github.ref }}
+  group: intel-check-${{ github.ref }}
 permissions:
   contents: read
 jobs:
@@ -14,8 +14,6 @@ jobs:
       matrix:
         include:
           - { target: darwin-x64, os: macos-15-intel }
-          - { target: win32-x64, os: windows-2025 }
-          - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     defaults:
       run:

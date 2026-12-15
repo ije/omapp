@@ -118,7 +118,12 @@ runs:
             *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
           esac
           if [[ $RUNNER_OS-$RUNNER_ARCH == macOS-X64 ]]; then
-            brew install llvm@21
+            # macos-15 has Apple Clang 17 and Homebrew has no Intel bottle for LLVM 21.
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/clang.tar.gz" https://github.com/xpack-dev-tools/clang-xpack/releases/download/v21.1.8-1/xpack-clang-21.1.8-1-darwin-x64.tar.gz
+            echo "eab22258684105f5c32bb29772e2b17bc2ec4eac49b3c4d1775e45b3d1baf385 *$RUNNER_TEMP/clang.tar.gz" | shasum -a 256 -c
+            mkdir -p "$RUNNER_TEMP/clang"
+            tar -xzf "$RUNNER_TEMP/clang.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/clang"
+            export OMAPP_AOT_CLANG=$RUNNER_TEMP/clang/bin/clang
           fi
           temp=$RUNNER_TEMP
           [[ $RUNNER_OS != Windows ]] || temp=$(cygpath -m "$temp")
