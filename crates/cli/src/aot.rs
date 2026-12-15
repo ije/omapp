@@ -87,10 +87,17 @@ pub fn compile(
     matches!(&revisions, [Ok(compiler), Ok(front)] if compiler == front),
     "{front_name} and {compiler_name} are from different Bun revisions; run bash scripts/build-jsc.sh --aot"
   );
+  // Worker threads can outlive the build. Windows has no RTLD_NODELETE.
+  #[cfg(windows)]
+  std::mem::forget((front, compiler));
   let directory = tempfile::Builder::new().prefix("omapp-aot-").tempdir()?;
   // The image keeps the path of each entry from this folder, and stacks show it. A path through a link, like
   // /var on macOS, would keep a path from the root of the build machine.
+  #[cfg(unix)]
   let folder = directory.path().canonicalize()?;
+  // Give Bun a drive path without the verbatim prefix of canonicalize().
+  #[cfg(windows)]
+  let folder = std::path::absolute(directory.path())?;
   fs::write(folder.join("package.json"), r#"{"type":"commonjs"}"#)?;
   fs::write(
     folder.join("tsconfig.json"),
