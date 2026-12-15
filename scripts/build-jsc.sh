@@ -395,9 +395,17 @@ if ((aot)); then
   codegen=$(PATH="$(dirname "$bun"):$PATH" "$bun" "$root/scripts/jsc-aot-front-end.ts" "$bun_source" "$source_dir/Source/JavaScriptCore")
   # Bun's release profile adds 4 MB without a speed gain. `z` saves 3.5 MB but takes 2.5x longer. -S removes 5
   # MB of debug maps.
-  [[ $system != windows ]] || export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
-  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
-    --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
+  if [[ $system == windows ]]; then
+    # Link the bitcode with Rust's LLD. This drops unused Bun exports before resolving their C++ dependencies.
+    host=$(cd "$bun_source" && rustc --print host-tuple)
+    sysroot=$(cd "$bun_source" && rustc --print sysroot)
+    (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision \
+      RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Clinker-plugin-lto" \
+      cargo build --release --target "$host" -p omapp_aot --config 'profile.release.opt-level="s"' --config 'profile.release.lto="off"')
+  else
+    (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
+      --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
+  fi
   if [[ $system == macos ]]; then
     name=libOmaAOTFrontend.dylib
     xcrun clang -dynamiclib -arch "${arch/aarch64/arm64}" -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
@@ -406,9 +414,9 @@ if ((aot)); then
       "$bun_source/target/release/libomapp_aot.a" -liconv -lc -lm
   elif [[ $system == windows ]]; then
     name=OmaAOTFrontend.dll
-    "$(dirname "$cxx")/lld-link" -dll -opt:ref -out:"$(cygpath -m "$output/.$name")" \
+    "$sysroot/lib/rustlib/$host/bin/rust-lld.exe" -flavor link -dll -machine:"$sdk_arch" -opt:ref -out:"$(cygpath -m "$output/.$name")" \
       -export:omapp_aot_front_end -export:omapp_aot_free -export:omapp_aot_revision \
-      "$bun_source/target/release/omapp_aot.lib" libcmt.lib kernel32.lib advapi32.lib bcrypt.lib \
+      "$bun_source/target/$host/release/omapp_aot.lib" libcmt.lib kernel32.lib advapi32.lib bcrypt.lib \
       ntdll.lib userenv.lib ws2_32.lib synchronization.lib
   else
     name=libOmaAOTFrontend.so
