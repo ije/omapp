@@ -36,7 +36,7 @@ jobs:
           temp=$(cygpath -m "$RUNNER_TEMP")
           npm install --prefix "$temp/bun" @oven/bun-windows-x64@1.4.4
           export OMAPP_BUN=$temp/bun/node_modules/@oven/bun-windows-x64/bin/bun
-          export sdk_arch=x64
+          export sdk_arch=x64 cxx=$(command -v clang-cl)
           # Run the source setup and front end without the C++ builds.
           sed -n '1,/^options=(/ { /^options=(/!p; }; /^if ((aot)); then/,/^  # Both builds/ p; /^  # Build the AOT front end/,$p' scripts/build-jsc.sh > scripts/check-frontend.sh
           mkdir -p target/bun-jsc/windows-x86_64

@@ -395,17 +395,14 @@ if ((aot)); then
   codegen=$(PATH="$(dirname "$bun"):$PATH" "$bun" "$root/scripts/jsc-aot-front-end.ts" "$bun_source" "$source_dir/Source/JavaScriptCore")
   # Bun's release profile adds 4 MB without a speed gain. `z` saves 3.5 MB but takes 2.5x longer. -S removes 5
   # MB of debug maps.
+  frontend_flags=()
   if [[ $system == windows ]]; then
-    # Link the bitcode with Rust's LLD. This drops unused Bun exports before resolving their C++ dependencies.
-    host=$(cd "$bun_source" && rustc --print host-tuple)
-    sysroot=$(cd "$bun_source" && rustc --print sysroot)
-    (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision \
-      RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Clinker-plugin-lto" \
-      cargo build --release --target "$host" -p omapp_aot --config 'profile.release.opt-level="s"' --config 'profile.release.lto="off"')
-  else
-    (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
-      --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
+    # COFF resolves references before dropping unused Bun exports. Keep only our three entry points in the archive.
+    export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
+    frontend_flags=(-Cpasses=internalize,globaldce -Cllvm-args=-internalize-public-api-list=omapp_aot_front_end,omapp_aot_free,omapp_aot_revision)
   fi
+  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo rustc --release -p omapp_aot \
+    --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"' -- ${frontend_flags[@]+"${frontend_flags[@]}"})
   if [[ $system == macos ]]; then
     name=libOmaAOTFrontend.dylib
     xcrun clang -dynamiclib -arch "${arch/aarch64/arm64}" -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
@@ -414,10 +411,10 @@ if ((aot)); then
       "$bun_source/target/release/libomapp_aot.a" -liconv -lc -lm
   elif [[ $system == windows ]]; then
     name=OmaAOTFrontend.dll
-    "$sysroot/lib/rustlib/$host/bin/rust-lld.exe" -flavor link -dll -machine:"$sdk_arch" -opt:ref -out:"$(cygpath -m "$output/.$name")" \
+    "$(dirname "$cxx")/lld-link" -dll -machine:"$sdk_arch" -opt:ref -out:"$(cygpath -m "$output/.$name")" \
       -export:omapp_aot_front_end -export:omapp_aot_free -export:omapp_aot_revision \
-      "$bun_source/target/$host/release/omapp_aot.lib" libcmt.lib kernel32.lib advapi32.lib bcrypt.lib \
-      ntdll.lib userenv.lib ws2_32.lib synchronization.lib
+      "$bun_source/target/release/omapp_aot.lib" libcmt.lib kernel32.lib advapi32.lib bcrypt.lib \
+      ntdll.lib userenv.lib ws2_32.lib synchronization.lib ole32.lib iphlpapi.lib
   else
     name=libOmaAOTFrontend.so
     # -u pulls the archive members that define the exports. --gc-sections then drops the rest, with their references
