@@ -332,6 +332,21 @@ pub fn compile(
       *source = omapp_runtime::jsc::aot::source(&build, name);
     }
   }
+  if cfg!(windows) {
+    // JSC maps the code from the file. Keep the image at offset zero.
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().append(true).open(&image)?;
+    file.write_all(&manifest)?;
+    file.write_all(&(manifest.len() as u64).to_le_bytes())?;
+    drop(file);
+    fs::rename(
+      image,
+      directory
+        .path()
+        .join(omapp_runtime::jsc::aot::image_name(platform)),
+    )?;
+    return Ok(directory);
+  }
   fs::write(directory.path().join("manifest.json"), &manifest)?;
   let link = if cfg!(target_os = "linux") {
     link_elf
@@ -882,7 +897,11 @@ _omapp_aot_manifest:
       "clang",
       "-dynamiclib",
       "-arch",
-      "arm64",
+      if cfg!(target_arch = "aarch64") {
+        "arm64"
+      } else {
+        "x86_64"
+      },
       "-mmacosx-version-min=13.0",
       "-Wl,-install_name,@rpath/app.dylib",
       "-Wl,-segprot,__AOT_HEADER,r,r",

@@ -33,11 +33,6 @@ fn main() {
   });
 }
 
-fn supports_aot(target: BuildTarget) -> bool {
-  target.platform == "macos" && target.arch == "arm64"
-    || target.platform == "linux" && matches!(target.arch, "x64" | "arm64")
-}
-
 fn run_cli() -> Result<i32> {
   let mut args = std::env::args_os()
     .skip(1)
@@ -80,7 +75,7 @@ Options:
   --arch <x64|arm64>                Target architecture. Default this machine.
   --target <platform>-<arch>        Target platform and architecture, like linux-x64. For another target than this
                                     machine, the build fetches the runtime package of the target from npm.
-  --aot                             Compile the modules to native code in app.dylib (macOS arm64) or app.so (Linux).
+  --aot                             Compile modules to native code for this machine.
                                     Needs a C compiler: xcrun clang (Xcode command line tools) on macOS, cc on Linux.
                                     Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
@@ -252,8 +247,10 @@ The npm package also installs this command as oma.",
     }
   }
   ensure!(
-    !aot || target == host && supports_aot(host),
-    "--aot currently requires a native macOS arm64, Linux x64, or Linux arm64 build"
+    !aot || target == host,
+    "--aot requires a native build for {}-{}",
+    host.platform,
+    host.arch
   );
   let entry = entry.unwrap_or_default();
   let entry = if entry.as_os_str().is_empty() || entry.is_dir() {

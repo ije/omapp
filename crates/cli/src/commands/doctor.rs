@@ -116,7 +116,7 @@ pub fn run() -> Result<i32> {
   }
 
   let devtools = libloading::library_filename("OmaDevtools");
-  let mut libraries = vec![
+  let libraries = [
     ("omapp dev", devtools.to_str()),
     ("the webgpu feature", omapp_runtime::gpu::library_name(os)),
     (
@@ -135,13 +135,19 @@ pub fn run() -> Result<i32> {
       "the system web views",
       omapp_runtime::native::webview_library(os),
     ),
-  ];
-  if crate::supports_aot(host) {
-    libraries.push((
+    (
       "omapp build --aot",
       Some(omapp_runtime::jsc::aot::engine_library(os)),
-    ));
-  }
+    ),
+    (
+      "omapp build --aot",
+      Some(omapp_runtime::jsc::aot::compiler_library(os)),
+    ),
+    (
+      "omapp build --aot",
+      Some(omapp_runtime::jsc::aot::front_end_library(os)),
+    ),
+  ];
   for (user, name) in libraries {
     let Some(name) = name else { continue };
     let path = runtime.with_file_name(name);
@@ -195,12 +201,10 @@ pub fn run() -> Result<i32> {
         "no WAYLAND_DISPLAY and no DISPLAY, an app needs one to open a window".into(),
       ),
     }
-    if crate::supports_aot(host) {
-      let found = std::process::Command::new("cc").arg("--version").output();
-      match found.is_ok_and(|output| output.status.success()) {
-        true => report(Some(true), "cc", "for omapp build --aot".into()),
-        false => report(None, "cc", "missing, needed for omapp build --aot".into()),
-      }
+    let found = std::process::Command::new("cc").arg("--version").output();
+    match found.is_ok_and(|output| output.status.success()) {
+      true => report(Some(true), "cc", "for omapp build --aot".into()),
+      false => report(None, "cc", "missing, needed for omapp build --aot".into()),
     }
     for (name, user, required) in [
       ("libxkbcommon.so.0", "keyboard input", true),

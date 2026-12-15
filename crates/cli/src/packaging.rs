@@ -229,9 +229,11 @@ pub fn package_app(
   let mut bytes = omapp_runtime::bundle::write(&assets.join("app.bundle"), files)?;
   if let Some(aot) = aot {
     let image_name = omapp_runtime::jsc::aot::image_name(target.platform);
-    target
-      .validate_binary(aot)
-      .with_context(|| format!("{image_name} does not match the build target"))?;
+    if target.platform != "windows" {
+      target
+        .validate_binary(aot)
+        .with_context(|| format!("{image_name} does not match the build target"))?;
+    }
     bytes += fs::copy(aot, assets.join(image_name))? as usize;
   }
   fs::write(stage.path().join(".omapp-build"), b"1")?;

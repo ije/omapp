@@ -2,7 +2,7 @@ name: Native libraries
 description: Restores JavaScriptCore, FFmpeg and libghostty-vt from the cache, or builds them.
 inputs:
   aot:
-    description: Set to true to also build the AOT libraries. macOS arm64 and Linux.
+    description: Set to true to also build the AOT libraries.
 runs:
   using: composite
   steps:
@@ -101,10 +101,17 @@ runs:
             macOS-X64) bun_pkg=@oven/bun-darwin-x64 ;;
             Linux-X64) bun_pkg=@oven/bun-linux-x64 ;;
             Linux-ARM64) bun_pkg=@oven/bun-linux-aarch64 ;;
+            Windows-X64) bun_pkg=@oven/bun-windows-x64 ;;
+            Windows-ARM64) bun_pkg=@oven/bun-windows-aarch64 ;;
             *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
           esac
-          npm install --prefix "$RUNNER_TEMP/bun" "$bun_pkg@1.4.4"
-          export OMAPP_BUN=$RUNNER_TEMP/bun/node_modules/$bun_pkg/bin/bun
+          if [[ $RUNNER_OS-$RUNNER_ARCH == macOS-X64 ]]; then
+            brew install llvm@21
+          fi
+          temp=$RUNNER_TEMP
+          [[ $RUNNER_OS != Windows ]] || temp=$(cygpath -m "$temp")
+          npm install --prefix "$temp/bun" "$bun_pkg@1.4.4"
+          export OMAPP_BUN=$temp/bun/node_modules/$bun_pkg/bin/bun
           aot=--aot
         fi
         bash scripts/build-jsc.sh ${aot-} -- ${options-}

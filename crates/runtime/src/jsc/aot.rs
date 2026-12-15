@@ -15,34 +15,34 @@ pub fn source(build: &str, name: &str) -> String {
 }
 
 pub fn image_name(platform: &str) -> &'static str {
-  if platform == "linux" {
-    "app.so"
-  } else {
-    "app.dylib"
+  match platform {
+    "windows" => "app.aot",
+    "linux" => "app.so",
+    _ => "app.dylib",
   }
 }
 
 pub fn engine_library(platform: &str) -> &'static str {
-  if platform == "linux" {
-    "libJavaScriptCoreAOT.so"
-  } else {
-    "libJavaScriptCoreAOT.dylib"
+  match platform {
+    "windows" => "JavaScriptCoreAOT.dll",
+    "linux" => "libJavaScriptCoreAOT.so",
+    _ => "libJavaScriptCoreAOT.dylib",
   }
 }
 
 pub fn compiler_library(platform: &str) -> &'static str {
-  if platform == "linux" {
-    "libJavaScriptCoreAOTCompiler.so"
-  } else {
-    "libJavaScriptCoreAOTCompiler.dylib"
+  match platform {
+    "windows" => "JavaScriptCoreAOTCompiler.dll",
+    "linux" => "libJavaScriptCoreAOTCompiler.so",
+    _ => "libJavaScriptCoreAOTCompiler.dylib",
   }
 }
 
 pub fn front_end_library(platform: &str) -> &'static str {
-  if platform == "linux" {
-    "libOmaAOTFrontend.so"
-  } else {
-    "libOmaAOTFrontend.dylib"
+  match platform {
+    "windows" => "OmaAOTFrontend.dll",
+    "linux" => "libOmaAOTFrontend.so",
+    _ => "libOmaAOTFrontend.dylib",
   }
 }
 
@@ -55,7 +55,10 @@ struct Manifest {
 }
 
 pub(super) struct Image {
+  #[cfg(unix)]
   _library: Library,
+  #[cfg(windows)]
+  _mapping: memmap2::Mmap,
   build: String,
   modules: HashMap<String, u32>,
   attach: unsafe extern "C" fn(Ptr),
@@ -64,7 +67,7 @@ pub(super) struct Image {
 
 // Register before the first context group: JSC reads the image options during registration.
 pub(super) fn load(jsc: &Library, path: &Path) -> Result<Option<&'static Image>> {
-  // Never unload this library: JSC retains the image in process-wide tables.
+  // Keep the image mapped: JSC retains the image in process-wide tables.
   static IMAGE: OnceLock<std::result::Result<Option<Image>, String>> = OnceLock::new();
   let image = IMAGE.get_or_init(|| read(jsc, path).map_err(|error| format!("{error:#}")));
   image
@@ -77,37 +80,90 @@ fn read(jsc: &Library, path: &Path) -> Result<Option<Image>> {
   if !path.is_file() {
     return Ok(None);
   }
-  let register: unsafe extern "C" fn(*const u8, usize, *mut c_char, usize) -> bool =
-    *unsafe { jsc.get(b"JSLoadAOT\0") }.with_context(|| {
-      format!(
-        "{} needs the JavaScriptCore of its build",
-        image_name(std::env::consts::OS)
-      )
-    })?;
+  let register: unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *mut c_char,
+    usize,
+    #[cfg(windows)] isize,
+  ) -> bool = *unsafe { jsc.get(b"JSLoadAOT\0") }.with_context(|| {
+    format!(
+      "{} needs the JavaScriptCore of its build",
+      image_name(std::env::consts::OS)
+    )
+  })?;
+  #[cfg(unix)]
   let library = unsafe { Library::new(path) }?;
-  unsafe {
+  #[cfg(unix)]
+  let (bytes, size, manifest) = unsafe {
     let manifest = manifest(std::slice::from_raw_parts(
       *library.get::<*const u8>(b"omapp_aot_manifest\0")?,
       **library.get::<*const usize>(b"omapp_aot_manifest_size\0")?,
     ))?;
+    (
+      *library.get::<*const u8>(b"omapp_aot_image\0")?,
+      **library.get::<*const usize>(b"omapp_aot_image_size\0")?,
+      manifest,
+    )
+  };
+  #[cfg(windows)]
+  let file = std::fs::File::open(path)?;
+  #[cfg(windows)]
+  let mapping = unsafe { memmap2::Mmap::map(&file) }?;
+  #[cfg(windows)]
+  let (bytes, size, manifest) = {
+    let (image, json) = split_image(&mapping)?;
+    (image.as_ptr(), image.len(), manifest(json)?)
+  };
+  unsafe {
+    let attach = *jsc.get(b"JSAttachAOT\0")?;
+    let function = *jsc.get(b"JSGetAOTFunction\0")?;
     let mut error = [0; 1024];
     ensure!(
       register(
-        *library.get::<*const u8>(b"omapp_aot_image\0")?,
-        **library.get::<*const usize>(b"omapp_aot_image_size\0")?,
+        bytes,
+        size,
         error.as_mut_ptr(),
         error.len(),
+        #[cfg(windows)]
+        std::os::windows::io::AsRawHandle::as_raw_handle(&file) as isize,
       ),
       "{}",
       CStr::from_ptr(error.as_ptr()).to_string_lossy()
     );
     Ok(Some(Image {
-      attach: *jsc.get(b"JSAttachAOT\0")?,
-      function: *jsc.get(b"JSGetAOTFunction\0")?,
+      attach,
+      function,
+      #[cfg(unix)]
       _library: library,
+      #[cfg(windows)]
+      _mapping: mapping,
       build: manifest.build,
       modules: manifest.scripts,
     }))
+  }
+}
+
+#[cfg(any(windows, test))]
+fn split_image(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+  let (data, length) = bytes.split_last_chunk::<8>().context("Invalid AOT image")?;
+  let length = usize::try_from(u64::from_le_bytes(*length))?;
+  ensure!(
+    length > 0 && length < data.len(),
+    "Invalid AOT manifest size"
+  );
+  Ok(data.split_at(data.len() - length))
+}
+
+#[test]
+fn windows_image_has_a_manifest_after_the_code() {
+  let mut bytes = b"BUNAOT01{}".to_vec();
+  bytes.extend_from_slice(&2u64.to_le_bytes());
+  let (image, json) = split_image(&bytes).unwrap();
+  assert_eq!(image, b"BUNAOT01");
+  assert_eq!(json, b"{}");
+  for invalid in [&bytes[..7], &bytes[..12], &[0; 16], &[255; 16]] {
+    assert!(split_image(invalid).is_err());
   }
 }
 

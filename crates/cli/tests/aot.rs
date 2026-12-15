@@ -1,5 +1,4 @@
 use std::process::Command;
-#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
 use std::{
   fs,
   path::Path,
@@ -7,7 +6,6 @@ use std::{
   time::{Duration, Instant},
 };
 
-#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
 fn run(path: &Path) -> Output {
   let mut child = Command::new(path)
     .env_remove("OMAPP_JSC_LIBRARY")
@@ -31,23 +29,24 @@ fn run(path: &Path) -> Output {
 }
 
 #[test]
-fn rejects_unsupported_aot_targets() {
+fn rejects_cross_compiled_aot() {
+  let other = if cfg!(target_arch = "aarch64") {
+    "x64"
+  } else {
+    "arm64"
+  };
   let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
-    .args(["build", "--aot", "--platform", "windows"])
+    .args(["build", "--aot", "--arch", other])
     .output()
     .unwrap();
   assert!(!output.status.success());
-  assert!(
-    String::from_utf8_lossy(&output.stderr)
-      .contains("--aot currently requires a native macOS arm64, Linux x64, or Linux arm64 build")
-  );
+  assert!(String::from_utf8_lossy(&output.stderr).contains("--aot requires a native build"));
 }
 
-// The macOS tests below read Mach-O files. This one covers the ELF image, the flat folder and a run.
 #[test]
-#[cfg(target_os = "linux")]
-#[ignore = "requires the AOT engine of scripts/build-jsc.sh --aot, a C compiler and omapp-runtime"]
-fn packages_and_runs_a_linux_image() {
+#[cfg(any(target_os = "linux", windows))]
+#[ignore = "requires the AOT engine of scripts/build-jsc.sh --aot and omapp-runtime"]
+fn packages_and_runs_a_native_image() {
   let directory = tempfile::tempdir().unwrap();
   let root = directory.path();
   fs::write(
@@ -82,18 +81,23 @@ fn packages_and_runs_a_linux_image() {
     String::from_utf8_lossy(&output.stderr)
   );
   let out = root.join("dist");
-  let image = out.join("app.so");
+  let image = out.join(omapp_runtime::jsc::aot::image_name(std::env::consts::OS));
+  let executable = out.join(format!("AotTest{}", std::env::consts::EXE_SUFFIX));
   let native = fs::read(&image).unwrap();
-  assert_eq!(&native[..4], b"\x7fELF");
+  if cfg!(windows) {
+    assert!(native.starts_with(b"BUNAOT01"));
+  } else {
+    assert_eq!(&native[..4], b"\x7fELF");
+  }
   assert!(native.windows(8).any(|bytes| bytes == b"BUNAOT01"));
   // The engine that ships is the one that runs the image.
-  let engine = fs::read(out.join("libJavaScriptCore.so")).unwrap();
+  let engine = fs::read(out.join(libloading::library_filename("JavaScriptCore"))).unwrap();
   assert!(engine.windows(9).any(|bytes| bytes == b"JSLoadAOT"));
   assert!(
     !String::from_utf8_lossy(&fs::read(out.join("app.bundle")).unwrap())
       .contains("worker-aot-sentinel")
   );
-  let output = run(&out.join("AotTest"));
+  let output = run(&executable);
   let text = String::from_utf8_lossy(&output.stdout);
   assert!(
     output.status.success() && text.contains("aot-ok 918273648 19 true"),
@@ -102,12 +106,12 @@ fn packages_and_runs_a_linux_image() {
   );
   // An image that is gone fails the start: the bundle has no source to fall back to.
   fs::remove_file(&image).unwrap();
-  let output = run(&out.join("AotTest"));
+  let output = run(&executable);
   assert!(!output.status.success());
 }
 
 #[test]
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn packages_and_runs_native_modules() {
   use object::{Object, ObjectSection};
@@ -536,7 +540,7 @@ setTimeout(async () => {
 }
 
 #[test]
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn classic_page_scripts_compile_and_keep_their_globals() {
   let directory = tempfile::tempdir().unwrap();
@@ -601,7 +605,7 @@ fn classic_page_scripts_compile_and_keep_their_globals() {
 }
 
 #[test]
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn source_maps_give_the_places_in_stacks_of_aot_code() {
   let directory = tempfile::tempdir().unwrap();
@@ -673,7 +677,7 @@ fn source_maps_give_the_places_in_stacks_of_aot_code() {
 }
 
 #[test]
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(target_os = "macos")]
 #[ignore = "requires an AOT-enabled OMAPP_JSC_LIBRARY and omapp-runtime"]
 fn refuses_aot_images_that_do_not_fit() {
   use object::{Object, ObjectSection};

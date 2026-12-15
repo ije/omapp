@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the npm package of this platform and sets the version of all npm packages.
 #
-#   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh && bash scripts/build-jsc.sh
+#   bash scripts/build-ffmpeg.sh && bash scripts/build-ghostty.sh && bash scripts/build-jsc.sh --aot
 #   bash scripts/build-npm.sh 0.1.0
 #   npm publish packages/omapp-darwin-arm64 --access public
 #
@@ -72,9 +72,7 @@ jscs=("${lib}JavaScriptCore$ext" JavaScriptCore.LICENSE)
 [[ $os != linux ]] && files+=("${lib}OmaWebGPU$ext")
 # Linux loads the system web view from its own library.
 [[ $os == linux ]] && files+=(libOmaWebview.so)
-# build-jsc.sh --aot writes these.
-[[ $os-$cpu == darwin-arm64 ]] && jscs+=(libJavaScriptCoreAOT.dylib libJavaScriptCoreAOTCompiler.dylib libOmaAOTFrontend.dylib)
-[[ $os == linux ]] && jscs+=(libJavaScriptCoreAOT.so libJavaScriptCoreAOTCompiler.so libOmaAOTFrontend.so)
+jscs+=("${lib}JavaScriptCoreAOT$ext" "${lib}JavaScriptCoreAOTCompiler$ext" "${lib}OmaAOTFrontend$ext")
 rm -rf "$bin"
 mkdir -p "$bin"
 for file in "${files[@]}"; do cp "target/release/$file" "$bin/"; done

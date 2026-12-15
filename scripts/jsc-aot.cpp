@@ -189,7 +189,11 @@ extern "C" JS_EXPORT bool JSCompileAOT(const uint8_t* bytes, size_t size, const 
         snprintf(error, capacity, "AOT returned %zu entries; expected %zu", ids.size(), count);
         return false;
     }
+#if OS(WINDOWS)
+    FILE* file = _wfopen(String::fromUTF8(path).wideCharacters().span().data(), L"wb");
+#else
     FILE* file = fopen(path, "wb");
+#endif
     if (!file) {
         snprintf(error, capacity, "Cannot create AOT image");
         return false;
@@ -208,11 +212,19 @@ extern "C" JS_EXPORT bool JSCompileAOT(const uint8_t* bytes, size_t size, const 
 }
 #endif
 
+#if OS(WINDOWS)
+extern "C" JS_EXPORT bool JSLoadAOT(const uint8_t* bytes, size_t size, char* error, size_t capacity, intptr_t handle)
+#else
 extern "C" JS_EXPORT bool JSLoadAOT(const uint8_t* bytes, size_t size, char* error, size_t capacity)
+#endif
 {
     initializeAOT();
     using AOT::Wire::ImageVerdict;
-    auto verdict = AOT::useImage({ bytes, size }, std::nullopt, engineIdentity);
+    std::optional<AOT::ImageFile> file;
+#if OS(WINDOWS)
+    file = AOT::ImageFile { handle, 0 };
+#endif
+    auto verdict = AOT::useImage({ bytes, size }, file, engineIdentity);
     if (verdict != ImageVerdict::Accepted) {
         bool otherEngine = verdict == ImageVerdict::IdentityMismatch || verdict == ImageVerdict::StampMismatch;
         snprintf(error, capacity, "Cannot load AOT image (%s)%s", AOT::Wire::nameOf(verdict).characters(), otherEngine ? ": it was built for another JavaScriptCore" : "");
