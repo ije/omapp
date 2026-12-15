@@ -119,15 +119,21 @@ fn read(jsc: &Library, path: &Path) -> Result<Option<Image>> {
     let attach = *jsc.get(b"JSAttachAOT\0")?;
     let function = *jsc.get(b"JSGetAOTFunction\0")?;
     let mut error = [0; 1024];
-    ensure!(
+    #[cfg(unix)]
+    let loaded = register(bytes, size, error.as_mut_ptr(), error.len());
+    #[cfg(windows)]
+    let loaded = {
+      use std::os::windows::io::AsRawHandle;
       register(
         bytes,
         size,
         error.as_mut_ptr(),
         error.len(),
-        #[cfg(windows)]
-        std::os::windows::io::AsRawHandle::as_raw_handle(&file) as isize,
-      ),
+        file.as_raw_handle() as isize,
+      )
+    };
+    ensure!(
+      loaded,
       "{}",
       CStr::from_ptr(error.as_ptr()).to_string_lossy()
     );

@@ -292,7 +292,11 @@ pub fn compile(
     "Cannot compile the app for --aot:\n{}",
     String::from_utf8_lossy(&program)
   );
-  let image = directory.path().join("image.bin");
+  let image = directory.path().join(if cfg!(windows) {
+    omapp_runtime::jsc::aot::image_name(platform)
+  } else {
+    "image.bin"
+  });
   let image_path = CString::new(image.as_os_str().as_encoded_bytes())?;
   let mut modules = vec![0; paths.len()];
   let mut layout = [0; 2];
@@ -338,13 +342,6 @@ pub fn compile(
     let mut file = fs::OpenOptions::new().append(true).open(&image)?;
     file.write_all(&manifest)?;
     file.write_all(&(manifest.len() as u64).to_le_bytes())?;
-    drop(file);
-    fs::rename(
-      image,
-      directory
-        .path()
-        .join(omapp_runtime::jsc::aot::image_name(platform)),
-    )?;
     return Ok(directory);
   }
   fs::write(directory.path().join("manifest.json"), &manifest)?;
@@ -864,11 +861,16 @@ fn link_macho(
   image_size: usize,
   manifest_size: usize,
 ) -> Result<()> {
+  let (arch, align) = if cfg!(target_arch = "aarch64") {
+    ("arm64", 14)
+  } else {
+    ("x86_64", 12)
+  };
   fs::write(
     directory.join("image.s"),
     format!(
       r#".section __AOT_HEADER,__header,regular,no_dead_strip
-.p2align 14
+.p2align {align}
 .globl _omapp_aot_image
 _omapp_aot_image:
 .incbin "image.bin", 0, {header}
@@ -897,11 +899,7 @@ _omapp_aot_manifest:
       "clang",
       "-dynamiclib",
       "-arch",
-      if cfg!(target_arch = "aarch64") {
-        "arm64"
-      } else {
-        "x86_64"
-      },
+      arch,
       "-mmacosx-version-min=13.0",
       "-Wl,-install_name,@rpath/app.dylib",
       "-Wl,-segprot,__AOT_HEADER,r,r",

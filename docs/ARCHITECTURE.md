@@ -103,9 +103,9 @@ The runtime loads its own JavaScriptCore library from Bun's WebKit fork. [build-
 | Mode | Execution |
 |---|---|
 | Default (JIT) | JavaScriptCore compiles source at runtime. Runtime scripts share a bytecode cache across VMs. `omapp dev` and `omapp run` use this mode. |
-| `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS or `app.so` on Linux, paired with `libJavaScriptCoreAOT`. |
+| `--aot` | The build compiles app code and runtime scripts into `app.dylib` on macOS, `app.so` on Linux, or `app.aot` on Windows. It ships the matching AOT engine with the app. |
 
-AOT needs a native build (macOS arm64, Linux x64, or Linux arm64) and a JavaScript or TypeScript main entry. It also needs a C compiler on the build machine to link the image: `xcrun clang` from the Xcode command line tools on macOS, and `cc` on Linux. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.
+AOT supports native x64 and arm64 builds on all three systems. It needs a JavaScript or TypeScript main entry. To link the image, macOS uses `xcrun clang` from the Xcode command line tools and Linux uses `cc`. On Windows, JavaScriptCore maps the image directly from the file. With `jsExecute` or `httpImport`, the CLI warns and uses the default mode.
 
 The [AOT path](../crates/cli/src/aot.rs) uses Bun's Rust frontend and the JavaScriptCore compiler library, both from the same Bun revision. Build identifiers and a hash of the runtime scripts connect the compiled image to the correct runtime.
 

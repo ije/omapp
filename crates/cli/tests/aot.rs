@@ -1,8 +1,7 @@
-use std::process::Command;
 use std::{
   fs,
   path::Path,
-  process::{Output, Stdio},
+  process::{Command, Output, Stdio},
   time::{Duration, Instant},
 };
 
@@ -88,8 +87,8 @@ fn packages_and_runs_a_native_image() {
     assert!(native.starts_with(b"BUNAOT01"));
   } else {
     assert_eq!(&native[..4], b"\x7fELF");
+    assert!(native.windows(8).any(|bytes| bytes == b"BUNAOT01"));
   }
-  assert!(native.windows(8).any(|bytes| bytes == b"BUNAOT01"));
   // The engine that ships is the one that runs the image.
   let engine = fs::read(out.join(libloading::library_filename("JavaScriptCore"))).unwrap();
   assert!(engine.windows(9).any(|bytes| bytes == b"JSLoadAOT"));

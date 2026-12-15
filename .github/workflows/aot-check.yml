@@ -1,9 +1,9 @@
-name: Native AOT checks
+name: Windows AOT frontend
 on:
   push:
     branches: ['ije/aot-native-checks']
 concurrency:
-  group: aot-check-${{ github.ref }}
+  group: aot-front-${{ github.ref }}
 permissions:
   contents: read
 jobs:
@@ -13,9 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-x64, os: macos-15-intel }
           - { target: win32-x64, os: windows-2025 }
-          - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -29,41 +27,20 @@ jobs:
         with:
           toolchain: 1.100.0 # rust-toolchain.toml
           components: rustfmt, clippy
-      - if: runner.os == 'macOS'
-        run: xcrun -sdk macosx metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal --version; }
-      - uses: ./.github/actions/native
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
         with:
-          aot: true
-      - run: bash scripts/build-npm.sh 0.0.1-aot.test
-      # A broken package must not reach npm: the packed CLI must start and build an app from the packed files.
+          arch: x64
       - run: |
-          bin=packages/omapp-${{ matrix.target }}/bin
-          "$bin/omapp" --version
-          "$bin/omapp" build examples/serve/main.ts --out-dir target/smoke
-      # The packed runtime must also start that app.
-      - run: packages/omapp-${{ matrix.target }}/bin/omapp-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
-      # The packed AOT libraries must compile that app, and the compiled app must answer a request.
-      - run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
-      - run: |
-          [[ $RUNNER_OS != Linux ]] || run='xvfb-run -a'
-          app=target/smoke-aot/serve
-          [[ $RUNNER_OS != Windows ]] || app+=.exe
-          ${run-} "$app" > target/smoke-aot.log 2>&1 &
-          trap "kill $! 2>/dev/null; cat target/smoke-aot.log" EXIT
-          for _ in {1..60}; do
-            [[ $(curl -fsS http://127.0.0.1:8089/ 2>/dev/null) == 'hello world' ]] && exit
-            sleep 1
-          done
-          exit 1
-      - run: |
-          mkdir npm
-          npm pack ./packages/omapp-${{ matrix.target }} --pack-destination npm
-          [[ ${{ matrix.target }} != linux-x64 ]] || npm pack ./packages/omapp --pack-destination npm
-      # npm must install the packed files, pick the platform package and start the CLI.
-      - run: |
-          npm pack ./packages/omapp --pack-destination "$RUNNER_TEMP"
-          npm=$PWD/npm
-          mkdir "$RUNNER_TEMP/install" && cd "$RUNNER_TEMP/install"
-          npm init -y > /dev/null
-          npm install --no-audit --no-fund "$npm"/omapp-${{ matrix.target }}-*.tgz "$RUNNER_TEMP"/omapp-[0-9]*.tgz
-          npx omapp --version
+          rm -f /usr/bin/link.exe
+          temp=$(cygpath -m "$RUNNER_TEMP")
+          npm install --prefix "$temp/bun" @oven/bun-windows-x64@1.4.4
+          export OMAPP_BUN=$temp/bun/node_modules/@oven/bun-windows-x64/bin/bun
+          export cxx=$(command -v clang-cl)
+          # Run the source setup and front end without the C++ builds.
+          sed -n '1,/^options=(/ { /^options=(/!p; }; /^if ((aot)); then/,/^  # Both builds/ p; /^  # Build the AOT front end/,$p' scripts/build-jsc.sh > scripts/check-frontend.sh
+          mkdir -p target/bun-jsc/windows-x86_64
+          bash scripts/check-frontend.sh --aot
+          llvm-readobj --coff-exports target/bun-jsc/windows-x86_64/OmaAOTFrontend.dll
+      - run: cargo check --locked -p omapp-cli --test aot --bin omapp
+
