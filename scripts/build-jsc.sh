@@ -399,7 +399,7 @@ if ((aot)); then
   if [[ $system == windows ]]; then
     # COFF resolves references before dropping unused Bun exports. Keep only our three entry points in the archive.
     export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
-    frontend_flags=(--emit=llvm-bc=omapp_aot.bc)
+    frontend_flags=(-Cdebuginfo=0 --emit=llvm-ir=omapp_aot.ll)
   fi
   (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo rustc --release -p omapp_aot \
     --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"' -- ${frontend_flags[@]+"${frontend_flags[@]}"})
@@ -412,7 +412,7 @@ if ((aot)); then
   elif [[ $system == windows ]]; then
     name=OmaAOTFrontend.dll
     opt -passes=internalize,globaldce -internalize-public-api-list=omapp_aot_front_end,omapp_aot_free,omapp_aot_revision \
-      "$bun_source/omapp_aot.bc" -o "$output/build-aot/frontend.bc"
+      "$bun_source/omapp_aot.ll" -o "$output/build-aot/frontend.bc"
     llc -filetype=obj "$output/build-aot/frontend.bc" -o "$output/build-aot/frontend.obj"
     "$(dirname "$cxx")/lld-link" -dll -machine:"$sdk_arch" -opt:ref -out:"$(cygpath -m "$output/.$name")" \
       -export:omapp_aot_front_end -export:omapp_aot_free -export:omapp_aot_revision \
