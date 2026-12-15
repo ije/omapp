@@ -79,7 +79,17 @@ fn main() {
     }
     // Packed relative relocations (glibc 2.36) save about 850 KB.
     ("linux", Ok("gnu")) => {
-      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-z,pack-relative-relocs")
+      println!("cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-z,pack-relative-relocs");
+      // The release profile aborts on a panic, so its unwind tables (1.6 MB) only serve backtraces. The bitcode of
+      // std keeps them for all functions, so the linker drops them. A build with debug info keeps them for profilers.
+      if env::var("PROFILE").as_deref() == Ok("release")
+        && env::var("DEBUG").as_deref() == Ok("false")
+      {
+        println!(
+          "cargo:rustc-link-arg-bin=omapp-runtime=-Wl,-T,{}",
+          root.join("build/no-unwind.ld").display()
+        );
+      }
     }
     _ => {}
   }
