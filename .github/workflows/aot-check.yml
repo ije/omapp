@@ -51,5 +51,23 @@ jobs:
           mkdir -p target/bun-jsc/windows-x86_64/build-aot
           bash scripts/check-frontend.sh --aot
           llvm-readobj --coff-exports target/bun-jsc/windows-x86_64/OmaAOTFrontend.dll
+      - shell: python
+        run: |
+          import ctypes as c, pathlib
+          lib=c.CDLL(str(pathlib.Path("target/bun-jsc/windows-x86_64/OmaAOTFrontend.dll").resolve()))
+          root=pathlib.Path.cwd()/"front-test"
+          root.mkdir()
+          (root/"package.json").write_text('{"type":"commonjs"}')
+          (root/"tsconfig.json").write_text('{"compilerOptions":{"allowJs":true},"include":["host.mjs"]}')
+          (root/"host.mjs").write_text("const value=1;")
+          entries=(c.c_char_p*1)(str(root/"host.mjs").encode())
+          ptr=c.c_void_p()
+          n=c.c_size_t()
+          lib.omapp_aot_front_end.restype=c.c_bool
+          ok=lib.omapp_aot_front_end(str(root).encode(), entries, c.c_size_t(1), c.byref(ptr), c.byref(n))
+          print("frontend",ok,n.value)
+          if not ok: print(c.string_at(ptr,n.value))
+          lib.omapp_aot_free(ptr,n)
+          assert ok and n.value
       - run: cargo check --locked -p omapp-cli --test aot --bin omapp
 
