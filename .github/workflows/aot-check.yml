@@ -43,9 +43,13 @@ jobs:
       # The packed AOT libraries must compile that app, and the compiled app must answer a request.
       - run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
       - run: |
-          [[ $RUNNER_OS != Linux ]] || run='xvfb-run -a'
           app=target/smoke-aot/serve
-          [[ $RUNNER_OS != Windows ]] || app+=.exe
+          case $RUNNER_OS in
+            macOS) image=Serve.app/Contents/Resources/app.dylib ;;
+            Linux) image=app.so; run='xvfb-run -a' ;;
+            Windows) image=app.aot; app+=.exe ;;
+          esac
+          test -s "target/smoke-aot/$image"
           ${run-} "$app" > target/smoke-aot.log 2>&1 &
           trap "kill $! 2>/dev/null; cat target/smoke-aot.log" EXIT
           for _ in {1..60}; do

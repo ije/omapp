@@ -546,6 +546,7 @@ pub fn package_app(
         && !(target.platform == "windows"
           && relative.to_str().is_some_and(|name| {
             name.eq_ignore_ascii_case("JavaScriptCore.LICENSE")
+              || name.eq_ignore_ascii_case("app.aot")
               || shipped
                 .iter()
                 .any(|(_, library, _)| name.eq_ignore_ascii_case(library))

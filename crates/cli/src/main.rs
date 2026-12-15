@@ -76,7 +76,7 @@ Options:
   --target <platform>-<arch>        Target platform and architecture, like linux-x64. For another target than this
                                     machine, the build fetches the runtime package of the target from npm.
   --aot                             Compile modules to native code for this machine.
-                                    Needs a C compiler: xcrun clang (Xcode command line tools) on macOS, cc on Linux.
+                                    Uses xcrun clang on macOS and cc on Linux. Windows needs no C compiler.
                                     Ignored with the jsExecute or httpImport feature.
   --sourcemap                       Write a source map for each script, like app.js.map, to the output directory.
   --analyze                         Print the size of each module, script, page and asset in the bundle.
