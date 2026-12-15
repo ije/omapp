@@ -36,10 +36,19 @@ jobs:
           temp=$(cygpath -m "$RUNNER_TEMP")
           npm install --prefix "$temp/bun" @oven/bun-windows-x64@1.4.4
           export OMAPP_BUN=$temp/bun/node_modules/@oven/bun-windows-x64/bin/bun
+          case $RUNNER_ARCH in
+            ARM64) arch=aarch64 sha256=cb523582d9fe00862c5584ce5f7715f963037c11bba95181fa98425f48e06863 ;;
+            *) arch=x86_64 sha256=b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7 ;;
+          esac
+          archive=clang+llvm-23.1.5-$arch-pc-windows-msvc
+          curl -fsSL --retry 5 -o "$temp/llvm.tar.zst" "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/$archive.tar.zst"
+          echo "$sha256 *$temp/llvm.tar.zst" | sha256sum -c
+          zstd -dc --long=30 "$temp/llvm.tar.zst" | tar -xf - -C "$temp" "$archive/bin/opt.exe" "$archive/bin/llc.exe"
+          export PATH="$(cygpath -u "$temp")/$archive/bin:$PATH"
           export sdk_arch=x64 cxx=$(command -v clang-cl)
           # Run the source setup and front end without the C++ builds.
           sed -n '1,/^options=(/ { /^options=(/!p; }; /^if ((aot)); then/,/^  # Both builds/ p; /^  # Build the AOT front end/,$p' scripts/build-jsc.sh > scripts/check-frontend.sh
-          mkdir -p target/bun-jsc/windows-x86_64
+          mkdir -p target/bun-jsc/windows-x86_64/build-aot
           bash scripts/check-frontend.sh --aot
           llvm-readobj --coff-exports target/bun-jsc/windows-x86_64/OmaAOTFrontend.dll
       - run: cargo check --locked -p omapp-cli --test aot --bin omapp
