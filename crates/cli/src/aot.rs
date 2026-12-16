@@ -87,10 +87,17 @@ pub fn compile(
     matches!(&revisions, [Ok(compiler), Ok(front)] if compiler == front),
     "{front_name} and {compiler_name} are from different Bun revisions; run bash scripts/build-jsc.sh --aot"
   );
+  // Worker threads can outlive the build. Windows has no RTLD_NODELETE.
+  #[cfg(windows)]
+  std::mem::forget((front, compiler));
   let directory = tempfile::Builder::new().prefix("omapp-aot-").tempdir()?;
   // The image keeps the path of each entry from this folder, and stacks show it. A path through a link, like
   // /var on macOS, would keep a path from the root of the build machine.
+  #[cfg(unix)]
   let folder = directory.path().canonicalize()?;
+  // Give Bun a drive path without the verbatim prefix of canonicalize().
+  #[cfg(windows)]
+  let folder = std::path::absolute(directory.path())?;
   fs::write(folder.join("package.json"), r#"{"type":"commonjs"}"#)?;
   fs::write(
     folder.join("tsconfig.json"),
@@ -292,7 +299,11 @@ pub fn compile(
     "Cannot compile the app for --aot:\n{}",
     String::from_utf8_lossy(&program)
   );
-  let image = directory.path().join("image.bin");
+  let image = directory.path().join(if cfg!(windows) {
+    omapp_runtime::jsc::aot::image_name(platform)
+  } else {
+    "image.bin"
+  });
   let image_path = CString::new(image.as_os_str().as_encoded_bytes())?;
   let mut modules = vec![0; paths.len()];
   let mut layout = [0; 2];
@@ -331,6 +342,14 @@ pub fn compile(
     if let Some(source) = files.get_mut(name) {
       *source = omapp_runtime::jsc::aot::source(&build, name);
     }
+  }
+  if cfg!(windows) {
+    // JSC maps the code from the file. Keep the image at offset zero.
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().append(true).open(&image)?;
+    file.write_all(&manifest)?;
+    file.write_all(&(manifest.len() as u64).to_le_bytes())?;
+    return Ok(directory);
   }
   fs::write(directory.path().join("manifest.json"), &manifest)?;
   let link = if cfg!(target_os = "linux") {
@@ -849,11 +868,16 @@ fn link_macho(
   image_size: usize,
   manifest_size: usize,
 ) -> Result<()> {
+  let (arch, align) = if cfg!(target_arch = "aarch64") {
+    ("arm64", 14)
+  } else {
+    ("x86_64", 12)
+  };
   fs::write(
     directory.join("image.s"),
     format!(
       r#".section __AOT_HEADER,__header,regular,no_dead_strip
-.p2align 14
+.p2align {align}
 .globl _omapp_aot_image
 _omapp_aot_image:
 .incbin "image.bin", 0, {header}
@@ -882,7 +906,7 @@ _omapp_aot_manifest:
       "clang",
       "-dynamiclib",
       "-arch",
-      "arm64",
+      arch,
       "-mmacosx-version-min=13.0",
       "-Wl,-install_name,@rpath/app.dylib",
       "-Wl,-segprot,__AOT_HEADER,r,r",

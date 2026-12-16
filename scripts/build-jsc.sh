@@ -89,16 +89,6 @@ case "$(uname -s)-$(uname -m)" in
     ;;
 esac
 
-if ((aot)); then
-  supported=0
-  [[ $system == macos && $arch == aarch64 ]] && supported=1
-  [[ $system == linux ]] && supported=1
-  if ((!supported)); then
-    printf '%s\n' '--aot currently requires macOS arm64 or Linux' >&2
-    exit 1
-  fi
-fi
-
 source_dir=$root/target/bun-jsc/source
 output=$root/target/bun-jsc/$system-$arch
 build=$output/build
@@ -327,16 +317,19 @@ if ((aot)); then
       size_launcher="$root/scripts/jsc-cc.sh;-Os"
     fi
   fi
+  aot_source=$root/scripts/jsc-aot.cpp
+  [[ $system != windows ]] || aot_source=$(cygpath -m "$aot_source")
   for runtime in 0 1; do
     build=$output/build-compiler
     flags="-DENABLE_AOT=1 -DOMAPP_JSC_AOT_RUNTIME=$runtime"
     [[ $system == linux ]] && flags+=" -ffunction-sections -fdata-sections"
-    aot_options=("${options[@]}" "-DOMAPP_JSC_AOT_SOURCE=$root/scripts/jsc-aot.cpp" "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags")
+    [[ $system == windows ]] && flags+=" -DU_DISABLE_RENAMING=1"
+    aot_options=("${options[@]}" "-DOMAPP_JSC_AOT_SOURCE=$aot_source" "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags")
     [[ $system == linux ]] && aot_options+=("-DCMAKE_C_COMPILER_LAUNCHER=$size_launcher" "-DCMAKE_CXX_COMPILER_LAUNCHER=$size_launcher")
     if ((runtime)); then
       build=$output/build-aot
       # The runtime drops the inspector and keeps the compiler's field offsets with the padding in jsc-patches.
-      # macOS links the static archives by hand. Linux uses the shared library CMake already links.
+      # macOS links the static archives by hand. Linux and Windows use the shared library CMake already links.
       if [[ $system == macos ]]; then
         aot_options+=(-DENABLE_STATIC_JSC=ON -DENABLE_REMOTE_INSPECTOR=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DOMAPP_JSC_AOT_RUNTIME=ON)
       else
@@ -347,6 +340,12 @@ if ((aot)); then
     aot_compiler=()
     if [[ $system == linux ]] && command -v clang-21 >/dev/null && command -v clang++-21 >/dev/null; then
       aot_compiler=(-DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21)
+    elif [[ $system == macos && -n ${OMAPP_AOT_CLANG-} ]]; then
+      # Use the headers of the system libc++. Clang's own headers need a newer __hash_memory.
+      aot_compiler=(
+        "-DCMAKE_C_COMPILER=$OMAPP_AOT_CLANG" "-DCMAKE_CXX_COMPILER=$OMAPP_AOT_CLANG++"
+        "-DCMAKE_CXX_FLAGS=$flags -nostdinc++ -isystem $(xcrun --sdk macosx --show-sdk-path)/usr/include/c++/v1"
+      )
     fi
     # A restored build cache can name the node of an older runner image, so CMake finds node again.
     cmake -U NODE_EXECUTABLE -S "$source_dir" -B "$build" -G Ninja "${aot_options[@]}" "$@" ${aot_compiler[@]+"${aot_compiler[@]}"}
@@ -362,10 +361,13 @@ if ((aot)); then
     codesign --force --sign - "$output/.$name"
     mv -f "$output/.$name" "$output/$name"
     name=libJavaScriptCoreAOT.dylib
-    xcrun clang++ -dynamiclib -arch arm64 -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
+    xcrun clang++ -dynamiclib -arch "${arch/aarch64/arm64}" -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
       -Wl,-dead_strip -Wl,-x -Wl,-exported_symbols_list,"$root/scripts/jsc.exports" -Wl,-all_load \
       "$build/lib/libJavaScriptCore.a" "$build/lib/libWTF.a" "$build/lib/libbmalloc.a" -licucore -lobjc
     mv -f "$output/.$name" "$output/$name"
+  elif [[ $system == windows ]]; then
+    cp -p "$output/build-compiler/bin/JavaScriptCore.dll" "$output/JavaScriptCoreAOTCompiler.dll"
+    cp -p "$output/build-aot/bin/JavaScriptCore.dll" "$output/JavaScriptCoreAOT.dll"
   else
     name=libJavaScriptCoreAOTCompiler.so
     cp -p "$output/build-compiler/lib/libJavaScriptCore.so" "$output/.$name"
@@ -397,14 +399,29 @@ if ((aot)); then
   codegen=$(PATH="$(dirname "$bun"):$PATH" "$bun" "$root/scripts/jsc-aot-front-end.ts" "$bun_source" "$source_dir/Source/JavaScriptCore")
   # Bun's release profile adds 4 MB without a speed gain. `z` saves 3.5 MB but takes 2.5x longer. -S removes 5
   # MB of debug maps.
-  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo build --release -p omapp_aot \
-    --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"')
+  frontend_flags=()
+  if [[ $system == windows ]]; then
+    # COFF resolves references before dropping unused Bun exports. Keep only our three entry points in the archive.
+    export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
+    frontend_flags=(-Cdebuginfo=0 --emit=llvm-ir=omapp_aot.ll)
+  fi
+  (cd "$bun_source" && BUN_CODEGEN_DIR=$codegen OMAPP_BUN_REVISION=$bun_revision cargo rustc --release -p omapp_aot \
+    --config 'profile.release.opt-level="s"' --config 'profile.release.lto="fat"' -- ${frontend_flags[@]+"${frontend_flags[@]}"})
   if [[ $system == macos ]]; then
     name=libOmaAOTFrontend.dylib
-    xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
+    xcrun clang -dynamiclib -arch "${arch/aarch64/arm64}" -mmacosx-version-min=13.0 -o "$output/.$name" -Wl,-install_name,"@rpath/$name" \
       -Wl,-dead_strip -Wl,-x -Wl,-S -Wl,-exported_symbol,_omapp_aot_front_end -Wl,-exported_symbol,_omapp_aot_free \
       -Wl,-exported_symbol,_omapp_aot_revision \
       "$bun_source/target/release/libomapp_aot.a" -liconv -lc -lm
+  elif [[ $system == windows ]]; then
+    name=OmaAOTFrontend.dll
+    opt -passes=internalize,globaldce -internalize-public-api-list=omapp_aot_front_end,omapp_aot_free,omapp_aot_revision \
+      "$bun_source/omapp_aot.ll" -o "$output/build-aot/frontend.bc"
+    llc -filetype=obj "$output/build-aot/frontend.bc" -o "$output/build-aot/frontend.obj"
+    "$(dirname "$cxx")/lld-link" -dll -machine:"$sdk_arch" -opt:ref -out:"$(cygpath -m "$output/.$name")" \
+      -export:omapp_aot_front_end -export:omapp_aot_free -export:omapp_aot_revision \
+      "$output/build-aot/frontend.obj" "$bun_source/target/release/omapp_aot.lib" libcmt.lib kernel32.lib advapi32.lib bcrypt.lib \
+      ntdll.lib userenv.lib ws2_32.lib synchronization.lib ole32.lib iphlpapi.lib
   else
     name=libOmaAOTFrontend.so
     # -u pulls the archive members that define the exports. --gc-sections then drops the rest, with their references
@@ -420,7 +437,7 @@ if ((aot)); then
 fi
 
 {
-  if [[ -f $output/libJavaScriptCoreAOT.dylib || -f $output/libJavaScriptCoreAOT.so ]]; then
+  if [[ -f $output/libJavaScriptCoreAOT.dylib || -f $output/libJavaScriptCoreAOT.so || -f $output/JavaScriptCoreAOT.dll ]]; then
     cat "$root/target/bun-aot/source/LICENSE.md"
     printf '\n'
   fi

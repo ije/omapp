@@ -17,4 +17,4 @@ These parts of the Windows backend differ from Chrome and Electron on Windows:
 | Hidden windows | A window on another virtual desktop draws no frames. A window that other windows fully cover still draws each frame |
 | Scrolling | A scroll paints the whole viewport, where macOS and Linux copy the pixels that stay |
 | Cursor | Over a window that is not active, the cursor stays that of the active page |
-| AOT | `omapp build --aot` is not available |
+| AOT | `omapp build --aot` builds for the host architecture (x64 or arm64). Keep `app.aot`, `app.bundle` and `JavaScriptCore.dll` beside the executable. The build needs no C compiler |

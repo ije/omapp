@@ -2,7 +2,7 @@ name: Native libraries
 description: Restores JavaScriptCore, FFmpeg and libghostty-vt from the cache, or builds them.
 inputs:
   aot:
-    description: Set to true to also build the AOT libraries. macOS arm64 and Linux.
+    description: Set to true to also build the AOT libraries.
 runs:
   using: composite
   steps:
@@ -91,6 +91,18 @@ runs:
             clang=$temp/llvm/bin/clang-cl.exe
             "$clang" --version
             options="-DCMAKE_C_COMPILER=$clang -DCMAKE_CXX_COMPILER=$clang"
+            if [[ '${{ inputs.aot }}' == true ]]; then
+              # Match the LLVM that writes the bitcode in Bun's pinned Rust nightly.
+              case $RUNNER_ARCH in
+                ARM64) arch=aarch64 sha256=cb523582d9fe00862c5584ce5f7715f963037c11bba95181fa98425f48e06863 ;;
+                *) arch=x86_64 sha256=b2be33385ddc86e83511417a060de927ae8b09d1f3017cc3cdce5c73cd5029d7 ;;
+              esac
+              archive=clang+llvm-23.1.5-$arch-pc-windows-msvc
+              curl -fsSL --retry 5 -o "$temp/llvm.tar.zst" "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/$archive.tar.zst"
+              echo "$sha256 *$temp/llvm.tar.zst" | sha256sum -c
+              zstd -dc --long=30 "$temp/llvm.tar.zst" | tar -xf - -C "$temp" "$archive/bin/opt.exe" "$archive/bin/llc.exe"
+              export PATH="$(cygpath -u "$temp")/$archive/bin:$PATH"
+            fi
             ;;
         esac
         if [[ '${{ inputs.aot }}' == true ]]; then
@@ -101,10 +113,22 @@ runs:
             macOS-X64) bun_pkg=@oven/bun-darwin-x64 ;;
             Linux-X64) bun_pkg=@oven/bun-linux-x64 ;;
             Linux-ARM64) bun_pkg=@oven/bun-linux-aarch64 ;;
+            Windows-X64) bun_pkg=@oven/bun-windows-x64 ;;
+            Windows-ARM64) bun_pkg=@oven/bun-windows-aarch64 ;;
             *) printf 'No Bun package for %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
           esac
-          npm install --prefix "$RUNNER_TEMP/bun" "$bun_pkg@1.4.4"
-          export OMAPP_BUN=$RUNNER_TEMP/bun/node_modules/$bun_pkg/bin/bun
+          if [[ $RUNNER_OS-$RUNNER_ARCH == macOS-X64 ]]; then
+            # macos-15 has Apple Clang 17 and Homebrew has no Intel bottle for LLVM 21.
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/clang.tar.gz" https://github.com/xpack-dev-tools/clang-xpack/releases/download/v21.1.8-1/xpack-clang-21.1.8-1-darwin-x64.tar.gz
+            echo "eab22258684105f5c32bb29772e2b17bc2ec4eac49b3c4d1775e45b3d1baf385 *$RUNNER_TEMP/clang.tar.gz" | shasum -a 256 -c
+            mkdir -p "$RUNNER_TEMP/clang"
+            tar -xzf "$RUNNER_TEMP/clang.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/clang"
+            export OMAPP_AOT_CLANG=$RUNNER_TEMP/clang/bin/clang
+          fi
+          temp=$RUNNER_TEMP
+          [[ $RUNNER_OS != Windows ]] || temp=$(cygpath -m "$temp")
+          npm install --prefix "$temp/bun" "$bun_pkg@1.4.4"
+          export OMAPP_BUN=$temp/bun/node_modules/$bun_pkg/bin/bun
           aot=--aot
         fi
         bash scripts/build-jsc.sh ${aot-} -- ${options-}

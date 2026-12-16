@@ -13,11 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Bun's AOT sources need the Clang 21 of this image. The Clang 17 of macos-15 rejects them.
-          - { target: darwin-arm64, os: macos-26, aot: true }
+          - { target: darwin-arm64, os: macos-26 }
           - { target: darwin-x64, os: macos-15-intel }
-          - { target: linux-x64, os: ubuntu-24.04, aot: true }
-          - { target: linux-arm64, os: ubuntu-24.04-arm, aot: true }
+          - { target: linux-x64, os: ubuntu-24.04 }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
           - { target: win32-x64, os: windows-2025 }
           - { target: win32-arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
@@ -37,7 +36,7 @@ jobs:
         run: xcrun -sdk macosx metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun -sdk macosx metal --version; }
       - uses: ./.github/actions/native
         with:
-          aot: ${{ matrix.aot }}
+          aot: true
       - run: bash scripts/build-npm.sh "${GITHUB_REF_NAME#v}"
       # A broken package must not reach npm: the packed CLI must start and build an app from the packed files.
       - run: |
@@ -47,12 +46,16 @@ jobs:
       # The packed runtime must also start that app.
       - run: packages/omapp-${{ matrix.target }}/bin/omapp-runtime "$(dirname "$(find target/smoke -name app.bundle)")" --check
       # The packed AOT libraries must compile that app, and the compiled app must answer a request.
-      - if: matrix.aot
-        run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
-      - if: matrix.aot
-        run: |
-          [[ $RUNNER_OS != Linux ]] || run='xvfb-run -a'
-          ${run-} target/smoke-aot/serve > target/smoke-aot.log 2>&1 &
+      - run: packages/omapp-${{ matrix.target }}/bin/omapp build examples/serve/main.ts --aot --out-dir target/smoke-aot
+      - run: |
+          app=target/smoke-aot/serve
+          case $RUNNER_OS in
+            macOS) image=Serve.app/Contents/Resources/app.dylib ;;
+            Linux) image=app.so; run='xvfb-run -a' ;;
+            Windows) image=app.aot; app+=.exe ;;
+          esac
+          test -s "target/smoke-aot/$image"
+          ${run-} "$app" > target/smoke-aot.log 2>&1 &
           trap "kill $! 2>/dev/null; cat target/smoke-aot.log" EXIT
           for _ in {1..60}; do
             [[ $(curl -fsS http://127.0.0.1:8089/ 2>/dev/null) == 'hello world' ]] && exit
