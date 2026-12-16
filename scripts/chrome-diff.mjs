@@ -4,9 +4,10 @@
 //   node scripts/chrome-diff.mjs <pages dir> [--chrome <chrome-headless-shell>] [--out <dir>] [--tolerance <px>] [--update]
 //
 // Corpora: crates/runtime/tests/page/chrome, and the pages of the render tests, which this command writes:
-//   OMAPP_RENDER_PAGES=<dir> cargo test -p omapp-runtime --test render -- --ignored
-// Chrome loads a page with no doctype in standards mode, as omapp does. Both sides get the viewport of a hidden 400x300 omapp window at device scale 2, as in the render tests (the scale
-// of a hidden window follows the screen, which a locked or sleeping display can change). Elements are keyed by id, or
+//   cargo build --locked -p omapp-devtools
+//   OMAPP_RENDER_PAGES=<dir> cargo test --locked -p omapp-runtime --test render -- --ignored --skip interactive_
+// Chrome loads a page with no doctype in standards mode, as omapp does. Both sides get the 400x268 viewport
+// of the hidden render tests at device scale 2. Elements are keyed by id, or
 // by a path from the nearest ancestor with an id. Pages that load more files, scroll or take input in their test
 // only show their first state here. scripts/chrome-diff.expected lists the pages with rect differences and their
 // count, or `skip` for pages that change with time. The script exits with 1 when a count changes. --out keeps the screenshots and a JSON report of all diffs.
@@ -43,6 +44,7 @@ const walk = folder => {
 walk(dir)
 files.sort()
 const pages = files.filter(name => name.endsWith('.html'))
+if (!pages.length) throw new Error(`No HTML pages in ${dir}`)
 
 // The rects come after fonts, images and two frames. A hidden omapp window draws frames only for capturePage(), so
 // omapp waits with that, not with frames.
@@ -54,15 +56,21 @@ while (index < pages.length) {
   const main = `const { app, BrowserWindow } = __omapp; app.setActivationPolicy?.('prohibited');
     const fs = __omapp.module.createRequire()('fs');
     app.whenReady().then(async () => {
-      const win = new BrowserWindow({ width: 400, height: 300, show: false, focusable: false });
+      const win = new BrowserWindow({ width: 400, height: 268, useContentSize: true, show: false, focusable: false });
+      const capture = () => win.webContents.capturePage().catch(error => {
+        if (error.message !== 'capturePage does not support native Liquid Glass') throw error;
+        return null;
+      });
       for (const [i, name] of ${JSON.stringify(rest)}.entries()) {
         console.log('START ' + name);
         const page = (async () => {
           await win.loadFile('omapp:///' + name);
-          await win.webContents.capturePage();
-          await win.webContents.capturePage();
+          await capture();
+          await capture();
           const dump = await win.webContents.executeJavaScript(${JSON.stringify(dump(false))});
-          fs.writeFileSync(${JSON.stringify(out)} + '/' + name.replaceAll('/', '__') + '.omapp.png', (await win.webContents.capturePage()).toPNG());
+          const shot = await capture();
+          if (!shot) return JSON.stringify({ ...JSON.parse(dump), captureError: 'Cannot capture native Liquid Glass' });
+          fs.writeFileSync(${JSON.stringify(out)} + '/' + name.replaceAll('/', '__') + '.omapp.png', shot.toPNG());
           return dump;
         })();
         const dump = await Promise.race([page, new Promise(resolve => setTimeout(() => resolve(null), 15000))]).catch(error => JSON.stringify({ error: String(error) }));
@@ -96,7 +104,7 @@ while (index < pages.length) {
   else if (index < pages.length && !started) throw new Error('omapp did not start')
 }
 
-const viewport = Object.values(omapp).find(dump => dump.viewport)?.viewport ?? [400, 300, 2]
+const viewport = Object.values(omapp).find(dump => dump.viewport)?.viewport ?? [400, 268, 2]
 const { page, load, close } = await openChrome(chrome, undefined, viewport[2])
 await setup(page, viewport)
 const results = {}
@@ -124,10 +132,9 @@ for (const name of pages) {
   }
   const diffs = rectDiffs(theirs, ours, tolerance)
   const png = side => { const path = join(out, `${name.replaceAll('/', '__')}.${side}.png`); return existsSync(path) ? decode(readFileSync(path)) : null }
-  const pixels = pixelDiff(png('omapp'), png('chrome'))
-  if (diffs.length) report[name] = { rects: Object.keys(theirs.rects).length, diffs, pixels }
-  else same++
-  if (!diffs.length && pixels) report[name] = { rects: Object.keys(theirs.rects).length, diffs, pixels }
+  const pixels = ours.captureError ? null : pixelDiff(png('omapp'), png('chrome'))
+  if (!diffs.length) same++
+  if (diffs.length || pixels || ours.captureError) report[name] = { rects: Object.keys(theirs.rects).length, diffs, pixels, captureError: ours.captureError }
 }
 writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 1))
 

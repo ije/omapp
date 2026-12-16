@@ -34,7 +34,11 @@ pub fn run(
   args: &[String],
 ) -> Result<i32> {
   let watch = dev.is_some();
-  let production = !watch;
+  let as_node = rust.is_none()
+    && std::env::var_os("ELECTRON_RUN_AS_NODE")
+      .is_some_and(|value| !value.is_empty() && value != "0");
+  // Node scripts need the original file paths and function names.
+  let production = !watch && !as_node;
   let perf_hub = dev.as_ref().is_some_and(|dev| dev.perf_hub);
   let mcp = dev.map(|dev| dev.mcp_port);
   let root = rust
@@ -108,14 +112,11 @@ pub fn run(
   let mut env = std::collections::BTreeMap::new();
   // Whether the running app got an update line.
   let mut updated = false;
-  // A private folder (0700), so no other user can read the bundle or the devtools token, or plant a link. Drop
-  // removes it.
-  let as_node = rust.is_none()
-    && std::env::var_os("ELECTRON_RUN_AS_NODE")
-      .is_some_and(|value| !value.is_empty() && value != "0");
   let children = bundle
     .as_ref()
     .is_some_and(|files| files.contains_key("processes.json"));
+  // A private folder (0700), so no other user can read the bundle or the devtools token, or plant a link. Drop
+  // removes it.
   let dev_folder = (watch || as_node || children)
     .then(|| {
       #[cfg(unix)]

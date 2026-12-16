@@ -1,7 +1,9 @@
 // Runs WPT testharness.js tests on a page with no window and no layout:
 //
-//   git clone --depth 1 --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git <dir>
-//   git -C <dir> sparse-checkout set resources common dom url encoding html/dom streams IndexedDB FileAPI fetch WebCryptoAPI
+// Use the full checkout at WPT_COMMIT in nightly.yml. Tests load helpers and IDL files from other folders.
+//   git init <dir>
+//   git -C <dir> fetch --depth 1 https://github.com/web-platform-tests/wpt.git "$WPT_COMMIT"
+//   git -C <dir> checkout FETCH_HEAD
 //   WPT_DIR=<dir> cargo test -p omapp-runtime --test wpt -- --ignored --nocapture
 //
 // The `<script>` tags of a parsed page do not run here, so the runner evaluates them in order, with a report hook in
@@ -30,7 +32,8 @@ const FOLDERS: &str = "dom/nodes dom/events dom/ranges dom/traversal url encodin
 // The WPT server adds this to `.any.js` tests.
 const GLOBAL: &str =
   "self.GLOBAL = { isWindow: () => true, isWorker: () => false, isShadowRealm: () => false };";
-const HOOK: &str = "setup({ timeout_multiplier: 0.5 }); add_completion_callback((tests, status) => { globalThis.__wpt = JSON.stringify([status.status, status.message, tests.map(test => [test.name, test.status, test.message])]); });";
+// The JSON report needs no HTML table or record of every assertion.
+const HOOK: &str = "setup({ output: false }); add_completion_callback((tests, status) => { globalThis.__wpt = JSON.stringify([status.status, status.message, tests.map(test => [test.name, test.status, test.message])]); });";
 
 #[test]
 #[ignore = "needs a WPT checkout in WPT_DIR"]
@@ -138,7 +141,14 @@ fn wpt() {
           }
         }
         scripts.push((Some(path.clone()), String::new()));
-        "<!doctype html><body></body>".into()
+        if source
+          .lines()
+          .any(|line| line.trim() == "// META: timeout=long")
+        {
+          "<!doctype html><meta name=timeout content=long><body></body>".into()
+        } else {
+          "<!doctype html><body></body>".into()
+        }
       };
       let host = Rc::new(RefCell::new(Host::default()));
       host.borrow_mut().update_app(|app| {
@@ -161,6 +171,14 @@ fn wpt() {
         .unwrap_or("");
       let location = serde_json::to_string(&format!("omapp:///{rel}{variant}")).unwrap();
       engine.call("__omappSetLocation", &[&location]).unwrap();
+      // Give testharness.js time to report after its 10 or 60 second timeout.
+      let long = engine
+        .eval(
+          "document.querySelector('meta[name=timeout]')?.content === 'long'",
+          "wpt",
+        )
+        .unwrap();
+      let limit = Duration::from_secs(if long == "true" { 65 } else { 15 });
       if html {
         let list = engine
           .eval("JSON.stringify([...document.querySelectorAll('script')].map(s => [s.getAttribute('src'), s.textContent]))", "wpt")
@@ -193,7 +211,7 @@ fn wpt() {
         let report = engine
           .eval("globalThis.__wpt ?? ''", "wpt")
           .unwrap_or_default();
-        if !report.is_empty() || started.elapsed() > Duration::from_secs(10) {
+        if !report.is_empty() || started.elapsed() > limit {
           break report;
         }
         let _ = woken.recv_timeout(Duration::from_millis(2));

@@ -14,14 +14,15 @@
 // the file again. The Electron and Node.js versions are in the file: the list is only right for them, on macOS.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
 const args = process.argv.slice(2)
 const electronDir = args.find(arg => !arg.startsWith('-') && existsSync(arg)) ?? join(root, 'benchmarks/node_modules/electron')
 const kinds = ['types', 'electron', 'events', 'node'].filter(kind => args.includes(kind))
-if (!existsSync(join(electronDir, 'path.txt'))) {
+if (!existsSync(join(electronDir, 'package.json'))) {
   console.error('Usage: node scripts/api-diff.mjs [electron package dir] [--update] [types] [electron] [events] [node]')
   process.exit(2)
 }
@@ -118,7 +119,8 @@ const diff = (kind, real, ours) => {
     else report(kind, key, names.filter(name => !ours[key].includes(name)))
   }
 }
-const electron = join(electronDir, 'dist', readFileSync(join(electronDir, 'path.txt'), 'utf8').trim())
+// Electron downloads its binary on first require.
+const electron = kinds.includes('electron') || kinds.includes('events') ? createRequire(import.meta.url)(resolve(electronDir)) : null
 if (kinds.includes('electron')) diff('electron', walk(electron, [walker], {}), walk(omapp, ['run', walker], {}))
 if (kinds.includes('events')) {
   const app = join(root, 'scripts/event-order'), real = walk(electron, [app], {}), ours = walk(omapp, ['run', app], {})

@@ -78,7 +78,7 @@ for (const name of readdirSync(parallel).sort()) {
   else tests.push({ name, module })
 }
 
-const failed = [], errors = []
+const errors = new Map()
 const run = (test, slot) => new Promise(resolve => {
   // Tests run from the root of the checkout, as in Node.js.
   const child = spawn(omapp, ['run', join('test/parallel', test.name)], {
@@ -101,9 +101,8 @@ const run = (test, slot) => new Promise(resolve => {
     else if (code === 0) count.pass++
     else {
       count.fail++
-      failed.push(test.name)
       const line = output.split('\n').find(line => /Error|error:|Cannot|not a function|undefined/.test(line) && !line.startsWith('omapp: compiled'))
-      errors.push(`${test.name}\t${code === 130 || code === null ? 'timeout' : code}\t${(line ?? output.trim().split('\n').at(-1) ?? '').trim().slice(0, 300)}`)
+      errors.set(test.name, `${test.name}\t${code === 130 || code === null ? 'timeout' : code}\t${(line ?? output.trim().split('\n').at(-1) ?? '').trim().slice(0, 300)}`)
     }
     resolve()
   })
@@ -114,14 +113,15 @@ await Promise.all(Array.from({ length: jobs }, async (_, slot) => {
 }))
 
 for (const [module, { pass, fail, skip }] of Object.entries(counts)) console.log(`${module.padEnd(15)} pass ${pass}, fail ${fail}, skip ${skip}`)
-if (log) writeFileSync(log, errors.sort().join('\n') + '\n')
+const failed = [...errors.keys()]
+if (log) writeFileSync(log, [...errors.values()].sort().join('\n') + '\n')
 if (update) {
   const kept = lines.filter(line => line.startsWith('#') || line.startsWith('skip ') || (line.startsWith('fail ') && !tests.some(test => test.name === line.split(' ')[1])))
   writeFileSync(expectedFile, [...kept, ...failed.map(name => `fail ${name}`)].sort((a, b) => (a[0] === '#' ? -1 : b[0] === '#' ? 1 : a.localeCompare(b))).join('\n') + '\n')
   process.exit(0)
 }
 const added = failed.filter(name => !expected.has(name))
-const passed = tests.filter(test => expected.has(test.name) && !failed.includes(test.name)).map(test => test.name)
-for (const name of added.sort()) console.log(`new failure: ${name}`)
+const passed = tests.filter(test => expected.has(test.name) && !errors.has(test.name)).map(test => test.name)
+for (const name of added.sort()) console.log(`new failure: ${errors.get(name)}`)
 for (const name of passed.sort()) console.log(`passes now (remove from scripts/node-tests.expected): ${name}`)
 process.exit(added.length || passed.length ? 1 : 0)

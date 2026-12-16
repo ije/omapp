@@ -113,8 +113,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     _send(data='',encoding='latin1',callback){const head=this._sent?'':this._header;this._sent=true;return head||data.length?this.socket.write(head+data,encoding,callback):true;}
     write(chunk,encoding,callback){
       if(typeof encoding==='function'){callback=encoding;encoding=undefined;}
-      // As in Node.js, a write after end fails only in its callback.
-      if(this.writableEnded){const error=fail(Error,'ERR_STREAM_WRITE_AFTER_END','write after end');const live=!this.destroyed;process.nextTick(()=>{callback?.(error);if(live)this.emit('error',error);});return false;}
+      // A write in the same turn as end() also emits an error. Later writes only fail the callback.
+      if(this.writableEnded){const error=fail(Error,'ERR_STREAM_WRITE_AFTER_END','write after end');const live=this._ending&&!this.destroyed;process.nextTick(()=>{callback?.(error);if(live)this.emit('error',error);});return false;}
       if(!this._header&&!this.destroyed)this._implicitHeader();
       this._count(chunk,encoding,false);return super.write(chunk,encoding,callback);
     }
@@ -152,9 +152,12 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     _final(done){
       if(!this.socket){this._waiting=()=>this._final(done);return;}
       const tail=this._hasBody&&this.chunkedEncoding&&!this._tailed?`0\r\n${this._trailer??''}\r\n`:'';
-      // As in Node.js, a message with no head of its own ends with an empty write.
-      if(tail||!this._sent||!this._header){const head=this._sent?'':this._header;this._sent=true;this.socket.write(head+tail,'latin1');}
-      done();
+      // Wait for the socket before reporting finish. A peer can close while the last write is pending.
+      if(tail||!this._sent||!this._header){
+        const head=this._sent?'':this._header;this._sent=true;
+        if(this.req)process.nextTick(()=>{this._ending=false;});
+        this.socket.write(head+tail,'latin1',done);
+      }else done();
     }
   }
   const linkValue=/^(?:<[^>]*>)(?:\s*;\s*[^;"\s]+(?:=(")?[^;"\s]*\1)?)*$/;

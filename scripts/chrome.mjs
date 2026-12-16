@@ -70,7 +70,8 @@ const within = (promise, timeout, what) => {
 // the pixels, and keeps the layout of scale 1.
 export const openChrome = async (chrome, timeout = 60000, scale = 1) => {
   const profile = mkdtempSync(join(tmpdir(), 'chrome-diff-profile-'))
-  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', `--force-device-scale-factor=${scale}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  // Match omapp's overlay scrollbars even when the system reserves space for scrollbars.
+  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', '--enable-features=OverlayScrollbar', `--force-device-scale-factor=${scale}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const fail = () => { browser.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }) }
   const endpoint = await within(new Promise((resolve, reject) => {
     let log = ''

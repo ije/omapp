@@ -98,6 +98,7 @@ pub(super) fn vertical_align(
         .any(|axis| axis.is_some_and(|value| value != Overflow::Visible))
     || display != Display::Inline
       && !node.tag.starts_with('#')
+      && doc.pseudo_index(id) == 0
       && !input.is_some_and(|kind| {
         ["button", "submit", "reset", "file"]
           .iter()

@@ -3140,6 +3140,11 @@ fn pseudo_elements_size_and_place_like_chrome() {
       "{id}: {why}, as in Chrome: {text}"
     );
   }
+  assert_eq!(
+    at("c1", 1),
+    0.,
+    "generated text shares the baseline: {text}"
+  );
   assert_eq!(at("h1", 1), 18.5, "a block takes its own line: {text}");
   assert_eq!(
     [at("i1", 1), at("i1", 3)],
@@ -5578,7 +5583,7 @@ fn rows_of_a_table_fieldset_span_their_cells() {
   // cells, and all rows span the columns.
   let text = run_hidden(
     r#"await load('page.html');
-            console.log('ROWS ' + await run(`['r1', 'c1', 'r2', 'c3'].map(id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(); }).join(' ')`));
+            console.log('ROWS ' + await run(`['#r1', '#c1', '#r2', '#c3', 'fieldset', 'legend'].map(selector => { const b = document.querySelector(selector).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(); }).join(' ')`));
             "#,
     &[(
       "page.html",
@@ -5594,8 +5599,9 @@ fn rows_of_a_table_fieldset_span_their_cells() {
     .split(' ')
     .map(|rect| rect.split(',').map(|v| v.parse().unwrap()).collect())
     .collect();
-  // Like Chrome, each row starts at its first cell and is 62.9 px wide, as tall as its cells. The place and the
-  // width of the fieldset are not Chrome's yet, so the test compares the rows with the cells only.
+  assert_eq!(rects[4], [0., 0., 400., 94.], "{text}");
+  assert_eq!(rects[5], [7., 0., 12.9, 20.], "{text}");
+  assert_eq!(rects[1], [11., 29., 50., 30.], "{text}");
   assert_eq!(rects[0], [rects[1][0], rects[1][1], 62.9, 30.], "{text}");
   assert_eq!(rects[2], [rects[3][0], rects[3][1], 62.9, 20.], "{text}");
 }

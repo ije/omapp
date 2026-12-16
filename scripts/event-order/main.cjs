@@ -28,8 +28,9 @@ app.whenReady().then(() => {
   win.webContents.on('ipc-message-sync', (_, channel) => note('ipc', 'webContents:ipc-message-sync:' + channel))
   win.webContents.ipc.on('send', (_, value) => note('ipc', 'webContents.ipc:send:' + value))
   win.once('ready-to-show', () => win.show())
-  let waits = 2
-  const close = () => --waits || setTimeout(() => win.close(), 50)
+  let waits = 3
+  const close = () => --waits || setImmediate(() => win.close())
+  win.once('show', close)
   ipcMain.once('done', close)
   win.loadFile(path.join(__dirname, 'index.html')).then(() => (note('app', 'loadFile resolved'), close()))
 })

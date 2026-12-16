@@ -15,7 +15,6 @@ env:
   # api-diff.expected and node-tests.expected are for this Node.js, and the Node.js tests check out its tag.
   NODE_VERSION: 26.14.0
   WPT_COMMIT: 2821c8cd0feb707e0d4ef5c06ba8a660c6ba89ba
-  CHROME_VERSION: 134.0.6998.35
   PUPPETEER_BROWSERS_VERSION: 3.3.2
   TAILWIND_VERSION: 4.3.5
   POSTCSS_VERSION: 8.5.34
@@ -39,7 +38,7 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
-      # A debug build takes about 7 s for each Node.js test and 22 minutes for WPT.
+      # A debug build takes about 7 s for each Node.js test.
       # The Chrome diff loads the developer tools library from the folder of the runtime.
       - run: cargo build --release --locked -p omapp-cli -p omapp-runtime -p omapp-devtools
       - name: Electron API diff
@@ -68,12 +67,15 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           OMAPP_RUNTIME: target/release/omapp-runtime
+          OMAPP_TEST_TIME_SCALE: 3
         run: |
-          npx --yes "@puppeteer/browsers@$PUPPETEER_BROWSERS_VERSION" install "chrome-headless-shell@$CHROME_VERSION" --path "$RUNNER_TEMP/chrome"
+          version=$(node --input-type=module -e 'import { chromeVersion } from "./scripts/chrome.mjs"; console.log(chromeVersion)')
+          npx --yes "@puppeteer/browsers@$PUPPETEER_BROWSERS_VERSION" install "chrome-headless-shell@$version" --path "$RUNNER_TEMP/chrome"
           chrome=$(find "$RUNNER_TEMP/chrome" -type f -name chrome-headless-shell | head -1)
-          # The render tests write their pages. Their result is for the CI workflow.
-          OMAPP_RENDER_PAGES=$RUNNER_TEMP/pages cargo test --release --locked -p omapp-runtime --test render -- --ignored > /dev/null || true
           status=0
+          # Export the pages with the debug hooks used by the render tests.
+          cargo build --locked -p omapp-devtools
+          OMAPP_RENDER_PAGES=$RUNNER_TEMP/pages cargo test --locked -p omapp-runtime --test render -- --ignored --skip interactive_ --test-threads=2 --quiet || status=1
           OMAPP_TEST_CHROME=$chrome cargo test --release --locked -p omapp-runtime --test render -- --ignored --exact native::devtools_compare_finds_no_differences_from_chrome_on_a_simple_page || status=1
           node scripts/chrome-diff.mjs crates/runtime/tests/page/chrome --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/own" || status=1
           node scripts/chrome-diff.mjs "$RUNNER_TEMP/pages" --chrome "$chrome" --out "$RUNNER_TEMP/chrome-diff/render" || status=1

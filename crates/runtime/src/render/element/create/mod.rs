@@ -580,9 +580,7 @@ pub(super) fn create(
   };
   cx.first_content = flat.iter().position(|&child| cx.content(child));
   cx.last_content = flat.iter().rposition(|&child| cx.content(child));
-  let breaks = display != Display::Inline
-    && flat.iter().any(|&child| doc.nodes[child].tag == "br")
-    && cx.inline_text().is_none();
+  let breaks = flat.iter().any(|&child| doc.nodes[child].tag == "br") && cx.inline_text().is_none();
   // A multi-column box puts its lines into the columns, so its children never make the lines of the box itself.
   let all_inline = flow
     && !multicol
@@ -732,7 +730,7 @@ pub(super) fn create(
     }
     el = el.child(renderer::layers(true));
   }
-  if all_inline || display == Display::Inline {
+  if all_inline || display == Display::Inline && !breaks {
     if hit.is_none() {
       el = el.flex_row().flex_wrap();
       el.style().justify_content = line_justify;
@@ -1028,7 +1026,13 @@ pub(super) fn create(
     && let Some((legend, _, top, _)) = legend(doc, styles, fieldset)
     && legend == id
   {
-    let (start, rtl) = reader.inputs().parent_padding(fieldset, containing[0]);
+    let (mut start, rtl) = reader.inputs().parent_padding(fieldset, containing[0]);
+    // Table spacing pads the cells below the legend only.
+    if style::table_box(style::role(styles, fieldset))
+      && let Some(gap) = reader.parent(id, Prop::COLUMN_GAP)
+    {
+      start -= styles.lengths[fieldset].resolve(gap, 0.).unwrap_or(0.);
+    }
     el = el.absolute().top(px(top - margin[0]));
     el = match rtl {
       true => el.right(px(start)),
@@ -2528,6 +2532,7 @@ pub(super) fn create(
       el,
       &mut carry,
       own,
+      legend.map(|(id, ..)| id),
       preserve,
       &mut cut_parts,
       &mut reach,

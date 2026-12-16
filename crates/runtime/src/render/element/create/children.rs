@@ -24,6 +24,7 @@ pub(super) fn children(
   mut el: renderer::Node,
   carry: &mut Carry,
   own: Option<[f32; 2]>,
+  legend: Option<usize>,
   preserve: bool,
   cut_parts: &mut Vec<(usize, usize, crate::render::paint::Piece)>,
   reach: &mut Reach,
@@ -547,11 +548,6 @@ pub(super) fn children(
       }
     }};
   }
-  let line_break = || {
-    let mut el = renderer::node().w_full();
-    el.style().align_self = Some(renderer::AlignItems::FlexStart);
-    el
-  };
   let hangs = flow
     && !preserve
     && style
@@ -819,6 +815,7 @@ pub(super) fn children(
       // Consecutive boxes in a row without a cell form the normal flow of one anonymous cell.
       if table
         && build.place.grid_parent
+        && Some(child) != legend
         && !matches!(style::role(styles, child), style::CELL | style::CAPTION)
         && info[child].flags & cull::OUT_OF_FLOW == 0
       {
@@ -850,6 +847,7 @@ pub(super) fn children(
             continue;
           }
           if matches!(style::role(styles, kid), style::CELL | style::CAPTION)
+            || Some(kid) == legend
             || info[kid].flags & cull::OUT_OF_FLOW != 0
             || super::grid::table_cell(doc, styles, kid).0 != keys
           {
@@ -1209,9 +1207,6 @@ pub(super) fn children(
         }
         place!(child_element, Some(child));
         carry.strut_next = aligned && direct;
-        if flow && all_inline && doc.nodes[child].tag == "br" {
-          place!(line_break(), None);
-        }
       }
     }
   }

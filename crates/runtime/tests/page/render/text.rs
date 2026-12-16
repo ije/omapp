@@ -2098,6 +2098,7 @@ fn a_br_in_an_inline_box_built_alone_breaks_the_line_like_chrome() {
       r#"{RECTS}
             await load('page.html');
             console.log('RECTS ' + await rects());
+            console.log('WIDTH ' + await run("document.querySelector('span').getBoundingClientRect().width.toFixed(2)"));
             "#
     ),
     &[(
@@ -2108,4 +2109,5 @@ fn a_br_in_an_inline_box_built_alone_breaks_the_line_like_chrome() {
   );
   // Chrome's numbers.
   assert_eq!(rects(&text)["b"], "0,20.5,9.77,18.5", "{text}");
+  assert!(text.contains("WIDTH 22.22"), "{text}");
 }

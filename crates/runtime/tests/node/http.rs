@@ -703,6 +703,26 @@ fn server_responses_have_the_node_response_api() {
 }
 
 #[test]
+fn response_finish_waits_for_the_last_socket_write() {
+  run(
+    r#"
+      const {assert,http,stream}=__omapp;
+      let sent;
+      const socket=new stream.Writable({write(chunk,encoding,done){sent=done;}});
+      const res=new http.ServerResponse({method:'GET'});
+      res.assignSocket(socket);
+      const finish=new Promise(resolve=>res.once('finish',resolve));
+      res.end();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.strictEqual(res.writableFinished,false);
+      sent();
+      await finish;
+      assert.strictEqual(res.writableFinished,true);
+    "#,
+  );
+}
+
+#[test]
 fn streamed_responses_with_content_length_end_with_no_error() {
   run(
     r#"

@@ -258,11 +258,16 @@ mod process {
   #[test]
   fn scripts_run_as_node_keep_the_working_directory() {
     let app = App::new();
-    fs::write(app.root.join("script.js"), "console.log(1);").unwrap();
+    let script = app.root.join("script.js");
+    fs::write(
+      &script,
+      "class ScriptName {} console.log(__filename, ScriptName.name);",
+    )
+    .unwrap();
     let log = app.directory.path().join("launches");
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\npwd -P > \"$OMAPP_RUN_LOG\"\n",
+      "#!/bin/sh\npwd -P > \"$OMAPP_RUN_LOG\"\ncp \"$OMAPP_DEV_BUNDLE\" \"$OMAPP_RUN_BUNDLE\"\n",
     )
     .unwrap();
     let caller = app.directory.path().canonicalize().unwrap();
@@ -282,6 +287,10 @@ mod process {
       fs::read_to_string(log).unwrap().trim(),
       caller.to_str().unwrap()
     );
+    let bundle: omapp_runtime::bundle::Bundle =
+      serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
+    assert!(bundle.files["app.js"].contains(script.to_str().unwrap()));
+    assert!(bundle.files["app.js"].contains("ScriptName"));
   }
 
   #[test]

@@ -133,9 +133,8 @@ impl NodePass<'_> {
       if role != 0 {
         style.insert(Prop::DISPLAY, display);
       }
-      // Like a table, the grid is as wide as its content when its width is `auto`. A `<table>` with
-      // `display: block` is a block around its table, so its columns keep their widths at its start.
-      if role == 3 {
+      // A block table and a fieldset wrap their table in a block. Only the columns size to content.
+      if role == 3 || role == 1 && node.tag == "fieldset" {
         style.insert(Prop::JUSTIFY_CONTENT, "start");
       } else if table_box(role) && style.get(Prop::WIDTH).is_none_or(|value| value == "auto") {
         style.insert(Prop::WIDTH, "fit-content");

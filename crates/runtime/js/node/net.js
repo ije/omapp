@@ -50,7 +50,13 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         };
         next();
       };
-      this._final = callback => { if (this._socket === undefined && this.connecting) { this._pending = () => this._final(callback); return; } this._finished = callback; if (this._socket === undefined) callback(); else call('web.tcp.end', this._socket); };
+      this._final = callback => {
+        if (this._socket === undefined && this.connecting) { this._pending = () => this._final(callback); return; }
+        if (this._socket === undefined) return callback();
+        this._closing = this._fin;
+        this._finished = callback;
+        call('web.tcp.end', this._socket);
+      };
       if (options.fd !== undefined) { this._socket = call('web.tcp.open', options.fd); sockets.set(this._socket, this); this.pending = false; }
     }
     _abortOn(signal) {
@@ -64,7 +70,9 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (this._fin && this.writableEnded) {
         const error = fail('EPIPE', 'This socket has been ended by the other party', Error);
         if (typeof (callback ?? encoding) === 'function') process.nextTick(callback ?? encoding, error);
-        this.destroy(error); return false;
+        // After both sides end, the peer can see EOF before we receive the shutdown callback.
+        if (!this._closing) this.destroy(error);
+        return false;
       }
       if (!this.writableEnded && !this.destroyed) this._accepted += typeof chunk === 'string' ? Buffer.byteLength(chunk, typeof encoding === 'string' ? encoding : 'utf8') : chunk?.byteLength ?? 0;
       return super.write(chunk, encoding, callback);
