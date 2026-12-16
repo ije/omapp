@@ -606,7 +606,15 @@ class HTMLMediaElement extends HTMLElement {
         this._stalled = true;
         this._fire('stalled');
       }
-      this._watcher ??= setInterval(() => this._watch(), 350);
+      if (!this._watcher) {
+        // The timer holds the element weakly, so a dropped element that still downloads can be collected.
+        const ref = new WeakRef(this),
+          watcher = (this._watcher = setInterval(() => {
+            const el = ref.deref();
+            if (el) el._watch();
+            else clearInterval(watcher);
+          }, 350));
+      }
       return;
     }
     clearInterval(this._watcher);

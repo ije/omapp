@@ -40,11 +40,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/native
       # A debug build takes about 7 s for each Node.js test and 22 minutes for WPT.
-      - run: cargo build --release --locked -p omapp-cli -p omapp-runtime
+      # The Chrome diff loads the developer tools library from the folder of the runtime.
+      - run: cargo build --release --locked -p omapp-cli -p omapp-runtime -p omapp-devtools
       - name: Electron API diff
         if: ${{ !cancelled() }}
         run: |
           npm install --prefix "$RUNNER_TEMP/electron" --no-audit --no-fund "electron@$ELECTRON_VERSION"
+          # npm may skip the install script of a dependency. It downloads Electron and writes path.txt.
+          node "$RUNNER_TEMP/electron/node_modules/electron/install.js"
           OMAPP=$PWD/target/release/omapp node scripts/api-diff.mjs "$RUNNER_TEMP/electron/node_modules/electron"
       - name: Node.js tests
         if: ${{ !cancelled() }}
