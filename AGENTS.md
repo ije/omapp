@@ -11,8 +11,7 @@ A tiny, high performance, and low memory usage electron alternative with compati
 
 ## Important Rules
 
-- Redesign the architecture, algorithms or APIs as needed without asking.
-  Large refactors are fine during development.
+- Redesign the architecture, algorithms or APIs as needed without asking. Large refactors are fine during development.
 - Use the `omapp-devtools` skill (`skills/omapp-devtools/SKILL.md`) for profile/debugger.
 
 ## Testing
