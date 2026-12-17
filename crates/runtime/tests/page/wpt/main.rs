@@ -141,9 +141,11 @@ fn wpt() {
           }
         }
         scripts.push((Some(path.clone()), String::new()));
-        if source
-          .lines()
-          .any(|line| line.trim() == "// META: timeout=long")
+        // Copying several 2 GiB parts can take more than 10 seconds on CI.
+        if rel == "FileAPI/blob/Blob-constructor-large-part.tentative.window.js"
+          || source
+            .lines()
+            .any(|line| line.trim() == "// META: timeout=long")
         {
           "<!doctype html><meta name=timeout content=long><body></body>".into()
         } else {
