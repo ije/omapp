@@ -193,7 +193,11 @@ impl Builder {
       self.shared.files.borrow_mut().insert(path.clone());
       let (code, source_type, map) = (|| -> Result<_> {
         let content = fs::read_to_string(&path)?;
-        let args = json!({"filename": path.to_string_lossy(), "content": content});
+        let args = json!({
+          "filename": path.to_string_lossy(),
+          "content": content,
+          "isDev": !self.shared.production,
+        });
         loaders
           .engine
           .call("__omappLoad", &[&index.to_string(), &args.to_string()])?;

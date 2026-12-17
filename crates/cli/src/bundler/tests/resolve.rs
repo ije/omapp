@@ -67,6 +67,8 @@ fn package_loaders_transform_files_with_source_maps() {
         format!("note.txt:hello\nsecond\nthird:{version}")
       );
       if production {
+        assert!(!files["package.json"].contains("\"loaders\""));
+        assert!(files.values().all(|code| !code.contains("loader.ts")));
         continue;
       }
       let stack = engine
@@ -897,7 +899,8 @@ fn node_env_matches_nested_exports_in_loaders_and_pages() {
       r#"
         import mode from 'pkg';
         import { env } from 'node:process';
-        export default { load() {
+        export default { load({ isDev }) {
+          if (isDev !== (mode === 'development')) throw Error('Unexpected loader isDev flag: ' + isDev);
           const values = [mode, env.NODE_ENV, process.env.NODE_ENV, import.meta.env.MODE];
           return { type: 'js', code: 'export default ' + JSON.stringify(values) };
         }};
