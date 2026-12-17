@@ -286,7 +286,7 @@ impl State {
       return Ok((source.to_owned().into(), "omapp:worker".into()));
     }
     let name = source
-      .strip_prefix("omapp:///")
+      .strip_prefix("app:///")
       .context("Expected a bundled worker URL")?;
     self
       .app

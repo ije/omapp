@@ -2070,7 +2070,7 @@ fn web_fonts_of_a_page_stay_out_of_the_svg_text_of_others() {
       const [web, none] = (await widths(win)).split(',');
       if (web === none) fail('the page does not use its font: ' + web);
       const other = new BrowserWindow({ width: 400, height: 300, show: false, focusable: false });
-      await other.loadFile('omapp:///plain.html');
+      await other.loadFile('app:///plain.html');
       const [otherWeb, otherNone] = (await widths(other)).split(',');
       if (otherWeb !== otherNone) fail('another page sees the font: ' + otherWeb + ' ' + otherNone);
     "#;

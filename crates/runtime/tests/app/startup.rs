@@ -13,7 +13,7 @@ fn runs_a_streamed_bundle_with_project_assets_and_metadata() {
         const {app, BrowserWindow, fs} = globalThis.__omapp;
         if (app.isPackaged || app.getVersion() !== '1.2.3') throw Error('metadata');
         if (fs.readFileSync('public/asset.txt', 'utf8') !== 'project asset') throw Error('asset');
-        app.whenReady().then(() => new BrowserWindow().loadFile('omapp:///page.html'));
+        app.whenReady().then(() => new BrowserWindow().loadFile('app:///page.html'));
     "#;
   let definition = serde_json::json!({
       "id":0,"code":code,"imports":[],"exports":[],"stars":[],"commonjs":false
@@ -171,7 +171,7 @@ fn interactive_a_busy_window_keeps_timers_captures_and_the_exit_code() {
         app.setActivationPolicy?.('prohibited');
         app.whenReady().then(async () => {
             const win = new BrowserWindow({width: 900, height: 640, focusable: false, skipTaskbar: true});
-            await win.loadFile('omapp:///page.html');
+            await win.loadFile('app:///page.html');
             const start = performance.now();
             await new Promise(resolve => setTimeout(resolve, 1000));
             console.log('TIMER ' + (performance.now() - start < 3000));

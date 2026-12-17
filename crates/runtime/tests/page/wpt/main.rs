@@ -56,7 +56,7 @@ fn wpt() {
   omapp_runtime::jsc::Waker::install(move || {
     let _ = wake.send(());
   });
-  // Pages load from omapp:///<path from the WPT root>, so relative fetches of test resources work.
+  // Pages load from app:///<path from the WPT root>, so relative fetches of test resources work.
   let mut assets = std::collections::HashMap::new();
   let mut pending = vec![root.clone()];
   while let Some(dir) = pending.pop() {
@@ -169,7 +169,7 @@ fn wpt() {
         .flatten()
         .and_then(|rest| rest.split('"').next())
         .unwrap_or("");
-      let location = serde_json::to_string(&format!("omapp:///{rel}{variant}")).unwrap();
+      let location = serde_json::to_string(&format!("app:///{rel}{variant}")).unwrap();
       engine.call("__omappSetLocation", &[&location]).unwrap();
       // Give testharness.js time to report after its 10 or 60 second timeout.
       let long = engine

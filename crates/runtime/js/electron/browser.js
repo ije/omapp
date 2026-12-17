@@ -100,7 +100,7 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       });
     }
     loadFile(file, options = {}) {
-      if (/^omapp:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
+      if (/^app:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
       const url = __omapp.url.pathToFileURL(__omapp.path.resolve(__omapp.app.getAppPath(), file));
       if (options.query) url.search = new URLSearchParams(options.query).toString();
       if (options.search !== undefined) url.search = options.search;

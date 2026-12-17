@@ -335,7 +335,7 @@ impl JavaScriptCore {
         return ptr::null_mut();
       }
     }
-    let url = self.string(&format!("omapp:///{name}"));
+    let url = self.string(&format!("app:///{name}"));
     // JSEvaluateScript copies source and uses UTF-16 for NUL or non-ASCII input.
     let result = if source.is_ascii() {
       let result =

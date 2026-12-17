@@ -62,7 +62,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
       && !source.contains(':')
       && let Ok(target) = shared.local(parent, &source[..at])
     {
-      *source = format!("omapp:///{}{}", shared.page(target)?, &source[at..]);
+      *source = format!("app:///{}{}", shared.page(target)?, &source[at..]);
     }
     let references: &[&str] = match node.tag.as_str() {
       "img" | "audio" | "source" | "track" | "iframe" => &["src"],
@@ -221,7 +221,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         eprintln!("omapp: warning: {error:#}");
       }
       let chunk = shared.script(source);
-      let entry = (PathBuf::from(format!("omapp:///script-{chunk}.js")), None);
+      let entry = (PathBuf::from(format!("app:///script-{chunk}.js")), None);
       if deferred {
         scripts[0].push((index, entry));
       } else {
@@ -321,7 +321,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
       0,
       (
         index,
-        (PathBuf::from(format!("omapp:///script-{chunk}.js")), None),
+        (PathBuf::from(format!("app:///script-{chunk}.js")), None),
       ),
     );
   }
@@ -372,7 +372,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
     let entries = list
       .into_iter()
       .map(|(node, (path, inline))| match path.to_str() {
-        Some(name) if name.starts_with("omapp:///") => {
+        Some(name) if name.starts_with("app:///") => {
           (PathBuf::from(format!("{name}#{}", order[&node])), inline)
         }
         _ => (path, inline),
@@ -393,7 +393,7 @@ impl Page {
       let chunk = bundle(entries, realm)?;
       self.doc.nodes[first]
         .attrs
-        .insert("src".into(), format!("omapp:///script-{chunk}.js"));
+        .insert("src".into(), format!("app:///script-{chunk}.js"));
     }
     // The runtime parses this text again, and the parser drops one newline at the start of these elements.
     let starts: Vec<usize> = (0..self.doc.nodes.len())

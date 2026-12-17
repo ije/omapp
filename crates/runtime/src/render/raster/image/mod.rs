@@ -1035,7 +1035,7 @@ pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 mod tests {
   #[test]
   fn remote_urls_are_files_that_read_after_their_download() {
-    let base = url::Url::parse("omapp:///index.html").unwrap();
+    let base = url::Url::parse("app:///index.html").unwrap();
     let path = super::url_file(
       "'https://example.com/a.png'",
       Some(&base),

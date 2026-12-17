@@ -726,7 +726,7 @@ fn package_folders_css_packages_and_asset_urls() {
     "import { answer } from 'pkg/constants';
         const logo = new URL('./logo.png', import.meta.url).href;
         const wasm = new URL('x_bg.wasm', import.meta.url).href;
-        if (answer !== 42 || !logo.startsWith('omapp:///assets/') || !wasm.endsWith('.wasm') || !wasm.startsWith('omapp:///assets/')) throw Error(logo + wasm);
+        if (answer !== 42 || !logo.startsWith('app:///assets/') || !wasm.endsWith('.wasm') || !wasm.startsWith('app:///assets/')) throw Error(logo + wasm);
         console.log(import.meta.resolve('./index.html'));",
   )
   .unwrap();
@@ -1473,7 +1473,7 @@ fn import_meta_resolve_takes_packages_and_expressions() {
       ),
       (
         "app.js",
-        "import {other} from 'pkg'; const name = './x.js'; globalThis.result = [import.meta.resolve('fs'), import.meta.resolve('pkg/worker.js').startsWith('omapp:///script-')]; for (const run of [other, () => import.meta.resolve(name)]) try { run(); } catch (error) { result.push(error.code); }",
+        "import {other} from 'pkg'; const name = './x.js'; globalThis.result = [import.meta.resolve('fs'), import.meta.resolve('pkg/worker.js').startsWith('app:///script-')]; for (const run of [other, () => import.meta.resolve(name)]) try { run(); } catch (error) { result.push(error.code); }",
       ),
     ],
   );
@@ -1596,7 +1596,7 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
       ),
       (
         "app.js",
-        "import pdf from './doc.pdf'; import txt from './notes.txt'; import csv from './table.csv'; import eot from './font.eot'; globalThis.result = [pdf, txt, csv, eot].every(url => url.startsWith('omapp:///assets/')); console.log(import.meta.resolve('./index.html'));",
+        "import pdf from './doc.pdf'; import txt from './notes.txt'; import csv from './table.csv'; import eot from './font.eot'; globalThis.result = [pdf, txt, csv, eot].every(url => url.startsWith('app:///assets/')); console.log(import.meta.resolve('./index.html'));",
       ),
     ],
   );
@@ -1612,10 +1612,10 @@ fn small_gaps_assets_html_rewrites_letter_case_and_interop() {
   assert_eq!(run_main(&files, "result"), "true");
   let page = &files["index.html"];
   for expected in [
-    "rel=\"icon\" href=\"omapp:///assets/",
-    "data=\"omapp:///assets/",
+    "rel=\"icon\" href=\"app:///assets/",
+    "data=\"app:///assets/",
     ".svg#a\"",
-    "src=\"omapp:///frame.html#top\"",
+    "src=\"app:///frame.html#top\"",
   ] {
     assert!(page.contains(expected), "{expected} in {page}");
   }

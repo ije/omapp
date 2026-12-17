@@ -197,10 +197,10 @@ impl Desktop {
     let root = self.host.borrow().app.path.clone();
     let mut file = None;
     let location = if action == "load" {
-      Ok("omapp://app/".to_owned())
-    } else if value.starts_with("omapp:///") {
+      Ok("app://app/".to_owned())
+    } else if value.starts_with("app:///") {
       Ok(value.to_owned())
-    } else if value.starts_with("omapp:") {
+    } else if value.starts_with("app:") {
       Err((-300, "ERR_INVALID_URL"))
     } else if value.starts_with("file:") {
       url::Url::parse(value)
@@ -225,7 +225,7 @@ impl Desktop {
       if action == "load" {
         return Ok(Document::parse(value));
       }
-      if let Some(name) = value.strip_prefix("omapp:///") {
+      if let Some(name) = value.strip_prefix("app:///") {
         let name = name.split(['?', '#']).next().unwrap();
         if let Some(bytes) = self.template.packed.get(name) {
           return crate::bundle::unpack_page(bytes).map_err(|_| (-2, "ERR_FAILED"));
@@ -268,7 +268,7 @@ impl Desktop {
     renderer::warm(crate::style::font_lists(&doc));
     // Only bundled pages can run Node preloads. Never enable them for user files or HTML
     // strings.
-    let trusted = location.starts_with("omapp:///")
+    let trusted = location.starts_with("app:///")
       || !page
         && file
           .as_ref()
@@ -291,9 +291,9 @@ impl Desktop {
           _ => return None,
         };
         let src = n.attrs.get("src");
-        let Some(name) = src.and_then(|src| src.strip_prefix("omapp:///")) else {
+        let Some(name) = src.and_then(|src| src.strip_prefix("app:///")) else {
           if let Some(src) = src {
-            // The build bundles the scripts of `omapp:` pages, and remote pages need no warning.
+            // The build bundles the scripts of `app:` pages, and remote pages need no warning.
             if location.starts_with("file:") {
               eprintln!(
                 "omapp: warning: the script {src} of {location} is not in the bundle, so it does not run. Load the page with a path that the build can read."

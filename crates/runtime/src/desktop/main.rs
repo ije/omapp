@@ -1073,13 +1073,13 @@ mod tests {
     main.driving.set(true);
     link.main(ToMain::Navigate(
       7,
-      json!({"url":"omapp:///a.html","allowed":true}),
+      json!({"url":"app:///a.html","allowed":true}),
     ));
     main.receive();
     assert!(runs().is_empty() && link.main_pending() && !link.shared_queue().pending());
     main.driving.set(false);
     main.receive();
-    assert_eq!(runs(), "navigate7omapp:///a.html");
+    assert_eq!(runs(), "navigate7app:///a.html");
   }
 
   #[test]

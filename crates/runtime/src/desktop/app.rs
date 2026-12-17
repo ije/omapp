@@ -287,7 +287,7 @@ impl BrowserWindow {
     );
     self.app.0.link.page(ToPage::Window(
       self.id,
-      json!({"op":"window","args":["loadFile", self.id, format!("omapp:///{path}")]}),
+      json!({"op":"window","args":["loadFile", self.id, format!("app:///{path}")]}),
     ));
     Ok(())
   }
@@ -1673,15 +1673,14 @@ mod tests {
     })?;
     desktop.pump(None, None)?;
     assert_eq!(desktop.views[&1].title.as_deref(), Some("One"));
-    let loads =
-      desktop.navigate(&json!({"window": 1, "url": "omapp:///two.html"}))?["loads"].clone();
+    let loads = desktop.navigate(&json!({"window": 1, "url": "app:///two.html"}))?["loads"].clone();
     let state = |desktop: &mut Desktop| {
       desktop.pump(None, None)?;
       desktop.navigate(&json!({"window": 1, "since": loads}))
     };
     let state = state(&mut desktop)?;
     assert_eq!(state["loads"], loads.as_u64().unwrap() + 1);
-    assert_eq!(state["url"], "omapp:///two.html");
+    assert_eq!(state["url"], "app:///two.html");
     assert!(state["error"].is_null());
     // A frame can draw the page before the title is read.
     desktop.views.get_mut(&1).unwrap().title = None;
@@ -1697,7 +1696,7 @@ mod tests {
     .dirty = false;
     desktop.pump(None, None)?;
     assert_eq!(desktop.views[&1].title.as_deref(), Some("Two"));
-    desktop.navigate(&json!({"window": 1, "url": "omapp:///gone.html"}))?;
+    desktop.navigate(&json!({"window": 1, "url": "app:///gone.html"}))?;
     desktop.pump(None, None)?;
     let state = desktop.navigate(&json!({"window": 1, "since": 0}))?;
     assert!(

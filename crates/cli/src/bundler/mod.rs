@@ -342,7 +342,7 @@ impl Shared {
     })
   }
 
-  // The path of a page or a style sheet in `omapp:///` URLs: its app path, so that relative URLs and
+  // The path of a page or a style sheet in `app:///` URLs: its app path, so that relative URLs and
   // `location.pathname` work, or a made-up name when the app path can't be a URL path.
   fn app_url(&self, path: &Path, fallback: &str, extension: &str) -> String {
     path
@@ -369,7 +369,7 @@ impl Shared {
       .get(path)
       .and_then(|(name, _)| name.strip_prefix("sheet-"))
     {
-      return Some(format!("omapp:///{url}"));
+      return Some(format!("app:///{url}"));
     }
     let text = match css::css(path, None, &mut Vec::new(), self) {
       Ok(text) => text,
@@ -386,7 +386,7 @@ impl Shared {
       .pages
       .borrow_mut()
       .insert(path.to_owned(), (format!("sheet-{url}"), text));
-    Some(format!("omapp:///{url}"))
+    Some(format!("app:///{url}"))
   }
 
   // A sheet that the HTML of a page links is in that page, and the runtime gives it to a link that a script sets
@@ -481,7 +481,7 @@ impl Shared {
     .filter(|path| !reference.starts_with('/') || path.starts_with(root))?;
     let name = self.asset_name(&path)?;
     self.files.borrow_mut().insert(path);
-    Some(format!("omapp:///{name}"))
+    Some(format!("app:///{name}"))
   }
 
   fn local(&self, directory: &Path, reference: &str) -> Result<PathBuf> {
@@ -723,7 +723,7 @@ impl Shared {
     if !native.is_empty() {
       files.insert("native.json".into(), serde_json::to_string(&native)?);
     }
-    // Like Vite, the files of the `public` folder of the app are at the root of `omapp:///`, as they are.
+    // Like Vite, the files of the `public` folder of the app are at the root of `app:///`, as they are.
     let public = self
       .root
       .ancestors()
@@ -1101,7 +1101,7 @@ impl Builder {
       Some("js" | "mjs" | "cjs" | "ts")
     ) {
       let index = self.script_chunk(path.to_owned())?;
-      return Ok(Some(format!("omapp:///script-{index}.js")));
+      return Ok(Some(format!("app:///script-{index}.js")));
     }
     if path.extension().is_some_and(|extension| extension == "css") {
       return Ok(self.shared.sheet(path));
@@ -1110,7 +1110,7 @@ impl Builder {
       return Ok(None);
     };
     self.shared.files.borrow_mut().insert(path.to_owned());
-    Ok(Some(format!("omapp:///{name}")))
+    Ok(Some(format!("app:///{name}")))
   }
 
   fn id(&mut self, key: PathBuf) -> usize {

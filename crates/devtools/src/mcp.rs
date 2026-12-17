@@ -1010,7 +1010,7 @@ const TOOLS: &str = r#"[
   }}},
   {"name": "navigate", "description": "Loads a URL in a window, or reloads its page, and answers the URL when the page has loaded. Uses the main process JavaScript.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`."},
-    "url": {"type": "string", "description": "An omapp:, file: or data:text/html URL. Omit to reload."}
+    "url": {"type": "string", "description": "An app:, file: or data:text/html URL. Omit to reload."}
   }, "required": ["window"]}},
   {"name": "emulate", "description": "Resizes the content of a window, and sets the media features of all windows until the app quits or they are set to `system`.", "inputSchema": {"type": "object", "properties": {
     "window": {"type": "integer", "description": "Window id from `windows`. Defaults to the first window."},

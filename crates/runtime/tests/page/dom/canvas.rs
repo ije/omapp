@@ -464,7 +464,7 @@ fn page_workers_report_errors_and_get_files() {
         const moved = new ArrayBuffer(65536); new Uint8Array(moved)[1] = 5;
         const back = (await answer({ move: moved }, [moved])).move;
         same([moved.byteLength, back.byteLength, new Uint8Array(back)[1]], [0, 65536, 5], 'moved memory');
-        const missing = new Worker('omapp:///missing.js');
+        const missing = new Worker('app:///missing.js');
         same(await new Promise(resolve => { missing.onerror = event => resolve(event.message); }), 'Missing bundled worker: missing.js', 'a missing worker fails with an event');
     "#,
   );

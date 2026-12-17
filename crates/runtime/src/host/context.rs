@@ -1268,12 +1268,12 @@ mod tests {
       ),
       ..Default::default()
     };
-    page.state.base = Some(url::Url::parse("omapp:///index.html").unwrap());
+    page.state.base = Some(url::Url::parse("app:///index.html").unwrap());
     host.borrow().store.borrow_mut().pages.insert(1, page);
     let page = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
     crate::bundle::DEV.store(false, std::sync::atomic::Ordering::Relaxed);
     page
-      .call("__omappSetLocation", &["\"omapp:///index.html\""])
+      .call("__omappSetLocation", &["\"app:///index.html\""])
       .unwrap();
     page.call("__omappImages", &[]).unwrap();
     let width = "getComputedStyle(document.getElementById('a')).width";
@@ -1308,7 +1308,7 @@ mod tests {
       .unwrap();
     assert_eq!(page.eval(width, "test").unwrap(), "30px");
     // URLs of the app scheme without a path load no sheet.
-    for href in ["omapp:", "omapp:?a", "omapp://host"] {
+    for href in ["app:", "app:?a", "app://host"] {
       page
         .eval(&format!("link.href = '{href}'; ''"), "test")
         .unwrap();

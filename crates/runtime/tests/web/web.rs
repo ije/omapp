@@ -77,27 +77,27 @@ fn fetch_reads_app_files_off_the_page_thread() {
     .eval(
       r#"globalThis.testResult = 'pending';
       (async () => {
-        const response = await fetch('omapp:///data.wasm'), bytes = new Uint8Array(await response.arrayBuffer());
-        if (response.headers.get('content-type') !== 'application/wasm' || bytes.join() !== '0,97,115,109' || response.url !== 'omapp:///data.wasm') throw Error('file');
-        if (await (await fetch('omapp:///empty.txt')).text() !== '') throw Error('empty file');
-        if ((await (await fetch('data.wasm')).arrayBuffer()).byteLength !== 4 || new Request('/a/../empty.txt').url !== 'omapp://app/empty.txt') throw Error('relative fetch');
+        const response = await fetch('app:///data.wasm'), bytes = new Uint8Array(await response.arrayBuffer());
+        if (response.headers.get('content-type') !== 'application/wasm' || bytes.join() !== '0,97,115,109' || response.url !== 'app:///data.wasm') throw Error('file');
+        if (await (await fetch('app:///empty.txt')).text() !== '') throw Error('empty file');
+        if ((await (await fetch('data.wasm')).arrayBuffer()).byteLength !== 4 || new Request('/a/../empty.txt').url !== 'app://app/empty.txt') throw Error('relative fetch');
         const xhr = new XMLHttpRequest(); xhr.responseType = 'arraybuffer'; xhr.open('GET', '/data.wasm');
         await new Promise((resolve, reject) => { xhr.onload = resolve; xhr.onerror = () => reject(Error('relative XHR')); xhr.send(); });
         if (xhr.response.byteLength !== 4) throw Error('relative XHR');
         try { navigator.sendBeacon('/beacon'); throw Error('relative beacon'); } catch (error) { if (error.message !== 'Beacon requires HTTP or HTTPS') throw error; }
-        if ((await fetch('omapp:///data.wasm', { method: 'HEAD' })).body !== null) throw Error('HEAD');
-        for (const url of ['omapp:///gone.png', 'omapp:///unknown.js']) if (!await fetch(url).then(() => false, error => error instanceof TypeError)) throw Error(url);
+        if ((await fetch('app:///data.wasm', { method: 'HEAD' })).body !== null) throw Error('HEAD');
+        for (const url of ['app:///gone.png', 'app:///unknown.js']) if (!await fetch(url).then(() => false, error => error instanceof TypeError)) throw Error(url);
         let later = false; setTimeout(() => { later = true; });
-        await fetch('omapp:///data.wasm');
+        await fetch('app:///data.wasm');
         if (later) throw Error('a small file resolves in its task');
-        const big = await (await fetch('omapp:///big.bin')).arrayBuffer();
+        const big = await (await fetch('app:///big.bin')).arrayBuffer();
         if (big.byteLength !== 1 << 20 || new Uint8Array(big)[12345] !== 7) throw Error('a big file');
         const order = [];
-        await Promise.all(['big.bin', 'data.wasm', 'big.bin', 'empty.txt'].map((name, at) => fetch('omapp:///' + name).then(() => order.push(at))));
+        await Promise.all(['big.bin', 'data.wasm', 'big.bin', 'empty.txt'].map((name, at) => fetch('app:///' + name).then(() => order.push(at))));
         if (order.join() !== '0,1,2,3') throw Error('order ' + order);
-        const controller = new AbortController(), aborted = fetch('omapp:///big.bin', { signal: controller.signal }); controller.abort();
+        const controller = new AbortController(), aborted = fetch('app:///big.bin', { signal: controller.signal }); controller.abort();
         if (!await aborted.then(() => false, error => error.name === 'AbortError')) throw Error('abort');
-        if (await (await fetch('omapp:///empty.txt')).text() !== '') throw Error('a read after an abort');
+        if (await (await fetch('app:///empty.txt')).text() !== '') throw Error('a read after an abort');
       })().then(() => { testResult = 'ok'; }, error => { testResult = String(error); });"#,
       "test",
     )
@@ -507,7 +507,7 @@ fn storage_events_and_broadcast_channels_reach_other_windows() {
   }
   assert_eq!(
     second.eval("seen.join('|')", "seen").unwrap(),
-    "k,,1,omapp://app/,true,true|k,1,2,omapp://app/,true,true|k,2,,omapp://app/,true,true|x,,y,omapp://app/,true,true|,,,omapp://app/,true,true|m,,1,omapp://app/,true,true"
+    "k,,1,app://app/,true,true|k,1,2,app://app/,true,true|k,2,,app://app/,true,true|x,,y,app://app/,true,true|,,,app://app/,true,true|m,,1,app://app/,true,true"
   );
   // Each event is a callback of its own, with a microtask checkpoint after it.
   assert_eq!(

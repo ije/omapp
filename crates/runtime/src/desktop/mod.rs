@@ -453,7 +453,7 @@ impl Desktop {
                 };
                 let name = url.path().trim_start_matches('/');
                 let args = match &command["pages"][name] {
-                  _ if url.scheme() != "omapp" => continue,
+                  _ if url.scheme() != "app" => continue,
                   serde_json::Value::Null => continue,
                   serde_json::Value::Array(sheets) => {
                     serde_json::json!(["sheets", id, url.as_str(), sheets])

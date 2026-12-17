@@ -26,7 +26,7 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
     ownKeys(target) { return native(storageKinds.get(target) + '.keys'); },
     getOwnPropertyDescriptor(target, key) { const value = target.getItem(key); return value === null ? undefined : { value, enumerable: true, configurable: true, writable: true }; },
   });
-  let current = new URL('omapp://app/'), entries = [{ url: current.href, state: null }], position = 0;
+  let current = new URL('app://app/'), entries = [{ url: current.href, state: null }], position = 0;
   const fragment = href => href.includes('#') ? href.slice(href.indexOf('#')) : null;
   const changed = oldURL => { if (fragment(oldURL) !== fragment(current.href)) setTimeout(() => dispatchEvent(Object.assign(new (globalThis.HashChangeEvent ?? Event)('hashchange'), { oldURL, newURL: current.href })), 0); };
   // The Navigation API: each navigation fires `navigate` first, and a page that intercepts it stays and runs its handlers.
@@ -91,7 +91,7 @@ globalThis.__omappBrowserEnvironment = (call, each) => {
     return nav;
   };
   // URL origins of non-special schemes are opaque, but code uses `location.origin` as a base URL, as with a privileged Electron scheme.
-  const originOf = url => url.protocol === 'omapp:' ? 'omapp://app' : url.protocol === 'file:' ? 'file://' : url.origin;
+  const originOf = url => url.protocol === 'app:' ? 'app://app' : url.protocol === 'file:' ? 'file://' : url.origin;
   class Location {
     assign(url) { navigate(url); }
     replace(url) { navigate(url, true); }

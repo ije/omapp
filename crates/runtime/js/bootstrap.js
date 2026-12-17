@@ -841,7 +841,7 @@
     }
     loadFile(file, options = {}) {
       let target = String(file);
-      const local = /^(omapp|file):/.test(target);
+      const local = /^(app|file):/.test(target);
       const url = local ? new URL(target) : node.url.pathToFileURL(path.resolve(info.appPath, target));
       if (options.query || options.search !== undefined || options.hash !== undefined) {
         if (options.query) url.search = new URLSearchParams(options.query).toString();
@@ -855,7 +855,7 @@
       url = String(url);
       // As in Electron, the user agent stays for the later loads too.
       if (options?.userAgent != null) this.setUserAgent(options.userAgent);
-      if (/^(omapp|file):/i.test(url)) return this.loadFile(url);
+      if (/^(app|file):/i.test(url)) return this.loadFile(url);
       const data = /^data:text\/html(;[^,]*)?,(.*)$/is.exec(url);
       if (data) return this._load('load', /;base64/i.test(data[1] ?? '') ? node.Buffer.from(data[2], 'base64').toString() : decodeURIComponent(data[2]), url);
       const handler = electron.handled(url);
@@ -891,7 +891,7 @@
       if (!entry || target === page.index) return;
       if (target >= page.start && target <= page.end) { this.executeJavaScript(`history.go(${target - page.index})`).catch(() => {}); return; }
       page.traverse = target;
-      (entry.url === 'omapp://app/' ? this._load('load', page.html, entry.url) : this.loadURL(entry.url)).catch(() => {});
+      (entry.url === 'app://app/' ? this._load('load', page.html, entry.url) : this.loadURL(entry.url)).catch(() => {});
     }
     get navigationHistory() {
       const contents = this, page = () => pages.get(contents), go = target => contents.#go(target);
@@ -938,7 +938,7 @@
     stop() {}
     replaceMisspelling(text) { this.replace(text); }
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
-    reload() { const page = this.#page(), html = page.url === 'omapp://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
+    reload() { const page = this.#page(), html = page.url === 'app://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
     postMessage(channel, message, transfer = []) { bridge.post(this.#page().win, channel, message, transfer); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
@@ -1096,7 +1096,7 @@
     const page = pages.get(opener.webContents), details = { url, frameName, features, disposition, referrer: { url: page.url, policy: 'strict-origin-when-cross-origin' }, postBody: undefined };
     try {
       const result = page.open ? page.open(details) : { action: 'allow' };
-      if (result?.action !== 'allow' || !/^(omapp:\/\/\/|file:)/i.test(url)) return 'null';
+      if (result?.action !== 'allow' || !/^(app:\/\/\/|file:)/i.test(url)) return 'null';
       const options = {};
       for (const [, key, value] of features.matchAll(/(\w+)\s*=\s*([\d.]+)/g)) { const name = { width: 'width', height: 'height', left: 'x', top: 'y' }[key.toLowerCase()]; if (name) options[name] = Number(value); }
       Object.assign(options, result.overrideBrowserWindowOptions);
@@ -1165,7 +1165,7 @@
       for (const key of ['additionalArguments', 'zoomFactor']) if (preferences[key] !== undefined) warn(key, `omapp: webPreferences.${key} is not supported and is ignored`);
       for (const key of ['partition', 'session']) if (preferences[key] != null) warn(key, `omapp: webPreferences.${key} is ignored. BrowserWindow pages use the default session`);
       for (const key in options) if (!windowOptions.has(key)) { if (!quietOptions.has(key)) warn('option:' + key, `omapp: BrowserWindow option ${key} is not supported and is ignored`); delete options[key]; }
-      if (/^omapp:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice(9);
+      if (/^app:\/\/\/script-\d+\.js$/.test(preload)) options.preload = preload.slice('app:///'.length);
       else if (preload != null) warn('preload', `omapp: webPreferences.preload ${preload} does not run, because the build can't read its path. Use a form like path.join(__dirname, 'preload.ts')`);
       if (typeof options.backgroundColor === 'string') options.backgroundColor = argb(options.backgroundColor);
       if (options.parent != null && !(options.parent instanceof BaseWindow)) throw new TypeError('Expected a BaseWindow for parent');
@@ -1381,7 +1381,7 @@
     static getFocusedWindow() { for (const win of windows.values()) if (states.get(win).focused) return win; return null; }
   }
   class BrowserWindow extends BaseWindow {
-    load(html) { return this.webContents._load('load', String(html), 'omapp://app/'); }
+    load(html) { return this.webContents._load('load', String(html), 'app://app/'); }
     loadFile(file, options) { return this.webContents.loadFile(file, options); }
     loadURL(url, options) { return this.webContents.loadURL(url, options); }
     reload() { this.webContents.reload(); }

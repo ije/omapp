@@ -1128,7 +1128,7 @@ impl Host {
           "Window is closed"
         );
         let url = args[0].as_str().context("Expected navigation URL")?;
-        let allowed = url.starts_with("omapp:///") || url.starts_with("file:///");
+        let allowed = url.starts_with("app:///") || url.starts_with("file:///");
         // Main gets `will-navigate` first, but not for a reload, as in Electron.
         let args = if args[2] != true && self.navigating.contains(&id) {
           json!(["navigate", id, url, allowed])
@@ -1316,7 +1316,7 @@ impl Host {
                 return Ok(json!("remote"));
               }
               None
-            } else if url.scheme() == "omapp" {
+            } else if url.scheme() == "app" {
               let text = url
                 .path()
                 .strip_prefix('/')

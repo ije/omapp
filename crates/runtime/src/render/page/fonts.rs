@@ -452,7 +452,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system.clone());
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("omapp:///index.html").ok();
+    state.base = url::Url::parse("app:///index.html").ok();
     let load = |doc: &mut Document, state: &mut PageState| {
       state.restyle(doc, [800., 600.]);
       (state.load_fonts(doc, &assets), state.font_faces())
@@ -539,7 +539,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system.clone());
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("omapp:///index.html").ok();
+    state.base = url::Url::parse("app:///index.html").ok();
     state.restyle(&mut doc, [800., 600.]);
     state.load_fonts(&doc, &assets);
     for (weight, width) in [(100, 7.5), (500, 7.5), (600, 15.), (700, 15.)] {
@@ -574,7 +574,7 @@ mod tests {
     let mut state = PageState::default();
     state.fonts.system = Some(system);
     state.pixel_ratio = 1.;
-    state.base = url::Url::parse("omapp:///index.html").ok();
+    state.base = url::Url::parse("app:///index.html").ok();
     state.restyle(&mut doc, [800., 600.]);
     state.load_fonts(&doc, &assets);
     let style = doc

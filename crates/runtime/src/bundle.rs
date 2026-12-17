@@ -379,7 +379,7 @@ pub(crate) fn local_path(
   url: &url::Url,
 ) -> Option<std::path::PathBuf> {
   match url.scheme() {
-    "omapp" => assets.get(url.path().trim_start_matches('/')).cloned(),
+    "app" => assets.get(url.path().trim_start_matches('/')).cloned(),
     "file" if base.scheme() == "file" && url.host_str().is_none_or(str::is_empty) => {
       url.to_file_path().ok()
     }

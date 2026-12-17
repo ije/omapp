@@ -6,7 +6,7 @@ pub fn run(mut bundle: Bundle, argv: Vec<String>) -> Result<i32> {
   let script = argv
     .get(1)
     .context("Usage: ELECTRON_RUN_AS_NODE=1 <app> <script> [arguments]")?;
-  let name = script.strip_prefix("omapp:///").unwrap_or(script);
+  let name = script.strip_prefix("app:///").unwrap_or(script);
   let source = match bundle.scripts.remove(name) {
     Some(source) => source,
     // `omapp run` gives the main module of the app.

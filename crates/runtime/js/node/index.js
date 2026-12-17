@@ -1315,7 +1315,7 @@ globalThis.__omappNode = (call, EventEmitter, { inspect, format, formatWithOptio
     fileURLToPath(value, options) {
       if (typeof value !== 'string' && !(value instanceof URL)) throw typeError('path', 'of type string or an instance of URL', value);
       const url = typeof value === 'string' ? new URL(value) : value, win = options?.windows ?? windows;
-      if (url.protocol === 'omapp:') return path.join(info.appPath, decodeURIComponent(url.pathname));
+      if (url.protocol === 'app:') return path.join(info.appPath, decodeURIComponent(url.pathname));
       if (url.protocol !== 'file:') throw error(TypeError, 'ERR_INVALID_URL_SCHEME', 'The URL must be of scheme file');
       if (/%2f/i.test(url.pathname) || (win && /%5c/i.test(url.pathname))) throw Object.assign(error(TypeError, 'ERR_INVALID_FILE_URL_PATH', `File URL path must not include encoded ${win ? '\\ or /' : '/'} characters`), { input: url });
       if (!win) { if (url.hostname && url.hostname !== 'localhost') throw error(TypeError, 'ERR_INVALID_FILE_URL_HOST', `File URL host must be "localhost" or empty on ${info.platform}`); return decodeURIComponent(url.pathname); }

@@ -173,7 +173,7 @@ fn interactive_oversized_windows_open_and_report_their_size() {
             console.log('OVERSIZED_OK'); app.quit();
         });
         app.whenReady().then(() => {
-            new BrowserWindow({ width: 6000, height: 5000, focusable: false }).loadFile('omapp:///index.html');
+            new BrowserWindow({ width: 6000, height: 5000, focusable: false }).loadFile('app:///index.html');
             setTimeout(() => process.exit(1), 5000);
         });
     "#;
@@ -204,7 +204,7 @@ fn page_zoom_shrinks_the_viewport_and_survives_reloads() {
         app.whenReady().then(async () => {
             // Centering on a screen with an odd work area can give a half-point origin.
             const win = new BrowserWindow({ x: 40.5, y: 40.5, width: 400, height: 300, useContentSize: true, show: false, focusable: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             const page = win.webContents;
             const draw = () => page.capturePage({ x: 0, y: 0, width: 1, height: 1 });
             await draw();
@@ -345,13 +345,13 @@ fn interactive_native_glass_appearance_preserves_focus() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const owner = new BrowserWindow({ width: 300, height: 200 });
-            await owner.loadFile('omapp:///index.html');
+            await owner.loadFile('app:///index.html');
             if (!owner.isFocused()) await new Promise(resolve => owner.once('focus', resolve));
             for (const visualEffectState of ['followWindow', 'active', 'inactive']) {
                 const float = new BrowserWindow({ width: 260, height: 76, frame: false, transparent: true, focusable: false, show: false, visualEffectState });
                 let focused = false;
                 float.on('focus', () => { focused = true; });
-                await float.loadFile('omapp:///index.html');
+                await float.loadFile('app:///index.html');
                 for (let i = 0; i < 2; i++) {
                     float.showInactive();
                     await sleep(100);
@@ -389,7 +389,7 @@ fn native_window_handles_are_the_system_handles() {
             const first = new BrowserWindow({ width: 200, height: 100, show: false });
             const handle = first.getNativeWindowHandle();
             const second = new BrowserWindow({ width: 200, height: 100, show: false }).getNativeWindowHandle();
-            await first.loadFile('omapp:///index.html');
+            await first.loadFile('app:///index.html');
             const [a, b] = [handle.readBigUInt64LE(), second.readBigUInt64LE()];
             if (handle.length !== 8 || a < 4096n || b < 4096n || a === b || !first.getNativeWindowHandle().equals(handle))
                 throw Error('Handles ' + a + ' ' + b);
@@ -414,7 +414,7 @@ fn pages_see_the_window_frame_and_levels_apply() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ x: 80, y: 90, width: 400, height: 300, show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             const frame = async () => JSON.stringify(await win.webContents.executeJavaScript('[screenX, screenY, screenLeft, screenTop, outerWidth, outerHeight]'));
             const first = await frame();
             const moved = new Promise(resolve => win.once('move', resolve));
@@ -447,7 +447,7 @@ fn interactive_page_visibility_follows_the_window() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ width: 300, height: 200, show: false, focusable: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             const state = () => win.webContents.executeJavaScript('[document.visibilityState, document.hidden, changes.join()].join()');
             const wait = async expected => { for (let i = 0; i < 100 && await state() !== expected; i++) await sleep(20); return state(); };
             const steps = [await state()];
@@ -483,7 +483,7 @@ fn iframes_of_two_windows_and_a_view_share_the_gtk_thread() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 10000);
             const first = new BrowserWindow({ width: 300, height: 200 }), second = new BrowserWindow({ width: 300, height: 200 });
-            await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
+            await Promise.all([first.loadFile('app:///index.html'), second.loadFile('app:///index.html')]);
             await sleep(500);
             const view = new WebContentsView();
             second.contentView.addChildView(view);
@@ -519,10 +519,10 @@ fn user_agents_reach_the_page() {
             if (!chrome.test(app.userAgentFallback) || first.webContents.getUserAgent() !== app.userAgentFallback || session.defaultSession.getUserAgent() !== app.userAgentFallback) throw Error('Default ' + first.webContents.getUserAgent());
             app.userAgentFallback = 'App/1';
             first.webContents.setUserAgent('Window/1');
-            await Promise.all([first.loadFile('omapp:///index.html'), second.loadFile('omapp:///index.html')]);
+            await Promise.all([first.loadFile('app:///index.html'), second.loadFile('app:///index.html')]);
             const agents = [await first.webContents.executeJavaScript('navigator.userAgent'), await second.webContents.executeJavaScript('navigator.userAgent'), first.webContents.getUserAgent()].join();
             if (agents !== 'Window/1,App/1,Window/1') throw Error('Agents ' + agents);
-            await second.loadURL('omapp:///index.html', { userAgent: 'Load/1' });
+            await second.loadURL('app:///index.html', { userAgent: 'Load/1' });
             session.fromPartition('persist:agent').setUserAgent('Guest/1');
             const view = new __omapp.WebContentsView({ webPreferences: { partition: 'persist:agent' } });
             second.contentView.addChildView(view);
@@ -600,7 +600,7 @@ fn web_request_listeners_cancel_redirect_and_change_page_requests() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             web.onBeforeRequest({ urls: ['http://127.0.0.1/*'] }, (details, callback) => {
                 const path = new URL(details.url).pathname;
                 log.push([path, details.resourceType, details.method, details.webContents === win.webContents].join(':'));
@@ -644,7 +644,7 @@ fn send_input_event_reaches_the_page_as_real_input() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ width: 300, height: 200, show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             await sleep(200);
             const send = event => win.webContents.sendInputEvent(event);
             send({ type: 'mouseDown', x: 20, y: 15, button: 'left', clickCount: 1 });
@@ -681,7 +681,7 @@ fn interactive_focus_moves_the_keyboard_to_a_native_text_field_and_back() {
             setTimeout(() => process.exit(3), 8000);
             // A hidden window draws no frames, so its controls would not follow the focus of the page.
             const win = new BrowserWindow({ width: 300, height: 200 });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             await sleep(200);
             const run = code => win.webContents.executeJavaScript(code);
             const type = async key => { for (const type of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: key }); await sleep(200); };
@@ -723,7 +723,7 @@ fn interactive_pages_copy_and_paste_html_and_custom_types_through_the_system_cli
             const old = clipboard.readText();
             try {
                 const win = new BrowserWindow({ width: 300, height: 200, show: false });
-                await win.loadFile('omapp:///index.html');
+                await win.loadFile('app:///index.html');
                 clipboard.write({ text: 'plain', html: '<b onclick="x()">bold</b><script>globalThis.ran = 1</script>' });
                 win.webContents.paste();
                 await sleep(100);
@@ -778,7 +778,7 @@ fn native_captures_repeat_and_timer_errors_keep_the_app() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ width: 300, height: 200, show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             for (let i = 0; i < 4; i++) if ((await win.webContents.capturePage()).isEmpty()) throw Error('empty capture');
             console.log('CAPTURE_OK'); app.quit();
         });
@@ -807,7 +807,7 @@ fn closing_a_loading_window_keeps_the_app() {
         const { app, BrowserWindow } = __omapp;
         const closeLoading = async delay => {
             const win = new BrowserWindow({ width: 200, height: 150, show: false });
-            const load = win.loadFile('omapp:///index.html').then(() => 'resolved', error => error.code);
+            const load = win.loadFile('app:///index.html').then(() => 'resolved', error => error.code);
             const closed = new Promise(resolve => win.once('closed', resolve));
             if (delay < 0) win.close(); else setTimeout(() => win.close(), delay);
             await closed;
@@ -817,7 +817,7 @@ fn closing_a_loading_window_keeps_the_app() {
         const run = async () => {
             setTimeout(() => process.exit(3), 11000);
             for (const delay of [-1, 0, 25, 50, 75, 100, 125, 150, 175, 200, 250, 300, 350]) await closeLoading(delay);
-            new BrowserWindow({ show: false }).loadFile('omapp:///index.html');
+            new BrowserWindow({ show: false }).loadFile('app:///index.html');
         };
     "#;
   let others = r#"
@@ -856,7 +856,7 @@ fn animation_end_handlers_run_before_the_final_frame() {
         const { app, BrowserWindow } = __omapp;
         app.whenReady().then(async () => {
             const win = new BrowserWindow({ width: 300, height: 200, show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             await win.webContents.capturePage();
             await win.webContents.executeJavaScript("document.querySelector('div').style.animation = 'exit .3s linear'");
             // The animation starts after its first frame, which can take long. So the loop runs until 200 ms after
@@ -922,7 +922,7 @@ fn textarea_content_sizing_follows_text_and_constraints() {
         ipcMain.on('done', () => { finished = true; console.log('FIELD_SIZING_OK'); app.quit(); });
         app.whenReady().then(async () => {
             const win = new BrowserWindow({ width: 600, height: 500, show: false, focusable: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             while (!finished) await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
         });
     "#;
@@ -987,7 +987,7 @@ fn interactive_layout_callbacks_can_request_the_next_frame() {
         const { app, BrowserWindow, ipcMain } = __omapp;
         ipcMain.on('done', () => { console.log('FRAME_OK'); app.quit(); });
         app.whenReady().then(() => {
-            new BrowserWindow({ width: 280, height: 120, focusable: false }).loadFile('omapp:///index.html');
+            new BrowserWindow({ width: 280, height: 120, focusable: false }).loadFile('app:///index.html');
         });
     "#;
   let page = r#"
@@ -1037,7 +1037,7 @@ fn native_theme_updates_hidden_renderers_and_cached_styles() {
             else finish();
         });
         app.whenReady().then(() => {
-            new BrowserWindow({ show: false }).loadFile('omapp:///index.html');
+            new BrowserWindow({ show: false }).loadFile('app:///index.html');
             setTimeout(() => { throw Error('Theme notification did not wake the idle runtime: ' + JSON.stringify({ reports, updates })); }, 5000);
         });
     "#;
@@ -1359,9 +1359,9 @@ fn bundle_updates_swap_sheets_and_reload_only_the_named_pages() {
         app.setActivationPolicy?.('prohibited');
         ipcMain.on('report', (_, ...values) => console.log('REPORT ' + JSON.stringify(values)));
         app.whenReady().then(() => {
-            new BrowserWindow({ show: false }).loadFile('omapp:///index.html');
-            new BrowserWindow({ show: false }).loadFile('omapp:///other.html');
-            new BrowserWindow({ show: false }).loadFile('omapp:///gone.html');
+            new BrowserWindow({ show: false }).loadFile('app:///index.html');
+            new BrowserWindow({ show: false }).loadFile('app:///other.html');
+            new BrowserWindow({ show: false }).loadFile('app:///gone.html');
             setTimeout(() => process.exit(3), 20000);
         });
     "#;
@@ -1461,7 +1461,7 @@ fn late_window_states_keep_the_size_of_set_size() {
         app.whenReady().then(async () => {
             setTimeout(() => process.exit(3), 8000);
             const win = new BrowserWindow({ width: 300, height: 200, show: false });
-            await win.loadFile('omapp:///index.html');
+            await win.loadFile('app:///index.html');
             for (let i = 1; i <= 40; i++) {
                 win.setSize(300 + i * 4, 200);
                 await new Promise(resolve => setImmediate(resolve));

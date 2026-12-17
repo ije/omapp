@@ -688,14 +688,14 @@ fn will_navigate_lets_main_open_other_urls() {
       win.webContents.on('will-navigate', (event, url) => {
         seen.push(url);
         if (event.url !== url || event.isSameDocument) app.exit(2);
-        if (!url.startsWith('omapp:')) {
+        if (!url.startsWith('app:')) {
           event.preventDefault();
           openExternal(url);
         }
       });
       win.webContents.on('did-navigate', (_event, url) => {
         if (!url.endsWith('/last.html')) return;
-        const want = 'https://example.com/,omapp:///next.html,https://example.com/next,omapp:///last.html';
+        const want = 'https://example.com/,app:///next.html,https://example.com/next,app:///last.html';
         app.exit(seen.join() === want && opened.join() === 'https://example.com/,https://example.com/next' ? 7 : 3);
       });
       win.loadFile('./index.html');

@@ -118,11 +118,18 @@ fn navigation_trust_and_optional_preloads() {
   );
   step(
     &mut desktop,
-    "win.loadFile('omapp:///bundled.html')",
+    "win.loadFile('app:///bundled.html')",
     true,
     "3",
   );
   step(&mut desktop, "win.reload()", true, "4");
+  let renderer = desktop.views[&1].renderer.as_ref().unwrap();
+  assert_eq!(
+    renderer
+      .eval("history.pushState(null, '', '/settings?tab=1#top'); [location.origin, location.href].join()", "test")
+      .unwrap(),
+    "app://app,app:///settings?tab=1#top"
+  );
 }
 
 #[test]
@@ -158,7 +165,7 @@ fn loads_return_promises_and_failures_never_quit() {
   );
   assert_eq!(
     eval(&desktop, "log.join('|')+':'+win.webContents.isLoading()"),
-    "did-start-loading|did-start-navigation:omapp://app/ false true|did-start-navigation:omapp://app/ false true|ERR_ABORTED:true"
+    "did-start-loading|did-start-navigation:app://app/ false true|did-start-navigation:app://app/ false true|ERR_ABORTED:true"
   );
   eval(&desktop, "log.length = 0");
   desktop.pump(None, None).unwrap();
@@ -172,7 +179,7 @@ fn loads_return_promises_and_failures_never_quit() {
   assert_eq!(
     eval(&desktop, "log.join('|')"),
     format!(
-      "did-navigate:omapp://app/ 200 OK|page-title-updated:T true|dom-ready|did-frame-finish-load|did-finish-load|resolved:omapp://app/:false|did-stop-loading|ready-to-show|did-start-loading|did-start-navigation:omapp://app/#r true true|did-navigate-in-page:omapp://app/#r true {}|did-stop-loading",
+      "did-navigate:app://app/ 200 OK|page-title-updated:T true|dom-ready|did-frame-finish-load|did-finish-load|resolved:app://app/:false|did-stop-loading|ready-to-show|did-start-loading|did-start-navigation:app://app/#r true true|did-navigate-in-page:app://app/#r true {}|did-stop-loading",
       std::process::id()
     )
   );
@@ -297,7 +304,7 @@ fn page_navigation_stays_local_and_never_quits() {
   };
   for url in [
     "https://example.com/",
-    "omapp:/../../x.html",
+    "app:/../../x.html",
     "file://host/share/x.html",
   ] {
     navigate(&desktop, url).unwrap();
@@ -323,7 +330,7 @@ fn page_navigation_stays_local_and_never_quits() {
 #[test]
 fn ignored_web_preferences_warn_once() {
   let desktop = app(
-    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'omapp:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
+    "globalThis.warns=[];globalThis.console={...console,warn:text=>warns.push(text)};__omapp.app.whenReady().then(()=>{new __omapp.BrowserWindow({webPreferences:{nodeIntegration:undefined,sandbox:false,preload:null}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:true,preload:'/tmp/preload.js'}});new __omapp.BrowserWindow({webPreferences:{preload:'app:///script-0.js'}});for(let i=0;i<2;i++)new __omapp.BrowserWindow({type:'panel',simpleFullscreen:true,icon:__omapp.nativeImage.createEmpty(),webPreferences:{additionalArguments:['--a'],zoomFactor:2}})})",
     &[],
     std::path::PathBuf::new(),
   );
@@ -368,13 +375,13 @@ fn pages_navigate_through_main_only_while_it_listens() {
       .call(
         Role::Renderer(1),
         "dom.navigate",
-        serde_json::json!(["omapp:///x.html"]),
+        serde_json::json!(["app:///x.html"]),
       )
       .unwrap();
     let action = desktop
       .commands()
       .into_iter()
-      .find(|args| args[2] == "omapp:///x.html")
+      .find(|args| args[2] == "app:///x.html")
       .unwrap()[0]
       .clone();
     desktop.pump(None, None).unwrap();
@@ -963,7 +970,7 @@ fn window_open_children_of_page_files_get_no_preload() {
   for name in ["index.html", "child.html"] {
     std::fs::write(dir.path().join(name), "<body>page</body>").unwrap();
   }
-  let code = "__omapp.app.whenReady().then(()=>{const webPreferences={preload:'omapp:///script-0.js'};globalThis.win=new __omapp.BrowserWindow({webPreferences});win.webContents.setWindowOpenHandler(()=>({action:'allow',overrideBrowserWindowOptions:{webPreferences}}));win.loadFile('index.html')})";
+  let code = "__omapp.app.whenReady().then(()=>{const webPreferences={preload:'app:///script-0.js'};globalThis.win=new __omapp.BrowserWindow({webPreferences});win.webContents.setWindowOpenHandler(()=>({action:'allow',overrideBrowserWindowOptions:{webPreferences}}));win.loadFile('index.html')})";
   let mut desktop = app(
     code,
     &[("script-0.js", "globalThis.ran=1")],
@@ -1167,7 +1174,7 @@ fn main_runs_before_input_event_only_while_it_listens() {
 #[test]
 fn closed_windows_never_reach_main() {
   let page = "<script type='preload'>globalThis.send=()=>__omapp.ipcRenderer.send('late')</script>";
-  let code = "globalThis.late=[];__omapp.ipcMain.on('late',e=>late.push(e.sender===null));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')})";
+  let code = "globalThis.late=[];__omapp.ipcMain.on('late',e=>late.push(e.sender===null));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('app:///page.html')})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let preload = desktop.views[&1].preload.clone().unwrap();
   preload.eval("send()", "test").unwrap();
@@ -1220,7 +1227,7 @@ fn picked_files_are_read_when_the_page_reads_them() {
   std::io::Write::write_all(&mut file, b"end").unwrap();
   let page = "<script type='preload'>__omapp.contextBridge.exposeInMainWorld('api',{path:file=>__omapp.webUtils.getPathForFile(file)})</script><input type=file multiple>";
   let code = format!(
-    "__omapp.dialog.showOpenDialog=async()=>({{canceled:false,filePaths:{}}});__omapp.app.whenReady().then(()=>{{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')}})",
+    "__omapp.dialog.showOpenDialog=async()=>({{canceled:false,filePaths:{}}});__omapp.app.whenReady().then(()=>{{globalThis.win=new __omapp.BrowserWindow();win.loadFile('app:///page.html')}})",
     serde_json::json!([note, big])
   );
   let mut desktop = app(&code, &[("page.html", page)], dir.path().into());
@@ -1253,7 +1260,7 @@ fn picked_files_are_read_when_the_page_reads_them() {
 #[test]
 fn window_pages_emit_ipc_messages_and_find_text() {
   let page = "<script type='preload'>__omapp.ipcRenderer.send('ping',1,2);globalThis.reply=__omapp.ipcRenderer.sendSync('sync',3)</script><p>One apple</p><p>Two APPLE apple</p>";
-  let code = "globalThis.log=[];__omapp.ipcMain.on('sync',event=>{event.returnValue='ok'});__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();for(const name of ['ipc-message','ipc-message-sync'])win.webContents.on(name,(event,...args)=>log.push(name+':'+args.join()+':'+(event.sender===win.webContents)));win.webContents.on('found-in-page',(event,result)=>log.push(['found',result.requestId,result.activeMatchOrdinal,result.matches,result.finalUpdate].join()));win.loadFile('omapp:///page.html')})";
+  let code = "globalThis.log=[];__omapp.ipcMain.on('sync',event=>{event.returnValue='ok'});__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();for(const name of ['ipc-message','ipc-message-sync'])win.webContents.on(name,(event,...args)=>log.push(name+':'+args.join()+':'+(event.sender===win.webContents)));win.webContents.on('found-in-page',(event,result)=>log.push(['found',result.requestId,result.activeMatchOrdinal,result.matches,result.finalUpdate].join()));win.loadFile('app:///page.html')})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let eval = |desktop: &Desktop, script: &str| desktop.js().eval(script, "test").unwrap();
   let renderer = desktop.views[&1].renderer.clone().unwrap();
@@ -1358,7 +1365,7 @@ fn web_contents_load_until_their_last_load_ends() {
 #[test]
 fn late_replies_never_reach_a_reloaded_preload() {
   let page = "<script type='preload'>globalThis.ask=channel=>__omapp.ipcRenderer.invoke(channel).then(value=>globalThis.answer=value)</script>";
-  let code = "globalThis.answers={};__omapp.ipcMain.handle('slow',()=>new Promise(resolve=>answers.slow=resolve));__omapp.ipcMain.handle('fast',()=>new Promise(resolve=>answers.fast=resolve));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('omapp:///page.html')})";
+  let code = "globalThis.answers={};__omapp.ipcMain.handle('slow',()=>new Promise(resolve=>answers.slow=resolve));__omapp.ipcMain.handle('fast',()=>new Promise(resolve=>answers.fast=resolve));__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();win.loadFile('app:///page.html')})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let run = |desktop: &mut Desktop| {
     for _ in 0..4 {
@@ -1463,7 +1470,7 @@ fn protocol_schemes_match_in_any_case() {
 #[test]
 fn message_ports_cross_between_main_and_preload() {
   let page = "<script type='preload'>const {ipcRenderer}=__omapp;globalThis.got=[];ipcRenderer.on('port',(event,message)=>{const [port]=event.ports;port.onmessage=e=>{got.push(e.data);port.close()};port.postMessage('preload:'+message)});const {port1,port2}=new MessageChannel();port1.onmessage=e=>got.push(e.data);ipcRenderer.postMessage('give','x',[port2])</script>";
-  let code = "const {app,ipcMain,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];ipcMain.on('give',(event,message)=>{log.push('give:'+message+':'+event.ports.length);event.ports[0].postMessage('main:'+message)});app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('omapp:///page.html');const {port1,port2}=new MessageChannelMain();port1.on('message',event=>{log.push(event.data);port1.postMessage('reply')});port1.on('close',()=>log.push('closed'));port1.start();win.webContents.postMessage('port','hello',[port2]);try{win.webContents.postMessage('port',1,[port2])}catch(error){log.push(error.message)}})";
+  let code = "const {app,ipcMain,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];ipcMain.on('give',(event,message)=>{log.push('give:'+message+':'+event.ports.length);event.ports[0].postMessage('main:'+message)});app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('app:///page.html');const {port1,port2}=new MessageChannelMain();port1.on('message',event=>{log.push(event.data);port1.postMessage('reply')});port1.on('close',()=>log.push('closed'));port1.start();win.webContents.postMessage('port','hello',[port2]);try{win.webContents.postMessage('port',1,[port2])}catch(error){log.push(error.message)}})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let preload = desktop.views[&1].preload.clone().unwrap();
   for _ in 0..4 {
@@ -1481,7 +1488,7 @@ fn message_ports_cross_between_main_and_preload() {
 #[test]
 fn message_ports_carry_ports_over_links_and_in_main() {
   let page = "<script type='preload'>const {ipcRenderer}=__omapp;globalThis.got=[];ipcRenderer.on('port',event=>{const [port]=event.ports;port.onmessage=e=>{const [carried]=e.ports;got.push(e.data+':'+e.ports.length);carried.onmessage=x=>got.push('carried:'+x.data);carried.postMessage('from preload');const {port1,port2}=new MessageChannel();port1.onmessage=x=>got.push('back:'+x.data);port.postMessage('give',[port2])}})</script>";
-  let code = "const {app,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('omapp:///page.html');const link=new MessageChannelMain(),carried=new MessageChannelMain(),local=new MessageChannelMain(),inner=new MessageChannelMain();win.webContents.postMessage('port','x',[link.port2]);link.port1.on('message',e=>{log.push(e.data+':'+e.ports.length);e.ports[0].postMessage('from main')});link.port1.start();carried.port1.on('message',e=>log.push('carried:'+e.data));carried.port1.start();link.port1.postMessage('carry',[carried.port2]);local.port2.on('message',e=>{log.push('local:'+e.data+':'+e.ports.length);e.ports[0].postMessage('inner')});local.port2.start();inner.port1.on('message',e=>log.push('inner:'+e.data));inner.port1.start();local.port1.postMessage('hi',[inner.port2])})";
+  let code = "const {app,BrowserWindow,MessageChannelMain}=__omapp;globalThis.log=[];app.whenReady().then(()=>{globalThis.win=new BrowserWindow();win.loadFile('app:///page.html');const link=new MessageChannelMain(),carried=new MessageChannelMain(),local=new MessageChannelMain(),inner=new MessageChannelMain();win.webContents.postMessage('port','x',[link.port2]);link.port1.on('message',e=>{log.push(e.data+':'+e.ports.length);e.ports[0].postMessage('from main')});link.port1.start();carried.port1.on('message',e=>log.push('carried:'+e.data));carried.port1.start();link.port1.postMessage('carry',[carried.port2]);local.port2.on('message',e=>{log.push('local:'+e.data+':'+e.ports.length);e.ports[0].postMessage('inner')});local.port2.start();inner.port1.on('message',e=>log.push('inner:'+e.data));inner.port1.start();local.port1.postMessage('hi',[inner.port2])})";
   let mut desktop = app(code, &[("page.html", page)], std::path::PathBuf::new());
   let preload = desktop.views[&1].preload.clone().unwrap();
   for _ in 0..6 {

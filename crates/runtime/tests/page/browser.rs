@@ -37,9 +37,9 @@ fn browser_window_rejects_remote_urls_and_loads_local_urls() {
   assert_eq!(engine.eval("navigation", "test").unwrap(), "done");
   assert!(host.borrow().commands.is_empty());
   for (index, (method, url)) in [
-    ("loadFile", "omapp:///page.html"),
+    ("loadFile", "app:///page.html"),
     ("loadURL", "file:///page.html"),
-    ("loadURL", "omapp:///page.html"),
+    ("loadURL", "app:///page.html"),
   ]
   .into_iter()
   .enumerate()
@@ -114,7 +114,7 @@ fn iframe_delivers_load_after_native_layout() {
         app.quit();
       });
       const win = new BrowserWindow({ width: 800, height: 600, show: false, focusable: false });
-      await win.loadFile('omapp:///index.html');
+      await win.loadFile('app:///index.html');
       await win.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
     });
   "#;
@@ -183,7 +183,7 @@ fn page_error_survives_and_native_window_runs_finalizers() {
         console.log('GUI_PROBE', native);
         app.quit();
       });
-      win.loadFile('omapp:///index.html');
+      win.loadFile('app:///index.html');
       setTimeout(() => app.quit(), 5000);
     });
   "#;

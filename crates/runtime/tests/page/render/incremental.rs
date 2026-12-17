@@ -1611,7 +1611,7 @@ fn reversing_rows_keeps_the_widths_of_nested_tables() {
         const window = new BrowserWindow({width:500,height:300,useContentSize:true,show:false,focusable:false});
         const read = code => window.webContents.executeJavaScript(code);
         const frame = () => window.webContents.capturePage({x:0,y:0,width:1,height:1});
-        await window.loadFile('omapp:///nested.html');
+        await window.loadFile('app:///nested.html');
         await frame();
         await read('document.fonts.ready.then(()=>1)');
         await frame();

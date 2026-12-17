@@ -305,7 +305,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
     const scripts = urls.map(source => {
       const url = new URL(String(source), globalThis.location?.href).href;
       // The bundler makes a script chunk of each app file that a worker imports. It runs as a classic script.
-      if (/^omapp:\/\/\/script-\d+\.js$/.test(url)) return () => internal.__omappChunk(url.slice(9));
+      if (/^app:\/\/\/script-\d+\.js$/.test(url)) return () => internal.__omappChunk(url.slice('app:///'.length));
       if (!/^(?:data|blob):/.test(url)) throw new DOMException(`Cannot load ${url}: importScripts() loads only bundled app files, data: and blob: scripts`, 'NetworkError');
       if (!jsExecute) throw new DOMException(`Scripts from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'NetworkError');
       let text;
@@ -338,7 +338,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
       const url = String(source), failed = error => { this._discard(); this._emit('error', error); };
       if (options.eval && nativeAccess) start(url);
       // A bundled worker starts at once, so that `threadId` is known. Its load error still comes as an event.
-      else if (url.startsWith('omapp:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
+      else if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!nativeAccess && !jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {
@@ -480,7 +480,7 @@ globalThis.__omappWorkers = (call, nativeAccess, task, fail, each, blobBytes, ta
         for (const wire of port._queue.splice(0)) call('web.worker.send', id, ...wire);
       };
       const failed = error => { port._queue.length = 0; this.dispatchEvent(new ErrorEvent('error', { error, message: error.message })); };
-      if (url.startsWith('omapp:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
+      if (url.startsWith('app:')) try { start(url, true); } catch (error) { Promise.resolve().then(() => failed(error)); }
       else if (/^(?:data|blob):/.test(url)) {
         if (!jsExecute) throw new DOMException(`Workers from ${url.slice(0, url.indexOf(':'))} URLs need the jsExecute feature. Add "jsExecute" to "features" in package.json`, 'SecurityError');
         Promise.resolve().then(async () => {

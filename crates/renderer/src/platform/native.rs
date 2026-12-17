@@ -172,11 +172,11 @@ mod tests {
   #[cfg(target_os = "macos")]
   #[test]
   fn urls_wait_for_their_handler() {
-    open_urls(vec!["omapp://a".into()]);
+    open_urls(vec!["app://a".into()]);
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = seen.clone();
     on_open_urls(move |urls| log.borrow_mut().extend(urls));
-    open_urls(vec!["omapp://b".into()]);
-    assert_eq!(*seen.borrow(), ["omapp://a", "omapp://b"]);
+    open_urls(vec!["app://b".into()]);
+    assert_eq!(*seen.borrow(), ["app://a", "app://b"]);
   }
 }

@@ -65,10 +65,7 @@ pub(super) fn bundle(
     let ids = entries
       .into_iter()
       .map(|(path, inline)| {
-        let Some(name) = path
-          .to_str()
-          .and_then(|path| path.strip_prefix("omapp:///"))
-        else {
+        let Some(name) = path.to_str().and_then(|path| path.strip_prefix("app:///")) else {
           let id = builder.visit(path, inline)?;
           builder.drain()?;
           return Ok(id);

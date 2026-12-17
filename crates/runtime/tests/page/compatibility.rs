@@ -1008,7 +1008,7 @@ fn pages_share_one_shared_worker() {
   assert_eq!(wait(&three, 1), "page3 1 counter undefined true 1");
   three
         .eval(
-            "new SharedWorker('omapp:///missing.js').onerror=e=>replies.push(e.message);new SharedWorker('omapp:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
+            "new SharedWorker('app:///missing.js').onerror=e=>replies.push(e.message);new SharedWorker('app:///echo.js',{name:'echo'}).port.onmessage=e=>replies.push(e.data)",
             "test",
         )
         .unwrap();
@@ -2842,17 +2842,17 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
             child.off('message',echo);assert.deepStrictEqual(echoes,[...Array(200).keys()]);
             const log=script(child);send('bye');await once(child,child.postMessage?'exit':'close');return log;
         }};
-        const child=fork('omapp:///child.js',['a','b'],{{execPath:runtime,env}});
+        const child=fork('app:///child.js',['a','b'],{{execPath:runtime,env}});
         assert.ok(child.connected&&child.channel&&child.stdio[3]===null&&child.stdout===null);
         assert.strictEqual(code(()=>child.send('x',{{}})),'ERR_INVALID_HANDLE_TYPE');
         assert.deepStrictEqual(await talk(child),[1,2,'disconnect','exit 3','close']);
         assert.ok(!child.connected&&child.channel===null&&child.exitCode===3);
         assert.strictEqual((await new Promise(resolve=>assert.strictEqual(child.send('late',resolve),false))).code,'ERR_IPC_CHANNEL_CLOSED');
-        const parted=fork('omapp:///child.js',{{execPath:runtime,env,silent:true}});
+        const parted=fork('app:///child.js',{{execPath:runtime,env,silent:true}});
         await once(parted,'message');const echoed=once(parted,'message');
         assert.strictEqual(await new Promise(resolve=>parted.send('first',resolve)),null);assert.deepStrictEqual((await echoed)[0],{{echo:'first'}});const log=script(parted);parted.disconnect();assert.ok(!parted.connected);
         await once(parted,'close');assert.deepStrictEqual(log,['disconnect','exit 0','close']);
-        const noisy=fork('omapp:///child.js',{{execPath:runtime,env,silent:true}});await once(noisy,'message');
+        const noisy=fork('app:///child.js',{{execPath:runtime,env,silent:true}});await once(noisy,'message');
         const failures=[],note=error=>failures.push(error.message),replies=[];process.on('uncaughtException',note);
         noisy.on('message',message=>{{replies.push(message.echo);if(message.echo<3)throw Error('listener '+message.echo);}});
         let sent=0;for(let index=0;index<500;index++)noisy.send(index,error=>{{assert.strictEqual(error,null);sent++;}});
@@ -2862,19 +2862,19 @@ send({ready:process.argv.slice(2),type:process.type??null,fd:process.env.NODE_CH
         assert.strictEqual(code(()=>fork('x',{{serialization:'advanced'}})),'ERR_INVALID_ARG_VALUE');
         assert.strictEqual(code(()=>fork('x',{{stdio:'pipe'.split()}})),'ERR_CHILD_PROCESS_IPC_REQUIRED');
         assert.strictEqual(code(()=>spawn('x',{{stdio:['pipe','pipe','pipe','ipc','ipc']}})),'ERR_IPC_ONE_PIPE');
-        const utility=utilityProcess.fork('omapp:///child.js',['a','b'],{{execPath:runtime,env,stdio:'pipe'}});
+        const utility=utilityProcess.fork('app:///child.js',['a','b'],{{execPath:runtime,env,stdio:'pipe'}});
         assert.ok(utility.pid>0&&utility.stdout&&utility.stderr);await once(utility,'spawn');
         assert.strictEqual(code(()=>utility.postMessage('x',[{{}}])),'ERR_INVALID_ARG_VALUE');
         assert.deepStrictEqual(await talk(utility,m=>utility.postMessage(m)),[1,2,'exit 3']);
         assert.strictEqual(utility.pid,undefined);utility.postMessage('late');
-        const ported=utilityProcess.fork('omapp:///child.js',[],{{execPath:runtime,env}});await once(ported,'message');
+        const ported=utilityProcess.fork('app:///child.js',[],{{execPath:runtime,env}});await once(ported,'message');
         const {{port1,port2}}=new __omapp.MessageChannelMain();ported.postMessage('port',[port2]);
         assert.deepStrictEqual((await once(ported,'message'))[0],{{ported:'port'}});
         port1.start();port1.postMessage('hi');assert.strictEqual((await once(port1,'message'))[0].data,'child:hi');
         const portClosed=once(port1,'close');ported.postMessage('bye');await portClosed;
         if(node){{
             assert.deepStrictEqual(await talk(fork(file,['a','b'],{{execPath:'node',env}})),[1,2,'disconnect','exit 3','close']);
-            const parent=spawn('node',['-e',`const c=require('child_process').fork('omapp:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
+            const parent=spawn('node',['-e',`const c=require('child_process').fork('app:///child.js',['a','b'],{{execPath:${{JSON.stringify(runtime)}}}}),log=[];
                 c.on('message',m=>{{log.push(m.big?m.big.length:m);if(m.ready)c.send('big');else if(m.big)c.send('bye');}});
                 let left=2;const end=()=>--left||console.log(JSON.stringify(log));
                 for(const name of ['disconnect','exit','close'])c.on(name,code=>log.push(name+' '+code));c.on('close',end);c.on('disconnect',end);`],{{env}});

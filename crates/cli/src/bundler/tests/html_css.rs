@@ -47,15 +47,12 @@ fn html_and_css_images_become_bundled_assets() {
     dir.path().join("img/icon.svg").canonicalize().unwrap()
   );
   let page = &files["web/index.html"];
-  assert_eq!(page.matches(&format!("omapp:///{logo}")).count(), 3);
+  assert_eq!(page.matches(&format!("app:///{logo}")).count(), 3);
   for name in ["clip.mp4", "clip.webm", "tone.mp3", "cues.vtt"] {
     let media = asset_name(&root, &root.join("img").join(name)).unwrap();
-    assert!(
-      page.contains(&format!("src=\"omapp:///{media}\"")),
-      "{page}"
-    );
+    assert!(page.contains(&format!("src=\"app:///{media}\"")), "{page}");
   }
-  assert!(linked_css(page).contains(&format!("url(\"omapp:///{icon}\")")));
+  assert!(linked_css(page).contains(&format!("url(\"app:///{icon}\")")));
   assert!(
     page.contains("https://example.com/x.png") && page.contains("data:image/png;base64,AA==")
   );
@@ -103,8 +100,8 @@ fn page_script_asset_paths_become_bundled_assets() {
     serde_json::from_str(&files["assets.json"]).unwrap();
   assert!(assets.contains_key(&cover) && assets.contains_key(&font) && assets.len() == 2);
   let output = files.values().cloned().collect::<String>();
-  assert_eq!(output.matches(&format!("omapp:///{cover}")).count(), 1);
-  assert!(output.contains(&format!("omapp:///{font}")));
+  assert_eq!(output.matches(&format!("app:///{cover}")).count(), 1);
+  assert!(output.contains(&format!("app:///{font}")));
   // A `./` string is relative to the page when it runs, not to the module, so it stays.
   for kept in [
     "./assets/font.woff2",
@@ -144,9 +141,9 @@ fn page_script_srcset_strings_bundle_their_files() {
     .map(|name| asset_name(&root, &root.join(format!("img/{name}.png"))).unwrap());
   let output = files.values().cloned().collect::<String>();
   for wanted in [
-    format!("omapp:///{a} 1x, omapp:///{b} 2x"),
-    format!("omapp:///{a} 100w,omapp:///{b} 200w"),
-    format!(r#"\"omapp:///{pic}\""#),
+    format!("app:///{a} 1x, app:///{b} 2x"),
+    format!("app:///{a} 100w,app:///{b} 200w"),
+    format!(r#"\"app:///{pic}\""#),
     r#"\"/img/a.png,/img/b.png\""#.into(),
     r#"\"/img/a.png 1x, data:image/png;base64,AA 2x\""#.into(),
     r#"\"/img/a.png two\""#.into(),
@@ -203,14 +200,14 @@ fn page_script_stylesheets_become_bundled_sheets() {
   );
   let dark = &files["sheet-themes/dark.css"];
   assert!(
-    dark.contains(".base") && dark.contains(&format!("omapp:///{cover}")),
+    dark.contains(".base") && dark.contains(&format!("app:///{cover}")),
     "{dark}"
   );
   let output = files.values().cloned().collect::<String>();
   assert!(
-    output.contains(r#"? \"omapp:///themes/dark.css\" : "#)
-      && output.contains(r#"console.log(\"/themes/missing.css\", \"omapp:///themes/dark.css\", \"/themes/broken.css\")"#)
-      && output.contains(r#"$omappDefault = \"omapp:///themes/light.css\""#),
+    output.contains(r#"? \"app:///themes/dark.css\" : "#)
+      && output.contains(r#"console.log(\"/themes/missing.css\", \"app:///themes/dark.css\", \"/themes/broken.css\")"#)
+      && output.contains(r#"$omappDefault = \"app:///themes/light.css\""#),
     "{output}"
   );
 }
@@ -533,7 +530,7 @@ fn load_file_literals_bundle_plain_electron_pages() {
         && files.keys().filter(|name| name.ends_with(".html")).count() == 1
     );
     let app = omapp_runtime::jsc::script_source(&files, false);
-    assert!(app.matches("omapp:///index.html").count() == 2 && app.contains("missing.html"));
+    assert!(app.matches("app:///index.html").count() == 2 && app.contains("missing.html"));
     assert_eq!(
       omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
@@ -570,9 +567,9 @@ fn load_file_paths_from_dirname_bundle_the_page() {
       .collect();
     assert_eq!(pages.len(), 2, "{pages:?}");
     for page in pages {
-      assert!(app.contains(&format!("omapp:///{page}")), "{page}");
+      assert!(app.contains(&format!("app:///{page}")), "{page}");
     }
-    assert!(files.values().any(|page| page.contains("omapp:///script-")));
+    assert!(files.values().any(|page| page.contains("app:///script-")));
   }
 }
 
@@ -721,7 +718,7 @@ fn backslash_paths_are_root_relative_and_stay_in_the_app() {
   let files = compile(&entry, Realm::Main, None, Rc::default(), false, None).unwrap();
   let page = &files["index.html"];
   assert!(linked_css(page).contains("#123456"), "{page}");
-  assert!(page.contains("src=\"omapp:///assets/"), "{page}");
+  assert!(page.contains("src=\"app:///assets/"), "{page}");
   assert!(page.contains(r"\..\outside.png"), "{page}");
   for html in [
     r"<link rel='stylesheet' href='\..\outside.css'>",
@@ -794,9 +791,9 @@ fn page_scripts_share_one_module_graph_per_realm() {
     assert_eq!(
       sources,
       [
-        (Some("omapp:///script-1.js".into()), true),
+        (Some("app:///script-1.js".into()), true),
         (None, true),
-        (Some("omapp:///script-0.js".into()), true),
+        (Some("app:///script-0.js".into()), true),
         (Some("./first.ts".into()), true),
         (None, true)
       ]
@@ -987,7 +984,7 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
   assert_eq!(
     css,
     format!(
-      "/* url( */ .a{{background:URL(\"omapp:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"omapp:///{b}\")}} .d{{background:image-set(url(\"omapp:///{a}\") 1x, url(\"omapp:///{b}\") type('image/png') 2x);content:'../img/a.png'}} .e::before{{content:url(\"omapp:///{a}\") 'x'}} .f{{list-style:inside url(\"omapp:///{b}\")}}"
+      "/* url( */ .a{{background:URL(\"app:///{a}\")}} .b::after{{content:'url('}} .c{{background:url(\"app:///{b}\")}} .d{{background:image-set(url(\"app:///{a}\") 1x, url(\"app:///{b}\") type('image/png') 2x);content:'../img/a.png'}} .e::before{{content:url(\"app:///{a}\") 'x'}} .f{{list-style:inside url(\"app:///{b}\")}}"
     )
   );
   fs::write(root.join("web/index.html"), r#"<img srcset="../img/a.png 1x,../img/b.png, data:image/png;base64,AA== 3x"><picture><source srcset=" ../img/b.png 2x"></picture>"#).unwrap();
@@ -1001,8 +998,8 @@ fn css_urls_skip_comments_and_strings_and_asset_names_are_stable() {
   let page = &files["web/index.html"];
   assert!(
     page.contains(&format!(
-      "srcset=\"omapp:///{a} 1x,omapp:///{b}, data:image/png;base64,AA== 3x\""
-    )) && page.contains(&format!("srcset=\" omapp:///{b} 2x\"")),
+      "srcset=\"app:///{a} 1x,app:///{b}, data:image/png;base64,AA== 3x\""
+    )) && page.contains(&format!("srcset=\" app:///{b} 2x\"")),
     "{page}"
   );
 }
@@ -1042,7 +1039,7 @@ fn rust_main_bundles_pages_from_the_package_root() -> Result<()> {
       None,
     )?;
     assert!(!files.contains_key("app.js"));
-    assert!(files["ui/main.html"].contains("omapp:///script-"));
+    assert!(files["ui/main.html"].contains("app:///script-"));
     assert!(files["package.json"].contains("my-app"));
     assert!(
       tracked
@@ -1233,10 +1230,7 @@ fn commonjs_app_code_runs_in_main_preload_and_page() {
     let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
     assert!(files.contains_key("index.html"));
     let app = omapp_runtime::jsc::script_source(&files, false);
-    assert!(
-      app.contains("omapp:///index.html"),
-      "production={production}"
-    );
+    assert!(app.contains("app:///index.html"), "production={production}");
     assert_eq!(
       omapp_runtime::desktop::Desktop::new(&files)
         .unwrap()
@@ -1321,7 +1315,7 @@ fn css_modules_scope_classes_and_export_them() {
 fn inline_event_attributes_run_with_the_scope_of_the_spec() {
   for production in [false, true] {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("index.html"), "<html><head><title>T</title></head><body onload=\"window.loaded = this === window\"><form><input name=q><button id=b onclick=\"window.out = [elements.length, id, URL.startsWith('omapp:'), event.type].join(); return false\">x</button></form><svg><rect id=r onclick='window.svg = id'></rect></svg></body></html>").unwrap();
+    fs::write(dir.path().join("index.html"), "<html><head><title>T</title></head><body onload=\"window.loaded = this === window\"><form><input name=q><button id=b onclick=\"window.out = [elements.length, id, URL.startsWith('app:'), event.type].join(); return false\">x</button></form><svg><rect id=r onclick='window.svg = id'></rect></svg></body></html>").unwrap();
     let entry = dir.path().join("main.js");
     fs::write(&entry, r#"
       import {app, BrowserWindow} from 'electron';

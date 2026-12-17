@@ -52,7 +52,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
         const error = await MCP('navigate', { window: 999 }, true);
         if (error !== 'Uncaught No window 999') fail('navigate error: ' + error);
         await check('reloaded', 'evaluate', { window: win.id, expression: 'document.body.dataset.old ?? "fresh"' }, text => text === 'fresh');
-        await check('navigate', 'navigate', { window: win.id, url: 'omapp:///other.html' }, text => text.endsWith('other.html'));
+        await check('navigate', 'navigate', { window: win.id, url: 'app:///other.html' }, text => text.endsWith('other.html'));
         await check('navigated', 'evaluate', { window: win.id, expression: 'document.title' }, text => text === 'other');
         "#,
     &[
@@ -657,7 +657,7 @@ fn native_overlays_stack_in_one_order() {
         const web = new WebContentsView();
         win.contentView.addChildView(web);
         web.setBounds({ x: 200, y: 150, width: 100, height: 100 });
-        await win.loadFile('omapp:///glass.html');
+        await win.loadFile('app:///glass.html');
         await win.webContents.capturePage().catch(() => {});
         const window = list(get(named('NSApplication'), 'sharedApplication', 'windows')).find(target => kind(target) === 'OmappWindow');
         const view = list(get(window, 'contentView', 'subviews')).find(target => kind(target) === 'OmappView');

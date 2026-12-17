@@ -358,7 +358,7 @@ fn svg_and_bundled_images_load_through_the_host() {
       ..Default::default()
     },
   );
-  host.store.borrow_mut().state(1).base = Some(url::Url::parse("omapp:///page-0.html").unwrap());
+  host.store.borrow_mut().state(1).base = Some(url::Url::parse("app:///page-0.html").unwrap());
   let load = |host: &mut Host, source: &str| {
     host.call(Role::Renderer(1), "dom.imageURL", json!([1, source]))
   };
@@ -393,7 +393,7 @@ fn svg_and_bundled_images_load_through_the_host() {
         .images
         .contains_key(&1)
   );
-  assert!(load(&mut host, "omapp:///assets/missing.png").is_err());
+  assert!(load(&mut host, "app:///assets/missing.png").is_err());
   assert!(load(&mut host, png.to_str().unwrap()).is_err());
   assert!(load(&mut host, url::Url::from_file_path(&png).unwrap().as_str()).is_err());
   host.store.borrow_mut().page_state_mut(1).unwrap().base =

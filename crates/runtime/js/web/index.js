@@ -1023,7 +1023,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       request = new Request(input, init); request.signal.throwIfAborted();
       // The href is ASCII, with its scheme in lowercase.
       const href = request.url, protocol = href.slice(0, href.indexOf(':') + 1), hash = href.indexOf('#'), url = hash < 0 ? href : href.slice(0, hash);
-      if (protocol === 'omapp:') {
+      if (protocol === 'app:') {
         if (!['GET', 'HEAD'].includes(request.method)) throw new TypeError('Bundled assets require GET');
         const type = { wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', glb: 'model/gltf-binary' }[url.split('.').pop()] ?? 'application/octet-stream';
         const data = call('web.asset', url), finish = bytes => {

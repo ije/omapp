@@ -52,7 +52,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             const draw = async (count = 1) => {{
                 while (count-- > 0) await win.webContents.capturePage({{ x: 0, y: 0, width: 1, height: 1 }});
             }};
-            const load = async name => {{ await win.loadFile('omapp:///' + name); await draw(); }};
+            const load = async name => {{ await win.loadFile('app:///' + name); await draw(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
             const appears = async (look, done, what) => {{
                 for (const end = Date.now() + 8000 * {slow}; ; await draw()) {{

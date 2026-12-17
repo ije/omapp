@@ -143,7 +143,7 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
   assert!(
     std::str::from_utf8(&main)
       .unwrap()
-      .contains("omapp:///index.html")
+      .contains("app:///index.html")
   );
   let doc = &omapp_runtime::bundle::unpack_page(&bundle.pages["index.html"]).unwrap();
   let p = doc.nodes.iter().position(|node| node.tag == "p").unwrap();
@@ -151,7 +151,7 @@ fn bundles_electron_pages_and_rejects_unsupported_exports() {
     omapp_runtime::style::styles(doc, 800., 600.)[p]["color"],
     "#123456"
   );
-  assert!(doc.serialize(0).contains("omapp:///script-"));
+  assert!(doc.serialize(0).contains("app:///script-"));
   fs::write(&entry, "import {app, netLog} from 'electron'; app.quit();").unwrap();
   let result = build();
   assert!(!result.status.success());

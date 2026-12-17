@@ -359,7 +359,7 @@ impl Builder {
           code
         }
         _ if let Some(name) = self.shared.asset_name(&path) => {
-          format!("export default {};", json!(format!("omapp:///{name}")))
+          format!("export default {};", json!(format!("app:///{name}")))
         }
         _ => {
           fs::read_to_string(&path).with_context(|| format!("Cannot read {}", path.display()))?
@@ -1349,7 +1349,7 @@ impl<'a> Linker<'a, '_> {
   fn page(&mut self, target: PathBuf) -> Result<&'a str> {
     self.cacheable = false;
     let name = self.builder.shared.page(target)?;
-    Ok(self.allocator.alloc_str(&format!("omapp:///{name}")))
+    Ok(self.allocator.alloc_str(&format!("app:///{name}")))
   }
 
   // The object of `import.meta.glob()`, as Vite makes it: keys relative to the base, and functions that import
@@ -1868,7 +1868,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           let index_of = self.builder.shared.classic(&path)?;
           let value = self
             .allocator
-            .alloc_str(&format!("omapp:///script-{index_of}.js"));
+            .alloc_str(&format!("app:///script-{index_of}.js"));
           let span = call.arguments[index].span();
           call.arguments[index] =
             Expression::new_string_literal(span, value, None, &self.ast).into();
@@ -1938,7 +1938,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         let index = self.builder.script_chunk(path)?;
         let value = self
           .allocator
-          .alloc_str(&format!("omapp:///script-{index}.js"));
+          .alloc_str(&format!("app:///script-{index}.js"));
         arguments[0] = Expression::new_string_literal(source.span(), value, None, &self.ast).into();
       }
       fn named<'e, 'a>(
@@ -1985,7 +1985,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             let index = self.builder.shared.chunk(path, Realm::Preload)?;
             let value = self
               .allocator
-              .alloc_str(&format!("omapp:///script-{index}.js"));
+              .alloc_str(&format!("app:///script-{index}.js"));
             *preload = Expression::new_string_literal(preload.span(), value, None, &self.ast);
           }
           Some((Err(error), path)) if app => {
@@ -1993,7 +1993,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           }
           None
             if app
-              && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("omapp:///")) =>
+              && !matches!(preload, Expression::StringLiteral(literal) if literal.value.starts_with("app:///")) =>
           {
             eprintln!(
               "omapp: warning: the build can't read the webPreferences.preload path in {}, so it does not run",
@@ -2096,7 +2096,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
             self.path.to_string_lossy().trim_end_matches('#').to_owned()
           } else if self.builder.shared.production {
             let relative = self.builder.shared.app_name(self.path)?;
-            let mut url = String::from("omapp:///");
+            let mut url = String::from("app:///");
             for &byte in relative.as_os_str().as_encoded_bytes() {
               match byte {
                 b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -2219,7 +2219,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
           let index = self.builder.script_chunk(target)?;
           let value = self
             .allocator
-            .alloc_str(&format!("omapp:///script-{index}.js"));
+            .alloc_str(&format!("app:///script-{index}.js"));
           *expression = Expression::new_string_literal(span, value, None, &self.ast);
           return Ok(());
         }

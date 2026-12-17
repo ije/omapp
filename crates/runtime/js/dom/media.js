@@ -175,7 +175,7 @@ const resource = async (source, kind) => {
       ? Uint8Array.fromBase64(payload)
       : new TextEncoder().encode(decodeURIComponent(payload));
   }
-  if (/^(omapp|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
+  if (/^(app|file):$/.test(new URL(source, globalThis.location?.href).protocol)) return source;
   const response = await fetch(source);
   if (!response.ok) throw new Error(`${kind} request failed: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
@@ -1112,7 +1112,7 @@ class HTMLTrackElement extends HTMLElement {
       track = this.track,
       media = this.parentNode;
     for (const cue of [...track._cues]) track._remove(cue);
-    (/^(omapp|file):/.test(source)
+    (/^(app|file):/.test(source)
       ? Promise.resolve().then(() => call('media.track', media?._id ?? this._id, source))
       : fetch(source).then(response => {
           if (!response.ok) throw new Error(`Track request failed: ${response.status}`);

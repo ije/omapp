@@ -1305,13 +1305,13 @@ fn script_links_load_bundled_sheets_and_drop_them_when_removed() {
     ),
     ..Default::default()
   };
-  page.state.base = Some(url::Url::parse("omapp:///index.html").unwrap());
+  page.state.base = Some(url::Url::parse("app:///index.html").unwrap());
   host.borrow().store.borrow_mut().pages.insert(1, page);
   let engine = JsContext::new(JavaScriptCore::load().unwrap(), host, Role::Renderer(1)).unwrap();
   engine
     .call(
       "__omappSetLocation",
-      &[&serde_json::json!("omapp:///index.html").to_string()],
+      &[&serde_json::json!("app:///index.html").to_string()],
     )
     .unwrap();
   // As a window does when it loads the page, before its scripts run.

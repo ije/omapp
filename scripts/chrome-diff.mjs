@@ -65,7 +65,7 @@ while (index < pages.length) {
       for (const [i, name] of ${JSON.stringify(rest)}.entries()) {
         console.log('START ' + name);
         const page = (async () => {
-          await win.loadFile('omapp:///' + name);
+          await win.loadFile('app:///' + name);
           await capture();
           await capture();
           const dump = await win.webContents.executeJavaScript(${JSON.stringify(dump({ animationTime }))});

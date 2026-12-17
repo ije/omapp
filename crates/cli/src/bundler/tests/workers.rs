@@ -14,7 +14,7 @@ fn import_meta_resolve_makes_a_script_chunk() {
     None,
   )
   .unwrap();
-  assert!(files["app.js"].contains("omapp:///script-0.js"));
+  assert!(files["app.js"].contains("app:///script-0.js"));
   assert!(files.contains_key("script-0.js"));
 }
 
@@ -109,7 +109,7 @@ fn import_meta_url_in_modules_and_templates() {
       engine.load_bundle(&files, "app.js").unwrap();
       let result: Value = serde_json::from_str(&engine.eval("result", "test").unwrap()).unwrap();
       let base = if production {
-        "omapp:///".into()
+        "app:///".into()
       } else {
         url::Url::from_directory_path(&root).unwrap().to_string()
       };
@@ -158,7 +158,7 @@ fn import_meta_url_preserves_non_utf8_paths() {
     assert_eq!(
       engine.eval("result", "test").unwrap(),
       if production {
-        "omapp:///module-%FF.js".into()
+        "app:///module-%FF.js".into()
       } else {
         format!(
           "{}module-%FF.js",
@@ -178,7 +178,7 @@ fn import_meta_url_in_inline_html_scripts() {
   fs::write(&entry, "import {app, BrowserWindow} from 'omapp'; app.whenReady().then(() => new BrowserWindow().loadFile(import.meta.resolve('./index.html')));").unwrap();
   for production in [false, true] {
     let url = if production {
-      "\"omapp:///index.html\"".into()
+      "\"app:///index.html\"".into()
     } else {
       serde_json::to_string(url::Url::from_file_path(&page).unwrap().as_str()).unwrap()
     };
@@ -285,7 +285,7 @@ fn worker_cycles_and_repeated_workers_share_script_files() {
         "{source}"
       );
       assert_eq!(
-        files["app.js"].matches("omapp:///script-0.js").count(),
+        files["app.js"].matches("app:///script-0.js").count(),
         source.matches("Worker").count()
       );
       assert!(!files["app.js"].contains("LEAF_WORKER_MARKER"));
@@ -348,7 +348,7 @@ fn main_workers_share_pages_and_skip_package_metadata() {
       files
         .iter()
         .any(|(name, source)| name.starts_with("script-")
-          && source.contains(&format!("omapp:///{other}"))),
+          && source.contains(&format!("app:///{other}"))),
       "production={production}"
     );
     let (preload, _) = pages
@@ -359,12 +359,12 @@ fn main_workers_share_pages_and_skip_package_metadata() {
       files
         .iter()
         .any(|(name, source)| name.starts_with("script-")
-          && source.contains(&format!("omapp:///{preload}"))),
+          && source.contains(&format!("app:///{preload}"))),
       "production={production}"
     );
     for (_, source) in &files {
-      for (at, _) in source.match_indices("omapp:///page~") {
-        let name = &source[at + 8..];
+      for (at, _) in source.match_indices("app:///page~") {
+        let name = &source[at + "app:///".len()..];
         let name = &name[..name.find(".html").unwrap() + 5];
         assert!(files.contains_key(name), "{name} production={production}");
       }
@@ -468,7 +468,7 @@ if (threads.isMainThread) {
   }
   fs::write(&entry, "import {fork as start} from 'node:child_process'; import {utilityProcess} from 'electron'; import path from 'node:path'; start(path.join(__dirname, 'lib', 'worker.ts')); utilityProcess.fork(import.meta.dirname + '/lib/worker.ts', []); saga.fork(() => 1);").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
-  assert_eq!(files["app.js"].matches("omapp:///script-0.js").count(), 2);
+  assert_eq!(files["app.js"].matches("app:///script-0.js").count(), 2);
   assert!(files.contains_key("script-0.js") && !files.contains_key("script-1.js"));
   fs::write(&entry, "import {fork} from 'node:child_process'; import path from 'node:path'; fork(path.join(__dirname, 'lib', 'worker.ts'), [], {execPath: 'node'});").unwrap();
   let files = compile(&entry, Realm::Main, None, Rc::default(), true, None).unwrap();
@@ -648,7 +648,7 @@ fn shared_workers_bundle_their_scripts() {
       .filter(|(name, _)| !name.starts_with("script-"))
       .map(|(_, source)| source.as_str())
       .collect();
-    assert_eq!(code.matches("omapp:///script-").count(), 2, "{code}");
+    assert_eq!(code.matches("app:///script-").count(), 2, "{code}");
   }
 }
 
