@@ -1306,11 +1306,13 @@ fn scrollend_fires_when_each_kind_of_scroll_ends() {
         const fling = (await take()).split(',');
         if (fling.at(-1) !== 'end' + fling.at(-2).slice(1) || fling.filter(event => event.startsWith('end')).length !== 1) fail('a gesture ends after its momentum: ' + fling);
         await input({{ action: 'scroll', ...at, delta_y: 20, phase: 'began' }});
+        const released = await run('performance.now()');
         await input({{ action: 'scroll', ...at, delta_y: 0, phase: 'ended' }}, 0);
-        const held = await take();
         await untilEnd();
-        const ended = await take();
-        if (held.includes('end') || !/^end\d+$/.test(ended)) fail('a gesture without momentum ends after a wait for it: ' + held + ' then ' + ended);
+        const ended = (await take()).split(',');
+        if (ended.slice(-2).join() !== 's420,end420' || ended.filter(event => event.startsWith('end')).length !== 1) fail('a gesture without momentum ends with its last step: ' + ended);
+        const waited = await run('endAt') - released;
+        if (waited < 100) fail('gesture ended early after ' + waited + ' ms');
         await run('s.scrollTop = 0');
         await frames(50);
         await take();

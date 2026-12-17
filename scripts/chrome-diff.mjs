@@ -47,7 +47,8 @@ const pages = files.filter(name => name.endsWith('.html'))
 if (!pages.length) throw new Error(`No HTML pages in ${dir}`)
 
 // The rects come after fonts, images and two frames. A hidden omapp window draws frames only for capturePage(), so
-// omapp waits with that, not with frames.
+// omapp waits with that, not with frames. Sample running animations at two 60 Hz frames on both sides.
+const animationTime = 2 * 1000 / 60
 // omapp: one runtime for all pages, as in the render harness. A crash goes on with the next page.
 const omapp = {}
 let index = 0
@@ -67,7 +68,7 @@ while (index < pages.length) {
           await win.loadFile('omapp:///' + name);
           await capture();
           await capture();
-          const dump = await win.webContents.executeJavaScript(${JSON.stringify(dump(false))});
+          const dump = await win.webContents.executeJavaScript(${JSON.stringify(dump({ animationTime }))});
           const shot = await capture();
           if (!shot) return JSON.stringify({ ...JSON.parse(dump), captureError: 'Cannot capture native Liquid Glass' });
           fs.writeFileSync(${JSON.stringify(out)} + '/' + name.replaceAll('/', '__') + '.omapp.png', shot.toPNG());
@@ -114,7 +115,7 @@ for (const name of pages) {
   const file = quirks ? join(dir, name.replace(/[^/]+$/, base => `.std-${base}`)) : join(dir, name)
   if (quirks) writeFileSync(file, `<!doctype html>${source}`, 'latin1')
   await load(`file://${file}`)
-  const result = await page('Runtime.evaluate', { expression: dump(true), awaitPromise: true, returnByValue: true }).catch(error => ({ result: { value: JSON.stringify({ error: String(error) }) } }))
+  const result = await page('Runtime.evaluate', { expression: dump({ frames: true, animationTime }), awaitPromise: true, returnByValue: true }).catch(error => ({ result: { value: JSON.stringify({ error: String(error) }) } }))
   if (quirks) rmSync(file)
   const shot = await page('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(out, `${name.replaceAll('/', '__')}.chrome.png`), Buffer.from(shot.data, 'base64'))

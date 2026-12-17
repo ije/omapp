@@ -21,10 +21,20 @@ export const findChrome = () => {
 // after fonts, images and, with `frames`, two frames. Elements are keyed by id, or by a path from the nearest ancestor with
 // an id. `checked` is the keys of the `.w [id]` elements that the render tests check, and `clip` the rect of the
 // element of `selector`.
-export const dump = (frames, selector) => `(async () => {
+export const dump = ({ frames, selector, animationTime }) => `(async () => {
   await document.fonts.ready;
   await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
   ${frames ? 'await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));' : ''}
+  ${animationTime == null ? '' : `
+  const trees = [document];
+  for (const tree of trees) {
+    for (const el of tree.querySelectorAll('*')) if (el.shadowRoot) trees.push(el.shadowRoot);
+    for (const animation of tree.getAnimations()) {
+      if (animation.timeline !== document.timeline || animation.playState !== 'running') continue;
+      animation.pause();
+      animation.currentTime = ${animationTime};
+    }
+  }`}
   const rects = {}, checked = [], selector = ${JSON.stringify(selector ?? null)};
   const key = el => {
     if (el.id) return '#' + el.id;
@@ -70,8 +80,9 @@ const within = (promise, timeout, what) => {
 // the pixels, and keeps the layout of scale 1.
 export const openChrome = async (chrome, timeout = 60000, scale = 1) => {
   const profile = mkdtempSync(join(tmpdir(), 'chrome-diff-profile-'))
-  // Match omapp's overlay scrollbars even when the system reserves space for scrollbars.
-  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', '--enable-features=OverlayScrollbar', `--force-device-scale-factor=${scale}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  // macOS uses its own scrollbar preference. The shell counts its value as the one allowed startup page.
+  const scrollbars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'WhenScrolling'] : ['--enable-features=OverlayScrollbar', 'about:blank']
+  const browser = spawn(chrome, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--allow-file-access-from-files', '--force-color-profile=srgb', `--force-device-scale-factor=${scale}`, ...scrollbars], { stdio: ['ignore', 'ignore', 'pipe'] })
   const fail = () => { browser.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }) }
   const endpoint = await within(new Promise((resolve, reject) => {
     let log = ''
@@ -193,7 +204,7 @@ export const compare = async ({ server, window, selector, tolerance = 1, chrome,
     return result.content[0]
   }
   const evaluate = async expression => (await tool('evaluate', { window, expression })).text
-  const ours = JSON.parse(await evaluate(dump(false, selector)))
+  const ours = JSON.parse(await evaluate(dump({ selector })))
   if (ours.error) throw new Error(ours.error)
   const html = await evaluate(snapshot)
   const mine = Buffer.from((await tool('screenshot', { window, selector, device_pixels: true })).data, 'base64')
@@ -203,7 +214,7 @@ export const compare = async ({ server, window, selector, tolerance = 1, chrome,
   try {
     await setup(page, ours.viewport)
     await load(`file://${file}`)
-    const theirs = JSON.parse((await page('Runtime.evaluate', { expression: dump(true, selector), awaitPromise: true, returnByValue: true })).result.value)
+    const theirs = JSON.parse((await page('Runtime.evaluate', { expression: dump({ frames: true, selector }), awaitPromise: true, returnByValue: true })).result.value)
     if (theirs.error) throw new Error(`Chrome: ${theirs.error}`)
     const [x, y, width, height] = theirs.clip ?? [0, 0, 0, 0]
     const clip = selector ? { clip: { x, y, width: Math.max(width, 1), height: Math.max(height, 1), scale: 1 } } : {}

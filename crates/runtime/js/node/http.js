@@ -235,7 +235,12 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       res.once('finish',()=>{
         if(!req._consuming&&!req._dumped){req._dumped=true;req.removeAllListeners('data');req.resume();}
         res.detachSocket(socket);this._res=this._queue.shift()??null;
-        if(res._last||!server.listening&&!this._res)return socket.end(()=>socket.destroy());
+        if(res._last||!server.listening&&!this._res){
+          // More data can arrive before the socket finishes closing.
+          socket.removeListener('data',this._listeners.data);
+          socket.removeListener('end',this._listeners.end);
+          return socket.end(()=>socket.destroy());
+        }
         if(this._res)return this._res.assignSocket(socket);
         // An idle connection does not keep the process alive, like the free sockets of an Agent.
         socket.unref?.();if(server.keepAliveTimeout&&socket.setTimeout){socket.setTimeout(server.keepAliveTimeout+server.keepAliveTimeoutBuffer);this._kept=true;}

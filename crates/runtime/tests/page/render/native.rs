@@ -7,6 +7,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
     r#"
         await load('page.html');
         const check = async (step, name, body, test) => { const text = await MCP(name, body); if (!test(text)) fail(step + ': ' + text); return text; };
+        await run("setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { id: 'late' })), 100)");
         await check('wait for a later element', 'wait', { window: win.id, selector: '#late' }, text => text === 'Done');
         const text = await MCP('wait', { window: win.id, selector: '#never', timeout: 200 }, true);
         if (!text.includes('still false')) fail('wait timeout: ' + text);
@@ -57,7 +58,7 @@ fn devtools_tools_wait_navigate_list_rules_and_keep_console_cursors() {
     &[
       (
         "page.html",
-        "<style>@media (prefers-reduced-motion: reduce){body{color:blue}} #box{color:red} @media (min-width: 1px){.a{color:blue}} @media (max-width: 1px){.a{color:green}} .a{& span{color:gray}} @supports (display: grid){#box{order:3}} @supports (display: nonsense){#box{order:4}} @container (min-width: 99999px){#box{order:5}} #box{order:6}</style><body><div id='box' class='a' style='margin:1px'></div><div id='host'></div><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>b{color:red}</style><b id=\"inner\">in</b>'</script><script>setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { id: 'late' })), 100)</script></body>",
+        "<style>@media (prefers-reduced-motion: reduce){body{color:blue}} #box{color:red} @media (min-width: 1px){.a{color:blue}} @media (max-width: 1px){.a{color:green}} .a{& span{color:gray}} @supports (display: grid){#box{order:3}} @supports (display: nonsense){#box{order:4}} @container (min-width: 99999px){#box{order:5}} #box{order:6}</style><body><div id='box' class='a' style='margin:1px'></div><div id='host'></div><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>b{color:red}</style><b id=\"inner\">in</b>'</script></body>",
       ),
       (
         "other.html",
@@ -288,8 +289,8 @@ fn devtools_compare_finds_no_differences_from_chrome_on_a_simple_page() {
         await load('page.html');
         const same = await MCP('compare', { window: win.id, selector: '#a', chrome: CHROME, timeout: 20000 });
         if (!same.includes(': 0 of 2 boxes differ') || !same.includes(' 0% of the pixels')) fail('compare: ' + same);
-        // Chrome gets the page as it shows now, after a script changed it.
-        await run("document.querySelector('#a b').style.width = '50px'; 1");
+        // The page now scrolls. The scrollbar must not take any of the body's width.
+        await run("document.querySelector('#a b').style.width = '50px'; document.body.style.height = '200vh'; 1");
         const other = await MCP('compare', { window: win.id, chrome: CHROME, timeout: 20000 });
         if (!other.includes(': 0 of 3 boxes differ')) fail('compare after a change: ' + other);
         "#

@@ -703,6 +703,28 @@ fn server_responses_have_the_node_response_api() {
 }
 
 #[test]
+fn a_closing_connection_ignores_the_next_request() {
+  run(
+    r#"
+      const {assert,http,stream}=__omapp,seen=[];
+      const request=Buffer.from('GET / HTTP/1.1\r\n\r\n');
+      const socket=new stream.Duplex({
+        read(){},
+        write(chunk,encoding,done){seen.push(chunk.toString().split('\r\n')[0]);done();},
+        final(done){setImmediate(()=>{socket.push(request);setImmediate(done);});}
+      });
+      const server=http.createServer(()=>assert.fail('Missing Host'));
+      server.on('clientError',error=>seen.push(error.code));
+      server.emit('connection',socket);
+      const closed=new Promise(resolve=>socket.once('close',resolve));
+      socket.push(request);
+      await closed;
+      assert.deepStrictEqual(seen,['HTTP/1.1 400 Bad Request']);
+    "#,
+  );
+}
+
+#[test]
 fn response_finish_waits_for_the_last_socket_write() {
   run(
     r#"
