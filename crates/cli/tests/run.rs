@@ -96,10 +96,10 @@ fn init_copies_a_template_from_the_examples() {
   for (template, files) in [
     ("vanilla", &["main.ts", "page.ts", "index.html"][..]),
     ("react", &["main.ts", "page.tsx", "index.html"]),
-    ("preact", &["main.ts", "page.tsx", "tsconfig.json"]),
+    ("preact", &["main.ts", "page.tsx", "index.html"]),
     ("vue", &["page.ts", "App.vue", "vue-loader.ts"]),
     ("svelte", &["page.ts", "App.svelte", "svelte-loader.ts"]),
-    ("solid", &["page.tsx", "solid-loader.ts", "tsconfig.json"]),
+    ("solid", &["page.tsx", "solid-loader.ts", "index.html"]),
     ("rust", &["src/main.rs", "preload.ts", "page.ts"]),
   ] {
     let app = directory.path().join(format!("@acme-{template}"));
@@ -116,7 +116,7 @@ fn init_copies_a_template_from_the_examples() {
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
       .join("../../examples")
       .join(template);
-    for file in files {
+    for file in files.iter().copied().chain(["tsconfig.json"]) {
       assert_eq!(
         std::fs::read(app.join(file)).unwrap(),
         std::fs::read(example.join(file)).unwrap(),
@@ -145,11 +145,10 @@ fn init_copies_a_template_from_the_examples() {
       serde_json::from_slice(&std::fs::read(app.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["name"], format!("@acme-{template}"));
     assert!(package.get("productName").is_none());
+    let dev = &package["devDependencies"];
+    assert_eq!(dev["omapp"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(dev["typescript"], "^7");
     if template != "rust" {
-      assert_eq!(
-        package["devDependencies"]["omapp"],
-        env!("CARGO_PKG_VERSION")
-      );
       assert_eq!(package["scripts"]["dev"], "omapp dev");
     }
     if template == "preact" {

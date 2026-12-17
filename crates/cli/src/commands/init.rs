@@ -95,7 +95,6 @@ pub fn run(directory: &Path, template: Option<&str>) -> Result<i32> {
     .context("Missing app folder name")?
     .to_string_lossy()
     .into_owned();
-  let npm = template != "rust";
   for (path, bytes) in *files {
     let path = directory.join(path);
     fs::create_dir_all(path.parent().unwrap())?;
@@ -103,15 +102,13 @@ pub fn run(directory: &Path, template: Option<&str>) -> Result<i32> {
       let mut package: serde_json::Value = serde_json::from_slice(bytes)?;
       package["name"] = name.as_str().into();
       package.as_object_mut().unwrap().shift_remove("productName");
-      if npm {
-        let dev = &mut package["devDependencies"];
-        dev["omapp"] = env!("CARGO_PKG_VERSION").into();
-        dev["typescript"] = "^6".into();
-        dev["@types/node"] = "^24".into();
-        if template == "react" {
-          dev["@types/react"] = "^19".into();
-          dev["@types/react-dom"] = "^19".into();
-        }
+      let dev = &mut package["devDependencies"];
+      dev["omapp"] = env!("CARGO_PKG_VERSION").into();
+      dev["typescript"] = "^7".into();
+      dev["@types/node"] = "^24".into();
+      if template == "react" {
+        dev["@types/react"] = "^19".into();
+        dev["@types/react-dom"] = "^19".into();
       }
       fs::write(&path, serde_json::to_string_pretty(&package)? + "\n")?;
     } else {
@@ -125,10 +122,10 @@ pub fn run(directory: &Path, template: Option<&str>) -> Result<i32> {
   if directory != Path::new(".") {
     println!("  cd {}", directory.display());
   }
-  if npm {
-    println!("  npm install\n  npm run dev");
-  } else {
+  if template == "rust" {
     println!("  omapp dev");
+  } else {
+    println!("  npm install\n  npm run dev");
   }
   Ok(0)
 }
