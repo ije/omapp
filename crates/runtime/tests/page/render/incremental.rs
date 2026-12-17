@@ -2,6 +2,51 @@ use super::*;
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn navigation_focus_and_scroll_like_chrome() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        await run(`
+          document.querySelector('input').focus();
+          navigation.onnavigate = e => {
+            if (e.info === 'manual') return e.intercept({ scroll: 'manual', focusReset: 'manual' });
+            if (e.info === 'scroll') return e.intercept({ scroll: 'manual', handler() {
+              e.scroll(); try { e.scroll(); } catch (error) { globalThis.second = error.name; }
+            }});
+            e.intercept({ handler() { if (e.info === 'focus') document.querySelector('button').focus(); } });
+          };
+          void navigation.navigate('#end', { info: 'manual' });
+        `);
+        await draw();
+        const check = async (test, name) => {
+          if (!await run(test)) fail(name + ' ' + await run("[document.activeElement.localName, scrollY, globalThis.second].join()"));
+        };
+        await check("document.activeElement.localName === 'input' && scrollY === 0", 'manual');
+        await run("void navigation.navigate('#end', { info: 'scroll' })");
+        await draw();
+        await check("document.activeElement === document.body && scrollY > 0 && second === 'InvalidStateError'", 'explicit scroll and focus reset');
+        await run("void navigation.navigate('/other', { info: 'focus' })");
+        await draw();
+        await check("document.activeElement.localName === 'button' && scrollY === 0", 'handler focus');
+        await run('void navigation.back()');
+        await appears(() => run('scrollY'), y => y > 0, 'restored scroll position');
+        await run('scrollTo(0, 130)');
+        await draw();
+        const loaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+        win.reload();
+        await loaded;
+        await draw();
+        await check("location.hash === '#end' && scrollY === 130", 'reload restores scroll over fragment');
+        "#,
+    &[(
+      "page.html",
+      "<body><input><button>go</button><div style='height:2400px'></div><div id=end>end</div>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn observers_rects_hits_and_reloads_like_chrome() {
   run_hidden(
     r#"

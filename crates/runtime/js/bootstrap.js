@@ -239,7 +239,7 @@
   delete globalThis.__omappWorkers;
   const indexedDBPoll = globalThis.__omappIndexedDB(call, task, pollWeb.eventState, pollWeb.parents);
   delete globalThis.__omappIndexedDB;
-  const storagePoll = globalThis.__omappBrowserEnvironment(call, each);
+  const storagePoll = globalThis.__omappBrowserEnvironment(call, each, pollWeb.eventState, !nodeRole && workers.api.isMainThread);
   delete globalThis.__omappBrowserEnvironment;
   // A terminal session is a terminal with its program. A preload script creates it, and a `<terminal>` element of
   // the page shows it. The page and the preload script each have their own object for a session, and the
@@ -773,12 +773,13 @@
   const loadError = (code, description, url) => Object.assign(new Error(`${description} (${code}) loading '${url}'`), { code: description, errno: code, url });
   const pending = (win, op, ...args) => new Promise((resolve, reject) => { const id = ++nextCapture; captures.set(id, { resolve, reject, win, op }); call('window', op, win, id, ...args); });
   class WebContents extends browsers.Contents {
-    // `history` has the entries of all documents, and `start` to `end` are the entries of the current one.
+    // The renderer owns the entries from start to end in the window's history.
     constructor(win) { super(); Object.defineProperty(this, 'id', { value: browsers.reserve(), enumerable: true }); pages.set(this, { win, url: '', title: '', load: null, html: null, zoom: [1, 0], history: [], index: -1, start: 0, end: 0, traverse: null }); }
     #page() { const page = pages.get(this); if (!windows.has(page.win)) throw destroyed(); return page; }
-    _load(op, target, url) {
+    _load(op, target, url, reload = false) {
       const page = this.#page(), request = ++nextLoad;
-      call('window', op, page.win, target, request);
+      if (reload) call('window', op, page.win, target, request, null, true);
+      else call('window', op, page.win, target, request);
       page.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
       if (op === 'load') page.html = target;
       const promise = new Promise((resolve, reject) => { page.load = { request, url, resolve, reject }; });
@@ -814,11 +815,15 @@
       if (name === 'start') return;
       if (name === 'committed') {
         page.url = data.url;
-        // A load of the same URL, like a reload, replaces its entry.
+        const nav = data.navigation;
+        page.resource = nav?.page ?? data.url;
         if (page.traverse !== null) page.index = page.traverse;
-        else if (page.history[page.index]?.url !== data.url) page.history.splice(++page.index, Infinity, null);
+        else if (nav?.type === 'traverse') page.index += nav.delta;
+        else if (nav ? nav.type === 'push' : page.history[page.index]?.url !== data.url) page.history.splice(++page.index, Infinity, null);
         page.history[page.index] = { url: data.url, title: '' };
-        Object.assign(page, { start: page.index, end: page.index, traverse: null });
+        page.start = page.index - (nav?.index ?? 0);
+        page.end = page.start + (nav?.length ?? 1) - 1;
+        page.traverse = null;
         return this.emit('did-navigate', event(), data.url, 200, 'OK');
       }
       page.started = null;
@@ -886,7 +891,6 @@
         printToPDF: () => Promise.reject(new Error('webFrameMain.printToPDF() is not supported')), copyVideoFrameAt() {}, saveVideoFrameAs() {} }));
     }
     get focusedFrame() { return this.mainFrame; }
-    // An entry of the current document goes through the page history. Others load their URL again.
     #go(target) {
       const page = this.#page(), entry = page.history[target];
       if (!entry || target === page.index) return;
@@ -939,7 +943,11 @@
     stop() {}
     replaceMisspelling(text) { this.replace(text); }
     getProcessMemoryInfo() { return Promise.resolve({ residentSet: process.memoryUsage.rss() >> 10, private: 0, shared: 0 }); }
-    reload() { const page = this.#page(), html = page.url === 'app://app/'; if (page.url) this._load(html ? 'load' : 'loadFile', html ? page.html : page.url, page.url).catch(() => {}); }
+    reload() {
+      const { url, resource, html } = this.#page();
+      if (resource === 'app://app/') this._load('load', html, url, true).catch(() => {});
+      else if (resource) this._load('loadFile', resource, url, true).catch(() => {});
+    }
     send(channel, ...args) { bridge.send(this.#page().win, channel, ...args); }
     postMessage(channel, message, transfer = []) { bridge.post(this.#page().win, channel, message, transfer); }
     executeJavaScript(code) { return pending(this.#page().win, 'execute', String(code)); }
@@ -1570,11 +1578,15 @@
     else if (name === 'loaded' || name === 'failed' || name === 'committed' || name === 'in-page') win?.webContents._event(name, data);
     else if (name === 'navigate') {
       if (!win) return;
+      if (data.reload) return call('window', 'load', id, pages.get(win.webContents).html, 'page', data.token);
       const { url } = data, frame = win.webContents.mainFrame, details = Object.assign(event(), { url, isSameDocument: false, isMainFrame: true, frame, initiator: frame });
       try { win.webContents.emit('will-navigate', details, url, false, true, info.pid, 1); } catch (error) { hooks.report(error); }
-      if (details.defaultPrevented || win.isDestroyed()) return;
-      if (data.allowed) call('window', 'loadFile', id, url, 'page');
-      else console.warn(`omapp: a page can't go to ${url}. Call shell.openExternal() in a will-navigate listener`);
+      if (win.isDestroyed()) return;
+      if (!details.defaultPrevented && data.allowed) call('window', 'loadFile', id, url, 'page', data.token);
+      else {
+        if (data.token) call('window', 'cancelNavigation', id, data.token);
+        if (!details.defaultPrevented) console.warn(`omapp: a page can't go to ${url}. Call shell.openExternal() in a will-navigate listener`);
+      }
     }
     else if (name === 'context-menu') win?.webContents.emit('context-menu', event(), { ...data, frame: win.webContents.mainFrame });
     else if (name === 'download') { if (win) saveDownload(win.webContents, win, data.url, data.name, data.type, data.file); else if (data.file) fs.rm(data.file, { force: true }, () => {}); }

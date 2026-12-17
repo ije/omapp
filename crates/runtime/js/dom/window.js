@@ -796,7 +796,16 @@ Object.defineProperties(globalThis, {
   closed: { get: () => false, enumerable: true, configurable: true },
   opener: { value: null, writable: true, enumerable: true, configurable: true }
 });
-for (const name of ['focus', 'blur', 'print', 'stop']) globalThis[name] = { [name]() {} }[name];
+for (const name of ['focus', 'blur', 'print']) globalThis[name] = { [name]() {} }[name];
+globalThis.stop = function stop() { internal.__omappStopNavigation(); };
+internal.__omappResetFocus = () => {
+  const target = [...document.querySelectorAll('[autofocus]')].find(focusable);
+  if (target) target.focus({ preventScroll: true });
+  else {
+    active?.blur();
+    if (!active) navStart = null;
+  }
+};
 if (!Object.hasOwn(globalThis, 'close'))
   globalThis.close = function close() {
     call('dom.open', 'close', 0);
@@ -1174,12 +1183,14 @@ internal.__omappLoaded = () => {
   readyState = 'interactive';
   const interactive = performance.now();
   // As in Chrome, the fragment of the URL shows its target when the page is parsed.
-  const target = location.hash.length > 1 && docView.getElementById(decodeURIComponent(location.hash.slice(1)));
+  let hash = location.hash.slice(1);
+  try { hash = decodeURIComponent(hash); } catch {}
+  const target = hash && docView.getElementById(hash);
   if (target) {
     document._reveal(target);
     document._target(target);
-    target.scrollIntoView();
   }
+  if (!internal.__omappRestoreScroll() && target) target.scrollIntoView();
   dispatch(document, trusted(new Event('readystatechange')));
   dispatch(document, trusted(new Event('DOMContentLoaded', { bubbles: true })));
   // The page comes from app files, so the request and response times are the start of the navigation.

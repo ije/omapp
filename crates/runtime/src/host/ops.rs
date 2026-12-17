@@ -1129,14 +1129,27 @@ impl Host {
         );
         let url = args[0].as_str().context("Expected navigation URL")?;
         let allowed = url.starts_with("app:///") || url.starts_with("file:///");
+        let token = args.get(3).and_then(Value::as_str);
+        // Main keeps the HTML passed to BrowserWindow.load().
+        if args[2] == true
+          && url == "app://app/"
+          && !self.app.rust_main
+          && let Some(link) = &self.link
+        {
+          link.main(super::link::ToMain::Navigate(
+            id,
+            json!({"reload":true,"token":token}),
+          ));
+          return Ok(Value::Null);
+        }
         // Main gets `will-navigate` first, but not for a reload, as in Electron.
         let args = if args[2] != true && self.navigating.contains(&id) {
-          json!(["navigate", id, url, allowed])
+          json!(["navigate", id, url, allowed, token])
         } else if allowed {
-          json!(["loadFile", id, url, "page"])
+          json!(["loadFile", id, url, "page", token])
         } else {
           eprintln!("omapp: a page can't go to {url}");
-          return Ok(Value::Null);
+          return Ok(Value::Bool(false));
         };
         self.command(Target::Window(id), json!({"op":"window", "args":args}));
         return Ok(Value::Null);

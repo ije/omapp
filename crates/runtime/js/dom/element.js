@@ -561,6 +561,7 @@ class Element extends Node {
       if (active || !this.isConnected) return syncTyping();
     }
     active = this;
+    internal.__omappNavigationFocus();
     syncTyping();
     navStart = [this];
     call(
@@ -587,6 +588,7 @@ class Element extends Node {
   }
   blur() {
     if (active !== this) return;
+    internal.__omappNavigationFocus();
     finishComposition();
     active = null;
     syncTyping();

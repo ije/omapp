@@ -672,8 +672,13 @@ impl Desktop {
           }
           "navigate" => self.link.main(ToMain::Navigate(
             id,
-            serde_json::json!({"url":args[2],"allowed":args[3]}),
+            serde_json::json!({"url":args[2],"allowed":args[3],"token":args[4]}),
           )),
+          "cancelNavigation" => {
+            if let Some(renderer) = &self.views[&id].renderer {
+              renderer.call("__omappNavigationFailed", &[&args[2].to_string()])?;
+            }
+          }
           "willNavigate" => {
             let mut host = self.host.borrow_mut();
             if args[2] == true {

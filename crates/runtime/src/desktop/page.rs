@@ -257,6 +257,11 @@ impl Desktop {
           eprintln!("omapp: navigation: {description} ({code}) loading '{url}'");
         }
         if let Some(view) = self.views.get_mut(&id) {
+          if args[4].is_string()
+            && let Some(renderer) = &view.renderer
+          {
+            renderer.call("__omappNavigationFailed", &[&args[4].to_string()])?;
+          }
           view.loads.1 = Some(format!("{description} loading {url}"));
         }
         let event =
@@ -264,6 +269,25 @@ impl Desktop {
         self.link.event("failed", id, Some(event), "omapp:failed");
         return Ok(());
       }
+    };
+    let url = serde_json::json!(location).to_string();
+    let snapshot = if let Some(renderer) = &self.views[&id].renderer {
+      let reload = page || args[5] == true;
+      let snapshot = renderer.call(
+        "__omappNavigationSnapshot",
+        &[
+          &url,
+          &args[4].to_string(),
+          if reload { "true" } else { "false" },
+        ],
+      )?;
+      // A newer navigation may have canceled this one while main handled will-navigate.
+      if snapshot == "false" {
+        return Ok(());
+      }
+      snapshot
+    } else {
+      "null".into()
     };
     renderer::warm(crate::style::font_lists(&doc));
     // Only bundled pages can run Node preloads. Never enable them for user files or HTML
@@ -339,10 +363,6 @@ impl Desktop {
       // Preload scripts see the page URL, like page scripts.
       host.store.borrow_mut().state(id).base = url::Url::parse(&location).ok();
     }
-    let event = serde_json::json!({"request":request,"url":location});
-    self
-      .link
-      .event("committed", id, Some(event.clone()), "omapp:committed");
     let view = self.views.get_mut(&id).context("Window is closed")?;
     view.focused = true;
     if let (Some(handle), Some(cx)) = (view.handle, cx.as_deref_mut()) {
@@ -367,6 +387,12 @@ impl Desktop {
       self.host.clone(),
       Role::Renderer(id),
     )?);
+    let navigation = renderer.call_value("__omappSetLocation", &[&url, &snapshot])?;
+    let href = navigation["url"].as_str().unwrap_or(&location);
+    let event = serde_json::json!({"request":request,"url":href,"navigation":navigation});
+    self
+      .link
+      .event("committed", id, Some(event.clone()), "omapp:committed");
     if cx.is_none() {
       renderer.eval_page(
                     "(s=>addEventListener('error', event => queueMicrotask(() => { if (!event.defaultPrevented) s.__omappTrackModule(Promise.reject(event.error)); })))(this.__omappInternal)",
@@ -384,11 +410,6 @@ impl Desktop {
         eprintln!("omapp: preload script: {error:#}");
       }
     }
-    renderer.call_logged(
-      "__omappSetLocation",
-      &[&serde_json::json!(location).to_string()],
-      "omapp:location",
-    )?;
     if view.hidden {
       renderer.call_logged(
         "__omappDispatch",

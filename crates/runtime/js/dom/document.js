@@ -256,6 +256,9 @@ class Document extends Node {
   get location() {
     return this === document ? location : null;
   }
+  set location(value) {
+    if (this === document) location.href = value;
+  }
   get characterSet() {
     return 'UTF-8';
   }

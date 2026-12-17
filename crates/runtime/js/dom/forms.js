@@ -1170,7 +1170,7 @@ const controlsOf = form => {
   return result;
 };
 // `direct` is a call of `form.submit()`: no validation and no `submit` event, as in browsers.
-const submitForm = (form, submitter, direct) => {
+const submitForm = (form, submitter, direct, user = false) => {
   if (form._building || !form.isConnected) return;
   if (!direct) {
     if (form._submitting) return;
@@ -1212,9 +1212,11 @@ const submitForm = (form, submitter, direct) => {
     );
   // As in browsers, the navigation runs in a later task, and a newer submission of the form replaces it.
   clearTimeout(form._planned);
-  form._planned = setTimeout(() =>
-    /^(_self|_top|_parent)?$/i.test(target) ? location.assign(url.href) : openWindow(url.href, target)
-  );
+  form._planned = setTimeout(() => {
+    if (!/^(_self|_top|_parent)?$/i.test(target)) return openWindow(url.href, target);
+    internal.__omappNavigateSource = { element: submitter ?? form, user, form: true, data: method === 'post' ? data : null };
+    try { location.assign(url.href); } finally { internal.__omappNavigateSource = null; }
+  });
 };
 class HTMLFormElement extends HTMLElement {
   get elements() {

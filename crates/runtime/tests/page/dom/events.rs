@@ -1986,6 +1986,161 @@ fn the_navigation_api_fires_navigate_and_lets_pages_intercept_it() {
 }
 
 #[test]
+fn navigation_entries_keep_identity_and_dispose_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const n = navigation, first = n.currentEntry, log = [];
+        same([n.activation instanceof NavigationActivation, n.activation.entry === first, n.activation.from, n.activation.navigationType],
+          [true, true, null, 'push'], 'initial activation');
+        same([first.key !== first.id, n.entries()[0] === first, first.getState() === undefined], [true, true, true], 'entry identity');
+        n.oncurrententrychange = e => log.push([e.navigationType, e.from.index, e.from === n.currentEntry]);
+        const state = { date: new Date(12), set: new Set([2]) };
+        n.updateCurrentEntry({ state });
+        state.set.clear(); first.getState().date.setTime(0);
+        same([first.getState().date.getTime(), ...first.getState().set], [12, 2], 'fresh structured state');
+        first.ondispose = e => log.push(['dispose', first.index, e.isTrusted]);
+        n.onnavigate = e => {
+          if (!e.isTrusted || !(e.destination instanceof NavigationDestination)) throw Error('event');
+          e.intercept();
+        };
+        const second = await n.navigate('/second', { history: 'replace', state: 2 }).finished;
+        same([second.key === first.key, second.id !== first.id, first.index, second.index], [true, true, -1, 0], 'replace');
+        const third = await n.navigate('/third').finished;
+        third.ondispose = () => log.push(['pruned', third.index]);
+        const back = n.back(), also = n.traverseTo(second.key);
+        same(back.finished === also.finished, true, 'one traversal per key');
+        same(await back.finished === second, true, 'traverse');
+        same(await n.traverseTo(second.key).finished === second, true, 'traverse to current');
+        await n.navigate('/fourth').finished;
+        same([n.canGoBack, n.canGoForward, n.entries().length], [true, false, 2], 'forward history dropped');
+        same(log, [[null,0,true],['replace',-1,false],['dispose',-1,true],['push',0,false],['traverse',1,false],['push',0,false],['pruned',-1]], 'entry events');
+        await rejected(() => n.traverseTo(third.key).finished, 'InvalidStateError');
+        await rejected(() => n.forward().committed, 'InvalidStateError');
+        await rejected(() => n.navigate('http://:').finished, 'SyntaxError');
+        await rejected(() => n.navigate('javascript:void(0)').committed, 'NotSupportedError');
+        await rejected(() => n.navigate('/bad', { state: () => {} }).finished, 'DataCloneError');
+        await rejected(() => n.navigate('/bad', { history: 'bad' }), 'TypeError');
+        await rejected(() => n.updateCurrentEntry({}), 'TypeError');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn navigation_precommit_redirects_and_failures_like_chrome() {
+  let (.., result) = offscreen_page(
+    r#"
+        const n = navigation, first = n.currentEntry, log = [], gate = Promise.withResolvers();
+        let event, control;
+        n.onnavigate = e => {
+          event = e;
+          if (e.info === 'cancel') return e.preventDefault();
+          e.intercept({
+            async precommitHandler(c) {
+              if (e.info === 'stop') throw new RangeError('before');
+              if (e.info !== 'redirect') return;
+              control = c;
+              await gate.promise;
+              c.redirect('/final', { history: 'replace', state: { page: 2 }, info: 'done' });
+              c.addHandler(() => log.push('added'));
+            },
+            handler() {
+              if (e.info === 'throw') throw new TypeError('after');
+              if (e.info === 'wait') return new Promise(() => {});
+              log.push(e.info, location.pathname);
+            }
+          });
+        };
+        n.onnavigateerror = e => log.push(e.error.name);
+        n.onnavigatesuccess = () => log.push('success');
+        const r = n.navigate('/start', { info: 'redirect', state: 1 }), t = n.transition;
+        same([t instanceof NavigationTransition, t.to === event.destination, t.from === first, t.to.getState(), n.currentEntry === first],
+          [true, true, true, 1, true], 'pending transition');
+        gate.resolve();
+        const item = await r.committed;
+        same([item === n.currentEntry, event.info, event.navigationType, t.to.getState(), item.key === first.key], [true,'done','replace',{page:2},true], 'redirect');
+        same([await t.committed === undefined, await t.finished === undefined, await r.finished === item, n.transition], [true,true,true,null], 'transition promises');
+        await rejected(() => event.intercept(), 'InvalidStateError');
+        await rejected(() => control.redirect('/late'), 'InvalidStateError');
+        await rejected(() => new NavigateEvent('navigate', event).intercept(), 'SecurityError');
+        same(await n.reload({ info: 'reload' }).finished === item && item.getState().page, 2, 'reload keeps state');
+        const failed = n.navigate('/stop', { info: 'stop' });
+        await rejected(() => failed.committed, 'RangeError');
+        await rejected(() => failed.finished, 'RangeError');
+        same(location.pathname, '/final', 'precommit failure');
+        const thrown = n.navigate('/throw', { info: 'throw' });
+        await thrown.committed;
+        await rejected(() => thrown.finished, 'TypeError');
+        same([event.signal.aborted, location.pathname], [true, '/throw'], 'handler failure');
+        const waiting = n.navigate('/wait', { info: 'wait' }), signal = event.signal;
+        await waiting.committed;
+        const canceled = n.navigate('/cancel', { info: 'cancel' });
+        await rejected(() => waiting.finished, 'AbortError');
+        await rejected(() => canceled.committed, 'AbortError');
+        same([signal.aborted, n.transition, location.pathname], [true,null,'/wait'], 'superseded');
+        same(log, ['done','/final','added','success','reload','/final','success','RangeError','TypeError','AbortError','AbortError'], 'completion order');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn navigation_location_events_and_interception_guards() {
+  let (.., result) = offscreen_page(
+    r#"
+        const log = [], n = navigation, pause = () => new Promise(r => setTimeout(r, 10));
+        n.onnavigate = e => {
+          log.push([e.navigationType, e.hashChange, e.canIntercept]);
+          if (!e.canIntercept) {
+            try { e.intercept(); } catch (error) { log.push(error.name); }
+            e.preventDefault();
+          }
+          if (e.info === 'redirect') e.intercept({ precommitHandler(c) { c.redirect('https://example.org/'); } });
+        };
+        n.onnavigatesuccess = () => log.push('success');
+        onpopstate = e => log.push(['pop', e.state]);
+        onhashchange = e => log.push(['hash', new URL(e.newURL).hash]);
+        window.location = '#one'; await pause();
+        document.location = '#two'; await pause();
+        await n.back().finished; log.push('back'); await pause();
+        same(log, [
+          ['push',true,true],['pop',null],'success',['hash','#one'],
+          ['push',true,true],['pop',null],'success',['hash','#two'],
+          ['traverse',true,true],'success','back',['pop',null],['hash','#one']
+        ], 'fragment and traversal events');
+        log.length = 0;
+        await rejected(() => n.navigate('https://example.org/').committed, 'AbortError');
+        await rejected(() => n.navigate('/local', {info:'redirect'}).finished, 'SecurityError');
+        same(log, [['push',false,false], 'SecurityError', ['push',false,true]], 'interception checks');
+        same(location.hash, '#one', 'no commit');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
+fn navigation_forms_and_downloads() {
+  let (.., result) = offscreen_page(
+    r#"
+        document.body.innerHTML = '<form action="/submit" method="post"><input name=q value=hello><button>send</button></form><a download="a.txt" href="/file">file</a>';
+        const form = document.forms[0], button = form.querySelector('button'), log = [];
+        const pause = () => new Promise(r => setTimeout(r, 10));
+        navigation.onnavigate = e => {
+          if (e.sourceElement) log.push([e.sourceElement.localName, e.formData?.get('q'), e.downloadRequest, e.destination.sameDocument]);
+          if (e.downloadRequest != null) return e.preventDefault();
+          e.intercept();
+        };
+        form.requestSubmit(button); await pause();
+        form.method = 'get'; form.requestSubmit(); await pause();
+        same(location.search, '?q=hello', 'get query');
+        document.querySelector('a').click();
+        same(log, [['button','hello',null,false],['form',null,null,false],['a',null,'a.txt',false]], 'navigation sources');
+        "#,
+  );
+  assert_eq!(result, "ok");
+}
+
+#[test]
 fn the_fragment_of_a_loaded_page_reveals_its_target() {
   checked_page(
     "<html><body><div id=outer hidden=until-found><div id=inner hidden=until-found><p id=t>found</p></div></div></body></html>",

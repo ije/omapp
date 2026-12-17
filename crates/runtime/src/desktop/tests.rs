@@ -1561,6 +1561,91 @@ fn browser_window_properties_and_flags_follow_electron() {
 }
 
 #[test]
+fn navigation_restores_entries_across_bundled_documents() {
+  let mut desktop = app(
+    "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow(); win.loadFile('app:///a.html')})",
+    &[("a.html", "<body>A</body>"), ("b.html", "<body>B</body>")],
+    std::path::PathBuf::new(),
+  );
+  let run = |desktop: &mut Desktop, script: &str| {
+    let renderer = desktop.views[&1].renderer.as_ref().unwrap();
+    let value = renderer.eval(script, "test").unwrap();
+    renderer.tick().unwrap();
+    desktop.pump(None, None).unwrap();
+    value
+  };
+  let state = "[document.body.textContent, location.pathname, navigation.activation.navigationType, navigation.activation.from?.index, navigation.currentEntry.index, navigation.entries().map(e => +e.sameDocument).join(''), history.state?.v, navigation.currentEntry.getState()?.get('v')].join()";
+  let key = run(
+    &mut desktop,
+    "history.pushState({v:1}, '', '/route'); navigation.updateCurrentEntry({state:new Map([['v',2]])}); navigation.currentEntry.key",
+  );
+  run(
+    &mut desktop,
+    "navigation.navigate('/b.html', {state:new Map([['v',3]])}); 0",
+  );
+  assert_eq!(run(&mut desktop, state), "B,/b.html,push,1,2,001,,3");
+  run(&mut desktop, "navigation.back(); 0");
+  assert_eq!(run(&mut desktop, state), "A,/route,traverse,2,1,110,1,2");
+  assert_eq!(run(&mut desktop, "navigation.currentEntry.key"), key);
+  run(&mut desktop, "navigation.reload(); 0");
+  assert_eq!(run(&mut desktop, state), "A,/route,reload,1,1,110,1,2");
+  desktop.js().eval("win.reload()", "test").unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(run(&mut desktop, "navigation.currentEntry.key"), key);
+  assert_eq!(run(&mut desktop, state), "A,/route,reload,1,1,110,1,2");
+  run(&mut desktop, "navigation.forward(); 0");
+  assert_eq!(run(&mut desktop, state), "B,/b.html,traverse,1,2,001,,3");
+  run(&mut desktop, "navigation.reload(); 0");
+  assert_eq!(run(&mut desktop, state), "B,/b.html,reload,2,2,001,,3");
+  run(
+    &mut desktop,
+    "navigation.navigate('/a.html',{history:'replace'}); 0",
+  );
+  assert_eq!(run(&mut desktop, state), "A,/a.html,replace,-1,2,001,,");
+  assert_eq!(
+    desktop
+      .js()
+      .eval("win.webContents.navigationHistory.length()", "test")
+      .unwrap(),
+    "3"
+  );
+  run(
+    &mut desktop,
+    "navigation.navigate('/missing.html').finished.catch(e=>globalThis.failed=e.name); 0",
+  );
+  assert_eq!(run(&mut desktop, "globalThis.failed"), "AbortError");
+  run(
+    &mut desktop,
+    "navigation.navigate('/b.html'); window.stop(); 0",
+  );
+  assert_eq!(run(&mut desktop, "location.pathname"), "/a.html");
+  desktop
+    .js()
+    .eval(
+      "win.webContents.on('will-navigate', e => e.preventDefault())",
+      "test",
+    )
+    .unwrap();
+  desktop.pump(None, None).unwrap();
+  run(
+    &mut desktop,
+    "navigation.navigate('/b.html').committed.catch(e=>globalThis.canceled=e.name); 0",
+  );
+  assert_eq!(run(&mut desktop, "globalThis.canceled"), "AbortError");
+  desktop
+    .js()
+    .eval("win.load('<body>C</body>')", "test")
+    .unwrap();
+  desktop.pump(None, None).unwrap();
+  assert_eq!(run(&mut desktop, state), "C,/,push,,0,1,,");
+  run(
+    &mut desktop,
+    "history.pushState({v:4}, '', '/inline'); location.reload()",
+  );
+  assert_eq!(run(&mut desktop, state), "C,/inline,reload,1,1,11,4,");
+}
+
+#[test]
 fn navigation_history_follows_documents_and_page_entries() {
   let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow();globalThis.wc=win.webContents;globalThis.h=wc.navigationHistory})";
   let desktop = app(code, &[], std::path::PathBuf::new());

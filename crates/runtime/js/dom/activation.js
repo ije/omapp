@@ -307,7 +307,7 @@ const activateClick = (target, event, init = {}, native = false) => {
       }
     } else if (tag === 'summary') activator.parentElement.open = !activator.parentElement.open;
     else if ((type === 'submit' || type === 'image') && activator.form)
-      activator.form.requestSubmit(activator);
+      submitForm(activator.form, activator, false, event.isTrusted);
     else if (type === 'file') pickFiles(activator);
     else if (tag === 'button' || tag === 'input') {
       if (type === 'reset' && activator.form) activator.form.reset();
@@ -336,6 +336,7 @@ const activateClick = (target, event, init = {}, native = false) => {
             : 'foreground-tab'
       );
     } else if ((tag === 'a' || tag === 'area') && activator.hasAttribute('download')) {
+      if (!internal.__omappDownload(activator, event.isTrusted)) return allowed;
       // As in Chrome, the bytes of a blob URL are taken at the click, so the page can revoke it at once.
       const href = activator.href,
         blob = href.startsWith('blob:') ? blobs.objectURL(href) : null;
@@ -349,8 +350,7 @@ const activateClick = (target, event, init = {}, native = false) => {
         );
     } else if ((tag === 'a' || tag === 'area') && activator.protocol !== 'javascript:') {
       internal.__omappNavigateSource = { element: activator, user: event.isTrusted };
-      location.assign(activator.href);
-      internal.__omappNavigateSource = null;
+      try { location.assign(activator.href); } finally { internal.__omappNavigateSource = null; }
     }
   }
   return allowed;

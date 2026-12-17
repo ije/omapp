@@ -99,6 +99,7 @@ fn validate(args: &Value) -> Result<()> {
         .is_some(),
       "Invalid background color"
     ),
+    "cancelNavigation" => ensure!(args[2].is_string(), "Expected a navigation token"),
     "load" | "loadFile" => ensure!(
       args[2].is_string() && (args[3].is_null() || args[3].is_u64() || args[3] == "page"),
       "Invalid page load"
