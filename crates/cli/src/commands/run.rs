@@ -37,8 +37,7 @@ pub fn run(
   let as_node = rust.is_none()
     && std::env::var_os("ELECTRON_RUN_AS_NODE")
       .is_some_and(|value| !value.is_empty() && value != "0");
-  // Node scripts need the original file paths and function names.
-  let production = !watch && !as_node;
+  let production = !watch;
   let perf_hub = dev.as_ref().is_some_and(|dev| dev.perf_hub);
   let mcp = dev.map(|dev| dev.mcp_port);
   let root = rust
@@ -60,13 +59,17 @@ pub fn run(
         root.join("Cargo.lock"),
       ]);
     }
-    bundler::compile(
+    bundler::compile_with_options(
       entry,
       bundler::Realm::Main,
       None,
       files,
-      production,
-      cache.clone(),
+      bundler::Options {
+        production,
+        as_node,
+        cache: cache.clone(),
+        ..Default::default()
+      },
     )
   };
   let build = || match rust {
@@ -245,6 +248,7 @@ pub fn run(
             .iter()
             .filter(|(key, _)| std::env::var_os(key).is_none()),
         );
+        cmd.env("NODE_ENV", bundler::mode(production));
         // As with Electron, a script run as Node.js keeps the working directory of the caller.
         if !as_node {
           cmd.current_dir(root);

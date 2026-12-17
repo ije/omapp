@@ -67,13 +67,13 @@ The bundler maps `electron` and `omapp` imports to runtime APIs. It finds the fi
 
 The bundler follows the usual resolution rules:
 
-- Package `exports` and `imports` match the conditions of the realm (`browser`, or `node` and its related conditions), `import` or `require`, and the build mode. The order of the package decides.
+- Package `exports` and `imports` match the conditions of the realm (`browser`, or `node` and its related conditions), `import` or `require`, and the build mode. The first matching condition in the package wins. Apps and custom loaders use `development` for `omapp dev` and `production` for `omapp run` and `omapp build`.
 - In page code, the object form of the `browser` field replaces files and modules.
 - App code takes its compiler options from the nearest `tsconfig.json`, also through `extends`. Of the decorators, only `experimentalDecorators` works. Standard decorators fail the build.
 - `import.meta.glob()` works as in Vite: `**`, `!` patterns and arrays, and the options `eager`, `import`, `query`, `as`, `base` and `exhaustive`. The bundler adds the files that match at build time. With `eager` and `import`, a file without that export fails the build, as a static import does. In `omapp dev`, a new file in a folder of a glob doesn't rebuild yet.
 - As in Vite, `import()` of a template that starts with `./` or `../` and ends with a file extension, like ``import(`./locales/${name}.json`)``, imports one of the files that match it, with each `${}` as `*`. A `+` chain of strings, like `import('./locales/' + name + '.json')`, works the same. Another value rejects. Like esbuild, `require()` of such a name takes all the files of the folder, with no extension needed, and throws `MODULE_NOT_FOUND` for another value.
 - A `.module.css` file is a CSS Module, as in Vite: its classes, ids and keyframes get a scope, `:global` and `composes` work, and the import gives the scoped names as the default export and as named exports.
-- `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. No other variable goes into a bundle. `omapp dev` and `omapp run` give all variables of the `.env` files to the app process.
+- `import.meta.env` has the build mode, the `env` object of `package.json`, and the `PUBLIC_` and `VITE_` variables of the `.env` files and of the build environment. The bundler replaces `process.env.NODE_ENV` with the build mode. No other variable goes into a bundle. `omapp dev` and `omapp run` give all variables of the `.env` files to the app process.
 
 [Electron platform rules](../crates/runtime/build/electron_platform.rs) select JavaScript overrides and native operations for the Cargo target at build time. The same rules generate the [platform matrix](COMPATIBILITY_ELECTRON.md#platform-support). Run `OMAPP_UPDATE_ELECTRON_DOCS=1 cargo test -p omapp-runtime --test desktop compatibility_matrix` to update it.
 
@@ -379,7 +379,7 @@ The allocator belongs to `omapp-runtime`, so a Rust app cannot define another gl
 
 The npm package also installs the command as `oma`. Both commands send the bundle to the app as a JSON line on a dedicated pipe. The app runs in its own process group, or a job object on Windows. Processes that the app starts end with it.
 
-`oma run` compiles from source once with the production settings of `oma build`, including `.env.production` and a release build for a Rust main. It skips packaging, file watching, hot reload and devtools. The runtime closes the bundle pipe after reading the first line. Since the app runs from source, `app.isPackaged` stays false. With `ELECTRON_RUN_AS_NODE=1`, a JavaScript entry uses development settings so the script keeps its file paths and function names.
+`oma run` compiles from source once with the production settings of `oma build`, including `.env.production` and a release build for a Rust main. It skips packaging, file watching, hot reload and devtools. The runtime closes the bundle pipe after reading the first line. Since the app runs from source, `app.isPackaged` stays false. With `ELECTRON_RUN_AS_NODE=1`, the bundler keeps the original file paths and function names and skips minification.
 
 `oma dev` watches files, applies updates and starts the MCP server automatically. The CLI keeps watching after the app exits. Press Ctrl+C to stop it. Add `--perf-hub` for the performance display.
 

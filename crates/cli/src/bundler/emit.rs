@@ -31,7 +31,7 @@ pub(super) fn bundle(
   shared: Rc<Shared>,
   mut preloads: Option<&mut Vec<(usize, Vec<usize>)>>,
 ) -> Result<(String, Option<String>)> {
-  let production = shared.production;
+  let optimize = shared.optimize;
   let key = (
     realm,
     entries.first().map_or_else(
@@ -49,7 +49,7 @@ pub(super) fn bundle(
     queue: VecDeque::new(),
     graph,
     requests: Vec::new(),
-    preload_modules: (preloads.is_some() && !production).then(Vec::new),
+    preload_modules: (preloads.is_some() && !optimize).then(Vec::new),
     inlined: 0,
     package_roots: BTreeSet::new(),
     dynamic: BTreeSet::new(),
@@ -74,7 +74,7 @@ pub(super) fn bundle(
         let code = format!("$omappClassic({},{element})", json!(name));
         classic = true;
         let id = builder.id(path);
-        if production {
+        if optimize {
           builder.modules[id] = Module {
             code,
             linked: true,
@@ -111,8 +111,8 @@ pub(super) fn bundle(
     .store_graph(key, std::mem::take(&mut builder.graph));
   let mut entries = result?;
   // Cached modules keep the IDs of the build that made them, so a new import or a removed file would give other
-  // numbers than a build with no cache. A production build numbers its modules again in the order it reached them.
-  let renumbered = (production
+  // numbers than a build with no cache. An optimized build numbers its modules again in the order it reached them.
+  let renumbered = (optimize
     && (builder.modules.len() != builder.order.len()
       || builder.order.iter().enumerate().any(|(at, &id)| at != id)))
   .then(|| {
@@ -181,7 +181,7 @@ pub(super) fn bundle(
   // The source map of each module factory, and its column in the module line.
   let mut pieces: Vec<Option<(SourceMap<'static>, u32)>> =
     (0..builder.lines.len()).map(|_| None).collect();
-  if production {
+  if optimize {
     let _link = super::trace::phase(super::trace::LINK);
     let modules = &builder.modules;
     let mut available: Vec<BTreeSet<String>> = modules
@@ -855,7 +855,7 @@ pub(super) fn bundle(
       }
     }
   }
-  let skip = usize::from(production || groups.is_none());
+  let skip = usize::from(optimize || groups.is_none());
   for members in chunks
     .iter()
     .skip(skip)
@@ -925,7 +925,7 @@ pub(super) fn bundle(
       app.push_str(line);
     }
   }
-  let map = (production && builder.shared.source_maps).then(|| joined(&pieces, rows.into_iter()));
+  let map = (optimize && builder.shared.source_maps).then(|| joined(&pieces, rows.into_iter()));
   if groups.is_some() {
     let _ = write!(app, "return[null,{}];", Value::Object(chunked));
   } else if !chunked.is_empty() {

@@ -53,6 +53,8 @@ struct Shared {
   root: PathBuf,
   files: Rc<RefCell<BTreeSet<PathBuf>>>,
   production: bool,
+  // Node scripts and loaders keep their original file paths and function names in both modes.
+  optimize: bool,
   meta_env: Value,
   // The pages and the style sheets for `<link>` elements that the build makes, by their file: a name and the text.
   pages: RefCell<BBTreeMap<PathBuf, (String, String)>>,
@@ -296,7 +298,7 @@ impl Shared {
       false,
       self.production,
     )?;
-    let minify = self.production;
+    let minify = self.optimize;
     let scoping = minify.then(|| {
       oxc_minifier::Minifier::new(oxc_minifier::MinifierOptions::default())
         .minify(&allocator, &mut program)
@@ -985,6 +987,7 @@ fn parallel<T: Send>(items: &[usize], threads: usize, work: impl Fn(usize) -> T 
 // Never reuse module IDs: cached code embeds them in `$omappImport(N)` and `$omappN<id>`.
 #[derive(Default)]
 pub struct Cache {
+  production: Cell<bool>,
   graphs: RefCell<HashMap<(Realm, PathBuf), Graph>>,
   loaders: RefCell<Option<Rc<Loaders>>>,
   features: Cell<omapp_runtime::bundle::Features>,
@@ -1133,7 +1136,7 @@ impl Builder {
   }
 
   fn define(&mut self, id: usize, module: Module) {
-    if self.shared.production {
+    if self.shared.optimize {
       self.modules[id] = module;
     } else {
       self.lines[id] = Some(module.line(id).into());
@@ -1146,7 +1149,7 @@ impl Builder {
   }
 
   fn runtime_path(&self, path: &Path) -> Result<String> {
-    if !self.shared.production {
+    if !self.shared.optimize {
       return Ok(
         std::path::absolute(path)
           .unwrap_or_else(|_| path.to_owned())
@@ -1318,6 +1321,7 @@ fn ascii_json(value: &Value) -> String {
   result
 }
 
+#[cfg(test)]
 pub fn compile(
   entry: &Path,
   realm: Realm,
@@ -1326,22 +1330,43 @@ pub fn compile(
   production: bool,
   cache: Option<Rc<Cache>>,
 ) -> Result<BBTreeMap<String, String>> {
-  compile_with_maps(entry, realm, inline, files, production, cache, false, None)
+  compile_with_options(
+    entry,
+    realm,
+    inline,
+    files,
+    Options {
+      production,
+      cache,
+      ..Default::default()
+    },
+  )
 }
 
-// Like `compile()`. A production build with `maps` also has a `<script>.map` file for each script. A `cross` build
-// takes the native addons of that platform.
-#[allow(clippy::too_many_arguments)]
-pub fn compile_with_maps(
+#[derive(Default)]
+pub struct Options {
+  pub production: bool,
+  pub as_node: bool,
+  pub cache: Option<Rc<Cache>>,
+  pub maps: bool,
+  pub cross: Option<crate::build_target::BuildTarget>,
+}
+
+pub fn compile_with_options(
   entry: &Path,
   realm: Realm,
   inline: Option<String>,
   files: Rc<RefCell<BTreeSet<PathBuf>>>,
-  production: bool,
-  cache: Option<Rc<Cache>>,
-  maps: bool,
-  cross: Option<crate::build_target::BuildTarget>,
+  options: Options,
 ) -> Result<BBTreeMap<String, String>> {
+  let Options {
+    production,
+    as_node,
+    cache,
+    maps,
+    cross,
+  } = options;
+  let optimize = production && !as_node;
   let root = entry.parent().context("Missing entry directory")?;
   let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
   let manifest = root
@@ -1353,6 +1378,12 @@ pub fn compile_with_maps(
     .borrow_mut()
     .extend(manifest.iter().cloned().chain([entry.to_owned()]));
   if let Some(cache) = &cache {
+    if cache.production.replace(production) != production {
+      cache.resolutions.borrow_mut().clear();
+      cache.graphs.borrow_mut().clear();
+      cache.loaders.take();
+      cache.disk.take();
+    }
     files
       .borrow_mut()
       .extend(cache.tsconfigs.borrow().iter().cloned());
@@ -1449,10 +1480,11 @@ pub fn compile_with_maps(
       .with_file_name("package.json#loaders");
     let shared = Rc::new(Shared {
       features,
+      production,
       aliases: aliases.clone(),
       root: root.clone(),
       files: files.clone(),
-      meta_env: meta_env(false, None),
+      meta_env: meta_env(production, None),
       cache: cache.clone(),
       ..Shared::default()
     });
@@ -1478,7 +1510,15 @@ pub fn compile_with_maps(
         Waker::install(move || {
           let _ = wake.send(());
         });
-        let engine = JsContext::new(JavaScriptCore::load()?, Rc::default(), Role::Main)?;
+        let host = omapp_runtime::host::Host::new(omapp_runtime::bundle::AppInfo {
+          production,
+          ..Default::default()
+        });
+        let engine = JsContext::new(
+          JavaScriptCore::load()?,
+          Rc::new(RefCell::new(host)),
+          Role::Main,
+        )?;
         engine
           .load_bundle(&output, "omapp:loaders")
           .context("Cannot start the package.json loaders")?;
@@ -1539,7 +1579,8 @@ pub fn compile_with_maps(
         env!("CARGO_PKG_VERSION"),
         executable,
         production,
-        maps && production,
+        optimize,
+        maps && optimize,
         cross.map(|target| (target.platform, target.arch)),
         format!("{features:?}"),
         meta_env.to_string(),
@@ -1562,8 +1603,9 @@ pub fn compile_with_maps(
     root: root.clone(),
     files,
     production,
+    optimize,
     cache,
-    source_maps: maps && production,
+    source_maps: maps && optimize,
     threads: THREADS.get(),
     cross,
     ..Shared::default()
@@ -1635,9 +1677,17 @@ pub fn compile_with_maps(
   Ok(output)
 }
 
+pub fn mode(production: bool) -> &'static str {
+  if production {
+    "production"
+  } else {
+    "development"
+  }
+}
+
 fn meta_env(production: bool, values: Option<&Value>) -> Value {
   let mut env = json!({
-      "MODE": if production { "production" } else { "development" },
+      "MODE": mode(production),
       "DEV": !production,
       "PROD": production,
       "SSR": false,
@@ -1660,11 +1710,7 @@ pub fn env_files(folder: &Path, production: bool) -> (BTreeMap<String, String>, 
     .ancestors()
     .find(|folder| folder.join("package.json").is_file())
     .unwrap_or(folder);
-  let mode = if production {
-    "production"
-  } else {
-    "development"
-  };
+  let mode = mode(production);
   let mut env = BTreeMap::new();
   let paths: Vec<_> = [
     ".env".to_owned(),

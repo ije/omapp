@@ -129,11 +129,11 @@ impl Builder {
         }
       }
       match cached.compiled {
-        Compiled::Line(line) if valid && !self.shared.production => {
+        Compiled::Line(line) if valid && !self.shared.optimize => {
           self.lines[id] = Some(line);
           return Ok(());
         }
-        Compiled::Module(module) if valid && self.shared.production => {
+        Compiled::Module(module) if valid && self.shared.optimize => {
           let mut module = Module::clone(&module);
           module.pure = self.pure(&path)?;
           if module.commonjs {
@@ -760,7 +760,7 @@ impl Builder {
     program.body = body;
     program.hashbang = None;
     let mut live = BTreeSet::new();
-    if self.shared.production && linked {
+    if self.shared.optimize && linked {
       let mut writes = Writes {
         scoping: &scoping,
         late: false,
@@ -772,7 +772,7 @@ impl Builder {
     let output = Codegen::new()
       .with_options(CodegenOptions {
         ascii_only: true,
-        source_map_path: (!self.shared.production || self.shared.source_maps).then(|| path.clone()),
+        source_map_path: (!self.shared.optimize || self.shared.source_maps).then(|| path.clone()),
         ..CodegenOptions::default()
       })
       .build(&program);
@@ -836,7 +836,7 @@ impl Builder {
       });
     }
     let requests = std::mem::replace(&mut self.requests, outer);
-    let compiled = if self.shared.production {
+    let compiled = if self.shared.optimize {
       module.pure = self.pure(&path)?;
       let compiled = cacheable.then(|| Compiled::Module(Rc::new(module.clone())));
       self.modules[id] = module;
@@ -2067,11 +2067,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         {
           *expression = Expression::new_string_literal(
             span,
-            if self.builder.shared.production {
-              "production"
-            } else {
-              "development"
-            },
+            super::mode(self.builder.shared.production),
             None,
             &self.ast,
           );
@@ -2094,7 +2090,7 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
         ) {
           let url = if is_remote(self.path) {
             self.path.to_string_lossy().trim_end_matches('#').to_owned()
-          } else if self.builder.shared.production {
+          } else if self.builder.shared.optimize {
             let relative = self.builder.shared.app_name(self.path)?;
             let mut url = String::from("app:///");
             for &byte in relative.as_os_str().as_encoded_bytes() {

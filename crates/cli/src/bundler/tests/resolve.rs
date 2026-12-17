@@ -146,7 +146,21 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
       fs::write(source.join("package.json"), package).unwrap();
     }
     for production in [false, true] {
-      fs::write(&entry, format!("import {{app}} from 'omapp'; if(app.getVersion() !== '{version}') throw Error('App version'); if(process.versions.omapp !== '{}') throw Error('Runtime version'); if(app.isPackaged !== {production}) throw Error('Packaged status');", omapp_runtime::VERSION)).unwrap();
+      fs::write(
+        &entry,
+        format!(
+          r#"
+            import {{app}} from 'omapp';
+            if (app.getVersion() !== '{version}') throw Error('App version');
+            if (process.versions.omapp !== '{}') throw Error('Runtime version');
+            if (app.isPackaged !== {production}) throw Error('Packaged status');
+            const {{NODE_ENV}} = process.env;
+            if (NODE_ENV !== process.env.NODE_ENV) throw Error('NODE_ENV: ' + NODE_ENV);
+          "#,
+          omapp_runtime::VERSION
+        ),
+      )
+      .unwrap();
       let files = compile(
         &entry,
         Realm::Main,
@@ -289,15 +303,16 @@ fn node_gyp_build_and_bindings_find_addons_at_build_time() {
   let cross = Some(crate::build_target::BuildTarget::new(other, "x64").unwrap());
   let build = |code: &str| {
     fs::write(&entry, code).unwrap();
-    compile_with_maps(
+    compile_with_options(
       &entry,
       Realm::Main,
       None,
       Rc::default(),
-      true,
-      None,
-      false,
-      cross,
+      Options {
+        production: true,
+        cross,
+        ..Default::default()
+      },
     )
   };
   let files = build("import gyp from 'gyp'; console.log(gyp);").unwrap();
@@ -858,6 +873,70 @@ fn require_of_a_folder_uses_main() {
 }
 
 #[test]
+fn node_env_matches_nested_exports_in_loaders_and_pages() {
+  let dir = tempfile::tempdir().unwrap();
+  fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+  for (name, source) in [
+    ("package.json", r#"{"loaders":{".txt":"./loader.js"}}"#),
+    (
+      "node_modules/pkg/package.json",
+      r#"{"exports":{".":{
+        "browser":{"development":{"default":"./web-dev.js"},"default":"./web.js"},
+        "node":{"development":"./dev.js","production":"./prod.js"}
+      }}}"#,
+    ),
+    ("node_modules/pkg/dev.js", "export default 'development'"),
+    ("node_modules/pkg/prod.js", "export default 'production'"),
+    (
+      "node_modules/pkg/web-dev.js",
+      "export default 'web-development'",
+    ),
+    ("node_modules/pkg/web.js", "export default 'web-production'"),
+    (
+      "loader.js",
+      r#"
+        import mode from 'pkg';
+        import { env } from 'node:process';
+        export default { load() {
+          const values = [mode, env.NODE_ENV, process.env.NODE_ENV, import.meta.env.MODE];
+          return { type: 'js', code: 'export default ' + JSON.stringify(values) };
+        }};
+      "#,
+    ),
+    ("data.txt", ""),
+    (
+      "page.js",
+      r#"
+        import mode from 'pkg';
+        import loader from './data.txt';
+        globalThis.result = [...loader, process.env.NODE_ENV, mode].join();
+      "#,
+    ),
+  ] {
+    fs::write(dir.path().join(name), source).unwrap();
+  }
+  let cache = Rc::new(Cache::default());
+  for (production, expected) in [(false, "development"), (true, "production")] {
+    let files = compile(
+      &dir.path().join("page.js"),
+      Realm::Renderer,
+      None,
+      Rc::default(),
+      production,
+      Some(cache.clone()),
+    )
+    .unwrap();
+    let engine =
+      JsContext::new(JavaScriptCore::load().unwrap(), Rc::default(), Role::Main).unwrap();
+    engine.load_bundle(&files, "app.js").unwrap();
+    assert_eq!(
+      engine.eval("result", "test").unwrap(),
+      format!("{},web-{expected}", [expected; 5].join(","))
+    );
+  }
+}
+
+#[test]
 fn export_conditions_follow_the_build_mode_and_module() {
   let dir = tempfile::tempdir().unwrap();
   let package = dir.path().join("node_modules/esm-env");
@@ -1028,15 +1107,16 @@ fn production_source_maps_point_to_source_lines() {
     fs::write(dir.path().join(name), source).unwrap();
   }
   let entry = dir.path().join("app.ts");
-  let files = compile_with_maps(
+  let files = compile_with_options(
     &entry,
     Realm::Main,
     None,
     Rc::default(),
-    true,
-    None,
-    true,
-    None,
+    Options {
+      production: true,
+      maps: true,
+      ..Default::default()
+    },
   )
   .unwrap();
   assert!(
@@ -1109,15 +1189,16 @@ fn production_source_maps_cover_pages_preloads_and_workers() {
   ] {
     fs::write(dir.path().join(name), source).unwrap();
   }
-  let files = compile_with_maps(
+  let files = compile_with_options(
     &dir.path().join("main.ts"),
     Realm::Main,
     None,
     Rc::default(),
-    true,
-    None,
-    true,
-    None,
+    Options {
+      production: true,
+      maps: true,
+      ..Default::default()
+    },
   )
   .unwrap();
   let scripts: Vec<_> = files

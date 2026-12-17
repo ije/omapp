@@ -23,15 +23,19 @@ pub fn run(
       "Invalid runtime. Build the workspace or set OMAPP_RUNTIME to a matching executable",
     )?;
   }
-  let mut files = bundler::compile_with_maps(
+  let mut files = bundler::compile_with_options(
     entry,
     bundler::Realm::Main,
     None,
     Rc::default(),
-    true,
-    Some(Rc::new(bundler::Cache::persistent())),
-    sourcemap || analyze,
-    (target != BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?).then_some(target),
+    bundler::Options {
+      production: true,
+      cache: Some(Rc::new(bundler::Cache::persistent())),
+      maps: sourcemap || analyze,
+      cross: (target != BuildTarget::new(std::env::consts::OS, std::env::consts::ARCH)?)
+        .then_some(target),
+      ..Default::default()
+    },
   )?;
   files.remove("processes.json");
   let mut maps: Vec<_> = files

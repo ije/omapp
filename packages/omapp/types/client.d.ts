@@ -17,6 +17,9 @@ interface ImportMeta {
 }
 
 declare namespace NodeJS {
+  interface ProcessEnv {
+    readonly NODE_ENV?: ImportMetaEnv['MODE']
+  }
   interface ProcessVersions {
     readonly omapp: string
     readonly electron: string

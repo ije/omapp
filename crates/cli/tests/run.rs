@@ -261,7 +261,7 @@ mod process {
     let script = app.root.join("script.js");
     fs::write(
       &script,
-      "class ScriptName {} console.log(__filename, ScriptName.name);",
+      "class ScriptName {} console.log(__filename, ScriptName.name, process.env.NODE_ENV);",
     )
     .unwrap();
     let log = app.directory.path().join("launches");
@@ -291,6 +291,8 @@ mod process {
       serde_json::from_slice(&fs::read(app.directory.path().join("bundle.json")).unwrap()).unwrap();
     assert!(bundle.files["app.js"].contains(script.to_str().unwrap()));
     assert!(bundle.files["app.js"].contains("ScriptName"));
+    assert!(bundle.production);
+    assert!(bundle.files["app.js"].contains("production"));
   }
 
   #[test]
@@ -298,7 +300,7 @@ mod process {
     let app = App::new();
     fs::write(
       app.root.join("index.js"),
-      "console.log(import.meta.env.MODE);",
+      "console.log(import.meta.env.MODE, process.env.NODE_ENV);",
     )
     .unwrap();
     let output = app
@@ -445,7 +447,7 @@ mod process {
     let mut app = App::new();
     fs::write(
       app.directory.path().join("runtime"),
-      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" >> \"$OMAPP_RUN_LOG\"\n",
+      "#!/bin/sh\nfd=${1#--bundle-fd=}; shift\nhead -n 1 <&$fd > \"$OMAPP_RUN_BUNDLE\"\nprintf '%s %s %s %s\\n' \"$SECRET\" \"$KEEP\" \"$LOCAL\" \"$NODE_ENV\" >> \"$OMAPP_RUN_LOG\"\n",
     )
     .unwrap();
     fs::write(app.root.join("package.json"), "{}").unwrap();
@@ -460,12 +462,13 @@ mod process {
       app
         .launch("dev")
         .env("KEEP", "real")
+        .env("NODE_ENV", "production")
         .stdout(Stdio::null())
         .spawn()
         .unwrap(),
     );
     app.wait(1);
-    assert_eq!(app.launches(), "hidden real b\n");
+    assert_eq!(app.launches(), "hidden real b development\n");
     let bundle = fs::read_to_string(app.directory.path().join("bundle.json")).unwrap();
     assert!(!bundle.contains("hidden"));
   }

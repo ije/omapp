@@ -1745,15 +1745,16 @@ fn builds_on_many_threads_match_a_build_on_one_thread() {
   .unwrap();
   let build = |threads: usize, production: bool| {
     THREADS.set(threads);
-    let files = compile_with_maps(
+    let files = compile_with_options(
       &entry,
       Realm::Main,
       None,
       Rc::default(),
-      production,
-      None,
-      production,
-      None,
+      Options {
+        production,
+        maps: production,
+        ..Default::default()
+      },
     )
     .unwrap();
     THREADS.set(8);

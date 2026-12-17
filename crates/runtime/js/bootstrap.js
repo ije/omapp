@@ -483,6 +483,7 @@
     return;
   }
   const info = call('info');
+  info.env.NODE_ENV = info.production ? 'production' : 'development';
   ending = workers.api.isMainThread ? info.node : !!workers.node;
   // As in Node.js, the main process and its Node.js workers have no page globals.
   if (role === 'main' && workers.api.isMainThread || workers.node) for (const name of ['self', 'location', 'history', 'navigation', 'indexedDB', 'Location', 'History', 'Navigation', 'NavigationHistoryEntry', 'IDBFactory', 'IDBDatabase', 'IDBTransaction', 'IDBRequest', 'IDBOpenDBRequest', 'IDBObjectStore', 'IDBIndex', 'IDBCursor', 'IDBCursorWithValue', 'IDBKeyRange', 'IDBRecord', 'IDBVersionChangeEvent', 'DOMStringList']) delete globalThis[name];

@@ -826,15 +826,16 @@ fn page_and_preload_share_immutable_dynamic_chunks() {
   )
   .unwrap();
   for maps in [false, true] {
-    let files = compile_with_maps(
+    let files = compile_with_options(
       &entry,
       Realm::Main,
       None,
       Rc::default(),
-      true,
-      None,
-      maps,
-      None,
+      Options {
+        production: true,
+        maps,
+        ..Default::default()
+      },
     )
     .unwrap();
     let names: Vec<_> = files
