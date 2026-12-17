@@ -52,6 +52,9 @@ struct Builder {
 struct Shared {
   root: PathBuf,
   files: Rc<RefCell<BTreeSet<PathBuf>>>,
+  // Loaders and the app share a watch list, but each bundle has its own native addons.
+  addons: RefCell<BTreeSet<PathBuf>>,
+  compiling_loaders: bool,
   production: bool,
   // Node scripts and loaders keep their original file paths and function names in both modes.
   optimize: bool,
@@ -560,14 +563,10 @@ impl Shared {
     }
     let sources = &mut *self.files.borrow_mut();
     let mut native = BTreeMap::new();
+    let addons = self.addons.take();
     // An addon can load shared libraries from its own folder, so they ship with it.
-    let mut libraries: Vec<_> = sources
+    let mut libraries: Vec<_> = addons
       .iter()
-      .filter(|path| {
-        path
-          .extension()
-          .is_some_and(|extension| extension == "node")
-      })
       .filter_map(|path| fs::read_dir(path.parent()?).ok())
       .flatten()
       .flatten()
@@ -576,16 +575,7 @@ impl Shared {
       .collect();
     // Libraries in other folders or packages, like the libvips of sharp, are in the `@loader_path`, `@rpath` and
     // `$ORIGIN` paths of the addons and their libraries. They keep their place beside the addon in the app.
-    let mut pending: Vec<PathBuf> = sources
-      .iter()
-      .filter(|path| {
-        path
-          .extension()
-          .is_some_and(|extension| extension == "node")
-      })
-      .chain(&libraries)
-      .cloned()
-      .collect();
+    let mut pending: Vec<PathBuf> = addons.iter().chain(&libraries).cloned().collect();
     while let Some(file) = pending.pop() {
       use object::{FileKind, read::macho::FatArch};
       let (Ok(data), Some(folder)) = (fs::read(&file), file.parent()) else {
@@ -703,15 +693,7 @@ impl Shared {
         }
       }
     }
-    for path in sources
-      .iter()
-      .filter(|path| {
-        path
-          .extension()
-          .is_some_and(|extension| extension == "node")
-      })
-      .chain(&libraries)
-    {
+    for path in addons.iter().chain(&libraries) {
       let name = native_specifier(path)?;
       if let Some(previous) = native.insert(name.clone(), path.clone()) {
         ensure!(
@@ -1480,6 +1462,7 @@ pub fn compile_with_options(
       .with_file_name("package.json#loaders");
     let shared = Rc::new(Shared {
       features,
+      compiling_loaders: true,
       production,
       aliases: aliases.clone(),
       root: root.clone(),

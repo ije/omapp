@@ -662,11 +662,12 @@ fn rust_apps_build_with_the_crate_versions_of_the_workspace_lock() {
 #[ignore = "builds the omapp crate with fat LTO, which takes minutes and needs crates.io or a full Cargo cache"]
 fn builds_the_rust_example_with_cargo() {
   let dir = tempfile::tempdir().unwrap();
-  let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rust");
+  let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rust-native");
   for name in [
     "package.json",
     "index.html",
     "settings.html",
+    "style.css",
     "preload.ts",
     "trayTemplate.png",
     "src/main.rs",

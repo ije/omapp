@@ -5,7 +5,7 @@
 #   bash scripts/build-npm.sh 0.1.0
 #   npm publish packages/omapp-darwin-arm64 --access public
 #
-# Publish each platform package from its own machine, and packages/omapp last.
+# Publish the platform packages first, then omapp and create-omapp.
 # .github/workflows/release.yml does all of this for a pushed v* tag.
 set -euo pipefail
 
@@ -34,6 +34,7 @@ for (const dir of fs.readdirSync("packages")) {
   const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
   pkg.version = version
   for (const name in pkg.optionalDependencies) pkg.optionalDependencies[name] = version
+  if (pkg.dependencies?.omapp) pkg.dependencies.omapp = version
   fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
 }
 let cargo = fs.readFileSync("Cargo.toml", "utf8")

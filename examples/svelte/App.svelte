@@ -1,49 +1,15 @@
-<script lang="ts">
-  import Counter from './Counter.svelte'
-
-  let name = $state('Svelte')
-</script>
-
-<main>
-  <p class="label">SVELTE COMPONENTS</p>
-  <h1>Hello, {name}!</h1>
-  <p class="muted">A package.json loader compiles .svelte files with svelte/compiler.</p>
-  <input bind:value={name} aria-label="Your name" placeholder="Your name">
-  <Counter step={2} />
+<main class="relative flex flex-col items-center">
+  <h1 class="text-5xl font-medium text-[#ff4000] dark:text-[#ff7141]">omapp</h1>
+  <p class="mt-2 text-lg text-gray-500 dark:text-zinc-300">A desktop app built with <strong>Svelte</strong>.</p>
+  <nav class="links">
+    <a href="https://omapp.dev" target="_blank" title="Website">
+      <img src={new URL('./assets/globe.svg', import.meta.url).href} alt="Website" />
+    </a>
+    <a href="https://docs.omapp.dev" target="_blank" title="Docs">
+      <img src={new URL('./assets/docs.svg', import.meta.url).href} alt="Docs" />
+    </a>
+    <a href="https://github.com/ije/omapp" target="_blank" title="GitHub">
+      <img src={new URL('./assets/github.svg', import.meta.url).href} alt="GitHub" />
+    </a>
+  </nav>
 </main>
-
-<style>
-  :global(body) {
-    margin: 0;
-    background: #fff4ed;
-    color: #3b2118;
-    font-family: system-ui, sans-serif;
-  }
-  main {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    max-width: 640px;
-    margin: 0 auto;
-    padding: 48px 24px;
-  }
-  h1 {
-    margin: 0;
-    font-size: 44px;
-  }
-  .label {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .muted {
-    margin: 0;
-    color: #80665a;
-  }
-  input {
-    padding: 10px 12px;
-    border: 1px solid #e5cec0;
-    border-radius: 8px;
-    font-size: 16px;
-  }
-</style>

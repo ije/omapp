@@ -218,7 +218,7 @@ fn nearest_package_version_reaches_dev_and_production_apps() {
 
 #[cfg(unix)]
 #[test]
-fn node_gyp_build_and_bindings_find_addons_at_build_time() {
+fn node_gyp_build_bindings_and_loaders_find_addons_at_build_time() {
   let dir = tempfile::tempdir().unwrap();
   let modules = dir.path().join("node_modules");
   let platform = match std::env::consts::OS {
@@ -337,6 +337,42 @@ fn node_gyp_build_and_bindings_find_addons_at_build_time() {
       "No native build was found for platform={other} arch=x64"
     )),
     "{error}"
+  );
+
+  // A loader uses the host addon even for a cross build. Only the result ships with the app.
+  let compiler = modules.join("compiler");
+  let binding = modules.join("compiler-native");
+  fs::create_dir(&compiler).unwrap();
+  fs::create_dir(&binding).unwrap();
+  fs::copy(&library, binding.join("binding.node")).unwrap();
+  fs::write(binding.join("package.json"), r#"{"main":"binding.node"}"#).unwrap();
+  fs::write(
+    compiler.join("package.json"),
+    r#"{"optionalDependencies":{"compiler-native":"1","compiler-missing":"1"}}"#,
+  )
+  .unwrap();
+  fs::write(
+    compiler.join("index.js"),
+    "const name = 'compiler-native'; module.exports = require(name);",
+  )
+  .unwrap();
+  fs::write(
+    dir.path().join("package.json"),
+    r#"{"name":"app","loaders":{".txt":"./loader.ts"}}"#,
+  )
+  .unwrap();
+  fs::write(dir.path().join("loader.ts"), "import compiler from 'compiler'; export default {load({content}) {return {type:'js', code:'export default '+compiler.add(Number(content),21)}}}").unwrap();
+  fs::write(dir.path().join("value.txt"), "20").unwrap();
+  let files =
+    build("import value from './value.txt'; if (value !== 42) throw Error('native loader')")
+      .unwrap();
+  assert!(!files.contains_key("native.json"));
+  assert_eq!(
+    omapp_runtime::desktop::Desktop::new(&files)
+      .unwrap()
+      .check()
+      .unwrap(),
+    0
   );
 }
 

@@ -1,0 +1,11 @@
+<!doctype html>
+<title>Settings</title>
+<link rel="stylesheet" href="./style.css">
+<main class="flex flex-col gap-4 p-6 text-sm">
+  <div class="flex items-center gap-3">
+    <input class="appearance-system min-w-0 flex-1" id="name" placeholder="Name">
+    <input class="appearance-system" type="checkbox" switch>
+  </div>
+  <button class="self-end" onclick="window.close()">Done</button>
+</main>
+<script type="module">document.querySelector('#name').focus()</script>

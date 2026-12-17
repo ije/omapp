@@ -137,4 +137,4 @@ global_shortcut::register(app, "CmdOrCtrl+Shift+K", || println!("pressed"))?;
 
 ## Reference
 
-Run `cargo doc -p omapp --open` for the API reference. [examples/rust](../examples/rust) uses handlers and listeners, a menu, a dialog, the clipboard, a modal child window, a tray and a global shortcut.
+Run `cargo doc -p omapp --open` for the API reference. [examples/rust](../examples/rust) is the starter used by `omapp init`. [examples/rust-native](../examples/rust-native) shows handlers and listeners, a menu, a dialog, the clipboard, a modal child window, a tray and a global shortcut.

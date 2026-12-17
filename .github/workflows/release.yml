@@ -65,15 +65,19 @@ jobs:
       - run: |
           mkdir npm
           npm pack ./packages/omapp-${{ matrix.target }} --pack-destination npm
-          [[ ${{ matrix.target }} != linux-x64 ]] || npm pack ./packages/omapp --pack-destination npm
+          if [[ ${{ matrix.target }} == linux-x64 ]]; then
+            npm pack ./packages/omapp ./packages/create-omapp --pack-destination npm
+          fi
       # npm must install the packed files, pick the platform package and start the CLI.
       - run: |
-          npm pack ./packages/omapp --pack-destination "$RUNNER_TEMP"
+          npm pack ./packages/omapp ./packages/create-omapp --pack-destination "$RUNNER_TEMP"
           npm=$PWD/npm
           mkdir "$RUNNER_TEMP/install" && cd "$RUNNER_TEMP/install"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund "$npm"/omapp-${{ matrix.target }}-*.tgz "$RUNNER_TEMP"/omapp-[0-9]*.tgz
+          npm install --no-audit --no-fund "$npm"/omapp-${{ matrix.target }}-*.tgz "$RUNNER_TEMP"/omapp-[0-9]*.tgz "$RUNNER_TEMP"/create-omapp-*.tgz
           npx omapp --version
+          npm create omapp demo -- --template vanilla
+          test -f demo/page.ts
       - uses: actions/upload-artifact@v7
         with:
           name: npm-${{ matrix.target }}
@@ -83,7 +87,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
-    # All seven npm packages trust this workflow through OIDC.
+    # All npm packages trust this workflow through OIDC.
     permissions:
       contents: read
       id-token: write
@@ -100,7 +104,7 @@ jobs:
       - run: |
           tag=
           [[ $GITHUB_REF_NAME == *-* ]] && tag=--tag=next
-          for file in ./npm/omapp-{darwin,linux,win32}-*.tgz ./npm/omapp-[0-9]*.tgz; do
+          for file in ./npm/omapp-{darwin,linux,win32}-*.tgz ./npm/omapp-[0-9]*.tgz ./npm/create-omapp-*.tgz; do
             spec=$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')
             if npm view "$spec" version >/dev/null 2>&1; then echo "$spec is already published"; continue; fi
             npm publish "$file" --access public --provenance $tag

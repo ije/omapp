@@ -834,13 +834,31 @@ fn react_counter() {
     )
     .unwrap();
     let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../examples/react/page.tsx")
+      .join("../../examples/react")
       .canonicalize()
-      .unwrap();
+      .unwrap()
+      .join("counter.tsx");
+    let counter = r#"
+      import { useState } from 'react'
+      import { flushSync } from 'react-dom'
+      import { createRoot } from 'react-dom/client'
+
+      function Counter() {
+        const [count, setCount] = useState<number>(0)
+        return <div>
+          <span id="count">Count: {count}</span>
+          {count > 0 && <span id="message">Updated</span>}
+          <button id="increment" onClick={() => setCount(n => n + 1)}>Add one</button>
+          <button id="reset" onClick={() => setCount(0)}>Reset</button>
+        </div>
+      }
+      const root = createRoot(document.getElementById('root')!)
+      flushSync(() => root.render(<Counter />))
+    "#;
     let files = compile(
       &entry,
       Realm::Renderer,
-      None,
+      Some(counter.into()),
       Rc::default(),
       production,
       None,

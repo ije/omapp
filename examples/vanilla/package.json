@@ -1,0 +1,10 @@
+{
+  "name": "vanilla",
+  "productName": "Vanilla",
+  "private": true,
+  "main": "main.ts",
+  "scripts": {
+    "dev": "omapp dev",
+    "build": "omapp build"
+  }
+}

@@ -416,7 +416,7 @@ On a Mac, the build signs a macOS app with `codesign`: first each Mach-O file in
 ### Tools
 
 - `omapp build --sourcemap` writes a source map for each script beside the app package. With `--aot`, stacks of compiled code give places in the compiled entry of a script, like `./app.js:6:91`, and the map of the script is moved through the changes that the AOT build makes to its text, so it maps these places.
-- `omapp init <directory> --template <name>` creates an app from `examples/react`, `vue`, `svelte`, `shadcn` or `rust`. The CLI build embeds the files of these examples, without `node_modules`, `dist` and lock files, so the templates are always the examples.
+- `omapp init [directory]` creates an app in a new or empty directory. It defaults to the current directory. Use ↑ and ↓ to select a framework and Enter to confirm, or skip the prompt with `--template vanilla`, `react`, `preact`, `vue`, `svelte` or `solid`. The CLI embeds these examples without `node_modules`, `dist` or lock files. Preact uses `@preact/signals` and the Preact JSX runtime. Vue and Svelte use component loaders. The Solid 2 loader compiles JSX and TSX with `@solidjs/compiler`. Native addons used only by loaders run on the build host and stay out of the app. With the [Rust SDK](RUST_APPS.md), `--template rust` is also available.
 - `omapp doctor` checks the runtime, JavaScriptCore, the library of each optional feature, the macOS version and, on Linux, the system libraries, one line each. It loads each library, so a missing dependency or a too old OS shows as the error of the loader.
 - `omapp build --analyze` prints the bytes of each module, script, page and asset of the bundle, largest first. The source maps give the bytes of each module in a script.
 - `OMAPP_TRACE_BUILD=1 omapp build` prints the time of each bundler phase: resolve, parse and transform, CSS and HTML, link, minify and emit, and write. Work on other threads adds to its phase, so the phases can add up to more than the build time.
@@ -458,4 +458,4 @@ The runtime implements Node compatibility through [JavaScript modules](../crates
 
 ### npm packages
 
-The `omapp` npm package contains the launcher, also named `oma`, and types. An optional package for the host platform supplies the native CLI, runtime, and libraries. [build-npm.sh](../scripts/build-npm.sh) prepares these packages, and the [release workflow](../.github/workflows/release.yml) publishes them.
+The `omapp` npm package contains the launcher, also named `oma`, and types. An optional package for the host platform supplies the native CLI, runtime, and libraries. The `create-omapp` package runs `omapp init` for `npm create omapp`. For example, `npm create omapp my-app -- --template vue` creates a Vue app without a prompt. [build-npm.sh](../scripts/build-npm.sh) prepares these packages, and the [release workflow](../.github/workflows/release.yml) publishes them.

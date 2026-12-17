@@ -1,21 +1,27 @@
-<!doctype html>
-<title>Rust app</title>
-<h1></h1>
-<p>Choose File > Open to pick files, or use the tray icon and Cmd+Shift+Y.</p>
-<p>
-  <input id="text" value="Copied from the page">
-  <button id="copy">Copy</button>
-  <button id="paste">Paste</button>
-  <button id="settings">Settings…</button>
-</p>
-<ul></ul>
-<script type="module">
-  import { greet, onOpened, copy, paste, openSettings } from './preload.ts'
-  const list = document.querySelector('ul'), text = document.querySelector('#text')
-  const add = line => list.append(Object.assign(document.createElement('li'), { textContent: line }))
-  onOpened(add)
-  document.querySelector('#copy').onclick = () => copy(text.value)
-  document.querySelector('#paste').onclick = () => add('Clipboard: ' + paste())
-  document.querySelector('#settings').onclick = () => openSettings()
-  document.querySelector('h1').textContent = await greet('from Rust')
-</script>
+<!DOCTYPE html>
+<html class="scheme-light-dark">
+<head>
+  <meta charset="UTF-8">
+  <title>Rust · omapp</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="flex min-h-screen items-center justify-center bg-white px-4 text-center font-sans dark:bg-zinc-900">
+  <img class="pointer-events-none absolute opacity-15 dark:invert" src="./assets/logo.svg" alt="">
+  <main class="relative flex flex-col items-center">
+    <h1 class="text-5xl font-medium text-[#b7410e] dark:text-[#ff956a]">omapp</h1>
+    <p class="mt-2 text-lg text-gray-500 dark:text-zinc-300">A desktop app built with <strong>Rust</strong>.</p>
+    <nav class="links">
+      <a href="https://omapp.dev" target="_blank" title="Website">
+        <img src="./assets/globe.svg" alt="Website" />
+      </a>
+      <a href="https://docs.omapp.dev" target="_blank" title="Docs">
+        <img src="./assets/docs.svg" alt="Docs" />
+      </a>
+      <a href="https://github.com/ije/omapp" target="_blank" title="GitHub">
+        <img src="./assets/github.svg" alt="GitHub" />
+      </a>
+    </nav>
+  </main>
+  <script type="module" src="./page.ts"></script>
+</body>
+</html>

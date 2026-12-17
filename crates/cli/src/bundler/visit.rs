@@ -81,7 +81,14 @@ impl Builder {
         "Native addons are unavailable in page scripts. Use a preload script."
       );
       self.shared.files.borrow_mut().insert(path.clone());
-      let name = native_specifier(&path)?;
+      let (name, file) = if self.shared.compiling_loaders {
+        let file = self.runtime_path(&path)?;
+        (file.clone(), Some(file))
+      } else {
+        let name = native_specifier(&path)?;
+        self.shared.addons.borrow_mut().insert(path);
+        (name, None)
+      };
       self.define(
         id,
         Module {
@@ -90,6 +97,7 @@ impl Builder {
             json!(name)
           ),
           commonjs: true,
+          file,
           ..Module::default()
         },
       );
@@ -462,6 +470,7 @@ impl Builder {
       followed: false,
       views: Vec::new(),
       resolved: serde_json::Map::new(),
+      dynamic_require: false,
       error: None,
       webview: (!in_packages(&path) && !path.to_string_lossy().starts_with("omapp:"))
         .then_some(false),
@@ -474,6 +483,28 @@ impl Builder {
     linker.visit_program(&mut program);
     if let Some(error) = linker.error {
       return Err(error);
+    }
+    // Native compilers often compute the name of their platform package in require().
+    if linker.dynamic_require
+      && linker.builder.shared.compiling_loaders
+      && let Some(file) = folder
+        .ancestors()
+        .map(|dir| dir.join("package.json"))
+        .find(|file| file.is_file())
+      && let Some(optional) =
+        linker.builder.shared.manifest(&file)?["optionalDependencies"].as_object()
+    {
+      linker.cacheable = false;
+      for name in optional.keys() {
+        if let Ok((addon, None)) = linker.builder.locate(folder, name, true)
+          && addon.extension().is_some_and(|ext| ext == "node")
+        {
+          linker
+            .resolved
+            .insert(name.clone(), linker.builder.runtime_path(&addon)?.into());
+          linker.builder.visit(addon, None)?;
+        }
+      }
     }
     let (cacheable, imported, eager, mut required, resolved, webview) = (
       linker.cacheable,
@@ -1337,6 +1368,7 @@ struct Linker<'a, 'b> {
   eager: Vec<(usize, Option<String>)>,
   required: Vec<usize>,
   resolved: serde_json::Map<String, Value>,
+  dynamic_require: bool,
   requires: Vec<oxc_semantic::SymbolId>,
   aliases: Vec<(oxc_semantic::SymbolId, &'static str)>,
   // The paths that `const` bindings hold, and the options of system web views, which run no preload.
@@ -2496,7 +2528,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
                 .value
                 .as_str()
                 .map(|specifier| ("$omappRequire", specifier)),
-              _ => None,
+              _ => {
+                self.dynamic_require = self.commonjs;
+                None
+              }
             }
           }
         }

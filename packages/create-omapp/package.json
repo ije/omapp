@@ -1,0 +1,24 @@
+{
+  "name": "create-omapp",
+  "version": "0.0.0",
+  "description": "Create a new omapp app",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ije/omapp.git",
+    "directory": "packages/create-omapp"
+  },
+  "type": "module",
+  "bin": {
+    "create-omapp": "index.mjs"
+  },
+  "files": [
+    "index.mjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "omapp": "0.0.0"
+  }
+}

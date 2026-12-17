@@ -1,0 +1,21 @@
+{
+  "name": "solid",
+  "productName": "Solid",
+  "private": true,
+  "main": "main.ts",
+  "loaders": {
+    ".tsx": "./solid-loader.ts",
+    ".jsx": "./solid-loader.ts"
+  },
+  "scripts": {
+    "dev": "omapp dev",
+    "build": "omapp build"
+  },
+  "dependencies": {
+    "@solidjs/web": "2.0.5",
+    "solid-js": "2.0.5"
+  },
+  "devDependencies": {
+    "@solidjs/compiler": "2.0.4"
+  }
+}

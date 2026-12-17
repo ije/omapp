@@ -15,6 +15,10 @@ fn reports_defaults_and_rejects_invalid_arguments() {
     (vec!["dev", "index.js", "-h"], "--devtools-mcp-port <port>"),
     (vec!["build", "--help"], "--out-dir <directory>"),
     (vec!["build", "--aot", "--help"], "--sourcemap"),
+    (vec!["init", "--help"], "--template <name>"),
+    (vec!["init", "demo"], "Use --template"),
+    (vec!["init", "--template"], "Expected template"),
+    (vec!["init", "-t", "shadcn"], "Unknown template"),
     (vec!["skill", "--help"], "Usage: omapp skill"),
     (vec!["run"], "No entry found"),
     (vec!["build"], "No entry found"),
@@ -90,11 +94,13 @@ fn doctor_reports_each_part_on_one_line() {
 fn init_copies_a_template_from_the_examples() {
   let directory = tempfile::tempdir().unwrap();
   for (template, files) in [
-    ("react", &["main.ts", "page.tsx", "index.html"][..]),
-    ("vue", &["App.vue", "vue-loader.ts"]),
-    ("svelte", &["App.svelte"]),
-    ("shadcn", &["src/components/ui/button.tsx", "tsconfig.json"]),
-    ("rust", &["src/main.rs", "preload.ts"]),
+    ("vanilla", &["main.ts", "page.ts", "index.html"][..]),
+    ("react", &["main.ts", "page.tsx", "index.html"]),
+    ("preact", &["main.ts", "page.tsx", "tsconfig.json"]),
+    ("vue", &["page.ts", "App.vue", "vue-loader.ts"]),
+    ("svelte", &["page.ts", "App.svelte", "svelte-loader.ts"]),
+    ("solid", &["page.tsx", "solid-loader.ts", "tsconfig.json"]),
+    ("rust", &["src/main.rs", "preload.ts", "page.ts"]),
   ] {
     let app = directory.path().join(format!("@acme-{template}"));
     let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
@@ -120,10 +126,47 @@ fn init_copies_a_template_from_the_examples() {
     for skipped in ["package-lock.json", "node_modules", "dist"] {
       assert!(!app.join(skipped).exists(), "{template} {skipped}");
     }
+    let css = std::fs::read_to_string(app.join("style.css")).unwrap();
+    assert!(css.contains(r#"@import "tailwindcss""#), "{template}");
+    assert_eq!(
+      css,
+      include_str!("../../../examples/vanilla/style.css"),
+      "{template}"
+    );
+    for icon in ["logo", "globe", "docs", "github"] {
+      assert!(
+        app.join(format!("assets/{icon}.svg")).is_file(),
+        "{template} {icon}"
+      );
+    }
+    let html = std::fs::read_to_string(app.join("index.html")).unwrap();
+    assert!(html.contains(r#"href="./style.css""#), "{template}");
     let package: serde_json::Value =
       serde_json::from_slice(&std::fs::read(app.join("package.json")).unwrap()).unwrap();
     assert_eq!(package["name"], format!("@acme-{template}"));
     assert!(package.get("productName").is_none());
+    if template != "rust" {
+      assert_eq!(
+        package["devDependencies"]["omapp"],
+        env!("CARGO_PKG_VERSION")
+      );
+      assert_eq!(package["scripts"]["dev"], "omapp dev");
+    }
+    if template == "preact" {
+      assert!(package["dependencies"]["preact"].is_string());
+      assert!(package["dependencies"]["@preact/signals"].is_string());
+    }
+    for suffix in match template {
+      "vue" => &[".vue"][..],
+      "svelte" => &[".svelte"],
+      "solid" => &[".tsx", ".jsx"],
+      _ => &[],
+    } {
+      assert_eq!(
+        package["loaders"][*suffix],
+        format!("./{template}-loader.ts")
+      );
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
       .args(["init", "--template", template])
       .arg(&app)
@@ -145,6 +188,22 @@ fn init_copies_a_template_from_the_examples() {
       .is_some_and(|(_, list)| list.contains("react") && !list.contains("rust")),
     "{error}"
   );
+}
+
+#[test]
+fn init_defaults_to_the_current_directory() {
+  let directory = tempfile::tempdir().unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_omapp"))
+    .args(["init", "--template=vanilla"])
+    .current_dir(directory.path())
+    .output()
+    .unwrap();
+  assert!(output.status.success(), "{output:?}");
+  assert!(output.stderr.is_empty());
+  assert!(directory.path().join("page.ts").is_file());
+  let instructions = String::from_utf8(output.stdout).unwrap();
+  assert!(!instructions.contains("cd "));
+  assert!(instructions.contains("npm install\n  npm run dev"));
 }
 
 #[cfg(unix)]

@@ -1,0 +1,14 @@
+{
+  "name": "preact",
+  "productName": "Preact",
+  "private": true,
+  "main": "main.ts",
+  "scripts": {
+    "dev": "omapp dev",
+    "build": "omapp build"
+  },
+  "dependencies": {
+    "@preact/signals": "2.12.0",
+    "preact": "11.3.0"
+  }
+}

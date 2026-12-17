@@ -1,0 +1,24 @@
+<!doctype html>
+<title>Rust app</title>
+<link rel="stylesheet" href="./style.css">
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-6 text-slate-900">
+  <h1 class="text-3xl font-semibold"></h1>
+  <p class="text-slate-600">Choose File > Open to pick files, or use the tray icon and Cmd+Shift+Y.</p>
+  <div class="flex flex-wrap gap-2">
+    <input class="min-w-44 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm" id="text" value="Copied from the page">
+    <button id="copy">Copy</button>
+    <button id="paste">Paste</button>
+    <button id="settings">Settings…</button>
+  </div>
+  <ul class="list-inside list-disc break-words text-sm"></ul>
+</main>
+<script type="module">
+  import { greet, onOpened, copy, paste, openSettings } from './preload.ts'
+  const list = document.querySelector('ul'), text = document.querySelector('#text')
+  const add = line => list.append(Object.assign(document.createElement('li'), { textContent: line }))
+  onOpened(add)
+  document.querySelector('#copy').onclick = () => copy(text.value)
+  document.querySelector('#paste').onclick = () => add('Clipboard: ' + paste())
+  document.querySelector('#settings').onclick = () => openSettings()
+  document.querySelector('h1').textContent = await greet('from Rust')
+</script>

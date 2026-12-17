@@ -1,0 +1,7 @@
+{
+  "name": "my-app",
+  "type": "rust",
+  "main": "src/main.rs",
+  "preload": "preload.ts",
+  "pages": ["index.html", "settings.html"]
+}

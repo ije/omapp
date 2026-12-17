@@ -11,7 +11,9 @@ fn main() {
 
   // `omapp init` copies these examples. Build output, packages and lock files stay out.
   let mut templates = String::from("&[");
-  for name in ["react", "vue", "svelte", "shadcn", "rust"] {
+  for name in [
+    "vanilla", "react", "preact", "vue", "svelte", "solid", "rust",
+  ] {
     let root = Path::new("../../examples")
       .join(name)
       .canonicalize()

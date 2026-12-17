@@ -92,13 +92,14 @@ Environment:
   OMAPP_TRACE_BUILD  Set to 1 to print the time of each build phase.
   CSC_NAME           The identity that signs a macOS app, when package.json has no mac.identity. Default -, an
                      ad-hoc signature.",
-    "init" => "Usage: omapp init <directory> [options]
+    "init" => "Usage: omapp init [directory] [options]
 
-Create an app in a new or empty directory from a template.
+Create an app in a new or empty directory (default: current directory).
+Use the up and down arrows to select a framework and Enter to confirm.
 
 Options:
-  -t, --template <name>  react, vue, svelte or shadcn. Default react. rust needs a CLI built from
-                         source, or OMAPP_RUST_SDK set to the omapp crate directory.
+  -t, --template <name>  Skip the prompt. Use vanilla, react, preact, vue, svelte or solid.
+                         The rust template needs a CLI built from source or OMAPP_RUST_SDK.
   -h, --help             Show this help.",
     "doctor" => "Usage: omapp doctor
 
@@ -117,7 +118,7 @@ Commands:
   run [entry]    Run from source with production settings.
   dev [entry]    Run with file watching, hot reload and MCP.
   build [entry]  Build an app for distribution.
-  init <dir>     Create an app from a template.
+  init [dir]     Create an app from a template.
   doctor         Check the runtime, its libraries and the system.
   skill          Print the agent skill that explains the devtools server.
 
@@ -135,23 +136,23 @@ The npm package also installs this command as oma.",
   };
   if command == "init" {
     let mut directory = None;
-    let mut template = "react".to_owned();
+    let mut template = None;
     while let Some(arg) = args.next() {
       match arg.as_str() {
         "--help" | "-h" => {
           println!("{help}");
           return Ok(0);
         }
-        "--template" | "-t" => template = args.next().context("Expected template")?,
+        "--template" | "-t" => template = Some(args.next().context("Expected template")?),
+        _ if let Some(name) = arg.strip_prefix("--template=") => template = Some(name.into()),
         _ if !arg.starts_with('-') && directory.is_none() => directory = Some(PathBuf::from(arg)),
         _ => bail!("Unknown option: {arg}"),
       }
     }
-    commands::init::run(
-      &directory.context("Expected the directory of the app")?,
-      &template,
-    )?;
-    return Ok(0);
+    return commands::init::run(
+      &directory.unwrap_or_else(|| ".".into()),
+      template.as_deref(),
+    );
   }
   if command == "doctor" {
     if args

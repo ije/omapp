@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+.links {
+  @apply mt-2 flex items-center justify-center gap-3;
+}
+
+.links a {
+  @apply opacity-40 transition-opacity duration-300 hover:opacity-100 focus-visible:opacity-100;
+}
+
+.links img {
+  @apply size-6 dark:invert;
+}
