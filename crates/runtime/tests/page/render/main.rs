@@ -44,9 +44,10 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             let waiting = 0, since = 0;
             win.webContents.capturePage = (capture => rect => {{ if (!waiting++) since = Date.now(); return capture(rect).finally(() => waiting--); }})(win.webContents.capturePage.bind(win.webContents));
             const timeout = () => fail('timeout' + (waiting ? ', a capture waits for ' + (Date.now() - since) + ' ms' : ''));
-            let limit = setTimeout(timeout, 10000 * {slow});
+            const timeScale = {slow};
+            let limit = setTimeout(timeout, 10000 * timeScale);
             // For a test that waits for a slow process, like Chrome.
-            const allow = ms => {{ clearTimeout(limit); limit = setTimeout(timeout, ms * {slow}); }};
+            const allow = ms => {{ clearTimeout(limit); limit = setTimeout(timeout, ms * timeScale); }};
             const run = code => win.webContents.executeJavaScript(code);
             // A hidden window draws on capture. Encode only one pixel when the test needs a frame.
             const draw = async (count = 1) => {{
@@ -55,7 +56,7 @@ fn run_app(main: &str, pages: &[(&str, &str)], hooks: bool) -> String {
             const load = async name => {{ await win.loadFile('app:///' + name); await draw(); }};
             // Draws frames until `look()` gives a value that `done` takes, as images decode after the frame that needs them.
             const appears = async (look, done, what) => {{
-                for (const end = Date.now() + 8000 * {slow}; ; await draw()) {{
+                for (const end = Date.now() + 8000 * timeScale; ; await draw()) {{
                     const value = await look();
                     if (done(value)) return value;
                     if (Date.now() > end) fail(what + ' did not draw: ' + value);

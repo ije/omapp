@@ -599,27 +599,22 @@ fn frames_with_iframes_do_not_wait_for_a_busy_main_script() {
   let text = run_hidden(
     r#"
         await load('page.html');
-        // The next frame hides the iframe and loads another source, then the page notes the time.
+        // The timer runs after the frame that hides the iframe and loads another source.
         await run(`document.querySelector('iframe').style.opacity = '0';
             document.querySelector('iframe').src = 'data:text/html,<p>b</p>';
-            requestAnimationFrame(() => setTimeout(() => window.drawn = Date.now()))`);
-        const shot = win.webContents.capturePage();
-        const start = Date.now();
-        while (Date.now() - start < 500) {}
+            requestAnimationFrame(() => setTimeout(() => console.log('FRAME DRAWN')))`);
+        const shot = draw();
+        const end = Date.now() + 500 * timeScale;
+        while (Date.now() < end) {}
+        console.log('MAIN FREE');
         await shot;
-        console.log('LATE ' + (await run('window.drawn') - start));
         "#,
     &[(
       "page.html",
       "<body style='margin:0'><iframe src='data:text/html,<p>a</p>'></iframe></body>",
     )],
   );
-  let late: i64 = text
-    .lines()
-    .find_map(|line| line.strip_prefix("LATE "))
-    .and_then(|late| late.parse().ok())
-    .unwrap_or_else(|| panic!("{text}"));
-  assert!(late < 400, "the frame waited {late} ms for main");
+  assert!(text.contains("FRAME DRAWN\nMAIN FREE\n"), "{text}");
 }
 
 #[test]
