@@ -167,7 +167,7 @@ pub(crate) type Callback = unsafe extern "C" fn(Ptr, Ptr, Ptr, usize, *const Ptr
 
 struct Script {
   url: &'static str,
-  source: &'static str,
+  source: fn() -> &'static str,
   bytecode: Option<&'static [u8]>,
 }
 struct Scripts {
@@ -883,7 +883,7 @@ impl JavaScriptCore {
       if (webgpu || url != "omapp:gpu") && !scripts.list.iter().any(|script| script.url == url) {
         scripts.list.push(Script {
           url,
-          source: source(),
+          source,
           bytecode: None,
         });
       }
@@ -900,7 +900,7 @@ impl JavaScriptCore {
 }
 
 // The bytecode of a runtime script, or nothing yet. The first use builds it on another thread.
-fn runtime_bytecode(url: &'static str, source: &'static str) -> &'static [u8] {
+fn runtime_bytecode((url, source): Source) -> &'static [u8] {
   let (bytecode, build) = {
     let mut scripts = SCRIPTS.lock().unwrap();
     let found = scripts
@@ -939,7 +939,7 @@ fn build_bytecode() -> Result<()> {
       next
     };
     let Some((url, source)) = next else { break };
-    let bytecode = create_bytecode(&api, ctx, url, source);
+    let bytecode = create_bytecode(&api, ctx, url, source());
     let mut scripts = SCRIPTS.lock().unwrap();
     if let Some(script) = scripts.list.iter_mut().find(|script| script.url == url) {
       script.bytecode = Some(bytecode);

@@ -306,7 +306,7 @@ define_class!(
                 return;
             }
             self.place_buttons();
-            self.report();
+            self.report_focus();
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -314,7 +314,7 @@ define_class!(
             if self.isKeyWindow() {
                 self.place_buttons();
             }
-            self.report();
+            self.report_focus();
         }
     }
 );
@@ -632,6 +632,11 @@ impl OmappWindow {
     events().changed(self.ivars().callbacks);
   }
 
+  fn report_focus(&self) {
+    self.refresh();
+    events().focus_changed(self.ivars().callbacks);
+  }
+
   fn locate(&self) {
     let display = self.screen().and_then(|screen| {
       // SAFETY: a screen's description holds its display number.
@@ -822,7 +827,7 @@ impl OmappWindow {
           self.view().setNeedsDisplay(true);
         }
         if !self.attach() {
-          match focus {
+          match focus && ivars.focusable.get() {
             true => self.makeKeyAndOrderFront(None),
             false => self.orderFrontRegardless(),
           }

@@ -146,7 +146,9 @@ Each platform has its own owner of native windows and frame pacing:
 
 Each task has a microtask checkpoint. A tick runs due tasks for at most 8 ms. On a render thread, a tick returns when a frame, input, or a command waits. The loop arms the next timer and requests a frame only when the page needs one, so an idle app does not wake.
 
-On macOS, a requested frame draws at once when no frame used the last display tick, as in Chrome. So the first frame after an idle time does not wait for the display link, which stops after 30 ticks without a frame. Later frames come with the display ticks, one per refresh.
+On macOS, the first frame of a visible window starts layout while AppKit opens the window. Metal waits for the native view before drawing. A focus change reaches the page but only requests a redraw if painting has read the window's focus, as it does for a caret or terminal. Page changes from event handlers still request their own frames.
+
+A requested frame draws at once when no frame used the last display tick, as in Chrome. So the first frame after an idle time does not wait for the display link, which stops after 30 ticks without a frame. Later frames come with the display ticks, one per refresh.
 
 A frame does its work in this order, as in Chrome:
 
@@ -362,7 +364,7 @@ A `<terminal>` element shows a terminal session: a terminal and the program that
 
 The runtime uses data again across frames and releases temporary resources when activity stops.
 
-- Runtime JavaScript sources inflate one time from compressed build data. VMs share those sources and the cached bytecode.
+- The bytecode worker and the VM that starts the app share runtime scripts. The first thread to use a script decompresses it once. Ahead-of-time modules skip decompression.
 - The runtime releases detached DOM nodes without a JavaScript wrapper during event loop cleanup. Nodes that the runtime makes for the page, like the text of `textContent =`, get a wrapper only when a script reads them, so the old text goes at the next cleanup.
 - A removed node keeps its slot while its wrapper lives, but its style, match and layout data go at the next restyle. Removed nodes that wrappers hold report 16 KB each to the GC, so a full GC comes before they fill the arena. JSC collects on helper threads, so a busy machine can make that GC late: after each 512 MB of native memory that a thread reports (wrappers, removed nodes, canvas pixels, GPU memory), the report waits for a synchronous full GC. When the free end is more than half of the arena, the release cuts it at once.
 - Each VM schedules heap cleanup after quiet periods, with one timer per thread, so an idle app does not wake each second.

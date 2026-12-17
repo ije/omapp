@@ -185,17 +185,18 @@ impl Context {
   }
 
   // Runs a runtime script, compiled ahead of time or from cached bytecode.
-  pub(crate) fn run(&self, source: &'static str, url: &'static str, exception: &mut Ptr) -> Ptr {
+  pub(crate) fn run(&self, (url, source): Source, exception: &mut Ptr) -> Ptr {
     let api = &self.api;
     if let Some(module) = api.runtime_module(url) {
       return api.timed(|| api.run_aot(self.ctx, module, ptr::null_mut(), exception));
     }
-    let bytecode = runtime_bytecode(url, source);
+    let source_text = source();
+    let bytecode = runtime_bytecode((url, source));
     let source_url = api.string(url);
     let result = api.timed(|| unsafe {
       api.evaluate_latin1(
         self.ctx,
-        source.as_bytes(),
+        source_text.as_bytes(),
         ptr::null_mut(),
         source_url,
         bytecode,

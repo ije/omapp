@@ -415,12 +415,12 @@ impl JsContext {
     )?;
     engine.engine.api().attach_aot(ctx);
     if role.has_node_apis() {
-      for (url, source) in runtime_sources(Runtime::Node) {
-        engine.run(source(), url)?;
+      for &script in runtime_sources(Runtime::Node) {
+        engine.run(script)?;
       }
     }
-    for (url, source) in runtime_sources(Runtime::Web) {
-      engine.run(source(), url)?;
+    for &script in runtime_sources(Runtime::Web) {
+      engine.run(script)?;
     }
     engine.engine.take_hooks();
     if matches!(role, Role::Renderer(_)) {
@@ -428,9 +428,9 @@ impl JsContext {
       if dev {
         engine.eval("globalThis.__omappInternal.__omappDev=true", "omapp:dev")?;
       }
-      for (url, source) in runtime_sources(Runtime::Page) {
-        if *url != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
-          engine.run(source(), url)?;
+      for &script in runtime_sources(Runtime::Page) {
+        if script.0 != "omapp:gpu" || features.has(crate::bundle::Feature::WebGpu) {
+          engine.run(script)?;
         }
       }
       if !features.has(crate::bundle::Feature::JsExecute) {
@@ -453,10 +453,10 @@ impl JsContext {
     self.evaluate(source, url, false)
   }
 
-  fn run(&self, source: &'static str, url: &'static str) -> Result<()> {
+  fn run(&self, script: jsc::Source) -> Result<()> {
     let mut exception = ptr::null_mut();
-    let result = self.engine.run(source, url, &mut exception);
-    self.checked(url, result, exception).map(drop)
+    let result = self.engine.run(script, &mut exception);
+    self.checked(script.0, result, exception).map(drop)
   }
 
   fn checked(&self, url: &str, result: Ptr, exception: Ptr) -> Result<Ptr> {

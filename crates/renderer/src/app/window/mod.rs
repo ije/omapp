@@ -725,6 +725,7 @@ pub struct Window {
   controls: (Vec<crate::NativeControl>, Option<crate::ControlSink>),
   dirty: bool,
   drawing: bool,
+  pub(super) paint_uses_focus: Cell<bool>,
   // A layout for a script read, not a frame.
   reading: bool,
   // State outside the tree that prepaint reads changed, so a layout for a script can't leave out its prepaint.
@@ -840,6 +841,7 @@ impl Window {
       controls: Default::default(),
       dirty: false,
       drawing: false,
+      paint_uses_focus: Cell::new(false),
       reading: false,
       unread: false,
       #[cfg(debug_assertions)]
@@ -1246,6 +1248,10 @@ impl Window {
   }
 
   pub fn is_active(&self) -> bool {
+    // A later frame may reuse the paint of a caret or terminal without reading focus again.
+    if self.drawing {
+      self.paint_uses_focus.set(true);
+    }
     self.platform.is_active()
   }
 

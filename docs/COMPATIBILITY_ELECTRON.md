@@ -51,6 +51,8 @@ The runtime uses these rules when an Electron operation depends on the desktop p
 
 On macOS, `app.setActivationPolicy()`, `app.dock.hide()` and `app.dock.show()` can run before `ready`. The last call sets the launch policy. The default is `regular`. With `prohibited`, the app skips activation at launch and ignores `app.focus()`.
 
+On macOS, `show()` brings a window with `focusable: false` to the front without taking keyboard focus, like `showInactive()`.
+
 <!-- electron-platform -->
 | API | Members | macOS | Windows | Linux |
 |---|---|---|---|---|

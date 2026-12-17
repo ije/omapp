@@ -228,6 +228,11 @@ impl App {
       thread: platform::app_thread(),
     };
     let native = self.platform.open_window(&options, callbacks)?;
+    // Layout can run while AppKit opens the window. Metal waits for the view before drawing.
+    #[cfg(target_os = "macos")]
+    if options.show {
+      native.force_frame();
+    }
     let text_system = Rc::new(self.text_system.for_window());
     let mut window = Box::new(Window::new(id, native, text_system));
     window.view = Some(build(&mut window, self));
@@ -314,6 +319,16 @@ fn frame(at: Callbacks) -> Option<bool> {
 
 struct Events;
 
+fn window_changed(at: Callbacks, focus_only: bool) {
+  native::window_event(at.id, native::WindowEvent::Changed);
+  queue(at, move |window, app| {
+    if !focus_only || window.paint_uses_focus.get() {
+      window.refresh();
+    }
+    window.with_view(app, |view, window, app| view.window_changed(window, app));
+  });
+}
+
 impl WindowEvents for Events {
   fn input(&self, at: Callbacks, event: Event) -> bool {
     with(at, move |window, app| {
@@ -382,11 +397,12 @@ impl WindowEvents for Events {
   }
 
   fn changed(&self, at: Callbacks) {
-    native::window_event(at.id, native::WindowEvent::Changed);
-    queue(at, |window, app| {
-      window.refresh();
-      window.with_view(app, |view, window, app| view.window_changed(window, app));
-    });
+    window_changed(at, false);
+  }
+
+  #[cfg(target_os = "macos")]
+  fn focus_changed(&self, at: Callbacks) {
+    window_changed(at, true);
   }
 
   fn appearance_changed(&self, at: Callbacks) {

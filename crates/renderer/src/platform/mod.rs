@@ -150,6 +150,8 @@ pub(crate) trait WindowEvents: Sync {
   fn present_live(&self, at: Callbacks, visible: bool) -> Option<Present>;
   fn resized(&self, at: Callbacks, size: Size<Pixels>, scale_factor: f32);
   fn changed(&self, at: Callbacks);
+  #[cfg(target_os = "macos")]
+  fn focus_changed(&self, at: Callbacks);
   fn appearance_changed(&self, at: Callbacks);
   fn release(&self, at: Callbacks);
   /// The GPU device is gone, so all windows draw again.
