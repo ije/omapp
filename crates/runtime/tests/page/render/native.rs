@@ -635,6 +635,94 @@ fn closed_selects_draw_only_their_selected_option() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn native_accessibility_tracks_the_page_and_performs_actions() {
+  run_hidden(
+    r#"
+      const { ffi } = __omapp;
+      const path = '/usr/lib/libobjc.A.dylib', lib = new ffi.DynamicLibrary(path);
+      const send = (args, result) => new ffi.DynamicLibrary(path).getFunction('objc_msgSend', { arguments: ['ptr', 'ptr', ...args], return: result });
+      const [object, count, at, yes] = [send([], 'ptr'), send([], 'u64'), send(['u64'], 'ptr'), send([], 'u8')];
+      const sel = lib.getFunction('sel_registerName', { arguments: ['string'], return: 'ptr' });
+      const get = (target, ...names) => names.reduce((value, name) => object(value, sel(name)), target);
+      const string = (target, name) => ffi.toString(get(target, name, 'UTF8String'));
+      const children = target => {
+        const array = get(target, 'accessibilityChildren');
+        return Array.from({ length: Number(count(array, sel('count'))) }, (_, k) => at(array, sel('objectAtIndex:'), k));
+      };
+      const view = win.getNativeWindowHandle().readBigUInt64LE();
+      const items = () => children(view).flatMap(children);
+      win.accessibleTitle = 'Reader';
+      app.accessibilitySupportEnabled = true;
+      await load('page.html');
+      await appears(() => items().length, n => n >= 4, 'accessible elements');
+      if (string(get(view, 'window'), 'accessibilityTitle') !== 'Reader' || win.title === 'Reader') fail('accessible title');
+      const find = name => items().find(item => string(item, 'accessibilityLabel') === name);
+      const check = find('Save'), button = find('Send'), field = find('Secret');
+      if (!check || !button || !field || find('Hidden') || find('Invisible')) fail(items().map(item => string(item, 'accessibilityLabel')));
+      if (string(check, 'accessibilityRole') !== 'AXCheckBox' || yes(get(check, 'accessibilityValue'), sel('boolValue'))) fail('checkbox');
+      if (get(field, 'accessibilityValue')) fail('password value');
+      const edit = find('Editor'), tabs = find('Pages'), tab = children(tabs)[0];
+      if (string(tabs, 'accessibilityRole') !== 'AXTabGroup' || !yes(tab, sel('isAccessibilitySelected'))) fail('tab group');
+      await run("document.querySelector('[role~=tablist]').focus()");
+      await appears(() => yes(tab, sel('isAccessibilityFocused')), Boolean, 'active descendant');
+      if (string(edit, 'accessibilityHelp') !== 'Name help' || !yes(edit, sel('isAccessibilityRequired'))) fail('field properties');
+      if (!yes(button, sel('isAccessibilityExpanded')) || Number(count(get(button, 'accessibilityValue'), sel('integerValue'))) !== 2) fail('toggle');
+      if (Number(count(edit, sel('accessibilityNumberOfCharacters'))) !== 4) fail('UTF-16 length');
+      const setRange = send(['u64', 'u64'], 'void'), set = send(['ptr'], 'void');
+      setRange(edit, sel('setAccessibilitySelectedTextRange:'), 1n, 2n);
+      await appears(() => string(edit, 'accessibilitySelectedText'), text => text === '😀', 'selected text');
+      set(edit, sel('setAccessibilitySelectedText:'), get(button, 'accessibilityLabel'));
+      await appears(() => string(edit, 'accessibilityValue'), text => text === 'ASendB', 'replace text');
+      set(edit, sel('setAccessibilityValue:'), get(check, 'accessibilityLabel'));
+      await appears(() => run("document.querySelector('textarea').value"), text => text === 'Save', 'set value');
+      await run("document.querySelector('textarea').setSelectionRange(0, 2)");
+      await appears(() => string(edit, 'accessibilitySelectedText'), text => text === 'Sa', 'page selection');
+      await run(`customElements.define('x-toggle', class extends HTMLElement {
+        constructor() {
+          super();
+          this.api = this.attachInternals();
+          this.api.role = 'switch';
+          this.api.ariaLabel = 'Night';
+          this.api.ariaChecked = true;
+        }
+      });
+      const box = document.createElement('x-toggle');
+      box.textContent = 'Switch';
+      document.body.append(box)`);
+      await appears(() => find('Night'), Boolean, 'custom element');
+      const toggle = find('Night');
+      if (string(toggle, 'accessibilitySubrole') !== 'AXSwitch' || !yes(get(toggle, 'accessibilityValue'), sel('boolValue'))) fail('switch defaults');
+      await run("document.querySelector('x-toggle').ariaLabel = 'Mode'");
+      await appears(() => find('Mode'), Boolean, 'attribute overrides default');
+      await run("document.querySelector('x-toggle').api.ariaChecked = false");
+      await appears(() => yes(get(toggle, 'accessibilityValue'), sel('boolValue')), on => !on, 'updated default');
+      if (!yes(check, sel('accessibilityPerformPress'))) fail('press');
+      await appears(() => run("document.querySelector('#save').checked"), Boolean, 'checkbox changed');
+      await appears(() => yes(get(find('Save'), 'accessibilityValue'), sel('boolValue')), Boolean, 'accessible value');
+      if (find('Save') !== check) fail('checkbox lost identity');
+      if (!yes(check, sel('isAccessibilityFocused'))) fail('focus');
+      await run("document.querySelector('#save').indeterminate = true");
+      await appears(() => Number(count(get(find('Save'), 'accessibilityValue'), sel('unsignedIntegerValue'))), n => n === 2, 'mixed checkbox');
+      await run("document.querySelector('button').disabled = true");
+      await appears(() => yes(find('Send'), sel('isAccessibilityEnabled')), on => !on, 'disabled state');
+      if (yes(find('Send'), sel('accessibilityPerformPress'))) fail('disabled press');
+      await run("document.querySelector('#save').remove()");
+      await appears(() => find('Save'), item => !item, 'removed control');
+      app.setAccessibilitySupportEnabled(false);
+      await appears(() => items().length, n => n === 0, 'disabled accessibility');
+    "#,
+    &[("page.html", "<body><h1>Form</h1><span id='action' hidden>Send</span><button aria-labelledby='action' aria-pressed='mixed' aria-expanded='true'>Go</button>
+      <label for='save'>Save<span hidden>Hidden</span></label><input type='checkbox' id='save'>
+      <input type='password' aria-label='Secret' value='private'>
+      <span id='help' hidden>Name help</span><textarea aria-label='Editor' aria-describedby='help' required>A😀B</textarea>
+      <div role='unknown tablist' tabindex='0' aria-label='Pages' aria-activedescendant='one'><button id='one' role='tab' aria-selected='true'>One</button></div>
+      <div aria-hidden='true'><button>Hidden</button></div><button style='display:none'>Invisible</button></body>")],
+  );
+}
+
+#[test]
 #[ignore = "requires the macOS window server"]
 fn native_overlays_stack_in_one_order() {
   let text = run_hidden(

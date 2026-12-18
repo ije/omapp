@@ -2,6 +2,21 @@ use super::{diff::DAMAGE_RECTS, *};
 use crate::gpu::{BOX, rect as bounds};
 
 #[test]
+fn scroll_destinations_stay_inside_the_viewport() {
+  let viewport = [10, 20, 50, 80];
+  for (by, dest) in [
+    ([0, 10], [10, 20, 50, 70]),
+    ([0, -10], [10, 30, 50, 70]),
+    ([-4, 3], [14, 20, 46, 77]),
+    ([4, -3], [10, 23, 46, 77]),
+  ] {
+    assert_eq!(scroll_destination((viewport, by)), Some(dest));
+  }
+  assert_eq!(scroll_destination((viewport, [50, 0])), None);
+  assert_eq!(scroll_destination((viewport, [0, -81])), None);
+}
+
+#[test]
 fn copied_spans_draw_like_their_paint() {
   let mask = Clip::from(bounds([0., 0., 200., 200.]));
   let at = |x: f32| Instance::new(BOX, bounds([x, x, 10., 10.]), mask);

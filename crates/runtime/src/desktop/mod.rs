@@ -1,3 +1,4 @@
+mod accessibility;
 pub mod app;
 pub(crate) mod main;
 pub(crate) mod mcp;
@@ -491,6 +492,73 @@ impl Desktop {
         }
         match action {
           "create" => self.open(id, args, cx.as_deref_mut(), runtime)?,
+          "accessibility" | "accessibilityClient" | "accessibilityTitle" => {
+            let view = &self.views[&id];
+            if let (Some(input), Some(handle), Some(cx)) =
+              (view.input.upgrade(), view.handle, cx.as_deref_mut())
+            {
+              let mut tree = input.accessibility.borrow_mut();
+              match action {
+                #[cfg(not(target_os = "macos"))]
+                "accessibilityClient" => tree.kit.client = args[2] == true,
+                #[cfg(not(target_os = "macos"))]
+                "accessibilityTitle" => {
+                  if tree.kit.custom_title && args[3] != true {
+                    continue;
+                  }
+                  tree.kit.custom_title = args[3] == true;
+                  tree.kit.title = args[2].as_str().unwrap_or_default().into();
+                  if !tree.active() {
+                    continue;
+                  }
+                  tree.last = None;
+                }
+                _ => tree.enabled = args[2] == true,
+              }
+              cx.update_window(handle, |window, _| {
+                if tree.active() {
+                  window.refresh();
+                } else {
+                  tree.update(window, id, None);
+                }
+              });
+            }
+          }
+          "accessibilityAction" => {
+            let view = &self.views[&id];
+            let node = args[2].as_u64().unwrap_or_default() as usize;
+            let current = view.input.upgrade().is_some_and(|input| {
+              let tree = input.accessibility.borrow();
+              #[cfg(target_os = "macos")]
+              let revision = args[3].as_u64();
+              #[cfg(not(target_os = "macos"))]
+              let revision = tree.kit.revisions.get(&node).copied();
+              tree.active()
+                && revision.is_some_and(|revision| {
+                  self
+                    .host
+                    .borrow()
+                    .store
+                    .borrow()
+                    .pages
+                    .get(&id)
+                    .is_some_and(|page| {
+                      node < page.doc.nodes.len() && page.doc.nodes.revision(node) == revision
+                    })
+                })
+            });
+            if current
+              && let Some(renderer) = view.renderer.clone()
+              && let Err(error) = scripted(cx.as_deref_mut(), || {
+                renderer.call(
+                  "__omappAccessibilityAction",
+                  &[&args[2].to_string(), &args[4].to_string()],
+                )
+              })
+            {
+              eprintln!("omapp: accessibility: {error:#}");
+            }
+          }
           "load" | "loadFile" => {
             // A close stops the scripts of the page, so its load fails and must not end the app.
             if let Err(error) = self.load(id, action, args, cx.as_deref_mut())
@@ -1351,6 +1419,8 @@ impl Desktop {
       });
       crate::host::context::BEFORE_EXIT.set(Some(renderer::before_exit));
       crate::native::observe();
+      #[cfg(target_os = "macos")]
+      accessibility::observe(&main);
       let opened = main.clone();
       if let Err(error) = main.ready(|| {
         renderer::native::on_open_urls(move |list| {

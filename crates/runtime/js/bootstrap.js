@@ -1073,6 +1073,7 @@
   const closed = win => {
     const closing = quitting;
     windows.delete(win.id);
+    if (accessibilityClients.has(win.id)) accessibilityClient(win.id, false);
     for (const child of win.contentView.children) win.contentView.removeChildView(child);
     const page = pages.get(win.webContents);
     page?.load?.reject(loadError(-3, 'ERR_ABORTED', page.load.url));
@@ -1205,6 +1206,8 @@
       if (hiddenInMissionControl) this.setHiddenInMissionControl(true);
       if (kiosk) this.setKiosk(true);
       if (!page) return;
+      if (preferences.accessibleTitle != null) this.accessibleTitle = preferences.accessibleTitle;
+      if (accessibility) call('window', 'accessibility', this.id, true);
       this.webContents._listen();
       app.emit('web-contents-created', event(), this.webContents);
       app.emit('browser-window-created', event(), this);
@@ -1374,7 +1377,11 @@
     toggleTabBar() { state(this); }
     get tabbingIdentifier() { return state(this).tabbing; }
     get accessibleTitle() { const windowState = state(this); return windowState.accessibleTitle ?? windowState.title; }
-    set accessibleTitle(title) { state(this).accessibleTitle = String(title); }
+    set accessibleTitle(title) {
+      const current = state(this);
+      current.accessibleTitle = String(title);
+      call('window', 'accessibleTitle', this.id, current.accessibleTitle);
+    }
     get excludedFromShownWindowsMenu() { return state(this).windowsMenu; }
     set excludedFromShownWindowsMenu(excluded) { this.#flag('windowsMenu', excluded); }
     static {
@@ -1425,6 +1432,25 @@
   }
   __platformWindowOverrides();
   const app = new events.EventEmitter();
+  const accessibilityModes = ['nativeAPIs', 'webContents', 'inlineTextBoxes', 'extendedProperties', 'screenReader', 'html', 'labelImages', 'pdfPrinting'];
+  const accessibilityClients = new Set();
+  let accessibility = false, features = [], automatic = false;
+  const setFeatures = (modes, auto = false) => {
+    if (!Array.isArray(modes) || modes.some(mode => !accessibilityModes.includes(mode))) throw new TypeError('Invalid accessibility features');
+    automatic = auto;
+    features = accessibilityModes.filter(mode => modes.includes(mode));
+    const enabled = features.includes('nativeAPIs') && features.includes('webContents');
+    if (enabled === accessibility) return;
+    accessibility = enabled;
+    for (const win of windows.values()) if (win.webContents) call('window', 'accessibility', win.id, enabled);
+    if (ready) app.emit('accessibility-support-changed', event(), enabled);
+  };
+  const accessibilityClient = (id, on) => {
+    if (on) {
+      accessibilityClients.add(id);
+      if (!accessibility) setFeatures(accessibilityModes.slice(0, 5), true);
+    } else if (accessibilityClients.delete(id) && !accessibilityClients.size && automatic) setFeatures([], true);
+  };
   const event = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
   const switches = new Map(info.argv.slice(1).flatMap(arg => { const match = /^--([^=]+)(?:=(.*))?$/s.exec(arg); return match ? [[match[1], match[2] ?? '']] : []; }));
   let quitting = false, name = info.appName, locale;
@@ -1494,14 +1520,16 @@
     resolveProxy: async url => call('web.proxy', String(url)),
     setProxy: async config => { call('web.proxy', null, { ...config }); },
     enableSandbox: () => { if (ready) throw new Error('app.enableSandbox() can only be called before app is ready'); },
-    isAccessibilitySupportEnabled: () => false,
-    getAccessibilitySupportFeatures: () => [],
+    isAccessibilitySupportEnabled: () => accessibility,
+    getAccessibilitySupportFeatures: () => features.slice(),
+    setAccessibilitySupportEnabled: enabled => setFeatures(enabled ? accessibilityModes.slice(0, 4) : []),
+    setAccessibilitySupportFeatures: modes => setFeatures(modes),
     // These do nothing: they tune Chromium.
-    setAccessibilitySupportEnabled() {}, setAccessibilitySupportFeatures() {}, configureHostResolver() {}, disableDomainBlockingFor3DAPIs() {}, setClientCertRequestPasswordHandler() {}, configureWebAuthn() {}, startAppShimServer() {}, stopAppShimServer() {},
+    configureHostResolver() {}, disableDomainBlockingFor3DAPIs() {}, setClientCertRequestPasswordHandler() {}, configureWebAuthn() {}, startAppShimServer() {}, stopAppShimServer() {},
   });
   // An x64 build on Windows on Arm runs under emulation.
   Object.defineProperty(app, 'runningUnderARM64Translation', { get: () => info.platform === 'win32' && call('native.app.translated', null), enumerable: true });
-  Object.defineProperty(app, 'accessibilitySupportEnabled', { get: () => false, set() {}, enumerable: true });
+  Object.defineProperty(app, 'accessibilitySupportEnabled', { get: app.isAccessibilitySupportEnabled, set: app.setAccessibilitySupportEnabled, enumerable: true });
   Object.defineProperty(app, 'name', { get: () => name, set: app.setName, enumerable: true });
   Object.defineProperty(app, 'hasWindows', { get: () => windows.size > 0, enumerable: true });
   nativeShell.bindApp?.(app, info.appName, () => BaseWindow.getFocusedWindow(), () => { for (const win of windows.values()) win.webContents?._listen(); });
@@ -1542,6 +1570,7 @@
   const dispatch = (name, id, data) => {
     const win = windows.get(id);
     if (name === 'will-finish-launching') app.emit(name);
+    else if (name === 'accessibilityClient' && (id === 0 || win)) accessibilityClient(id, data);
     else if (name === 'ready') { ready = true; resolveReady(); app.emit('ready', event(), {}); }
     else if (name === 'closed') { if (win) closed(win); }
     else if (name === 'webRequest') browsers.webRequest(id, data, window => windows.get(window)?.webContents);

@@ -2,7 +2,7 @@ use crate::{
   Color, Rect, Size,
   gpu::atlas::{self, PageKind, PageList, PageStore, Tile},
   gpu::frame::{Command, FrameHistory, Mask, Pool, RenderFrame, Target},
-  gpu::scene::Scene,
+  gpu::scene::{Scene, scroll_destination},
   gpu::{ATTRIBUTES, Blur, Composite, Globals, Instance, MAX_INSTANCE_BYTES, Plain, bytes},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -15,7 +15,7 @@ use std::{
 };
 use windows::{
   Win32::{
-    Foundation::{HMODULE, HWND, RECT, S_OK},
+    Foundation::{HMODULE, HWND, POINT, RECT, S_OK},
     Graphics::{
       Direct3D::*,
       Direct3D11::*,
@@ -618,17 +618,32 @@ impl Renderer {
         return Ok(None);
       }
     }
-    let own = scene.frame_damage(self.size, !capture && !self.history.is_empty(), capture);
+    let mut own = scene.frame_damage(self.size, !capture && !self.history.is_empty(), capture);
     if own.as_ref().is_some_and(Vec::is_empty) {
       return Ok(None);
     }
     let surface = self.surface.as_ref().context("no surface")?;
     // WARNING: D3D11 remaps buffer zero across flips. Track successful presents to identify its pixels.
     let buffer = surface.next_buffer;
-    let damage = if own.is_some() && scene.shift.is_none() && self.gpu.clear_rect.is_some() {
-      self.history.repair(scene, self.size, |old| *old == buffer)
-    } else {
-      None
+    // Present1 copies the last front buffer under the dirty rectangles, even on consecutive scrolls.
+    let mut scroll = None;
+    let damage = match scene.shift {
+      _ if own.is_none() || self.gpu.clear_rect.is_none() => None,
+      None => self.history.repair(scene, self.size, |old| *old == buffer),
+      Some(shift @ ([x, y, w, h], [dx, dy])) => {
+        let [width, height] = self.size.map(|side| side as i32);
+        if x >= 0
+          && y >= 0
+          && w <= width - x
+          && h <= height - y
+          && let Some(dest) = scroll_destination(shift)
+        {
+          scroll = Some((rectangle(dest), POINT { x: -dx, y: -dy }));
+          own.take()
+        } else {
+          None
+        }
+      }
     };
     let mut frame = mem::take(&mut self.frame);
     frame.prepare_scissors(damage.unwrap_or_default(), false);
@@ -657,7 +672,7 @@ impl Renderer {
     // The pacing thread times frames, so presents don't wait for a vertical blank.
     // SAFETY: presents the back buffer that was just drawn.
     let mut dirty: Vec<_> = self.frame.damage().iter().copied().map(rectangle).collect();
-    let params = DXGI_PRESENT_PARAMETERS {
+    let mut params = DXGI_PRESENT_PARAMETERS {
       DirtyRectsCount: dirty.len() as u32,
       pDirtyRects: if dirty.is_empty() {
         std::ptr::null_mut()
@@ -666,6 +681,12 @@ impl Renderer {
       },
       ..Default::default()
     };
+    if !dirty.is_empty()
+      && let Some((rect, offset)) = &mut scroll
+    {
+      params.pScrollRect = rect;
+      params.pScrollOffset = offset;
+    }
     let status = unsafe { surface.chain.Present1(0, DXGI_PRESENT(0), &params) };
     status.ok()?;
     if status == S_OK {

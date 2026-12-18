@@ -71,6 +71,11 @@ impl Desktop {
       let later = child || options["focusable"] == false;
       let show = options["show"] != false;
       let window_options = WindowOptions {
+        #[cfg(windows)]
+        accessibility: Some(std::sync::Arc::new(super::accessibility::kit::Handler {
+          window: id,
+          link: self.link.clone(),
+        })),
         bounds: Rect::new(origin, outer),
         outer_size: options["useContentSize"] != true,
         title: options["title"].as_str().unwrap_or("omapp").to_owned(),
@@ -85,6 +90,12 @@ impl Desktop {
       };
       let handle = cx.open_window(window_options, |window, _| {
         let view = PageView::new(runtime, host, id, window.id());
+        #[cfg(not(target_os = "macos"))]
+        {
+          let mut tree = view.input.accessibility.borrow_mut();
+          tree.enabled = self.template.app.rust_main;
+          tree.kit.title = options["title"].as_str().unwrap_or("omapp").into();
+        }
         crate::render::Hud::install(&view.page, window);
         (data, input) = (Rc::downgrade(&view.page), Rc::downgrade(&view.input));
         Box::new(view)

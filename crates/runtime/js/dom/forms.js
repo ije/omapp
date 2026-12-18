@@ -592,6 +592,24 @@ class ElementInternals {
     return false;
   }
 }
+for (const name of ariaProperties) {
+  const attr = name.replace('aria', 'aria-').toLowerCase();
+  Object.defineProperty(ElementInternals.prototype, name, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return this._node._m.aria?.get(attr) ?? null;
+    },
+    set(value) {
+      const rec = this._node._m;
+      value = value == null ? null : String(value);
+      if ((rec.aria?.get(attr) ?? null) === value) return;
+      if (value === null) rec.aria.delete(attr);
+      else (rec.aria ??= new Map()).set(attr, value);
+      call('dom.aria', rec.id, attr, value);
+    }
+  });
+}
 // As in Chrome, the message hides after some seconds or at the next key, press, wheel or focus change.
 let hideBubble = null;
 const showValidation = control => {
@@ -804,7 +822,7 @@ class HTMLInputElement extends HTMLElement {
     this._start = start;
     this._end = end;
     this._direction = direction;
-    if (active === this) call('dom.selection', this._id, start, end);
+    if (active === this) call('dom.selection', this._id, start, end, false, direction === 'backward');
     // Selections by the user fire `select` only when they select text, as in Chrome.
     if (changed) {
       selectionChanged(this);

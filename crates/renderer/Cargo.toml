@@ -97,6 +97,8 @@ objc2-quartz-core = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+accesskit.workspace = true
+accesskit_windows = "0.35.3"
 windows = { workspace = true, features = [
     "Win32_Globalization",
     "Win32_Graphics_Direct3D",

@@ -94,12 +94,12 @@ class Element extends Node {
     }
   }
   get attributes() {
-    const attrs = listOf(
-      NamedNodeMap,
-      this._m.attrs.keys().map(name => attrNode(this, name))
-    );
-    for (const attr of attrs) if (!(attr.name in attrs)) attrs[attr.name] = attr;
-    return attrs;
+    if (!this._attributeMap) {
+      const map = Object.create(NamedNodeMap.prototype);
+      map[owner] = this;
+      this._attributeMap = new Proxy(map, attributeMap);
+    }
+    return this._attributeMap;
   }
   getAttributeNames() {
     return [...this._m.attrs.keys()];
@@ -200,6 +200,7 @@ class Element extends Node {
     const attr = this._attrs?.get(name);
     if (attr) {
       attr._value = oldValue;
+      attr._owner = this.ownerDocument;
       attr.ownerElement = null;
       this._attrs.delete(name);
     }
@@ -241,15 +242,17 @@ class Element extends Node {
       old = key === null ? null : attrNode(this, key);
     if (old) {
       old._value = this._m.attrs.get(key);
+      old._owner = this.ownerDocument;
       old.ownerElement = null;
       this._attrs.delete(key);
       if (key !== attr.name) this._removeAttr(key);
     }
     if (namespace === null) this._spaces?.delete(attr.name);
     else (this._spaces ??= new Map()).set(attr.name, namespace);
-    this._setAttr(attr.name, attr.value);
+    const value = attr.value;
     attr.ownerElement = this;
     (this._attrs ??= new Map()).set(attr.name, attr);
+    this._setAttr(attr.name, value);
     return old;
   }
   setAttributeNodeNS(attr) {
@@ -570,7 +573,8 @@ class Element extends Node {
       (ring = options?.focusVisible ?? showsRing(this)),
       !windowFocused
     );
-    if (editable(this)) call('dom.selection', this._id, this._start ?? 0, this._end ?? 0);
+    if (editable(this))
+      call('dom.selection', this._id, this._start ?? 0, this._end ?? 0, false, this._direction === 'backward');
     if (!options?.preventScroll) this.scrollIntoView({ block: 'if-needed', inline: 'if-needed' });
     // Like Chrome, an editing host that gets focus without the selection in it gets a caret at its start.
     if (this.isContentEditable && !this.contains(selection.anchorNode))
@@ -1133,7 +1137,7 @@ Object.defineProperty(Element.prototype, 'slot', {
     this.setAttribute('slot', value);
   }
 });
-for (const name of [
+const ariaProperties = [
   'role',
   'ariaAtomic',
   'ariaAutoComplete',
@@ -1178,7 +1182,8 @@ for (const name of [
   'ariaValueMin',
   'ariaValueNow',
   'ariaValueText'
-]) {
+];
+for (const name of ariaProperties) {
   const attr = name.replace('aria', 'aria-').toLowerCase();
   Object.defineProperty(Element.prototype, name, {
     get() {

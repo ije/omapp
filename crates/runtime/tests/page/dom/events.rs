@@ -477,7 +477,68 @@ fn aria_properties_reflect_and_select_focuses_fields() {
         if (toggle.hasAttribute('aria-pressed') || toggle.ariaPressed !== null) throw Error('null removes the attribute');
         toggle.focus(); field.select();
         if (document.activeElement !== field || field.selectionStart !== 0 || field.selectionEnd !== 4) throw Error('select() focuses the field');
+        customElements.define('x-box', class extends HTMLElement {
+          constructor() {
+            super();
+            this.api = this.attachInternals();
+            this.api.role = 'switch';
+            this.api.ariaChecked = true;
+          }
+        });
+        const box = document.createElement('x-box');
+        document.body.append(box);
+        if (box.role !== null || box.api.ariaChecked !== 'true' || box.hasAttribute('aria-checked')) throw Error('ARIA defaults');
+        box.ariaChecked = 'false';
+        if (box.api.role !== 'switch' || box.api.ariaChecked !== 'true') throw Error('independent defaults');
+        box.api.ariaChecked = null;
+        if (box.api.ariaChecked !== null || box.ariaChecked !== 'false') throw Error('clear ARIA default');
     "#, "test").unwrap();
+}
+
+#[test]
+fn accessibility_actions_use_the_page_editor() {
+  let (_host, page) = css_page(
+    "<body><input value='A😀B'><textarea></textarea><div role='textbox' contenteditable='true'>a<b>bc</b>d</div>
+    <input type='password' value='secret'><fieldset disabled><input></fieldset>
+    <div aria-disabled='true'><button>Go</button></div></body>",
+  );
+  page.eval(r#"
+    const [input, area, editor, secret, locked, button] = document.querySelectorAll('input,textarea,[role],button');
+    const send = (node, ...args) => __omappAccessibilityAction(node._id, args);
+    const log = [];
+    input.onbeforeinput = e => {
+      log.push([e.type, e.inputType, e.isTrusted]);
+      if (e.data === 'cancel') e.preventDefault();
+    };
+    input.oninput = e => log.push([e.type, e.inputType, e.isTrusted]);
+    send(input, 'select', [0, 2], [0, 1]);
+    if (input.selectionStart !== 1 || input.selectionEnd !== 3 || input.selectionDirection !== 'backward')
+      throw Error('backward selection');
+    send(input, 'replace', '界');
+    send(input, 'set', 'cancel');
+    if (input.value !== 'A界B' || input.selectionStart !== 2 || log.join('|') !==
+      'beforeinput,insertText,true|input,insertText,true|beforeinput,insertReplacementText,true') throw Error(log);
+    input.readOnly = true;
+    send(input, 'select', 0, 2);
+    send(input, 'replace', 'bad');
+    if (input.selectionEnd !== 2 || input.value !== 'A界B') throw Error('readonly');
+    send(area, 'set', 'x\n😀z');
+    send(area, 'select', [2, 0], [2, 1]);
+    send(area, 'replace', 'b');
+    if (area.value !== 'x\nbz') throw Error(area.value);
+    send(editor, 'select', 1, 3);
+    if (getSelection().toString() !== 'bc') throw Error('editor selection');
+    send(editor, 'replace', 'X');
+    if (editor.textContent !== 'aXd') throw Error(editor.innerHTML);
+    editor.ariaReadOnly = 'true';
+    send(editor, 'set', 'bad');
+    send(secret, 'set', 'bad');
+    send(locked, 'set', 'bad');
+    button.onclick = () => log.push('press');
+    send(button, 'press');
+    if (editor.textContent !== 'aXd' || secret.value !== 'secret' || locked.value || log.length !== 3)
+      throw Error('edited protected content');
+  "#, "test").unwrap();
 }
 
 #[test]

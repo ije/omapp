@@ -40,6 +40,7 @@ static CLASS: AtomicU16 = AtomicU16::new(0);
 
 struct Shared {
   hwnd: HWND,
+  accessibility: Option<RefCell<crate::native::SubclassingAdapter>>,
   callbacks: Callbacks,
   chromeless: bool,
   scale: Cell<f32>,
@@ -243,6 +244,11 @@ impl Window {
       });
       let shared = Rc::new(Shared {
         hwnd,
+        // The UI Automation provider must be installed before the first ShowWindow.
+        accessibility: options
+          .accessibility
+          .as_ref()
+          .map(|handler| RefCell::new(handler.install(hwnd))),
         callbacks,
         chromeless: options.titlebar_hidden || options.frameless,
         scale: Cell::new(GetDpiForWindow(hwnd) as f32 / USER_DEFAULT_SCREEN_DPI as f32),
@@ -411,6 +417,17 @@ struct Handed(WindowChange);
 unsafe impl Send for Handed {}
 
 impl WindowControl {
+  pub fn update_accessibility(&self, update: accesskit::TreeUpdate) {
+    self.act(move |shared| {
+      if let Some(adapter) = &shared.accessibility {
+        let events = adapter.borrow_mut().update_if_active(|| update);
+        if let Some(events) = events {
+          events.raise();
+        }
+      }
+    });
+  }
+
   fn act(&self, f: impl FnOnce(&Shared) + Send + 'static) {
     let (hwnd, id) = (self.hwnd, self.id);
     let run = move || {

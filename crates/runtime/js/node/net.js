@@ -85,26 +85,39 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (this._socket !== undefined) throw fail('ERR_SOCKET_CONNECTION', 'Socket is already connected', Error);
       const [options, listener] = normalize(args);
       if (options.path === undefined && options.port === undefined) throw fail('ERR_MISSING_ARGS', 'The "options" or "port" or "path" argument must be specified');
-      if (options.path === undefined) options.port = port(options.port, 'Port');
+      if (options.path === undefined) {
+        options.port = port(options.port, 'Port');
+        if (options.localAddress && !call('web.tcp.ip', options.localAddress)) throw fail('ERR_INVALID_IP_ADDRESS', `Invalid IP address: ${options.localAddress}`);
+        if (options.localPort != null) {
+          if (typeof options.localPort !== 'number') throw fail('ERR_INVALID_ARG_TYPE', 'The "options.localPort" property must be of type number.');
+          port(options.localPort, 'localPort');
+        }
+        if (options.family === 'IPv4') options.family = 4;
+        if (options.family === 'IPv6') options.family = 6;
+      }
+      const ip = options.path === undefined && call('web.tcp.ip', options.host ??= 'localhost');
+      const lookup = options.path === undefined && !ip;
+      if (lookup && typeof options.lookup !== 'function' && options.family && options.family !== 4 && options.family !== 6)
+        throw fail('ERR_INVALID_ARG_VALUE', "The property 'options.family' must be one of: 0, 4, 6.");
       if (listener) this.once('connect', listener);
-      this.connecting = true; this.pending = true; this._lookup = options.path === undefined && !call('web.tcp.ip', options.host ??= 'localhost') ? options.host : undefined;
+      this.connecting = true; this.pending = true; this._lookup = lookup ? options.host : undefined;
       if (typeof options.lookup === 'function' && this._lookup) {
         this._lookup = undefined;
         options.lookup(options.host, { family: options.family ?? 0, hints: options.hints ?? 0, all: false }, (error, address, family) => {
           if (Array.isArray(address)) ({ address, family } = address[0] ?? {});
           this.emit('lookup', error, address, family, options.host);
           if (this.destroyed) return;
-          if (error) this.destroy(error); else this._open({ ...options, host: address });
+          if (error) this.destroy(error); else this._open({ ...options, host: address }, call('web.tcp.ip', address));
         });
-      } else this._open(options);
+      } else this._open(options, ip);
       if (options.timeout) this.setTimeout(options.timeout);
       if (options.signal && options.signal !== this._signal) this._abortOn(options.signal);
       return this;
     }
-    _open(options) {
-      const ip = options.path === undefined && call('web.tcp.ip', options.host);
+    _open(options, ip) {
       if (ip && options.blockList?.check(options.host, ip === 6 ? 'ipv6' : 'ipv4')) { process.nextTick(() => this.destroy(fail('ERR_IP_BLOCKED', `IP(${options.host}) is blocked by net.BlockList`, Error))); return; }
-      this._socket = call('web.tcp.connect', { host: options.host, port: options.port, path: options.path }); sockets.set(this._socket, this);
+      const { host, port, path, localAddress, localPort } = options;
+      this._socket = call('web.tcp.connect', path === undefined ? { host, port, family: ip || options.family, localAddress, localPort } : { path }); sockets.set(this._socket, this);
       this._opened?.();
       const pending = this._pending; this._pending = null; pending?.();
     }

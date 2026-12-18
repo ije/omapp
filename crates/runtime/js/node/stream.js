@@ -723,7 +723,7 @@ globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder, tick, insp
       if (encoding !== 'buffer') state.allBuffers = false;
       if (cb !== nop) state.allNoop = false;
     } else {
-      state.writelen = length; state.writecb = cb; state.writing = state.sync = state.expectWriteCb = true;
+      state.writelen = length; state.writecb = cb === nop ? null : cb; state.writing = state.sync = state.expectWriteCb = true;
       stream._write(chunk, encoding, state.onwrite);
       state.sync = false;
     }
@@ -732,7 +732,7 @@ globalThis.__omappNodeStreams = (EventEmitter, Buffer, StringDecoder, tick, insp
     return ok && !state.destroyed && !state.errored;
   };
   const doWrite = (stream, state, writev, length, chunk, encoding, cb) => {
-    state.writelen = length; state.writecb = cb; state.writing = state.sync = state.expectWriteCb = true;
+    state.writelen = length; state.writecb = cb === nop ? null : cb; state.writing = state.sync = state.expectWriteCb = true;
     if (state.destroyed) state.onwrite(destroyedError('write'));
     else if (writev) stream._writev(chunk, state.onwrite);
     else stream._write(chunk, encoding, state.onwrite);

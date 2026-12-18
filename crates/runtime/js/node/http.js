@@ -8,6 +8,27 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
   const headersOf=(raw,join)=>{const headers={};for(let i=0;i<raw.length;i+=2){const name=raw[i].toLowerCase(),value=raw[i+1];if(name==='set-cookie')(headers[name]??=[]).push(value);else if(!Object.hasOwn(headers,name))headers[name]=value;else if(join||!single.has(name))headers[name]+=(name==='cookie'?'; ':', ')+value;}return headers;};
   const kHeaders=Symbol('kOutHeaders'),maxHeaderSize=16384,token=/^[\^_`a-zA-Z\-0-9!#$%&'*+.|~]+$/,chunkedTE=/(?:^|\W)chunked(?:$|\W)/i;
   const parseError=(code,reason)=>fail(Error,code,'Parse Error: '+reason);
+  const headerOverflow=bytesParsed=>Object.assign(parseError('HPE_HEADER_OVERFLOW','Header overflow'),{bytesParsed});
+  const headerOptions=(target,{maxHeaderSize:size,uniqueHeaders})=>{
+    if(size!==undefined){
+      if(typeof size!=='number')throw fail(TypeError,'ERR_INVALID_ARG_TYPE','The "maxHeaderSize" argument must be of type number.');
+      if(!Number.isSafeInteger(size)||size<0)throw fail(RangeError,'ERR_OUT_OF_RANGE','The value of "maxHeaderSize" is out of range.');
+    }
+    target.maxHeaderSize=size;
+    if(Array.isArray(uniqueHeaders))target._unique=new Set(uniqueHeaders.map(name=>name.toLowerCase()));
+  };
+  const distinct=raw=>{
+    const headers={__proto__:null};
+    for(let i=0;i<raw.length;i+=2)(headers[raw[i].toLowerCase()]??=[]).push(raw[i+1]);
+    return headers;
+  };
+  const headerLines=(name,value,key,unique)=>{
+    if(!Array.isArray(value))return `${name}: ${value}\r\n`;
+    if(key==='cookie'||unique?.has(key))return `${name}: ${value.join('; ')}\r\n`;
+    let lines='';
+    for(const part of value)lines+=`${name}: ${part}\r\n`;
+    return lines;
+  };
   // Content-Length and Transfer-Encoding checks of llhttp, for requests and responses.
   const framing=(raw,{'transfer-encoding':te,'content-length':length})=>{
     let lengths=0;for(let i=0;i<raw.length;i+=2)if(raw[i].length===14&&raw[i].toLowerCase()==='content-length')lengths++;
@@ -17,26 +38,48 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
   // The HTTP/1.x parser of ClientRequest (responses) and Connection (requests). `_start` reads the first line and `_onHead` the end of the head.
   function parse(data){
     if(this._buffer){data=Buffer.concat([this._buffer,data]);this._buffer=null;}
+    const limit=(this._server??this).maxHeaderSize||maxHeaderSize;
     let at=0;
     while(at<data.length&&this._state!=='done'){
       const state=this._state;
       if(state==='body'||state==='data'){const size=Math.min(this._left,data.length-at);this._left-=size;if(!this._incoming.push(data.subarray(at,at+size)))this.socket.pause();at+=size;if(!this._left){if(state==='body')this._complete();else this._state='crlf';}continue;}
-      const end=data.indexOf(10,at),limited=state==='status'||state==='header'||state==='trailers';
-      if(limited&&(this._size+=(end<0?data.length:end+1)-at)>maxHeaderSize)return this.destroy(parseError('HPE_HEADER_OVERFLOW','Header overflow'));
-      if(end<0){if(state==='status'&&!this._server&&!'HTTP/'.startsWith(data.toString('latin1',at,at+5)))return this.destroy(parseError('HPE_INVALID_CONSTANT','Expected HTTP/, RTSP/ or ICE/'));if(state==='status'&&this._server&&/[^A-Z\-\r]/.test(data.toString('latin1',at,at+16).split(' ')[0]))return this.destroy(parseError('HPE_INVALID_METHOD','Invalid method encountered'));if(limited)this._size-=data.length-at;else if(data.length-at>1024)return this.destroy(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));this._buffer=data.subarray(at);return;}
+      const end=data.indexOf(10,at),limited=state==='status'||state==='header';
+      // Trailers have a separate wire size limit, including separators and line breaks.
+      if(state==='trailers'){
+        const size=this._size+(end<0?data.length:end+1)-at;
+        if(size>limit)return this.destroy(headerOverflow(end<0?data.length:end-1));
+        if(end>=0)this._size=size;
+      }
+      // Count the URL or status text, field names and values, as llhttp does. Bound unfinished lines too.
+      if(limited&&end<0&&data.length-at+this._size>=limit){
+        const part=data.toString('latin1',at).replace(/\r$/,'');
+        const length=state==='status'?(this._server?part.split(' ',2)[1]?.length??0:Math.max(0,part.length-13)):part.replace(/:[ \t]*/,'').length;
+        if(this._size+length>=limit||part.length>limit+1024)return this.destroy(headerOverflow(data.length));
+      }
+      if(end<0){
+        if(state==='status'&&!this._server&&!'HTTP/'.startsWith(data.toString('latin1',at,at+5)))return this.destroy(parseError('HPE_INVALID_CONSTANT','Expected HTTP/, RTSP/ or ICE/'));
+        if(state==='status'&&this._server&&/[^A-Z\-\r]/.test(data.toString('latin1',at,at+16).split(' ')[0]))return this.destroy(parseError('HPE_INVALID_METHOD','Invalid method encountered'));
+        if(!limited&&state!=='trailers'&&data.length-at>1024)return this.destroy(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));
+        this._buffer=data.subarray(at);return;
+      }
       if(end===at||data[end-1]!==13)return this.destroy(parseError('HPE_CR_EXPECTED',state==='status'?'Missing expected CR after response line':'Missing expected CR after header value'));
       const line=data.toString('latin1',at,end-1);at=end+1;
-      if(state==='status'){const error=this._start(line);if(error)return this.destroy(error);}
+      if(state==='status'){
+        const error=this._start(line);if(error)return this.destroy(error);
+        if(line)this._size=(this._message.url??this._message.message).length;
+      }
       else if(state==='header'||state==='trailers'){
         if(!line){if(state==='trailers'){this._incoming.trailers=headersOf(this._incoming.rawTrailers);this._complete();}else{const max=((this._server??this).maxHeadersCount||2000)*2;if(this._message.raw.length>max)this._message.raw.length=max;if(this._onHead(data.subarray(at)))return;}continue;}
         if(line[0]===' '||line[0]==='\t')return this.destroy(parseError('HPE_INVALID_HEADER_TOKEN','Unexpected whitespace after header value'));
         const colon=line.indexOf(':'),name=line.slice(0,colon),value=line.slice(colon+1).replace(/^[ \t]+|[ \t]+$/g,'');
         if(colon<1||!token.test(name))return this.destroy(parseError('HPE_INVALID_HEADER_TOKEN','Invalid header token'));
+        if(limited)this._size+=name.length+value.length;
         if(/[\0-\x08\n-\x1f\x7f]/.test(value))return this.destroy(value.includes('\r')?parseError('HPE_LF_EXPECTED','Missing expected LF after header value'):parseError('HPE_INVALID_HEADER_TOKEN','Invalid header value char'));
         (state==='trailers'?this._incoming.rawTrailers:this._message.raw).push(name,value);
       }
       else if(state==='size'){if(!/^[\da-f]{1,15}(?:;.*)?$/i.test(line))return this.destroy(parseError('HPE_INVALID_CHUNK_SIZE','Invalid character in chunk size'));const size=parseInt(line,16);if(size){this._left=size;this._state='data';}else{this._state='trailers';this._size=0;}}
       else{if(line)return this.destroy(parseError('HPE_STRICT','Expected LF after chunk data'));this._state='size';}
+      if(limited&&this._size>=limit)return this.destroy(headerOverflow(end-1));
     }
     if(at<data.length)this._buffer=data.subarray(at);
   }
@@ -45,7 +88,8 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     get connection(){return this.socket;}set connection(socket){this.socket=socket;}
     setTimeout(ms,callback){if(callback)this.on('timeout',callback);this.socket?.setTimeout(ms);return this;}
     get client(){return this.socket;}
-    get headersDistinct(){const headers={__proto__:null};for(let i=0;i<this.rawHeaders.length;i+=2)(headers[this.rawHeaders[i].toLowerCase()]??=[]).push(this.rawHeaders[i+1]);return headers;}
+    get headersDistinct(){return distinct(this.rawHeaders);}
+    get trailersDistinct(){return distinct(this.rawTrailers);}
     read(size){if(size!==0)this._consuming=true;return super.read(size);}
     _read(){if(this._resume)return this._resume();if(!this._body){this.complete=true;this.push(null);return;}this._reader??=this._body.getReader();this._reader.read().then(({value,done})=>{if(done){this.complete=true;this.push(null);}else this.push(value);},error=>this.destroy(error?.message==='Request ended'?undefined:error));}
     // As in Node.js, the error reaches only `error` listeners that exist on the next tick.
@@ -64,9 +108,15 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(cookies.length)this.setHeader('set-cookie',cookies);
       return this;
     }
-    addTrailers(headers){for(const[name,value]of Array.isArray(headers)?headers:Object.entries(headers)){validateHeaderName(name,'Trailer name');validateHeaderValue(name,value);this._trailer=(this._trailer??'')+`${name}: ${value}\r\n`;}}
+    addTrailers(headers){
+      this._trailer='';
+      for(const[name,value]of Array.isArray(headers)?headers:Object.entries(headers)){
+        validateHeaderName(name,'Trailer name');validateHeaderValue(name,value);
+        this._trailer+=headerLines(name,value,name.toLowerCase(),this._unique);
+      }
+    }
     setHeader(name,value){if(this.headersSent)throw fail(Error,'ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(name);validateHeaderValue(name,value);(this[kHeaders]??={__proto__:null})[name.toLowerCase()]=[name,value];return this;}
-    appendHeader(name,value){const previous=this.getHeader(name);return this.setHeader(name,previous===undefined?value:[...[previous].flat(),...[value].flat()]);}
+    appendHeader(name,value){const previous=this[kHeaders]?.[String(name).toLowerCase()];return previous?this.setHeader(previous[0],[...[previous[1]].flat(),...[value].flat()]):this.setHeader(name,value);}
     getHeader(name){return this[kHeaders]?.[String(name).toLowerCase()]?.[1];}
     getHeaders(){const headers={__proto__:null};for(const key in this[kHeaders])headers[key]=this[kHeaders][key][1];return headers;}
     getHeaderNames(){return Object.keys(this[kHeaders]??{});}
@@ -88,9 +138,9 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       let head=this._first();
       // A request with a list of headers sends them in its order.
       if(this._raw)for(let i=0;i<this._raw.length;i+=2)head+=`${this._raw[i]}: ${this._raw[i+1]}\r\n`;
-      else for(const key in this[kHeaders]){const[name,value]=this[kHeaders][key];for(const part of Array.isArray(value)?value:[value])head+=`${name}: ${part}\r\n`;}
+      else for(const key in this[kHeaders]){const[name,value]=this[kHeaders][key];head+=headerLines(name,value,key,this._unique);}
       const has=key=>!!this[kHeaders]?.[key],connection=this.getHeader('connection'),te=this.getHeader('transfer-encoding'),removed=this._removed??{};
-      if(this.sendDate&&!has('date'))head+=`Date: ${new Date().toUTCString()}\r\n`;
+      if(this.sendDate&&!removed.date&&!has('date'))head+=`Date: ${new Date().toUTCString()}\r\n`;
       if(te!==undefined)this.chunkedEncoding=chunkedTE.test(te);
       // A 204 or 304 response gets no zero chunk, and the connection closes.
       if(this.chunkedEncoding&&(this.statusCode===204||this.statusCode===304)){this.chunkedEncoding=false;this.shouldKeepAlive=false;}
@@ -143,10 +193,17 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(chunked)head+=size.toString(16)+'\r\n';
       // The last chunk of end() goes out with the end of the body, as in Node.js.
       const tail=chunked?this._ending&&this.writableLength===chunk.length?(this._tailed=true,`\r\n0\r\n${this._trailer??''}\r\n`):'\r\n':'';
+      // A write callback can close the socket. Run it only after the last bytes have gone out.
+      const sent=size&&this._writableState.writecb?done:undefined;
       socket.cork();
-      if(typeof chunk==='string'&&(encoding==='latin1'||encoding==='utf8'&&!/[^\0-\x7f]/.test(head)))ready=socket.write(head+chunk+tail,encoding);
-      else{if(head)ready=socket.write(head,'latin1');if(chunk.length)ready=socket.write(chunk,encoding);if(tail)ready=socket.write(tail,'latin1');}
+      if(typeof chunk==='string'&&(encoding==='latin1'||encoding==='utf8'&&!/[^\0-\x7f]/.test(head)))ready=socket.write(head+chunk+tail,encoding,sent);
+      else{
+        if(head)ready=socket.write(head,'latin1');
+        if(chunk.length)ready=socket.write(chunk,encoding,tail?undefined:sent);
+        if(tail)ready=socket.write(tail,'latin1',sent);
+      }
       socket.uncork();
+      if(sent)return;
       if(ready)done();else socket.once('drain',done);
     }
     _final(done){
@@ -225,6 +282,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
         return true;
       }
       const res=new ServerResponse(req);
+      res._unique=server._unique;
       res.shouldKeepAlive=minor?!/(?:^|\W)close(?:$|\W)/i.test(headers.connection??''):/keep-alive/i.test(headers.connection??'');
       if(!minor)res.useChunkedEncodingByDefault=chunkedTE.test(headers.te??'');
       res._keepAlive=server.keepAliveTimeout;res._maxRequests=server.maxRequestsPerSocket;res._rejectBody=server._options.rejectNonStandardBodyWrites;
@@ -256,7 +314,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(this._state==='body'&&!this._left)this._complete();
       return false;
     }
-    _complete(){const req=this._incoming;this._since=0;req.complete=true;req.push(null);if(this._state!=='done')this._state='status';}
+    _complete(){const req=this._incoming;this._since=this._size=0;req.complete=true;req.push(null);if(this._state!=='done')this._state='status';}
     // A client error: a parse error, a timeout or an error of the socket.
     destroy(error){
       const socket=this.socket;this._since=0;this._state='done';
@@ -276,6 +334,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       const requestTimeout=options.requestTimeout??300000,headersTimeout=options.headersTimeout??Math.min(60000,requestTimeout);
       if(requestTimeout>0&&headersTimeout>requestTimeout)throw fail(RangeError,'ERR_OUT_OF_RANGE',`The value of "headersTimeout" is out of range. It must be <= requestTimeout. Received ${headersTimeout}`);
       super({allowHalfOpen:true,...options});
+      headerOptions(this,options);
       Object.assign(this,{timeout:0,keepAliveTimeout:options.keepAliveTimeout??5000,keepAliveTimeoutBuffer:options.keepAliveTimeoutBuffer??1000,headersTimeout,requestTimeout,connectionsCheckingInterval:options.connectionsCheckingInterval??30000,maxHeadersCount:null,maxRequestsPerSocket:0,requireHostHeader:options.requireHostHeader??true,_active:new Set()});
       this.on(this._tls?'secureConnection':'connection',socket=>new Connection(this,socket));
       if(listener)this.on('request',listener);
@@ -308,8 +367,11 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
     }
     createConnection(options,callback){return net.api.createConnection(options,callback);}
     getName(options={}){let name=`${options.host||'localhost'}:${options.port||''}:${options.localAddress||''}`;if(options.family===4||options.family===6)name+=':'+options.family;if(options.socketPath)name+=':'+options.socketPath;return name;}
-    addRequest(req,options){
+    addRequest(req,options,port,localAddress){
+      if(typeof options==='string')options={host:options,port,localAddress};
       options={__proto__:null,...options,...this.options};
+      if(options.family==='IPv4')options.family=4;
+      if(options.family==='IPv6')options.family=6;
       const name=this.getName(options),free=this.freeSockets[name];
       while(free?.length){const socket=this.scheduling==='fifo'?free.shift():free.pop();if(!free.length)delete this.freeSockets[name];if(!socket.writable||socket.readableLength){socket.destroy();continue;}(this.sockets[name]??=[]).push(socket);this.reuseSocket(socket,req);req.onSocket(socket);return;}
       let total=0;if(this.maxTotalSockets!==Infinity)for(const lists of [this.sockets,this.freeSockets])for(const key in lists)total+=lists[key].length;
@@ -346,6 +408,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(typeof options==='function'){callback=options;options={};}
       if(typeof input==='string'||input instanceof URL){const url=new URL(input);options={...input instanceof URL&&input,protocol:url.protocol,hostname:url.hostname.replace(/^\[|\]$/g,''),port:url.port,path:url.pathname+url.search,...(url.username||url.password?{auth:`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`}:{}),...options};}else options={...input,...options};
       const defaultAgent=options._defaultAgent??api.globalAgent;
+      headerOptions(this,options);
       let agent=options.agent;
       if(agent===false)agent=new defaultAgent.constructor();else if(agent==null&&typeof options.createConnection!=='function')agent=defaultAgent;
       const protocol=options.protocol||defaultAgent.protocol,expected=agent?.protocol??defaultAgent.protocol;
@@ -363,7 +426,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       if(this.hasHeader('expect'))this._head();
       if(callback)this.once('response',callback);
       if(options.signal){const abort=()=>this.destroy(Object.assign(new Error('The operation was aborted',{cause:options.signal.reason}),{name:'AbortError',code:'ABORT_ERR'}));if(options.signal.aborted)queueMicrotask(abort);else{options.signal.addEventListener('abort',abort,{once:true});this.once('close',()=>options.signal.removeEventListener('abort',abort));}}
-      const connect={__proto__:null,...options};delete connect.signal;
+      const connect={__proto__:null,...options,path:options.socketPath};delete connect.signal;
       if(agent)agent.addRequest(this,connect);
       else{let created=false;const done=(error,socket)=>{if(!created){created=true;this.onSocket(socket,error);}};const socket=options.createConnection(connect,done);if(socket)done(null,socket);}
     }

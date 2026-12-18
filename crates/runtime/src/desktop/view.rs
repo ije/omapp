@@ -34,6 +34,7 @@ thread_local! {
 
 // The window glue of a page view: input, page scripts and the desktop.
 pub(crate) struct Input {
+  pub(super) accessibility: RefCell<super::accessibility::Tree>,
   desktop: Rc<RefCell<Desktop>>,
   host: Rc<RefCell<Host>>,
   store: Rc<RefCell<Store>>,
@@ -69,6 +70,7 @@ impl PageView {
   ) -> Self {
     let store = host.borrow().store.clone();
     let input = Rc::new(Input {
+      accessibility: RefCell::default(),
       desktop,
       host,
       store: store.clone(),
@@ -824,6 +826,16 @@ impl renderer::View for PageView {
   }
 
   fn drawn(&mut self, snapshots: Vec<renderer::Snapshot>, window: &mut Window, cx: &mut App) {
+    if self.input.accessibility.borrow().active()
+      && let Ok(store) = self.input.store.try_borrow()
+    {
+      let id = self.input.id;
+      self
+        .input
+        .accessibility
+        .borrow_mut()
+        .update(window, id, store.pages.get(&id));
+    }
     crate::native::devtools::frame(self.input.id, false);
     // Both entries can belong to the first frame.
     if let Some(timing) = window.paint_timing()

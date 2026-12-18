@@ -143,6 +143,7 @@ fn validate_menu(template: &Value) -> Result<()> {
       "accelerator",
       "toolTip",
       "sublabel",
+      "accessibilityLabel",
       "icon",
     ] {
       ensure!(

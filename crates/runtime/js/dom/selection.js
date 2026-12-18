@@ -50,7 +50,7 @@ class Selection {
         child = parent.nodeType === 1 ? (of(parent._m.kids[offset]) ?? parent.lastChild) : null;
       if (child?.localName === 'br') nodes.push([child._id, 0, 0]);
     }
-    call('dom.selection', 0, nodes, caret, sync);
+    call('dom.selection', 0, nodes, caret, sync, this.direction === 'backward');
   }
   addRange(range) {
     if (!this.rangeCount && range.startContainer.isConnected) this._setRange(range);

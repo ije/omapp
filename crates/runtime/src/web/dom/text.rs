@@ -616,6 +616,8 @@ pub(super) fn selection(
     return Ok(Value::Null);
   }
   state.interaction.selection.clear();
+  state.interaction.accessibility_revision += 1;
+  state.interaction.backward = args[4] == true;
   state.interaction.selection_caret = None;
   if let Some(ranges) = args[1].as_array() {
     for range in ranges {

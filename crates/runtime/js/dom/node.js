@@ -783,7 +783,7 @@ class Attr extends Node {
   }
   set value(value) {
     this._value = String(value);
-    this.ownerElement?.setAttribute(this.name, this._value);
+    this.ownerElement?._setAttr(this.name, this._value);
   }
   get nodeValue() {
     return this.value;

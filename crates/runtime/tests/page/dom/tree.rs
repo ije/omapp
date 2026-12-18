@@ -26,6 +26,39 @@ fn svg_presentation_attributes_links_and_attribute_nodes() {
 }
 
 #[test]
+fn named_node_maps_are_live_and_preserve_attribute_identity() {
+  let (_, engine) = css_page("<body><div id='a'></div></body>");
+  engine.eval(r#"
+    const el = document.querySelector('div'), map = el.attributes;
+    const check = (ok, message) => { if (!ok) throw Error(message); };
+    check(map === el.attributes && !Array.isArray(map) && map instanceof NamedNodeMap, 'identity');
+    el.setAttribute('item', 'present');
+    check(map.item(1) === map.getNamedItem('ITEM') && map.item(2) === null, 'method collision');
+    const name = document.createAttributeNS('urn:test', 'p:Name');
+    name.value = 'one';
+    check(map.setNamedItemNS(name) === null && map.getNamedItemNS('urn:test', 'Name') === name, 'namespace');
+    name.value = 'two';
+    check(el.getAttributeNS('urn:test', 'Name') === 'two' && map.length === 3, 'case');
+    check(Object.keys(map).join() === '0,1,2' && Object.getOwnPropertyNames(map).join() === '0,1,2,id,item', 'keys');
+    check(map.ID === map.id && !('ID' in map) && map['p:Name'] === name, 'case of named lookups');
+    const original = map.id, replacement = document.createAttribute('id');
+    replacement.value = 'b';
+    check(map.setNamedItem(replacement) === original && original.ownerElement === null && original.value === 'a', 'replacement');
+    check(map.id === replacement && document.getElementById('b') === el && map[0] === replacement, 'id map');
+    el.removeAttribute('id');
+    check(!('id' in map) && map[1] === name && [...map].length === 2, 'order');
+    check(map.removeNamedItemNS('urn:test', 'Name') === name && !name.ownerElement, 'remove');
+    let error;
+    try { map.removeNamedItem('missing'); } catch (e) { error = e.name; }
+    check(error === 'NotFoundError', 'missing');
+    const other = new Document(), target = other.createElement('target');
+    target.attributes.setNamedItem(name);
+    target.removeAttributeNode(name);
+    check(name.ownerDocument === other && name.value === 'two', 'detached owner');
+  "#, "test").unwrap();
+}
+
+#[test]
 fn core_dom_interfaces_follow_the_standard() {
   let (_, engine) = css_page(
     "<html><body><div id='a' z='1' b='2' class='x y'>t<!--c-->u</div><template id='t'><p>hi</p></template></body></html>",

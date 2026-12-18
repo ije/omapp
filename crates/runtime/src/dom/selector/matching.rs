@@ -60,7 +60,7 @@ pub(super) fn ranged(node: &crate::dom::Node) -> bool {
 
 // Match `disabled` in dom/activation.js: a disabled fieldset disables the controls in it, except in its first legend,
 // and a disabled optgroup its options.
-pub(super) fn disabled(doc: &Document, id: usize, memo: &mut SelectorCache) -> bool {
+pub(crate) fn disabled(doc: &Document, id: usize, memo: &mut SelectorCache) -> bool {
   let tag = doc.nodes[id].tag.as_str();
   let (mut at, mut child) = (id, None);
   while !doc.nodes[at].tag.starts_with('#') {

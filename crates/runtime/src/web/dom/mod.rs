@@ -169,6 +169,26 @@ pub fn call(
     "dom.html" => nodes::html(id()?, args, doc, state),
     "dom.rangeNodes" => text::range_nodes(args, doc),
     "dom.selection" => text::selection(id()?, args, doc, state),
+    "dom.aria" => {
+      let id = id()?;
+      let key = args[1].as_str().context("Expected ARIA property")?;
+      ensure!(
+        key == "role" || key.starts_with("aria-"),
+        "Invalid ARIA property"
+      );
+      let defaults = state.interaction.aria.entry(id).or_default();
+      if let Some(value) = args[2].as_str() {
+        defaults.insert(key.into(), value.into());
+      } else {
+        defaults.remove(key);
+        if defaults.is_empty() {
+          state.interaction.aria.remove(&id);
+        }
+      }
+      state.interaction.accessibility_revision += 1;
+      state.dirty = true;
+      Ok(Value::Null)
+    }
     "dom.highlights" => text::highlights(args, doc, state),
     "dom.userSelect" | "dom.selectionText" => {
       text::user_select(op, id()?, args, doc, state, viewport)

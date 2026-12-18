@@ -1,6 +1,7 @@
 mod controls;
 mod matching;
 use controls::{Controls, indexed};
+pub(crate) use matching::disabled;
 pub use matching::matches;
 use matching::{has, next_stamp, ranged, reads};
 #[cfg(test)]

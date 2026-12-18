@@ -35,14 +35,14 @@ export interface AppEvents {
   'web-contents-created': [event: Event, webContents: WebContents]
   'second-instance': [event: Event, argv: string[], workingDirectory: string, additionalData: unknown]
   'session-created': [session: Session]
-  // These never fire: omapp has no renderer or GPU processes, certificate prompts, accessibility mode or Handoff.
+  'accessibility-support-changed': [event: Event, accessibilitySupportEnabled: boolean]
+  // These never fire: omapp has no renderer or GPU processes, certificate prompts or Handoff.
   'render-process-gone': [event: Event, webContents: WebContents, details: { reason: string; exitCode: number }]
   'child-process-gone': [event: Event, details: { type: string; reason: string; exitCode: number }]
   login: [event: Event, webContents: WebContents | null, authenticationResponseDetails: { url: string }, authInfo: object, callback: (username?: string, password?: string) => void]
   'certificate-error': [event: Event, webContents: WebContents, url: string, error: string, certificate: object, callback: (isTrusted: boolean) => void, isMainFrame: boolean]
   'select-client-certificate': [event: Event, webContents: WebContents, url: string, certificateList: object[], callback: (certificate?: object) => void]
   'gpu-info-update': []
-  'accessibility-support-changed': [event: Event, accessibilitySupportEnabled: boolean]
   'did-become-active': [event: Event]
   'did-resign-active': [event: Event]
   'new-window-for-tab': [event: Event]
@@ -184,12 +184,12 @@ export interface App extends EventEmitter<AppEvents> {
   invalidateCurrentActivity?(): void
   resignCurrentActivity?(): void
   updateCurrentActivity?(type: string, userInfo: any): void
-  // These do nothing.
   accessibilitySupportEnabled: boolean
   isAccessibilitySupportEnabled(): boolean
   setAccessibilitySupportEnabled(enabled: boolean): void
   getAccessibilitySupportFeatures(): string[]
   setAccessibilitySupportFeatures(features: string[]): void
+  // These do nothing.
   configureHostResolver(options: object): void
   disableDomainBlockingFor3DAPIs(): void
   setClientCertRequestPasswordHandler(handler: (details: object) => Promise<string>): void
@@ -611,6 +611,7 @@ export declare class View extends EventEmitter<ViewEvents> {
 }
 
 export interface WebPreferences {
+  accessibleTitle?: string
   partition?: string
   javascript?: boolean
   /** Accepted for compatibility. */

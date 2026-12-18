@@ -132,6 +132,106 @@ fn tls_server(cert: &str, key: &str, client: Option<&str>) -> u16 {
 }
 
 #[test]
+fn requests_bind_the_source_and_select_the_address_family() {
+  run(
+    r#"
+      const { assert, http } = __omapp, net = __omapp.module.createRequire()('net');
+      const host = '127.0.0.1';
+      const server = http.createServer((req, res) => res.end(String(req.socket.remotePort)));
+      await new Promise(resolve => server.listen(0, host, resolve));
+      const port = server.address().port;
+      const get = options => new Promise((resolve, reject) => {
+        http.get({ host: 'localhost', port, agent: false, ...options }, res => {
+          const socket = res.socket;
+          let body = '';
+          res.on('data', chunk => body += chunk);
+          res.on('end', () => resolve([socket.remoteFamily, socket.localAddress, socket.localPort, +body]));
+        }).on('error', reject);
+      });
+      const [family, address, source, peer] = await get({ family: 4, localAddress: host });
+      assert.deepStrictEqual([family, address, source], ['IPv4', host, peer]);
+      assert.throws(() => net.connect({ port, localAddress: 'bad' }), { code: 'ERR_INVALID_IP_ADDRESS' });
+      assert.throws(() => net.connect({ port, localPort: '1' }), { code: 'ERR_INVALID_ARG_TYPE' });
+      const busy = await get({ host, localPort: port, localAddress: host }).catch(error => error);
+      assert.deepStrictEqual([busy.syscall, busy.address, busy.port], ['bind', host, port]);
+      const wrong = await get({ family: 'IPv6' }).catch(error => error);
+      assert.ok(['ENOTFOUND', 'ECONNREFUSED', 'ENETUNREACH', 'EADDRNOTAVAIL'].includes(wrong.code));
+      await get({ path: '/resource', createConnection: options => {
+        assert.strictEqual(options.path, undefined);
+        return net.connect(options);
+      }, agent: undefined });
+      server.close();
+    "#,
+  );
+}
+
+#[test]
+fn http_limits_headers_and_keeps_repeated_fields() {
+  run(
+    r#"
+      const { assert, http } = __omapp;
+      const host = '127.0.0.1', uniqueHeaders = ['X-Joined'];
+      assert.throws(() => http.createServer({ maxHeaderSize: -1 }), { code: 'ERR_OUT_OF_RANGE' });
+      assert.throws(() => http.request({ maxHeaderSize: '1' }), { code: 'ERR_INVALID_ARG_TYPE' });
+      let received;
+      const server = http.createServer({ uniqueHeaders, maxHeaderSize: 256 }, (req, res) => {
+        received = req.headersDistinct;
+        res.setHeader('x-joined', ['a', 'b']);
+        res.appendHeader('X-Other', '1');
+        res.appendHeader('x-other', '2');
+        res.write('ok');
+        res.addTrailers({ 'X-Trailer': ['3', '4'] });
+        res.end();
+      });
+      await new Promise(resolve => server.listen(0, host, resolve));
+      const port = server.address().port;
+      const get = options => new Promise((resolve, reject) => {
+        http.get({ host, port, agent: false, uniqueHeaders, ...options }, res => {
+          res.on('end', () => resolve(res));
+          res.resume();
+        }).on('error', reject);
+      });
+      const res = await get({ headers: { 'x-joined': ['a', 'b'], Cookie: ['a=1', 'b=2'] } });
+      assert.deepStrictEqual(received['x-joined'], ['a; b']);
+      assert.deepStrictEqual(received.cookie, ['a=1; b=2']);
+      assert.deepStrictEqual(res.headersDistinct['x-joined'], ['a; b']);
+      assert.deepStrictEqual(res.headersDistinct['x-other'], ['1', '2']);
+      assert.deepStrictEqual(res.trailersDistinct['x-trailer'], ['3', '4']);
+      assert.strictEqual((await get({ maxHeaderSize: 8 }).catch(error => error)).code, 'HPE_HEADER_OVERFLOW');
+      assert.strictEqual((await get({ headers: { 'X-Large': 'x'.repeat(256) } })).statusCode, 431);
+      server.close();
+    "#,
+  );
+}
+
+#[test]
+fn http_write_callbacks_wait_for_the_socket() {
+  run(
+    r#"
+      const { assert, http } = __omapp;
+      const res = new http.ServerResponse({ method: 'GET' });
+      const writes = [], sent = [];
+      res.assignSocket({
+        cork() {}, uncork() {},
+        write(chunk, encoding, callback) { writes.push([String(chunk), callback]); return true; }
+      });
+      res.write('one', () => sent.push(1));
+      res.write(Buffer.from('two'), () => sent.push(2));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepStrictEqual(sent, []);
+      const [head, first] = writes.pop();
+      assert.ok(head.endsWith('3\r\none\r\n'));
+      first();
+      assert.deepStrictEqual(sent, [1]);
+      const [tail, second] = writes.pop();
+      assert.strictEqual(tail, '\r\n');
+      second();
+      assert.deepStrictEqual(sent, [1, 2]);
+    "#,
+  );
+}
+
+#[test]
 fn requests_send_and_read_raw_messages() {
   run(
     r#"

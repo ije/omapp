@@ -3,6 +3,9 @@ pub struct Interaction {
   pub(crate) focus: Option<usize>,
   pub(crate) states: [Vec<usize>; 3],
   pub selection: rustc_hash::FxHashMap<usize, [usize; 2]>,
+  pub(crate) accessibility_revision: u64,
+  pub(crate) aria: rustc_hash::FxHashMap<usize, rustc_hash::FxHashMap<String, String>>,
+  pub(crate) backward: bool,
   pub selection_caret: Option<usize>,
   pub top_layer: Vec<usize>,
   // The custom highlights by name, from the lowest to the highest, and their parts.
@@ -28,6 +31,7 @@ impl Interaction {
     }
     for id in gone {
       self.selection.remove(id);
+      self.aria.remove(id);
       for highlight in self.highlighted.values_mut() {
         highlight.nodes.remove(id);
       }

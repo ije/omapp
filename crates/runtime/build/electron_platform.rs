@@ -91,8 +91,10 @@ const OPERATIONS: &[Group] = operations! {
     "isInApplicationsFolder setSecureKeyboardEntryEnabled isSecureKeyboardEntryEnabled getRecentDocuments" => "", Native, Absent, Absent;
     "setUserActivity getCurrentActivityType invalidateCurrentActivity resignCurrentActivity updateCurrentActivity" => "", Ignore, Absent, Absent;
     "moveToApplicationsFolder" => "", Throw, Absent, Absent;
-    "setAccessibilitySupportEnabled setAccessibilitySupportFeatures configureHostResolver disableDomainBlockingFor3DAPIs setClientCertRequestPasswordHandler configureWebAuthn startAppShimServer stopAppShimServer" => "", Ignore, Ignore, Ignore;
-    "render-process-gone child-process-gone login certificate-error select-client-certificate gpu-info-update accessibility-support-changed did-become-active did-resign-active continue-activity" => "", NoEvent, NoEvent, NoEvent;
+    "setAccessibilitySupportEnabled setAccessibilitySupportFeatures" => "", Native, Native, Native;
+    "accessibility-support-changed" => "", Native, Native, Native;
+    "configureHostResolver disableDomainBlockingFor3DAPIs setClientCertRequestPasswordHandler configureWebAuthn startAppShimServer stopAppShimServer" => "", Ignore, Ignore, Ignore;
+    "render-process-gone child-process-gone login certificate-error select-client-certificate gpu-info-update did-become-active did-resign-active continue-activity" => "", NoEvent, NoEvent, NoEvent;
     "activate open-url open-file" => "", Native, NoEvent, NoEvent;
     "second-instance" => "", Native, Native, Native;
   }

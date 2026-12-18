@@ -23,6 +23,7 @@ include = ["/src/**", "/README.md", "/LICENSE.md"]
 omapp-runtime = { version = "0.0.0", path = "crates/runtime" }
 
 [workspace.dependencies]
+accesskit = "0.25.2"
 anyhow = "1.0.104"
 base64 = "0.23.1"
 bbtree = "0.2.1"

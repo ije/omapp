@@ -69,6 +69,8 @@ fn validate(args: &Value) -> Result<()> {
     }
     "progress" => ensure!(args[2].is_number(), "Expected a number"),
     "icon" => ensure!(args[2].is_string(), "Expected an image"),
+    "accessibleTitle" => ensure!(args[2].is_string(), "Expected a title"),
+    "accessibility" => ensure!(args[2].is_boolean(), "Expected a boolean"),
     "alwaysOnTop" => ensure!(
       args[2]
         .as_i64()
@@ -163,6 +165,7 @@ fn native_action(action: &str) -> bool {
     "close"
       | "show"
       | "title"
+      | "accessibleTitle"
       | "bounds"
       | "center"
       | "minimize"

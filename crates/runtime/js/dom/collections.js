@@ -414,11 +414,86 @@ const namedAttr = (element, name, oldValue) => {
   if (after.length) namedIn.add(rec);
   else namedIn.delete(rec);
 };
-class NamedNodeMap extends List {
+class NamedNodeMap {
+  constructor() {
+    throw new TypeError('Illegal constructor');
+  }
+  get [Symbol.toStringTag]() {
+    return 'NamedNodeMap';
+  }
+  get length() {
+    return this[owner]._m.attrs.size;
+  }
+  item(index) {
+    const element = this[owner], name = element._m.attrs.list[2 * (index >>> 0)];
+    return name === undefined ? null : attrNode(element, name);
+  }
+  [Symbol.iterator]() {
+    return Array.prototype.values.call(this);
+  }
   getNamedItem(name) {
-    return this.find(attr => attr.name === name) ?? null;
+    return this[owner].getAttributeNode(name);
+  }
+  getNamedItemNS(namespace, local) {
+    return this[owner].getAttributeNodeNS(namespace, local);
+  }
+  setNamedItem(attr) {
+    return this[owner].setAttributeNode(attr);
+  }
+  setNamedItemNS(attr) {
+    return this[owner].setAttributeNodeNS(attr);
+  }
+  removeNamedItem(name) {
+    const element = this[owner];
+    return element.removeAttributeNode(element.getAttributeNode(name));
+  }
+  removeNamedItemNS(namespace, local) {
+    const element = this[owner];
+    return element.removeAttributeNode(element.getAttributeNodeNS(namespace, local));
   }
 }
+const mapAttr = (map, key, read = false) => {
+  if (typeof key !== 'string' || key in map) return;
+  const index = tokenIndex(key);
+  if (index >= 0) return NamedNodeMap.prototype.item.call(map, index) ?? undefined;
+  const element = map[owner];
+  if (element._m.attrs.has(key) && (read || attrName(element, key) === key)) return attrNode(element, key);
+  if (read) return element.getAttributeNode(key) ?? undefined;
+};
+const attributeMap = {
+  get(map, key, receiver) {
+    return mapAttr(map, key, true) ?? Reflect.get(map, key, receiver);
+  },
+  set(map, key, value, receiver) {
+    return tokenIndex(key) >= 0 || !!mapAttr(map, key) || Reflect.set(map, key, value, receiver);
+  },
+  has(map, key) {
+    return key in map || !!mapAttr(map, key);
+  },
+  ownKeys(map) {
+    const element = map[owner], names = element._m.attrs.keys();
+    return [...new Set([
+      ...names.map((_, i) => String(i)),
+      ...Reflect.ownKeys(map).filter(key => key !== owner),
+      ...names.filter(key => attrName(element, key) === key)
+    ])];
+  },
+  getOwnPropertyDescriptor(map, key) {
+    const value = mapAttr(map, key);
+    return value
+      ? { value, configurable: true, enumerable: tokenIndex(key) >= 0, writable: false }
+      : Reflect.getOwnPropertyDescriptor(map, key);
+  },
+  defineProperty(map, key, desc) {
+    return tokenIndex(key) < 0 && !mapAttr(map, key) && Reflect.defineProperty(map, key, desc);
+  },
+  deleteProperty(map, key) {
+    return !mapAttr(map, key) && Reflect.deleteProperty(map, key);
+  },
+  preventExtensions() {
+    return false;
+  }
+};
 class DOMRectList extends List {}
 const badAttr = name => {
   if (!name || /[\0\t\n\f\r />=]/.test(name))

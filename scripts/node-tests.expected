@@ -116,7 +116,6 @@ fail test-event-emitter-no-error-provided-to-error-event.js
 fail test-fs-readdir-stack-overflow.js
 fail test-http-1.0.js
 fail test-http-abort-stream-end.js
-fail test-http-addrequest-localaddress.js
 fail test-http-agent-destroyed-socket.js
 fail test-http-agent-error-on-idle.js
 fail test-http-agent-free-socket-data-guard.js
@@ -160,18 +159,15 @@ fail test-http-client-timeout-event.js
 fail test-http-client-timeout-option-listeners.js
 fail test-http-client-timeout-option-with-agent.js
 fail test-http-client-timeout-option.js
-fail test-http-client-with-create-connection.js
 fail test-http-common.js
 fail test-http-connect-default-host-header.js
 fail test-http-connect.js
-fail test-http-content-length.js
 fail test-http-debug.js
 fail test-http-destroyed-socket-write2.js
 fail test-http-dns-error.js
 fail test-http-early-hints-invalid-argument.js
 fail test-http-early-hints.js
 fail test-http-generic-streams.js
-fail test-http-header-overflow.js
 fail test-http-header-value-relaxed.js
 fail test-http-host-header-ipv6-fail.js
 fail test-http-hostname-typechecking.js
@@ -183,13 +179,10 @@ fail test-http-invalidheaderfield2.js
 fail test-http-is-valid-header.js
 fail test-http-keep-alive-max-requests.js
 fail test-http-keepalive-free.js
-fail test-http-localaddress-bind-error.js
 fail test-http-malformed-request.js
-fail test-http-max-header-size-per-stream.js
 fail test-http-max-header-size.js
 fail test-http-max-headers-count-overflow.js
 fail test-http-multi-line-headers.js
-fail test-http-multiple-headers.js
 fail test-http-mutable-headers.js
 fail test-http-nodelay.js
 fail test-http-outgoing-buffer.js
@@ -268,7 +261,6 @@ fail test-net-boundsocket-transfer-worker.js
 fail test-net-boundsocket.js
 fail test-net-buffersize.js
 fail test-net-bytes-stats.js
-fail test-net-client-bind-twice.js
 fail test-net-connect-buffer.js
 fail test-net-connect-buffer2.js
 fail test-net-connect-custom-lookup-non-string-address.mjs
@@ -285,7 +277,6 @@ fail test-net-listen-fd0.js
 fail test-net-listen-handle-in-cluster-1.js
 fail test-net-listen-invalid-port.js
 fail test-net-listen-twice.js
-fail test-net-localerror.js
 fail test-net-onread-static-buffer.js
 fail test-net-options-lookup.js
 fail test-net-perf_hooks.js

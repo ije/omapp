@@ -179,6 +179,7 @@ class Document extends Node {
   adoptNode(node) {
     if (node instanceof Attr) {
       node.ownerElement?.removeAttributeNode(node);
+      node._owner = this;
       return node;
     }
     if (node.nodeType === 9) throw new DOMException('A document cannot be adopted', 'NotSupportedError');

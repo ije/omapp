@@ -137,19 +137,21 @@ impl Under {
 // A viewport region in device pixels, and how far its content moved.
 pub(crate) type Shift = ([i32; 4], [i32; 2]);
 
+// The destination of the pixels that stay in view. Their source is `by` pixels further.
+pub(crate) fn scroll_destination(([x, y, width, height], [dx, dy]): Shift) -> Option<[i32; 4]> {
+  let (width, height) = (width - dx.abs(), height - dy.abs());
+  (width > 0 && height > 0).then(|| [x - dx.min(0), y - dy.min(0), width, height])
+}
+
 /// The copies from the last frame that start a scrolled one, as offsets of the source and regions of the window:
 /// the parts around the moved area in place, then the area from the pixels `by` further. `None` when no pixels of
 /// the area stay in view.
 #[cfg(not(windows))]
 pub(crate) fn shift_copies(
-  ([x, y, width, height], by): Shift,
+  shift @ (_, by): Shift,
   [right, bottom]: [i32; 2],
 ) -> Option<impl Iterator<Item = ([i32; 2], [i32; 4])>> {
-  let [x, y] = [x + (-by[0]).max(0), y + (-by[1]).max(0)];
-  let [width, height] = [width - by[0].abs(), height - by[1].abs()];
-  if width <= 0 || height <= 0 {
-    return None;
-  }
+  let [x, y, width, height] = scroll_destination(shift)?;
   let around = [
     [0, 0, right, y],
     [0, y + height, right, bottom - y - height],

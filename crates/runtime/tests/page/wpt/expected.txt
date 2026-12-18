@@ -278,9 +278,7 @@ dom/nodes/append-on-Document.html 4/5
 dom/nodes/attach-shadow-realm-after-adoption.html 0/0 error
 dom/nodes/attr-identity-preserved-across-gc.html 2/3
 dom/nodes/attr-realm-preserved-across-adoption.html 0/1
-dom/nodes/attributes-namednodemap-cross-document.window.js 0/2
-dom/nodes/attributes-namednodemap.html 5/8
-dom/nodes/attributes.html 54/67
+dom/nodes/attributes.html 58/67
 dom/nodes/create-element-realm-after-adoption.html 0/0 error
 dom/nodes/getElementById-namespaced-id.html 0/4
 dom/nodes/insertion-removing-steps/Node-append-form-and-script-from-fragment.html 0/1

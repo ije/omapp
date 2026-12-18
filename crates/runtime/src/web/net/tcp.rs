@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::{
   io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-  net::TcpStream,
+  net::{TcpSocket, TcpStream},
   sync::{mpsc, watch},
   task::JoinHandle,
 };
@@ -703,12 +703,47 @@ impl State {
               json!({"hostname":host}),
             )
           };
+          let family = options["family"].as_u64();
+          let local_port = options["localPort"].as_u64().unwrap_or_default() as u16;
+          let local = options["localAddress"].as_str().filter(|ip| !ip.is_empty());
+          let bind_error = |error| (error, "bind", json!({"address":local,"port":local_port}));
+          let local = local
+            .map(|ip| ip.parse::<std::net::IpAddr>())
+            .transpose()
+            .map_err(|_| bind_error(std::io::ErrorKind::InvalidInput.into()))?;
           let mut last = lookup();
           for address in tokio::net::lookup_host((host, port))
             .await
             .map_err(|_| lookup())?
           {
-            match TcpStream::connect(address).await {
+            if matches!(family, Some(4 | 6)) && address.is_ipv4() != (family == Some(4)) {
+              continue;
+            }
+            let result = if local.is_some() || local_port != 0 {
+              use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+              if local.is_some_and(|ip| ip.is_ipv4() != address.is_ipv4()) {
+                last = bind_error(std::io::ErrorKind::InvalidInput.into());
+                continue;
+              }
+              let (socket, any) = if address.is_ipv4() {
+                (TcpSocket::new_v4(), IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+              } else {
+                (TcpSocket::new_v6(), IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+              };
+              let socket = socket.map_err(bind_error)?;
+              let source = SocketAddr::new(local.unwrap_or(any), local_port);
+              socket.bind(source).map_err(|error| {
+                (
+                  error,
+                  "bind",
+                  json!({"address":source.ip(),"port":local_port}),
+                )
+              })?;
+              socket.connect(address).await
+            } else {
+              TcpStream::connect(address).await
+            };
+            match result {
               Ok(stream) => return Ok(Box::new(stream) as Accepted),
               Err(error) => {
                 last = (

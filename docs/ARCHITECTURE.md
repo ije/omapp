@@ -328,7 +328,7 @@ After prepaint, [anchor.rs](../crates/runtime/src/render/frame/anchor.rs) finds 
 
 The backend implementations are in [renderer/src/platform](../crates/renderer/src/platform). On all three platforms, page frames continue while main JavaScript runs.
 
-- **Partial redraw**: Metal and Direct3D keep the last four scene changes per window and repair only the pixels that changed in a buffer. On Linux, a frame draws only the regions that changed, over a copy of the last frame.
+- **Partial redraw**: Metal and Direct3D keep the last four scene changes per window and repair only the pixels that changed in a buffer. For a safe scroll, Direct3D passes the destination rectangle and offset to `Present1` with the dirty regions. The scroll ends the buffer repair history. On Linux, a frame draws only the regions that changed, over a copy of the last frame.
 - **Pacing**: a display link stays on for 30 ticks after the last frame, because a start takes several milliseconds. Draws that wait too long for a drawable skip one tick to drain the queue of frames.
 - **Scroll input**: a trackpad scroll is a gesture, and its delta spreads over the time between two events. Wayland compositors send no momentum, so the window makes it.
 - **Input queue**: on macOS and Linux, pointer moves and wheel steps merge in a slot until the page takes them. The wheel steps of one scroll go to the node where the scroll began.
@@ -340,6 +340,8 @@ System web views sit above the GPU page: WKWebView on macOS, WebView2 on Windows
 On Linux the web view is in its own library, `libOmaWebview.so`, which the runtime loads for the first web view. GTK may be used from one thread only, so the library has one GTK thread (`omapp-gtk`) that runs the GLib main loop and every call of the runtime; the runtime calls from its main thread and from the render threads, and reads the events of a view on its own thread. WebKitGTK can only embed in X11 windows, so an app that names a web view uses X11 or XWayland when it is available.
 
 On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass uses `NSGlassEffectView`. The render thread sends bounds and state to main.
+
+When accessibility is active, the render thread sends the latest page snapshot to main. AppKit uses native elements. AccessKit connects each Windows window to UI Automation before it first shows, and each Linux window to AT-SPI over D-Bus. These adapters request snapshots on demand. Selection changes and ARIA defaults on custom elements also update the snapshot. AccessKit text runs use character indices. The page editor and AppKit use UTF-16 offsets. Focus, press, selection and edit actions return through the page queue, where the page checks the node revision before dispatch.
 
 ## Canvas, WebGPU, and media
 

@@ -23,6 +23,42 @@ const disabled = (node, top) => {
       return true;
   return false;
 };
+internal.__omappAccessibilityAction = (id, [action, value, end]) => {
+  const node = of(records[id]);
+  const aria = (rec, key) => (rec.attrs.get(key) ?? rec.aria?.get(key))?.toLowerCase();
+  const blocked = () => {
+    if (!node?.isConnected || disabled(node)) return true;
+    for (let rec = node._m; rec; rec = rec.up ?? rec.host)
+      if (rec.attrs && (rec.attrs.has('inert') || aria(rec, 'aria-disabled') === 'true' ||
+          aria(rec, 'aria-hidden') === 'true')) return true;
+    return false;
+  };
+  if (blocked()) return;
+  node.focus?.();
+  if (action === 'focus' || blocked()) return;
+  if (action === 'press' || action === 'expand' || action === 'collapse') {
+    if (action === 'press' || aria(node._m, 'aria-expanded') === String(action === 'collapse')) node.click?.();
+    return;
+  }
+  if (active !== node || node.type === 'password' || (!editable(node) && !node.isContentEditable)) return;
+  const state = editing();
+  if (action === 'select') {
+    // AppKit uses DOM offsets. AccessKit addresses characters within a run.
+    const offset = pos => {
+      if (!Array.isArray(pos)) return Math.min(pos, state.text.length);
+      let [at, column] = pos;
+      while (column-- > 0 && at < state.text.length && state.text[at] !== '\n')
+        at += state.text.codePointAt(at) > 0xffff ? 2 : 1;
+      return at;
+    };
+    const a = offset(value), b = offset(end);
+    if (editable(node)) node.setSelectionRange(Math.min(a, b), Math.max(a, b), a > b ? 'backward' : 'forward', true);
+    else selection.setBaseAndExtent(...textPoint(node, a), ...textPoint(node, b));
+  } else if (!node.readOnly && aria(node._m, 'aria-readonly') !== 'true') {
+    if (action === 'set') internal.__omappInput(value, 0, state.text.length, false, null, 'insertReplacementText');
+    if (action === 'replace') internal.__omappInput(value);
+  }
+};
 const activation = node => {
   const tag = node.localName;
   return (

@@ -1518,6 +1518,61 @@ fn screenshots_clip_elements_that_start_above_or_left_of_the_window() {
 }
 
 #[test]
+fn accessibility_features_and_native_clients_notify_open_windows() {
+  let desktop = app("", &[], std::path::PathBuf::new());
+  assert_eq!(desktop.js().eval(r#"
+    const { app, BrowserWindow } = __omapp, seen = [];
+    app.on('accessibility-support-changed', (_, on) => seen.push(on));
+    app.setAccessibilitySupportEnabled(true);
+    const win = new BrowserWindow({ webPreferences: { accessibleTitle: 'Reader' } });
+    const features = app.getAccessibilitySupportFeatures();
+    app.setAccessibilitySupportFeatures(['webContents', 'nativeAPIs', 'webContents']);
+    app.getAccessibilitySupportFeatures().pop();
+    const result = [features.length, app.getAccessibilitySupportFeatures().length, win.accessibleTitle];
+    app.accessibilitySupportEnabled = false;
+    __omappEvent('accessibilityClient', win.id, true);
+    result.push(app.accessibilitySupportEnabled, app.getAccessibilitySupportFeatures().includes('screenReader'));
+    __omappEvent('accessibilityClient', win.id, false);
+    JSON.stringify([...result, seen])
+  "#, "test").unwrap(), r#"[4,2,"Reader",true,true,[true,false,true,false]]"#);
+  let states: Vec<_> = desktop
+    .commands()
+    .into_iter()
+    .filter(|args| args[0] == "accessibility")
+    .map(|args| args[2] == true)
+    .collect();
+  assert_eq!(states, [true, false, true, false]);
+}
+
+#[test]
+fn accessibility_disconnecting_one_client_keeps_the_other_windows_active() {
+  let desktop = app("", &[], std::path::PathBuf::new());
+  assert_eq!(
+    desktop
+      .js()
+      .eval(
+        r#"
+    const { app, BrowserWindow } = __omapp;
+    const a = new BrowserWindow(), b = new BrowserWindow(), seen = [];
+    app.on('accessibility-support-changed', (_, on) => seen.push(on));
+    __omappEvent('accessibilityClient', a.id, true);
+    __omappEvent('accessibilityClient', b.id, true);
+    __omappEvent('closed', a.id);
+    const active = app.accessibilitySupportEnabled;
+    __omappEvent('accessibilityClient', b.id, false);
+    app.setAccessibilitySupportEnabled(true);
+    __omappEvent('accessibilityClient', b.id, true);
+    __omappEvent('accessibilityClient', b.id, false);
+    JSON.stringify([active, seen, app.accessibilitySupportEnabled])
+  "#,
+        "test"
+      )
+      .unwrap(),
+    "[true,[true,false,true],true]"
+  );
+}
+
+#[test]
 fn browser_window_properties_and_flags_follow_electron() {
   let code = "__omapp.app.whenReady().then(()=>{globalThis.win=new __omapp.BrowserWindow({title:'Start',fullscreenable:false,backgroundColor:'#80112233',tabbingIdentifier:'tabs'})})";
   let desktop = app(code, &[], std::path::PathBuf::new());
@@ -1543,6 +1598,7 @@ fn browser_window_properties_and_flags_follow_electron() {
     (true, serde_json::json!(["windowsMenu", 1, true])),
     (mac, serde_json::json!(["missionControl", 1, true])),
     (!linux, serde_json::json!(["fullScreenable", 1, true])),
+    (true, serde_json::json!(["accessibleTitle", 1, "Reader"])),
   ]
   .into_iter()
   .filter_map(|(sent, command)| sent.then_some(command))

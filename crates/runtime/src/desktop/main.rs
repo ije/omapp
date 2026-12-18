@@ -40,7 +40,7 @@ impl HasWindowHandle for NativeHandle {
   }
 }
 
-thread_local! { static MAIN: RefCell<Weak<Main>> = RefCell::default(); }
+thread_local! { pub(super) static MAIN: RefCell<Weak<Main>> = RefCell::default(); }
 
 fn receive_main() {
   if let Some(main) = MAIN.with_borrow(Weak::upgrade) {
@@ -99,10 +99,22 @@ pub(crate) fn state_json(state: &renderer::WindowState, focused: bool) -> Value 
 #[derive(Default)]
 struct Window {
   native: Option<(WindowId, WindowControl)>,
+  #[cfg(target_os = "linux")]
+  accessibility: Option<RefCell<accesskit_unix::Adapter>>,
   input: bool,
   frames: bool,
   // The last `setBounds()` that the native window applied.
   sized: u64,
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn update_accessibility(id: u64, update: accesskit::TreeUpdate) {
+  if let Some(main) = MAIN.with_borrow(Weak::upgrade)
+    && let Some(window) = main.windows.borrow().get(&id)
+    && let Some(adapter) = &window.accessibility
+  {
+    adapter.borrow_mut().update_if_active(|| update);
+  }
 }
 
 pub(crate) struct Main {
@@ -110,7 +122,7 @@ pub(crate) struct Main {
   host: Rc<RefCell<Host>>,
   handlers: RefCell<HashMap<String, Handler>>,
   api: Rc<JavaScriptCore>,
-  link: Link,
+  pub(super) link: Link,
   pool: Arc<(Mutex<Pool>, Condvar)>,
   windows: RefCell<HashMap<u64, Window>>,
   spawner: RefCell<Option<Spawner>>,
@@ -334,6 +346,15 @@ impl Main {
                 _ => None,
               };
               crate::native::linux::parent(id, Some((x11, control.clone())));
+              let handler = super::accessibility::kit::Handler {
+                window: id,
+                link: self.link.clone(),
+              };
+              entry.accessibility = Some(RefCell::new(accesskit_unix::Adapter::new(
+                handler.clone(),
+                handler.clone(),
+                handler,
+              )));
             }
             entry.native = Some((window, control));
             let mut changed = self.changed.borrow_mut();
@@ -396,7 +417,20 @@ impl Main {
     for id in changed {
       let state = self.windows.borrow().get(&id).and_then(|window| {
         let (_, control) = window.native.as_ref()?;
-        Some((control.state(), control.is_active(), window.sized))
+        let state = control.state();
+        let focused = control.is_active();
+        #[cfg(target_os = "linux")]
+        if let (Some(adapter), Some(state)) = (&window.accessibility, state) {
+          let mut adapter = adapter.borrow_mut();
+          let scale = control.scale_factor();
+          let rect = |area: Rect| {
+            let [x, y, w, h] = area.scale(scale).to_array().map(f64::from);
+            accesskit::Rect::new(x, y, x + w, y + h)
+          };
+          adapter.set_root_window_bounds(rect(state.frame), rect(state.content));
+          adapter.update_window_focus_state(focused);
+        }
+        Some((state, focused, window.sized))
       });
       match (state, &self.engine) {
         (Some((Some(state), focused, sized)), Some(engine)) => {
@@ -654,8 +688,24 @@ impl Main {
     let number = |index: usize| px(args[index].as_f64().unwrap_or(0.) as f32);
     let on = args[2] == true;
     let state = || window.state().unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
+    if matches!(action, "title" | "accessibleTitle") {
+      self.link.page(ToPage::Window(
+        id,
+        json!({
+          "args":["accessibilityTitle", id, args[2], action == "accessibleTitle"]
+        }),
+      ));
+      if action == "accessibleTitle" {
+        return;
+      }
+    }
     let change = match action {
       "title" => return window.set_title(args[2].as_str().unwrap_or("")),
+      #[cfg(target_os = "macos")]
+      "accessibleTitle" => {
+        return super::accessibility::title(&window, args[2].as_str().unwrap_or(""));
+      }
       // On Windows a size change keeps the position, which can be newer than the cached one of the script.
       // A Rust app sends null for the part of the bounds that stays.
       "bounds" if cfg!(target_os = "macos") || args[7] == true => WindowChange::Frame(Rect::new(

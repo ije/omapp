@@ -29,6 +29,7 @@
 static NSString *OmappThemeSource = @"system";
 static NSDictionary *OmappAboutOptions;
 static void (*OmappWake)(void);
+static void (*OmappVoiceOver)(bool);
 static _Atomic(uint32_t) OmappThemeCache = UINT32_MAX;
 
 static uint32_t OmappReadTheme(void) {
@@ -296,6 +297,11 @@ static void OmappLater(dispatch_block_t block) {
     OmappNativeEmit(@{ @"type": @"theme" });
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if ([keyPath isEqual:@"voiceOverEnabled"]) {
+        bool enabled = NSWorkspace.sharedWorkspace.voiceOverEnabled;
+        OmappLater(^{ OmappVoiceOver(enabled); });
+        return;
+    }
     [self themeChanged:nil];
 }
 - (void)powerChanged:(NSNotification *)notification {
@@ -355,6 +361,227 @@ static OmappNative *OmappNativeOwner(void) {
         InstallApplicationEventHandler(OmappHotkey, 1, &type, NULL, NULL);
     });
     return owner;
+}
+
+bool omapp_ax_observe(void (*changed)(bool)) {
+    OmappVoiceOver = changed;
+    [NSWorkspace.sharedWorkspace addObserver:OmappNativeOwner() forKeyPath:@"voiceOverEnabled" options:0 context:NULL];
+    return NSWorkspace.sharedWorkspace.voiceOverEnabled;
+}
+
+void omapp_ax_title(NSView *view, const uint8_t *bytes, size_t len) {
+    view.window.accessibilityTitle = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
+    NSAccessibilityPostNotification(view.window, NSAccessibilityTitleChangedNotification);
+}
+
+typedef void (*OmappAXAction)(uint64_t, size_t, uint64_t, const uint8_t *, size_t);
+
+@interface OmappAXElement : NSAccessibilityElement
+@property(nonatomic) uint64_t page, revision;
+@property(nonatomic) size_t node;
+@property(nonatomic) OmappAXAction action;
+@property(nonatomic) BOOL focused, pressable, focusable, field, writable;
+@property(nonatomic) NSInteger priority;
+@property(nonatomic) NSRange range;
+@end
+@implementation OmappAXElement
+- (BOOL)sendAction:(NSArray *)command {
+    if (!self.action || !self.accessibilityEnabled) return NO;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:command options:0 error:nil];
+    if (!data) return NO;
+    self.action(self.page, self.node, self.revision, data.bytes, data.length);
+    return YES;
+}
+- (BOOL)isAccessibilityFocused { return self.focused; }
+- (void)setAccessibilityFocused:(BOOL)on {
+    if (on && self.focusable) [self sendAction:@[@"focus"]];
+}
+- (BOOL)accessibilityPerformPress {
+    return self.pressable && [self sendAction:@[@"press"]];
+}
+- (void)updateValue:(id)value {
+    [super setAccessibilityValue:value];
+}
+- (void)setAccessibilityValue:(id)value {
+    if (self.writable && [value isKindOfClass:NSString.class]) [self sendAction:@[@"set", value]];
+}
+- (NSInteger)accessibilityNumberOfCharacters {
+    return self.field ? [self.accessibilityValue length] : 0;
+}
+- (NSString *)accessibilityStringForRange:(NSRange)range {
+    NSUInteger length = self.accessibilityNumberOfCharacters;
+    if (!self.field || range.location > length || range.length > length - range.location) return nil;
+    return [self.accessibilityValue substringWithRange:range];
+}
+- (NSRange)accessibilitySelectedTextRange { return self.range; }
+- (NSString *)accessibilitySelectedText { return [self accessibilityStringForRange:self.range]; }
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+    NSUInteger length = self.accessibilityNumberOfCharacters;
+    if (self.field && range.location <= length && range.length <= length - range.location)
+        [self sendAction:@[@"select", @(range.location), @(NSMaxRange(range))]];
+}
+- (void)setAccessibilitySelectedText:(NSString *)text {
+    if (self.writable && text) [self sendAction:@[@"replace", text]];
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress)) return self.pressable && self.accessibilityEnabled;
+    if (selector == @selector(setAccessibilityFocused:)) return self.focusable && self.accessibilityEnabled;
+    if (selector == @selector(setAccessibilityValue:) || selector == @selector(setAccessibilitySelectedText:))
+        return self.writable && self.accessibilityEnabled;
+    if (selector == @selector(setAccessibilitySelectedTextRange:)) return self.field && self.accessibilityEnabled;
+    if (selector == @selector(accessibilitySelectedText) || selector == @selector(accessibilitySelectedTextRange) ||
+        selector == @selector(accessibilityNumberOfCharacters) || selector == @selector(accessibilityStringForRange:))
+        return self.field;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+@end
+
+// A separate group leaves the native controls and web views in AppKit's own tree.
+@interface OmappAXGroup : NSView
+@property(nonatomic, weak) OmappAXElement *focus;
+@property(nonatomic, copy) NSArray<OmappAXElement *> *items;
+@end
+@implementation OmappAXGroup
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (id)accessibilityFocusedUIElement { return self.focus ?: self; }
+- (id)accessibilityHitTest:(NSPoint)point {
+    for (OmappAXElement *item in self.items.reverseObjectEnumerator)
+        if (NSPointInRect(point, item.accessibilityFrame)) return item;
+    return self;
+}
+@end
+
+void omapp_ax_update(NSView *view, uint64_t window, const uint8_t *bytes, size_t len, OmappAXAction action) {
+    OmappAXGroup *group = nil;
+    for (NSView *child in view.subviews) if ([child isKindOfClass:OmappAXGroup.class]) {
+        group = (OmappAXGroup *)child;
+        break;
+    }
+    if (!len) {
+        for (OmappAXElement *item in group.items) item.action = NULL;
+        [group removeFromSuperview];
+        return;
+    }
+    if (!group) {
+        group = [[OmappAXGroup alloc] initWithFrame:view.bounds];
+        group.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        group.accessibilityElement = YES;
+        group.accessibilityRole = NSAccessibilityGroupRole;
+        [view addSubview:group positioned:NSWindowBelow relativeTo:nil];
+    }
+    NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO];
+    NSArray *rows = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSMutableDictionary *old = [NSMutableDictionary new];
+    for (OmappAXElement *item in group.items) old[@(item.node)] = item;
+    NSMutableArray<OmappAXElement *> *items = [NSMutableArray arrayWithCapacity:rows.count];
+    NSMutableDictionary *children = [NSMutableDictionary new];
+    OmappAXElement *focus = nil;
+    BOOL layout = NO;
+    for (NSDictionary *row in rows) {
+        NSNumber *node = row[@"id"];
+        NSString *role = row[@"role"][0], *subrole = row[@"role"][1], *label = row[@"label"];
+        OmappAXElement *item = old[node];
+        if (![item.accessibilityRole isEqual:role]) {
+            item.action = NULL;
+            item = [OmappAXElement new];
+            item.accessibilityRole = role;
+            item.accessibilityElement = YES;
+            item.page = window;
+            item.node = node.unsignedLongLongValue;
+            layout = YES;
+        }
+        [old removeObjectForKey:node];
+        id parent = row[@"parent"];
+        NSArray *rect = row[@"bounds"];
+        CGFloat x = [rect[0] doubleValue], y = [rect[1] doubleValue], height = [rect[3] doubleValue];
+        if (parent == NSNull.null) {
+            item.accessibilityParent = group;
+            item.priority = 0;
+            y = NSHeight(group.bounds) - y - height;
+        } else {
+            NSUInteger index = [parent unsignedIntegerValue];
+            NSArray *outer = rows[index][@"bounds"];
+            item.accessibilityParent = items[index];
+            item.priority = items[index].priority;
+            x -= [outer[0] doubleValue];
+            y = [outer[1] doubleValue] + [outer[3] doubleValue] - y - height;
+        }
+        if (!children[parent]) children[parent] = [NSMutableArray new];
+        [children[parent] addObject:item];
+        [items addObject:item];
+        item.accessibilityFrameInParentSpace = NSMakeRect(x, y, [rect[2] doubleValue], height);
+        item.revision = [row[@"revision"] unsignedLongLongValue];
+        item.accessibilityEnabled = [row[@"enabled"] boolValue];
+        item.pressable = [row[@"pressable"] boolValue];
+        item.focusable = [row[@"focusable"] boolValue];
+        item.focused = [row[@"focused"] boolValue];
+        if (item.focused) focus = item;
+        if (row[@"live"] != NSNull.null) {
+            item.priority = [row[@"live"] isEqual:@"assertive"] ? NSAccessibilityPriorityHigh :
+                [row[@"live"] isEqual:@"polite"] ? NSAccessibilityPriorityMedium : 0;
+        }
+        item.field = row[@"selection"] != NSNull.null;
+        item.writable = item.field && ![row[@"read_only"] boolValue];
+        id value = row[@"value"] == NSNull.null ? nil : row[@"value"];
+        if (row[@"toggled"] != NSNull.null) {
+            value = row[@"toggled"];
+            if ([role isEqual:@"AXButton"]) subrole = @"AXToggle";
+        }
+        if ([role isEqual:@"AXStaticText"]) { value = label; label = nil; }
+        if (row[@"level"] != NSNull.null && [role isEqual:@"AXHeading"]) value = row[@"level"];
+        if ([subrole isEqual:@"AXTabButton"]) value = row[@"selected"] == NSNull.null ? @NO : row[@"selected"];
+        item.accessibilitySubrole = subrole.length ? subrole : nil;
+        item.accessibilityHelp = [row[@"description"] length] ? row[@"description"] : nil;
+        item.accessibilityPlaceholderValue = row[@"placeholder"] == NSNull.null ? nil : row[@"placeholder"];
+        item.accessibilityRoleDescription = row[@"role_description"] == NSNull.null ? nil : row[@"role_description"];
+        item.accessibilityRequired = [row[@"required"] boolValue];
+        item.accessibilityDisclosureLevel = row[@"level"] == NSNull.null ? 0 : [row[@"level"] integerValue];
+        BOOL expanded = row[@"expanded"] != NSNull.null && [row[@"expanded"] boolValue];
+        BOOL selected = row[@"selected"] != NSNull.null && [row[@"selected"] boolValue];
+        if (item.accessibilityExpanded != expanded || item.accessibilitySelected != selected) layout = YES;
+        item.accessibilityExpanded = expanded;
+        item.accessibilitySelected = selected;
+        BOOL changed = (label || item.accessibilityLabel) && ![label isEqual:item.accessibilityLabel];
+        if (item.action && changed) layout = YES;
+        BOOL updated = (value || item.accessibilityValue) && ![value isEqual:item.accessibilityValue];
+        if (item.priority && group.items) {
+            NSString *message = [role isEqual:@"AXStaticText"] ? (updated ? value : nil) : (changed ? label : nil);
+            if (message.length) NSAccessibilityPostNotificationWithUserInfo(NSApp, NSAccessibilityAnnouncementRequestedNotification,
+                @{NSAccessibilityAnnouncementKey: message, NSAccessibilityPriorityKey: @(item.priority)});
+        }
+        item.accessibilityLabel = label;
+        if (updated) {
+            [item updateValue:value];
+            if (item.action) NSAccessibilityPostNotification(item, NSAccessibilityValueChangedNotification);
+        }
+        if (item.field) {
+            NSUInteger a = [row[@"selection"][0] unsignedIntegerValue], b = [row[@"selection"][1] unsignedIntegerValue];
+            NSRange range = NSMakeRange(MIN(a,b), MAX(a,b) - MIN(a,b));
+            if (!NSEqualRanges(item.range, range)) {
+                item.range = range;
+                if (item.action) NSAccessibilityPostNotification(item, NSAccessibilitySelectedTextChangedNotification);
+            }
+        }
+        item.action = action;
+    }
+    for (OmappAXElement *item in old.allValues) item.action = NULL;
+    for (NSUInteger i = 0; i < items.count; ++i) {
+        NSArray *nested = children[@(i)];
+        if ((nested || items[i].accessibilityChildren.count) && ![nested isEqual:items[i].accessibilityChildren]) {
+            items[i].accessibilityChildren = nested;
+            layout = YES;
+        }
+    }
+    group.items = items;
+    NSArray *roots = children[NSNull.null] ?: @[];
+    if (layout || ![roots isEqual:group.accessibilityChildren]) {
+        group.accessibilityChildren = roots;
+        NSAccessibilityPostNotification(group, NSAccessibilityLayoutChangedNotification);
+    }
+    if (group.focus != focus) {
+        group.focus = focus;
+        NSAccessibilityPostNotification(focus ?: group, NSAccessibilityFocusedUIElementChangedNotification);
+    }
 }
 
 void omapp_theme_observe(void (*wake)(void)) {
@@ -454,6 +681,7 @@ static NSMenu *OmappMenu(NSArray *template) {
         if (description[@"toolTip"]) item.toolTip = description[@"toolTip"];
         if (description[@"icon"]) item.image = OmappIcon(description[@"icon"], 32);
         if (@available(macOS 14.4, *)) item.subtitle = description[@"sublabel"];
+        if (description[@"accessibilityLabel"]) item.accessibilityLabel = description[@"accessibilityLabel"];
         if (selector && keys[role]) {
             item.target = owner;
             item.action = @selector(keyAction:);

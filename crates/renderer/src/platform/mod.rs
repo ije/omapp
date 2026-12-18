@@ -248,6 +248,8 @@ pub struct WindowId(pub u64);
 
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
+  #[cfg(windows)]
+  pub accessibility: Option<std::sync::Arc<dyn native::Accessibility>>,
   pub bounds: Rect,
   // `bounds` includes the title bar and frame.
   pub outer_size: bool,
@@ -265,6 +267,8 @@ pub struct WindowOptions {
 impl Default for WindowOptions {
   fn default() -> Self {
     Self {
+      #[cfg(windows)]
+      accessibility: None,
       bounds: crate::rect(px(0.), px(0.), px(800.), px(600.)),
       outer_size: true,
       title: String::new(),

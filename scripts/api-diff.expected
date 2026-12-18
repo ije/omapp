@@ -341,7 +341,6 @@ node http.ClientRequest# socket
 node http.IncomingMessage# headers
 node http.IncomingMessage# signal
 node http.IncomingMessage# trailers
-node http.IncomingMessage# trailersDistinct
 node http.OutgoingMessage# headersSent
 node http.OutgoingMessage# socket
 node http.Server# listening
@@ -955,7 +954,6 @@ types WebContents undo
 types WebContents unselect
 types WebFrameMain fromFrameToken
 types WebFrameMain fromId
-types WebPreferences accessibleTitle
 types WebPreferences additionalArguments
 types WebPreferences allowRunningInsecureContent
 types WebPreferences autoplayPolicy
