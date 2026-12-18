@@ -147,11 +147,116 @@ pub struct Fonts {
   pub(crate) system: Option<std::rc::Rc<renderer::TextSystem>>,
   // The faces for the text of inline SVG.
   pub(crate) svg: crate::render::raster::svg::WebFaces,
+  // The families of the faces that `FontFace` objects added.
+  pub(crate) scripted: Vec<String>,
+  pub(crate) owner: Owner,
+}
+
+// Tells the faces of this page from those of other pages, as windows share their fonts.
+pub(crate) struct Owner(pub(crate) usize);
+
+impl Default for Owner {
+  fn default() -> Self {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+  }
+}
+
+// The window keeps its fonts for the next page, so the faces of this page leave, and their files go.
+impl Drop for Fonts {
+  fn drop(&mut self) {
+    let Some(system) = self.system.take() else {
+      return;
+    };
+    for (index, face) in self.placed.iter().enumerate() {
+      if let Some(face) = face {
+        system.remove_face(&face.family, index, self.owner.0);
+      }
+    }
+    for family in &self.scripted {
+      system.remove_face(family, usize::MAX, self.owner.0);
+    }
+    for name in self.files.values().flatten() {
+      system.release_font(name);
+    }
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  // A window shows one page after another, so a page that goes takes its faces along.
+  #[test]
+  fn the_faces_of_a_page_leave_the_window_with_it() {
+    let system = std::rc::Rc::new(renderer::TextSystem::new());
+    let fonts = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts"));
+    let assets = HashMap::from([("test.woff2".to_owned(), fonts.join("test.woff2"))]);
+    for _ in 0..3 {
+      let mut doc = crate::dom::Document::parse(
+        "<style>@font-face { font-family: Brand; src: url(test.woff2) }</style><p>AB</p>",
+      );
+      let mut state = crate::render::page::PageState::default();
+      state.fonts.system = Some(system.clone());
+      state.pixel_ratio = 1.;
+      state.base = url::Url::parse("app:///index.html").ok();
+      state.restyle(&mut doc, [800., 600.]);
+      assert!(state.load_fonts(&doc, &assets));
+      assert!(system.families().iter().any(|family| family == "Brand"));
+      drop(state);
+      assert!(!system.families().iter().any(|family| family == "Brand"));
+    }
+  }
+
+  // Windows load the same rules, so one that closes, or reloads, leaves the faces of the others.
+  #[test]
+  fn a_page_that_goes_leaves_the_same_faces_of_other_pages() {
+    let system = std::rc::Rc::new(renderer::TextSystem::new());
+    let fonts = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fonts"));
+    let assets = HashMap::from([("test.woff2".to_owned(), fonts.join("test.woff2"))]);
+    let page = || {
+      let mut doc = crate::dom::Document::parse(
+        "<style>@font-face { font-family: Brand; src: url(test.woff2) }</style><p>AB</p>",
+      );
+      let mut state = crate::render::page::PageState::default();
+      state.fonts.system = Some(system.clone());
+      state.pixel_ratio = 1.;
+      state.base = url::Url::parse("app:///index.html").ok();
+      state.restyle(&mut doc, [800., 600.]);
+      assert!(state.load_fonts(&doc, &assets));
+      state
+    };
+    let width = |state: &crate::render::page::PageState| {
+      let line = crate::render::raster::canvas::text::line(
+        &system,
+        &state.fonts.aliases,
+        "10px Brand",
+        "AB",
+        [0.; 2],
+        false,
+      );
+      line.0.width
+    };
+    let (first, second) = (page(), page());
+    let shown = width(&first);
+    drop(second);
+    assert_eq!(width(&first), shown);
+    // A reload adds the faces of the new page before the old page goes.
+    let reloaded = page();
+    drop(first);
+    assert_eq!(width(&reloaded), shown);
+    let aliases = reloaded.fonts.aliases.clone();
+    drop(reloaded);
+    let line = crate::render::raster::canvas::text::line(
+      &system,
+      &aliases,
+      "10px Brand",
+      "AB",
+      [0.; 2],
+      false,
+    );
+    assert_ne!(line.0.width, shown, "the last page took the face along");
+  }
 
   #[test]
   fn ranges_past_the_last_code_point_are_invalid() {

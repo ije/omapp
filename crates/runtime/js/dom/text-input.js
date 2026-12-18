@@ -20,8 +20,15 @@ internal.__omappInput = (
     !editable(target) &&
     !terminalOf(target) &&
     selection.rangeCount > 0;
-  const state = lazy ? { text: '', start: 0, end: 0 } : internal.__omappEditing();
+  // Other edits of editable content read only the parts of its text that they need.
+  const rich = target.isContentEditable && !editable(target) && !terminalOf(target),
+    state = lazy
+      ? { text: '', start: 0, end: 0 }
+      : rich
+        ? internal.__omappEditing(0, 0)
+        : internal.__omappEditing();
   if (!state) return finishComposition();
+  const length = state.length ?? state.text.length;
   text = String(text);
   // A terminal shows the text that an input method composes at its cursor, and sends the result to its program.
   const session = terminalOf(target);
@@ -49,14 +56,15 @@ internal.__omappInput = (
   }
   start ??= composition?.start ?? Math.min(state.start, state.end);
   end ??= composition?.end ?? Math.max(state.start, state.end);
-  start = Math.max(0, Math.min(start, state.text.length));
-  end = Math.max(start, Math.min(end, state.text.length));
+  start = Math.max(0, Math.min(start, length));
+  end = Math.max(start, Math.min(end, length));
   const isComposing = mark || composition !== null,
     continuing = composition !== null,
     control = editable(target);
   inputType ??= isComposing ? 'insertCompositionText' : text ? 'insertText' : 'deleteContentBackward';
   if (mark && !composition) {
-    composition = { start, end, at: start, removed: state.text.slice(start, end), text: '' };
+    const removed = rich ? internal.__omappEditing(start, end).text : state.text.slice(start, end);
+    composition = { start, end, at: start, removed, text: '' };
     dispatch(
       target,
       trusted(new CompositionEvent('compositionstart', { bubbles: true, composed: true, data: '' }))
@@ -71,14 +79,14 @@ internal.__omappInput = (
   // character.
   const replaced = () => {
     if (explicit) return explicit.cloneRange();
-    if (lazy) return selection.getRangeAt(0).cloneRange();
+    if (lazy) return selection.ranges[0].cloneRange();
     if (
       selection.rangeCount &&
       start === Math.min(state.start, state.end) &&
       end === Math.max(state.start, state.end) &&
-      target.contains(selection.getRangeAt(0).startContainer)
+      target.contains(selection.ranges[0].startContainer)
     )
-      return selection.getRangeAt(0).cloneRange();
+      return selection.ranges[0].cloneRange();
     const range = docView.createRange(),
       [node, at] = textPoint(target, start + (start < end));
     range.setStart(node, at - (start < end));
@@ -388,11 +396,12 @@ const undo = redo => {
     );
     return true;
   }
-  const state = internal.__omappEditing();
-  if (!entry || !state) return false;
-  const [from, to] = redo ? [entry.removed, entry.inserted] : [entry.inserted, entry.removed];
-  if (state.text.slice(entry.at, entry.at + from.length) !== from) {
-    history.undo.length = history.redo.length = 0;
+  if (!entry) return false;
+  const [from, to] = redo ? [entry.removed, entry.inserted] : [entry.inserted, entry.removed],
+    state = internal.__omappEditing(entry.at, entry.at + from.length);
+  if (!state) return false;
+  if (state.text !== from) {
+    history.undo.length = history.redo.length = history.size = 0;
     return false;
   }
   const done = !!internal.__omappInput(
@@ -463,7 +472,7 @@ const remove = (state, forward, unit) => {
     (forward ? 'Forward' : 'Backward');
   if (state.rich) {
     if (!selection.rangeCount) return false;
-    let range = selection.getRangeAt(0).cloneRange();
+    let range = selection.ranges[0].cloneRange();
     const point = range.collapsed && selection._point('extend', forward ? 'forward' : 'backward', unit),
       caret = [selection.focusNode, selection.focusOffset];
     if (point) {

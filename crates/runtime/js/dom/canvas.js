@@ -40,9 +40,15 @@ class HTMLCanvasElement extends HTMLElement {
     if (this._offscreen) throw transferred();
     this.setAttribute('height', (v >>>= 0) > 2147483647 ? 150 : v);
   }
+  // Like Chrome, each set of a size resets the bitmap, even to the same value.
   setAttribute(name, value) {
     super.setAttribute(name, value);
-    if (name === 'width' || name === 'height') this._context?._resize();
+    if (/^(width|height)$/i.test(name)) this._context?._resize();
+  }
+  removeAttribute(name) {
+    const had = this.hasAttribute(name);
+    super.removeAttribute(name);
+    if (had && /^(width|height)$/i.test(name)) this._context?._resize();
   }
   toDataURL(type, quality) {
     this._context?._flush?.();

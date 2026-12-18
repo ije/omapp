@@ -409,9 +409,12 @@ fn choose<'a>(
   let metrics = text_system.map(|_| scale);
   let old = &mut style_cache.environment;
   if old.viewport != [width, height] || old.metrics != metrics || old.native_theme != native_theme {
-    fast = false;
-    style_cache.full = true;
+    // A new viewport size restyles only the nodes that read it.
     let resized = old.metrics == metrics && old.native_theme == native_theme;
+    if !resized {
+      fast = false;
+      style_cache.full = true;
+    }
     old.viewport = [width, height];
     old.metrics = metrics;
     old.native_theme = native_theme;
@@ -440,6 +443,7 @@ fn choose<'a>(
       })
     };
     let count = style_cache.scopes.len();
+    let matches = &mut style_cache.matches;
     style_cache.scopes.retain_mut(|scope| {
       if scope
         .blocks
@@ -454,7 +458,8 @@ fn choose<'a>(
         pseudos,
         ..
       } = scope;
-      for node in nodes.iter_mut().flatten() {
+      for (id, node) in nodes.iter_mut().enumerate() {
+        let Some(node) = node else { continue };
         if !resized
           || node
             .cached
@@ -468,6 +473,7 @@ fn choose<'a>(
                 .any(|&index| hit(&medias[pseudos[index].2])))
         {
           node.cached = None;
+          matches.touch(id);
         }
       }
       true
@@ -477,6 +483,8 @@ fn choose<'a>(
     }
     if style_cache.scopes.len() < count {
       style_cache.matches.forget_selectors();
+      fast = false;
+      style_cache.full = true;
     }
     let live: rustc_hash::FxHashSet<_> = style_cache.scopes.iter().map(|scope| scope.id).collect();
     style_cache.queries.retain(|_, queries| {
@@ -691,9 +699,14 @@ pub(crate) fn compute_styles(
     })
     .collect();
   used.sort_unstable();
-  // Reuse previous only with the same viewport, registry and scopes. Unstored passes can change these too.
+  // Reuse previous only with the same registry and scopes. Unstored passes can change these too.
+  // The viewport may differ: `choose` marked the nodes that read it.
   fast &= style_cache.styled.as_ref().is_some_and(|old| {
-    old.environment == environment
+    old.environment
+      == Environment {
+        viewport: old.environment.viewport,
+        ..environment.clone()
+      }
       && used.iter().all(
         |scope| match old.scopes.binary_search_by_key(&scope.0, |old| old.0) {
           Ok(index) => old.scopes[index] == *scope,
@@ -710,7 +723,14 @@ pub(crate) fn compute_styles(
     renderer::count!(FullCascades);
   }
   match previous.filter(|_| fast) {
-    Some(previous) => out.start_from(previous, count),
+    Some(previous) => {
+      out.start_from(previous, count);
+      if out.lengths.list[0].viewport != [width, height] {
+        for lengths in &mut out.lengths.list {
+          lengths.viewport = [width, height];
+        }
+      }
+    }
     None => out.lengths.reset(count, Lengths::new(16., width, height)),
   }
   let (style, vars) = empty();

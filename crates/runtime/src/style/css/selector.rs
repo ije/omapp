@@ -420,6 +420,10 @@ impl Selector {
       selector.simple.truncate(index);
       return Some((kind, selector));
     }
+    // `:only-child` after a view transition pseudo-element counts its siblings, not the root's.
+    if kind >= 23 && index + 1 < self.simple.len() {
+      return None;
+    }
     if !(7..12).contains(&kind) {
       selector.simple.remove(index);
       return Some((kind, selector));
@@ -910,12 +914,6 @@ impl Selector {
             continue;
           }
           if marker == b':' {
-            // Like Chrome, nothing can follow a view transition pseudo-element.
-            if simple.iter().any(|part| {
-                            matches!(part, SimpleSelector::Element(name, _) if name.starts_with("view-transition"))
-                        }) {
-                            return None;
-                        }
             let element = compound.starts_with("::");
             compound = &compound[if element { 2 } else { 1 }..];
             let (name, length) = identifier(compound)?;
@@ -972,18 +970,120 @@ impl Selector {
               }
               argument = &named;
             }
-            if element {
-              if let Some(before) = after
-                && name != "starting-style"
-                && !matches!(
-                  (before, name.as_str()),
-                  ("before" | "after", "marker") | ("column", "scroll-marker")
+            // What can follow a pseudo-element, from Chrome's IsSimpleSelectorValidAfterPseudoElement.
+            if let Some(before) = after
+              && !match (before, name.as_str()) {
+                (_, "starting-style") if element => true,
+                ("before" | "after", "marker") | ("column", "scroll-marker") => element,
+                ("part" | "details-content" | "picker", "part" | "slotted") => false,
+                ("part" | "details-content" | "picker", _) if element => true,
+                ("slotted", name) if element => {
+                  matches!(
+                    name,
+                    "before"
+                      | "after"
+                      | "marker"
+                      | "placeholder"
+                      | "file-selector-button"
+                      | "backdrop"
+                      | "checkmark"
+                      | "picker-icon"
+                      | "picker"
+                      | "details-content"
+                      | "scroll-marker"
+                      | "scroll-marker-group"
+                      | "scroll-button"
+                  ) || name.starts_with("view-transition")
+                }
+                (_, "is" | "where" | "not") if !element => true,
+                (_, _) if element => false,
+                ("part" | "details-content" | "picker", name) => !matches!(
+                  name,
+                  "empty"
+                    | "first-child"
+                    | "first-of-type"
+                    | "last-child"
+                    | "last-of-type"
+                    | "nth-child"
+                    | "nth-last-child"
+                    | "nth-last-of-type"
+                    | "nth-of-type"
+                    | "only-child"
+                    | "only-of-type"
+                    | "root"
+                    | "has"
+                    | "host"
+                    | "host-context"
+                    | "scope"
+                    | "-webkit-any"
+                    | "current"
+                    | "horizontal"
+                    | "vertical"
+                    | "decrement"
+                    | "increment"
+                    | "start"
+                    | "end"
+                    | "double-button"
+                    | "single-button"
+                    | "no-button"
+                    | "corner-present"
+                ),
+                (
+                  "scroll-button",
+                  "hover" | "focus" | "focus-visible" | "focus-within" | "active",
                 )
-                && !(matches!(before, "part" | "slotted")
-                  && !matches!(name.as_str(), "part" | "slotted"))
-              {
-                return None;
+                | ("scroll-button", "enabled" | "disabled")
+                | (
+                  "scroll-marker",
+                  "hover" | "focus" | "focus-visible" | "focus-within" | "active",
+                )
+                | ("scroll-marker", "target-current" | "target-before" | "target-after")
+                | ("scroll-marker-group", "hover" | "focus-within")
+                | ("selection", "window-inactive")
+                | ("search-text", "current") => true,
+                (
+                  "view-transition-group"
+                  | "view-transition-image-pair"
+                  | "view-transition-old"
+                  | "view-transition-new",
+                  name,
+                ) => name == "only-child",
+                (before, name)
+                  if before.starts_with("-webkit-scrollbar") || before == "-webkit-resizer" =>
+                {
+                  matches!(
+                    name,
+                    "enabled"
+                      | "disabled"
+                      | "hover"
+                      | "active"
+                      | "horizontal"
+                      | "vertical"
+                      | "decrement"
+                      | "increment"
+                      | "start"
+                      | "end"
+                      | "double-button"
+                      | "single-button"
+                      | "no-button"
+                      | "corner-present"
+                      | "window-inactive"
+                  )
+                }
+                (before, name)
+                  if before.starts_with("-webkit-") || before == "file-selector-button" =>
+                {
+                  matches!(
+                    name,
+                    "hover" | "focus" | "focus-visible" | "focus-within" | "active"
+                  )
+                }
+                _ => false,
               }
+            {
+              return None;
+            }
+            if element {
               specificity[2] = specificity[2].saturating_add(1);
               simple.push(SimpleSelector::Element(name, argument.into()));
               continue;

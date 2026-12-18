@@ -217,6 +217,7 @@ impl StyleCache {
       if let Some(old) = self.tables.get_mut(&table).filter(|old| {
         previous.is_some_and(|previous| fast && previous.pass == old.made)
           && old.span == nodes
+          && old.size == [width, height]
           && old.table.is_some()
           && {
             let changed = changed.get_or_insert_with(|| {

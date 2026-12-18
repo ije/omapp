@@ -4,7 +4,7 @@ use std::{
   io::Write,
   sync::{
     Arc, Mutex, MutexGuard,
-    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     mpsc,
   },
   time::{Duration, Instant},
@@ -213,6 +213,8 @@ struct State {
   changed: bool,
   // Counts the changes of the text of the rows, so `find` searches again only after one.
   revision: u64,
+  // The rows where a prompt starts, as a JSON list, and the revision that they are of.
+  prompts: (u64, String),
   size: [u32; 4],
 }
 
@@ -444,6 +446,8 @@ struct Shared {
   waiting: AtomicU32,
   // The app has a wake that it did not answer with a poll yet.
   woken: AtomicBool,
+  // Counts the changes of the state that `info` gives, so the app reads it again only after one.
+  version: AtomicU64,
 }
 
 impl Shared {
@@ -454,6 +458,13 @@ impl Shared {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
     self.waiting.fetch_sub(1, Ordering::Relaxed);
+    state
+  }
+
+  // The lock for a call that changes the state.
+  fn change(&self) -> MutexGuard<'_, State> {
+    let state = self.state();
+    self.version.fetch_add(1, Ordering::Release);
     state
   }
 
@@ -523,11 +534,13 @@ impl Terminal {
           held: None,
           changed: false,
           revision: 0,
+          prompts: (u64::MAX, String::new()),
           size: [cols.max(1) as u32, rows.max(1) as u32, 8, 16],
         }),
         waker: Waker((host.waker)(), host),
         waiting: AtomicU32::new(0),
         woken: AtomicBool::new(false),
+        version: AtomicU64::new(0),
       }),
       vt,
       start: Instant::now(),
@@ -535,7 +548,7 @@ impl Terminal {
   }
 
   fn spawn(&self, argv: &[&str], shell: bool, env: &[&str], cwd: &str) -> std::io::Result<u32> {
-    let mut state = self.shared.state();
+    let mut state = self.shared.change();
     state.hang_up();
     let pty::Program {
       pty,
@@ -571,6 +584,7 @@ impl Terminal {
           if state.program != program {
             continue;
           }
+          shared.version.fetch_add(1, Ordering::Release);
           state.write(&bytes[..count]);
           shared.wake(state);
         }
@@ -599,7 +613,7 @@ impl Terminal {
           child.reap();
           return;
         };
-        let mut state = shared.state();
+        let mut state = shared.change();
         let current = state.program == program;
         // Never signal a reaped child; its PID may belong to another process.
         if current {
@@ -781,7 +795,7 @@ pub unsafe extern "C" fn omapp_terminal_write(
   data: *const u8,
   len: usize,
 ) {
-  let mut state = unsafe { &*terminal }.shared.state();
+  let mut state = unsafe { &*terminal }.shared.change();
   let data = unsafe { bytes(data, len) };
   match kind {
     OUTPUT => state.write(data),
@@ -814,7 +828,7 @@ pub unsafe extern "C" fn omapp_terminal_key(
   text: *const u8,
   text_len: usize,
 ) -> bool {
-  let mut state = unsafe { &*terminal }.shared.state();
+  let mut state = unsafe { &*terminal }.shared.change();
   let mut encoded = [0; 128];
   let len = unsafe {
     vt_key(
@@ -859,7 +873,7 @@ pub unsafe extern "C" fn omapp_terminal_mouse(
   held: bool,
 ) -> u32 {
   let terminal = unsafe { &*terminal };
-  let mut state = terminal.shared.state();
+  let mut state = terminal.shared.change();
   let time = terminal.start.elapsed().as_nanos() as u64;
   let taken = unsafe { vt_mouse(state.vt, kind.min(2), button, mods, x, y, held, time) };
   state.settle();
@@ -878,7 +892,7 @@ pub unsafe extern "C" fn omapp_terminal_wheel(
   x: f64,
   y: f64,
 ) {
-  let mut state = unsafe { &*terminal }.shared.state();
+  let mut state = unsafe { &*terminal }.shared.change();
   unsafe { vt_wheel(state.vt, rows, mods, x, y) };
   state.settle();
 }
@@ -902,7 +916,7 @@ pub const SCROLL_PROMPTS: u32 = 10;
 /// `terminal` comes from `omapp_terminal_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn omapp_terminal_control(terminal: *mut Terminal, op: u32, value: f64) {
-  let mut state = unsafe { &*terminal }.shared.state();
+  let mut state = unsafe { &*terminal }.shared.change();
   let vt = state.vt;
   if matches!(op, SCROLLBACK | RESET) {
     state.revision += 1;
@@ -960,8 +974,17 @@ pub unsafe extern "C" fn omapp_terminal_rows(
   out: *mut c_void,
   alloc: Alloc,
 ) {
-  let state = unsafe { &*terminal }.shared.state();
-  let cols = state.size[0];
+  let mut state = unsafe { &*terminal }.shared.state();
+  let (cols, revision) = (state.size[0], state.revision);
+  // Only a change of the text moves the prompts, so an unchanged terminal answers without reading its rows.
+  if !text && state.prompts.0 == revision {
+    let json = format!(
+      "{{\"cols\":{cols},\"revision\":{revision},\"prompts\":[{}],\"lines\":[]}}",
+      state.prompts.1
+    );
+    output(out, alloc, json.as_bytes());
+    return;
+  }
   let cap = if text { cols as usize * 4 } else { 0 };
   let (mut points, mut columns) = (vec![0; cap], vec![0; cap]);
   let (mut lines, mut prompts) = (String::new(), String::new());
@@ -1031,11 +1054,21 @@ pub unsafe extern "C" fn omapp_terminal_rows(
       list.pop();
     }
   }
-  let revision = state.revision;
   let json = format!(
     "{{\"cols\":{cols},\"revision\":{revision},\"prompts\":[{prompts}],\"lines\":[{lines}]}}"
   );
   output(out, alloc, json.as_bytes());
+  state.prompts = (revision, prompts);
+}
+
+/// Returns a number that changes with each change of what `omapp_terminal_info` gives without the process. It takes
+/// no lock.
+///
+/// # Safety
+/// `terminal` comes from `omapp_terminal_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn omapp_terminal_version(terminal: *mut Terminal) -> u64 {
+  unsafe { &*terminal }.shared.version.load(Ordering::Acquire)
 }
 
 /// Sets the grid size in cells and the cell size in pixels.
@@ -1050,7 +1083,7 @@ pub unsafe extern "C" fn omapp_terminal_resize(
   cell_w: u32,
   cell_h: u32,
 ) {
-  let mut state = unsafe { &*terminal }.shared.state();
+  let mut state = unsafe { &*terminal }.shared.change();
   let (cols, rows) = (cols.max(1), rows.max(1));
   state.size = [cols as u32, rows as u32, cell_w.max(1), cell_h.max(1)];
   state.revision += 1;

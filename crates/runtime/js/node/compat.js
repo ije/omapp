@@ -35,18 +35,19 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
   }
   const async_hooks = { AsyncLocalStorage, AsyncResource, createHook: () => ({ enable() { return this; }, disable() { return this; } }), executionAsyncId: () => 0, triggerAsyncId: () => 0, executionAsyncResource: () => ({}) };
 
-  const channels = new Map();
+  // As in Node.js, a channel with no subscribers is held weakly, so channels of many names don't stay.
+  const channels = new Map(), active = new Set(), registry = new FinalizationRegistry(name => { if (!channels.get(name)?.deref()) channels.delete(name); });
   class Channel {
     #subscribers = [];
     constructor(name) { this.name = name; }
     get hasSubscribers() { return this.#subscribers.length > 0; }
-    subscribe(fn) { this.#subscribers = [...this.#subscribers, fn]; }
-    unsubscribe(fn) { const list = this.#subscribers, index = list.indexOf(fn); if (index < 0) return false; this.#subscribers = list.toSpliced(index, 1); return true; }
+    subscribe(fn) { this.#subscribers = [...this.#subscribers, fn]; active.add(this); }
+    unsubscribe(fn) { const list = this.#subscribers, index = list.indexOf(fn); if (index < 0) return false; this.#subscribers = list.toSpliced(index, 1); if (!this.#subscribers.length) active.delete(this); return true; }
     publish(message) { for (const fn of this.#subscribers) try { fn(message, this.name); } catch (error) { queueMicrotask(() => { throw error; }); } }
     bindStore() {} unbindStore() { return false; }
     runStores(data, fn, thisArg, ...args) { this.publish(data); return Reflect.apply(fn, thisArg, args); }
   }
-  const channel = name => { let item = channels.get(name); if (!item) channels.set(name, item = new Channel(name)); return item; };
+  const channel = name => { let item = channels.get(name)?.deref(); if (!item) { channels.set(name, new WeakRef(item = new Channel(name))); registry.register(item, name); } return item; };
   const events = ['start', 'end', 'asyncStart', 'asyncEnd', 'error'];
   class TracingChannel {
     constructor(name) { for (const event of events) this[event] = typeof name === 'string' ? channel(`tracing:${name}:${event}`) : name[event]; }
@@ -80,7 +81,13 @@ globalThis.__omappNodeCompat = (EventEmitter, stream, EventSource, { get, set, t
 
   const body = response => {
     const { Readable } = stream(), output = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
-    const read = () => new Promise((resolve, reject) => { const chunks = []; output.on('data', chunk => chunks.push(chunk)).once('end', () => resolve(Buffer.concat(chunks))).once('error', reject); });
+    // As in undici, a body reads once.
+    let used = false;
+    const read = () => new Promise((resolve, reject) => {
+      if (used || stream().isDisturbed(output)) return reject(output.errored ?? new TypeError('unusable'));
+      used = true;
+      const chunks = []; output.on('data', chunk => chunks.push(chunk)).once('end', () => resolve(Buffer.concat(chunks))).once('error', reject);
+    });
     return Object.assign(output, {
       text: async () => (await read()).toString(), json: async () => JSON.parse((await read()).toString()), bytes: async () => new Uint8Array(await read()),
       arrayBuffer: async () => { const bytes = await read(); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); },

@@ -56,7 +56,8 @@ impl PageState {
     }
     // A face that leaves counts as a change too.
     let loads = self.fonts.loads;
-    if !same || kept != cache.sheets.len() || cache.media != media {
+    let rebuilt = !same || kept != cache.sheets.len() || cache.media != media;
+    if rebuilt {
       cache.sheets.clear();
       for sheet in sheets {
         if !cache.sheets.iter().any(|old| Rc::ptr_eq(old, sheet)) {
@@ -74,7 +75,7 @@ impl PageState {
         if let Some(face) =
           placed.take_if(|face| cache.list.get(index).is_none_or(|(_, new, _)| new != face))
           && ((self.fonts.system.as_ref())
-            .is_some_and(|system| system.remove_face(&face.family, index))
+            .is_some_and(|system| system.remove_face(&face.family, index, self.fonts.owner.0))
             || self.fonts.aliases.remove(&face.family).is_some())
         {
           removed.push(face.family);
@@ -100,6 +101,11 @@ impl PageState {
         face.range.as_deref().filter(|_| pending == Some(None))
       })
       .collect();
+    // With the same faces, new text changes only the ranged faces that wait for it.
+    if !rebuilt && !downloaded && pending.iter().all(Option::is_none) {
+      self.fonts.faces = cache;
+      return false;
+    }
     let scanned = pending.iter().any(Option::is_some) && self.fonts.text.0 != revision;
     if scanned {
       let (last, chars) = &mut self.fonts.text;
@@ -366,7 +372,7 @@ impl PageState {
       .and_then(|id| database.face(*id))
       .context("Unsupported or invalid font data")?
       .clone();
-    let name = system.add_font(bytes, family, rules.clone(), order)?;
+    let name = system.add_font(bytes, family, rules.clone(), order, self.fonts.owner.0)?;
     // Faces are found by the family of their `@font-face`, as in CSS.
     info.families = vec![(
       family.to_owned(),
@@ -389,7 +395,8 @@ impl PageState {
   // A file that another face uses too.
   fn add_face(&mut self, family: &str, name: &str, rules: renderer::FaceRules, order: usize) {
     let system = self.fonts.system.as_ref();
-    if system.is_some_and(|system| system.add_face(family, name, rules, order)) {
+    if system.is_some_and(|system| system.add_face(family, name, rules, order, self.fonts.owner.0))
+    {
       self.fonts_changed(family);
     }
   }

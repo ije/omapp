@@ -47,7 +47,7 @@ use adjust::ADJUSTED;
 use breaks::Banded;
 
 use cache::Cache;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
   cell::{Cell, RefCell},
   hash::{Hash, Hasher},
@@ -280,6 +280,12 @@ pub struct Fonts {
   web: RefCell<Vec<web::WebFace>>,
   sources: RefCell<Vec<(Font, Option<Rc<web::Sources>>)>>,
   loaded: Cell<usize>,
+  /// The holds of the app on each font, by backend name. A font that no face uses and the app released goes.
+  held: RefCell<FxHashMap<String, usize>>,
+  /// The fonts by the hash and length of their bytes, so pages that load one file share its font and faces.
+  files: RefCell<FxHashMap<(u64, usize), String>>,
+  /// The faces of fonts that went. Text laid out before draws no glyphs with them.
+  gone: RefCell<FxHashSet<FontId>>,
   /// An added face has a `unicode-range`.
   segmented: Cell<bool>,
   generation: Cell<usize>,

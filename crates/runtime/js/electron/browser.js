@@ -90,15 +90,25 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
     loadURL(url) {
       if (this.#destroyed) return Promise.reject(new Error('Browser is destroyed'));
       this.#loading = true;
+      // As in Electron, a new load rejects the unfinished one with ERR_ABORTED. The events of that one can still
+      // come before the new load starts, so they don't settle it.
+      const replaced = this.#abort;
+      replaced?.();
       return new Promise((resolve, reject) => {
-        const success = () => { clean(); resolve(); };
-        const failure = (_event, _code, description) => { clean(); reject(new Error(description ?? 'WebContents was destroyed')); };
-        const clean = () => { this.off('did-finish-load', success); this.off('did-fail-load', failure); this.off('destroyed', failure); };
-        this.once('did-finish-load', success); this.once('did-fail-load', failure); this.once('destroyed', failure);
+        let started = !replaced;
+        const start = () => { started = true; };
+        const success = () => { if (started) { clean(); resolve(); } };
+        const failure = (_event, _code, description) => { if (started) { clean(); reject(new Error(description)); } };
+        const gone = () => { clean(); reject(new Error('WebContents was destroyed')); };
+        const abort = () => { clean(); reject(Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), { code: 'ERR_ABORTED', errno: -3, url: String(url) })); };
+        const clean = () => { this.off('did-start-loading', start); this.off('did-finish-load', success); this.off('did-fail-load', failure); this.off('destroyed', gone); if (this.#abort === abort) this.#abort = null; };
+        this.#abort = abort;
+        this.on('did-start-loading', start); this.on('did-finish-load', success); this.on('did-fail-load', failure); this.once('destroyed', gone);
         try { call('browser.command', this.id, 'loadURL', String(url)); }
         catch (error) { this.#loading = false; clean(); reject(error); }
       });
     }
+    #abort = null;
     loadFile(file, options = {}) {
       if (/^app:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
       const url = __omapp.url.pathToFileURL(__omapp.path.resolve(__omapp.app.getAppPath(), file));
@@ -638,7 +648,7 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
   });
   class Notification extends EventEmitter {
-    #id; #shown = false;
+    #id;
     static isSupported() { return __platformAvailable('Notification.isSupported'); }
     // Only the shown notifications of this run.
     static getHistory() { return Promise.resolve([...notifications.values()]); }
@@ -648,10 +658,11 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     constructor(options = {}) { super(); this.options = { ...options }; this.#id = String(options.id ?? globalThis.crypto.randomUUID()); }
     get id() { return this.#id; }
     show() {
-      try { native('notification.show', { ...this.options, id: this.#id }); this.#shown = true; notifications.set(this.#id, this); }
+      try { native('notification.show', { ...this.options, id: this.#id }); notifications.set(this.#id, this); }
       catch (error) { setTimeout(() => this.emit('failed', eventOf(), error.message), 0); }
     }
-    close() { if (this.#shown) { this.#shown = false; native('notification.close', this.#id); notifications.delete(this.#id); this.emit('close', eventOf()); } }
+    // A notification that the system closed is out of the list, so it closes and emits 'close' only once.
+    close() { if (notifications.get(this.#id) === this) { native('notification.close', this.#id); notifications.delete(this.#id); this.emit('close', eventOf()); } }
     static {
       const defaults = { title: '', subtitle: '', body: '', silent: false, replyPlaceholder: '', sound: '', urgency: '', timeoutType: '', hasReply: false, actions: [], closeButtonText: '', toastXml: '', groupId: '', groupTitle: '' };
       for (const [name, value] of Object.entries(defaults)) Object.defineProperty(this.prototype, name, { get() { return this.options[name] ?? value; }, set(next) { this.options[name] = next; }, configurable: true });

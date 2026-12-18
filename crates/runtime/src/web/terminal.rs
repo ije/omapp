@@ -122,8 +122,8 @@ pub(crate) fn call(
   }
   let terminal = terminal.context("The terminal session is closed")?;
   // Reads draw no frame, and neither does a pointer that only moves above the terminal.
-  page.dirty |=
-    !matches!(op, "info" | "text" | "rows") && !(op == "mouse" && args[1] == 2 && args[6] != true);
+  page.dirty |= !matches!(op, "info" | "version" | "text" | "rows")
+    && !(op == "mouse" && args[1] == 2 && args[6] != true);
   match op {
     "spawn" => {
       let (argv, shell, env, cwd) = program()?;
@@ -168,6 +168,7 @@ pub(crate) fn call(
       terminal.control(op, value);
     }
     "info" => return terminal.info(args[1] == true),
+    "version" => return Ok(json!(terminal.version())),
     "text" => return Ok(json!(terminal.text(args[1].as_bool().unwrap_or(false)))),
     // The page parses the JSON, as a JavaScript value from Rust takes much longer for the whole scrollback.
     "rows" => return Ok(json!(terminal.rows(args[1] == true))),

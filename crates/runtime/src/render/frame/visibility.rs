@@ -364,7 +364,7 @@ pub(super) fn wake(
     let mut nodes = rustc_hash::FxHashSet::default();
     for id in waking {
       let path: Vec<_> = std::iter::successors(Some(id), |&node| {
-        dom.tree.flat_parent(doc, &styles.children, node)
+        crate::dom::tree::flat_parent(doc, &styles.children, node)
       })
       .collect();
       for node in path {
@@ -740,7 +740,7 @@ pub(super) fn forget(
     let mut node = Some(id).filter(|&id| id < cx.doc.nodes.len());
     while let Some(id) = node {
       kept.remove(&id);
-      node = dom.tree.flat_parent(cx.doc, &styles.children, id);
+      node = crate::dom::tree::flat_parent(cx.doc, &styles.children, id);
     }
   }
   if cx.view.focused.replace(dom.interaction.focus) != dom.interaction.focus
@@ -750,7 +750,7 @@ pub(super) fn forget(
     let mut node = Some(focus);
     while let Some(id) = node {
       kept.remove(&id);
-      node = dom.tree.flat_parent(cx.doc, &styles.children, id);
+      node = crate::dom::tree::flat_parent(cx.doc, &styles.children, id);
     }
   }
   if !cx.same {

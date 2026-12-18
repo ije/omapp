@@ -51,7 +51,7 @@ impl<'a> Timelines<'a> {
 
   fn parent(&self, id: usize) -> Option<usize> {
     // A shadow root goes on to its host.
-    (self.tree.flat_parent(self.doc, &self.styles.children, id))
+    (crate::dom::tree::flat_parent(self.doc, &self.styles.children, id))
       .or_else(|| self.tree.hosts.get(&id).copied())
   }
 

@@ -29,6 +29,19 @@ const SCHEMA: &CStr = c"PRAGMA journal_mode=WAL;\
 static SETUP: Mutex<()> = Mutex::new(());
 static FILES: Mutex<Vec<(PathBuf, Shared)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
+// The commits on the blocking pool. The process waits for them before it ends.
+static FLYING: Mutex<usize> = Mutex::new(0);
+static SETTLED: std::sync::Condvar = std::sync::Condvar::new();
+
+// Waits for the commits that pages asked for, at most 3 seconds so a hung disk cannot block the exit.
+pub(crate) fn settle() {
+  let flying = FLYING
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let _ = SETTLED.wait_timeout_while(flying, std::time::Duration::from_secs(3), |count| {
+    *count > 0
+  });
+}
 
 enum Arg<'a> {
   Int(i64),
@@ -42,6 +55,9 @@ struct Connection(
   *mut sql::sqlite3,
   RefCell<HashMap<String, *mut sql::sqlite3_stmt>>,
 );
+
+// SQLite is built thread safe, and a connection moves to a commit thread only while no other thread has it.
+unsafe impl Send for Connection {}
 
 impl Drop for Connection {
   fn drop(&mut self) {
@@ -249,6 +265,8 @@ struct Transaction {
   strict: bool,
   kind: Kind,
   started: bool,
+  // Its commit runs on another thread, which finishes it.
+  committing: bool,
 }
 
 struct Open {
@@ -416,6 +434,7 @@ impl Shared {
                 Kind::Delete(request.id)
               },
               started: false,
+              committing: false,
             });
             request.phase = Phase::Running {
               old: *old,
@@ -532,13 +551,43 @@ struct Active {
   generators: HashMap<i64, f64>,
 }
 
+impl Active {
+  // Commits or rolls back, and gives the connection back when it has no open transaction.
+  fn end(self, commit: bool) -> (Result<()>, Option<Connection>) {
+    let mut result = Ok(());
+    if commit {
+      for (store, next) in &self.generators {
+        result = self.connection.execute(
+          "UPDATE idb_stores SET next_key=? WHERE id=?",
+          &[Arg::Real(*next), Arg::Int(*store)],
+        );
+        if result.is_err() {
+          break;
+        }
+      }
+      if result.is_ok() {
+        result = self.connection.exec(c"COMMIT");
+      }
+    }
+    if !commit || result.is_err() {
+      let _ = self.connection.exec(c"ROLLBACK");
+    }
+    if self.strict {
+      let _ = self.connection.exec(c"PRAGMA synchronous=NORMAL");
+    }
+    let idle = unsafe { sql::sqlite3_get_autocommit(self.connection.0) } != 0;
+    (result, idle.then_some(self.connection))
+  }
+}
+
 pub(crate) struct State {
   path: PathBuf,
   owner: u64,
   flag: Arc<AtomicBool>,
   inbox: Option<Arc<Inbox>>,
   meta: Option<Connection>,
-  idle: Vec<Connection>,
+  // Commit threads give their connections back here.
+  idle: Arc<Mutex<Vec<Connection>>>,
   active: HashMap<u64, Active>,
 }
 
@@ -547,14 +596,15 @@ impl Drop for State {
     if self.inbox.is_none() {
       return;
     }
-    // Roll back first, so the next writer does not wait for these connections.
+    // Roll back first, so the next writer does not wait for these connections. A commit in flight finishes its
+    // transaction itself, so later transactions of its scope still wait for it.
     self.active.clear();
     let owner = self.owner;
     shared(&self.path, |shared| {
       shared.connections.retain(|open| open.owner != owner);
       shared
         .transactions
-        .retain(|transaction| transaction.owner != owner);
+        .retain(|transaction| transaction.owner != owner || transaction.committing);
       shared.requests.retain(|request| request.owner != owner);
       shared.pump();
     });
@@ -601,7 +651,7 @@ impl State {
       flag,
       inbox: None,
       meta: None,
-      idle: Vec::new(),
+      idle: Arc::default(),
       active: HashMap::new(),
     }
   }
@@ -680,7 +730,12 @@ impl State {
           })
       })
       .context("TransactionInactiveError: The transaction is not active")?;
-      let connection = match self.idle.pop() {
+      let idle = self
+        .idle
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pop();
+      let connection = match idle {
         Some(connection) => connection,
         None => Connection::open(&self.path)?,
       };
@@ -694,7 +749,11 @@ impl State {
       let busy = unsafe { sql::sqlite3_extended_errcode(connection.0) } & 0xff == sql::SQLITE_BUSY;
       unsafe { sql::sqlite3_busy_timeout(connection.0, 1000) };
       if let Err(error) = begun {
-        self.idle.push(connection);
+        self
+          .idle
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner)
+          .push(connection);
         return Err(if busy {
           anyhow!("BusyError: The database is in use")
         } else {
@@ -712,42 +771,6 @@ impl State {
       );
     }
     Ok(self.active.get_mut(&id).unwrap())
-  }
-
-  fn end(&mut self, id: u64, commit: bool) -> Result<()> {
-    let result = match self.active.remove(&id) {
-      Some(active) => {
-        let mut result = Ok(());
-        if commit {
-          for (store, next) in &active.generators {
-            result = active.connection.execute(
-              "UPDATE idb_stores SET next_key=? WHERE id=?",
-              &[Arg::Real(*next), Arg::Int(*store)],
-            );
-            if result.is_err() {
-              break;
-            }
-          }
-          if result.is_ok() {
-            result = active.connection.exec(c"COMMIT");
-          }
-        }
-        if !commit || result.is_err() {
-          let _ = active.connection.exec(c"ROLLBACK");
-        }
-        if active.strict {
-          let _ = active.connection.exec(c"PRAGMA synchronous=NORMAL");
-        }
-        if unsafe { sql::sqlite3_get_autocommit(active.connection.0) } != 0 {
-          self.idle.push(active.connection);
-        }
-        result
-      }
-      None => Ok(()),
-    };
-    let committed = commit && result.is_ok();
-    shared(&self.path, |shared| shared.finish(id, committed));
-    result
   }
 
   pub(crate) fn call(&mut self, op: &str, args: &Value) -> Result<Value> {
@@ -861,6 +884,7 @@ impl State {
             strict,
             kind: Kind::Normal,
             started: false,
+            committing: false,
           });
           shared.pump();
           Some(())
@@ -868,9 +892,59 @@ impl State {
         .context("InvalidStateError: The database connection is closed")?;
         Ok(json!(id))
       }
-      "commit" | "abort" => {
+      "abort" => {
         let id = id(&args[0])?;
-        self.end(id, op == "commit")?;
+        let result = self.active.remove(&id).map_or(Ok(()), |active| {
+          let (result, connection) = active.end(false);
+          (self.idle.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(connection);
+          result
+        });
+        shared(&self.path, |shared| shared.finish(id, false));
+        result.map(|()| Value::Null)
+      }
+      // The commit, with its fsync, runs off the page thread, which gets a `committed` event after it. The
+      // transaction holds its scope until then.
+      "commit" => {
+        let id = id(&args[0])?;
+        let network = match self.active.contains_key(&id) {
+          true => Some(crate::web::network()?),
+          false => None,
+        };
+        let (inbox, path, idle) = (self.inbox(), self.path.clone(), self.idle.clone());
+        let active = self.active.remove(&id);
+        let work = move || {
+          let (result, connection) = active.map_or((Ok(()), None), |active| active.end(true));
+          idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(connection);
+          inbox.post(match &result {
+            Ok(()) => json!(["committed", id]),
+            Err(error) => json!(["committed", id, error.to_string()]),
+          });
+          shared(&path, |shared| shared.finish(id, result.is_ok()));
+        };
+        if let Some(network) = network {
+          shared(&self.path, |shared| {
+            if let Some(transaction) = shared.transactions.iter_mut().find(|item| item.id == id) {
+              transaction.committing = true;
+            }
+          });
+          *FLYING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+          network.spawn_blocking(move || {
+            work();
+            *FLYING
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
+            SETTLED.notify_all();
+          });
+        } else {
+          work();
+        }
         Ok(Value::Null)
       }
       "schema" => {
@@ -1330,6 +1404,7 @@ mod tests {
       strict: false,
       kind: Kind::Normal,
       started: false,
+      committing: false,
     });
     shared.pump();
   }
@@ -1357,6 +1432,83 @@ mod tests {
     assert_eq!(started(&shared), [3, 5]);
     shared.finish(3, true);
     assert_eq!(started(&shared), [4, 5, 6]);
+  }
+
+  #[test]
+  fn commits_run_off_the_page_thread_and_hold_the_scope() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = State::new(Arc::default());
+    state.configure(directory.path().join("idb.sqlite"));
+    state.meta().unwrap();
+    shared(&state.path, |shared| {
+      transaction(shared, 1, "a", &["x"], true);
+      transaction(shared, 2, "a", &["x"], false);
+      shared.transactions[0].owner = state.owner;
+    });
+    state.active(&json!(1)).unwrap();
+    // The commit thread gives its connection back to `idle`, so it waits while the test holds it.
+    let idle = state.idle.clone();
+    let held = idle.lock().unwrap();
+    state.call("commit", &json!([1])).unwrap();
+    let started = |state: &State| {
+      shared(&state.path, |shared| {
+        (shared.transactions.iter())
+          .filter(|t| t.started)
+          .map(|t| t.id)
+          .collect::<Vec<_>>()
+      })
+    };
+    assert_eq!(state.call("events", &json!([])).unwrap(), json!([]));
+    assert_eq!(started(&state), [1]);
+    drop(held);
+    let start = std::time::Instant::now();
+    while started(&state) != [2] {
+      assert!(start.elapsed() < std::time::Duration::from_secs(5));
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+      state.call("events", &json!([])).unwrap(),
+      json!([["committed", 1]])
+    );
+    assert_eq!(idle.lock().unwrap().len(), 1);
+  }
+
+  #[test]
+  fn a_commit_in_flight_holds_the_scope_after_its_context_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = State::new(Arc::default());
+    let path = directory.path().join("idb.sqlite");
+    state.configure(path.clone());
+    state.meta().unwrap();
+    // The reader belongs to another context.
+    shared(&path, |shared| {
+      transaction(shared, 1, "a", &["x"], true);
+      transaction(shared, 2, "a", &["x"], false);
+      shared.transactions[0].owner = state.owner;
+      shared.transactions[1].owner = u64::MAX;
+    });
+    state.active(&json!(1)).unwrap();
+    let idle = state.idle.clone();
+    let held = idle.lock().unwrap();
+    state.call("commit", &json!([1])).unwrap();
+    drop(state);
+    let started = || {
+      shared(&path, |shared| {
+        shared
+          .transactions
+          .iter()
+          .filter(|t| t.started)
+          .map(|t| t.id)
+          .collect::<Vec<_>>()
+      })
+    };
+    assert_eq!(started(), [1]);
+    drop(held);
+    let start = std::time::Instant::now();
+    while started() != [2] {
+      assert!(start.elapsed() < std::time::Duration::from_secs(5));
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    }
   }
 
   #[test]

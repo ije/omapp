@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn closed_dialogs_release_the_focus_to_restore() {
+  let (_, engine) = css_page("<body><dialog id=d><button>b</button></dialog></body>");
+  engine
+    .eval(
+      r#"(() => {
+        const a = document.createElement('input'), b = document.createElement('input'), d = document.getElementById('d');
+        document.body.append(a, b); b.focus(); d.show(); d.close();
+        globalThis.restored = document.activeElement === b;
+        a.focus(); d.show(); d.removeAttribute('open');
+        globalThis.gone = new WeakRef(a); a.remove();
+    })()"#,
+      "test",
+    )
+    .unwrap();
+  let released = (0..150).any(|_| {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    engine.tick().unwrap();
+    engine.collect_garbage();
+    engine.call("__omappDomSweep", &["true"]).unwrap();
+    engine.eval("gone.deref() === undefined", "test").unwrap() == "true"
+  });
+  assert!(released);
+  assert_eq!(engine.eval("restored", "test").unwrap(), "true");
+}
+
+#[test]
 fn inner_text_client_box_urls_dialog_and_details() {
   let (host, engine) = checked_page(
     "<html><head><base href='app://app/sub/'></head><body><div id='t'>a  b<br>c<p>para</p><span style='display:none'>hidden</span>end</div><div id='box' style='border:3px solid;padding:5px'></div><canvas id='cv' style='border:3px solid;padding:5px'></canvas><a id='a' href='x.html#h'>x</a><img id='i' src='img.png'><dialog id='d'><form method='dialog'><button id='ok' value='yes'>ok</button></form></dialog><details id='det'><summary id='sum'>s</summary>body</details></body></html>",

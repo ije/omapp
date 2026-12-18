@@ -1,3 +1,13 @@
+// A selection range that scripts never saw stops being live when the selection drops it, so drags don't fill
+// `anchors` until GC.
+const unanchor = range => {
+  if (range && !range._seen)
+    for (const node of [range._sc, range._ec]) {
+      const set = anchors.get(node._m);
+      set?.delete(range._ref);
+      if (set && !set.size) anchors.delete(node._m);
+    }
+};
 class Selection {
   constructor() {
     this.ranges = [];
@@ -32,6 +42,7 @@ class Selection {
         ['startContainer', 'startOffset', 'endContainer', 'endOffset'].some(
           key => previous[key] !== range[key]
         );
+    if (previous !== range) unanchor(previous);
     this.ranges = [range];
     this.direction = direction;
     this._x = undefined;
@@ -53,6 +64,7 @@ class Selection {
     call('dom.selection', 0, nodes, caret, sync, this.direction === 'backward');
   }
   addRange(range) {
+    range._seen = true;
     if (!this.rangeCount && range.startContainer.isConnected) this._setRange(range);
   }
   removeRange(range) {
@@ -61,6 +73,7 @@ class Selection {
   }
   getRangeAt(index) {
     if (!this.ranges[index]) throw new DOMException('Invalid range index', 'IndexSizeError');
+    this.ranges[index]._seen = true;
     return this.ranges[index];
   }
   getComposedRanges({ shadowRoots = [] } = {}) {
@@ -91,6 +104,7 @@ class Selection {
   }
   removeAllRanges() {
     if (!this.rangeCount) return;
+    unanchor(this.ranges[0]);
     this.ranges = [];
     this.direction = 'none';
     call('dom.selection', 0, 0, 0);

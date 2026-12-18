@@ -952,7 +952,13 @@ pub(crate) fn inline_after(doc: &Document, styles: &ComputedStyles, mut id: usiz
     let (mut after, parent) = around(doc, id, true);
     if let Some(next) = after.find(|&sibling| !makes_no_line(doc, styles, sibling)) {
       let node = &doc.nodes[next];
-      return node.tag == "#text"
+      // A space at the end of a line goes, also before a kept line break.
+      let broken = match styles.values[next].get(Prop::WHITE_SPACE) {
+        Some("pre-line") => node.text.trim_start_matches([' ', '\t']).starts_with('\n'),
+        Some("pre" | "pre-wrap" | "break-spaces") => node.text.starts_with('\n'),
+        _ => false,
+      };
+      return node.tag == "#text" && !broken
         || !node.tag.starts_with('#')
           && node.tag != "br"
           && styles.values[next].display().is_none_or(Display::is_inline)
@@ -1403,7 +1409,7 @@ pub(crate) fn inline_text(
   // The opacity of the inline boxes around a node, and of the node itself when it is a spliced box.
   let fade = |node: usize| {
     std::iter::successors(Some(node).filter(|&node| node < doc.nodes.len()), |&up| {
-      crate::render::element::query::flat_parent(doc, styles, up)
+      crate::dom::tree::flat_parent(doc, &styles.children, up)
     })
     .take_while(|&up| up != id)
     .filter(|&up| {
@@ -1784,7 +1790,7 @@ pub(crate) fn inline_text(
       continue;
     }
     if !node_text.is_empty() {
-      let start = text.len();
+      let mut start = text.len();
       let mode = style.get(Prop::WHITE_SPACE).unwrap_or("normal");
       break_spaces |= mode == "break-spaces";
       let preserve = matches!(mode, "pre" | "pre-wrap" | "break-spaces");
@@ -1808,9 +1814,20 @@ pub(crate) fn inline_text(
           space = true;
           continue;
         }
-        // Like CSS, spaces before a kept line break go away.
-        if c == '\n' && space && !preserve && text.len() > start && text.ends_with(' ') {
-          text.pop();
+        // Like CSS, a collapsed space before a kept line break goes away, also from the text before this node.
+        if c == '\n' && space && !preserve && text.ends_with(' ') {
+          if text.len() > start {
+            text.pop();
+          } else {
+            pop(&mut text, &mut runs, &mut ranges);
+            start -= 1;
+            for (mark, ..) in &mut marks {
+              mark.at = mark.at.min(text.len());
+            }
+            if let Some((at, _)) = line_heights.last_mut() {
+              *at = (*at).min(text.len());
+            }
+          }
         }
         // Like Chrome, uppercase and lowercase take the full case mappings, like `ß` to `SS`.
         let full = match transform {

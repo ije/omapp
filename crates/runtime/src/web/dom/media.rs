@@ -77,7 +77,7 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
     results.push(json!([
       request,
       match result {
-        Ok(Ok((image, natural, frames, file, key))) => {
+        Ok(Ok((image, natural, frames, file, key, pixels))) => {
           state.media.svg_images.remove(&id);
           state.media.files.insert(id, (file, natural, key));
           state.media.fresh.push(id);
@@ -92,10 +92,14 @@ pub(super) fn decoded(doc: &mut Document, state: &mut PageState) -> Result<Value
             ),
             None => state.media.animations.remove(&id),
           };
+          let stub = image.id;
           state
             .media
             .retired
             .extend(state.media.images.insert(id, image));
+          if let Some(pixels) = pixels {
+            state.media.keep_pixels(id, stub, pixels);
+          }
           json!(natural)
         }
         Ok(Err((text, size))) => {
@@ -393,7 +397,12 @@ pub(super) fn canvas_bind(id: usize, args: &Value, state: &mut PageState) -> Res
   Ok(Value::Null)
 }
 
-pub(super) fn image(id: usize, args: &Value, state: &mut PageState) -> Result<Value> {
+pub(super) fn image(
+  id: usize,
+  args: &Value,
+  doc: &Document,
+  state: &mut PageState,
+) -> Result<Value> {
   let bytes = crate::web::bytes(&args[1])?;
   ensure!(bytes.len() <= 64 * 1024 * 1024, "Image is too large");
   state.media.set_density(id, &args[2]);
@@ -402,7 +411,8 @@ pub(super) fn image(id: usize, args: &Value, state: &mut PageState) -> Result<Va
     .filter(|key| !key.is_empty())
     .map(Into::into);
   let file = crate::render::media::File::Bytes(bytes.into());
-  Ok(state.media.load_image(id, key, file))
+  let canvas = !state.tree.reaches(doc, id, 0);
+  Ok(state.media.load_image(id, key, file, canvas))
 }
 
 pub(super) fn canvas_font(args: &Value) -> Result<Value> {

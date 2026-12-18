@@ -801,6 +801,21 @@ fn rows_have_the_lines_and_the_prompts() {
   assert!(test.rows(false).contains(r#""revision":2,"#));
   // `info` gives the revision without reading the rows.
   assert!(test.info().contains(r#""revision":2,"#), "{}", test.info());
+  // The prompts of an unchanged terminal come from the last read of the rows.
+  let terminal = unsafe { &*test.0 };
+  assert_eq!(terminal.shared.state().prompts, (2, "0,4".to_owned()));
+  terminal.shared.state().prompts.1 = "9".into();
+  assert!(test.rows(false).contains(r#""prompts":[9]"#));
+  test.feed("\r\n");
+  assert!(test.rows(false).contains(r#""prompts":[0,4]"#));
+  // Each change that `info` shows moves the version, and reads leave it.
+  let version = || unsafe { omapp_terminal_version(test.0) };
+  let before = version();
+  test.info();
+  test.rows(true);
+  assert_eq!(version(), before);
+  unsafe { omapp_terminal_control(test.0, SCROLL_TOP, 0.) };
+  assert!(version() > before);
 }
 
 #[test]

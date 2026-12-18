@@ -520,6 +520,23 @@ fn destroyed_sockets_settle_writes_in_flight_queued_and_end() {
 }
 
 #[test]
+fn undici_bodies_read_once() {
+  run(
+    r#"
+      const { assert, http, undici } = __omapp;
+      const server = http.createServer((req, res) => res.end('{"a":1}'));
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const { body } = await undici.request(`http://127.0.0.1:${server.address().port}/`);
+      const first = body.json(), second = body.text();
+      assert.deepStrictEqual(await first, { a: 1 });
+      await assert.rejects(second, { name: 'TypeError', message: 'unusable' });
+      await assert.rejects(body.arrayBuffer(), TypeError);
+      server.close();
+    "#,
+  );
+}
+
+#[test]
 fn large_downloads_take_buffered_bytes_in_one_event() {
   run(
     r#"

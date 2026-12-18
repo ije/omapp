@@ -1072,6 +1072,57 @@ impl TextSystem {
     Ok(family.to_owned())
   }
 
+  /// Drops the fonts of `add_font` for `family`, and returns the ids of the faces that drew with them.
+  pub fn remove_font(&self, family: &str) -> Vec<FontId> {
+    let shelf = &mut *self.0.borrow_mut();
+    let db = shelf.library.get().db_mut();
+    let removed: Vec<_> = (shelf.added.iter().copied())
+      .filter(|&id| {
+        db.face(id)
+          .is_some_and(|face| face.families.iter().any(|(name, _)| name == family))
+      })
+      .collect();
+    if removed.is_empty() {
+      return Vec::new();
+    }
+    shelf.added.retain(|id| !removed.contains(id));
+    for &id in &removed {
+      db.remove_face(id);
+    }
+    // cosmic-text keeps each font that it loaded, so a new font system lets these go.
+    if let Some(system) = shelf.library.0.take() {
+      let (locale, db) = system.into_locale_and_db();
+      shelf.library.0 = Some(Box::new(FontSystem::new_with_locale_and_db(locale, db)));
+    }
+    let dead: Vec<FontId> = (shelf.faces.iter().enumerate())
+      .filter(|(_, face)| removed.contains(&face.font.id()))
+      .map(|(id, _)| id as FontId)
+      .collect();
+    let system = shelf.library.get();
+    let stand_in = (system.db().faces())
+      .map(|face| (face.id, face.weight))
+      .find(|(id, _)| !shelf.added.contains(id));
+    let Some(stand_in) = stand_in.and_then(|(id, weight)| system.get_font(id, weight)) else {
+      return Vec::new();
+    };
+    // The faces stay as stand-ins, so their ids are never taken again.
+    for &id in &dead {
+      shelf.faces[id as usize].font = stand_in.clone();
+    }
+    let gone = |id: &FontId| dead.binary_search(id).is_ok();
+    for face in &mut shelf.faces {
+      if face.rest.iter().flatten().any(gone) {
+        face.rest = None;
+      }
+    }
+    shelf.known.retain(|_, id| !gone(id));
+    (shelf.fallback_faces).retain(|(id, _), face| !gone(id) && !face.as_ref().is_some_and(gone));
+    shelf.words.retain(|(id, ..), _| !gone(id));
+    shelf.digits.retain(|(id, ..), _| !gone(id));
+    shelf.last = None;
+    dead
+  }
+
   // The installed faces, which SVG text draws with, so nothing reads the font files again.
   pub fn installed() -> impl Iterator<Item = InstalledFace> {
     INSTALLED.1.faces().filter_map(|face| {

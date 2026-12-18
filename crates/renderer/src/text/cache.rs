@@ -660,7 +660,7 @@ mod tests {
     assert!(Rc::ptr_eq(&first.line, &again.line));
     let bytes = std::fs::read("/System/Library/Fonts/Supplemental/Chalkduster.ttf").unwrap();
     text
-      .add_font(bytes, "Chalkduster", Default::default(), 0)
+      .add_font(bytes, "Chalkduster", Default::default(), 0, 0)
       .unwrap();
     assert!(text.families().iter().any(|family| family == "Chalkduster"));
     let kept = window.shape_line("cached", px(16.), &run(0));

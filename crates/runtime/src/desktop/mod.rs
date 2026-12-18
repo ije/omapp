@@ -81,6 +81,7 @@ pub(crate) static FRAMED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec
 
 /// Ends the process after the app ran.
 pub fn exit(code: i32) -> ! {
+  crate::web::storage::settle();
   // WARNING: on Linux the exit handlers of Mesa close the EGL display while render threads still draw, and
   // they panic. So Linux flushes the C streams and ends without exit handlers.
   #[cfg(target_os = "linux")]
@@ -216,6 +217,7 @@ impl Desktop {
             // `omapp dev` starts the app again with the whole bundle.
             None => {
               eprintln!("omapp: the bundle update does not fit the app; restarting");
+              crate::web::storage::settle();
               std::process::exit(75);
             }
           }
@@ -1470,6 +1472,7 @@ impl Desktop {
       let exit = link.clone();
       renderer::native::on_quit(move || {
         crate::webview::flush();
+        crate::web::storage::settle();
         relaunch.relaunch();
         // AppKit exits with 0 after this hook, so a failure code must exit here.
         if exit.exit_code() != 0 {

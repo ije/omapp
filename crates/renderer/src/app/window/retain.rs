@@ -65,7 +65,7 @@ impl Window {
     PaintMark {
       scene: self.scene.mark(),
       input: self.pending.lens(),
-      volatile: self.volatile,
+      volatile: self.volatile.get(),
     }
   }
 
@@ -159,7 +159,7 @@ impl Window {
 
   // `None` when paint read state outside the tree, or wrote where a copy can't follow.
   pub(crate) fn paint_span(&self, mark: PaintMark) -> Option<PaintSpan> {
-    if self.volatile != mark.volatile || self.text_clip.is_some() {
+    if self.volatile.get() != mark.volatile || self.text_clip.is_some() {
       return None;
     }
     let ends = self.pending.lens();

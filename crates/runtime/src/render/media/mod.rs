@@ -14,13 +14,15 @@ use std::{
 // The later frames of an animation, and the decoded image of a CSS file with them.
 pub(crate) use crate::render::raster::image::Animated;
 pub(crate) type Bitmap = (renderer::RenderImage, Animated);
-// An `<img>` image: its pixels, its natural size, its animation, its file and its URL.
+// An `<img>` image: its pixels, its natural size, its animation, its file, its URL, and for an image out of the
+// document, the pixels that a canvas draws.
 type Loaded = (
   Arc<renderer::RenderImage>,
   [u32; 2],
   Animated,
   File,
   Option<Arc<str>>,
+  Option<tiny_skia::Pixmap>,
 );
 // A decoded `<img>` file, or the text and size of an SVG image.
 pub(crate) type Decoded = anyhow::Result<Result<Loaded, (String, [f32; 2])>>;
@@ -117,13 +119,39 @@ impl Placeholder {
   }
 }
 
-// Retain SVG sources used as pointer keys to prevent address reuse. The last number is the time of the last use.
+// Retain SVG sources used as pointer keys to prevent address reuse. The last numbers are the time of the last use
+// and the paint count then.
 pub(crate) type CanvasSource = (
   (u64, usize, [u32; 2]),
   Option<Rc<str>>,
   Rc<tiny_skia::Pixmap>,
-  u64,
+  [u64; 2],
 );
+
+const SOURCES: usize = 64 << 20;
+
+// Keeps a source within `SOURCES` bytes. The least recently drawn go first, but not those drawn since the last
+// paint, which a frame draws together, unless they pass twice the limit.
+fn keep(
+  cache: &mut rustc_hash::FxHashMap<usize, CanvasSource>,
+  painted: u64,
+  id: usize,
+  source: CanvasSource,
+) {
+  let mut kept: usize = cache.values().map(|source| source.2.data().len()).sum();
+  let size = source.2.data().len();
+  while kept + size > SOURCES
+    && let Some(oldest) = (cache.iter())
+      .filter(|(_, source)| source.3[1] != painted || kept + size > 2 * SOURCES)
+      .min_by_key(|(_, source)| source.3[0])
+      .map(|(id, _)| *id)
+  {
+    kept -= cache
+      .remove(&oldest)
+      .map_or(0, |source| source.2.data().len());
+  }
+  cache.insert(id, source);
+}
 
 // A node, its request and the text of its sheet, or `None` when the file can't be read.
 pub(crate) type Sheet = (usize, u64, Option<String>);
@@ -165,6 +193,8 @@ pub struct Media {
   pub(crate) snapshots: rustc_hash::FxHashMap<usize, (Rc<tiny_skia::Pixmap>, f32)>,
   // The time and the timer of the next frame that lets canvas images drop their pixels.
   pub(crate) settle: Option<(std::time::Instant, renderer::Timer)>,
+  // The count of paints, which tells the canvas sources of one frame.
+  pub(crate) painted: u64,
 }
 
 impl Media {
@@ -234,11 +264,14 @@ impl Media {
       size,
     );
     let mut cache = self.sources.try_borrow_mut().ok()?;
-    let tick = cache.values().map(|source| source.3).max().unwrap_or(0) + 1;
-    if let Some((old, _, pixels, used)) = cache.get_mut(&id)
+    let used = [
+      cache.values().map(|source| source.3[0]).max().unwrap_or(0) + 1,
+      self.painted,
+    ];
+    if let Some((old, _, pixels, last)) = cache.get_mut(&id)
       && *old == key
     {
-      *used = tick;
+      *last = used;
       return Some(Source::Shared(pixels.clone()));
     }
     cache.remove(&id);
@@ -257,25 +290,27 @@ impl Media {
       .ok()?,
       _ => return None,
     });
-    // The least recently drawn sources go first, so sources drawn on each frame stay.
-    let mut kept: usize = cache.values().map(|source| source.2.data().len()).sum();
-    while kept + pixels.data().len() > 64 << 20
-      && let Some(oldest) = (cache.iter().min_by_key(|(_, source)| source.3)).map(|(id, _)| *id)
-    {
-      kept -= cache
-        .remove(&oldest)
-        .map_or(0, |source| source.2.data().len());
-    }
-    cache.insert(
+    let svg = svg.map(|(source, _)| source.clone());
+    keep(
+      &mut cache,
+      self.painted,
       id,
-      (
-        key,
-        svg.map(|(source, _)| source.clone()),
-        pixels.clone(),
-        tick,
-      ),
+      (key, svg, pixels.clone(), used),
     );
     Some(Source::Shared(pixels))
+  }
+
+  // Keeps the pixels that a load decoded for a canvas, so its first draw does not decode on this thread.
+  pub(crate) fn keep_pixels(&mut self, id: usize, image: u64, pixels: tiny_skia::Pixmap) {
+    let cache = self.sources.get_mut();
+    if pixels.data().len() <= SOURCES {
+      let used = [
+        cache.values().map(|source| source.3[0]).max().unwrap_or(0) + 1,
+        u64::MAX,
+      ];
+      let source = ((image, 0, [0; 2]), None, Rc::new(pixels), used);
+      keep(cache, self.painted, id, source);
+    }
   }
 
   // Reads a local style sheet off this thread. Like images, only a regular file of at most 64 MB.
@@ -295,8 +330,15 @@ impl Media {
     json!({ "request": request })
   }
 
-  // Decodes the file of an `<img>` at the size of its box when a paint gave it, or else reads its size.
-  pub(crate) fn load_image(&mut self, id: usize, key: Option<Arc<str>>, file: File) -> Value {
+  // Decodes the file of an `<img>` at the size of its box when a paint gave it, or else reads its size. An image out
+  // of the document, which only a canvas draws, decodes at its natural size into the pixels of a canvas.
+  pub(crate) fn load_image(
+    &mut self,
+    id: usize,
+    key: Option<Arc<str>>,
+    file: File,
+    canvas: bool,
+  ) -> Value {
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     self.decoding.insert(id, request);
     let want = self.wants.entry(id).or_default().clone();
@@ -313,13 +355,20 @@ impl Media {
         };
         if let File::Bytes(bytes) = &source
           && want == [0; 2]
+          && !canvas
           && let Some(natural) = crate::render::raster::image::probe(bytes)
         {
           let image = Arc::new(renderer::RenderImage::empty(natural[0], natural[1]));
-          return Ok(Ok((image, natural, None, file, key)));
+          return Ok(Ok((image, natural, None, file, key, None)));
         }
         match decode_shared(key.clone(), want, &source) {
-          Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key))),
+          // The page keeps only the canvas pixels, and a paint that shows the image later decodes it again.
+          Ok((image, natural, None)) if canvas && want == [0; 2] => {
+            let pixels = crate::render::raster::pixmap(&image);
+            let stub = Arc::new(renderer::RenderImage::empty(natural[0], natural[1]));
+            Ok(Ok((stub, natural, None, file, key, pixels)))
+          }
+          Ok((image, natural, frames)) => Ok(Ok((image, natural, frames, file, key, None))),
           Err(error) => {
             let bytes = source.read()?;
             let options = crate::render::raster::svg::svg_options(false, &Default::default());
@@ -440,10 +489,64 @@ mod tests {
     media.svg_images.insert(1, (svg.into(), [10.; 2]));
     let pixmap = |width, height| std::rc::Rc::new(tiny_skia::Pixmap::new(width, height).unwrap());
     let sources = media.sources.get_mut();
-    sources.insert(2, ((0, 0, [0; 2]), None, pixmap(4096, 2048), 1));
-    sources.insert(3, ((0, 0, [0; 2]), None, pixmap(2048, 3072), 2));
+    sources.insert(2, ((0, 0, [0; 2]), None, pixmap(4096, 2048), [1, 0]));
+    sources.insert(3, ((0, 0, [0; 2]), None, pixmap(2048, 3072), [2, 0]));
+    media.painted = 1;
     assert!(media.source_pixels(1, Some([1500; 2])).is_some());
     let sources = media.sources.get_mut();
     assert!(!sources.contains_key(&2) && sources.contains_key(&3) && sources.contains_key(&1));
+  }
+
+  #[test]
+  fn source_pixels_of_one_frame_stay_together() {
+    let mut media = super::Media::default();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    media.svg_images.insert(1, (svg.into(), [10.; 2]));
+    let pixmap = |width, height| std::rc::Rc::new(tiny_skia::Pixmap::new(width, height).unwrap());
+    media.painted = 5;
+    let sources = media.sources.get_mut();
+    sources.insert(2, ((0, 0, [0; 2]), None, pixmap(4096, 2048), [1, 5]));
+    sources.insert(3, ((0, 0, [0; 2]), None, pixmap(2048, 3072), [2, 5]));
+    assert!(media.source_pixels(1, Some([1500; 2])).is_some());
+    assert_eq!(media.sources.get_mut().len(), 3);
+    // After a paint, the oldest goes.
+    media.painted = 6;
+    assert!(media.source_pixels(1, Some([1600; 2])).is_some());
+    let sources = media.sources.get_mut();
+    assert!(!sources.contains_key(&2) && sources.contains_key(&3));
+  }
+
+  #[test]
+  fn images_out_of_the_document_keep_canvas_pixels_from_their_load() {
+    let bytes = {
+      let mut bytes = Vec::new();
+      let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+      encoder.set_color(png::ColorType::Rgba);
+      let mut writer = encoder.write_header().unwrap();
+      writer
+        .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 128])
+        .unwrap();
+      drop(writer);
+      bytes
+    };
+    let mut media = super::Media::default();
+    media.load_image(1, None, super::File::Bytes(bytes.into()), true);
+    let start = std::time::Instant::now();
+    let decoded = loop {
+      if let Some(decoded) = media.decoded.lock().unwrap().pop() {
+        break decoded;
+      }
+      assert!(start.elapsed().as_secs() < 10);
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    let Ok(Ok((image, natural, None, file, _, Some(pixels)))) = decoded.2 else {
+      panic!("no canvas pixels");
+    };
+    assert!(natural == [2, 1] && image.is_dropped());
+    media.files.insert(1, (file, natural, None));
+    media.keep_pixels(1, image.id, pixels);
+    media.images.insert(1, image);
+    let pixels = media.source_pixels(1, None).unwrap();
+    assert_eq!(pixels.data(), [255, 0, 0, 255, 0, 0, 128, 128]);
   }
 }

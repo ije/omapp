@@ -361,3 +361,23 @@ fn sessions_find_text_jump_to_prompts_and_report_links() {
     r#"[["link","https://a.test/"]]"#
   );
 }
+
+#[test]
+fn session_getters_see_each_change_of_the_session() {
+  omapp_runtime::host::context::expose_hooks();
+  let contexts = contexts(r#"["terminal"]"#);
+  let value = |code: &str| contexts.page.eval(code, "terminal-test").unwrap();
+  value(SETUP);
+  value("globalThis.term = create({ manual: true }); el.session = term");
+  // Reads in one task share one state, and a change in the task still shows.
+  assert_eq!(
+    value(
+      "const x = term.cursor.x; term.output('ab\\x1b]2;new title\\x07'); [x, term.cursor.x, term.cols, term.title].join()"
+    ),
+    "0,2,80,"
+  );
+  contexts.tick();
+  assert_eq!(value("term.title"), "new title");
+  value("term.programStatus.push(1)");
+  assert_eq!(value("term.programStatus.length"), "0");
+}

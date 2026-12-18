@@ -39,7 +39,11 @@ internal.__omappClipboard = (type, items = {}, plain = false) => {
       )
     )
   ) {
-    const state = internal.__omappEditing(),
+    // Editable content copies its selection, so its whole text is not read.
+    const state =
+        active?.isContentEditable && !editable(active)
+          ? internal.__omappEditing(0, 0)
+          : internal.__omappEditing(),
       text = data.getData('text/plain');
     if (terminalOf(target)) {
       if (type === 'paste') call('terminal.write', terminalOf(target), 1, text);
@@ -51,7 +55,7 @@ internal.__omappClipboard = (type, items = {}, plain = false) => {
     else if (selection.rangeCount && !selection.isCollapsed) {
       // Like Chrome, a copy of the page holds the text and the HTML of the selection.
       const box = docView.createElement('div');
-      box.append(selection.getRangeAt(0).cloneContents());
+      box.append(selection.ranges[0].cloneContents());
       data.setData('text/plain', selection.toString());
       data.setData('text/html', box.innerHTML);
     }

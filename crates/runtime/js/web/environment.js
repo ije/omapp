@@ -8,22 +8,44 @@ globalThis.__omappBrowserEnvironment = (call, each, eventState, page) => {
     try { return call('web.storage.' + op, ...args); }
     catch (error) { throw fail(error.message.includes('UNIQUE constraint') ? 'ConstraintError' : error.message.startsWith('QuotaExceededError') ? 'QuotaExceededError' : 'UnknownError', error.message); }
   };
+  // Reads are cached until a write of the process or the next turn of the event loop, when other processes can write.
   const storageKinds = new WeakMap();
+  const caches = { local: { values: new Map(), keys: null }, session: { values: new Map(), keys: null } };
+  let writes, seen = -1;
+  const count = () => (writes ??= new Uint32Array(call('web.storage.writes')))[0];
+  const forget = () => { for (const cache of [caches.local, caches.session]) { cache.values.clear(); cache.keys = null; } };
+  const cached = kind => { if (count() !== seen) { seen = count(); forget(); } return caches[kind]; };
+  const write = (kind, op, key, ...args) => {
+    const before = count();
+    native(kind + '.' + op, ...args);
+    const cache = caches[kind];
+    if (seen !== before || count() !== before + 1) forget();
+    else if (op === 'clear') { cache.values.clear(); cache.keys = []; }
+    else { cache.values.set(key, op === 'set' ? args[1] : null); cache.keys = null; }
+    seen = count();
+  };
+  const keysOf = storage => { const kind = storageKinds.get(storage), cache = cached(kind); return cache.keys ??= native(kind + '.keys'); };
   class Storage {
     constructor(kind) { storageKinds.set(this, kind); }
-    get length() { return native(storageKinds.get(this) + '.length'); }
-    key(index) { return native(storageKinds.get(this) + '.key', Number(index) >>> 0); }
-    getItem(key) { return native(storageKinds.get(this) + '.get', String(key)); }
-    setItem(key, value) { native(storageKinds.get(this) + '.set', String(key), String(value), current.href); }
-    removeItem(key) { native(storageKinds.get(this) + '.remove', String(key), current.href); }
-    clear() { native(storageKinds.get(this) + '.clear', current.href); }
+    get length() { return keysOf(this).length; }
+    key(index) { return keysOf(this)[Number(index) >>> 0] ?? null; }
+    getItem(key) {
+      const kind = storageKinds.get(this), values = cached(kind).values;
+      key = String(key);
+      let value = values.get(key);
+      if (value === undefined) values.set(key, value = native(kind + '.get', key));
+      return value;
+    }
+    setItem(key, value) { key = String(key); write(storageKinds.get(this), 'set', key, key, String(value), current.href); }
+    removeItem(key) { key = String(key); write(storageKinds.get(this), 'remove', key, key, current.href); }
+    clear() { write(storageKinds.get(this), 'clear', null, current.href); }
   }
   for (const [name, kind] of [['localStorage', 'local'], ['sessionStorage', 'session']]) globalThis[name] = new Proxy(new Storage(kind), {
     get(target, key) { if (typeof key === 'symbol' || key in target) { const value = Reflect.get(target, key, target); return typeof value === 'function' ? value.bind(target) : value; } return target.getItem(key) ?? undefined; },
     set(target, key, value) { target.setItem(key, value); return true; },
     deleteProperty(target, key) { target.removeItem(key); return true; },
     has(target, key) { return key in target || typeof key === 'string' && target.getItem(key) !== null; },
-    ownKeys(target) { return native(storageKinds.get(target) + '.keys'); },
+    ownKeys(target) { return [...keysOf(target)]; },
     getOwnPropertyDescriptor(target, key) { const value = target.getItem(key); return value === null ? undefined : { value, enumerable: true, configurable: true, writable: true }; },
   });
   // Entries keep serialized state so each getState() gets a new copy, including after a document load.
@@ -487,6 +509,7 @@ globalThis.__omappBrowserEnvironment = (call, each, eventState, page) => {
   };
   // A wake from a writer brings the events. A page registers when it has a `storage` listener on `window`.
   return woken => {
+    forget();
     if (woken) each(native('local.events'), ([key, oldValue, newValue, url]) => dispatchEvent(Object.assign(new (globalThis.StorageEvent ?? Event)('storage'), { key, oldValue, newValue, url, storageArea: localStorage })));
   };
 };

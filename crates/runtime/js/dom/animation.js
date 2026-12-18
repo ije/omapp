@@ -5,7 +5,9 @@ class AnimationPlaybackEvent extends Event {
     this.timelineTime = init?.timelineTime ?? null;
   }
 }
-const liveAnimations = new Set();
+const liveAnimations = new Set(),
+  // The live animations of each target, so a finished animation finds the ones it replaces at once.
+  liveTargets = new Map();
 let scrollWatch = false;
 const percentOf = value =>
   value?.unit === 'percent'
@@ -53,6 +55,7 @@ class Animation extends EventTarget {
   #synced = null;
   #sent = null;
   #range = ['normal', 'normal'];
+  #indexed = null;
   static {
     retimed = animation => animation.#update(false, false);
     animationOrder = animation => animation.#id;
@@ -454,29 +457,38 @@ class Animation extends EventTarget {
           this.#timer = setTimeout(() => this.#update(false, false), Math.max(0, left));
       }
     }
-    if (
-      state === 'idle' ||
-      this.#replace === 'removed' ||
-      (state === 'finished' && !this.#fills() && !this.#scroll())
-    )
-      liveAnimations.delete(this);
-    else liveAnimations.add(this);
+    this.#live(
+      !(
+        state === 'idle' ||
+        this.#replace === 'removed' ||
+        (state === 'finished' && !this.#fills() && !this.#scroll())
+      )
+    );
     this.#sync();
+  }
+  #live(on) {
+    const target = (on && this.#effect && effects.get(this.#effect).target) || null;
+    if (this.#indexed !== target) {
+      const set = liveTargets.get(this.#indexed);
+      set?.delete(this);
+      if (set && !set.size) liveTargets.delete(this.#indexed);
+      this.#indexed = target;
+      if (target) (liveTargets.get(target) ?? liveTargets.set(target, new Set()).get(target)).add(this);
+    }
+    if (on) liveAnimations.add(this);
+    else liveAnimations.delete(this);
   }
   #replaceOlder() {
     const target = effects.get(this.#effect)?.target,
       covered = new Set();
     if (!target) return;
-    for (const animation of [...liveAnimations]
-      .filter(
-        animation =>
-          animation.effect && effects.get(animation.effect).target === target && replaceable(animation)
-      )
+    for (const animation of [...(liveTargets.get(target) ?? [])]
+      .filter(replaceable)
       .sort((a, b) => animationOrder(b) - animationOrder(a))) {
       const names = effects.get(animation.effect).frames.flatMap(frame => frame.props.map(([name]) => name));
       if (names.every(name => covered.has(name))) {
         animation.#replace = 'removed';
-        liveAnimations.delete(animation);
+        animation.#live(false);
         animation.#sync();
         animation.#fire('remove', animation.#now());
       } else for (const name of names) covered.add(name);

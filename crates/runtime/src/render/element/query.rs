@@ -32,23 +32,6 @@ pub(crate) fn box_parent(doc: &Document, styles: &ComputedStyles, id: usize) -> 
   parent
 }
 
-// The parent in the flat tree: the slot of a slotted node, or the host of a shadow root.
-pub(crate) fn flat_parent(doc: &Document, styles: &ComputedStyles, id: usize) -> Option<usize> {
-  let parent = doc.nodes[id].parent;
-  let moved = match parent {
-    Some(parent) => styles
-      .children
-      .get(&parent)
-      .is_some_and(|kids| !kids.contains(&id)),
-    None => doc.nodes[id].tag == "#fragment",
-  };
-  if !moved {
-    return parent;
-  }
-  (styles.children.iter())
-    .find_map(|(&up, kids)| (Some(up) != parent && kids.contains(&id)).then_some(up))
-}
-
 pub(super) fn insets(doc: &Document, styles: &ComputedStyles, node: usize, width: f32) -> [f32; 4] {
   let (style, units) = (&styles.values[node], &styles.lengths[node]);
   let (padding, borders) = (

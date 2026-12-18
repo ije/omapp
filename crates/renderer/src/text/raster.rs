@@ -37,6 +37,9 @@ impl Fonts {
 
   /// A glyph larger than `max` rasters at a smaller scale, and `shown` is the place it stretches back to.
   pub(crate) fn raster(&self, raster: &GlyphRaster, max: i32) -> Result<Option<Raster<Vec<u8>>>> {
+    if self.gone.borrow().contains(&raster.font) {
+      return Ok(None);
+    }
     let full = self.backend.raster_bounds(raster)?;
     let stretch = full.size.width.max(full.size.height) as f32 / max as f32;
     #[cfg(target_os = "windows")]

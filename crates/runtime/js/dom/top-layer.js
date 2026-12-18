@@ -109,6 +109,7 @@ const hidePopover = (node, focus, events, source = null) => {
   if (focus && previous?.isConnected && active && node.contains(active)) previous.focus();
 };
 const closeDialog = dialog => {
+  dialog._focus = null;
   drop(dialogs, dialog);
   drop(watchers, dialog);
   if (dialog._modal) {
@@ -181,10 +182,9 @@ class HTMLDialogElement extends HTMLElement {
     // Chrome fires `close` before `toggle`.
     setTimeout(() => dispatch(this, new Event('close')), 0);
     toggled(this, 'open', 'closed');
+    const previous = this._focus;
     this.removeAttribute('open');
     if (result !== undefined && result !== null) this.returnValue = result;
-    const previous = this._focus;
-    this._focus = null;
     if (previous?.isConnected && active && this.contains(active)) previous.focus();
   }
   requestClose(result) {

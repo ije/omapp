@@ -69,6 +69,25 @@ fn events_once_resolves_rejects_and_cleans_up() {
   );
 }
 
+#[test]
+fn diagnostics_channels_without_subscribers_are_freed() {
+  let engine = JsContext::new(
+    JavaScriptCore::load().unwrap(),
+    Rc::new(RefCell::new(Host::default())),
+    Role::Preload(1),
+  )
+  .unwrap();
+  engine.eval("globalThis.dc = __omapp.module.createRequire()('diagnostics_channel'); globalThis.seen = []; dc.subscribe('kept', message => seen.push(message)); globalThis.refs = Array.from({ length: 1000 }, (_, i) => new WeakRef(dc.channel('gone' + i))); 0", "channels").unwrap();
+  engine.collect_garbage();
+  engine.tick().unwrap();
+  assert_eq!(
+    engine
+      .eval("dc.channel('kept').publish(1); [refs.filter(ref => ref.deref()).length < 100, dc.hasSubscribers('kept'), seen.join()].join()", "check")
+      .unwrap(),
+    "true,true,1"
+  );
+}
+
 #[cfg(unix)]
 #[test]
 fn child_process_output_stdin_errors_and_signals() {

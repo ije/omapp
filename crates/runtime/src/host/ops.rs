@@ -156,6 +156,14 @@ pub(super) unsafe extern "C" fn call(
       let release = crate::render::media::gpu::release_ready;
       return Ok(api.external_buffer(ctx, pointer, 4, release, owner));
     }
+    // The count of Web Storage writes, which storage caches check in each read with no host call.
+    if op == "web.storage.writes" {
+      let pointer = std::ptr::from_ref(&crate::web::storage::WRITES)
+        .cast_mut()
+        .cast();
+      let release = crate::web::storage::release_writes;
+      return Ok(api.external_buffer(ctx, pointer, 4, release, std::ptr::null_mut()));
+    }
     let run = |buffers, action: &mut dyn FnMut() -> Result<Value>| -> Result<Ptr> {
       let mut failure = None;
       let payload = payload::Payload::capture(buffers, || {
@@ -1399,10 +1407,12 @@ impl Host {
         .context("Image is not a bundled asset or local file")?;
         state.media.set_density(node, &args[2]);
         let key = path.to_string_lossy().into();
+        let canvas = !state.tree.reaches(&page.doc, node, 0);
         return Ok((state.media).load_image(
           node,
           Some(key),
           crate::render::media::File::Path(path),
+          canvas,
         ));
       }
       if op == "dom.font"
@@ -1467,6 +1477,7 @@ impl Host {
         if let Some(before) = crate::host::context::BEFORE_EXIT.get() {
           before();
         }
+        crate::web::storage::settle();
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
         std::process::exit(code)

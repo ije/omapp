@@ -207,14 +207,31 @@ impl NodePass<'_> {
       sized.insert(container.id);
       units.container = containers.get(&container.id).copied();
     }
+    // These values become pixels here.
     let viewport = queried && units.container.is_none()
-      || [Prop::FONT_SIZE, Prop::LINE_HEIGHT]
-        .into_iter()
-        .any(|prop| {
-          style
-            .get(prop)
-            .is_some_and(crate::css::value::units::reads_viewport)
-        });
+      || [
+        Prop::FONT_SIZE,
+        Prop::LINE_HEIGHT,
+        Prop::BORDER_TOP_WIDTH,
+        Prop::BORDER_RIGHT_WIDTH,
+        Prop::BORDER_BOTTOM_WIDTH,
+        Prop::BORDER_LEFT_WIDTH,
+        Prop::OUTLINE_WIDTH,
+        Prop::COLUMN_RULE_WIDTH,
+        Prop::OUTLINE_OFFSET,
+        Prop::LETTER_SPACING,
+        Prop::WORD_SPACING,
+        Prop::TEXT_INDENT,
+        Prop::TEXT_UNDERLINE_OFFSET,
+        Prop::WEBKIT_TEXT_STROKE_WIDTH,
+        Prop::TEXT_SHADOW,
+      ]
+      .into_iter()
+      .any(|prop| {
+        style
+          .get(prop)
+          .is_some_and(crate::css::value::units::reads_viewport)
+      });
     let size = match style.get(Prop::FONT_SIZE).unwrap_or("medium") {
       "xx-small" => Some(9.),
       "x-small" => Some(10.),

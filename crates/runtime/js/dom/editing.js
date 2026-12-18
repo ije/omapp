@@ -3,10 +3,10 @@ const marked = () => composition && [composition.start, composition.end];
 // With a range, `text` is only that part of the text, and `length` is the length of all of it, so an input method
 // query does not copy a large document. In an editing host, only the text nodes in the range are read.
 internal.__omappEditing = (from, to) => {
-  const host = from != null && !terminalOf(active) && !editable(active) && !!active?.isContentEditable,
-    state = editing(host);
+  const rich = from != null && !terminalOf(active) && !editable(active) && !!active?.isContentEditable,
+    state = editing(rich);
   if (!state || from == null) return state;
-  if (!host) {
+  if (!rich) {
     state.length = state.text.length;
     state.text = state.text.slice(from, to);
     return state;
@@ -25,7 +25,7 @@ internal.__omappEditing = (from, to) => {
   state.length = length;
   return state;
 };
-const editing = (host = false) =>
+const editing = (rich = false) =>
   terminalOf(active)
     ? {
         id: active._id,
@@ -45,7 +45,7 @@ const editing = (host = false) =>
       : active?.isContentEditable
         ? {
             id: active._id,
-            text: host ? '' : active.textContent,
+            text: rich ? '' : active.textContent,
             start: textOffset(active, selection.anchorNode, selection.anchorOffset),
             end: textOffset(active, selection.focusNode, selection.focusOffset),
             node: selection.focusNode?._id,
@@ -201,24 +201,27 @@ const finish = () => {
       });
     else ops.push({ element: record.target, name: record.attributeName, old: record.oldValue });
   }
-  // Each text change runs to the next change of its node, or to its text now.
+  // Each text change runs to the next change of its node, or to its text now. Walking back, the maps hold the old
+  // values of the next changes.
+  const texts = new Map(),
+    attrs = new Map();
   for (let i = ops.length; i--;) {
     const op = ops[i];
     if (op.text) {
-      const later = ops.slice(i + 1).find(next => 'before' in next && next.node === op.node);
-      ops[i] = diff(op.node, op.old, later ? later.before : op.node.data);
-      ops[i].before = op.old;
+      ops[i] = diff(op.node, op.old, texts.has(op.node) ? texts.get(op.node) : op.node.data);
+      texts.set(op.node, op.old);
     } else if (op.element) {
-      const later = ops.slice(i + 1).find(next => next.element === op.element && next.name === op.name);
-      op.value = later ? later.old : op.element.getAttribute(op.name);
+      const own = attrs.get(op.element) ?? attrs.set(op.element, new Map()).get(op.element);
+      op.value = own.has(op.name) ? own.get(op.name) : op.element.getAttribute(op.name);
+      own.set(op.name, op.old);
     }
   }
-  for (const op of ops) delete op.before;
   ops.splice(0, ops.length, ...ops.filter(op => !('at' in op) || op.removed || op.inserted));
   if (!ops.length) return;
   const history = histories.get(host) ?? histories.set(host, { undo: [], redo: [], size: 0 }).get(host),
     last = history.undo.at(-1),
     after = [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+  for (const entry of history.redo) history.size -= entry.size;
   history.redo.length = 0;
   // Typing in a row adds to one undo step.
   if (
@@ -381,12 +384,19 @@ const insertText = (range, text) => {
   return [created, 0];
 };
 const histories = new WeakMap();
+// Like editable content, a field keeps at most 100 steps and about 8 MB of changed text.
 const remember = (target, at, removed, inserted, typed) => {
-  const history = histories.get(target) ?? histories.set(target, { undo: [], redo: [] }).get(target),
+  const history = histories.get(target) ?? histories.set(target, { undo: [], redo: [], size: 0 }).get(target),
     last = history.undo.at(-1);
+  for (const entry of history.redo) history.size -= entry.removed.length + entry.inserted.length;
   history.redo.length = 0;
+  history.size += removed.length + inserted.length;
   if (typed && last?.typed && last.at + last.inserted.length === at) last.inserted += inserted;
-  else if (history.undo.push({ at, removed, inserted, typed }) > 100) history.undo.shift();
+  else history.undo.push({ at, removed, inserted, typed });
+  while (history.undo.length > 100 || (history.size > 8e6 && history.undo.length > 1)) {
+    const entry = history.undo.shift();
+    history.size -= entry.removed.length + entry.inserted.length;
+  }
 };
 // Tells the window whether the focus takes text (1) or a password (2), so the input method is off for page shortcuts.
 let textInputKind = -1;

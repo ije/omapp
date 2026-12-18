@@ -2951,6 +2951,61 @@ fn inline_backgrounds_and_borders_break_over_lines_like_chrome() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn grouped_background_tiles_stay_across_frames() {
+  const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+  let page = format!(
+    "<body style='margin:0;background:white'><div style='width:100px;height:100px;background:url(data:image/png;base64,{RED}) 0 0/4px 4px'></div><p id=p>p</p></body>"
+  );
+  run_hidden(
+    r#"
+            await load('page.html');
+            await draw(3);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            await draw(3);
+            const rasters = async () => JSON.parse(await MCP('memory', {})).windows[win.id].maps.backgrounds[0];
+            const first = await rasters();
+            if (!(first >= 2)) fail('the rasters of the box and its tile group: ' + first);
+            // Changes elsewhere sweep the caches, and the box doesn't paint again.
+            for (const color of ['red', 'blue', 'green']) {
+                await run(`p.style.color = '${color}'`);
+                await draw(2);
+            }
+            const after = await rasters();
+            if (after !== first) fail('the rasters went: ' + first + ' then ' + after);
+            "#,
+    &[("page.html", &page)],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn background_rasters_of_cloned_parts_stay_while_the_parts_are_out_of_view() {
+  const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+  let page = format!(
+    "<body style='margin:0;background:white;height:5000px'><div style='width:130px;font:20px/40px Menlo;color:transparent'>xx \
+     <span style='box-decoration-break:clone;background:url(data:image/png;base64,{RED}) 0 0/100% 100%'>aaaa bbbb cccc</span></div></body>"
+  );
+  run_hidden(
+    r#"
+            await load('page.html');
+            await draw(3);
+            await new Promise(resolve => setTimeout(resolve, 100));
+            await draw(3);
+            const rasters = async () => JSON.parse(await MCP('memory', {})).windows[win.id].maps.backgrounds[0];
+            const first = await rasters();
+            if (!(first >= 2)) fail('the rasters of the parts: ' + first);
+            // A far scroll sweeps the caches, and the parts don't paint out of view.
+            await run('scrollTo(0, 2000)');
+            await draw(3);
+            const after = await rasters();
+            if (after !== first) fail('the rasters went: ' + first + ' then ' + after);
+            "#,
+    &[("page.html", &page)],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn inline_backgrounds_clip_blend_and_shade_over_lines_like_chrome() {
   run_hidden(
     r#"

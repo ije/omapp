@@ -548,9 +548,10 @@ fn boxes_with_one_equal_child_share_their_text_with_their_own_nodes() {
 #[test]
 fn slotted_text_takes_no_opacity_of_the_light_tree() {
   let mut doc = Document::parse(
-    "<p id=p>a<slot id=slot style=display:inline></slot></p><div id=host style=opacity:0.5><span id=light>b</span></div>",
+    "<b id=root><p id=p>a<slot id=slot style=display:inline></slot></p></b><div id=host style=opacity:0.5><span id=light>b</span></div>",
   );
-  let (p, slot, host, light) = (
+  let (root, p, slot, host, light) = (
+    element(&doc, "#root"),
     element(&doc, "#p"),
     element(&doc, "#slot"),
     element(&doc, "#host"),
@@ -565,7 +566,12 @@ fn slotted_text_takes_no_opacity_of_the_light_tree() {
     &mut StyleCache::default(),
     None,
   );
-  computed.children = Rc::new([(slot, vec![light]), (host, vec![])].into_iter().collect());
+  (doc.nodes[root].tag, doc.nodes[root].parent) = ("#fragment".into(), None);
+  computed.children = Rc::new(
+    [(slot, vec![light]), (host, vec![root])]
+      .into_iter()
+      .collect(),
+  );
   doc.nodes.compose_children(slot, vec![light]);
   let inline = inline_text(&doc, &computed, p, &[], &[], [true; 2]).unwrap();
   assert_eq!(&*inline.text, "ab");
@@ -587,4 +593,48 @@ fn pre_line_drops_spaces_before_a_line_break() {
   let inline = inline_text(&doc, &computed, element(&doc, "p"), &[], &[], [true; 2]).unwrap();
   assert!(inline.text.starts_with("a\nb"));
   assert!(!inline.text.contains(" \n"));
+}
+
+#[test]
+fn pre_line_drops_spaces_around_a_line_break_across_nodes_like_chrome() {
+  // Chrome lays out each paragraph as "a" and "b" on two lines, and the span holds only "a" and its padding.
+  let doc = Document::parse(
+    "<p id=t1 style=white-space:pre-line><span>a </span>\nb</p>\
+     <p id=t2 style=white-space:pre-line>a\n<span> \tb</span></p>\
+     <p id=t4 style=white-space:pre-line><span style=padding-right:5px>a </span>\nb</p>",
+  );
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  for p in ["#t1", "#t2", "#t4"] {
+    let id = element(&doc, p);
+    let inline = inline_text(&doc, &computed, id, &[], &[], [true; 2]).expect(p);
+    assert_eq!(&*inline.text, "a\nb", "{p}");
+    assert_eq!(
+      inline.runs.iter().map(|run| run.len).sum::<usize>(),
+      3,
+      "{p}"
+    );
+    let span = doc.nodes[id]
+      .children
+      .iter()
+      .find(|&&child| doc.nodes[child].tag == "span");
+    let range = &inline
+      .ranges
+      .iter()
+      .find(|(node, _)| Some(node) == span)
+      .unwrap()
+      .1;
+    assert_eq!(
+      &inline.text[range.clone()],
+      if p == "#t2" { "b" } else { "a" },
+      "{p}"
+    );
+  }
 }

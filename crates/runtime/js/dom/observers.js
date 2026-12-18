@@ -234,6 +234,15 @@ internal.__omappDomSweep = (force = false) => {
       for (const ref of set) if (!ref.deref()) set.delete(ref);
       if (!set.size) anchors.delete(rec);
     }
+    // Like Chrome, a CSS animation ends when its element leaves the document, so the cache lets it go.
+    for (const [serial, animation] of cssAnimations) {
+      const node = cssData.get(animation).node;
+      let rec = records[node];
+      while (rec && rec !== records[0]) rec = rec.up ?? rec.host;
+      if (rec || transitionNodes.has(node)) continue;
+      cssSettle(animation, false);
+      cssAnimations.delete(serial);
+    }
   }
   if (force || collected) cursor = 0;
   for (let budget = force || collected ? wrapped.length : timed ? 4096 : 0; budget-- && wrapped.length;) {

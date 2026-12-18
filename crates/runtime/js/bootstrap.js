@@ -254,11 +254,19 @@
     #found = null;
     // The rows of the last `find`, which the next one takes when the text did not change.
     #rows = null;
+    // The last `info` without the process, and the version of the session that it is of.
+    #state = null;
+    #version = -1;
     // 0 for a closed session.
     static { sessionId = value => typeof value === 'object' && value !== null && #id in value ? sessions.get(value.#id) === value ? value.#id : 0 : undefined; }
     // The native side rejects a new session in a page. Only `adopt` makes the object of a session that exists.
     constructor(options = {}) { super(); this.#id = adopted || call('terminal.create', !!options?.manual, ...terminalProgram(options?.command, options)); adopted = 0; sessions.set(this.#id, this); }
-    #info(process = false) { return call('terminal.info', this.#id, process); }
+    #info(process = false) {
+      if (process) return call('terminal.info', this.#id, true);
+      const version = call('terminal.version', this.#id);
+      if (version !== this.#version) this.#state = call('terminal.info', this.#id, false), this.#version = version;
+      return this.#state;
+    }
     #control(op, value = 0) { call('terminal.control', this.#id, op, value); }
     get closed() { return !sessionId(this); }
     get cols() { return this.#info().cols; }
@@ -268,7 +276,7 @@
     get process() { return this.#info(true).process; }
     get cwd() { return this.#info(true).cwd; }
     get title() { return this.#info().title; }
-    get programStatus() { return this.#info().status; }
+    get programStatus() { return structuredClone(this.#info().status); }
     get alternateScreen() { return this.#info().alternate; }
     get text() { return call('terminal.text', this.#id, false) ?? ''; }
     get selectedText() { return call('terminal.text', this.#id, true) ?? ''; }

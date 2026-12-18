@@ -824,6 +824,12 @@ impl TextSystem {
     }
   }
 
+  /// The in-memory loader of DirectWrite keeps the data of each font it made until it goes, and faces of the
+  /// same family share one name, so added fonts stay.
+  pub fn remove_font(&self, _family: &str) -> Vec<FontId> {
+    Vec::new()
+  }
+
   pub fn families(&self) -> Vec<String> {
     let library = self.0.borrow();
     let mut names = Vec::new();

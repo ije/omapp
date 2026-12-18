@@ -141,7 +141,7 @@ pub fn call(
       state.dirty = true;
       Ok(json!(true))
     }
-    "dom.image" => media::image(id()?, args, state),
+    "dom.image" => media::image(id()?, args, doc, state),
     "dom.canvasFont" => {
       id()?;
       media::canvas_font(args)

@@ -349,6 +349,9 @@ impl State {
       .collect();
     let mut result = 0u64;
     let _active = Active::new(&function.owner.active);
+    // A callback on another thread outside any call must not fail this call. One during an outer call stays for it.
+    let outer =
+      self.foreign_thread.swap(false, Ordering::Relaxed) && !self.errors.borrow().is_empty();
     self.errors.borrow_mut().push(None);
     // SAFETY: the script must give the right native signature and valid pointers; nothing here can check
     // them.
@@ -362,7 +365,7 @@ impl State {
     }
     let callback_error = self.errors.borrow_mut().pop().flatten();
     ensure!(
-      !self.foreign_thread.swap(false, Ordering::Relaxed),
+      !self.foreign_thread.swap(outer, Ordering::Relaxed),
       "FFI callbacks must run on their creating thread"
     );
     if let Some(error) = callback_error {
@@ -607,6 +610,40 @@ mod tests {
     unsafe {
       callback();
     }
+    assert_eq!(
+      engine
+        .eval(
+          "lib.getFunction('abs',{arguments:['i32'],return:'i32'})(-3)",
+          "test"
+        )
+        .unwrap(),
+      "3"
+    );
+    engine.eval("lib.close()", "test").unwrap();
+  }
+
+  #[test]
+  fn callback_on_another_thread_outside_a_call_does_not_fail_the_next_call() {
+    let engine = crate::host::context::JsContext::new(
+      JavaScriptCore::load().unwrap(),
+      Rc::default(),
+      Role::Main,
+    )
+    .unwrap();
+    let address = engine
+      .eval(
+        "globalThis.lib=new __omapp.ffi.DynamicLibrary(null);String(lib.registerCallback(()=>{}))",
+        "test",
+      )
+      .unwrap()
+      .parse::<usize>()
+      .unwrap();
+    std::thread::spawn(move || {
+      let callback: unsafe extern "C" fn() = unsafe { std::mem::transmute(address) };
+      unsafe { callback() };
+    })
+    .join()
+    .unwrap();
     assert_eq!(
       engine
         .eval(

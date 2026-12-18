@@ -76,7 +76,7 @@ pub(super) fn inline_fade(
 ) -> f32 {
   std::iter::successors(
     Some(child).filter(|&node| node < doc.nodes.len()),
-    |&node| super::query::flat_parent(doc, styles, node),
+    |&node| crate::dom::tree::flat_parent(doc, &styles.children, node),
   )
   .take_while(|&node| node != id)
   .skip(1)

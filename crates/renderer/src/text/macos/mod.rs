@@ -104,6 +104,8 @@ struct Face {
   units: OnceCell<Units>,
   matching: OnceCell<(f32, FontStyle, f32)>,
   axes: SharedAxes,
+  /// The added fonts that it draws with, by serial.
+  uses: Vec<u32>,
 }
 
 /// In font units, computed as font-kit did, so layout keeps its numbers.
@@ -136,6 +138,7 @@ impl Face {
       units: OnceCell::new(),
       matching: OnceCell::new(),
       axes: SharedAxes::default(),
+      uses: Vec::new(),
     }
   }
 
@@ -347,6 +350,7 @@ fn find_index(value: f32, knots: &[f32]) -> f32 {
 struct Added {
   family: String,
   descriptor: CFRetained<CTFontDescriptor>,
+  serial: u32,
 }
 
 #[derive(Default)]
@@ -357,6 +361,7 @@ struct Book {
   families: FxHashMap<(SharedString, Features), Rc<[FontId]>>,
   /// Sorted by family, stable.
   added: Vec<Added>,
+  serial: u32,
   // Each sized copy rebuilds CoreText caches at a cost, so the copies stay.
   sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
   /// Base face and axis values, to the instance face.
@@ -393,6 +398,23 @@ impl TextSystem {
   /// Adds a face to `family`, as CSS groups faces by the family of their `@font-face`. Returns the family.
   pub fn add_font(&self, bytes: Vec<u8>, family: &str) -> Result<String> {
     self.0.borrow_mut().add(bytes, family)
+  }
+
+  /// Drops the fonts of `add_font` for `family`, and returns the ids of the faces that drew with them.
+  pub fn remove_font(&self, family: &str) -> Vec<FontId> {
+    self.0.borrow_mut().remove(family)
+  }
+
+  // The added fonts and the faces that draw with them.
+  #[cfg(test)]
+  pub(crate) fn kept(&self) -> usize {
+    let book = self.0.borrow();
+    book.added.len()
+      + book
+        .faces
+        .iter()
+        .filter(|face| !face.uses.is_empty())
+        .count()
   }
 
   pub fn families(&self) -> Vec<String> {
@@ -589,16 +611,54 @@ impl Book {
     }
     .context("Unsupported or invalid font data")?;
     let at = self.added.partition_point(|added| *added.family <= *family);
+    self.serial += 1;
     self.added.insert(
       at,
       Added {
         family: family.to_owned(),
         descriptor,
+        serial: self.serial,
       },
     );
     // Other families keep their faces, so their font ids and shaped lines stay.
     self.families.retain(|(name, _), _| **name != *family);
     Ok(family.to_owned())
+  }
+
+  // Drops the added fonts of `family`. The faces that drew with them stay as stand-ins, so their ids are never
+  // taken again. Returns these ids.
+  fn remove(&mut self, family: &str) -> Vec<FontId> {
+    let mut serials = Vec::new();
+    self.added.retain(|added| {
+      let keep = added.family != family;
+      if !keep {
+        serials.push(added.serial);
+      }
+      keep
+    });
+    let dead: Vec<FontId> = (self.faces.iter().enumerate())
+      .filter(|(_, face)| face.uses.iter().any(|serial| serials.contains(serial)))
+      .map(|(id, _)| id as FontId)
+      .collect();
+    if dead.is_empty() {
+      return dead;
+    }
+    // SAFETY: an installed font by name.
+    let stand_in =
+      unsafe { CTFont::with_name(&CFString::from_static_str("Helvetica"), 16., ptr::null()) };
+    for &id in &dead {
+      let face = &mut self.faces[id as usize];
+      (face.font, face.uses) = (stand_in.clone(), Vec::new());
+    }
+    let gone = |id: &FontId| dead.binary_search(id).is_ok();
+    self.names.retain(|_, id| !gone(id));
+    self.families.retain(|_, ids| !ids.iter().any(gone));
+    self.sized.retain(|(id, _), _| !gone(id));
+    self
+      .instances
+      .retain(|(id, _), instance| !gone(id) && !gone(instance));
+    self.natives.retain(|_, (_, id)| !gone(id));
+    dead
   }
 
   fn face(&self, font: FontId) -> &Face {
@@ -641,10 +701,15 @@ impl Book {
     if let Some(&known) = self.names.get(&name) {
       return Some(known);
     }
-    let (copy, local, unkerned) = (face.font.clone(), face.local, face.unkerned);
+    let (copy, local, unkerned, uses) = (
+      face.font.clone(),
+      face.local,
+      face.unkerned,
+      face.uses.clone(),
+    );
     let synthetic = self.register(copy, name, local);
     let face = &mut self.faces[synthetic as usize];
-    (face.bold, face.oblique, face.unkerned) = (bold, oblique, unkerned);
+    (face.bold, face.oblique, face.unkerned, face.uses) = (bold, oblique, unkerned, uses);
     Some(synthetic)
   }
 
@@ -716,6 +781,7 @@ impl Book {
     if let Some(&known) = self.names.get(&name) {
       return known;
     }
+    let mut uses = self.face(id).uses.clone();
     let descriptors: Vec<_> = families
       .split('\n')
       .filter_map(|family| {
@@ -724,6 +790,7 @@ impl Book {
           synthetic: [None; 2],
           ..font.clone()
         })?;
+        uses.extend_from_slice(&self.face(id).uses);
         // SAFETY: plain CoreText query.
         Some(unsafe { self.face(id).font.font_descriptor() })
       })
@@ -750,7 +817,7 @@ impl Book {
     };
     let cascade = self.register(copy, name, local);
     let face = &mut self.faces[cascade as usize];
-    (face.bold, face.oblique) = (bold, oblique);
+    (face.bold, face.oblique, face.uses) = (bold, oblique, uses);
     cascade
   }
 
@@ -763,9 +830,11 @@ impl Book {
     let start = self
       .added
       .partition_point(|added| added.family.as_str() < family);
-    let added: Vec<_> = self.added[start..]
+    let added = self.added[start..]
       .iter()
-      .take_while(|added| added.family == family)
+      .take_while(|added| added.family == family);
+    let uses: Vec<_> = added.clone().map(|added| added.serial).collect();
+    let added: Vec<_> = added
       .map(|added| {
         // SAFETY: the descriptor came from CoreText.
         unsafe { CTFont::with_font_descriptor(&added.descriptor, 16., ptr::null()) }
@@ -796,6 +865,7 @@ impl Book {
           face.unkerned = features
             .iter()
             .any(|(tag, value)| tag == "kern" && *value == 0);
+          face.uses.clone_from(&uses);
           if let Some(axes) = axes {
             face.axes = axes;
           }
@@ -835,13 +905,14 @@ impl Book {
       drop(all);
       INSTANCES.get((pointer, key.clone()), make)
     };
-    let (axes, unkerned) = (self.face(id).axes.clone(), self.face(id).unkerned);
+    let base = self.face(id);
+    let (axes, unkerned, uses) = (base.axes.clone(), base.unkerned, base.uses.clone());
     let instance = match self.names.get(&name) {
       Some(&known) => known,
       None => {
         let instance = self.register(font.0, name, local);
         let face = &mut self.faces[instance as usize];
-        (face.axes, face.unkerned) = (axes, unkerned);
+        (face.axes, face.unkerned, face.uses) = (axes, unkerned, uses);
         instance
       }
     };
@@ -851,18 +922,28 @@ impl Book {
 
   fn native(&mut self, font: &CTFont) -> FontId {
     // SAFETY: plain CoreText queries.
-    let mut name = unsafe { font.post_script_name() }.to_string();
+    let own = unsafe { font.post_script_name() }.to_string();
+    let mut name = own.clone();
     for (tag, value) in open_type::variation(font) {
       name += &format!("#native{tag:x}={value}");
     }
     if let Some(&id) = self.names.get(&name) {
       return id;
     }
+    // A cascade can fall back to an added font, which the face then draws with.
+    let uses: Vec<u32> = (self.faces.iter())
+      .filter(|face| {
+        !face.uses.is_empty() && unsafe { face.font.post_script_name() }.to_string() == own
+      })
+      .flat_map(|face| face.uses.iter().copied())
+      .collect();
     // SAFETY: the graphics font comes from a live CoreText font.
     let face = unsafe {
       CTFont::with_graphics_font(&font.graphics_font(ptr::null_mut()), 16., ptr::null(), None)
     };
-    self.register(face, name, false)
+    let id = self.register(face, name, false);
+    self.faces[id as usize].uses = uses;
+    id
   }
 
   fn sized(&mut self, font: FontId, size: f32) -> CFRetained<CTFont> {

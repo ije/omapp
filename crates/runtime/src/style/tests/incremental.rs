@@ -1365,6 +1365,31 @@ fn flat_lists_stay_after_an_animated_pass() {
 }
 
 #[test]
+fn a_resize_restyles_only_the_nodes_that_read_the_viewport() {
+  let mut doc = Document::parse(&format!(
+    "<style>@media (max-width:500px){{.m{{color:red}}}}</style><div id=f style='font-size:5vw'></div><div id=b style='border:solid .33vw'></div><p class=m id=m>x</p><div id=w style='width:50vw'></div>{}",
+    "<p>y</p>".repeat(50)
+  ));
+  let [f, b, m, w] = ["#f", "#b", "#m", "#w"].map(|selector| element(&doc, selector));
+  let restyled = || {
+    let at = (renderer::perf::names().split(' '))
+      .position(|name| name == "Restyled")
+      .unwrap();
+    renderer::perf::take()[at]
+  };
+  let mut state = crate::render::PageState::default();
+  state.restyle(&mut doc, [800., 600.]);
+  restyled();
+  state.styles.invalidate();
+  let styles = state.restyle(&mut doc, [400., 600.]);
+  assert!(restyled() < 10);
+  assert_eq!(styles.values[f].get(Prop::FONT_SIZE), Some("20px"));
+  assert_eq!(styles.values[b].get(Prop::BORDER_TOP_WIDTH), Some("1px"));
+  assert_eq!(styles.values[m].get(Prop::COLOR), Some("red"));
+  assert_eq!(styles.lengths[w].viewport, [400., 600.]);
+}
+
+#[test]
 fn attr_and_sibling_functions_take_each_node_and_follow_its_changes() {
   let mut doc = Document::parse(
     "<style>#a{width:attr(data-w type(<length>), 7px);height:attr(data-h px, 3px);--t:attr(data-s)} li{order:sibling-index();z-index:sibling-count()} b{width:attr(data-w type(<length>), 7px);color:attr(data-w)}</style><div id=a data-w=42px data-h=9 data-s=hello></div><ul><li id=l1></li><li id=l2></li><li id=l3></li></ul><b id=b1 data-w=1px></b><b id=b2 data-w=2px></b><b id=b3 data-w=bad></b>",

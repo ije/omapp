@@ -673,7 +673,7 @@ pub struct Window {
   spare: (Option<u32>, Vec<Placed>),
   paints: u32,
   // Paint calls `paint_volatile` for content that it can't copy into the next frame.
-  volatile: u32,
+  volatile: Cell<u32>,
   // The next paint draws all boxes again.
   repaint: bool,
   unsettled: u32,
@@ -803,7 +803,7 @@ impl Window {
       drag_shapes: (1., Vec::new()),
       spare: (None, Vec::new()),
       paints: 0,
-      volatile: 0,
+      volatile: Cell::new(0),
       repaint: true,
       generation: 0,
       under: Vec::new(),
@@ -1254,9 +1254,10 @@ impl Window {
   }
 
   pub fn is_active(&self) -> bool {
-    // A later frame may reuse the paint of a caret or terminal without reading focus again.
+    // Paint that reads focus is volatile, so each frame that shows it reads focus again.
     if self.drawing {
       self.paint_uses_focus.set(true);
+      self.volatile.set(self.volatile.get() + 1);
     }
     self.platform.is_active()
   }
@@ -1516,6 +1517,7 @@ impl Window {
       let mut observed = false;
       self.dirty = false;
       self.drawing = true;
+      self.paint_uses_focus.set(false);
       self.clear_pending();
       self.scene.clear();
       if self.watch_largest
@@ -2146,7 +2148,7 @@ impl Window {
 
   /// The content that paint draws now reads state outside the tree, so it can't be copied into later frames.
   pub fn paint_volatile(&mut self) {
-    self.volatile += 1;
+    self.volatile.set(self.volatile.get() + 1);
   }
 
   /// Paint left out or placed content by the content mask, so a copy can't move with its box.

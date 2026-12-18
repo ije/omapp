@@ -76,7 +76,12 @@ fn media_queries_follow_viewport_changes() {
         query.onchange = event => changes.push(event.matches);
         __omappLayout();
         if (changes.length) throw Error('Initial media event');
+        globalThis.unheld = [];
+        (() => { matchMedia('(max-width:500px)').addEventListener('change', event => unheld.push(event.matches)); })();
     "#, "test").unwrap();
+  for _ in 0..5 {
+    engine.collect_garbage();
+  }
   host
     .borrow()
     .store
@@ -87,6 +92,7 @@ fn media_queries_follow_viewport_changes() {
         if (query.matches) throw Error('Media query did not resize');
         __omappLayout(); __omappLayout();
         if (JSON.stringify(changes) !== '[[true,"(min-width:40em)",false],false]') throw Error('Media change event');
+        if (unheld.join() !== 'true') throw Error('A list with listeners was collected');
         if (getComputedStyle(document.getElementById('target')).color === 'rgb(255, 0, 0)') throw Error('CSS media query did not resize');
         query.removeListener(listener);
         query.onchange = null;
@@ -845,6 +851,11 @@ fn web_animations_release_finished_effects_and_commit_their_own_stack() {
         const kept = b.animate({ opacity: [0, 0.1] }, { duration: 3000, fill: 'forwards' }); kept.persist();
         newer.finish(); kept.finish(); older.finish();
         check([older.replaceState, newer.replaceState, kept.replaceState, b.getAnimations().length], ['removed', 'active', 'persisted', 2]);
+        const d = document.createElement('div'); document.body.append(d);
+        const first = b.animate({ opacity: [0, 0.2] }, { duration: 1000, fill: 'forwards' }); first.effect.target = d;
+        const second = d.animate({ opacity: [0, 0.4] }, { duration: 1000, fill: 'forwards' }); first.finish(); second.finish();
+        check([first.replaceState, second.replaceState, d.getAnimations().length], ['removed', 'active', 1]);
+        second.cancel(); d.remove();
         newer.cancel(); older.commitStyles();
         check(b.style.opacity, '0.3');
         const steps = new KeyframeEffect(null, { opacity: [0, 1] }, { duration: 100, delay: 100, fill: 'both', easing: 'steps(2, jump-start)' });

@@ -5,9 +5,10 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   const internal = globalThis.__omappInternal, codec = globalThis.__omappStorageClone, settle = internal.__omappSettle;
   const stringify = JSON.stringify.bind(JSON), parse = JSON.parse.bind(JSON);
   const fail = (name, message = name) => new DOMException(message, name);
+  const failure = message => fail(/^(\w+Error): /.exec(message)?.[1] ?? 'UnknownError', message.replace(/^\w+Error: /, ''));
   const native = (op, ...args) => {
     try { return call('web.indexeddb.' + op, ...args); }
-    catch (error) { const name = /^(\w+Error): /.exec(error.message)?.[1]; throw fail(name ?? 'UnknownError', error.message.replace(/^\w+Error: /, '')); }
+    catch (error) { throw failure(error.message); }
   };
   const token = Symbol('IndexedDB');
   const illegal = value => { if (value !== token) throw new TypeError('Illegal constructor'); };
@@ -217,7 +218,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   const fresh = [];
   const deactivate = () => { for (const transaction of fresh.splice(0)) { if (transaction._state === 'active') transaction._state = 'inactive'; transaction._next(); } };
   const checkpoint = () => { settle(); if (fresh.length) deactivate(); };
-  const transactions = new Map(), connections = new Map(), requests = new Map();
+  // `commits` holds what runs when the commit of a transaction ends on its thread.
+  const transactions = new Map(), connections = new Map(), requests = new Map(), commits = new Map();
   class IDBTransaction extends EventTarget {
     constructor(key, db, names, mode, durability, id) {
       illegal(key); super();
@@ -274,6 +276,9 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     _commit() {
       this._state = 'finished';
       try { native('commit', this._id); } catch (error) { this._state = 'committing'; this._abort(error); return; }
+      commits.set(this._id, error => error ? (this._state = 'committing', this._abort(error)) : this._complete());
+    }
+    _complete() {
       transactions.delete(this._id); this._db._transactions.delete(this);
       const db = this._db, upgrade = this._mode === 'versionchange';
       if (upgrade) db._upgrade = null;
@@ -726,6 +731,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
 
   const handle = event => {
     const kind = event[0];
+    if (kind === 'committed') { const done = commits.get(event[1]); commits.delete(event[1]); done?.(event.length > 2 ? failure(event[2]) : null); return; }
     if (kind === 'start') { transactions.get(event[1])?._start(); return; }
     if (kind === 'versionchange') {
       const [, connection, oldVersion, newVersion, request] = event, db = connections.get(connection);
@@ -744,11 +750,16 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       request._done(db); fire(request, new Event('success'), null);
       return;
     }
+    // Another process writes the file, so the delete or the upgrade starts again a bit later.
+    const busy = error => error.name === 'BusyError' && (requests.set(event[1], request), setTimeout(() => handle(event), 10));
     if (kind === 'delete') {
       const [, , oldVersion, id] = event;
       try { native('remove', id); native('commit', id); }
-      catch (error) { try { native('abort', id); } catch {} fireError(request, error, null); return; }
-      request._done(undefined); fire(request, new IDBVersionChangeEvent('success', { oldVersion, newVersion: null }), null);
+      catch (error) { if (busy(error)) return; try { native('abort', id); } catch {} fireError(request, error, null); return; }
+      commits.set(id, error => {
+        if (error) fireError(request, error, null);
+        else { request._done(undefined); fire(request, new IDBVersionChangeEvent('success', { oldVersion, newVersion: null }), null); }
+      });
       return;
     }
     // An upgrade: the versionchange transaction has started.
@@ -758,7 +769,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     Object.assign(tx, { _state: 'inactive', _started: true, _oldVersion: oldVersion, _created: [], _backup: [] });
     db._upgrade = tx; db._request = request;
     try { db._schema = load(request._name); native('version', id, newVersion); }
-    catch (error) { tx._abort(error); return; }
+    catch (error) { if (!busy(error)) tx._abort(error); return; }
     tx._backup = [...db._schema.values()].map(info => [info, info.name, new Map(info.indexes), [...info.indexes.values()].map(index => [index, index.name])]);
     request._done(db); request._transaction = tx;
     if (fire(request, new IDBVersionChangeEvent('upgradeneeded', { oldVersion, newVersion }), tx)) tx._abort(fail('AbortError'));
@@ -769,6 +780,6 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
   Object.assign(globalThis, { DOMStringList, IDBFactory, IDBDatabase, IDBTransaction, IDBRequest, IDBOpenDBRequest, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBKeyRange, IDBRecord, IDBVersionChangeEvent, indexedDB: new IDBFactory() });
   // Events come with a wake. Ask for them only while a request, a transaction or a connection waits for one.
   return woken => {
-    if (woken && (requests.size || transactions.size || connections.size)) for (const event of native('events')) handle(event);
+    if (woken && (requests.size || transactions.size || connections.size || commits.size)) for (const event of native('events')) handle(event);
   };
 };

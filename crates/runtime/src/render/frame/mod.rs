@@ -169,6 +169,7 @@ impl ViewState {
     if dom.media.take_redecoded() {
       window.repaint();
     }
+    dom.media.painted += 1;
     let mut settling = false;
     for canvas in dom.media.canvases.values_mut() {
       settling |= canvas.settle(window);
@@ -662,7 +663,7 @@ impl ViewState {
         if let Some(info) = info.get_mut(id) {
           info.flags |= cull::SHOWN;
         }
-        node = dom.tree.flat_parent(&doc, &styles.children, id);
+        node = crate::dom::tree::flat_parent(&doc, &styles.children, id);
       }
     }
     let autos = !dom.layout.autos.is_empty();

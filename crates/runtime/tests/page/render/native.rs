@@ -325,6 +325,35 @@ fn devtools_profile_lets_the_gc_free_removed_nodes_that_sampled_functions_held()
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn removed_elements_release_their_css_animations() {
+  run_hidden(
+    r#"
+        await load('page.html');
+        await run(`(() => { globalThis.refs = []; globalThis.canceled = 0;
+          for (let i = 0; i < 100; i++) { const a = document.createElement('div'); a.className = 'a'; document.body.append(a); refs.push(new WeakRef(a)); }
+          document.body.getBoundingClientRect();
+          for (const ref of refs) { const a = ref.deref(); a.getAnimations()[0].finished.catch(() => canceled++); a.remove(); }
+          return 1; })()`);
+        let kept = 100;
+        for (let i = 0; i < 30 && kept > 10; i++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          await MCP('memory', { gc: true });
+          kept = await run('refs.filter(ref => ref.deref()).length');
+        }
+        // The GC scans the stack conservatively, so a few can stay.
+        if (kept > 10) fail('removed elements with CSS animations stay in memory: ' + kept);
+        const canceled = await run('canceled');
+        if (canceled !== 100) fail('the CSS animations of removed elements end: ' + canceled);
+        "#,
+    &[(
+      "page.html",
+      "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .a { animation: k 1s infinite }</style><body></body>",
+    )],
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn devtools_profile_writes_call_trees() {
   let folder = std::env::temp_dir().join(format!("omapp-cpuprofile-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&folder);

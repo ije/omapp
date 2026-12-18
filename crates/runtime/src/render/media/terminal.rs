@@ -111,6 +111,7 @@ struct Library {
   theme: unsafe extern "C" fn(Raw, *const u32, bool),
   poll: unsafe extern "C" fn(Raw, *mut c_void, Alloc) -> bool,
   woken: unsafe extern "C" fn(Raw) -> bool,
+  version: unsafe extern "C" fn(Raw) -> u64,
   info: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
   text: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc) -> bool,
   rows: unsafe extern "C" fn(Raw, bool, *mut c_void, Alloc),
@@ -150,6 +151,7 @@ fn load() -> Result<Library> {
       theme: *library.get(b"omapp_terminal_theme\0")?,
       poll: *library.get(b"omapp_terminal_poll\0")?,
       woken: *library.get(b"omapp_terminal_woken\0")?,
+      version: *library.get(b"omapp_terminal_version\0")?,
       info: *library.get(b"omapp_terminal_info\0")?,
       text: *library.get(b"omapp_terminal_text\0")?,
       rows: *library.get(b"omapp_terminal_rows\0")?,
@@ -189,6 +191,8 @@ pub(crate) struct Terminal {
   wheel: f32,
   /// A call of the app can have made events since the last poll.
   touched: bool,
+  /// Counts the changes of what `info` gives from this side: the size, the title and the status.
+  changes: u64,
 }
 
 impl Drop for Terminal {
@@ -222,6 +226,7 @@ impl Terminal {
       status: json!([]),
       wheel: 0.,
       touched: false,
+      changes: 0,
     })
   }
 
@@ -286,6 +291,7 @@ impl Terminal {
     self.cell_pixels = cell.map(|side| (side * scale).round().max(1.) as u32);
     let [width, height] = self.cell_pixels;
     self.touched = true;
+    self.changes += 1;
     unsafe { (self.library.resize)(self.raw.as_ptr(), size[0], size[1], width, height) };
     self.events.push(json!(["resize"]));
     true
@@ -344,6 +350,11 @@ impl Terminal {
     unsafe { (self.library.mouse)(self.raw.as_ptr(), action, button, mods, x, y, any) }
   }
 
+  /// A number that changes with each change of what `info` gives without the process.
+  pub(crate) fn version(&self) -> u64 {
+    self.changes + unsafe { (self.library.version)(self.raw.as_ptr()) }
+  }
+
   /// The state for `info`: the library's fields, with the size, title and status.
   pub(crate) fn info(&mut self, process: bool) -> Result<Value> {
     let (_, json) = self.json(|library, raw, output| unsafe {
@@ -399,8 +410,8 @@ impl Terminal {
     let mut events = std::mem::take(&mut self.events);
     for mut event in polled {
       match event[0].as_str() {
-        Some("title") => self.title = event[1].take(),
-        Some("status") => self.status = event[1].take(),
+        Some("title") => (self.title, self.changes) = (event[1].take(), self.changes + 1),
+        Some("status") => (self.status, self.changes) = (event[1].take(), self.changes + 1),
         _ => {}
       }
       events.push(event);

@@ -51,6 +51,11 @@ fn canvas_opacity_and_dirty_rects_follow_chrome() {
         opaque.clearRect(0, 0, 2, 2); check(pixel(opaque), [0, 0, 0, 255], 'opaque clear');
         opaque.globalCompositeOperation = 'copy'; opaque.fillStyle = 'rgba(0, 255, 0, 0.5)'; opaque.fillRect(0, 0, 1, 1); check(pixel(opaque), [0, 128, 0, 255], 'opaque copy');
         canvas.width = 2; check(pixel(opaque), [0, 0, 0, 255], 'opaque after a resize');
+        const sized = document.createElement('canvas'), drawn = sized.getContext('2d');
+        drawn.fillStyle = 'red'; drawn.fillRect(0, 0, 1, 1); sized.setAttribute('WIDTH', '4');
+        check([sized.width, drawn.fillStyle, pixel(drawn)], [4, '#000000', [0, 0, 0, 0]], 'an upper case width resets');
+        drawn.fillStyle = 'red'; drawn.fillRect(0, 0, 1, 1); sized.removeAttribute('width');
+        check([sized.width, drawn.fillStyle, pixel(drawn)], [300, '#000000', [0, 0, 0, 0]], 'a removed width resets');
 
         const target = document.createElement('canvas'); target.width = target.height = 4; const put = target.getContext('2d');
         const data = new ImageData(2, 2); data.data.fill(255);

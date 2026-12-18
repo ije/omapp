@@ -304,10 +304,10 @@ pub(super) fn top_layer(
       .iter()
       .filter(|&&id| id < doc.nodes.len() && !top_layer.contains(&id));
     for &id in left.chain(top_layer.iter().filter(|id| !last.contains(id))) {
-      let mut node = dom.tree.flat_parent(doc, &styles.children, id);
+      let mut node = crate::dom::tree::flat_parent(doc, &styles.children, id);
       while let Some(at) = node {
         relayered.push(at);
-        node = dom.tree.flat_parent(doc, &styles.children, at);
+        node = crate::dom::tree::flat_parent(doc, &styles.children, at);
       }
       let mut pending = vec![id];
       while let Some(at) = pending.pop() {

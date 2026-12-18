@@ -214,7 +214,7 @@ impl Anchored {
     else {
       return false;
     };
-    let parent = |&at: &usize| dom.tree.flat_parent(doc, &styles.children, at);
+    let parent = |&at: &usize| crate::dom::tree::flat_parent(doc, &styles.children, at);
     std::iter::successors(Some(id), parent)
       .skip(1)
       .any(|at| (dom.layout.anchors.boxes.get(&at)).is_some_and(|found| found.hidden.get()))
@@ -453,7 +453,7 @@ fn rtl(style: &Style) -> bool {
 
 impl Cx<'_> {
   fn parent(&self, id: usize) -> Option<usize> {
-    (self.dom.tree).flat_parent(self.doc, &self.styles.children, id)
+    crate::dom::tree::flat_parent(self.doc, &self.styles.children, id)
   }
 
   fn up(&self, id: usize) -> impl Iterator<Item = usize> {

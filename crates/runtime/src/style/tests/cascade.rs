@@ -796,6 +796,7 @@ fn view_transition_selectors_and_values_parse_as_in_chrome() {
     ("::view-transition(a)", false),
     ("::view-transition-new(root)::before", false),
     ("::view-transition-group(a):hover", false),
+    ("::view-transition-group(a):only-child", true),
     (":active-view-transition-type(a, b)", true),
     (":active-view-transition-type(*)", false),
   ] {

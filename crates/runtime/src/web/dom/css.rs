@@ -702,8 +702,8 @@ pub(super) fn computed(
     .then(|| {
       // The box parent, past `display: contents` boxes.
       std::iter::successors(
-        state.tree.flat_parent(doc, &styles.children, id),
-        |&parent| state.tree.flat_parent(doc, &styles.children, parent),
+        crate::dom::tree::flat_parent(doc, &styles.children, id),
+        |&parent| crate::dom::tree::flat_parent(doc, &styles.children, parent),
       )
       .find(|&parent| styles.values[parent].display() != Some(Display::Contents))
     })
@@ -832,8 +832,8 @@ pub(super) fn computed(
           && size.is_none()
           && (style.display() == Some(Display::Contents)
             || std::iter::successors(
-              state.tree.flat_parent(doc, &styles.children, id),
-              |&node| state.tree.flat_parent(doc, &styles.children, node),
+              crate::dom::tree::flat_parent(doc, &styles.children, id),
+              |&node| crate::dom::tree::flat_parent(doc, &styles.children, node),
             )
             .any(|node| styles.values[node].display() == Some(Display::None))) =>
       {
@@ -1239,7 +1239,13 @@ pub(super) fn font(args: &Value, state: &mut PageState) -> Result<Value> {
     None => {
       let text = |at: usize| args[3][at].as_str();
       let rules = crate::render::fonts::rules(text(0), [1, 2, 3].map(text));
-      json!(state.add_font(family, crate::web::bytes(&args[2])?, rules, usize::MAX)?)
+      let name = state.add_font(family, crate::web::bytes(&args[2])?, rules, usize::MAX)?;
+      // The face keeps its file until the page goes.
+      if let Some(system) = &state.fonts.system {
+        system.release_font(&name);
+      }
+      state.fonts.scripted.push(family.to_owned());
+      json!(name)
     }
   })
 }

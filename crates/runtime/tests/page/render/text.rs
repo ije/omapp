@@ -2111,3 +2111,32 @@ fn a_br_in_an_inline_box_built_alone_breaks_the_line_like_chrome() {
   assert_eq!(rects(&text)["b"], "0,20.5,9.77,18.5", "{text}");
   assert!(text.contains("WIDTH 22.22"), "{text}");
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn pre_line_drops_spaces_around_breaks_across_nodes_like_chrome() {
+  // Chrome: each span holds only "a" (with its padding), the spaces after the break go, and each paragraph has two
+  // lines.
+  run_hidden(
+    r#"
+      await load('page.html');
+      const result = await run(`(() => {
+        const a = document.querySelector('#a').getBoundingClientRect().width;
+        const box = id => document.querySelector(id).getBoundingClientRect();
+        const p = [...document.querySelectorAll('p')];
+        return [Math.round(box('#s1').width - a), Math.round(box('#s2').left - p[1].getBoundingClientRect().left),
+          Math.round(box('#s3').width - a), Math.round(box('#s4').width - a), ...p.map(p => p.offsetHeight)];
+      })()`);
+      if (JSON.stringify(result) !== '[0,0,0,5,40,40,40,40]') fail(JSON.stringify(result));
+    "#,
+    &[(
+      "page.html",
+      "<style>body{margin:0;font:16px/20px monospace}p{margin:0;white-space:pre-line}</style>\
+       <span id=a>a</span>\
+       <p><span id=s1>a </span>\nb</p>\
+       <p>a\n<span id=s2> \tb</span></p>\
+       <p><span id=s3 style=white-space:normal>a  </span>\nb</p>\
+       <p><span id=s4 style=padding-right:5px>a </span>\nb</p>",
+    )],
+  );
+}

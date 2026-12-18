@@ -627,6 +627,135 @@ fn indexeddb_connections_and_transactions_of_two_contexts() {
   run_together(&[(Role::Renderer(1), &first), (Role::Renderer(2), &second)]);
 }
 
+// A context asks for a commit and the process ends at once. The exit waits for the commit, so the next run has it.
+#[test]
+fn indexeddb_commits_finish_before_the_process_ends() {
+  let write = IDB_HELPERS.to_owned()
+    + r#"
+        const db=await open('exit',1,db=>db.createObjectStore('a'));
+        const tx=db.transaction('a','readwrite',{durability:'strict'}),store=tx.objectStore('a'),value='x'.repeat(4096);
+        for(let i=0;i<1999;i++)store.put(value,i);
+        const last=store.put(value,1999);tx.commit();
+        await req(last);
+    "#;
+  let read = IDB_HELPERS.to_owned()
+    + r#"
+        const db=await open('exit',1);
+        assert(await req(db.transaction('a').objectStore('a').count())===2000,'The commit before the exit is kept');
+    "#;
+  match std::env::var("OMAPP_EXIT_TEST").as_deref() {
+    Ok("write") => {
+      run_as(Role::Preload(1), &write);
+      omapp_runtime::desktop::exit(0);
+    }
+    Ok("read") => return run_as(Role::Preload(1), &read),
+    _ => {}
+  }
+  let root = tempfile::tempdir().unwrap();
+  for phase in ["write", "read"] {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+      .args([
+        "--exact",
+        std::thread::current().name().unwrap(),
+        "--nocapture",
+      ])
+      .env("OMAPP_EXIT_TEST", phase)
+      .env("OMAPP_DATA_DIR", root.path())
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{phase}\n{}\n{}",
+      String::from_utf8_lossy(&output.stdout),
+      String::from_utf8_lossy(&output.stderr)
+    );
+  }
+}
+
+// The commit runs off the page thread. Its `complete`, the readers after it and a delete wait for it.
+#[test]
+fn indexeddb_commits_off_the_page_thread() {
+  if !in_own_process() {
+    return;
+  }
+  run_as(
+    Role::Renderer(1),
+    &(IDB_HELPERS.to_owned()
+      + r#"
+        const db=await open('async',1,db=>db.createObjectStore('a'));
+        for(const durability of ['default','strict']){
+          const tx=db.transaction('a','readwrite',{durability});tx.objectStore('a').put(durability,'k');
+          const reader=db.transaction('a');const read=req(reader.objectStore('a').get('k'));
+          await done(tx);
+          assert(await read===durability,'A later reader of the scope waits for the commit');
+        }
+        db.close();
+        await req(indexedDB.deleteDatabase('async'));
+        assert((await indexedDB.databases()).every(info=>info.name!=='async'),'Delete commits');
+    "#),
+  );
+}
+
+// Contexts cache Web Storage reads, but see the writes of other contexts at once and those of other processes in the
+// next task. Another SQLite connection stands for another process.
+#[test]
+fn storage_reads_see_writes_of_other_contexts_and_processes() {
+  if !in_own_process() {
+    return;
+  }
+  let first = IDB_HELPERS.to_owned()
+    + r#"
+        assert(localStorage.getItem('k')===null&&sessionStorage.getItem('s')===null&&localStorage.length===0,'Empty');
+        localStorage.setItem('ready','1');
+        while(localStorage.getItem('k')===null)await wait(1);
+        assert(localStorage.getItem('k')==='2'&&localStorage.length===2&&Object.keys(localStorage).join()==='ready,k','Writes of another context');
+        localStorage.setItem('k','3');localStorage.removeItem('ready');
+        assert(localStorage.k==='3'&&!('ready' in localStorage)&&localStorage.key(0)==='k','Own writes');
+        const folder=__omapp.fs.readdirSync(process.env.OMAPP_DATA_DIR)[0];
+        const other=new __omapp.sqlite.DatabaseSync(process.env.OMAPP_DATA_DIR+'/'+folder+'/local.sqlite');
+        other.exec("UPDATE local SET value='4' WHERE key='k'");other.close();
+        await wait(1);
+        assert(localStorage.getItem('k')==='4'&&localStorage.length===1,'Writes of another process: '+localStorage.getItem('k'));
+        localStorage.clear();
+        assert(localStorage.length===0&&localStorage.getItem('k')===null,'Clear');
+    "#;
+  let second = IDB_HELPERS.to_owned()
+    + r#"
+        while(!localStorage.getItem('ready'))await wait(1);
+        localStorage.setItem('k','2');
+    "#;
+  run_together(&[(Role::Preload(1), &first), (Role::Preload(2), &second)]);
+}
+
+// Another SQLite connection stands for another process that writes the file. The page waits for it and gets no error.
+#[test]
+fn indexeddb_waits_for_a_writer_of_another_process() {
+  if !in_own_process() {
+    return;
+  }
+  run_as(
+    Role::Preload(1),
+    &(IDB_HELPERS.to_owned()
+      + r#"
+        (await open('locked',1,db=>db.createObjectStore('a'))).close();
+        const folder=__omapp.fs.readdirSync(process.env.OMAPP_DATA_DIR)[0];
+        const other=new __omapp.sqlite.DatabaseSync(process.env.OMAPP_DATA_DIR+'/'+folder+'/browser.sqlite');
+        const hold=()=>{other.exec('BEGIN IMMEDIATE');setTimeout(()=>other.exec('ROLLBACK'),50)};
+        hold();
+        const db=await open('locked',2,db=>db.createObjectStore('b'));
+        assert(db.objectStoreNames.length===2,'The upgrade waits');
+        hold();
+        const tx=db.transaction('a','readwrite');tx.objectStore('a').put(1,'k');await done(tx);
+        assert(await req(db.transaction('a').objectStore('a').get('k'))===1,'The write waits');
+        db.close();
+        hold();
+        await req(indexedDB.deleteDatabase('locked'));
+        assert((await indexedDB.databases()).every(info=>info.name!=='locked'),'The delete waits');
+        other.close();
+    "#),
+  );
+}
+
 #[test]
 fn indexeddb_works_with_dexie_idb_and_localforage() {
   if !in_own_process() {

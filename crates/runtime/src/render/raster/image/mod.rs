@@ -1103,6 +1103,28 @@ mod tests {
   }
 
   #[test]
+  fn huge_animated_webps_fail_before_their_buffer() {
+    let mut chunks = Vec::new();
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+      chunks.extend(kind);
+      chunks.extend((data.len() as u32).to_le_bytes());
+      chunks.extend(data);
+    };
+    // An animation of 2^24 by 255 pixels: 16 GB of frame buffer.
+    chunk(b"VP8X", &[0x12, 0, 0, 0, 0xff, 0xff, 0xff, 254, 0, 0]);
+    chunk(b"ANIM", &[0; 6]);
+    let frame = [&[0; 16][..], b"VP8L", &[0; 4]].concat();
+    chunk(b"ANMF", &frame);
+    chunk(b"ANMF", &frame);
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((chunks.len() as u32 + 4).to_le_bytes());
+    bytes.extend(b"WEBP");
+    bytes.extend(chunks);
+    let error = super::open(&bytes.into()).err().unwrap();
+    assert_eq!(error.to_string(), "Image is too large");
+  }
+
+  #[test]
   fn remote_urls_are_files_that_read_after_their_download() {
     let base = url::Url::parse("app:///index.html").unwrap();
     let path = super::url_file(

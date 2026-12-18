@@ -308,7 +308,6 @@ fail test-net-socket-write-after-close.js
 fail test-net-throttle.js
 fail test-net-timeout-no-handle.js
 fail test-net-transfer-guards.js
-fail test-net-write-cb-on-destroy-before-connect.js
 fail test-stream-iter-disabled.js
 fail test-stream-iter-readable-interop-disabled.js
 fail test-stream-pipeline-http2.js

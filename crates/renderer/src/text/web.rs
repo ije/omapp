@@ -39,32 +39,72 @@ pub(super) struct WebFace {
   rules: FaceRules,
   /// Its place among the rules of the page. A later one wins.
   order: usize,
+  /// The page that added it. The windows share their fonts, so pages with the same rules have their own faces.
+  owner: usize,
 }
 
 /// Starts the family of one added face, before its index.
 const ONE: char = '\u{1}';
 
 impl Fonts {
-  /// Adds a face to `family`, and returns the name for `add_face`.
+  /// Adds a face to `family` for page `owner`, and returns the name for `add_face`.
   pub fn add_font(
     &self,
     bytes: Vec<u8>,
     family: &str,
     rules: FaceRules,
     order: usize,
+    owner: usize,
   ) -> Result<String> {
-    let own = format!("\u{2}{}", self.loaded.replace(self.loaded.get() + 1));
-    let name = self.backend.add_font(bytes, &own)?;
-    self.add_face(family, &name, rules, order);
+    let key = (
+      std::hash::BuildHasher::hash_one(
+        &std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(),
+        &bytes,
+      ),
+      bytes.len(),
+    );
+    let known = self.files.borrow().get(&key).cloned();
+    let name = match known {
+      Some(name) => name,
+      None => {
+        let own = format!("\u{2}{}", self.loaded.replace(self.loaded.get() + 1));
+        let name = self.backend.add_font(bytes, &own)?;
+        self.files.borrow_mut().insert(key, name.clone());
+        name
+      }
+    };
+    *self.held.borrow_mut().entry(name.clone()).or_default() += 1;
+    self.add_face(family, &name, rules, order, owner);
     Ok(name)
   }
 
-  /// Adds a loaded font to `family`. False when it is there already, in the same place.
-  pub fn add_face(&self, family: &str, name: &str, rules: FaceRules, order: usize) -> bool {
+  /// Ends one hold of the app on the font of `add_font`. The font goes once nothing holds it and no face uses it.
+  pub fn release_font(&self, name: &str) {
+    let mut held = self.held.borrow_mut();
+    let Some(count) = held.get_mut(name) else {
+      return;
+    };
+    *count -= 1;
+    if *count == 0 {
+      held.remove(name);
+      drop(held);
+      self.free_unused([name]);
+    }
+  }
+
+  /// Adds a loaded font to `family` for page `owner`. False when it is there already, in the same place.
+  pub fn add_face(
+    &self,
+    family: &str,
+    name: &str,
+    rules: FaceRules,
+    order: usize,
+    owner: usize,
+  ) -> bool {
     let mut faces = self.web.borrow_mut();
-    let known = faces
-      .iter()
-      .position(|face| *face.family == *family && face.name == name && face.rules == rules);
+    let known = faces.iter().position(|face| {
+      *face.family == *family && face.name == name && face.rules == rules && face.owner == owner
+    });
     match known {
       Some(at) if faces[at].order == order => return false,
       Some(at) => faces[at].order = order,
@@ -75,6 +115,7 @@ impl Fonts {
           name: name.to_owned(),
           rules,
           order,
+          owner,
         });
       }
     }
@@ -83,17 +124,45 @@ impl Fonts {
     true
   }
 
-  /// Removes the faces of `family` at place `order`, as when their rule stops to apply. False when there is none.
-  pub fn remove_face(&self, family: &str, order: usize) -> bool {
+  /// Removes the faces of `family` at place `order` of page `owner`, as when their rule stops to apply. False when
+  /// there is none.
+  pub fn remove_face(&self, family: &str, order: usize, owner: usize) -> bool {
     let mut faces = self.web.borrow_mut();
-    let count = faces.len();
-    faces.retain(|face| *face.family != *family || face.order != order);
-    if faces.len() == count {
+    let mut names = Vec::new();
+    faces.retain(|face| {
+      let keep = *face.family != *family || face.order != order || face.owner != owner;
+      if !keep {
+        names.push(face.name.clone());
+      }
+      keep
+    });
+    if names.is_empty() {
       return false;
     }
     drop(faces);
     self.forget_faces();
+    self.free_unused(names.iter().map(String::as_str));
     true
+  }
+
+  // Frees the fonts that the app released and no face uses. Their face ids stay taken, so laid-out text that
+  // has them draws nothing until it lays out again.
+  fn free_unused<'a>(&self, names: impl IntoIterator<Item = &'a str>) {
+    let mut gone = Vec::new();
+    for name in names {
+      if !self.held.borrow().contains_key(name)
+        && self.web.borrow().iter().all(|face| face.name != name)
+      {
+        self.files.borrow_mut().retain(|_, file| file != name);
+        gone.extend(self.backend.remove_font(name));
+      }
+    }
+    if gone.is_empty() {
+      return;
+    }
+    self.gone.borrow_mut().extend(gone);
+    self.forget_faces();
+    self.cleared.set(self.cleared.get() + 1);
   }
 
   fn forget_faces(&self) {
@@ -411,12 +480,99 @@ mod tests {
     let (before, other) = (shape("Brand"), shape("Helvetica"));
     let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
     text
-      .add_font(georgia, "Brand", FaceRules::default(), 0)
+      .add_font(georgia, "Brand", FaceRules::default(), 0, 0)
       .unwrap();
     assert_eq!(shape("Brand").width, shape("Georgia").width);
     assert!(Rc::ptr_eq(&shape("Helvetica"), &other));
-    assert!(text.remove_face("Brand", 0));
+    assert!(text.remove_face("Brand", 0, 0));
     assert_eq!(shape("Brand").width, before.width);
+  }
+
+  #[test]
+  fn released_fonts_free_their_data_and_keep_old_face_ids_taken() {
+    let text = TextSystem::new();
+    let shape = |family: &str| {
+      let run = TextRun {
+        len: 7,
+        font: Font::new(family),
+        ..TextRun::default()
+      };
+      text.shape_line("Hamburg", px(20.), &run).line
+    };
+    let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
+    let width = shape("Georgia").width;
+    let old = shape("Helvetica\nBrand");
+    let mut first = None;
+    for _ in 0..20 {
+      let name = text
+        .add_font(georgia.clone(), "Brand", FaceRules::default(), 0, 0)
+        .unwrap();
+      let line = shape("Brand");
+      assert_eq!(line.width, width);
+      shape("Helvetica\nBrand");
+      first.get_or_insert(line);
+      assert!(text.remove_face("Brand", 0, 0));
+      assert!(text.backend.kept() > 0, "the app still keeps the font");
+      text.release_font(&name);
+      assert_eq!(text.backend.kept(), 0);
+    }
+    // Text laid out with a face that went draws nothing, and its id stays taken.
+    let glyph = first.unwrap().glyphs[0];
+    assert!(text.gone.borrow().contains(&glyph.font));
+    let pixels = text.glyph_pixels(
+      glyph.font,
+      glyph.id,
+      px(20.),
+      2.,
+      0,
+      false,
+      0.,
+      crate::text::Join::TEXT,
+    );
+    assert!(pixels.is_none());
+    assert_ne!(text.face(&Font::new("Helvetica")), glyph.font);
+    assert_eq!(shape("Helvetica\nBrand").width, old.width);
+  }
+
+  // Windows share their fonts and often load the same rules, each page its own copy of the file.
+  #[test]
+  fn a_page_that_goes_leaves_the_same_face_of_another_page() {
+    let text = TextSystem::new();
+    let shape = |family: &str| {
+      let run = TextRun {
+        len: 7,
+        font: Font::new(family),
+        ..TextRun::default()
+      };
+      text.shape_line("Hamburg", px(20.), &run).line
+    };
+    let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
+    let width = shape("Georgia").width;
+    let add =
+      |owner| (text.add_font(georgia.clone(), "Brand", FaceRules::default(), 0, owner)).unwrap();
+    let (kept, going) = (add(1), add(2));
+    let line = shape("Brand");
+    // A reload: the new page adds its faces before the old one goes.
+    let reloaded = add(3);
+    assert!(text.remove_face("Brand", 0, 2));
+    text.release_font(&going);
+    assert!(text.web.borrow().iter().all(|face| face.owner != 2));
+    assert!(
+      text
+        .gone
+        .borrow()
+        .iter()
+        .all(|&id| id != line.glyphs[0].font)
+    );
+    assert_eq!(shape("Brand").width, width);
+    assert!(text.remove_face("Brand", 0, 3));
+    text.release_font(&reloaded);
+    assert_eq!(shape("Brand").width, width);
+    assert!(text.backend.kept() > 0);
+    assert!(text.remove_face("Brand", 0, 1));
+    text.release_font(&kept);
+    assert_eq!(text.backend.kept(), 0);
+    assert_ne!(shape("Brand").width, width);
   }
 
   #[test]
@@ -430,7 +586,7 @@ mod tests {
       ..FaceRules::default()
     };
     let add = |name: &str, family: &str, rules| {
-      text.add_font(bytes(name), family, rules, 0).unwrap();
+      text.add_font(bytes(name), family, rules, 0, 0).unwrap();
     };
     // A face is the weight that its rule declares.
     add("Georgia", "Brand", rules(700., &[]));
@@ -479,10 +635,10 @@ mod tests {
     );
     // A later rule wins, whatever loads first, and the system draws what no face has.
     text
-      .add_font(bytes("Georgia"), "Late", rules(400., &[[0x20, 0x7f]]), 2)
+      .add_font(bytes("Georgia"), "Late", rules(400., &[[0x20, 0x7f]]), 2, 0)
       .unwrap();
     text
-      .add_font(bytes("Arial"), "Late", rules(400., &[[0x20, 0x7f]]), 1)
+      .add_font(bytes("Arial"), "Late", rules(400., &[[0x20, 0x7f]]), 1, 0)
       .unwrap();
     assert_eq!(
       width(Font::new("Late"), "Hamburg"),

@@ -461,7 +461,7 @@ pub(super) fn skipped(
         1
       });
     }
-    node = state.tree.flat_parent(doc, &computed.children, at);
+    node = crate::dom::tree::flat_parent(doc, &computed.children, at);
   }
   if args[1].as_bool() == Some(true) {
     for root in roots {

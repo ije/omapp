@@ -1,4 +1,5 @@
 pub(super) mod indexeddb;
+pub(crate) use indexeddb::settle;
 
 use crate::node::sqlite::ffi as sql;
 use anyhow::{Context, Result, bail, ensure};
@@ -208,6 +209,11 @@ type Listener = (
 );
 static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
 static NEXT_LISTENER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+// Counts the writes of Web Storage in the process. Contexts read it with no host call to keep their caches.
+pub(crate) static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) unsafe extern "C" fn release_writes(_: *mut std::ffi::c_void, _: *mut std::ffi::c_void) {
+}
 // Serialize journal-mode changes: SQLite ignores the busy timeout for them, and windows open databases on
 // separate threads.
 static SETUP: Mutex<()> = Mutex::new(());
@@ -283,6 +289,24 @@ impl State {
     self.path = root.join(&self.namespace).join("browser.sqlite");
   }
   pub(crate) fn call(&mut self, op: &str, args: &Value) -> Result<Value> {
+    let result = self.run(op, args);
+    if result.is_ok()
+      && matches!(
+        op,
+        "local.set"
+          | "local.remove"
+          | "local.clear"
+          | "session.set"
+          | "session.remove"
+          | "session.clear"
+      )
+    {
+      WRITES.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+    result
+  }
+
+  fn run(&mut self, op: &str, args: &Value) -> Result<Value> {
     if let Some(op) = op.strip_prefix("session.") {
       let mut sessions = SESSIONS
         .get_or_init(Mutex::default)
