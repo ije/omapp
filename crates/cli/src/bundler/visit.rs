@@ -1,5 +1,5 @@
 use super::{
-  Builder, Cached, Compiled, Realm, Transform, attributed,
+  Builder, Cached, Compiled, Entry, Realm, Transform, attributed,
   css::{Composed, css, css_module},
   expand_braces, glob, is_asset,
   module::{Awaits, Export, Import, Imports, Module, TopLevelAwait, Writes},
@@ -29,7 +29,8 @@ use std::{
 };
 
 impl Builder {
-  pub(super) fn visit(&mut self, path: PathBuf, inline: Option<String>) -> Result<usize> {
+  pub(super) fn visit(&mut self, entry: Entry) -> Result<usize> {
+    let (path, inline, _) = &entry;
     let inline_html = inline.is_some() && path.extension().is_some_and(|e| e == "html");
     let key = if inline_html {
       self.inlined += 1;
@@ -43,19 +44,19 @@ impl Builder {
       return Ok(id);
     }
     let id = self.id(key);
-    self.queue.push_back((id, path, inline));
+    self.queue.push_back((id, entry));
     Ok(id)
   }
 
   // Builds the modules that `visit()` found. A loop, not recursion, so a long import chain needs no large stack.
   pub(super) fn drain(&mut self) -> Result<()> {
-    while let Some((id, path, inline)) = self.queue.pop_front() {
-      self.build(id, path, inline)?;
+    while let Some((id, entry)) = self.queue.pop_front() {
+      self.build(id, entry)?;
     }
     Ok(())
   }
 
-  fn build(&mut self, id: usize, path: PathBuf, inline: Option<String>) -> Result<()> {
+  fn build(&mut self, id: usize, (path, inline, origin): Entry) -> Result<()> {
     let inline_html = inline.is_some() && path.extension().is_some_and(|e| e == "html");
     if self.realm == Realm::Renderer && self.shared.preload.as_ref() == Some(&path) {
       self.define(
@@ -502,7 +503,7 @@ impl Builder {
           linker
             .resolved
             .insert(name.clone(), linker.builder.runtime_path(&addon)?.into());
-          linker.builder.visit(addon, None)?;
+          linker.builder.visit((addon, None, None))?;
         }
       }
     }
@@ -564,7 +565,7 @@ impl Builder {
               place(&path, code, source.span.start)
             )
           })?;
-          let dep = self.visit(target, inline)?;
+          let dep = self.visit((target, inline, None))?;
           self
             .requests
             .push((folder.to_owned(), specifier.clone(), false, dep));
@@ -846,6 +847,7 @@ impl Builder {
       module.resolved = resolved;
     }
     if let Some(map) = output.map {
+      let map = super::html::Position::offset(map, origin);
       let map = match loaded.as_ref().and_then(|(_, map)| map.as_deref()) {
         Some(input) => map
           .compose(
@@ -1194,7 +1196,7 @@ impl Job {
 impl Builder {
   // Parses and transforms the modules that the entries reach on build threads, while this thread resolves their
   // imports. The bundle takes a prepared module when it visits the file with the same options.
-  pub(super) fn prefetch(&self, entries: &[super::Entry]) {
+  pub(super) fn prefetch(&self, entries: &[Entry]) {
     let threads = self.shared.threads;
     if threads < 2 {
       return;
@@ -1282,7 +1284,7 @@ impl Builder {
         };
         jobs.send(job).is_ok()
       };
-      for (path, inline) in entries {
+      for (path, inline, _) in entries {
         if inline.is_none() && enqueue(path.clone(), &scratch) {
           pending += 1;
         }
@@ -2554,10 +2556,10 @@ impl<'a> VisitMut<'a> for Linker<'a, '_> {
                 place(self.path, self.source, span.start)
               )
             })?;
-          self.builder.visit(path, inline)?
+          self.builder.visit((path, inline, None))?
         } else {
           match self.builder.locate(base, specifier, true) {
-            Ok((path, inline)) => self.builder.visit(path, inline)?,
+            Ok((path, inline)) => self.builder.visit((path, inline, None))?,
             Err(error)
               if !in_packages(self.path) || error.is::<super::resolve::MissingPrebuild>() =>
             {

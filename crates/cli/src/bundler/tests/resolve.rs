@@ -1127,6 +1127,84 @@ fn tsconfig_extends_packages_and_arrays_and_sets_jsx_and_classes() {
 }
 
 #[test]
+fn dev_source_maps_cover_classic_scripts_and_inline_html() {
+  use base64::{Engine, engine::general_purpose::STANDARD};
+  let dir = tempfile::tempdir().unwrap();
+  let html = "<!-- <script>same()</script> -->\r\n😀<script>same()</script>\r\n<script type=module>\n  new Worker(new URL('./worker.js', import.meta.url))\n</script>\n<script src='old.js'></script><script src='mapped.js'></script>";
+  let old = "let text = '😀'; same()\r\nsame()";
+  let lib = "type N = number;\nfunction helper(): N { return 42 }";
+  let mapped = "same()\n//# sourceMappingURL=data:application/json;base64,e30=";
+  for (name, source) in [
+    (
+      "main.ts",
+      "console.log(import.meta.resolve('./index.html'))",
+    ),
+    ("index.html", html),
+    ("old.js", old),
+    ("mapped.js", mapped),
+    ("worker.js", "importScripts('./lib.ts')"),
+    ("lib.ts", lib),
+  ] {
+    fs::write(dir.path().join(name), source).unwrap();
+  }
+  let entry = dir.path().join("main.ts");
+  let marker = "\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,";
+  for production in [false, true] {
+    let files = compile(&entry, Realm::Main, None, Rc::default(), production, None).unwrap();
+    assert!(files.values().any(|text| text == mapped));
+    let scripts: Vec<_> = files
+      .values()
+      .filter_map(|text| text.rsplit_once(marker))
+      .collect();
+    if production {
+      assert!(scripts.is_empty());
+      continue;
+    }
+    assert_eq!(scripts.len(), 3);
+    for (code, data) in scripts {
+      let json = String::from_utf8(STANDARD.decode(data).unwrap()).unwrap();
+      let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
+      if code == old {
+        assert!(map.get_source(0).unwrap().ends_with("old.js"));
+        assert_eq!(map.get_source_content(0), Some(old));
+        let col = "let text = '😀'; ".encode_utf16().count() as u32;
+        let token = map
+          .lookup_token(&map.generate_lookup_table(), 0, col)
+          .unwrap();
+        assert_eq!((token.get_src_line(), token.get_src_col()), (0, col));
+        assert!(map.get_tokens().any(|t| t.get_src_line() == 1));
+      } else if code == "same()" {
+        assert!(map.get_source(0).unwrap().ends_with("index.html"));
+        let token = map.get_token(0).unwrap();
+        assert_eq!((token.get_src_line(), token.get_src_col()), (1, 10));
+      } else {
+        assert!(map.get_source(0).unwrap().ends_with("lib.ts"));
+        assert_eq!(map.get_source_content(0), Some(lib));
+        let token = map.get_token(0).unwrap();
+        assert_eq!((token.get_dst_line(), token.get_src_line()), (0, 1));
+      }
+    }
+    let module = files
+      .values()
+      .flat_map(|code| code.lines())
+      .find_map(|line| {
+        let json = line.strip_prefix("$omappDefine(")?.strip_suffix(");")?;
+        let module: Value = serde_json::from_str(json).ok()?;
+        module["url"]
+          .as_str()?
+          .ends_with("index.html")
+          .then_some(module)
+      })
+      .unwrap();
+    let json = module["map"].to_string();
+    let map = oxc_sourcemap::SourceMap::from_json_string(&json).unwrap();
+    let token = map.get_token(0).unwrap();
+    assert_eq!((token.get_src_line(), token.get_src_col()), (3, 2));
+    assert_eq!(token.get_dst_line(), 1);
+  }
+}
+
+#[test]
 fn production_source_maps_point_to_source_lines() {
   let dir = tempfile::tempdir().unwrap();
   for (name, source) in [

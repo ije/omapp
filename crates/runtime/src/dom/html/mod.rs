@@ -1524,9 +1524,16 @@ impl Builder {
   }
 }
 
+type ScriptCallback<'a> = dyn FnMut(usize, &str) + 'a;
+
 impl Document {
   pub fn parse(source: &str) -> Self {
     Self::build(source, None, false)
+  }
+
+  // The bundler needs the text before each script to map its code back to the HTML.
+  pub fn parse_with_scripts(source: &str, script: &mut ScriptCallback<'_>) -> Self {
+    Self::parse_html(source, None, false, Some(script))
   }
 
   pub fn fragment(source: &str, context: &str) -> Self {
@@ -1535,6 +1542,15 @@ impl Document {
 
   // `form` is true when the context element is in a form, so the fragment can't open another one.
   pub(crate) fn build(source: &str, context: Option<&str>, form: bool) -> Self {
+    Self::parse_html(source, context, form, None)
+  }
+
+  fn parse_html(
+    source: &str,
+    context: Option<&str>,
+    form: bool,
+    mut on_script: Option<&mut ScriptCallback<'_>>,
+  ) -> Self {
     let normalized;
     let source = if source.contains('\r') {
       normalized = source.replace("\r\n", "\n").replace('\r', "\n");
@@ -1629,6 +1645,9 @@ impl Document {
           }
           Content::Raw(id, references) => {
             let script = name == "script";
+            if script && let Some(callback) = &mut on_script {
+              callback(id, &source[..pos]);
+            }
             let mut state = 0;
             let mut at = pos;
             let close = loop {

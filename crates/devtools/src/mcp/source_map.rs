@@ -105,20 +105,20 @@ impl SourceMap {
     Some((&self.sources[mapping[2] as usize], mapping[3], mapping[4]))
   }
 
-  // The place in the generated code of a line and column in the first source that `source` accepts.
+  // The generated location and the source location it matched.
   pub(super) fn generated(
     &self,
     source: impl Fn(&str) -> bool,
     line: u32,
     column: u32,
-  ) -> Option<(u32, u32)> {
+  ) -> Option<((u32, u32), (u32, u32))> {
     let source = self.sources.iter().position(|name| source(name))? as u32;
     self
       .mappings
       .iter()
       .filter(|mapping| mapping[2] == source && mapping[3] >= line)
-      .min_by_key(|mapping| (mapping[3], mapping[4] < column, mapping[0], mapping[1]))
-      .map(|mapping| (mapping[0], mapping[1]))
+      .min_by_key(|m| (m[3], m[4] < column, m[4].abs_diff(column), m[0], m[1]))
+      .map(|m| ((m[0], m[1]), (m[3], m[4])))
   }
 }
 
@@ -137,8 +137,8 @@ mod tests {
     assert_eq!(map.original(1, 5), Some(("/app/it's.ts", 0, 4)));
     assert_eq!(map.original(2, 9), Some(("/app/it's.ts", 1, 4)));
     assert_eq!(map.original(0, 0), None);
-    assert_eq!(map.generated(|_| true, 0, 3), Some((1, 4)));
-    assert_eq!(map.generated(|_| true, 1, 0), Some((2, 0)));
+    assert_eq!(map.generated(|_| true, 0, 3), Some(((1, 4), (0, 4))));
+    assert_eq!(map.generated(|_| true, 1, 0), Some(((2, 0), (1, 4))));
     assert_eq!(map.generated(|_| true, 2, 0), None);
     assert!(SourceMap::parse(r#"data:,{"sources":["a"],"mappings":"ACAA"}"#).is_none());
     let compacted =

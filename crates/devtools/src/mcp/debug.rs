@@ -165,14 +165,25 @@ fn breakpoint(ctx: usize, args: &Value) -> Result<String> {
     let Some(session) = state.sessions.get(&ctx) else {
       return Vec::new();
     };
-    session
-      .scripts
-      .iter()
-      .filter_map(|(id, script)| {
-        let (line, column) = source_map(script)?.generated(matches, line, column)?;
-        Some((id.clone(), line, column))
-      })
-      .collect()
+    // Several scripts can map to the same HTML file. Don't also break in every later script.
+    let mut locations = Vec::new();
+    let mut best = (u32::MAX, true, u32::MAX);
+    for (id, script) in &session.scripts {
+      let Some(((row, col), (original, offset))) =
+        source_map(script).and_then(|map| map.generated(matches, line, column))
+      else {
+        continue;
+      };
+      let distance = (original, offset < column, offset.abs_diff(column));
+      if distance < best {
+        best = distance;
+        locations.clear();
+      }
+      if distance == best {
+        locations.push((id.clone(), row, col));
+      }
+    }
+    locations
   });
   let mut placed = Vec::new();
   if locations.is_empty() {
@@ -514,6 +525,27 @@ mod tests {
       error(json!({"action": "jump"})),
       "Unknown debugger action: jump"
     );
+  }
+
+  #[test]
+  fn a_breakpoint_in_html_matches_only_the_nearest_script() {
+    fake();
+    call(json!({"action": "exceptions"})).unwrap();
+    for (id, mappings) in [("1", "AAII"), ("2", "AAIY"), ("3", "AAOI")] {
+      let map = json!({"sources": ["/app/index.html"], "mappings": mappings});
+      event(
+        "Debugger.scriptParsed",
+        json!({"scriptId": id, "sourceMapURL": format!("data:,{map}")}),
+      );
+    }
+    for (column, id) in [(1, "1"), (13, "2")] {
+      call(json!({"action": "break", "url": "index.html", "line": 5, "column": column})).unwrap();
+      assert_eq!(
+        sent("Debugger.setBreakpoint").last().unwrap()["location"]["scriptId"],
+        id
+      );
+    }
+    assert_eq!(sent("Debugger.setBreakpoint").len(), 2);
   }
 
   #[test]

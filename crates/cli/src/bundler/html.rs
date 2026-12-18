@@ -6,6 +6,7 @@ use super::{
 };
 use anyhow::{Context, Result};
 use omapp_runtime::dom::Document;
+use oxc_sourcemap::{SourceMap, SourceMapBuilder, Token};
 use std::fmt::Write;
 use std::{
   collections::HashMap,
@@ -21,12 +22,73 @@ pub(super) struct Page {
   groups: Vec<(Realm, usize, Vec<Entry>)>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Position {
+  line: u32,
+  column: u32,
+}
+
+impl Position {
+  fn advance(&mut self, text: &str) {
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+      if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+        if c == '\r' && chars.as_str().starts_with('\n') {
+          chars.next();
+        }
+        self.line += 1;
+        self.column = 0;
+      } else {
+        self.column += c.len_utf16() as u32;
+      }
+    }
+  }
+
+  pub(super) fn offset(map: SourceMap<'_>, origin: Option<Self>) -> SourceMap<'_> {
+    let Some(origin) = origin else { return map };
+    let mut parts = map.into_parts();
+    // The source is the HTML file. Don't embed a different fragment of it for each script.
+    parts.source_contents.clear();
+    for token in &mut parts.tokens {
+      let line = token.get_src_line();
+      *token = Token::new(
+        token.get_dst_line(),
+        token.get_dst_col(),
+        origin.line + line,
+        token.get_src_col() + if line == 0 { origin.column } else { 0 },
+        token.get_source_id(),
+        token.get_name_id(),
+      );
+    }
+    SourceMap::from_parts(parts)
+  }
+}
+
 pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
   let _phase = super::trace::phase(super::trace::CSS);
-  let mut doc = Document::parse(&fs::read_to_string(path)?);
+  let mut positions = HashMap::new();
+  let html = fs::read_to_string(path)?;
+  let mut doc = if shared.production {
+    Document::parse(&html)
+  } else {
+    let mut position = Position::default();
+    let mut last = 0;
+    Document::parse_with_scripts(&html, &mut |id, prefix| {
+      position.advance(&prefix[last..]);
+      last = prefix.len();
+      positions.insert(id, position);
+    })
+  };
   let parent = path.parent().context("Missing HTML directory")?;
   let http = shared.enabled(omapp_runtime::bundle::Feature::HttpImport);
   let mut blocking = Vec::new();
+  let classic_entry = |chunk| {
+    (
+      PathBuf::from(format!("app:///script-{chunk}.js")),
+      None,
+      None,
+    )
+  };
   let mut scripts: [Vec<(usize, Entry)>; 2] = Default::default();
   if !in_packages(path) && doc.nodes.iter().any(|node| node.tag == "iframe") {
     shared.webview.set(true);
@@ -177,22 +239,23 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         src.is_some() && (node.attrs.contains_key("defer") || node.attrs.contains_key("async"));
       let entry = match src {
         Some(src) => match remote(parent, &src, http)? {
-          Some((path, source)) => (path, Some(source)),
-          None => (shared.local(parent, &src)?, None),
+          Some((path, source)) => (path, Some(source), None),
+          None => (shared.local(parent, &src)?, None, None),
         },
-        None => (path.to_owned(), Some(text)),
+        None => (path.to_owned(), Some(text), positions.remove(&index)),
       };
       if !classic {
         scripts[usize::from(preload)].push((index, entry));
         continue;
       }
-      let (file, source) = match entry {
-        (file, Some(source)) => (file, source),
-        (file, None) => {
+      let (file, inline, origin) = entry;
+      let source = match inline {
+        Some(source) => source,
+        None => {
           let source =
             fs::read_to_string(&file).with_context(|| format!("Cannot read {}", file.display()))?;
           shared.files.borrow_mut().insert(file.clone());
-          (file, source)
+          source
         }
       };
       // Classic scripts don't go through the module visit, so their marks come from the text.
@@ -210,8 +273,14 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         shared.webview.set(true);
       }
       let allocator = oxc_allocator::Allocator::default();
-      let parsed =
-        oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::script()).parse();
+      let parser = oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::script());
+      let parsed = if shared.production {
+        parser.parse()
+      } else {
+        parser
+          .with_config(oxc_parser::config::TokensParserConfig)
+          .parse()
+      };
       // In dev, only this script fails when it runs, as in a browser.
       if !parsed.diagnostics.is_empty() {
         let error = report(parsed.diagnostics, &file, &source);
@@ -220,8 +289,32 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
         }
         eprintln!("omapp: warning: {error:#}");
       }
-      let chunk = shared.script(source);
-      let entry = (PathBuf::from(format!("app:///script-{chunk}.js")), None);
+      // Classic scripts run as written. Map the parser's tokens without printing the code again.
+      let map = (!parsed.tokens.is_empty()
+        && !parsed.program.comments.iter().any(|comment| {
+          comment
+            .content_span()
+            .source_text(&source)
+            .strip_prefix(['#', '@'])
+            .is_some_and(|text| text.trim_start().starts_with("sourceMappingURL=data:"))
+        }))
+      .then(|| {
+        let mut builder = SourceMapBuilder::default();
+        let name = file.to_string_lossy();
+        let id = builder.set_source_and_content(&name, &source);
+        let mut position = Position::default();
+        let mut last = 0;
+        for token in &parsed.tokens {
+          let start = token.start() as usize;
+          position.advance(&source[last..start]);
+          last = start;
+          let Position { line, column } = position;
+          builder.add_token(line, column, line, column, Some(id), None);
+        }
+        Position::offset(builder.into_sourcemap(), origin).to_data_url()
+      });
+      let chunk = shared.classic_script(source, map);
+      let entry = classic_entry(chunk);
       if deferred {
         scripts[0].push((index, entry));
       } else {
@@ -317,13 +410,7 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
     doc.nodes.push(node);
     doc.nodes[parent].children.insert(0, index);
     let chunk = shared.script(source);
-    blocking.insert(
-      0,
-      (
-        index,
-        (PathBuf::from(format!("app:///script-{chunk}.js")), None),
-      ),
-    );
+    blocking.insert(0, (index, classic_entry(chunk)));
   }
   scripts[0].splice(0..0, blocking);
   if let Some(preload) = shared.preload_import() {
@@ -339,7 +426,10 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
     node.parent = Some(parent);
     doc.nodes.push(node);
     doc.nodes[parent].children.insert(0, index);
-    scripts[1].insert(0, (index, (PathBuf::from("omapp:preload"), Some(preload))));
+    scripts[1].insert(
+      0,
+      (index, (PathBuf::from("omapp:preload"), Some(preload), None)),
+    );
   }
   let mut groups = Vec::new();
   for (realm, list) in [Realm::Renderer, Realm::Preload].into_iter().zip(scripts) {
@@ -371,11 +461,11 @@ pub(super) fn html(path: &Path, shared: &Rc<Shared>) -> Result<Page> {
     }
     let entries = list
       .into_iter()
-      .map(|(node, (path, inline))| match path.to_str() {
-        Some(name) if name.starts_with("app:///") => {
-          (PathBuf::from(format!("{name}#{}", order[&node])), inline)
+      .map(|(node, mut entry)| {
+        if let Some(name) = entry.0.to_str().filter(|name| name.starts_with("app:///")) {
+          entry.0 = PathBuf::from(format!("{name}#{}", order[&node]));
         }
-        _ => (path, inline),
+        entry
       })
       .collect();
     groups.push((realm, first, entries));

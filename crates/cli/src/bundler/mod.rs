@@ -36,7 +36,7 @@ struct Builder {
   // The IDs in the order that the build reached them. A build with no cache numbers modules in this order.
   order: Vec<usize>,
   // The modules that `visit()` found and `drain()` builds next.
-  queue: VecDeque<(usize, PathBuf, Option<String>)>,
+  queue: VecDeque<(usize, Entry)>,
   graph: Graph,
   requests: Vec<(PathBuf, String, bool, usize)>,
   preload_modules: Option<Vec<usize>>,
@@ -261,7 +261,7 @@ impl Shared {
     // Reserve the index first: the chunk can reach itself again.
     let index = self.script(String::new());
     self.workers.borrow_mut().insert(key.clone(), index);
-    let entries = vec![(key.0, None)];
+    let entries = vec![(key.0, None, None)];
     if realm == Realm::Preload {
       self
         .preload_entries
@@ -307,10 +307,11 @@ impl Shared {
         .minify(&allocator, &mut program)
         .scoping
     });
-    let code = oxc_codegen::Codegen::new()
+    let output = oxc_codegen::Codegen::new()
       .with_options(oxc_codegen::CodegenOptions {
         minify,
         ascii_only: true,
+        source_map_path: (!self.production).then(|| path.to_owned()),
         comments: if minify {
           oxc_codegen::CommentOptions::disabled()
         } else {
@@ -319,11 +320,18 @@ impl Shared {
         ..oxc_codegen::CodegenOptions::default()
       })
       .with_scoping(scoping.flatten())
-      .build(&program)
-      .code;
-    let index = self.script(code);
+      .build(&program);
+    let index = self.classic_script(output.code, output.map.map(|map| map.to_data_url()));
     self.classics.borrow_mut().insert(path.to_owned(), index);
     Ok(index)
+  }
+
+  fn classic_script(&self, mut code: String, map: Option<String>) -> usize {
+    if let Some(map) = map {
+      code.push_str("\n//# sourceMappingURL=");
+      code.push_str(&map);
+    }
+    self.script(code)
   }
 
   // The source of a bundled page, with its scripts bundled.
@@ -1011,7 +1019,7 @@ type Resolved = (PathBuf, Option<PathBuf>, Option<PathBuf>);
 type ResolutionKey = (Realm, PathBuf, String, bool, bool);
 pub(crate) const PRELOAD_ENTRY: &str =
   "(globalThis.__omappPreloadModules??=globalThis.__omappChunk";
-type Entry = (PathBuf, Option<String>);
+type Entry = (PathBuf, Option<String>, Option<html::Position>);
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Graph {
@@ -1127,7 +1135,7 @@ impl Builder {
 
   fn resolve(&mut self, base: &Path, specifier: &str, require: bool) -> Result<usize> {
     let (path, inline) = self.locate(base, specifier, require)?;
-    self.visit(path, inline)
+    self.visit((path, inline, None))
   }
 
   fn runtime_path(&self, path: &Path) -> Result<String> {
@@ -1474,7 +1482,7 @@ pub fn compile_with_options(
     let mut output = BBTreeMap::from([(
       "app.js".into(),
       bundle(
-        vec![(entry.clone(), Some(code))],
+        vec![(entry.clone(), Some(code), None)],
         Realm::Main,
         shared.clone(),
         None,
@@ -1644,7 +1652,7 @@ pub fn compile_with_options(
     Some(root.as_path())
   } else {
     let (app, map) = bundle(
-      vec![(entry.to_owned(), inline)],
+      vec![(entry.to_owned(), inline, None)],
       realm,
       shared.clone(),
       None,

@@ -94,6 +94,8 @@ oma_tool ipc '{"window":1}'                   # IPC messages to and from window 
 
 ## Debug with breakpoints
 
+`oma dev` includes source maps automatically. For an inline `<script>`, use the HTML file and the line and column in that file.
+
 1. Set a breakpoint with `oma_tool debugger '{"action":"break","url":"src/app.ts","line":12,"window":1}'`. Omit `window` for main code.
 2. Trigger the code with `oma_tool input '{"action":"click","selector":"#save","window":1}'`. A call that hits a breakpoint can report the pause as a tool error.
 3. Read the stack and variables with `oma_tool debugger '{"action":"state"}'`. Use `oma_tool evaluate '{"frame":0,"expression":"items.length"}'` to inspect the top frame. Frame indices start at 0. An invalid frame returns an error.

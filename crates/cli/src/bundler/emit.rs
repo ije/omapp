@@ -36,7 +36,7 @@ pub(super) fn bundle(
     realm,
     entries.first().map_or_else(
       || PathBuf::from("omapp:preload-graph"),
-      |(path, _)| path.clone(),
+      |(path, ..)| path.clone(),
     ),
   );
   let graph = shared.take_graph(&key);
@@ -64,9 +64,9 @@ pub(super) fn bundle(
   let mut visit = |entries: Vec<Entry>| {
     let ids = entries
       .into_iter()
-      .map(|(path, inline)| {
+      .map(|(path, inline, origin)| {
         let Some(name) = path.to_str().and_then(|path| path.strip_prefix("app:///")) else {
-          let id = builder.visit(path, inline)?;
+          let id = builder.visit((path, inline, origin))?;
           builder.drain()?;
           return Ok(id);
         };
