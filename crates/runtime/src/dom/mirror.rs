@@ -9,8 +9,11 @@ pub struct LayoutMirror {
   capacity: usize,
   // The layout sizes of transformed boxes, whose slots hold their bounds.
   sizes: rustc_hash::FxHashMap<usize, [f32; 2]>,
-  // Counts the changes of the rectangles and of the transformed marks, for the caches of hit tests.
+  // Counts the changes of the rectangles and of the transformed marks, for the caches of hit tests. `log` holds the
+  // node of each change since `base`, so its length is `generation - base`.
   generation: u64,
+  log: Vec<u32>,
+  base: u64,
 }
 
 // The float buffer that pages share, addressed by word.
@@ -56,7 +59,7 @@ impl LayoutMirror {
       "mirror".into(),
       serde_json::json!([self.capacity, self.capacity, words * 4]),
     );
-    sizes!(out, "mirror sizes": self.sizes);
+    sizes!(out, "mirror sizes": self.sizes, "mirror log": self.log);
   }
 
   fn slot(&self, id: usize) -> *mut f32 {
@@ -175,6 +178,19 @@ impl LayoutMirror {
     self.memory = Some(Arc::new(memory));
     self.capacity = capacity;
     self.generation += 1;
+    self.base = self.generation;
+    self.log.clear();
+  }
+
+  // A full log drops its older half, so only readers far behind build their caches again.
+  fn note(&mut self, id: usize) {
+    if self.log.len() >= self.capacity / 4 {
+      let half = self.log.len().div_ceil(2);
+      self.log.drain(..half);
+      self.base += half as u64;
+    }
+    self.log.push(id as u32);
+    self.generation += 1;
   }
 
   #[cfg(test)]
@@ -202,12 +218,17 @@ impl LayoutMirror {
     self.generation
   }
 
+  // The nodes of the changes since `generation`, with duplicates, or None when the log no longer holds them all.
+  pub(crate) fn changed_since(&self, generation: u64) -> Option<&[u32]> {
+    self.log.get(generation.checked_sub(self.base)? as usize..)
+  }
+
   pub(crate) fn shift(&mut self, id: usize, [x, y]: [f32; 2]) {
     if (x != 0. || y != 0.) && id < self.capacity && unsafe { *self.flags(id) } & MIRROR_BOUNDS != 0
     {
       let rect = unsafe { &mut *self.slot(id).cast::<[f32; 4]>() };
       (rect[0], rect[1]) = (rect[0] + x, rect[1] + y);
-      self.generation += 1;
+      self.note(id);
     }
   }
 
@@ -219,10 +240,10 @@ impl LayoutMirror {
       if *flags & MIRROR_BOUNDS == 0 || *slot != rect {
         let changes = self.changes();
         *changes = (*changes + 1.) % 16_777_216.;
-        self.generation += 1;
+        *slot = rect;
+        *flags |= MIRROR_BOUNDS;
+        self.note(id);
       }
-      *slot = rect;
-      *flags |= MIRROR_BOUNDS;
     }
   }
 
@@ -232,8 +253,10 @@ impl LayoutMirror {
       unsafe {
         let flags = self.flags(id);
         let next = *flags & !MIRROR_TRANSFORMED | if on { MIRROR_TRANSFORMED } else { 0 };
-        self.generation += u64::from(*flags != next);
-        *flags = next;
+        if *flags != next {
+          *flags = next;
+          self.note(id);
+        }
       }
     }
     if !on && !self.sizes.is_empty() {
@@ -270,7 +293,7 @@ impl LayoutMirror {
   }
 
   pub(crate) fn remove(&mut self, id: &usize) {
-    self.generation += 1;
+    self.note(*id);
     if !self.sizes.is_empty() {
       self.sizes.remove(id);
     }
@@ -408,6 +431,33 @@ mod tests {
     mirror.shift(1, [0., 5.]);
     assert_eq!(mirror.get(&1), Some(&[1., 7., 3., 4.]));
     assert_ne!(mirror.generation(), start);
+  }
+
+  #[test]
+  fn log_holds_the_changes_since_a_generation() {
+    let mut mirror = LayoutMirror::default();
+    mirror.insert(1, [1., 2., 3., 4.]);
+    let start = mirror.generation();
+    mirror.insert(1, [1., 2., 3., 4.]);
+    mirror.shift(2, [1., 1.]);
+    mirror.insert(2, [0., 0., 5., 5.]);
+    mirror.shift(1, [0., 1.]);
+    mirror.transformed(3, true);
+    mirror.transformed(3, true);
+    mirror.remove(&4);
+    assert_eq!(mirror.changed_since(start), Some(&[2, 1, 3, 4][..]));
+    let now = mirror.generation();
+    assert_eq!(mirror.changed_since(now), Some(&[][..]));
+    for _ in 0..mirror.capacity() / 4 {
+      mirror.shift(1, [0., 1.]);
+    }
+    assert_eq!(mirror.changed_since(now), None);
+    let now = mirror.generation() - 10;
+    assert_eq!(mirror.changed_since(now).map(<[u32]>::len), Some(10));
+    let now = mirror.generation();
+    mirror.reserve(5000);
+    assert_eq!(mirror.changed_since(now), None);
+    assert_eq!(mirror.changed_since(mirror.generation()), Some(&[][..]));
   }
 
   // Debug builds catch a caller that did not reserve, and release builds skip the write.

@@ -8,7 +8,7 @@ use crate::{Cursor, Rect, WindowOptions, platform::Callbacks, platform::lock, po
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::*};
-use std::sync::{Arc, Condvar, Mutex, Once, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::{cell::RefCell, ffi::c_void, thread, time::Duration, time::Instant};
 pub(super) use threads::run_after;
 use windows::Win32::Foundation::*;
@@ -16,7 +16,7 @@ use windows::Win32::Graphics::{Dwm::*, Gdi::*};
 use windows::Win32::System::{DataExchange::*, Memory::*, Ole::*, Threading::*};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::{HiDpi::*, WindowsAndMessaging::*};
-use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::w};
+use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::PCWSTR, core::w};
 
 pub(crate) use d3d::Atlas;
 pub(crate) use d3d::prewarm;
@@ -589,77 +589,177 @@ fn points(rect: RECT, scale: f32) -> Rect {
   Rect::new(corner, extent) / scale
 }
 
+// A monitor, and whether its thread looks at its windows again without a wake.
+type Pacer = (isize, bool);
+
 struct Pacing {
-  wanting: Mutex<Vec<Arc<window::Frames>>>,
+  // The windows that want frames, and the monitors that have a pacing thread.
+  state: Mutex<(Vec<Arc<window::Frames>>, Vec<Pacer>)>,
   wanted: Condvar,
 }
 
 static PACING: Pacing = Pacing {
-  wanting: Mutex::new(vec![]),
+  state: Mutex::new((vec![], vec![])),
   wanted: Condvar::new(),
 };
-static PACER: Once = Once::new();
+
+fn monitor_of(frames: &window::Frames) -> isize {
+  // SAFETY: a plain window query, which gives the nearest monitor also for a closed window.
+  unsafe { MonitorFromWindow(HWND(frames.hwnd as _), MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
 
 fn want_frames(frames: &Arc<window::Frames>, on: bool) {
-  let mut windows = lock(&PACING.wanting);
+  let mut state = lock(&PACING.state);
+  let (windows, pacers) = &mut *state;
   if on {
     if windows.iter().any(|other| Arc::ptr_eq(other, frames)) {
       return;
     }
     windows.push(frames.clone());
-    PACER.call_once(|| drop(thread::spawn(pace)));
-    PACING.wanted.notify_one();
+    let monitor = monitor_of(frames);
+    if pacers.iter().all(|(other, _)| *other != monitor) {
+      pacers.push((monitor, false));
+      drop(thread::spawn(move || pace(monitor)));
+    }
+    PACING.wanted.notify_all();
   } else {
     windows.retain(|other| !Arc::ptr_eq(other, frames));
   }
 }
 
-fn pace() {
-  let mut timing = DWM_TIMING_INFO::default();
-  timing.cbSize = size_of_val(&timing) as u32;
-  // SAFETY: a plain DWM query into a sized struct.
-  let rate = unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut timing) }
-    .map(|()| timing.rateRefresh)
-    .ok()
-    .filter(|rate| rate.uiNumerator > 0);
-  let refresh = rate.map_or(crate::platform::DEFAULT_REFRESH, |rate| {
-    Duration::from_secs_f64(f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator))
-  });
+// For the pacing thread of monitor `me`, with the windows on `monitors`: the windows that it ticks, the monitors
+// that need a thread, and whether a waiting thread has windows now.
+fn share(me: isize, monitors: &[isize], pacers: &[Pacer]) -> (Vec<usize>, Vec<isize>, bool) {
+  let mine = (0..monitors.len())
+    .filter(|&at| monitors[at] == me)
+    .collect();
+  let mut spawn = Vec::new();
+  let mut wake = false;
+  for &monitor in monitors.iter().filter(|&&monitor| monitor != me) {
+    match pacers.iter().find(|(other, _)| *other == monitor) {
+      Some(&(_, busy)) => wake |= !busy,
+      None if !spawn.contains(&monitor) => spawn.push(monitor),
+      None => {}
+    }
+  }
+  (mine, spawn, wake)
+}
+
+// Ticks the windows on one monitor at its vertical blanks, so each window follows the rate of its monitor.
+fn pace(monitor: isize) {
+  use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput};
+  let handle = HMONITOR(monitor as _);
+  let mut output: Option<(IDXGIFactory1, Option<IDXGIOutput>, Duration)> = None;
   let mut due = Vec::new();
   loop {
     {
-      let all = lock(&PACING.wanting);
-      let mut windows = PACING
-        .wanted
-        .wait_while(all, |list| list.is_empty())
-        .unwrap_or_else(PoisonError::into_inner);
-      // Hidden and minimized windows drop out, and ask again once shown.
-      windows.retain(|frames| {
-        let hwnd = HWND(frames.hwnd as _);
-        // SAFETY: plain window queries, which fail harmlessly for closed windows.
-        let (shown, minimized) = unsafe { (IsWindowVisible(hwnd), IsIconic(hwnd)) };
-        shown.as_bool() && !minimized.as_bool()
-      });
-      // Cloaked windows (another virtual desktop, a suspended app) keep their place but get no frames, since
-      // nothing tells when they uncloak. With only those, the thread checks a few times a second, not each refresh.
-      due.extend(
-        windows
-          .iter()
-          .filter(|frames| !cloaked(HWND(frames.hwnd as _)))
-          .cloned(),
-      );
-      if due.is_empty() {
-        let _ = PACING
-          .wanted
-          .wait_timeout(windows, Duration::from_millis(250));
-        continue;
+      let mut state = lock(&PACING.state);
+      loop {
+        let (windows, pacers) = &mut *state;
+        // Hidden and minimized windows drop out, and ask again once shown.
+        windows.retain(|frames| {
+          let hwnd = HWND(frames.hwnd as _);
+          // SAFETY: plain window queries, which fail harmlessly for closed windows.
+          let (shown, minimized) = unsafe { (IsWindowVisible(hwnd), IsIconic(hwnd)) };
+          shown.as_bool() && !minimized.as_bool()
+        });
+        // A window that moved to another monitor goes to the thread of that monitor.
+        let monitors: Vec<_> = windows.iter().map(|frames| monitor_of(frames)).collect();
+        let (mine, spawn, wake) = share(monitor, &monitors, pacers);
+        for other in spawn {
+          pacers.push((other, false));
+          drop(thread::spawn(move || pace(other)));
+        }
+        if wake {
+          PACING.wanted.notify_all();
+        }
+        // Cloaked windows (another virtual desktop, a suspended app) keep their place but get no frames, since
+        // nothing tells when they uncloak. With only those, the thread checks a few times a second.
+        let shown = mine.iter().map(|&at| &windows[at]);
+        due.extend(
+          shown
+            .filter(|frames| !cloaked(HWND(frames.hwnd as _)))
+            .cloned(),
+        );
+        let at = pacers.iter().position(|(other, _)| *other == monitor);
+        let Some(at) = at else {
+          return;
+        };
+        pacers[at].1 = !mine.is_empty();
+        if !due.is_empty() {
+          break;
+        }
+        // The thread of a monitor that went ends with its last window.
+        if mine.is_empty() && monitor_info(handle).is_none() {
+          pacers.swap_remove(at);
+          return;
+        }
+        state = match mine.is_empty() {
+          true => PACING
+            .wanted
+            .wait(state)
+            .unwrap_or_else(PoisonError::into_inner),
+          false => {
+            let waited = PACING
+              .wanted
+              .wait_timeout(state, Duration::from_millis(250));
+            waited.unwrap_or_else(PoisonError::into_inner).0
+          }
+        };
       }
     }
+    // Outputs change with the displays, and a factory that is not current finds them again.
+    // SAFETY: plain DXGI queries into locals.
+    if output
+      .as_ref()
+      .is_none_or(|(factory, ..)| !unsafe { factory.IsCurrent() }.as_bool())
+    {
+      output = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }
+        .ok()
+        .map(|factory| {
+          let found = (0..)
+            .map_while(|at| unsafe { factory.EnumAdapters1(at) }.ok())
+            .flat_map(|adapter| (0..).map_while(move |at| unsafe { adapter.EnumOutputs(at) }.ok()))
+            .find_map(|output| {
+              let about = unsafe { output.GetDesc() }.ok()?;
+              (about.Monitor == handle).then_some((output, about.DeviceName))
+            });
+          let mut mode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+          };
+          let hertz = found.as_ref().map_or(0, |(_, name)| {
+            // SAFETY: the name ends with a NUL, and the mode has its size set.
+            let read = unsafe {
+              EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+            };
+            if read.as_bool() {
+              mode.dmDisplayFrequency
+            } else {
+              0
+            }
+          });
+          // 0 and 1 stand for the default rate of the hardware.
+          let refresh = match hertz {
+            0 | 1 => crate::platform::DEFAULT_REFRESH,
+            hertz => Duration::from_secs_f64(1. / f64::from(hertz)),
+          };
+          (factory, found.map(|(output, _)| output), refresh)
+        });
+    }
     let asked = Instant::now();
-    // Without composition DwmFlush returns at once, so a sleep keeps the rate.
-    // SAFETY: waits for the next composition.
-    if unsafe { DwmFlush() }.is_err() || asked.elapsed() < Duration::from_millis(1) {
-      thread::sleep(refresh);
+    // Without a display (asleep, remote) the wait returns at once, so a sleep keeps the rate.
+    // SAFETY: waits for the next vertical blank of this monitor.
+    let waited = output
+      .as_ref()
+      .and_then(|(_, output, _)| output.as_ref())
+      .is_some_and(|output| unsafe { output.WaitForVBlank() }.is_ok());
+    if !waited || asked.elapsed() < Duration::from_millis(1) {
+      thread::sleep(
+        output
+          .as_ref()
+          .map_or(crate::platform::DEFAULT_REFRESH, |found| found.2),
+      );
     }
     for frames in due.drain(..) {
       frames.tick(false);
@@ -679,5 +779,18 @@ mod tests {
     assert_eq!(file[10..14], 54u32.to_le_bytes());
     dib[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(super::dib_file(&dib).is_none());
+  }
+
+  #[test]
+  fn each_monitor_thread_ticks_its_windows_and_hands_on_the_others() {
+    // Windows on monitors 1, 2, 1 and 3. Monitor 2 has an idle thread, monitor 3 has none.
+    let monitors = [1, 2, 1, 3, 3];
+    let (mine, spawn, wake) = super::share(1, &monitors, &[(1, true), (2, false)]);
+    assert_eq!(mine, [0, 2]);
+    assert_eq!(spawn, [3]);
+    assert!(wake);
+    // A busy thread needs no wake, and a window that moved off this monitor leaves it.
+    let (mine, spawn, wake) = super::share(2, &[1, 1], &[(1, true), (2, true)]);
+    assert!(mine.is_empty() && spawn.is_empty() && !wake);
   }
 }

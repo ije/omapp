@@ -91,24 +91,27 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       if (this.#destroyed) return Promise.reject(new Error('Browser is destroyed'));
       this.#loading = true;
       // As in Electron, a new load rejects the unfinished one with ERR_ABORTED. The events of that one can still
-      // come before the new load starts, so they don't settle it.
+      // come later, so they don't settle the new load: a backend that numbers its loads gives the events of this
+      // one. Without numbers, the events before the next start are of the old load.
       const replaced = this.#abort;
       replaced?.();
       return new Promise((resolve, reject) => {
-        let started = !replaced;
+        let started = !replaced, load;
+        const mine = () => this.#numbered ? this.#load === load : started;
         const start = () => { started = true; };
-        const success = () => { if (started) { clean(); resolve(); } };
-        const failure = (_event, _code, description) => { if (started) { clean(); reject(new Error(description)); } };
+        const success = () => { if (mine()) { clean(); resolve(); } };
+        const failure = (_event, _code, description) => { if (mine()) { clean(); reject(new Error(description)); } };
         const gone = () => { clean(); reject(new Error('WebContents was destroyed')); };
         const abort = () => { clean(); reject(Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), { code: 'ERR_ABORTED', errno: -3, url: String(url) })); };
         const clean = () => { this.off('did-start-loading', start); this.off('did-finish-load', success); this.off('did-fail-load', failure); this.off('destroyed', gone); if (this.#abort === abort) this.#abort = null; };
         this.#abort = abort;
         this.on('did-start-loading', start); this.on('did-finish-load', success); this.on('did-fail-load', failure); this.once('destroyed', gone);
-        try { call('browser.command', this.id, 'loadURL', String(url)); }
+        try { call('browser.command', this.id, 'loadURL', String(url)); load = ++this.#loads; }
         catch (error) { this.#loading = false; clean(); reject(error); }
       });
     }
-    #abort = null;
+    // The loads sent to the backend, the load number of the event in delivery, and whether the backend gives numbers.
+    #abort = null; #loads = 0; #load; #numbered = false;
     loadFile(file, options = {}) {
       if (/^app:/.test(file)) return Promise.reject(new Error('Bundled pages load in BrowserWindow. Use loadURL() with a file URL in WebContentsView'));
       const url = __omapp.url.pathToFileURL(__omapp.path.resolve(__omapp.app.getAppPath(), file));
@@ -185,6 +188,8 @@ globalThis.__omappBrowser = (call, EventEmitter, isReady = () => true, created =
       if (event.title !== undefined) this.#title = event.title;
       if (event.canGoBack !== undefined) this.#back = event.canGoBack;
       if (event.canGoForward !== undefined) this.#forward = event.canGoForward;
+      this.#load = event.load;
+      if (event.load !== undefined) this.#numbered = true;
       if (event.type === 'did-start-loading') this.#loading = true;
       if (event.type === 'did-finish-load' || event.type === 'did-fail-load') this.#loading = false;
       if (event.type === 'closed') { this.close(); return; }

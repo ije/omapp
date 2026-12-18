@@ -78,7 +78,7 @@ impl PageState {
       "cull kinds": cull.kinds,
       "cull spills": cull.spills,
       "cull spaced": cull.spaced,
-      "images": self.media.images,
+      "images": *self.media.images,
       "canvases": self.media.canvases,
       "svg boxes": self.rasters.svg_boxes,
       "svgs": self.rasters.svgs,

@@ -4,8 +4,18 @@ use std::rc::Rc;
 
 // A move of the mirror for a scroll: by how much, and the nodes of the walk it moved.
 type ScrollShift = ([f32; 2], Rc<Vec<(u32, u32)>>, std::ops::Range<usize>);
-// The key of the mirror, the tree and the flat children, and the bounds of each subtree as `[left, top, right, bottom]`.
-type Ink = ((u64, u64, usize), Vec<[f32; 4]>);
+// The bounds of each subtree as `[left, top, right, bottom]`, for hit tests.
+#[derive(Default)]
+pub(crate) struct Ink {
+  // The generation of the mirror, the tree and the hidden nodes, and the flat children that the bounds are for.
+  pub(crate) key: (u64, u64, u64),
+  pub(crate) children: Option<Rc<rustc_hash::FxHashMap<usize, Vec<usize>>>>,
+  pub(crate) rects: Vec<[f32; 4]>,
+  // The parent and the breadth-first place of each node, u32::MAX for none.
+  pub(crate) up: Vec<(u32, u32)>,
+  // A node in two lists of children has two parents, so a change can't go up from it.
+  pub(crate) shared: bool,
+}
 
 // Where a canvas drew a drawable element, which takes the pointer there.
 pub(crate) struct Drawn {
@@ -58,7 +68,7 @@ pub struct Geometry {
   // The room of the scroll bars of the page at the bottom and at the right.
   pub(crate) page_bars: [f32; 2],
   pub(crate) snaps: rustc_hash::FxHashMap<usize, crate::render::frame::snap::Key>,
-  // The bounds of the boxes in each subtree, which hit tests keep while the mirror, the tree and the flat children stay.
+  // The bounds of the boxes in each subtree, which hit tests keep while the tree and the flat children stay.
   pub(crate) ink: std::cell::RefCell<Ink>,
 }
 

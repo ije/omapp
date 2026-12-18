@@ -254,6 +254,8 @@ pub struct Nodes {
   // with `latest` before its change, so the entries after a revision are found without a scan of all entries.
   log: Vec<(u32, u64)>,
   logged: u64,
+  // The stamp of the last change of a hidden node.
+  hidden: u64,
 }
 
 impl Nodes {
@@ -297,6 +299,7 @@ impl Nodes {
 
   // Puts a hidden node in the arena. It is in no tree walk and no change log, so walks stay valid.
   pub(crate) fn put_hidden(&mut self, id: usize, node: Node) {
+    self.hidden = stamp();
     if id == self.list.len() {
       self.list.push(node);
       self.revisions.push(stamp());
@@ -335,6 +338,10 @@ impl Nodes {
 
   pub(crate) fn tree(&self) -> u64 {
     self.tree
+  }
+
+  pub(crate) fn hidden(&self) -> u64 {
+    self.hidden
   }
 
   // The revision stays, so the frame must put the old children back before it ends.
@@ -416,6 +423,7 @@ impl From<Vec<Node>> for Nodes {
       tree: latest,
       log: Vec::new(),
       logged: latest,
+      hidden: 0,
     }
   }
 }

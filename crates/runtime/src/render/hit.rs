@@ -6,8 +6,63 @@ use crate::dom::{LEAVING, TOP_LAYER};
 use crate::style;
 
 thread_local! {
-  // The breadth-first order of the ink rebuild, kept for its memory.
+  // The breadth-first order of the bounds of the subtrees, kept for its memory.
   static ORDER: std::cell::Cell<Vec<(usize, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+const NONE: [f32; 4] = [
+  f32::INFINITY,
+  f32::INFINITY,
+  f32::NEG_INFINITY,
+  f32::NEG_INFINITY,
+];
+
+// Builds the bounds of the boxes in each subtree of the flat tree, with the parent and the place of each node.
+fn build(
+  doc: &Document,
+  computed: &style::ComputedStyles,
+  mirror: &crate::dom::LayoutMirror,
+  ink: &mut crate::dom::geometry::Ink,
+) {
+  ink.rects.clear();
+  ink.rects.resize(doc.nodes.len(), NONE);
+  ink.up.clear();
+  ink.up.resize(doc.nodes.len(), (u32::MAX, u32::MAX));
+  ink.shared = false;
+  let mut order = ORDER.take();
+  order.push((0, usize::MAX));
+  let mut at = 0;
+  while let Some(&(id, parent)) = order.get(at) {
+    ink.shared |= ink.up[id].1 != u32::MAX;
+    ink.up[id] = (parent as u32, at as u32);
+    order.extend((computed.flat_children(doc, id).iter()).map(|&child| (child, id)));
+    order.extend((0..2).filter_map(|index| Some((doc.pseudo(id, index)?, id))));
+    at += 1;
+  }
+  let rects = &mut ink.rects;
+  for (id, parent) in order.drain(..).rev() {
+    let [left, top, right, bottom] = &mut rects[id];
+    if mirror.is_transformed(id) {
+      [*left, *top, *right, *bottom] = [
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+      ];
+    } else if let Some(&[x, y, width, height]) = mirror.get(&id)
+      && width > 0.
+      && height > 0.
+    {
+      (*left, *top) = (left.min(x), top.min(y));
+      (*right, *bottom) = (right.max(x + width), bottom.max(y + height));
+    }
+    let own = rects[id];
+    if let Some([left, top, right, bottom]) = rects.get_mut(parent) {
+      (*left, *top) = (left.min(own[0]), top.min(own[1]));
+      (*right, *bottom) = (right.max(own[2]), bottom.max(own[3]));
+    }
+  }
+  ORDER.set(order);
 }
 
 // Whether a convex shape holds a point.
@@ -142,56 +197,81 @@ pub(crate) fn hit_test(
   // A box hits only in its rectangle of the mirror unless it is transformed, so a subtree whose rectangles don't hold
   // the point has no hit. A caret takes text far from the point, so it visits all.
   let mirror = &state.geometry.mirror;
-  let key = (
-    mirror.generation(),
-    doc.nodes.tree(),
-    std::rc::Rc::as_ptr(&computed.children) as usize,
-  );
   let mut ink = state.geometry.ink.borrow_mut();
-  if mode != Hit::Caret && ink.0 != key {
-    ink.0 = key;
-    let none = [
-      f32::INFINITY,
-      f32::INFINITY,
-      f32::NEG_INFINITY,
-      f32::NEG_INFINITY,
-    ];
-    ink.1.clear();
-    ink.1.resize(doc.nodes.len(), none);
-    let mut order = ORDER.take();
-    order.push((0, usize::MAX));
-    let mut at = 0;
-    while let Some(&(id, _)) = order.get(at) {
-      order.extend((computed.flat_children(doc, id).iter()).map(|&child| (child, id)));
-      order.extend((0..2).filter_map(|index| Some((doc.pseudo(id, index)?, id))));
-      at += 1;
-    }
-    let rects = &mut ink.1;
-    for (id, parent) in order.drain(..).rev() {
-      let [left, top, right, bottom] = &mut rects[id];
-      if mirror.is_transformed(id) {
-        [*left, *top, *right, *bottom] = [
-          f32::NEG_INFINITY,
-          f32::NEG_INFINITY,
-          f32::INFINITY,
-          f32::INFINITY,
-        ];
-      } else if let Some(&[x, y, width, height]) = mirror.get(&id)
-        && width > 0.
-        && height > 0.
-      {
-        (*left, *top) = (left.min(x), top.min(y));
-        (*right, *bottom) = (right.max(x + width), bottom.max(y + height));
+  let generation = mirror.generation();
+  let key = (generation, doc.nodes.tree(), doc.nodes.hidden());
+  if mode != Hit::Caret && ink.key != key {
+    let same = (ink.key.1, ink.key.2) == (key.1, key.2)
+      && !ink.shared
+      && (ink.children.as_ref())
+        .is_some_and(|children| std::rc::Rc::ptr_eq(children, &computed.children));
+    match mirror.changed_since(ink.key.0).filter(|_| same) {
+      // Only the changed nodes and the nodes above them take their bounds again, children first.
+      Some(changed) => {
+        const TAKEN: u32 = 1 << 31;
+        let crate::dom::geometry::Ink { rects, up, .. } = &mut *ink;
+        let mut order = ORDER.take();
+        for &id in changed {
+          // A node out of the tree has the place u32::MAX, which counts as taken.
+          let mut id = id as usize;
+          while let Some(&(parent, place)) = up.get(id)
+            && place & TAKEN == 0
+          {
+            up[id].1 |= TAKEN;
+            order.push((place as usize, id));
+            id = parent as usize;
+          }
+        }
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        for &(_, id) in &order {
+          up[id].1 &= !TAKEN;
+          rects[id] = match mirror.is_transformed(id) {
+            true => [
+              f32::NEG_INFINITY,
+              f32::NEG_INFINITY,
+              f32::INFINITY,
+              f32::INFINITY,
+            ],
+            false => (computed.flat_children(doc, id).iter().copied())
+              .chain((0..2).filter_map(|index| doc.pseudo(id, index)))
+              .map(|child| rects[child])
+              .chain(
+                mirror
+                  .get(&id)
+                  .filter(|rect| rect[2] > 0. && rect[3] > 0.)
+                  .map(|&[x, y, width, height]| [x, y, x + width, y + height]),
+              )
+              .fold(NONE, |[left, top, right, bottom], own| {
+                [
+                  left.min(own[0]),
+                  top.min(own[1]),
+                  right.max(own[2]),
+                  bottom.max(own[3]),
+                ]
+              }),
+          };
+        }
+        order.clear();
+        ORDER.set(order);
+        #[cfg(debug_assertions)]
+        {
+          let mut fresh = crate::dom::geometry::Ink::default();
+          build(doc, computed, mirror, &mut fresh);
+          assert!(
+            fresh.rects == ink.rects && fresh.up == ink.up,
+            "kept hit bounds differ"
+          );
+        }
       }
-      let own = rects[id];
-      if let Some([left, top, right, bottom]) = rects.get_mut(parent) {
-        (*left, *top) = (left.min(own[0]), top.min(own[1]));
-        (*right, *bottom) = (right.max(own[2]), bottom.max(own[3]));
+      None => {
+        renderer::count!(InkBuilds);
+        build(doc, computed, mirror, &mut ink);
+        ink.children = Some(computed.children.clone());
       }
     }
-    ORDER.set(order);
+    ink.key = key;
   }
-  let ink = (mode != Hit::Caret).then_some(&ink.1);
+  let ink = (mode != Hit::Caret).then_some(&ink.rects);
   while let Some(Pending {
     id,
     mut clip,
@@ -881,6 +961,304 @@ mod tests {
     );
   }
 
+  // Nested scrollers with sticky and fixed boxes, a transformed box, a dialog in the top layer and a list.
+  const SCROLLS: &str = "<style>#s1,#s2{overflow:auto}#st{position:sticky}#fx{position:fixed}\
+    #d::backdrop{display:none}.b::before{content:'x';display:block}</style><body><div id=s1><div id=c1><p id=a1></p><p id=a2></p>\
+    <div id=s2><div id=c2><i id=b1></i><i id=b2></i></div></div><span id=st></span><em id=fx></em></div></div>\
+    <div id=t style='transform:translateX(0)'><b id=tb></b></div><dialog id=d popover open><a id=da></a></dialog>\
+    <section id=list><u id=u1></u><u id=u2></u></section></body>";
+  const RECTS: &[(&str, [f32; 4])] = &[
+    ("s1", [0., 0., 400., 300.]),
+    ("c1", [0., 0., 400., 1000.]),
+    ("a1", [0., 0., 400., 50.]),
+    ("a2", [0., 100., 400., 50.]),
+    ("s2", [0., 200., 200., 100.]),
+    ("c2", [0., 200., 200., 500.]),
+    ("b1", [0., 200., 200., 50.]),
+    ("b2", [0., 350., 200., 50.]),
+    ("st", [300., 0., 100., 20.]),
+    ("fx", [600., 500., 100., 50.]),
+    ("t", [500., 0., 100., 100.]),
+    ("tb", [700., 150., 50., 50.]),
+    ("d", [450., 300., 100., 100.]),
+    ("da", [450., 300., 50., 50.]),
+    ("list", [0., 320., 400., 200.]),
+    ("u1", [0., 320., 400., 50.]),
+    ("u2", [0., 380., 400., 50.]),
+  ];
+
+  fn named(doc: &Document, name: &str) -> usize {
+    (doc.nodes.iter())
+      .position(|node| node.attrs.get("id").is_some_and(|id| id == name))
+      .unwrap()
+  }
+
+  fn scrolls_page() -> (Document, PageState) {
+    let (mut doc, mut state) = page(SCROLLS, RECTS);
+    let [t, d] = ["t", "d"].map(|name| named(&doc, name));
+    state.geometry.mirror.transformed(t, true);
+    doc.nodes[d].state |= crate::dom::POPOVER;
+    state.interaction.top_layer.push(d);
+    (doc, state)
+  }
+
+  // Moves the boxes in a scroller as a scroll does: fixed boxes and the top layer stay, sticky boxes get a place.
+  fn scroll(doc: &Document, state: &mut PageState, name: &str, by: [f32; 2]) {
+    let walk = &state.styles.walk;
+    let id = if name == "html" { 1 } else { named(doc, name) };
+    let start = walk.place(id).unwrap() as usize;
+    let (nodes, range) = (walk.snapshot(), start + 1..start + walk.span(id));
+    state.geometry.shift(&nodes[range.clone()], by);
+    for name in ["fx", "d", "da"] {
+      let id = named(doc, name);
+      if nodes[range.clone()]
+        .iter()
+        .any(|&(node, _)| node as usize == id)
+      {
+        state.geometry.mirror.shift(id, [-by[0], -by[1]]);
+      }
+    }
+    let st = named(doc, "st");
+    if let Some(&[x, y, width, height]) = state.geometry.mirror.get(&st) {
+      state
+        .geometry
+        .mirror
+        .insert(st, [x, y.max(0.), width, height]);
+    }
+  }
+
+  fn builds() -> u64 {
+    let at = (renderer::perf::names().split(' '))
+      .position(|name| name == "InkBuilds")
+      .unwrap();
+    renderer::perf::take()[at]
+  }
+
+  #[test]
+  fn hits_stay_right_after_scrolls_and_changes() {
+    let (mut doc, mut state) = scrolls_page();
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 110.]).as_deref(),
+      Some("a2")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 260.]).as_deref(),
+      Some("c2")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 160.]).as_deref(),
+      Some("tb")
+    );
+    builds();
+    // A scroller inside a scroller.
+    scroll(&doc, &mut state, "s2", [0., -100.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 260.]).as_deref(),
+      Some("b2")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 210.]).as_deref(),
+      Some("c2")
+    );
+    // The scroller around it, with sticky and fixed boxes.
+    scroll(&doc, &mut state, "s1", [0., -150.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 110.]).as_deref(),
+      Some("b2")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [310., 5.]).as_deref(),
+      Some("st")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [610., 510.]).as_deref(),
+      Some("fx")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 10.]).as_deref(),
+      Some("c1")
+    );
+    // The root, with the transformed box and the top layer.
+    scroll(&doc, &mut state, "html", [0., -120.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 40.]).as_deref(),
+      Some("tb")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 160.]).as_deref(),
+      Some("body")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [460., 310.]).as_deref(),
+      Some("da")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [610., 510.]).as_deref(),
+      Some("fx")
+    );
+    assert_eq!(
+      first(&mut doc, &mut state, [10., 210.]).as_deref(),
+      Some("u1")
+    );
+    assert_eq!(builds(), 0, "a scroll builds no bounds");
+    // A layout after the scroll.
+    let u2 = named(&doc, "u2");
+    state.geometry.mirror.insert(u2, [600., 250., 50., 50.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [610., 260.]).as_deref(),
+      Some("u2")
+    );
+    let t = named(&doc, "t");
+    state.geometry.mirror.transformed(t, false);
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 40.]).as_deref(),
+      Some("tb")
+    );
+    assert_eq!(builds(), 0, "a layout builds no bounds");
+    // A new node and a removed node.
+    let list = named(&doc, "list");
+    doc.nodes.push(crate::dom::Node {
+      tag: "u".into(),
+      parent: Some(list),
+      ..Default::default()
+    });
+    let added = doc.nodes.len() - 1;
+    doc.nodes[list].children.push(added);
+    state.geometry.mirror.insert(added, [700., 500., 50., 50.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 510.]).as_deref(),
+      Some("u")
+    );
+    doc.nodes[list].children.retain(|&id| id != u2);
+    doc.nodes[u2].parent = None;
+    state.geometry.forget(u2);
+    assert_eq!(
+      first(&mut doc, &mut state, [610., 260.]).as_deref(),
+      Some("body")
+    );
+    scroll(&doc, &mut state, "html", [0., -10.]);
+    assert_eq!(
+      first(&mut doc, &mut state, [710., 495.]).as_deref(),
+      Some("u")
+    );
+    assert_eq!(builds(), 2);
+  }
+
+  // The kept bounds, after scrolls, layouts, transforms, pseudo-elements and new and removed nodes, hit as bounds
+  // built from nothing.
+  #[test]
+  fn kept_bounds_hit_like_new_bounds() {
+    let (mut doc, mut state) = scrolls_page();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = |below: u64| {
+      seed ^= seed << 13;
+      seed ^= seed >> 7;
+      seed ^= seed << 17;
+      seed % below
+    };
+    let mut added = Vec::new();
+    let mut scrolled = 0;
+    first(&mut doc, &mut state, [0., 0.]);
+    for step in 0..400 {
+      let elements: Vec<usize> = (doc.nodes.iter().enumerate())
+        .filter(|(id, node)| *id > 1 && node.tag.len() <= 7 && !node.tag.starts_with(['#', ':']))
+        .filter(|(id, _)| state.styles.walk.contains(*id))
+        .map(|(id, _)| id)
+        .collect();
+      let pick = elements[random(elements.len() as u64) as usize];
+      let op = random(10);
+      match op {
+        0..=3 => {
+          let by = [random(9) as f32 - 4., random(61) as f32 - 30.];
+          scroll(
+            &doc,
+            &mut state,
+            ["html", "s1", "s2"][random(3) as usize],
+            by,
+          );
+          scrolled += 1;
+        }
+        4 | 5 => {
+          let rect = [
+            random(800) as f32 - 50.,
+            random(700) as f32 - 50.,
+            random(300) as f32,
+            random(200) as f32,
+          ];
+          state.geometry.mirror.insert(pick, rect);
+        }
+        6 => {
+          let on = !state.geometry.mirror.is_transformed(pick);
+          state.geometry.mirror.transformed(pick, on);
+        }
+        7 => {
+          let list = named(&doc, "list");
+          let parent = [list, pick][random(2) as usize];
+          doc.nodes.push(crate::dom::Node {
+            tag: "u".into(),
+            parent: Some(parent),
+            ..Default::default()
+          });
+          let id = doc.nodes.len() - 1;
+          doc.nodes[parent].children.push(id);
+          let rect = [random(700) as f32, random(500) as f32, 60., 40.];
+          state.geometry.mirror.insert(id, rect);
+          added.push(id);
+        }
+        8 if !added.is_empty() => {
+          let id = added.swap_remove(random(added.len() as u64) as usize);
+          let parent = doc.nodes[id].parent.unwrap();
+          doc.nodes[parent].children.retain(|&child| child != id);
+          doc.nodes[id].parent = None;
+          state.geometry.forget(id);
+        }
+        _ => {
+          let node = doc.nodes.edit(pick).unwrap();
+          match node.attrs.contains_key("class") {
+            true => {
+              node.attrs.remove("class");
+            }
+            false => node.attrs.set("class", "b"),
+          }
+          state.styles.invalidate();
+        }
+      }
+      let computed = state.restyle(&mut doc, VIEWPORT);
+      for (&element, slots) in &doc.pseudos {
+        for &pseudo in slots.iter().filter(|&&pseudo| pseudo != 0) {
+          if state.geometry.mirror.get(&pseudo).is_none() {
+            let &[x, y, ..] = state.geometry.mirror.get(&element).unwrap_or(&[0.; 4]);
+            state
+              .geometry
+              .mirror
+              .insert(pseudo, [x + 300., y + 200., 30., 20.]);
+          }
+        }
+      }
+      builds();
+      let points: Vec<[f32; 2]> = (0..60)
+        .map(|_| [random(900) as f32 - 50., random(700) as f32 - 50.])
+        .collect();
+      let kept: Vec<_> = (points.iter())
+        .map(|&at| hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::All))
+        .collect();
+      if op <= 6 {
+        assert_eq!(builds(), 0, "step {step} built the bounds again");
+      }
+      let old = state.geometry.ink.take();
+      for (at, kept) in points.iter().zip(&kept) {
+        let new = hit_test(&doc, &state, &computed, VIEWPORT, *at, Hit::All);
+        assert_eq!(&new, kept, "step {step} at {at:?}");
+      }
+      assert!(
+        old.rects == state.geometry.ink.borrow().rects,
+        "step {step}"
+      );
+      state.geometry.ink.replace(old);
+    }
+    assert!(scrolled > 100 && !doc.pseudos.is_empty());
+  }
+
   // cargo test -p omapp-runtime --release --lib render::hit -- --ignored --nocapture hover_on_a_long_page
   #[test]
   #[ignore = "benchmark"]
@@ -934,8 +1312,26 @@ mod tests {
       found += hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::First).len();
     }
     let changed = start.elapsed() / 100;
+    // Scrolls of 100 rows and of all rows, as the mirror moves for a scroll.
+    let walk = &state.styles.walk;
+    let body = (doc.nodes.iter())
+      .position(|node| node.tag == "body")
+      .unwrap();
+    let first = walk.place(body).unwrap() as usize + 1;
+    let (nodes, row) = (walk.snapshot(), walk.span(doc.nodes[body].children[0]));
+    let mut scrolled = |rows: usize, found: &mut usize| {
+      let start = std::time::Instant::now();
+      for (step, &at) in points[..100].iter().enumerate() {
+        let by = [0., if step % 2 == 0 { -1. } else { 1. }];
+        state.geometry.shift(&nodes[first..first + rows * row], by);
+        *found += hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::First).len();
+      }
+      start.elapsed() / 100
+    };
+    let (part, all) = (scrolled(100, &mut found), scrolled(rows, &mut found));
     println!(
-      "first {cold:?}, each hover {warm:?}, each hover after a mirror change {changed:?}, {found} hits"
+      "first {cold:?}, each hover {warm:?}, each hover after a mirror change {changed:?}, after a scroll of 100 rows \
+       {part:?}, after a scroll of all rows {all:?}, {found} hits"
     );
   }
 }

@@ -666,3 +666,55 @@ mod tests {
     );
   }
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_tests {
+  use super::*;
+  use crate::px;
+
+  #[test]
+  fn released_fonts_free_their_data_and_keep_old_face_ids_taken() {
+    let text = TextSystem::new();
+    let shape = |family: &str| {
+      let run = TextRun {
+        len: 7,
+        font: Font::new(family),
+        ..TextRun::default()
+      };
+      text.shape_line("Hamburg", px(20.), &run).line
+    };
+    let georgia = std::fs::read(r"C:\Windows\Fonts\georgia.ttf").unwrap();
+    let width = shape("Georgia").width;
+    let mut first = None;
+    for _ in 0..20 {
+      let name = text
+        .add_font(georgia.clone(), "Brand", FaceRules::default(), 0, 0)
+        .unwrap();
+      let line = shape("Brand");
+      assert_eq!(line.width, width);
+      first.get_or_insert(line);
+      assert!(text.remove_face("Brand", 0, 0));
+      assert!(text.backend.kept() > 0, "the app still keeps the font");
+      text.release_font(&name);
+      assert_eq!(text.backend.kept(), 0);
+    }
+    let glyph = first.unwrap().glyphs[0];
+    assert!(text.gone.borrow().contains(&glyph.font));
+    let pixels = text.glyph_pixels(
+      glyph.font,
+      glyph.id,
+      px(20.),
+      2.,
+      0,
+      false,
+      0.,
+      crate::text::Join::TEXT,
+    );
+    assert!(pixels.is_none());
+    // The installed font of the same family takes no id of a face that went.
+    let installed = shape("Georgia");
+    assert_eq!(installed.width, width);
+    assert!(!text.gone.borrow().contains(&installed.glyphs[0].font));
+    assert_ne!(text.face(&Font::new("Arial")), glyph.font);
+  }
+}

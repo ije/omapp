@@ -34,6 +34,44 @@ type Weak<T> = std::sync::Weak<T>;
 type SharedMask = (raster::Inputs, [u32; 2]);
 type SvgSource = (Weak<renderer::RenderImage>, Option<(Rc<usvg::Tree>, bool)>);
 
+static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+// A value that takes a new revision at each mutable access, so a reader can skip it while the revision stays. The
+// revisions of all values are unique, so a new or swapped value never has the revision of the one it replaced.
+pub struct Revised<T> {
+  value: T,
+  revision: u64,
+}
+
+impl<T> Revised<T> {
+  pub(crate) fn revision(&self) -> u64 {
+    self.revision
+  }
+}
+
+impl<T: Default> Default for Revised<T> {
+  fn default() -> Self {
+    Self {
+      value: T::default(),
+      revision: REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    }
+  }
+}
+
+impl<T> std::ops::Deref for Revised<T> {
+  type Target = T;
+  fn deref(&self) -> &T {
+    &self.value
+  }
+}
+
+impl<T> std::ops::DerefMut for Revised<T> {
+  fn deref_mut(&mut self) -> &mut T {
+    self.revision = REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    &mut self.value
+  }
+}
+
 // The window glue of a page view, in the desktop: it runs the page scripts that a frame calls for.
 pub(crate) trait Pages {
   fn drive(&self, cx: &mut App);

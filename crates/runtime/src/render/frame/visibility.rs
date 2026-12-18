@@ -335,12 +335,15 @@ pub(super) fn drop_hidden_images(
     .rasters
     .layer_sources
     .retain(|key, _| backgrounds.contains_key(key));
-  dom.rasters.bitmaps.retain(|_, image| {
-    Arc::strong_count(image) > 1 || {
-      release(image.clone());
-      false
-    }
-  });
+  // A mutable access takes a new revision, and paint checks the bitmaps again.
+  if (dom.rasters.bitmaps.values()).any(|image| Arc::strong_count(image) == 1) {
+    dom.rasters.bitmaps.retain(|_, image| {
+      Arc::strong_count(image) > 1 || {
+        release(image.clone());
+        false
+      }
+    });
+  }
   dom.rasters.controls.retain(|_, image| {
     Arc::strong_count(image) > 1 || {
       release(image.clone());
@@ -583,12 +586,10 @@ pub(super) fn drop_far_images(
       *kept.entry(image.id).or_default() |= within(id, 2.);
     }
   }
-  for (&id, image) in images.iter_mut() {
+  let mut stubbed = Vec::new();
+  for (&id, image) in images.iter() {
     match kept.get(&image.id) {
-      Some(false) if !image.is_dropped() => {
-        *image = Arc::new(image.without_bytes());
-        stubs.insert(image.id, Arc::downgrade(image));
-      }
+      Some(false) if !image.is_dropped() => stubbed.push(id),
       Some(false) if has(image) => release(image.clone()),
       Some(true) if image.is_dropped() && !has(image) && within(id, 1.) => {
         decode.push((
@@ -598,6 +599,12 @@ pub(super) fn drop_far_images(
       }
       _ => {}
     }
+  }
+  // Only a replaced image takes a new revision of the map, so frames that drop nothing leave paint unchecked.
+  for id in stubbed {
+    let image = images.get_mut(&id).unwrap();
+    *image = Arc::new(image.without_bytes());
+    stubs.insert(image.id, Arc::downgrade(image));
   }
   decode
 }

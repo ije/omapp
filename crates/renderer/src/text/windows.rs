@@ -24,18 +24,28 @@ const BREAKS: [char; 6] = ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{202
 struct Face {
   face: IDWriteFontFace3,
   family: HSTRING,
-  collection: IDWriteFontCollection1,
+  // None for the added fonts, whose collection changes as fonts come and go.
+  collection: Option<IDWriteFontCollection1>,
   weight: DWRITE_FONT_WEIGHT,
   style: DWRITE_FONT_STYLE,
   stretch: DWRITE_FONT_STRETCH,
   features: Option<(Features, IDWriteTypography)>,
   per_em: f32,
   color: bool,
+  // Its font went, and it stands in with an installed one.
+  gone: bool,
+}
+
+// An in-memory loader keeps the data of its fonts until it goes, so each added font has its own.
+struct Added {
+  family: String,
+  loader: IDWriteInMemoryFontFileLoader,
+  reference: IDWriteFontFaceReference,
 }
 
 struct Library {
   dwrite: IDWriteFactory5,
-  loader: IDWriteInMemoryFontFileLoader,
+  fonts: Vec<Added>,
   added_faces: IDWriteFontSetBuilder1,
   system: IDWriteFontCollection1,
   added: IDWriteFontCollection1,
@@ -59,8 +69,26 @@ impl Default for TextSystem {
 
 impl Drop for Library {
   fn drop(&mut self) {
-    // SAFETY: the loader was registered with this factory.
-    let _ = unsafe { self.dwrite.UnregisterFontFileLoader(&self.loader) };
+    for added in &self.fonts {
+      // SAFETY: the loader was registered with this factory.
+      let _ = unsafe { self.dwrite.UnregisterFontFileLoader(&added.loader) };
+    }
+  }
+}
+
+// The loader of the file of a face, by its identity.
+fn loader(face: &IDWriteFontFace3) -> Option<IUnknown> {
+  // SAFETY: plain face queries.
+  unsafe {
+    face
+      .GetFontFaceReference()
+      .ok()?
+      .GetFontFile()
+      .ok()?
+      .GetLoader()
+      .ok()?
+      .cast()
+      .ok()
   }
 }
 
@@ -161,16 +189,14 @@ fn typo_metrics(face: &IDWriteFontFace3) -> Option<[f32; 2]> {
 
 impl Library {
   fn open() -> Result<Self> {
-    // SAFETY: DirectWrite setup into locals. The in-memory loader needs Windows 10 1703.
-    let (dwrite, loader, added_faces, added, system) = unsafe {
+    // SAFETY: DirectWrite setup into locals.
+    let (dwrite, added_faces, added, system) = unsafe {
       let dwrite: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-      let loader = dwrite.CreateInMemoryFontFileLoader()?;
-      dwrite.RegisterFontFileLoader(&loader)?;
       let added_faces = dwrite.CreateFontSetBuilder()?;
       let added = dwrite.CreateFontCollectionFromFontSet(&added_faces.CreateFontSet()?)?;
       let mut system = None;
       dwrite.GetSystemFontCollection(false, &mut system, false)?;
-      (dwrite, loader, added_faces, added, system)
+      (dwrite, added_faces, added, system)
     };
     crate::trace("fonts");
     let mut locale = vec![0u16; LOCALE_NAME_MAX_LENGTH as usize];
@@ -190,7 +216,7 @@ impl Library {
     Ok(Self {
       system: system.context("no system fonts")?,
       dwrite,
-      loader,
+      fonts: Vec::new(),
       added_faces,
       added,
       locale: HSTRING::from_wide(&locale),
@@ -243,7 +269,7 @@ impl Library {
     &self,
     face: IDWriteFontFace3,
     family: HSTRING,
-    collection: IDWriteFontCollection1,
+    collection: Option<IDWriteFontCollection1>,
     matching: Option<(DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE, DWRITE_FONT_STRETCH)>,
     features: Option<(Features, IDWriteTypography)>,
   ) -> Face {
@@ -262,6 +288,7 @@ impl Library {
         features,
         per_em: f32::from(metrics.Base.designUnitsPerEm.max(1)),
         color: face.IsColorFont().as_bool(),
+        gone: false,
         face,
       }
     }
@@ -308,7 +335,7 @@ impl Library {
         .ok()?;
         self.system = system?;
       }
-      for collection in [self.added.clone(), self.system.clone()] {
+      for (collection, added) in [(self.added.clone(), true), (self.system.clone(), false)] {
         let (mut index, mut found) = (0, BOOL(0));
         // SAFETY: plain collection queries.
         let face = unsafe {
@@ -325,7 +352,8 @@ impl Library {
           continue;
         };
         let same = |known: &Face| {
-          known.face.as_raw() == face.as_raw()
+          !known.gone
+            && known.face.as_raw() == face.as_raw()
             && known.features.as_ref().map(|(features, _)| features)
               == (!font.features.is_empty()).then_some(&font.features)
         };
@@ -337,6 +365,7 @@ impl Library {
           false => Some((font.features.clone(), self.typography(&font.features).ok()?)),
         };
         let matching = Some((weight, style, stretch));
+        let collection = (!added).then_some(collection);
         let face = self.describe(face, family, collection, matching, features);
         return Some(self.register(face));
       }
@@ -362,7 +391,8 @@ impl Library {
         return Some(span);
       }
       let family = localized(&face.GetFamilyNames().ok()?, &self.locale)?;
-      let fallback = self.describe(face, HSTRING::from(family), self.system.clone(), None, None);
+      let system = Some(self.system.clone());
+      let fallback = self.describe(face, HSTRING::from(family), system, None, None);
       Some(self.register(fallback))
     }
   }
@@ -404,7 +434,7 @@ impl Library {
     unsafe {
       let format = self.dwrite.CreateTextFormat(
         &first.family,
-        &first.collection,
+        first.collection.as_ref().unwrap_or(&self.added),
         first.weight,
         first.style,
         first.stretch,
@@ -423,7 +453,7 @@ impl Library {
         };
         start = end;
         let face = self.face(span.font);
-        layout.SetFontCollection(&face.collection, range)?;
+        layout.SetFontCollection(face.collection.as_ref().unwrap_or(&self.added), range)?;
         layout.SetFontFamilyName(&face.family, range)?;
         layout.SetFontWeight(face.weight, range)?;
         layout.SetFontStyle(face.style, range)?;
@@ -798,36 +828,126 @@ impl TextSystem {
   /// DirectWrite finds a face by the family in its name table, so that family is returned.
   pub fn add_font(&self, bytes: Vec<u8>, _family: &str) -> Result<String> {
     let library = &mut *self.0.borrow_mut();
-    // SAFETY: DirectWrite copies the data, since the reference has no owner object.
+    // SAFETY: plain DirectWrite calls. DirectWrite copies the data, since the reference has no owner object.
     unsafe {
-      let file = library.loader.CreateInMemoryFontFileReference(
-        &library.dwrite,
-        bytes.as_ptr().cast(),
-        bytes.len() as u32,
-        None::<&IUnknown>,
-      )?;
-      let (mut supported, mut kind, mut faces) = (BOOL(0), DWRITE_FONT_FILE_TYPE(0), 0);
-      file.Analyze(&mut supported, &mut kind, None, &mut faces)?;
-      ensure!(
-        supported.as_bool() && faces > 0,
-        "Unsupported or invalid font data"
-      );
-      let first = library
-        .dwrite
-        .CreateFontFaceReference(&file, 0, DWRITE_FONT_SIMULATIONS_NONE)?;
-      library.added_faces.AddFontFaceReference2(&first)?;
-      library.added = library
-        .dwrite
-        .CreateFontCollectionFromFontSet(&library.added_faces.CreateFontSet()?)?;
-      localized(&first.CreateFontFace()?.GetFamilyNames()?, &library.locale)
-        .context("Font has no family name")
+      let loader = library.dwrite.CreateInMemoryFontFileLoader()?;
+      library.dwrite.RegisterFontFileLoader(&loader)?;
+      let added = (|| -> Result<_> {
+        let file = loader.CreateInMemoryFontFileReference(
+          &library.dwrite,
+          bytes.as_ptr().cast(),
+          bytes.len() as u32,
+          None::<&IUnknown>,
+        )?;
+        let (mut supported, mut kind, mut faces) = (BOOL(0), DWRITE_FONT_FILE_TYPE(0), 0);
+        file.Analyze(&mut supported, &mut kind, None, &mut faces)?;
+        ensure!(
+          supported.as_bool() && faces > 0,
+          "Unsupported or invalid font data"
+        );
+        let first =
+          library
+            .dwrite
+            .CreateFontFaceReference(&file, 0, DWRITE_FONT_SIMULATIONS_NONE)?;
+        let family = localized(&first.CreateFontFace()?.GetFamilyNames()?, &library.locale)
+          .context("Font has no family name")?;
+        library.added_faces.AddFontFaceReference2(&first)?;
+        library.added = library
+          .dwrite
+          .CreateFontCollectionFromFontSet(&library.added_faces.CreateFontSet()?)?;
+        Ok((first, family))
+      })();
+      match added {
+        Ok((reference, family)) => {
+          library.fonts.push(Added {
+            family: family.clone(),
+            loader,
+            reference,
+          });
+          Ok(family)
+        }
+        Err(error) => {
+          let _ = library.dwrite.UnregisterFontFileLoader(&loader);
+          Err(error)
+        }
+      }
     }
   }
 
-  /// The in-memory loader of DirectWrite keeps the data of each font it made until it goes, and faces of the
-  /// same family share one name, so added fonts stay.
-  pub fn remove_font(&self, _family: &str) -> Vec<FontId> {
-    Vec::new()
+  /// Drops the fonts of `add_font` for `family`, and returns the ids of the faces that drew with them.
+  pub fn remove_font(&self, family: &str) -> Vec<FontId> {
+    let library = &mut *self.0.borrow_mut();
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut library.fonts)
+      .into_iter()
+      .partition(|added| added.family == family);
+    library.fonts = kept;
+    if gone.is_empty() {
+      return Vec::new();
+    }
+    // SAFETY: plain DirectWrite calls. The loaders were registered with this factory.
+    let loaders: Vec<IUnknown> = unsafe {
+      for added in &gone {
+        let _ = library.dwrite.UnregisterFontFileLoader(&added.loader);
+      }
+      // A font set builder can't remove a font, so a new one takes the fonts that stay.
+      let builder = library.dwrite.CreateFontSetBuilder().ok();
+      let rebuilt = builder.and_then(|builder| {
+        for added in &library.fonts {
+          builder.AddFontFaceReference2(&added.reference).ok()?;
+        }
+        let set = builder.CreateFontSet().ok()?;
+        let collection = library.dwrite.CreateFontCollectionFromFontSet(&set).ok()?;
+        Some((builder, collection))
+      });
+      if let Some((builder, collection)) = rebuilt {
+        (library.added_faces, library.added) = (builder, collection);
+      }
+      (gone.iter())
+        .filter_map(|added| added.loader.cast().ok())
+        .collect()
+    };
+    let ui = Font::new(library.ui_family.as_str());
+    let Some(stand_in) = library.font(&ui) else {
+      return Vec::new();
+    };
+    let dead: Vec<FontId> = (library.faces.iter().enumerate())
+      .filter(|(_, face)| {
+        !face.gone && loader(&face.face).is_some_and(|own| loaders.contains(&own))
+      })
+      .map(|(id, _)| id as FontId)
+      .collect();
+    let gone = |id: &FontId| dead.binary_search(id).is_ok();
+    library.by_address.retain(|_, id| !gone(id));
+    // The faces stay as stand-ins, so their ids are never taken again.
+    for &id in &dead {
+      let base = library.face(stand_in);
+      library.faces[id as usize] = Face {
+        face: base.face.clone(),
+        family: base.family.clone(),
+        collection: base.collection.clone(),
+        weight: base.weight,
+        style: base.style,
+        stretch: base.stretch,
+        features: None,
+        per_em: base.per_em,
+        color: base.color,
+        gone: true,
+      };
+    }
+    dead
+  }
+
+  // The added fonts and the faces that draw with them.
+  #[cfg(test)]
+  pub(crate) fn kept(&self) -> usize {
+    let library = self.0.borrow();
+    let added = |face: &Face| {
+      loader(&face.face).is_some_and(|own| own.cast::<IDWriteInMemoryFontFileLoader>().is_ok())
+    };
+    library.fonts.len()
+      + (library.faces.iter())
+        .filter(|face| !face.gone && added(face))
+        .count()
   }
 
   pub fn families(&self) -> Vec<String> {

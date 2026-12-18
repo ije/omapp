@@ -18,6 +18,10 @@ typedef void (*OmappCallback)(void *, const char *);
 @property(nonatomic) BOOL gated;
 @property(nonatomic) BOOL programmatic;
 @property(nonatomic) BOOL provisional;
+// The navigation of the last loadURL and its number. The load events of that navigation carry the number, so a
+// late event of an older load cannot pass for one of a newer load.
+@property(nonatomic, strong) WKNavigation *load;
+@property(nonatomic) NSInteger loads;
 @property(nonatomic, copy) NSString *committedURL;
 @property(nonatomic) NSInteger nextDecision;
 @property(nonatomic, strong) NSMutableDictionary *decisions;
@@ -27,6 +31,10 @@ static NSString *OmappString(const char *text) { return text ? [NSString stringW
 static id OmappValue(const char *text) {
     NSData *data = [OmappString(text) dataUsingEncoding:NSUTF8StringEncoding];
     return [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
+}
+// The number of the loadURL that a navigation belongs to, or nil for other navigations.
+static NSNumber *OmappLoad(OmappBrowser *owner, WKNavigation *navigation) {
+    return navigation && navigation == owner.load ? @(owner.loads) : nil;
 }
 static void OmappEmit(OmappBrowser *owner, NSDictionary *event) {
     if (!owner.callback) return;
@@ -105,7 +113,9 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
 }
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
     self.provisional = YES;
-    OmappEmit(self, @{ @"type": @"did-start-loading", @"url": view.URL.absoluteString ?: @"" });
+    NSMutableDictionary *event = [@{ @"type": @"did-start-loading", @"url": view.URL.absoluteString ?: @"" } mutableCopy];
+    event[@"load"] = OmappLoad(self, navigation);
+    OmappEmit(self, event);
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
     self.programmatic = NO;
@@ -127,12 +137,17 @@ static WKWebsiteDataStore *OmappDataStore(NSString *partition) {
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     // WebKit updates `title` just after this call, and code reads the title when the load ends.
+    NSNumber *load = OmappLoad(self, navigation);
     dispatch_async(dispatch_get_main_queue(), ^{
-        OmappEmit(self, @{ @"type": @"did-finish-load", @"url": view.URL.absoluteString ?: @"", @"title": view.title ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) });
+        NSMutableDictionary *event = [@{ @"type": @"did-finish-load", @"url": view.URL.absoluteString ?: @"", @"title": view.title ?: @"", @"canGoBack": @(view.canGoBack), @"canGoForward": @(view.canGoForward) } mutableCopy];
+        event[@"load"] = load;
+        OmappEmit(self, event);
     });
 }
 - (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    OmappEmit(self, @{ @"type": @"did-fail-load", @"error": error.localizedDescription, @"code": @(error.code) });
+    NSMutableDictionary *event = [@{ @"type": @"did-fail-load", @"error": error.localizedDescription, @"code": @(error.code) } mutableCopy];
+    event[@"load"] = OmappLoad(self, navigation);
+    OmappEmit(self, event);
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     self.programmatic = NO;
@@ -238,8 +253,8 @@ char *omapp_browser_command(void *handle, const char *operation, const char *arg
         NSURL *url = [NSURL URLWithString:args];
         if (!url || ![@[@"https", @"http", @"file", @"about", @"data"] containsObject:url.scheme.lowercaseString]) return strdup("Unsupported browser URL scheme");
         owner.programmatic = YES;
-        if (url.isFileURL) [view loadFileURL:url allowingReadAccessToURL:[url URLByDeletingLastPathComponent]];
-        else [view loadRequest:[NSURLRequest requestWithURL:url]];
+        owner.load = url.isFileURL ? [view loadFileURL:url allowingReadAccessToURL:[url URLByDeletingLastPathComponent]] : [view loadRequest:[NSURLRequest requestWithURL:url]];
+        owner.loads++;
     } else if ([op isEqualToString:@"loadHTML"]) {
         owner.programmatic = YES;
         [view loadHTMLString:args[@"html"] baseURL:[NSURL URLWithString:args[@"baseURL"] ?: @"about:blank"]];

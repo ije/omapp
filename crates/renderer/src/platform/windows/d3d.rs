@@ -7,10 +7,10 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use std::{
-  cell::RefCell,
   mem,
-  rc::{Rc, Weak},
+  rc::Rc,
   slice,
+  sync::{Arc, Mutex, Weak},
   time::Duration,
 };
 use windows::{
@@ -36,11 +36,13 @@ pub(crate) type Atlas = atlas::Atlas<Pages>;
 
 type Stage = (ID3D11VertexShader, ID3D11PixelShader);
 
+// The windows of the process share it. The immediate context is not thread-safe, so a thread holds `lock` for
+// work that sets context state, and the runtime takes it for each other context call.
 struct Gpu {
   device: ID3D11Device,
   context: ID3D11DeviceContext,
+  lock: ID3D11Multithread,
   factory: IDXGIFactory2,
-  composition: IDCompositionDevice,
   layout: ID3D11InputLayout,
   draw: Stage,
   composite: Stage,
@@ -53,34 +55,47 @@ struct Gpu {
   clear_rect: Option<ID3D11DeviceContext1>,
   // Globals, the composite and the blur, in registers b0 to b2.
   uniforms: [Option<ID3D11Buffer>; 3],
-  instances: RefCell<Option<(ID3D11Buffer, usize)>>,
   max_side: i32,
 }
 
-thread_local! {
-    static GPU: RefCell<Weak<Gpu>> = const { RefCell::new(Weak::new()) };
-}
+static GPU: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
 
-// Loads the driver and compiles the shaders. The device itself belongs to the thread that draws.
+// Loads the driver and compiles the shaders.
 pub(crate) fn prewarm() {
   let _ = gpu();
 }
 
-// Made again after the device was lost.
-fn gpu() -> Result<Rc<Gpu>> {
-  GPU.with(|slot| {
-    let mut slot = slot.borrow_mut();
-    if let Some(gpu) = slot.upgrade()
-            // SAFETY: a plain device query.
-            && unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok()
-    {
-      return Ok(gpu);
-    }
-    let gpu = Rc::new(Gpu::new()?);
-    crate::trace("gpu device");
-    *slot = Rc::downgrade(&gpu);
-    Ok(gpu)
-  })
+// Made again after the device was lost. The windows move to the new one as they draw.
+fn gpu() -> Result<Arc<Gpu>> {
+  let mut slot = crate::platform::lock(&GPU);
+  if let Some(gpu) = slot.upgrade()
+    // SAFETY: a plain device query.
+    && unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok()
+  {
+    return Ok(gpu);
+  }
+  let gpu = Arc::new(Gpu::new()?);
+  crate::trace("gpu device");
+  *slot = Arc::downgrade(&gpu);
+  Ok(gpu)
+}
+
+// Holds the device lock, which is reentrant, until it drops.
+struct Held(ID3D11Multithread);
+
+impl Held {
+  fn new(gpu: &Gpu) -> Self {
+    // SAFETY: a plain critical section of the device. `drop` leaves it.
+    unsafe { gpu.lock.Enter() };
+    Self(gpu.lock.clone())
+  }
+}
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    // SAFETY: leaves the section that `new` entered on this thread.
+    unsafe { self.0.Leave() };
+  }
 }
 
 #[cfg(renderer_shaders)]
@@ -178,9 +193,11 @@ impl Gpu {
       open(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| open(D3D_DRIVER_TYPE_WARP))?;
     // SAFETY: COM calls on the new device. Descriptions are locals that outlive the calls.
     unsafe {
+      // Only the immediate context gives this interface.
+      let lock: ID3D11Multithread = context.cast()?;
+      let _ = lock.SetMultithreadProtected(true);
       let dxgi: IDXGIDevice = device.cast()?;
       let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-      let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
       let stage = |vertex: &[u8], fragment: &[u8]| -> Result<Stage> {
         let (mut vs, mut ps) = (None, None);
         device.CreateVertexShader(vertex, None, Some(&mut vs))?;
@@ -285,7 +302,6 @@ impl Gpu {
           uniform(size_of::<Composite>())?,
           uniform(size_of::<Blur>())?,
         ],
-        instances: RefCell::new(None),
         max_side: if level.0 >= D3D_FEATURE_LEVEL_11_0.0 {
           16384
         } else {
@@ -293,8 +309,8 @@ impl Gpu {
         },
         device,
         context,
+        lock,
         factory,
-        composition,
       })
     }
   }
@@ -302,25 +318,6 @@ impl Gpu {
   fn write<T: Plain>(&self, buffer: &Option<ID3D11Buffer>, value: &T) -> Result<()> {
     let buffer = buffer.as_ref().context("no uniform buffer")?;
     fill(&self.context, buffer, bytes(slice::from_ref(value)))
-  }
-
-  fn instances(&self, data: &[u8]) -> Result<Option<ID3D11Buffer>> {
-    if data.is_empty() {
-      return Ok(None);
-    }
-    ensure!(
-      data.len() <= MAX_INSTANCE_BYTES,
-      "a frame has more than {MAX_INSTANCE_BYTES} bytes of instances"
-    );
-    let mut slot = self.instances.borrow_mut();
-    if slot.as_ref().is_none_or(|(_, room)| *room < data.len()) {
-      let room = data.len().next_power_of_two().max(64 << 10);
-      let buffer = dynamic(&self.device, room, D3D11_BIND_VERTEX_BUFFER)?;
-      *slot = Some((buffer, room));
-    }
-    let (buffer, _) = slot.as_ref().context("no instance buffer")?;
-    fill(&self.context, buffer, data)?;
-    Ok(Some(buffer.clone()))
   }
 }
 
@@ -433,13 +430,14 @@ impl Image {
   }
 }
 
-// A window has one composition target.
+// A window has one composition target. Composition devices are not thread-safe, so each window has its own.
 struct Surface {
   chain: IDXGISwapChain1,
   next_buffer: u32,
   back: Option<Image>,
   _target: IDCompositionTarget,
   _visual: IDCompositionVisual,
+  _composition: IDCompositionDevice,
 }
 
 fn back_buffer(gpu: &Gpu, chain: &IDXGISwapChain1) -> Result<Image> {
@@ -469,24 +467,27 @@ impl Surface {
       let chain = gpu
         .factory
         .CreateSwapChainForComposition(&gpu.device, &chain_spec, None)?;
-      let target = gpu.composition.CreateTargetForHwnd(hwnd, false)?;
-      let visual = gpu.composition.CreateVisual()?;
+      let composition: IDCompositionDevice =
+        DCompositionCreateDevice(&gpu.device.cast::<IDXGIDevice>()?)?;
+      let target = composition.CreateTargetForHwnd(hwnd, false)?;
+      let visual = composition.CreateVisual()?;
       visual.SetContent(&chain)?;
       target.SetRoot(&visual)?;
-      gpu.composition.Commit()?;
+      composition.Commit()?;
       Ok(Self {
         next_buffer: 0,
         back: Some(back_buffer(gpu, &chain)?),
         chain,
         _target: target,
         _visual: visual,
+        _composition: composition,
       })
     }
   }
 }
 
 pub(crate) struct Renderer {
-  gpu: Rc<Gpu>,
+  gpu: Arc<Gpu>,
   // Each window has its own atlas, since its sweeps and frame counts are for the scene of one window.
   atlas: Rc<Atlas>,
   hwnd: HWND,
@@ -500,13 +501,25 @@ pub(crate) struct Renderer {
   pub snapshots: Vec<crate::Snapshot>,
   // Staging textures of the snapshot layers of the last frame, for the next one with the same sizes.
   staging: Vec<ID3D11Texture2D>,
+  instances: Option<(ID3D11Buffer, usize)>,
+}
+
+impl Drop for Renderer {
+  // Releasing a swap chain can use the immediate context.
+  fn drop(&mut self) {
+    let _held = Held::new(&self.gpu);
+    self.surface = None;
+  }
 }
 
 impl Renderer {
   pub fn new(hwnd: HWND, size: [u32; 2], transparent: bool) -> Result<Self> {
     let gpu = gpu()?;
     let size = size.map(|side| side.max(1));
-    let surface = Surface::new(&gpu, hwnd, size, !transparent)?;
+    let surface = {
+      let _held = Held::new(&gpu);
+      Surface::new(&gpu, hwnd, size, !transparent)?
+    };
     Ok(Self {
       atlas: Rc::new(Atlas::new(Pages::new(&gpu))),
       gpu,
@@ -520,6 +533,7 @@ impl Renderer {
       frame: RenderFrame::default(),
       snapshots: Vec::new(),
       staging: Vec::new(),
+      instances: None,
     })
   }
 
@@ -550,6 +564,7 @@ impl Renderer {
     let Some(mut surface) = self.surface.take() else {
       return Ok(());
     };
+    let _held = Held::new(&self.gpu);
     // The swap chain resizes only once nothing holds its buffers.
     surface.back = None;
     // SAFETY: the back buffer and its view are released and unbound.
@@ -574,7 +589,7 @@ impl Renderer {
     self.atlas.release(scene.texels());
     self.frame.clear_pool(&mut self.pool);
     self.staging.clear();
-    self.gpu.instances.take();
+    self.instances = None;
   }
 
   pub fn draw(&mut self, scene: &Scene, capture: bool) -> Option<Result<([u32; 2], Vec<u8>)>> {
@@ -587,6 +602,7 @@ impl Renderer {
         // SAFETY: a plain device query.
         if unsafe { self.gpu.device.GetDeviceRemovedReason() }.is_err() {
           // The next frame makes a new device. Every window must draw again on it.
+          let _held = Held::new(&self.gpu);
           self.surface = None;
           super::run_after(Duration::from_millis(100), || {
             crate::platform::events().device_lost()
@@ -599,15 +615,18 @@ impl Renderer {
 
   fn render(&mut self, scene: &Scene, capture: bool) -> Result<Option<Vec<u8>>> {
     let gpu = gpu()?;
-    if !Rc::ptr_eq(&gpu, &self.gpu) || self.surface.is_none() {
+    // Other windows use the context between the frames of this one, so each frame sets all the state it reads.
+    let _held = Held::new(&gpu);
+    if !Arc::ptr_eq(&gpu, &self.gpu) || self.surface.is_none() {
       // The old composition target must go before the window takes a new one.
       self.surface = None;
       self.frame.clear_pool(&mut self.pool);
       self.history.clear();
       // The scene reads tiles of the lost atlas, so the windows build again on the empty one.
-      let lost = !Rc::ptr_eq(&gpu, &self.gpu);
+      let lost = !Arc::ptr_eq(&gpu, &self.gpu);
       if lost {
         self.staging.clear();
+        self.instances = None;
         self.atlas.clear(Pages::new(&gpu));
         super::run_after(Duration::ZERO, || crate::platform::events().device_lost());
       }
@@ -718,7 +737,24 @@ impl Renderer {
       Image::new(&gpu.device, texture(&gpu.device, size, FORMAT, bind)?, bind)
     })?;
     let context = &gpu.context;
-    let instances = gpu.instances(bytes(&frame.instances))?;
+    let data = bytes(&frame.instances);
+    let instances = match data.is_empty() {
+      true => None,
+      false => {
+        ensure!(
+          data.len() <= MAX_INSTANCE_BYTES,
+          "a frame has more than {MAX_INSTANCE_BYTES} bytes of instances"
+        );
+        if (self.instances.as_ref()).is_none_or(|(_, room)| *room < data.len()) {
+          let room = data.len().next_power_of_two().max(64 << 10);
+          let buffer = dynamic(&gpu.device, room, D3D11_BIND_VERTEX_BUFFER)?;
+          self.instances = Some((buffer, room));
+        }
+        let (buffer, _) = self.instances.as_ref().context("no instance buffer")?;
+        fill(context, buffer, data)?;
+        Some(buffer.clone())
+      }
+    };
     let back = self
       .surface
       .as_ref()
@@ -886,8 +922,12 @@ impl Renderer {
         }
       }
     }
-    // SAFETY: unbinds the layers, which the next frame draws into.
-    unsafe { context.PSSetShaderResources(0, Some(&none)) };
+    // SAFETY: unbinds the layers, which the next frame draws into, and the target, so the shared context holds
+    // no buffer of this window.
+    unsafe {
+      context.PSSetShaderResources(0, Some(&none));
+      context.OMSetRenderTargets(None, None);
+    }
     Ok(())
   }
 }

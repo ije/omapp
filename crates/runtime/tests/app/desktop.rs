@@ -158,6 +158,7 @@ fn power_save_blocker_and_system_preferences() {
       .unwrap(),
     "Canceled,true"
   );
+  assert_eq!(engine.eval("nativeShellHistory", "test").unwrap(), "0");
 }
 
 #[test]

@@ -63,6 +63,8 @@ pub struct Layout {
   pub painted: Vec<u64>,
   // A hash of the state that paint reads outside the boxes: images and the selection.
   pub(in crate::render) paint_inputs: u64,
+  // The revisions of the image maps at the last hash of them, and that hash.
+  pub(in crate::render) paint_images: ([u64; 3], u64),
   pub(in crate::render) layout_revision: u64,
   pub(in crate::render) containers: rustc_hash::FxHashMap<usize, [f32; 2]>,
   // The scroll state bits of each `scroll-state` container that has one, as `style::cascade::container::STUCK`.

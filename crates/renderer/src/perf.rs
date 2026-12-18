@@ -69,6 +69,8 @@ named!(
     Replays,
     Spacers,
     Wakes,
+    // Images, bitmaps and SVG images that the check for paint changes hashed.
+    ImageHashes,
     // Runtime: style and the slow paths of incremental work
     Restyles,
     FullCascades,
@@ -105,8 +107,12 @@ named!(
     ShareTries,
     ShareHits,
     PlanMisses,
+    // Hit tests: full builds of the bounds of the subtrees.
+    InkBuilds,
     ReadScans,
     InlineShares,
+    // Image files that a canvas decoded on the page thread.
+    CanvasDecodes,
   ]
 );
 

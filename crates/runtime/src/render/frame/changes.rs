@@ -1022,33 +1022,113 @@ pub(super) fn remeasure(
 
 // Images that load or decode later, and the selection, change paint without a new box. Background rasters are made
 // by the paint of their box, which draws them, so they are no such change.
-pub(super) fn repaint(state: &mut PageState, window: &mut renderer::Window) {
+pub(super) fn repaint(state: &mut PageState) -> bool {
   let hash = |value: &dyn Fn(&mut rustc_hash::FxHasher)| {
     let mut hasher = rustc_hash::FxHasher::default();
     value(&mut hasher);
     std::hash::Hasher::finish(&hasher)
   };
-  let images = (state.media.images.iter())
-    .map(|(id, image)| hash(&|h| (id, image.id).hash(h)))
-    .chain(
-      state
-        .rasters
-        .bitmaps
-        .values()
-        .map(|image| Arc::as_ptr(image) as u64),
-    )
-    .chain(
-      (state.media.svg_images.iter())
-        .map(|(id, (source, _))| hash(&|h| (id, Rc::as_ptr(source)).hash(h))),
-    )
-    .fold(0u64, u64::wrapping_add);
+  let revisions = [
+    state.media.images.revision(),
+    state.rasters.bitmaps.revision(),
+    state.media.svg_images.revision(),
+  ];
+  let (seen, mut images) = state.layout.paint_images;
+  if seen != revisions {
+    images = (state.media.images.iter())
+      .map(|(id, image)| hash(&|h| (id, image.id).hash(h)))
+      .chain(
+        state
+          .rasters
+          .bitmaps
+          .values()
+          .map(|image| Arc::as_ptr(image) as u64),
+      )
+      .chain(
+        (state.media.svg_images.iter())
+          .map(|(id, (source, _))| hash(&|h| (id, Rc::as_ptr(source)).hash(h))),
+      )
+      .fold(0u64, u64::wrapping_add);
+    renderer::count!(
+      ImageHashes,
+      state.media.images.len() + state.rasters.bitmaps.len() + state.media.svg_images.len()
+    );
+    state.layout.paint_images = (revisions, images);
+  }
   let selection = (state.interaction.selection.iter())
     .map(|entry| hash(&|h| entry.hash(h)))
     .fold(0u64, u64::wrapping_add);
   let interaction = &state.interaction;
   let marks = (interaction.selection_caret, interaction.highlight_changes);
   let inputs = hash(&|h| (images, selection, marks).hash(h));
-  if std::mem::replace(&mut state.layout.paint_inputs, inputs) != inputs {
-    window.repaint();
+  std::mem::replace(&mut state.layout.paint_inputs, inputs) != inputs
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn hashed() -> u64 {
+    let at = (renderer::perf::names().split(' '))
+      .position(|name| name == "ImageHashes")
+      .unwrap();
+    renderer::perf::take()[at]
+  }
+
+  #[test]
+  fn paint_inputs_hash_the_images_only_after_a_write() {
+    let mut state = PageState::default();
+    let image = || Arc::new(renderer::RenderImage::new(1, 1, vec![0; 4]));
+    repaint(&mut state);
+    state.media.images.insert(1, image());
+    assert!(repaint(&mut state));
+    hashed();
+    assert!(!repaint(&mut state));
+    assert_eq!(hashed(), 0);
+    // A write that changes nothing hashes, and paints nothing.
+    state.media.images.retain(|_, _| true);
+    assert!(!repaint(&mut state));
+    assert_eq!(hashed(), 1);
+    // A decode, an animation frame, a new SVG source and a removal each paint.
+    state.media.images.insert(1, image());
+    assert!(repaint(&mut state));
+    state.rasters.bitmaps.insert("a".into(), image());
+    assert!(repaint(&mut state));
+    state.media.svg_images.insert(1, ("<svg/>".into(), [1.; 2]));
+    assert!(repaint(&mut state));
+    state.media.images.remove(&1);
+    assert!(repaint(&mut state));
+    // A new map has a revision that no other map had.
+    state.media.images.insert(2, image());
+    assert!(repaint(&mut state));
+    let mut maps = std::mem::take(&mut state.media.images);
+    assert!(repaint(&mut state));
+    std::mem::swap(&mut state.media.images, &mut maps);
+    assert!(repaint(&mut state));
+  }
+
+  #[test]
+  #[ignore = "benchmark"]
+  fn paint_inputs_with_many_images_benchmark() {
+    let mut state = PageState::default();
+    for id in 0..10_000 {
+      let image = Arc::new(renderer::RenderImage::new(1, 1, vec![0; 4]));
+      state.media.images.insert(id, image.clone());
+      if id % 10 == 0 {
+        state.rasters.bitmaps.insert(id.to_string(), image);
+        state
+          .media
+          .svg_images
+          .insert(id, ("<svg/>".into(), [1.; 2]));
+      }
+    }
+    repaint(&mut state);
+    hashed();
+    let start = std::time::Instant::now();
+    for _ in 0..10_000 {
+      assert!(!repaint(&mut state));
+    }
+    eprintln!("paint inputs: {:?} per frame", start.elapsed() / 10_000);
+    assert_eq!(hashed(), 0);
   }
 }

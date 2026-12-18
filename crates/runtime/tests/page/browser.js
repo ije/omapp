@@ -72,6 +72,28 @@ globalThis.browserTestsDone = false;
   api.poll();
   assert(await failed, 'Navigation rejects on failure');
   assert(failure[1] === -105 && failure[2] === 'Missing page' && failure[3] === 'https://missing.test/' && failure[4] === true, 'Electron navigation error arguments');
+  // A second load rejects the first one, and the late failure of the first one does not settle it.
+  const settle = promise => promise.then(() => 'ok', error => error.code ?? error.message);
+  let pair = [settle(contents.loadURL('https://a.test/')), settle(contents.loadURL('https://b.test/'))];
+  events.push({ view: contents.id, event: { type: 'did-fail-load', code: -999, error: 'Cancelled' } }, { view: contents.id, event: { type: 'did-start-loading', url: 'https://b.test/' } }, { view: contents.id, event: { type: 'did-finish-load', url: 'https://b.test/' } });
+  api.poll();
+  assert((await Promise.all(pair)).join() === 'ERR_ABORTED,ok', 'A new load aborts the old one');
+  // A backend that numbers its loads: the start of the first load comes after the second loadURL().
+  const numbered = new api.WebContentsView().webContents;
+  pair = [settle(numbered.loadURL('https://a.test/'))];
+  events.push({ view: numbered.id, event: { type: 'did-start-loading', url: 'https://a.test/', load: 1 } });
+  pair.push(settle(numbered.loadURL('https://b.test/')));
+  events.push({ view: numbered.id, event: { type: 'did-fail-load', code: -999, error: 'Cancelled' } }, { view: numbered.id, event: { type: 'did-start-loading', url: 'https://b.test/', load: 2 } });
+  api.poll();
+  assert(numbered.isLoading() && await Promise.race([pair[1], 'pending']) === 'pending', 'Late events of the first load do not settle the second load');
+  events.push({ view: numbered.id, event: { type: 'did-finish-load', url: 'https://b.test/', load: 2 } });
+  api.poll();
+  assert((await Promise.all(pair)).join() === 'ERR_ABORTED,ok', 'The second load settles with its own events');
+  pair = settle(numbered.loadURL('https://c.test/'));
+  events.push({ view: numbered.id, event: { type: 'did-finish-load', url: 'https://b.test/#late' } }, { view: numbered.id, event: { type: 'did-start-loading', url: 'https://c.test/', load: 3 } }, { view: numbered.id, event: { type: 'did-fail-load', code: -105, error: 'Missing', load: 3 } });
+  api.poll();
+  assert(await pair === 'Missing', 'A numbered load fails with its own failure');
+  numbered.close();
   const file = contents.loadFile('page.html', { query: { q: 'a b' }, hash: 'section' });
   assert(calls.at(-1)[3].endsWith('/page.html?q=a+b#section'), 'loadFile supports query and hash');
   events.push({ view: contents.id, event: { type: 'did-finish-load' } });

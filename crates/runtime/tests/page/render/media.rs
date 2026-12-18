@@ -946,3 +946,74 @@ fn images_draw_in_every_frame_and_capture() {
     );
   }
 }
+
+#[test]
+#[ignore = "requires the macOS window server"]
+fn image_changes_draw_and_frames_without_them_hash_no_images() {
+  use base64::Engine;
+  let png = |rgb: [u8; 3]| {
+    let mut bytes = Vec::new();
+    image::RgbImage::from_pixel(4, 4, image::Rgb(rgb))
+      .write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+      )
+      .unwrap();
+    format!(
+      "data:image/png;base64,{}",
+      base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+  };
+  let (red, green) = (png([255, 0, 0]), png([0, 128, 0]));
+  let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='blue'/></svg>";
+  // Many images below the ones that change, so the maps that the paint check reads are large.
+  let page = format!(
+    "<body style='margin:0;background:#fff'><style>.s{{position:absolute;top:0;width:20px;height:20px;display:block}}</style>\
+     <img id=a class=s style='left:0' src=\"{red}\"><img id=b class=s style='left:30px' src=\"{red}\">\
+     <img id=c class=s style='left:60px' src=\"{red}\"><div id=d class=s style='left:90px;background:url({red}) 0 0/100% 100%'></div>\
+     <div id=e class=s style='left:150px'></div><div style='padding-top:40px'>{}</div></body>",
+    format!("<img src=\"{red}\" style='width:4px;height:4px'>").repeat(300)
+  );
+  let text = run_hidden(
+    &format!(
+      r#"{INPUT}
+        await load('page.html');
+        await until("document.readyState === 'complete' && [...document.images].every(image => image.complete)");
+        const at = async x => [...(await win.webContents.capturePage({{ x, y: 10, width: 1, height: 1 }})).toBitmap()].slice(0, 3).reverse().join();
+        await appears(async () => [await at(10), await at(40), await at(70), await at(100)].join(' '), value => value === '255,0,0 255,0,0 255,0,0 255,0,0', 'the images');
+        await draw(5);
+        console.error('LAYOUT_COUNTS STILL');
+        for (let n = 0; n < 5; n++) {{ await run(`document.getElementById('e').style.background = 'rgb(${{n}},0,0)', 0`); await draw(); }}
+        await run('scrollTo(0, 30), 0'); await draw(2); await run('scrollTo(0, 0), 0'); await draw(2);
+        console.error('MOVED');
+        await run(`document.getElementById('a').src = '{green}', 0`);
+        await appears(() => at(10), value => value === '0,128,0', 'the new source');
+        await run(`document.getElementById('b').remove(), 0`);
+        await appears(() => at(40), value => value === '255,255,255', 'the removal');
+        await run(`(() => {{ const image = new Image(); image.className = 's'; image.style.left = '120px'; image.src = '{green}'; document.body.append(image); return 0; }})()`);
+        await appears(() => at(130), value => value === '0,128,0', 'the new image');
+        await run(`document.getElementById('c').src = "{blue}", 0`);
+        await appears(() => at(70), value => value === '0,0,255', 'the SVG image');
+        await run(`document.getElementById('d').style.backgroundImage = 'url({green})', 0`);
+        await appears(() => at(100), value => value === '0,128,0', 'the background');"#
+    ),
+    &[("page.html", &page)],
+  );
+  if cfg!(debug_assertions) {
+    let still = text
+      .split_once("LAYOUT_COUNTS STILL")
+      .unwrap()
+      .1
+      .split_once("MOVED")
+      .unwrap()
+      .0;
+    let frames: Vec<_> = still
+      .lines()
+      .filter(|line| line.starts_with("LAYOUT "))
+      .collect();
+    assert!(
+      frames.len() >= 5 && frames.iter().all(|line| line.contains(" ImageHashes=0 ")),
+      "{still}"
+    );
+  }
+}

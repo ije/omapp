@@ -91,7 +91,9 @@ impl ViewState {
       state.geometry.unshift();
       state.geometry.sync_scroll();
       state.geometry.mirror.touch();
-      changes::repaint(state, window);
+      if changes::repaint(state) {
+        window.repaint();
+      }
     }
     let mut store = self.store.borrow_mut();
     let size = window.viewport_size();

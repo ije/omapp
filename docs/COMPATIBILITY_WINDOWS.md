@@ -14,7 +14,7 @@ These parts of the Windows backend differ from Chrome and Electron on Windows:
 | Native shell | The native calls of the main process are in [the Electron table](COMPATIBILITY_ELECTRON.md). Notifications, jump lists and shortcut links are not there. `alert()`, `confirm()` and `prompt()` show nothing |
 | Window changes | `setHasShadow` changes only frameless windows. `setIgnoreMouseEvents` has no `forward`. Mica, the edited mark and the level of always on top have no effect |
 | File drop | A drop from another app carries files only. Pages get the enter and the drop together, with no `dragover` or `dragleave` |
-| Frame pacing | One thread paces all windows on the primary display, with the refresh rate read one time at start. A window on a second monitor with another rate does not follow that rate |
+| Frame pacing | Each window follows the vertical blanks of the monitor that has most of it. A window that spans two monitors with different rates follows only that one |
 | Hidden windows | A window on another virtual desktop draws no frames. A window that other windows fully cover still draws each frame |
 | Scrolling | For a single whole-pixel scroll in a fixed rectangle, Direct3D reuses the pixels that stay and redraws exposed edges and other changed areas. Captures, unsupported partial clears and unsafe copies use a full redraw |
 | Cursor | Over a window that is not active, the cursor stays that of the active page |

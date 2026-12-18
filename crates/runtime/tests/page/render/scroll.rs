@@ -966,6 +966,48 @@ fn hits_follow_clips_in_transforms_and_containment_like_chrome() {
   );
 }
 
+// Hit tests keep the bounds of the boxes through scrolls. Debug builds also compare them with new bounds.
+#[test]
+#[ignore = "requires the macOS window server"]
+fn hits_follow_scrolls_of_nested_scrollers_and_the_page() {
+  run_hidden(
+    r#"
+        const hits = points => run(`${JSON.stringify(points)}.map(([x, y]) => (e => e.id || e.localName)(document.elementFromPoint(x, y))).join()`);
+        const steps = [
+            ["", [[10, 70], [10, 125], [275, 175], [310, 10], [310, 110], [10, 210]], 'i1,i2,tf,fx,pp,after'],
+            ["s('i').scrollTop = 40", [[10, 65], [10, 80], [275, 175]], 'i1,i2,tf'],
+            ["s('o').scrollTop = 30", [[10, 35], [10, 50], [10, 120], [310, 10]], 'i1,i2,sk,fx'],
+            ["s('o').scrollTop = 200", [[10, 10], [10, 30], [310, 110]], 'sk,div,pp'],
+            ["scrollTo(0, 100)", [[275, 75], [10, 120], [310, 110], [310, 10], [10, 10]], 'tf,after,pp,fx,div'],
+            ["s('after').style.marginLeft = '100px'", [[10, 120], [150, 120], [275, 75]], 'body,after,tf'],
+            ["document.body.insertAdjacentHTML('beforeend', `<b id=nb style='position:absolute;left:350px;top:300px;width:20px;height:20px'></b>`)", [[355, 205], [150, 120]], 'nb,after'],
+            ["s('after').remove(); scrollTo(0, 150)", [[355, 155], [150, 120], [310, 110], [10, 10]], 'nb,body,pp,body'],
+        ];
+        await load('page.html');
+        await run("globalThis.s = id => document.getElementById(id); s('pp').showPopover()");
+        for (const [code, points, want] of steps) {
+            await run("(() => { " + code + " })()");
+            for (const when of ['now', 'drawn']) {
+                const got = await hits(points);
+                if (got !== want) fail(code + ', ' + when + ': ' + got + ' instead of ' + want);
+                await draw();
+            }
+        }
+        "#,
+    &[(
+      "page.html",
+      "<body style='margin:0;height:3000px'><div id=o style='width:200px;height:150px;overflow:auto'>\
+             <div id=o1 style='height:60px'></div><div id=i style='width:150px;height:80px;overflow:auto'>\
+             <div id=i1 style='height:50px'></div><div id=i2 style='height:50px'></div><div style='height:200px'></div></div>\
+             <div id=sk style='position:sticky;top:0;height:20px'></div><div style='height:400px'></div></div>\
+             <div id=fx style='position:fixed;left:300px;top:0;width:50px;height:50px'></div>\
+             <div id=tf style='transform:translateX(250px);width:50px;height:50px'></div>\
+             <div id=pp popover style='inset:auto;left:300px;top:100px;margin:0;padding:0;border:0;width:40px;height:40px'></div>\
+             <div id=after style='height:50px'></div></body>",
+    )],
+  );
+}
+
 #[test]
 #[ignore = "requires the macOS window server"]
 fn kept_boxes_follow_their_containing_blocks_scrollers_and_transforms() {

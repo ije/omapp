@@ -11,7 +11,7 @@ use std::{
 };
 
 type Backgrounds = HashMap<(usize, usize), (Inputs, Arc<renderer::RenderImage>)>;
-type Bitmaps = HashMap<String, Arc<renderer::RenderImage>>;
+type Bitmaps = super::super::Revised<HashMap<String, Arc<renderer::RenderImage>>>;
 
 pub(crate) type Decoding = Arc<Mutex<Option<crate::render::media::Bitmap>>>;
 // A file that an element waits for, and its decode that the window doesn't watch yet.
