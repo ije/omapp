@@ -872,14 +872,18 @@ impl Terminator {
 }
 
 impl JavaScriptCore {
-  pub(crate) fn prebuild(&self, webgpu: bool, node: bool) {
+  pub(crate) fn prebuild(&self, webgpu: bool, node: bool, main_first: bool) {
     if self.aot.is_some() {
       return;
     }
     let mut scripts = SCRIPTS.lock().unwrap();
     let count = scripts.list.len();
-    let node = NODE_SCRIPTS.into_iter().filter(|_| node);
-    for (url, source) in WEB_SCRIPTS.into_iter().chain(PAGE_SCRIPTS).chain(node) {
+    let node = if node { &NODE_SCRIPTS[..] } else { &[] };
+    let mut order = [&WEB_SCRIPTS[..], &PAGE_SCRIPTS[..], node];
+    if main_first {
+      order.rotate_right(1);
+    }
+    for &(url, source) in order.into_iter().flatten() {
       if (webgpu || url != "omapp:gpu") && !scripts.list.iter().any(|script| script.url == url) {
         scripts.list.push(Script {
           url,
@@ -893,9 +897,12 @@ impl JavaScriptCore {
     }
     scripts.building = true;
     drop(scripts);
-    let _ = std::thread::Builder::new()
-      .name("omapp-bytecode".into())
-      .spawn(build_bytecode);
+    let workers = if main_first { 2 } else { 1 };
+    for _ in 0..workers {
+      let _ = std::thread::Builder::new()
+        .name("omapp-bytecode".into())
+        .spawn(build_bytecode);
+    }
   }
 }
 
@@ -931,14 +938,20 @@ fn build_bytecode() -> Result<()> {
   let api = JavaScriptCore::load()?;
   let ctx = unsafe { (api.create)(api.group, ptr::null_mut()) };
   loop {
-    let next = {
+    let (url, source) = {
       let mut scripts = SCRIPTS.lock().unwrap();
-      let next = scripts.list.iter().find(|script| script.bytecode.is_none());
-      let next = next.map(|script| (script.url, script.source));
-      scripts.building = next.is_some();
-      next
+      let Some(script) = scripts
+        .list
+        .iter_mut()
+        .find(|script| script.bytecode.is_none())
+      else {
+        scripts.building = false;
+        break;
+      };
+      // Claim the script. A VM that gets here first can still run it from source.
+      script.bytecode = Some(&[]);
+      (script.url, script.source)
     };
-    let Some((url, source)) = next else { break };
     let bytecode = create_bytecode(&api, ctx, url, source());
     let mut scripts = SCRIPTS.lock().unwrap();
     if let Some(script) = scripts.list.iter_mut().find(|script| script.url == url) {

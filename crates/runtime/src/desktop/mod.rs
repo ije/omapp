@@ -126,11 +126,15 @@ impl Template {
 
 impl Desktop {
   pub fn from_bundle(bundle: crate::bundle::Bundle) -> Result<Self> {
+    Self::load_bundle(bundle, false)
+  }
+
+  pub fn load_bundle(bundle: crate::bundle::Bundle, launch: bool) -> Result<Self> {
     ensure!(
       bundle.main.is_some() || bundle.files.contains_key("app.js"),
       "Start a Rust app with its Cargo executable"
     );
-    Self::create(bundle, false)
+    Self::prepare(bundle, false, launch)
   }
 
   // Each line from `omapp dev` holds the changed files, as `[kept start, kept end, new middle, old length]` or
@@ -270,7 +274,11 @@ impl Desktop {
     )
   }
 
-  pub(crate) fn create(mut bundle: crate::bundle::Bundle, rust: bool) -> Result<Self> {
+  pub(crate) fn create(bundle: crate::bundle::Bundle, rust: bool) -> Result<Self> {
+    Self::prepare(bundle, rust, false)
+  }
+
+  fn prepare(mut bundle: crate::bundle::Bundle, rust: bool, launch: bool) -> Result<Self> {
     let package =
       crate::bundle::Package::parse(bundle.files.get("package.json").map(String::as_str))?;
     let app = crate::bundle::AppInfo::new(&mut bundle, &package, rust)?;
@@ -345,7 +353,13 @@ impl Desktop {
       }
     });
     if windows {
-      api.prebuild(app.features.has(Feature::WebGpu), !rust);
+      // Compile the main scripts while AppKit starts. Elsewhere main runs at once, so prepare the page first.
+      let early = cfg!(target_os = "macos") && launch;
+      api.prebuild(app.features.has(Feature::WebGpu), !rust, early);
+      #[cfg(target_os = "macos")]
+      if early {
+        renderer::native::prepare_appkit();
+      }
     }
     crate::web::LOCAL_NETWORK.store(app.features.has(Feature::LocalNetwork), Ordering::Relaxed);
     let template = Arc::new(Template {
@@ -1393,6 +1407,7 @@ impl Desktop {
     api.prebuild(
       template.app.features.has(Feature::WebGpu),
       !template.app.rust_main,
+      false,
     );
     let waker = cx.waker();
     queue.set_wake(move || waker.wake());

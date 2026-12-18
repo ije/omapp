@@ -4,6 +4,13 @@ use std::cell::RefCell;
 #[cfg(target_os = "macos")]
 pub use super::macos::activation_policy;
 
+#[cfg(target_os = "macos")]
+pub fn prepare_appkit() {
+  let mtm = objc2::MainThreadMarker::new().expect("the app must start on the main thread");
+  let _ = objc2_app_kit::NSApp(mtm);
+  crate::trace("appkit initialized");
+}
+
 #[derive(Clone, Copy)]
 pub enum WindowEvent {
   Changed,

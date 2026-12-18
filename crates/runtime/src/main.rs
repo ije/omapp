@@ -85,7 +85,7 @@ fn main() {
       let directory = directory.unwrap_or(home);
       (omapp_runtime::bundle::read(&directory)?, None)
     };
-    let app = omapp_runtime::desktop::Desktop::from_bundle(bundle)?;
+    let app = omapp_runtime::desktop::Desktop::load_bundle(bundle, !check)?;
     if let Some(input) = input {
       app.reload_from(input);
     }

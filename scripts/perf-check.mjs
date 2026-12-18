@@ -7,10 +7,10 @@
 //   node scripts/perf-check.mjs examples/react/dist/react [runs] [margin]    (Linux)
 //
 // FCP is the median of `runs` starts (default 5) after one cold start. Memory is the footprint on macOS, as in Activity
-// Monitor, the resident size on Linux, and the private working set on Windows, as in Task Manager, 3 s after the
-// first paint. Idle CPU is the CPU time of the next 5 s, so it
-// also checks that an idle window draws no frames. The window must show: a hidden window draws no frames. The margin
-// is a fraction of the goal (default 0.2), and idle CPU may use 1% of one core.
+// Monitor, the resident size on Linux, and the private working set on Windows, as in Task Manager.
+// Measure CPU over 5 s starting 3 s after paint. On macOS, also measure after the system launch polling ends.
+// The window must show so the measurement includes any frames the app draws while idle.
+// The margin is a fraction of the goal (default 0.2), and idle CPU may use 1% of one core.
 import { spawn, execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
@@ -20,10 +20,14 @@ if (!exe) {
   process.exit(1)
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const env = { ...process.env, OMAPP_TRACE_FCP: '1' }
+// A direct exec skips LSEnvironment in Info.plist and the runtime would have to restart.
+if (process.platform === 'darwin') env.MallocSpaceEfficient = '1'
 // The CPU time in ms and the memory in MB.
-const usage = pid => {
+const usage = (pid, readMemory) => {
   if (process.platform === 'win32') {
-    const script = `$p = Get-Process -Id ${pid}; $m = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}').WorkingSetPrivate; "$($p.TotalProcessorTime.TotalMilliseconds) $m"`
+    const memory = readMemory ? `(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}').WorkingSetPrivate` : '0'
+    const script = `$cpu = (Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds; $m = ${memory}; "$cpu $m"`
     const [cpu, bytes] = execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim().split(/\s+/).map(Number)
     return { cpu, memory: bytes / 1048576 }
   }
@@ -32,11 +36,11 @@ const usage = pid => {
   const seconds = parts.reduce((total, part) => total * 60 + part, 0)
   let memory = Number(rss) / 1024
   // The same number as the HUD: private pages and shared memory, without the file pages of the libraries.
-  if (process.platform === 'linux') {
+  if (readMemory && process.platform === 'linux') {
     const status = readFileSync(`/proc/${pid}/status`, 'utf8')
     memory = ['RssAnon', 'RssShmem'].reduce((total, name) => total + Number(new RegExp(name + ':\\s+(\\d+)').exec(status)?.[1] ?? 0), 0) / 1024
   }
-  if (process.platform === 'darwin') {
+  if (readMemory && process.platform === 'darwin') {
     const [, size, unit] = /Footprint: ([\d.]+) (\w+)/.exec(execFileSync('footprint', [String(pid)], { encoding: 'utf8' }))
     memory = Number(size) * { KB: 1 / 1024, MB: 1, GB: 1024 }[unit]
   }
@@ -46,28 +50,37 @@ const usage = pid => {
 // Starts the app and resolves the ms from the start to the first paint. `idle` measures the app after it.
 const run = idle => new Promise((resolve, reject) => {
   const start = performance.timeOrigin + performance.now()
-  const child = spawn(exe, [], { env: { ...process.env, OMAPP_TRACE_FCP: '1' }, stdio: ['ignore', 'ignore', 'pipe'] })
-  const timer = setTimeout(() => child.kill('SIGKILL'), 20000)
+  const child = spawn(exe, [], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  const timer = setTimeout(() => child.kill('SIGKILL'), idle ? 40000 : 20000)
   let log = '', result
   child.stderr.on('data', async data => {
     log += data
-    const match = !result && /first contentful paint at ([\d.]+)/.exec(log)
+    const match = !result && /first contentful paint at ([\d.]+)\r?\n/.exec(log)
     if (!match) return
     result = { fcp: Number(match[1]) - start }
     if (idle) {
-      await sleep(3000)
-      const before = usage(child.pid)
-      await sleep(5000)
-      const after = usage(child.pid)
-      result.memory = after.memory
-      result.cpu = (after.cpu - before.cpu) / 50
+      // On macOS 15 libapp_launch_measurement can poll the main queue for 10 s, even for an empty window.
+      const painted = performance.now()
+      const mac = process.platform === 'darwin'
+      for (const second of mac ? [3, 12] : [3]) {
+        await sleep(painted + second * 1000 - performance.now())
+        const since = performance.now()
+        const before = usage(child.pid, false)
+        await sleep(5000)
+        const elapsed = performance.now() - since
+        const after = usage(child.pid, second === 3)
+        if (second === 3) result.memory = after.memory
+        const cpu = 100 * (after.cpu - before.cpu) / elapsed
+        if (mac && second === 3) console.log(`post_launch_cpu_percent=${cpu.toFixed(1)}`)
+        else result.cpu = cpu
+      }
     }
     child.kill()
   })
   child.once('exit', () => {
     clearTimeout(timer)
-    if (result) resolve(result)
-    else reject(new Error(`No first contentful paint:\n${log}`))
+    if (result && (!idle || Number.isFinite(result.cpu))) resolve(result)
+    else reject(new Error(`Incomplete ${result ? 'idle' : 'first paint'} measurement:\n${log}`))
   })
 })
 
