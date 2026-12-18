@@ -22,7 +22,7 @@ use std::{
   collections::HashMap,
   rc::{Rc, Weak},
   sync::{
-    Arc,
+    Arc, PoisonError,
     atomic::{AtomicBool, Ordering},
   },
   time::{Duration, Instant},
@@ -33,8 +33,10 @@ pub(crate) struct View {
   data: Weak<crate::render::ViewState>,
   input: Weak<view::Input>,
   title: Option<String>,
-  // The document revision that `title` was read at.
+  // The document revision that `title` was read at, its `<title>` node, and the `<title>` nodes of the page.
   titled: u64,
+  title_node: Option<usize>,
+  titles: Vec<usize>,
   preload: Option<Rc<JsContext>>,
   // The bundled chunk of `webPreferences.preload`.
   script: Option<String>,
@@ -73,6 +75,9 @@ type Reloaded = (
 );
 
 static RELOADED: std::sync::Mutex<Option<Reloaded>> = std::sync::Mutex::new(None);
+
+// The windows whose pages made `<iframe>` web views, which a web view event wakes.
+pub(crate) static FRAMED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 
 /// Ends the process after the app ran.
 pub fn exit(code: i32) -> ! {
@@ -350,7 +355,9 @@ impl Desktop {
       let link = link.clone();
       move || {
         link.wake_main();
-        link.wake_pages();
+        for &id in FRAMED.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+          link.wake_page(id);
+        }
       }
     });
     if windows {
@@ -460,6 +467,13 @@ impl Desktop {
           ToPage::All(command) => {
             if command["op"] == "theme" {
               self.host.borrow_mut().sync_theme();
+            } else if command["op"] == "accessibility" {
+              for &id in self.views.keys() {
+                self.link.page(ToPage::Window(
+                  id,
+                  serde_json::json!({"op":"window","args":["accessibility", id, command["on"]]}),
+                ));
+              }
             } else if command["op"] == "reload" {
               let host = self.host.borrow();
               for &id in self.views.keys() {
@@ -519,7 +533,7 @@ impl Desktop {
                 if tree.active() {
                   window.refresh();
                 } else {
-                  tree.update(window, id, None);
+                  let _ = tree.update(window, id, None);
                 }
               });
             }
@@ -664,6 +678,10 @@ impl Desktop {
           }
           "close" => {
             if let Some(view) = self.views.remove(&id) {
+              FRAMED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|&other| other != id);
               if let Some(data) = view.data.upgrade() {
                 data.frames.borrow_mut().clear();
               }
@@ -940,16 +958,57 @@ impl Desktop {
 
   fn titles(&mut self, mut cx: Option<&mut App>) -> Result<()> {
     for (&id, view) in &mut self.views {
-      let Some(title) = (self.host.borrow().store.borrow())
-        .pages
-        .get(&id)
-        .filter(|page| page.doc.nodes.latest() != view.titled)
-        .map(|page| {
-          view.titled = page.doc.nodes.latest();
-          page.doc.title()
-        })
-      else {
-        continue;
+      let title = {
+        let host = self.host.borrow();
+        let store = host.store.borrow();
+        let Some(page) = store.pages.get(&id) else {
+          continue;
+        };
+        let nodes = &page.doc.nodes;
+        let since = std::mem::replace(&mut view.titled, nodes.latest());
+        if since == view.titled {
+          continue;
+        }
+        // A search walks all nodes, so it runs only when a title, its text or the set of titles changes.
+        let title = |id: usize| nodes.get(id).is_some_and(|node| node.tag == "title");
+        let mut changed = false;
+        for id in nodes.changed_since(since) {
+          if title(id) {
+            changed = true;
+            if !view.titles.contains(&id) {
+              view.titles.push(id);
+            }
+          } else if nodes
+            .get(id)
+            .and_then(|node| node.parent)
+            .is_some_and(title)
+          {
+            changed = true;
+          }
+        }
+        view.titles.retain(|&id| title(id));
+        // The only title stays the page title while it is in the document and out of SVG.
+        let kept = |id: usize| {
+          let mut node = id;
+          while let Some(parent) = nodes[node].parent {
+            if nodes[parent].tag == "svg" {
+              return false;
+            }
+            node = parent;
+          }
+          node == 0
+        };
+        if !changed
+          && (view.titles.is_empty()
+            || nodes.tree() <= since
+            || view.titles.len() == 1
+              && view.title_node == Some(view.titles[0])
+              && kept(view.titles[0]))
+        {
+          continue;
+        }
+        view.title_node = page.doc.title_node();
+        view.title_node.map(|node| page.doc.title_text(node))
       };
       if view.title == title {
         continue;

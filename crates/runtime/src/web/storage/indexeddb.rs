@@ -105,7 +105,7 @@ impl Connection {
     ensure!(!raw.is_null(), "Cannot allocate browser storage");
     let connection = Self(raw, RefCell::default());
     ensure!(code == sql::SQLITE_OK, "Cannot open browser storage");
-    unsafe { sql::sqlite3_busy_timeout(raw, 5000) };
+    unsafe { sql::sqlite3_busy_timeout(raw, 1000) };
     connection.exec(c"PRAGMA synchronous=NORMAL")?;
     Ok(connection)
   }
@@ -687,9 +687,19 @@ impl State {
       if strict {
         connection.exec(c"PRAGMA synchronous=FULL")?;
       }
-      if let Err(error) = connection.exec(if writes { c"BEGIN IMMEDIATE" } else { c"BEGIN" }) {
+      // Writers of this process wait in the scheduler, so a busy file has a writer in another process. The page
+      // tries again later and does not block its thread.
+      unsafe { sql::sqlite3_busy_timeout(connection.0, if writes { 0 } else { 1000 }) };
+      let begun = connection.exec(if writes { c"BEGIN IMMEDIATE" } else { c"BEGIN" });
+      let busy = unsafe { sql::sqlite3_extended_errcode(connection.0) } & 0xff == sql::SQLITE_BUSY;
+      unsafe { sql::sqlite3_busy_timeout(connection.0, 1000) };
+      if let Err(error) = begun {
         self.idle.push(connection);
-        return Err(error);
+        return Err(if busy {
+          anyhow!("BusyError: The database is in use")
+        } else {
+          error
+        });
       }
       self.active.insert(
         id,
@@ -1347,5 +1357,25 @@ mod tests {
     assert_eq!(started(&shared), [3, 5]);
     shared.finish(3, true);
     assert_eq!(started(&shared), [4, 5, 6]);
+  }
+
+  #[test]
+  fn a_writer_of_another_process_does_not_block_the_page() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = State::new(Arc::default());
+    state.configure(directory.path().join("idb.sqlite"));
+    state.meta().unwrap();
+    shared(&state.path, |shared| {
+      transaction(shared, 1, "a", &["x"], true);
+      shared.transactions[0].owner = state.owner;
+    });
+    let other = Connection::open(&state.path).unwrap();
+    other.exec(c"BEGIN IMMEDIATE").unwrap();
+    let start = std::time::Instant::now();
+    let error = state.call("generate", &json!([1, 1])).unwrap_err();
+    assert!(error.to_string().starts_with("BusyError"), "{error}");
+    assert!(start.elapsed() < std::time::Duration::from_millis(500));
+    other.exec(c"ROLLBACK").unwrap();
+    assert!(state.active(&json!(1)).is_ok());
   }
 }

@@ -1403,7 +1403,7 @@ pub(crate) fn inline_text(
   // The opacity of the inline boxes around a node, and of the node itself when it is a spliced box.
   let fade = |node: usize| {
     std::iter::successors(Some(node).filter(|&node| node < doc.nodes.len()), |&up| {
-      doc.nodes[up].parent
+      crate::render::element::query::flat_parent(doc, styles, up)
     })
     .take_while(|&up| up != id)
     .filter(|&up| {
@@ -1807,6 +1807,10 @@ pub(crate) fn inline_text(
           }
           space = true;
           continue;
+        }
+        // Like CSS, spaces before a kept line break go away.
+        if c == '\n' && space && !preserve && text.len() > start && text.ends_with(' ') {
+          text.pop();
         }
         // Like Chrome, uppercase and lowercase take the full case mappings, like `ß` to `SS`.
         let full = match transform {

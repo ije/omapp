@@ -80,6 +80,9 @@ impl PageState {
           removed.push(face.family);
         }
       }
+      if !removed.is_empty() {
+        style::FONT_NAMES.with(|names| *names.borrow_mut() = Default::default());
+      }
       for family in removed {
         self.fonts_changed(&family);
       }
@@ -394,7 +397,19 @@ impl PageState {
   fn fonts_changed(&mut self, family: &str) {
     self.fonts.loads += 1;
     self.fonts.families.push(family.to_owned());
-    style::FONT_NAMES.with(|names| *names.borrow_mut() = Default::default());
+    // The new family or alias joins the names, so a `local()` source doesn't list the system families again.
+    let name = self
+      .fonts
+      .aliases
+      .get(family)
+      .map_or(family, String::as_str);
+    style::FONT_NAMES.with(|names| {
+      let mut names = names.borrow_mut();
+      names.1.clear();
+      if !names.0.is_empty() {
+        names.0.insert(family.to_ascii_lowercase(), name.to_owned());
+      }
+    });
     // Invalidate only font-dependent values. A new style cache loses constructed and CSSOM-edited sheets.
     self.styles.cache.environment.metrics = None;
     self.styles.invalidate();

@@ -328,7 +328,12 @@ pub(crate) struct Scripted {
   pub(crate) id: u32,
   pub(crate) rules: Vec<((u8, f64), Style, Option<Easing>)>,
   pub(crate) effect: Animation,
-  pub(crate) base: Option<(Rc<dyn std::any::Any>, crate::css::properties::Vars)>,
+  // The style that built the tracks, and its copy with the variables of the node when it has none of its own.
+  pub(crate) base: Option<(
+    Rc<dyn std::any::Any>,
+    crate::css::properties::Vars,
+    Option<Style>,
+  )>,
   pub(crate) playback: Playback,
 }
 
@@ -396,26 +401,35 @@ impl Scripted {
       }
     };
     let vars = &styles.vars[id];
-    let base = if style.vars().is_empty() && !vars.is_empty() {
-      let mut style = style.clone();
-      style.set_vars(vars.clone());
-      Cow::Owned(style)
-    } else {
-      Cow::Borrowed(style)
-    };
+    let merged = style.vars().is_empty() && !vars.is_empty();
+    let vars = if merged { vars } else { style.vars() };
     if self
       .base
       .as_ref()
-      .is_none_or(|(old, vars)| !Rc::ptr_eq(old, &owner) || !Rc::ptr_eq(vars, base.vars()))
+      .is_none_or(|(old, kept, _)| !Rc::ptr_eq(old, &owner) || !Rc::ptr_eq(kept, vars))
     {
-      self.effect.tracks = tracks(&base, &self.rules, &styles.registry, styles.theme, false);
-      self.base = Some((owner, base.vars().clone()));
+      let copy = merged.then(|| {
+        let mut style = style.clone();
+        style.set_vars(vars.clone());
+        style
+      });
+      let base = copy.as_ref().unwrap_or(style);
+      self.effect.tracks = tracks(base, &self.rules, &styles.registry, styles.theme, false);
+      self.base = Some((owner, vars.clone(), copy));
     }
+    let base = self.base.as_ref().and_then(|(.., copy)| copy.as_ref());
     let (local, paused) = (self.playback.at(now), self.playback.rate == 0.);
     Some(
       self
         .effect
-        .sample(local, paused, &base, &styles.registry, out(), coarse)
+        .sample(
+          local,
+          paused,
+          base.unwrap_or(style),
+          &styles.registry,
+          out(),
+          coarse,
+        )
         .0,
     )
   }

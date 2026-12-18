@@ -320,6 +320,7 @@ const forgetRemoved = (parent, next) => {
       }
   }
   if (pointerCapture && !pointerCapture.isConnected) pointerCapture = null;
+  if (scrollStart && !scrollStart.isConnected) scrollStart = null;
   if (gotCapture && !gotCapture.isConnected) {
     gotCapture = null;
     dispatch(

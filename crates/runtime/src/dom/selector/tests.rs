@@ -392,6 +392,12 @@ fn invalid_selectors_reject_the_whole_list() {
     ":target-within",
     ":blank",
     ":local-link",
+    "a::before.b",
+    "a::after#b",
+    "::before[c]",
+    "::before*",
+    "::before::after",
+    "::marker::before",
   ] {
     assert!(
       Selector::parse(&format!("p, {selector}"), None).is_empty(),
@@ -410,6 +416,10 @@ fn invalid_selectors_reject_the_whole_list() {
     "a::starting-style",
     "select, ::picker(select)",
     "a::before:hover",
+    "a::before::marker",
+    "::part(x)::before",
+    "::slotted(b)::after",
+    "dialog::backdrop::starting-style",
   ] {
     assert!(!Selector::parse(selector, None).is_empty(), "{selector}");
   }
@@ -910,9 +920,13 @@ fn slotted_and_part_take_what_chrome_takes_after_them() {
     ("::slotted(a):hover", None),
     ("::slotted(a)::part(b)", None),
   ] {
+    // Like Chrome, some of these don't parse.
     let parsed = Selector::parse(selector, None);
     assert_eq!(
-      parsed[0].shadow_target().map(|(kind, _)| kind),
+      parsed
+        .first()
+        .and_then(|parsed| parsed.shadow_target())
+        .map(|(kind, _)| kind),
       target,
       "{selector}"
     );
@@ -954,4 +968,13 @@ fn changes_mark_only_the_nodes_that_read_their_kind() {
   assert_eq!(dirty(&doc, &mut cache), [false, true, false]);
   doc.nodes[i].attrs.set("style", "color:blue");
   assert_eq!(dirty(&doc, &mut cache), [false, false, true]);
+}
+
+#[test]
+fn has_arguments_read_text_and_state_only_from_pseudo_classes() {
+  let kinds = |text: &str| reads(&Selector::parse(text, None)[0]);
+  assert_eq!(kinds("a[href] > #x.y"), 1 | 1 << 8);
+  assert_eq!(kinds(":is(b, [title])"), 1);
+  assert_ne!(kinds("a:hover") & 1 << 5, 0);
+  assert_ne!(kinds("p:empty") & 1 << 3, 0);
 }

@@ -3,26 +3,41 @@
 use crate::css::value::{image, tokens::components};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-// The image cursor of each `cursor` value with images, and the values that no page loaded yet.
+// The page that builds boxes now: its base URL and scale, which relative URLs and `image-set()` read.
+type Page = (Option<Rc<url::Url>>, u32);
+
+// The image cursor of each `cursor` value with images in each page, and those that no page loaded yet.
 type Cursors = (
-  rustc_hash::FxHashMap<Rc<str>, renderer::Cursor>,
-  Vec<Rc<str>>,
+  rustc_hash::FxHashMap<(Rc<str>, Page), renderer::Cursor>,
+  Vec<(Rc<str>, Page)>,
 );
 
 thread_local! {
   static CURSORS: RefCell<Cursors> = RefCell::default();
+  static PAGE: RefCell<Page> = RefCell::default();
+}
+
+/// Sets the base URL and scale of the page whose boxes the next builds make.
+pub(crate) fn page(base: Option<&url::Url>, scale: f32) {
+  PAGE.with_borrow_mut(|page| {
+    if page.0.as_deref() != base {
+      page.0 = base.cloned().map(Rc::new);
+    }
+    page.1 = scale.to_bits();
+  });
 }
 
 /// The cursor of a `cursor` list with images. It shows `keyword`, the last of the list, until an image loads.
 pub(crate) fn image_cursor(value: &str, keyword: renderer::Cursor) -> renderer::Cursor {
+  let page = PAGE.with_borrow(Clone::clone);
   CURSORS.with_borrow_mut(|(cursors, waiting)| {
-    if let Some(&cursor) = cursors.get(value) {
+    let key = (Rc::from(value), page);
+    if let Some(&cursor) = cursors.get(&key) {
       return cursor;
     }
     let cursor = renderer::Cursor::image(keyword);
-    let value: Rc<str> = value.into();
-    cursors.insert(value.clone(), cursor);
-    waiting.push(value);
+    cursors.insert(key.clone(), cursor);
+    waiting.push(key);
     cursor
   })
 }
@@ -36,15 +51,13 @@ const MAX_SIZE: f32 = 128.;
 
 /// Loads the images of new image cursors with the URLs of a page, on an image thread. The first image that loads
 /// is the picture.
-pub(crate) fn load(
-  base: Option<&url::Url>,
-  assets: &HashMap<String, std::path::PathBuf>,
-  scale: f32,
-) {
-  for value in CURSORS.with_borrow_mut(|(_, waiting)| std::mem::take(waiting)) {
-    let Some(cursor) = CURSORS.with_borrow(|(cursors, _)| cursors.get(&value).copied()) else {
+pub(crate) fn load(assets: &HashMap<String, std::path::PathBuf>) {
+  for key in CURSORS.with_borrow_mut(|(_, waiting)| std::mem::take(waiting)) {
+    let Some(cursor) = CURSORS.with_borrow(|(cursors, _)| cursors.get(&key).copied()) else {
       continue;
     };
+    let (value, (base, scale)) = key;
+    let (base, scale) = (base.as_deref(), f32::from_bits(scale));
     let mut images = components(&value, ',');
     images.pop();
     // Each image with its file, resolution and hotspot.
@@ -159,11 +172,20 @@ mod tests {
   fn cursor_pictures_take_the_first_image_that_loads_with_its_hotspot_and_resolution() {
     let value =
       format!("url(missing.png), image-set(url({PNG}) 2x, url(other.png) 1x) 1 5, pointer");
+    let base = url::Url::parse("file:///nowhere/").unwrap();
+    super::page(Some(&base), 2.);
     let cursor = crate::style::cursor(&value).unwrap();
     assert_eq!(cursor.keyword(), renderer::Cursor::Pointer);
     assert!(super::waiting());
-    let base = url::Url::parse("file:///nowhere/").unwrap();
-    super::load(Some(&base), &Default::default(), 2.);
+    super::load(&Default::default());
+    // Another page has its own cursor for the same value, and the first page keeps its cursor.
+    super::page(None, 1.);
+    crate::style::cursor(&value).unwrap();
+    assert!(super::waiting());
+    super::load(&Default::default());
+    super::page(Some(&base), 2.);
+    crate::style::cursor(&value).unwrap();
+    assert!(!super::waiting());
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while cursor.picture().is_none() && std::time::Instant::now() < end {
       std::thread::sleep(std::time::Duration::from_millis(5));

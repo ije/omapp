@@ -2265,3 +2265,28 @@ fn subgrids_give_the_same_contributions_to_each_sizing_pass_of_the_parent() {
   assert_eq!(tracks(&tree), [vec![32.5, 47.5], vec![20., 20.]]);
   assert_eq!(place(&tree, 4), [32.5, 20., 47.5, 20.]);
 }
+
+#[test]
+fn rows_fill_a_percent_min_or_max_height_like_chrome() {
+  // In a 300px parent, `min-height: 100%` gives the `1fr` row the rest, so the footer sits at the bottom, and
+  // `max-height: 8%` takes the `minmax(0, 1fr)` row down to 4px.
+  let laid_out = |rows: Vec<Track>, bound: fn(Node) -> Node| {
+    let items = [words(2, &[20.]), words(3, &[20.]), words(4, &[20.])];
+    let grid = bound(grid(columns(Vec::new(), rows)).children(items));
+    laid_out(node().h(px(300.)).child(grid), 400.)
+  };
+  let auto = track(TrackSize::Auto);
+  let tree = laid_out(vec![auto, fr(1.), auto], |grid| {
+    grid.min_h(Length::Fraction(1.))
+  });
+  assert_eq!(tracks(&tree)[1], [10., 280., 10.]);
+  assert_eq!(place(&tree, 4)[1], 290.);
+  let shrink = Track {
+    min: TrackSize::Length(px(0.).into()),
+    max: TrackSize::Fr(1.),
+  };
+  let tree = laid_out(vec![auto, shrink], |grid| {
+    grid.max_h(Length::Fraction(0.08))
+  });
+  assert_eq!(round(tracks(&tree)[1].clone(), 100.), [10., 4., 10.]);
+}

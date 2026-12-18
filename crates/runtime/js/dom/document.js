@@ -5,6 +5,7 @@ class Document extends Node {
     if (!tag) {
       this._xml = 'application/xml';
       xmlDocuments++;
+      xmlGone.register(this);
     }
   }
   get textContent() {
@@ -450,8 +451,17 @@ class XMLDocument extends Document {
     return this.documentElement?.namespaceURI === XHTML ? super.body : null;
   }
 }
+// Live XML documents. A wrapper keeps its root wrapper or `_owner` alive, so its document still counts.
 let xmlDocuments = 0;
-const inXML = node => xmlDocuments > 0 && !!(node.nodeType === 9 ? node : node.ownerDocument)._xml;
+const xmlGone = new FinalizationRegistry(() => xmlDocuments--);
+const inXML = node => {
+  if (!xmlDocuments) return false;
+  let rec = node._m;
+  while (rec.up) rec = rec.up;
+  if (rec === records[0]) return false;
+  const root = of(rec);
+  return !!(root.nodeType === 9 ? root : root._owner)?._xml;
+};
 DocumentFragment.prototype.getElementById = Document.prototype.getElementById;
 const cookies = new Map();
 for (const [name, selector, tags, attrs] of [

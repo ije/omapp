@@ -303,14 +303,15 @@ impl Grid {
       terminal.control(SCROLL_ROW, f64::from((-f32::from(asked) / cell_h).round()));
     }
     let scrolled = drawn.scroll;
-    // The focus is read here, because it doesn't build the element again.
-    let focused = self.view.store.try_borrow().is_ok_and(|store| {
-      store
-        .pages
-        .get(&self.view.id)
-        .and_then(|page| page.doc.nodes.get(self.id))
-        .is_some_and(|node| node.state & crate::css::selector::FOCUS != 0)
-    });
+    // The focus is read here, because it doesn't build the element again. An inactive window has no focus.
+    let focused = cx.window.is_active()
+      && self.view.store.try_borrow().is_ok_and(|store| {
+        store
+          .pages
+          .get(&self.view.id)
+          .and_then(|page| page.doc.nodes.get(self.id))
+          .is_some_and(|node| node.state & crate::css::selector::FOCUS != 0)
+      });
     let scale = cx.window.scale_factor();
     if drawn
       .look
@@ -328,7 +329,7 @@ impl Grid {
       // The page reads the new size in its next task.
       crate::jsc::Waker::current().wake();
     }
-    terminal.focus(focused && cx.window.is_active());
+    terminal.focus(focused);
     let mut frame: Frame = unsafe { std::mem::zeroed() };
     if terminal.frame(&mut frame) {
       drawn.scroll = frame.scroll;

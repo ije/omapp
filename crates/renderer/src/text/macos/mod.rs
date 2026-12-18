@@ -322,7 +322,7 @@ fn css_weight(weight: f32) -> f32 {
 }
 
 fn css_stretch(width: f32) -> f32 {
-  let at = (width + 1.) * 4.;
+  let at = ((width + 1.) * 4.).clamp(0., 8.);
   let (low, high) = (
     STRETCHES[at.floor() as usize],
     STRETCHES[at.ceil() as usize],
@@ -596,7 +596,8 @@ impl Book {
         descriptor,
       },
     );
-    self.families.clear();
+    // Other families keep their faces, so their font ids and shaped lines stay.
+    self.families.retain(|(name, _), _| **name != *family);
     Ok(family.to_owned())
   }
 
@@ -1043,6 +1044,25 @@ mod tests {
   }
 
   #[test]
+  fn a_leading_byte_order_mark_keeps_the_indexes() {
+    let text = TextSystem::default();
+    let id = text.font(&Font::new("Helvetica")).unwrap();
+    let source = "\u{feff}ab";
+    let span = Span {
+      len: source.len(),
+      font: id,
+      size: px(16.),
+      letter_spacing: px(0.),
+      word_spacing: px(0.),
+      inset: [px(0.); 2],
+      nowrap: false,
+    };
+    let line = text.shape(source, px(16.), &[span]);
+    let indexes: Vec<_> = line.glyphs.iter().map(|glyph| glyph.index).collect();
+    assert_eq!(indexes.last(), Some(&4), "{indexes:?}");
+  }
+
+  #[test]
   fn later_families_fill_in_missing_glyphs_before_the_system_fonts() {
     let text = TextSystem::default();
     let fonts = |family: &str| {
@@ -1220,6 +1240,7 @@ mod tests {
       (400., 500., 100.)
     );
     assert_eq!((css_stretch(0.), css_stretch(-1.)), (1., 0.5));
+    assert_eq!((css_stretch(-1.5), css_stretch(1.5)), (0.5, 2.));
     assert_eq!(find_index(0.1, &KIT_WEIGHTS), 3.5);
   }
 }

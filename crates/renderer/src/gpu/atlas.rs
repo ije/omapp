@@ -12,6 +12,7 @@ use std::{
 };
 
 const MAX_GLYPH_PIXELS: usize = 4 << 20;
+const MAX_IMAGE_PIXELS: usize = 32 << 20;
 const MAX_AGE: u32 = 60;
 const PENDING_SUBMISSION: u64 = u64::MAX;
 const MIN_TEXTURE_SIDE: i32 = 1024;
@@ -431,7 +432,7 @@ impl<B: PageStore> Atlas<B> {
   }
 
   // `read` holds the tiles that the scene of this frame reads, which the next paint copies spans from.
-  pub fn finish_frame(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>) {
+  pub fn finish_frame(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)> + Clone) {
     let frame = self.frame.replace(self.frame.get().wrapping_add(1));
     if !self.streams.borrow().is_empty() {
       self.drop_spares(MAX_AGE);
@@ -444,16 +445,23 @@ impl<B: PageStore> Atlas<B> {
       freed.retain(|_, (_, at)| now.wrapping_sub(*at) < MAX_AGE);
     }
     drop(freed);
+    // Images that no frame drew for a while go when they fill the budget, also while frames run without a pause.
+    if frame.is_multiple_of(MAX_AGE / 4) {
+      let image_pixels: usize = (self.tiles.borrow().iter())
+        .filter(|(key, _)| matches!(key, TileKey::Image(_)))
+        .filter_map(|(_, entry)| entry.tile.as_ref().map(pixels))
+        .sum();
+      if image_pixels > MAX_IMAGE_PIXELS {
+        self.release_images(read.clone(), MAX_AGE);
+      }
+    }
     let mut glyph_pixels = self.glyph_pixels.get();
-    // Glyphs used in the last frames stay, so a sweep that frees too little isn't repeated at once.
+    // A sweep that frees too little, as when the scene reads most glyphs, isn't repeated at once.
     if glyph_pixels <= MAX_GLYPH_PIXELS || frame.wrapping_sub(self.swept.get()) < MAX_AGE / 4 {
       return;
     }
     self.swept.set(frame);
     let mut tiles = self.tiles.borrow_mut();
-    let old = |key: &TileKey, entry: &Entry| {
-      matches!(key, TileKey::Glyph(_)) && frame.wrapping_sub(entry.used.get()) >= MAX_AGE
-    };
     // Glyph instances read whole tiles, so a tile origin finds them. Copied spans read tiles without
     // asking the atlas, so the scene keeps its tiles.
     let place = |tile: Tile| {
@@ -463,30 +471,52 @@ impl<B: PageStore> Atlas<B> {
         tile.rect.origin,
       )
     };
-    let mut unread: FxHashSet<_> = (tiles.iter())
-      .filter(|(key, entry)| old(key, entry))
-      .filter_map(|(_, entry)| entry.tile.map(place))
+    let mut unread: FxHashMap<_, (u32, usize)> = (tiles.iter())
+      .filter(|(key, _)| matches!(key, TileKey::Glyph(_)))
+      .filter_map(|(_, entry)| {
+        let tile = entry.tile?;
+        Some((
+          place(tile),
+          (frame.wrapping_sub(entry.used.get()), pixels(&tile)),
+        ))
+      })
       .collect();
-    if !unread.is_empty() {
-      for (color, page, texels) in read {
-        unread.remove(&(color, page, texels.origin.map(|value| value as i32)));
+    for (color, page, texels) in read {
+      unread.remove(&(color, page, texels.origin.map(|value| value as i32)));
+    }
+    // Old glyphs go, and then the least recently used ones until a quarter of the budget is free.
+    let mut ages: Vec<_> = unread.values().copied().collect();
+    ages.sort_unstable_by_key(|&(age, _)| std::cmp::Reverse(age));
+    let (mut over, mut cut) = (
+      glyph_pixels.saturating_sub(MAX_GLYPH_PIXELS * 3 / 4),
+      u32::MAX,
+    );
+    for (age, size) in ages {
+      if age < MAX_AGE && over == 0 {
+        break;
       }
+      (over, cut) = (over.saturating_sub(size), age);
     }
     let mut retired = self.retired.borrow_mut();
     tiles.retain(|key, entry| {
-      if !old(key, entry) {
+      if !matches!(key, TileKey::Glyph(_)) {
         return true;
       }
       let Some(tile) = entry.tile else {
-        return false;
+        return frame.wrapping_sub(entry.used.get()) < MAX_AGE;
       };
-      if !unread.contains(&place(tile)) {
-        entry.used.set(frame);
-        return true;
+      match unread.get(&place(tile)) {
+        Some(&(age, _)) if age >= cut => {
+          glyph_pixels -= pixels(&tile);
+          retired.push_back((PENDING_SUBMISSION, tile));
+          false
+        }
+        Some(_) => true,
+        None => {
+          entry.used.set(frame);
+          true
+        }
       }
-      glyph_pixels -= pixels(&tile);
-      retired.push_back((PENDING_SUBMISSION, tile));
-      false
     });
     self.glyph_pixels.set(glyph_pixels);
   }
@@ -520,19 +550,20 @@ impl<B: PageStore> Atlas<B> {
 
   pub fn release(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>) {
     self.drop_spares(0);
-    self.release_images(read);
+    self.release_images(read, 2);
     self.free_retired();
     self.pages.borrow_mut().trim();
   }
 
-  // The tiles of the last frame and of `scene`, whose spans the next paint can copy, must stay.
-  fn release_images(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>) {
+  // Frees the images unused for `age` frames. The tiles of the last frame and of `scene`, whose spans the next
+  // paint can copy, must stay.
+  fn release_images(&self, read: impl IntoIterator<Item = (bool, u32, Rect<f32>)>, age: u32) {
     let frame = self.frame.get();
     let mut tiles = self.tiles.borrow_mut();
     let old = |key: &TileKey, entry: &Entry| {
       matches!(key, TileKey::Image(_))
         && !entry.held.get()
-        && frame.wrapping_sub(entry.used.get()) > 1
+        && frame.wrapping_sub(entry.used.get()) >= age
     };
     // Images can draw a part of their tile.
     let mut unread: FxHashMap<u32, Vec<Rect<i32>>> = FxHashMap::default();
@@ -1015,6 +1046,50 @@ mod tests {
     assert!(
       scene.replay(&photo_span).is_none(),
       "the photo copy reads it"
+    );
+  }
+
+  #[test]
+  fn glyphs_over_the_budget_go_least_recently_used_first() {
+    let atlas = Atlas::new(Fake::default());
+    for id in 1..=6 {
+      atlas.get_or_insert_with(&glyph(id), &mut || Ok(raster(1024, 1024)));
+      atlas.finish_frame([]);
+    }
+    while atlas.frame.get() <= MAX_AGE / 4 {
+      atlas.finish_frame([]);
+    }
+    let tiles = atlas.tiles.borrow();
+    let kept: Vec<_> = (1..=6)
+      .filter(|&id| tiles.contains_key(&glyph(id)))
+      .collect();
+    assert_eq!(kept, [4, 5, 6]);
+    assert_eq!(atlas.glyph_pixels.get(), 3 << 20);
+  }
+
+  #[test]
+  fn unused_images_over_the_budget_go_while_frames_run() {
+    let atlas = Atlas::new(Fake::default());
+    let insert = |id, side| {
+      (atlas.get_or_insert_with(&TileKey::Image(id), &mut || Ok(raster(side, side))))
+        .unwrap()
+        .0
+    };
+    let big = insert(1, 6000);
+    for _ in 0..MAX_AGE * 2 {
+      insert(2, 8);
+      atlas.finish_frame([]);
+    }
+    let tiles = atlas.tiles.borrow();
+    assert!(tiles.get(&TileKey::Image(1)).is_none());
+    assert!(tiles.get(&TileKey::Image(2)).is_some());
+    assert!(
+      atlas
+        .pages
+        .borrow()
+        .freed
+        .iter()
+        .any(|tile| tile.id == big.id && tile.page == big.page)
     );
   }
 

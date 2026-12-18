@@ -461,17 +461,22 @@ impl<'de> Deserialize<'de> for Nodes {
 
 impl Document {
   pub fn title(&self) -> Option<String> {
+    self.title_node().map(|id| self.title_text(id))
+  }
+
+  pub(crate) fn title_text(&self, id: usize) -> String {
+    (self.text(id).split_ascii_whitespace())
+      .collect::<Vec<_>>()
+      .join(" ")
+  }
+
+  // The first `<title>` in tree order.
+  pub(crate) fn title_node(&self) -> Option<usize> {
     let mut pending = vec![0];
     while let Some(id) = pending.pop() {
       let node = &self.nodes[id];
       if node.tag == "title" {
-        return Some(
-          self
-            .text(id)
-            .split_ascii_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        );
+        return Some(id);
       }
       // A `<title>` of SVG is not the title of the page.
       if node.tag != "svg" {

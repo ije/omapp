@@ -14,6 +14,15 @@ type Snapshot = accesskit::TreeUpdate;
 type Snapshot = Vec<u8>;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// Changes other than focus wait this long after the last snapshot, so animations don't rebuild the tree each frame.
+const GAP: Duration = Duration::from_millis(100);
+
+// Whether VoiceOver runs, for the windows of a Rust main.
+#[cfg(target_os = "macos")]
+pub(super) static VOICE_OVER: std::sync::atomic::AtomicBool =
+  std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -30,15 +39,26 @@ unsafe extern "C" {
 
 #[cfg(target_os = "macos")]
 pub(super) fn observe(main: &super::Main) {
+  use std::sync::atomic::Ordering;
   extern "C" fn changed(on: bool) {
+    VOICE_OVER.store(on, Ordering::Relaxed);
     super::main::MAIN.with_borrow(|main| {
-      if let Some(main) = main.upgrade() {
+      let Some(main) = main.upgrade() else {
+        return;
+      };
+      if main.engine.is_some() {
         main.event("accessibilityClient", on.into(), "omapp:accessibility");
+      } else {
+        main.link.page(super::ToPage::All(
+          serde_json::json!({"op":"accessibility","on":on}),
+        ));
       }
     });
   }
   // SAFETY: installed on main. AppKit owns the observer for the life of the app.
-  if unsafe { omapp_ax_observe(changed) } {
+  let on = unsafe { omapp_ax_observe(changed) };
+  VOICE_OVER.store(on, Ordering::Relaxed);
+  if on && main.engine.is_some() {
     let _ = main.eval(
       "__omappEvent('accessibilityClient',0,true)",
       "omapp:accessibility",
@@ -79,6 +99,11 @@ pub(super) struct Tree {
   pub(super) last: Option<([u64; 4], Option<usize>, f32)>,
   // A busy main thread only needs the newest frame.
   pending: Option<Arc<Mutex<Option<Snapshot>>>>,
+  built: Option<Instant>,
+  // A timer waits to build the changes that came within `GAP`.
+  pub(super) armed: bool,
+  // The user scroll moves that the mirror has.
+  pub(super) moves: u64,
 }
 
 #[derive(Default)]
@@ -162,13 +187,19 @@ impl Tree {
     self.enabled
   }
 
-  pub fn update(&mut self, window: &renderer::Window, id: u64, page: Option<&Page>) {
+  // Sends a new snapshot to main, or gives the time to wait before the next one.
+  pub fn update(
+    &mut self,
+    window: &renderer::Window,
+    id: u64,
+    page: Option<&Page>,
+  ) -> Option<Duration> {
     #[cfg(target_os = "macos")]
     let scale = window.zoom();
     #[cfg(not(target_os = "macos"))]
     let scale = window.scale_factor();
     let rows = if self.active() {
-      let Some(page) = page else { return };
+      let page = page?;
       let state = &page.state;
       let key = (
         [
@@ -181,14 +212,26 @@ impl Tree {
         scale,
       );
       if self.last == Some(key) {
-        return;
+        return None;
+      }
+      // UI Automation never tells that its clients left, so changes wait while none listens.
+      // SAFETY: a plain query.
+      #[cfg(windows)]
+      if !unsafe { windows::Win32::UI::Accessibility::UiaClientsAreListening() }.as_bool() {
+        return Some(Duration::from_secs(1));
+      }
+      let now = Instant::now();
+      if let (Some((.., focus, _)), Some(built)) = (self.last, self.built)
+        && focus == key.1
+        && now < built + GAP
+      {
+        return Some(built + GAP - now);
       }
       self.last = Some(key);
+      self.built = Some(now);
       elements(page, scale)
     } else {
-      if self.last.take().is_none() {
-        return;
-      }
+      self.last.take()?;
       Vec::new()
     };
     #[cfg(target_os = "macos")]
@@ -201,7 +244,7 @@ impl Tree {
     let snapshot = self.kit.snapshot(rows);
     let pending = self.pending.get_or_insert_with(Default::default);
     if pending.lock().unwrap().replace(snapshot).is_some() {
-      return;
+      return None;
     }
     let pending = pending.clone();
     #[cfg(not(target_os = "linux"))]
@@ -228,6 +271,7 @@ impl Tree {
         };
       }
     }));
+    None
   }
 }
 

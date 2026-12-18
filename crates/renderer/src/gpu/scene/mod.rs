@@ -760,7 +760,7 @@ impl Scene {
   }
 
   // The atlas texels that this scene reads: (color page, page, texels). Copies of its spans read them again.
-  pub(crate) fn texels(&self) -> impl Iterator<Item = (bool, u32, Rect<f32>)> + '_ {
+  pub(crate) fn texels(&self) -> impl Iterator<Item = (bool, u32, Rect<f32>)> + Clone + '_ {
     self.layers.iter().flat_map(|layer| {
       let mask = (layer.effect.as_ref())
         .and_then(|effect| effect.mask.as_ref())

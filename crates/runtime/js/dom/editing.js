@@ -1,16 +1,31 @@
 // An input method composes `text` over `start..end`. It began at `at`, where it replaced `removed`.
 const marked = () => composition && [composition.start, composition.end];
 // With a range, `text` is only that part of the text, and `length` is the length of all of it, so an input method
-// query does not copy a large document.
+// query does not copy a large document. In an editing host, only the text nodes in the range are read.
 internal.__omappEditing = (from, to) => {
-  const state = editing();
-  if (state && from != null) {
+  const host = from != null && !terminalOf(active) && !editable(active) && !!active?.isContentEditable,
+    state = editing(host);
+  if (!state || from == null) return state;
+  if (!host) {
     state.length = state.text.length;
     state.text = state.text.slice(from, to);
+    return state;
   }
+  let length = 0;
+  const stack = [active._m];
+  while (stack.length) {
+    const rec = stack.pop();
+    if (rec.tag === '#text') {
+      const value = own(rec);
+      if (length + value.length > from && length < to)
+        state.text += value.slice(Math.max(from - length, 0), to - length);
+      length += value.length;
+    } else if (rec.tag !== '#comment') for (let i = rec.kids.length; i--;) stack.push(rec.kids[i]);
+  }
+  state.length = length;
   return state;
 };
-const editing = () =>
+const editing = (host = false) =>
   terminalOf(active)
     ? {
         id: active._id,
@@ -30,7 +45,7 @@ const editing = () =>
       : active?.isContentEditable
         ? {
             id: active._id,
-            text: active.textContent,
+            text: host ? '' : active.textContent,
             start: textOffset(active, selection.anchorNode, selection.anchorOffset),
             end: textOffset(active, selection.focusNode, selection.focusOffset),
             node: selection.focusNode?._id,

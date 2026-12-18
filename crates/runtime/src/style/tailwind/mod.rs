@@ -20,6 +20,7 @@ mod variant;
 
 type Pairs = Vec<(String, String)>;
 type Nested = (Vec<String>, String, Pairs);
+type Applied = Rc<[Rc<Rule>]>;
 
 #[derive(Clone, Default)]
 struct Body {
@@ -252,6 +253,10 @@ struct Config {
   // The attribute values with variables that `vars` has read.
   read: FxHashSet<Box<str>>,
   applied: Vec<(Rc<Stylesheet>, Rc<Stylesheet>)>,
+  // The top-level rules of author sheets by address, with their rules after `@apply` when they change, and the
+  // count after the last cleanup.
+  rules: FxHashMap<usize, (std::rc::Weak<Rule>, Option<Applied>)>,
+  kept: usize,
   sorted: Vec<(Sort, u64, Vec<Rule>)>,
   chunks: Vec<(u64, Rc<Stylesheet>)>,
   keys: FxHashMap<usize, u64>,
@@ -688,22 +693,48 @@ impl Config {
         *sheet = applied.clone();
         continue;
       }
-      let rules = self.apply(&sheet.0, None, &mut used);
-      let applied = rules.map_or_else(
-        || sheet.clone(),
-        |rules| Rc::new(Stylesheet(rules.into_iter().map(Rc::new).collect())),
-      );
-      // An unused `@utility` or `@theme` variable does not use the variables and keyframes it names.
+      // A changed sheet keeps most of its rules, so only the rules that this config has not seen are read. The
+      // weak reference keeps the address of a rule from being reused.
       fn plain(rule: &Rule, used: &mut String) {
         match rule {
+          // An unused `@utility` or `@theme` variable does not use the variables and keyframes it names.
           Rule::Layer(_, children) => children.iter().for_each(|child| plain(child, used)),
           _ if !configures(rule) => used.push_str(&rule.source()),
           _ => {}
         }
       }
-      for rule in &applied.0 {
-        plain(rule, &mut used);
+      let mut changed = false;
+      let mut rules = Vec::with_capacity(sheet.0.len());
+      for rule in &sheet.0 {
+        let key = Rc::as_ptr(rule) as usize;
+        let output = match self.rules.get(&key) {
+          Some((_, output)) => output.clone(),
+          None => {
+            let output = self
+              .apply(std::slice::from_ref(rule), None, &mut used)
+              .map(|rules| rules.into_iter().map(Rc::new).collect::<Rc<[_]>>());
+            match &output {
+              Some(rules) => rules.iter().for_each(|rule| plain(rule, &mut used)),
+              None => plain(rule, &mut used),
+            }
+            self
+              .rules
+              .insert(key, (Rc::downgrade(rule), output.clone()));
+            output
+          }
+        };
+        match output {
+          Some(output) => {
+            changed = true;
+            rules.extend(output.iter().cloned());
+          }
+          None => rules.push(rule.clone()),
+        }
       }
+      let applied = match changed {
+        true => Rc::new(Stylesheet(rules)),
+        false => sheet.clone(),
+      };
       self.applied.push((sheet.clone(), applied.clone()));
       *sheet = applied;
     }
@@ -713,6 +744,10 @@ impl Config {
         .iter()
         .any(|list| list.iter().any(|sheet| Rc::ptr_eq(sheet, source)))
     });
+    if self.rules.len() > 2 * self.kept + 1024 {
+      self.rules.retain(|_, (rule, _)| rule.strong_count() > 0);
+      self.kept = self.rules.len();
+    }
     let header = self.vars(&used) || first;
     let mut added = Vec::new();
     let mut rules = Vec::new();

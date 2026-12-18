@@ -72,11 +72,22 @@ const activation = node => {
   );
 };
 // Keep the scope of `root.querySelectorAll('input[name=...]')`: no template contents, no shadow trees.
+// Groups stay the same until the tree or an attribute changes, so each member maps to its group till then.
+let groups = new WeakMap(),
+  groupsShape = -1,
+  groupsAttrs = -1;
 const group = radio => {
   const name = radio.name,
     form = radio.form,
     root = real(radio).getRootNode();
   if (!name || root === radio) return [radio];
+  if (groupsShape !== shape || groupsAttrs !== attrsChanged) {
+    groups = new WeakMap();
+    groupsShape = shape;
+    groupsAttrs = attrsChanged;
+  }
+  const known = groups.get(radio);
+  if (known) return known;
   const result = [],
     stack = [];
   for (let i = root._m.kids.length; i--;) stack.push(root._m.kids[i]);
@@ -88,6 +99,7 @@ const group = radio => {
     }
     if (rec.tag !== 'template') for (let i = rec.kids.length; i--;) stack.push(rec.kids[i]);
   }
+  for (const other of result) groups.set(other, result);
   return result;
 };
 // Like Chrome, a box that the user can scroll takes the focus from scripts and the keyboard, not from a press.

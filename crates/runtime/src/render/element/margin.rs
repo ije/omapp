@@ -74,9 +74,10 @@ pub(super) fn inline_fade(
   child: usize,
   id: usize,
 ) -> f32 {
-  std::iter::successors(Some(child), |&node| {
-    doc.nodes.get(node).and_then(|node| node.parent)
-  })
+  std::iter::successors(
+    Some(child).filter(|&node| node < doc.nodes.len()),
+    |&node| super::query::flat_parent(doc, styles, node),
+  )
   .take_while(|&node| node != id)
   .skip(1)
   .filter(|&up| {

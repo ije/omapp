@@ -262,6 +262,7 @@ pub(super) fn children(
             ))
           },
           gap,
+          rtl,
         )
       } else {
         let requeued = std::cell::Cell::new(false);

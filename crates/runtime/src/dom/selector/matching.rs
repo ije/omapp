@@ -323,6 +323,8 @@ pub(super) fn reads(selector: &Selector) -> u16 {
       | match simple {
         SimpleSelector::Class(_) => 1 << 8,
         SimpleSelector::Universal => 0,
+        // The tag, the id and the attributes are in kind 0. Only pseudo-classes read the text and the state.
+        SimpleSelector::Tag(_) | SimpleSelector::Id(_) | SimpleSelector::Attribute(..) => 1,
         SimpleSelector::Pseudo(name, _, parsed, ..)
           if matches!(
             name.as_str(),

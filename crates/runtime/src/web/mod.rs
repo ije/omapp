@@ -1115,7 +1115,14 @@ impl State {
                             // Gzip data can inflate 1000 times, so inflate it in small steps.
                             while (!input.is_empty() || zstd.as_ref().is_some_and(|zstd| zstd.2)) && buffer.len() < limit {
                                 match (&mut gzip, &mut zstd) {
-                                    (Some(decoder), _) => { decoder.write_all(&input.split_to(input.len().min(4096)))?; buffer.append(decoder.get_mut()); }
+                                    (Some(decoder), _) => {
+                                        let mut chunk = input.split_to(input.len().min(4096));
+                                        while !chunk.is_empty() {
+                                            // As Chrome, data after the end of the gzip stream is dropped.
+                                            match decoder.write(&chunk)? { 0 => { input.clear(); break; } read => { let _ = chunk.split_to(read); } }
+                                        }
+                                        buffer.append(decoder.get_mut());
+                                    }
                                     (_, Some((codec, done, more, got))) => {
                                         let (output, read) = codec.write(&input, 0, done, limit - buffer.len())?;
                                         (*more, *got) = (output.len() == limit - buffer.len(), *got || !input.is_empty());

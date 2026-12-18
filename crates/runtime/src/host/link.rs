@@ -176,13 +176,6 @@ impl Link {
     }
   }
 
-  pub(crate) fn wake_pages(&self) {
-    match &*self.pages() {
-      None => self.0.page.wake(),
-      Some(pages) => pages.values().for_each(|queue| queue.wake()),
-    }
-  }
-
   pub(crate) fn main(&self, message: ToMain) {
     self
       .0

@@ -36,24 +36,35 @@ impl Fingerprint for Style {
       self.flex_direction as u8,
     )
       .hash(hasher);
-    for value in [
-      self.size.width,
-      self.size.height,
-      self.padding.top,
-      self.padding.left,
-    ]
-    .into_iter()
-    .chain([self.margin.top, self.margin.left, self.margin.bottom])
-    .chain([self.inset.top, self.inset.left])
+    let (inset, padding, margin) = (self.inset, self.padding, self.margin);
+    for value in [self.size, self.min_size, self.max_size, self.gap]
+      .into_iter()
+      .flat_map(|size| [size.width, size.height])
+      .chain(
+        [inset, padding, margin]
+          .into_iter()
+          .flat_map(|edges| [edges.top, edges.right, edges.bottom, edges.left]),
+      )
+      .chain([self.flex_basis])
     {
       length(hasher, value);
     }
+    [
+      self.flex_grow,
+      self.flex_shrink,
+      self.aspect_ratio.unwrap_or(-1.),
+    ]
+    .map(f32::to_bits)
+    .hash(hasher);
     for color in [self.background, self.border_color, self.text.color] {
       color
         .map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits))
         .hash(hasher);
     }
-    self.border_widths.top.0.to_bits().hash(hasher);
+    let border = self.border_widths;
+    [border.top, border.right, border.bottom, border.left]
+      .map(|width| width.0.to_bits())
+      .hash(hasher);
     length(hasher, self.corner_radii.x.top_left);
     (
       self.opacity.map(f32::to_bits),
@@ -238,6 +249,25 @@ mod tests {
       &kept,
       &styles.styled(crate::Style::default(), 2.)
     ));
+  }
+
+  #[test]
+  fn layout_lengths_part_the_buckets() {
+    // Animated sizes, insets and edges land in their own buckets, so a lookup compares few styles.
+    let mut styles = Interned::<super::Styled>::default();
+    let sets: [fn(&mut crate::Style, crate::Length); 3] = [
+      |style, value| style.max_size.height = value,
+      |style, value| style.inset.right = value,
+      |style, value| style.padding.bottom = value,
+    ];
+    for set in sets {
+      for frame in 1..=50 {
+        let mut style = crate::Style::default();
+        set(&mut style, px(frame as f32).into());
+        styles.styled(style, 2.);
+      }
+    }
+    assert_eq!(styles.values.len(), 150);
   }
 
   #[test]

@@ -634,7 +634,7 @@ impl Terminal {
     let mut info: Info = unsafe { std::mem::zeroed() };
     unsafe { vt_info(state.vt, &mut info) };
     let mut json = format!(
-      "{{\"cursor\":[{},{},{}],\"alternate\":{},\"mouse\":{},\"bottom\":{},\"total\":{},\"offset\":{},\"title\":",
+      "{{\"cursor\":[{},{},{}],\"alternate\":{},\"mouse\":{},\"bottom\":{},\"total\":{},\"offset\":{},\"revision\":{},\"title\":",
       info.cursor_x,
       info.cursor_y,
       info.cursor_visible != 0,
@@ -643,15 +643,19 @@ impl Terminal {
       info.bottom != 0,
       info.total,
       info.offset,
+      state.revision,
     );
     quote(&mut json, &info.title.text());
     let mut cwd = path_of(&info.pwd.text());
-    json.push_str(",\"process\":");
-    let foreground = match (&state.pty, state.pid) {
-      (Some(pty), Some(pid)) if process => pty.foreground(pid),
+    let pid = state.pid;
+    let foreground = match (&state.pty, pid) {
+      (Some(pty), Some(pid)) if process => Some(pty.foreground(pid)),
       _ => None,
     };
-    match foreground {
+    // Finding the process can take long, and the thread that reads the PTY must not wait for it.
+    drop(state);
+    json.push_str(",\"process\":");
+    match foreground.and_then(|find| find()) {
       Some(pid) => {
         let (name, directory) = pty::process(pid);
         let _ = write!(json, "{{\"pid\":{pid},\"name\":");
@@ -666,7 +670,7 @@ impl Terminal {
     }
     json.push_str(",\"cwd\":");
     quote(&mut json, &cwd);
-    let _ = match state.pid {
+    let _ = match pid {
       Some(pid) => write!(json, ",\"pid\":{pid}}}"),
       None => write!(json, ",\"pid\":null}}"),
     };

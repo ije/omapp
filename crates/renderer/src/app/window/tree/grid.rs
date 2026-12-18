@@ -2482,13 +2482,8 @@ impl LayoutTree<'_> {
       // Like Chrome, the rows size again in a definite height: the min-height or max-height of the grid when they
       // leave it, or the height that flexible rows below `1fr` first gave the grid, so `0.5fr` takes half of it.
       if axis == 1 && space.is_none() && table.is_none() {
-        let fixed = |value: Length, size: Option<f32>| {
-          size
-            .filter(|_| matches!(value, Length::Px(_)))
-            .map(|size| size - edges.height)
-        };
-        let least = fixed(styled.min_size.height, min.height);
-        let most = fixed(styled.max_size.height, max.height);
+        let least = min.height.map(|size| size - edges.height);
+        let most = max.height.map(|size| size - edges.height);
         let factors: f32 = (definitions[1].iter())
           .filter_map(|track| match track.1 {
             Flex(factor) => Some(factor),

@@ -121,6 +121,7 @@ define_class!(
         #[unsafe(method(applicationDidChangeScreenParameters:))]
         fn screens_changed(&self, _: &AnyObject) {
             screen::measure_screens();
+            vsync::screens_changed();
         }
 
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]

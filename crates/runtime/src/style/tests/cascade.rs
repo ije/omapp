@@ -377,6 +377,19 @@ fn revert_rolls_back_to_user_agent_and_lower_layers() {
 }
 
 #[test]
+fn all_inherit_takes_non_inherited_values_of_the_parent() {
+  let doc = Document::parse(
+    "<div style='width:30px;padding-left:4px;color:red'><span id=s style='all:inherit'></span></div>",
+  );
+  let styles = styles(&doc, 800., 600.);
+  let get = |name| styles[element(&doc, "#s")].get(name).cloned();
+  assert_eq!(get("width").as_deref(), Some("30px"));
+  assert_eq!(get("padding-left").as_deref(), Some("4px"));
+  assert_eq!(get("display").as_deref(), Some("block"));
+  assert_eq!(get("color").as_deref(), Some("red"));
+}
+
+#[test]
 fn generated_content_inherits_every_inherited_property() {
   let doc = Document::parse(
     "<style>p{font-weight:700;text-transform:uppercase;letter-spacing:2px;width:10px}p::before{content:'x'}</style><p>a</p>",

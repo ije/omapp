@@ -161,7 +161,7 @@ internal.__omappInput = (
           range.setStartAfter(range.startContainer);
         if (range.endContainer.nodeType === 3 && !range.endOffset) range.setEndBefore(range.endContainer);
         const { startContainer: start, startOffset: offset } = range;
-        style = formats(rangeNodes(range).find(part => part.end > part.start)?.node);
+        style = formats(wrap(rangeNodes(range).find(part => part[2] > part[1])?.[0]));
         range.deleteContents();
         // Like Chrome, a delete across blocks joins what is left of the last block to the first, after the inline
         // boxes that end at the join.

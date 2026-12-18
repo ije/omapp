@@ -857,6 +857,14 @@ fn window_titles_follow_the_document() {
       ("document.querySelector('title').remove()", None),
       ("document.title = 'Restored'", Some("Restored")),
       ("document.title = ''", Some("")),
+      (
+        "globalThis.held = document.createElement('div'); held.innerHTML = '<title>Held</title>'",
+        Some(""),
+      ),
+      ("document.head.prepend(held)", Some("Held")),
+      ("held.remove()", Some("")),
+      ("document.head.remove()", None),
+      ("document.documentElement.prepend(held)", Some("Held")),
     ] {
       renderer.eval(script, "test").unwrap();
       desktop.pump(None, None).unwrap();

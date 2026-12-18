@@ -323,6 +323,25 @@ fn form_pseudo_classes_follow_script_state() {
 }
 
 #[test]
+fn radio_groups_follow_names_types_forms_and_moves() {
+  checked_page(
+    "<html><body><form id=f><input type=radio name=g id=a checked><input type=radio name=g id=b></form><input type=radio name=g id=c form=f><input type=radio name=g id=d></body></html>",
+    r#"
+        const $ = id => document.getElementById(id), on = () => [...'abcd'].filter(id => $(id).checked).join('');
+        $('b').checked = true; check('same form', () => on() === 'b');
+        $('c').checked = true; check('form attribute', () => on() === 'c');
+        $('d').checked = true; check('no form', () => on() === 'cd');
+        $('c').removeAttribute('form'); $('c').checked = true; check('form attribute removed', () => on() === 'c');
+        $('b').type = 'checkbox'; $('b').checked = true; $('a').checked = true; check('type changed', () => on() === 'abc');
+        document.body.append($('a')); $('a').checked = true; check('moved out of the form', () => on() === 'ab');
+        $('d').name = 'h'; $('d').checked = true; check('renamed', () => on() === 'abd');
+        const box = document.createElement('div'); box.innerHTML = '<input type=radio name=p checked><input type=radio name=p checked><input type=radio name=p checked>';
+        check('parsed checked radios', () => [...box.children].map(input => +input.checked).join('') === '001');
+        "#,
+  );
+}
+
+#[test]
 fn labels_walkers_names_documents_selectors_and_validity_follow_browsers() {
   checked_page(
     "<html><body><label><input type=checkbox id=c><input id=t><textarea id=ta></textarea><span id=s>s</span></label>\

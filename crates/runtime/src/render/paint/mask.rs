@@ -34,16 +34,36 @@ pub(crate) fn mask(
             && let Some(reach) = shapes.as_ref().and_then(|shape| shape.1)
         {
             let view = window.content_mask().bounds;
-            let step = |room: Pixels| (f32::from(room) / 256.).ceil().clamp(0., 16.) * 256.;
-            let room = [
-                -step(bounds.left() - view.left()),
-                -step(bounds.top() - view.top()),
-                size[0].ceil() + step(view.right() - bounds.right()),
-                size[1].ceil() + step(view.bottom() - bounds.bottom()),
-            ];
+            let gaps = [
+                bounds.left() - view.left(),
+                bounds.top() - view.top(),
+                view.right() - bounds.right(),
+                view.bottom() - bounds.bottom(),
+            ]
+            .map(f32::from);
             let reach = [reach[0].floor(), reach[1].floor(), reach[2].ceil(), reach[3].ceil()];
-            let [left, top] = [0, 1].map(|side| reach[side].max(room[side]));
-            let [right, bottom] = [2, 3].map(|side| reach[side].min(room[side]));
+            // The part of the reach in the box and in the room toward the window edges.
+            let clip = |room: [f32; 4]| {
+                let [left, top] = [0, 1].map(|side| reach[side].max(-room[side]));
+                let [right, bottom] = [2, 3].map(|side| reach[side].min(size[side - 2].ceil() + room[side]));
+                [left, top, right, bottom]
+            };
+            let needed = clip(gaps.map(|gap| gap.max(0.)));
+            // Scrolls keep the last area while it holds the part that shows, and a new one takes 512 px more.
+            let at = sized(size, &units).count();
+            let old = dom.rasters.masks.get(&key).map(|(inputs, _)| {
+                let [left, top, width, height] = [0, 1, 2, 3].map(|index| inputs.number(at + index));
+                [left, top, left + width, top + height]
+            });
+            let [left, top, right, bottom] = match old {
+                Some(old)
+                    if (0..2).all(|side| reach[side] <= old[side] && old[side] <= needed[side])
+                        && (2..4).all(|side| needed[side] <= old[side] && old[side] <= reach[side]) =>
+                {
+                    old
+                }
+                _ => clip(gaps.map(|gap| ((gap + 512.) / 256.).ceil().clamp(0., 16.) * 256.)),
+            };
             area = [left, top, (right - left).max(1.), (bottom - top).max(1.)];
             if reach != [left, top, right, bottom] {
                 window.paint_volatile();
@@ -106,16 +126,10 @@ pub(crate) fn mask(
                 })
         }) {
             // Boxes with the same mask inputs and size share one image.
-            let shared = masks.values().find_map(|(old, image)| {
-                image
-                    .as_ref()
-                    .filter(|image| {
-                        *old == inputs
-                            && [image.size().width as u32, image.size().height as u32] == raster
-                    })
-                    .cloned()
-            });
-            let image = if shared.is_some() {
+            let mut index = view.shared_masks.borrow_mut();
+            let shared = index.get(&(inputs.clone(), raster)).and_then(std::sync::Weak::upgrade);
+            let reused = shared.is_some();
+            let image = if reused {
                 shared
             } else if shapes.is_none()
                 && let Some(bytes) = super::super::effects::gradient::axis_mask(style, &units, size, raster)
@@ -145,7 +159,7 @@ pub(crate) fn mask(
                     };
                     // A file that still decodes is a transparent layer until the window redraws.
                     kinds.push(source.map(|(bitmap, tree)| match tree {
-                        Some((tree, _)) => usvg::ImageKind::SVG(tree.clone()),
+                        Some((tree, _)) => usvg::ImageKind::SVG((**tree).clone()),
                         None => {
                             let stub = super::super::raster::resvg::stub(bitmap);
                             decoded.push((stub.clone(), bitmap.clone()));
@@ -187,6 +201,12 @@ pub(crate) fn mask(
                     }
                 }
             };
+            if let Some(image) = image.as_ref().filter(|_| !reused) {
+                if index.len() > 64 && index.len() > masks.len() * 2 {
+                    index.retain(|_, image| image.strong_count() > 0);
+                }
+                index.insert((inputs.clone(), raster), std::sync::Arc::downgrade(image));
+            }
             if let Some((_, Some(old))) = masks.insert(key, (inputs, image))
                 && std::sync::Arc::strong_count(&old) == 1
             {

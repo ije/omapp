@@ -652,7 +652,7 @@ mod tests {
 
   #[test]
   #[cfg(target_os = "macos")]
-  fn lines_shape_once_per_window_until_fonts_change() {
+  fn lines_shape_once_per_window_and_stay_when_a_face_is_added() {
     let text = crate::TextSystem::new();
     let window = text.for_window();
     let first = window.shape_line("cached", px(16.), &run(0));
@@ -663,9 +663,8 @@ mod tests {
       .add_font(bytes, "Chalkduster", Default::default(), 0)
       .unwrap();
     assert!(text.families().iter().any(|family| family == "Chalkduster"));
-    let fresh = window.shape_line("cached", px(16.), &run(0));
-    assert!(!Rc::ptr_eq(&first.line, &fresh.line));
-    assert_eq!(first.line.width, fresh.line.width);
+    let kept = window.shape_line("cached", px(16.), &run(0));
+    assert!(Rc::ptr_eq(&first.line, &kept.line));
   }
 
   #[test]

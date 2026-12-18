@@ -217,6 +217,7 @@ fn ranges_and_iterators_follow_moved_merged_and_removed_nodes() {
         check('iterator before', () => it.referenceNode.localName === 'i' && it.pointerBeforeReferenceNode && it.nextNode()?.localName === 'i');
         r.textContent = '';
         check('iterator clear', () => it.referenceNode === r && !it.pointerBeforeReferenceNode && it.nextNode() === null);
+        check('fragments shift live ranges', () => { const host = document.createElement('div'), t = document.createElement('template'); host.innerHTML = '<i></i><u></u>'; document.body.append(host); t.innerHTML = '<b></b><s>x</s>'; getSelection().collapse(host, 2); const range = document.createRange(); range.setStart(host, 1); range.setEnd(host, 2); const frag = t.content.cloneNode(true), other = t.content.cloneNode(true), inner = document.createRange(); inner.setStart(other, 1); inner.setEnd(other.lastChild.firstChild, 1); host.insertBefore(frag, host.lastChild); host.append(other); const ok = host.innerHTML === '<i></i><b></b><s>x</s><u></u><b></b><s>x</s>' && range.startOffset === 1 && range.endOffset === 4 && getSelection().anchorOffset === 4 && inner.startContainer === other && inner.startOffset === 0 && inner.endContainer === other && inner.endOffset === 0; host.remove(); return ok; });
         "#,
   );
 }
@@ -629,6 +630,7 @@ fn range_contents_walk_only_the_boundary_paths() {
         const range = document.createRange(); range.setStart(one.firstChild, 1); range.setEnd(three.lastChild, 2);
         check('cloneContents', () => { const div = document.createElement('div'); div.append(range.cloneContents()); return div.innerHTML === '<p id="one">bc<b>def</b></p><p id="two">ghi</p><p id="three"><i>jkl</i>mn</p>'; });
         check('toString', () => range.toString() === 'bcdefghijklmn');
+        check('toString off the tree', () => { const d = document.createElement('div'); d.innerHTML = 'a<!--c--><b>b<i>c</i></b>de'; const r = document.createRange(); r.setStart(d, 0); r.setEnd(d.lastChild, 1); const empty = document.createRange(); empty.setStart(d, 1); empty.setEnd(d, 2); return r.toString() === 'abcd' && empty.toString() === ''; });
         range.deleteContents();
         check('deleteContents', () => root.innerHTML === '<p id="one">a</p><p id="three">o</p>' && range.collapsed && range.startContainer === root && range.startOffset === 1);
         const list = document.createElement('ul'); for (let i = 0; i < 3000; i++) list.append(document.createElement('li')); document.body.append(list);
@@ -796,6 +798,7 @@ fn documents_like_chrome() {
         const range = document.createRange(); range.selectNodeContents(document.body);
         check('ranges in other trees', () => { try { range.comparePoint(document.createElement('x'), 0); } catch (e) { return e.name === 'WrongDocumentError' && !range.isPointInRange(document.createElement('x'), 0); } });
         check('storage has', () => (localStorage.setItem('k', 'v'), 'k' in localStorage && !('nope' in localStorage)));
+        check('attribute case follows the node document', () => { const xml = new DOMParser().parseFromString('<r/>', 'application/xml'), e = xml.createElementNS('http://www.w3.org/1999/xhtml', 'div'), inner = xml.createElementNS('http://www.w3.org/1999/xhtml', 'i'), html = document.createElement('div'); e.setAttribute('aB', 1); xml.documentElement.append(inner); inner.setAttribute('eF', 1); html.setAttribute('gH', 1); document.body.append(e); e.setAttribute('cD', 1); const names = [...e.attributes].map(a => a.name).join(); e.remove(); return names === 'aB,cd' && inner.getAttributeNames().join() === 'eF' && html.getAttributeNames().join() === 'gh'; });
     "#,
   );
 }

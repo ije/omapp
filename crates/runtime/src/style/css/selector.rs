@@ -813,6 +813,14 @@ impl Selector {
         let mut specificity = previous.as_ref().map_or([0; 3], |s| s.specificity);
         while !compound.is_empty() {
           let marker = compound.as_bytes()[0];
+          // Like Chrome, only pseudo-classes and some pseudo-elements can follow a pseudo-element.
+          let after = simple.iter().rev().find_map(|part| match part {
+            SimpleSelector::Element(name, _) => Some(name.as_str()),
+            _ => None,
+          });
+          if after.is_some() && marker != b':' {
+            return None;
+          }
           if marker == b'[' {
             let end = 1 + selector_boundary(&compound[1..], |c| c == ']');
             if end == compound.len() {
@@ -965,6 +973,17 @@ impl Selector {
               argument = &named;
             }
             if element {
+              if let Some(before) = after
+                && name != "starting-style"
+                && !matches!(
+                  (before, name.as_str()),
+                  ("before" | "after", "marker") | ("column", "scroll-marker")
+                )
+                && !(matches!(before, "part" | "slotted")
+                  && !matches!(name.as_str(), "part" | "slotted"))
+              {
+                return None;
+              }
               specificity[2] = specificity[2].saturating_add(1);
               simple.push(SimpleSelector::Element(name, argument.into()));
               continue;

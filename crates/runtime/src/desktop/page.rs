@@ -90,11 +90,18 @@ impl Desktop {
       };
       let handle = cx.open_window(window_options, |window, _| {
         let view = PageView::new(runtime, host, id, window.id());
-        #[cfg(not(target_os = "macos"))]
         {
           let mut tree = view.input.accessibility.borrow_mut();
           tree.enabled = self.template.app.rust_main;
-          tree.kit.title = options["title"].as_str().unwrap_or("omapp").into();
+          #[cfg(target_os = "macos")]
+          {
+            tree.enabled &=
+              super::accessibility::VOICE_OVER.load(std::sync::atomic::Ordering::Relaxed);
+          }
+          #[cfg(not(target_os = "macos"))]
+          {
+            tree.kit.title = options["title"].as_str().unwrap_or("omapp").into();
+          }
         }
         crate::render::Hud::install(&view.page, window);
         (data, input) = (Rc::downgrade(&view.page), Rc::downgrade(&view.input));
@@ -167,6 +174,8 @@ impl Desktop {
         input,
         title: None,
         titled: 0,
+        title_node: None,
+        titles: Vec::new(),
         preload: None,
         script: options["preload"].as_str().map(str::to_owned),
         renderer: None,
@@ -490,6 +499,8 @@ impl Desktop {
     view.loads.1 = None;
     view.renderer = Some(renderer);
     view.title = None;
+    (view.titled, view.title_node) = (0, None);
+    view.titles.clear();
     if let (Some(handle), Some(cx)) = (view.handle, cx) {
       cx.refresh_window(handle);
     }

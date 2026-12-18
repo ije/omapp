@@ -627,10 +627,12 @@ struct Track {
   step: f32,
   repeat: f32,
   frames: Vec<[f32; 16]>,
+  // The frame that hit testing last took, so events between steps skip the walk over regions.
+  turned: Option<usize>,
 }
 
 impl Track {
-  fn current(&self) -> Option<&[f32; 16]> {
+  fn current(&self) -> usize {
     let count = self.frames.len().saturating_sub(1).max(1);
     let end = self.repeat * count as f32;
     let at = (self.start.elapsed().as_secs_f32() / self.step)
@@ -641,7 +643,7 @@ impl Track {
     } else {
       at as usize % count
     };
-    self.frames.get(index).or(self.frames.last())
+    index.min(self.frames.len().saturating_sub(1))
   }
 }
 
@@ -1047,6 +1049,9 @@ impl Window {
     }
     if let Some(matrix) = &transform {
       self.live.turn(key, matrix);
+      for track in self.tracks.iter_mut().filter(|track| track.key == key) {
+        track.turned = None;
+      }
     }
     true
   }
@@ -1149,6 +1154,7 @@ impl Window {
           step,
           repeat,
           frames: transforms.to_vec(),
+          turned: None,
         });
       }
       true
@@ -1968,9 +1974,13 @@ impl Window {
     if self.dirty && self.live.listeners.is_empty() {
       self.draw(app);
     }
-    for track in &self.tracks {
-      if let Some(matrix) = track.current() {
+    for track in &mut self.tracks {
+      let index = track.current();
+      if track.turned != Some(index)
+        && let Some(matrix) = track.frames.get(index)
+      {
         self.live.turn(track.key, matrix);
+        track.turned = Some(index);
       }
     }
     self.hovered = self.live.probe(self.pointer, &mut self.under);

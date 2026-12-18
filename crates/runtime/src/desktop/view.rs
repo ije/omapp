@@ -734,6 +734,40 @@ pub(super) fn reflow(id: u64, full: bool) {
   }
 }
 
+// Builds the accessibility tree, or arms a timer for the changes that must wait.
+fn accessibility(input: &Rc<Input>, window: &mut Window, cx: &mut App) {
+  // A user scroll moves boxes without a layout, so the mirror needs the move before the tree reads it. An armed
+  // timer does it later.
+  let moves = renderer::scroll_moves();
+  let mut tree = input.accessibility.borrow_mut();
+  if tree.active() && tree.moves != moves && !tree.armed {
+    tree.moves = moves;
+    drop(tree);
+    scripted(cx, Some(window), || reflow(input.id, false));
+  } else {
+    drop(tree);
+  }
+  let Ok(store) = input.store.try_borrow() else {
+    return;
+  };
+  let mut tree = input.accessibility.borrow_mut();
+  let Some(wait) = tree.update(window, input.id, store.pages.get(&input.id)) else {
+    return;
+  };
+  if std::mem::replace(&mut tree.armed, true) {
+    return;
+  }
+  let weak = Rc::downgrade(input);
+  cx.timer(wait, move |cx| {
+    let Some(input) = weak.upgrade() else {
+      return;
+    };
+    input.accessibility.borrow_mut().armed = false;
+    cx.update_window(input.window, |window, cx| accessibility(&input, window, cx));
+  })
+  .detach();
+}
+
 // Run animation callbacks at most once per frame, or recursive requests accumulate.
 pub(crate) fn queue_animation_frame(input: Rc<Input>, window: &mut Window) {
   if !input.queued.replace(true) {
@@ -826,15 +860,8 @@ impl renderer::View for PageView {
   }
 
   fn drawn(&mut self, snapshots: Vec<renderer::Snapshot>, window: &mut Window, cx: &mut App) {
-    if self.input.accessibility.borrow().active()
-      && let Ok(store) = self.input.store.try_borrow()
-    {
-      let id = self.input.id;
-      self
-        .input
-        .accessibility
-        .borrow_mut()
-        .update(window, id, store.pages.get(&id));
+    if self.input.accessibility.borrow().active() {
+      accessibility(&self.input, window, cx);
     }
     crate::native::devtools::frame(self.input.id, false);
     // Both entries can belong to the first frame.
@@ -1069,11 +1096,17 @@ impl renderer::View for PageView {
     window: &mut Window,
     cx: &mut App,
   ) -> Option<Rect<Pixels>> {
+    let mut state = self.input.editing(Some(range.end..range.end))?;
     // A password needs the text before the range.
-    let state = self.input.editing(Some(0..range.end))?;
+    let id = state["id"].as_u64()? as usize;
+    if (self.page.store.borrow().pages.get(&self.input.id))
+      .and_then(|page| page.doc.nodes.get(id))
+      .is_some_and(|node| node.password())
+    {
+      state = self.input.editing(Some(0..range.end))?;
+    }
     // The IME asks right after an edit, before the next frame lays out the new text, so reflow first.
     scripted(cx, Some(window), || reflow(self.input.id, true));
-    let id = state["id"].as_u64()? as usize;
     let store = self.page.store.borrow();
     let dom = store.page_state(self.input.id)?;
     let password = paint::field::password(&store, self.input.id, id, &state);

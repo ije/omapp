@@ -87,7 +87,7 @@ pub(crate) type Mask = (Inputs, Option<Arc<renderer::RenderImage>>);
 
 // What made a raster, so a paint with the same inputs keeps it: the style values or the source, and the numbers of
 // the paint, which unused slots fill with 0.
-#[derive(Clone, Default, PartialEq, Hash)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Inputs {
   pub(crate) text: Rc<str>,
   bits: [u32; 24],
@@ -102,6 +102,10 @@ impl Inputs {
     }
     debug_assert!(numbers.next().is_none(), "too many raster inputs");
     Self { text, bits }
+  }
+
+  pub(crate) fn number(&self, at: usize) -> f32 {
+    f32::from_bits(self.bits[at])
   }
 }
 

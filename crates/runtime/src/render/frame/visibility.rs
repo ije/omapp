@@ -260,7 +260,10 @@ pub(super) fn drop_hidden_images(
   }
   // Control rasters use layer usize::MAX minus control kind.
   dom.rasters.backgrounds.retain(|&(id, layer), (_, image)| {
-    let keep = if layer > usize::MAX - 64 {
+    // A grouped tile stays while boxes hold it.
+    let keep = if id == usize::MAX {
+      Arc::strong_count(image) > 1
+    } else if layer > usize::MAX - 64 {
       visible(id)
         && match layer.checked_sub(background::BORDER_IMAGE) {
           Some(slot) if slot < 8 => match slot {
@@ -281,6 +284,15 @@ pub(super) fn drop_hidden_images(
       };
       visible(id)
         && match layer / 64 {
+          // The parts of a `box-decoration-break: clone` box, of the element or of a pseudo-element.
+          slot @ background::CLONE_SLOT.. => match (slot - background::CLONE_SLOT) % 3 {
+            0 => styles.values.get(id).map(|style| &**style),
+            pseudo => styles
+              .generated(id)
+              .and_then(|pseudos| pseudos.get(pseudo - 1)),
+          }
+          .and_then(|style| style.get(Prop::BACKGROUND_IMAGE))
+          .is_some_and(|value| value != "none"),
           slot @ background::CONTENT_SLOT.. => match (slot - background::CONTENT_SLOT) / 16 {
             2 => {
               image(
@@ -598,34 +610,57 @@ pub(super) fn forget(
   flipped: bool,
   window: &mut renderer::Window,
 ) {
-  // An animation goes with the last box that draws its file.
-  let mut animations = cx.view.animations.borrow_mut();
-  if !animations.is_empty() {
-    animations.retain(|file, animation| {
-      (dom.rasters.bitmaps.get(file))
-        .is_some_and(|image| Arc::strong_count(image) > 1 + usize::from(animation.shows(image)))
-    });
-  }
-  drop(animations);
-  drop_hidden_images(cx.doc, dom, cx.visible, styles, |image| {
-    window.release_image(image)
-  });
-  // Paint skips boxes far outside the window, so their SVG rasters go here. A box rasters again when it
-  // comes within one window size. A far spill draws near the window, so its raster stays.
+  // The sweeps of the caches run after a change and in the frame after it, which drops the boxes of that change, or
+  // after a scroll of half the window.
   let viewport = window.viewport_size();
-  let far = |id: usize| {
-    !dom.layout.cull.spills.contains(&id)
-      && crate::render::element::svg::far(dom.geometry.mirror.get(&id).copied(), viewport, 2.)
-  };
-  dom.rasters.svgs.retain(|&id, (_, image)| {
-    !far(id) || {
-      if Arc::strong_count(image) == 1 {
-        window.release_image(image.clone());
-      }
-      false
-    }
+  let scroll = (dom.geometry.scroll.get(&0)).map_or([0.; 2], |handle| {
+    let at = handle.offset();
+    [at.x.0, at.y.0]
   });
-  dom.rasters.svg_trees.retain(|&id, _| !far(id));
+  let changed = (
+    styles.pass,
+    cx.doc.nodes.latest(),
+    [viewport.width.0, viewport.height.0],
+  );
+  let (last, last_scroll, again) = dom.swept;
+  let fresh = flipped || !flips.is_empty() || last != changed;
+  let far_scroll = (0..2).any(|axis| {
+    (scroll[axis] - last_scroll[axis]).abs() > [viewport.width.0, viewport.height.0][axis] / 2.
+  });
+  if fresh || again || far_scroll {
+    dom.swept = (changed, scroll, fresh);
+    // An animation goes with the last box that draws its file.
+    let mut animations = cx.view.animations.borrow_mut();
+    if !animations.is_empty() {
+      animations.retain(|file, animation| {
+        (dom.rasters.bitmaps.get(file))
+          .is_some_and(|image| Arc::strong_count(image) > 1 + usize::from(animation.shows(image)))
+      });
+    }
+    drop(animations);
+    drop_hidden_images(cx.doc, dom, cx.visible, styles, |image| {
+      window.release_image(image)
+    });
+    // Paint skips boxes far outside the window, so their SVG rasters go here. A box rasters again when it
+    // comes within one window size. A far spill draws near the window, so its raster stays.
+    let far = |id: usize| {
+      !dom.layout.cull.spills.contains(&id)
+        && crate::render::element::svg::far(dom.geometry.mirror.get(&id).copied(), viewport, 2.)
+    };
+    dom.rasters.svgs.retain(|&id, (_, image)| {
+      !far(id) || {
+        if Arc::strong_count(image) == 1 {
+          window.release_image(image.clone());
+        }
+        false
+      }
+    });
+    dom.rasters.svg_trees.retain(|&id, _| !far(id));
+    cx.view
+      .mask_sources
+      .borrow_mut()
+      .retain(|key, _| dom.rasters.masks.contains_key(key));
+  }
   let has = |image: &renderer::RenderImage| window.has_image(image);
   let mut released = Vec::new();
   let decode = drop_far_images(dom, viewport, has, |image| released.push(image));
@@ -635,10 +670,6 @@ pub(super) fn forget(
   for (id, size) in decode {
     dom.media.redecode(id, size, window);
   }
-  cx.view
-    .mask_sources
-    .borrow_mut()
-    .retain(|key, _| dom.rasters.masks.contains_key(key));
   let hidden: rustc_hash::FxHashSet<usize> =
     flips.into_iter().filter(|&id| !cx.shown(id)).collect();
   {

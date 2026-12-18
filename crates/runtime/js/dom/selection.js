@@ -44,7 +44,7 @@ class Selection {
     const range = this.ranges[0],
       caret = !!range?.collapsed && !!active?.isContentEditable && active.contains(range.startContainer);
     if (!range) return;
-    const nodes = rangeNodes(range).map(({ node, start, end }) => [node._id, start, end]);
+    const nodes = rangeNodes(range);
     if (caret && !nodes.length) {
       const { startContainer: parent, startOffset: offset } = range,
         child = parent.nodeType === 1 ? (of(parent._m.kids[offset]) ?? parent.lastChild) : null;
@@ -356,7 +356,7 @@ class Selection {
     return call(
       'dom.selectionText',
       0,
-      this.ranges.flatMap(range => rangeNodes(range).map(({ node, start, end }) => [node._id, start, end]))
+      this.ranges.flatMap(range => rangeNodes(range))
     );
   }
 }

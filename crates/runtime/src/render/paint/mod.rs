@@ -1664,10 +1664,13 @@ impl Hooks for DomBox {
     let ids = || nodes[range.clone()].iter().map(|&(id, _)| id as usize);
     for id in ids() {
       // A node without a box keeps an empty rectangle at the origin.
-      if let Some(rect) = dom.geometry.mirror.get_mut(&id)
-        && *rect != [0.; 4]
+      if dom
+        .geometry
+        .mirror
+        .get(&id)
+        .is_some_and(|rect| *rect != [0.; 4])
       {
-        (rect[0], rect[1]) = (rect[0] + x, rect[1] + y);
+        dom.geometry.mirror.shift(id, [x, y]);
       }
       if let Some(reach) = reach.get_mut(id)
         && reach[0].is_finite()

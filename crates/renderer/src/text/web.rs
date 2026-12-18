@@ -398,6 +398,28 @@ mod tests {
   use crate::px;
 
   #[test]
+  fn added_faces_keep_the_shaped_lines_of_other_fonts() {
+    let text = TextSystem::new();
+    let shape = |family: &str| {
+      let run = TextRun {
+        len: 7,
+        font: Font::new(family),
+        ..TextRun::default()
+      };
+      text.shape_line("Hamburg", px(20.), &run).line
+    };
+    let (before, other) = (shape("Brand"), shape("Helvetica"));
+    let georgia = std::fs::read("/System/Library/Fonts/Supplemental/Georgia.ttf").unwrap();
+    text
+      .add_font(georgia, "Brand", FaceRules::default(), 0)
+      .unwrap();
+    assert_eq!(shape("Brand").width, shape("Georgia").width);
+    assert!(Rc::ptr_eq(&shape("Helvetica"), &other));
+    assert!(text.remove_face("Brand", 0));
+    assert_eq!(shape("Brand").width, before.width);
+  }
+
+  #[test]
   fn added_faces_match_by_their_rules_and_combine_by_range() {
     let text = TextSystem::new();
     let bytes =

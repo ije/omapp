@@ -208,7 +208,8 @@ impl StyleCache {
         .unwrap_or(style)
         .clone()
     };
-    let order = walk.walk.order();
+    // The places of the elements that changed in this pass.
+    let mut changed: Option<Vec<usize>> = None;
     for &table in &walk.tables {
       // A table with no new node and no visited element keeps the styles of the last output.
       let at = walk.walk.place(table).map_or(0, |at| at as usize);
@@ -217,14 +218,23 @@ impl StyleCache {
         previous.is_some_and(|previous| fast && previous.pass == old.made)
           && old.span == nodes
           && old.table.is_some()
-          && !order[at..at + nodes].iter().any(|&(id, _)| {
-            let id = id as usize;
-            !doc.nodes[id].tag.starts_with('#')
-              && self
-                .changed
-                .get(id)
-                .is_some_and(|&mark| mark >> 8 == self.stamp)
-          })
+          && {
+            let changed = changed.get_or_insert_with(|| {
+              let elements = self
+                .marked
+                .iter()
+                .filter(|&&id| !doc.nodes[id].tag.starts_with('#'));
+              let mut places: Vec<usize> = (elements
+                .filter_map(|&id| walk.walk.place(id))
+                .map(|at| at as usize))
+              .collect();
+              places.sort_unstable();
+              places
+            });
+            changed
+              .get(changed.partition_point(|&place| place < at))
+              .is_none_or(|&place| place >= at + nodes)
+          }
       }) {
         let cells = old.lines.iter().flat_map(|line| &line.cells);
         authored.reserve(cells.clone().count() + 1);

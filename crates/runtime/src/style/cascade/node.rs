@@ -111,6 +111,8 @@ impl NodePass<'_> {
     let no_pseudos: Rc<[usize]> = Rc::new([]);
     let unshared = style_cache.unshared;
     let mut changed = std::mem::take(&mut style_cache.changed);
+    let mut marked = std::mem::take(&mut style_cache.marked);
+    marked.clear();
     style_cache.stamp += 1;
     let stamp = style_cache.stamp << 8;
     // A fast pass numbers the counters again only when one of their inputs changed. Each entry is a node that must
@@ -255,6 +257,7 @@ impl NodePass<'_> {
                         | up.map_or(0, |up| changed!(up) & DEEP)
                         | u8::from(pointer(old.exported.as_ref()) != pointer(new.exported.as_ref()))
                             * DEEP);
+                    marked.push(id);
                     all |= (id == 0 || html.contains(&id)) && font != Some(root);
                     let pseudos = old.generated.as_ref().map(Rc::as_ptr) != new.generated.as_ref().map(Rc::as_ptr);
                     let old = flags;
@@ -1120,6 +1123,7 @@ impl NodePass<'_> {
         shadow.as_ref(),
         animated,
         style_cache.environment.scheme.as_ref(),
+        parent_style.map(Rc::as_ref),
         &mut style,
       );
       let explicit_size = cascade.contains_key(&Prop::FONT_SIZE);
@@ -2031,6 +2035,7 @@ impl NodePass<'_> {
     style_cache.inheritable = inheritable;
     style_cache.inheriting = inheriting;
     style_cache.changed = changed;
+    style_cache.marked = marked;
     (recount, counters)
   }
 }

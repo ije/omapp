@@ -322,6 +322,21 @@ fn editing_fragments_observers_and_layout() {
 }
 
 #[test]
+fn input_method_queries_read_only_their_range() {
+  checked_page(
+    "<html><body><div id=e contenteditable>ab<b>cd<!--x-->ef</b><p>gh</p></div><input id=i value=hello></body></html>",
+    r#"
+        const e = document.getElementById('e'), i = document.getElementById('i');
+        e.focus(); getSelection().collapse(e.querySelector('b').lastChild, 1);
+        const whole = __omappEditing(), part = __omappEditing(3, 7), empty = __omappEditing(5, 5), ends = [__omappEditing(0, 2).text, __omappEditing(6, 20).text];
+        check('editing host', () => whole.text === 'abcdefgh' && part.text === 'defg' && part.length === 8 && empty.text === '' && empty.length === 8 && part.start === 5 && part.end === 5 && ends.join() === 'ab,gh');
+        i.focus(); i.setSelectionRange(1, 3);
+        check('field', () => { const state = __omappEditing(1, 3); return state.text === 'el' && state.length === 5 && state.start === 1 && state.end === 3; });
+        "#,
+  );
+}
+
+#[test]
 fn inner_html_of_a_form_drops_nested_forms() {
   let (_, engine) = css_page("<form id=f><div id=d></div></form>");
   engine
@@ -909,6 +924,28 @@ fn select_options_follow_selection_and_keyboard() {
     option,
     "select option:checked"
   ));
+}
+
+#[test]
+fn removed_press_targets_are_released() {
+  let (_, engine) = css_page("<body><div id=box><p>x</p></div></body>");
+  engine.eval(r#"(() => {
+        const box = document.getElementById('box'), at = { clientX: 1, clientY: 1, button: 0, buttons: 1 };
+        __omappDispatch('pointerdown', [box.firstChild._id], at);
+        __omappDispatch('pointerup', [box.firstChild._id], { ...at, buttons: 0 });
+        __omappDispatch('pointermove', [document.body._id], { ...at, buttons: 0 });
+        globalThis.gone = new WeakRef(box.firstChild);
+        box.remove();
+    })()"#, "test").unwrap();
+  // Tasks of the press can hold the target for a while, so wait for them.
+  let released = (0..150).any(|_| {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    engine.tick().unwrap();
+    engine.collect_garbage();
+    engine.call("__omappDomSweep", &["true"]).unwrap();
+    engine.eval("gone.deref() === undefined", "test").unwrap() == "true"
+  });
+  assert!(released);
 }
 
 #[test]

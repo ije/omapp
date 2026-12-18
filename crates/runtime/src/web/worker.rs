@@ -245,14 +245,36 @@ pub(crate) struct State {
   run: Run,
 }
 
-// A preload context ends without its thread ending, so its subscribers leave with its state.
+// Closes one end of a port: messages to it are dropped. When both ends closed, neither keeps a mailbox.
+fn close_port(mailboxes: &mut HashMap<String, Option<Vec<Payload>>>, name: &str) {
+  mailboxes.remove(name);
+  let mut peer = name.to_owned();
+  let end = if peer.pop() == Some('a') { 'b' } else { 'a' };
+  peer.push(end);
+  if matches!(mailboxes.get(&peer), Some(None)) {
+    mailboxes.remove(&peer);
+  } else {
+    mailboxes.insert(name.to_owned(), None);
+  }
+}
+
+// A preload context ends without its thread ending, so its subscribers leave with its state. Their ports close, or
+// the messages that their peers post wait in mailboxes forever.
 impl Drop for State {
   fn drop(&mut self) {
-    if !self.channels.is_empty() {
-      CHANNELS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|id, _| !self.channels.contains(id));
+    if self.channels.is_empty() {
+      return;
+    }
+    let mut channels = CHANNELS
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut mailboxes = MAILBOXES.lock().unwrap_or_else(PoisonError::into_inner);
+    for id in &self.channels {
+      for name in channels.remove(id).into_iter().flat_map(|gone| gone.names) {
+        if name.starts_with(PORT) {
+          close_port(&mut mailboxes, &name);
+        }
+      }
     }
   }
 }
@@ -509,15 +531,7 @@ impl State {
           mailboxes.insert(name.to_owned(), Some(waiting));
         } else {
           subscriber.queue.retain(|(other, _)| other != name);
-          mailboxes.remove(name);
-          let mut peer = name.to_owned();
-          let end = if peer.pop() == Some('a') { 'b' } else { 'a' };
-          peer.push(end);
-          if !matches!(mailboxes.get(&peer), Some(None)) {
-            mailboxes.insert(name.to_owned(), None);
-          } else {
-            mailboxes.remove(&peer);
-          }
+          close_port(&mut mailboxes, name);
         }
         Ok(Value::Null)
       }
@@ -777,6 +791,29 @@ mod tests {
     assert!(super::CHANNELS.lock().unwrap().contains_key(&id));
     drop(state);
     assert!(!super::CHANNELS.lock().unwrap().contains_key(&id));
+  }
+
+  #[test]
+  fn ports_of_dropped_contexts_drop_new_messages() {
+    use serde_json::json;
+    let mut state = super::State::new(|_| Ok(()), false, Default::default());
+    let id = state.call("channel.open", &mut json!(null)).unwrap();
+    let name = "\0port:dropped-test:a";
+    state
+      .call("channel.subscribe", &mut json!([id, name, true]))
+      .unwrap();
+    drop(state);
+    let mut peer = super::State::new(|_| Ok(()), false, Default::default());
+    let other = peer.call("channel.open", &mut json!(null)).unwrap();
+    for _ in 0..3 {
+      peer
+        .call("channel.post", &mut json!([other, name, "1"]))
+        .unwrap();
+    }
+    assert!(matches!(
+      super::MAILBOXES.lock().unwrap().get(name),
+      Some(None)
+    ));
   }
 
   #[test]

@@ -44,8 +44,8 @@ pub(crate) struct Styles {
   // The nodes whose style moved or sized them since the last frame, which suppress scroll anchoring.
   pub(crate) unanchored: Vec<usize>,
   pseudo_made: FxHashMap<(*const [Style; 2], *const Style), Made>,
-  // The pass whose hidden pseudo-element nodes have their styles.
-  pseudo_pass: u64,
+  // The styles of the last pass, whose hidden pseudo-element nodes have their styles.
+  pseudo_values: Option<super::Chunked<Rc<Style>>>,
   // The hidden pseudo-element nodes that the last pass freed, whose data the page drops.
   pub(crate) freed_pseudos: Vec<usize>,
 }
@@ -91,8 +91,8 @@ struct Made {
   lengths: Vec<(Lengths, [Lengths; 2])>,
 }
 
-// The pass that made the selection marks. Each pass has its own number, also in the copies that frames make to
-// swap animated values in, which keep the flags of the pass.
+// The last pass that made the selection marks and flat lists, with what the next pass reads of it. Animated
+// passes are among them, so they don't restart the marks from the whole tree.
 #[derive(Default)]
 pub(crate) struct MarkBase {
   pass: u64,
@@ -100,6 +100,10 @@ pub(crate) struct MarkBase {
   serial: u64,
   flattened: bool,
   composed: Rc<FxHashMap<usize, Vec<usize>>>,
+  flags: super::Chunked<u16>,
+  user_select: super::Chunked<(super::UserSelect, usize)>,
+  children: Rc<FxHashMap<usize, Vec<usize>>>,
+  revision: u64,
 }
 
 type Key = ([f32; 2], Option<f32>, u32);
@@ -421,9 +425,9 @@ impl Styles {
     };
     // The last pass gives the marks when it had the same lists, modal subject and, but for a patch, walk.
     // Then only nodes with other style flags or another place can change, and the nodes below them.
-    let base = context.previous.as_deref().filter(|previous| {
-      self.select_base.pass == previous.pass
-        && self.select_base.subject == subject
+    let base = Some(&self.select_base).filter(|base| {
+      base.pass != 0
+        && base.subject == subject
         && !relisted
         && self.select_marks.len() <= doc.nodes.len()
     });
@@ -659,14 +663,8 @@ impl Styles {
     if let Some(kept) = kept {
       result.children = kept;
     }
-    self.sync_pseudos(
-      doc,
-      &mut result,
-      context.previous.as_deref(),
-      &mut page,
-      key.1,
-      walked,
-    );
+    self.sync_pseudos(doc, &mut result, &mut page, key.1, walked);
+    self.pseudo_values = Some(result.values.clone());
     if let Some(previous) = &context.previous {
       for range in result.values.differing(&previous.values) {
         for id in range {
@@ -694,6 +692,10 @@ impl Styles {
       serial,
       flattened: flatten,
       composed,
+      flags: result.flags.clone(),
+      user_select: result.user_select.clone(),
+      children: result.children.clone(),
+      revision: result.revision,
     };
     if animating {
       return result;
@@ -716,7 +718,6 @@ impl Styles {
     &mut self,
     doc: &mut Document,
     result: &mut ComputedStyles,
-    previous: Option<&ComputedStyles>,
     page: &mut Page,
     scale: Option<f32>,
     walked: u64,
@@ -725,12 +726,12 @@ impl Styles {
     let touched = (self.walk.serial == walked)
       .then_some(&[][..])
       .or_else(|| self.walk.since(walked));
-    // A pass from the last synced one keeps the nodes of elements whose style stayed. Others visit all.
-    let elements: Vec<usize> = match (previous, touched) {
-      (Some(previous), Some(touched)) if previous.pass == self.pseudo_pass => {
-        let mut elements: Vec<usize> = (result.values.differing(&previous.values).flatten())
+    // A pass keeps the nodes of elements whose style stayed since the last synced pass. Others visit all.
+    let elements: Vec<usize> = match (&self.pseudo_values, touched) {
+      (Some(synced), Some(touched)) => {
+        let mut elements: Vec<usize> = (result.values.differing(synced).flatten())
           .filter(|&id| {
-            (previous.values.get(id).zip(result.values.get(id)))
+            (synced.get(id).zip(result.values.get(id)))
               .is_none_or(|(old, new)| !Rc::ptr_eq(old, new))
           })
           .chain(touched.iter().map(|&id| id as usize))
@@ -754,7 +755,6 @@ impl Styles {
         elements
       }
     };
-    self.pseudo_pass = result.pass;
     if elements.is_empty() {
       return;
     }

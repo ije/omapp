@@ -16,10 +16,15 @@ pub(crate) struct Timelines<'a> {
   styles: &'a ComputedStyles,
   tree: &'a Tree,
   geometry: &'a Geometry,
-  // The names that each `timeline-scope` box takes from the boxes in it, with the one box that declares each, or
-  // None when several do.
-  scopes: RefCell<FxHashMap<usize, FxHashMap<String, Option<usize>>>>,
+  scopes: &'a Scopes,
 }
+
+// The names that each `timeline-scope` box takes from the boxes in it, with the one box that declares each, or
+// None when several do. They hold while the style pass and the nodes are the same.
+#[derive(Default)]
+pub(crate) struct Scopes(RefCell<((u64, u64), FxHashMap<usize, Names>)>);
+
+type Names = FxHashMap<String, Option<usize>>;
 
 impl<'a> Timelines<'a> {
   pub(crate) fn new(
@@ -27,8 +32,14 @@ impl<'a> Timelines<'a> {
     styles: &'a ComputedStyles,
     tree: &'a Tree,
     geometry: &'a Geometry,
+    scopes: &'a Scopes,
   ) -> Self {
-    let scopes = RefCell::default();
+    let key = (styles.pass, doc.nodes.latest());
+    let mut cache = scopes.0.borrow_mut();
+    if cache.0 != key {
+      *cache = (key, FxHashMap::default());
+    }
+    drop(cache);
     Self {
       doc,
       styles,
@@ -93,8 +104,8 @@ impl<'a> Timelines<'a> {
   }
 
   // The names that the boxes in `at` declare, and the one box that declares each.
-  fn scope(&self, at: usize) -> FxHashMap<String, Option<usize>> {
-    let mut names: FxHashMap<String, Option<usize>> = FxHashMap::default();
+  fn scope(&self, at: usize) -> Names {
+    let mut names = Names::default();
     let mut pending = self.doc.nodes[at].children.to_vec();
     while let Some(child) = pending.pop() {
       let style = self.styles.values.get(child);
@@ -140,8 +151,9 @@ impl<'a> Timelines<'a> {
           .iter()
           .any(|item| item.trim() == name)
       }) {
-        let mut scopes = self.scopes.borrow_mut();
+        let mut scopes = self.scopes.0.borrow_mut();
         let one = scopes
+          .1
           .entry(at)
           .or_insert_with(|| self.scope(at))
           .get(name)

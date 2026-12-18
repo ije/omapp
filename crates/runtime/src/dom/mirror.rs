@@ -202,10 +202,13 @@ impl LayoutMirror {
     self.generation
   }
 
-  pub(crate) fn get_mut(&mut self, id: &usize) -> Option<&mut [f32; 4]> {
-    self.generation += 1;
-    (*id < self.capacity && unsafe { *self.flags(*id) } & MIRROR_BOUNDS != 0)
-      .then(|| unsafe { &mut *self.slot(*id).cast::<[f32; 4]>() })
+  pub(crate) fn shift(&mut self, id: usize, [x, y]: [f32; 2]) {
+    if (x != 0. || y != 0.) && id < self.capacity && unsafe { *self.flags(id) } & MIRROR_BOUNDS != 0
+    {
+      let rect = unsafe { &mut *self.slot(id).cast::<[f32; 4]>() };
+      (rect[0], rect[1]) = (rect[0] + x, rect[1] + y);
+      self.generation += 1;
+    }
   }
 
   pub fn insert(&mut self, id: usize, rect: [f32; 4]) {
@@ -392,6 +395,19 @@ mod tests {
     unsafe { *count(&mirror) = 16_777_215. };
     mirror.touch();
     assert_eq!(unsafe { *count(&mirror) }, 0.);
+  }
+
+  #[test]
+  fn generation_moves_only_when_a_rectangle_moves() {
+    let mut mirror = LayoutMirror::default();
+    mirror.insert(1, [1., 2., 3., 4.]);
+    let start = mirror.generation();
+    mirror.shift(1, [0., 0.]);
+    mirror.shift(9, [5., 5.]);
+    assert_eq!(mirror.generation(), start);
+    mirror.shift(1, [0., 5.]);
+    assert_eq!(mirror.get(&1), Some(&[1., 7., 3., 4.]));
+    assert_ne!(mirror.generation(), start);
   }
 
   // Debug builds catch a caller that did not reserve, and release builds skip the write.

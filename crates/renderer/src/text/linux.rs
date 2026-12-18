@@ -869,13 +869,16 @@ impl Shelf {
           last.insert(ch, *face);
           continue;
         }
-        let db = self.library.get().db();
+        let db = self.library.get().db_mut();
         let has = |(_, id): &(String, fontdb::ID)| {
-          let found = db.with_face_data(*id, |data, index| {
-            let face = swash::FontRef::from_index(data, index as usize);
+          // A file maps once and stays mapped, like the faces that cosmic-text loads, so each char doesn't map
+          // every fallback file again.
+          // SAFETY: installed font files are not changed while the app runs.
+          let data = unsafe { db.make_shared_face_data(*id) };
+          data.is_some_and(|(data, index)| {
+            let face = swash::FontRef::from_index((*data).as_ref(), index as usize);
             face.is_some_and(|face| face.charmap().map(ch) != 0)
-          });
-          found == Some(true)
+          })
         };
         let order = &INSTALLED.3;
         let found = self.fallbacks.entry(ch);

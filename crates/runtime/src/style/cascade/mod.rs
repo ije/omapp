@@ -80,6 +80,8 @@ pub(crate) struct StyleCache {
   // Counts the changes of the `@position-try` rules.
   pub(crate) rules: u64,
   pub(crate) changed: Vec<u64>,
+  // The nodes that took a mark in `changed` in the last pass.
+  pub(crate) marked: Vec<usize>,
   // Nodes with a child that used `inherit` for a value that does not inherit, since the last full pass.
   pub(crate) inheriting: Vec<bool>,
   pub(crate) stamp: u64,

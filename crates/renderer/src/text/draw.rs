@@ -53,36 +53,48 @@ impl Rows<'_> {
 }
 
 struct Cursor<'a> {
-  looks: std::slice::Iter<'a, Look>,
+  looks: &'a [Look],
+  next: usize,
+  start: usize,
   end: usize,
   len: usize,
 }
 
 impl<'a> Cursor<'a> {
-  /// `None` while `index` stays in the current look. Past it, the look that holds `index` with
-  /// its start, or `None` after the last one.
+  fn new(looks: &'a [Look], len: usize) -> Self {
+    Cursor {
+      looks,
+      next: 0,
+      start: 0,
+      end: 0,
+      len,
+    }
+  }
+
+  fn holds(&self, index: usize) -> bool {
+    (self.start..self.end).contains(&index)
+  }
+
+  /// `None` while `index` stays in the current look. Else the look that holds `index` with its
+  /// start, or `None` after the last one. Glyphs come in visual order, so `index` can go back.
   fn step(&mut self, index: usize) -> Option<Option<(usize, &'a Look)>> {
-    if index < self.end {
+    if self.holds(index) {
       return None;
     }
-    let mut next = self.looks.next();
-    while let Some(look) = next
-      && index >= self.end + look.len
-    {
-      self.end += look.len;
-      next = self.looks.next();
+    if index < self.start {
+      (self.next, self.end) = (0, 0);
     }
-    Some(match next {
-      Some(look) => {
-        let start = self.end;
-        self.end += look.len;
-        Some((start, look))
+    self.start = self.end;
+    while let Some(look) = self.looks.get(self.next) {
+      self.next += 1;
+      self.end += look.len;
+      if index < self.end {
+        return Some(Some((self.start, look)));
       }
-      None => {
-        self.end = self.len;
-        None
-      }
-    })
+      self.start = self.end;
+    }
+    self.end = self.len;
+    Some(None)
   }
 }
 
@@ -179,11 +191,7 @@ impl TextLine {
           canvas.draw_line(start, width, style.thickness, color, style.style);
         }
       };
-      let mut cursor = Cursor {
-        looks: self.looks.iter(),
-        end: 0,
-        len: line.len,
-      };
+      let mut cursor = Cursor::new(&self.looks, line.len);
       let mut ink = Ink::default();
       let mut kept: [Option<(Point<Pixels>, Decoration)>; 2] = [None; 2];
       let mut color = Color::BLACK;
@@ -209,7 +217,7 @@ impl TextLine {
             draw(canvas, *start, pen.x - start.x, style);
             *start = point(left, start.y + line_height);
           }
-          if glyph.index as usize >= cursor.end {
+          if !cursor.holds(glyph.index as usize) {
             kept = [None; 2];
           }
           pen = point(left, pen.y + line_height);
@@ -294,11 +302,7 @@ impl TextLine {
     let quad = |canvas: &mut C, origin: Point<Pixels>, width: Pixels, color: Color| {
       canvas.draw_rect(Rect::new(origin, Size::new(width, line_height)), color)
     };
-    let mut cursor = Cursor {
-      looks: self.looks.iter(),
-      end: 0,
-      len: line.len,
-    };
+    let mut cursor = Cursor::new(&self.looks, line.len);
     let mut ink = Ink::default();
     let mut background: Option<(Point<Pixels>, Color)> = None;
     let (mut row, mut last_x) = (0, px(0.));
@@ -315,7 +319,7 @@ impl TextLine {
             start.x -= half;
           }
           quad(canvas, *start, pen.x - start.x, *color);
-          if (glyph.index as usize) < cursor.end {
+          if cursor.holds(glyph.index as usize) {
             *start = point(left, start.y + line_height);
           } else {
             background = None;
@@ -364,7 +368,7 @@ mod tests {
   struct Record {
     text: TextSystem,
     lines: Vec<(Pixels, Pixels, Pixels)>,
-    rects: Vec<Rect<Pixels>>,
+    rects: Vec<(Rect<Pixels>, Color)>,
   }
 
   impl TextCanvas for Record {
@@ -375,8 +379,8 @@ mod tests {
       Rect::new(point(px(-1e4), px(-1e4)), Size::new(px(2e4), px(2e4))).into()
     }
     fn cull(&mut self) {}
-    fn draw_rect(&mut self, bounds: Rect<Pixels>, _: Color) {
-      self.rects.push(bounds);
+    fn draw_rect(&mut self, bounds: Rect<Pixels>, color: Color) {
+      self.rects.push((bounds, color));
     }
     fn draw_line(
       &mut self,
@@ -452,7 +456,7 @@ mod tests {
     for (row, (start, end)) in rows.into_iter().enumerate() {
       let left = (width - (end - start)) / 2.;
       let (x, _, length) = canvas.lines[row];
-      let rect = canvas.rects[row];
+      let (rect, _) = canvas.rects[row];
       assert!(
         (x - left).abs() < px(0.01) && (length - (end - start)).abs() < px(0.01),
         "{row}"
@@ -462,5 +466,37 @@ mod tests {
           && (rect.size.width - (end - start)).abs() < px(0.01)
       );
     }
+  }
+
+  // Right-to-left glyphs come with falling indexes, and each run still paints its own background.
+  #[test]
+  fn right_to_left_runs_keep_their_looks() {
+    let text = TextSystem::new();
+    let source = "\u{5d0}\u{5d1}\u{5d2}\u{5d3}";
+    let run = |len, color| TextRun {
+      len,
+      font: Font::new("Helvetica"),
+      background_color: Some(color),
+      ..TextRun::default()
+    };
+    let (red, blue) = (Color::new(1., 0., 0., 1.), Color::new(0., 0., 1., 1.));
+    let runs = [run(4, red), run(4, blue)];
+    let line = text
+      .shape_text(source, px(16.), &runs, &Wrapping::default())
+      .remove(0);
+    let mut canvas = Record {
+      text,
+      lines: Vec::new(),
+      rects: Vec::new(),
+    };
+    line.paint_background(
+      Point::default(),
+      px(20.),
+      TextAlign::Left,
+      None,
+      &mut canvas,
+    );
+    let colors: Vec<_> = canvas.rects.iter().map(|(_, color)| *color).collect();
+    assert_eq!(colors, [blue, red]);
   }
 }

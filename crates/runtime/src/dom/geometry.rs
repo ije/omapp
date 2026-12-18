@@ -92,10 +92,9 @@ impl Geometry {
   pub(crate) fn shift(&mut self, nodes: &[(u32, u32)], [x, y]: [f32; 2]) {
     for &(id, _) in nodes {
       let id = id as usize;
-      if let Some(rect) = self.mirror.get_mut(&id)
-        && *rect != [0.; 4]
-      {
-        (rect[0], rect[1]) = (rect[0] + x, rect[1] + y);
+      // A node without a box keeps an empty rectangle at the origin.
+      if self.mirror.get(&id).is_some_and(|rect| *rect != [0.; 4]) {
+        self.mirror.shift(id, [x, y]);
       }
       if !self.fragments.is_empty()
         && let Some(parts) = self.fragments.get_mut(&id)
@@ -353,6 +352,8 @@ impl Geometry {
     self.turned.remove(&id);
     self.mirror_offsets.remove(&id);
     self.drawn.remove(&id);
+    self.shiftable.remove(&id);
+    self.unshifted.retain(|&other| other != id);
   }
 }
 

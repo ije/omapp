@@ -117,11 +117,12 @@ impl Placeholder {
   }
 }
 
-// Retain SVG sources used as pointer keys to prevent address reuse.
+// Retain SVG sources used as pointer keys to prevent address reuse. The last number is the time of the last use.
 pub(crate) type CanvasSource = (
   (u64, usize, [u32; 2]),
   Option<Rc<str>>,
   Rc<tiny_skia::Pixmap>,
+  u64,
 );
 
 // A node, its request and the text of its sheet, or `None` when the file can't be read.
@@ -233,9 +234,11 @@ impl Media {
       size,
     );
     let mut cache = self.sources.try_borrow_mut().ok()?;
-    if let Some((old, _, pixels)) = cache.get(&id)
+    let tick = cache.values().map(|source| source.3).max().unwrap_or(0) + 1;
+    if let Some((old, _, pixels, used)) = cache.get_mut(&id)
       && *old == key
     {
+      *used = tick;
       return Some(Source::Shared(pixels.clone()));
     }
     cache.remove(&id);
@@ -254,13 +257,23 @@ impl Media {
       .ok()?,
       _ => return None,
     });
-    let kept: usize = cache.values().map(|(.., pixels)| pixels.data().len()).sum();
-    if kept + pixels.data().len() > 64 << 20 {
-      cache.clear();
+    // The least recently drawn sources go first, so sources drawn on each frame stay.
+    let mut kept: usize = cache.values().map(|source| source.2.data().len()).sum();
+    while kept + pixels.data().len() > 64 << 20
+      && let Some(oldest) = (cache.iter().min_by_key(|(_, source)| source.3)).map(|(id, _)| *id)
+    {
+      kept -= cache
+        .remove(&oldest)
+        .map_or(0, |source| source.2.data().len());
     }
     cache.insert(
       id,
-      (key, svg.map(|(source, _)| source.clone()), pixels.clone()),
+      (
+        key,
+        svg.map(|(source, _)| source.clone()),
+        pixels.clone(),
+        tick,
+      ),
     );
     Some(Source::Shared(pixels))
   }
@@ -418,5 +431,19 @@ mod tests {
     let large = shared([20; 2]);
     assert_eq!((small.width(), large.width()), (10, 20));
     assert!(std::rc::Rc::ptr_eq(&large, &shared([20; 2])));
+  }
+
+  #[test]
+  fn source_pixels_drop_the_least_recently_drawn_first() {
+    let mut media = super::Media::default();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    media.svg_images.insert(1, (svg.into(), [10.; 2]));
+    let pixmap = |width, height| std::rc::Rc::new(tiny_skia::Pixmap::new(width, height).unwrap());
+    let sources = media.sources.get_mut();
+    sources.insert(2, ((0, 0, [0; 2]), None, pixmap(4096, 2048), 1));
+    sources.insert(3, ((0, 0, [0; 2]), None, pixmap(2048, 3072), 2));
+    assert!(media.source_pixels(1, Some([1500; 2])).is_some());
+    let sources = media.sources.get_mut();
+    assert!(!sources.contains_key(&2) && sources.contains_key(&3) && sources.contains_key(&1));
   }
 }

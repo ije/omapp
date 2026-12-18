@@ -114,6 +114,7 @@ impl ViewState {
     page.dirty = false;
     let mut doc = std::mem::take(&mut page.doc);
     let dom = &mut page.state;
+    super::paint::cursor::page(dom.base.as_ref(), window.scale_factor());
     // Clear node-ID caches on reload or navigation: the new DOM reuses IDs. Stamp its layout revision on
     // the first frame.
     let fresh = dom.layout.layout_revision == 0;
@@ -307,7 +308,13 @@ impl ViewState {
       false => crate::style::animation::Pass::Frame,
     };
     if dom.styles.motion.scrolls {
-      let timelines = timeline::Timelines::new(&doc, &styles, &dom.tree, &dom.geometry);
+      let timelines = timeline::Timelines::new(
+        &doc,
+        &styles,
+        &dom.tree,
+        &dom.geometry,
+        &dom.timeline_scopes,
+      );
       dom
         .styles
         .motion
@@ -806,10 +813,7 @@ impl ViewState {
     let (repass, lost) = {
       let mut store = self.store.borrow_mut();
       if super::paint::cursor::waiting() {
-        let base = store
-          .page_state(self.id)
-          .and_then(|state| state.base.clone());
-        super::paint::cursor::load(base.as_ref(), &store.app.assets, window.scale_factor());
+        super::paint::cursor::load(&store.app.assets);
       }
       let dom = store.state(self.id);
       let lost = lost & !dom.lost;

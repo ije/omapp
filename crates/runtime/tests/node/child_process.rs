@@ -401,6 +401,21 @@ fn child_output_applies_backpressure() {
 
 #[cfg(unix)]
 #[test]
+fn child_close_waits_for_paused_output() {
+  run(
+    r#"
+        const child = __omapp.child_process.spawn('/bin/sh', ['-c', 'head -c 1048576 /dev/zero']);
+        let total = 0, atClose = -1;
+        child.on('close', () => atClose = total);
+        for await (const chunk of child.stdout) { total += chunk.length; await new Promise(resolve => setTimeout(resolve, 5)); }
+        if (atClose === -1) await __omapp.events.once(child, 'close');
+        if (atClose !== 1048576) throw Error(`Closed after ${atClose} of ${total} bytes`);
+    "#,
+  );
+}
+
+#[cfg(unix)]
+#[test]
 fn destroyed_child_output_closes_the_pipe() {
   run(
     r#"

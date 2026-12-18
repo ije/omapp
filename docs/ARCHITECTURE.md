@@ -176,7 +176,7 @@ A `BroadcastChannel` and the `storage` event use subscriber lists for the whole 
 
 Worker messages use the same flag: a context reads its workers only after a wake that brought their events.
 
-IndexedDB ([indexeddb.rs](../crates/runtime/src/web/storage/indexeddb.rs)) keeps one scheduler for each storage file in the process. It holds the open connections, the transactions in their order, and the open and delete requests. A change moves them on and posts events, like `start`, `versionchange` and `blocked`, to the contexts that own them, with the same flag and wake. A transaction uses its own SQLite connection, and stores its values as the JSON text of the clone with the buffers as bytes.
+IndexedDB ([indexeddb.rs](../crates/runtime/src/web/storage/indexeddb.rs)) keeps one scheduler for each storage file in the process. It holds the open connections, the transactions in their order, and the open and delete requests. A change moves them on and posts events, like `start`, `versionchange` and `blocked`, to the contexts that own them, with the same flag and wake. A transaction uses its own SQLite connection, and stores its values as the JSON text of the clone with the buffers as bytes. The scheduler keeps the writers of the process apart, so only a writer in another process can hold the file. Then a write transaction does not wait on the thread: its request runs again 10 ms later.
 
 Main and pages wait for each other in few places:
 
@@ -306,6 +306,7 @@ Eligible blocks, grid items, and runs of table rows far outside the viewport bec
 **Text and layers**
 
 - The renderer caches text layout, glyphs, images, and intermediate surfaces. Like Chrome, it shapes text by words, so a long list shapes each word one time.
+- Shaped lines stay when a web font loads or goes, because the fonts of other families keep their ids. Over its budget, the atlas frees the least recently used glyphs that the last frame did not read, and the images that no frame drew for a second, also while frames run without a pause.
 - It paints boxes in CSS order and uses separate layers for effects. A layer that draws the same in two frames keeps its texture.
 - A layer that only fades its content (opacity, no other effect) keeps the mask around it, so paint culls in it and its boxes copy the chunks that they painted without the layer.
 - Eligible opacity and transform animations use composited layers. On macOS, Core Animation can run these animations without new page frames.
@@ -341,7 +342,7 @@ On Linux the web view is in its own library, `libOmaWebview.so`, which the runti
 
 On macOS, inputs with `appearance: system` use AppKit controls, and Liquid Glass uses `NSGlassEffectView`. The render thread sends bounds and state to main.
 
-When accessibility is active, the render thread sends the latest page snapshot to main. AppKit uses native elements. AccessKit connects each Windows window to UI Automation before it first shows, and each Linux window to AT-SPI over D-Bus. These adapters request snapshots on demand. Selection changes and ARIA defaults on custom elements also update the snapshot. AccessKit text runs use character indices. The page editor and AppKit use UTF-16 offsets. Focus, press, selection and edit actions return through the page queue, where the page checks the node revision before dispatch.
+When accessibility is active, the render thread sends the latest page snapshot to main. AppKit uses native elements. AccessKit connects each Windows window to UI Automation before it first shows, and each Linux window to AT-SPI over D-Bus. These adapters request snapshots on demand. A Rust main follows VoiceOver on macOS. Focus changes send a snapshot at once; other changes wait until 100 ms after the last one, so animations don't rebuild the tree each frame. A user scroll moves the mirror before the snapshot reads it. On Windows, changes wait while no UI Automation client listens, because UI Automation never tells that its clients left. Selection changes and ARIA defaults on custom elements also update the snapshot. AccessKit text runs use character indices. The page editor and AppKit use UTF-16 offsets. Focus, press, selection and edit actions return through the page queue, where the page checks the node revision before dispatch.
 
 ## Canvas, WebGPU, and media
 

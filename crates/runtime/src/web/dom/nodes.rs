@@ -15,9 +15,9 @@ fn parsed(state: &mut PageState, source: &Value) -> Result<Rc<[Selector]>> {
     return Ok(found.clone());
   }
   let parsed: Rc<[Selector]> = Selector::try_parse(source)?.into();
-  // Scripts repeat a few selectors, so a full cache holds generated ones.
-  if state.styles.queries.len() == 256 {
-    state.styles.queries.clear();
+  // Scripts repeat a few selectors, so a full cache holds generated ones. It drops one at a time, so the few stay.
+  if state.styles.queries.len() >= 256 {
+    state.styles.queries.extract_if(|_, _| true).next();
   }
   state.styles.queries.insert(source.into(), parsed.clone());
   Ok(parsed)

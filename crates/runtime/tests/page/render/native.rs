@@ -723,6 +723,48 @@ fn native_accessibility_tracks_the_page_and_performs_actions() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires the macOS window server"]
+fn native_accessibility_follows_user_scrolls() {
+  run_hidden(
+    r#"
+      const { ffi } = __omapp;
+      const path = '/usr/lib/libobjc.A.dylib', lib = new ffi.DynamicLibrary(path);
+      const send = (args, result) => new ffi.DynamicLibrary(path).getFunction('objc_msgSend', { arguments: ['ptr', 'ptr', ...args], return: result });
+      const [object, count, at, call, text] = [send([], 'ptr'), send([], 'u64'), send(['u64'], 'ptr'), send(['ptr'], 'ptr'), send(['string'], 'ptr')];
+      const sel = lib.getFunction('sel_registerName', { arguments: ['string'], return: 'ptr' });
+      const named = lib.getFunction('objc_getClass', { arguments: ['string'], return: 'ptr' });
+      const get = (target, ...names) => names.reduce((value, name) => object(value, sel(name)), target);
+      const string = (target, name) => ffi.toString(get(target, name, 'UTF8String'));
+      const children = target => {
+        const array = get(target, 'accessibilityChildren');
+        return Array.from({ length: Number(count(array, sel('count'))) }, (_, k) => at(array, sel('objectAtIndex:'), k));
+      };
+      const view = win.getNativeWindowHandle().readBigUInt64LE();
+      const top = () => {
+        const item = children(view).flatMap(children).find(item => get(item, 'accessibilityLabel') && string(item, 'accessibilityLabel') === 'Deep');
+        const key = text(named('NSString'), sel('stringWithUTF8String:'), 'accessibilityFrame');
+        return item && Number(string(call(item, sel('valueForKey:'), key), 'description').match(/[-\d.]+/g)[1]);
+      };
+      app.accessibilitySupportEnabled = true;
+      await load('page.html');
+      const before = await appears(top, Number.isFinite, 'accessible button');
+      const sent = await MCP('input', { window: win.id, action: 'scroll', x: 50, y: 50, delta_x: 0, delta_y: 100 });
+      if (!sent.startsWith('Sent')) fail('input: ' + sent);
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (await run(`document.getElementById('s').scrollTop`) !== 100) fail('scroll');
+      await draw();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (Math.abs(top() - before - 100) >= 1) fail('scrolled bounds ' + before + ' ' + top());
+    "#,
+    &[(
+      "page.html",
+      "<body><div id='s' style='height:200px;overflow:auto'><div style='height:1000px;padding-top:150px'><button>Deep</button></div></div></body>",
+    )],
+  );
+}
+
+#[test]
 #[ignore = "requires the macOS window server"]
 fn native_overlays_stack_in_one_order() {
   let text = run_hidden(

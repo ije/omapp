@@ -177,42 +177,15 @@ impl Shared {
     graph.unwrap_or_default()
   }
 
+  // Keeps the graph for the next build. `Cache::flush` writes it to the disk later, off the path of the build.
   fn store_graph(&self, key: (Realm, PathBuf), mut graph: Graph) {
     let Some(cache) = &self.cache else {
       return;
     };
     if std::mem::take(&mut graph.changed)
       && let Some(file) = cache.file(&key)
-      && let Ok(bytes) = serde_json::to_vec(&graph)
     {
-      let folder = file.parent().unwrap();
-      // Write a new file and rename it, so a build at the same time reads a whole graph or none.
-      let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
-      if fs::create_dir_all(folder).is_ok()
-        && fs::write(&temporary, &bytes).is_ok()
-        && fs::rename(&temporary, &file).is_err()
-      {
-        let _ = fs::remove_file(&temporary);
-      }
-      let mut files: Vec<_> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-          let metadata = entry.metadata().ok()?;
-          Some((metadata.modified().ok()?, metadata.len(), entry.path()))
-        })
-        .collect();
-      let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
-      files.sort();
-      for (_, size, path) in files {
-        if total <= DISK_CACHE_LIMIT {
-          break;
-        }
-        if path != file && fs::remove_file(&path).is_ok() {
-          total -= size;
-        }
-      }
+      cache.dirty.borrow_mut().insert(key.clone(), file);
     }
     cache.graphs.borrow_mut().insert(key, graph);
   }
@@ -986,16 +959,71 @@ pub struct Cache {
   // Cached resolutions skip the tsconfig lookup, so each build watches the configs found before.
   tsconfigs: RefCell<BTreeSet<PathBuf>>,
   // With `persist`, graphs also live in files of this folder, with a hash of the build options in their names.
-  persist: bool,
+  persist: Cell<bool>,
   disk: RefCell<Option<(PathBuf, u64)>>,
+  // The graphs to write at the next flush, with their files.
+  dirty: RefCell<HashMap<(Realm, PathBuf), PathBuf>>,
+}
+
+impl Drop for Cache {
+  fn drop(&mut self) {
+    self.flush();
+  }
 }
 
 impl Cache {
   // A cache that keeps the modules of the app on disk, for the next build.
   pub fn persistent() -> Self {
-    Self {
-      persist: true,
-      ..Self::default()
+    let cache = Self::default();
+    cache.persist.set(true);
+    cache
+  }
+
+  /// Writes the graphs that changed since the last flush to the disk cache.
+  pub fn flush(&self) {
+    let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+    let graphs = self.graphs.borrow();
+    let mut written = BTreeSet::new();
+    for (key, file) in dirty {
+      let Some(bytes) = graphs
+        .get(&key)
+        .and_then(|graph| serde_json::to_vec(graph).ok())
+      else {
+        continue;
+      };
+      let folder = file.parent().unwrap();
+      // Write a new file and rename it, so a build at the same time reads a whole graph or none.
+      let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
+      if fs::create_dir_all(folder).is_ok()
+        && fs::write(&temporary, &bytes).is_ok()
+        && fs::rename(&temporary, &file).is_err()
+      {
+        let _ = fs::remove_file(&temporary);
+      }
+      written.insert(file);
+    }
+    let folders: BTreeSet<_> = written.iter().filter_map(|file| file.parent()).collect();
+    // The sweep removes the graphs that builds used least recently.
+    for folder in folders {
+      let mut files: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+          let metadata = entry.metadata().ok()?;
+          Some((metadata.modified().ok()?, metadata.len(), entry.path()))
+        })
+        .collect();
+      let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+      files.sort();
+      for (_, size, path) in files {
+        if total <= DISK_CACHE_LIMIT {
+          break;
+        }
+        if !written.contains(&path) && fs::remove_file(&path).is_ok() {
+          total -= size;
+        }
+      }
     }
   }
 
@@ -1550,7 +1578,7 @@ pub fn compile_with_options(
       cache.env.replace(meta_env.clone());
       cache.graphs.borrow_mut().clear();
     }
-    if cache.persist {
+    if cache.persist.get() {
       let folder = manifest
         .as_ref()
         .and_then(|manifest| manifest.parent())

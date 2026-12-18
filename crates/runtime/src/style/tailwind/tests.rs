@@ -47,6 +47,33 @@ fn generated(author: &str, classes: &[&str]) -> Vec<String> {
     .collect()
 }
 
+#[test]
+fn changed_sheets_reuse_the_rules_they_keep() {
+  let mut compiler = super::Compiler::default();
+  let (doc, walk) = (Document::parse(""), Default::default());
+  let theme = Rc::new(super::Stylesheet::parse("@import 'tailwindcss';"));
+  let author = Rc::new(super::Stylesheet::parse(".a{@apply p-1}.b{color:red}"));
+  let mut sheets = vec![theme.clone(), author.clone()];
+  compiler.update(&mut sheets, &doc, &walk);
+  let before = sheets.last().unwrap().clone();
+  assert!(!Rc::ptr_eq(&before, &author));
+  // Like a script that inserts a rule: the old rules stay, in a new sheet.
+  let mut rules = author.0.clone();
+  rules.extend(super::Stylesheet::parse(".c{@apply m-1}").0);
+  let mut sheets = vec![theme, Rc::new(super::Stylesheet(rules))];
+  compiler.update(&mut sheets, &doc, &walk);
+  let after = sheets.last().unwrap();
+  assert_eq!(after.0.len(), 3);
+  for (old, new) in before.0.iter().zip(&after.0) {
+    assert!(Rc::ptr_eq(old, new));
+  }
+  assert!(
+    after.0[2].source().contains("margin"),
+    "{}",
+    after.0[2].source()
+  );
+}
+
 // Writes the compiled classes of the file `TW_LIST` to `TW_OUT`, in the order of their rules.
 #[test]
 #[ignore]

@@ -333,6 +333,10 @@ pub fn run(
         }
         println!("omapp: App exited with {status}; waiting for changes");
       }
+      // The app has its bundle or update, so the module cache goes to the disk now.
+      if let Some(cache) = &cache {
+        cache.flush();
+      }
       if !watch {
         std::thread::sleep(Duration::from_millis(100));
         continue;

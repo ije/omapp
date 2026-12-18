@@ -544,3 +544,47 @@ fn boxes_with_one_equal_child_share_their_text_with_their_own_nodes() {
     }
   }
 }
+
+#[test]
+fn slotted_text_takes_no_opacity_of_the_light_tree() {
+  let mut doc = Document::parse(
+    "<p id=p>a<slot id=slot style=display:inline></slot></p><div id=host style=opacity:0.5><span id=light>b</span></div>",
+  );
+  let (p, slot, host, light) = (
+    element(&doc, "#p"),
+    element(&doc, "#slot"),
+    element(&doc, "#host"),
+    element(&doc, "#light"),
+  );
+  let mut computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  computed.children = Rc::new([(slot, vec![light]), (host, vec![])].into_iter().collect());
+  doc.nodes.compose_children(slot, vec![light]);
+  let inline = inline_text(&doc, &computed, p, &[], &[], [true; 2]).unwrap();
+  assert_eq!(&*inline.text, "ab");
+  assert!(inline.runs.iter().all(|run| run.color.a == 1.));
+}
+
+#[test]
+fn pre_line_drops_spaces_before_a_line_break() {
+  let doc = Document::parse("<p style=white-space:pre-line>a  \t\n  b \n</p>");
+  let computed = compute_styles(
+    &doc,
+    800.,
+    600.,
+    None,
+    &mut HashMap::new(),
+    &mut StyleCache::default(),
+    None,
+  );
+  let inline = inline_text(&doc, &computed, element(&doc, "p"), &[], &[], [true; 2]).unwrap();
+  assert!(inline.text.starts_with("a\nb"));
+  assert!(!inline.text.contains(" \n"));
+}

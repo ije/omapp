@@ -400,6 +400,23 @@ fn under<'a>(path: &'a Path, base: &Path) -> Option<&'a [u8]> {
   }
 }
 
+// The lengths of the parents of `path` and of `path` itself, as `under` finds them: each part before a separator, also with the separator for roots like `/`.
+fn ancestors(path: &[u8]) -> impl Iterator<Item = usize> + '_ {
+  let separator = std::path::MAIN_SEPARATOR as u8;
+  let mut last = 0;
+  path
+    .iter()
+    .enumerate()
+    .filter(move |(_, byte)| **byte == separator)
+    .flat_map(|(at, _)| [at, at + 1])
+    .chain([path.len()])
+    .filter(move |end| {
+      let fresh = *end > 0 && *end > last;
+      last = last.max(*end);
+      fresh
+    })
+}
+
 // The pool size for a `UV_THREADPOOL_SIZE` value, read like libuv: `atoi`, then 1 to 1024.
 fn pool_size(text: Option<&str>) -> usize {
   let Some(text) = text.map(str::trim_start) else {
@@ -608,16 +625,29 @@ impl State {
             true
           }
         });
-        let deep: Vec<_> = wanted
+        // Whether a path above `path` is in `list`, and recursive when `deep` is set. It looks up each parent of the path.
+        let inside = |list: &[(std::path::PathBuf, bool)], path: &Path, deep: bool| {
+          let bytes = path.as_os_str().as_encoded_bytes();
+          ancestors(bytes).any(|end| {
+            end < bytes.len()
+              && list
+                .binary_search_by(|entry| entry.0.as_os_str().as_encoded_bytes().cmp(&bytes[..end]))
+                .is_ok_and(|at| !deep || list[at].1)
+          })
+        };
+        // FSEvents watches all that is under a path, so only the top paths matter.
+        #[cfg(target_os = "macos")]
+        let wanted: Vec<_> = wanted
           .iter()
-          .filter(|watch| watch.1)
-          .map(|watch| watch.0.clone())
+          .filter(|(path, _)| !inside(&wanted, path, false))
+          .map(|(path, _)| (path.clone(), true))
           .collect();
-        wanted.retain(|(path, _)| {
-          !deep
-            .iter()
-            .any(|root| under(path, root).is_some_and(|rest| !rest.is_empty()))
-        });
+        #[cfg(not(target_os = "macos"))]
+        let wanted: Vec<_> = wanted
+          .iter()
+          .filter(|(path, _)| !inside(&wanted, path, true))
+          .cloned()
+          .collect();
         if wanted.is_empty() {
           // The watcher thread takes the list lock, and dropping the watcher waits for that thread.
           (self.watcher, self.applied) = (None, Vec::new());
@@ -630,17 +660,6 @@ impl State {
             .ok()
             .map(|index| list[index].1)
         };
-        // FSEvents watches all that is under a path, so only the top paths matter.
-        #[cfg(target_os = "macos")]
-        let wanted: Vec<_> = wanted
-          .iter()
-          .filter(|(path, _)| {
-            !wanted
-              .iter()
-              .any(|(root, _)| under(path, root).is_some_and(|rest| !rest.is_empty()))
-          })
-          .map(|(path, _)| (path.clone(), true))
-          .collect();
         if self.watcher.is_some() && self.applied == wanted {
           return Ok(Value::Null);
         }
@@ -656,33 +675,48 @@ impl State {
           let watches = watches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-          let mut sent = false;
-          for (id, base, recursive) in watches.iter() {
-            let names: Vec<_> = paths
-              .iter()
-              .filter_map(|path| {
-                let rest = under(path, base)?;
-                let separator = std::path::MAIN_SEPARATOR as u8;
+          let separator = std::path::MAIN_SEPARATOR as u8;
+          // The watches of each path are found with a search of the sorted list for each parent of the path.
+          let mut hits: Vec<(usize, String)> = Vec::new();
+          for path in paths {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            for end in ancestors(bytes) {
+              let prefix = &bytes[..end];
+              let start =
+                watches.partition_point(|watch| watch.1.as_os_str().as_encoded_bytes() < prefix);
+              for (at, (_, base, recursive)) in watches.iter().enumerate().skip(start) {
+                if base.as_os_str().as_encoded_bytes() != prefix {
+                  break;
+                }
+                let Some(rest) = under(path, base) else {
+                  continue;
+                };
                 if !*recursive && rest.contains(&separator) {
-                  return None;
+                  continue;
                 }
                 // A watch of a file names the file.
                 let name = match rest {
-                  [] => path
-                    .as_os_str()
-                    .as_encoded_bytes()
+                  [] => bytes
                     .rsplit(|byte| *byte == separator)
-                    .next()?,
+                    .next()
+                    .unwrap_or_default(),
                   rest => rest,
                 };
-                Some(String::from_utf8_lossy(name).into_owned())
-              })
-              .collect();
-            if names.is_empty() && !(event.is_err() && paths.is_empty()) {
-              continue;
+                hits.push((at, String::from_utf8_lossy(name).into_owned()));
+              }
             }
+          }
+          if event.is_err() && paths.is_empty() {
+            hits.extend((0..watches.len()).map(|at| (at, String::new())));
+          }
+          hits.sort_by_key(|hit| hit.0);
+          let mut sent = false;
+          for group in hits.chunk_by(|a, b| a.0 == b.0) {
+            let id = watches[group[0].0].0;
             let value = match event {
-              Ok(event) => json!({"id":id,"watch":true,"event":event,"paths":names}),
+              Ok(event) => {
+                json!({"id":id,"watch":true,"event":event,"paths":group.iter().map(|hit| &hit.1).collect::<Vec<_>>()})
+              }
               Err(error) => json!({"id":id,"watch":true,"error":error}),
             };
             sent |= sender.send(value.into()).is_ok();

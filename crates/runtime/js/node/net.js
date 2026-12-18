@@ -32,8 +32,9 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       if (!this.allowHalfOpen) this.on('end', () => { this._fin = true; });
       this._read = () => { if (this._paused && !this.destroyed) { this._paused = false; call('web.tcp.pause', this._socket, false); } };
       this._write = (chunk, _encoding, callback) => {
-        if (this._socket === undefined) { if (this.connecting) this._pending = () => this._write(chunk, _encoding, callback); else callback(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error)); return; }
+        if (this._socket === undefined && !this.connecting) { callback(fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error)); return; }
         this._written = callback;
+        if (this._socket === undefined) { this._pending = () => this._write(chunk, _encoding, callback); return; }
         try { call('web.tcp.write', this._socket, chunk); } catch (error) { this._written = null; callback(error); }
       };
       // A backlog goes in writes of about 64 KB, joined just before each write, so it is never copied whole.
@@ -41,7 +42,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
         let at = 0;
         const next = error => {
           this._batch = null;
-          if (error || at === chunks.length) { callback(error); return; }
+          if (error || at === chunks.length || this.destroyed) { callback(error); return; }
           const group = [];
           let size = 0;
           while (at < chunks.length && (!group.length || size + chunks[at].chunk.length <= 65536)) { size += chunks[at].chunk.length; group.push(chunks[at++].chunk); }
@@ -122,9 +123,10 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       const pending = this._pending; this._pending = null; pending?.();
     }
     _destroy(error, callback) {
-      // The callbacks of a batch in flight fail, like the queued writes that destroy() fails.
-      const batch = this._batch;
-      if (batch) { this._batch = null; this._written = null; queueMicrotask(() => batch(error ?? Object.assign(new Error('Cannot call write after a stream was destroyed'), { code: 'ERR_STREAM_DESTROYED' }))); }
+      // As in Node.js, a write in flight completes and a write that waits for the connection fails. Then the stream fails the queued writes and end().
+      const written = this._batch ?? this._written, waiting = this.connecting || this._held;
+      this._batch = this._written = this._pending = this._held = null;
+      if (written) queueMicrotask(() => written(waiting ? fail('ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established', Error) : null));
       if (this._socket !== undefined) { call('web.tcp.destroy', this._socket); sockets.delete(this._socket); }
       clearTimeout(this._timer); this.connecting = false; this.pending = false;
       this._server?._connections.delete(this);
@@ -256,7 +258,7 @@ globalThis.__omappNet = (call, EventEmitter, streams, Buffer, { decode }, each) 
       }
       // No application byte goes out before secureConnect is decided.
       const write = this._write, final = this._final;
-      this._write = (chunk, encoding, callback) => { if (this._verified) write(chunk, encoding, callback); else this._held = () => write(chunk, encoding, callback); };
+      this._write = (chunk, encoding, callback) => { if (this._verified) write(chunk, encoding, callback); else { this._written = callback; this._held = () => write(chunk, encoding, callback); } };
       this._final = callback => { if (this._verified) final(callback); else this._held = () => final(callback); };
       if (!socket) return;
       if (socket._socket === undefined) throw fail('ERR_SOCKET_CLOSED', 'Socket is closed', Error);

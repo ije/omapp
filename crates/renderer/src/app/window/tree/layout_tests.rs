@@ -71,3 +71,27 @@ fn size_containment_sizes_boxes_as_empty_and_lays_out_their_children_in_them() {
   );
   assert_eq!(place(&tree, 2), [0., 0., 400., 0.]);
 }
+
+#[test]
+fn a_max_content_item_keeps_its_width_in_the_min_content_of_its_row() {
+  // Like Chrome, the item gives its max-content width of 60px to the min-content width of the row, though the
+  // max-content pass of the row asked the same question for its automatic minimum, which is 30px.
+  let sizing = |width| {
+    Some(std::rc::Rc::new(crate::Sizing {
+      key: width as u64,
+      width: Some((width, Box::new(|found| found))),
+      height: None,
+      width_limits: None,
+      ratio: None,
+      definite: false,
+    }))
+  };
+  let words = (0..2).map(|_| node().w(px(30.)).h(px(10.)));
+  let mut item = node().id(2usize).flex().flex_wrap().children(words);
+  item.style().sizing = sizing(crate::ContentWidth::Max);
+  let mut row = node().id(1usize).flex().child(item);
+  row.style().sizing = sizing(crate::ContentWidth::Fit);
+  row.style().align_self = Some(crate::AlignItems::FlexStart);
+  let tree = laid_out(node().flex().flex_col().w(px(40.)).child(row), 400.);
+  assert_eq!([place(&tree, 1)[2], place(&tree, 2)[2]], [60., 60.]);
+}

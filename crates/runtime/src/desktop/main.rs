@@ -118,7 +118,7 @@ pub(super) fn update_accessibility(id: u64, update: accesskit::TreeUpdate) {
 }
 
 pub(crate) struct Main {
-  engine: Option<JsContext>,
+  pub(super) engine: Option<JsContext>,
   host: Rc<RefCell<Host>>,
   handlers: RefCell<HashMap<String, Handler>>,
   api: Rc<JavaScriptCore>,
@@ -241,12 +241,23 @@ impl Main {
     if let Ok(host) = self.host.try_borrow()
       && let Some(command) = &host.relaunch
     {
+      // Without the setting, this executable starts once more to set it. Only the new process gets it.
+      #[cfg(target_os = "macos")]
+      let setting = if std::env::current_exe()
+        .is_ok_and(|exe| (command.first()).is_some_and(|first| exe.as_os_str() == first.as_str()))
+      {
+        "MallocSpaceEfficient=1 "
+      } else {
+        ""
+      };
+      #[cfg(all(unix, not(target_os = "macos")))]
+      let setting = "";
       #[cfg(unix)]
       let _ = std::os::unix::process::CommandExt::process_group(
         std::process::Command::new("/bin/sh")
           .args([
             "-c",
-            r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; exec "$@""#,
+            &format!(r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; {setting}exec "$@""#),
             &std::process::id().to_string(),
           ])
           .args(command),

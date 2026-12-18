@@ -607,6 +607,35 @@ fn grids_size_like_chrome_in_flex_boxes_and_collapsed_rows() {
 
 #[test]
 #[ignore = "requires the macOS window server"]
+fn grid_rows_fill_a_percent_min_height_like_chrome() {
+  let text = run_hidden(
+    &format!(
+      r#"{RECTS}
+            await load('grid.html');
+            console.log('RECTS ' + await rects());
+            "#
+    ),
+    &[(
+      "grid.html",
+      "<body style='margin:0'><style>.w{height:300px}.g{display:grid;grid-template-rows:auto 1fr auto}i{display:block;height:10px}</style>\
+             <div class=w><div class=g style='min-height:100%'><i></i><b id=a></b><i id=b></i></div></div>\
+             <div class=w><div class=g style='min-height:calc(100% - 20px)'><i></i><i></i><i id=c></i></div></div>\
+             <div class=w><div class=g style='max-height:8%;grid-template-rows:auto minmax(0,1fr) auto'><i></i><b id=d><i></i></b><i></i></div></div>\
+             </body>",
+    )],
+  );
+  let rects = rects(&text);
+  let field =
+    |id: &str, index: usize| -> f32 { rects[id].split(',').nth(index).unwrap().parse().unwrap() };
+  assert_eq!(
+    [field("a", 3), field("b", 1), field("c", 1), field("d", 3)],
+    [280., 290., 270., 4.],
+    "rows size again in a percent min-height or max-height: {rects:?}"
+  );
+}
+
+#[test]
+#[ignore = "requires the macOS window server"]
 fn grid_items_take_percentages_from_their_grid_area() {
   let text = run_hidden(
     &format!(

@@ -245,8 +245,7 @@ let press = null,
   sliding = null,
   // The box that a drag of its `resize` grip sizes: [box, x, y, border box width, height, the sizes of its edges, axes].
   resizing = null,
-  hoverCheck = null,
-  scrollStart = null;
+  hoverCheck = null;
 // As in Chrome, capture changes take effect before the next pointer event, and after `pointerup` ends the capture.
 const settleCapture = data => {
   const pending = pointerCapture,

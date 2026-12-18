@@ -201,10 +201,10 @@ impl Pty {
     unsafe { libc::kill(-(pid as i32), signal) };
   }
 
-  /// The process in the foreground.
-  pub fn foreground(&self, _: u32) -> Option<u32> {
+  /// The process in the foreground. The PTY gives it at once, so the returned function only returns it.
+  pub fn foreground(&self, _: u32) -> impl FnOnce() -> Option<u32> + use<> {
     let pid = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
-    (pid > 0).then_some(pid as u32)
+    move || (pid > 0).then_some(pid as u32)
   }
 
   /// Ends the program, when it still runs.

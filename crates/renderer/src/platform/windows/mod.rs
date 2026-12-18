@@ -380,33 +380,7 @@ fn read_clipboard(only: Option<&str>, data: bool) -> Vec<(String, Vec<u8>)> {
         "Rich Text Format" => all.split(|&byte| byte == 0).next().unwrap_or(all).to_vec(),
         // A BMP file is the bitmap after a header with the offset of its pixels, which follow the color masks of
         // `BI_BITFIELDS` and the palette.
-        "CF_DIB" if all.len() >= 40 => {
-          let number =
-            |at: usize| u32::from_le_bytes([all[at], all[at + 1], all[at + 2], all[at + 3]]);
-          let (header, bits, compression, used) = (
-            number(0),
-            u16::from_le_bytes([all[14], all[15]]),
-            number(16),
-            number(32),
-          );
-          let masks = match (header, compression) {
-            (40, 3) => 12,
-            (40, 6) => 16,
-            _ => 0,
-          };
-          let colors = match used {
-            0 if bits <= 8 => 1 << bits,
-            used => used,
-          };
-          let mut file = Vec::with_capacity(14 + all.len());
-          file.extend_from_slice(b"BM");
-          file.extend_from_slice(&(14 + all.len() as u32).to_le_bytes());
-          file.extend_from_slice(&[0; 4]);
-          file.extend_from_slice(&(14 + header + masks + colors * 4).to_le_bytes());
-          file.extend_from_slice(all);
-          file
-        }
-        "CF_DIB" => Vec::new(),
+        "CF_DIB" => dib_file(all).unwrap_or_default(),
         _ => all.to_vec(),
       };
       let _ = GlobalUnlock(memory);
@@ -415,6 +389,34 @@ fn read_clipboard(only: Option<&str>, data: bool) -> Vec<(String, Vec<u8>)> {
     let _ = CloseClipboard();
   }
   items
+}
+
+// A BMP file is the bitmap after a header with the offset of its pixels, which follow the color masks of
+// `BI_BITFIELDS` and the palette. Another program writes the bitmap, so a header that points past it gives `None`.
+fn dib_file(all: &[u8]) -> Option<Vec<u8>> {
+  let number = |at: usize| Some(u32::from_le_bytes(all.get(at..at + 4)?.try_into().ok()?));
+  let (header, bits, compression, used) = (number(0)?, all.get(14..16)?, number(16)?, number(32)?);
+  let bits = u16::from_le_bytes([bits[0], bits[1]]);
+  let masks = match (header, compression) {
+    (40, 3) => 12,
+    (40, 6) => 16,
+    _ => 0,
+  };
+  let colors = match used {
+    0 if bits <= 8 => 1 << bits,
+    used => u64::from(used),
+  };
+  let pixels = u64::from(header) + masks + colors * 4;
+  if all.len() < 40 || pixels > all.len() as u64 {
+    return None;
+  }
+  let mut file = Vec::with_capacity(14 + all.len());
+  file.extend_from_slice(b"BM");
+  file.extend_from_slice(&u32::try_from(14 + all.len()).ok()?.to_le_bytes());
+  file.extend_from_slice(&[0; 4]);
+  file.extend_from_slice(&(14 + pixels as u32).to_le_bytes());
+  file.extend_from_slice(all);
+  Some(file)
 }
 
 /// The system clipboard by page types, like `text/plain`. A bitmap of another program reads as an `image/bmp`
@@ -639,13 +641,19 @@ fn pace() {
         shown.as_bool() && !minimized.as_bool()
       });
       // Cloaked windows (another virtual desktop, a suspended app) keep their place but get no frames, since
-      // nothing tells when they uncloak.
+      // nothing tells when they uncloak. With only those, the thread checks a few times a second, not each refresh.
       due.extend(
         windows
           .iter()
           .filter(|frames| !cloaked(HWND(frames.hwnd as _)))
           .cloned(),
       );
+      if due.is_empty() {
+        let _ = PACING
+          .wanted
+          .wait_timeout(windows, Duration::from_millis(250));
+        continue;
+      }
     }
     let asked = Instant::now();
     // Without composition DwmFlush returns at once, so a sleep keeps the rate.
@@ -656,5 +664,20 @@ fn pace() {
     for frames in due.drain(..) {
       frames.tick(false);
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn a_bitmap_header_that_points_past_its_bytes_reads_as_nothing() {
+    let mut dib = vec![0u8; 44];
+    dib[..4].copy_from_slice(&40u32.to_le_bytes());
+    dib[14] = 32;
+    let file = super::dib_file(&dib).expect("a BMP file");
+    assert_eq!(&file[..2], b"BM");
+    assert_eq!(file[10..14], 54u32.to_le_bytes());
+    dib[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(super::dib_file(&dib).is_none());
   }
 }

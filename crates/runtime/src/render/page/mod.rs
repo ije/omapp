@@ -32,6 +32,10 @@ pub struct PageState {
   pub(crate) linked: rustc_hash::FxHashMap<String, std::rc::Rc<crate::css::sheet::Stylesheet>>,
   // The `LOST_*` kinds of boxes that a build hid and the console reported.
   pub(crate) lost: u8,
+  pub(crate) timeline_scopes: super::frame::timeline::Scopes,
+  // What the last sweep of the raster caches saw: the style pass, nodes and viewport, the page scroll, and whether
+  // the next frame sweeps again.
+  pub(crate) swept: ((u64, u64, [f32; 2]), [f32; 2], bool),
 }
 
 impl PageState {

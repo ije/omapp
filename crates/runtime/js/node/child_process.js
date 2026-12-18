@@ -189,7 +189,7 @@ globalThis.__omappChildProcess = (call, EventEmitter, stream, fail, view, each) 
     return child;
   };
   const closed = (child, code, signal, now) => {
-    const close = () => child.emit('close', code, signal), open = [child.stdout, child.stderr].filter(output => output && !output.closed && output.readableFlowing);
+    const close = () => child.emit('close', code, signal), open = [child.stdout, child.stderr].filter(output => output && !output.closed);
     let left = open.length;
     if (left) for (const output of open) output.once('close', () => { if (!--left) close(); });
     else if (now) close(); else queueMicrotask(close);

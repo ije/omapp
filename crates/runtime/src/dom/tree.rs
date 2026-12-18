@@ -1,5 +1,7 @@
 use super::{Document, Node};
 
+type Composed = rustc_hash::FxHashMap<usize, Vec<usize>>;
+
 #[derive(Default)]
 pub struct Tree {
   pub(crate) free: std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
@@ -12,6 +14,9 @@ pub struct Tree {
   pub shadows: rustc_hash::FxHashMap<usize, usize>,
   pub(crate) hosts: rustc_hash::FxHashMap<usize, usize>,
   reserved: rustc_hash::FxHashSet<usize>,
+  // The slot of each slotted node, for the composed children it comes from. The weak link keeps that allocation, so
+  // a new map never gets its address.
+  slotted: std::cell::RefCell<(std::rc::Weak<Composed>, rustc_hash::FxHashMap<usize, usize>)>,
 }
 
 impl Tree {
@@ -220,13 +225,34 @@ impl Tree {
   pub(crate) fn flat_parent(
     &self,
     doc: &Document,
-    composed: &rustc_hash::FxHashMap<usize, Vec<usize>>,
+    composed: &std::rc::Rc<Composed>,
     id: usize,
   ) -> Option<usize> {
     match doc.nodes[id].parent {
-      Some(parent) if self.shadows.contains_key(&parent) => composed
-        .iter()
-        .find_map(|(&slot, kids)| (slot != parent && kids.contains(&id)).then_some(slot)),
+      Some(parent) if self.shadows.contains_key(&parent) => {
+        let mut slotted = self.slotted.borrow_mut();
+        if slotted.0.as_ptr() != std::rc::Rc::as_ptr(composed) {
+          slotted.0 = std::rc::Rc::downgrade(composed);
+          slotted.1.clear();
+          // A list can hold the nodes of a slot inside it too, so a node keeps the slot of its host's shadow tree.
+          for (&slot, kids) in composed.iter() {
+            if doc.nodes[slot].tag != "slot" {
+              continue;
+            }
+            let mut root = slot;
+            while let Some(parent) = doc.nodes[root].parent {
+              root = parent;
+            }
+            let host = self.hosts.get(&root).copied();
+            for &kid in kids {
+              if doc.nodes[kid].parent == host {
+                slotted.1.insert(kid, slot);
+              }
+            }
+          }
+        }
+        slotted.1.get(&id).copied()
+      }
       Some(parent) => Some(parent),
       None => self.hosts.get(&id).copied(),
     }
@@ -304,4 +330,46 @@ pub(crate) fn slots(
     }
   }
   slots
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_slotted_node_gets_the_slot_of_its_host() {
+    let mut doc = Document::parse(
+      "<div id=a><i></i></div><b id=r1><div id=c><slot id=s1></slot></div></b><b id=r2><slot id=s2></slot></b>",
+    );
+    let find = |doc: &Document, tag: &str, id: &str| {
+      (0..doc.nodes.len())
+        .find(|&at| {
+          doc.nodes[at].tag == tag
+            && (id.is_empty() || doc.nodes[at].attrs.get("id").map(String::as_str) == Some(id))
+        })
+        .unwrap()
+    };
+    let [a, c, x, s1, s2] = [
+      ("div", "a"),
+      ("div", "c"),
+      ("i", ""),
+      ("slot", "s1"),
+      ("slot", "s2"),
+    ]
+    .map(|(tag, id)| find(&doc, tag, id));
+    let mut tree = Tree::default();
+    for (host, root) in [(a, find(&doc, "b", "r1")), (c, find(&doc, "b", "r2"))] {
+      doc.nodes[root].tag = "#fragment".into();
+      doc.nodes[root].parent = None;
+      tree.attach_shadow(&doc, host, root).unwrap();
+    }
+    // The list of the outer slot holds the nodes of the inner slot, which passes its children on.
+    let composed = std::rc::Rc::new(rustc_hash::FxHashMap::from_iter([
+      (s1, vec![x]),
+      (s2, vec![x]),
+    ]));
+    assert_eq!(tree.flat_parent(&doc, &composed, x), Some(s1));
+    let composed = std::rc::Rc::new(rustc_hash::FxHashMap::from_iter([(s2, vec![x])]));
+    assert_eq!(tree.flat_parent(&doc, &composed, x), None);
+  }
 }

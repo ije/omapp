@@ -497,6 +497,29 @@ fn tls_calls_check_server_identity_and_net_honors_lookup() {
 }
 
 #[test]
+fn destroyed_sockets_settle_writes_in_flight_queued_and_end() {
+  run(
+    r#"
+      const { assert } = __omapp, net = __omapp.module.createRequire()('net');
+      const settle = (socket, write) => new Promise(resolve => socket.write(...write, error => resolve(error?.code ?? null)));
+      const server = net.createServer(socket => socket.pause());
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const socket = net.connect(server.address().port, '127.0.0.1');
+      await new Promise(resolve => socket.on('connect', resolve));
+      const results = [settle(socket, [Buffer.alloc(64 << 20)]), settle(socket, ['queued']), new Promise(resolve => socket.end(error => resolve(error?.code ?? null)))];
+      await new Promise(resolve => setTimeout(resolve, 50));
+      socket.destroy();
+      assert.deepStrictEqual(await Promise.all(results), [null, 'ERR_STREAM_DESTROYED', 'ERR_STREAM_DESTROYED']);
+      const connecting = net.connect(server.address().port, '127.0.0.1');
+      const waiting = [settle(connecting, ['first']), settle(connecting, ['second'])];
+      connecting.destroy();
+      assert.deepStrictEqual(await Promise.all(waiting), ['ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION']);
+      server.close();
+    "#,
+  );
+}
+
+#[test]
 fn large_downloads_take_buffered_bytes_in_one_event() {
   run(
     r#"
@@ -714,6 +737,20 @@ fn zstd_decodes_in_zlib_and_fetch_as_in_node() {
         await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
         const response=await fetch(`http://127.0.0.1:${server.address().port}/`);
         assert.deepStrictEqual([await response.text(),response.headers.get('content-encoding'),encoding],['hello hello hello helloworld',null,'gzip, zstd']);
+        server.close();
+    "#,
+  );
+}
+
+#[test]
+fn fetch_drops_data_after_the_gzip_stream() {
+  run(
+    r#"
+        const {assert,http,zlib}=__omapp;
+        const server=http.createServer((req,res)=>{res.setHeader('Content-Encoding','gzip');res.end(Buffer.concat([zlib.gzipSync('hello'),zlib.gzipSync('world'),Buffer.from('junk')]));});
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const response=await fetch(`http://127.0.0.1:${server.address().port}/`);
+        assert.strictEqual(await response.text(),'hello');
         server.close();
     "#,
   );

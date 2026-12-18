@@ -553,8 +553,11 @@ pub fn warm(lists: Vec<Vec<String>>) {
 pub struct TextSystem {
   fonts: Rc<Fonts>,
   cache: Cache,
-  generation: Cell<usize>,
+  // Shaped lines keep their font ids, so they stay when a face is added and go only when ids change.
+  cleared: Cell<usize>,
   spans: Cell<Vec<Span>>,
+  // Fonts with letter spacing and their faces without optional ligatures, with the font generation.
+  spaced: RefCell<Vec<(usize, Font, FontId)>>,
   /// Device pixels per CSS pixel, or 0 without a window.
   pub(crate) scale: Cell<f32>,
   /// The floats beside the text box that layout measures now, `[top, bottom, left, right]` in its content box.
@@ -586,10 +589,11 @@ impl TextSystem {
 
   pub(crate) fn for_window(&self) -> Self {
     Self {
-      generation: Cell::new(self.fonts.generation()),
+      cleared: Cell::new(self.fonts.cleared()),
       fonts: self.fonts.clone(),
       cache: Cache::default(),
       spans: Cell::default(),
+      spaced: RefCell::default(),
       scale: Cell::default(),
       floats: Default::default(),
       float_probe: Default::default(),
@@ -601,8 +605,8 @@ impl TextSystem {
   }
 
   fn cache(&self) -> &Cache {
-    let now = self.fonts.generation();
-    if self.generation.replace(now) != now {
+    let now = self.fonts.cleared();
+    if self.cleared.replace(now) != now {
       self.cache.clear();
     }
     &self.cache
@@ -706,12 +710,26 @@ impl TextSystem {
           id
         }
         // Like Chrome, letter spacing turns off the optional ligatures.
-        _ if spaced => self.face(&Font {
-          features: (run.font.features.iter().cloned())
-            .chain(["liga", "clig", "dlig", "hlig", "calt"].map(|tag| (tag.to_owned(), 0)))
-            .collect(),
-          ..run.font.clone()
-        }),
+        _ if spaced => {
+          let generation = self.fonts.generation();
+          let known = (self.spaced.borrow().iter())
+            .find(|(at, font, _)| *at == generation && *font == run.font)
+            .map(|&(_, _, id)| id);
+          known.unwrap_or_else(|| {
+            let id = self.face(&Font {
+              features: (run.font.features.iter().cloned())
+                .chain(["liga", "clig", "dlig", "hlig", "calt"].map(|tag| (tag.to_owned(), 0)))
+                .collect(),
+              ..run.font.clone()
+            });
+            let mut list = self.spaced.borrow_mut();
+            if list.len() >= 8 {
+              list.remove(0);
+            }
+            list.push((self.fonts.generation(), run.font.clone(), id));
+            id
+          })
+        }
         _ => self.face(&run.font),
       };
       last = Some((run, font));

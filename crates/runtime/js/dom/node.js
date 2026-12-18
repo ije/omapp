@@ -116,8 +116,15 @@ class Node {
         observed = observers.size > 0 && !quiet;
       if (!kids.length) return child;
       // Take all children out at once, as the standard does, so each move doesn't shift the rest. Ranges and
-      // iterators need each removal.
-      const drain = !anchors.size && !iterators.size && !frag.host;
+      // iterators in the fragment need each removal.
+      let drain = !frag.host;
+      if (drain && anchors.size) inside(frag, () => (drain = false));
+      if (drain && iterators.size)
+        for (const ref of iterators) {
+          let up = ref.deref()?.root._m;
+          while (up?.up) up = up.up;
+          if (up === frag) drain = false;
+        }
       // Move unwrapped children as records to avoid retaining removed trees. Keep SVG wrapping: wrap infers
       // namespaces from parents.
       if (
@@ -150,6 +157,16 @@ class Node {
               kid.i = at + i;
             });
             ref.i = at + run.length;
+            if (anchors.size)
+              each(rec, range =>
+                shift(
+                  range,
+                  rec,
+                  offset => offset > at,
+                  this,
+                  offset => offset + run.length
+                )
+              );
           }
           for (const kid of run) {
             if (connected) reactions(kid, 'connectedCallback');

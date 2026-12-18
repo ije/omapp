@@ -799,6 +799,8 @@ fn rows_have_the_lines_and_the_prompts() {
   assert!(test.rows(false).contains(r#""revision":1,"#));
   test.feed("x");
   assert!(test.rows(false).contains(r#""revision":2,"#));
+  // `info` gives the revision without reading the rows.
+  assert!(test.info().contains(r#""revision":2,"#), "{}", test.info());
 }
 
 #[test]

@@ -5,6 +5,11 @@ use crate::dom::Document;
 use crate::dom::{LEAVING, TOP_LAYER};
 use crate::style;
 
+thread_local! {
+  // The breadth-first order of the ink rebuild, kept for its memory.
+  static ORDER: std::cell::Cell<Vec<(usize, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 // Whether a convex shape holds a point.
 fn in_shape(
   shape: &[renderer::Point<renderer::Pixels>],
@@ -153,7 +158,8 @@ pub(crate) fn hit_test(
     ];
     ink.1.clear();
     ink.1.resize(doc.nodes.len(), none);
-    let mut order = vec![(0, usize::MAX)];
+    let mut order = ORDER.take();
+    order.push((0, usize::MAX));
     let mut at = 0;
     while let Some(&(id, _)) = order.get(at) {
       order.extend((computed.flat_children(doc, id).iter()).map(|&child| (child, id)));
@@ -161,7 +167,7 @@ pub(crate) fn hit_test(
       at += 1;
     }
     let rects = &mut ink.1;
-    for &(id, parent) in order.iter().rev() {
+    for (id, parent) in order.drain(..).rev() {
       let [left, top, right, bottom] = &mut rects[id];
       if mirror.is_transformed(id) {
         [*left, *top, *right, *bottom] = [
@@ -183,6 +189,7 @@ pub(crate) fn hit_test(
         (*right, *bottom) = (right.max(own[2]), bottom.max(own[3]));
       }
     }
+    ORDER.set(order);
   }
   let ink = (mode != Hit::Caret).then_some(&ink.1);
   while let Some(Pending {
@@ -863,7 +870,7 @@ mod tests {
       first(&mut doc, &mut state, [50., 300.]).as_deref(),
       Some("b")
     );
-    state.geometry.mirror.get_mut(&b).unwrap()[0] = 200.;
+    state.geometry.mirror.insert(b, [200., 290., 100., 20.]);
     assert_eq!(
       first(&mut doc, &mut state, [250., 300.]).as_deref(),
       Some("b")
@@ -923,7 +930,7 @@ mod tests {
         .geometry
         .mirror
         .insert(1, [0., 0., VIEWPORT[0], rows as f32 * 40.]);
-      state.geometry.mirror.get_mut(&1);
+      state.geometry.mirror.shift(1, [0., 1.]);
       found += hit_test(&doc, &state, &computed, VIEWPORT, at, Hit::First).len();
     }
     let changed = start.elapsed() / 100;

@@ -22,18 +22,45 @@ struct Screen {
   // Start and stop under this lock only. The handler never takes it, because a stop can wait for the handler.
   link: Mutex<Option<Link>>,
   windows: Mutex<Vec<Arc<Pulse>>>,
+  // Said once that the display has no display link.
+  warned: atomic::AtomicBool,
 }
 
 // A display without a display link, like some virtual ones, ticks from a thread at 60 Hz.
 struct Link {
   display: Option<CFRetained<CVDisplayLink>>,
   running: bool,
+  // The number of the thread that ticks without a display link. It ends when the link has another one.
+  ticker: u64,
 }
 
 // SAFETY: CoreVideo display links can be driven from any thread.
 unsafe impl Send for Link {}
 
 static SCREENS: Mutex<Vec<&'static Screen>> = Mutex::new(Vec::new());
+static TICKERS: atomic::AtomicU64 = atomic::AtomicU64::new(0);
+
+// The displays changed: a mode, a refresh rate, or a display that came or went. Display links start again new, so
+// they follow the new mode, and a display that had no display link tries again.
+pub(crate) fn screens_changed() {
+  let screens = lock(&SCREENS).clone();
+  for screen in screens {
+    let mut link = lock(&screen.link);
+    let Some(old) = link.take() else {
+      continue;
+    };
+    if let Some(display) = &old.display
+      && old.running
+    {
+      display.stop();
+    }
+    // The handler can still run after the stop, so the old link stays.
+    std::mem::forget(old.display);
+    if old.running && !lock(&screen.windows).is_empty() {
+      screen.start(&mut link);
+    }
+  }
+}
 
 impl Screen {
   fn of(id: u32) -> &'static Self {
@@ -45,6 +72,7 @@ impl Screen {
           id,
           link: Mutex::default(),
           windows: Mutex::default(),
+          warned: atomic::AtomicBool::new(false),
         }));
         screens.push(screen);
         screen
@@ -85,6 +113,7 @@ impl Screen {
       code if code == kCVReturnSuccess => Ok(Link {
         display: Some(display),
         running: false,
+        ticker: 0,
       }),
       code => Err(format!(
         "the display link of display {} takes no handler: error {code}",
@@ -95,35 +124,48 @@ impl Screen {
 
   fn join(&'static self, pulse: &Arc<Pulse>) {
     let mut link = lock(&self.link);
-    let link = link.get_or_insert_with(|| {
-      self.make_link().unwrap_or_else(|error| {
-        eprintln!("omapp: {error}, so its windows draw at 60 Hz");
+    lock(&self.windows).push(pulse.clone());
+    self.start(&mut link);
+  }
+
+  // A display that had no display link tries again at each start, as it can have one now.
+  fn start(&'static self, link: &mut Option<Link>) {
+    if link.as_ref().is_some_and(|link| link.running) {
+      return;
+    }
+    let link = match link {
+      Some(kept) if kept.display.is_some() => kept,
+      _ => link.insert(self.make_link().unwrap_or_else(|error| {
+        if !self.warned.swap(true, atomic::Ordering::Relaxed) {
+          eprintln!("omapp: {error}, so its windows draw at 60 Hz");
+        }
         Link {
           display: None,
           running: false,
+          ticker: 0,
         }
-      })
-    });
-    lock(&self.windows).push(pulse.clone());
-    if link.running {
-      return;
-    }
+      })),
+    };
     let started = link.display.as_ref().map(|display| display.start());
     if let Some(code) = started.filter(|code| *code != kCVReturnSuccess) {
-      eprintln!(
-        "omapp: the display link of display {} did not start: error {code}, so its windows draw at 60 Hz",
-        self.id
-      );
+      if !self.warned.swap(true, atomic::Ordering::Relaxed) {
+        eprintln!(
+          "omapp: the display link of display {} did not start: error {code}, so its windows draw at 60 Hz",
+          self.id
+        );
+      }
       link.display = None;
     }
     if link.display.is_none() {
-      std::thread::spawn(move || self.tick());
+      let ticker = TICKERS.fetch_add(1, atomic::Ordering::Relaxed) + 1;
+      link.ticker = ticker;
+      std::thread::spawn(move || self.tick(ticker));
     }
     link.running = true;
   }
 
-  // Ticks until no window is left.
-  fn tick(&self) {
+  // Ticks until no window is left, or until the link starts again another way.
+  fn tick(&self, ticker: u64) {
     const PERIOD: Duration = Duration::from_nanos(16_666_667);
     let mut next = Instant::now();
     loop {
@@ -131,14 +173,14 @@ impl Screen {
       next = (next + PERIOD).max(Instant::now());
       std::thread::sleep(next.saturating_duration_since(Instant::now()));
       let mut link = lock(&self.link);
+      let Some(link) = link.as_mut().filter(|link| link.ticker == ticker) else {
+        return;
+      };
       let windows = lock(&self.windows);
       if windows.is_empty() {
-        if let Some(link) = link.as_mut() {
-          link.running = false;
-        }
+        link.running = false;
         return;
       }
-      drop(link);
       let at = Instant::now();
       windows.iter().for_each(|pulse| pulse.beat(at));
     }
@@ -256,5 +298,50 @@ impl Drop for Pacer {
     if let Some(screen) = self.on.take() {
       screen.part(&self.pulse);
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::platform::{WindowId, app_thread, end_thread, spawn_render};
+
+  #[test]
+  fn a_display_without_a_display_link_ticks_again_after_the_displays_change() {
+    let (sent, received) = std::sync::mpsc::channel();
+    spawn_render(
+      move || {
+        sent.send(app_thread()).unwrap();
+        end_thread();
+      },
+      || {},
+    );
+    // A closed thread drops the ticks.
+    let thread = received.recv().unwrap();
+    let pulse = Arc::new(Pulse {
+      callbacks: Callbacks {
+        id: WindowId(1),
+        thread,
+      },
+      waiting: atomic::AtomicBool::new(false),
+    });
+    let screen = Screen::of(u32::MAX - 7);
+    let ticker = || {
+      lock(&screen.link)
+        .as_ref()
+        .map(|link| (link.ticker, link.running))
+    };
+    screen.join(&pulse);
+    let (first, running) = ticker().unwrap();
+    assert!(first > 0 && running);
+    screens_changed();
+    let (second, running) = ticker().unwrap();
+    assert!(second != first && running);
+    screen.part(&pulse);
+    let now = Instant::now();
+    while ticker().unwrap().1 && now.elapsed() < Duration::from_secs(3) {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ticker(), Some((second, false)));
   }
 }

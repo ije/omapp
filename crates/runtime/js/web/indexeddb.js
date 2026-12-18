@@ -262,6 +262,8 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
         const [request, op] = this._requests.shift();
         let result, error;
         try { result = op(); } catch (caught) { error = caught instanceof DOMException ? caught : fail('UnknownError', String(caught?.message ?? caught)); }
+        // Another process writes the file, so the request runs again a bit later.
+        if (error?.name === 'BusyError') { this._requests.unshift([request, op]); this._busy = true; setTimeout(() => this._run(), 10); return; }
         if (!request) { if (error) this._abort(error); }
         else if (error) fireError(request, error, this);
         else { request._done(result); if (fire(request, new Event('success'), this)) this._abort(fail('AbortError')); }

@@ -94,7 +94,9 @@ let stale = true,
   scrollsRead = -1,
   laid = false,
   version = 0,
-  shape = 0;
+  shape = 0,
+  // Attribute changes, for caches that depend on attributes and the tree, like radio groups.
+  attrsChanged = 0;
 const rare = { base: 0, title: 0 };
 let retrying = false;
 let highlightShape = -1,
@@ -219,7 +221,7 @@ const op = (code, a, b = 0, c = 0) => {
       (kid.kids.length || (kid.attrs !== noAttrs && namedTags.has(kid.tag)))
     )
       namedMove(kid, records[a], code === 3);
-  }
+  } else if (code === 4 || code === 5) attrsChanged++;
   codes[size] = code;
   codes[size + 1] = a;
   codes[size + 2] = typeof b === 'string' ? (texts.push(alone(b)), b.length) : b;

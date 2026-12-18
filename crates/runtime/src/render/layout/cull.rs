@@ -950,6 +950,7 @@ pub(crate) fn lines(
   shown: impl Fn(usize) -> bool,
   mut item: impl FnMut(usize) -> Option<(bool, [f32; 4])>,
   gap: f32,
+  rtl: bool,
 ) -> (Vec<usize>, Vec<Option<Run>>) {
   let mut lines: Vec<(Vec<usize>, bool, [f32; 2])> = Vec::new();
   let mut right = f32::MIN;
@@ -964,6 +965,8 @@ pub(crate) fn lines(
       lines.pop();
       break;
     };
+    // In a right-to-left line, each box starts left of the last one.
+    let [left, end] = if rtl { [-end, -left] } else { [left, end] };
     match lines.last_mut().filter(|_| left >= right - 0.5) {
       Some(line) => {
         line.0.push(index);
@@ -1043,11 +1046,8 @@ pub(crate) fn shift(
       }
       nodes
     });
-    for id in nodes {
-      if let Some(rect) = bounds.get_mut(id) {
-        rect[0] += x;
-        rect[1] += y;
-      }
+    for &id in nodes.iter() {
+      bounds.shift(id, [x, y]);
     }
   }
 }
@@ -1656,6 +1656,7 @@ mod tests {
       |index| children[index] != 0,
       |child| boxes.get(&child).copied(),
       4.,
+      false,
     );
     assert_eq!(slots, [1, 1, 1, 1, 1, 1, 0, 0, 0, 2, 0, 0]);
     let tops: Vec<_> = runs
@@ -1672,8 +1673,24 @@ mod tests {
       |_| true,
       |child| Some((true, [0., child as f32 * 30., 0., child as f32 * 30. + 20.])),
       0.,
+      false,
     );
     assert_eq!((slots, runs.len()), (vec![0, 0], 0));
+    // Right-to-left lines run from the right edge.
+    let flip = |[left, top, end, bottom]: [f32; 4]| [400. - end, top, 400. - left, bottom];
+    let (slots, runs) = lines(
+      &children,
+      |index| children[index] != 0,
+      |child| {
+        boxes
+          .get(&child)
+          .map(|&(member, bounds)| (member, flip(bounds)))
+      },
+      4.,
+      true,
+    );
+    assert_eq!(slots, [1, 1, 1, 1, 1, 1, 0, 0, 0, 2, 0, 0]);
+    assert_eq!(runs.iter().flatten().count(), 2);
   }
 
   #[test]

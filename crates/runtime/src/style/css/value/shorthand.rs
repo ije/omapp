@@ -302,26 +302,22 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
   }
   if let Some(suffix) = key.strip_prefix("place-") {
     // An alignment can be two words, like `safe end` or `last baseline`.
-    let whole = |at: usize| {
-      let word = value[..at].rsplit(' ').next().unwrap_or("");
+    let words = components(value, ' ');
+    let split = (1..words.len()).find(|&at| {
       !["safe", "unsafe", "first", "last", "legacy"]
         .iter()
-        .any(|first| word.eq_ignore_ascii_case(first))
-    };
-    let split = value
-      .match_indices(' ')
-      .map(|(at, _)| at)
-      .find(|&at| whole(at));
+        .any(|first| words[at - 1].eq_ignore_ascii_case(first))
+    });
     let (align, justify) = match split {
-      Some(at) => value.split_at(at),
+      Some(at) => (words[..at].join(" "), words[at..].join(" ")),
       // A baseline is no `justify-content`.
       None if suffix == "content" && value.to_ascii_lowercase().ends_with("baseline") => {
-        (value, "start")
+        (words.join(" "), "start".into())
       }
-      None => (value, value),
+      None => (words.join(" "), words.join(" ")),
     };
-    out.push((format!("align-{suffix}"), align.into()));
-    out.push((format!("justify-{suffix}"), justify.trim().into()));
+    out.push((format!("align-{suffix}"), align));
+    out.push((format!("justify-{suffix}"), justify));
     return true;
   }
   if key == "position-try" {
@@ -1252,4 +1248,25 @@ pub(crate) fn expand(key: &str, value: &str, out: &mut Vec<(String, String)>) ->
   values.truncate(names.len());
   out.extend(names.into_iter().zip(values));
   true
+}
+
+#[test]
+fn place_shorthands_split_on_any_whitespace() {
+  for (value, align, justify) in [
+    ("center\n  space-between", "center", "space-between"),
+    ("center\tstart", "center", "start"),
+    ("safe  center\nend", "safe center", "end"),
+    ("last baseline", "last baseline", "start"),
+  ] {
+    let mut out = Vec::new();
+    assert!(expand("place-content", value, &mut out));
+    assert_eq!(
+      out,
+      [
+        ("align-content".to_owned(), align.to_owned()),
+        ("justify-content".to_owned(), justify.to_owned())
+      ],
+      "{value:?}"
+    );
+  }
 }

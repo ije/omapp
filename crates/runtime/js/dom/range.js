@@ -6,6 +6,7 @@ const comparePoints = (a, start, b, end) => {
   for (let child = ra; child.up; child = child.up) if (child.up === rb) return index(child) < end ? -1 : 1;
   return a.compareDocumentPosition(b) & 4 ? -1 : 1;
 };
+// [id, start, end] of each node in the range, without wrappers.
 const rangeNodes = (range, elements) =>
   call(
     'dom.rangeNodes',
@@ -14,7 +15,7 @@ const rangeNodes = (range, elements) =>
     range.endContainer._id,
     range.endOffset,
     elements
-  ).map(([id, start, end]) => ({ node: wrap(id), start, end }));
+  );
 const textPoint = (root, offset) => {
   const [id, index] = call('dom.textPoint', root._id, offset);
   return [wrap(id), index];
@@ -119,7 +120,9 @@ class Range {
   }
   toString() {
     if (this._sc === this._ec && this._sc.nodeType === 3) return this._sc.data.slice(this._so, this._eo);
-    return this.cloneContents().textContent;
+    return rangeNodes(this)
+      .map(([id, start, end]) => own(records[id]).slice(start, end))
+      .join('');
   }
   cloneContents() {
     const fragment = docView.createDocumentFragment();
@@ -316,10 +319,10 @@ class Range {
   }
   getClientRects() {
     layout();
-    const rects = rangeNodes(this, true).flatMap(({ node, start, end }) =>
-      node.nodeType === 1
-        ? [...node.getClientRects()]
-        : textCall('dom.textRect', node._id, start, end).map(rect => new DOMRect(...rect))
+    const rects = rangeNodes(this, true).flatMap(([id, start, end]) =>
+      records[id].tag[0] !== '#'
+        ? [...wrap(id).getClientRects()]
+        : textCall('dom.textRect', id, start, end).map(rect => new DOMRect(...rect))
     );
     return listOf(DOMRectList, rects);
   }

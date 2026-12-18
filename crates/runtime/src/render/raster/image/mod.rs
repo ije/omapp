@@ -161,8 +161,11 @@ fn open(bytes: &Arc<[u8]>) -> anyhow::Result<Option<(Decoder, [usize; 2], u32)>>
   Ok(Some(match &bytes[..] {
     [b'G', b'I', b'F', b'8', ..] => {
       // A GIF tells its frame count and its plays only as it is read, so read past the first frame without a decode.
+      // A file that ends early or has no trailer shows as a still image when it has no two whole frames.
       let mut scan = gif(true)?;
-      if scan.read_next_frame()?.is_none() || scan.read_next_frame()?.is_none() {
+      if !matches!(scan.read_next_frame(), Ok(Some(_)))
+        || !matches!(scan.read_next_frame(), Ok(Some(_)))
+      {
         return Ok(None);
       }
       let plays = match scan.repeat() {
@@ -184,6 +187,7 @@ fn open(bytes: &Arc<[u8]>) -> anyhow::Result<Option<(Decoder, [usize; 2], u32)>>
         return Ok(None);
       };
       let (width, height) = reader.info().size();
+      anyhow::ensure!(fits(width as usize, height as usize), "Image is too large");
       let plain = reader.info().frame_control.is_none();
       let buffer = vec![0; reader.output_buffer_size().context("Image is too large")?];
       let size = [width as usize, height as usize];
@@ -215,6 +219,7 @@ fn open(bytes: &Arc<[u8]>) -> anyhow::Result<Option<(Decoder, [usize; 2], u32)>>
       // Browsers clear to transparent, not to the background color of the file.
       decoder.set_background_color([0; 4])?;
       let (width, height) = decoder.dimensions();
+      anyhow::ensure!(fits(width as usize, height as usize), "Image is too large");
       let plays = match decoder.loop_count() {
         image_webp::LoopCount::Forever => 0,
         image_webp::LoopCount::Times(times) => times.get().into(),
@@ -334,11 +339,10 @@ impl Frames {
         ([0, 0, width, height], 0, false, ms, &buffer[..], samples)
       }
     };
-    let [left, top, stride, _] = area;
-    let [columns, rows] = [
-      area[2].min(width.saturating_sub(left)),
-      area[3].min(height.saturating_sub(top)),
-    ];
+    // A GIF frame can lie past the canvas.
+    let stride = area[2];
+    let [left, top] = [area[0].min(width), area[1].min(height)];
+    let [columns, rows] = [area[2].min(width - left), area[3].min(height - top)];
     if dispose == 2 {
       self.saved.clone_from(&self.canvas);
     } else {
@@ -392,7 +396,8 @@ impl Frames {
     let (ms, changed) = loop {
       match self.step() {
         Ok(Some(frame)) => break frame,
-        Ok(None) if !restarted && self.stream[1] > 0 => {
+        // A file that ends early ends the play at the last whole frame.
+        Ok(None) | Err(_) if !restarted && self.stream[1] > 0 => {
           self.played += 1;
           if self.plays != 0 && self.played >= self.plays {
             return None;
@@ -533,7 +538,7 @@ impl Animation {
 pub fn decode_frames(
   bytes: Arc<[u8]>,
 ) -> anyhow::Result<(renderer::RenderImage, Option<(Frames, std::time::Duration)>)> {
-  if let Some(mut frames) = Frames::new(bytes.clone())?
+  if let Ok(Some(mut frames)) = Frames::new(bytes.clone())
     && let Some((first, delay)) = frames.next(Vec::new())
   {
     return Ok((first, Some((frames, delay))));
@@ -1033,6 +1038,70 @@ pub(crate) fn read(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+  // A looping GIF of `width` by `height` with one red pixel at each place of `places`.
+  fn gif(width: u16, height: u16, places: &[[u16; 2]]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = gif::Encoder::new(&mut bytes, width, height, &[]).unwrap();
+    encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+    for &[left, top] in places {
+      let mut frame = gif::Frame::from_rgba(1, 1, &mut [255, 0, 0, 255]);
+      (frame.left, frame.top) = (left, top);
+      encoder.write_frame(&frame).unwrap();
+    }
+    drop(encoder);
+    bytes
+  }
+
+  #[test]
+  fn gif_frames_past_the_canvas_are_cut() {
+    let bytes = gif(10, 10, &[[0, 0], [200, 9], [9, 200], [65535, 65535]]);
+    let (_, frames) = super::decode_frames(bytes.into()).unwrap();
+    let (mut frames, _) = frames.unwrap();
+    for _ in 0..8 {
+      assert!(frames.next(Vec::new()).is_some());
+    }
+  }
+
+  #[test]
+  fn gifs_that_end_early_show_their_whole_frames() {
+    // Without the trailer, a GIF of one frame is a still image.
+    let mut bytes = gif(2, 2, &[[0, 0]]);
+    assert_eq!(bytes.pop(), Some(0x3B));
+    let (image, frames) = super::decode_frames(bytes.into()).unwrap();
+    assert!(frames.is_none() && image.size().width == 2);
+    // Without the trailer, an animation loops over its frames.
+    let mut bytes = gif(2, 2, &[[0, 0], [1, 1], [0, 1]]);
+    assert_eq!(bytes.pop(), Some(0x3B));
+    let (_, frames) = super::decode_frames(bytes.into()).unwrap();
+    let (mut frames, _) = frames.unwrap();
+    for _ in 0..6 {
+      assert!(frames.next(Vec::new()).is_some());
+    }
+  }
+
+  #[test]
+  fn huge_animated_pngs_fail_before_their_buffer() {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+      bytes.extend((data.len() as u32).to_be_bytes());
+      let start = bytes.len();
+      bytes.extend(kind.iter().chain(data));
+      let crc = crc32fast::hash(&bytes[start..]);
+      bytes.extend(crc.to_be_bytes());
+    };
+    let side = (1u32 << 20).to_be_bytes();
+    chunk(b"IHDR", &[&side[..], &side, &[8, 6, 0, 0, 0]].concat());
+    chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]);
+    let control = [&[0; 4][..], &side, &side, &[0; 8], &[0, 1, 0, 10, 0, 0]].concat();
+    chunk(b"fcTL", &control);
+    chunk(b"IDAT", &[]);
+    chunk(b"IEND", &[]);
+    assert_eq!(
+      super::Frames::new(bytes.into()).err().unwrap().to_string(),
+      "Image is too large"
+    );
+  }
+
   #[test]
   fn remote_urls_are_files_that_read_after_their_download() {
     let base = url::Url::parse("app:///index.html").unwrap();

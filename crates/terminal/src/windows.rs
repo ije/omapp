@@ -285,21 +285,23 @@ impl Pty {
   }
 
   /// Windows has no foreground process, so this is the newest process that the program started, and in
-  /// turn the newest one of that process.
-  pub fn foreground(&self, pid: u32) -> Option<u32> {
-    let processes = processes();
-    let (mut current, mut time) = (pid, started(pid)?);
-    // The PID of a parent can belong to a newer process now, so a child must be newer than its parent.
-    while let Some((child, at)) = processes
-      .iter()
-      .filter(|(child, parent)| *parent == current && *child != current)
-      .filter_map(|(child, _)| Some((*child, started(*child)?)))
-      .filter(|(_, at)| *at > time)
-      .max_by_key(|(_, at)| *at)
-    {
-      (current, time) = (child, at);
+  /// turn the newest one of that process. The returned function finds it, without the PTY.
+  pub fn foreground(&self, pid: u32) -> impl FnOnce() -> Option<u32> + use<> {
+    move || {
+      let processes = processes();
+      let (mut current, mut time) = (pid, started(pid)?);
+      // The PID of a parent can belong to a newer process now, so a child must be newer than its parent.
+      while let Some((child, at)) = processes
+        .iter()
+        .filter(|(child, parent)| *parent == current && *child != current)
+        .filter_map(|(child, _)| Some((*child, started(*child)?)))
+        .filter(|(_, at)| *at > time)
+        .max_by_key(|(_, at)| *at)
+      {
+        (current, time) = (child, at);
+      }
+      Some(current)
     }
-    Some(current)
   }
 
   /// Ends the program, when it still runs.
@@ -347,10 +349,13 @@ impl Child {
     let mut index = 0;
     while let Some(&parent) = tree.get(index) {
       index += 1;
-      let time = started(parent);
+      // Without its start time, a parent's PID can't tell its children from those of a newer process.
+      let Some(time) = started(parent) else {
+        continue;
+      };
       for &(child, of) in &processes {
         // The PID of a parent can belong to a newer process now.
-        if of != parent || tree.contains(&child) || started(child) < time {
+        if of != parent || tree.contains(&child) || started(child).is_none_or(|at| at < time) {
           continue;
         }
         tree.push(child);

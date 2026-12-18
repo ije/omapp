@@ -1343,6 +1343,28 @@ fn flat_lists_change_only_around_the_nodes_that_changed() {
 }
 
 #[test]
+fn flat_lists_stay_after_an_animated_pass() {
+  let mut doc =
+    Document::parse("<main><div style='display:contents'><i>1</i></div><p id=b>x</p></main>");
+  let b = element(&doc, "#b");
+  let built = || {
+    let names = renderer::perf::names().split(' ');
+    let at = names.clone().position(|name| name == "FlatLists").unwrap();
+    renderer::perf::take()[at]
+  };
+  let mut state = crate::render::PageState::default();
+  state.restyle(&mut doc, [800., 600.]);
+  built();
+  state.styles.animated =
+    HashMap::from([(b, Style::from_iter([(Prop::COLOR, Rc::<str>::from("red"))]))]);
+  state.restyle(&mut doc, [800., 600.]);
+  state.styles.animated.clear();
+  state.styles.invalidate();
+  state.restyle(&mut doc, [800., 600.]);
+  assert_eq!(built(), 0);
+}
+
+#[test]
 fn attr_and_sibling_functions_take_each_node_and_follow_its_changes() {
   let mut doc = Document::parse(
     "<style>#a{width:attr(data-w type(<length>), 7px);height:attr(data-h px, 3px);--t:attr(data-s)} li{order:sibling-index();z-index:sibling-count()} b{width:attr(data-w type(<length>), 7px);color:attr(data-w)}</style><div id=a data-w=42px data-h=9 data-s=hello></div><ul><li id=l1></li><li id=l2></li><li id=l3></li></ul><b id=b1 data-w=1px></b><b id=b2 data-w=2px></b><b id=b3 data-w=bad></b>",

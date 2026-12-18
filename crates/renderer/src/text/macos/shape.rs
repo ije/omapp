@@ -530,20 +530,26 @@ impl Book {
     let (mut rest, mut nudge) = (text, false);
     // Instances share a PostScript name, so runs map back to their span font by pointer.
     let mut own = Vec::with_capacity(spans.len());
+    let mut scratch = mem::take(&mut self.scratch);
     for span in spans {
       let piece;
       (piece, rest) = rest.split_at(span.len);
       let start = string.length();
-      // SAFETY: the string is live and the range is its end.
-      // a CFString drops some code points, like a leading byte order mark, so measure the length after the append.
+      // UTF-8 input would drop a leading byte order mark and shift the indexes CoreText reports.
+      scratch.ids.clear();
+      scratch.ids.extend(piece.encode_utf16());
+      let units = scratch.ids.len() as CFIndex;
+      // SAFETY: the buffer holds `units` code units, and the range is the end of the live string.
       unsafe {
+        let piece = CFString::with_characters(None, scratch.ids.as_ptr(), units)
+          .expect("CFStringCreateWithCharacters");
         CFMutableAttributedString::replace_string(
           Some(&string),
           CFRange::new(start, 0),
-          Some(&CFString::from_str(piece)),
+          Some(&piece),
         )
       };
-      let range = CFRange::new(start, string.length() - start);
+      let range = CFRange::new(start, units);
       // Alternate spans shape a hair larger so CoreText keeps them apart and forms no ligatures across
       // them. The first stays exact for the tracking of SF.
       let size = if nudge {
@@ -582,7 +588,6 @@ impl Book {
     let runs = unsafe { line.glyph_runs() };
     let runs = unsafe { runs.cast_unchecked::<CTRun>() };
     let mut glyphs = Vec::with_capacity(unsafe { line.glyph_count() } as usize);
-    let mut scratch = mem::take(&mut self.scratch);
     let mut cursor = Utf16Cursor {
       text,
       utf8: 0,

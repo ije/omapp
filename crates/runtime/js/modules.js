@@ -100,9 +100,14 @@ const hook = internal.__omappRequireHook, cache = internal.__omappModuleCache ??
 const $omappRequire = (target, request) => hook && request !== undefined ? hook(loader, target, request) : direct(target);
 const missing = name => Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND' });
 const absolute = file => file === undefined || /^(?:[\\/]|[A-Za-z]:)/.test(file) ? file : globalThis.__omapp?.app ? __omapp.path.join(__omapp.app.getAppPath(), file) : '/' + file;
-let files;
+let files, filesKey;
 // The bundled CommonJS module of a file, and the `require.resolve()` results that the build found in it.
-const find = file => { if (!files || !files.has(file)) { files = new Map(); for (const [id, definition] of definitions) if (definition.file !== undefined) files.set(absolute(definition.file), id); } return files.get(file); };
+// The map changes only when chunks add definitions or the app path becomes known.
+const find = file => {
+  const key = definitions.size * 2 + !!globalThis.__omapp?.app;
+  if (key !== filesKey) { filesKey = key; files = new Map(); for (const [id, definition] of definitions) if (definition.file !== undefined) files.set(absolute(definition.file), id); }
+  return files.get(file);
+};
 const loader = hook && {
   direct, find,
   file: id => { const definition = definitionOf(id); return absolute(definition?.file) ?? definition?.url ?? 'omapp:module:' + id; },

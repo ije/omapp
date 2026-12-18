@@ -417,10 +417,14 @@ impl Window {
 
 fn show_controls(native: Arc<Native>, latest: Arc<Latest<Controls>>) {
   native.with(|window| {
-    // Code up the stack can be using the controls: try again in the next pass.
+    // Code up the stack can be using the controls: try again in the next pass of the run loop. A posted task would
+    // run in the same drain, which loops while the stack holds them.
     if !window.view().update_controls(|| latest.take()) {
       let native = native.clone();
-      latest.post(move |latest| show_controls(native, latest.clone()));
+      let latest = latest.clone();
+      super::threads::native_after(std::time::Duration::ZERO, move || {
+        show_controls(native, latest)
+      });
     }
   });
 }

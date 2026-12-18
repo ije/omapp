@@ -480,6 +480,8 @@ impl StyleScope {
     };
     let upper = sets[1].iter().any(|names| !names.is_empty());
     let (mut found, mut stack) = (Vec::new(), Vec::new());
+    // With `deep`, a node below many reached ancestors is walked once.
+    let mut walked = vec![false; if upper && deep { doc.nodes.len() } else { 0 }];
     for id in all {
       if reached(&sets[0], id) {
         found.push(id);
@@ -487,10 +489,13 @@ impl StyleScope {
       if upper && reached(&sets[1], id) {
         stack.extend(&doc.nodes[id].children);
         while let Some(child) = stack.pop() {
-          found.push(child);
           if deep {
+            if std::mem::replace(&mut walked[child], true) {
+              continue;
+            }
             stack.extend(&doc.nodes[child].children);
           }
+          found.push(child);
         }
       }
     }

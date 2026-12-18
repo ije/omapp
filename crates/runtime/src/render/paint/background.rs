@@ -3,7 +3,7 @@ use super::Effected;
 use crate::css;
 use crate::css::properties::{Overflow, Prop};
 use crate::style;
-use renderer::{Child, px};
+use renderer::{Child, point, px};
 use std::{
   collections::HashMap,
   rc::Rc,
@@ -17,7 +17,7 @@ pub(crate) type Decoding = Arc<Mutex<Option<crate::render::media::Bitmap>>>;
 // A file that an element waits for, and its decode that the window doesn't watch yet.
 pub(crate) type Wait = (String, std::path::PathBuf, usize, Option<Decoding>);
 // A decoded image, and for SVG its tree and whether its view box keeps its ratio.
-pub(crate) type Source = (Arc<renderer::RenderImage>, Option<(usvg::Tree, bool)>);
+pub(crate) type Source = (Arc<renderer::RenderImage>, Option<(Rc<usvg::Tree>, bool)>);
 // The natural size of an image file, known after its first load.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Natural {
@@ -96,30 +96,44 @@ pub(crate) fn load(
       image
     }
   };
-  // Undecodable files are SVG or broken, and SVG draws at each size.
-  let tree = (bitmap.size().width as u32 == 0)
-    .then(|| {
-      super::super::raster::image::read(path)
-        .and_then(|bytes| Ok(String::from_utf8(bytes)?))
-        .and_then(|text| {
-          // A view box keeps its ratio in other tiles.
-          let kept = text.contains("viewBox")
-            && !text.contains("AspectRatio=\"none")
-            && !text.contains("AspectRatio='none");
-          Ok((
-            super::super::raster::svg::svg_tree(&text, &Default::default())?,
-            kept,
-          ))
-        })
-        // A failed download has its message already.
-        .inspect_err(|error| {
-          if super::super::raster::image::remote(path).is_none() {
-            eprintln!("omapp: CSS image {file}: {error}")
-          }
-        })
-        .ok()
+  // Undecodable files are SVG or broken, and SVG draws at each size. Each file reads and parses once for its bitmap.
+  if bitmap.size().width as u32 != 0 {
+    return Some((bitmap, None));
+  }
+  let mut trees = view.svg_sources.borrow_mut();
+  if let Some((held, tree)) = trees.get(file)
+    && held
+      .upgrade()
+      .is_some_and(|held| Arc::ptr_eq(&held, &bitmap))
+  {
+    return Some((bitmap, tree.clone()));
+  }
+  let tree = super::super::raster::image::read(path)
+    .and_then(|bytes| Ok(String::from_utf8(bytes)?))
+    .and_then(|text| {
+      // A view box keeps its ratio in other tiles.
+      let kept = text.contains("viewBox")
+        && !text.contains("AspectRatio=\"none")
+        && !text.contains("AspectRatio='none");
+      Ok((
+        Rc::new(super::super::raster::svg::svg_tree(
+          &text,
+          &Default::default(),
+        )?),
+        kept,
+      ))
     })
-    .flatten();
+    // A failed download has its message already.
+    .inspect_err(|error| {
+      if super::super::raster::image::remote(path).is_none() {
+        eprintln!("omapp: CSS image {file}: {error}")
+      }
+    })
+    .ok();
+  if trees.len() >= 64 && trees.len().is_power_of_two() {
+    trees.retain(|_, (held, _)| held.strong_count() > 0);
+  }
+  trees.insert(file.into(), (Arc::downgrade(&bitmap), tree.clone()));
   Some((bitmap, tree))
 }
 
@@ -229,6 +243,8 @@ pub(crate) fn natural_size(
 
 /// The first slot of the images of `content` and `list-style-image`: 16 for each of `::before`, `::after` and the marker.
 pub(crate) const CONTENT_SLOT: usize = 4;
+// The slots of the parts after the first of a `box-decoration-break: clone` box: 3 for each part.
+pub(crate) const CLONE_SLOT: usize = 1 << 16;
 
 /// A box that draws an image of `content` or `list-style-image` over its size.
 pub(crate) fn image_box(
@@ -998,7 +1014,8 @@ pub(crate) fn background_painters(
       continue;
     };
     let view = view.clone();
-    let text: Rc<str> = [&*kind, &body, &size, &position, &repeat].join("\0").into();
+    // The ramp doesn't read the position, so boxes and frames that only move the tiles keep it.
+    let text: Rc<str> = [&*kind, &body, &size, &repeat].join("\0").into();
     // The gradient of the last inputs, and its ramp in `rasters.backgrounds`.
     let made = std::cell::RefCell::new(None::<(Inputs, Option<renderer::Gradient>)>);
     painters.push((
@@ -1014,7 +1031,7 @@ pub(crate) fn background_painters(
           return;
         }
         let scale = window.scale_factor();
-        let within = [area[0], area[1], width + area[2], height + area[3]];
+        let within = [0., 0., width + area[2], height + area[3]];
         let inputs = Inputs::new(
           text.clone(),
           sized([width, height], &units).chain(within).chain([scale]),
@@ -1067,7 +1084,17 @@ pub(crate) fn background_painters(
           {
             window.release_image(old);
           }
-          *made = Some((inputs, found.map(|(_, gradient)| gradient)));
+          let at = super::super::effects::gradient::tile_repeat(
+            &size, &position, &repeat, &units, within[2], within[3], None,
+          )
+          .0[1];
+          *made = Some((
+            inputs,
+            found.map(|(_, mut gradient)| {
+              gradient.tile.origin = point(px(at[0]), px(at[1]));
+              gradient
+            }),
+          ));
         }
         let (Some((_, Some(gradient))), Some((_, ramp))) =
           (made.as_ref(), dom.rasters.backgrounds.get(&key))
@@ -1075,7 +1102,7 @@ pub(crate) fn background_painters(
           return;
         };
         let mut gradient = *gradient;
-        gradient.tile.origin += bounds.origin;
+        gradient.tile.origin += bounds.origin + point(px(area[0]), px(area[1]));
         // The canvas has no corners, and paints all that its mask shows.
         match canvas {
           true => window.draw_gradient(

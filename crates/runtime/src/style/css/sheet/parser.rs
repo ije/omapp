@@ -268,7 +268,9 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
     key.push(b':');
     // Validity never depends on which nonzero digits a number with a unit has, so `1px` and `27px` share an
     // entry. Plain numbers can have a range, like `cubic-bezier(2, 0, 0, 1)`, and with an exponent every digit
-    // counts, like `1.25e1`, so these stay as written.
+    // counts, like `1.25e1`, so these stay as written. The weights of `color-mix()` must be at most 100%.
+    let mixed =
+      (plain.as_bytes().windows(10)).any(|window| window.eq_ignore_ascii_case(b"color-mix("));
     let (bytes, mut index, mut word) = (plain.as_bytes(), 0, false);
     while let Some(&byte) = bytes.get(index) {
       index += 1;
@@ -290,7 +292,7 @@ pub(crate) fn invalid(name: &str, plain: &str) -> bool {
           }
         }
         match bytes.get(index) {
-          Some(unit) if unit.is_ascii_alphabetic() || *unit == b'%' => {
+          Some(unit) if (unit.is_ascii_alphabetic() || *unit == b'%') && !mixed => {
             key.push(if zero { b'0' } else { b'1' })
           }
           _ => key.extend_from_slice(&bytes[start..index]),
@@ -1421,6 +1423,29 @@ mod tests {
         }
         for (name, value, expected) in cases {
           assert_eq!(invalid(name, value), expected, "{name}: {value}");
+        }
+      })
+      .join()
+      .unwrap();
+    }
+  }
+
+  #[test]
+  fn color_mix_weights_keep_their_own_validity() {
+    let cases = [
+      ("color-mix(in srgb, red 20%, blue)", false),
+      ("color-mix(in srgb, red 120%, blue)", true),
+      ("COLOR-MIX(in srgb, red 50%, blue 70%)", false),
+      ("COLOR-MIX(in srgb, red 50%, blue 170%)", true),
+    ];
+    for reverse in [false, true] {
+      std::thread::spawn(move || {
+        let mut cases = cases.to_vec();
+        if reverse {
+          cases.reverse();
+        }
+        for (value, expected) in cases {
+          assert_eq!(invalid("color", value), expected, "{value}");
         }
       })
       .join()

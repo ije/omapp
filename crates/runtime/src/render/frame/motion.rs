@@ -215,8 +215,9 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
             .map(|(bounds, ..)| bounds.origin);
           let mut timing = (1. / 120., 240, 1., now, None);
           match dom.styles.motion.period(*id, slot, &styles, now) {
-            Some((period, phase, left, shape)) => {
-              let count = (period * 120.).round().max(2.);
+            Some((period, phase, left, shape)) if period.is_finite() => {
+              // A long period samples less often than each frame, so a promotion stays cheap.
+              let count = (period * 120.).round().clamp(2., 1200.);
               let step = period / count;
               timing = (step, count as u32, left, now, None);
               if let Some(shape) = shape.filter(|_| left >= 2. - phase / period)
@@ -259,7 +260,7 @@ fn composite(view: Rc<ViewState>, window: &mut Window, cx: &mut App) {
                 );
               }
             }
-            None => looped = false,
+            _ => looped = false,
           }
           let (step, count, repeat, start, shape_key) = timing;
           let first = match shape_key {
@@ -464,7 +465,11 @@ pub(super) fn restyle(
     for (node, composed) in children.iter_mut() {
       *composed = doc.nodes.compose_children(*node, std::mem::take(composed));
     }
-    lengths = (0..restyled.values.len().min(styles.values.len()))
+    // Unchanged chunks share their ids into the same list of lengths.
+    let count = restyled.values.len().min(styles.values.len());
+    lengths = (restyled.lengths.ids.differing(&styles.lengths.ids))
+      .flatten()
+      .take_while(|&id| id < count)
       .filter_map(|id| {
         let new = *restyled.lengths.get(id)?;
         (styles.lengths.get(id) != Some(&new)).then_some((id, new))

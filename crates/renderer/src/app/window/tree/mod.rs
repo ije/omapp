@@ -2508,11 +2508,15 @@ impl LayoutTree<'_> {
       && !mem::take(&mut self.natural)
       && inputs.run_mode != RunMode::PerformHiddenLayout
     {
-      // Beside floats, the result depends on them. The key keeps the parent size, which percentages read.
+      // Beside floats, the result depends on them. The key keeps the parent size, which percentages read. The key
+      // can't tell a min-content contribution from an automatic minimum, so the contribution isn't kept.
       let index = usize::from(node);
       if self.active
         || (self.slots[index].flow_state & HAS_FLOATS != 0)
         || inputs.run_mode != RunMode::ComputeSize
+        || self.contributing
+          && inputs.sizing_mode == taffy::SizingMode::ContentSize
+          && inputs.available_space.width == taffy::AvailableSpace::MinContent
       {
         return self.sized(node, inputs, block);
       }

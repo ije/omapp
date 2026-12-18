@@ -106,9 +106,16 @@ pub(super) fn bundle(
   } else {
     visit(entries)
   };
-  builder
-    .shared
-    .store_graph(key, std::mem::take(&mut builder.graph));
+  let mut graph = std::mem::take(&mut builder.graph);
+  // A whole build reaches all live modules. The others are of removed files or imports, so they go. Their IDs stay,
+  // because cached code and a running app can still name them.
+  if result.is_ok() {
+    let reached: std::collections::HashSet<usize> = builder.ids.values().copied().collect();
+    let count = graph.modules.len();
+    graph.modules.retain(|id, _| reached.contains(id));
+    graph.changed |= graph.modules.len() != count;
+  }
+  builder.shared.store_graph(key, graph);
   let mut entries = result?;
   // Cached modules keep the IDs of the build that made them, so a new import or a removed file would give other
   // numbers than a build with no cache. An optimized build numbers its modules again in the order it reached them.

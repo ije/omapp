@@ -367,3 +367,46 @@ fn a_warm_build_after_a_new_import_matches_a_cold_build() {
   let cold = build();
   assert_eq!(warm, cold);
 }
+
+#[test]
+fn the_disk_cache_is_written_at_a_flush_without_dead_modules() {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  fs::create_dir(root.join("node_modules")).unwrap();
+  fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+  fs::write(root.join("dead.ts"), "export const dead = 'DEAD_MARKER';").unwrap();
+  let entry = root.join("app.ts");
+  fs::write(&entry, "import {dead} from './dead.ts';console.log(dead);").unwrap();
+  let cache = Rc::new(Cache::persistent());
+  let build = || {
+    compile(
+      &entry,
+      Realm::Main,
+      None,
+      Rc::default(),
+      false,
+      Some(cache.clone()),
+    )
+    .unwrap()
+  };
+  build();
+  let folder = root.join("node_modules/.cache/omapp");
+  // The build itself writes nothing.
+  assert!(!folder.exists());
+  cache.flush();
+  let text = || {
+    fs::read_dir(&folder)
+      .unwrap()
+      .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+      .collect::<String>()
+  };
+  assert!(text().contains("DEAD_MARKER"));
+  fs::write(&entry, "console.log('ALIVE_MARKER');").unwrap();
+  build();
+  cache.flush();
+  let after = text();
+  assert!(
+    after.contains("ALIVE_MARKER") && !after.contains("DEAD_MARKER"),
+    "{after}"
+  );
+}

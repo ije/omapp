@@ -75,14 +75,18 @@ extern "C" fn callback(
   _: *const u64,
 ) {
   let handler = unsafe { &mut *(info as *mut Handler) };
-  let mut batch: Vec<(PathBuf, bool)> = Vec::new();
+  let mut batch: Vec<(PathBuf, bool)> = Vec::with_capacity(count);
+  let mut seen = std::collections::HashMap::<&Path, usize>::with_capacity(count);
   for index in 0..count {
     let (path, flags) = unsafe { (CStr::from_ptr(*paths.add(index)), *flags.add(index)) };
     let path = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
     let rename = flags & RENAME != 0;
-    match batch.iter_mut().find(|(seen, _)| seen == path) {
-      Some(entry) => entry.1 |= rename,
-      None => batch.push((path.to_owned(), rename)),
+    match seen.entry(path) {
+      std::collections::hash_map::Entry::Occupied(at) => batch[*at.get()].1 |= rename,
+      std::collections::hash_map::Entry::Vacant(at) => {
+        at.insert(batch.len());
+        batch.push((path.to_owned(), rename));
+      }
     }
   }
   if !batch.is_empty() {

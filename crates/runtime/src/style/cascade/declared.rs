@@ -25,6 +25,7 @@ impl NodePass<'_> {
     shadow: Option<&Rc<[ShadowRule]>>,
     animated: Option<&Style>,
     scheme: Option<&Rc<str>>,
+    parent: Option<&Style>,
     style: &mut Style,
   ) -> (Cascade, [bool; 2]) {
     let mut cascade: Cascade = BBTreeMap::new();
@@ -138,7 +139,12 @@ impl NodePass<'_> {
       }
     }
     if let Some((rank, value)) = cascade.remove(&Prop::ALL) {
-      for (prop, _) in style.own() {
+      // `inherit` also takes the values of the parent that don't inherit.
+      let parent = parent.filter(|_| &*value == "inherit").into_iter();
+      let kept = parent
+        .flat_map(Style::own)
+        .filter(|(prop, _)| !prop.name().starts_with("-internal-"));
+      for (prop, _) in style.own().chain(kept) {
         cascade.entry(prop).or_insert((rank, value.clone()));
       }
       for (prop, entry) in &mut cascade {

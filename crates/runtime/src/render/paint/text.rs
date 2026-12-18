@@ -1164,7 +1164,17 @@ pub(crate) struct Prepainted {
   split: bool,
   // The width that percentages in the edges of inline boxes are of.
   share_base: f32,
+  // The look of each custom highlight on each text node, by the styles that it comes from.
+  highlights: std::cell::RefCell<Vec<HighlightLook>>,
 }
+
+type HighlightLook = (
+  Rc<str>,
+  usize,
+  [Rc<css::properties::Style>; 2],
+  css::value::units::Lengths,
+  TextHighlight,
+);
 
 pub(crate) struct AtomSlot {
   pub(crate) compressible: bool,
@@ -2403,6 +2413,7 @@ impl renderer::Hooks for InlineText {
       shaped_at: exact.origin,
       split: !moves.is_empty(),
       share_base,
+      highlights: Default::default(),
     };
   }
 
@@ -2779,7 +2790,7 @@ impl renderer::Hooks for InlineText {
                 match part {
                   0 => inline.pseudo as usize,
                   // Past the slots of pseudo-elements, content images and controls.
-                  _ => (1 << 16) + part * 3 + inline.pseudo as usize,
+                  _ => super::background::CLONE_SLOT + part * 3 + inline.pseudo as usize,
                 },
                 Default::default(),
                 [inline.borders, padding, [0.; 4]],
@@ -3086,23 +3097,28 @@ impl renderer::Hooks for InlineText {
           }
         }
         // Like Chrome, a highlight leaves out the ellipsis of truncated text.
-        let mut shown = 0;
-        if !dom.interaction.highlights.is_empty() {
-          for line in layout.lines().iter() {
-            let rest = self.data.text.get(shown..).unwrap_or("");
-            let same = line
-              .text
-              .bytes()
-              .zip(rest.bytes())
-              .take_while(|(a, b)| a == b);
-            let same = same.count();
-            shown += same;
-            if same < line.text.len() {
-              break;
+        let shown = std::cell::OnceCell::new();
+        let shown = || {
+          *shown.get_or_init(|| {
+            let mut shown = 0;
+            for line in layout.lines().iter() {
+              let rest = self.data.text.get(shown..).unwrap_or("");
+              let same = line
+                .text
+                .bytes()
+                .zip(rest.bytes())
+                .take_while(|(a, b)| a == b);
+              let same = same.count();
+              shown += same;
+              if same < line.text.len() {
+                break;
+              }
+              shown += 1;
             }
-            shown += 1;
-          }
-        }
+            shown
+          })
+        };
+        let mut looks = prepainted.highlights.borrow_mut();
         for (name, highlight) in &dom.interaction.highlights {
           let Some(highlight) = dom.interaction.highlighted.get(highlight) else {
             continue;
@@ -3120,51 +3136,90 @@ impl renderer::Hooks for InlineText {
               continue;
             };
             let own = &styles.values[*id];
-            let mut look = (**own).clone();
-            look.remove(Prop::TEXT_DECORATION_LINE);
-            look.extend(style.own().map(|(prop, value)| (prop, value.clone())));
-            if !style.contains(Prop::WEBKIT_TEXT_FILL_COLOR)
-              && let Some(value) = style.value(Prop::COLOR)
-            {
-              look.insert(Prop::WEBKIT_TEXT_FILL_COLOR, value.clone());
-            }
-            for prop in [Prop::COLOR, Prop::WEBKIT_TEXT_FILL_COLOR] {
-              if look
-                .get(prop)
-                .is_some_and(|value| value.eq_ignore_ascii_case("currentcolor"))
-                && let Some(value) = own.value(Prop::COLOR)
-              {
-                look.insert(prop, value.clone());
+            let units = styles.lengths[*id];
+            let index = looks
+              .iter()
+              .position(|(other, at, ..)| at == id && other == name);
+            let held = index.filter(|&index| {
+              let (_, _, [old, theirs], lengths, _) = &looks[index];
+              Rc::ptr_eq(old, own) && Rc::ptr_eq(theirs, &style) && *lengths == units
+            });
+            let index = match held {
+              Some(index) => index,
+              None => {
+                let mut look = (**own).clone();
+                look.remove(Prop::TEXT_DECORATION_LINE);
+                look.extend(style.own().map(|(prop, value)| (prop, value.clone())));
+                if !style.contains(Prop::WEBKIT_TEXT_FILL_COLOR)
+                  && let Some(value) = style.value(Prop::COLOR)
+                {
+                  look.insert(Prop::WEBKIT_TEXT_FILL_COLOR, value.clone());
+                }
+                for prop in [Prop::COLOR, Prop::WEBKIT_TEXT_FILL_COLOR] {
+                  if look
+                    .get(prop)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("currentcolor"))
+                    && let Some(value) = own.value(Prop::COLOR)
+                  {
+                    look.insert(prop, value.clone());
+                  }
+                }
+                let run = style::text_run(&look, &units, 0);
+                let colored = style.get(Prop::COLOR).is_some()
+                  || style.get(Prop::WEBKIT_TEXT_FILL_COLOR).is_some();
+                let background = match style.get(Prop::BACKGROUND_COLOR) {
+                  Some(value) if value.eq_ignore_ascii_case("currentcolor") => run.color,
+                  value => value
+                    .and_then(css::value::color::paint)
+                    .unwrap_or(Color::TRANSPARENT),
+                };
+                let entry = (
+                  name.clone(),
+                  *id,
+                  [own.clone(), style.clone()],
+                  units,
+                  TextHighlight {
+                    range: 0..0,
+                    color: colored.then_some(run.color),
+                    background,
+                    stroke: true,
+                    tight: true,
+                    lines: [run.underline, run.strikethrough, run.overline],
+                  },
+                );
+                match index {
+                  Some(index) => {
+                    looks[index] = entry;
+                    index
+                  }
+                  None => {
+                    looks.push(entry);
+                    looks.len() - 1
+                  }
+                }
               }
-            }
-            let run = style::text_run(&look, &styles.lengths[*id], 0);
-            let colored =
-              style.get(Prop::COLOR).is_some() || style.get(Prop::WEBKIT_TEXT_FILL_COLOR).is_some();
-            let background = match style.get(Prop::BACKGROUND_COLOR) {
-              Some(value) if value.eq_ignore_ascii_case("currentcolor") => run.color,
-              value => value
-                .and_then(css::value::color::paint)
-                .unwrap_or(Color::TRANSPARENT),
             };
+            let look = &looks[index].4;
             let text = &self.data.text[range.clone()];
             let source = doc.nodes[*id].text.as_str();
             for (_, part) in parts {
               let [start, end] =
                 part.map(|at| range.start + crate::dom::text::shown_index(source, text, at));
-              let end = end.min(shown);
+              let end = end.min(shown());
               if start < end {
                 highlights.push(TextHighlight {
                   range: start..end,
-                  color: colored.then_some(run.color),
-                  background,
+                  color: look.color,
+                  background: look.background,
                   stroke: true,
                   tight: true,
-                  lines: [run.underline, run.strikethrough, run.overline],
+                  lines: look.lines,
                 });
               }
             }
           }
         }
+        drop(looks);
         for (id, range) in &self.data.ranges {
           let Some([start, end]) = dom.interaction.selection.get(id) else {
             continue;

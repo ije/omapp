@@ -79,6 +79,10 @@ pub(crate) fn parent(id: u64, window: Option<(Option<u32>, renderer::WindowContr
   }
 }
 
+// The first page waited for the portal, and the pages that came before its answer used 0.
+static WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DEFAULTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub(crate) fn theme_state() -> u32 {
@@ -98,13 +102,20 @@ pub(crate) fn theme_state() -> u32 {
     }
   });
   let (lock, ready) = &SYSTEM;
-  let system = lock.lock().unwrap_or_else(PoisonError::into_inner);
-  // The first page waits for the portal, so a dark desktop doesn't first show a light page.
-  let (system, _) = ready
-    .wait_timeout_while(system, Duration::from_millis(200), |system| {
-      system.is_none()
-    })
-    .unwrap_or_else(PoisonError::into_inner);
+  let mut system = lock.lock().unwrap_or_else(PoisonError::into_inner);
+  // The first page waits for the portal once, so a dark desktop doesn't first show a light page. A slow portal
+  // sends the theme later as a change.
+  if !WAITED.swap(true, Ordering::Relaxed) {
+    system = ready
+      .wait_timeout_while(system, Duration::from_millis(200), |system| {
+        system.is_none()
+      })
+      .unwrap_or_else(PoisonError::into_inner)
+      .0;
+  }
+  if system.is_none() {
+    DEFAULTED.store(true, Ordering::Relaxed);
+  }
   let system = system.unwrap_or(0);
   match SOURCE.load(Ordering::Relaxed) {
     1 => system & !1,
@@ -120,6 +131,7 @@ fn set_system(state: u32) {
     .unwrap_or_else(PoisonError::into_inner)
     .replace(state);
   ready.notify_all();
+  let old = old.or_else(|| DEFAULTED.load(Ordering::Relaxed).then_some(0));
   if old.is_some_and(|old| old != state) {
     emit(json!({"type": "theme"}));
   }

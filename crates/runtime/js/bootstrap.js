@@ -293,7 +293,7 @@
       this.#found = null;
       if (text) {
         const pattern = new RegExp(regex ? text : text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
-        if (this.#rows?.revision !== JSON.parse(call('terminal.rows', this.#id, false)).revision) this.#rows = JSON.parse(call('terminal.rows', this.#id, true));
+        if (this.#rows?.revision !== this.#info().revision) this.#rows = JSON.parse(call('terminal.rows', this.#id, true));
         const { cols, lines } = this.#rows;
         for (const [row, line, cells] of lines) for (const match of line.matchAll(pattern)) {
           if (!match[0]) continue;

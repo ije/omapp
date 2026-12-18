@@ -49,14 +49,22 @@ pub(super) fn sync(
           options["partition"] = "iframes".into();
         }
         match crate::webview::Browser::new(window, window.scale_factor() as f64, &options) {
-          Ok(browser) => entry.insert(Frame {
-            browser,
-            loaded: String::new(),
-            bounds: [f64::NAN; 4],
-            scale: 0.,
-            revision: 0,
-            shown: true,
-          }),
+          Ok(browser) => {
+            let mut framed = crate::desktop::FRAMED
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !framed.contains(&cx.view.id) {
+              framed.push(cx.view.id);
+            }
+            entry.insert(Frame {
+              browser,
+              loaded: String::new(),
+              bounds: [f64::NAN; 4],
+              scale: 0.,
+              revision: 0,
+              shown: true,
+            })
+          }
           Err(error) => {
             // The same error for each iframe of a page is noise.
             if cx.view.failed_frames.borrow().is_empty() {

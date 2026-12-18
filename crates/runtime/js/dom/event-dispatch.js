@@ -24,6 +24,8 @@ let readyState = 'loading',
   currentScript = null,
   active = null,
   navStart = null,
+  // The box of the last press, where key scrolls start when no element has focus.
+  scrollStart = null,
   hovered = null,
   selection = null,
   composition = null,

@@ -1,14 +1,31 @@
 use crate::render::viewport_overflow;
+use crate::style::Chunked;
 use crate::{
   css::properties::{Overflow, Prop, Style},
   dom::Document,
   render::{PageState, paint::scrollbar},
 };
 use renderer::{ScrollSnaps, SnapAlign, SnapArea};
+use std::hash::BuildHasher;
+use std::rc::Rc;
 
-// What the snap areas of a scroll container come from: document, styles, its box, its scroll range, and the room of
-// its scroll bars.
-pub(crate) type Key = (u64, u64, [u32; 4], [u32; 4], [u32; 4]);
+// What the snap areas of a scroll container come from. The boxes with a snap align hold while the tree and their
+// styles do, and the areas are placed again when a layout, a style pass, the box or the focus changes.
+pub(crate) struct Key {
+  walk: Rc<Vec<(u32, u32)>>,
+  children: Rc<rustc_hash::FxHashMap<usize, Vec<usize>>>,
+  values: Chunked<Rc<Style>>,
+  nodes: Vec<usize>,
+  places: (u64, u64, [u32; 4], [u32; 4], [u32; 4], u64),
+}
+
+// The props that decide which boxes are snap areas of a container.
+const PICKS: [Prop; 4] = [
+  Prop::SCROLL_SNAP_ALIGN,
+  Prop::OVERFLOW_X,
+  Prop::OVERFLOW_Y,
+  Prop::DISPLAY,
+];
 
 // Gives the scroll containers the snap areas of this layout. True when a box moved to an area.
 pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
@@ -20,6 +37,7 @@ pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
     .first()
     .and_then(|root| (root.children.iter().copied()).find(|&id| doc.nodes[id].tag == "html"));
   let (focus, geometry) = (&dom.interaction.states[0], &mut dom.geometry);
+  let walk = dom.styles.walk.snapshot();
   let mut moved = Vec::new();
   for (&id, handle) in &geometry.scroll {
     let Some(node) = (if id == 0 { html } else { Some(id) }) else {
@@ -58,17 +76,33 @@ pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
       _ => scrollbar::room(style, styles.extras(node), units, handle, false),
     };
     let range = handle.range();
-    let key: Key = (
-      doc.nodes.latest(),
-      geometry.layout_epoch,
+    let places = (
+      styles.pass,
+      geometry.mirror.generation(),
       rect.map(f32::to_bits),
       [range[0].x, range[0].y, range[1].x, range[1].y].map(|value| value.0.to_bits()),
       bars.map(f32::to_bits),
+      rustc_hash::FxBuildHasher.hash_one((focus, doc.target)),
     );
-    if geometry.snaps.get(&id) == Some(&key) {
+    let old = geometry.snaps.get(&id);
+    if old.is_some_and(|old| old.places == places) {
       continue;
     }
-    geometry.snaps.insert(id, key);
+    let nodes = old
+      .filter(|old| {
+        Rc::ptr_eq(&old.walk, &walk)
+          && Rc::ptr_eq(&old.children, &styles.children)
+          && (styles.values.differing(&old.values).flatten()).all(|at| {
+            let after = &styles.values[at];
+            (old.values.get(at)).is_some_and(|before| {
+              Rc::ptr_eq(before, after)
+                || PICKS
+                  .iter()
+                  .all(|&prop| before.get(prop) == after.get(prop))
+            })
+          })
+      })
+      .map(|old| old.nodes.clone());
     let borders = match id {
       0 => [0.; 4],
       _ => units.borders(style, rect[2]),
@@ -106,22 +140,36 @@ pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
         .flatten()
         .any(|value| !matches!(value, Overflow::Visible | Overflow::Clip))
     };
+    let nodes = nodes.unwrap_or_else(|| {
+      let mut nodes = Vec::new();
+      let mut stack: Vec<usize> = styles
+        .flat_children(doc, node)
+        .iter()
+        .rev()
+        .copied()
+        .collect();
+      while let Some(child) = stack.pop() {
+        let Some(style) = styles.values.get(child) else {
+          continue;
+        };
+        if style
+          .get(Prop::SCROLL_SNAP_ALIGN)
+          .is_some_and(|align| align != "none")
+        {
+          nodes.push(child);
+        }
+        // The areas in an inner scroll container belong to it.
+        if !scrolls(style) || viewport_overflow(doc, &styles, child) {
+          stack.extend(styles.flat_children(doc, child).iter().rev());
+        }
+      }
+      nodes
+    });
     let mut areas = Vec::new();
-    let mut stack: Vec<usize> = styles
-      .flat_children(doc, node)
-      .iter()
-      .rev()
-      .copied()
-      .collect();
-    while let Some(child) = stack.pop() {
-      let Some(style) = styles.values.get(child) else {
-        continue;
-      };
-      let align = style
-        .get(Prop::SCROLL_SNAP_ALIGN)
-        .filter(|align| *align != "none");
-      if let Some(align) = align
-        && let Some(&area) = geometry.mirror.get(&child)
+    for &child in &nodes {
+      let style = &styles.values[child];
+      let align = style.get(Prop::SCROLL_SNAP_ALIGN).unwrap_or("none");
+      if let Some(&area) = geometry.mirror.get(&child)
         && area != [0.; 4]
         && geometry.mirror.shown(child)
       {
@@ -170,11 +218,17 @@ pub(super) fn update(doc: &Document, dom: &mut PageState) -> bool {
           focus: focus.contains(&child),
         });
       }
-      // The areas in an inner scroll container belong to it.
-      if !scrolls(style) || viewport_overflow(doc, &styles, child) {
-        stack.extend(styles.flat_children(doc, child).iter().rev());
-      }
     }
+    geometry.snaps.insert(
+      id,
+      Key {
+        walk: walk.clone(),
+        children: styles.children.clone(),
+        values: styles.values.clone(),
+        nodes,
+        places,
+      },
+    );
     if handle.set_snaps(Some(ScrollSnaps {
       axes,
       must: kind.contains("mandatory"),

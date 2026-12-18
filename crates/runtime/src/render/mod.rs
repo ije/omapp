@@ -30,6 +30,9 @@ use std::{
 pub use store::{Page, Store};
 
 type MaskSources = Vec<(String, background::Source)>;
+type Weak<T> = std::sync::Weak<T>;
+type SharedMask = (raster::Inputs, [u32; 2]);
+type SvgSource = (Weak<renderer::RenderImage>, Option<(Rc<usvg::Tree>, bool)>);
 
 // The window glue of a page view, in the desktop: it runs the page scripts that a frame calls for.
 pub(crate) trait Pages {
@@ -62,10 +65,14 @@ pub(crate) struct ViewState {
   animations: RefCell<HashMap<String, Rc<raster::image::Animation>>>,
   // The natural sizes of image files that size boxes, like `content: url()`.
   naturals: RefCell<HashMap<String, background::Natural>>,
+  // The SVG tree of each undecodable image file, or none for a broken one, while its empty bitmap lives.
+  svg_sources: RefCell<HashMap<String, SvgSource>>,
   // The elements that wait for such a file to decode.
   waits: RefCell<Vec<background::Wait>>,
   // The decoded files of each mask, so a new mask size doesn't decode them again.
   mask_sources: RefCell<rustc_hash::FxHashMap<(usize, u8), MaskSources>>,
+  // The mask images by their inputs and raster size, which boxes with the same mask share.
+  shared_masks: RefCell<rustc_hash::FxHashMap<SharedMask, Weak<renderer::RenderImage>>>,
   moving: Cell<bool>,
   // A script forced this layout.
   reflowing: Cell<bool>,
@@ -383,8 +390,10 @@ impl ViewState {
       pseudo_origins: RefCell::default(),
       animations: RefCell::default(),
       naturals: RefCell::default(),
+      svg_sources: RefCell::default(),
       waits: RefCell::default(),
       mask_sources: RefCell::default(),
+      shared_masks: RefCell::default(),
       moving: Cell::new(false),
       reflowing: Cell::new(false),
       #[cfg(debug_assertions)]

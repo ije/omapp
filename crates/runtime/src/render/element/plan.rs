@@ -120,21 +120,23 @@ impl Plan {
   }
 }
 
-type Stored = (Rc<Style>, Lengths, u32, Rc<Plan>);
+type Stored = (Lengths, u32, Rc<Plan>);
 
 // Retain styles used as pointer keys to prevent address reuse.
 #[derive(Default)]
 pub(crate) struct Plans {
-  map: FxHashMap<*const Style, Vec<Stored>>,
+  map: FxHashMap<*const Style, (Rc<Style>, Vec<Stored>)>,
   limit: usize,
 }
 
 impl Plans {
   pub(crate) fn get(&mut self, style: &Rc<Style>, units: &Lengths, pixel_ratio: f32) -> Rc<Plan> {
-    let list = self.map.entry(Rc::as_ptr(style)).or_default();
+    let (_, list) = (self.map)
+      .entry(Rc::as_ptr(style))
+      .or_insert_with(|| (style.clone(), Vec::new()));
     if let Some((.., plan)) = list
       .iter()
-      .find(|(_, kept, ratio, _)| kept == units && *ratio == pixel_ratio.to_bits())
+      .find(|(kept, ratio, _)| kept == units && *ratio == pixel_ratio.to_bits())
     {
       debug_assert!(
         **plan == Plan::new(style, units, pixel_ratio),
@@ -147,12 +149,9 @@ impl Plans {
     if list.len() == 8 {
       list.remove(0);
     }
-    list.push((style.clone(), *units, pixel_ratio.to_bits(), plan.clone()));
+    list.push((*units, pixel_ratio.to_bits(), plan.clone()));
     if self.map.len() > self.limit.max(4096) {
-      self.map.retain(|_, list| {
-        list.retain(|(style, ..)| Rc::strong_count(style) > 1);
-        !list.is_empty()
-      });
+      self.map.retain(|_, (style, _)| Rc::strong_count(style) > 1);
       self.limit = self.map.len() * 2;
     }
     plan
@@ -160,5 +159,22 @@ impl Plans {
 
   pub(crate) fn clear(&mut self) {
     self.map.clear();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn plans_free_dropped_styles_with_many_entries() {
+    let mut plans = Plans::default();
+    let units = Lengths::new(16., 800., 600.);
+    for _ in 0..5000 {
+      let style = Rc::new(Style::default());
+      plans.get(&style, &units, 1.);
+      plans.get(&style, &units, 2.);
+    }
+    assert!(plans.map.len() < 4096);
   }
 }

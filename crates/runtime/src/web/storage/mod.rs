@@ -69,6 +69,34 @@ mod tests {
       Some("0")
     );
   }
+
+  #[test]
+  fn local_values_cache_sees_other_connections() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = State {
+      path: directory.path().join("browser.sqlite"),
+      ..State::default()
+    };
+    let mut second = State {
+      path: first.path.clone(),
+      ..State::default()
+    };
+    assert_eq!(first.call("local.get", &json!(["k"])).unwrap(), Value::Null);
+    assert_eq!(first.call("local.keys", &json!([])).unwrap(), json!([]));
+    second.call("local.set", &json!(["k", "1"])).unwrap();
+    assert_eq!(first.call("local.get", &json!(["k"])).unwrap(), json!("1"));
+    assert_eq!(first.call("local.keys", &json!([])).unwrap(), json!(["k"]));
+    first.call("local.set", &json!(["j", "2"])).unwrap();
+    first.call("local.remove", &json!(["k"])).unwrap();
+    assert_eq!(first.call("local.keys", &json!([])).unwrap(), json!(["j"]));
+    assert_eq!(
+      second.call("local.get", &json!(["k"])).unwrap(),
+      Value::Null
+    );
+    second.call("local.clear", &json!([])).unwrap();
+    assert_eq!(first.call("local.get", &json!(["j"])).unwrap(), Value::Null);
+    assert_eq!(first.call("local.length", &json!([])).unwrap(), json!(0));
+  }
 }
 impl Database {
   fn open(path: &std::path::Path) -> Result<Self> {
@@ -189,7 +217,10 @@ pub(crate) struct State {
   window: u64,
   local_database: Option<Database>,
   pub(crate) path: PathBuf,
-  keys: Option<(Option<String>, Vec<String>)>,
+  // Cached by `PRAGMA data_version`, which moves only for the commits of other connections.
+  version: Option<String>,
+  keys: Option<Vec<String>>,
+  values: HashMap<String, Option<String>>,
   listener: Listening,
   events: Arc<AtomicBool>,
 }
@@ -395,35 +426,35 @@ impl State {
         };
         return Ok(Value::Null);
       }
+      let version = db
+        .query("PRAGMA data_version", &[])?
+        .into_iter()
+        .flatten()
+        .next()
+        .flatten();
+      if version != self.version {
+        self.version = version;
+        self.keys = None;
+        self.values.clear();
+      }
       if matches!(op, "keys" | "length" | "key") {
-        // Other connections can change the keys, and `data_version` only moves for their commits.
-        let version = db
-          .query("PRAGMA data_version", &[])?
-          .into_iter()
-          .flatten()
-          .next()
-          .flatten();
-        if self
-          .keys
-          .as_ref()
-          .is_none_or(|(cached, _)| *cached != version)
-        {
-          let keys = db
-            .query("SELECT key FROM local ORDER BY rowid", &[])?
-            .into_iter()
-            .map(|row| row.into_iter().flatten().next().unwrap_or_default())
-            .collect();
-          self.keys = Some((version, keys));
-        }
-        let keys = &self.keys.as_ref().unwrap().1;
+        let keys = match &mut self.keys {
+          Some(keys) => keys,
+          keys => keys.insert(
+            db.query("SELECT key FROM local ORDER BY rowid", &[])?
+              .into_iter()
+              .map(|row| row.into_iter().flatten().next().unwrap_or_default())
+              .collect(),
+          ),
+        };
         return Ok(match op {
           "length" => json!(keys.len()),
           "key" => json!(args[0].as_u64().and_then(|index| keys.get(index as usize))),
           _ => json!(keys),
         });
       }
-      if matches!(op, "set" | "remove" | "clear") {
-        self.keys = None;
+      if let Some(value) = self.values.get(key).filter(|_| op == "get") {
+        return Ok(json!(value));
       }
       // Other windows of the app get a `storage` event for a change, so read the old value only for them.
       let watched = op != "get"
@@ -439,24 +470,42 @@ impl State {
       };
       let event = match op {
         "get" => {
-          return Ok(json!(
-            db.query("SELECT value FROM local WHERE key=?", &[key])?
-              .first()
-              .and_then(|r| r[0].as_ref())
-          ));
+          let value = db
+            .query("SELECT value FROM local WHERE key=?", &[key])?
+            .pop()
+            .and_then(|mut row| row.pop().flatten());
+          // Lookups of missing keys must not grow the cache without end.
+          if self.values.len() >= 4096 {
+            self.values.clear();
+          }
+          self.values.insert(key.to_owned(), value.clone());
+          return Ok(json!(value));
         }
         "set" => {
           let value = args[1].as_str().context("Expected storage value")?;
           db.query("INSERT INTO local(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",&[key,value])?;
+          if let Some(keys) = &mut self.keys
+            && !self.values.get(key).is_some_and(Option::is_some)
+            && !keys.iter().any(|other| other == key)
+          {
+            keys.push(key.to_owned());
+          }
+          self.values.insert(key.to_owned(), Some(value.to_owned()));
           (old.as_deref() != Some(value)).then(|| json!([key, old, value, args[2]]))
         }
         "remove" => {
           db.query("DELETE FROM local WHERE key=?", &[key])?;
+          if let Some(keys) = &mut self.keys {
+            keys.retain(|other| other != key);
+          }
+          self.values.insert(key.to_owned(), None);
           old.map(|old| json!([key, old, null, args[1]]))
         }
         "clear" => {
           let full = watched && !db.query("SELECT 1 FROM local LIMIT 1", &[])?.is_empty();
           db.query("DELETE FROM local", &[])?;
+          self.keys = Some(Vec::new());
+          self.values.clear();
           full.then(|| json!([null, null, null, args[0]]))
         }
         _ => bail!("Unknown local storage operation"),
