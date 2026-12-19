@@ -287,8 +287,19 @@ impl Main {
 
   // Nested AppKit loops must defer script messages until the outer script returns. Other messages can run.
   pub(crate) fn receive_with(&self, scripts: bool) -> bool {
-    let messages = self.link.take_main();
+    let mut messages = self.link.take_main();
     let busy = !messages.is_empty();
+    // Spawns go first, so a message before one in the batch can already reach its window.
+    messages.retain(|message| {
+      let ToMain::Spawn(id) = message else {
+        return true;
+      };
+      self.windows.borrow_mut().entry(*id).or_default();
+      if let (Some(spawner), Some(queue)) = (&*self.spawner.borrow(), self.link.queue_of(*id)) {
+        spawner(*id, queue);
+      }
+      false
+    });
     let mut later = VecDeque::new();
     for message in messages {
       let sender = match &message {
@@ -341,12 +352,6 @@ impl Main {
             .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?.into()));
           let _ = answer.send(result);
         }
-        (ToMain::Spawn(id), _) => {
-          self.windows.borrow_mut().entry(id).or_default();
-          if let (Some(spawner), Some(queue)) = (&*self.spawner.borrow(), self.link.queue_of(id)) {
-            spawner(id, queue);
-          }
-        }
         (ToMain::Window(id, window, control), _) => {
           // A window that closed on its way here must not stay retained.
           if let Some(entry) = self.windows.borrow_mut().get_mut(&id) {
@@ -391,7 +396,7 @@ impl Main {
         }
         (ToMain::Event("__omappInitMenu", ..), None) => super::app::init_menu(self),
         (ToMain::Navigate(..), None) => {}
-        (ToMain::Event(..) | ToMain::Open(..), None) => {}
+        (ToMain::Event(..) | ToMain::Open(..), None) | (ToMain::Spawn(_), _) => {}
       }
     }
     if !later.is_empty() {
