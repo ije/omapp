@@ -1,5 +1,5 @@
 'use strict';
-globalThis.__omappCrypto = (call, decodeBytes, base) => {
+globalThis.__omappCrypto = (call, decodeBytes, later, base) => {
   const internal = globalThis.__omappInternal;
   const keys = new WeakMap();
   // The first `.buffer` read of a new array makes JSC allocate an ArrayBuffer, so plain byte arrays go to native calls as they are.
@@ -55,7 +55,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
     if (!data || data.algorithm.name !== name(algorithm) || !data.usages.includes(operation)) fail('Key does not permit this operation', 'InvalidAccessError');
     return data;
   };
-  const derive = (algorithm, data, length) => {
+  const derive = async (algorithm, data, length) => {
     const kind = data.algorithm.name;
     if (kind === 'ECDH' || kind === 'X25519') {
       const peer = keys.get(algorithm.public);
@@ -73,7 +73,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
     if (!sizes[hash]) fail('Unsupported digest algorithm');
     if (length == null || length % 8 || (pbkdf2 && !algorithm.iterations)) fail('Invalid derivation parameters', 'OperationError');
     const salt = bytes(algorithm.salt), digest = hash.replace('-', '').toLowerCase();
-    try { return decodeBytes(call('web.crypto.' + (pbkdf2 ? 'pbkdf2' : 'hkdf'), ...(pbkdf2 ? [data.private, salt, algorithm.iterations, length / 8, digest] : [digest, data.private, salt, bytes(algorithm.info), length / 8]))).buffer; }
+    try { return decodeBytes(await later(pbkdf2 ? 'pbkdf2' : 'hkdf', ...(pbkdf2 ? [data.private, salt, algorithm.iterations, length / 8, digest] : [digest, data.private, salt, bytes(algorithm.info), length / 8]))).buffer; }
     catch (error) { fail(error.message, 'OperationError'); }
   };
   const subtle = {
@@ -88,7 +88,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
         let pair;
         if (rsa) {
           let parts;
-          try { parts = call('web.crypto.generate', 'rsa', algorithm.modulusLength, bytes(algorithm.publicExponent)).map(decodeBytes); }
+          try { parts = (await later('generate', 'rsa', algorithm.modulusLength, bytes(algorithm.publicExponent))).map(decodeBytes); }
           catch (error) { fail(error.message, 'OperationError'); }
           const der = tlv(0x30, int(Uint8Array.of(0)), ...parts.map(int));
           pair = { private: der, public: tlv(0x30, int(parts[0]), int(parts[1])) };
@@ -172,7 +172,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
     async deriveKey(algorithm, key, derived, extractable, usages) {
       const data = access(key, 'deriveKey', algorithm), kind = name(derived);
       if (kind !== 'HMAC' && !aes(kind)) fail('Unsupported derived key algorithm');
-      return subtle.importKey('raw', derive(algorithm, data, secretLength(kind, derived)), derived, extractable, usages);
+      return subtle.importKey('raw', await derive(algorithm, data, secretLength(kind, derived)), derived, extractable, usages);
     },
   };
   for (const operation of ['sign', 'verify']) subtle[operation] = async (algorithm, key, ...rest) => {
@@ -181,7 +181,7 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
     if (kind === 'ECDSA' && !sizes[digest = name(algorithm.hash)]) fail('Unsupported digest algorithm');
     if (kind === 'RSA-PSS' && !(algorithm.saltLength >= 0)) throw new TypeError('Expected a salt length');
     const args = [{ Ed25519: 'ed25519', 'RSASSA-PKCS1-v1_5': 'rsa', 'RSA-PSS': 'rsa-pss' }[kind] ?? kind, data.private ?? [], data.public ?? [], bytes(input), bytes(signature), digest, kind === 'RSA-PSS' ? algorithm.saltLength : namedCurve];
-    try { const result = call('web.crypto.' + operation, ...args); return operation === 'sign' ? decodeBytes(result).buffer : result; }
+    try { const result = await later(operation, ...args); return operation === 'sign' ? decodeBytes(result).buffer : result; }
     catch (error) { fail(error.message, 'OperationError'); }
   };
   const cipher = (operation, usage = operation) => async (algorithm, key, input) => {
@@ -194,11 +194,11 @@ globalThis.__omappCrypto = (call, decodeBytes, base) => {
       // More blocks than counter values would use one keystream block twice.
       if (Math.ceil(bytes(input).length / 16) > 2 ** algorithm.length) fail('The input is too long for the counter length', 'OperationError');
     }
-    const args = kind === 'RSA-OAEP' ? ['web.crypto.oaep', operation === 'decrypt', operation === 'decrypt' ? data.private : data.public, bytes(input), data.algorithm.hash.name, algorithm.label ? bytes(algorithm.label) : []]
-      : kind === 'AES-GCM' ? ['web.crypto.' + operation, data.private, bytes(algorithm.iv), algorithm.additionalData ? bytes(algorithm.additionalData) : [], bytes(input), null, null, tag / 8]
-        : kind === 'AES-KW' ? ['web.crypto.aes', 'kw', data.private, [], bytes(input), operation === 'decrypt']
-          : ['web.crypto.aes', kind.slice(4).toLowerCase(), data.private, bytes(kind === 'AES-CBC' ? algorithm.iv : algorithm.counter), bytes(input), operation === 'decrypt', kind === 'AES-CBC' || 0, algorithm.length];
-    try { return decodeBytes(call(...args)).buffer; }
+    const args = kind === 'RSA-OAEP' ? ['oaep', operation === 'decrypt', operation === 'decrypt' ? data.private : data.public, bytes(input), data.algorithm.hash.name, algorithm.label ? bytes(algorithm.label) : []]
+      : kind === 'AES-GCM' ? [operation, data.private, bytes(algorithm.iv), algorithm.additionalData ? bytes(algorithm.additionalData) : [], bytes(input), null, null, tag / 8]
+        : kind === 'AES-KW' ? ['aes', 'kw', data.private, [], bytes(input), operation === 'decrypt']
+          : ['aes', kind.slice(4).toLowerCase(), data.private, bytes(kind === 'AES-CBC' ? algorithm.iv : algorithm.counter), bytes(input), operation === 'decrypt', kind === 'AES-CBC' || 0, algorithm.length];
+    try { return decodeBytes(await later(...args)).buffer; }
     catch (error) { fail(error.message, 'OperationError'); }
   };
   const wrap = cipher('encrypt', 'wrapKey'), unwrap = cipher('decrypt', 'unwrapKey');

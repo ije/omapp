@@ -467,7 +467,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
   }
   Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, { value: URLSearchParams.prototype.entries, writable: true, configurable: true });
   const uuid = new Uint8Array(16);
-  const crypto = globalThis.__omappCrypto(call, decodeBytes, {
+  // Crypto work that runs on the blocking pool. Its results come with a wake.
+  const jobs = new Map();
+  const later = (op, ...args) => new Promise((resolve, reject) => { jobs.set(call('web.crypto.async', op, ...args), { resolve, reject }); });
+  const crypto = globalThis.__omappCrypto(call, decodeBytes, later, {
     getRandomValues(array) {
       if (!ArrayBuffer.isView(array) || array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array || (typeof Float16Array !== 'undefined' && array instanceof Float16Array)) throw new DOMException('Expected an integer typed array', 'TypeMismatchError');
       if (array.byteLength > 65536) throw new DOMException('Random byte quota exceeded', 'QuotaExceededError');
@@ -1132,6 +1135,10 @@ globalThis.__omappWeb = (call, codec, node, each) => {
       }
     });
     for (const [id, state] of pending) if (state.controller && !state.controller.deref()) cleanup(id, state);
+    if (jobs.size) for (const { id, value, error } of call('web.crypto.poll')) {
+      const job = jobs.get(id); jobs.delete(id);
+      if (error === undefined) job?.resolve(value); else job?.reject(new Error(error));
+    }
     if (reads.size) {
       for (const { id, bytes } of call('web.asset.poll')) { const read = reads.get(id); if (read) { read.bytes = bytes; read.ready = true; } }
       for (const [id, read] of reads) { if (!read.ready) break; reads.delete(id); read.done?.(read.bytes); }
@@ -1179,7 +1186,7 @@ globalThis.__omappWeb = (call, codec, node, each) => {
     }
     return poll.pending();
   };
-  poll.pending = () => sockets.size > 0 || reads.size > 0 || waiting();
+  poll.pending = () => sockets.size > 0 || reads.size > 0 || jobs.size > 0 || waiting();
   poll.eventState = event => eventStates.get(event);
   poll.parents = parents;
   poll.blob = bytesOf;

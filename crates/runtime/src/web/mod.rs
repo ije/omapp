@@ -854,6 +854,11 @@ pub struct State {
     std::sync::mpsc::Receiver<crate::jsc::payload::Payload>,
   ),
   canceled: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+  // Results of crypto work that runs on the blocking pool.
+  jobs: (
+    std::sync::mpsc::Sender<crate::jsc::payload::Payload>,
+    std::sync::mpsc::Receiver<crate::jsc::payload::Payload>,
+  ),
 }
 
 impl State {
@@ -879,6 +884,7 @@ impl State {
       assets,
       reads: std::sync::mpsc::channel(),
       canceled: HashMap::new(),
+      jobs: std::sync::mpsc::channel(),
     }
   }
 
@@ -1275,6 +1281,48 @@ impl State {
           .and_then(crate::css::value::color::color)
           .map_or(Value::Null, |(rgb, _)| json!(format!("#{rgb:06X}"))),
       ),
+      // Slow crypto work, like RSA keys and PBKDF2, runs on the blocking pool so that the page keeps its frames.
+      "crypto.async" => {
+        let op = args[0]
+          .as_str()
+          .context("Expected crypto operation")?
+          .to_owned();
+        let input = crate::jsc::payload::Payload::snapshot(Value::Array(
+          args.as_array().map_or(&[][..], |args| &args[1..]).to_vec(),
+        ));
+        self.next_id += 1;
+        let (id, sender, wake) = (
+          self.next_id,
+          self.jobs.0.clone(),
+          crate::jsc::Waker::current(),
+        );
+        crate::node::blocking(move || {
+          let crate::jsc::payload::Payload { value, buffers } = input;
+          let mut failure = None;
+          let mut result = crate::jsc::payload::Payload::capture(buffers, || {
+            crypto::call(&op, &value).unwrap_or_else(|error| {
+              failure = Some(format!("{error:#}"));
+              Value::Null
+            })
+          });
+          result.value = match failure {
+            Some(error) => json!({"id": id, "error": error}),
+            None => json!({"id": id, "value": result.value}),
+          };
+          if sender.send(result).is_ok() {
+            wake.wake();
+          }
+        })?;
+        Ok(json!(id))
+      }
+      "crypto.poll" => Ok(json!(
+        self
+          .jobs
+          .1
+          .try_iter()
+          .map(crate::jsc::payload::Payload::into_value)
+          .collect::<Vec<_>>()
+      )),
       "cpus" => Ok(
         std::thread::available_parallelism()
           .map_or(1, |count| count.get())
