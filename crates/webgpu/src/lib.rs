@@ -1267,6 +1267,7 @@ impl Gpu {
             self.resources.remove(&key);
             self.textures.remove(&key);
             self.mapped.remove(&key);
+            self.timestamps.remove(&key);
           }
         }
         return Ok(Value::Null);
@@ -1799,14 +1800,13 @@ impl Gpu {
     let stride =
       (width * pixel).div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
     let mut fresh = false;
-    let newest = canvas
-      .readbacks
-      .iter()
-      .filter(|(_, state, _)| state.load(Ordering::Acquire) == READY)
-      .map(|(_, _, frame)| *frame)
+    // One read of the states: a readback that gets ready later stays for the next call.
+    let states = canvas.readbacks.each_ref().map(|(_, state, _)| state.load(Ordering::Acquire));
+    let newest = (canvas.readbacks.iter().zip(states))
+      .filter(|(_, status)| *status == READY)
+      .map(|((_, _, frame), _)| *frame)
       .max();
-    for (buffer, state, frame) in &canvas.readbacks {
-      let status = state.load(Ordering::Acquire);
+    for ((buffer, state, frame), status) in canvas.readbacks.iter().zip(states) {
       if status < READY {
         continue;
       }
