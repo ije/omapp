@@ -264,7 +264,8 @@ impl Window {
   pub(crate) fn rest(&mut self, spare: Option<std::time::Instant>) {
     self.spare = spare.or(self.spare);
     self.idle += 1;
-    if self.idle < LINGER {
+    // Ticks that were on their way when the link stopped find the work done.
+    if self.idle != LINGER {
       return;
     }
     lock(&self.pacer).want(false);

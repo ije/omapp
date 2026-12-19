@@ -400,7 +400,6 @@ impl WindowEvents for Events {
     window_changed(at, false);
   }
 
-  #[cfg(target_os = "macos")]
   fn focus_changed(&self, at: Callbacks) {
     window_changed(at, true);
   }

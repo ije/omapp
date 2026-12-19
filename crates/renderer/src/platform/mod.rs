@@ -150,7 +150,6 @@ pub(crate) trait WindowEvents: Sync {
   fn present_live(&self, at: Callbacks, visible: bool) -> Option<Present>;
   fn resized(&self, at: Callbacks, size: Size<Pixels>, scale_factor: f32);
   fn changed(&self, at: Callbacks);
-  #[cfg(target_os = "macos")]
   fn focus_changed(&self, at: Callbacks);
   fn appearance_changed(&self, at: Callbacks);
   fn release(&self, at: Callbacks);
@@ -207,7 +206,9 @@ pub fn work_waiting() -> bool {
   waiting()
 }
 
+/// Runs `f` on the main thread after `delay`. Call it only on main: `f` need not be `Send`.
 pub fn post_main_after(delay: Duration, f: impl FnOnce() + 'static) {
+  debug_assert!(on_main(), "post_main_after runs only on the main thread");
   native_after(delay, f);
 }
 

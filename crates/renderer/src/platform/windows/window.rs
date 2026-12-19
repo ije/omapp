@@ -1657,7 +1657,7 @@ impl Shared {
             // Not `input`: it waits for the page thread, which can wait for main while it opens this window.
             events().input_later(callbacks, Event::ModifiersChanged { modifiers: now.0 });
           }
-          events().changed(callbacks);
+          events().focus_changed(callbacks);
           None
         }
         WM_MOVE => {

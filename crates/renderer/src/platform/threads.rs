@@ -12,8 +12,8 @@ pub(crate) type Task = Box<dyn FnOnce() + Send>;
 
 struct Inbox {
   tasks: VecDeque<Task>,
-  // Set when the thread ended. Later tasks are dropped.
   generation: u64,
+  // Set when the thread ended. Later tasks are dropped.
   closed: bool,
   late: usize,
 }
