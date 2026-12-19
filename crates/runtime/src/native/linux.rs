@@ -401,19 +401,27 @@ fn blockers() -> &'static mpsc::Sender<(u32, Option<bool>)> {
 
 // Whether the system runs on its battery. False without the UPower service.
 fn on_battery() -> bool {
-  let read = || {
+  static BUS: Mutex<Option<Bus>> = Mutex::new(None);
+  let mut bus = BUS.lock().unwrap_or_else(PoisonError::into_inner);
+  let mut read = || {
     let args = [
       Value::str("org.freedesktop.UPower"),
       Value::str("OnBattery"),
     ];
-    let reply = Bus::system()?.call(
+    if bus.is_none() {
+      *bus = Some(Bus::system()?);
+    }
+    let reply = bus.as_mut().context("No system bus")?.call(
       "org.freedesktop.UPower",
       "/org/freedesktop/UPower",
       "org.freedesktop.DBus.Properties",
       "Get",
       &args,
-    )?;
-    anyhow::Ok(reply.first().map(Value::plain) == Some(&Value::Bool(true)))
+    );
+    if reply.is_err() {
+      *bus = None;
+    }
+    anyhow::Ok(reply?.first().map(Value::plain) == Some(&Value::Bool(true)))
   };
   read().unwrap_or(false)
 }
@@ -1431,18 +1439,24 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
     // The progress and the count on the launcher icon of docks with the Unity launcher API, like Ubuntu Dock and
     // KDE Plasma. The icon is the one of the desktop file with the name of the program.
     "app.progress" | "app.badge" => {
-      static SHOWN: Mutex<(f64, i64)> = Mutex::new((-1., 0));
+      // One connection for all updates: docks drop the progress of a sender that leaves the bus.
+      static SHOWN: Mutex<((f64, i64), Option<Bus>)> = Mutex::new(((-1., 0), None));
       let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
-      match operation {
-        "app.progress" => shown.0 = args.as_f64().unwrap_or(-1.),
-        _ => {
-          shown.1 = args
-            .as_str()
+      let (shown, bus) = &mut *shown;
+      let next = match operation {
+        "app.progress" => (args.as_f64().unwrap_or(-1.), shown.1),
+        _ => (
+          shown.0,
+          (args.as_str())
             .and_then(|count| count.parse().ok())
-            .unwrap_or(0)
-        }
+            .unwrap_or(0),
+        ),
+      };
+      if next == *shown {
+        return Ok(Some(Json::Null));
       }
-      let (progress, count) = *shown;
+      *shown = next;
+      let (progress, count) = next;
       let update = [
         Value::str(format!("application://{}.desktop", program())),
         Value::dict(vec![
@@ -1456,12 +1470,17 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
         ]),
       ];
       let path = format!("/com/canonical/unity/launcherentry/{}", std::process::id());
-      Bus::session()?.emit(
-        &path,
-        "com.canonical.Unity.LauncherEntry",
-        "Update",
-        &update,
-      )?;
+      if bus.is_none() {
+        *bus = Bus::session().ok();
+      }
+      // Without a session bus there is no dock to show it, and Electron does not throw.
+      if let Some(connection) = bus
+        && connection
+          .emit(&path, "com.canonical.Unity.LauncherEntry", "Update", &update)
+          .is_err()
+      {
+        *bus = None;
+      }
       Json::Null
     }
     "power.battery" => on_battery().into(),
@@ -1479,16 +1498,29 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
           "GetSessionIdleTime",
         ),
       ];
-      let asked = Bus::session().ok().and_then(|mut bus| {
-        services.into_iter().find_map(|(name, path, method)| {
+      // The connection and the first service that answered stay for the next calls.
+      static IDLE: Mutex<(Option<Bus>, usize)> = Mutex::new((None, 0));
+      let mut idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner);
+      let (bus, first) = &mut *idle;
+      if bus.is_none() {
+        *bus = Bus::session().ok();
+      }
+      let asked = bus.as_mut().and_then(|bus| {
+        (*first..services.len()).find_map(|at| {
+          let (name, path, method) = services[at];
           let answer = bus.call(name, path, name, method, &[]).ok()?;
-          match answer.first()?.plain() {
-            Value::U64(time) => Some(*time),
-            Value::U32(time) => Some(u64::from(*time)),
-            _ => None,
-          }
+          let time = match answer.first()?.plain() {
+            Value::U64(time) => *time,
+            Value::U32(time) => u64::from(*time),
+            _ => return None,
+          };
+          *first = at;
+          Some(time)
         })
       });
+      if asked.is_none() {
+        *first = services.len();
+      }
       let time = asked.or_else(|| renderer::screen::idle().map(u64::from));
       (time.unwrap_or(0) as f64 / 1000.).into()
     }
