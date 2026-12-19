@@ -609,21 +609,23 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
   class Sign extends Signer { sign(key, encoding) { return encoded(signed(this, key), encoding); } }
   class Verify extends Signer { verify(key, value, encoding) { return signed(this, key, typeof value === 'string' ? Buffer.from(value, encoding) : value); } }
   const later = (callback, run) => { let result, failure = null; try { result = run(); } catch (error) { failure = error; } queueMicrotask(() => failure ? callback(failure) : callback(null, ...(Array.isArray(result) ? result : [result]))); };
-  const generateKeyPairSync = (type, o = {}) => {
+  // The modulus length and public exponent of an RSA key, checked before the slow generation.
+  const rsaArgs = (type, o) => {
+    const { modulusLength, publicExponent = 0x10001, hashAlgorithm, mgf1HashAlgorithm, saltLength } = o, hash = hashAlgorithm ?? 'sha1';
+    if (!Number.isInteger(modulusLength) || modulusLength < 1024) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
+    if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) for (const [key, value] of [['hashAlgorithm', hash], ['mgf1HashAlgorithm', mgf1HashAlgorithm ?? hash]]) if (!hashIds[value]) fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid ${key === 'hashAlgorithm' ? '' : 'MGF1 '}digest: ${value}`, TypeError);
+    return [modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')];
+  };
+  const generateKeyPairSync = (type, o = {}, parts) => {
     let data;
     if (type === 'ec' || type === 'ed25519' || type === 'x25519') {
       const curve = type === 'ec' ? curveOf(o.namedCurve) ?? fail('ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name', TypeError) : type, { private: d, public: x } = call('web.crypto.generate', curve);
       data = { type: 'private', kind: type, ...(type === 'ec' ? { curve } : {}), d: output(d), x: output(x) };
     } else if (type === 'rsa' || type === 'rsa-pss') {
-      const { modulusLength, publicExponent = 0x10001 } = o;
-      if (!Number.isInteger(modulusLength) || modulusLength < 1024) fail('ERR_INVALID_ARG_VALUE', `The property 'options.modulusLength' is invalid. Received ${inspect(modulusLength)}`, TypeError);
-      const [n, e, d, p, q, dp, dq, qi] = call('web.crypto.generate', 'rsa', modulusLength, Buffer.from(publicExponent.toString(16).padStart(publicExponent.toString(16).length + 1 & ~1, '0'), 'hex')).map(output);
+      const [n, e, d, p, q, dp, dq, qi] = (parts ?? call('web.crypto.generate', 'rsa', ...rsaArgs(type, o))).map(output);
       data = { type: 'private', kind: type, n, e, d, p, q, dp, dq, qi };
       const { hashAlgorithm, mgf1HashAlgorithm, saltLength } = o, hash = hashAlgorithm ?? 'sha1';
-      if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) {
-        for (const [key, value] of [['hashAlgorithm', hash], ['mgf1HashAlgorithm', mgf1HashAlgorithm ?? hash]]) if (!hashIds[value]) fail('ERR_CRYPTO_INVALID_DIGEST', `Invalid ${key === 'hashAlgorithm' ? '' : 'MGF1 '}digest: ${value}`, TypeError);
-        data.pss = { hash, mgf1: mgf1HashAlgorithm ?? hash, salt: saltLength ?? signing[hash]?.[1] ?? 28 };
-      }
+      if (type === 'rsa-pss' && (hashAlgorithm ?? mgf1HashAlgorithm ?? saltLength) !== undefined) data.pss = { hash, mgf1: mgf1HashAlgorithm ?? hash, salt: saltLength ?? signing[hash]?.[1] ?? 28 };
     } else fail('ERR_INVALID_ARG_VALUE', `The argument 'type' must be a supported key type. Received ${inspect(type)}`, TypeError);
     const privateKey = wrap(data), publicKey = wrap(publicOf(data));
     return { publicKey: o.publicKeyEncoding ? publicKey.export(o.publicKeyEncoding) : publicKey, privateKey: o.privateKeyEncoding ? privateKey.export(o.privateKeyEncoding) : privateKey };
@@ -787,7 +789,14 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
     sign: (algorithm, data, key, callback) => callback ? later(callback, () => signature(algorithm, data, key)) : signature(algorithm, data, key),
     verify: (algorithm, data, key, value, callback) => callback ? later(callback, () => signature(algorithm, data, key, value)) : signature(algorithm, data, key, value),
     generateKeyPairSync,
-    generateKeyPair: (type, o, callback) => { if (typeof o === 'function') [o, callback] = [{}, o]; later(callback, () => { const pair = generateKeyPairSync(type, o); return [pair.publicKey, pair.privateKey]; }); },
+    // As in Node.js, bad arguments throw at once. An RSA key comes from the blocking pool.
+    generateKeyPair: (type, o = {}, callback) => {
+      if (typeof o === 'function') [o, callback] = [{}, o];
+      if (typeof callback !== 'function') throw typeError('callback', 'of type function', callback);
+      const done = (error, pair) => globalThis.process.nextTick(() => error ? callback(error) : callback(null, pair.publicKey, pair.privateKey));
+      if (type !== 'rsa' && type !== 'rsa-pss') return void done(null, generateKeyPairSync(type, o));
+      asyncCall('keygen', 'rsa', ...rsaArgs(type, o)).then(parts => { let pair; try { pair = generateKeyPairSync(type, o, parts); } catch (error) { return done(error); } done(null, pair); }, done);
+    },
     generateKeySync,
     generateKey: (type, o, callback) => {
       if (typeof o === 'function') [o, callback] = [undefined, o];
@@ -832,6 +841,6 @@ globalThis.__omappNodeIO = ({ call, sync, asyncCall, output, codes, Buffer, buff
       queueMicrotask(() => callback(null, min + value % range));
     },
   };
-  crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = async (type, o) => generateKeyPairSync(type, o);
+  crypto.generateKeyPair[Symbol.for('nodejs.util.promisify.custom')] = (type, o) => new Promise((resolve, reject) => crypto.generateKeyPair(type, o, (error, publicKey, privateKey) => error ? reject(error) : resolve({ publicKey, privateKey })));
   return { get zlib() { return zlibMade ??= makeZlib(); }, readline, crypto };
 };
