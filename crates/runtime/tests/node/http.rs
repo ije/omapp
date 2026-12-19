@@ -355,6 +355,21 @@ fn unreferenced_servers_and_idle_sockets_do_not_keep_scripts_alive() {
 }
 
 #[test]
+fn servers_check_request_timeouts_only_while_they_have_connections() {
+  run(
+    r#"
+        const {assert,http}=__omapp,server=http.createServer((req,res)=>res.end('ok'));
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        const before=!!server._check;let during;server.on('request',()=>during=!!server._check);
+        await new Promise(resolve=>http.get({port:server.address().port,host:'127.0.0.1',agent:false},res=>{res.resume();res.on('end',resolve);}));
+        await new Promise(resolve=>setTimeout(resolve,20));
+        assert.deepStrictEqual([before,during,!!server._check],[false,true,false]);
+        server.close();
+    "#,
+  );
+}
+
+#[test]
 fn expect_continue_and_flushed_heads_go_out_when_the_socket_connects() {
   run(
     r#"

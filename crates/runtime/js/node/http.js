@@ -250,12 +250,12 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
   class Connection {
     constructor(server,socket){
       Object.assign(this,{_server:server,socket,_state:'status',_size:0,_buffer:null,_left:0,_incoming:null,_res:null,_queue:[],_since:Date.now(),_kept:false,_requests:0});
-      server._active.add(this);
+      server._add(this);
       this._listeners={
         data:data=>{this._since||=Date.now();this._data=data;if(this._error)this.destroy(parseError(this._error.code,this._error.message.slice(13)));else this._parse(data);this._data=null;},
         end:()=>{if(!this._error&&(this._state!=='status'||this._buffer))return this.destroy(parseError('HPE_INVALID_EOF_STATE','Invalid EOF state'));if(socket.writable)socket.end();},
         error:error=>this.destroy(error),
-        close:()=>{server._active.delete(this);this._state='done';const req=this._incoming;if(req&&(!req.complete||this._res))req.destroy(fail(Error,'ECONNRESET','aborted'));for(const res of [this._res,...this._queue])if(res&&!res.writableFinished)res.destroy();},
+        close:()=>{server._remove(this);this._state='done';const req=this._incoming;if(req&&(!req.complete||this._res))req.destroy(fail(Error,'ECONNRESET','aborted'));for(const res of [this._res,...this._queue])if(res&&!res.writableFinished)res.destroy();},
         timeout:()=>{const req=this._incoming,res=this._res,read=req&&!req.complete&&req.emit('timeout',socket),wrote=res?.emit('timeout',socket);if(!server.emit('timeout',socket)&&!read&&!wrote)socket.destroy();},
       };
       for(const name in this._listeners)socket.on(name,this._listeners[name]);
@@ -277,7 +277,7 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       socket.ref?.();if(this._kept){this._kept=false;socket.setTimeout(server.timeout);}
       if(method==='CONNECT'||headers.upgrade!==undefined&&/(?:^|\W)upgrade(?:$|\W)/i.test(headers.connection)&&server.listenerCount('upgrade')){
         for(const name in this._listeners)socket.removeListener(name,this._listeners[name]);
-        server._active.delete(this);this._state='done';socket.readableFlowing=null;req.upgrade=true;req.complete=true;req.push(null);
+        server._remove(this);this._state='done';socket.readableFlowing=null;req.upgrade=true;req.complete=true;req.push(null);
         if(server.listenerCount(method==='CONNECT'?'connect':'upgrade'))server.emit(method==='CONNECT'?'connect':'upgrade',req,socket,rest);else socket.destroy();
         return true;
       }
@@ -339,11 +339,9 @@ globalThis.__omappHTTP = (stream, EventEmitter, net, installHTTPS) => {
       this.on(this._tls?'secureConnection':'connection',socket=>new Connection(this,socket));
       if(listener)this.on('request',listener);
     }
-    listen(...args){
-      super.listen(...args);
-      this._check??=setInterval(()=>{const now=Date.now();for(const connection of this._active)if(connection._since&&(this.headersTimeout&&(connection._state==='status'||connection._state==='header')&&now-connection._since>this.headersTimeout||this.requestTimeout&&now-connection._since>this.requestTimeout))connection.destroy(fail(Error,'ERR_HTTP_REQUEST_TIMEOUT','Request timeout'));},this.connectionsCheckingInterval);
-      this._check.unref();return this;
-    }
+    // The check of the request timeouts runs only while the server has connections.
+    _add(connection){if(!this._check)this._check=setInterval(()=>{const now=Date.now();for(const connection of this._active)if(connection._since&&(this.headersTimeout&&(connection._state==='status'||connection._state==='header')&&now-connection._since>this.headersTimeout||this.requestTimeout&&now-connection._since>this.requestTimeout))connection.destroy(fail(Error,'ERR_HTTP_REQUEST_TIMEOUT','Request timeout'));},this.connectionsCheckingInterval).unref();this._active.add(connection);}
+    _remove(connection){if(this._active.delete(connection)&&!this._active.size){clearInterval(this._check);this._check=null;}}
     close(callback){clearInterval(this._check);this._check=null;super.close(callback);this.closeIdleConnections();return this;}
     closeAllConnections(){for(const connection of this._active)connection.socket.destroy();}
     // A finished response can still be in the socket, so that socket ends after its writes.
