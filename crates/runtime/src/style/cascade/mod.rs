@@ -103,6 +103,8 @@ pub(crate) struct StyleCache {
   pub(crate) named: bool,
   // The last pass had animated values.
   pub(crate) animating: bool,
+  // The size of the maps that the sweeps by count left.
+  pub(crate) swept: usize,
   #[cfg(debug_assertions)]
   pub(crate) incremental: u64,
 }
@@ -293,12 +295,26 @@ impl StyleCache {
       self.walk = None;
     }
     self.derived.clear();
-    // Animation frames style the same page again, so the sweeps wait for the next pass without animated values.
+    // Animation frames style the same page again, so the sweeps by pass wait for the next pass without animated
+    // values. A long animation makes new values each frame, so the sweeps by count run when their maps doubled.
     if !self.animating {
       self.sheets.retain(|_, (used, ..)| *used == pass);
       self.owned.retain(|_, (used, ..)| *used == pass);
       self.media.retain(|_, (used, ..)| *used == pass);
       self.tables.retain(|_, table| table.pass == pass);
+      self.cssom.retain(|_, edited| edited.used >= pass);
+    }
+    let size =
+      self.heritage.len() + self.inherited.len() + self.inheritable.len() + self.values.len();
+    if !self.animating || size > 2 * self.swept + 1024 {
+      // Incremental passes don't visit clean nodes, so values that nodes still hold stay. The values hold the
+      // styles of the maps below, so they go first.
+      if self.values.len() > 4096 || self.animating {
+        self.values.retain(|_, values| {
+          values.retain(|value| value.used.get() == pass || Rc::strong_count(value) > 1);
+          !values.is_empty()
+        });
+      }
       // A filtered list is also the source of its own entry, so dropping one entry can free another.
       loop {
         let count = self.inheritable.len();
@@ -313,14 +329,8 @@ impl StyleCache {
         .heritage
         .retain(|_, (style, _)| Rc::strong_count(style) > 1);
       self.inherited.retain(|style| Rc::strong_count(style) > 1);
-      self.cssom.retain(|_, edited| edited.used >= pass);
-      // Incremental passes don't visit clean nodes, so values that nodes still hold stay.
-      if self.values.len() > 4096 {
-        self.values.retain(|_, values| {
-          values.retain(|value| value.used.get() == pass || Rc::strong_count(value) > 1);
-          !values.is_empty()
-        });
-      }
+      self.swept =
+        self.heritage.len() + self.inherited.len() + self.inheritable.len() + self.values.len();
     }
     self.states = self
       .scopes

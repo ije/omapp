@@ -751,6 +751,50 @@ fn animated_passes_start_from_the_stored_pass() {
 }
 
 #[test]
+fn long_animations_keep_the_style_caches_small() {
+  let doc = Document::parse(
+    "<style>@property --n{syntax:'<length>';inherits:true;initial-value:0px}p{width:var(--n)}</style>\
+     <div id=a><p>x</p><p>y</p></div>",
+  );
+  let a = element(&doc, "#a");
+  let (mut cache, mut last) = (StyleCache::default(), None);
+  let base = incremental(&doc, &mut cache, &mut last, [800., 600.]);
+  let size = |cache: &StyleCache| {
+    cache.heritage.len() + cache.inherited.len() + cache.inheritable.len() + cache.values.len()
+  };
+  let mut sizes = Vec::new();
+  for step in 0..3000 {
+    let context = StyleContext {
+      animated: HashMap::from([(
+        a,
+        Style::from_iter([
+          (
+            Prop::FONT_SIZE,
+            format!("{}px", 10. + step as f32 / 100.).into(),
+          ),
+          (Prop::new("--n"), format!("{step}px").into()),
+        ]),
+      )]),
+      previous: Some(base.clone()),
+      ..Default::default()
+    };
+    compute_styles(
+      &doc,
+      800.,
+      600.,
+      None,
+      &mut HashMap::new(),
+      &mut cache,
+      Some(&context),
+    );
+    cache.finish();
+    sizes.push(size(&cache));
+  }
+  let most = sizes.iter().max().copied().unwrap_or_default();
+  assert!(most < 2048, "{most}");
+}
+
+#[test]
 fn absolute_parent_sizes_turn_off_the_monospace_quirk_for_cached_children() {
   let mut doc = Document::parse("<div id=d><code>x</code></div>");
   let [div, code] = ["#d", "code"].map(|selector| element(&doc, selector));
