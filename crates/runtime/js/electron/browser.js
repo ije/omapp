@@ -1012,8 +1012,8 @@ globalThis.__omappNativeShell = (call, EventEmitter, preload = false, nativeImag
     },
   });
   for (const method of ['on', 'addListener', 'prependListener']) screen[method] = function (...args) { if (__platformAvailable('screen.on')) displays ??= native('screen.displays', { watch: true }); return EventEmitter.prototype[method].apply(this, args); };
+  // Events always drain, so an event from before a listener does not reach it later.
   const poll = () => {
-    if (!menuActive && !dockItems.size && !popups.size && !trays.size && !shortcuts.size && !notifications.size && !replies.size && !notices.size && !observeTheme && !observePower && !observeApp && !displays) return;
     each(native('poll'), event => {
       if (event.type === 'reply') { replies.get(event.id)?.(event.value); replies.delete(event.id); }
       else if (event.type === 'shortcut') { for (const item of shortcuts.values()) if (item.id === event.id) item.callback(); }

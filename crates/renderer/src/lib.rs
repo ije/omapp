@@ -35,7 +35,7 @@ pub use platform::{
 #[cfg(target_os = "linux")]
 pub use platform::{PREFER_X11, Screen, clipboard, screen, shortcut, window_icon, window_theme};
 #[cfg(windows)]
-pub use platform::{accent_color, clipboard, system_theme};
+pub use platform::{accent_color, clipboard, system_theme, theme_source};
 pub use style::*;
 pub use taffy::CollapsibleMarginSet;
 pub use text::{

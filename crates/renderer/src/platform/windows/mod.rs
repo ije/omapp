@@ -21,7 +21,7 @@ use windows::{Win32::System::LibraryLoader::GetModuleHandleW, core::PCWSTR, core
 pub(crate) use d3d::Atlas;
 pub(crate) use d3d::prewarm;
 pub(crate) use window::Window;
-pub use window::{WindowControl, accent_color, caret_blink, system_theme};
+pub use window::{WindowControl, accent_color, caret_blink, system_theme, theme_source};
 
 const WM_WAKE: u32 = WM_APP + 1;
 

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
   Arc, Mutex,
-  atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering},
+  atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -870,8 +870,28 @@ pub(super) fn settings_changed(action: u32, area: PCWSTR) {
   let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
 }
 
+// The `nativeTheme.themeSource` of the app: 0 system, 1 light, 2 dark.
+static THEME_SOURCE: AtomicU8 = AtomicU8::new(0);
+
+/// Sets the theme of the title bars: 0 follows the system, 1 is light and 2 dark. Call it on main.
+pub fn theme_source(source: u8) {
+  THEME_SOURCE.store(source, Ordering::Relaxed);
+  unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+    if shared_of(hwnd.0 as isize).is_some() {
+      follow_theme(hwnd, system_theme());
+    }
+    BOOL(1)
+  }
+  // SAFETY: walks the windows of this thread, which is main.
+  let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
+}
+
 fn follow_theme(hwnd: HWND, theme: u32) {
-  let dark = BOOL::from(theme & 1 != 0);
+  let dark = BOOL::from(match THEME_SOURCE.load(Ordering::Relaxed) {
+    1 => false,
+    2 => true,
+    _ => theme & 1 != 0,
+  });
   // SAFETY: the attribute is a BOOL.
   let _ = unsafe {
     DwmSetWindowAttribute(

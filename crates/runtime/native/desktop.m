@@ -821,15 +821,17 @@ char *omapp_native_call(const char *operation, const char *argumentsJSON) {
     id result = [NSNull null];
     // The height of a standard title bar, which the main script reads before the native window exists.
     if ([op isEqualToString:@"window.titleBar"]) return strdup(OmappJSON(@{ @"value": @(400 - NSHeight([NSWindow contentRectForFrameRect:NSMakeRect(0, 0, 400, 400) styleMask:NSWindowStyleMaskTitled])) }).UTF8String);
-    if (![NSThread isMainThread]) return strdup("{\"error\":\"Native desktop APIs require the main thread\"}");
-    if (([op hasPrefix:@"dialog."] || [op hasPrefix:@"menu."] || [op hasPrefix:@"shortcut."] || [op hasPrefix:@"tray."]) && !NSApp) return strdup("{\"error\":\"This operation requires a native app on the main thread\"}");
+    // Each tick of main polls, so an empty queue answers without JSON work. The lock makes it safe on any thread.
     if ([op isEqualToString:@"poll"]) {
         os_unfair_lock_lock(&OmappEventsLock);
-        result = OmappEvents ?: @[];
+        NSArray *events = OmappEvents;
         OmappEvents = nil;
         os_unfair_lock_unlock(&OmappEventsLock);
+        return strdup(events ? OmappJSON(@{ @"value": events }).UTF8String : "{\"value\":[]}");
     }
-    else if ([op isEqualToString:@"app.singleInstance"]) {
+    if (![NSThread isMainThread]) return strdup("{\"error\":\"Native desktop APIs require the main thread\"}");
+    if (([op hasPrefix:@"dialog."] || [op hasPrefix:@"menu."] || [op hasPrefix:@"shortcut."] || [op hasPrefix:@"tray."]) && !NSApp) return strdup("{\"error\":\"This operation requires a native app on the main thread\"}");
+    if ([op isEqualToString:@"app.singleInstance"]) {
         OmappNative *owner = OmappNativeOwner();
         if (owner.lockFD >= 0) result = @YES;
         else {

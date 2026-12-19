@@ -10,7 +10,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
 #[cfg(target_os = "windows")]
-pub use windows::{WindowControl, accent_color, clipboard, system_theme};
+pub use windows::{WindowControl, accent_color, clipboard, system_theme, theme_source};
 
 #[cfg(target_os = "linux")]
 mod linux;

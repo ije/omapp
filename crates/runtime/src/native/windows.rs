@@ -1089,11 +1089,9 @@ pub(crate) fn call(operation: &str, args: &Json) -> Result<Option<Json>> {
       let source = (SOURCES.iter())
         .position(|source| *source == text())
         .context("Invalid theme source")?;
-      let old = theme_state();
+      // The next poll sees the change and sends one `theme` event.
       SOURCE.store(source as u8, Ordering::Relaxed);
-      if theme_state() != old {
-        emit(json!({"type": "theme"}));
-      }
+      renderer::theme_source(source as u8);
       Json::Null
     }
     "shell.openExternal" | "shell.openPath" => {
