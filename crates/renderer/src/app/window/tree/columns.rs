@@ -30,18 +30,26 @@ impl LayoutTree<'_> {
         None => output.size.width,
       };
       output.size.width = one * count + columns.gap.0 * self.scale * (count - 1.);
-      // Like Chrome, a box that fits the room is no wider than it.
-      if let taffy::AvailableSpace::Definite(room) = inputs.available_space.width {
-        output.size.width = output.size.width.min(room.max(0.));
+      // Like Chrome, a box that fits the room is no wider than it, nor narrower than its min-content width.
+      if let taffy::AvailableSpace::Definite(room) = inputs.available_space.width
+        && output.size.width > room
+      {
+        let least = LayoutInput {
+          available_space: taffy::Size {
+            width: taffy::AvailableSpace::MinContent,
+            ..inputs.available_space
+          },
+          run_mode: RunMode::ComputeSize,
+          axis: taffy::RequestedAxis::Horizontal,
+          ..inputs
+        };
+        let least = self.compute(node, least, None).size.width;
+        output.size.width = room.max(least).min(output.size.width);
       }
       return output;
     }
     if inputs.run_mode != RunMode::PerformLayout {
-      let inputs = LayoutInput {
-        run_mode: RunMode::PerformLayout,
-        ..inputs
-      };
-      return LayoutOutput::from_outer_size(self.compute(node, inputs, None).size);
+      return output;
     }
     let flow = usize::from(flow);
     let width = output.size.width / self.scale;

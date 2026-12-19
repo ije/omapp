@@ -2631,6 +2631,17 @@ impl LayoutTree<'_> {
       inputs.known_dimensions_are_definite.height = false;
     }
     let layout = |tree: &mut Self, node: NodeId, inputs: LayoutInput| {
+      // A column set of a known width finds its height only by the balance of its columns.
+      if inputs.run_mode != RunMode::PerformLayout
+        && inputs.known_dimensions.width.is_some()
+        && tree.slots[usize::from(node)].style.columns.is_some()
+      {
+        let inputs = LayoutInput {
+          run_mode: RunMode::PerformLayout,
+          ..inputs
+        };
+        return LayoutOutput::from_outer_size(tree.compute(node, inputs, None).size);
+      }
       tree.joined = joined;
       let slot = &tree.slots[usize::from(node)];
       let leaf = slot.children.is_empty();
