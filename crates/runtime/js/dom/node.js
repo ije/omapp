@@ -476,6 +476,18 @@ class Node {
         cloned._dirty = this._dirty;
       }
       if (this._selected !== undefined) cloned._selected = this._selected;
+      // As in the standard, a clonable shadow root is copied with its content, also without `deep`.
+      const shadow = this._shadow;
+      if (shadow?.clonable) {
+        const root = cloned.attachShadow({
+          mode: shadow.mode,
+          delegatesFocus: shadow.delegatesFocus,
+          slotAssignment: shadow.slotAssignment,
+          clonable: true,
+          serializable: shadow.serializable
+        });
+        for (const kid of shadow._m.kids) root.appendChild(of(kid).cloneNode(true));
+      }
     }
     // Loop, not recursion: deep trees overflow the JavaScript stack. Fill each copy before it joins its parent.
     // Plain elements, texts and comments copy as records (op 10) and get wrappers only when read, so the namespace
@@ -502,7 +514,8 @@ class Node {
                 !copied.test(tag) &&
                 !definitions.has(tag) &&
                 !(builtins && (kid.is || kid.attrs?.has('is'))) &&
-                (!source || (source.namespaceURI === (inferred ? SVG : XHTML) && !source._spaces))))
+                (!source ||
+                  (source.namespaceURI === (inferred ? SVG : XHTML) && !source._spaces && !source._shadow?.clonable))))
           ) {
             const copy = records[create(tag, tag[0] === '#' ? own(kid) : '', kid.id)];
             if (kid.attrs?.size) {
