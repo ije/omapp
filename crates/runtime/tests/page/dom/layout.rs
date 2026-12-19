@@ -606,3 +606,51 @@ fn throwing_resize_observer_does_not_stop_layout_callbacks() {
     )
     .unwrap();
 }
+
+#[test]
+fn intersection_observers_clip_by_the_ancestors_of_a_shadow_host() {
+  let (host, engine) = css_page(
+    "<html><body><div id='clip' style='overflow:hidden'><div id='host'></div></div></body></html>",
+  );
+  let ids: Vec<usize> = serde_json::from_str(
+    &engine
+      .eval(
+        r#"
+        const root = document.getElementById('host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<p>a</p>';
+        globalThis.target = root.firstChild;
+        JSON.stringify([document.getElementById('clip')._id, document.getElementById('host')._id, target._id])"#,
+        "test",
+      )
+      .unwrap(),
+  )
+  .unwrap();
+  {
+    let store = host.borrow().store.clone();
+    let mut store = store.borrow_mut();
+    let state = &mut store.pages.get_mut(&1).unwrap().state;
+    for (id, rect) in ids.into_iter().zip([
+      [0., 0., 100., 50.],
+      [0., 0., 100., 200.],
+      [0., 100., 100., 10.],
+    ]) {
+      state.geometry.mirror.insert(id, rect);
+    }
+  }
+  engine
+    .eval(
+      r#"
+        globalThis.seen = [];
+        new IntersectionObserver(entries => seen.push(...entries.map(e => e.isIntersecting))).observe(target);
+        __omappObserve(true)"#,
+      "test",
+    )
+    .unwrap();
+  engine.tick().unwrap();
+  engine
+    .eval(
+      "if (seen.join() !== 'false') throw Error('Clipped target ' + seen.join())",
+      "test",
+    )
+    .unwrap();
+}

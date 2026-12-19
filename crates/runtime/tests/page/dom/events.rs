@@ -2273,3 +2273,82 @@ fn idle_callbacks_get_the_time_until_the_next_frame() {
   );
   assert_eq!(result, "ok");
 }
+
+#[test]
+fn observers_focus_clones_and_arguments_follow_the_standard() {
+  let (_host, engine) = css_page(
+    "<html><body><form id='f'><input id='i'></form><div id='other'><p id='p'></p></div><section id='list'></section></body></html>",
+  );
+  engine
+    .eval(
+      r#"
+        const f = document.getElementById('f'), i = document.getElementById('i'), p = document.getElementById('p');
+        // A removed node keeps the subtree observers of its old ancestors until the delivery.
+        const watcher = new MutationObserver(() => {});
+        watcher.observe(document.getElementById('other'), { attributes: true, subtree: true });
+        p.remove();
+        p.setAttribute('x', '1');
+        document.getElementById('list').append(document.createElement('b'));
+        let taken = watcher.takeRecords();
+        if (taken.length !== 1 || taken[0].target !== p || taken[0].attributeName !== 'x') throw Error('Transient ' + taken.length);
+        // Observers see the changes of a blur listener that runs while an element is replaced.
+        const formObserver = new MutationObserver(() => {});
+        formObserver.observe(f, { attributes: true, childList: true });
+        i.addEventListener('blur', () => f.setAttribute('data-touched', ''));
+        i.focus();
+        if (document.activeElement !== i) throw Error('Focus');
+        i.replaceWith(document.createElement('input'));
+        taken = formObserver.takeRecords().map(r => r.type + ':' + (r.attributeName ?? ''));
+        if (!taken.includes('attributes:data-touched') || !taken.includes('childList:')) throw Error('Blur change ' + taken.join());
+        // As in Chrome, a move loses the focus, and moveBefore() keeps it.
+        const input = document.createElement('input');
+        document.body.append(input);
+        input.focus();
+        let blurred = 0;
+        input.addEventListener('blur', () => blurred++);
+        document.body.append(input);
+        if (document.activeElement !== document.body || blurred !== 1) throw Error('Move keeps the focus');
+        input.focus();
+        document.body.moveBefore(input, null);
+        if (document.activeElement !== input || blurred !== 1) throw Error('moveBefore loses the focus');
+        // A clonable shadow root is copied, also by a shallow clone.
+        const host = document.createElement('div'), wrapper = document.createElement('section');
+        host.attachShadow({ mode: 'open', clonable: true }).innerHTML = '<span>s</span>';
+        wrapper.append(host);
+        const copy = wrapper.cloneNode(true).firstChild, plain = document.createElement('div');
+        plain.attachShadow({ mode: 'open' });
+        if (copy.shadowRoot?.innerHTML !== '<span>s</span>' || !copy.shadowRoot.clonable || plain.cloneNode().shadowRoot) throw Error('Clone shadow');
+        if (host.cloneNode(false).shadowRoot?.firstChild?.localName !== 'span') throw Error('Shallow clone shadow');
+        // Namespaces count in isEqualNode().
+        if (document.createElementNS('http://www.w3.org/2000/svg', 'a').isEqualNode(document.createElement('a'))) throw Error('isEqualNode namespace');
+        if (!document.createElement('a').isEqualNode(document.createElement('a'))) throw Error('isEqualNode');
+        // Arguments are checked as WebIDL says.
+        let error = null;
+        try { document.body.insertBefore(document.createElement('i')); } catch (e) { error = e; }
+        if (!(error instanceof TypeError)) throw Error('insertBefore with one argument');
+        error = null;
+        try { document.body.setAttribute('x'); } catch (e) { error = e; }
+        if (!(error instanceof TypeError)) throw Error('setAttribute with one argument');
+        if (Node.prototype.insertBefore.length !== 2 || Node.prototype.removeChild.length !== 1 || Node.prototype.cloneNode.length !== 0 || Element.prototype.setAttribute.length !== 2) throw Error('Lengths');
+        // DataTransfer items and clearData() keep the data store in step.
+        const data = new DataTransfer();
+        data.setData('text', 'a');
+        data.setData('text/html', '<b>');
+        data.items.remove(data.items.findIndex(item => item.type === 'text/html'));
+        if (data.getData('text/html') || data.types.join() !== 'text/plain') throw Error('items.remove');
+        data.clearData('text');
+        if (data.getData('text/plain') || data.types.length) throw Error('clearData');
+        // Native scroll events are trusted.
+        const box = document.createElement('div');
+        box.style.overflow = 'auto';
+        document.body.append(box);
+        let trustedScroll;
+        box.addEventListener('scroll', e => trustedScroll = e.isTrusted);
+        box.scrollTo(5, 5);
+        __omappLayout();
+        if (trustedScroll !== true) throw Error('Scroll event is not trusted ' + trustedScroll);
+    "#,
+      "test",
+    )
+    .unwrap();
+}
