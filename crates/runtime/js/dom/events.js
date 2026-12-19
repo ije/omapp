@@ -435,6 +435,7 @@ class DataTransfer {
     this._files = fileList();
     this.items = [];
     this.items.add = (value, type) => {
+      if (this._mode) return null;
       if (value instanceof File) {
         addFile(this._files, value);
         const directory = droppedDirectories.has(value),
@@ -457,15 +458,17 @@ class DataTransfer {
       return this.items.at(-1);
     };
     this.items.remove = index => {
+      if (this._mode) return;
       const item = this.items[index];
       if (item?.kind === 'file') {
         const files = [...this._files];
         files.splice(files.indexOf(item.getAsFile()), 1);
         setFiles(this._files, files);
-      }
+      } else if (item) this._data.delete(item.type);
       this.items.splice(index, 1);
     };
     this.items.clear = () => {
+      if (this._mode) return;
       this.items.length = 0;
       setFiles(this._files, []);
       this._data.clear();
@@ -498,6 +501,7 @@ class DataTransfer {
       this._data.clear();
       this.items.splice(0, this.items.length, ...this.items.filter(item => item.kind === 'file'));
     } else {
+      type = type === 'text' ? 'text/plain' : type;
       this._data.delete(type);
       const index = this.items.findIndex(item => item.type === type && item.kind === 'string');
       if (index >= 0) this.items.splice(index, 1);
