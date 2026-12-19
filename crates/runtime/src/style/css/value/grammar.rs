@@ -1174,9 +1174,12 @@ fn known(name: &str, value: &str) -> Option<bool> {
             "normal" => continue,
             "italic" => 0,
             "oblique" => {
-              skip = parts[..at]
-                .get(index + 1)
-                .is_some_and(|next| is("<angle>", next));
+              // Like the shorthand, the angle is in [-90deg, 90deg].
+              skip = parts[..at].get(index + 1).is_some_and(|next| {
+                Lengths::new(16., 100., 100.)
+                  .math(next, f32::NAN, &[])
+                  .is_some_and(|(angle, kind)| kind == Kind::Angle && angle.abs() <= 90.)
+              });
               0
             }
             "small-caps" => 1,

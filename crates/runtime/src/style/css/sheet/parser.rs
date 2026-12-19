@@ -38,9 +38,11 @@ struct Rules {
   declarations_only: bool,
   descriptors: bool,
   theme: bool,
-  // In an `@scope` rule, the selector that keeps a rule in the scope.
+  // In an `@scope` rule, the selector that keeps a rule in the scope, and the one of its limit.
   scope: Option<String>,
   suffix: String,
+  // In a `@starting-style` rule, selectors take `::starting-style`.
+  starting: bool,
 }
 
 enum Item {
@@ -329,11 +331,8 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
   fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, ParseError<()>> {
     let mut value = String::new();
     source(input, &mut value, "/**/")?;
-    let nest = self
-      .suffix
-      .starts_with("::")
-      .then(|| Rc::new(Selector::parse(&value, self.parent.as_ref())));
-    if self.scope.is_some() || !self.suffix.is_empty() {
+    let nest = (self.starting).then(|| Rc::new(Selector::parse(&value, self.parent.as_ref())));
+    if self.scope.is_some() || !self.suffix.is_empty() || self.starting {
       let mut depth = 0;
       // Each selector, and whether it has `&` or `:scope` outside of functions.
       let mut parts = vec![(String::new(), false)];
@@ -359,7 +358,12 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
             }
             _ => "",
           };
-          format!("{}{bound}{}", part.trim(), self.suffix)
+          let pseudo = if self.starting {
+            "::starting-style"
+          } else {
+            ""
+          };
+          format!("{}{bound}{}{pseudo}", part.trim(), self.suffix)
         })
         .collect::<Vec<_>>()
         .join(",");
@@ -386,6 +390,7 @@ impl<'i> QualifiedRuleParser<'i> for Rules {
       parent: Some(nest.unwrap_or_else(|| selectors.clone())),
       scope: self.scope.clone(),
       suffix: self.suffix.clone(),
+      starting: self.starting,
       ..Rules::default()
     }
     .body(input);
@@ -585,15 +590,27 @@ impl<'i> AtRuleParser<'i> for Rules {
     if name.eq_ignore_ascii_case("layer") && !self.declarations_only {
       let mut value = String::new();
       source(input, &mut value, "/**/")?;
-      return Ok(Item::Rule(Rule::Layer(
-        value
-          .split(',')
-          .map(str::trim)
-          .filter(|s| !s.is_empty())
-          .map(str::to_owned)
-          .collect(),
-        Vec::new(),
-      )));
+      let value = value.trim();
+      let names: Vec<_> = match value.is_empty() {
+        true => Vec::new(),
+        false => value.split(',').map(str::trim).map(str::to_owned).collect(),
+      };
+      // Each name is idents joined by `.`, and no CSS-wide keyword.
+      let ident = |part: &str| {
+        part
+          .trim_start_matches('-')
+          .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '\\') || !c.is_ascii())
+          && part
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '\\') || !c.is_ascii())
+          && !["inherit", "initial", "unset", "revert", "revert-layer"]
+            .iter()
+            .any(|word| part.eq_ignore_ascii_case(word))
+      };
+      if !names.iter().all(|name| name.split('.').all(ident)) {
+        return Err(ParseError::unexpected_token());
+      }
+      return Ok(Item::Rule(Rule::Layer(names, Vec::new())));
     }
     if name.eq_ignore_ascii_case("supports") && !self.declarations_only {
       input.skip_whitespace();
@@ -763,7 +780,8 @@ impl<'i> AtRuleParser<'i> for Rules {
 
   fn rule_without_block(&mut self, item: Item, _: &ParserState) -> Result<Item, ()> {
     match item {
-      Item::Rule(Rule::Tailwind(_) | Rule::Layer(..)) | Item::Declaration(_) => Ok(item),
+      Item::Rule(Rule::Tailwind(_)) | Item::Declaration(_) => Ok(item),
+      Item::Rule(Rule::Layer(ref names, _)) if !names.is_empty() => Ok(item),
       Item::Rule(Rule::CustomVariant(_, ref template)) if !template.is_empty() => Ok(item),
       _ => Err(()),
     }
@@ -780,6 +798,7 @@ impl<'i> AtRuleParser<'i> for Rules {
         parent: self.parent.clone(),
         scope: self.scope.clone(),
         suffix: self.suffix.clone(),
+        starting: self.starting,
         ..Rules::default()
       }
       .body(input)
@@ -811,6 +830,7 @@ impl<'i> AtRuleParser<'i> for Rules {
           parent: Some(root.clone()),
           scope: Some(format!(":where(:where({start}), :where({start}) *)")),
           suffix,
+          starting: self.starting,
           ..Rules::default()
         }
         .body(input);
@@ -820,7 +840,9 @@ impl<'i> AtRuleParser<'i> for Rules {
       Item::Starting => {
         let mut rules = Rules {
           parent: self.parent.clone(),
-          suffix: "::starting-style".into(),
+          scope: self.scope.clone(),
+          suffix: self.suffix.clone(),
+          starting: true,
           ..Rules::default()
         }
         .body(input);
@@ -834,7 +856,8 @@ impl<'i> AtRuleParser<'i> for Rules {
         }
         Rule::Starting(rules)
       }
-      Item::Rule(Rule::Layer(names, _)) => Rule::Layer(names, nested(input)),
+      // A layer block takes one name at most.
+      Item::Rule(Rule::Layer(names, _)) if names.len() < 2 => Rule::Layer(names, nested(input)),
       Item::Rule(Rule::Supports(condition, supported, _)) => {
         Rule::Supports(condition, supported, nested(input))
       }
@@ -2050,6 +2073,8 @@ mod tests {
       ("width", "calc(-1 * min(1px, 2px))", true),
       ("width", "calc(-min(1px, 2px))", false),
       ("width", "round(2.5px)", false),
+      ("font", "oblique 10deg 16px serif", true),
+      ("font", "oblique 91deg 16px serif", false),
     ] {
       assert_eq!(supports(name, value), Some(valid), "{name}: {value}");
     }
@@ -2059,6 +2084,51 @@ mod tests {
       ("calc(2.5)", "3"),
     ] {
       assert_eq!(fold("z-index", value).as_deref(), Some(expected), "{value}");
+    }
+  }
+
+  #[test]
+  fn starting_style_and_scope_keep_each_other() {
+    let selectors = |rule: &Rule| match rule {
+      Rule::Style(list, _) => list.iter().map(Selector::source).collect::<String>(),
+      _ => panic!("no style rule"),
+    };
+    let sheet = Stylesheet::parse("@starting-style { @scope (.a) { .b { opacity: 0 } } }");
+    let Rule::Starting(rules) = &*sheet.0[0] else {
+      panic!("no @starting-style");
+    };
+    let Rule::Scope(_, _, children) = &rules[0] else {
+      panic!("no @scope");
+    };
+    assert!(selectors(&children[0]).contains("::starting-style"));
+    let sheet = Stylesheet::parse("@scope (.a) to (.c) { @starting-style { .b { opacity: 0 } } }");
+    let Rule::Scope(_, _, children) = &*sheet.0[0] else {
+      panic!("no @scope");
+    };
+    let Rule::Starting(rules) = &children[0] else {
+      panic!("no @starting-style");
+    };
+    // The first rule holds the declarations of the `@starting-style` rule itself.
+    let text = selectors(&rules[1]);
+    assert!(
+      text.contains("::starting-style") && text.contains(".c"),
+      "{text}"
+    );
+  }
+
+  #[test]
+  fn layer_blocks_take_one_valid_name() {
+    for (source, rules) in [
+      ("@layer a, b { p { color: red } }", 0),
+      ("@layer a b { p { color: red } }", 0),
+      ("@layer initial { p { color: red } }", 0),
+      ("@layer a,,b;", 0),
+      ("@layer;", 0),
+      ("@layer a.b { p { color: red } }", 1),
+      ("@layer { p { color: red } }", 1),
+      ("@layer a, b;", 1),
+    ] {
+      assert_eq!(Stylesheet::parse(source).0.len(), rules, "{source}");
     }
   }
 
