@@ -88,9 +88,25 @@ pub fn line(
     }
     _ => None,
   });
+  // `style::font` caches families by the address of the value, so each family list keeps one value.
+  thread_local! {
+    static FAMILIES: std::cell::RefCell<rustc_hash::FxHashSet<Rc<str>>> = Default::default();
+  }
+  let family = FAMILIES.with_borrow_mut(|families| {
+    let family = family.trim();
+    if let Some(known) = families.get(family) {
+      return known.clone();
+    }
+    if families.len() >= 256 {
+      families.clear();
+    }
+    let known: Rc<str> = family.into();
+    families.insert(known.clone());
+    known
+  });
   let mut face = crate::style::font(&crate::css::properties::Style::from_iter(
     extra.chain([
-      (Prop::FONT_FAMILY, family.trim().into()),
+      (Prop::FONT_FAMILY, family),
       (
         Prop::FONT_WEIGHT,
         size
