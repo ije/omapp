@@ -20,10 +20,10 @@ pub extern "C" fn omapp_webview_on_event(wake: extern "C" fn()) {
 
 // WARNING: GTK may be used from one thread only, and the runtime calls from its main thread and from the render
 // thread of each window. So one thread of this library owns GTK: it runs every call and the GLib main loop.
-fn on_gtk<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> R {
+fn gtk() -> &'static glib::MainContext {
   use std::sync::{OnceLock, mpsc};
   static CONTEXT: OnceLock<glib::MainContext> = OnceLock::new();
-  let context = CONTEXT.get_or_init(|| {
+  CONTEXT.get_or_init(|| {
     let (ready, wait) = mpsc::sync_channel(0);
     let run = move || {
       let context = glib::MainContext::default();
@@ -37,9 +37,12 @@ fn on_gtk<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> R {
     let thread = std::thread::Builder::new().name("omapp-gtk".into());
     thread.spawn(run).expect("cannot start the GTK thread");
     wait.recv().expect("the GTK thread started")
-  });
-  let (sent, answer) = mpsc::sync_channel(1);
-  context.invoke(move || {
+  })
+}
+
+fn on_gtk<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> R {
+  let (sent, answer) = std::sync::mpsc::sync_channel(1);
+  gtk().invoke(move || {
     let _ = sent.send(job());
   });
   answer.recv().expect("the GTK thread runs")
@@ -121,11 +124,18 @@ pub unsafe extern "C" fn omapp_webview_set_bounds(
   width: f64,
   height: f64,
 ) -> *mut c_char {
+  let bounds = [x, y, width, height];
+  if !(bounds.iter().all(|v| v.is_finite()) && width >= 0. && height >= 0.) {
+    return text("Invalid browser bounds".into());
+  }
+  // The render thread calls this when a frame moves, so it does not wait for GTK. `destroy` comes after it in
+  // the same queue.
   let browser = At(browser);
-  // SAFETY: the caller keeps the browser alive for the call.
-  result(on_gtk(move || {
-    unsafe { &*{ browser }.0 }.set_bounds([x, y, width, height])
-  }))
+  gtk().invoke(move || {
+    // SAFETY: the browser lives until `destroy`, which runs after this job.
+    let _ = unsafe { &*{ browser }.0 }.set_bounds(bounds);
+  });
+  std::ptr::null_mut()
 }
 
 /// # Safety

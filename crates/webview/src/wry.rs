@@ -33,19 +33,18 @@ impl Events {
   }
 
   fn push(&self, mut event: Value) {
-    // A snapshot has the size of the view.
-    if event["value"]["png"].is_null() && event.to_string().len() > 4 * 1024 * 1024 {
-      event = match event["type"].as_str() {
-        Some("evaluation") => {
-          json!({"type":"evaluation", "id":event["id"], "error":"Browser result exceeds 4 MiB"})
-        }
-        Some("message") => {
-          json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":event["url"], "mainFrame":event["mainFrame"]})
-        }
-        _ => return,
-      };
+    // A snapshot has the size of the view. Page messages come with their size checked.
+    if event["value"]["png"].is_null()
+      && event["type"] != "message"
+      && event.to_string().len() > 4 * 1024 * 1024
+    {
+      if event["type"] != "evaluation" {
+        return;
+      }
+      event =
+        json!({"type":"evaluation", "id":event["id"], "error":"Browser result exceeds 4 MiB"});
     }
-    // A new page never sends the results of the old one, so they end with an error, as on macOS.
+    // A new page never sends the results of the old one, so they end with an error.
     if event["type"] == "did-start-loading" {
       for id in std::mem::take(&mut *self.1.lock().unwrap()) {
         self.0.lock().unwrap().push_back(
@@ -187,7 +186,7 @@ impl Browser {
     // A message of the page, with the URL of the page. `frame` says if it comes from the main frame, where
     // the platform knows that.
     let on_message = move |url: String, body: &str, frame: Option<bool>| {
-      if body.len() > 4 * 1024 * 1024 {
+      if body.len() + url.len() > 4 * 1024 * 1024 {
         ipc_events.push(json!({"type":"message", "data":{"kind":"error", "message":"A message of the page exceeds 4 MiB and was dropped"}, "url":url, "mainFrame":frame}));
         return;
       }
@@ -412,17 +411,15 @@ mod tests {
   }
 
   #[test]
-  fn big_messages_become_errors_and_big_captures_pass() {
+  fn big_results_become_errors_and_big_captures_pass() {
     let events = Events::default();
     let big = "x".repeat(5 << 20);
-    events.push(
-      json!({"type":"message", "data":{"kind":"message", "data":big}, "url":"a", "mainFrame":null}),
-    );
-    events.push(json!({"type":"evaluation", "id":1, "value":{"png":big, "width":1, "height":1}}));
+    events.push(json!({"type":"evaluation", "id":1, "value":big}));
+    events.push(json!({"type":"evaluation", "id":2, "value":{"png":big, "width":1, "height":1}}));
     events.push(json!({"type":"console", "data":big}));
     let events = events.0.lock().unwrap();
     assert_eq!(events.len(), 2);
-    assert_eq!(events[0]["data"]["kind"], "error");
+    assert_eq!(events[0]["error"], "Browser result exceeds 4 MiB");
     assert_eq!(
       events[1]["value"]["png"].as_str().map(str::len),
       Some(5 << 20)
