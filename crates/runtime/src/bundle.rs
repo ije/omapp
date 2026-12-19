@@ -379,7 +379,10 @@ pub(crate) fn local_path(
   url: &url::Url,
 ) -> Option<std::path::PathBuf> {
   match url.scheme() {
-    "app" => assets.get(url.path().trim_start_matches('/')).cloned(),
+    "app" => {
+      let path = percent_encoding::percent_decode_str(url.path()).decode_utf8().ok()?;
+      assets.get(path.trim_start_matches('/')).cloned()
+    }
     "file" if base.scheme() == "file" && url.host_str().is_none_or(str::is_empty) => {
       url.to_file_path().ok()
     }
@@ -781,6 +784,22 @@ mod tests {
       Some(fs::canonicalize(&file).unwrap())
     );
     assert_eq!(inside(&file, &directory.path().join("missing")), None);
+  }
+
+  #[test]
+  fn app_paths_find_assets_with_encoded_names() {
+    let assets = HashMap::from([
+      ("img/my photo.png".to_owned(), PathBuf::from("/a")),
+      ("日本語.json".to_owned(), PathBuf::from("/b")),
+    ]);
+    let base = url::Url::parse("app:///index.html").unwrap();
+    for (path, file) in [("img/my photo.png", "/a"), ("日本語.json", "/b")] {
+      let url = base.join(path).unwrap();
+      assert_eq!(
+        local_path(&assets, &base, &url),
+        Some(PathBuf::from(file))
+      );
+    }
   }
 
   use super::*;
