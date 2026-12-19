@@ -423,7 +423,7 @@ impl<B: PageStore> Atlas<B> {
     tile.map(|tile| (tile, bounds))
   }
 
-  pub fn remove(&self, key: &TileKey) {
+  fn remove(&self, key: &TileKey) {
     if let Some(Entry {
       tile: Some(tile), ..
     }) = self.tiles.borrow_mut().remove(key)
