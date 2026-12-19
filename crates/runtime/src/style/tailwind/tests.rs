@@ -2060,6 +2060,40 @@ fn inserts_at_one_spot_keep_the_generated_sheets() {
 }
 
 #[test]
+fn removed_classes_leave_no_rules_in_the_chunks() {
+  let mut doc = Document::parse("<p></p>");
+  let p = id(&doc, "p");
+  let order = walk(&doc);
+  let base = Rc::new(super::Stylesheet::parse(
+    "@import 'tailwindcss/theme';@import 'tailwindcss/utilities' layer(utilities);",
+  ));
+  let mut compiler = super::Compiler::default();
+  let classes = |prefix: &str, count: usize| {
+    (0..count)
+      .map(|i| format!("{prefix}-[{i}px]"))
+      .collect::<Vec<_>>()
+      .join(" ")
+  };
+  // The first set fills many chunks. The second one is large enough to remove the first.
+  for class in [classes("w", 1100), classes("m", 2200)] {
+    doc.nodes[p].attrs.set("class", &class);
+    compiler.update(&mut vec![base.clone()], &doc, &order);
+  }
+  let config = compiler.0.pop().unwrap();
+  assert_eq!(config.sorted.len(), 2200);
+  let mut low = 0;
+  for (high, sheet) in &config.chunks {
+    let [start, end] = [low, *high].map(|key| config.sorted.partition_point(|entry| entry.1 < key));
+    let count: usize = config.sorted[start..end]
+      .iter()
+      .map(|entry| entry.2.len())
+      .sum();
+    assert!(matches!(&*sheet.0[0], super::Rule::Layer(_, rules) if rules.len() == count));
+    low = *high;
+  }
+}
+
+#[test]
 fn incremental_inserts_match_a_fresh_compile() {
   let classes: Vec<_> = (0..300)
     .map(|i| match i / 100 {

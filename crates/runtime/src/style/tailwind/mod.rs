@@ -1,7 +1,9 @@
 use super::{Declaration, Declarations, Prop, Rule, Style, Stylesheet};
 use crate::css::value::color::color;
 use crate::dom::{Document, Walk};
-use crate::style::tailwind::tables::{BASE, DEFAULTS, KEYFRAMES, ORDER_INDEX, TEXT};
+use crate::style::tailwind::tables::{
+  BASE, DEFAULTS, KEYFRAMES, ORDER_INDEX, PROPERTY_NAMES, TEXT,
+};
 use crate::style::tailwind::value::{braces, calls, escape, escape_name, removes, split};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
@@ -646,6 +648,8 @@ impl Config {
     // Classes that come and go, like `w-[${x}px]` in a drag, leave rules that no node uses. When they are as
     // many as the used ones, they go, so the work is small for each new class.
     let mut gone = BTreeSet::new();
+    // The chunks that held removed classes, found with their bounds before these move.
+    let mut stale = FxHashSet::default();
     self.removed.clear();
     if self.classes.len() > 2 * self.live + 1024 {
       let mut held: FxHashSet<_> = self.inline.iter().map(String::as_str).collect();
@@ -671,6 +675,13 @@ impl Config {
         }
         false
       });
+      let mut low = 0;
+      for (bound, sheet) in &self.chunks {
+        if gone.range(low..*bound).next().is_some() {
+          stale.insert(Rc::as_ptr(sheet));
+        }
+        low = *bound;
+      }
       // A chunk ends at the key of the first class of the next one, so a renumbered key can move it.
       for (bound, _) in &mut self.chunks {
         let next = self.sorted.partition_point(|(_, key, _)| key < bound);
@@ -695,11 +706,42 @@ impl Config {
       }
       // A changed sheet keeps most of its rules, so only the rules that this config has not seen are read. The
       // weak reference keeps the address of a rule from being reused.
+      // Only the declarations, conditions and bodies can name variables and keyframes, so selectors stay
+      // as they are. An unused `@utility` or `@theme` variable does not use what it names.
       fn plain(rule: &Rule, used: &mut String) {
+        let declare = |values: &Declarations, used: &mut String| {
+          for value in &values.0 {
+            if let Declaration::Property(name, value) = value {
+              let _ = write!(used, "{name}:{value};");
+            }
+          }
+        };
         match rule {
-          // An unused `@utility` or `@theme` variable does not use the variables and keyframes it names.
-          Rule::Layer(_, children) => children.iter().for_each(|child| plain(child, used)),
-          _ if !configures(rule) => used.push_str(&rule.source()),
+          Rule::Declarations(values)
+          | Rule::FontFace(values)
+          | Rule::CounterStyle(_, values)
+          | Rule::PositionTry(_, values) => declare(values, used),
+          Rule::Keyframes(_, frames) => frames.iter().for_each(|(_, values)| declare(values, used)),
+          Rule::Property(name, _, _, initial) => {
+            let _ = write!(used, "{name};{};", initial.as_deref().unwrap_or_default());
+          }
+          Rule::Function(.., body) => {
+            used.push_str(body);
+            used.push(';');
+          }
+          Rule::Supports(condition, _, children) => {
+            let _ = write!(used, "{condition};");
+            children.iter().for_each(|child| plain(child, used));
+          }
+          Rule::Container(_, _, query, children) => {
+            let _ = write!(used, "{};", query.source());
+            children.iter().for_each(|child| plain(child, used));
+          }
+          Rule::Style(_, children)
+          | Rule::Scope(_, _, children)
+          | Rule::Media(_, children)
+          | Rule::Layer(_, children)
+          | Rule::Starting(children) => children.iter().for_each(|child| plain(child, used)),
           _ => {}
         }
       }
@@ -926,8 +968,9 @@ impl Config {
           let start = self.sorted.partition_point(|(_, key, _)| *key < low);
           let end = self.sorted.partition_point(|(_, key, _)| *key < high);
           let range = &self.sorted[start..end];
-          let touched = |keys: &BTreeSet<u64>| keys.range(low..high).next().is_some();
-          if !touched(&new) && !touched(&gone) {
+          if new.range(low..high).next().is_none()
+            && !stale.contains(&Rc::as_ptr(&self.chunks[index].1))
+          {
             index += 1;
             continue;
           }
@@ -1064,14 +1107,8 @@ impl Config {
       }
     }
     for name in names(css, "--tw-") {
-      if self.properties.contains(name) {
-        continue;
-      }
-      if let Some(start) = TEXT.properties.find(&format!("\n--tw-{name}|")) {
-        let start = start + 6;
-        changed |= self
-          .properties
-          .insert(&TEXT.properties[start..start + name.len()]);
+      if let Some(&name) = PROPERTY_NAMES.get(name) {
+        changed |= self.properties.insert(name);
       }
     }
     changed
@@ -1096,14 +1133,37 @@ impl Config {
     parent: Option<&str>,
     used: &mut String,
   ) -> Option<Vec<Rule>> {
-    let mut changed = false;
-    let mut result = Vec::with_capacity(rules.len());
-    for rule in rules {
+    // Whether a rule has something to rewrite, so most author rules build no selector text.
+    fn rewrites(rule: &Rule) -> bool {
+      match rule {
+        Rule::Declarations(values) => values.0.iter().any(|value| match value {
+          Declaration::Apply(_) => true,
+          Declaration::Property(_, value) => calls(value),
+        }),
+        Rule::VariantBlock(..) => true,
+        Rule::Media(queries, children) => {
+          queries.iter().any(|query| calls(&query.source())) || children.iter().any(rewrites)
+        }
+        Rule::Container(_, _, query, children) => {
+          calls(&query.source()) || children.iter().any(rewrites)
+        }
+        Rule::Style(_, children)
+        | Rule::Scope(_, _, children)
+        | Rule::Layer(_, children)
+        | Rule::Supports(_, _, children)
+        | Rule::Starting(children) => children.iter().any(rewrites),
+        _ => false,
+      }
+    }
+    // The rules are copied only after the first one that changes.
+    let mut result: Option<Vec<Rule>> = None;
+    for (index, rule) in rules.iter().enumerate() {
       let rule = rule.borrow();
       if parent.is_none() && self.nested.get() == 0 {
         self.work.set(0);
       }
       let rewritten = match rule {
+        Rule::Style(..) | Rule::Scope(..) if !rewrites(rule) => None,
         Rule::Style(selectors, children) | Rule::Scope(selectors, _, children) => {
           let prelude = match rule {
             Rule::Scope(_, prelude, _) => Some(prelude.clone()),
@@ -1274,15 +1334,21 @@ impl Config {
         }
         _ => None,
       };
-      match rewritten {
-        Some(rules) => {
-          changed = true;
-          result.extend(rules);
+      match (rewritten, &mut result) {
+        (Some(new), Some(result)) => result.extend(new),
+        (Some(new), None) => {
+          let mut copied: Vec<_> = rules[..index]
+            .iter()
+            .map(|rule| rule.borrow().clone())
+            .collect();
+          copied.extend(new);
+          result = Some(copied);
         }
-        None => result.push(rule.clone()),
+        (None, Some(result)) => result.push(rule.clone()),
+        (None, None) => {}
       }
     }
-    changed.then_some(result)
+    result
   }
 }
 
@@ -1385,6 +1451,8 @@ pub fn errors(css: &str) -> Vec<String> {
   {
     for (name, _) in &config.utilities {
       config.work.set(0);
+      config.limited.set(false);
+      config.cut.set(false);
       config.custom(
         &name
           .strip_suffix('*')
