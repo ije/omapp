@@ -547,6 +547,7 @@ struct Active {
   connection: Connection,
   db: String,
   strict: bool,
+  writes: bool,
   // Key generators that this transaction changed. They are written at commit, so an abort drops them.
   generators: HashMap<i64, f64>,
 }
@@ -766,6 +767,7 @@ impl State {
           connection,
           db,
           strict,
+          writes,
           generators: HashMap::new(),
         },
       );
@@ -904,18 +906,38 @@ impl State {
         shared(&self.path, |shared| shared.finish(id, false));
         result.map(|()| Value::Null)
       }
-      // The commit, with its fsync, runs off the page thread, which gets a `committed` event after it. The
-      // transaction holds its scope until then.
+      // A write commit, with its fsync, runs off the page thread, which gets a `committed` event after it. The
+      // transaction holds its scope until then. Other commits write nothing and end here, which gives `true`.
       "commit" => {
         let id = id(&args[0])?;
-        let network = match self.active.contains_key(&id) {
-          true => Some(crate::web::network()?),
-          false => None,
+        let writes = self.active.get(&id).is_some_and(|active| active.writes);
+        let network = if writes {
+          Some(crate::web::network()?)
+        } else {
+          None
+        };
+        let (network, active) = match (network, self.active.remove(&id)) {
+          (Some(network), Some(active)) => (network, active),
+          (_, active) => {
+            let (result, connection) = active.map_or((Ok(()), None), |active| active.end(true));
+            (self.idle.lock())
+              .unwrap_or_else(std::sync::PoisonError::into_inner)
+              .extend(connection);
+            shared(&self.path, |shared| shared.finish(id, result.is_ok()));
+            return result.map(|()| json!(true));
+          }
         };
         let (inbox, path, idle) = (self.inbox(), self.path.clone(), self.idle.clone());
-        let active = self.active.remove(&id);
-        let work = move || {
-          let (result, connection) = active.map_or((Ok(()), None), |active| active.end(true));
+        shared(&self.path, |shared| {
+          if let Some(transaction) = shared.transactions.iter_mut().find(|item| item.id == id) {
+            transaction.committing = true;
+          }
+        });
+        *FLYING
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        network.spawn_blocking(move || {
+          let (result, connection) = active.end(true);
           idle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -925,26 +947,11 @@ impl State {
             Err(error) => json!(["committed", id, error.to_string()]),
           });
           shared(&path, |shared| shared.finish(id, result.is_ok()));
-        };
-        if let Some(network) = network {
-          shared(&self.path, |shared| {
-            if let Some(transaction) = shared.transactions.iter_mut().find(|item| item.id == id) {
-              transaction.committing = true;
-            }
-          });
           *FLYING
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-          network.spawn_blocking(move || {
-            work();
-            *FLYING
-              .lock()
-              .unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
-            SETTLED.notify_all();
-          });
-        } else {
-          work();
-        }
+            .unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
+          SETTLED.notify_all();
+        });
         Ok(Value::Null)
       }
       "schema" => {
@@ -1471,6 +1478,29 @@ mod tests {
       json!([["committed", 1]])
     );
     assert_eq!(idle.lock().unwrap().len(), 1);
+  }
+
+  #[test]
+  fn a_reader_commits_on_the_page_thread() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut state = State::new(Arc::default());
+    state.configure(directory.path().join("idb.sqlite"));
+    state.meta().unwrap();
+    shared(&state.path, |shared| {
+      transaction(shared, 1, "a", &["x"], false);
+      transaction(shared, 2, "a", &["x"], true);
+      shared.transactions[0].owner = state.owner;
+    });
+    state.active(&json!(1)).unwrap();
+    assert_eq!(state.call("commit", &json!([1])).unwrap(), json!(true));
+    let started = shared(&state.path, |shared| {
+      (shared.transactions.iter())
+        .map(|t| (t.id, t.started))
+        .collect::<Vec<_>>()
+    });
+    assert_eq!(started, [(2, true)]);
+    assert_eq!(state.call("events", &json!([])).unwrap(), json!([]));
+    assert_eq!(state.idle.lock().unwrap().len(), 1);
   }
 
   #[test]

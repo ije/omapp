@@ -232,7 +232,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     get error() { return this._error; }
     get objectStoreNames() { return this._mode === 'versionchange' ? this._db.objectStoreNames : this._list ??= stringList(this._names); }
     objectStore(name) {
-      if (this._state === 'finished') throw fail('InvalidStateError', 'The transaction has finished');
+      if (this._state === 'finished' || this._state === 'flushing') throw fail('InvalidStateError', 'The transaction has finished');
       name = String(name);
       const info = (this._mode === 'versionchange' || this._names.includes(name)) && this._db._schema.get(name);
       if (!info) throw fail('NotFoundError', `No object store named ${name} is in the scope of the transaction`);
@@ -241,7 +241,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       return handle;
     }
     abort() {
-      if (this._state === 'committing' || this._state === 'finished') throw fail('InvalidStateError', 'The transaction has finished');
+      if (this._state === 'committing' || this._state === 'flushing' || this._state === 'finished') throw fail('InvalidStateError', 'The transaction has finished');
       this._abort(null);
     }
     commit() {
@@ -252,7 +252,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     _request(source, op, request = new IDBRequest(token, source, this)) { this._requests.push([request, op]); this._next(); return request; }
     _start() { this._started = true; this._next(); }
     _next() {
-      if (this._state === 'finished' || !this._started || this._busy) return;
+      if (this._state === 'finished' || this._state === 'flushing' || !this._started || this._busy) return;
       if (this._requests.length) { this._busy = true; task(() => this._run()); }
       else if (this._state === 'inactive' || this._state === 'committing') this._commit();
     }
@@ -273,12 +273,16 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
       }
       this._next();
     }
+    // A write commit ends on another thread: the transaction is `flushing` until its `committed` event.
     _commit() {
-      this._state = 'finished';
-      try { native('commit', this._id); } catch (error) { this._state = 'committing'; this._abort(error); return; }
-      commits.set(this._id, error => error ? (this._state = 'committing', this._abort(error)) : this._complete());
+      this._state = 'flushing';
+      let done;
+      try { done = native('commit', this._id); } catch (error) { this._abort(error); return; }
+      if (done) this._complete();
+      else commits.set(this._id, error => error ? this._abort(error) : this._complete());
     }
     _complete() {
+      this._state = 'finished';
       transactions.delete(this._id); this._db._transactions.delete(this);
       const db = this._db, upgrade = this._mode === 'versionchange';
       if (upgrade) db._upgrade = null;
@@ -481,7 +485,7 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     }
     index(name) {
       name = String(name);
-      if (this._info.deleted || this._tx._state === 'finished') throw fail('InvalidStateError', 'The object store was deleted or the transaction has finished');
+      if (this._info.deleted || this._tx._state === 'finished' || this._tx._state === 'flushing') throw fail('InvalidStateError', 'The object store was deleted or the transaction has finished');
       const info = this._info.indexes.get(name);
       if (!info) throw fail('NotFoundError', `No index named ${name}`);
       let handle = this._handles.get(info);
@@ -754,12 +758,14 @@ globalThis.__omappIndexedDB = (call, task, eventState, parents) => {
     const busy = error => error.name === 'BusyError' && (requests.set(event[1], request), setTimeout(() => handle(event), 10));
     if (kind === 'delete') {
       const [, , oldVersion, id] = event;
-      try { native('remove', id); native('commit', id); }
+      let done;
+      try { native('remove', id); done = native('commit', id); }
       catch (error) { if (busy(error)) return; try { native('abort', id); } catch {} fireError(request, error, null); return; }
-      commits.set(id, error => {
+      const finish = error => {
         if (error) fireError(request, error, null);
         else { request._done(undefined); fire(request, new IDBVersionChangeEvent('success', { oldVersion, newVersion: null }), null); }
-      });
+      };
+      if (done) finish(null); else commits.set(id, finish);
       return;
     }
     // An upgrade: the versionchange transaction has started.
