@@ -2504,8 +2504,10 @@ impl LayoutTree<'_> {
       RunMode::ComputeSize => crate::count!(Size),
       RunMode::PerformHiddenLayout => crate::count!(Hidden),
     }
+    // The flag is for this box only, also when it has no sizing functions.
+    let natural = mem::take(&mut self.natural);
     if self.slots[usize::from(node)].style.sizing.is_some()
-      && !mem::take(&mut self.natural)
+      && !natural
       && inputs.run_mode != RunMode::PerformHiddenLayout
     {
       // Beside floats, the result depends on them. The key keeps the parent size, which percentages read. The key
